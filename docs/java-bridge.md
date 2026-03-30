@@ -1,0 +1,92 @@
+# Java Bridge Reference
+
+## Communication Protocol
+
+Newline-delimited JSON over TCP (default port 9999):
+
+- **Java -> Python** (observation): `{"type": "observation", "round": N, "phase": "MOVEMENT", "board": {...}, "units": [...], "legal_moves": [...], "reward": 0.0, "terminated": false, "truncated": false, "prev_round_enemy_x": X, "prev_round_enemy_y": Y, "prev_round_enemy_facing": F, "firing_report": {...}}` -- `prev_round_enemy_*` fields contain the enemy's position/facing after the previous round's movement phase (captured at the start of firing), used by Python reward functions. Values are -1 when unavailable (e.g., round 1). `firing_report` contains per-weapon fireability and to-hit TNs for both entities at the previous round's firing phase start (post-movement, pre-firing). Absent in the first observation. Contains: `rl_entity`/`opp_entity` (position, facing, delta_distance, mp_used, moved, heat) and `rl_weapons`/`opp_weapons` (per-weapon: weapon_name, weapon_index, location, destroyed, can_fire, to_hit_value, to_hit_desc, impossible).
+- **Python -> Java** (action): `{"type": "action", "move_index": N}`
+- **Python -> Java** (inject_state): `{"type": "inject_state", "entities": [{"id": 0, "heat": 15, "prone": true, "armor": {"CT": 5, "LA": 0}, "internal": {"LA": 2}, "weapons_destroyed": [0, 2], "crit_state": {"gyro_hits": 2, "right_leg": {"hip_hits": 1}}}]}` -- Test-only mechanism for setting unit damage/heat/prone/crit state at game start. Sent as the response to the first observation (before the first action). Java parses the spec, defers application until each entity's `continueMovementFor()` fires (ensuring server state sync doesn't override), then re-enumerates legal moves and re-sends the updated observation. Only specified fields are applied; omitted fields keep defaults. Location names use BipedMek abbreviations: `HD`, `CT`, `RT`, `LT`, `RA`, `LA`, `RL`, `LL`. Entity IDs come from the observation's `units[i].id`. The `entities` list can target both RL and opponent units. The `crit_state` object supports `gyro_hits` (int) and per-leg actuator damage via `right_leg`/`left_leg` objects with `hip_hits`, `upper_leg_hits`, `lower_leg_hits`, `foot_hits` (all int). Crit slot damage is re-applied before every observation build because it doesn't survive `sendUpdateEntity` server round-trips (the serialized entity broadcast replaces client entities). Used by `dual_collector.py` and `collector.py` for deterministic test state setup.
+- Terminal observations have empty board/units/legal_moves with `terminated: true` and `game_outcome: "WIN"|"LOSS"|"DRAW"`
+
+## Persistent JVM (Reset Without Restart)
+
+By default, the JVM stays alive between games. When `reset()` is called after a completed game, Python sends `{"type": "reset"}` over the existing socket instead of killing and restarting the JVM. Java tears down the current game (server, clients) and starts a fresh one using the same TCP connection.
+
+**Protocol flow (after terminal observation):**
+1. Java sends terminal obs (`terminated: true`), then waits for reset message
+2. Python sends `{"type": "reset"}\n`
+3. Java creates new Server, clients, game -- sends first observation
+4. If Python disconnects (EOF) instead of sending reset, Java exits gracefully
+
+**Fallback:** If the persistent reset fails (socket error, Java crash), Python automatically falls back to a full cold restart (kill JVM, start new one, reconnect). This makes the feature backward-compatible with older Java versions that don't support the game loop.
+
+**Performance:** Reset drops from ~3.3s (cold JVM restart) to ~0.5s (persistent), roughly doubling training SPS.
+
+## Known Pitfalls
+
+### JVM shutdown race (terminal observation lost)
+
+When a game ends, Java sends a terminal observation (`"terminated": true`) then exits. If `System.exit(0)` fires before the OS finishes transmitting the TCP data, the terminal observation is lost and Python's `readline()` hangs forever. With `AsyncVectorEnv`, this blocks all envs (they step in lockstep). Fixed on the Java side with `SO_LINGER` + a 200ms shutdown delay -- see the Java-side `CLAUDE.md` for details.
+
+**Symptom**: training hangs after a game completes; one env's `readline()` never returns; Java logs show the terminal observation was "sent" but the JVM exited in the same millisecond.
+
+### Java crash recovery during training
+
+When the JVM crashes mid-game (e.g., NPE in Princess AI), `env.py` detects the broken connection within `step_timeout_seconds` (default 30s) and returns a synthetic terminal observation (`phase: "CRASH"`, `info["java_crash"] = 1`) instead of raising an exception. This allows `AsyncVectorEnv` to auto-reset the crashed env without blocking other envs. Crash counts are logged to TensorBoard (`charts/java_crashes`) and printed in training summaries as `C:{count}`.
+
+**Config**: `step_timeout_seconds` in `MegaMekConfig` (default 30). The longer 360s timeout is still used during `reset()` for initial connection.
+
+### Early termination (prone + leg destroyed)
+
+When the RL unit is prone with at least one destroyed leg (LL or RL with `internal == 0`), it cannot stand and is effectively doomed. Rather than waste training time playing out a lost game, `env.py` detects this in `step()` and immediately terminates the episode as a loss. The observation gets `game_outcome: "LOSS"` injected so WinLoss reward fires normally. Early terminations force a cold JVM restart (`_java_crashed = True`) since Java is still mid-game. Counts are logged to TensorBoard (`charts/early_terminations`) and printed as `E:{count}` in training summaries.
+
+### Gymnasium info dict and AsyncVectorEnv
+
+Gymnasium's `AsyncVectorEnv._add_info()` merges info dicts from all envs into a single vectorized dict. It **cannot handle nested dicts or lists** (like `rl_unit`, `enemy_unit`, `legal_moves`) -- it recurses into them and crashes when the structure differs between terminal and non-terminal steps. The `_build_info()` method in `env.py` only returns vector-safe types: scalars, numpy arrays, and `n_legal_moves` (an int count). If you need to add new info fields, keep them flat (no nested dicts/lists).
+
+### Unconscious pilot (prone + immobile with full MP)
+
+When a Mech falls, the pilot must pass a consciousness check. On failure, `crew.isUnconscious()` returns true, making `entity.isImmobile()` true even though the entity has full walk/run MP. The Mech gets only 1 legal move (stand still) until the pilot wakes up. The pilot retries each round -- may wake up in 1 round or stay unconscious for several.
+
+**Auto-wake (enabled by default)**: The `auto_wake_pilot` config option (default `true`) makes the Java RL bridge automatically clear the unconscious flag on the RL entity before move enumeration. This prevents wasted training steps since RL bots don't have human pilots subject to consciousness checks. The auto-wake only applies to the RL entity; the opponent (Princess) is unaffected.
+
+**Symptom (when auto-wake is disabled)**: `n_legal_moves=1` for multiple consecutive rounds, entity position unchanged. Java log shows `enumerateLegalMoves: entity=... is IMMOBILE (prone=true shutdown=false crew_unconscious=true)`.
+
+### Mid-game reset sends action instead of reset
+
+`_reset_persistent()` sends `{"type": "reset"}` over the socket, but if the game is still in progress (not terminated/truncated), Java is waiting for an action, not a reset. Java's `ActionTranslator` can't parse the reset message (no `move_index` field), falls back to stand-still, and the game continues. Python reads the next observation thinking it's a new game. **This only affects scripts that call `env.reset()` before the game ends.** Training is unaffected because `AsyncVectorEnv` only resets after terminated/truncated.
+
+### Move enumeration: walk/run dedup and safety filters
+
+`enumerateLegalMoves()` in `RLBotClient.java` uses `getAllComputedPathsUnordered()` from `LongestPathFinder` and deduplicates to at most **two paths per (hex, facing)**: a walk-speed path (mpUsed <= walkMP) and a run-speed path (mpUsed > walkMP). Within each category, the path that moved through the **most hexes** is kept (maximizes TMM defensive modifier), with ties broken by lowest fall risk (highest PSR success probability). Run paths are only included if they provide more hexes moved than the walk path to the same destination.
+
+Additionally, paths are filtered out if they would:
+- **Collapse a building** (unit weight + 10-ton margin exceeds building CF) -- ported from Princess `PathRanker.willBuildingCollapse()`
+- **Exceed fall tolerance** (cumulative PSR success probability < 0.3, i.e. >70% chance of falling) -- ported from Princess `PathRanker.getMovePathSuccessProbability()` using `SharedUtility.getPSRList()`
+
+The walk vs run distinction matters strategically: walking has no attack penalty but lower defensive modifier; running gives +1 TMM but +1 to-hit penalty on own attacks. The `mp_used/20` per-move feature already captures this distinction, so no Python-side observation changes were needed.
+
+### diagnose_reset.py
+
+Use `diagnose_reset.py` to reproduce multi-env issues in isolation:
+- **Test 1**: Single-process game + reset (no multiprocessing)
+- **Test 2**: Same as test 1 but inside a child process
+- **Test 3**: Two envs with `AsyncVectorEnv`, continues stepping through multiple auto-resets (reproduces the train_ppo.py pattern)
+
+```bash
+poetry run python diagnose_reset.py --megamek-dir ../megamek --test 3
+```
+
+## Debugging Java Errors
+
+Each Java subprocess writes its stderr to a log file at `{megamek_dir}/rl_java_{port}.log`. With the default port (9999) and 4 training envs, the logs are:
+
+```
+../megamek/rl_java_9999.log   # env 0
+../megamek/rl_java_10000.log  # env 1
+../megamek/rl_java_10001.log  # env 2
+../megamek/rl_java_10002.log  # env 3
+```
+
+When you see `ConnectionError: Java process closed the connection`, the Java-side error (stack trace, OOM, etc.) will be in these log files. Check the log for the port mentioned in the error. The logging is set up in `megamek_gym/java_process.py`.
