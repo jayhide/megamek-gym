@@ -578,6 +578,136 @@ class PronePenaltyReward(RewardFunction):
         self._rl_owner = owner_id
 
 
+_2D6_HIT_PROB: dict[int, float] = {
+    2: 1.0, 3: 35 / 36, 4: 33 / 36, 5: 30 / 36, 6: 26 / 36,
+    7: 21 / 36, 8: 15 / 36, 9: 10 / 36, 10: 6 / 36, 11: 3 / 36, 12: 1 / 36,
+}
+
+
+def hit_probability(tn: int) -> float:
+    """Probability of rolling >= tn on 2d6."""
+    if tn <= 2:
+        return 1.0
+    if tn >= 13:
+        return 0.0
+    return _2D6_HIT_PROB.get(tn, 0.0)
+
+
+def _build_damage_lookup(
+    units: list[dict], owner_id: int,
+) -> dict[tuple[str, int], list[int]]:
+    """Build {(weapon_name, location): [damage, ...]} for a unit's weapons."""
+    for u in units:
+        if u.get("owner") == owner_id:
+            lookup: dict[tuple[str, int], list[int]] = {}
+            for w in u.get("weapons", []):
+                key = (w.get("name", ""), w.get("location", -1))
+                lookup.setdefault(key, []).append(w.get("damage", 0))
+            return lookup
+    return {}
+
+
+class ExpectedDamageReward(RewardFunction):
+    """Reward based on expected damage (P(hit) * weapon_damage) from firing report.
+
+    Uses the firing_report data (to-hit TNs for all weapons) to compute the
+    expected damage each side would deal, smoothing out dice variance. This
+    rewards positioning quality rather than stochastic hit/miss outcomes.
+
+    Hit-location agnostic: uses total weapon damage without per-location weighting.
+    """
+
+    def __init__(self, scale: float = 1.0, normalizer: float = 20.0):
+        self.scale = scale
+        self.normalizer = normalizer
+        self._rl_owner: int = -1
+
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+        if terminated and not curr_obs.get("units"):
+            return 0.0
+
+        firing_report = curr_obs.get("firing_report")
+        if not firing_report:
+            return 0.0
+
+        # Resolve keys for dual-bot mode
+        rl_ek, rl_wk, opp_ek, opp_wk = self._resolve_keys(firing_report)
+
+        units = curr_obs.get("units", [])
+
+        rl_expected = self._calc_expected_damage(
+            firing_report.get(rl_wk, []),
+            firing_report.get(rl_ek, {}),
+            units,
+        )
+        opp_expected = self._calc_expected_damage(
+            firing_report.get(opp_wk, []),
+            firing_report.get(opp_ek, {}),
+            units,
+        )
+
+        return self.scale * (rl_expected - opp_expected) / self.normalizer
+
+    def _resolve_keys(
+        self, firing_report: dict,
+    ) -> tuple[str, str, str, str]:
+        """Return (rl_entity_key, rl_weapons_key, opp_entity_key, opp_weapons_key)."""
+        rl_entity = firing_report.get("rl_entity")
+        fr_rl_owner = rl_entity.get("owner") if rl_entity else None
+        if fr_rl_owner is not None and fr_rl_owner != self._rl_owner:
+            return "opp_entity", "opp_weapons", "rl_entity", "rl_weapons"
+        return "rl_entity", "rl_weapons", "opp_entity", "opp_weapons"
+
+    def _calc_expected_damage(
+        self,
+        fr_weapons: list[dict],
+        fr_entity: dict,
+        units: list[dict],
+    ) -> float:
+        """Sum P(hit) * damage for all fireable weapons."""
+        if not fr_weapons or not fr_entity:
+            return 0.0
+
+        entity_owner = fr_entity.get("owner")
+        if entity_owner is None:
+            return 0.0
+
+        damage_lookup = _build_damage_lookup(units, entity_owner)
+        consumed: dict[tuple[str, int], int] = {}
+
+        total = 0.0
+        for fw in fr_weapons:
+            if not fw.get("can_fire", False) or fw.get("impossible", False):
+                continue
+
+            tn = fw.get("to_hit_value")
+            if tn is None:
+                continue
+
+            p_hit = hit_probability(tn)
+            if p_hit <= 0:
+                continue
+
+            key = (fw.get("weapon_name", ""), fw.get("location", -1))
+            damages = damage_lookup.get(key, [])
+            idx = consumed.get(key, 0)
+            if idx < len(damages):
+                damage = damages[idx]
+                consumed[key] = idx + 1
+            else:
+                damage = 0
+
+            total += p_hit * damage
+
+        return total
+
+    def reset(self) -> None:
+        self._rl_owner = -1
+
+    def set_rl_owner(self, owner_id: int) -> None:
+        self._rl_owner = owner_id
+
+
 class CompositeReward(RewardFunction):
     """Weighted sum of multiple reward functions."""
 
@@ -613,3 +743,20 @@ class CompositeReward(RewardFunction):
         for fn, _ in self.components:
             if hasattr(fn, "set_rl_owner"):
                 fn.set_rl_owner(owner_id)
+
+
+def build_composite_reward(config) -> CompositeReward:
+    """Build CompositeReward based on config.reward_mode."""
+    if getattr(config, "reward_mode", "actual") == "expected":
+        damage_component: RewardFunction = ExpectedDamageReward(normalizer=20.0)
+    else:
+        damage_component = DamageDeltaReward(normalizer=20.0)
+
+    return CompositeReward([
+        (damage_component, 1.0),
+        (LocationDestructionReward(), 1.0),
+        (RangeAdvantageReward(), 0.5),
+        (CoverReward(), 0.05),
+        (PronePenaltyReward(), 0.5),
+        (WinLossReward(), 1.0),
+    ])

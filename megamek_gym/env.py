@@ -28,7 +28,7 @@ from megamek_gym.observation import (
     flatten_observation_spatial,
     identify_rl_owner,
 )
-from megamek_gym.reward import CompositeReward, RewardFunction
+from megamek_gym.reward import CompositeReward, RewardFunction, build_composite_reward
 
 
 class MegaMekEnv(gymnasium.Env):
@@ -52,7 +52,7 @@ class MegaMekEnv(gymnasium.Env):
         super().__init__()
 
         self.config = config
-        self.reward_fn = reward_fn or CompositeReward()
+        self.reward_fn = reward_fn or build_composite_reward(config)
         self._hierarchical = config.action_space_type == "hierarchical"
         self._use_cnn = config.use_cnn
 

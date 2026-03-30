@@ -79,6 +79,9 @@ class MegaMekConfig:
     max_destinations: int = 100        # cap for destination list in hierarchical mode
     use_cnn: bool = False              # enable multi-channel CNN board encoding
     cnn_embed_dim: int = 64            # CNN spatial embedding output dimension
+    randomize_start: bool = False      # randomize deployment hex within starting zone each game
+    swap_start_sides: bool = False     # randomly swap which side (N/S) RL and opponent start on
+    reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
 
     def __post_init__(self):
         # YAML deserializes [x, y] as list; convert to tuple
