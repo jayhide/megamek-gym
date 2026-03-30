@@ -1,0 +1,9 @@
+runs:
+  - name: "cnn-random-deploy"
+    config: configs/cnn_random_deploy.yaml
+  - name: "cnn-swap-sides"
+    config: configs/cnn_swap_sides.yaml
+  - name: "cnn-random-deploy-expected"
+    config: configs/cnn_random_deploy_expected.yaml
+  - name: "cnn-swap-sides-expected"
+    config: configs/cnn_swap_sides_expected.yaml

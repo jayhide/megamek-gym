@@ -97,19 +97,31 @@ class Game:
             self._board_hexes = self.board.to_obs_hexes()
         return self._board_hexes
 
-    def reset(self, seed: int | None = None) -> dict:
-        """Reset the game to initial state. Returns the first observation."""
+    def reset(self, seed: int | None = None,
+              rl_start: tuple[int, int] | None = None,
+              opp_start: tuple[int, int] | None = None) -> dict:
+        """Reset the game to initial state. Returns the first observation.
+
+        Args:
+            seed: Optional RNG seed.
+            rl_start: Override RL starting position for this game.
+            opp_start: Override opponent starting position for this game.
+        """
         if seed is not None:
             self.rng = random.Random(seed)
 
         self.rl_unit.reset_state()
         self.opp_unit.reset_state()
 
+        # Use overrides if provided, else fall back to construction-time defaults
+        rl_pos = rl_start or self._rl_start
+        opp_pos = opp_start or self._opp_start
+
         # Deploy units facing each other (matching Java's Coords.direction())
-        rl_facing = round(hex_bearing(*self._rl_start, *self._opp_start) / 60) % 6
-        opp_facing = round(hex_bearing(*self._opp_start, *self._rl_start) / 60) % 6
-        self.rl_unit.deploy(self._rl_start[0], self._rl_start[1], rl_facing)
-        self.opp_unit.deploy(self._opp_start[0], self._opp_start[1], opp_facing)
+        rl_facing = round(hex_bearing(*rl_pos, *opp_pos) / 60) % 6
+        opp_facing = round(hex_bearing(*opp_pos, *rl_pos) / 60) % 6
+        self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
+        self.opp_unit.deploy(opp_pos[0], opp_pos[1], opp_facing)
 
         self.round = 1
         self.terminated = False

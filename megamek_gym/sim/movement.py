@@ -862,5 +862,5 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
 def _stand_still_moves(unit: Unit) -> list[dict]:
     return [
         {"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 0,
-         "hexes_moved": 0, "success_probability": 1.0, "path": ()}
+         "hexes_moved": 0, "success_probability": 1.0, "path": (), "index": 0}
     ]

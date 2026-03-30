@@ -6,6 +6,8 @@ action spaces, same reward computation.
 
 from __future__ import annotations
 
+import random as _random
+
 import gymnasium
 import numpy as np
 
@@ -82,6 +84,23 @@ class MegaMekSimEnv(gymnasium.Env):
                 max_rounds=max_game_rounds,
             )
 
+        # Random deployment settings
+        self._randomize_start = config.randomize_start if config is not None else False
+        self._swap_start_sides = config.swap_start_sides if config is not None else False
+        self._deploy_rng = _random.Random()
+        if self._randomize_start:
+            from megamek_gym.sim.board import BOARD, Terrain
+            zone_depth = 3  # rows from each edge
+            self._north_zone = [
+                (x, y) for x in range(self.board_width) for y in range(zone_depth)
+                if BOARD.get(x, y).terrain != Terrain.WATER
+            ]
+            self._south_zone = [
+                (x, y) for x in range(self.board_width)
+                for y in range(self.board_height - zone_depth, self.board_height)
+                if BOARD.get(x, y).terrain != Terrain.WATER
+            ]
+
         # Spatial CNN mode
         self._use_cnn = config.use_cnn if config is not None else False
 
@@ -123,8 +142,19 @@ class MegaMekSimEnv(gymnasium.Env):
         super().reset(seed=seed)
         if seed is not None:
             self._game.rng.seed(seed)
+            self._deploy_rng.seed(seed)
 
-        obs_dict = self._game.reset(seed=seed)
+        # Pick random deployment positions if enabled
+        rl_start = None
+        opp_start = None
+        if self._randomize_start:
+            north, south = self._north_zone, self._south_zone
+            if self._swap_start_sides and self._deploy_rng.random() < 0.5:
+                north, south = south, north
+            rl_start = self._deploy_rng.choice(north)
+            opp_start = self._deploy_rng.choice(south)
+
+        obs_dict = self._game.reset(seed=seed, rl_start=rl_start, opp_start=opp_start)
         self._last_raw_obs = obs_dict
 
         self._rl_owner = identify_rl_owner(
