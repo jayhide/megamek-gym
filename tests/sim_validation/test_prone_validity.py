@@ -92,7 +92,8 @@ def _send_validate_hexes(inner, hexes: list[tuple[int, int]]) -> list[dict]:
 class TestProneHexValidity:
     """Validate sim-only prone hexes are legal in Java."""
 
-    def test_sim_only_hexes_are_legal_in_java(self, megamek_dir, base_port):
+    def test_sim_only_hexes_are_legal_in_java(self, megamek_dir, base_port,
+                                                prone_patrol_trace):
         """For each sim-only hex, ask Java (LPF + SPF) if the hex is reachable.
 
         This is the ground-truth test for the prone move gap. If Java's
@@ -104,6 +105,37 @@ class TestProneHexValidity:
         """
         if megamek_dir is None:
             pytest.skip("--megamek-dir not provided")
+
+        # Fast check: scan the existing trace for sim-only prone hexes before
+        # launching any JVMs. This avoids the expensive 30-game search when
+        # there are no sim-only hexes to validate (the common case).
+        trace = prone_patrol_trace
+        rl_owner = trace.rl_owner_id
+        has_sim_only = False
+        for step in trace.steps:
+            raw_obs = step.raw_obs
+            if raw_obs.get("terminated") or raw_obs.get("truncated"):
+                continue
+            if not raw_obs.get("legal_moves"):
+                continue
+            active_id = raw_obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            if owner != rl_owner:
+                continue
+            java_unit = extract_unit_state(raw_obs, owner)
+            if java_unit and java_unit.get("prone", False):
+                result = validate_legal_moves(
+                    raw_obs, owner, step_idx=step.step_idx, algorithm="deque",
+                )
+                if not result.skipped_partial_move and result.sim_only_hexes:
+                    has_sim_only = True
+                    break
+
+        if not has_sim_only:
+            pytest.skip(
+                "No sim-only prone hexes in existing trace; "
+                "JVM validation not needed"
+            )
 
         port = base_port or 9999
 

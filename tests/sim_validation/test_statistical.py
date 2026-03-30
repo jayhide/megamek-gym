@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import random
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from megamek_gym.sim.game import Game
@@ -92,56 +92,65 @@ def run_sim_games(n_games: int, seed: int = 42,
 
 
 def run_java_games(trace_collector_fn, n_games: int,
-                   megamek_dir: str, base_port: int = 9999) -> list[GameStats]:
-    """Run N games via Java and extract the same statistics.
+                   megamek_dir: str, base_port: int = 9999,
+                   max_workers: int = 5) -> list[GameStats]:
+    """Run N games via Java and extract the same statistics (parallelized).
 
     Args:
         trace_collector_fn: The collect_game_trace function.
         n_games: Number of games to run.
         megamek_dir: Path to MegaMek.
-        base_port: Starting port.
+        base_port: Starting port (each game gets base_port + i).
+        max_workers: Max concurrent JVM processes.
 
     Returns:
         List of GameStats from Java games.
     """
     from tests.sim_validation.collector import random_action_fn
-    results = []
 
-    for i in range(n_games):
+    def _run_one(port: int) -> GameStats | None:
         trace = trace_collector_fn(
             megamek_dir=megamek_dir,
-            port=base_port,
+            port=port,
             max_rounds=40,
             action_fn=random_action_fn,
         )
 
         if not trace.steps:
-            continue
+            return None
 
         last_obs = trace.steps[-1].raw_obs
         outcome = last_obs.get("game_outcome", "DRAW")
         game_round = last_obs.get("round", 0)
 
-        # Count legal moves per step
         move_counts = []
         for step in trace.steps:
             moves = step.raw_obs.get("legal_moves", [])
             if moves:
                 move_counts.append(len(moves))
 
-        # Compute damage from first vs last observation
         first_obs = trace.steps[0].raw_obs
         rl_damage = _compute_obs_damage(first_obs, last_obs, trace.rl_owner_id)
         opp_damage = _compute_obs_damage(first_obs, last_obs, 1 - trace.rl_owner_id)
 
-        stats = GameStats(
+        return GameStats(
             rounds=game_round,
             outcome=outcome,
             total_rl_damage_taken=rl_damage,
             total_opp_damage_taken=opp_damage,
             avg_legal_moves=sum(move_counts) / len(move_counts) if move_counts else 0,
         )
-        results.append(stats)
+
+    results = []
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = {
+            pool.submit(_run_one, base_port + i): i
+            for i in range(n_games)
+        }
+        for future in as_completed(futures):
+            stats = future.result()
+            if stats is not None:
+                results.append(stats)
 
     return results
 
