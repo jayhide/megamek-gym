@@ -919,8 +919,8 @@ class TestHierarchicalObservation:
             assert best_rq == pytest.approx(expected_max), \
                 f"Dest {dest_idx}: best_rl_rq={best_rq} != max(facing_rqs)={expected_max}"
 
-    def test_facing_features_single_value(self):
-        """Each facing slot has exactly FACING_FEATURES=1 value (rl_range_quality only)."""
+    def test_facing_features_values(self):
+        """Each facing slot has FACING_FEATURES=2 values (rl_range_quality + bearing_cosine)."""
         obs = self._make_hierarchical_obs()
         hier = flatten_observation_hierarchical(
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
@@ -929,12 +929,44 @@ class TestHierarchicalObservation:
         facing_offset = (BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
                          + self.MAX_DEST * DEST_FEATURES)
 
-        assert FACING_FEATURES == 1, "This test assumes FACING_FEATURES == 1"
+        assert FACING_FEATURES == 2
 
-        # Dest 0 (stand-still, facing 2 only): facing 2 slot has 1 value
+        # Dest 0 (stand-still, facing 2 only): facing 2 slot has 2 values
         f_base_valid = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
-        # Just verify the slot exists and is finite
+        # Index 0: rl_range_quality (normalized [0, 1])
         assert np.isfinite(hier[f_base_valid])
+        assert 0.0 <= hier[f_base_valid] <= 1.0
+        # Index 1: bearing_cosine (in [-1, 1])
+        assert np.isfinite(hier[f_base_valid + 1])
+        assert -1.0 <= hier[f_base_valid + 1] <= 1.0
+
+    def test_bearing_cosine_correctness(self):
+        """Bearing cosine values match expected cos(facing_angle - bearing_to_enemy)."""
+        import math
+        from megamek_gym.reward import hex_bearing
+
+        obs = self._make_hierarchical_obs()
+        hier = flatten_observation_hierarchical(
+            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
+            legal_moves=obs["legal_moves"],
+        )
+        facing_offset = (BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+                         + self.MAX_DEST * DEST_FEATURES)
+
+        # Dest 0: stand-still at (5,7), enemy at (10,12)
+        bearing = hex_bearing(5, 7, 10, 12)
+        # Only facing 2 is valid for dest 0
+        f_base = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
+        expected = math.cos(math.radians(2 * 60.0 - bearing))
+        assert hier[f_base + 1] == pytest.approx(expected, abs=1e-6)
+
+        # Dest 1: walk to (6,8), facings 0 and 1 valid
+        bearing_d1 = hex_bearing(6, 8, 10, 12)
+        for facing in (0, 1):
+            f_base = facing_offset + 1 * 6 * FACING_FEATURES + facing * FACING_FEATURES
+            expected = math.cos(math.radians(facing * 60.0 - bearing_d1))
+            assert hier[f_base + 1] == pytest.approx(expected, abs=1e-6), \
+                f"Dest 1 facing {facing}: bearing_cosine mismatch"
 
     def test_facing_head_receives_correct_facing_features(self):
         """The agent's facing head can gather per-facing features for the selected dest."""

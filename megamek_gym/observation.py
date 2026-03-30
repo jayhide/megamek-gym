@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
-from megamek_gym.reward import cover_value, hex_distance, range_quality
+from megamek_gym.reward import cover_value, hex_bearing, hex_distance, range_quality
 
 
 def _norm_rq(rq: float) -> float:
@@ -21,7 +23,7 @@ BOARD_HEIGHT = 17
 BOARD_SIZE = BOARD_WIDTH * BOARD_HEIGHT if INCLUDE_BOARD_ELEVATION else 0
 UNIT_FEATURES = 60
 DEST_FEATURES = 9 # Multi-Discrete Mode
-FACING_FEATURES = 1 # Multi-Discrete Mode
+FACING_FEATURES = 2 # Multi-Discrete Mode: rl_range_quality + bearing_cosine
 GLOBAL_FEATURES = 1  # rl_moves_first
 TACTICAL_FEATURES = 6  # hex_distance, rl_range_quality, enemy_range_quality, has_los, relative_elev, round
 MOVE_FEATURE_NAMES = [
@@ -466,7 +468,10 @@ def _flatten_dest_features(
                 unit_facing=enemy_facing,
             ))
 
-        # --- Per-facing features (6 facings × 1: rl_range_quality only) ---
+        # --- Per-facing features (6 facings × 2: rl_range_quality + bearing_cosine) ---
+        # Compute bearing once per destination (shared across facings)
+        bearing_to_enemy = hex_bearing(dest_x, dest_y, ex, ey) if has_enemy else 0.0
+
         for facing, move_idx in dest["facing_options"].items():
             f_base = facing_offset + i * 6 * FACING_FEATURES + facing * FACING_FEATURES
 
@@ -481,6 +486,10 @@ def _flatten_dest_features(
                 buf[f_base] = _norm_rq(rl_rq)
                 if rl_rq > best_rl_rq:
                     best_rl_rq = rl_rq
+
+                # Bearing cosine: 1.0 = pointing at enemy, -1.0 = pointing away
+                facing_deg = facing * 60.0  # 0=N(0°), 1=NE(60°), ..., 5=NW(300°)
+                buf[f_base + 1] = math.cos(math.radians(facing_deg - bearing_to_enemy))
 
         # Best RL range quality across all available facings
         buf[base + 8] = _norm_rq(best_rl_rq)
