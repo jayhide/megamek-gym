@@ -27,10 +27,9 @@ megamek-gym = "megamek_gym.pytest_plugin"
 
 [tool.pytest.ini_options]
 markers = [
-    "integration: smoke tests requiring a live JVM (deselected by default)",
-    "validation: sim-vs-Java cross-validation requiring a live JVM (deselected by default)",
+    "integration: smoke tests requiring a live JVM",
+    "validation: sim-vs-Java cross-validation requiring a live JVM",
 ]
-addopts = "-m 'not integration and not validation'"
 
 [build-system]
 requires = ["poetry-core"]

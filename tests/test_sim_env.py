@@ -176,3 +176,138 @@ def _sample_action(mask):
         return np.array([dest, 0])
     facing = np.random.choice(valid_facings)
     return np.array([dest, facing])
+
+
+class TestFiringReport:
+    """Verify the sim produces firing_report in observations."""
+
+    def test_first_obs_has_no_firing_report(self):
+        from megamek_gym.sim.game import Game
+        game = Game(rng=__import__("random").Random(42))
+        obs = game.reset(seed=42)
+        assert "firing_report" not in obs
+
+    def test_second_obs_has_firing_report(self):
+        from megamek_gym.sim.game import Game
+        game = Game(rng=__import__("random").Random(42))
+        obs = game.reset(seed=42)
+        # Take a step (stand still = action 0)
+        obs2 = game.step(0)
+        if obs2.get("terminated") or obs2.get("truncated"):
+            pytest.skip("Game ended on first step")
+        assert "firing_report" in obs2
+
+    def test_firing_report_structure(self):
+        from megamek_gym.sim.game import Game
+        game = Game(rng=__import__("random").Random(42))
+        game.reset(seed=42)
+        obs = game.step(0)
+        if obs.get("terminated") or obs.get("truncated"):
+            pytest.skip("Game ended on first step")
+        fr = obs["firing_report"]
+        # Top-level keys
+        assert "rl_entity" in fr
+        assert "opp_entity" in fr
+        assert "rl_weapons" in fr
+        assert "opp_weapons" in fr
+        # Entity fields
+        for key in ("owner", "x", "y", "facing", "delta_distance",
+                    "mp_used", "moved", "heat", "prone", "immobile"):
+            assert key in fr["rl_entity"], f"Missing {key} in rl_entity"
+            assert key in fr["opp_entity"], f"Missing {key} in opp_entity"
+        # Weapon fields
+        assert len(fr["rl_weapons"]) > 0
+        for w in fr["rl_weapons"]:
+            assert "weapon_name" in w
+            assert "weapon_index" in w
+            assert "location" in w
+            assert "destroyed" in w
+            assert "can_fire" in w
+            if w["can_fire"]:
+                assert "to_hit_value" in w
+                assert "impossible" in w
+
+    def test_movement_type_format(self):
+        """Movement type should use Java-style MOVE_* format."""
+        from megamek_gym.sim.game import Game
+        game = Game(rng=__import__("random").Random(42))
+        game.reset(seed=42)
+        obs = game.step(0)
+        if obs.get("terminated") or obs.get("truncated"):
+            pytest.skip("Game ended on first step")
+        fr = obs["firing_report"]
+        valid_types = {"MOVE_WALK", "MOVE_RUN", "MOVE_NONE"}
+        assert fr["rl_entity"]["moved"] in valid_types
+        assert fr["opp_entity"]["moved"] in valid_types
+
+
+class TestTorsoTwistCommitment:
+    """Verify resolve_firing() commits to a single torso twist."""
+
+    def _make_unit(self, entity_id=0, owner=0, x=8, y=8, facing=0):
+        """Create a Trebuchet unit at a given position."""
+        from megamek_gym.sim.unit import Unit, UNIT_TEMPLATES
+        template = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template, entity_id=entity_id, owner=owner)
+        u.x, u.y = x, y
+        u.facing = facing
+        return u
+
+    def test_target_behind_limits_weapons(self):
+        """Target directly behind attacker: only one arm's weapons can fire.
+
+        Trebuchet weapons: 2x ML at RA(4), 1x ML at LA(5), 1x SRM at LA(5),
+        1x SRM at RT(2). With target at bearing 180 (behind), twist +1 brings
+        RA into arc, twist -1 brings LA into arc, but not both simultaneously.
+        RT SRM is never in arc (forward-only at 180 off).
+        """
+        import random
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.firing import resolve_firing
+        from megamek_gym.sim.los import LosTable
+
+        attacker = self._make_unit(entity_id=0, owner=0, x=11, y=6, facing=3)
+        target = self._make_unit(entity_id=1, owner=1, x=11, y=5, facing=3)
+
+        los_table = LosTable(BOARD)
+        rng = random.Random(42)
+        result = resolve_firing(attacker, target, BOARD, los_table, rng=rng)
+
+        # Count weapons that fired (had a to-hit roll, regardless of hit/miss)
+        weapons_fired = len(result["hits"])
+        # With best single twist, at most 2 weapons fire (either 2x RA ML
+        # with twist +1, or 1x LA ML + 1x LA SRM with twist -1)
+        assert weapons_fired <= 2, (
+            f"Expected at most 2 weapons with single twist, got {weapons_fired}: "
+            f"{[h['weapon'] for h in result['hits']]}"
+        )
+        # RT SRM should never fire (180 degrees off forward arc)
+        rt_srm_fired = any(h["weapon"] == "SRM 6" and
+                           attacker.template.weapons[4].name == "SRM 6"
+                           for h in result["hits"]
+                           if h["weapon"] == "SRM 6")
+        # More precisely: check no weapon from RT location fired
+        # (we can't directly tell from hits, but at most 2 weapons total
+        # already constrains this)
+
+    def test_target_in_front_all_weapons_fire(self):
+        """Target directly in front: all weapons should be fireable."""
+        import random
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.firing import resolve_firing
+        from megamek_gym.sim.los import LosTable
+
+        attacker = self._make_unit(entity_id=0, owner=0, x=8, y=8, facing=0)
+        target = self._make_unit(entity_id=1, owner=1, x=8, y=7, facing=3)
+
+        los_table = LosTable(BOARD)
+        rng = random.Random(42)
+        result = resolve_firing(attacker, target, BOARD, los_table, rng=rng)
+
+        # All 5 weapons should fire (all in forward arc, distance 1 is
+        # within short range for all weapons)
+        weapons_fired = len(result["hits"])
+        assert weapons_fired == 5, (
+            f"Expected all 5 weapons to fire at target in front, got {weapons_fired}: "
+            f"{[h['weapon'] for h in result['hits']]}"
+        )

@@ -45,10 +45,17 @@ def target_movement_modifier(hexes_moved: int) -> int:
 
 
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
-                   board: Board, los_table: LosTable) -> int | None:
+                   board: Board, los_table: LosTable,
+                   twisted_facing: int | None = None) -> int | None:
     """Compute the to-hit target number (2d6 >=).
 
     Returns None if the shot is impossible.
+
+    Args:
+        twisted_facing: If provided, use this as the committed torso twist
+            facing (with max_twist=0) for upper-body weapons. Leg weapons
+            always use attacker.facing. If None, each weapon independently
+            tries all possible twists (backward-compatible default).
     """
     if attacker.destroyed or target.destroyed:
         return None
@@ -70,8 +77,16 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
 
     # Firing arc check (with torso twist)
     bearing = hex_bearing(attacker.x, attacker.y, target.x, target.y)
-    if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing):
-        return None
+    if twisted_facing is not None:
+        # Committed twist: leg weapons use primary facing, others use twist
+        arc_facing = (attacker.facing if weapon.location in (Location.RL, Location.LL)
+                      else twisted_facing)
+        if not in_firing_arc_with_twist(arc_facing, int(weapon.location), bearing,
+                                         max_twist=0):
+            return None
+    else:
+        if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing):
+            return None
 
     # Base to-hit
     tn = attacker.template.gunnery  # Base gunnery (4)
@@ -197,7 +212,10 @@ def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int]) ->
         count = 0
         for wi in weapon_indices:
             w = attacker.template.weapons[wi]
-            if in_firing_arc_with_twist(twisted_facing, int(w.location), bearing,
+            # Leg weapons use primary facing (don't twist with torso)
+            check_facing = (attacker.facing if w.location in (Location.RL, Location.LL)
+                            else twisted_facing)
+            if in_firing_arc_with_twist(check_facing, int(w.location), bearing,
                                          max_twist=0):
                 count += 1
         if count > best_count:
@@ -240,13 +258,18 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
             continue
         fireable.append(i)
 
+    # Commit to a single torso twist for the entire firing phase
+    twist = _find_best_twist(attacker, target, fireable)
+    committed_facing = (attacker.facing + twist) % 6
+
     # Prone arm restriction: biped can only fire arm weapons from one arm
     prone_arm_fired: Location | None = None
 
     for wi in fireable:
         w = attacker.template.weapons[wi]
 
-        tn = compute_to_hit(attacker, target, w, board, los_table)
+        tn = compute_to_hit(attacker, target, w, board, los_table,
+                            twisted_facing=committed_facing)
         if tn is None:
             continue
 

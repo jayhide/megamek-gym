@@ -11,11 +11,11 @@ from __future__ import annotations
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "integration: smoke tests requiring a live JVM (deselected by default)",
+        "integration: smoke tests requiring a live JVM",
     )
     config.addinivalue_line(
         "markers",
-        "validation: sim-vs-Java cross-validation requiring a live JVM (deselected by default)",
+        "validation: sim-vs-Java cross-validation requiring a live JVM",
     )
 
 
