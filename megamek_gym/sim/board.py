@@ -18,14 +18,17 @@ class Terrain(IntEnum):
     CLEAR = 0
     LIGHT_WOODS = 1
     HEAVY_WOODS = 2
-    WATER = 3       # Impassable for ground mechs
+    WATER = 3       # Passable with depth-dependent MP cost
     ROUGH = 4       # +1 MP to enter
 
 
 class HexData(NamedTuple):
     elevation: int
     terrain: Terrain
-    depth: int = 0  # Water depth (0 for non-water hexes)
+    depth: int = 0        # Water depth (0 for non-water hexes)
+    bridge_cf: int = 0    # Bridge construction factor (0 = no bridge)
+    bridge_elev: int = 0  # Bridge elevation above ground
+    bridge_exits: int = 0  # 6-bit exit bitmask (directions bridge connects)
 
 
 # Default dimensions (Woodland 16x17) — kept for backward compat
@@ -55,6 +58,32 @@ def _parse_water_depth(terrain_str: str) -> int:
     return int(m.group(1)) if m else 1
 
 
+def _parse_bridge(terrain_str: str) -> tuple[int, int, int]:
+    """Extract bridge CF, elevation, and exits from terrain string.
+
+    Returns (bridge_cf, bridge_elev, bridge_exits). All 0 if no bridge.
+    Board file format: "bridge:LEVEL:EXITS;bridge_cf:CF;bridge_elev:ELEV"
+    """
+    if "bridge:" not in terrain_str:
+        return 0, 0, 0
+    # Parse exits from "bridge:LEVEL:EXITS" (exits is a 6-bit bitmask)
+    exits = 0
+    m = re.search(r"bridge:\d+:(\d+)", terrain_str)
+    if m:
+        exits = int(m.group(1))
+    # Parse CF from "bridge_cf:N"
+    cf = 0
+    m = re.search(r"bridge_cf:(\d+)", terrain_str)
+    if m:
+        cf = int(m.group(1))
+    # Parse elevation from "bridge_elev:N"
+    elev = 0
+    m = re.search(r"bridge_elev:(\d+)", terrain_str)
+    if m:
+        elev = int(m.group(1))
+    return cf, elev, exits
+
+
 def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
     """Parse hex data from embedded board string (XXYY elevation "terrain")."""
     hexes: dict[tuple[int, int], HexData] = {}
@@ -65,8 +94,10 @@ def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
         terrain_str = parts[2] if len(parts) > 2 else ""
         col = int(hex_id[:2]) - 1  # 0-based x
         row = int(hex_id[2:]) - 1  # 0-based y
+        b_cf, b_elev, b_exits = _parse_bridge(terrain_str)
         hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
-                                    _parse_water_depth(terrain_str))
+                                    _parse_water_depth(terrain_str),
+                                    b_cf, b_elev, b_exits)
     return hexes
 
 
@@ -118,26 +149,30 @@ def _build_neighbor_table(width: int, height: int) -> list[list[list[tuple[int, 
 
 
 def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
-                 depth_to: int = 0) -> int:
+                 depth_to: int = 0, on_bridge: bool = False) -> int:
     """Total MP cost to enter a hex from an adjacent hex.
 
     Returns -1 if the hex is impassable (elevation change > 2).
     Water is passable: depth 1 = +1 MP extra, depth 2+ = +3 MP extra.
+    If on_bridge=True, the unit walks on the bridge surface (clear terrain cost,
+    using bridge elevation for elev diff).
     """
     if abs(elev_to - elev_from) > 2:
         return -1
     cost = 1  # Base
-    if terrain_to == Terrain.WATER:
-        if depth_to >= 2:
-            cost += 3  # Deep water
-        else:
-            cost += 1  # Shallow water (depth 1)
-    elif terrain_to == Terrain.LIGHT_WOODS:
-        cost += 1
-    elif terrain_to == Terrain.HEAVY_WOODS:
-        cost += 2
-    elif terrain_to == Terrain.ROUGH:
-        cost += 1
+    if not on_bridge:
+        if terrain_to == Terrain.WATER:
+            if depth_to >= 2:
+                cost += 3  # Deep water
+            else:
+                cost += 1  # Shallow water (depth 1)
+        elif terrain_to == Terrain.LIGHT_WOODS:
+            cost += 1
+        elif terrain_to == Terrain.HEAVY_WOODS:
+            cost += 2
+        elif terrain_to == Terrain.ROUGH:
+            cost += 1
+    # Bridge surface is like clear terrain — no extra terrain cost
     cost += abs(elev_to - elev_from)
     return cost
 
@@ -148,11 +183,17 @@ def _build_cost_tables(
     elev: list[list[int]],
     terr: list[list[int]],
     depth: list[list[int]],
+    bridge_cf: list[list[int]] | None = None,
+    bridge_elev: list[list[int]] | None = None,
+    bridge_exits: list[list[int]] | None = None,
 ) -> tuple[list, list]:
     """Build precomputed MP cost and elevation diff tables.
 
     mp_cost[x][y][d] = MP cost to enter neighbor in direction d (-1 = impassable, -2 = OOB)
     elev_diff[x][y][d] = abs(elevation diff) to neighbor in direction d (0 if OOB)
+
+    Bridge-aware: if dest hex has a bridge with an exit in the reverse direction,
+    treat it as passable clear terrain using bridge surface elevation.
     """
     mp_cost = [[[-2] * 6 for _ in range(height)] for _ in range(width)]
     elev_diff_t = [[[0] * 6 for _ in range(height)] for _ in range(width)]
@@ -162,9 +203,25 @@ def _build_cost_tables(
                 nx, ny = neighbor_table[x][y][d]
                 if nx < 0:
                     continue  # OOB stays -2
+                # Check if destination has a bridge accessible from this direction
+                on_bridge = False
+                eff_elev_to = elev[nx][ny]
+                if (bridge_cf is not None and bridge_cf[nx][ny] > 0):
+                    # Reverse direction: entering nx,ny from direction d means
+                    # the bridge exit at nx,ny must have bit (d+3)%6 set
+                    reverse_d = (d + 3) % 6
+                    if bridge_exits[nx][ny] & (1 << reverse_d):
+                        on_bridge = True
+                        eff_elev_to = elev[nx][ny] + bridge_elev[nx][ny]
+                # Also check if source hex has bridge and we're leaving via exit
+                eff_elev_from = elev[x][y]
+                if (bridge_cf is not None and bridge_cf[x][y] > 0
+                        and bridge_exits[x][y] & (1 << d)):
+                    eff_elev_from = elev[x][y] + bridge_elev[x][y]
                 mp_cost[x][y][d] = _hex_mp_cost(
-                    elev[x][y], elev[nx][ny], terr[nx][ny], depth[nx][ny])
-                elev_diff_t[x][y][d] = abs(elev[nx][ny] - elev[x][y])
+                    eff_elev_from, eff_elev_to, terr[nx][ny],
+                    depth[nx][ny], on_bridge=on_bridge)
+                elev_diff_t[x][y][d] = abs(eff_elev_to - eff_elev_from)
     return mp_cost, elev_diff_t
 
 
@@ -183,16 +240,23 @@ class Board:
         self._elev = [[0] * height for _ in range(width)]
         self._terr = [[int(Terrain.CLEAR)] * height for _ in range(width)]
         self._depth = [[0] * height for _ in range(width)]
+        self._bridge_cf = [[0] * height for _ in range(width)]
+        self._bridge_elev = [[0] * height for _ in range(width)]
+        self._bridge_exits = [[0] * height for _ in range(width)]
         for (x, y), hd in self._hexes.items():
             self._elev[x][y] = hd.elevation
             self._terr[x][y] = int(hd.terrain)
             self._depth[x][y] = hd.depth
+            self._bridge_cf[x][y] = hd.bridge_cf
+            self._bridge_elev[x][y] = hd.bridge_elev
+            self._bridge_exits[x][y] = hd.bridge_exits
 
         # Precomputed tables (formerly module-level globals)
         self.neighbor_table = _build_neighbor_table(width, height)
         self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
             width, height, self.neighbor_table, self._elev, self._terr,
-            self._depth,
+            self._depth, self._bridge_cf, self._bridge_elev,
+            self._bridge_exits,
         )
 
     @classmethod
@@ -230,8 +294,10 @@ class Board:
                     terrain_str = terrain_str.strip('"')
                     col = int(hex_id[:2]) - 1
                     row = int(hex_id[2:]) - 1
+                    b_cf, b_elev, b_exits = _parse_bridge(terrain_str)
                     hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
-                                                _parse_water_depth(terrain_str))
+                                                _parse_water_depth(terrain_str),
+                                                b_cf, b_elev, b_exits)
         if width == 0 or height == 0:
             raise ValueError(f"Board file {path} missing 'size W H' header")
         return cls(width, height, hexes)
@@ -268,6 +334,54 @@ class Board:
     def water_depth(self, x: int, y: int) -> int:
         """Water depth at this hex (0 for non-water)."""
         return self._depth[x][y]
+
+    def has_bridge(self, x: int, y: int) -> bool:
+        """Check if hex has an intact bridge."""
+        return self._bridge_cf[x][y] > 0
+
+    def bridge_cf(self, x: int, y: int) -> int:
+        return self._bridge_cf[x][y]
+
+    def bridge_elev(self, x: int, y: int) -> int:
+        return self._bridge_elev[x][y]
+
+    def bridge_exits(self, x: int, y: int) -> int:
+        return self._bridge_exits[x][y]
+
+    def collapse_bridge(self, x: int, y: int) -> None:
+        """Remove bridge from hex and rebuild cost tables for affected hexes."""
+        self._bridge_cf[x][y] = 0
+        self._bridge_elev[x][y] = 0
+        self._bridge_exits[x][y] = 0
+        # Rebuild cost/elev_diff entries for this hex and its neighbors
+        self._rebuild_cost_entries(x, y)
+        for d in range(6):
+            nx, ny = self.neighbor_table[x][y][d]
+            if nx >= 0:
+                self._rebuild_cost_entries(nx, ny)
+
+    def _rebuild_cost_entries(self, x: int, y: int) -> None:
+        """Rebuild mp_cost_table and elev_diff_table for hex (x, y) in all directions."""
+        for d in range(6):
+            nx, ny = self.neighbor_table[x][y][d]
+            if nx < 0:
+                continue
+            # Check bridge at destination
+            on_bridge = False
+            eff_elev_to = self._elev[nx][ny]
+            if self._bridge_cf[nx][ny] > 0:
+                reverse_d = (d + 3) % 6
+                if self._bridge_exits[nx][ny] & (1 << reverse_d):
+                    on_bridge = True
+                    eff_elev_to = self._elev[nx][ny] + self._bridge_elev[nx][ny]
+            eff_elev_from = self._elev[x][y]
+            if (self._bridge_cf[x][y] > 0
+                    and self._bridge_exits[x][y] & (1 << d)):
+                eff_elev_from = self._elev[x][y] + self._bridge_elev[x][y]
+            self.mp_cost_table[x][y][d] = _hex_mp_cost(
+                eff_elev_from, eff_elev_to, self._terr[nx][ny],
+                self._depth[nx][ny], on_bridge=on_bridge)
+            self.elev_diff_table[x][y][d] = abs(eff_elev_to - eff_elev_from)
 
     def movement_cost(self, x: int, y: int) -> int:
         """Extra MP cost for terrain in this hex (added to base cost of 1)."""
@@ -310,6 +424,9 @@ class Board:
                 }
                 if h.depth > 0:
                     hex_dict["depth"] = h.depth
+                if self._bridge_cf[x][y] > 0:
+                    hex_dict["bridge"] = True
+                    hex_dict["bridge_cf"] = self._bridge_cf[x][y]
                 result.append(hex_dict)
         return result
 

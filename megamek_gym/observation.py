@@ -34,12 +34,12 @@ MOVE_FEATURE_NAMES = [
 MOVE_FEATURES = len(MOVE_FEATURE_NAMES)
 OBS_SIZE = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 121 (without move features)
 
-# Multi-channel CNN board encoding (15 channels over H×W grid)
-# Static terrain: elevation, woods, rough
+# Multi-channel CNN board encoding (17 channels over H×W grid)
+# Static terrain: elevation, woods, rough, water depth, bridge
 # Dynamic unit: self_location, enemy_location, self_facing, enemy_facing
 # Per-destination: reachable, mp_used, dist_to_enemy, elev_advantage, has_los,
 #                  enemy_rq, best_rl_rq, terrain_cover
-BOARD_CHANNELS = 16
+BOARD_CHANNELS = 17
 
 
 def _board_block_size(board_width: int, board_height: int) -> int:
@@ -544,6 +544,7 @@ def _encode_board_channels(
       12: enemy range quality (normalized)
       13: best RL range quality across facings (normalized)
       14: terrain cover / 2.0
+      16: bridge presence (1.0 at intact bridge hexes)
     """
     hw = board_height * board_width
 
@@ -567,6 +568,9 @@ def _encode_board_channels(
             if "Water" in terrain:
                 depth = h.get("depth", 1)
                 buf[offset + 15 * hw + idx] = depth / 3.0
+            # Ch 16: bridge presence
+            if h.get("bridge"):
+                buf[offset + 16 * hw + idx] = 1.0
 
     # Ch 3: self location
     if rl_unit is not None:

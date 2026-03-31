@@ -421,8 +421,13 @@ class Game:
             return None  # No hexes traversed, no PSR possible
 
         # Check if any PSR is needed (quick exit for safe paths)
+        # But still walk path if any hex has a bridge (collapse check needed)
         if move.get("success_probability", 1.0) >= 1.0:
-            return None
+            has_bridge_on_path = any(
+                self.board.has_bridge(hx, hy) for hx, hy in path
+            )
+            if not has_bridge_on_path:
+                return None
 
         start_x, start_y = unit.x, unit.y
         prev_x, prev_y = start_x, start_y
@@ -448,6 +453,25 @@ class Game:
             cost = mc_table[prev_x][prev_y][step_dir]
             if cost > 0:
                 mp_spent += cost
+
+            # Bridge collapse check: if unit is too heavy for bridge, it collapses
+            if (self.board.has_bridge(hx, hy)
+                    and unit.template.tonnage > self.board.bridge_cf(hx, hy)):
+                bridge_elev = self.board.bridge_elev(hx, hy)
+                self.board.collapse_bridge(hx, hy)
+                self._board_hexes = None  # Invalidate observation cache
+
+                # Unit falls from bridge surface to ground level
+                elev_from = self.board.elevation(hx, hy) + bridge_elev
+                elev_to = self.board.elevation(hx, hy)
+                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
+                fall_info["mp_at_fall"] = mp_spent
+                fall_info["bridge_collapse"] = True
+                fall_info["stood_up"] = False
+                fall_info["recovery_dest"] = (hx, hy)
+                fall_info["mp_spent"] = mp_spent
+                fall_info["hexes_moved"] = 0
+                return fall_info
 
             elev_diff = ed_table[prev_x][prev_y][step_dir]
             psr_needed = False

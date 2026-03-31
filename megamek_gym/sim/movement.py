@@ -204,6 +204,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
                 free_turns: bool = False,
                 start_facings: list[int] | None = None,
                 blocked_hex: tuple[int, int] | None = None,
+                unit_tonnage: int = 0,
                 ) -> tuple[dict, dict]:
     """Run facing-aware BFS to find reachable (x, y, facing) states.
 
@@ -304,6 +305,11 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
 
         # Can't enter enemy-occupied hex (MoveStep.java:3396-3401)
         if blocked_hex is not None and (nx, ny) == blocked_hex:
+            continue
+
+        # Can't enter bridge that would collapse under unit weight
+        if (unit_tonnage > 0 and board._bridge_cf[nx][ny] > 0
+                and unit_tonnage > board._bridge_cf[nx][ny]):
             continue
 
         cost = board.mp_cost_table[cx][cy][cf]
@@ -408,6 +414,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                       start_facings: list[int] | None = None,
                       blocked_hex: tuple[int, int] | None = None,
                       has_just_stood: bool = False,
+                      unit_tonnage: int = 0,
                       ) -> tuple[dict, dict]:
     """Deque-relaxation pathfinder matching Java's LongestPathFinder.
 
@@ -553,6 +560,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         if nx >= 0:
             if blocked_hex is not None and (nx, ny) == blocked_hex:
                 pass  # skip — can't enter enemy-occupied hex (MoveStep:3396)
+            elif (unit_tonnage > 0 and board._bridge_cf[nx][ny] > 0
+                  and unit_tonnage > board._bridge_cf[nx][ny]):
+                pass  # skip — bridge would collapse under unit weight
             elif backward and board.elev_diff_table[cx][cy][move_dir] != 0:
                 pass  # skip — backward movement impossible across elevation change
             else:
@@ -641,16 +651,19 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     if walk_mp <= 0:
         return _stand_still_moves(unit)
 
+    tonnage = unit.template.tonnage
     if algorithm == "deque":
         fwd_w, fwd_r = _facing_bfs_deque(
             board, unit.x, unit.y, unit.facing,
             walk_mp, pathfinder_run_mp, unit.template.piloting,
             backward=False, blocked_hex=enemy_xy,
+            unit_tonnage=tonnage,
         )
         bwd_w, bwd_r = _facing_bfs_deque(
             board, unit.x, unit.y, unit.facing,
             walk_mp, pathfinder_run_mp, unit.template.piloting,
             backward=True, blocked_hex=enemy_xy,
+            unit_tonnage=tonnage,
         )
         if sprint_mp is not None:
             fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
@@ -665,6 +678,7 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
         board, unit.x, unit.y, unit.facing,
         walk_mp, pathfinder_run_mp, unit.template.piloting,
         blocked_hex=enemy_xy,
+        unit_tonnage=tonnage,
     )
     if sprint_mp is not None:
         best_run, best_sprint = _partition_run_sprint(best_run, run_mp)
@@ -829,18 +843,21 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     # seeds all 6 facings (faster approximation, ~97% match).
     all_facings = list(range(6))
 
+    tonnage = unit.template.tonnage
     if algorithm == "deque":
         fwd_w, fwd_r = _facing_bfs_deque(
             board, unit.x, unit.y, unit.facing,
             remaining_walk, eff_run_mp, unit.template.piloting,
             free_turns=False, backward=False,
             blocked_hex=enemy_xy, has_just_stood=True,
+            unit_tonnage=tonnage,
         )
         bwd_w, bwd_r = _facing_bfs_deque(
             board, unit.x, unit.y, unit.facing,
             remaining_walk, eff_run_mp, unit.template.piloting,
             free_turns=False, backward=True,
             blocked_hex=enemy_xy, has_just_stood=True,
+            unit_tonnage=tonnage,
         )
         return _build_prone_moves_deque(
             unit, stand_cost, fwd_w, fwd_r, bwd_w, bwd_r, moves)
@@ -851,6 +868,7 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
         unit.template.piloting,
         free_turns=False, start_facings=all_facings,
         blocked_hex=enemy_xy,
+        unit_tonnage=tonnage,
     )
 
     all_keys = set(best_walk.keys()) | set(best_run.keys())
