@@ -15,6 +15,8 @@ off-board (ground units), movement mod (enemies visible + favorHigherTMM=0).
 
 from __future__ import annotations
 
+import math
+
 from megamek_gym.reward import hex_bearing, hex_distance, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.los import LosTable, compute_terrain_modifier
@@ -29,7 +31,6 @@ _QUICK_DAMAGE_DISCOUNT = 0.42  # Java's approximate average hit probability
 _UNMOVED_DAMAGE_DISCOUNT = 0.25  # Discount for unmoved enemy uncertainty
 _FACING_TOLERANCE = 1  # Java's DEFAULT_ALLOW_FACING_TOLERANCE
 _HERD_MENTALITY = 1.0  # Default index 5
-_KICK_DAMAGE = 10.0  # ceil(50 tons / 5) for TBT-5S
 _KICK_HIT_PROB = 30 / 36  # P(2d6 >= piloting_skill=5) = 0.833
 
 
@@ -80,15 +81,17 @@ def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
     return max(0, diff - _FACING_TOLERANCE)
 
 
-def _kick_damage() -> float:
-    """Kick damage for TBT-5S: ceil(50/5) = 10.
+def _kick_damage(unit_obs: dict | None = None) -> float:
+    """Kick damage = ceil(tonnage / 5).
 
     Java's calculateKickDamagePotential returns expectedDamageOnHit * probToHit.
     For a healthy pilot (piloting 5), kick TN=5, prob=0.72, so 10*0.72=7.2.
-    But from the debug logs, Java uses 10.0 for physical damage, suggesting
-    the full damage is used. We match the observed Java behavior.
+    But from the debug logs, Java uses the full damage. We match that.
     """
-    return _KICK_DAMAGE
+    tonnage = 50  # Default for backward compatibility
+    if unit_obs is not None:
+        tonnage = unit_obs.get("tonnage", 50)
+    return math.ceil(tonnage / 5)
 
 
 def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
@@ -116,6 +119,18 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
         long_range = w.get("long_range", 0)
         if dist > long_range:
             continue
+
+        # Variable-damage weapons: use range-appropriate damage
+        damage_short = w.get("damage_short", 0)
+        if damage_short > 0:
+            short_r = w.get("short_range", 0)
+            med_r = w.get("medium_range", 0)
+            if dist <= short_r:
+                damage = damage_short
+            elif dist <= med_r:
+                damage = w.get("damage_medium", 0)
+            else:
+                damage = w.get("damage_long", 0)
 
         # Cluster weapons: Java uses rackSize, not full effective damage
         # Our obs dict "damage" is rackSize * perMissileDmg (e.g. SRM-2 = 4)
@@ -233,6 +248,7 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
     facing = move["facing"]
     mp_used = move["mp_used"]
     success_prob = move.get("success_probability", 1.0)
+    is_sprint = move.get("is_sprint", False)
 
     ex = enemy_obs.get("x", -1)
     ey = enemy_obs.get("y", -1)
@@ -262,7 +278,7 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
 
         my_physical_damage = 0.0
         if dist_to_enemy <= 1:
-            my_physical_damage = _kick_damage()
+            my_physical_damage = _kick_damage(unit_obs)
 
         max_damage_done = my_firing_damage + my_physical_damage
 
@@ -274,7 +290,7 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
         # Enemy kick: Java adds calculateKickDamagePotential when adjacent
         # = kickDmg * probToHit. For piloting 5: P(2d6 >= 5) = 30/36 = 0.833.
         if dist_to_enemy <= 1:
-            expected_damage_taken += _kick_damage() * _KICK_HIT_PROB
+            expected_damage_taken += _kick_damage(enemy_obs) * _KICK_HIT_PROB
 
     else:
         # === evaluateUnmovedEnemy path ===
@@ -314,6 +330,10 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
 
         # Enemy damage: unconditional (no LOS check), uses closest-reachable range
         expected_damage_taken = _sum_weapon_damage(enemy_obs, approx_range) * discount
+
+    # Sprint: cannot fire or kick — own damage output is zero
+    if is_sprint:
+        max_damage_done = 0.0
 
     bravery_mod = success_prob * max_damage_done * _BRAVERY - expected_damage_taken
 

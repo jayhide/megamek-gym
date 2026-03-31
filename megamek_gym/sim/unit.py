@@ -45,12 +45,35 @@ class WeaponData(NamedTuple):
     long_range: int
     is_cluster: bool  # True for SRM/LRM
     cluster_size: int  # Number of missiles (6 for SRM-6)
+    # Variable-damage weapons (e.g. Snub-Nose PPC): if damage_short > 0,
+    # use range-dependent damage instead of flat damage field.
+    damage_short: int = 0
+    damage_medium: int = 0
+    damage_long: int = 0
+
+
+def weapon_damage_at_range(w: WeaponData, distance: int) -> int:
+    """Return weapon damage accounting for variable-damage weapons (e.g. SNPPC)."""
+    if w.damage_short > 0:
+        if distance <= w.short_range:
+            return w.damage_short
+        elif distance <= w.medium_range:
+            return w.damage_medium
+        return w.damage_long
+    return w.damage
 
 
 class AmmoBin(NamedTuple):
     weapon_name: str   # Which weapon type this feeds
     location: Location
     shots: int         # Starting ammo count
+
+
+class EquipmentData(NamedTuple):
+    """Non-weapon equipment mounted on a unit (for crit tracking)."""
+    name: str
+    location: Location
+    slots: int = 1  # Number of crit slots occupied
 
 
 class UnitTemplate(NamedTuple):
@@ -70,6 +93,17 @@ class UnitTemplate(NamedTuple):
     armor: dict[Location, tuple[int, int, int]]
     weapons: list[WeaponData]
     ammo: list[AmmoBin]
+    # AMS (Anti-Missile System) fields
+    has_ams: bool = False
+    ams_location: Location = Location.CT
+    # Small cockpit adds +1 to piloting rolls
+    cockpit_modifier: int = 0
+    # Which arms have lower arm actuators: (RA, LA)
+    has_lower_arm: tuple[bool, bool] = (True, True)
+    # Non-weapon equipment for crit tracking
+    equipment: list[EquipmentData] = []
+    # Heat sinks mounted in leg locations (for water cooling bonus)
+    leg_heat_sinks: int = 0
 
 
 # Trebuchet TBT-5S template
@@ -108,8 +142,55 @@ TBT_5S = UnitTemplate(
     ],
 )
 
+# Preta C-PRT-O Invictus (Prime) template
+# 45-ton Word of Blake Celestial OmniMech, Small Cockpit, Light Engine, Endo Steel
+PRETA_INVICTUS = UnitTemplate(
+    name="Preta C-PRT-O Invictus",
+    chassis="Preta",
+    model="C-PRT-O Invictus",
+    tonnage=45,
+    walk_mp=6,
+    run_mp=9,
+    jump_mp=0,
+    heat_sinks=11,  # 10 base + 1 omnipod DHS
+    gunnery=4,
+    piloting=5,
+    armor={
+        #                  front, rear, internal
+        Location.HD: (9, 0, 3),
+        Location.CT: (20, 7, 14),
+        Location.RT: (16, 5, 11),
+        Location.LT: (16, 5, 11),
+        Location.RA: (13, 0, 7),
+        Location.LA: (13, 0, 7),
+        Location.RL: (20, 0, 11),
+        Location.LL: (20, 0, 11),
+    },
+    weapons=[
+        # Snub-Nose PPC: variable damage 10/8/5 by range bracket
+        WeaponData("Snub-Nose PPC", Location.RA, 10, 10, 0, 9, 13, 15, False, 0,
+                   damage_short=10, damage_medium=8, damage_long=5),
+        # Light PPC: 5 damage, min range 3
+        WeaponData("Light PPC", Location.HD, 5, 5, 3, 6, 12, 18, False, 0),
+    ],
+    ammo=[
+        AmmoBin("AMS", Location.LT, 12),
+    ],
+    has_ams=True,
+    ams_location=Location.LT,
+    cockpit_modifier=1,  # Small Cockpit +1 to piloting rolls
+    has_lower_arm=(False, True),  # RA: no lower arm actuator; LA: has it (for blade)
+    equipment=[
+        EquipmentData("Retractable Blade", Location.LA, 4),
+        EquipmentData("AMS", Location.LT, 1),
+        EquipmentData("CASE", Location.LT, 1),
+        EquipmentData("C3i", Location.CT, 2),
+    ],
+)
+
 UNIT_TEMPLATES = {
     "Trebuchet TBT-5S": TBT_5S,
+    "Preta C-PRT-O Invictus": PRETA_INVICTUS,
 }
 
 
@@ -239,7 +320,7 @@ class Unit:
 
     # Movement tracking (reset each turn)
     moved_hexes: int = 0
-    movement_type: str = "none"  # "none", "walk", "run"
+    movement_type: str = "none"  # "none", "walk", "run", "sprint"
     mp_used: int = 0
 
     # Engine/gyro critical tracking
@@ -262,6 +343,12 @@ class Unit:
     # Head system damage
     sensor_hits: int = 0
     life_support_hits: int = 0
+
+    # AMS state
+    ams_destroyed: bool = False
+
+    # Equipment destroyed (parallel to template.equipment)
+    equipment_destroyed: list[bool] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.armor:
@@ -297,6 +384,8 @@ class Unit:
         self.lower_arm_destroyed = [False, False]
         self.sensor_hits = 0
         self.life_support_hits = 0
+        self.ams_destroyed = False
+        self.equipment_destroyed = [False] * len(t.equipment)
 
     def deploy(self, x: int, y: int, facing: int) -> None:
         self.x = x
@@ -336,6 +425,13 @@ class Unit:
     def run_mp(self) -> int:
         """Current run MP."""
         return int(self.walk_mp * 1.5) + (self.walk_mp % 2)  # ceil(walk * 1.5)
+
+    @property
+    def sprint_mp(self) -> int:
+        """Current sprint MP (TacOps: 2x walk). Falls back to run_mp if hip damaged."""
+        if any(self.hip_hits):
+            return self.run_mp
+        return self.walk_mp * 2
 
     @property
     def effective_heat_sinks(self) -> int:
@@ -423,7 +519,7 @@ class Unit:
         weapons_list = []
         for i, w in enumerate(self.template.weapons):
             eff_damage = w.damage * w.cluster_size if w.is_cluster else w.damage
-            weapons_list.append({
+            wdict: dict = {
                 "name": w.name,
                 "location": int(w.location),
                 "damage": eff_damage,
@@ -432,18 +528,25 @@ class Unit:
                 "medium_range": w.medium_range,
                 "long_range": w.long_range,
                 "destroyed": self.weapon_destroyed[i],
-            })
+            }
+            if w.damage_short > 0:
+                wdict["damage_short"] = w.damage_short
+                wdict["damage_medium"] = w.damage_medium
+                wdict["damage_long"] = w.damage_long
+            weapons_list.append(wdict)
 
         return {
             "id": self.entity_id,
             "owner": self.owner,
             "chassis": self.template.chassis,
             "model": self.template.model,
+            "tonnage": self.template.tonnage,
             "x": self.x,
             "y": self.y,
             "facing": self.facing,
             "mp_walk": self.walk_mp,
             "mp_run": self.run_mp,
+            "mp_sprint": self.sprint_mp,
             "mp_jump": self.template.jump_mp,
             "heat": self.heat,
             "prone": self.prone,
@@ -477,5 +580,19 @@ class Unit:
             return
         for i, ab in enumerate(self.template.ammo):
             if ab.weapon_name == w.name and self.ammo_remaining[i] > 0:
+                self.ammo_remaining[i] -= 1
+                return
+
+    def has_ams_ammo(self) -> bool:
+        """Check if there's ammo available for the AMS."""
+        for i, ab in enumerate(self.template.ammo):
+            if ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0:
+                return True
+        return False
+
+    def consume_ams_ammo(self) -> None:
+        """Consume one shot of AMS ammo."""
+        for i, ab in enumerate(self.template.ammo):
+            if ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0:
                 self.ammo_remaining[i] -= 1
                 return

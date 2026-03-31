@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from megamek_gym.sim.board import BOARD, Terrain
+from megamek_gym.sim.board import BOARD, Board, Terrain
 
 
 @dataclass
@@ -40,17 +40,21 @@ def _java_terrain_to_sim(terrain_str: str) -> Terrain:
     return Terrain.CLEAR
 
 
-def validate_board(java_obs: dict) -> BoardValidationResult:
+def validate_board(java_obs: dict,
+                   board: Board | None = None) -> BoardValidationResult:
     """Compare Python sim board against Java board from first observation."""
+    if board is None:
+        board = BOARD
+
     result = BoardValidationResult()
 
     board_data = java_obs.get("board", {})
     java_width = board_data.get("width", 0)
     java_height = board_data.get("height", 0)
 
-    if java_width != BOARD.width or java_height != BOARD.height:
+    if java_width != board.width or java_height != board.height:
         result.dimension_mismatch = (
-            f"sim=({BOARD.width}x{BOARD.height}) java=({java_width}x{java_height})"
+            f"sim=({board.width}x{board.height}) java=({java_width}x{java_height})"
         )
         return result
 
@@ -65,7 +69,7 @@ def validate_board(java_obs: dict) -> BoardValidationResult:
 
         # Elevation
         java_elev = jh.get("elevation", 0)
-        sim_elev = BOARD.elevation(x, y)
+        sim_elev = board.elevation(x, y)
         if java_elev != sim_elev:
             result.elevation_mismatches.append(
                 f"({x},{y}): sim={sim_elev} java={java_elev}"
@@ -74,7 +78,7 @@ def validate_board(java_obs: dict) -> BoardValidationResult:
         # Terrain
         java_terrain_str = jh.get("terrain", "")
         java_terrain = _java_terrain_to_sim(java_terrain_str)
-        sim_terrain = BOARD.terrain(x, y)
+        sim_terrain = board.terrain(x, y)
         if java_terrain != sim_terrain:
             result.terrain_mismatches.append(
                 f"({x},{y}): sim={sim_terrain.name} java={java_terrain.name} "

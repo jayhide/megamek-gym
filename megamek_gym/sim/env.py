@@ -26,6 +26,7 @@ from megamek_gym.observation import (
     _group_moves_by_destination,
 )
 from megamek_gym.reward import CompositeReward, build_composite_reward
+from megamek_gym.sim.board import Board
 from megamek_gym.sim.game import Game
 
 
@@ -62,12 +63,17 @@ class MegaMekSimEnv(gymnasium.Env):
             self.board_width = config.resolved_board_width
             self.board_height = config.resolved_board_height
 
+            # Load board from .board file or embedded data
+            board = self._load_board(config)
+
             self._game = Game(
                 rl_unit_name=config.rl_unit,
                 opponent_unit_name=config.opponent_unit,
                 rl_start=config.rl_fixed_coords or (14, 1),
                 opp_start=config.opponent_fixed_coords or (1, 15),
                 max_rounds=config.max_game_rounds,
+                board=board,
+                allow_sprint=config.allow_sprint,
             )
         else:
             # Backwards-compatible kwargs construction
@@ -134,6 +140,34 @@ class MegaMekSimEnv(gymnasium.Env):
         self._dest_lookup: dict = {}
         # Spatial CNN state
         self._hex_move_lookup: dict[tuple[int, int, int], int] = {}  # (x,y,facing)->move_idx
+
+    # Class-level board cache: avoids re-parsing the same .board file
+    # when multiple envs are created in one process.
+    _board_cache: dict[str, Board] = {}
+
+    @classmethod
+    def _load_board(cls, config: MegaMekConfig) -> Board:
+        """Load a Board from the .board file specified by config, or fall back to embedded."""
+        cache_key = config.board
+        if cache_key in cls._board_cache:
+            return cls._board_cache[cache_key]
+
+        from pathlib import Path
+        board_path = Path(config.megamek_dir) / "megamek" / "data" / "boards" / (config.board + ".board")
+        if board_path.exists():
+            board = Board.from_file(board_path)
+        else:
+            # Fallback: extract board name after last '/' and try embedded
+            board_name = config.board.rsplit("/", 1)[-1] if "/" in config.board else config.board
+            # Strip dimension prefix like "16x17 " if present
+            import re
+            m = re.match(r"\d+x\d+\s+(.+)", board_name)
+            if m:
+                board_name = m.group(1)
+            board = Board.from_embedded(board_name)
+
+        cls._board_cache[cache_key] = board
+        return board
 
     @property
     def reward_fn(self) -> CompositeReward:
@@ -268,19 +302,20 @@ class MegaMekSimEnv(gymnasium.Env):
 
     def _flatten_spatial(self, obs_dict: dict, legal_moves: list) -> np.ndarray:
         """Flatten for spatial CNN mode."""
-        # Build hex→move_index lookup, preferring walk over run for same (hex, facing)
+        # Build hex→move_index lookup, preferring walk > run > sprint for same (hex, facing)
         self._hex_move_lookup = {}
         walk_mp = self._game.rl_unit.walk_mp
         for i, m in enumerate(legal_moves):
             dx, dy, f = m.get("dest_x", -1), m.get("dest_y", -1), m.get("facing", 0)
-            is_run = m.get("mp_used", 0) > walk_mp
+            is_sprint = m.get("is_sprint", False)
+            is_run = not is_sprint and m.get("mp_used", 0) > walk_mp
             key = (dx, dy, f)
             if key not in self._hex_move_lookup:
                 self._hex_move_lookup[key] = i
-            elif is_run:
-                pass  # keep existing walk entry
+            elif is_sprint or is_run:
+                pass  # keep existing walk (or run over sprint) entry
             else:
-                self._hex_move_lookup[key] = i  # replace run with walk
+                self._hex_move_lookup[key] = i  # walk replaces run/sprint
 
         return flatten_observation_spatial(
             obs_dict,

@@ -25,6 +25,7 @@ from megamek_gym.observation import (
     _board_block_size,
     compute_obs_size,
     compute_obs_size_hierarchical,
+    compute_obs_size_spatial,
     MOVE_FEATURES,
     MOVE_FEATURE_NAMES,
     UNIT_FEATURES,
@@ -46,7 +47,12 @@ class TestBasicEpisode:
 
             bw = config.resolved_board_width
             bh = config.resolved_board_height
-            expected_size = compute_obs_size(bw, bh, config.max_legal_moves)
+            if config.use_cnn:
+                expected_size = compute_obs_size_spatial(bw, bh)
+            elif config.action_space_type == "hierarchical":
+                expected_size = compute_obs_size_hierarchical(bw, bh, config.max_destinations)
+            else:
+                expected_size = compute_obs_size(bw, bh, config.max_legal_moves)
             assert obs_shape == (expected_size,), (
                 f"obs shape {obs_shape} != expected ({expected_size},)"
             )
@@ -62,9 +68,7 @@ class TestTruncation:
         config = base_config(megamek_dir, port, max_game_rounds=3, perf_log=True)
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
         try:
-            steps, terminated, truncated, info, _ = run_episode(
-                env, action_fn=lambda _info: 0,
-            )
+            steps, terminated, truncated, info, _ = run_episode(env)
             assert truncated, f"Expected truncated=True, got {truncated}"
             assert not terminated, (
                 f"Expected terminated=False, got {terminated} "
@@ -103,9 +107,7 @@ class TestPersistentReset:
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
         try:
             for ep in range(num_episodes):
-                steps, terminated, truncated, info, _ = run_episode(
-                    env, action_fn=lambda _info: 0,
-                )
+                steps, terminated, truncated, info, _ = run_episode(env)
                 assert truncated, f"Episode {ep+1}: expected truncated=True"
                 assert not terminated, f"Episode {ep+1}: expected terminated=False"
         finally:
@@ -152,7 +154,7 @@ class TestAutoWakePilot:
         port = base_port + 5
         config = base_config(
             megamek_dir, port,
-            max_game_rounds=50,
+            max_game_rounds=5,
             auto_wake_pilot=True,
             force_unconscious_on_turn=1,
         )
@@ -171,6 +173,7 @@ class TestAutoWakePilot:
                     assert n_legal > 1, (
                         f"auto-wake fired but n_legal_moves={n_legal} (expected > 1)"
                     )
+                    break
 
                 action = _random_action(info, env.unwrapped._hierarchical)
                 obs, reward, terminated, truncated, info = env.step(action)
@@ -215,9 +218,11 @@ class TestFixedDeployment:
                 )
 
                 # Play out episode
+                hierarchical = env.unwrapped._hierarchical
                 step = 0
                 while True:
-                    obs, reward, terminated, truncated, info = env.step(0)
+                    action = _random_action(info, hierarchical)
+                    obs, reward, terminated, truncated, info = env.step(action)
                     step += 1
                     if terminated or truncated or step >= 500:
                         break
@@ -240,9 +245,12 @@ class TestBoardConsistency:
         try:
             boards = []
             legal_counts = []
+            hierarchical = None
 
             for ep in range(num_episodes):
                 obs, info = env.reset()
+                if hierarchical is None:
+                    hierarchical = env.unwrapped._hierarchical
                 raw_obs = env.unwrapped._last_raw_obs
                 n_legal = info.get("n_legal_moves", 0)
                 legal_counts.append(n_legal)
@@ -254,7 +262,8 @@ class TestBoardConsistency:
                 # Play out
                 step = 0
                 while True:
-                    obs, reward, terminated, truncated, info = env.step(0)
+                    action = _random_action(info, hierarchical)
+                    obs, reward, terminated, truncated, info = env.step(action)
                     step += 1
                     if terminated or truncated or step >= 500:
                         break
@@ -306,9 +315,11 @@ class TestPilotStats:
             )
 
             # Play out
+            hierarchical = env.unwrapped._hierarchical
             step = 0
             while True:
-                obs, reward, terminated, truncated, info = env.step(0)
+                action = _random_action(info, hierarchical)
+                obs, reward, terminated, truncated, info = env.step(action)
                 step += 1
                 if terminated or truncated or step >= 500:
                     break
@@ -323,6 +334,7 @@ class TestHierarchicalActionSpace:
         config = base_config(
             megamek_dir, port,
             action_space_type="hierarchical",
+            use_cnn=False,
             max_destinations=100,
             max_game_rounds=10,
         )
@@ -360,7 +372,10 @@ class TestHierarchicalActionSpace:
 class TestFeatureDistributions:
     def test_feature_distributions(self, megamek_dir, base_port):
         port = base_port + 9
-        config = base_config(megamek_dir, port, max_game_rounds=50)
+        config = base_config(
+            megamek_dir, port, max_game_rounds=50,
+            action_space_type="flat", use_cnn=False,
+        )
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
 
         board_w = config.resolved_board_width

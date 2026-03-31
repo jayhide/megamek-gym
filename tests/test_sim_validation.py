@@ -1217,3 +1217,213 @@ class TestStacking:
             f"{len(violations)} stacking violations:\n"
             + "\n".join(violations[:10])
         )
+
+
+# ===========================================================================
+# Mountain map (Desert Mountain 2) tests
+# ===========================================================================
+
+@pytest.mark.validation
+class TestBoardMountain:
+    def test_board(self, mountain_walk_patrol_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.test_board import validate_board
+
+        trace = mountain_walk_patrol_trace
+        board = load_board_for_trace(trace, megamek_dir)
+        first_obs = trace.steps[0].raw_obs
+
+        result = validate_board(first_obs, board=board)
+
+        assert result.dimension_mismatch is None, (
+            f"Board dimension mismatch: {result.dimension_mismatch}"
+        )
+        assert not result.elevation_mismatches, (
+            f"{len(result.elevation_mismatches)} elevation mismatches. "
+            f"First: {result.elevation_mismatches[0]}"
+        )
+        assert not result.terrain_mismatches, (
+            f"{len(result.terrain_mismatches)} terrain mismatches. "
+            f"First: {result.terrain_mismatches[0]}"
+        )
+
+
+@pytest.mark.validation
+class TestLosMountainWalkPatrol:
+    """LOS validation on Desert Mountain 2 — high elevation, rough terrain."""
+
+    def test_los_mountain_walk_patrol(self, mountain_walk_patrol_trace, megamek_dir):
+        from megamek_gym.sim.los import LosTable
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.test_los import validate_los
+
+        trace = mountain_walk_patrol_trace
+        board = load_board_for_trace(trace, megamek_dir)
+        los_table = LosTable(board)
+        total_checks = 0
+        all_mismatches = []
+
+        for step in trace.steps:
+            obs = step.raw_obs
+            if obs.get("terminated") or obs.get("truncated"):
+                continue
+            if not obs.get("legal_moves"):
+                continue
+
+            active_id = obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            if owner < 0:
+                continue
+
+            result = validate_los(obs, los_table, owner)
+            total_checks += result.total_checks
+            all_mismatches.extend(result.mismatches)
+
+        assert total_checks > 0, "No LOS checks performed"
+        assert not all_mismatches, (
+            f"{len(all_mismatches)} LOS mismatches out of {total_checks}. "
+            f"First: {all_mismatches[0]}"
+        )
+
+
+@pytest.mark.validation
+class TestLegalMovesMountainWalkPatrol:
+    """Legal moves (walk) on Desert Mountain 2 — elevation changes, rough terrain."""
+
+    def test_walk_patrol(self, mountain_walk_patrol_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.test_legal_moves import validate_legal_moves
+
+        trace = mountain_walk_patrol_trace
+        board = load_board_for_trace(trace, megamek_dir)
+        failures = []
+        validated = 0
+
+        for step in trace.steps:
+            obs = step.raw_obs
+            if obs.get("terminated") or obs.get("truncated"):
+                continue
+            if not obs.get("legal_moves"):
+                continue
+
+            active_id = obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            if owner < 0:
+                continue
+
+            result = validate_legal_moves(obs, owner, step.step_idx,
+                                          algorithm="deque", board=board)
+            if result.skipped_partial_move:
+                continue
+            validated += 1
+            if not result.passed:
+                failures.append(
+                    f"step {step.step_idx} entity {active_id} at "
+                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
+                    f"{len(result.java_only_hexes)} java-only hexes, "
+                    f"{len(result.sim_only_hexes)} sim-only hexes, "
+                    f"{len(result.java_only_moves)} java-only moves, "
+                    f"{len(result.sim_only_moves)} sim-only moves"
+                )
+
+        assert validated > 0, "No movement steps validated"
+        assert not failures, (
+            f"{len(failures)}/{validated} steps failed.\n"
+            + "\n".join(failures[:10])
+        )
+
+
+@pytest.mark.validation
+class TestLegalMovesMountainRunPatrol:
+    """Legal moves (run) on Desert Mountain 2."""
+
+    def test_run_patrol(self, mountain_run_patrol_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.test_legal_moves import validate_legal_moves
+
+        trace = mountain_run_patrol_trace
+        board = load_board_for_trace(trace, megamek_dir)
+        failures = []
+        validated = 0
+
+        for step in trace.steps:
+            obs = step.raw_obs
+            if obs.get("terminated") or obs.get("truncated"):
+                continue
+            if not obs.get("legal_moves"):
+                continue
+
+            active_id = obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            if owner < 0:
+                continue
+
+            result = validate_legal_moves(obs, owner, step.step_idx,
+                                          algorithm="deque", board=board)
+            if result.skipped_partial_move:
+                continue
+            validated += 1
+            if not result.passed:
+                failures.append(
+                    f"step {step.step_idx} entity {active_id} at "
+                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
+                    f"{len(result.java_only_hexes)} java-only hexes, "
+                    f"{len(result.sim_only_hexes)} sim-only hexes, "
+                    f"{len(result.java_only_moves)} java-only moves, "
+                    f"{len(result.sim_only_moves)} sim-only moves"
+                )
+
+        assert validated > 0, "No movement steps validated"
+        assert not failures, (
+            f"{len(failures)}/{validated} steps failed.\n"
+            + "\n".join(failures[:10])
+        )
+
+
+@pytest.mark.validation
+class TestPSRFallsMountain:
+    """PSR/fall validation on Desert Mountain 2 — elevation changes, rough terrain."""
+
+    def test_falls_have_triggers(self, mountain_damaged_patrol_trace):
+        """Every fall in damaged trace has a valid PSR trigger."""
+        from tests.sim_validation.test_psr_falls import validate_psr_fall_trace
+
+        trace = mountain_damaged_patrol_trace
+        result = validate_psr_fall_trace(trace.steps, trace.rl_owner_id)
+
+        print(f"\nMountain PSR/Fall: {result.fall_events} falls, "
+              f"{result.stand_events} stand-ups")
+        for note in result.notes[:10]:
+            print(f"  {note}")
+
+        assert not result.unexplained_falls, (
+            f"{len(result.unexplained_falls)} unexplained falls. "
+            f"First: {result.unexplained_falls[0]}"
+        )
+
+    def test_stand_requires_mp(self, mountain_damaged_patrol_trace):
+        """Stand-up requires walk_mp >= 2."""
+        from tests.sim_validation.test_psr_falls import validate_psr_fall_trace
+
+        trace = mountain_damaged_patrol_trace
+        result = validate_psr_fall_trace(trace.steps, trace.rl_owner_id)
+
+        assert not result.stand_mp_errors, (
+            f"{len(result.stand_mp_errors)} stand-up MP errors. "
+            f"First: {result.stand_mp_errors[0]}"
+        )
+
+    def test_falls_occurred(self, mountain_damaged_patrol_trace):
+        """Liveness: mountain terrain + low armor + combat should produce falls."""
+        from tests.sim_validation.test_psr_falls import validate_psr_fall_trace
+
+        trace = mountain_damaged_patrol_trace
+        result = validate_psr_fall_trace(trace.steps, trace.rl_owner_id)
+
+        print(f"\nMountain PSR/Fall liveness: {result.fall_events} falls, "
+              f"{result.stand_events} stand-ups")
+
+        assert result.fall_events > 0, (
+            "No falls observed on mountain map despite low armor and naive firing — "
+            "elevation changes and combat should produce falls"
+        )

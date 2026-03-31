@@ -14,6 +14,7 @@ from megamek_gym.sim.unit import (
     Unit,
     WeaponData,
     cluster_hits,
+    weapon_damage_at_range,
     HIT_TABLE_FRONT,
     HIT_TABLE_LEFT,
     HIT_TABLE_RIGHT,
@@ -61,6 +62,8 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         return None
     if not attacker.deployed or not target.deployed:
         return None
+    if attacker.movement_type == "sprint":
+        return None  # Cannot fire after sprinting (TacOps)
 
     dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
 
@@ -103,7 +106,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if weapon.min_range > 0 and dist < weapon.min_range:
         tn += weapon.min_range - dist
 
-    # Attacker movement modifier
+    # Attacker movement modifier (sprint cannot fire — caught above)
     if attacker.movement_type == "run":
         tn += 2
     elif attacker.movement_type == "walk":
@@ -111,6 +114,8 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
 
     # Target movement modifier (TMM)
     tn += target_movement_modifier(target.moved_hexes)
+    if target.movement_type == "sprint":
+        tn -= 1  # Sprint penalty: easier to hit (TacOps)
 
     # Heat modifier
     tn += attacker.gunnery_modifier
@@ -122,6 +127,10 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # Partial cover modifier (+1 when intervening hex elevation provides cover)
     if not target.prone and los_table.has_partial_cover(
             attacker.x, attacker.y, target.x, target.y):
+        tn += 1
+
+    # Water partial cover: standing in depth 1+ water provides horizontal cover
+    if not target.prone and board.water_depth(target.x, target.y) >= 1:
         tn += 1
 
     # Attacker prone: leg weapons impossible, arm-destroyed blocks all
@@ -231,21 +240,33 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
     """Resolve all weapon fire from attacker to target.
 
     Fires all weapons that can fire. Returns a summary dict.
+    The returned dict includes 'defender_ams_heat' — heat generated on the
+    *target* by its AMS firing defensively against incoming cluster weapons.
     """
     r = rng or random
     total_damage = 0
     total_heat = 0
+    defender_ams_heat = 0
     hits: list[dict] = []
+
+    empty_result = {"attacker": attacker.entity_id, "target": target.entity_id,
+                    "heat_generated": 0, "total_damage": 0, "hits": [],
+                    "defender_ams_heat": 0}
 
     # Shutdown: cannot fire at all
     if attacker.shutdown:
-        return {"attacker": attacker.entity_id, "target": target.entity_id,
-                "heat_generated": 0, "total_damage": 0, "hits": []}
+        return empty_result
 
     # Sensors destroyed: cannot fire at all
     if attacker.sensor_hits >= 2:
-        return {"attacker": attacker.entity_id, "target": target.entity_id,
-                "heat_generated": 0, "total_damage": 0, "hits": []}
+        return empty_result
+
+    # Sprint: cannot fire (TacOps)
+    if attacker.movement_type == "sprint":
+        return empty_result
+
+    # Compute distance once for variable-damage weapons and AMS
+    dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
 
     # Find all fireable weapons
     fireable = []
@@ -301,7 +322,19 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
         if w.is_cluster:
             # Cluster weapon: determine how many missiles hit
             cluster_roll = d6(2, r)
-            n_hits = cluster_hits(cluster_roll, w.cluster_size)
+
+            # AMS: apply -4 modifier to cluster roll if target has active AMS
+            ams_mod = 0
+            if (target.template.has_ams
+                    and not target.loc_destroyed[target.template.ams_location]
+                    and not target.ams_destroyed
+                    and target.has_ams_ammo()
+                    and not target.shutdown):
+                target.consume_ams_ammo()
+                ams_mod = -4
+                defender_ams_heat += 1
+
+            n_hits = cluster_hits(cluster_roll + ams_mod, w.cluster_size)
 
             # Apply damage in 5-point groups, each to a separate location
             remaining = n_hits
@@ -317,17 +350,20 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
             hits.append({
                 "weapon": w.name, "roll": roll, "tn": tn, "hit": True,
                 "missiles": n_hits, "damage": n_hits * w.damage,
+                "ams_engaged": ams_mod != 0,
             })
         else:
-            # Direct fire weapon
+            # Direct fire weapon — use range-dependent damage
+            actual_damage = weapon_damage_at_range(w, dist)
+
             loc, is_tac = roll_hit_location(side, r)
-            dmg_dealt = apply_damage(target, loc, w.damage, use_rear, r,
+            dmg_dealt = apply_damage(target, loc, actual_damage, use_rear, r,
                                      is_tac=is_tac)
             total_damage += dmg_dealt
 
             hits.append({
                 "weapon": w.name, "roll": roll, "tn": tn, "hit": True,
-                "location": loc.name, "damage": w.damage,
+                "location": loc.name, "damage": actual_damage,
             })
 
     return {
@@ -336,6 +372,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
         "heat_generated": total_heat,
         "total_damage": total_damage,
         "hits": hits,
+        "defender_ams_heat": defender_ams_heat,
     }
 
 
@@ -488,7 +525,9 @@ def _apply_critical(target: Unit, loc: Location,
             system_options.append("shoulder")
         if not target.upper_arm_destroyed[arm_idx]:
             system_options.append("upper_arm")
-        if not target.lower_arm_destroyed[arm_idx]:
+        # Only offer lower_arm as crit target if the actuator is present
+        has_lower = target.template.has_lower_arm[arm_idx]
+        if has_lower and not target.lower_arm_destroyed[arm_idx]:
             system_options.append("lower_arm")
 
     # Heat sinks as crit targets in torso locations
@@ -499,10 +538,18 @@ def _apply_critical(target: Unit, loc: Location,
             and target.heat_sinks_destroyed < extra_sinks):
         system_options.append("heat_sink")
 
+    # Equipment crit targets in this location (AMS, Retractable Blade, etc.)
+    equipment_indices = []
+    for i, eq in enumerate(target.template.equipment):
+        if eq.location == loc and not target.equipment_destroyed[i]:
+            equipment_indices.append(i)
+
     all_options = (
         [("weapon", i) for i in weapon_indices]
         + [("ammo", i) for i in ammo_indices]
         + [("system", s) for s in system_options]
+        + [("equipment", i) for i in equipment_indices
+           for _ in range(target.template.equipment[i].slots)]
     )
 
     if not all_options:
@@ -566,6 +613,11 @@ def _apply_critical(target: Unit, loc: Location,
             target.life_support_hits += 1
         elif crit_idx == "heat_sink":
             target.heat_sinks_destroyed += 1
+    elif crit_type == "equipment":
+        target.equipment_destroyed[crit_idx] = True
+        eq_name = target.template.equipment[crit_idx].name
+        if eq_name == "AMS":
+            target.ams_destroyed = True
 
 
 def _destroy_location(target: Unit, loc: Location) -> None:
@@ -579,6 +631,13 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     for i, a in enumerate(target.template.ammo):
         if a.location == loc:
             target.ammo_remaining[i] = 0
+
+    # Destroy all equipment in this location
+    for i, eq in enumerate(target.template.equipment):
+        if eq.location == loc:
+            target.equipment_destroyed[i] = True
+            if eq.name == "AMS":
+                target.ams_destroyed = True
 
     # Leg destruction causes automatic fall
     if loc in (Location.RL, Location.LL):

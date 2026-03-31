@@ -72,6 +72,19 @@ def _psr_success_prob(target: int) -> float:
 _PSR_PROBS = {t: _psr_success_prob(t) for t in range(2, 14)}
 
 
+def _water_psr_modifier(depth: int) -> int:
+    """PSR modifier for entering water of given depth.
+
+    Matches Java Entity.checkWaterMove(): depth 1 = -1, depth 2 = 0, depth 3+ = +1.
+    """
+    if depth <= 1:
+        return -1
+    elif depth == 2:
+        return 0
+    else:
+        return 1
+
+
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
     """Post-filter matching Java's MoveStep.compileIllegal() edge cases.
 
@@ -113,7 +126,8 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
 
 def enumerate_moves(unit: Unit, board: Board,
                     enemy: Unit | None = None,
-                    algorithm: str = "deque") -> list[dict]:
+                    algorithm: str = "deque",
+                    allow_sprint: bool = False) -> list[dict]:
     """Enumerate legal moves for a unit.
 
     *algorithm*: ``"deque"`` (default, Java LongestPathFinder port with
@@ -138,12 +152,15 @@ def enumerate_moves(unit: Unit, board: Board,
     if enemy is not None and not enemy.destroyed and enemy.deployed:
         enemy_xy = (enemy.x, enemy.y)
 
+    sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
+
     if unit.prone:
         moves = _enumerate_prone_moves(unit, board, algorithm=algorithm,
                                        enemy_xy=enemy_xy)
     else:
         moves = _enumerate_standing_moves(unit, board, algorithm=algorithm,
-                                          enemy_xy=enemy_xy)
+                                          enemy_xy=enemy_xy,
+                                          sprint_mp=sprint_mp)
 
     # compileIllegal() edge cases for damaged units (defense-in-depth)
     moves = _apply_move_legality_filter(moves, unit)
@@ -232,24 +249,28 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
     max_hm_run: dict[tuple[int, int, int], int] = {}
 
     facings = start_facings if start_facings is not None else [start_facing]
-    # State: (cx, cy, cf, mp, hm, psr, path)
-    queue: list[tuple[int, int, int, int, int, float, tuple]] = []
+    # State: (cx, cy, cf, mp, hm, psr, path, run_blocked)
+    # run_blocked: True if path has entered water (cannot run)
+    queue: list[tuple[int, int, int, int, int, float, tuple, bool]] = []
     for sf in facings:
         key = (start_x, start_y, sf)
         best_walk[key] = (0, 0, 1.0, ())
         min_mp_walk[key] = 0
         max_hm_walk[key] = 0
-        queue.append((start_x, start_y, sf, 0, 0, 1.0, ()))
+        queue.append((start_x, start_y, sf, 0, 0, 1.0, (), False))
     qi = 0
 
     while qi < len(queue):
-        cx, cy, cf, mp, hm, psr, path = queue[qi]
+        cx, cy, cf, mp, hm, psr, path, run_blocked = queue[qi]
         qi += 1
+
+        # Effective run MP: capped at walk_mp if path entered water
+        eff_run = walk_mp if run_blocked else run_mp
 
         # --- TURN transitions ---
         for new_facing in ((cf + 1) % 6, (cf + 5) % 6):
             new_mp = mp + turn_cost
-            if new_mp > run_mp:
+            if new_mp > eff_run:
                 continue
 
             key = (cx, cy, new_facing)
@@ -274,7 +295,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
                 max_hm_d[key] = hm
                 should_explore = True
             if should_explore:
-                queue.append((cx, cy, new_facing, new_mp, hm, psr, path))
+                queue.append((cx, cy, new_facing, new_mp, hm, psr, path, run_blocked))
 
         # --- FORWARD transition (move in facing direction) ---
         nx, ny = board.neighbor_table[cx][cy][cf]
@@ -289,13 +310,22 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
         if cost < 0:
             continue  # Impassable or OOB
 
+        # Water entry: block running (MoveStep.java:658-691)
+        new_run_blocked = run_blocked or board._depth[nx][ny] > 0
+        new_eff_run = walk_mp if new_run_blocked else run_mp
+
         new_mp = mp + cost
-        if new_mp > run_mp:
+        if new_mp > new_eff_run:
             continue
 
         new_psr = psr
         if board.elev_diff_table[cx][cy][cf] >= 2:
             new_psr *= _PSR_PROBS.get(piloting, 0.0)
+        # Water PSR (Entity.checkWaterMove)
+        dest_depth = board._depth[nx][ny]
+        if dest_depth > 0:
+            water_tn = piloting + _water_psr_modifier(dest_depth)
+            new_psr *= _PSR_PROBS.get(water_tn, 0.0)
 
         new_path = path + ((nx, ny),)
         new_hm = hm + 1
@@ -321,7 +351,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
             max_hm_d[key] = new_hm
             should_explore = True
         if should_explore:
-            queue.append((nx, ny, cf, new_mp, new_hm, new_psr, new_path))
+            queue.append((nx, ny, cf, new_mp, new_hm, new_psr, new_path, new_run_blocked))
 
     return best_walk, best_run
 
@@ -432,15 +462,15 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # entries pop first, matching Java's PriorityQueue approximately-FIFO
     # behavior for comparator-equal entries.
     seq = 0
-    # Heap entries: (mp, -hm, seq, cx, cy, cf, psr, step_type, consec, path)
+    # Heap entries: (mp, -hm, seq, cx, cy, cf, psr, step_type, consec, path, run_blocked)
     heap: list = []
     for sf in facings:
-        heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, ()))
+        heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False))
         seq += 1
     heapq.heapify(heap)
 
     while heap:
-        mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path = heapq.heappop(heap)
+        mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path, run_blocked = heapq.heappop(heap)
         hm = -neg_hm
         key = (cx, cy, cf)
 
@@ -482,6 +512,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         else:
             eff_last = last_step
 
+        # Effective run MP: capped at walk_mp if path entered water
+        eff_run_mp_cur = walk_mp if run_blocked else eff_run_mp
+
         # TURN_RIGHT (facing + 1)
         if eff_last != _STEP_TURN_LEFT and not (
             eff_last == _STEP_TURN_RIGHT and consec >= _MAX_CONSEC_TURNS
@@ -489,13 +522,13 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             # In "just stood" phase, turns are free (0 MP)
             actual_turn_cost = 0 if is_js else turn_cost
             new_mp_t = mp + actual_turn_cost
-            if new_mp_t <= eff_run_mp:
+            if new_mp_t <= eff_run_mp_cur:
                 new_consec = (consec + 1) if eff_last == _STEP_TURN_RIGHT else 1
                 step_type = _STEP_JS_TURN_RIGHT if is_js else _STEP_TURN_RIGHT
                 seq += 1
                 heapq.heappush(heap, (
                     new_mp_t, -hm, seq, cx, cy, (cf + 1) % 6, psr,
-                    step_type, new_consec, path,
+                    step_type, new_consec, path, run_blocked,
                 ))
 
         # TURN_LEFT (facing - 1 = facing + 5)
@@ -504,13 +537,13 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         ):
             actual_turn_cost = 0 if is_js else turn_cost
             new_mp_t = mp + actual_turn_cost
-            if new_mp_t <= eff_run_mp:
+            if new_mp_t <= eff_run_mp_cur:
                 new_consec = (consec + 1) if eff_last == _STEP_TURN_LEFT else 1
                 step_type = _STEP_JS_TURN_LEFT if is_js else _STEP_TURN_LEFT
                 seq += 1
                 heapq.heappush(heap, (
                     new_mp_t, -hm, seq, cx, cy, (cf + 5) % 6, psr,
-                    step_type, new_consec, path,
+                    step_type, new_consec, path, run_blocked,
                 ))
 
         # FORWARD / BACKWARD movement (clears hasJustStood)
@@ -525,27 +558,60 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             else:
                 cost = board.mp_cost_table[cx][cy][move_dir]
                 if cost >= 0:
+                    # Water entry blocks running (MoveStep.java:658-691)
+                    new_run_blocked = run_blocked or board._depth[nx][ny] > 0
+                    new_eff_run = walk_mp if new_run_blocked else eff_run_mp
                     new_mp_f = mp + cost
-                    if new_mp_f <= eff_run_mp:
+                    if new_mp_f <= new_eff_run:
                         new_psr = psr
                         if board.elev_diff_table[cx][cy][move_dir] >= 2:
                             new_psr *= _PSR_PROBS.get(piloting, 0.0)
+                        # Water PSR (Entity.checkWaterMove)
+                        dest_depth = board._depth[nx][ny]
+                        if dest_depth > 0:
+                            water_tn = piloting + _water_psr_modifier(dest_depth)
+                            new_psr *= _PSR_PROBS.get(water_tn, 0.0)
                         new_path = path + ((nx, ny),)
                         seq += 1
                         heapq.heappush(heap, (
                             new_mp_f, -(hm + 1), seq, nx, ny, cf, new_psr,
-                            _STEP_FORWARD, 0, new_path,
+                            _STEP_FORWARD, 0, new_path, new_run_blocked,
                         ))
 
     return best_walk, best_run
 
 
+def _partition_run_sprint(best_run: dict, actual_run_mp: int
+                          ) -> tuple[dict, dict]:
+    """Split pathfinder's best_run into actual run and sprint tiers.
+
+    The pathfinder was called with sprint_mp as its run_mp budget, so
+    best_run contains both run-tier and sprint-tier moves.  Partition
+    them based on whether mp_used exceeds the actual run_mp.
+    """
+    run_dict: dict = {}
+    sprint_dict: dict = {}
+    for key, data in best_run.items():
+        if data[0] <= actual_run_mp:
+            run_dict[key] = data
+        else:
+            sprint_dict[key] = data
+    return run_dict, sprint_dict
+
+
 def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
-                   walk_data: tuple | None, run_data: tuple | None) -> None:
-    """Append walk and/or run move dicts, applying Java's run-only-if-more-hexes filter."""
+                   walk_data: tuple | None, run_data: tuple | None,
+                   sprint_data: tuple | None = None) -> None:
+    """Append walk, run, and/or sprint move dicts, applying run/sprint-only-if-more-hexes filter."""
     x, y, f = key
     if walk_data and run_data and run_data[1] <= walk_data[1]:
         run_data = None
+    # Sprint only if more hexes than best of walk/run
+    if sprint_data:
+        best_hm = max((walk_data[1] if walk_data else -1),
+                      (run_data[1] if run_data else -1))
+        if sprint_data[1] <= best_hm:
+            sprint_data = None
     if walk_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": walk_data[0],
                        "hexes_moved": walk_data[1], "success_probability": walk_data[2],
@@ -554,15 +620,23 @@ def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": run_data[0],
                        "hexes_moved": run_data[1], "success_probability": run_data[2],
                        "path": run_data[3]})
+    if sprint_data:
+        moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": sprint_data[0],
+                       "hexes_moved": sprint_data[1], "success_probability": sprint_data[2],
+                       "path": sprint_data[3], "is_sprint": True})
 
 
 def _enumerate_standing_moves(unit: Unit, board: Board,
                               algorithm: str = "bfs",
                               enemy_xy: tuple[int, int] | None = None,
+                              sprint_mp: int | None = None,
                               ) -> list[dict]:
     """Enumerate moves for a standing mech using facing-aware BFS."""
     walk_mp = unit.walk_mp
     run_mp = unit.run_mp
+    # When sprint enabled, pass sprint_mp as run budget to pathfinder,
+    # then post-partition results into run vs sprint tiers.
+    pathfinder_run_mp = sprint_mp if sprint_mp is not None else run_mp
 
     if walk_mp <= 0:
         return _stand_still_moves(unit)
@@ -570,21 +644,32 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     if algorithm == "deque":
         fwd_w, fwd_r = _facing_bfs_deque(
             board, unit.x, unit.y, unit.facing,
-            walk_mp, run_mp, unit.template.piloting,
+            walk_mp, pathfinder_run_mp, unit.template.piloting,
             backward=False, blocked_hex=enemy_xy,
         )
         bwd_w, bwd_r = _facing_bfs_deque(
             board, unit.x, unit.y, unit.facing,
-            walk_mp, run_mp, unit.template.piloting,
+            walk_mp, pathfinder_run_mp, unit.template.piloting,
             backward=True, blocked_hex=enemy_xy,
         )
-        return _build_moves_deque(unit, fwd_w, fwd_r, bwd_w, bwd_r)
+        if sprint_mp is not None:
+            fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
+            bwd_r, bwd_s = _partition_run_sprint(bwd_r, run_mp)
+        else:
+            fwd_s = {}
+            bwd_s = {}
+        return _build_moves_deque(unit, fwd_w, fwd_r, bwd_w, bwd_r,
+                                  fwd_s=fwd_s, bwd_s=bwd_s)
 
     best_walk, best_run = _facing_bfs(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, run_mp, unit.template.piloting,
+        walk_mp, pathfinder_run_mp, unit.template.piloting,
         blocked_hex=enemy_xy,
     )
+    if sprint_mp is not None:
+        best_run, best_sprint = _partition_run_sprint(best_run, run_mp)
+    else:
+        best_sprint = {}
 
     # Build move dicts
     moves: list[dict] = []
@@ -594,9 +679,8 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     moves.append({"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 0,
                    "hexes_moved": 0, "success_probability": 1.0, "path": ()})
 
-    # Collect all reachable (x, y, facing) with walk/run dedup
-    # Group by (x, y, facing) to apply the run-only-if-more-hexes filter
-    all_keys = set(best_walk.keys()) | set(best_run.keys())
+    # Collect all reachable (x, y, facing) with walk/run/sprint dedup
+    all_keys = set(best_walk.keys()) | set(best_run.keys()) | set(best_sprint.keys())
 
     for key in sorted(all_keys):
         x, y, f = key
@@ -620,11 +704,19 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
 
         walk_data = best_walk.get(key)
         run_data = best_run.get(key)
+        sprint_data = best_sprint.get(key)
 
         # Skip run if it doesn't provide more hexes than walk
         if walk_data and run_data:
             if run_data[1] <= walk_data[1]:
                 run_data = None
+
+        # Skip sprint if it doesn't provide more hexes than best of walk/run
+        if sprint_data:
+            best_hm = max((walk_data[1] if walk_data else -1),
+                          (run_data[1] if run_data else -1))
+            if sprint_data[1] <= best_hm:
+                sprint_data = None
 
         if walk_data:
             moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": walk_data[0],
@@ -634,21 +726,32 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
             moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": run_data[0],
                            "hexes_moved": run_data[1], "success_probability": run_data[2],
                            "path": run_data[3]})
+        if sprint_data:
+            moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": sprint_data[0],
+                           "hexes_moved": sprint_data[1], "success_probability": sprint_data[2],
+                           "path": sprint_data[3], "is_sprint": True})
 
     return moves
 
 
 def _build_moves_deque(unit: Unit,
                        fwd_w: dict, fwd_r: dict,
-                       bwd_w: dict, bwd_r: dict) -> list[dict]:
+                       bwd_w: dict, bwd_r: dict,
+                       fwd_s: dict | None = None,
+                       bwd_s: dict | None = None) -> list[dict]:
     """Build move list from deque forward+backward results.
 
     Matches Java's output structure: the empty path (standing still) is
     added once, then ``addWalkAndRunPaths`` is called separately for
     forward and backward results, each applying its own
     run-only-if-more-hexes dedup.  This means a destination can have up
-    to 4 entries: fwd_walk, fwd_run, bwd_walk, bwd_run.
+    to 4 entries: fwd_walk, fwd_run, bwd_walk, bwd_run (plus sprint variants).
     """
+    if fwd_s is None:
+        fwd_s = {}
+    if bwd_s is None:
+        bwd_s = {}
+
     moves: list[dict] = []
     sx, sy, sf = unit.x, unit.y, unit.facing
 
@@ -657,7 +760,7 @@ def _build_moves_deque(unit: Unit,
                    "hexes_moved": 0, "success_probability": 1.0, "path": ()})
 
     # Collect all keys across both passes
-    all_keys = set(fwd_w) | set(fwd_r) | set(bwd_w) | set(bwd_r)
+    all_keys = set(fwd_w) | set(fwd_r) | set(bwd_w) | set(bwd_r) | set(fwd_s) | set(bwd_s)
 
     for key in sorted(all_keys):
         x, y, f = key
@@ -665,10 +768,12 @@ def _build_moves_deque(unit: Unit,
         # Java's addWalkAndRunPaths for forward pass
         fw = fwd_w.get(key)
         fr = fwd_r.get(key)
+        fs = fwd_s.get(key)
 
         # Java's addWalkAndRunPaths for backward pass
         bw = bwd_w.get(key)
         br = bwd_r.get(key)
+        bs = bwd_s.get(key)  # always empty (backward limited to walk_mp)
 
         # Skip start-hex entries at mp=0 (already added as empty path above)
         if fw and fw[0] == 0 and x == sx and y == sy and f == sf:
@@ -676,9 +781,10 @@ def _build_moves_deque(unit: Unit,
         if bw and bw[0] == 0 and x == sx and y == sy and f == sf:
             bw = None
 
-        # Per-pass run dedup: run only if more hexes than walk in SAME pass
-        _emit_walk_run(moves, key, fw, fr)
-        _emit_walk_run(moves, key, bw, br)
+        # Per-pass run/sprint dedup: run only if more hexes than walk,
+        # sprint only if more hexes than best of walk/run in SAME pass
+        _emit_walk_run(moves, key, fw, fr, sprint_data=fs)
+        _emit_walk_run(moves, key, bw, br, sprint_data=bs)
 
     return moves
 

@@ -13,8 +13,10 @@ if TYPE_CHECKING:
 
 def apply_heat(unit: Unit, heat_generated: int) -> None:
     """Add heat from weapons fire and movement."""
-    # Movement heat: walking = +1, running = +2 (Total Warfare p.153)
-    if unit.movement_type == "run":
+    # Movement heat: walking = +1, running = +2, sprinting = +3 (TW p.153 / TacOps)
+    if unit.movement_type == "sprint":
+        heat_generated += 3
+    elif unit.movement_type == "run":
         heat_generated += 2
     elif unit.movement_type == "walk":
         heat_generated += 1
@@ -25,9 +27,25 @@ def apply_heat(unit: Unit, heat_generated: int) -> None:
     unit.heat += heat_generated
 
 
-def dissipate_heat(unit: Unit) -> None:
+def compute_water_heat_bonus(unit: Unit, water_depth: int) -> int:
+    """Compute extra heat dissipation from standing in water.
+
+    Matches Java Mek.sinksUnderwater() + getHeatCapacity():
+    - Depth 2+ or prone in depth 1+: all sinks underwater, bonus = min(6, sinks)
+    - Standing in depth 1: only leg-mounted sinks, bonus = min(6, leg_sinks)
+    - Otherwise: 0
+    """
+    if water_depth <= 0:
+        return 0
+    if water_depth >= 2 or unit.prone:
+        return min(6, unit.effective_heat_sinks)
+    # Standing in depth 1: only leg-mounted heat sinks count
+    return min(6, unit.template.leg_heat_sinks)
+
+
+def dissipate_heat(unit: Unit, water_heat_bonus: int = 0) -> None:
     """Remove heat via heat sinks (end of turn)."""
-    sinks = unit.effective_heat_sinks
+    sinks = unit.effective_heat_sinks + water_heat_bonus
     unit.heat = max(0, unit.heat - sinks)
 
 

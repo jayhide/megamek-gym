@@ -8,6 +8,7 @@ Coordinate system: odd-column offset (same as MegaMek).
 
 from __future__ import annotations
 
+import re
 from enum import IntEnum
 from pathlib import Path
 from typing import NamedTuple
@@ -24,6 +25,7 @@ class Terrain(IntEnum):
 class HexData(NamedTuple):
     elevation: int
     terrain: Terrain
+    depth: int = 0  # Water depth (0 for non-water hexes)
 
 
 # Default dimensions (Woodland 16x17) — kept for backward compat
@@ -44,6 +46,15 @@ def _parse_terrain(terrain_str: str) -> Terrain:
     return Terrain.CLEAR
 
 
+def _parse_water_depth(terrain_str: str) -> int:
+    """Extract water depth from terrain string. Returns 0 for non-water."""
+    if "water" not in terrain_str:
+        return 0
+    # Parse "water:N" — default to 1 if no level specified
+    m = re.search(r"water:(\d+)", terrain_str)
+    return int(m.group(1)) if m else 1
+
+
 def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
     """Parse hex data from embedded board string (XXYY elevation "terrain")."""
     hexes: dict[tuple[int, int], HexData] = {}
@@ -54,7 +65,8 @@ def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
         terrain_str = parts[2] if len(parts) > 2 else ""
         col = int(hex_id[:2]) - 1  # 0-based x
         row = int(hex_id[2:]) - 1  # 0-based y
-        hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str))
+        hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
+                                    _parse_water_depth(terrain_str))
     return hexes
 
 
@@ -105,15 +117,22 @@ def _build_neighbor_table(width: int, height: int) -> list[list[list[tuple[int, 
     ]
 
 
-def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int) -> int:
+def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
+                 depth_to: int = 0) -> int:
     """Total MP cost to enter a hex from an adjacent hex.
 
-    Returns -1 if the hex is impassable (water).
+    Returns -1 if the hex is impassable (elevation change > 2).
+    Water is passable: depth 1 = +1 MP extra, depth 2+ = +3 MP extra.
     """
-    if terrain_to == Terrain.WATER:
+    if abs(elev_to - elev_from) > 2:
         return -1
     cost = 1  # Base
-    if terrain_to == Terrain.LIGHT_WOODS:
+    if terrain_to == Terrain.WATER:
+        if depth_to >= 2:
+            cost += 3  # Deep water
+        else:
+            cost += 1  # Shallow water (depth 1)
+    elif terrain_to == Terrain.LIGHT_WOODS:
         cost += 1
     elif terrain_to == Terrain.HEAVY_WOODS:
         cost += 2
@@ -128,6 +147,7 @@ def _build_cost_tables(
     neighbor_table: list[list[list[tuple[int, int]]]],
     elev: list[list[int]],
     terr: list[list[int]],
+    depth: list[list[int]],
 ) -> tuple[list, list]:
     """Build precomputed MP cost and elevation diff tables.
 
@@ -142,7 +162,8 @@ def _build_cost_tables(
                 nx, ny = neighbor_table[x][y][d]
                 if nx < 0:
                     continue  # OOB stays -2
-                mp_cost[x][y][d] = _hex_mp_cost(elev[x][y], elev[nx][ny], terr[nx][ny])
+                mp_cost[x][y][d] = _hex_mp_cost(
+                    elev[x][y], elev[nx][ny], terr[nx][ny], depth[nx][ny])
                 elev_diff_t[x][y][d] = abs(elev[nx][ny] - elev[x][y])
     return mp_cost, elev_diff_t
 
@@ -161,14 +182,17 @@ class Board:
         # Flat array access for hot paths (avoids dict lookup + tuple key)
         self._elev = [[0] * height for _ in range(width)]
         self._terr = [[int(Terrain.CLEAR)] * height for _ in range(width)]
+        self._depth = [[0] * height for _ in range(width)]
         for (x, y), hd in self._hexes.items():
             self._elev[x][y] = hd.elevation
             self._terr[x][y] = int(hd.terrain)
+            self._depth[x][y] = hd.depth
 
         # Precomputed tables (formerly module-level globals)
         self.neighbor_table = _build_neighbor_table(width, height)
         self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
             width, height, self.neighbor_table, self._elev, self._terr,
+            self._depth,
         )
 
     @classmethod
@@ -206,7 +230,8 @@ class Board:
                     terrain_str = terrain_str.strip('"')
                     col = int(hex_id[:2]) - 1
                     row = int(hex_id[2:]) - 1
-                    hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str))
+                    hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
+                                                _parse_water_depth(terrain_str))
         if width == 0 or height == 0:
             raise ValueError(f"Board file {path} missing 'size W H' header")
         return cls(width, height, hexes)
@@ -240,10 +265,17 @@ class Board:
     def terrain(self, x: int, y: int) -> Terrain:
         return self._terr[x][y]
 
+    def water_depth(self, x: int, y: int) -> int:
+        """Water depth at this hex (0 for non-water)."""
+        return self._depth[x][y]
+
     def movement_cost(self, x: int, y: int) -> int:
         """Extra MP cost for terrain in this hex (added to base cost of 1)."""
         t = self.terrain(x, y)
-        if t == Terrain.LIGHT_WOODS:
+        if t == Terrain.WATER:
+            d = self._depth[x][y]
+            return 3 if d >= 2 else 1
+        elif t == Terrain.LIGHT_WOODS:
             return 1
         elif t == Terrain.HEAVY_WOODS:
             return 2
@@ -253,7 +285,7 @@ class Board:
 
     def is_passable(self, x: int, y: int) -> bool:
         """Check if a ground mech can enter this hex."""
-        return self.terrain(x, y) != Terrain.WATER
+        return True  # All terrain types are passable (water costs extra MP)
 
     def to_obs_hexes(self) -> list[dict]:
         """Produce hex list matching Java's ObservationBuilder format."""
@@ -270,12 +302,15 @@ class Board:
                     terrain_str = "Water"
                 elif h.terrain == Terrain.ROUGH:
                     terrain_str = "Rough"
-                result.append({
+                hex_dict: dict = {
                     "x": x,
                     "y": y,
                     "elevation": h.elevation,
                     "terrain": terrain_str,
-                })
+                }
+                if h.depth > 0:
+                    hex_dict["depth"] = h.depth
+                result.append(hex_dict)
         return result
 
 

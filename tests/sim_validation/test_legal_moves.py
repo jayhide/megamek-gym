@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from megamek_gym.sim.board import BOARD
+from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.movement import enumerate_moves
 from tests.sim_validation.reconstruct import reconstruct_unit, extract_unit_state
 
@@ -132,8 +132,12 @@ def diagnose_prone_extras(result: LegalMoveResult, sim_moves: list[dict],
 
 def validate_legal_moves(java_obs: dict, rl_owner_id: int,
                          step_idx: int = 0,
-                         algorithm: str = "deque") -> LegalMoveResult:
+                         algorithm: str = "deque",
+                         board: Board | None = None) -> LegalMoveResult:
     """Compare Python-enumerated moves against Java legal_moves for one step."""
+    if board is None:
+        board = BOARD
+
     result = LegalMoveResult(step_idx=step_idx)
 
     # Extract Java moves
@@ -169,7 +173,7 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
             sim_enemy = reconstruct_unit(u, "Trebuchet TBT-5S")
             break
 
-    sim_moves = enumerate_moves(sim_unit, BOARD, enemy=sim_enemy, algorithm=algorithm)
+    sim_moves = enumerate_moves(sim_unit, board, enemy=sim_enemy, algorithm=algorithm)
     result.sim_move_count = len(sim_moves)
     result._sim_moves = sim_moves
     result._walk_mp = sim_unit.walk_mp
@@ -236,7 +240,8 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
 
 
 def validate_legal_moves_trace(trace_steps: list, rl_owner_id: int,
-                               algorithm: str = "deque") -> LegalMoveSummary:
+                               algorithm: str = "deque",
+                               board: Board | None = None) -> LegalMoveSummary:
     """Validate legal moves across all non-terminal steps in a game trace."""
     summary = LegalMoveSummary()
 
@@ -248,7 +253,7 @@ def validate_legal_moves_trace(trace_steps: list, rl_owner_id: int,
             continue
 
         result = validate_legal_moves(raw_obs, rl_owner_id, step.step_idx,
-                                     algorithm=algorithm)
+                                     algorithm=algorithm, board=board)
         if result.skipped_partial_move:
             summary.skipped_partial_moves += 1
             continue

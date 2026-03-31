@@ -14,6 +14,26 @@ import pytest
 
 logger = logging.getLogger(__name__)
 
+MOUNTAIN_BOARD = "Map Set 3/16x17 Desert Mountain 2"
+
+
+def load_board_for_trace(trace, megamek_dir):
+    """Load the Board object matching a trace's config."""
+    from pathlib import Path
+    import re
+    from megamek_gym.sim.board import Board
+
+    board_name = trace.config.board
+    board_path = Path(megamek_dir) / "megamek" / "data" / "boards" / (board_name + ".board")
+    if board_path.exists():
+        return Board.from_file(board_path)
+    # Fallback to embedded
+    short = board_name.rsplit("/", 1)[-1] if "/" in board_name else board_name
+    m = re.match(r"\d+x\d+\s+(.+)", short)
+    if m:
+        short = m.group(1)
+    return Board.from_embedded(short)
+
 
 # ---------------------------------------------------------------------------
 # Trace task builder
@@ -137,7 +157,60 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
         ]},
     )
 
+    # --- Mountain map (Desert Mountain 2) traces ---
+
+    # 12. mountain_walk_patrol_trace
+    tasks["mountain_walk_patrol_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 11,
+        max_rounds=15, movement_mode="walk",
+        board=MOUNTAIN_BOARD,
+    )
+
+    # 13. mountain_run_patrol_trace
+    tasks["mountain_run_patrol_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 12,
+        max_rounds=15, movement_mode="run",
+        board=MOUNTAIN_BOARD,
+    )
+
+    # 14. mountain_damaged_patrol_trace
+    tasks["mountain_damaged_patrol_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 13,
+        max_rounds=20, movement_mode="walk",
+        board=MOUNTAIN_BOARD,
+        waypoints_a=FIRING_WAYPOINTS_A,
+        waypoints_b=FIRING_WAYPOINTS_B,
+        firing_strategy="naive",
+        initial_state={"entities": [
+            {"owner": 0,
+             "armor": {"RT": 0, "LT": 0, "RA": 0, "LA": 0, "RL": 0, "LL": 0},
+             "internal": {"RT": 1, "LT": 1, "RA": 1, "LA": 1, "RL": 1, "LL": 1}},
+            {"owner": 1,
+             "armor": {"RT": 0, "LT": 0, "RA": 0, "LA": 0, "RL": 0, "LL": 0},
+             "internal": {"RT": 1, "LT": 1, "RA": 1, "LA": 1, "RL": 1, "LL": 1}},
+        ]},
+    )
+
     return tasks
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _worker_base_port(config):
+    """Compute a per-xdist-worker base port to avoid port collisions.
+
+    Each worker gets a stride of 100 ports from the user-specified --port.
+    Worker gw0 -> base_port, gw1 -> base_port + 100, etc.
+    Without xdist (worker_id == "master"), returns base_port unchanged.
+    """
+    base = config.getoption("--port")
+    worker_id = getattr(config, "workerinput", {}).get("workerid", "master")
+    if worker_id == "master":
+        return base
+    worker_num = int(worker_id.replace("gw", ""))
+    return base + worker_num * 100
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +224,7 @@ def megamek_dir(request):
 
 @pytest.fixture(scope="session")
 def base_port(request):
-    return request.config.getoption("--port")
+    return _worker_base_port(request.config)
 
 
 @pytest.fixture(scope="session")
@@ -164,7 +237,7 @@ def _all_traces(request):
     from megamek_gym.java_process import JavaProcess
 
     megamek_dir = request.config.getoption("--megamek-dir")
-    base_port = request.config.getoption("--port")
+    base_port = _worker_base_port(request.config)
     max_rounds = request.config.getoption("--max-rounds")
     random_actions = request.config.getoption("--random-actions")
     workers = request.config.getoption("--trace-workers")
@@ -295,3 +368,18 @@ def hip_damaged_trace(_all_traces):
 @pytest.fixture(scope="session")
 def shutdown_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "shutdown_patrol_trace")
+
+
+@pytest.fixture(scope="session")
+def mountain_walk_patrol_trace(_all_traces):
+    return _get_trace(_all_traces, "mountain_walk_patrol_trace")
+
+
+@pytest.fixture(scope="session")
+def mountain_run_patrol_trace(_all_traces):
+    return _get_trace(_all_traces, "mountain_run_patrol_trace")
+
+
+@pytest.fixture(scope="session")
+def mountain_damaged_patrol_trace(_all_traces):
+    return _get_trace(_all_traces, "mountain_damaged_patrol_trace")

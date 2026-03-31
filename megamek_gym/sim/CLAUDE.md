@@ -5,7 +5,7 @@ Pure-Python reimplementation of the MegaMek game engine for RL training. Replace
 ## Scope
 
 Only implements the rules exercised during RL training:
-- 1v1 Trebuchet TBT-5S mirror match on the 16x17 Woodland board
+- 1v1 Trebuchet TBT-5S mirror match on 16x17 boards (Woodland, Desert Mountain 2)
 - Walk/run movement (no jumping)
 - Weapon firing with to-hit modifiers, hit location tables, damage cascade, SRM clusters
 - Heat tracking and dissipation
@@ -17,7 +17,7 @@ Only implements the rules exercised during RL training:
 ```
 MegaMekSimEnv (gymnasium.Env)
   └── Game (game loop: initiative → movement → firing → heat → end)
-        ├── Board (16x17 hex grid, terrain, elevation)
+        ├── Board (hex grid from .board files or embedded data; terrain, elevation)
         ├── Unit × 2 (state: armor, weapons, heat, position)
         ├── Movement (BFS move enumeration, PSR filtering)
         ├── LosTable (precomputed LOS + terrain modifier + partial cover for all 272×272 hex pairs)
@@ -30,12 +30,12 @@ MegaMekSimEnv (gymnasium.Env)
 
 | Module | Purpose |
 |--------|---------|
-| `board.py` | Hex grid with hardcoded Woodland terrain data. Odd-column offset coords. Singleton `BOARD` instance. |
+| `board.py` | Hex grid loaded from `.board` files via `Board.from_file()` or embedded data via `Board.from_embedded()`. Odd-column offset coords. Woodland embedded as default `BOARD` singleton. Terrain types: Clear, Light/Heavy Woods, Water (passable, depth-dependent MP cost), Rough (+1 MP). Water depth parsed from board files (`water:N`), stored in `HexData.depth` and `Board._depth[x][y]`. Water movement costs: depth 1 = +1 MP extra, depth 2+ = +3 MP extra. Running into water is prohibited. |
 | `unit.py` | `UnitTemplate` (static data) + `Unit` (mutable game state). TBT-5S hardcoded. Hit location tables, cluster hit table, damage transfer map. |
 | `movement.py` | Move enumeration (default: deque-relaxation port of Java's `LongestPathFinder`; also has BFS). Tracks walk vs run paths, PSR probability filtering (< 0.3 = rejected). Pre-computed neighbor table. |
 | `los.py` | Geometric hex-line LOS algorithm ported from Java's `IdealHex`/`Coords.intervening()`. `LosTable` precomputes LOS, terrain modifier, and partial cover for all pairs once (~2.3s), cached across resets. |
 | `firing.py` | `compute_to_hit()` (gunnery + range + movement + TMM + terrain + partial cover + heat modifiers), `roll_hit_location()` (front/left/right/rear tables), `apply_damage()` (armor → internal → transfer → crits). Reuses `in_firing_arc_with_twist()` from `reward.py`. |
-| `heat.py` | Walking = +1 heat, running = +2 heat, weapon heat per weapon, engine damage = +5 heat per engine hit per turn. Dissipate = min(heat, sinks). Shutdown check at 14+ heat (TNs match Java's `HeatResolver`: 14→4, 18→6, 22→8, 26→10, 30→12). Ammo explosion at 19+ (TNs not yet cross-validated — see future work below). |
+| `heat.py` | Walking = +1 heat, running = +2 heat, weapon heat per weapon, engine damage = +5 heat per engine hit per turn. Dissipate = min(heat, sinks + water_bonus). Water cooling bonus: depth 2+ or prone in water = min(6, sinks); standing in depth 1 = min(6, leg_heat_sinks). Shutdown check at 14+ heat (TNs match Java's `HeatResolver`: 14→4, 18→6, 22→8, 26→10, 30→12). Ammo explosion at 19+ (TNs not yet cross-validated — see future work below). |
 | `princess.py` | Ports Java's `BasicPathRanker.rankPath()` formula for 1v1: `utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod`. Uses Java's default behavior weights and quick damage estimate (maxDmgAtRange × 0.42). Herding = distance to own current position × 1.0 (self-herding in 1v1). |
 | `game.py` | Round loop: initiative roll → movement (loser first) → simultaneous firing → heat → end checks. Caches RL legal moves between `_build_observation()` and `step()`. |
 | `env.py` | `MegaMekSimEnv(gymnasium.Env)` — drop-in replacement for `MegaMekEnv`. Same obs/action spaces, reuses `observation.py` and `reward.py`. |
@@ -73,11 +73,12 @@ while True:
 - **Critical hits**: Random equipment in location rather than numbered slot table. Crit roll uses TW table (8-9=1 crit, 10-11=2, 12=3 or head blown off). Through-armor crits (TAC) on hit location roll of 2 grant 1 guaranteed crit. Head crits include cockpit (kills pilot), sensors, life support. Heat sink crits in torso locations (CT/RT/LT) for non-integral sinks. Ammo explosion damage uses actual per-round weapon damage (not hard-coded). Leg locations can roll hip or non-hip actuator crits (tracked per-leg), reducing walk MP.
 - **Princess AI**: Uses Java's `BasicPathRanker` formula for 1v1 (omits crowding, self-preservation, off-board, movement mod). Includes self-herding (Java's `getFriendEntities()` returns the unit itself in 1v1). Two evaluation paths matching Java: `evaluateMovedEnemy` (terrain LOS, actual positions, 0.42 discount, includes kick if adjacent) and `evaluateUnmovedEnemy` (forward arc check instead of LOS, closest-reachable-hex range approximation via `max(1, dist - run_mp)`, no LOS for enemy damage, 0.25 discount, flank kick if enemy can reach adjacent). Cluster weapons use rackSize (not full effective damage) and `getMaxDamageAtRange` ignores firing arcs, matching Java.
 - **LOS**: Ported from Java's `IdealHex`/`Coords.intervening()` geometric intersection algorithm. 0% mismatch vs Java on tested boards.
-- **PSR / mid-movement falls**: The sim models mid-movement falls from PSR failures. Each move dict stores the full hex path traversed during enumeration. During move execution in `game.py`, `_resolve_movement_psrs()` walks the path hex-by-hex and rolls an independent PSR (2d6 vs piloting skill + damage modifiers) at each elevation change >= 2 levels. On the first failure: the unit falls at that hex (prone, random facing via 1d6), takes fall damage (`tonnage // 10 * (fall_height + 1)`, where fall_height is the elevation drop for downhill or 0 for uphill/flat), and attempts automated recovery — if enough remaining MP (>= 2), rolls a stand-up PSR, and on success walks greedily toward the original destination with remaining MP (walk only, no running after a fall). This replaces the previous atomic model. Paths with <30% cumulative PSR success are still pre-filtered during enumeration. Note: on the Woodland board, max adjacent elevation diff is 1, so PSR falls from elevation changes do not trigger naturally; they will matter on boards with cliff hexes. Remaining simplifications vs Java: no skid PSR, no terrain-based PSR (rubble, water, ice), fall damage applied to a single random front-hit location rather than potentially multiple locations.
+- **PSR / mid-movement falls**: The sim models mid-movement falls from PSR failures. Each move dict stores the full hex path traversed during enumeration. During move execution in `game.py`, `_resolve_movement_psrs()` walks the path hex-by-hex and rolls an independent PSR (2d6 vs piloting skill + damage modifiers) at each elevation change >= 2 levels. On the first failure: the unit falls at that hex (prone, random facing via 1d6), takes fall damage (`tonnage // 10 * (fall_height + 1)`, where fall_height is the elevation drop for downhill or 0 for uphill/flat), and attempts automated recovery — if enough remaining MP (>= 2), rolls a stand-up PSR, and on success walks greedily toward the original destination with remaining MP (walk only, no running after a fall). This replaces the previous atomic model. Paths with <30% cumulative PSR success are still pre-filtered during enumeration. Note: on the Woodland board, max adjacent elevation diff is 1, so PSR falls from elevation changes do not trigger naturally; they will matter on boards with cliff hexes. Remaining simplifications vs Java: no skid PSR, no terrain-based PSR for rubble/ice (water PSR is implemented), fall damage applied to a single random front-hit location rather than potentially multiple locations.
 - **Damage-induced falls**: Implemented via a pending PSR queue on Unit. Three triggers: (1) 20+ damage in a phase — PSR with modifier `damage // 20`; (2) gyro crit — first hit PSR +3, second hit (destroyed) automatic fall; (3) hip actuator crit PSR +2, leg actuator crit PSR +1. Leg destruction also queues automatic fall (with fall damage + facing randomization, replacing the old direct `prone = True`). PSRs are resolved after firing via `Game._resolve_pending_psrs()` which handles cascading (fall damage can trigger crits that queue more PSRs). Weight class modifier not used (TAC OPS optional rule).
 - **Ammo explosion from crits**: Simplified (full bin explodes at once)
 - **Ammo explosion from heat**: TNs not yet cross-validated against Java's `HeatResolver.java`. The sim uses `roll >= tn` to trigger (tn: 19→8, 23→6, 28→4), but Java uses `roll < tn` to trigger (tn: 19→4, 23→6, 28→8) — these are different roll conventions giving different probabilities. Future work: fix the TNs and add cross-validation tests.
 - **Starting facing**: Computed toward opponent using `hex_bearing`, matching Java's `Coords.direction()`
+- **Water terrain**: Passable with depth-dependent MP costs (depth 1: +1 extra, depth 2+: +3 extra). Running into water is prohibited (pathfinder sets `run_blocked` flag). Water PSR on entry: depth 1 = modifier -1, depth 2 = 0, depth 3+ = +1. Water partial cover: +1 to-hit for targets standing in depth 1+ water. Water heat cooling: depth 2+ or prone in water grants `min(6, effective_heat_sinks)` extra dissipation; standing in depth 1 grants `min(6, leg_heat_sinks)` (0 for TBT-5S). CNN observation channel 15 encodes water depth. Simplifications vs Java: no drowning mechanics (prone in deep water), no submerged weapon restrictions, no ice mechanics, no terrain-based water level changes.
 
 ## Adding New Units
 
@@ -87,9 +88,11 @@ Currently only Trebuchet TBT-5S is defined. To add a new unit:
 
 ## Adding New Boards
 
-Currently the Woodland board is hardcoded. To add a new board:
-1. Parse the `.board` file and add terrain data to `board.py`
-2. The `LosTable` will recompute automatically for any board size
+Boards are loaded from MegaMek `.board` files by `MegaMekSimEnv`. Set the `board` config field (e.g., `"Map Set 3/16x17 Desert Mountain 2"`) and the env resolves the path via `megamek_dir/megamek/data/boards/<board>.board`. The `LosTable` recomputes automatically for any board. To add support for new terrain types:
+1. Add the type to the `Terrain` enum in `board.py`
+2. Update `_parse_terrain()` to recognize the board file string
+3. Update `_hex_mp_cost()` with movement cost
+4. Add a CNN channel in `observation.py` (increment `BOARD_CHANNELS`)
 
 ## Cross-Validation Against Java MegaMek
 

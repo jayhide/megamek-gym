@@ -17,44 +17,46 @@ Always use `poetry run python` instead of bare `python`.
 
 All tests are unified under pytest with markers. **Run after any non-trivial code change.**
 
-**How to run tests (important for Claude):** Tests take 2-8 minutes and will exceed tool timeouts. Always run in background with output redirected to a log file, then poll for completion:
+**How to run tests (important for Claude):** Tests can exceed tool timeouts. Always run in background with output redirected to a log file, then poll for completion:
 
 ```bash
 # Run tests in background (redirect stdout+stderr to log)
-poetry run pytest --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
+poetry run pytest --megamek-dir ../megamek -n auto -v > /tmp/test_output.log 2>&1 &
 
-# Poll for completion (instant — look for pytest summary line like "=== N passed ...")
-tail -1 /tmp/test_output.log
+# Poll once after sleeping
+# IMPORTANT: Only issue ONE sleep+poll command. Do NOT launch multiple sleep commands
+# in parallel. Run sleep in the FOREGROUND (not run_in_background) so you actually
+# wait for it to complete before checking the output.
+sleep 180 && tail -1 /tmp/test_output.log
 
 # Read full output when done
 cat /tmp/test_output.log
 ```
 
+**Parallelization:** Tests use pytest-xdist (`-n auto`) to run unit and integration tests across multiple workers. Each xdist worker gets an isolated port range (stride of 100) to avoid JVM port conflicts. Validation tests are automatically excluded when `-n` is active because they self-parallelize via ThreadPoolExecutor internally.
+
 ```bash
-# Unit tests only (fast) — default (~2 min)
-poetry run pytest --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
+# Unit + integration in parallel (recommended, ~1-2 min)
+poetry run pytest --megamek-dir ../megamek -n auto -v > /tmp/test_output.log 2>&1 &
 
-# Integration smoke tests (require JVM, ~2-3 min)
-poetry run pytest -m integration --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
-
-# Sim-vs-Java cross-validation (require JVM, ~5-7 min)
+# Validation only (self-parallelizing, ~5-7 min) — run separately
 poetry run pytest -m validation --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
-# Everything (unit + integration + validation)
-poetry run pytest -m "" --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
+# Unit tests only, parallel (no JVM needed, ~30s)
+poetry run pytest --megamek-dir ../megamek -n auto -v > /tmp/test_output.log 2>&1 &
 
 # Useful options
-poetry run pytest -m integration --megamek-dir ../megamek -v --port 9999 > /tmp/test_output.log 2>&1 &
+poetry run pytest -m integration --megamek-dir ../megamek -n auto -v --port 9999 > /tmp/test_output.log 2>&1 &
 poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions > /tmp/test_output.log 2>&1 &
 poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11 > /tmp/test_output.log 2>&1 &
 ```
 
-**Typical timing** (8-core machine):
+**Typical timing** (16-core machine):
 | Suite | Time | Notes |
 |-------|------|-------|
-| Unit tests (`poetry run pytest --megamek-dir ../megamek`) | ~2 min | Slowest: `test_many_games_with_damage_falls` (20 sim games, parallelized via ProcessPoolExecutor) |
-| Validation (`-m validation`) | ~5-7 min | 11 JVM traces collected in parallel (default: all 11 concurrent, `--trace-workers` to tune). Trace collection ~15-33s depending on workers, then `test_statistical` ~45s (50 sim games, parallelized), `test_prone_validity` ~4 min |
-| Integration (`-m integration`) | ~2-3 min | Each test launches its own JVM |
+| Unit + integration (`-n auto`) | ~1 min | Parallel across cores. Validation auto-excluded. Sleep ~2 min before polling. |
+| Unit + integration (`-n 4`) | ~1.5 min | Fewer workers if memory-constrained. Sleep ~3 min before polling. |
+| Validation (`-m validation`) | ~5-7 min | 14 JVM traces collected in parallel (default: all concurrent, `--trace-workers` to tune). Sleep ~8 min before polling. |
 
 **Markers:**
 - *(no marker)* — unit tests: config, observation, reward, early termination, heat MP.

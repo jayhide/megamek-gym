@@ -1032,8 +1032,8 @@ class TestSpatialObservation:
         obs = _make_obs(hexes=hexes)
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Ch 0: elevation at (3, 2) should be 3/3.0 = 1.0
-        assert board[0, 2, 3] == pytest.approx(1.0)
+        # Ch 0: elevation at (3, 2) should be 3/10.0 = 0.3
+        assert board[0, 2, 3] == pytest.approx(0.3)
         # Ch 0: elevation at (0, 0) should be 0
         assert board[0, 0, 0] == pytest.approx(0.0)
 
@@ -1051,30 +1051,44 @@ class TestSpatialObservation:
         assert board[1, 1, 2] == pytest.approx(1.0)   # Heavy
         assert board[1, 1, 3] == pytest.approx(0.0)   # Clear
 
+    def test_board_channel_rough(self):
+        from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        hexes = [
+            {"x": 1, "y": 1, "elevation": 0, "terrain": "Rough"},
+            {"x": 2, "y": 1, "elevation": 0, "terrain": ""},
+            {"x": 3, "y": 1, "elevation": 0, "terrain": "Light Woods"},
+        ]
+        obs = _make_obs(hexes=hexes)
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
+        assert board[2, 1, 1] == pytest.approx(1.0)   # Rough
+        assert board[2, 1, 2] == pytest.approx(0.0)   # Clear
+        assert board[2, 1, 3] == pytest.approx(0.0)   # Woods (not rough)
+
     def test_board_channel_unit_locations(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # RL unit at (5, 7) — ch 2
-        assert board[2, 7, 5] == pytest.approx(1.0)
-        assert board[2].sum() == pytest.approx(1.0)  # only one nonzero
-        # Enemy at (10, 12) — ch 3
-        assert board[3, 12, 10] == pytest.approx(1.0)
-        assert board[3].sum() == pytest.approx(1.0)
+        # RL unit at (5, 7) — ch 3
+        assert board[3, 7, 5] == pytest.approx(1.0)
+        assert board[3].sum() == pytest.approx(1.0)  # only one nonzero
+        # Enemy at (10, 12) — ch 4
+        assert board[4, 12, 10] == pytest.approx(1.0)
+        assert board[4].sum() == pytest.approx(1.0)
 
     def test_board_channel_enemy_facing(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS, _hex_neighbor
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Enemy at (10, 12) facing 4 — ch 5 should have 1.0 at unit hex
-        assert board[5, 12, 10] == pytest.approx(1.0)
+        # Enemy at (10, 12) facing 4 — ch 6 should have 1.0 at unit hex
+        assert board[6, 12, 10] == pytest.approx(1.0)
         # 0.5 at front-arc neighbor hexes (facing dirs 3, 4, 5)
         for d in [3, 4, 5]:
             nx, ny = _hex_neighbor(10, 12, d)
             if 0 <= nx < 16 and 0 <= ny < 17:
-                assert board[5, ny, nx] == pytest.approx(0.5), f"dir {d} neighbor ({nx},{ny})"
+                assert board[6, ny, nx] == pytest.approx(0.5), f"dir {d} neighbor ({nx},{ny})"
 
     def test_board_channel_reachable(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
@@ -1082,9 +1096,9 @@ class TestSpatialObservation:
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
         # Two legal moves: (5,6) and (6,7)
-        assert board[6, 6, 5] == pytest.approx(1.0)
-        assert board[6, 7, 6] == pytest.approx(1.0)
-        assert board[6].sum() == pytest.approx(2.0)
+        assert board[7, 6, 5] == pytest.approx(1.0)
+        assert board[7, 7, 6] == pytest.approx(1.0)
+        assert board[7].sum() == pytest.approx(2.0)
 
     def test_board_channel_mp_used(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
@@ -1092,9 +1106,9 @@ class TestSpatialObservation:
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
         # Move to (5,6) with mp_used=1
-        assert board[7, 6, 5] == pytest.approx(1.0 / 20.0)
+        assert board[8, 6, 5] == pytest.approx(1.0 / 20.0)
         # Move to (6,7) with mp_used=2
-        assert board[7, 7, 6] == pytest.approx(2.0 / 20.0)
+        assert board[8, 7, 6] == pytest.approx(2.0 / 20.0)
 
 
 class TestSpatialMasks:

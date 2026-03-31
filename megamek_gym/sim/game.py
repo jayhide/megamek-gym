@@ -7,7 +7,10 @@ import random
 from megamek_gym.reward import hex_bearing, hex_distance
 from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.firing import apply_damage, compute_to_hit, d6, resolve_firing, roll_hit_location
-from megamek_gym.sim.heat import apply_heat, attempt_startup, check_overheat, dissipate_heat
+from megamek_gym.sim.heat import (
+    apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
+    dissipate_heat,
+)
 from megamek_gym.sim.los import LosTable
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import select_move
@@ -38,11 +41,14 @@ class Game:
         max_rounds: int = 40,
         rng: random.Random | None = None,
         move_algorithm: str = "bfs",
+        board: Board | None = None,
+        allow_sprint: bool = False,
     ) -> None:
-        self.board: Board = BOARD
+        self.board: Board = board if board is not None else BOARD
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
         self.move_algorithm = move_algorithm
+        self.allow_sprint = allow_sprint
 
         # LOS table (computed once, reused across resets)
         self._los_table: LosTable | None = None
@@ -170,7 +176,8 @@ class Game:
             # prevent stacking violations (RL may have moved to a new hex)
             opp_moves = enumerate_moves(self.opp_unit, self.board,
                                         self.rl_unit,
-                                        algorithm=self.move_algorithm)
+                                        algorithm=self.move_algorithm,
+                                        allow_sprint=self.allow_sprint)
             opp_action = self._select_opponent_move(opp_moves)
             rl_xy = (self.rl_unit.x, self.rl_unit.y)
             opp_move_info = self._execute_move(self.opp_unit, opp_moves, opp_action,
@@ -179,7 +186,8 @@ class Game:
             # Enumerate opponent moves (RL hasn't moved yet, position is current)
             opp_moves = enumerate_moves(self.opp_unit, self.board,
                                         self.rl_unit,
-                                        algorithm=self.move_algorithm)
+                                        algorithm=self.move_algorithm,
+                                        allow_sprint=self.allow_sprint)
             opp_action = self._select_opponent_move(opp_moves)
             rl_xy = (self.rl_unit.x, self.rl_unit.y)
             opp_move_info = self._execute_move(self.opp_unit, opp_moves, opp_action,
@@ -280,7 +288,8 @@ class Game:
 
     def _roll_psr(self, unit: Unit, modifier: int = 0) -> bool:
         """Roll 2d6 against piloting skill (modified by damage). True = success."""
-        target = unit.template.piloting + unit.gyro_hits + modifier
+        target = (unit.template.piloting + unit.gyro_hits + modifier
+                  + unit.template.cockpit_modifier)
         for i in range(2):
             if unit.hip_hits[i]:
                 target += 2
@@ -403,7 +412,7 @@ class Game:
 
     def _resolve_movement_psrs(self, unit: Unit, move: dict,
                                enemy_xy: tuple[int, int] | None) -> dict | None:
-        """Walk the stored path hex-by-hex, rolling PSR at each elevation change >= 2.
+        """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
 
         Returns fall info dict if a fall occurred, None if the move succeeds.
         """
@@ -441,68 +450,78 @@ class Game:
                 mp_spent += cost
 
             elev_diff = ed_table[prev_x][prev_y][step_dir]
+            psr_needed = False
+
+            # Elevation PSR
             if elev_diff >= 2:
-                if not self._roll_psr(unit):
-                    # PSR failed — fall at this hex
-                    elev_from = self.board.elevation(prev_x, prev_y)
-                    elev_to = self.board.elevation(hx, hy)
-                    fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
-                    fall_info["mp_at_fall"] = mp_spent
+                psr_needed = True
 
-                    if unit.destroyed:
-                        fall_info["stood_up"] = False
-                        fall_info["recovery_dest"] = (hx, hy)
-                        fall_info["mp_spent"] = mp_spent
-                        fall_info["hexes_moved"] = 0
-                        return fall_info
+            # Water PSR (Entity.checkWaterMove)
+            dest_depth = self.board._depth[hx][hy]
+            if dest_depth > 0:
+                psr_needed = True
 
-                    # Attempt automated recovery
-                    # After a fall, only walking is allowed
-                    remaining_mp = unit.walk_mp - mp_spent
-                    dest_x, dest_y = move["dest_x"], move["dest_y"]
+            if psr_needed and not self._roll_psr(unit):
+                # PSR failed — fall at this hex
+                elev_from = self.board.elevation(prev_x, prev_y)
+                elev_to = self.board.elevation(hx, hy)
+                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
+                fall_info["mp_at_fall"] = mp_spent
 
-                    if remaining_mp < 2:
-                        # Not enough MP to stand
-                        fall_info["stood_up"] = False
-                        fall_info["recovery_dest"] = (hx, hy)
-                        fall_info["mp_spent"] = mp_spent
-                        fall_info["hexes_moved"] = 0
-                        return fall_info
-
-                    # Roll stand-up PSR
-                    if not self._roll_psr(unit):
-                        fall_info["stood_up"] = False
-                        fall_info["recovery_dest"] = (hx, hy)
-                        fall_info["mp_spent"] = mp_spent
-                        fall_info["hexes_moved"] = 0
-                        return fall_info
-
-                    # Stand up successful
-                    stand_cost = 2
-                    remaining_mp -= stand_cost
-                    mp_spent += stand_cost
-                    unit.prone = False
-                    fall_info["stood_up"] = True
-
-                    # Greedy walk toward original destination
-                    if remaining_mp > 0:
-                        fx, fy, ff, walk_mp, walk_hm = self._greedy_walk_toward(
-                            unit, dest_x, dest_y, remaining_mp,
-                            unit.facing, enemy_xy,
-                        )
-                        unit.x = fx
-                        unit.y = fy
-                        unit.facing = ff
-                        mp_spent += walk_mp
-                        fall_info["recovery_dest"] = (fx, fy)
-                        fall_info["mp_spent"] = mp_spent
-                        fall_info["hexes_moved"] = walk_hm
-                    else:
-                        fall_info["recovery_dest"] = (hx, hy)
-                        fall_info["mp_spent"] = mp_spent
-                        fall_info["hexes_moved"] = 0
-
+                if unit.destroyed:
+                    fall_info["stood_up"] = False
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
                     return fall_info
+
+                # Attempt automated recovery
+                # After a fall, only walking is allowed
+                remaining_mp = unit.walk_mp - mp_spent
+                dest_x, dest_y = move["dest_x"], move["dest_y"]
+
+                if remaining_mp < 2:
+                    # Not enough MP to stand
+                    fall_info["stood_up"] = False
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+                    return fall_info
+
+                # Roll stand-up PSR
+                if not self._roll_psr(unit):
+                    fall_info["stood_up"] = False
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+                    return fall_info
+
+                # Stand up successful
+                stand_cost = 2
+                remaining_mp -= stand_cost
+                mp_spent += stand_cost
+                unit.prone = False
+                fall_info["stood_up"] = True
+
+                # Greedy walk toward original destination
+                if remaining_mp > 0:
+                    fx, fy, ff, walk_mp, walk_hm = self._greedy_walk_toward(
+                        unit, dest_x, dest_y, remaining_mp,
+                        unit.facing, enemy_xy,
+                    )
+                    unit.x = fx
+                    unit.y = fy
+                    unit.facing = ff
+                    mp_spent += walk_mp
+                    fall_info["recovery_dest"] = (fx, fy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = walk_hm
+                else:
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+
+                return fall_info
 
             prev_x, prev_y = hx, hy
 
@@ -551,6 +570,8 @@ class Game:
             unit.movement_type = "none"
         elif unit.mp_used <= walk_mp:
             unit.movement_type = "walk"
+        elif move.get("is_sprint"):
+            unit.movement_type = "sprint"
         else:
             unit.movement_type = "run"
 
@@ -580,7 +601,8 @@ class Game:
         enemy_reachable = None
         if not enemy_has_moved:
             rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_unit,
-                                       algorithm=self.move_algorithm)
+                                       algorithm=self.move_algorithm,
+                                       allow_sprint=self.allow_sprint)
             enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
 
         result = select_move(
@@ -596,7 +618,7 @@ class Game:
 
     def _build_weapon_telemetry(self, attacker: Unit, target: Unit) -> list[dict]:
         """Build per-weapon firing telemetry matching Java's firing_report format."""
-        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "none": "MOVE_NONE"}
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "none": "MOVE_NONE"}
         weapons = []
         for i, w in enumerate(attacker.template.weapons):
             entry: dict = {
@@ -605,12 +627,13 @@ class Game:
                 "location": int(w.location),
                 "destroyed": attacker.weapon_destroyed[i],
             }
-            # Check basic fireability (not destroyed, location intact, has ammo)
+            # Check basic fireability (not destroyed, location intact, has ammo, not sprinting)
             if (attacker.weapon_destroyed[i]
                     or attacker.loc_destroyed[w.location]
                     or not attacker.has_ammo_for(i)
                     or attacker.shutdown
-                    or attacker.sensor_hits >= 2):
+                    or attacker.sensor_hits >= 2
+                    or attacker.movement_type == "sprint"):
                 entry["can_fire"] = False
             else:
                 entry["can_fire"] = True
@@ -626,7 +649,7 @@ class Game:
 
     def _build_entity_firing_state(self, unit: Unit) -> dict:
         """Build entity state dict matching Java's firing_report entity format."""
-        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "none": "MOVE_NONE"}
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "none": "MOVE_NONE"}
         return {
             "owner": unit.owner,
             "x": unit.x,
@@ -667,8 +690,13 @@ class Game:
             self.opp_unit, self.rl_unit, self.board, self.los_table, self.rng
         )
 
-        apply_heat(self.rl_unit, rl_result["heat_generated"])
-        apply_heat(self.opp_unit, opp_result["heat_generated"])
+        # AMS heat goes to the DEFENDER (the AMS owner):
+        # rl_result: RL attacked opp -> opp's AMS may have fired -> opp gets heat
+        # opp_result: opp attacked RL -> RL's AMS may have fired -> RL gets heat
+        rl_ams_heat = opp_result.get("defender_ams_heat", 0)
+        opp_ams_heat = rl_result.get("defender_ams_heat", 0)
+        apply_heat(self.rl_unit, rl_result["heat_generated"] + rl_ams_heat)
+        apply_heat(self.opp_unit, opp_result["heat_generated"] + opp_ams_heat)
 
         # Check 20+ damage PSR triggers (fired units are the targets)
         for unit in (self.rl_unit, self.opp_unit):
@@ -692,7 +720,9 @@ class Game:
     def _resolve_heat(self) -> list[dict]:
         events = []
         for unit in (self.rl_unit, self.opp_unit):
-            dissipate_heat(unit)
+            water_depth = self.board.water_depth(unit.x, unit.y)
+            water_bonus = compute_water_heat_bonus(unit, water_depth)
+            dissipate_heat(unit, water_bonus)
 
             # Startup attempt (Java HeatResolver lines 568-645):
             # after dissipation, before shutdown check
@@ -757,7 +787,8 @@ class Game:
     def _build_observation(self) -> dict:
         """Build observation dict and cache legal moves."""
         rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_unit,
-                                   algorithm=self.move_algorithm)
+                                   algorithm=self.move_algorithm,
+                                   allow_sprint=self.allow_sprint)
 
         # Add LOS info to moves
         ex, ey = self.opp_unit.x, self.opp_unit.y

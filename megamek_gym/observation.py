@@ -34,12 +34,12 @@ MOVE_FEATURE_NAMES = [
 MOVE_FEATURES = len(MOVE_FEATURE_NAMES)
 OBS_SIZE = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 121 (without move features)
 
-# Multi-channel CNN board encoding (14 channels over H×W grid)
-# Static terrain: elevation, woods
+# Multi-channel CNN board encoding (15 channels over H×W grid)
+# Static terrain: elevation, woods, rough
 # Dynamic unit: self_location, enemy_location, self_facing, enemy_facing
 # Per-destination: reachable, mp_used, dist_to_enemy, elev_advantage, has_los,
 #                  enemy_rq, best_rl_rq, terrain_cover
-BOARD_CHANNELS = 14
+BOARD_CHANNELS = 16
 
 
 def _board_block_size(board_width: int, board_height: int) -> int:
@@ -526,22 +526,24 @@ def _encode_board_channels(
       buf[offset + c * H * W + y * W + x]
 
     Static terrain channels:
-      0: elevation / 3.0
+      0: elevation / 10.0
       1: woods cover (Light=0.5, Heavy=1.0)
+      2: rough terrain (1.0 at rough hexes)
+      15: water depth (depth / 3.0)
     Dynamic unit channels:
-      2: self (RL unit) location (1.0 at unit hex)
-      3: enemy location (1.0 at unit hex)
-      4: self facing (1.0 at unit hex, 0.5 at front-arc neighbors)
-      5: enemy facing (1.0 at unit hex, 0.5 at front-arc neighbors)
+      3: self (RL unit) location (1.0 at unit hex)
+      4: enemy location (1.0 at unit hex)
+      5: self facing (1.0 at unit hex, 0.5 at front-arc neighbors)
+      6: enemy facing (1.0 at unit hex, 0.5 at front-arc neighbors)
     Per-destination channels (nonzero only at reachable hexes):
-      6: reachable mask
-      7: mp_used / 20.0
-      8: distance to enemy / (W+H)
-      9: elevation advantage (dest_elev - enemy_elev) / 10
-      10: has LOS to enemy
-      11: enemy range quality (normalized)
-      12: best RL range quality across facings (normalized)
-      13: terrain cover / 2.0
+      7: reachable mask
+      8: mp_used / 20.0
+      9: distance to enemy / (W+H)
+      10: elevation advantage (dest_elev - enemy_elev) / 10
+      11: has LOS to enemy
+      12: enemy range quality (normalized)
+      13: best RL range quality across facings (normalized)
+      14: terrain cover / 2.0
     """
     hw = board_height * board_width
 
@@ -553,28 +555,34 @@ def _encode_board_channels(
             idx = hy * board_width + hx
             elev = h.get("elevation", 0)
             elev_map[(hx, hy)] = elev
-            buf[offset + idx] = elev / 3.0
+            buf[offset + idx] = elev / 10.0
             terrain = h.get("terrain", "")
             if "Heavy Woods" in terrain:
                 buf[offset + hw + idx] = 1.0
             elif "Light Woods" in terrain:
                 buf[offset + hw + idx] = 0.5
+            if "Rough" in terrain:
+                buf[offset + 2 * hw + idx] = 1.0
+            # Ch 15: water depth (scaled by 1/3)
+            if "Water" in terrain:
+                depth = h.get("depth", 1)
+                buf[offset + 15 * hw + idx] = depth / 3.0
 
-    # Ch 2: self location
+    # Ch 3: self location
     if rl_unit is not None:
         rx, ry = rl_unit.get("x", -1), rl_unit.get("y", -1)
         if 0 <= rx < board_width and 0 <= ry < board_height:
-            buf[offset + 2 * hw + ry * board_width + rx] = 1.0
+            buf[offset + 3 * hw + ry * board_width + rx] = 1.0
 
-            # Ch 4: self facing (1.0 at unit, 0.5 at front-arc neighbors)
-            buf[offset + 4 * hw + ry * board_width + rx] = 1.0
+            # Ch 5: self facing (1.0 at unit, 0.5 at front-arc neighbors)
+            buf[offset + 5 * hw + ry * board_width + rx] = 1.0
             facing = rl_unit.get("facing", 0)
             for d in [(facing - 1) % 6, facing, (facing + 1) % 6]:
                 nx, ny = _hex_neighbor(rx, ry, d)
                 if 0 <= nx < board_width and 0 <= ny < board_height:
-                    buf[offset + 4 * hw + ny * board_width + nx] = 0.5
+                    buf[offset + 5 * hw + ny * board_width + nx] = 0.5
 
-    # Ch 3: enemy location + Ch 5: enemy facing
+    # Ch 4: enemy location + Ch 6: enemy facing
     has_enemy = (enemy_unit is not None
                  and enemy_unit.get("x", -1) >= 0
                  and enemy_unit.get("y", -1) >= 0)
@@ -583,22 +591,22 @@ def _encode_board_channels(
         enemy_facing = enemy_unit.get("facing")
         enemy_elev = elev_map.get((ex, ey), 0)
         if 0 <= ex < board_width and 0 <= ey < board_height:
-            buf[offset + 3 * hw + ey * board_width + ex] = 1.0
+            buf[offset + 4 * hw + ey * board_width + ex] = 1.0
 
-            # Ch 5: enemy facing (1.0 at unit, 0.5 at front-arc neighbors)
+            # Ch 6: enemy facing (1.0 at unit, 0.5 at front-arc neighbors)
             if enemy_facing is not None:
-                buf[offset + 5 * hw + ey * board_width + ex] = 1.0
+                buf[offset + 6 * hw + ey * board_width + ex] = 1.0
                 for d in [(enemy_facing - 1) % 6, enemy_facing, (enemy_facing + 1) % 6]:
                     nx, ny = _hex_neighbor(ex, ey, d)
                     if 0 <= nx < board_width and 0 <= ny < board_height:
-                        buf[offset + 5 * hw + ny * board_width + nx] = 0.5
+                        buf[offset + 6 * hw + ny * board_width + nx] = 0.5
     else:
         ex = ey = enemy_facing = None
         enemy_elev = 0
 
     max_dim = board_width + board_height
 
-    # Channels 6-13: per-destination features (grouped by hex, walk preferred)
+    # Channels 7-14: per-destination features (grouped by hex, walk preferred)
     if legal_moves:
         destinations, _ = _group_moves_by_destination(legal_moves, walk_mp)
         # Collapse walk/run to same hex: prefer walk (lower mp_used)
@@ -613,31 +621,31 @@ def _encode_board_channels(
                 continue
             idx = dy * board_width + dx
 
-            # Ch 6: reachable mask
-            buf[offset + 6 * hw + idx] = 1.0
-            # Ch 7: mp_used
-            buf[offset + 7 * hw + idx] = dest["mp_used"] / 20.0
+            # Ch 7: reachable mask
+            buf[offset + 7 * hw + idx] = 1.0
+            # Ch 8: mp_used
+            buf[offset + 8 * hw + idx] = dest["mp_used"] / 20.0
 
             if has_enemy:
                 dist = hex_distance(dx, dy, ex, ey)
-                # Ch 8: distance to enemy
-                buf[offset + 8 * hw + idx] = dist / max_dim
-                # Ch 9: elevation advantage
+                # Ch 9: distance to enemy
+                buf[offset + 9 * hw + idx] = dist / max_dim
+                # Ch 10: elevation advantage
                 dest_elev = elev_map.get((dx, dy), 0)
-                buf[offset + 9 * hw + idx] = (dest_elev - enemy_elev) / 10.0
-                # Ch 10: has LOS
+                buf[offset + 10 * hw + idx] = (dest_elev - enemy_elev) / 10.0
+                # Ch 11: has LOS
                 any_move_idx = next(iter(dest["facing_options"].values()))
-                buf[offset + 10 * hw + idx] = float(
+                buf[offset + 11 * hw + idx] = float(
                     legal_moves[any_move_idx].get("has_los", False)
                 )
-                # Ch 11: enemy range quality
-                buf[offset + 11 * hw + idx] = _norm_rq(range_quality(
+                # Ch 12: enemy range quality
+                buf[offset + 12 * hw + idx] = _norm_rq(range_quality(
                     enemy_unit, dist,
                     target_x=dx, target_y=dy,
                     unit_x=ex, unit_y=ey,
                     unit_facing=enemy_facing,
                 ))
-                # Ch 12: best RL range quality across facings
+                # Ch 13: best RL range quality across facings
                 best_rq = -0.5
                 for facing_val in dest["facing_options"]:
                     rq = range_quality(
@@ -648,11 +656,11 @@ def _encode_board_channels(
                     ) if rl_unit else -0.5
                     if rq > best_rq:
                         best_rq = rq
-                buf[offset + 12 * hw + idx] = _norm_rq(best_rq)
+                buf[offset + 13 * hw + idx] = _norm_rq(best_rq)
 
-            # Ch 13: terrain cover
+            # Ch 14: terrain cover
             if board_hexes:
-                buf[offset + 13 * hw + idx] = cover_value(board_hexes, dx, dy) / 2.0
+                buf[offset + 14 * hw + idx] = cover_value(board_hexes, dx, dy) / 2.0
 
 
 def _flatten_move_features(
@@ -895,14 +903,20 @@ _FACING_NAMES = ["N", "NE", "SE", "S", "SW", "NW"]
 
 
 def _group_moves_by_destination(legal_moves, walk_mp):
-    
-    # (x_coord, y_coord, mp_used): {facing: original_index}
+
+    # (x_coord, y_coord, move_tier): {facing: original_index}
+    # move_tier: 0=walk, 1=run, 2=sprint
     grouping_dict = {}
     for move in legal_moves:
         index = move["index"]
         facing = move["facing"]
-        is_run = move["mp_used"] > walk_mp
-        dest_idx = (move["dest_x"], move["dest_y"], is_run)
+        if move.get("is_sprint"):
+            tier = 2
+        elif move["mp_used"] > walk_mp:
+            tier = 1
+        else:
+            tier = 0
+        dest_idx = (move["dest_x"], move["dest_y"], tier)
         if dest_idx in grouping_dict:
             grouping_dict[dest_idx]["facing_options"][facing] = index
             grouping_dict[dest_idx]["mp_used"] = min(grouping_dict[dest_idx]["mp_used"], move["mp_used"])

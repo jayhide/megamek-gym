@@ -83,6 +83,7 @@ class MegaMekConfig:
     randomize_start: bool = False      # randomize deployment hex within starting zone each game
     swap_start_sides: bool = False     # randomly swap which side (N/S) RL and opponent start on
     reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
+    allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
 
     def __post_init__(self):
         # YAML deserializes [x, y] as list; convert to tuple
