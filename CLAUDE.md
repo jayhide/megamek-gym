@@ -15,26 +15,38 @@ Always use `poetry run python` instead of bare `python`.
 
 ## Testing
 
-All tests are unified under pytest with markers. **Run after any non-trivial code change:**
+All tests are unified under pytest with markers. **Run after any non-trivial code change.**
+
+**How to run tests (important for Claude):** Tests take 2-8 minutes and will exceed tool timeouts. Always run in background with output redirected to a log file, then poll for completion:
+
+```bash
+# Run tests in background (redirect stdout+stderr to log)
+poetry run pytest -v > /tmp/test_output.log 2>&1 &
+
+# Poll for completion (instant — look for pytest summary line like "=== N passed ...")
+tail -1 /tmp/test_output.log
+
+# Read full output when done
+cat /tmp/test_output.log
+```
 
 ```bash
 # Unit tests only (fast, no JVM) — default (~2 min)
-poetry run pytest
+poetry run pytest -v > /tmp/test_output.log 2>&1 &
 
 # Integration smoke tests (require JVM, ~2-3 min)
-poetry run pytest -m integration --megamek-dir ../megamek
+poetry run pytest -m integration --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
 # Sim-vs-Java cross-validation (require JVM, ~5-7 min)
-poetry run pytest -m validation --megamek-dir ../megamek
+poetry run pytest -m validation --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
 # Everything (unit + integration + validation)
-poetry run pytest -m "" --megamek-dir ../megamek
+poetry run pytest -m "" --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
 # Useful options
-poetry run pytest -m integration --megamek-dir ../megamek -v          # verbose
-poetry run pytest -m integration --megamek-dir ../megamek --port 9999  # custom port
-poetry run pytest -m validation --megamek-dir ../megamek --random-actions  # better for damage/heat
-poetry run pytest -m validation --megamek-dir ../megamek --trace-workers 11  # max parallelism
+poetry run pytest -m integration --megamek-dir ../megamek -v --port 9999 > /tmp/test_output.log 2>&1 &
+poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions > /tmp/test_output.log 2>&1 &
+poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11 > /tmp/test_output.log 2>&1 &
 ```
 
 **Typical timing** (8-core machine):
