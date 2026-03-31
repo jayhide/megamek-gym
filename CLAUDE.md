@@ -6,7 +6,7 @@ Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech 
 
 ```bash
 poetry install
-poetry run pytest                # unit tests only (fast, no JVM needed)
+poetry run pytest --megamek-dir ../megamek   # unit tests only (fast, no JVM needed)
 ```
 
 Always use `poetry run python` instead of bare `python`.
@@ -21,7 +21,7 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 
 ```bash
 # Run tests in background (redirect stdout+stderr to log)
-poetry run pytest -v > /tmp/test_output.log 2>&1 &
+poetry run pytest --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
 # Poll for completion (instant — look for pytest summary line like "=== N passed ...")
 tail -1 /tmp/test_output.log
@@ -32,7 +32,7 @@ cat /tmp/test_output.log
 
 ```bash
 # Unit tests only (fast, no JVM) — default (~2 min)
-poetry run pytest -v > /tmp/test_output.log 2>&1 &
+poetry run pytest --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
 # Integration smoke tests (require JVM, ~2-3 min)
 poetry run pytest -m integration --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
@@ -52,7 +52,7 @@ poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11 >
 **Typical timing** (8-core machine):
 | Suite | Time | Notes |
 |-------|------|-------|
-| Unit tests (`poetry run pytest`) | ~2 min | No JVM. Slowest: `test_many_games_with_damage_falls` (20 sim games, parallelized via ProcessPoolExecutor) |
+| Unit tests (`poetry run pytest --megamek-dir ../megamek`) | ~2 min | No JVM. Slowest: `test_many_games_with_damage_falls` (20 sim games, parallelized via ProcessPoolExecutor) |
 | Validation (`-m validation`) | ~5-7 min | 11 JVM traces collected in parallel (default: all 11 concurrent, `--trace-workers` to tune). Trace collection ~15-33s depending on workers, then `test_statistical` ~45s (50 sim games, parallelized), `test_prone_validity` ~4 min |
 | Integration (`-m integration`) | ~2-3 min | Each test launches its own JVM |
 
@@ -76,7 +76,7 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
         └── Sends action index                                  └── Translates index → MovePath
 ```
 
-- **Observation spaces**: 121 base features + per-move/per-destination features. Three modes: flat, hierarchical, spatial/CNN. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (14-channel board encoding + MultiDiscrete[n_hexes, 6] action space). Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
 - **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, WinLoss). Selectable via `reward_mode` config. See `docs/observations-and-rewards.md` for component details.
 
 Newline-delimited JSON over TCP (default port 9999). See `docs/java-bridge.md` for protocol details, persistent JVM reset, and known pitfalls.
@@ -124,9 +124,9 @@ megamek_gym/
 └── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
 
 configs/
-├── default.yaml         # Default: COM-2D mirror matchup
+├── default.yaml         # Default: Trebuchet mirror, sim backend, CNN architecture
 ├── asymmetric.yaml      # COM-2D (RL) vs Flea FLE-15 (short-range opponent)
-├── quick_test.yaml      # Fast smoke test settings
+├── quick_test.yaml      # Fast smoke test settings (Java backend, CNN)
 └── sanity_check_cnn.yaml # CNN spatial agent with sim backend
 
 smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
@@ -178,10 +178,12 @@ tests/
 
 Game parameters are managed via `MegaMekConfig` (a dataclass in `megamek_gym/config.py`). Configs can be saved/loaded as YAML for experiment reproducibility.
 
+**Defaults**: `backend="sim"`, `action_space_type="hierarchical"`, `use_cnn=True`. Flat and hierarchical MLP modes are deprecated and emit `DeprecationWarning`.
+
 ```python
 from megamek_gym import MegaMekConfig
 
-# Defaults
+# Defaults (sim backend + CNN architecture)
 cfg = MegaMekConfig()
 
 # Custom
@@ -191,11 +193,11 @@ cfg = MegaMekConfig(rl_unit="Locust LCT-1V", rl_port=10000)
 cfg.save("configs/my_experiment.yaml")
 cfg = MegaMekConfig.load("configs/my_experiment.yaml")
 
-# Use with gymnasium
+# Use with gymnasium (Java backend)
 env = gymnasium.make("MegaMekGym/MegaMek-v0", config=cfg)
 
-# Or pass kwargs directly (backward compatible)
-env = gymnasium.make("MegaMekGym/MegaMek-v0", rl_unit="Locust LCT-1V")
+# Legacy flat mode (deprecated — emits DeprecationWarning)
+cfg = MegaMekConfig(action_space_type="flat", use_cnn=False, backend="java")
 ```
 
 Board dimensions are auto-derived from the board name (e.g., `"16x17"` in `"Map Set 6/16x17 BattleForce 2"`). For boards without parseable dimensions, set `board_width` and `board_height` explicitly.

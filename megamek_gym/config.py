@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import warnings
 from pathlib import Path
 
 import yaml
@@ -21,7 +22,7 @@ def parse_board_dimensions(board_name: str) -> tuple[int, int] | None:
 class MegaMekConfig:
     """Configuration for a MegaMek RL environment instance."""
 
-    backend: str = "java"             # "java" or "sim"
+    backend: str = "sim"              # "java" or "sim"
     megamek_dir: str = "../megamek"
     rl_unit: str = "Commando COM-2D"
     opponent_unit: str = "Commando COM-2D"
@@ -75,9 +76,9 @@ class MegaMekConfig:
     target_kl: float = 0.03
     hidden_size: int = 512
     save_interval: int = 50
-    action_space_type: str = "flat"    # "flat" or "hierarchical"
+    action_space_type: str = "hierarchical"  # "flat" (deprecated) or "hierarchical"
     max_destinations: int = 100        # cap for destination list in hierarchical mode
-    use_cnn: bool = False              # enable multi-channel CNN board encoding
+    use_cnn: bool = True               # enable multi-channel CNN board encoding (recommended)
     cnn_embed_dim: int = 64            # CNN spatial embedding output dimension
     randomize_start: bool = False      # randomize deployment hex within starting zone each game
     swap_start_sides: bool = False     # randomly swap which side (N/S) RL and opponent start on
@@ -91,6 +92,20 @@ class MegaMekConfig:
             self.opponent_fixed_coords = tuple(self.opponent_fixed_coords)
         if self.backend == "sim" and self.action_space_type != "hierarchical":
             raise ValueError("backend='sim' requires action_space_type='hierarchical'")
+        if self.use_cnn and self.action_space_type != "hierarchical":
+            raise ValueError("use_cnn=True requires action_space_type='hierarchical'")
+        if self.action_space_type == "flat":
+            warnings.warn(
+                "action_space_type='flat' is deprecated; use 'hierarchical' with use_cnn=True",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        elif not self.use_cnn:
+            warnings.warn(
+                "Hierarchical MLP mode (use_cnn=False) is deprecated; use use_cnn=True",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height

@@ -31,7 +31,8 @@ import numpy as np
 import megamek_gym  # noqa: F401 — registers MegaMekGym/MegaMek-v0
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import (
-    compute_obs_size, compute_obs_size_hierarchical, format_observation,
+    compute_obs_size, compute_obs_size_hierarchical, compute_obs_size_spatial,
+    format_observation,
     MOVE_FEATURES, MOVE_FEATURE_NAMES, UNIT_FEATURES, GLOBAL_FEATURES,
 )
 from tests.test_cross_validation import validate_observation
@@ -167,7 +168,9 @@ def test_basic_episode(megamek_dir, port, verbose):
 
         bw = config.resolved_board_width
         bh = config.resolved_board_height
-        if config.action_space_type == "hierarchical":
+        if config.use_cnn:
+            expected_size = compute_obs_size_spatial(bw, bh)
+        elif config.action_space_type == "hierarchical":
             expected_size = compute_obs_size_hierarchical(bw, bh, config.max_destinations)
         else:
             expected_size = compute_obs_size(bw, bh, config.max_legal_moves)
@@ -586,6 +589,7 @@ def test_hierarchical_action_space(megamek_dir, port, verbose):
     """Hierarchical action space: reset + random steps with dest/facing masks."""
     config = base_config(megamek_dir, port,
                          action_space_type="hierarchical",
+                         use_cnn=False,
                          max_destinations=100,
                          max_game_rounds=10)
 

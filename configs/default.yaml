@@ -1,3 +1,7 @@
+backend: sim
+action_space_type: hierarchical
+use_cnn: true
+max_destinations: 125
 megamek_dir: ../megamek
 rl_unit: Trebuchet TBT-5S
 opponent_unit: Trebuchet TBT-5S
@@ -7,7 +11,6 @@ env_index: 0
 java_timeout_minutes: 5
 connection_retries: 60
 connection_retry_delay: 1.0
-max_legal_moves: 500
 max_rotating_round_saves: 0
 paranoid_autosave: false
 save_budget_mb: 1000

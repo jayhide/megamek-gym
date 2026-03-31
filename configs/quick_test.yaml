@@ -1,13 +1,16 @@
+action_space_type: hierarchical
+use_cnn: true
+max_destinations: 100
 megamek_dir: ../megamek
 rl_unit: Commando COM-2D
 opponent_unit: Commando COM-2D
 board: Map Set 6/16x17 BattleForce 2
+backend: java
 rl_port: 9999
 env_index: 0
 java_timeout_minutes: 3
 connection_retries: 30
 connection_retry_delay: 1.0
-max_legal_moves: 400
 max_rotating_round_saves: 0
 paranoid_autosave: false
 save_budget_mb: 1000

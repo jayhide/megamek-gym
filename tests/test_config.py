@@ -1,6 +1,7 @@
 """Tests for MegaMekConfig."""
 
 import tempfile
+import warnings
 from pathlib import Path
 
 import pytest
@@ -137,7 +138,26 @@ class TestMegaMekConfig:
         assert "opponent_fixed_coords" not in content
         Path(path).unlink()
 
-    def test_hierarchical_config_defaults(self):
+    def test_config_defaults(self):
         cfg = MegaMekConfig()
-        assert cfg.action_space_type == "flat"
+        assert cfg.backend == "sim"
+        assert cfg.action_space_type == "hierarchical"
+        assert cfg.use_cnn is True
         assert cfg.max_destinations == 100
+
+    def test_flat_mode_warns_deprecation(self):
+        with pytest.warns(DeprecationWarning, match="flat.*deprecated"):
+            MegaMekConfig(action_space_type="flat", use_cnn=False, backend="java")
+
+    def test_hierarchical_mlp_warns_deprecation(self):
+        with pytest.warns(DeprecationWarning, match="use_cnn=False.*deprecated"):
+            MegaMekConfig(action_space_type="hierarchical", use_cnn=False)
+
+    def test_cnn_mode_no_deprecation_warning(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            MegaMekConfig()
+
+    def test_cnn_requires_hierarchical(self):
+        with pytest.raises(ValueError, match="use_cnn.*hierarchical"):
+            MegaMekConfig(action_space_type="flat", use_cnn=True, backend="java")
