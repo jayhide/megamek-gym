@@ -188,9 +188,47 @@ PRETA_INVICTUS = UnitTemplate(
     ],
 )
 
+# Hunchback HBK-4G template
+# 50-ton Inner Sphere medium mech, AC/20 brawler
+HBK_4G = UnitTemplate(
+    name="Hunchback HBK-4G",
+    chassis="Hunchback",
+    model="HBK-4G",
+    tonnage=50,
+    walk_mp=4,
+    run_mp=6,
+    jump_mp=0,
+    heat_sinks=13,
+    gunnery=4,
+    piloting=5,
+    armor={
+        #                  front, rear, internal
+        Location.HD: (9, 0, 3),
+        Location.CT: (26, 5, 16),
+        Location.RT: (20, 4, 12),
+        Location.LT: (20, 4, 12),
+        Location.RA: (16, 0, 8),
+        Location.LA: (16, 0, 8),
+        Location.RL: (20, 0, 12),
+        Location.LL: (20, 0, 12),
+    },
+    weapons=[
+        WeaponData("AC/20", Location.RT, 20, 7, 0, 3, 6, 9, False, 0),
+        WeaponData("Medium Laser", Location.LA, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("Small Laser", Location.HD, 3, 1, 0, 1, 2, 3, False, 0),
+    ],
+    ammo=[
+        AmmoBin("AC/20", Location.LT, 5),
+        AmmoBin("AC/20", Location.LT, 5),
+    ],
+    leg_heat_sinks=4,
+)
+
 UNIT_TEMPLATES = {
     "Trebuchet TBT-5S": TBT_5S,
     "Preta C-PRT-O Invictus": PRETA_INVICTUS,
+    "Hunchback HBK-4G": HBK_4G,
 }
 
 

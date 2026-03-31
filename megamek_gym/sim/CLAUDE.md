@@ -83,7 +83,7 @@ while True:
 
 ## Adding New Units
 
-Currently only Trebuchet TBT-5S is defined. To add a new unit:
+Trebuchet TBT-5S and Hunchback HBK-4G are defined. To add a new unit:
 1. Add a `UnitTemplate` to `unit.py::UNIT_TEMPLATES` with armor, weapons, ammo data
 2. Pass the unit name to `MegaMekSimEnv(rl_unit="New Unit Name")`
 
