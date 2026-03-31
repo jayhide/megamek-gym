@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 
-from megamek_gym.sim.board import Board, Terrain, neighbor
+from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.reward import hex_distance
 
 
@@ -126,7 +126,8 @@ def _direction(x1: int, y1: int, x2: int, y2: int) -> int:
 
 # -- Geometric hex-line tracing (port of Coords.intervening/nextHex) ---------
 
-def _intervening(x1: int, y1: int, x2: int, y2: int) -> list[tuple[int, int]]:
+def _intervening(x1: int, y1: int, x2: int, y2: int,
+                 nb_table: list) -> list[tuple[int, int]]:
     """Trace the hex line from (x1,y1) to (x2,y2) using geometric intersection.
 
     Port of Coords.intervening(src, dest, false). Returns ordered list of
@@ -155,7 +156,9 @@ def _intervening(x1: int, y1: int, x2: int, y2: int) -> list[tuple[int, int]]:
             break
         found = False
         for d in dirs:
-            nx, ny = neighbor(cx, cy, d)
+            nx, ny = nb_table[cx][cy][d]
+            if nx < 0:
+                continue
             if _is_intersected_by(nx, ny, src_cx, src_cy, dst_cx, dst_cy):
                 result.append((nx, ny))
                 cx, cy = nx, ny
@@ -163,14 +166,18 @@ def _intervening(x1: int, y1: int, x2: int, y2: int) -> list[tuple[int, int]]:
                 break
         if not found:
             # Fallback: move in center direction
-            nx, ny = neighbor(cx, cy, center_dir)
-            result.append((nx, ny))
-            cx, cy = nx, ny
+            nx, ny = nb_table[cx][cy][center_dir]
+            if nx >= 0:
+                result.append((nx, ny))
+                cx, cy = nx, ny
+            else:
+                break
 
     return result
 
 
-def _intervening_split(x1: int, y1: int, x2: int, y2: int) -> list[tuple[int, int]]:
+def _intervening_split(x1: int, y1: int, x2: int, y2: int,
+                       nb_table: list) -> list[tuple[int, int]]:
     """Trace hex line in split mode for divided lines.
 
     Port of Coords.intervening(src, dest, true). Identical walk to
@@ -204,16 +211,21 @@ def _intervening_split(x1: int, y1: int, x2: int, y2: int) -> list[tuple[int, in
             break
         found = False
         for d in dirs:
-            nx, ny = neighbor(cx, cy, d)
+            nx, ny = nb_table[cx][cy][d]
+            if nx < 0:
+                continue
             if _is_intersected_by(nx, ny, src_cx, src_cy, dst_cx, dst_cy):
                 result.append((nx, ny))
                 cx, cy = nx, ny
                 found = True
                 break
         if not found:
-            nx, ny = neighbor(cx, cy, center_dir)
-            result.append((nx, ny))
-            cx, cy = nx, ny
+            nx, ny = nb_table[cx][cy][center_dir]
+            if nx >= 0:
+                result.append((nx, ny))
+                cx, cy = nx, ny
+            else:
+                break
 
     return result
 
@@ -467,13 +479,14 @@ def compute_los(board: Board, x1: int, y1: int, x2: int, y2: int) -> bool:
     src_abs_height = board.elevation(x1, y1) + 1.0
     tgt_abs_height = board.elevation(x2, y2) + 1.0
 
+    nb_table = board.neighbor_table
     deg = _degree(x1, y1, x2, y2)
     if deg % 60 == 30:
-        triplets = _intervening_split(x1, y1, x2, y2)
+        triplets = _intervening_split(x1, y1, x2, y2, nb_table)
         return _los_divided(board, triplets, src_abs_height, tgt_abs_height,
                             x1, y1, x2, y2)
     else:
-        line = _intervening(x1, y1, x2, y2)
+        line = _intervening(x1, y1, x2, y2, nb_table)
         score = _los_woods_score(board, line, src_abs_height, tgt_abs_height,
                                   x1, y1, x2, y2)
         if score is None:
@@ -605,13 +618,14 @@ def compute_terrain_modifier(board: Board, x1: int, y1: int,
     src_abs_height = board.elevation(x1, y1) + 1.0
     tgt_abs_height = board.elevation(x2, y2) + 1.0
 
+    nb_table = board.neighbor_table
     deg = _degree(x1, y1, x2, y2)
     if deg % 60 == 30:
-        triplets = _intervening_split(x1, y1, x2, y2)
+        triplets = _intervening_split(x1, y1, x2, y2, nb_table)
         return _terrain_modifier_divided(board, triplets, src_abs_height,
                                           tgt_abs_height, x1, y1, x2, y2)
     else:
-        line = _intervening(x1, y1, x2, y2)
+        line = _intervening(x1, y1, x2, y2, nb_table)
         return _terrain_modifier_for_line(board, line, src_abs_height,
                                            tgt_abs_height, x1, y1, x2, y2)
 
@@ -703,12 +717,13 @@ def compute_partial_cover(board: Board, x1: int, y1: int,
     if x1 == x2 and y1 == y2:
         return False
 
+    nb_table = board.neighbor_table
     deg = _degree(x1, y1, x2, y2)
     if deg % 60 == 30:
-        triplets = _intervening_split(x1, y1, x2, y2)
+        triplets = _intervening_split(x1, y1, x2, y2, nb_table)
         return _has_partial_cover_divided(board, triplets, x1, y1, x2, y2)
     else:
-        line = _intervening(x1, y1, x2, y2)
+        line = _intervening(x1, y1, x2, y2, nb_table)
         return _has_partial_cover_straight(board, line, x1, y1, x2, y2)
 
 

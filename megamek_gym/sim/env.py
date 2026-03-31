@@ -25,7 +25,7 @@ from megamek_gym.observation import (
     identify_rl_owner,
     _group_moves_by_destination,
 )
-from megamek_gym.reward import CompositeReward
+from megamek_gym.reward import CompositeReward, build_composite_reward
 from megamek_gym.sim.game import Game
 
 
@@ -89,16 +89,17 @@ class MegaMekSimEnv(gymnasium.Env):
         self._swap_start_sides = config.swap_start_sides if config is not None else False
         self._deploy_rng = _random.Random()
         if self._randomize_start:
-            from megamek_gym.sim.board import BOARD, Terrain
-            zone_depth = 3  # rows from each edge
+            from megamek_gym.sim.board import Terrain
+            board = self._game.board
+            zone_depth = max(2, self.board_height // 6)
             self._north_zone = [
                 (x, y) for x in range(self.board_width) for y in range(zone_depth)
-                if BOARD.get(x, y).terrain != Terrain.WATER
+                if board.get(x, y).terrain != Terrain.WATER
             ]
             self._south_zone = [
                 (x, y) for x in range(self.board_width)
                 for y in range(self.board_height - zone_depth, self.board_height)
-                if BOARD.get(x, y).terrain != Terrain.WATER
+                if board.get(x, y).terrain != Terrain.WATER
             ]
 
         # Spatial CNN mode
@@ -121,7 +122,7 @@ class MegaMekSimEnv(gymnasium.Env):
         )
 
         # Reward function
-        self._reward_fn = CompositeReward()
+        self._reward_fn = build_composite_reward(config)
 
         # State
         self._rl_owner: int = -1

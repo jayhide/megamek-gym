@@ -1,7 +1,7 @@
-"""Hex grid board for the 16x17 Woodland map.
+"""Hex grid board for MegaMek maps.
 
 Coordinate system: odd-column offset (same as MegaMek).
-  - x = column (0-15), y = row (0-16)
+  - x = column, y = row
   - Odd columns are shifted down by half a hex.
   - 6 directions: 0=N, 1=NE, 2=SE, 3=S, 4=SW, 5=NW
 """
@@ -9,6 +9,7 @@ Coordinate system: odd-column offset (same as MegaMek).
 from __future__ import annotations
 
 from enum import IntEnum
+from pathlib import Path
 from typing import NamedTuple
 
 
@@ -25,38 +26,35 @@ class HexData(NamedTuple):
     terrain: Terrain
 
 
+# Default dimensions (Woodland 16x17) — kept for backward compat
 WIDTH = 16
 HEIGHT = 17
 
 
-def _parse_board() -> dict[tuple[int, int], HexData]:
-    """Build board data from the Map Set 6/16x17 Woodland board file.
+def _parse_terrain(terrain_str: str) -> Terrain:
+    """Parse a terrain string into a Terrain enum value."""
+    if "woods:2" in terrain_str:
+        return Terrain.HEAVY_WOODS
+    elif "woods:1" in terrain_str:
+        return Terrain.LIGHT_WOODS
+    elif "water" in terrain_str:
+        return Terrain.WATER
+    elif "rough" in terrain_str:
+        return Terrain.ROUGH
+    return Terrain.CLEAR
 
-    Hex IDs in the .board file are 1-based XXYY; we store 0-based (x, y).
-    """
+
+def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
+    """Parse hex data from embedded board string (XXYY elevation "terrain")."""
     hexes: dict[tuple[int, int], HexData] = {}
-    for line in _BOARD_DATA.strip().splitlines():
+    for line in data.strip().splitlines():
         parts = line.split()
-        # Format: XXYY elevation "terrain"
         hex_id = parts[0]
         elev = int(parts[1])
         terrain_str = parts[2] if len(parts) > 2 else ""
-
         col = int(hex_id[:2]) - 1  # 0-based x
         row = int(hex_id[2:]) - 1  # 0-based y
-
-        if "woods:2" in terrain_str:
-            terrain = Terrain.HEAVY_WOODS
-        elif "woods:1" in terrain_str:
-            terrain = Terrain.LIGHT_WOODS
-        elif "water" in terrain_str:
-            terrain = Terrain.WATER
-        elif "rough" in terrain_str:
-            terrain = Terrain.ROUGH
-        else:
-            terrain = Terrain.CLEAR
-
-        hexes[(col, row)] = HexData(elev, terrain)
+        hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str))
     return hexes
 
 
@@ -82,62 +80,153 @@ _ODD_COL_DIRS = [
 ]
 
 
-# Precomputed neighbor table: _NEIGHBOR_TABLE[x][y][d] = (nx, ny)
-# Avoids per-call x%2 conditional + tuple creation.
-# Out-of-bounds neighbors stored as (-1, -1).
-_NEIGHBOR_TABLE: list[list[list[tuple[int, int]]]] = [
-    [
-        [
-            (
-                x + (_EVEN_COL_DIRS[d][0] if x % 2 == 0 else _ODD_COL_DIRS[d][0]),
-                y + (_EVEN_COL_DIRS[d][1] if x % 2 == 0 else _ODD_COL_DIRS[d][1]),
-            )
-            if (
-                0 <= x + (_EVEN_COL_DIRS[d][0] if x % 2 == 0 else _ODD_COL_DIRS[d][0]) < WIDTH
-                and 0 <= y + (_EVEN_COL_DIRS[d][1] if x % 2 == 0 else _ODD_COL_DIRS[d][1]) < HEIGHT
-            )
-            else (-1, -1)
-            for d in range(6)
-        ]
-        for y in range(HEIGHT)
-    ]
-    for x in range(WIDTH)
-]
+def _build_neighbor_table(width: int, height: int) -> list[list[list[tuple[int, int]]]]:
+    """Build precomputed neighbor table: [x][y][d] = (nx, ny).
 
-
-def neighbor(x: int, y: int, direction: int) -> tuple[int, int]:
-    """Get the neighbor hex in the given direction (0-5).
-
-    Returns (-1, -1) for out-of-bounds neighbors.
+    Out-of-bounds neighbors stored as (-1, -1).
     """
-    return _NEIGHBOR_TABLE[x][y][direction]
+    return [
+        [
+            [
+                (
+                    x + (_EVEN_COL_DIRS[d][0] if x % 2 == 0 else _ODD_COL_DIRS[d][0]),
+                    y + (_EVEN_COL_DIRS[d][1] if x % 2 == 0 else _ODD_COL_DIRS[d][1]),
+                )
+                if (
+                    0 <= x + (_EVEN_COL_DIRS[d][0] if x % 2 == 0 else _ODD_COL_DIRS[d][0]) < width
+                    and 0 <= y + (_EVEN_COL_DIRS[d][1] if x % 2 == 0 else _ODD_COL_DIRS[d][1]) < height
+                )
+                else (-1, -1)
+                for d in range(6)
+            ]
+            for y in range(height)
+        ]
+        for x in range(width)
+    ]
 
 
-def neighbors(x: int, y: int) -> list[tuple[int, int]]:
-    """Get all valid neighbor hexes."""
-    row = _NEIGHBOR_TABLE[x][y]
-    return [nb for nb in row if nb[0] >= 0]
+def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int) -> int:
+    """Total MP cost to enter a hex from an adjacent hex.
+
+    Returns -1 if the hex is impassable (water).
+    """
+    if terrain_to == Terrain.WATER:
+        return -1
+    cost = 1  # Base
+    if terrain_to == Terrain.LIGHT_WOODS:
+        cost += 1
+    elif terrain_to == Terrain.HEAVY_WOODS:
+        cost += 2
+    elif terrain_to == Terrain.ROUGH:
+        cost += 1
+    cost += abs(elev_to - elev_from)
+    return cost
 
 
-def neighbors_with_dir(x: int, y: int) -> list[tuple[int, int, int]]:
-    """Get all valid neighbor hexes with their direction."""
-    row = _NEIGHBOR_TABLE[x][y]
-    return [(nb[0], nb[1], d) for d, nb in enumerate(row) if nb[0] >= 0]
+def _build_cost_tables(
+    width: int, height: int,
+    neighbor_table: list[list[list[tuple[int, int]]]],
+    elev: list[list[int]],
+    terr: list[list[int]],
+) -> tuple[list, list]:
+    """Build precomputed MP cost and elevation diff tables.
+
+    mp_cost[x][y][d] = MP cost to enter neighbor in direction d (-1 = impassable, -2 = OOB)
+    elev_diff[x][y][d] = abs(elevation diff) to neighbor in direction d (0 if OOB)
+    """
+    mp_cost = [[[-2] * 6 for _ in range(height)] for _ in range(width)]
+    elev_diff_t = [[[0] * 6 for _ in range(height)] for _ in range(width)]
+    for x in range(width):
+        for y in range(height):
+            for d in range(6):
+                nx, ny = neighbor_table[x][y][d]
+                if nx < 0:
+                    continue  # OOB stays -2
+                mp_cost[x][y][d] = _hex_mp_cost(elev[x][y], elev[nx][ny], terr[nx][ny])
+                elev_diff_t[x][y][d] = abs(elev[nx][ny] - elev[x][y])
+    return mp_cost, elev_diff_t
 
 
 class Board:
-    """Static hex board with terrain and elevation."""
+    """Static hex board with terrain and elevation.
 
-    def __init__(self) -> None:
-        self.width = WIDTH
-        self.height = HEIGHT
-        self._hexes = _parse_board()
+    Precomputes neighbor, MP cost, and elevation diff tables on construction.
+    """
+
+    def __init__(self, width: int, height: int,
+                 hexes: dict[tuple[int, int], HexData]) -> None:
+        self.width = width
+        self.height = height
+        self._hexes = hexes
         # Flat array access for hot paths (avoids dict lookup + tuple key)
-        self._elev = [[0] * HEIGHT for _ in range(WIDTH)]
-        self._terr = [[int(Terrain.CLEAR)] * HEIGHT for _ in range(WIDTH)]
+        self._elev = [[0] * height for _ in range(width)]
+        self._terr = [[int(Terrain.CLEAR)] * height for _ in range(width)]
         for (x, y), hd in self._hexes.items():
             self._elev[x][y] = hd.elevation
             self._terr[x][y] = int(hd.terrain)
+
+        # Precomputed tables (formerly module-level globals)
+        self.neighbor_table = _build_neighbor_table(width, height)
+        self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
+            width, height, self.neighbor_table, self._elev, self._terr,
+        )
+
+    @classmethod
+    def from_embedded(cls, name: str = "Woodland") -> Board:
+        """Load a board from embedded data by name."""
+        if name == "Woodland":
+            return cls(WIDTH, HEIGHT, _parse_board_data(_BOARD_DATA))
+        raise ValueError(f"Unknown embedded board: {name!r}")
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> Board:
+        """Load a board from a MegaMek .board file.
+
+        Format: header lines (size W H), then hex lines (hex XXYY elev "terrain").
+        """
+        path = Path(path)
+        width = 0
+        height = 0
+        hexes: dict[tuple[int, int], HexData] = {}
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("size "):
+                    parts = line.split()
+                    width = int(parts[1])
+                    height = int(parts[2])
+                elif line.startswith("hex "):
+                    parts = line.split(None, 3)
+                    hex_id = parts[1]
+                    elev = int(parts[2])
+                    terrain_str = parts[3] if len(parts) > 3 else ""
+                    # Strip quotes
+                    terrain_str = terrain_str.strip('"')
+                    col = int(hex_id[:2]) - 1
+                    row = int(hex_id[2:]) - 1
+                    hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str))
+        if width == 0 or height == 0:
+            raise ValueError(f"Board file {path} missing 'size W H' header")
+        return cls(width, height, hexes)
+
+    def neighbor(self, x: int, y: int, direction: int) -> tuple[int, int]:
+        """Get the neighbor hex in the given direction (0-5).
+
+        Returns (-1, -1) for out-of-bounds neighbors.
+        """
+        return self.neighbor_table[x][y][direction]
+
+    def neighbors(self, x: int, y: int) -> list[tuple[int, int]]:
+        """Get all valid neighbor hexes."""
+        row = self.neighbor_table[x][y]
+        return [nb for nb in row if nb[0] >= 0]
+
+    def neighbors_with_dir(self, x: int, y: int) -> list[tuple[int, int, int]]:
+        """Get all valid neighbor hexes with their direction."""
+        row = self.neighbor_table[x][y]
+        return [(nb[0], nb[1], d) for d, nb in enumerate(row) if nb[0] >= 0]
 
     def get(self, x: int, y: int) -> HexData:
         return self._hexes.get((x, y), HexData(0, Terrain.CLEAR))
@@ -468,5 +557,37 @@ _BOARD_DATA = """\
 """
 
 
-# Module-level singleton — board is static
-BOARD = Board()
+# Module-level singleton — backward compatibility.
+# Code should prefer passing Board instances explicitly.
+BOARD = Board.from_embedded("Woodland")
+
+# Backward-compat module-level aliases (delegate to BOARD singleton).
+# New code should use board.neighbor_table / board.neighbor() directly.
+_NEIGHBOR_TABLE = BOARD.neighbor_table
+
+
+def neighbor(x: int, y: int, direction: int) -> tuple[int, int]:
+    """Get the neighbor hex in the given direction (0-5).
+
+    Returns (-1, -1) for out-of-bounds neighbors.
+    Backward-compat wrapper — prefer board.neighbor() on a Board instance.
+    """
+    return _NEIGHBOR_TABLE[x][y][direction]
+
+
+def neighbors(x: int, y: int) -> list[tuple[int, int]]:
+    """Get all valid neighbor hexes.
+
+    Backward-compat wrapper — prefer board.neighbors() on a Board instance.
+    """
+    row = _NEIGHBOR_TABLE[x][y]
+    return [nb for nb in row if nb[0] >= 0]
+
+
+def neighbors_with_dir(x: int, y: int) -> list[tuple[int, int, int]]:
+    """Get all valid neighbor hexes with their direction.
+
+    Backward-compat wrapper — prefer board.neighbors_with_dir() on a Board instance.
+    """
+    row = _NEIGHBOR_TABLE[x][y]
+    return [(nb[0], nb[1], d) for d, nb in enumerate(row) if nb[0] >= 0]

@@ -5,13 +5,11 @@ from __future__ import annotations
 import random
 
 from megamek_gym.reward import hex_bearing, hex_distance
-from megamek_gym.sim.board import BOARD, Board, _NEIGHBOR_TABLE
-from megamek_gym.sim.firing import apply_damage, d6, resolve_firing, roll_hit_location
+from megamek_gym.sim.board import BOARD, Board
+from megamek_gym.sim.firing import apply_damage, compute_to_hit, d6, resolve_firing, roll_hit_location
 from megamek_gym.sim.heat import apply_heat, attempt_startup, check_overheat, dissipate_heat
 from megamek_gym.sim.los import LosTable
-from megamek_gym.sim.movement import (
-    _ELEV_DIFF_TABLE, _MP_COST_TABLE, enumerate_moves,
-)
+from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import select_move
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
@@ -81,6 +79,9 @@ class Game:
         # (avoids re-enumerating in step())
         self._cached_rl_moves: list[dict] = []
 
+        # Firing report from previous round (included in next observation)
+        self._last_firing_report: dict | None = None
+
         # Round event log for transcript/game viewer
         self.round_log: list[dict] = []
         self._last_initiative: dict = {}
@@ -132,6 +133,7 @@ class Game:
         self._opp_friends_coords = None
         self.prev_round_enemy_facing = -1
 
+        self._last_firing_report = None
         self.round_log = []
         self._last_initiative = {}
 
@@ -365,13 +367,15 @@ class Game:
             best_cost = 0
 
             # Check all 6 neighbors, pick one that reduces distance
+            nb_table = self.board.neighbor_table
+            mc_table = self.board.mp_cost_table
             for d in range(6):
-                nx, ny = _NEIGHBOR_TABLE[cx][cy][d]
+                nx, ny = nb_table[cx][cy][d]
                 if nx < 0:
                     continue
                 if enemy_xy is not None and (nx, ny) == enemy_xy:
                     continue
-                cost = _MP_COST_TABLE[cx][cy][d]
+                cost = mc_table[cx][cy][d]
                 if cost < 0:
                     continue
                 # Add turn cost: number of hex-side turns to face direction d
@@ -388,7 +392,7 @@ class Game:
             if best_dir < 0:
                 break  # No improving neighbor affordable
 
-            nx, ny = _NEIGHBOR_TABLE[cx][cy][best_dir]
+            nx, ny = nb_table[cx][cy][best_dir]
             remaining_mp -= best_cost
             mp_used += best_cost
             hexes_moved += 1
@@ -415,11 +419,14 @@ class Game:
         prev_x, prev_y = start_x, start_y
         mp_spent = 0
 
+        nb_table = self.board.neighbor_table
+        mc_table = self.board.mp_cost_table
+        ed_table = self.board.elev_diff_table
         for hx, hy in path:
             # Compute MP cost for this step using the direction from prev to current
             step_dir = None
             for d in range(6):
-                nx, ny = _NEIGHBOR_TABLE[prev_x][prev_y][d]
+                nx, ny = nb_table[prev_x][prev_y][d]
                 if nx == hx and ny == hy:
                     step_dir = d
                     break
@@ -429,11 +436,11 @@ class Game:
                 prev_x, prev_y = hx, hy
                 continue
 
-            cost = _MP_COST_TABLE[prev_x][prev_y][step_dir]
+            cost = mc_table[prev_x][prev_y][step_dir]
             if cost > 0:
                 mp_spent += cost
 
-            elev_diff = _ELEV_DIFF_TABLE[prev_x][prev_y][step_dir]
+            elev_diff = ed_table[prev_x][prev_y][step_dir]
             if elev_diff >= 2:
                 if not self._roll_psr(unit):
                     # PSR failed — fall at this hex
@@ -587,9 +594,67 @@ class Game:
         self._opp_friends_coords = (self.opp_unit.x, self.opp_unit.y)
         return result
 
+    def _build_weapon_telemetry(self, attacker: Unit, target: Unit) -> list[dict]:
+        """Build per-weapon firing telemetry matching Java's firing_report format."""
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "none": "MOVE_NONE"}
+        weapons = []
+        for i, w in enumerate(attacker.template.weapons):
+            entry: dict = {
+                "weapon_name": w.name,
+                "weapon_index": i,
+                "location": int(w.location),
+                "destroyed": attacker.weapon_destroyed[i],
+            }
+            # Check basic fireability (not destroyed, location intact, has ammo)
+            if (attacker.weapon_destroyed[i]
+                    or attacker.loc_destroyed[w.location]
+                    or not attacker.has_ammo_for(i)
+                    or attacker.shutdown
+                    or attacker.sensor_hits >= 2):
+                entry["can_fire"] = False
+            else:
+                entry["can_fire"] = True
+                tn = compute_to_hit(attacker, target, w, self.board, self.los_table)
+                if tn is None:
+                    entry["impossible"] = True
+                    entry["to_hit_value"] = 13
+                else:
+                    entry["impossible"] = False
+                    entry["to_hit_value"] = tn
+            weapons.append(entry)
+        return weapons
+
+    def _build_entity_firing_state(self, unit: Unit) -> dict:
+        """Build entity state dict matching Java's firing_report entity format."""
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "none": "MOVE_NONE"}
+        return {
+            "owner": unit.owner,
+            "x": unit.x,
+            "y": unit.y,
+            "facing": unit.facing,
+            "delta_distance": unit.moved_hexes,
+            "mp_used": unit.mp_used,
+            "moved": _MOVE_TYPE_MAP.get(unit.movement_type, "MOVE_NONE"),
+            "heat": unit.heat,
+            "prone": unit.prone,
+            "immobile": getattr(unit, 'immobile', False) or unit.shutdown,
+        }
+
+    def _build_firing_report(self) -> dict:
+        """Build firing_report matching Java's format, called before resolve_firing."""
+        return {
+            "rl_entity": self._build_entity_firing_state(self.rl_unit),
+            "opp_entity": self._build_entity_firing_state(self.opp_unit),
+            "rl_weapons": self._build_weapon_telemetry(self.rl_unit, self.opp_unit),
+            "opp_weapons": self._build_weapon_telemetry(self.opp_unit, self.rl_unit),
+        }
+
     def _resolve_firing(self) -> tuple[dict, dict]:
         if self.rl_unit.destroyed or self.opp_unit.destroyed:
             return {}, {}
+
+        # Build firing report before firing resolves (movement state still available)
+        self._last_firing_report = self._build_firing_report()
 
         # Reset damage tracking for this phase
         self.rl_unit.damage_this_phase = 0
@@ -707,7 +772,7 @@ class Game:
         # Cache for step()
         self._cached_rl_moves = rl_moves
 
-        return {
+        obs = {
             "type": "observation",
             "round": self.round,
             "phase": "MOVEMENT",
@@ -728,6 +793,9 @@ class Game:
             "terminated": False,
             "truncated": False,
         }
+        if self._last_firing_report is not None:
+            obs["firing_report"] = self._last_firing_report
+        return obs
 
     def _build_terminal_observation(self) -> dict:
         self._cached_rl_moves = []

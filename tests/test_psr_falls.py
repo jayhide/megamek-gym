@@ -14,9 +14,7 @@ import pytest
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 from megamek_gym.sim.game import Game
-from megamek_gym.sim.movement import (
-    _ELEV_DIFF_TABLE, _MP_COST_TABLE, _NEIGHBOR_TABLE, enumerate_moves,
-)
+from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import Location, UNIT_TEMPLATES, Unit
 
 
@@ -78,7 +76,7 @@ class TestPathStoredInMoves:
             for hx, hy in path:
                 found = False
                 for d in range(6):
-                    nx, ny = _NEIGHBOR_TABLE[prev_x][prev_y][d]
+                    nx, ny = BOARD.neighbor_table[prev_x][prev_y][d]
                     if nx == hx and ny == hy:
                         found = True
                         break
@@ -209,13 +207,13 @@ class TestResolveMovementPsrs:
         """Construct a synthetic path with a PSR trigger and force failure."""
         unit = game.rl_unit
 
-        # Monkey-patch _ELEV_DIFF_TABLE for one hex transition to trigger PSR
+        # Monkey-patch BOARD.elev_diff_table for one hex transition to trigger PSR
         # We'll use a path from (8,8) -> (9,8) where we pretend elev diff is 2
-        orig_val = _ELEV_DIFF_TABLE[8][8][0]  # direction 0 from (8,8)
-        nx, ny = _NEIGHBOR_TABLE[8][8][0]
+        orig_val = BOARD.elev_diff_table[8][8][0]  # direction 0 from (8,8)
+        nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
-            _ELEV_DIFF_TABLE[8][8][0] = 2  # Force PSR trigger
+            BOARD.elev_diff_table[8][8][0] = 2  # Force PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -236,16 +234,16 @@ class TestResolveMovementPsrs:
 
             pytest.fail("No fall occurred in 100 attempts")
         finally:
-            _ELEV_DIFF_TABLE[8][8][0] = orig_val
+            BOARD.elev_diff_table[8][8][0] = orig_val
 
     def test_psr_pass_no_fall(self, game):
         """Force PSR success on a risky path — move should complete normally."""
         unit = game.rl_unit
-        orig_val = _ELEV_DIFF_TABLE[8][8][0]
-        nx, ny = _NEIGHBOR_TABLE[8][8][0]
+        orig_val = BOARD.elev_diff_table[8][8][0]
+        nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
-            _ELEV_DIFF_TABLE[8][8][0] = 2
+            BOARD.elev_diff_table[8][8][0] = 2
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -265,7 +263,7 @@ class TestResolveMovementPsrs:
 
             pytest.fail("All attempts resulted in falls")
         finally:
-            _ELEV_DIFF_TABLE[8][8][0] = orig_val
+            BOARD.elev_diff_table[8][8][0] = orig_val
 
 
 class TestRecoveryAfterFall:
@@ -280,11 +278,11 @@ class TestRecoveryAfterFall:
     def test_recovery_with_enough_mp(self, game):
         """If enough MP remains, unit should stand and walk toward dest."""
         unit = game.rl_unit
-        orig_val = _ELEV_DIFF_TABLE[8][8][0]
-        nx, ny = _NEIGHBOR_TABLE[8][8][0]
+        orig_val = BOARD.elev_diff_table[8][8][0]
+        nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
-            _ELEV_DIFF_TABLE[8][8][0] = 2
+            BOARD.elev_diff_table[8][8][0] = 2
 
             # Path that costs 1 MP to first hex (PSR trigger), then continues
             # Remaining MP after fall = walk_mp(5) - 1 = 4, enough to stand(2) + walk(2)
@@ -305,16 +303,16 @@ class TestRecoveryAfterFall:
 
             pytest.fail("No fall+recovery scenario found in 200 attempts")
         finally:
-            _ELEV_DIFF_TABLE[8][8][0] = orig_val
+            BOARD.elev_diff_table[8][8][0] = orig_val
 
     def test_recovery_fails_insufficient_mp(self, game):
         """If less than 2 MP remains after fall, unit stays prone."""
         unit = game.rl_unit
-        orig_val = _ELEV_DIFF_TABLE[8][8][0]
-        nx, ny = _NEIGHBOR_TABLE[8][8][0]
+        orig_val = BOARD.elev_diff_table[8][8][0]
+        nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
-            _ELEV_DIFF_TABLE[8][8][0] = 2
+            BOARD.elev_diff_table[8][8][0] = 2
 
             # Make walk_mp = 2 by damaging legs so only 1 MP remains after fall
             # Hip hit halves MP: 5 -> 3, then actuator hit: 3 -> 2
@@ -342,7 +340,7 @@ class TestRecoveryAfterFall:
 
             pytest.fail("No fall occurred in 200 attempts")
         finally:
-            _ELEV_DIFF_TABLE[8][8][0] = orig_val
+            BOARD.elev_diff_table[8][8][0] = orig_val
 
 
 class TestExecuteMoveWithFalls:
@@ -397,7 +395,7 @@ class TestGreedyWalk:
         unit = game.rl_unit
         unit.x, unit.y = 8, 8
         # Put enemy right in the path
-        nx, ny = _NEIGHBOR_TABLE[8][8][0]
+        nx, ny = BOARD.neighbor_table[8][8][0]
         fx, fy, ff, mp_used, hm = game._greedy_walk_toward(
             unit, nx, ny, 3, 0, enemy_xy=(nx, ny),
         )

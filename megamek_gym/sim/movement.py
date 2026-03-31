@@ -22,9 +22,7 @@ import heapq
 import math
 from typing import TYPE_CHECKING
 
-from megamek_gym.sim.board import (
-    BOARD, Board, Terrain, WIDTH, HEIGHT, neighbor, _NEIGHBOR_TABLE,
-)
+from megamek_gym.sim.board import Board, Terrain
 
 
 if TYPE_CHECKING:
@@ -50,50 +48,10 @@ _STEP_JS_TURN_LEFT = 4   # Free turn left (hasJustStood)
 _STEP_JS_TURN_RIGHT = 5  # Free turn right (hasJustStood)
 
 
-def _hex_mp_cost(board: Board, from_x: int, from_y: int,
-                 to_x: int, to_y: int) -> int:
-    """Total MP cost to enter a hex from an adjacent hex.
 
-    Returns -1 if the hex is impassable (water).
-    """
-    t = board.terrain(to_x, to_y)
-
-    if t == Terrain.WATER:
-        return -1
-
-    cost = 1  # Base
-    if t == Terrain.LIGHT_WOODS:
-        cost += 1
-    elif t == Terrain.HEAVY_WOODS:
-        cost += 2
-    elif t == Terrain.ROUGH:
-        cost += 1
-
-    diff = abs(board.elevation(to_x, to_y) - board.elevation(from_x, from_y))
-    cost += diff
-    return cost
-
-
-# ---------------------------------------------------------------------------
-# Precomputed MP cost and elevation diff tables for BFS inner loops.
-# _MP_COST_TABLE[x][y][d] = MP cost to enter neighbor in direction d (-1 = impassable, -2 = OOB)
-# _ELEV_DIFF_TABLE[x][y][d] = abs(elevation diff) to neighbor in direction d (0 if OOB)
-# ---------------------------------------------------------------------------
-def _build_cost_tables(board: Board) -> tuple[list, list]:
-    mp_cost = [[[-2] * 6 for _ in range(HEIGHT)] for _ in range(WIDTH)]
-    elev_diff = [[[0] * 6 for _ in range(HEIGHT)] for _ in range(WIDTH)]
-    for x in range(WIDTH):
-        for y in range(HEIGHT):
-            for d in range(6):
-                nx, ny = _NEIGHBOR_TABLE[x][y][d]
-                if nx < 0:
-                    continue  # OOB stays -2
-                mp_cost[x][y][d] = _hex_mp_cost(board, x, y, nx, ny)
-                elev_diff[x][y][d] = abs(board.elevation(nx, ny) - board.elevation(x, y))
-    return mp_cost, elev_diff
-
-
-_MP_COST_TABLE, _ELEV_DIFF_TABLE = _build_cost_tables(BOARD)
+# Precomputed MP cost and elevation diff tables are now on Board instances
+# (board.mp_cost_table, board.elev_diff_table). The old module-level
+# _MP_COST_TABLE and _ELEV_DIFF_TABLE are no longer needed.
 
 
 def _psr_success_prob(target: int) -> float:
@@ -319,7 +277,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
                 queue.append((cx, cy, new_facing, new_mp, hm, psr, path))
 
         # --- FORWARD transition (move in facing direction) ---
-        nx, ny = _NEIGHBOR_TABLE[cx][cy][cf]
+        nx, ny = board.neighbor_table[cx][cy][cf]
         if nx < 0:
             continue
 
@@ -327,7 +285,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
         if blocked_hex is not None and (nx, ny) == blocked_hex:
             continue
 
-        cost = _MP_COST_TABLE[cx][cy][cf]
+        cost = board.mp_cost_table[cx][cy][cf]
         if cost < 0:
             continue  # Impassable or OOB
 
@@ -336,7 +294,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
             continue
 
         new_psr = psr
-        if _ELEV_DIFF_TABLE[cx][cy][cf] >= 2:
+        if board.elev_diff_table[cx][cy][cf] >= 2:
             new_psr *= _PSR_PROBS.get(piloting, 0.0)
 
         new_path = path + ((nx, ny),)
@@ -557,20 +515,20 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
 
         # FORWARD / BACKWARD movement (clears hasJustStood)
         move_dir = (cf + 3) % 6 if backward else cf
-        nx, ny = _NEIGHBOR_TABLE[cx][cy][move_dir]
+        nx, ny = board.neighbor_table[cx][cy][move_dir]
 
         if nx >= 0:
             if blocked_hex is not None and (nx, ny) == blocked_hex:
                 pass  # skip — can't enter enemy-occupied hex (MoveStep:3396)
-            elif backward and _ELEV_DIFF_TABLE[cx][cy][move_dir] != 0:
+            elif backward and board.elev_diff_table[cx][cy][move_dir] != 0:
                 pass  # skip — backward movement impossible across elevation change
             else:
-                cost = _MP_COST_TABLE[cx][cy][move_dir]
+                cost = board.mp_cost_table[cx][cy][move_dir]
                 if cost >= 0:
                     new_mp_f = mp + cost
                     if new_mp_f <= eff_run_mp:
                         new_psr = psr
-                        if _ELEV_DIFF_TABLE[cx][cy][move_dir] >= 2:
+                        if board.elev_diff_table[cx][cy][move_dir] >= 2:
                             new_psr *= _PSR_PROBS.get(piloting, 0.0)
                         new_path = path + ((nx, ny),)
                         seq += 1
