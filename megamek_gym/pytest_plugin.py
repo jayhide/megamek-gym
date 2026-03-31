@@ -7,6 +7,22 @@ pytest from treating the --megamek-dir value as a test path argument.
 
 from __future__ import annotations
 
+import pytest
+
+
+def _is_xdist_active(config):
+    """Return True if pytest-xdist is distributing tests across workers.
+
+    Works on both the controller (has numprocesses option) and worker
+    nodes (have workerinput attribute).
+    """
+    if hasattr(config, "workerinput"):
+        return True  # we're on an xdist worker
+    try:
+        return bool(config.getoption("numprocesses"))
+    except (ValueError, AttributeError):
+        return False
+
 
 def pytest_configure(config):
     config.addinivalue_line(
@@ -17,6 +33,38 @@ def pytest_configure(config):
         "markers",
         "validation: sim-vs-Java cross-validation requiring a live JVM",
     )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Auto-exclude validation tests when running under xdist.
+
+    Validation tests share a session-scoped trace fixture that already
+    parallelizes internally via ThreadPoolExecutor.  Distributing them
+    across xdist workers would duplicate trace collection, cause port
+    conflicts, and exhaust memory.
+    """
+    if not _is_xdist_active(config):
+        return
+    # Don't override if user explicitly requested validation via -m
+    try:
+        markexpr = config.getoption("markexpr", default="")
+    except (ValueError, AttributeError):
+        markexpr = ""
+    if markexpr:
+        return
+
+    skip_validation = pytest.mark.skip(reason="validation tests excluded under xdist")
+    kept = []
+    deselected = []
+    for item in items:
+        if item.get_closest_marker("validation"):
+            deselected.append(item)
+        else:
+            kept.append(item)
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = kept
+
 
 
 def pytest_addoption(parser):
