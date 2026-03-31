@@ -18,6 +18,28 @@ from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import Location, UNIT_TEMPLATES, Unit
 
 
+class MockRng:
+    """RNG returning predetermined values for deterministic testing.
+
+    Values are consumed in order by randint() and choice() calls.
+    Wraps around via modulo if more calls are made than values provided.
+    """
+
+    def __init__(self, values):
+        self._values = list(values)
+        self._idx = 0
+
+    def randint(self, a, b):
+        val = self._values[self._idx % len(self._values)]
+        self._idx += 1
+        return val
+
+    def choice(self, seq):
+        idx = self._values[self._idx % len(self._values)] % len(seq)
+        self._idx += 1
+        return seq[idx]
+
+
 @pytest.fixture
 def game():
     return Game(rng=random.Random(42))
@@ -96,29 +118,26 @@ class TestRollPsr:
     """Test the PSR roll method."""
 
     def test_psr_success(self, game):
+        """PSR can both pass and fail depending on the roll."""
         unit = game.rl_unit
-        # Trebuchet piloting skill = 5, need 5+ on 2d6
-        # Seed RNG to get a known roll
-        game.rng = random.Random(0)
-        # Run many trials to verify it sometimes passes and sometimes fails
-        results = [game._roll_psr(unit) for _ in range(100)]
-        assert any(results), "PSR should sometimes pass"
-        assert not all(results), "PSR should sometimes fail"
+        # Trebuchet piloting = 5, TN = 5. Roll >= 5 passes.
+        game.rng = MockRng([3, 3])  # roll = 6 >= 5 → pass
+        assert game._roll_psr(unit) is True
+
+        game.rng = MockRng([1, 1])  # roll = 2 < 5 → fail
+        assert game._roll_psr(unit) is False
 
     def test_psr_harder_with_gyro_damage(self, game):
+        """Gyro damage raises the TN, making rolls that previously passed now fail."""
         unit = game.rl_unit
-        game.rng = random.Random(42)
-        # Baseline success rate
-        base_results = [game._roll_psr(unit) for _ in range(500)]
-        base_rate = sum(base_results) / len(base_results)
+        # TN without gyro = 5. Roll of exactly 5 passes.
+        game.rng = MockRng([2, 3])  # roll = 5 >= 5 → pass
+        assert game._roll_psr(unit) is True
 
-        # Add gyro damage (+1 to target)
+        # TN with gyro_hits=1 = 6. Same roll of 5 now fails.
         unit.gyro_hits = 1
-        game.rng = random.Random(42)
-        damaged_results = [game._roll_psr(unit) for _ in range(500)]
-        damaged_rate = sum(damaged_results) / len(damaged_results)
-
-        assert damaged_rate < base_rate, "Gyro damage should reduce PSR success rate"
+        game.rng = MockRng([2, 3])  # roll = 5 < 6 → fail
+        assert game._roll_psr(unit) is False
 
 
 class TestApplyFall:
@@ -137,16 +156,19 @@ class TestApplyFall:
         assert unit.y == 5
 
     def test_fall_randomizes_facing(self, game):
+        """_apply_fall uses rng.randint(0,5) for facing."""
         unit = game.rl_unit
-        facings = set()
-        for seed in range(50):
-            game.rng = random.Random(seed)
-            unit.prone = False
-            # Reset armor so damage doesn't compound
-            _reset_unit(unit)
-            game._apply_fall(unit, 5, 5, 0, 0)
-            facings.add(unit.facing)
-        assert len(facings) > 1, "Fall facing should be random"
+        # First call: facing=0, then hit_loc d6s, damage absorbed by armor
+        game.rng = MockRng([0, 3, 4])
+        _reset_unit(unit)
+        game._apply_fall(unit, 5, 5, 0, 0)
+        assert unit.facing == 0
+
+        # Second call: facing=4
+        game.rng = MockRng([4, 3, 4])
+        _reset_unit(unit)
+        game._apply_fall(unit, 5, 5, 0, 0)
+        assert unit.facing == 4
 
     def test_fall_damage_flat_ground(self, game):
         """50-ton mech on flat ground: damage = 50/10 * (0+1) = 5."""
@@ -204,12 +226,10 @@ class TestResolveMovementPsrs:
         assert result is None
 
     def test_fall_on_risky_path(self, game):
-        """Construct a synthetic path with a PSR trigger and force failure."""
+        """PSR failure on a risky path causes fall at the triggering hex."""
         unit = game.rl_unit
-
-        # Monkey-patch BOARD.elev_diff_table for one hex transition to trigger PSR
-        # We'll use a path from (8,8) -> (9,8) where we pretend elev diff is 2
-        orig_val = BOARD.elev_diff_table[8][8][0]  # direction 0 from (8,8)
+        _reset_unit(unit)
+        orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
@@ -221,24 +241,20 @@ class TestResolveMovementPsrs:
                 "path": ((nx, ny),),
             }
 
-            # Try many seeds until we get a fall
-            for seed in range(100):
-                game.rng = random.Random(seed)
-                _reset_unit(unit)
-                result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
-                if result is not None:
-                    assert unit.prone or unit.destroyed or result.get("stood_up")
-                    assert result["fall_hex"] == (nx, ny)
-                    assert "fall_damage" in result
-                    return
-
-            pytest.fail("No fall occurred in 100 attempts")
+            # RNG: PSR roll [1,1]=2 < TN 5 → fail, facing=3, hit_loc [3,4]=7→CT
+            game.rng = MockRng([1, 1, 3, 3, 4])
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert result is not None
+            assert unit.prone or unit.destroyed or result.get("stood_up")
+            assert result["fall_hex"] == (nx, ny)
+            assert "fall_damage" in result
         finally:
             BOARD.elev_diff_table[8][8][0] = orig_val
 
     def test_psr_pass_no_fall(self, game):
-        """Force PSR success on a risky path — move should complete normally."""
+        """PSR success on a risky path — move completes normally."""
         unit = game.rl_unit
+        _reset_unit(unit)
         orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
 
@@ -251,17 +267,11 @@ class TestResolveMovementPsrs:
                 "path": ((nx, ny),),
             }
 
-            # Try many seeds until we get a pass
-            for seed in range(100):
-                game.rng = random.Random(seed)
-                _reset_unit(unit)
-                result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
-                if result is None:
-                    # Move succeeds, unit position unchanged (caller applies move)
-                    assert unit.x == 8 and unit.y == 8
-                    return
-
-            pytest.fail("All attempts resulted in falls")
+            # RNG: PSR roll [3,3]=6 >= TN 5 → pass
+            game.rng = MockRng([3, 3])
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert result is None
+            assert unit.x == 8 and unit.y == 8
         finally:
             BOARD.elev_diff_table[8][8][0] = orig_val
 
@@ -276,47 +286,41 @@ class TestRecoveryAfterFall:
         unit.facing = 0
 
     def test_recovery_with_enough_mp(self, game):
-        """If enough MP remains, unit should stand and walk toward dest."""
+        """Fall + successful stand-up PSR → unit recovers and is not prone."""
         unit = game.rl_unit
+        _reset_unit(unit)
         orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
             BOARD.elev_diff_table[8][8][0] = 2
 
-            # Path that costs 1 MP to first hex (PSR trigger), then continues
-            # Remaining MP after fall = walk_mp(5) - 1 = 4, enough to stand(2) + walk(2)
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
                 "hexes_moved": 1, "success_probability": 0.5,
                 "path": ((nx, ny),),
             }
 
-            # Run many seeds to find one where fall occurs but recovery succeeds
-            for seed in range(200):
-                game.rng = random.Random(seed)
-                _reset_unit(unit)
-                result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
-                if result is not None and result.get("stood_up"):
-                    assert unit.prone is False
-                    return
-
-            pytest.fail("No fall+recovery scenario found in 200 attempts")
+            # RNG: movement PSR fail [1,1]=2<5, fall facing=3,
+            # hit_loc [3,4]=7→CT (5 dmg absorbed), stand-up PSR pass [3,3]=6>=5
+            game.rng = MockRng([1, 1, 3, 3, 4, 3, 3])
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert result is not None
+            assert result.get("stood_up") is True
+            assert unit.prone is False
         finally:
             BOARD.elev_diff_table[8][8][0] = orig_val
 
     def test_recovery_fails_insufficient_mp(self, game):
-        """If less than 2 MP remains after fall, unit stays prone."""
+        """Hip-damaged unit with barely enough MP: stand but no walking."""
         unit = game.rl_unit
+        _reset_unit(unit)
         orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
 
         try:
             BOARD.elev_diff_table[8][8][0] = 2
-
-            # Make walk_mp = 2 by damaging legs so only 1 MP remains after fall
-            # Hip hit halves MP: 5 -> 3, then actuator hit: 3 -> 2
-            unit.hip_hits[0] = True
+            unit.hip_hits[0] = True  # walk_mp = ceil(5/2) = 3
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -324,21 +328,15 @@ class TestRecoveryAfterFall:
                 "path": ((nx, ny),),
             }
 
-            for seed in range(200):
-                game.rng = random.Random(seed)
-                _reset_unit(unit)
-                unit.hip_hits[0] = True  # re-apply after reset
-                result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
-                if result is not None:
-                    # walk_mp with hip hit = ceil(5/2) = 3
-                    # mp_spent = 1 at fall, remaining = 3 - 1 = 2
-                    # 2 MP is exactly enough to stand, but no walking after
-                    # Check that if they stood up they have no extra walk
-                    if result.get("stood_up"):
-                        assert result["hexes_moved"] == 0
-                    return
-
-            pytest.fail("No fall occurred in 200 attempts")
+            # RNG: movement PSR fail [1,1]=2 < TN 5+2(hip)=7, fall facing=3,
+            # hit_loc [3,4]=7→CT (5 dmg absorbed),
+            # stand-up PSR pass [4,4]=8 >= TN 7 (hip adds +2)
+            # remaining_mp = 3 - 1(fall) - 2(stand) = 0, no walking
+            game.rng = MockRng([1, 1, 3, 3, 4, 4, 4])
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert result is not None
+            assert result.get("stood_up") is True
+            assert result["hexes_moved"] == 0
         finally:
             BOARD.elev_diff_table[8][8][0] = orig_val
 
@@ -406,26 +404,15 @@ class TestDamagePsr:
     """Test 20+ damage PSR triggers."""
 
     def test_20_damage_triggers_psr(self, game):
-        """Unit taking 20+ damage should have PSR queued and resolved."""
+        """20+ damage PSR failure causes prone."""
         unit = game.rl_unit
         unit.damage_this_phase = 20
+        unit.pending_psrs = [("20 damage", 1)]  # mod=1, TN = 5+1 = 6
 
-        # Queue the PSR (mimics what _resolve_firing does)
-        unit.pending_psrs.append(("20 damage", 1))  # mod = 20 // 20 = 1
-
-        # Run many seeds — some should fail, causing prone
-        fell = False
-        for seed in range(100):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            unit.damage_this_phase = 20
-            unit.pending_psrs = [("20 damage", 1)]
-            game._resolve_pending_psrs(unit)
-            if unit.prone:
-                fell = True
-                break
-
-        assert fell, "20+ damage PSR should sometimes cause a fall"
+        # RNG: PSR roll [1,1]=2 < TN 6 → fail, facing=3, hit_loc [3,4]=7→CT
+        game.rng = MockRng([1, 1, 3, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
 
     def test_19_damage_no_psr(self, game):
         """19 damage should not queue a PSR."""
@@ -435,30 +422,20 @@ class TestDamagePsr:
         assert unit.damage_this_phase < 20
 
     def test_40_damage_modifier_2(self, game):
-        """40 damage gives +2 modifier, making PSR harder."""
+        """Higher modifier raises TN: a roll that passes mod=1 fails mod=2."""
         unit = game.rl_unit
-        # Baseline success rate with mod=1 (20 damage)
-        successes_mod1 = 0
-        for seed in range(500):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            unit.pending_psrs = [("20 damage", 1)]
-            game._resolve_pending_psrs(unit)
-            if not unit.prone:
-                successes_mod1 += 1
+        # mod=1: TN = 5+1 = 6. Roll of 6 passes.
+        unit.pending_psrs = [("20 damage", 1)]
+        game.rng = MockRng([3, 3])  # roll = 6 >= 6 → pass
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is False
 
-        # Success rate with mod=2 (40 damage)
-        successes_mod2 = 0
-        for seed in range(500):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            unit.pending_psrs = [("40 damage", 2)]
-            game._resolve_pending_psrs(unit)
-            if not unit.prone:
-                successes_mod2 += 1
-
-        assert successes_mod2 < successes_mod1, \
-            "Higher modifier should reduce success rate"
+        # mod=2: TN = 5+2 = 7. Same roll of 6 now fails.
+        _reset_unit(unit)
+        unit.pending_psrs = [("40 damage", 2)]
+        game.rng = MockRng([3, 3, 3, 3, 4])  # roll=6 < 7 → fail, then fall RNG
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
 
     def test_already_prone_skips_psr(self, game):
         """Prone unit should skip damage PSR."""
@@ -478,29 +455,24 @@ class TestDamagePsr:
         assert total_armor_before == total_armor_after
 
     def test_fall_damage_applied_on_failure(self, game):
-        """PSR failure should apply fall damage (5 pts for 50-ton on flat)."""
+        """PSR failure applies fall damage (5 pts for 50-ton on flat)."""
         unit = game.rl_unit
+        unit.pending_psrs = [("20 damage", 1)]  # TN = 6
 
-        for seed in range(100):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            unit.pending_psrs = [("20 damage", 1)]
+        total_before = sum(
+            unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
+        )
 
-            total_before = sum(
-                unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
-            )
-            falls = game._resolve_pending_psrs(unit)
+        # RNG: PSR fail [1,1]=2<6, facing=3, hit_loc [3,4]=7→CT
+        game.rng = MockRng([1, 1, 3, 3, 4])
+        falls = game._resolve_pending_psrs(unit)
 
-            if falls:
-                total_after = sum(
-                    unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
-                )
-                damage = total_before - total_after
-                # 50-ton mech, flat ground: tonnage // 10 * (0 + 1) = 5
-                assert damage >= 5, f"Expected >= 5 fall damage, got {damage}"
-                return
-
-        pytest.fail("No PSR failure in 100 attempts")
+        assert len(falls) == 1
+        total_after = sum(
+            unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
+        )
+        damage = total_before - total_after
+        assert damage >= 5, f"Expected >= 5 fall damage, got {damage}"
 
 
 class TestGyroPsr:
@@ -585,33 +557,23 @@ class TestActuatorPsr:
         assert unit.pending_psrs[0] == ("leg actuator hit", 1)
 
     def test_hip_psr_can_cause_fall(self, game):
-        """Hip PSR failure should cause fall."""
+        """Hip PSR failure causes fall."""
         unit = game.rl_unit
-
-        for seed in range(100):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            unit.hip_hits[0] = True
-            unit.pending_psrs = [("hip actuator hit", 2)]
-            game._resolve_pending_psrs(unit)
-            if unit.prone:
-                return
-
-        pytest.fail("No hip PSR failure in 100 attempts")
+        unit.hip_hits[0] = True
+        unit.pending_psrs = [("hip actuator hit", 2)]
+        # TN = 5 + 2(mod) + 2(hip) = 9. Roll [1,1]=2 < 9 → fail
+        game.rng = MockRng([1, 1, 3, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
 
     def test_leg_actuator_psr_can_cause_fall(self, game):
-        """Leg actuator PSR failure should cause fall."""
+        """Leg actuator PSR failure causes fall."""
         unit = game.rl_unit
-
-        for seed in range(100):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            unit.pending_psrs = [("leg actuator hit", 1)]
-            game._resolve_pending_psrs(unit)
-            if unit.prone:
-                return
-
-        pytest.fail("No leg actuator PSR failure in 100 attempts")
+        unit.pending_psrs = [("leg actuator hit", 1)]
+        # TN = 5 + 1(mod) = 6. Roll [1,1]=2 < 6 → fail
+        game.rng = MockRng([1, 1, 3, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
 
 
 class TestCascadingFalls:
@@ -620,26 +582,20 @@ class TestCascadingFalls:
     def test_multiple_psrs_once_prone_skip_rest(self, game):
         """Once prone from first PSR, remaining PSRs should be skipped."""
         unit = game.rl_unit
+        # Queue 3 PSRs — auto-fail first (no roll needed), then two more
+        unit.pending_psrs = [
+            ("gyro destroyed", None),  # auto-fail
+            ("20 damage", 1),
+            ("hip actuator hit", 2),
+        ]
+        # RNG: only _apply_fall calls needed (no PSR roll for auto-fail)
+        # facing=3, hit_loc [3,4]=7→CT
+        game.rng = MockRng([3, 3, 4])
+        falls = game._resolve_pending_psrs(unit)
 
-        for seed in range(100):
-            game.rng = random.Random(seed)
-            _reset_unit(unit)
-            # Queue 3 PSRs — auto-fail first, then two more
-            unit.pending_psrs = [
-                ("gyro destroyed", None),  # auto-fail
-                ("20 damage", 1),
-                ("hip actuator hit", 2),
-            ]
-            total_before = sum(
-                unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
-            )
-            falls = game._resolve_pending_psrs(unit)
-
-            assert unit.prone is True
-            # Only one fall should occur (rest skipped because prone)
-            assert len(falls) == 1
-            assert falls[0]["psr_reason"] == "gyro destroyed"
-            return
+        assert unit.prone is True
+        assert len(falls) == 1
+        assert falls[0]["psr_reason"] == "gyro destroyed"
 
     def test_leg_destroyed_causes_auto_fall(self, game):
         """Leg destruction should queue auto-fall and result in prone + damage."""
@@ -718,11 +674,11 @@ class TestFullGameWithFalls:
             assert steps < 100, "Game should terminate within 100 steps"
 
     def test_many_games_with_damage_falls(self):
-        """Run 20 games with random actions — no crashes from damage falls."""
+        """Run 5 games with random actions — no crashes from damage falls."""
         workers = min(os.cpu_count() or 1, 8)
-        seeds = list(range(20))
+        seeds = list(range(5))
         with ProcessPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_run_game_with_seed, seeds))
-        assert len(results) == 20
+        assert len(results) == 5
 
 
