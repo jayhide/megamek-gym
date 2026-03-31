@@ -748,12 +748,18 @@ class CompositeReward(RewardFunction):
 def build_composite_reward(config) -> CompositeReward:
     """Build CompositeReward based on config.reward_mode."""
     if getattr(config, "reward_mode", "actual") == "expected":
-        damage_component: RewardFunction = ExpectedDamageReward(normalizer=20.0)
-    else:
-        damage_component = DamageDeltaReward(normalizer=20.0)
+        # Expected damage subsumes range advantage (TNs already encode range +
+        # arc + movement + terrain), so RangeAdvantageReward is omitted.
+        return CompositeReward([
+            (ExpectedDamageReward(normalizer=20.0), 1.0),
+            (LocationDestructionReward(), 1.0),
+            (CoverReward(), 0.05),
+            (PronePenaltyReward(), 0.5),
+            (WinLossReward(), 1.0),
+        ])
 
     return CompositeReward([
-        (damage_component, 1.0),
+        (DamageDeltaReward(normalizer=20.0), 1.0),
         (LocationDestructionReward(), 1.0),
         (RangeAdvantageReward(), 0.5),
         (CoverReward(), 0.05),

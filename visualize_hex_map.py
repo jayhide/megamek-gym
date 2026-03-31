@@ -54,6 +54,8 @@ REACHABLE_ALPHA = 0.4
 # --- Unit colors ---
 RL_COLOR = "#2255cc"
 ENEMY_COLOR = "#cc2222"
+GHOST_COLOR = "#cc2222"
+GHOST_ALPHA = 0.3
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +124,7 @@ class StepSnapshot:
     n_legal: int = 0
     action_taken: int = -1
     rl_owner_id: int = -1
+    ghost_units: list[dict] = field(default_factory=list)
 
 
 def detect_walk_mp(units: list[dict], rl_owner_id: int) -> int:
@@ -273,13 +276,15 @@ def draw_reachable(ax, legal_moves: list[dict], walk_mp: int, hex_size: float):
     return len(walk_only), len(run_only), len(walk_and_run)
 
 
-def draw_units(ax, units: list[dict], rl_owner_id: int, hex_size: float):
+def draw_units(ax, units: list[dict], rl_owner_id: int, hex_size: float,
+               show_destroyed: bool = False):
     """Draw unit markers with facing arrows."""
     for u in units:
         x, y = u.get("x", -1), u.get("y", -1)
         if x < 0 or y < 0:
             continue
-        if u.get("destroyed", False):
+        destroyed = u.get("destroyed", False)
+        if destroyed and not show_destroyed:
             continue
 
         is_rl = u.get("owner") == rl_owner_id
@@ -288,31 +293,97 @@ def draw_units(ax, units: list[dict], rl_owner_id: int, hex_size: float):
 
         cx, cy = hex_to_pixel(x, y, hex_size)
 
-        # Unit circle
-        circle = plt.Circle((cx, cy), hex_size * 0.3, facecolor=color,
+        # Unit circle (dimmed if destroyed)
+        facecolor = color if not destroyed else "#888888"
+        circle = plt.Circle((cx, cy), hex_size * 0.3, facecolor=facecolor,
                              edgecolor="white", linewidth=1.5, zorder=10)
         ax.add_patch(circle)
 
-        # Facing arrow
-        facing = u.get("facing", 0)
+        if destroyed:
+            # Draw X over destroyed unit
+            s = hex_size * 0.2
+            ax.plot([cx - s, cx + s], [cy - s, cy + s], color="white",
+                    linewidth=2.5, zorder=11)
+            ax.plot([cx - s, cx + s], [cy + s, cy - s], color="white",
+                    linewidth=2.5, zorder=11)
+        else:
+            # Facing arrow
+            facing = u.get("facing", 0)
+            angle_deg = facing_angle(facing)
+            angle_rad = math.radians(angle_deg)
+            arrow_len = hex_size * 0.45
+            dx = arrow_len * math.cos(angle_rad)
+            dy = arrow_len * math.sin(angle_rad)
+            arrow = FancyArrow(cx, cy, dx, dy, width=hex_size * 0.12,
+                               head_width=hex_size * 0.25, head_length=hex_size * 0.12,
+                               facecolor="white", edgecolor=color, linewidth=0.8,
+                               zorder=11)
+            ax.add_patch(arrow)
+
+        # Label
+        label_side = "RL" if is_rl else "Opp"
+        suffix = " [DESTROYED]" if destroyed else ""
+        ax.text(cx, cy - hex_size * 0.55, f"{label_side}: {label}{suffix}",
+                ha="center", va="top", fontsize=6, color=color,
+                fontweight="bold", zorder=12,
+                bbox=dict(boxstyle="round,pad=0.15", facecolor="white",
+                          alpha=0.8, edgecolor="none"))
+
+
+def draw_ghost_units(ax, ghost_units: list[dict], hex_size: float):
+    """Draw ghost indicators showing where enemy units were before moving."""
+    for g in ghost_units:
+        x, y = g.get("x", -1), g.get("y", -1)
+        if x < 0 or y < 0:
+            continue
+
+        cx, cy = hex_to_pixel(x, y, hex_size)
+
+        # Semi-transparent dashed circle at previous position
+        circle = plt.Circle(
+            (cx, cy), hex_size * 0.3,
+            facecolor=GHOST_COLOR, alpha=GHOST_ALPHA,
+            edgecolor=GHOST_COLOR, linewidth=1.5,
+            linestyle="--", zorder=5,
+        )
+        ax.add_patch(circle)
+
+        # Ghost facing arrow (semi-transparent)
+        facing = g.get("facing", 0)
         angle_deg = facing_angle(facing)
         angle_rad = math.radians(angle_deg)
         arrow_len = hex_size * 0.45
         dx = arrow_len * math.cos(angle_rad)
         dy = arrow_len * math.sin(angle_rad)
-        arrow = FancyArrow(cx, cy, dx, dy, width=hex_size * 0.12,
-                           head_width=hex_size * 0.25, head_length=hex_size * 0.12,
-                           facecolor="white", edgecolor=color, linewidth=0.8,
-                           zorder=11)
+        arrow = FancyArrow(
+            cx, cy, dx, dy, width=hex_size * 0.12,
+            head_width=hex_size * 0.25, head_length=hex_size * 0.12,
+            facecolor="white", edgecolor=GHOST_COLOR,
+            linewidth=0.8, alpha=GHOST_ALPHA, zorder=6,
+        )
         ax.add_patch(arrow)
 
-        # Label
-        label_side = "RL" if is_rl else "Opp"
-        ax.text(cx, cy - hex_size * 0.55, f"{label_side}: {label}",
-                ha="center", va="top", fontsize=6, color=color,
-                fontweight="bold", zorder=12,
-                bbox=dict(boxstyle="round,pad=0.15", facecolor="white",
-                          alpha=0.8, edgecolor="none"))
+        # "Prev" label
+        ax.text(
+            cx, cy - hex_size * 0.55, "Prev",
+            ha="center", va="top", fontsize=5, color=GHOST_COLOR,
+            alpha=0.6, fontstyle="italic", zorder=7,
+            bbox=dict(boxstyle="round,pad=0.15", facecolor="white",
+                      alpha=0.5, edgecolor="none"),
+        )
+
+        # Dashed arrow from ghost to current position
+        curr_x, curr_y = g.get("current_x"), g.get("current_y")
+        if curr_x is not None and curr_y is not None and (x, y) != (curr_x, curr_y):
+            curr_cx, curr_cy = hex_to_pixel(curr_x, curr_y, hex_size)
+            ax.annotate(
+                "", xy=(curr_cx, curr_cy), xytext=(cx, cy),
+                arrowprops=dict(
+                    arrowstyle="-|>", color=GHOST_COLOR,
+                    alpha=0.5, linewidth=1.5, linestyle="--",
+                ),
+                zorder=4,
+            )
 
 
 def render_step(ax, snapshot: StepSnapshot, walk_mp: int, hex_size: float,
@@ -324,7 +395,10 @@ def render_step(ax, snapshot: StepSnapshot, walk_mp: int, hex_size: float,
 
     draw_board(ax, snapshot.board, hex_size, show_coords, show_elevation)
     n_walk, n_run, n_both = draw_reachable(ax, snapshot.legal_moves, walk_mp, hex_size)
-    draw_units(ax, snapshot.units, snapshot.rl_owner_id, hex_size)
+    draw_ghost_units(ax, snapshot.ghost_units, hex_size)
+    show_destroyed = snapshot.phase == "FINISHED"
+    draw_units(ax, snapshot.units, snapshot.rl_owner_id, hex_size,
+               show_destroyed=show_destroyed)
 
     # Compute axis limits from board dimensions
     bw = snapshot.board.get("width", 16)
@@ -377,6 +451,11 @@ def render_step(ax, snapshot: StepSnapshot, walk_mp: int, hex_size: float,
         mpatches.Patch(facecolor=RL_COLOR, label="RL unit"),
         mpatches.Patch(facecolor=ENEMY_COLOR, label="Enemy"),
     ]
+    if snapshot.ghost_units:
+        legend_patches.append(
+            mpatches.Patch(facecolor=GHOST_COLOR, alpha=GHOST_ALPHA,
+                           edgecolor=GHOST_COLOR, label="Enemy prev. pos.")
+        )
     ax.legend(handles=legend_patches, loc="upper left", bbox_to_anchor=(1.01, 1.0),
               fontsize=7, framealpha=0.9, borderaxespad=0)
 

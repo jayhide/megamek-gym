@@ -225,27 +225,9 @@ def play_game(env, agent, device, deterministic, max_steps, hierarchical=False):
 
         if terminated or truncated:
             # Add final snapshot showing end-state positions (no reachable hexes)
-            if snapshots and prev_legal:
-                final_units = copy.deepcopy(prev_units)
-                # Resolve action to flat move index (same logic as env.step)
-                if env.unwrapped._use_cnn:
-                    hex_idx, facing = int(action[0]), int(action[1])
-                    bw = env.unwrapped.config.resolved_board_width
-                    hx, hy = hex_idx % bw, hex_idx // bw
-                    move_index = prev_hex_map.get((hx, hy, facing), 0)
-                elif hierarchical:
-                    dest_idx, facing = int(action[0]), int(action[1])
-                    move_index = prev_dest_map.get((dest_idx, facing), 0)
-                else:
-                    move_index = int(action)
-                if 0 <= move_index < len(prev_legal):
-                    move = prev_legal[move_index]
-                    for u in final_units:
-                        if u.get("owner") == rl_owner_id:
-                            u["x"] = move["dest_x"]
-                            u["y"] = move["dest_y"]
-                            u["facing"] = move["facing"]
-                            break
+            if snapshots:
+                post_obs = env.unwrapped._last_raw_obs
+                final_units = copy.deepcopy(post_obs.get("units", prev_units))
                 snapshots.append(StepSnapshot(
                     step_idx=step,
                     game_round=snapshots[-1].game_round,
@@ -686,6 +668,60 @@ show(0);
 </html>"""
 
 
+def _populate_ghost_units(snapshots, round_data):
+    """Add ghost_units to snapshots where Princess moved first.
+
+    When Princess wins initiative, the snapshot already shows her at the
+    post-move position.  This adds a ghost marker at her pre-move position
+    so the viewer can see where she came from.
+    """
+    # Build round -> princess_moved_first lookup
+    # Use first_mover_id: 0 = RL (sim), matches rl_owner_id in snapshots
+    opp_first_by_round = {}
+    for rd in round_data:
+        display_round = rd.get("display_round", -1)
+        init = rd.get("initiative")
+        if init and init.get("first_mover_id") is not None:
+            opp_first_by_round[display_round] = init["first_mover_id"]
+
+    for i in range(1, len(snapshots)):
+        snap = snapshots[i]
+        prev_snap = snapshots[i - 1]
+
+        if snap.phase in ("STARTING", "FINISHED"):
+            continue
+
+        # Check if opponent moved first this round
+        first_mover_id = opp_first_by_round.get(snap.game_round)
+        if first_mover_id is None or first_mover_id == snap.rl_owner_id:
+            continue
+
+        # Find enemy units and compare with previous snapshot
+        for curr_u in snap.units:
+            if curr_u.get("owner") == snap.rl_owner_id:
+                continue
+            if curr_u.get("destroyed", False):
+                continue
+
+            for prev_u in prev_snap.units:
+                if prev_u.get("owner") == prev_snap.rl_owner_id:
+                    continue
+                if prev_u.get("chassis") == curr_u.get("chassis"):
+                    if (prev_u.get("x") != curr_u.get("x") or
+                            prev_u.get("y") != curr_u.get("y") or
+                            prev_u.get("facing") != curr_u.get("facing")):
+                        snap.ghost_units.append({
+                            "x": prev_u["x"],
+                            "y": prev_u["y"],
+                            "facing": prev_u.get("facing", 0),
+                            "owner": prev_u.get("owner", -1),
+                            "chassis": prev_u.get("chassis", ""),
+                            "current_x": curr_u["x"],
+                            "current_y": curr_u["y"],
+                        })
+                    break
+
+
 def _json_default(obj):
     """Handle numpy types and tuples for JSON serialization."""
     if isinstance(obj, np.integer):
@@ -858,20 +894,20 @@ def main():
 
     # Build starting-state snapshot
     if args.sim:
-        # Sim: use known starting positions
-        game = env.unwrapped._game
-        starting_units = []
-        for unit in [game.rl_unit, game.opp_unit]:
-            starting_units.append({
-                "x": game._rl_start[0] if unit.owner == 0 else game._opp_start[0],
-                "y": game._rl_start[1] if unit.owner == 0 else game._opp_start[1],
-                "facing": 3 if unit.owner == 0 else 0,
-                "owner": unit.owner,
-                "chassis": unit.template.chassis,
-                "model": unit.template.model,
-                "destroyed": False,
-            })
+        # Sim: extract starting positions from the first snapshot
+        # (captured right after env.reset(), before any moves)
         if snapshots:
+            starting_units = []
+            for u in snapshots[0].units:
+                starting_units.append({
+                    "x": u["x"],
+                    "y": u["y"],
+                    "facing": u["facing"],
+                    "owner": u["owner"],
+                    "chassis": u.get("chassis", ""),
+                    "model": u.get("model", ""),
+                    "destroyed": False,
+                })
             starting_snap = StepSnapshot(
                 step_idx=-1, game_round=0, phase="STARTING",
                 board=copy.deepcopy(snapshots[0].board),
@@ -913,6 +949,9 @@ def main():
                 rl_owner_id=starting_rl_owner,
             )
             snapshots.insert(0, starting_snap)
+
+    # Populate ghost units for snapshots where Princess moved first
+    _populate_ghost_units(snapshots, round_data)
 
     # Build step metadata for JS
     step_meta = []
