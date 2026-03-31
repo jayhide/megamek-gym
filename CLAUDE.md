@@ -6,7 +6,7 @@ Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech 
 
 ```bash
 poetry install
-poetry run pytest --megamek-dir ../megamek   # unit tests only (fast, no JVM needed)
+poetry run pytest --megamek-dir ../megamek   # unit tests only (fast)
 ```
 
 Always use `poetry run python` instead of bare `python`.
@@ -31,7 +31,7 @@ cat /tmp/test_output.log
 ```
 
 ```bash
-# Unit tests only (fast, no JVM) — default (~2 min)
+# Unit tests only (fast) — default (~2 min)
 poetry run pytest --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
 
 # Integration smoke tests (require JVM, ~2-3 min)
@@ -52,12 +52,12 @@ poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11 >
 **Typical timing** (8-core machine):
 | Suite | Time | Notes |
 |-------|------|-------|
-| Unit tests (`poetry run pytest --megamek-dir ../megamek`) | ~2 min | No JVM. Slowest: `test_many_games_with_damage_falls` (20 sim games, parallelized via ProcessPoolExecutor) |
+| Unit tests (`poetry run pytest --megamek-dir ../megamek`) | ~2 min | Slowest: `test_many_games_with_damage_falls` (20 sim games, parallelized via ProcessPoolExecutor) |
 | Validation (`-m validation`) | ~5-7 min | 11 JVM traces collected in parallel (default: all 11 concurrent, `--trace-workers` to tune). Trace collection ~15-33s depending on workers, then `test_statistical` ~45s (50 sim games, parallelized), `test_prone_validity` ~4 min |
 | Integration (`-m integration`) | ~2-3 min | Each test launches its own JVM |
 
 **Markers:**
-- *(no marker)* — unit tests: config, observation, reward, early termination, heat MP. No JVM needed.
+- *(no marker)* — unit tests: config, observation, reward, early termination, heat MP.
 - `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Each launches its own JVM.
 - `validation` — sim cross-validation against Java MegaMek. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
 
@@ -76,7 +76,7 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
         └── Sends action index                                  └── Translates index → MovePath
 ```
 
-- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (14-channel board encoding + MultiDiscrete[n_hexes, 6] action space). Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (15-channel board encoding + MultiDiscrete[n_hexes, 6] action space). Channels include elevation, woods, rough terrain, unit positions/facings, and per-destination features. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
 - **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, WinLoss). Selectable via `reward_mode` config. See `docs/observations-and-rewards.md` for component details.
 
 Newline-delimited JSON over TCP (default port 9999). See `docs/java-bridge.md` for protocol details, persistent JVM reset, and known pitfalls.
@@ -127,7 +127,8 @@ configs/
 ├── default.yaml         # Default: Trebuchet mirror, sim backend, CNN architecture
 ├── asymmetric.yaml      # COM-2D (RL) vs Flea FLE-15 (short-range opponent)
 ├── quick_test.yaml      # Fast smoke test settings (Java backend, CNN)
-└── sanity_check_cnn.yaml # CNN spatial agent with sim backend
+├── sanity_check_cnn.yaml # CNN spatial agent with sim backend
+└── desert_mountain.yaml  # Desert Mountain 2 map (rough terrain, high elevation)
 
 smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
 smoke_test.py            # Quick single-episode integration test with live Java process
