@@ -1,0 +1,7 @@
+runs:
+  - name: "cnn-vs-hunchback"
+    config: configs/cnn_vs_hunchback.yaml
+  - name: "cnn-desert-mountain"
+    config: configs/cnn_desert_mountain.yaml
+  - name: "cnn-desert-vs-hunchback"
+    config: configs/cnn_desert_vs_hunchback.yaml

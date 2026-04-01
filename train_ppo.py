@@ -314,6 +314,8 @@ if __name__ == "__main__":
         recent_returns = []
         recent_wins, recent_losses, recent_draws, recent_rounds = [], [], [], []
         rolling_outcomes = deque(maxlen=50)  # 1=win, 0=loss/draw for rolling win%
+        if checkpoint is not None and "rolling_outcomes" in checkpoint:
+            rolling_outcomes.extend(checkpoint["rolling_outcomes"])
         recent_lengths = []
         if checkpoint is None:
             total_games, total_wins, total_losses, total_draws, total_crashes, total_early_terms = 0, 0, 0, 0, 0, 0
@@ -634,6 +636,7 @@ if __name__ == "__main__":
                     "total_early_terms": total_early_terms,
                     "total_moves_truncated_steps": total_moves_truncated_steps,
                     "total_moves_truncated_count": total_moves_truncated_count,
+                    "rolling_outcomes": list(rolling_outcomes),
                 }
                 torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/step_{global_step}.pt")
                 torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/latest.pt")

@@ -9,6 +9,7 @@ import gymnasium as gym
 
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent, load_agent, load_config_from_checkpoint, load_hierarchical_agent, load_spatial_agent, select_action, OUTCOME_MAP
 from megamek_gym.config import MegaMekConfig
+from megamek_gym.reward import hex_bearing
 
 
 def parse_args():
@@ -25,6 +26,8 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--cuda", type=lambda x: bool(strtobool(x)), default=True, nargs="?", const=True)
     parser.add_argument("--verbose", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True)
+    parser.add_argument("--override-facing", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+                        help="Override agent facing to always point toward enemy (test facing quality)")
 
     args = parser.parse_args()
     if not args.random and args.checkpoint is None:
@@ -32,6 +35,22 @@ def parse_args():
     if args.random and args.checkpoint is not None:
         parser.error("Cannot use both --checkpoint and --random")
     return args
+
+
+def _facing_toward_enemy(dest_x, dest_y, enemy_x, enemy_y, facing_mask_for_dest):
+    """Pick the legal facing closest to pointing at the enemy."""
+    bearing = hex_bearing(dest_x, dest_y, enemy_x, enemy_y)
+    ideal = round(bearing / 60.0) % 6
+    if facing_mask_for_dest[ideal]:
+        return ideal
+    # Find closest legal facing by angular distance
+    best, best_dist = ideal, 999
+    for f in range(6):
+        if facing_mask_for_dest[f]:
+            dist = min(abs(f - ideal), 6 - abs(f - ideal))
+            if dist < best_dist:
+                best, best_dist = f, dist
+    return best
 
 
 def _select_twostage(agent, obs, action_mask, device, deterministic, is_random):
@@ -159,6 +178,8 @@ if __name__ == "__main__":
         print(f"  global_step={checkpoint.get('global_step', '?')}, update={checkpoint.get('update', '?')}")
         print(f"  obs_size={obs_size}, hierarchical={hierarchical}, spatial={spatial}")
         print(f"  deterministic={args.deterministic}, num_episodes={args.num_episodes}")
+    if args.override_facing:
+        print(f"  ** OVERRIDE: facing always toward enemy **")
     print()
 
     # Run evaluation episodes
@@ -183,6 +204,20 @@ if __name__ == "__main__":
                 action = np.random.randint(0, max(n_legal, 1))
             else:
                 action = select_action(agent, obs, info["action_mask"], device, args.deterministic)
+
+            # Override facing to point toward enemy
+            if args.override_facing and (spatial or hierarchical):
+                dest_idx = int(action[0])
+                opp = env._game.opp_unit
+                facing_mask = info["action_mask"]["facing_mask"]
+                if spatial:
+                    dest_x = dest_idx % env._game.board.width
+                    dest_y = dest_idx // env._game.board.width
+                else:
+                    dests = env._destinations
+                    dest_x = dests[dest_idx]["x"] if dest_idx < len(dests) else 0
+                    dest_y = dests[dest_idx]["y"] if dest_idx < len(dests) else 0
+                action[1] = _facing_toward_enemy(dest_x, dest_y, opp.x, opp.y, facing_mask[dest_idx])
 
             obs, reward, terminated, truncated, info = env.step(action)
             episode_return += reward

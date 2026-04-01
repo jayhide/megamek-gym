@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 
+import torch
 import yaml
 
 
@@ -105,6 +106,43 @@ def get_exp_name(config_path):
         return cfg.get("exp_name", Path(config_path).stem)
     except Exception:
         return Path(config_path).stem
+
+
+def load_run_stats(run_dir):
+    """Load game stats from a completed run's checkpoint."""
+    if not run_dir:
+        return None
+    ckpt_path = Path(run_dir) / "checkpoints" / "latest.pt"
+    if not ckpt_path.exists():
+        return None
+    try:
+        ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
+        rolling = ckpt.get("rolling_outcomes", [])
+        rolling_wr = sum(rolling) / len(rolling) * 100 if len(rolling) >= 10 else None
+        return {
+            "total_games": ckpt.get("total_games", 0),
+            "total_wins": ckpt.get("total_wins", 0),
+            "total_losses": ckpt.get("total_losses", 0),
+            "total_draws": ckpt.get("total_draws", 0),
+            "total_crashes": ckpt.get("total_crashes", 0),
+            "total_early_terms": ckpt.get("total_early_terms", 0),
+            "rolling_win_pct": rolling_wr,
+        }
+    except Exception:
+        return None
+
+
+def fmt_stats(stats):
+    """Format stats dict into a readable string."""
+    if not stats:
+        return ""
+    g = stats["total_games"]
+    w, l, d = stats["total_wins"], stats["total_losses"], stats["total_draws"]
+    c, e = stats["total_crashes"], stats["total_early_terms"]
+    wr = w / g * 100 if g > 0 else 0
+    rwr = stats.get("rolling_win_pct")
+    rwr_str = f", rolling {rwr:.1f}%" if rwr is not None else ""
+    return f"{g:,} games (W:{w} L:{l} D:{d} C:{c} E:{e} — {wr:.1f}% win rate{rwr_str})"
 
 
 _stop_after_current = False
@@ -190,10 +228,14 @@ def main():
         success = exit_code == 0
         run_dir = find_run_dir(exp_name, run_start) if success else None
 
+        stats = load_run_stats(run_dir) if success else None
+
         status_str = "SUCCESS" if success else f"FAILED (exit code {exit_code})"
         print(f"  {status_str} in {fmt_time(duration)}")
         if run_dir:
             print(f"  Run dir: {run_dir}")
+        if stats:
+            print(f"  {fmt_stats(stats)}")
         print()
 
         entry = {
@@ -204,6 +246,7 @@ def main():
             "exit_code": exit_code,
             "duration_seconds": round(duration, 1),
             "run_dir": run_dir,
+            "stats": stats,
         }
         results.append(entry)
         state["completed"] = results
@@ -214,13 +257,40 @@ def main():
     succeeded = sum(1 for r in results if r["status"] == "success")
     failed = sum(1 for r in results if r["status"] == "failed")
 
+    # Load stats for resumed results that don't have them yet
+    for r in results:
+        if "stats" not in r and r.get("run_dir"):
+            r["stats"] = load_run_stats(r["run_dir"])
+
+    has_stats = any(r.get("stats") for r in results)
+
     print("=== Queue Summary ===")
     name_width = max(len(r["name"]) for r in results) if results else 10
-    print(f"  {'Run':<{name_width}}  Status    Duration   Config")
-    for r in results:
-        status = "SUCCESS" if r["status"] == "success" else "FAILED"
-        dur = fmt_time(r["duration_seconds"])
-        print(f"  {r['name']:<{name_width}}  {status:<9} {dur}  {r['config']}")
+    if has_stats:
+        print(f"  {'Run':<{name_width}}  Status    Duration   Win Rate  Roll50  Games      W/L/D/C              Config")
+        for r in results:
+            status = "SUCCESS" if r["status"] == "success" else "FAILED"
+            dur = fmt_time(r["duration_seconds"])
+            s = r.get("stats")
+            if s and s["total_games"] > 0:
+                wr = s["total_wins"] / s["total_games"] * 100
+                wr_str = f"{wr:>5.1f}%"
+                rwr = s.get("rolling_win_pct")
+                rwr_str = f"{rwr:>5.1f}%" if rwr is not None else "    —"
+                games_str = f"{s['total_games']:>6,}"
+                wldc = f"{s['total_wins']}/{s['total_losses']}/{s['total_draws']}/{s['total_crashes']}"
+            else:
+                wr_str = "    —"
+                rwr_str = "    —"
+                games_str = "     —"
+                wldc = "—"
+            print(f"  {r['name']:<{name_width}}  {status:<9} {dur}   {wr_str}  {rwr_str}  {games_str}  {wldc:<20} {r['config']}")
+    else:
+        print(f"  {'Run':<{name_width}}  Status    Duration   Config")
+        for r in results:
+            status = "SUCCESS" if r["status"] == "success" else "FAILED"
+            dur = fmt_time(r["duration_seconds"])
+            print(f"  {r['name']:<{name_width}}  {status:<9} {dur}  {r['config']}")
 
     print()
     completed_count = len(results)
