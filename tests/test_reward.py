@@ -192,7 +192,21 @@ class TestWinLossReward:
         r.reset()
         r.set_rl_owner(0)
         terminal = {"terminated": True, "units": [], "game_outcome": "DRAW"}
+        assert r.compute({}, terminal, True) == -0.5
+
+    def test_game_outcome_draw_no_penalty(self):
+        r = WinLossReward(scale=10.0, draw_penalty=0.0)
+        r.reset()
+        r.set_rl_owner(0)
+        terminal = {"terminated": True, "units": [], "game_outcome": "DRAW"}
         assert r.compute({}, terminal, True) == 0.0
+
+    def test_game_outcome_draw_custom_penalty(self):
+        r = WinLossReward(scale=10.0, draw_penalty=0.3)
+        r.reset()
+        r.set_rl_owner(0)
+        terminal = {"terminated": True, "units": [], "game_outcome": "DRAW"}
+        assert r.compute({}, terminal, True) == -0.3
 
     def test_enemy_retreated_is_win(self):
         r = WinLossReward(scale=10.0)

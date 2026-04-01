@@ -101,12 +101,13 @@ class DamageDeltaReward(RewardFunction):
 class WinLossReward(RewardFunction):
     """Binary reward at episode end."""
 
-    def __init__(self, scale: float = 1.0):
+    def __init__(self, scale: float = 1.0, draw_penalty: float = 0.5):
         self.scale = scale
+        self.draw_penalty = draw_penalty
         self._rl_owner: int = -1
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
-        if not terminated:
+        if not terminated and not curr_obs.get("truncated", False):
             return 0.0
 
         # Use explicit outcome from Java if available
@@ -116,7 +117,7 @@ class WinLossReward(RewardFunction):
         elif outcome == "LOSS":
             return -self.scale
         elif outcome is not None:
-            return 0.0
+            return -self.draw_penalty
 
         # Legacy fallback: infer from unit states
         units = curr_obs.get("units", [])
@@ -747,6 +748,8 @@ class CompositeReward(RewardFunction):
 
 def build_composite_reward(config) -> CompositeReward:
     """Build CompositeReward based on config.reward_mode."""
+    draw_penalty = getattr(config, "draw_penalty", 0.5)
+
     if getattr(config, "reward_mode", "actual") == "expected":
         # Expected damage subsumes range advantage (TNs already encode range +
         # arc + movement + terrain), so RangeAdvantageReward is omitted.
@@ -755,7 +758,7 @@ def build_composite_reward(config) -> CompositeReward:
             (LocationDestructionReward(), 1.0),
             (CoverReward(), 0.05),
             (PronePenaltyReward(), 0.5),
-            (WinLossReward(), 1.0),
+            (WinLossReward(draw_penalty=draw_penalty), 1.0),
         ])
 
     return CompositeReward([
@@ -764,5 +767,5 @@ def build_composite_reward(config) -> CompositeReward:
         (RangeAdvantageReward(), 0.5),
         (CoverReward(), 0.05),
         (PronePenaltyReward(), 0.5),
-        (WinLossReward(), 1.0),
+        (WinLossReward(draw_penalty=draw_penalty), 1.0),
     ])
