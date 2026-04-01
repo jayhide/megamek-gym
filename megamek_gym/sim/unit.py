@@ -225,10 +225,47 @@ HBK_4G = UnitTemplate(
     leg_heat_sinks=4,
 )
 
+# Locust LCT-1V template
+# 20-ton Inner Sphere light scout mech, fast with light armament
+LCT_1V = UnitTemplate(
+    name="Locust LCT-1V",
+    chassis="Locust",
+    model="LCT-1V",
+    tonnage=20,
+    walk_mp=8,
+    run_mp=12,
+    jump_mp=0,
+    heat_sinks=10,
+    gunnery=4,
+    piloting=5,
+    armor={
+        #                  front, rear, internal
+        Location.HD: (8, 0, 3),
+        Location.CT: (10, 2, 6),
+        Location.RT: (8, 2, 5),
+        Location.LT: (8, 2, 5),
+        Location.RA: (4, 0, 3),
+        Location.LA: (4, 0, 3),
+        Location.RL: (8, 0, 4),
+        Location.LL: (8, 0, 4),
+    },
+    weapons=[
+        WeaponData("Medium Laser", Location.CT, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("Machine Gun", Location.LA, 2, 0, 0, 1, 2, 3, False, 0),
+        WeaponData("Machine Gun", Location.RA, 2, 0, 0, 1, 2, 3, False, 0),
+    ],
+    ammo=[
+        AmmoBin("Machine Gun", Location.CT, 200),
+    ],
+    has_lower_arm=(False, False),  # no_arms quirk
+    leg_heat_sinks=4,
+)
+
 UNIT_TEMPLATES = {
     "Trebuchet TBT-5S": TBT_5S,
     "Preta C-PRT-O Invictus": PRETA_INVICTUS,
     "Hunchback HBK-4G": HBK_4G,
+    "Locust LCT-1V": LCT_1V,
 }
 
 
