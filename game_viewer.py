@@ -603,17 +603,22 @@ function show(i) {{
   const meta = stepMeta[idx] || {{}};
   const roundNum = meta.round || 0;
   const phase = meta.phase || '';
-  const isLast = (idx === frames.length - 1);
-  const roundLabel = phase === 'STARTING' ? 'Starting State' : `Round ${{roundNum}}`;
+
+  // Phase-based step label
+  let roundLabel;
+  if (phase === 'TURN_START') roundLabel = `Round ${{roundNum}} \u2014 Turn Start`;
+  else if (phase === 'AFTER_FIRST') roundLabel = `Round ${{roundNum}} \u2014 After First Mover`;
+  else if (phase === 'FINISHED') roundLabel = 'Game Over';
+  else if (phase === 'STARTING') roundLabel = 'Starting State';
+  else roundLabel = `Round ${{roundNum}}`;
   document.getElementById("step-label").textContent =
-    `Step ${{idx+1}} / ${{frames.length}}  (${{roundLabel}}${{phase && phase !== 'STARTING' ? ', ' + phase : ''}})`;
+    `Step ${{idx+1}} / ${{frames.length}}  (${{roundLabel}})`;
 
   // Progressive transcript reveal synced with hex map snapshots.
-  // Each snapshot shows the board at the RL bot's decision point.
-  // For past rounds (< roundNum): show everything.
-  // For the current round (== roundNum): show only what has happened
-  //   before the RL bot moves (initiative + opponent movement if opponent first).
-  // On the last frame: show everything (game is over).
+  // TURN_START: show initiative only for current round
+  // AFTER_FIRST: show initiative + first mover's movement
+  // FINISHED: show everything
+  // Past rounds always shown fully.
   let html = '';
   for (const rn of allDisplayRounds) {{
     const entries = roundLookup[rn] || [];
@@ -621,12 +626,13 @@ function show(i) {{
       if (rn < roundNum) {{
         html += renderRound(rd, 'all');
       }} else if (rn === roundNum) {{
-        if (isLast) {{
-          // Last frame: show complete round (game over)
-          html += renderRound(rd, 'all');
+        if (phase === 'TURN_START') {{
+          html += renderRound(rd, 'initiative');
+        }} else if (phase === 'AFTER_FIRST') {{
+          html += renderRound(rd, 'after_first_move');
         }} else {{
-          const rlFirst = rd.initiative && rd.initiative.first_mover === 'RLBot';
-          html += renderRound(rd, rlFirst ? 'initiative' : 'after_first_move');
+          // FINISHED or other: show everything
+          html += renderRound(rd, 'all');
         }}
       }}
       // rn > roundNum: skip
@@ -668,58 +674,167 @@ show(0);
 </html>"""
 
 
-def _populate_ghost_units(snapshots, round_data):
-    """Add ghost_units to snapshots where Princess moved first.
+def _build_sim_snapshots(game, board_dict: dict) -> list:
+    """Build snapshots from game.round_log for the sim backend.
 
-    When Princess wins initiative, the snapshot already shows her at the
-    post-move position.  This adds a ghost marker at her pre-move position
-    so the viewer can see where she came from.
+    Creates 2 snapshots per round (TURN_START + AFTER_FIRST) plus a final
+    FINISHED snapshot. This replaces the old approach of collecting snapshots
+    during play_game().
     """
-    # Build round -> princess_moved_first lookup
-    # Use first_mover_id: 0 = RL (sim), matches rl_owner_id in snapshots
-    opp_first_by_round = {}
-    for rd in round_data:
-        display_round = rd.get("display_round", -1)
-        init = rd.get("initiative")
-        if init and init.get("first_mover_id") is not None:
-            opp_first_by_round[display_round] = init["first_mover_id"]
+    from megamek_gym.sim.unit import Unit
 
+    snapshots = []
+    step_idx = 0
+    rl_owner_id = game.rl_unit.owner  # always 0
+    round_log = game.round_log
+
+    if not round_log:
+        return snapshots
+
+    # Build initial unit state dicts (full health, deployed at round-1 from_pos)
+    def _make_fresh_unit_dict(template, owner, entity_id, x, y, facing):
+        tmp = Unit(template=template, entity_id=entity_id, owner=owner)
+        tmp.reset_state()
+        tmp.deploy(x, y, facing)
+        return tmp.to_obs_dict()
+
+    # Get round-1 starting positions from the first round's movement entries
+    r0 = round_log[0]
+    rl_move_r0 = r0["rl_movement"]
+    opp_move_r0 = r0["opp_movement"]
+
+    rl_start_pos = rl_move_r0["from_pos"] if rl_move_r0 else (game.rl_unit.x, game.rl_unit.y)
+    opp_start_pos = opp_move_r0["from_pos"] if opp_move_r0 else (game.opp_unit.x, game.opp_unit.y)
+    rl_start_facing = rl_move_r0.get("from_facing", rl_move_r0["facing"]) if rl_move_r0 else game.rl_unit.facing
+    opp_start_facing = opp_move_r0.get("from_facing", opp_move_r0["facing"]) if opp_move_r0 else game.opp_unit.facing
+
+    # For round 1, compute initial facing from starting positions (toward opponent)
+    from megamek_gym.reward import hex_bearing
+    rl_start_facing = round(hex_bearing(*rl_start_pos, *opp_start_pos) / 60) % 6
+    opp_start_facing = round(hex_bearing(*opp_start_pos, *rl_start_pos) / 60) % 6
+
+    initial_states = [
+        _make_fresh_unit_dict(game.rl_unit.template, 0, game.rl_unit.entity_id,
+                              rl_start_pos[0], rl_start_pos[1], rl_start_facing),
+        _make_fresh_unit_dict(game.opp_unit.template, 1, game.opp_unit.entity_id,
+                              opp_start_pos[0], opp_start_pos[1], opp_start_facing),
+    ]
+
+    for i, entry in enumerate(round_log):
+        game_round = entry["round"]
+        rl_move = entry["rl_movement"]
+        opp_move = entry["opp_movement"]
+
+        # Previous round's unit_states (post-firing = pre-movement of current)
+        prev_states = round_log[i - 1]["unit_states"] if i > 0 else initial_states
+
+        # --- TURN_START snapshot ---
+        turn_start_units = []
+        for idx_u, move in enumerate([rl_move, opp_move]):
+            u = copy.deepcopy(prev_states[idx_u])
+            # Override position with from_pos if available
+            if move and move.get("from_pos"):
+                u["x"], u["y"] = move["from_pos"]
+            turn_start_units.append(u)
+
+        snapshots.append(StepSnapshot(
+            step_idx=step_idx,
+            game_round=game_round,
+            phase="TURN_START",
+            board=board_dict,
+            units=turn_start_units,
+            legal_moves=[],
+            n_legal=0,
+            rl_owner_id=rl_owner_id,
+        ))
+        step_idx += 1
+
+        # --- AFTER_FIRST snapshot ---
+        first_mover_is_rl = entry["rl_moves_first"]
+        after_first_units = []
+        for idx_u, move in enumerate([rl_move, opp_move]):
+            u = copy.deepcopy(prev_states[idx_u])
+            is_first = (idx_u == 0) == first_mover_is_rl
+
+            if is_first and move:
+                # First mover: show at to_pos with new facing
+                u["x"], u["y"] = move["to_pos"]
+                u["facing"] = move["facing"]
+                if move.get("fell"):
+                    u["prone"] = True
+                # If first mover died from fall damage, reflect that
+                post_u = entry["unit_states"][idx_u]
+                if post_u.get("destroyed"):
+                    u["destroyed"] = True
+            else:
+                # Second mover: still at from_pos
+                if move and move.get("from_pos"):
+                    u["x"], u["y"] = move["from_pos"]
+
+            after_first_units.append(u)
+
+        snapshots.append(StepSnapshot(
+            step_idx=step_idx,
+            game_round=game_round,
+            phase="AFTER_FIRST",
+            board=board_dict,
+            units=after_first_units,
+            legal_moves=[],
+            n_legal=0,
+            rl_owner_id=rl_owner_id,
+        ))
+        step_idx += 1
+
+    # --- FINISHED snapshot ---
+    last = round_log[-1]
+    finished_units = copy.deepcopy(last["unit_states"])
+    snapshots.append(StepSnapshot(
+        step_idx=step_idx,
+        game_round=last["round"],
+        phase="FINISHED",
+        board=board_dict,
+        units=finished_units,
+        legal_moves=[],
+        n_legal=0,
+        rl_owner_id=rl_owner_id,
+    ))
+
+    return snapshots
+
+
+def _populate_ghost_units(snapshots, round_data):
+    """Add ghost markers on AFTER_FIRST snapshots showing the first mover's
+    previous position (from TURN_START).
+    """
     for i in range(1, len(snapshots)):
         snap = snapshots[i]
-        prev_snap = snapshots[i - 1]
-
-        if snap.phase in ("STARTING", "FINISHED"):
+        if snap.phase != "AFTER_FIRST":
             continue
 
-        # Check if opponent moved first this round
-        first_mover_id = opp_first_by_round.get(snap.game_round)
-        if first_mover_id is None or first_mover_id == snap.rl_owner_id:
-            continue
+        prev_snap = snapshots[i - 1]  # Should be TURN_START
 
-        # Find enemy units and compare with previous snapshot
+        # Compare each unit between TURN_START and AFTER_FIRST
         for curr_u in snap.units:
-            if curr_u.get("owner") == snap.rl_owner_id:
-                continue
             if curr_u.get("destroyed", False):
                 continue
-
             for prev_u in prev_snap.units:
-                if prev_u.get("owner") == prev_snap.rl_owner_id:
+                if prev_u.get("owner") != curr_u.get("owner"):
                     continue
-                if prev_u.get("chassis") == curr_u.get("chassis"):
-                    if (prev_u.get("x") != curr_u.get("x") or
-                            prev_u.get("y") != curr_u.get("y") or
-                            prev_u.get("facing") != curr_u.get("facing")):
-                        snap.ghost_units.append({
-                            "x": prev_u["x"],
-                            "y": prev_u["y"],
-                            "facing": prev_u.get("facing", 0),
-                            "owner": prev_u.get("owner", -1),
-                            "chassis": prev_u.get("chassis", ""),
-                            "current_x": curr_u["x"],
-                            "current_y": curr_u["y"],
-                        })
-                    break
+                if prev_u.get("chassis") != curr_u.get("chassis"):
+                    continue
+                if (prev_u.get("x") != curr_u.get("x") or
+                        prev_u.get("y") != curr_u.get("y") or
+                        prev_u.get("facing") != curr_u.get("facing")):
+                    snap.ghost_units.append({
+                        "x": prev_u["x"],
+                        "y": prev_u["y"],
+                        "facing": prev_u.get("facing", 0),
+                        "owner": prev_u.get("owner", -1),
+                        "chassis": prev_u.get("chassis", ""),
+                        "current_x": curr_u["x"],
+                        "current_y": curr_u["y"],
+                    })
+                break
 
 
 def _json_default(obj):
@@ -770,6 +885,9 @@ def main():
         valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
         ckpt_config = {k: v for k, v in ckpt_config.items() if k in valid_fields}
         cfg = MegaMekConfig(**ckpt_config)
+        # Infer --sim from checkpoint config
+        if not args.sim and cfg.backend == "sim":
+            args.sim = True
     else:
         cfg = MegaMekConfig()
         cfg.rl_unit = "Trebuchet TBT-5S" if args.sim else "Commando COM-2D"
@@ -843,12 +961,20 @@ def main():
         n_saves = collect_saves(args.megamek_dir, port, save_dir)
         print(f"Collected {n_saves} save files -> {save_dir}/")
 
-    # Save game log (sim mode)
+    # Save game log (sim mode) and rebuild snapshots from round_log
     if args.sim:
         game = env.unwrapped._game
         save_path = Path(args.output).with_suffix(".json")
         _save_sim_log(save_path, game, step_log, outcome, game_rounds, elapsed, args)
         print(f"Saved game log to {save_path}")
+
+        # Rebuild snapshots from round_log (2 per round + FINISHED)
+        board_dict = {
+            "width": game.board.width,
+            "height": game.board.height,
+            "hexes": game.board_hexes,
+        }
+        snapshots = _build_sim_snapshots(game, board_dict)
 
     env.close()
 
@@ -892,30 +1018,8 @@ def main():
     print(f"\nGame: {outcome}{cond_str} in {game_rounds} rounds, {len(snapshots)} snapshots, "
           f"{len(step_log)} steps ({elapsed:.1f}s)")
 
-    # Build starting-state snapshot
-    if args.sim:
-        # Sim: extract starting positions from the first snapshot
-        # (captured right after env.reset(), before any moves)
-        if snapshots:
-            starting_units = []
-            for u in snapshots[0].units:
-                starting_units.append({
-                    "x": u["x"],
-                    "y": u["y"],
-                    "facing": u["facing"],
-                    "owner": u["owner"],
-                    "chassis": u.get("chassis", ""),
-                    "model": u.get("model", ""),
-                    "destroyed": False,
-                })
-            starting_snap = StepSnapshot(
-                step_idx=-1, game_round=0, phase="STARTING",
-                board=copy.deepcopy(snapshots[0].board),
-                units=starting_units, legal_moves=[], n_legal=0,
-                rl_owner_id=0,
-            )
-            snapshots.insert(0, starting_snap)
-    else:
+    # Build starting-state snapshot (Java bridge only; sim uses _build_sim_snapshots)
+    if not args.sim:
         starting_save = None
         for s in saves:
             if any(u.get("pos") is not None for u in s.get("units", [])):
