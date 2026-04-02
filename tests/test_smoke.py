@@ -14,6 +14,7 @@ from smoke_test_all import (
     base_config,
     run_episode,
     _random_action,
+    _stand_still_action,
 )
 
 import gymnasium
@@ -68,7 +69,10 @@ class TestTruncation:
         config = base_config(megamek_dir, port, max_game_rounds=3, perf_log=True)
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
         try:
-            steps, terminated, truncated, info, _ = run_episode(env)
+            steps, terminated, truncated, info, _ = run_episode(
+                env,
+                action_fn=lambda info: _stand_still_action(env, info),
+            )
             assert truncated, f"Expected truncated=True, got {truncated}"
             assert not terminated, (
                 f"Expected terminated=False, got {terminated} "
@@ -87,11 +91,16 @@ class TestTermination:
             rl_unit="Locust LCT-1V",
             opponent_unit="Trebuchet TBT-5S",
             max_game_rounds=0,
+            rl_fixed_coords=(8, 8),
+            opponent_fixed_coords=(8, 10),
             perf_log=True,
         )
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
         try:
-            steps, terminated, truncated, info, _ = run_episode(env, max_steps=1000)
+            steps, terminated, truncated, info, _ = run_episode(
+                env, max_steps=500,
+                action_fn=lambda info: _stand_still_action(env, info),
+            )
             assert terminated, f"Expected terminated=True, got {terminated}"
             assert not truncated, f"Expected truncated=False, got {truncated}"
         finally:
@@ -108,7 +117,10 @@ class TestPersistentReset:
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
         try:
             for ep in range(num_episodes):
-                steps, terminated, truncated, info, _ = run_episode(env)
+                steps, terminated, truncated, info, _ = run_episode(
+                    env,
+                    action_fn=lambda info: _stand_still_action(env, info),
+                )
                 assert truncated, f"Episode {ep+1}: expected truncated=True"
                 assert not terminated, f"Episode {ep+1}: expected terminated=False"
         finally:

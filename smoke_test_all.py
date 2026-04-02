@@ -110,6 +110,23 @@ def _random_action(info, hierarchical=False):
         return np.random.randint(0, max(n_legal, 1))
 
 
+def _stand_still_action(env, info):
+    """Return action to stand still at current hex with current facing.
+
+    Works with CNN/hierarchical action spaces (returns np.array([hex_idx, facing])).
+    """
+    inner = env.unwrapped
+    raw = inner._last_raw_obs
+    if raw:
+        for u in raw.get("units", []):
+            if u.get("owner") == inner._rl_owner_id:
+                x, y, f = u["x"], u["y"], u["facing"]
+                bw = inner.config.resolved_board_width
+                hex_idx = y * bw + x
+                return np.array([hex_idx, f])
+    return np.array([0, 0])
+
+
 def run_episode(env, max_steps=500, action_fn=None, verbose=False):
     """Run one episode. Returns (steps, terminated, truncated, final_info, obs_shape)."""
     obs, info = env.reset()
@@ -197,7 +214,8 @@ def test_truncation(megamek_dir, port, verbose):
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
     try:
         steps, terminated, truncated, info, _ = run_episode(
-            env, action_fn=lambda _info: 0, verbose=verbose
+            env, action_fn=lambda info: _stand_still_action(env, info),
+            verbose=verbose,
         )
 
         if not truncated:
@@ -218,17 +236,25 @@ def test_truncation(megamek_dir, port, verbose):
 
 
 def test_termination(megamek_dir, port, verbose):
-    """Termination: natural game end -> terminated=True, truncated=False."""
+    """Termination: natural game end -> terminated=True, truncated=False.
+
+    Locust stands still at fixed range from Trebuchet (Princess).
+    Princess fires each round; Locust dies within a few rounds.
+    """
     config = base_config(megamek_dir, port,
                          rl_unit="Locust LCT-1V",
                          opponent_unit="Trebuchet TBT-5S",
                          max_game_rounds=0,
+                         rl_fixed_coords=(8, 8),
+                         opponent_fixed_coords=(8, 10),
                          perf_log=True)
 
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
     try:
         steps, terminated, truncated, info, _ = run_episode(
-            env, max_steps=1000, verbose=verbose
+            env, max_steps=500,
+            action_fn=lambda info: _stand_still_action(env, info),
+            verbose=verbose,
         )
 
         if not terminated:
@@ -304,7 +330,9 @@ def test_persistent_reset(megamek_dir, port, verbose):
         episode_results = []
         for ep in range(num_episodes):
             steps, terminated, truncated, info, _ = run_episode(
-                env, action_fn=lambda _info: 0, verbose=verbose
+                env,
+                action_fn=lambda info: _stand_still_action(env, info),
+                verbose=verbose,
             )
             label = "cold start" if ep == 0 else "persistent reset"
             if verbose:
