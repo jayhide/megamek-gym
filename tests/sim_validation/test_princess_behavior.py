@@ -120,9 +120,13 @@ def extract_opponent_moves(
 
         # Opponent pre-move position: from prev_round_enemy_* in current obs
         # (= post-movement from previous round = pre-movement for this round)
-        pre_x = curr_obs.get("prev_round_enemy_x", -1)
-        pre_y = curr_obs.get("prev_round_enemy_y", -1)
-        pre_facing = curr_obs.get("prev_round_enemy_facing", -1)
+        # Handle both old scalar and new list formats (Java bridge sends lists)
+        raw_pre_x = curr_obs.get("prev_round_enemy_x", -1)
+        raw_pre_y = curr_obs.get("prev_round_enemy_y", -1)
+        raw_pre_facing = curr_obs.get("prev_round_enemy_facing", -1)
+        pre_x = raw_pre_x[0] if isinstance(raw_pre_x, list) else raw_pre_x
+        pre_y = raw_pre_y[0] if isinstance(raw_pre_y, list) else raw_pre_y
+        pre_facing = raw_pre_facing[0] if isinstance(raw_pre_facing, list) else raw_pre_facing
 
         if pre_x < 0 or pre_y < 0:
             # Round 1: use opponent's initial position from this observation
@@ -134,9 +138,12 @@ def extract_opponent_moves(
             pre_facing = opp_unit["facing"]
 
         # Opponent post-move position: from prev_round_enemy_* in next obs
-        post_x = next_obs.get("prev_round_enemy_x", -1)
-        post_y = next_obs.get("prev_round_enemy_y", -1)
-        post_facing = next_obs.get("prev_round_enemy_facing", -1)
+        raw_post_x = next_obs.get("prev_round_enemy_x", -1)
+        raw_post_y = next_obs.get("prev_round_enemy_y", -1)
+        raw_post_facing = next_obs.get("prev_round_enemy_facing", -1)
+        post_x = raw_post_x[0] if isinstance(raw_post_x, list) else raw_post_x
+        post_y = raw_post_y[0] if isinstance(raw_post_y, list) else raw_post_y
+        post_facing = raw_post_facing[0] if isinstance(raw_post_facing, list) else raw_post_facing
 
         if post_x < 0 or post_y < 0:
             # Can't determine where opponent moved — skip

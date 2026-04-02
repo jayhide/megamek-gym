@@ -51,7 +51,7 @@ class JavaProcess:
         self,
         megamek_dir: str,
         rl_unit: str,
-        opponent_unit: str,
+        opponent_unit: str | list[str],
         board: str,
         port: int,
         timeout_minutes: int,
@@ -69,7 +69,7 @@ class JavaProcess:
         auto_wake_pilot: bool = True,
         force_unconscious_on_turn: int = 0,
         rl_fixed_coords: tuple[int, int] | None = None,
-        opponent_fixed_coords: tuple[int, int] | None = None,
+        opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None,
         enable_game_reports: bool = False,
         validate_caches: bool = False,
     ):
@@ -164,9 +164,27 @@ class JavaProcess:
     def start(self) -> None:
         classpath = self._resolve_classpath(self.megamek_dir)
 
+        # Format opponent unit(s) as comma-delimited for Java
+        if isinstance(self.opponent_unit, list):
+            opp_unit_arg = ",".join(self.opponent_unit)
+        else:
+            opp_unit_arg = self.opponent_unit
+
+        # Format opponent fixed coords as comma-delimited for Java
+        opp_fc = self.opponent_fixed_coords
+        if opp_fc is None:
+            opp_fx_arg = "-1"
+            opp_fy_arg = "-1"
+        elif isinstance(opp_fc, list):
+            opp_fx_arg = ",".join(str(c[0]) for c in opp_fc)
+            opp_fy_arg = ",".join(str(c[1]) for c in opp_fc)
+        else:
+            opp_fx_arg = str(opp_fc[0])
+            opp_fy_arg = str(opp_fc[1])
+
         args = [
             self.rl_unit,
-            self.opponent_unit,
+            opp_unit_arg,
             self.board,
             str(self.port),
             str(self.timeout_minutes),
@@ -185,8 +203,8 @@ class JavaProcess:
             str(self.force_unconscious_on_turn),
             str(self.rl_fixed_coords[0] if self.rl_fixed_coords else -1),
             str(self.rl_fixed_coords[1] if self.rl_fixed_coords else -1),
-            str(self.opponent_fixed_coords[0] if self.opponent_fixed_coords else -1),
-            str(self.opponent_fixed_coords[1] if self.opponent_fixed_coords else -1),
+            opp_fx_arg,
+            opp_fy_arg,
             str(self.enable_game_reports).lower(),
             str(self.validate_caches).lower(),
         ]

@@ -85,10 +85,11 @@ def collect_game_trace(
     max_rounds: int = 10,
     action_fn: Callable[[dict, list], int] | None = None,
     rl_unit: str = "Trebuchet TBT-5S",
-    opponent_unit: str = "Trebuchet TBT-5S",
+    opponent_unit: str | list[str] = "Trebuchet TBT-5S",
     board: str = "Map Set 6/16x17 Woodland",
     rl_fixed_coords: tuple[int, int] = (14, 1),
-    opponent_fixed_coords: tuple[int, int] = (1, 15),
+    opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] = (1, 15),
+    num_opponents: int = 1,
     firing_strategy: str = "naive",
     initial_state: dict | None = None,
 ) -> GameTrace:
@@ -101,9 +102,10 @@ def collect_game_trace(
         action_fn: Callable(raw_obs, legal_moves) -> move_index.
                    Defaults to always action 0 (stand still).
         rl_unit: RL player's mech.
-        opponent_unit: Opponent mech.
+        opponent_unit: Opponent mech(s). String or list of strings.
         rl_fixed_coords: Fixed starting hex for RL unit.
-        opponent_fixed_coords: Fixed starting hex for opponent.
+        opponent_fixed_coords: Fixed starting hex(es) for opponent(s).
+        num_opponents: Number of opponents (auto-derived from opponent_unit if list).
         firing_strategy: "naive" or "princess".
         initial_state: Optional state injection spec. Dict with "entities" list,
             each containing "owner" (int) and optional "heat", "prone", "armor",
@@ -112,11 +114,16 @@ def collect_game_trace(
     Returns:
         GameTrace with all step observations.
     """
+    # Auto-derive num_opponents from opponent_unit if it's a list
+    if isinstance(opponent_unit, list):
+        num_opponents = len(opponent_unit)
+
     config = MegaMekConfig(
         megamek_dir=megamek_dir,
         rl_port=port,
         rl_unit=rl_unit,
         opponent_unit=opponent_unit,
+        num_opponents=num_opponents,
         board=board,
         max_game_rounds=max_rounds,
         rl_fixed_coords=rl_fixed_coords,

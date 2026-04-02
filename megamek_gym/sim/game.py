@@ -86,9 +86,6 @@ class Game:
         self.prev_round_enemy_y: list[int] = [-1] * len(self.opp_units)
         self.prev_round_enemy_facing: list[int] = [-1] * len(self.opp_units)
 
-        # Princess herding: friendsCoords is None in round 1 (Java behavior)
-        self._opp_friends_coords: tuple[int, int] | None = None
-
         # Board observation data (cached, never changes)
         self._board_hexes: list[dict] | None = None
 
@@ -169,7 +166,7 @@ class Game:
         self.prev_round_enemy_x = [-1] * len(self.opp_units)
         self.prev_round_enemy_y = [-1] * len(self.opp_units)
         self.prev_round_enemy_facing = [-1] * len(self.opp_units)
-        self._opp_friends_coords = None
+
 
         self._last_firing_report = None
         self.round_log = []
@@ -749,38 +746,96 @@ class Game:
     def _move_all_opponents(self, rl_has_moved: bool) -> list[dict | None]:
         """Move all opponent units sequentially.
 
+        Matches Java Princess's multi-unit move ordering:
+        - ``calculateMoveIndex() = distance_to_enemy / max_speed``
+        - Highest index moves first (far/slow units before close/fast ones)
+        - Friendly stacking: opponents can path through each other but
+          cannot end on the same hex.
+
         Args:
             rl_has_moved: Whether RL has already moved this round.
                 When True, Princess uses evaluateMovedEnemy (actual positions).
                 When False, Princess uses evaluateUnmovedEnemy (estimated range).
         """
-        opp_move_infos: list[dict | None] = []
-        for opp in self.opp_units:
+        # Build list of alive opponents with their move indices
+        alive_opps: list[tuple[float, int, Unit]] = []
+        for i, opp in enumerate(self.opp_units):
             if opp.destroyed or opp.shutdown:
-                opp_move_infos.append(None)
                 continue
+            dist = hex_distance(opp.x, opp.y, self.rl_unit.x, self.rl_unit.y)
+            max_speed = max(opp.run_mp, opp.template.jump_mp)
+            if max_speed > 0:
+                move_idx = dist / max_speed
+            else:
+                move_idx = dist * 2  # immobile: high priority
+            if opp.prone:
+                move_idx *= 1.1
+            alive_opps.append((move_idx, i, opp))
+
+        # Sort descending by move index (highest = far/slow moves first)
+        alive_opps.sort(key=lambda t: t[0], reverse=True)
+
+        # Stacking prevention: friendly units can path through each other but
+        # cannot end on the same hex. Track ALL alive opponent hexes, then
+        # remove the current unit's own hex (it will vacate it).
+        all_opp_hexes: set[tuple[int, int]] = {
+            (o.x, o.y) for _, _, o in alive_opps
+        }
+
+        opp_move_infos: list[dict | None] = [None] * len(self.opp_units)
+        for _move_idx, orig_idx, opp in alive_opps:
             enemies_for_opp = [self.rl_unit]
             opp_moves = enumerate_moves(opp, self.board,
                                         enemies_for_opp,
                                         algorithm=self.move_algorithm,
                                         allow_sprint=self.allow_sprint)
+            # Filter out destinations occupied by other opponents (moved or not).
+            # The current unit's own hex is excluded from the block set since
+            # standing still is always valid.
+            blocked = all_opp_hexes - {(opp.x, opp.y)}
+            if blocked:
+                filtered = [
+                    m for m in opp_moves
+                    if (m["dest_x"], m["dest_y"]) not in blocked
+                ]
+                if filtered:
+                    opp_moves = filtered
+                # else: all destinations blocked by teammates — keep original
+                # moves to avoid empty action set (rare edge case)
             opp_action = self._select_opponent_move(
                 opp, opp_moves, rl_has_moved=rl_has_moved)
+            pre_move_pos = (opp.x, opp.y)
             rl_xy = (self.rl_unit.x, self.rl_unit.y)
             opp_move_info = self._execute_move(opp, opp_moves, opp_action,
                                                enemy_xy=rl_xy)
-            opp_move_infos.append(opp_move_info)
+            opp_move_infos[orig_idx] = opp_move_info
+            # Update the hex set: remove pre-move position, add post-move
+            all_opp_hexes.discard(pre_move_pos)
+            all_opp_hexes.add((opp.x, opp.y))
             if self._check_game_end():
                 return opp_move_infos
         return opp_move_infos
 
-    def _compute_opp_friends_coords(self) -> tuple[int, int] | None:
-        """Compute median position of all alive opponent units for herding."""
-        alive = [(o.x, o.y) for o in self.opp_units if not o.destroyed and o.deployed]
+    def _compute_opp_friends_coords(
+        self, exclude: "Unit | None" = None,
+    ) -> tuple[int, int] | None:
+        """Compute mean position of alive opponent units for herding.
+
+        Matches Java's ``BasicPathRanker.calcAllyCenter()``:
+        - Excludes the moving unit itself (``exclude`` parameter).
+        - Returns ``None`` when zero friends remain (Java returns null for
+          ``friends.size() <= 1``), which yields ``herdingMod = 0``.
+        - Uses ``round()`` (matching Java's ``Math.round((float))``) instead
+          of floor division.
+        """
+        alive = [
+            (o.x, o.y) for o in self.opp_units
+            if not o.destroyed and o.deployed and o is not exclude
+        ]
         if not alive:
             return None
-        mx = sum(x for x, _ in alive) // len(alive)
-        my = sum(y for _, y in alive) // len(alive)
+        mx = round(sum(x for x, _ in alive) / len(alive))
+        my = round(sum(y for _, y in alive) / len(alive))
         return (mx, my)
 
     def _select_opponent_move(self, opp: Unit, moves: list[dict],
@@ -797,8 +852,10 @@ class Game:
         else:
             enemy_reachable = set()
 
-        # Use median of all friendly opponent positions for herding
-        friends_coords = self._opp_friends_coords
+        # Compute friends center BEFORE this unit's move, excluding self.
+        # Matches Java's calcAllyCenter() which skips the moving entity.
+        # Returns None when this is the only opponent (1v1) → herding=0.
+        friends_coords = self._compute_opp_friends_coords(exclude=opp)
 
         result = select_move(
             moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
@@ -807,8 +864,6 @@ class Game:
             friends_coords=friends_coords,
             enemy_reachable_hexes=enemy_reachable,
         )
-        # Update friends_coords after each opponent moves
-        self._opp_friends_coords = self._compute_opp_friends_coords()
         return result
 
     def _build_weapon_telemetry(self, attacker: Unit, target: Unit) -> list[dict]:
