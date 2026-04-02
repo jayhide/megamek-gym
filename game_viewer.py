@@ -93,11 +93,19 @@ def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_rand
         dest = np.random.choice(valid_dests) if len(valid_dests) > 0 else 0
         valid_facings = np.where(facing_mask[dest])[0]
         facing = np.random.choice(valid_facings) if len(valid_facings) > 0 else 0
+        target_mask = action_mask.get("target_mask")
+        if target_mask is not None:
+            valid_targets = np.where(target_mask[dest])[0]
+            target = np.random.choice(valid_targets) if len(valid_targets) > 0 else 0
+            return np.array([dest, facing, target])
         return np.array([dest, facing])
+
+    target_mask = action_mask.get("target_mask")
 
     obs_t = torch.tensor(obs, dtype=torch.float32).unsqueeze(0).to(device)
     dm_t = torch.tensor(dest_mask, dtype=torch.bool).unsqueeze(0).to(device)
     fm_t = torch.tensor(facing_mask, dtype=torch.bool).unsqueeze(0).to(device)
+    tm_t = torch.tensor(target_mask, dtype=torch.bool).unsqueeze(0).to(device) if target_mask is not None else None
 
     with torch.no_grad():
         if deterministic:
@@ -118,6 +126,22 @@ def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_rand
                 batch_fm = fm_t[torch.arange(1), dest]
                 facing_logits = facing_logits.masked_fill(~batch_fm, -1e8)
                 facing = facing_logits.argmax(dim=1)
+
+                result = [dest.item(), facing.item()]
+
+                # Target selection (if agent supports it)
+                if agent.agent_firing and tm_t is not None:
+                    facing_onehot = torch.nn.functional.one_hot(
+                        facing, num_classes=6
+                    ).float()
+                    target_input = torch.cat(
+                        [selected_hex_feats, base, facing_onehot], dim=-1
+                    )
+                    target_logits = agent.target_head(target_input)
+                    batch_tm = tm_t[torch.arange(1), dest]
+                    target_logits = target_logits.masked_fill(~batch_tm, -1e8)
+                    target = target_logits.argmax(dim=1)
+                    result.append(target.item())
             else:
                 # HierarchicalAgent: use feature_net + dest_head (linear)
                 from megamek_gym.observation import DEST_FEATURES
@@ -136,9 +160,25 @@ def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_rand
                 facing_logits = facing_logits.masked_fill(~batch_fm, -1e8)
                 facing = facing_logits.argmax(dim=1)
 
-            return np.array([dest.item(), facing.item()])
+                result = [dest.item(), facing.item()]
+
+                if agent.agent_firing and tm_t is not None:
+                    facing_onehot = torch.nn.functional.one_hot(
+                        facing, num_classes=6
+                    ).float()
+                    target_input = torch.cat(
+                        [features, dest_feats, facing_onehot], dim=-1
+                    )
+                    target_logits = agent.target_head(target_input)
+                    batch_tm = tm_t[torch.arange(1), dest]
+                    target_logits = target_logits.masked_fill(~batch_tm, -1e8)
+                    target = target_logits.argmax(dim=1)
+                    result.append(target.item())
+
+            return np.array(result)
         else:
-            action, _, _, _ = agent.get_action_and_value(obs_t, dm_t, fm_t)
+            action, _, _, _ = agent.get_action_and_value(
+                obs_t, dm_t, fm_t, target_mask=tm_t)
             return action[0].cpu().numpy()
 
 
