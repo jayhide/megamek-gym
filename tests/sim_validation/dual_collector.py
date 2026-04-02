@@ -254,11 +254,16 @@ def collect_dual_game_trace(
         auto_wake_pilot=True,
     )
 
+    # Extract scalar values from config (multi-opponent normalization wraps
+    # these in lists, but JavaProcess expects scalar str/tuple)
+    opp_unit = config.opponent_unit[0] if isinstance(config.opponent_unit, list) else config.opponent_unit
+    opp_coords = config.opponent_fixed_coords[0] if isinstance(config.opponent_fixed_coords, list) else config.opponent_fixed_coords
+
     # Start Java process
     java = JavaProcess(
         megamek_dir=config.megamek_dir,
         rl_unit=config.rl_unit,
-        opponent_unit=config.opponent_unit,
+        opponent_unit=opp_unit,
         board=config.board,
         port=config.rl_port,
         timeout_minutes=config.java_timeout_minutes,
@@ -266,7 +271,7 @@ def collect_dual_game_trace(
         firing_strategy=config.firing_strategy,
         max_game_rounds=config.max_game_rounds,
         rl_fixed_coords=config.rl_fixed_coords,
-        opponent_fixed_coords=config.opponent_fixed_coords,
+        opponent_fixed_coords=opp_coords,
         opponent_type=config.opponent_type,
         auto_wake_pilot=config.auto_wake_pilot,
     )

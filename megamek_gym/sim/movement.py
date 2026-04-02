@@ -23,6 +23,7 @@ import math
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.board import Board, Terrain
+from megamek_gym.reward import hex_distance
 
 
 if TYPE_CHECKING:
@@ -174,6 +175,10 @@ def enumerate_moves(unit: Unit, board: Board,
         moves = _enumerate_standing_moves(unit, board, algorithm=algorithm,
                                           enemy_xy=enemy_xy,
                                           sprint_mp=sprint_mp)
+        # Append jump moves (can't jump when prone)
+        if unit.jump_mp > 0:
+            moves.extend(_enumerate_jump_moves(unit, board,
+                                               enemy_xy=enemy_xy))
 
     # compileIllegal() edge cases for damaged units (defense-in-depth)
     moves = _apply_move_legality_filter(moves, unit)
@@ -810,6 +815,76 @@ def _build_moves_deque(unit: Unit,
         # sprint only if more hexes than best of walk/run in SAME pass
         _emit_walk_run(moves, key, fw, fr, sprint_data=fs)
         _emit_walk_run(moves, key, bw, br, sprint_data=bs)
+
+    return moves
+
+
+def _enumerate_jump_moves(unit: Unit, board: Board,
+                          enemy_xy: tuple[int, int] | None = None,
+                          ) -> list[dict]:
+    """Enumerate jump moves for a unit with jump jets.
+
+    Jump movement ignores terrain costs — each hex costs 1 MP regardless of
+    terrain.  The unit can land on any hex within jump_mp hex distance, choosing
+    any facing.  Intervening terrain is irrelevant (the unit flies over it).
+
+    Returns move dicts with ``"is_jump": True`` flag.  These are appended to
+    walk/run moves in ``enumerate_moves()`` — no dedup against walk/run since
+    jump has different movement type (different heat, different to-hit modifier).
+
+    Matches Java's jump move enumeration: any hex within getJumpMPWithTerrain()
+    range, any facing, 1 MP per hex distance.
+
+    PSR on landing: if gyro hits > 0 or any leg actuator damage, a landing PSR
+    is required (Java's ``checkLandingWithDamage``).  The success probability is
+    included for PSR fall tolerance filtering.
+    """
+    jump_mp = unit.jump_mp
+    if jump_mp <= 0:
+        return []
+
+    sx, sy = unit.x, unit.y
+    moves: list[dict] = []
+
+    # Compute landing PSR probability (if damaged)
+    has_damage = (unit.gyro_hits > 0
+                  or any(unit.hip_hits)
+                  or any(h > 0 for h in unit.leg_actuator_hits))
+    if has_damage:
+        psr_target = (unit.template.piloting
+                      + unit.template.cockpit_modifier
+                      + unit.gyro_hits * 3)  # gyro hit modifier
+        for i in range(2):
+            if unit.hip_hits[i]:
+                psr_target += 2
+            psr_target += unit.leg_actuator_hits[i]
+        landing_psr_prob = _PSR_PROBS.get(psr_target, 0.0)
+    else:
+        landing_psr_prob = 1.0
+
+    # Enumerate all hexes within jump_mp range
+    for x in range(board.width):
+        for y in range(board.height):
+            dist = hex_distance(sx, sy, x, y)
+            if dist == 0 or dist > jump_mp:
+                continue
+            # Cannot land on enemy hex
+            if enemy_xy is not None and (x, y) == enemy_xy:
+                continue
+            # Cannot land on impassable terrain (elevation check not needed
+            # for jump — jumping ignores terrain, but the hex must exist on
+            # the board, which it does since we iterate board dimensions)
+            for facing in range(6):
+                moves.append({
+                    "dest_x": x,
+                    "dest_y": y,
+                    "facing": facing,
+                    "mp_used": dist,
+                    "hexes_moved": dist,
+                    "success_probability": landing_psr_prob,
+                    "path": ((sx, sy), (x, y)),
+                    "is_jump": True,
+                })
 
     return moves
 

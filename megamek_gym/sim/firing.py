@@ -107,7 +107,9 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         tn += weapon.min_range - dist
 
     # Attacker movement modifier (sprint cannot fire — caught above)
-    if attacker.movement_type == "run":
+    if attacker.movement_type == "jump":
+        tn += 3  # Java: standard attacker jumped = +3 (Compute.java:2820)
+    elif attacker.movement_type == "run":
         tn += 2
     elif attacker.movement_type == "walk":
         tn += 1

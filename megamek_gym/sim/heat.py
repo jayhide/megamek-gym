@@ -14,7 +14,10 @@ if TYPE_CHECKING:
 def apply_heat(unit: Unit, heat_generated: int) -> None:
     """Add heat from weapons fire and movement."""
     # Movement heat: walking = +1, running = +2, sprinting = +3 (TW p.153 / TacOps)
-    if unit.movement_type == "sprint":
+    # Jump heat: max(3, distance_jumped) — Java Engine.getJumpHeat(movedMP)
+    if unit.movement_type == "jump":
+        heat_generated += max(3, unit.mp_used)
+    elif unit.movement_type == "sprint":
         heat_generated += 3
     elif unit.movement_type == "run":
         heat_generated += 2

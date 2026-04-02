@@ -10,7 +10,31 @@ from dataclasses import dataclass, field
 
 from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.unit import UNIT_TEMPLATES
 from tests.sim_validation.reconstruct import reconstruct_unit, extract_unit_state
+
+
+def _match_template(java_unit: dict, *candidates: str) -> str:
+    """Match a Java unit dict to a template name by chassis/model.
+
+    Checks the unit's chassis and model fields against the candidate template
+    names.  Falls back to the first candidate if no match is found.
+    """
+    chassis = java_unit.get("chassis", "")
+    model = java_unit.get("model", "")
+    full_name = f"{chassis} {model}".strip()
+
+    for name in candidates:
+        tmpl = UNIT_TEMPLATES.get(name)
+        if tmpl is None:
+            continue
+        if tmpl.name == full_name or name == full_name:
+            return name
+        # Partial match: chassis matches
+        if chassis and tmpl.chassis == chassis:
+            return name
+
+    return candidates[0] if candidates else "Trebuchet TBT-5S"
 
 
 @dataclass
@@ -133,7 +157,10 @@ def diagnose_prone_extras(result: LegalMoveResult, sim_moves: list[dict],
 def validate_legal_moves(java_obs: dict, rl_owner_id: int,
                          step_idx: int = 0,
                          algorithm: str = "deque",
-                         board: Board | None = None) -> LegalMoveResult:
+                         board: Board | None = None,
+                         rl_template: str = "Trebuchet TBT-5S",
+                         opponent_template: str = "Trebuchet TBT-5S",
+                         ) -> LegalMoveResult:
     """Compare Python-enumerated moves against Java legal_moves for one step."""
     if board is None:
         board = BOARD
@@ -163,14 +190,18 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
         result.skipped_partial_move = True
         return result
 
+    # Determine template for each unit by matching chassis name
+    active_template = _match_template(java_unit, rl_template, opponent_template)
+
     # Reconstruct sim unit
-    sim_unit = reconstruct_unit(java_unit, "Trebuchet TBT-5S")
+    sim_unit = reconstruct_unit(java_unit, active_template)
 
     # Reconstruct enemy unit for stacking violation check
     sim_enemy = None
     for u in java_obs.get("units", []):
         if u.get("owner") != rl_owner_id:
-            sim_enemy = reconstruct_unit(u, "Trebuchet TBT-5S")
+            enemy_template = _match_template(u, rl_template, opponent_template)
+            sim_enemy = reconstruct_unit(u, enemy_template)
             break
 
     sim_moves = enumerate_moves(sim_unit, board, enemy=sim_enemy, algorithm=algorithm)

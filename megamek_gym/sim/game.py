@@ -571,6 +571,48 @@ class Game:
 
         return None  # All PSRs passed
 
+    def _resolve_jump_landing_psr(self, unit: Unit) -> dict | None:
+        """Check landing PSR after a jump (Java's checkLandingWithDamage).
+
+        A PSR is required if the unit has gyro hits or leg actuator damage.
+        On failure, the unit falls at the landing hex.
+        """
+        has_damage = (unit.gyro_hits > 0
+                      or any(unit.hip_hits)
+                      or any(h > 0 for h in unit.leg_actuator_hits))
+        if not has_damage:
+            return None
+
+        psr_target = (unit.template.piloting
+                      + unit.template.cockpit_modifier
+                      + unit.gyro_hits * 3)
+        for i in range(2):
+            if unit.hip_hits[i]:
+                psr_target += 2
+            psr_target += unit.leg_actuator_hits[i]
+
+        roll = d6(2, self.rng)
+        if roll >= psr_target:
+            return None  # Passed
+
+        # Failed — unit falls at landing hex
+        unit.prone = True
+        new_facing = self.rng.randint(0, 5)
+        unit.facing = new_facing
+        fall_damage = unit.template.tonnage // 10
+        loc = roll_hit_location("front", self.rng)
+        apply_damage(unit, loc, fall_damage, self.board, self.rng)
+
+        return {
+            "fall_hex": (unit.x, unit.y),
+            "fall_damage": fall_damage,
+            "fall_location": int(loc),
+            "mp_spent": unit.mp_used,
+            "hexes_moved": unit.moved_hexes,
+            "psr_target": psr_target,
+            "psr_roll": roll,
+        }
+
     def _execute_move(self, unit: Unit, moves: list[dict], action: int,
                       enemy_xy: tuple[int, int] | None = None) -> dict | None:
         if not moves or action < 0:
@@ -579,8 +621,49 @@ class Game:
         move = moves[action]
         old_x, old_y = unit.x, unit.y
         was_prone = unit.prone
+        is_jump = move.get("is_jump", False)
 
-        # Check for mid-movement PSR falls
+        if is_jump:
+            # Jump moves: no mid-movement PSR (unit flies over terrain).
+            # Landing PSR if damaged (gyro/leg actuator damage).
+            unit.x = move["dest_x"]
+            unit.y = move["dest_y"]
+            unit.facing = move["facing"]
+            unit.mp_used = move["mp_used"]
+            unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.movement_type = "jump"
+
+            # Check landing PSR (Java's checkLandingWithDamage)
+            fall_result = self._resolve_jump_landing_psr(unit)
+            if fall_result is not None:
+                return {
+                    "entity_id": unit.entity_id,
+                    "owner": unit.owner,
+                    "name": f"{unit.template.chassis} {unit.template.model}",
+                    "from_pos": (old_x, old_y),
+                    "to_pos": (unit.x, unit.y),
+                    "facing": unit.facing,
+                    "movement_type": unit.movement_type,
+                    "prone": unit.prone,
+                    "was_prone": was_prone,
+                    "fell": True,
+                    **fall_result,
+                }
+
+            return {
+                "entity_id": unit.entity_id,
+                "owner": unit.owner,
+                "name": f"{unit.template.chassis} {unit.template.model}",
+                "from_pos": (old_x, old_y),
+                "to_pos": (unit.x, unit.y),
+                "facing": unit.facing,
+                "movement_type": unit.movement_type,
+                "prone": unit.prone,
+                "was_prone": was_prone,
+                "fell": False,
+            }
+
+        # Check for mid-movement PSR falls (walk/run/sprint only)
         fall_result = self._resolve_movement_psrs(unit, move, enemy_xy)
         if fall_result is not None:
             # Unit state already updated by _resolve_movement_psrs
@@ -717,7 +800,7 @@ class Game:
 
     def _build_weapon_telemetry(self, attacker: Unit, target: Unit) -> list[dict]:
         """Build per-weapon firing telemetry matching Java's firing_report format."""
-        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "none": "MOVE_NONE"}
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "jump": "MOVE_JUMP", "none": "MOVE_NONE"}
         weapons = []
         for i, w in enumerate(attacker.template.weapons):
             entry: dict = {
@@ -748,7 +831,7 @@ class Game:
 
     def _build_entity_firing_state(self, unit: Unit) -> dict:
         """Build entity state dict matching Java's firing_report entity format."""
-        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "none": "MOVE_NONE"}
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "jump": "MOVE_JUMP", "none": "MOVE_NONE"}
         return {
             "entity_id": unit.entity_id,
             "owner": unit.owner,

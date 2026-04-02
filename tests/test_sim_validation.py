@@ -1381,6 +1381,73 @@ class TestLegalMovesMountainRunPatrol:
 
 
 @pytest.mark.validation
+class TestLegalMovesJR7DWalkPatrol:
+    """Legal moves for jump-capable Jenner JR7-D — validates walk/run/jump enumeration."""
+
+    def test_jr7d_walk_patrol(self, jr7d_walk_patrol_trace):
+        from tests.sim_validation.test_legal_moves import validate_legal_moves
+
+        trace = jr7d_walk_patrol_trace
+        failures = []
+        validated = 0
+        jr7d_steps = 0
+
+        for step in trace.steps:
+            obs = step.raw_obs
+            if obs.get("terminated") or obs.get("truncated"):
+                continue
+            if not obs.get("legal_moves"):
+                continue
+
+            active_id = obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            if owner < 0:
+                continue
+
+            # Determine which template the active entity uses
+            rl_template = trace.config.rl_unit
+            opp_unit = trace.config.opponent_unit
+            opp_template = opp_unit[0] if isinstance(opp_unit, list) else opp_unit
+
+            result = validate_legal_moves(
+                obs, owner, step.step_idx,
+                algorithm="deque",
+                rl_template=rl_template,
+                opponent_template=opp_template,
+            )
+            if result.skipped_partial_move:
+                continue
+            validated += 1
+
+            # Track steps where the JR7-D is the active entity
+            unit_dict = None
+            for u in obs.get("units", []):
+                if u.get("owner") == owner:
+                    unit_dict = u
+                    break
+            if unit_dict and unit_dict.get("mp_jump", 0) > 0:
+                jr7d_steps += 1
+
+            if not result.passed:
+                failures.append(
+                    f"step {step.step_idx} entity {active_id} at "
+                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
+                    f"{len(result.java_only_hexes)} java-only hexes, "
+                    f"{len(result.sim_only_hexes)} sim-only hexes, "
+                    f"{len(result.java_only_moves)} java-only moves, "
+                    f"{len(result.sim_only_moves)} sim-only moves"
+                )
+
+        assert validated > 0, "No movement steps validated"
+        assert jr7d_steps > 0, "No JR7-D steps validated"
+        assert not failures, (
+            f"{len(failures)}/{validated} steps failed "
+            f"({jr7d_steps} JR7-D steps).\n"
+            + "\n".join(failures[:10])
+        )
+
+
+@pytest.mark.validation
 class TestPSRFallsMountain:
     """PSR/fall validation on Desert Mountain 2 — elevation changes, rough terrain."""
 

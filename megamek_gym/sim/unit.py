@@ -261,11 +261,47 @@ LCT_1V = UnitTemplate(
     leg_heat_sinks=4,
 )
 
+# Jenner JR7-D template
+# 35-ton IS light striker, fast with jump jets, 4x ML + SRM-4
+JR7_D = UnitTemplate(
+    name="Jenner JR7-D",
+    chassis="Jenner",
+    model="JR7-D",
+    tonnage=35,
+    walk_mp=7,
+    run_mp=11,
+    jump_mp=5,
+    heat_sinks=10,
+    gunnery=4,
+    piloting=5,
+    armor={
+        #                  front, rear, internal
+        Location.HD: (7, 0, 3),
+        Location.CT: (10, 3, 11),
+        Location.RT: (8, 4, 8),
+        Location.LT: (8, 4, 8),
+        Location.RA: (4, 0, 6),
+        Location.LA: (4, 0, 6),
+        Location.RL: (6, 0, 8),
+        Location.LL: (6, 0, 8),
+    },
+    weapons=[
+        WeaponData("Medium Laser", Location.LA, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("Medium Laser", Location.LA, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
+        WeaponData("SRM 4", Location.CT, 2, 3, 0, 3, 6, 9, True, 4),
+    ],
+    ammo=[AmmoBin("SRM 4", Location.RT, 25)],
+    has_lower_arm=(False, False),  # no_arms quirk (no lower arm actuators)
+)
+
 UNIT_TEMPLATES = {
     "Trebuchet TBT-5S": TBT_5S,
     "Preta C-PRT-O Invictus": PRETA_INVICTUS,
     "Hunchback HBK-4G": HBK_4G,
     "Locust LCT-1V": LCT_1V,
+    "Jenner JR7-D": JR7_D,
 }
 
 
@@ -509,6 +545,21 @@ class Unit:
         return self.walk_mp * 2
 
     @property
+    def jump_mp(self) -> int:
+        """Current jump MP (reduced by leg destruction only).
+
+        Matches Java Entity.getJumpMP(): jump MP is NOT reduced by heat
+        (unlike walk MP). Leg destruction sets jump MP to 0 (can't land
+        without legs).
+        """
+        if self.template.jump_mp == 0:
+            return 0
+        for loc in (Location.RL, Location.LL):
+            if self.loc_destroyed[loc]:
+                return 0
+        return self.template.jump_mp
+
+    @property
     def effective_heat_sinks(self) -> int:
         return max(0, self.template.heat_sinks - self.heat_sinks_destroyed)
 
@@ -622,7 +673,7 @@ class Unit:
             "mp_walk": self.walk_mp,
             "mp_run": self.run_mp,
             "mp_sprint": self.sprint_mp,
-            "mp_jump": self.template.jump_mp,
+            "mp_jump": self.jump_mp,
             "heat": self.heat,
             "prone": self.prone,
             "destroyed": self.destroyed,

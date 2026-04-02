@@ -5,8 +5,8 @@ Pure-Python reimplementation of the MegaMek game engine for RL training. Replace
 ## Scope
 
 Only implements the rules exercised during RL training:
-- 1v1 Trebuchet TBT-5S mirror match on 16x17 boards (Woodland, Desert Mountain 2)
-- Walk/run movement (no jumping)
+- 1v1 matches on 16x17 boards (Woodland, Desert Mountain 2)
+- Walk/run/jump movement (jump jets supported: terrain-ignoring movement, max(3, distance) heat, +3 attacker to-hit, landing PSR for damaged units)
 - Weapon firing with to-hit modifiers, hit location tables, damage cascade, SRM clusters
 - Heat tracking and dissipation
 - Simplified Princess AI opponent
@@ -83,7 +83,7 @@ while True:
 
 ## Adding New Units
 
-Trebuchet TBT-5S and Hunchback HBK-4G are defined. To add a new unit:
+Trebuchet TBT-5S, Hunchback HBK-4G, Preta C-PRT-O Invictus, Locust LCT-1V, and Jenner JR7-D (jump-capable) are defined. To add a new unit:
 1. Add a `UnitTemplate` to `unit.py::UNIT_TEMPLATES` with armor, weapons, ammo data
 2. Pass the unit name to `MegaMekSimEnv(rl_unit="New Unit Name")`
 

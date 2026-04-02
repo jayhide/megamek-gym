@@ -191,6 +191,16 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
         ]},
     )
 
+    # --- Jump-capable mech (Jenner JR7-D) traces ---
+
+    # 15. jr7d_walk_patrol_trace
+    tasks["jr7d_walk_patrol_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 14,
+        max_rounds=15, movement_mode="walk",
+        rl_unit="Jenner JR7-D",
+        opponent_unit="Trebuchet TBT-5S",
+    )
+
     return tasks
 
 
@@ -383,3 +393,8 @@ def mountain_run_patrol_trace(_all_traces):
 @pytest.fixture(scope="session")
 def mountain_damaged_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "mountain_damaged_patrol_trace")
+
+
+@pytest.fixture(scope="session")
+def jr7d_walk_patrol_trace(_all_traces):
+    return _get_trace(_all_traces, "jr7d_walk_patrol_trace")

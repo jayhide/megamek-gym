@@ -92,6 +92,7 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
 _JAVA_MOVED_TO_PYTHON = {
     "MOVE_WALK": "walk",
     "MOVE_RUN": "run",
+    "MOVE_JUMP": "jump",
     "MOVE_NONE": "none",
     "MOVE_SPRINT": "run",  # treat sprint as run for modifier purposes
 }
