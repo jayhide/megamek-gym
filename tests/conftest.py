@@ -201,6 +201,29 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
         opponent_unit="Trebuchet TBT-5S",
     )
 
+    # 16. jr7d_princess_trace — single-bot, Princess Jenner opponent fires + jumps
+    tasks["jr7d_princess_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir,
+        port=base_port + 15,
+        max_rounds=15,
+        action_fn=random_action_fn,
+        rl_unit="Trebuchet TBT-5S",
+        opponent_unit="Jenner JR7-D",
+        firing_strategy="princess",
+    )
+
+    # 17. jr7d_heated_trace — dual-bot Jenner with injected heat + naive firing
+    tasks["jr7d_heated_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 16,
+        max_rounds=15, movement_mode="walk",
+        rl_unit="Jenner JR7-D",
+        opponent_unit="Jenner JR7-D",
+        waypoints_a=FIRING_WAYPOINTS_A,
+        waypoints_b=FIRING_WAYPOINTS_B,
+        firing_strategy="naive",
+        initial_state={"entities": [{"owner": 0, "heat": 15}]},
+    )
+
     return tasks
 
 
@@ -398,3 +421,13 @@ def mountain_damaged_patrol_trace(_all_traces):
 @pytest.fixture(scope="session")
 def jr7d_walk_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "jr7d_walk_patrol_trace")
+
+
+@pytest.fixture(scope="session")
+def jr7d_princess_trace(_all_traces):
+    return _get_trace(_all_traces, "jr7d_princess_trace")
+
+
+@pytest.fixture(scope="session")
+def jr7d_heated_trace(_all_traces):
+    return _get_trace(_all_traces, "jr7d_heated_trace")

@@ -6,7 +6,10 @@ import random
 
 from megamek_gym.reward import hex_bearing, hex_distance
 from megamek_gym.sim.board import BOARD, Board
-from megamek_gym.sim.firing import apply_damage, compute_to_hit, d6, resolve_firing, roll_hit_location
+from megamek_gym.sim.firing import (
+    apply_damage, compute_to_hit, d6, resolve_firing, roll_hit_location,
+    select_weapons_under_heat,
+)
 from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
     dissipate_heat,
@@ -940,8 +943,13 @@ class Game:
             if opp.destroyed or self.rl_unit.destroyed:
                 opp_results.append({})
                 continue
+            # Princess AI: select weapons under heat constraints
+            selected = select_weapons_under_heat(
+                opp, self.rl_unit, self.board, self.los_table
+            )
             opp_result = resolve_firing(
-                opp, self.rl_unit, self.board, self.los_table, self.rng
+                opp, self.rl_unit, self.board, self.los_table, self.rng,
+                weapon_indices=selected,
             )
             # AMS heat: RL's AMS fires against each opponent's missiles
             rl_ams_heat_total += opp_result.get("defender_ams_heat", 0)

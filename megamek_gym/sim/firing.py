@@ -236,9 +236,101 @@ def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int]) ->
     return best_twist
 
 
+# ---------------------------------------------------------------------------
+# Heat-constrained weapon selection (Princess AI)
+# ---------------------------------------------------------------------------
+
+_OVERHEAT_DISUTILITY = 5.0  # Java's FireControl.OVERHEAT_DISUTILITY
+_GROUND_HEAT_BUFFER = 5     # Java's calcHeatTolerance() ground unit buffer
+
+
+def select_weapons_under_heat(attacker: Unit, target: Unit,
+                              board: Board, los_table: LosTable) -> list[int]:
+    """Select weapons to fire under heat constraints (Princess AI).
+
+    Simplified port of Java's FireControl.calcFiringPlansUnderHeat().
+    Computes a heat budget, then greedily selects weapons by damage/heat
+    efficiency until the budget is exhausted.
+
+    Returns list of weapon indices to fire.
+    """
+    # Heat tolerance = effective_sinks - current_heat + ground_buffer
+    # Note: at firing time, movement heat hasn't been applied yet (apply_heat
+    # runs after firing in game.py), so we must account for pending movement heat.
+    pending_movement_heat = 0
+    if attacker.movement_type == "jump":
+        pending_movement_heat = max(3, attacker.mp_used)
+    elif attacker.movement_type == "sprint":
+        pending_movement_heat = 3
+    elif attacker.movement_type == "run":
+        pending_movement_heat = 2
+    elif attacker.movement_type == "walk":
+        pending_movement_heat = 1
+    pending_movement_heat += 5 * attacker.engine_hits
+
+    tolerance = (attacker.effective_heat_sinks
+                 - attacker.heat
+                 - pending_movement_heat
+                 + _GROUND_HEAT_BUFFER)
+
+    # Find all fireable weapons
+    fireable = []
+    for i, w in enumerate(attacker.template.weapons):
+        if attacker.weapon_destroyed[i]:
+            continue
+        if attacker.loc_destroyed[w.location]:
+            continue
+        if not attacker.has_ammo_for(i):
+            continue
+        fireable.append(i)
+
+    if not fireable:
+        return []
+
+    # Check which weapons can actually hit the target
+    # Use a temporary twist to check to-hit (we don't commit yet)
+    dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
+    candidates = []  # (weapon_index, heat, damage)
+    zero_heat = []   # Zero-heat weapons always fire
+
+    for wi in fireable:
+        w = attacker.template.weapons[wi]
+        tn = compute_to_hit(attacker, target, w, board, los_table)
+        if tn is None:
+            continue
+
+        damage = weapon_damage_at_range(w, dist)
+        if w.heat == 0:
+            zero_heat.append(wi)
+        else:
+            candidates.append((wi, w.heat, damage))
+
+    # Sort by damage/heat ratio descending (best efficiency first)
+    candidates.sort(key=lambda c: c[2] / c[1] if c[1] > 0 else float('inf'),
+                    reverse=True)
+
+    selected = list(zero_heat)  # Always include zero-heat weapons
+    total_heat = 0
+
+    for wi, heat, damage in candidates:
+        if total_heat + heat <= tolerance:
+            # Within budget — add weapon
+            selected.append(wi)
+            total_heat += heat
+        else:
+            # Over budget — apply overheat disutility check
+            overheat = (total_heat + heat) - tolerance
+            if damage > _OVERHEAT_DISUTILITY * overheat:
+                selected.append(wi)
+                total_heat += heat
+
+    return selected
+
+
 def resolve_firing(attacker: Unit, target: Unit, board: Board,
                    los_table: LosTable,
-                   rng: random.Random | None = None) -> dict:
+                   rng: random.Random | None = None,
+                   weapon_indices: list[int] | None = None) -> dict:
     """Resolve all weapon fire from attacker to target.
 
     Fires all weapons that can fire. Returns a summary dict.
@@ -270,16 +362,21 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
     # Compute distance once for variable-damage weapons and AMS
     dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
 
-    # Find all fireable weapons
-    fireable = []
-    for i, w in enumerate(attacker.template.weapons):
-        if attacker.weapon_destroyed[i]:
-            continue
-        if attacker.loc_destroyed[w.location]:
-            continue
-        if not attacker.has_ammo_for(i):
-            continue
-        fireable.append(i)
+    # Find weapons to fire
+    if weapon_indices is not None:
+        # Pre-selected subset (e.g., heat-constrained Princess firing)
+        fireable = list(weapon_indices)
+    else:
+        # Default: all fireable weapons
+        fireable = []
+        for i, w in enumerate(attacker.template.weapons):
+            if attacker.weapon_destroyed[i]:
+                continue
+            if attacker.loc_destroyed[w.location]:
+                continue
+            if not attacker.has_ammo_for(i):
+                continue
+            fireable.append(i)
 
     # Commit to a single torso twist for the entire firing phase
     twist = _find_best_twist(attacker, target, fireable)

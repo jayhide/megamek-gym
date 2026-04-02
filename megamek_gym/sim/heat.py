@@ -100,18 +100,20 @@ def check_overheat(unit: Unit, rng: random.Random | None = None) -> dict:
         return effects
 
     # Ammo explosion check (heat >= 19)
+    # BattleTech TW p.153: roll 2d6, low rolls trigger explosion.
+    # Java's HeatResolver uses roll < tn convention.
     if unit.heat >= 19:
         # Find ammo bins with remaining ammo
         has_ammo = any(a > 0 for a in unit.ammo_remaining)
         if has_ammo:
             if unit.heat >= 28:
-                tn = 4
+                tn = 8   # avoid on 8+, explode on 7- → P = 58.3%
             elif unit.heat >= 23:
-                tn = 6
+                tn = 6   # avoid on 6+, explode on 5- → P = 27.8%
             else:  # 19-22
-                tn = 8
+                tn = 4   # avoid on 4+, explode on 3- → P = 8.3%
             roll = d6(2, r)
-            if roll >= tn:
+            if roll < tn:
                 effects["ammo_explosion"] = True
                 # Explode all remaining ammo
                 for i in range(len(unit.ammo_remaining)):

@@ -11,10 +11,11 @@ from dataclasses import dataclass, field
 from megamek_gym.sim.unit import UNIT_TEMPLATES
 from tests.sim_validation.reconstruct import extract_unit_state, extract_crit_state
 
-# Weapon heat lookup by name from TBT-5S template
-_TBT_WEAPON_HEAT_BY_NAME = {}
-for _w in UNIT_TEMPLATES["Trebuchet TBT-5S"].weapons:
-    _TBT_WEAPON_HEAT_BY_NAME[_w.name] = _w.heat
+# Weapon heat lookup by name across all units
+_WEAPON_HEAT_BY_NAME: dict[str, int] = {}
+for _tmpl in UNIT_TEMPLATES.values():
+    for _w in _tmpl.weapons:
+        _WEAPON_HEAT_BY_NAME[_w.name] = _w.heat
 _TBT_HEAT_SINKS = UNIT_TEMPLATES["Trebuchet TBT-5S"].heat_sinks
 
 
@@ -162,7 +163,7 @@ def _compute_weapon_heat(firing_report: dict, entity_key: str,
     for w in weapons:
         if w.get("can_fire") and not w.get("impossible"):
             name = w.get("weapon_name", "")
-            total += _TBT_WEAPON_HEAT_BY_NAME.get(name, 0)
+            total += _WEAPON_HEAT_BY_NAME.get(name, 0)
     return total
 
 

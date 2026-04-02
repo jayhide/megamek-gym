@@ -1019,6 +1019,155 @@ class TestStatistical:
 
 
 # ---------------------------------------------------------------------------
+# Ammo explosion TN validation (unit test — no Java needed)
+# ---------------------------------------------------------------------------
+
+class TestAmmoExplosionTN:
+    """Verify ammo explosion probabilities match BattleTech rules (TW p.153).
+
+    Expected probabilities:
+    - Heat 19-22: avoid on 4+, explode on 3- → P = 3/36 ≈ 8.3%
+    - Heat 23-27: avoid on 6+, explode on 5- → P = 10/36 ≈ 27.8%
+    - Heat 28+:   avoid on 8+, explode on 7- → P = 21/36 ≈ 58.3%
+    """
+
+    def test_no_explosion_below_19(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
+        result = validate_ammo_explosion_tn(heat=18, n_trials=1000)
+        assert result["explosions"] == 0, (
+            f"Got {result['explosions']} explosions at heat 18 (should be 0)"
+        )
+
+    def test_explosion_rate_heat_19(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
+        result = validate_ammo_explosion_tn(heat=19, n_trials=10000)
+        assert result["within_tolerance"], (
+            f"Heat 19: observed {result['observed_rate']:.3f}, "
+            f"expected {result['expected_rate']:.3f} (±0.03)"
+        )
+
+    def test_explosion_rate_heat_23(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
+        result = validate_ammo_explosion_tn(heat=23, n_trials=10000)
+        assert result["within_tolerance"], (
+            f"Heat 23: observed {result['observed_rate']:.3f}, "
+            f"expected {result['expected_rate']:.3f} (±0.03)"
+        )
+
+    def test_explosion_rate_heat_28(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
+        result = validate_ammo_explosion_tn(heat=28, n_trials=10000)
+        assert result["within_tolerance"], (
+            f"Heat 28: observed {result['observed_rate']:.3f}, "
+            f"expected {result['expected_rate']:.3f} (±0.03)"
+        )
+
+    def test_boundary_heat_19_roll_3_explodes(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=19, roll=3, should_explode=True)
+        assert result["passed"], (
+            f"Heat 19, roll 3: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_19_roll_4_safe(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=19, roll=4, should_explode=False)
+        assert result["passed"], (
+            f"Heat 19, roll 4: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_23_roll_5_explodes(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=23, roll=5, should_explode=True)
+        assert result["passed"], (
+            f"Heat 23, roll 5: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_23_roll_6_safe(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=23, roll=6, should_explode=False)
+        assert result["passed"], (
+            f"Heat 23, roll 6: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_28_roll_7_explodes(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=28, roll=7, should_explode=True)
+        assert result["passed"], (
+            f"Heat 28, roll 7: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_28_roll_8_safe(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=28, roll=8, should_explode=False)
+        assert result["passed"], (
+            f"Heat 28, roll 8: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Princess heat management cross-validation
+# ---------------------------------------------------------------------------
+
+@pytest.mark.validation
+class TestPrincessHeat:
+    """Cross-validate Princess heat management for jump-capable mechs."""
+
+    def test_jenner_princess_heat_trajectory(self, jr7d_princess_trace):
+        """Princess Jenner should not routinely overheat to explosion.
+
+        Compares opponent Jenner heat trajectory in Java trace vs sim games.
+        Fails if sim Princess routinely exceeds heat 19 when Java doesn't.
+        """
+        from tests.sim_validation.test_princess_heat import (
+            validate_princess_heat_trajectory,
+        )
+
+        result = validate_princess_heat_trajectory(
+            jr7d_princess_trace.steps,
+            jr7d_princess_trace.rl_owner_id,
+            n_sim_games=20,
+        )
+
+        for note in result.notes:
+            print(f"  {note}")
+
+        assert result.passed, (
+            f"Princess heat divergence: {'; '.join(result.mismatches)}"
+        )
+
+    def test_jenner_heat_generation(self, jr7d_heated_trace):
+        """Heat arithmetic for Jenner matches Java."""
+        from tests.sim_validation.test_heat import validate_heat_generation
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+
+        jr7d_sinks = UNIT_TEMPLATES["Jenner JR7-D"].heat_sinks
+        result = validate_heat_generation(
+            jr7d_heated_trace.steps,
+            jr7d_heated_trace.rl_owner_id,
+            heat_sinks=jr7d_sinks,
+        )
+
+        print(f"  Rounds validated: {result.rounds_validated}")
+        print(f"  Rounds matched:   {result.rounds_matched}")
+
+        if result.mismatches:
+            for m in result.mismatches[:5]:
+                print(f"  MISMATCH: {m}")
+
+        assert result.passed, (
+            f"{len(result.mismatches)} heat generation mismatches for Jenner. "
+            f"First: {result.mismatches[0]}"
+        )
+
+
+# ---------------------------------------------------------------------------
 # PSR / Fall mechanics
 # ---------------------------------------------------------------------------
 
