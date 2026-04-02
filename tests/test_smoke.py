@@ -102,7 +102,8 @@ class TestTermination:
 class TestPersistentReset:
     def test_persistent_reset(self, megamek_dir, base_port):
         port = base_port + 3
-        config = base_config(megamek_dir, port, max_game_rounds=3, perf_log=True)
+        config = base_config(megamek_dir, port, max_game_rounds=3, perf_log=True,
+                             firing_strategy="none")
         num_episodes = 3
         env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
         try:

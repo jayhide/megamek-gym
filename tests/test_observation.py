@@ -1019,7 +1019,7 @@ class TestHierarchicalObservation:
         from megamek_gym.reward import hex_bearing
 
         obs = self._make_hierarchical_obs()
-        # Add second enemy (closer than first so it becomes opp 0 after distance sort)
+        # Add second enemy (id=3 at (7,8))
         obs["units"].append(_make_unit(1, unit_id=3, x=7, y=8, facing=1))
         hier = flatten_observation_hierarchical(
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
@@ -1032,14 +1032,13 @@ class TestHierarchicalObservation:
         # Dest 0 (stand-still at (5,7), facing 2): both opponent slots should be filled
         f_base = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
 
-        # enemies sorted by distance: (7,8) is closer to (5,7) than (10,12)
-        # Opponent 0 = (7,8), Opponent 1 = (10,12)
-        bearing_opp0 = hex_bearing(5, 7, 7, 8)
+        # Enemies ordered by entity ID: Opponent 0 = id=2 at (10,12), Opponent 1 = id=3 at (7,8)
+        bearing_opp0 = hex_bearing(5, 7, 10, 12)
         angle_opp0 = math.radians(2 * 60.0 - bearing_opp0)
         assert hier[f_base + 1] == pytest.approx(math.cos(angle_opp0), abs=1e-6)
         assert hier[f_base + 2] == pytest.approx(math.sin(angle_opp0), abs=1e-6)
 
-        bearing_opp1 = hex_bearing(5, 7, 10, 12)
+        bearing_opp1 = hex_bearing(5, 7, 7, 8)
         angle_opp1 = math.radians(2 * 60.0 - bearing_opp1)
         assert hier[f_base + 4] == pytest.approx(math.cos(angle_opp1), abs=1e-6)
         assert hier[f_base + 5] == pytest.approx(math.sin(angle_opp1), abs=1e-6)
@@ -1280,8 +1279,8 @@ class TestMultiEnemyCNNLOS:
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
 
         # Move 0 and 1 both go to (6,7); move 2 goes to (7,8)
-        # Closest enemy (enemy1 at 10,7) → channels 14-17
-        # Farther enemy (enemy2 at 1,1) → channels 18-21
+        # Enemy1 (id=2, at 10,7) → channels 14-17
+        # Enemy2 (id=3, at 1,1) → channels 18-21
 
         # At dest (6,7): enemy1 has LOS (True), enemy2 doesn't (False)
         ch16_val = board[16, 7, 6]  # enemy1 LOS at (6,7)
@@ -1339,7 +1338,7 @@ class TestMultiEnemyHierarchicalLOS:
 
     def test_hierarchical_uses_closest_enemy_los(self):
         obs = _make_1v2_obs(
-            # enemy1 closer (at 10,7), enemy2 farther (at 1,1)
+            # enemy1 (id=2, at 10,7) is closest, enemy2 (id=3, at 1,1) is farther
             # Move to (6,7): enemy1 has LOS, enemy2 doesn't
             has_los_per_enemy_move0=[True, False],
             has_los_per_enemy_move1=[True, False],
@@ -1347,7 +1346,7 @@ class TestMultiEnemyHierarchicalLOS:
         flat = flatten_observation_hierarchical(
             obs, rl_owner_id=0, legal_moves=obs["legal_moves"],
         )
-        # Enemy1 (id=2) is closer to RL at (5,7) than enemy2 (id=3, at 1,1)
+        # Closest alive enemy (enemy1 at 10,7) is closer to RL at (5,7) than enemy2 (at 1,1)
         # Per-dest has_los should use enemy1's LOS (True), not OR'd
         # Since enemy1 has LOS=True, the result is True here (same as OR'd)
         # Let's test the case where only enemy2 has LOS

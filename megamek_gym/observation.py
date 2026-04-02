@@ -88,7 +88,7 @@ MAX_WEAPONS = 7
 
 
 def _split_units(units: list[dict], rl_owner_id: int) -> tuple[dict | None, list[dict]]:
-    """Split units list into RL unit and enemy units, sorted by distance to RL."""
+    """Split units list into RL unit and enemy units, ordered by entity ID."""
     rl_unit = None
     enemy_units = []
     for u in units:
@@ -97,21 +97,22 @@ def _split_units(units: list[dict], rl_owner_id: int) -> tuple[dict | None, list
         else:
             enemy_units.append(u)
 
-    # Sort enemies by distance to RL (closest first)
-    if rl_unit is not None and len(enemy_units) > 1:
-        rl_x = rl_unit.get("x", 0)
-        rl_y = rl_unit.get("y", 0)
-        enemy_units.sort(key=lambda e: hex_distance(rl_x, rl_y, e.get("x", 0), e.get("y", 0)))
+    # Sort enemies by entity ID for stable slot assignment
+    if len(enemy_units) > 1:
+        enemy_units.sort(key=lambda e: e.get("id", 0))
 
     return rl_unit, enemy_units
 
 
-def _closest_alive_enemy(enemy_units: list[dict]) -> dict | None:
-    """Return the closest alive enemy unit (first in the sorted list)."""
-    for e in enemy_units:
-        if not e.get("destroyed", False):
-            return e
-    return enemy_units[0] if enemy_units else None
+def _closest_alive_enemy(enemy_units: list[dict], rl_unit: dict | None = None) -> dict | None:
+    """Return the closest alive enemy unit by hex distance to RL unit."""
+    alive = [e for e in enemy_units if not e.get("destroyed", False)]
+    if not alive:
+        return enemy_units[0] if enemy_units else None
+    if rl_unit is None or len(alive) == 1:
+        return alive[0]
+    rl_x, rl_y = rl_unit.get("x", 0), rl_unit.get("y", 0)
+    return min(alive, key=lambda e: hex_distance(rl_x, rl_y, e.get("x", 0), e.get("y", 0)))
 
 
 def _get_per_enemy_los_current(
@@ -177,7 +178,7 @@ def flatten_observation(
     # Split units into RL vs enemies (sorted by distance)
     units = obs.get("units", [])
     rl_unit, enemy_units = _split_units(units, rl_owner_id)
-    enemy_unit = _closest_alive_enemy(enemy_units)
+    enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
 
     # Encode units: RL + up to MAX_OPPONENTS enemies
     offset = _board_block_size(board_width, board_height)
@@ -260,7 +261,7 @@ def flatten_observation_hierarchical(
     # Split units (sorted by distance to RL)
     units = obs.get("units", [])
     rl_unit, enemy_units = _split_units(units, rl_owner_id)
-    enemy_unit = _closest_alive_enemy(enemy_units)
+    enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
 
     # Encode units: RL + up to MAX_OPPONENTS enemies
     offset = _board_block_size(board_width, board_height)
@@ -357,7 +358,7 @@ def flatten_observation_spatial(
     # Split units (sorted by distance to RL)
     units = obs.get("units", [])
     rl_unit, enemy_units = _split_units(units, rl_owner_id)
-    enemy_unit = _closest_alive_enemy(enemy_units)
+    enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
 
     # Encode units: RL + up to MAX_OPPONENTS enemies
     offset = _board_block_size(board_width, board_height)
@@ -461,7 +462,7 @@ def _flatten_dest_features(
         enemy_units = []
 
     # Per-dest features still use closest alive enemy (backward compat)
-    enemy_unit = _closest_alive_enemy(enemy_units)
+    enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
     has_enemy = (enemy_unit is not None
                  and enemy_unit.get("x", -1) >= 0
                  and enemy_unit.get("y", -1) >= 0)
@@ -783,7 +784,7 @@ def _encode_board_channels(
                 buf[offset + 13 * hw + idx] = cover_value(board_hexes, dx, dy) / 2.0
 
         # Per-dest enemy-relative channels (4 per enemy)
-        # enemy_units is sorted by distance; map back to creation-order index
+        # enemy_units is in entity-ID order; map to creation-order index
         # via entity_id (opp_units[i].entity_id = i + 2)
         for i in range(MAX_OPPONENTS):
             if i < len(enemy_units) and not enemy_units[i].get("destroyed", False):
@@ -802,7 +803,7 @@ def _encode_board_channels(
                 )
 
         # Ch 22: best RL range quality (vs closest alive enemy, across facings)
-        closest = _closest_alive_enemy(enemy_units)
+        closest = _closest_alive_enemy(enemy_units, rl_unit)
         if closest is not None and rl_unit is not None:
             cex, cey = closest.get("x", -1), closest.get("y", -1)
             if cex >= 0 and cey >= 0:
