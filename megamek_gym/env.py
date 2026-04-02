@@ -206,14 +206,22 @@ class MegaMekEnv(gymnasium.Env):
         self._java = JavaProcess(
             megamek_dir=cfg.megamek_dir,
             rl_unit=cfg.rl_unit,
-            opponent_unit=cfg.opponent_unit,
+            opponent_unit=(
+                cfg.opponent_unit[0]
+                if isinstance(cfg.opponent_unit, list)
+                else cfg.opponent_unit
+            ),
             board=cfg.board,
             port=self._port,
             timeout_minutes=cfg.java_timeout_minutes,
             max_rotating_round_saves=cfg.max_rotating_round_saves,
             paranoid_autosave=cfg.paranoid_autosave,
             rl_starting_pos=cfg.rl_starting_pos,
-            opponent_starting_pos=cfg.opponent_starting_pos,
+            opponent_starting_pos=(
+                cfg.opponent_starting_pos[0]
+                if isinstance(cfg.opponent_starting_pos, list)
+                else cfg.opponent_starting_pos
+            ),
             rl_deployment=cfg.rl_deployment,
             firing_strategy=cfg.firing_strategy,
             max_game_rounds=cfg.max_game_rounds,
@@ -224,7 +232,11 @@ class MegaMekEnv(gymnasium.Env):
             auto_wake_pilot=cfg.auto_wake_pilot,
             force_unconscious_on_turn=cfg.force_unconscious_on_turn,
             rl_fixed_coords=cfg.rl_fixed_coords,
-            opponent_fixed_coords=cfg.opponent_fixed_coords,
+            opponent_fixed_coords=(
+                cfg.opponent_fixed_coords[0]
+                if isinstance(cfg.opponent_fixed_coords, list) and cfg.opponent_fixed_coords
+                else cfg.opponent_fixed_coords  # raw tuple or None (backward compat)
+            ),
             enable_game_reports=cfg.enable_game_reports,
             validate_caches=cfg.validate_caches,
         )

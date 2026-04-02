@@ -125,10 +125,13 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
 
 
 def enumerate_moves(unit: Unit, board: Board,
-                    enemy: Unit | None = None,
+                    enemy: Unit | list[Unit] | None = None,
                     algorithm: str = "deque",
                     allow_sprint: bool = False) -> list[dict]:
     """Enumerate legal moves for a unit.
+
+    *enemy* can be a single Unit or a list of Units. All non-destroyed,
+    deployed enemy hexes are blocked during pathfinding.
 
     *algorithm*: ``"deque"`` (default, Java LongestPathFinder port with
     Pareto-deque relaxation) or ``"bfs"`` (simpler multi-objective BFS).
@@ -143,14 +146,24 @@ def enumerate_moves(unit: Unit, board: Board,
     if unit.shutdown:
         return _stand_still_moves(unit)
 
-    # Enemy hex is blocked during pathfinding AND filtered from output.
+    # Build set of blocked hexes from all enemies.
     # Java's MovePathLegalityFilter calls isMovementPossible() on every
     # neighbor, which blocks Mechs from entering enemy-occupied hexes
     # (MoveStep.java:3396-3401).  This prevents exploring THROUGH the
     # enemy hex, not just ending there.
+    blocked_hexes: set[tuple[int, int]] = set()
+    if enemy is not None:
+        enemies = enemy if isinstance(enemy, list) else [enemy]
+        for e in enemies:
+            if not e.destroyed and e.deployed:
+                blocked_hexes.add((e.x, e.y))
+
+    # For internal pathfinder API, pass single blocked_hex (first enemy)
+    # or None. The pathfinders use blocked_hex for single-hex blocking;
+    # we'll also do full stacking filter at output.
     enemy_xy: tuple[int, int] | None = None
-    if enemy is not None and not enemy.destroyed and enemy.deployed:
-        enemy_xy = (enemy.x, enemy.y)
+    if len(blocked_hexes) == 1:
+        enemy_xy = next(iter(blocked_hexes))
 
     sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
 
@@ -166,14 +179,12 @@ def enumerate_moves(unit: Unit, board: Board,
     moves = _apply_move_legality_filter(moves, unit)
 
     # Stacking filter (defense-in-depth): remove any moves that end on
-    # the enemy hex.  The pathfinder already blocks entering the enemy hex
-    # during exploration (matching Java's isMovementPossible), but this
-    # output filter catches edge cases like the start hex coinciding with
-    # the enemy hex.
-    if enemy_xy is not None:
-        ex, ey = enemy_xy
+    # any enemy hex.  The pathfinder already blocks entering the primary
+    # enemy hex during exploration, but this output filter catches all
+    # blocked hexes and edge cases.
+    if blocked_hexes:
         moves = [m for m in moves
-                 if m["dest_x"] != ex or m["dest_y"] != ey]
+                 if (m["dest_x"], m["dest_y"]) not in blocked_hexes]
 
     # PSR fall tolerance: reject paths with >70% cumulative fall risk,
     # matching Java's getMovePathSuccessProbability() < FALL_TOLERANCE (0.3).

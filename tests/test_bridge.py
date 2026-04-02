@@ -274,7 +274,7 @@ class TestBridgeCollapseInGame:
         game = Game(
             board=board,
             rl_start=(2, 3),
-            opp_start=(6, 3),
+            opp_starts=(6, 3),
             rng=random.Random(42),
         )
         obs = game.reset(seed=42)

@@ -396,7 +396,7 @@ def render_step(ax, snapshot: StepSnapshot, walk_mp: int, hex_size: float,
     draw_board(ax, snapshot.board, hex_size, show_coords, show_elevation)
     n_walk, n_run, n_both = draw_reachable(ax, snapshot.legal_moves, walk_mp, hex_size)
     draw_ghost_units(ax, snapshot.ghost_units, hex_size)
-    show_destroyed = snapshot.phase == "FINISHED"
+    show_destroyed = True
     draw_units(ax, snapshot.units, snapshot.rl_owner_id, hex_size,
                show_destroyed=show_destroyed)
 

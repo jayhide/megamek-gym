@@ -30,14 +30,14 @@ def _find_stand_still(moves: list[dict], unit: Unit) -> int:
 
 
 class Game:
-    """Manages a single 1v1 mech game."""
+    """Manages a 1vN mech game (1 RL unit vs N opponents)."""
 
     def __init__(
         self,
         rl_unit_name: str = "Trebuchet TBT-5S",
-        opponent_unit_name: str = "Trebuchet TBT-5S",
+        opponent_unit_names: list[str] | str = "Trebuchet TBT-5S",
         rl_start: tuple[int, int] = (14, 1),
-        opp_start: tuple[int, int] = (1, 15),
+        opp_starts: list[tuple[int, int]] | tuple[int, int] = (1, 15),
         max_rounds: int = 40,
         rng: random.Random | None = None,
         move_algorithm: str = "bfs",
@@ -53,15 +53,23 @@ class Game:
         # LOS table (computed once, reused across resets)
         self._los_table: LosTable | None = None
 
+        # Normalize opponent args to lists
+        if isinstance(opponent_unit_names, str):
+            opponent_unit_names = [opponent_unit_names]
+        if isinstance(opp_starts, tuple) and len(opp_starts) == 2 and isinstance(opp_starts[0], int):
+            opp_starts = [opp_starts]
+
         # Unit setup
         self._rl_start = rl_start
-        self._opp_start = opp_start
+        self._opp_starts = opp_starts
 
         # Create units
         rl_tmpl = UNIT_TEMPLATES[rl_unit_name]
-        opp_tmpl = UNIT_TEMPLATES[opponent_unit_name]
         self.rl_unit = Unit(template=rl_tmpl, entity_id=1, owner=0)
-        self.opp_unit = Unit(template=opp_tmpl, entity_id=2, owner=1)
+        self.opp_units: list[Unit] = []
+        for i, name in enumerate(opponent_unit_names):
+            tmpl = UNIT_TEMPLATES[name]
+            self.opp_units.append(Unit(template=tmpl, entity_id=i + 2, owner=1))
 
         # Game state
         self.round: int = 0
@@ -70,10 +78,10 @@ class Game:
         self.truncated: bool = False
         self.game_outcome: str | None = None
 
-        # Post-movement enemy position tracking
-        self.prev_round_enemy_x: int = -1
-        self.prev_round_enemy_y: int = -1
-        self.prev_round_enemy_facing: int = -1
+        # Post-movement enemy position tracking (per opponent)
+        self.prev_round_enemy_x: list[int] = [-1] * len(self.opp_units)
+        self.prev_round_enemy_y: list[int] = [-1] * len(self.opp_units)
+        self.prev_round_enemy_facing: list[int] = [-1] * len(self.opp_units)
 
         # Princess herding: friendsCoords is None in round 1 (Java behavior)
         self._opp_friends_coords: tuple[int, int] | None = None
@@ -93,6 +101,11 @@ class Game:
         self._last_initiative: dict = {}
 
     @property
+    def opp_unit(self) -> Unit:
+        """Backward compat: first opponent unit."""
+        return self.opp_units[0]
+
+    @property
     def los_table(self) -> LosTable:
         if self._los_table is None:
             self._los_table = LosTable(self.board)
@@ -106,38 +119,51 @@ class Game:
 
     def reset(self, seed: int | None = None,
               rl_start: tuple[int, int] | None = None,
-              opp_start: tuple[int, int] | None = None) -> dict:
+              opp_starts: list[tuple[int, int]] | tuple[int, int] | None = None) -> dict:
         """Reset the game to initial state. Returns the first observation.
 
         Args:
             seed: Optional RNG seed.
             rl_start: Override RL starting position for this game.
-            opp_start: Override opponent starting position for this game.
+            opp_starts: Override opponent starting position(s) for this game.
         """
         if seed is not None:
             self.rng = random.Random(seed)
 
         self.rl_unit.reset_state()
-        self.opp_unit.reset_state()
+        for opp in self.opp_units:
+            opp.reset_state()
 
         # Use overrides if provided, else fall back to construction-time defaults
         rl_pos = rl_start or self._rl_start
-        opp_pos = opp_start or self._opp_start
 
-        # Deploy units facing each other (matching Java's Coords.direction())
-        rl_facing = round(hex_bearing(*rl_pos, *opp_pos) / 60) % 6
-        opp_facing = round(hex_bearing(*opp_pos, *rl_pos) / 60) % 6
+        # Normalize opp_starts
+        if opp_starts is None:
+            opp_positions = self._opp_starts
+        elif isinstance(opp_starts, tuple) and len(opp_starts) == 2 and isinstance(opp_starts[0], int):
+            opp_positions = [opp_starts]
+        else:
+            opp_positions = list(opp_starts)
+
+        # Deploy RL unit facing first opponent
+        first_opp_pos = opp_positions[0] if opp_positions else rl_pos
+        rl_facing = round(hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
-        self.opp_unit.deploy(opp_pos[0], opp_pos[1], opp_facing)
+
+        # Deploy each opponent facing the RL unit
+        for i, opp in enumerate(self.opp_units):
+            opp_pos = opp_positions[i] if i < len(opp_positions) else opp_positions[-1]
+            opp_facing = round(hex_bearing(*opp_pos, *rl_pos) / 60) % 6
+            opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
 
         self.round = 1
         self.terminated = False
         self.truncated = False
         self.game_outcome = None
-        self.prev_round_enemy_x = -1
-        self.prev_round_enemy_y = -1
+        self.prev_round_enemy_x = [-1] * len(self.opp_units)
+        self.prev_round_enemy_y = [-1] * len(self.opp_units)
+        self.prev_round_enemy_facing = [-1] * len(self.opp_units)
         self._opp_friends_coords = None
-        self.prev_round_enemy_facing = -1
 
         self._last_firing_report = None
         self.round_log = []
@@ -146,11 +172,22 @@ class Game:
         self._roll_initiative()
         return self._build_observation()
 
-    def step(self, action: int) -> dict:
-        """Execute one step: RL moves, opponent moves, firing, heat.
+    def _all_unit_hexes(self, exclude: Unit | None = None) -> set[tuple[int, int]]:
+        """Return set of hexes occupied by all non-destroyed deployed units, excluding one."""
+        hexes = set()
+        for u in [self.rl_unit, *self.opp_units]:
+            if u is exclude or u.destroyed or not u.deployed:
+                continue
+            hexes.add((u.x, u.y))
+        return hexes
 
-        The action indexes into the cached legal moves from the previous
-        observation (self._cached_rl_moves).
+    def step(self, action: int) -> dict:
+        """Execute one step: movement (initiative order), firing, heat.
+
+        Initiative loser moves first (disadvantaged — opponent sees your
+        position before choosing theirs).  For 1vN with all opponents on
+        one team, the Java proportional turn algorithm reduces to:
+        loser-side moves all units, then winner-side moves all units.
         """
         if self.terminated or self.truncated:
             return self._build_terminal_observation()
@@ -163,81 +200,59 @@ class Game:
         else:
             action = max(0, min(action, len(rl_moves) - 1))
 
-        # Move order based on initiative — capture movement info
-        # Pass enemy position for greedy-walk blocking after PSR falls
+        # --- Movement phase (order depends on initiative) ---
         if self.rl_moves_first:
-            opp_xy = (self.opp_unit.x, self.opp_unit.y)
-            rl_move_info = self._execute_move(self.rl_unit, rl_moves, action,
-                                              enemy_xy=opp_xy)
+            # RL lost initiative → moves first (disadvantaged)
+            rl_move_info, action = self._move_rl(rl_moves, action)
             if self._check_game_end():
-                self._append_round_log(rl_move_info, None, {}, {})
+                self._append_round_log(rl_move_info, [], {}, [])
                 return self._build_terminal_observation()
-            # Re-enumerate opponent moves with RL's updated position to
-            # prevent stacking violations (RL may have moved to a new hex)
-            opp_moves = enumerate_moves(self.opp_unit, self.board,
-                                        self.rl_unit,
-                                        algorithm=self.move_algorithm,
-                                        allow_sprint=self.allow_sprint)
-            opp_action = self._select_opponent_move(opp_moves)
-            rl_xy = (self.rl_unit.x, self.rl_unit.y)
-            opp_move_info = self._execute_move(self.opp_unit, opp_moves, opp_action,
-                                               enemy_xy=rl_xy)
+            opp_move_infos = self._move_all_opponents(rl_has_moved=True)
+            if self._check_game_end():
+                self._append_round_log(rl_move_info, opp_move_infos, {}, [])
+                return self._build_terminal_observation()
         else:
-            # Enumerate opponent moves (RL hasn't moved yet, position is current)
-            opp_moves = enumerate_moves(self.opp_unit, self.board,
-                                        self.rl_unit,
-                                        algorithm=self.move_algorithm,
-                                        allow_sprint=self.allow_sprint)
-            opp_action = self._select_opponent_move(opp_moves)
-            rl_xy = (self.rl_unit.x, self.rl_unit.y)
-            opp_move_info = self._execute_move(self.opp_unit, opp_moves, opp_action,
-                                               enemy_xy=rl_xy)
+            # Opponents lost initiative → move first
+            opp_move_infos = self._move_all_opponents(rl_has_moved=False)
             if self._check_game_end():
-                self._append_round_log(None, opp_move_info, {}, {})
+                self._append_round_log(None, opp_move_infos, {}, [])
                 return self._build_terminal_observation()
-            # Validate RL's chosen move doesn't violate stacking (opponent
-            # may have moved to the hex RL wants to reach)
-            opp_xy = (self.opp_unit.x, self.opp_unit.y)
-            if rl_moves and action >= 0:
-                chosen = rl_moves[action]
-                if (chosen["dest_x"] == opp_xy[0]
-                        and chosen["dest_y"] == opp_xy[1]):
-                    action = _find_stand_still(rl_moves, self.rl_unit)
-            rl_move_info = self._execute_move(self.rl_unit, rl_moves, action,
-                                              enemy_xy=opp_xy)
+            rl_move_info, action = self._move_rl(rl_moves, action)
 
         # Check if fall damage killed anyone during movement
         if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_info, {}, {})
+            self._append_round_log(rl_move_info, opp_move_infos, {}, [])
             return self._build_terminal_observation()
 
-        # Capture post-movement enemy position
-        self.prev_round_enemy_x = self.opp_unit.x
-        self.prev_round_enemy_y = self.opp_unit.y
-        self.prev_round_enemy_facing = self.opp_unit.facing
+        # Capture post-movement enemy positions
+        for i, opp in enumerate(self.opp_units):
+            self.prev_round_enemy_x[i] = opp.x
+            self.prev_round_enemy_y[i] = opp.y
+            self.prev_round_enemy_facing[i] = opp.facing
 
         # Firing phase (simultaneous)
-        rl_firing, opp_firing = self._resolve_firing()
+        rl_firing, opp_firings = self._resolve_firing()
 
         if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_info, rl_firing, opp_firing)
+            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings)
             return self._build_terminal_observation()
 
         # Heat phase
         heat_events = self._resolve_heat()
 
         if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_info, rl_firing, opp_firing,
+            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
                                    heat_events)
             return self._build_terminal_observation()
 
         # Log this round's events before advancing
-        self._append_round_log(rl_move_info, opp_move_info, rl_firing, opp_firing,
+        self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
                                heat_events)
 
         # End of round
         self.rl_unit.clear_turn_state()
-        self.opp_unit.clear_turn_state()
+        for opp in self.opp_units:
+            opp.clear_turn_state()
         self.round += 1
 
         if self.round > self.max_rounds:
@@ -251,20 +266,25 @@ class Game:
     def _append_round_log(
         self,
         rl_move_info: dict | None,
-        opp_move_info: dict | None,
+        opp_move_infos: list[dict | None] | dict | None,
         rl_firing: dict,
-        opp_firing: dict,
+        opp_firings: list[dict] | dict,
         heat_events: list[dict] | None = None,
     ) -> None:
+        # Normalize for backward compat (single opp_move_info / opp_firing)
+        if isinstance(opp_move_infos, dict):
+            opp_move_infos = [opp_move_infos]
+        if isinstance(opp_firings, dict):
+            opp_firings = [opp_firings]
         entry = {
             "round": self.round,
             "initiative": dict(self._last_initiative),
             "rl_moves_first": self.rl_moves_first,
             "rl_movement": rl_move_info,
-            "opp_movement": opp_move_info,
+            "opp_movements": opp_move_infos,
             "rl_firing": rl_firing,
-            "opp_firing": opp_firing,
-            "unit_states": [self.rl_unit.to_obs_dict(), self.opp_unit.to_obs_dict()],
+            "opp_firings": opp_firings,
+            "unit_states": [self.rl_unit.to_obs_dict()] + [o.to_obs_dict() for o in self.opp_units],
         }
         if heat_events:
             entry["heat_events"] = heat_events
@@ -272,8 +292,8 @@ class Game:
 
     def _roll_initiative(self) -> None:
         while True:
-            rl_roll = d6(1, self.rng)
-            opp_roll = d6(1, self.rng)
+            rl_roll = d6(2, self.rng)
+            opp_roll = d6(2, self.rng)
             if rl_roll != opp_roll:
                 self.rl_moves_first = rl_roll < opp_roll
                 self._last_initiative = {
@@ -615,29 +635,84 @@ class Game:
             "fell": False,
         }
 
-    def _select_opponent_move(self, moves: list[dict]) -> int:
+    def _move_rl(self, rl_moves: list[dict], action: int) -> tuple[dict, int]:
+        """Execute RL unit's movement with stacking validation.
+
+        Returns (move_info, possibly-corrected action).
+        """
+        opp_hexes = {(o.x, o.y) for o in self.opp_units
+                     if not o.destroyed and o.deployed}
+        if rl_moves and action >= 0:
+            chosen = rl_moves[action]
+            if (chosen["dest_x"], chosen["dest_y"]) in opp_hexes:
+                action = _find_stand_still(rl_moves, self.rl_unit)
+        move_info = self._execute_move(self.rl_unit, rl_moves, action,
+                                       enemy_xy=None)
+        return move_info, action
+
+    def _move_all_opponents(self, rl_has_moved: bool) -> list[dict | None]:
+        """Move all opponent units sequentially.
+
+        Args:
+            rl_has_moved: Whether RL has already moved this round.
+                When True, Princess uses evaluateMovedEnemy (actual positions).
+                When False, Princess uses evaluateUnmovedEnemy (estimated range).
+        """
+        opp_move_infos: list[dict | None] = []
+        for opp in self.opp_units:
+            if opp.destroyed or opp.shutdown:
+                opp_move_infos.append(None)
+                continue
+            enemies_for_opp = [self.rl_unit]
+            opp_moves = enumerate_moves(opp, self.board,
+                                        enemies_for_opp,
+                                        algorithm=self.move_algorithm,
+                                        allow_sprint=self.allow_sprint)
+            opp_action = self._select_opponent_move(
+                opp, opp_moves, rl_has_moved=rl_has_moved)
+            rl_xy = (self.rl_unit.x, self.rl_unit.y)
+            opp_move_info = self._execute_move(opp, opp_moves, opp_action,
+                                               enemy_xy=rl_xy)
+            opp_move_infos.append(opp_move_info)
+            if self._check_game_end():
+                return opp_move_infos
+        return opp_move_infos
+
+    def _compute_opp_friends_coords(self) -> tuple[int, int] | None:
+        """Compute median position of all alive opponent units for herding."""
+        alive = [(o.x, o.y) for o in self.opp_units if not o.destroyed and o.deployed]
+        if not alive:
+            return None
+        mx = sum(x for x, _ in alive) // len(alive)
+        my = sum(y for _, y in alive) // len(alive)
+        return (mx, my)
+
+    def _select_opponent_move(self, opp: Unit, moves: list[dict],
+                              rl_has_moved: bool = False) -> int:
         if not moves:
             return 0
-        # If RL moved first, the enemy (RL) has already moved from Princess's POV
-        enemy_has_moved = self.rl_moves_first
 
-        # Pre-compute enemy reachable hexes for unmoved enemy evaluation
-        enemy_reachable = None
-        if not enemy_has_moved:
-            rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_unit,
+        if not rl_has_moved:
+            # RL hasn't moved yet — pre-compute reachable hexes for estimation
+            rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
                                        algorithm=self.move_algorithm,
                                        allow_sprint=self.allow_sprint)
             enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
+        else:
+            enemy_reachable = set()
+
+        # Use median of all friendly opponent positions for herding
+        friends_coords = self._opp_friends_coords
 
         result = select_move(
-            moves, self.opp_unit.to_obs_dict(), self.rl_unit.to_obs_dict(),
+            moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
             self.board, self.board_hexes, self.los_table,
-            enemy_has_moved=enemy_has_moved,
-            friends_coords=self._opp_friends_coords,
+            enemy_has_moved=rl_has_moved,
+            friends_coords=friends_coords,
             enemy_reachable_hexes=enemy_reachable,
         )
-        # Update friends_coords for next round (Java sets this after each move)
-        self._opp_friends_coords = (self.opp_unit.x, self.opp_unit.y)
+        # Update friends_coords after each opponent moves
+        self._opp_friends_coords = self._compute_opp_friends_coords()
         return result
 
     def _build_weapon_telemetry(self, attacker: Unit, target: Unit) -> list[dict]:
@@ -675,6 +750,7 @@ class Game:
         """Build entity state dict matching Java's firing_report entity format."""
         _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "none": "MOVE_NONE"}
         return {
+            "entity_id": unit.entity_id,
             "owner": unit.owner,
             "x": unit.x,
             "y": unit.y,
@@ -687,43 +763,98 @@ class Game:
             "immobile": getattr(unit, 'immobile', False) or unit.shutdown,
         }
 
-    def _build_firing_report(self) -> dict:
-        """Build firing_report matching Java's format, called before resolve_firing."""
-        return {
-            "rl_entity": self._build_entity_firing_state(self.rl_unit),
-            "opp_entity": self._build_entity_firing_state(self.opp_unit),
-            "rl_weapons": self._build_weapon_telemetry(self.rl_unit, self.opp_unit),
-            "opp_weapons": self._build_weapon_telemetry(self.opp_unit, self.rl_unit),
-        }
+    def _find_closest_enemy_with_los(self) -> Unit | None:
+        """Find closest non-destroyed opponent with LOS from RL unit."""
+        rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
+        best_opp = None
+        best_dist = float("inf")
+        for opp in self.opp_units:
+            if opp.destroyed:
+                continue
+            dist = hex_distance(rl_x, rl_y, opp.x, opp.y)
+            if dist < best_dist and self.los_table.has_los(rl_x, rl_y, opp.x, opp.y):
+                best_dist = dist
+                best_opp = opp
+        return best_opp
 
-    def _resolve_firing(self) -> tuple[dict, dict]:
-        if self.rl_unit.destroyed or self.opp_unit.destroyed:
-            return {}, {}
+    def _build_firing_report(self) -> dict:
+        """Build firing_report for 1vN, called before resolve_firing."""
+        # Find RL's target (closest with LOS)
+        rl_target = self._find_closest_enemy_with_los()
+        report: dict = {
+            "rl_entity": self._build_entity_firing_state(self.rl_unit),
+            "opp_entities": [self._build_entity_firing_state(o) for o in self.opp_units],
+        }
+        if rl_target is not None:
+            report["rl_weapons"] = self._build_weapon_telemetry(self.rl_unit, rl_target)
+            report["rl_target_entity_id"] = rl_target.entity_id
+        else:
+            report["rl_weapons"] = self._build_weapon_telemetry(self.rl_unit, self.opp_units[0])
+        report["opp_weapons"] = [
+            self._build_weapon_telemetry(o, self.rl_unit) for o in self.opp_units
+        ]
+        # Keep backward-compat keys for 1v1
+        if len(self.opp_units) == 1:
+            report["opp_entity"] = report["opp_entities"][0]
+        return report
+
+    def _resolve_firing(self) -> tuple[dict, list[dict]]:
+        """Resolve firing phase. Returns (rl_firing_result, [opp_firing_results])."""
+        all_alive = not self.rl_unit.destroyed and any(
+            not o.destroyed for o in self.opp_units
+        )
+        if not all_alive:
+            return {}, [{} for _ in self.opp_units]
 
         # Build firing report before firing resolves (movement state still available)
         self._last_firing_report = self._build_firing_report()
 
         # Reset damage tracking for this phase
         self.rl_unit.damage_this_phase = 0
-        self.opp_unit.damage_this_phase = 0
+        for opp in self.opp_units:
+            opp.damage_this_phase = 0
 
-        rl_result = resolve_firing(
-            self.rl_unit, self.opp_unit, self.board, self.los_table, self.rng
-        )
-        opp_result = resolve_firing(
-            self.opp_unit, self.rl_unit, self.board, self.los_table, self.rng
-        )
+        # RL fires at closest enemy with LOS
+        rl_target = self._find_closest_enemy_with_los()
+        if rl_target is not None and not self.rl_unit.destroyed:
+            rl_result = resolve_firing(
+                self.rl_unit, rl_target, self.board, self.los_table, self.rng
+            )
+        else:
+            rl_result = {}
 
-        # AMS heat goes to the DEFENDER (the AMS owner):
-        # rl_result: RL attacked opp -> opp's AMS may have fired -> opp gets heat
-        # opp_result: opp attacked RL -> RL's AMS may have fired -> RL gets heat
-        rl_ams_heat = opp_result.get("defender_ams_heat", 0)
-        opp_ams_heat = rl_result.get("defender_ams_heat", 0)
-        apply_heat(self.rl_unit, rl_result["heat_generated"] + rl_ams_heat)
-        apply_heat(self.opp_unit, opp_result["heat_generated"] + opp_ams_heat)
+        # Each opponent fires at RL
+        opp_results = []
+        rl_ams_heat_total = 0
+        for opp in self.opp_units:
+            if opp.destroyed or self.rl_unit.destroyed:
+                opp_results.append({})
+                continue
+            opp_result = resolve_firing(
+                opp, self.rl_unit, self.board, self.los_table, self.rng
+            )
+            # AMS heat: RL's AMS fires against each opponent's missiles
+            rl_ams_heat_total += opp_result.get("defender_ams_heat", 0)
+            opp_results.append(opp_result)
 
-        # Check 20+ damage PSR triggers (fired units are the targets)
-        for unit in (self.rl_unit, self.opp_unit):
+        # Apply heat
+        # RL gets heat from its own firing + AMS defense against all opponents
+        rl_heat = rl_result.get("heat_generated", 0) + rl_ams_heat_total
+        apply_heat(self.rl_unit, rl_heat)
+
+        # Each opponent gets heat from its own firing + AMS defense (only if targeted)
+        for i, opp in enumerate(self.opp_units):
+            if opp.destroyed:
+                continue
+            opp_heat = opp_results[i].get("heat_generated", 0)
+            # AMS heat from RL's attack goes to the target
+            if rl_target is opp:
+                opp_heat += rl_result.get("defender_ams_heat", 0)
+            apply_heat(opp, opp_heat)
+
+        # Check 20+ damage PSR triggers
+        all_units = [self.rl_unit, *self.opp_units]
+        for unit in all_units:
             if (unit.damage_this_phase >= 20
                     and not unit.prone
                     and not unit.destroyed):
@@ -732,18 +863,21 @@ class Game:
                     (f"{unit.damage_this_phase} damage", mod)
                 )
 
-        # Resolve all pending PSRs (crit-triggered + 20+ damage)
-        for unit in (self.rl_unit, self.opp_unit):
+        # Resolve all pending PSRs
+        for unit in all_units:
             fall_results = self._resolve_pending_psrs(unit)
             if fall_results:
-                result = rl_result if unit is self.rl_unit else opp_result
-                result["damage_falls"] = fall_results
+                if unit is self.rl_unit:
+                    rl_result["damage_falls"] = fall_results
+                else:
+                    idx = self.opp_units.index(unit)
+                    opp_results[idx]["damage_falls"] = fall_results
 
-        return rl_result, opp_result
+        return rl_result, opp_results
 
     def _resolve_heat(self) -> list[dict]:
         events = []
-        for unit in (self.rl_unit, self.opp_unit):
+        for unit in [self.rl_unit, *self.opp_units]:
             water_depth = self.board.water_depth(unit.x, unit.y)
             water_bonus = compute_water_heat_bonus(unit, water_depth)
             dissipate_heat(unit, water_bonus)
@@ -777,11 +911,19 @@ class Game:
                     })
         return events
 
-    def _check_game_end(self) -> bool:
-        rl_dead = self.rl_unit.destroyed
-        opp_dead = self.opp_unit.destroyed
+    def _is_unit_dead(self, unit: Unit) -> bool:
+        """Check if unit is destroyed or prone with both legs gone."""
+        if unit.destroyed:
+            return True
+        if unit.prone and (unit.loc_destroyed[6] or unit.loc_destroyed[7]):
+            return True
+        return False
 
-        if rl_dead and opp_dead:
+    def _check_game_end(self) -> bool:
+        rl_dead = self._is_unit_dead(self.rl_unit)
+        all_opp_dead = all(self._is_unit_dead(o) for o in self.opp_units)
+
+        if rl_dead and all_opp_dead:
             self.terminated = True
             self.game_outcome = "DRAW"
             return True
@@ -789,40 +931,41 @@ class Game:
             self.terminated = True
             self.game_outcome = "LOSS"
             return True
-        elif opp_dead:
+        elif all_opp_dead:
             self.terminated = True
             self.game_outcome = "WIN"
             return True
-
-        if self.rl_unit.prone:
-            if self.rl_unit.loc_destroyed[6] or self.rl_unit.loc_destroyed[7]:
-                self.terminated = True
-                self.game_outcome = "LOSS"
-                return True
-
-        if self.opp_unit.prone:
-            if self.opp_unit.loc_destroyed[6] or self.opp_unit.loc_destroyed[7]:
-                self.terminated = True
-                self.game_outcome = "WIN"
-                return True
 
         return False
 
     def _build_observation(self) -> dict:
         """Build observation dict and cache legal moves."""
-        rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_unit,
+        rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
                                    algorithm=self.move_algorithm,
                                    allow_sprint=self.allow_sprint)
 
-        # Add LOS info to moves
-        ex, ey = self.opp_unit.x, self.opp_unit.y
+        # Add per-enemy and OR'd LOS info to moves
         for m in rl_moves:
-            m["has_los"] = self.los_table.has_los(m["dest_x"], m["dest_y"], ex, ey)
+            dx, dy = m["dest_x"], m["dest_y"]
+            per_enemy = [
+                self.los_table.has_los(dx, dy, o.x, o.y)
+                if (not o.destroyed and o.deployed) else False
+                for o in self.opp_units
+            ]
+            m["has_los"] = any(per_enemy)
+            m["has_los_per_enemy"] = per_enemy
 
-        # LOS from current position
+        # LOS from current position (per-enemy and OR'd)
         rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
-        has_los_current = (self.los_table.has_los(rl_x, rl_y, ex, ey)
-                           if rl_x >= 0 and rl_y >= 0 else False)
+        has_los_current = False
+        has_los_current_per_enemy = [False] * len(self.opp_units)
+        if rl_x >= 0 and rl_y >= 0:
+            for i, o in enumerate(self.opp_units):
+                if not o.destroyed and o.deployed:
+                    has_los_current_per_enemy[i] = self.los_table.has_los(
+                        rl_x, rl_y, o.x, o.y
+                    )
+            has_los_current = any(has_los_current_per_enemy)
 
         # Cache for step()
         self._cached_rl_moves = rl_moves
@@ -837,13 +980,15 @@ class Game:
                 "height": self.board.height,
                 "hexes": self.board_hexes,
             },
-            "units": [self.rl_unit.to_obs_dict(), self.opp_unit.to_obs_dict()],
+            "units": [self.rl_unit.to_obs_dict()] + [o.to_obs_dict() for o in self.opp_units],
             "legal_moves": rl_moves,
             "has_los_current": has_los_current,
+            "has_los_current_per_enemy": has_los_current_per_enemy,
             "rl_moves_first": self.rl_moves_first,
             "prev_round_enemy_x": self.prev_round_enemy_x,
             "prev_round_enemy_y": self.prev_round_enemy_y,
             "prev_round_enemy_facing": self.prev_round_enemy_facing,
+            "prev_round_enemy_id": [o.entity_id for o in self.opp_units],
             "reward": 0.0,
             "terminated": False,
             "truncated": False,
@@ -864,13 +1009,15 @@ class Game:
                 "height": self.board.height,
                 "hexes": self.board_hexes,
             },
-            "units": [self.rl_unit.to_obs_dict(), self.opp_unit.to_obs_dict()],
+            "units": [self.rl_unit.to_obs_dict()] + [o.to_obs_dict() for o in self.opp_units],
             "legal_moves": [],
             "has_los_current": False,
+            "has_los_current_per_enemy": [False] * len(self.opp_units),
             "rl_moves_first": self.rl_moves_first,
             "prev_round_enemy_x": self.prev_round_enemy_x,
             "prev_round_enemy_y": self.prev_round_enemy_y,
             "prev_round_enemy_facing": self.prev_round_enemy_facing,
+            "prev_round_enemy_id": [o.entity_id for o in self.opp_units],
             "reward": 0.0,
             "terminated": self.terminated,
             "truncated": self.truncated,

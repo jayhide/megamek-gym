@@ -1,0 +1,22 @@
+backend: sim
+rl_unit: Trebuchet TBT-5S
+opponent_unit: Hunchback HBK-4G
+board: Map Set 3/16x17 Desert Mountain 2
+max_game_rounds: 25
+action_space_type: hierarchical
+use_cnn: true
+randomize_start: true
+swap_start_sides: true
+deploy_axis: ew
+reward_mode: expected
+
+# Training (high-lr winner settings)
+exp_name: cnn-desert-vs-hunchback-ew
+num_envs: 38
+total_timesteps: 3000000
+num_steps: 128
+hidden_size: 512
+ent_coef: 0.05
+gamma: 0.9
+learning_rate: 0.001
+save_interval: 25

@@ -406,39 +406,73 @@ class RangeAdvantageReward(RewardFunction):
             return 0.0
 
         rl_unit = None
-        enemy_unit = None
+        enemy_units = []
         for u in units:
             if u.get("destroyed", False):
                 continue
             if u["owner"] == self._rl_owner:
                 rl_unit = u
             else:
-                enemy_unit = u
+                enemy_units.append(u)
 
-        if rl_unit is None or enemy_unit is None:
+        if rl_unit is None or not enemy_units:
             return 0.0
 
-        # Skip if either unit is undeployed
-        if rl_unit.get("x", -1) == -1 or enemy_unit.get("x", -1) == -1:
+        # Skip if RL unit is undeployed
+        if rl_unit.get("x", -1) == -1:
             return 0.0
 
         rl_x, rl_y = rl_unit["x"], rl_unit["y"]
 
-        # Use post-movement enemy position if available. This is the enemy's
-        # position after the previous round's movement phase completed, captured
-        # at the start of the firing phase. This avoids the ~50% reward error
-        # that occurs when initiative changes between rounds (the live enemy
-        # position in units[] may reflect an extra move from the current round).
-        pm_ex = curr_obs.get("prev_round_enemy_x", -1)
-        pm_ey = curr_obs.get("prev_round_enemy_y", -1)
-        pm_facing = curr_obs.get("prev_round_enemy_facing", -1)
+        # Find closest alive enemy
+        best_enemy = None
+        best_dist = float("inf")
+        for eu in enemy_units:
+            if eu.get("x", -1) < 0:
+                continue
+            d = hex_distance(rl_x, rl_y, eu["x"], eu["y"])
+            if d < best_dist:
+                best_dist = d
+                best_enemy = eu
+        if best_enemy is None:
+            return 0.0
 
-        if pm_ex >= 0 and pm_ey >= 0:
-            ex, ey = pm_ex, pm_ey
-            enemy_facing = pm_facing if pm_facing >= 0 else enemy_unit.get("facing")
-        else:
-            ex, ey = enemy_unit["x"], enemy_unit["y"]
-            enemy_facing = enemy_unit.get("facing")
+        enemy_unit = best_enemy
+
+        # Use post-movement enemy position if available. These lists are
+        # indexed by opp_units creation order; match by entity_id.
+        pm_ex_list = curr_obs.get("prev_round_enemy_x", [-1])
+        pm_ey_list = curr_obs.get("prev_round_enemy_y", [-1])
+        pm_facing_list = curr_obs.get("prev_round_enemy_facing", [-1])
+        pm_eid_list = curr_obs.get("prev_round_enemy_id", [])
+        # Handle both old scalar and new list formats
+        if not isinstance(pm_ex_list, list):
+            pm_ex_list = [pm_ex_list]
+            pm_ey_list = [pm_ey_list]
+            pm_facing_list = [pm_facing_list]
+
+        ex, ey = enemy_unit["x"], enemy_unit["y"]
+        enemy_facing = enemy_unit.get("facing")
+        target_eid = enemy_unit.get("id")
+
+        # Match by entity_id when available, fall back to first valid entry
+        matched = False
+        if target_eid is not None and pm_eid_list:
+            for i, eid in enumerate(pm_eid_list):
+                if eid == target_eid and i < len(pm_ex_list):
+                    if pm_ex_list[i] >= 0 and pm_ey_list[i] >= 0:
+                        ex, ey = pm_ex_list[i], pm_ey_list[i]
+                        if pm_facing_list[i] >= 0:
+                            enemy_facing = pm_facing_list[i]
+                        matched = True
+                    break
+        if not matched:
+            for i in range(len(pm_ex_list)):
+                if pm_ex_list[i] >= 0 and pm_ey_list[i] >= 0:
+                    ex, ey = pm_ex_list[i], pm_ey_list[i]
+                    if pm_facing_list[i] >= 0:
+                        enemy_facing = pm_facing_list[i]
+                    break
 
         rl_facing = rl_unit.get("facing")
 
@@ -595,16 +629,24 @@ def hit_probability(tn: int) -> float:
 
 
 def _build_damage_lookup(
-    units: list[dict], owner_id: int,
+    units: list[dict], owner_id: int, entity_id: int | None = None,
 ) -> dict[tuple[str, int], list[int]]:
-    """Build {(weapon_name, location): [damage, ...]} for a unit's weapons."""
+    """Build {(weapon_name, location): [damage, ...]} for a unit's weapons.
+
+    When *entity_id* is provided, match by ``u["id"]`` (exact unit).
+    Otherwise fall back to matching by *owner_id* (first unit with that owner).
+    """
     for u in units:
-        if u.get("owner") == owner_id:
-            lookup: dict[tuple[str, int], list[int]] = {}
-            for w in u.get("weapons", []):
-                key = (w.get("name", ""), w.get("location", -1))
-                lookup.setdefault(key, []).append(w.get("damage", 0))
-            return lookup
+        if entity_id is not None:
+            if u.get("id") != entity_id:
+                continue
+        elif u.get("owner") != owner_id:
+            continue
+        lookup: dict[tuple[str, int], list[int]] = {}
+        for w in u.get("weapons", []):
+            key = (w.get("name", ""), w.get("location", -1))
+            lookup.setdefault(key, []).append(w.get("damage", 0))
+        return lookup
     return {}
 
 
@@ -636,16 +678,41 @@ class ExpectedDamageReward(RewardFunction):
 
         units = curr_obs.get("units", [])
 
+        # RL side: single entity, flat weapon list
+        rl_entity = firing_report.get(rl_ek, {})
         rl_expected = self._calc_expected_damage(
             firing_report.get(rl_wk, []),
-            firing_report.get(rl_ek, {}),
+            rl_entity,
             units,
+            entity_id=rl_entity.get("entity_id"),
         )
-        opp_expected = self._calc_expected_damage(
-            firing_report.get(opp_wk, []),
-            firing_report.get(opp_ek, {}),
-            units,
+
+        # Opponent side: detect multi-opponent (list-of-lists) format
+        opp_weapons_raw = firing_report.get(opp_wk, [])
+        opp_entities = (
+            firing_report.get("opp_entities") if opp_ek == "opp_entity" else None
         )
+
+        if (
+            opp_entities is not None
+            and opp_weapons_raw
+            and isinstance(opp_weapons_raw[0], list)
+        ):
+            # 1vN: sum expected damage from each opponent
+            opp_expected = 0.0
+            for i, opp_ent in enumerate(opp_entities):
+                weapons_i = opp_weapons_raw[i] if i < len(opp_weapons_raw) else []
+                opp_expected += self._calc_expected_damage(
+                    weapons_i, opp_ent, units,
+                    entity_id=opp_ent.get("entity_id"),
+                )
+        else:
+            # Flat format (Java backend / 1v1 sim backward-compat)
+            opp_entity = firing_report.get(opp_ek, {})
+            opp_expected = self._calc_expected_damage(
+                opp_weapons_raw, opp_entity, units,
+                entity_id=opp_entity.get("entity_id"),
+            )
 
         return self.scale * (rl_expected - opp_expected) / self.normalizer
 
@@ -664,6 +731,7 @@ class ExpectedDamageReward(RewardFunction):
         fr_weapons: list[dict],
         fr_entity: dict,
         units: list[dict],
+        entity_id: int | None = None,
     ) -> float:
         """Sum P(hit) * damage for all fireable weapons."""
         if not fr_weapons or not fr_entity:
@@ -673,7 +741,7 @@ class ExpectedDamageReward(RewardFunction):
         if entity_owner is None:
             return 0.0
 
-        damage_lookup = _build_damage_lookup(units, entity_owner)
+        damage_lookup = _build_damage_lookup(units, entity_owner, entity_id=entity_id)
         consumed: dict[tuple[str, int], int] = {}
 
         total = 0.0

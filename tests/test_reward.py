@@ -827,6 +827,75 @@ class TestRangeAdvantageReward:
         # Falls back to units[] enemy at (2, 0) → short range → 0.3
         assert reward == pytest.approx(0.3)
 
+    def test_prev_round_enemy_matches_by_entity_id(self):
+        """With 2 enemies, prev_round_enemy must match by entity_id, not index.
+
+        Regression: previously took index 0 assuming it was the closest enemy,
+        but prev_round_enemy lists are in creation order (entity_id 2, 3, ...),
+        not sorted by distance.
+        """
+        r = RangeAdvantageReward()
+        r.reset()
+        r.set_rl_owner(0)
+        # RL at (0,0), enemy_far (id=2) at (10,10), enemy_close (id=3) at (2,0)
+        # Closest alive enemy = id=3 at (2,0)
+        obs = {
+            "terminated": False,
+            "units": [
+                {"id": 1, "owner": 0, "x": 0, "y": 0, "destroyed": False,
+                 "weapons": [_weapon(5, 3, 6, 9)],
+                 "armor": [{"location": "CT", "armor": 20, "armor_max": 30,
+                            "internal": 10, "internal_max": 15,
+                            "rear_armor": 0, "rear_armor_max": 0}]},
+                {"id": 2, "owner": 1, "x": 10, "y": 10, "destroyed": False,
+                 "weapons": [_weapon(5, 3, 6, 9)],
+                 "armor": [{"location": "CT", "armor": 15, "armor_max": 20,
+                            "internal": 8, "internal_max": 10,
+                            "rear_armor": 0, "rear_armor_max": 0}]},
+                {"id": 3, "owner": 1, "x": 2, "y": 0, "destroyed": False,
+                 "weapons": [_weapon(5, 3, 6, 9)],
+                 "armor": [{"location": "CT", "armor": 15, "armor_max": 20,
+                            "internal": 8, "internal_max": 10,
+                            "rear_armor": 0, "rear_armor_max": 0}]},
+            ],
+            # Creation order: id=2 at index 0, id=3 at index 1
+            # The far enemy's prev pos is at index 0, close enemy at index 1
+            "prev_round_enemy_x": [10, 2],
+            "prev_round_enemy_y": [10, 0],
+            "prev_round_enemy_facing": [0, 0],
+            "prev_round_enemy_id": [2, 3],
+        }
+        reward = r.compute({}, obs, False)
+        # Closest enemy is id=3 at (2,0). Should use prev_round_enemy index 1
+        # (where id=3 is), getting pos (2,0). Dist=2 → short range → 0.3
+        assert reward == pytest.approx(0.3)
+
+        # Now test what happens if we swap the prev positions:
+        # If the bug existed (taking index 0), it would use (10,10) instead
+        obs2 = {**obs}
+        obs2["prev_round_enemy_x"] = [8, 2]  # far enemy moved to (8,10)
+        obs2["prev_round_enemy_y"] = [10, 0]
+        reward2 = r.compute({}, obs2, False)
+        # Should still use id=3's prev pos at index 1 → (2,0), dist=2 → 0.3
+        assert reward2 == pytest.approx(0.3)
+
+    def test_prev_round_enemy_falls_back_without_id(self):
+        """Without prev_round_enemy_id, falls back to first valid entry."""
+        r = RangeAdvantageReward()
+        r.reset()
+        r.set_rl_owner(0)
+        obs = _make_range_obs(
+            rl_x=0, rl_y=0, enemy_x=2, enemy_y=0,
+            rl_weapons=[_weapon(5, 3, 6, 9)],
+            enemy_weapons=[_weapon(5, 3, 6, 9)],
+        )
+        obs["prev_round_enemy_x"] = [2]
+        obs["prev_round_enemy_y"] = [0]
+        obs["prev_round_enemy_facing"] = [0]
+        # No prev_round_enemy_id field
+        reward = r.compute({}, obs, False)
+        assert reward == pytest.approx(0.3)
+
 
 # --- Cover value helper ---
 
@@ -1315,4 +1384,112 @@ class TestExpectedDamageReward:
         reward = r.compute({}, obs, False)
         # RL (owner=1) has one weapon, opponent has none → positive reward
         expected = (5 * 21 / 36) / 20.0
+        assert reward == pytest.approx(expected)
+
+    def test_multi_opponent_sums_damage(self):
+        """Two opponents each with a Medium Laser; opp expected = sum of both."""
+        r = self._make_reward()
+        obs = {
+            "units": [
+                {"id": 1, "owner": 0, "weapons": []},
+                {"id": 2, "owner": 1, "weapons": [
+                    {"name": "Medium Laser", "location": 1, "damage": 5, "destroyed": False},
+                ]},
+                {"id": 3, "owner": 1, "weapons": [
+                    {"name": "Large Laser", "location": 2, "damage": 8, "destroyed": False},
+                ]},
+            ],
+            "firing_report": {
+                "rl_entity": {"entity_id": 1, "owner": 0},
+                "opp_entities": [
+                    {"entity_id": 2, "owner": 1},
+                    {"entity_id": 3, "owner": 1},
+                ],
+                "rl_weapons": [],
+                "opp_weapons": [
+                    [{"weapon_name": "Medium Laser", "location": 1,
+                      "can_fire": True, "impossible": False, "to_hit_value": 7}],
+                    [{"weapon_name": "Large Laser", "location": 2,
+                      "can_fire": True, "impossible": False, "to_hit_value": 8}],
+                ],
+            },
+        }
+        reward = r.compute({}, obs, False)
+        opp1_exp = 5 * 21 / 36
+        opp2_exp = 8 * 15 / 36
+        expected = -1.0 * (opp1_exp + opp2_exp) / 20.0
+        assert reward == pytest.approx(expected)
+
+    def test_multi_opponent_one_cannot_fire(self):
+        """One opponent can fire, other cannot; only active opponent counted."""
+        r = self._make_reward()
+        obs = {
+            "units": [
+                {"id": 1, "owner": 0, "weapons": []},
+                {"id": 2, "owner": 1, "weapons": [
+                    {"name": "Medium Laser", "location": 1, "damage": 5, "destroyed": False},
+                ]},
+                {"id": 3, "owner": 1, "weapons": [
+                    {"name": "Large Laser", "location": 2, "damage": 8, "destroyed": False},
+                ]},
+            ],
+            "firing_report": {
+                "rl_entity": {"entity_id": 1, "owner": 0},
+                "opp_entities": [
+                    {"entity_id": 2, "owner": 1},
+                    {"entity_id": 3, "owner": 1},
+                ],
+                "rl_weapons": [],
+                "opp_weapons": [
+                    [{"weapon_name": "Medium Laser", "location": 1,
+                      "can_fire": True, "impossible": False, "to_hit_value": 7}],
+                    [{"weapon_name": "Large Laser", "location": 2,
+                      "can_fire": False, "impossible": False}],
+                ],
+            },
+        }
+        reward = r.compute({}, obs, False)
+        expected = -1.0 * (5 * 21 / 36) / 20.0
+        assert reward == pytest.approx(expected)
+
+    def test_single_opponent_list_format(self):
+        """1v1 using list-of-lists format (Python sim with num_opponents=1)."""
+        r = self._make_reward()
+        obs = {
+            "units": [
+                {"id": 1, "owner": 0, "weapons": []},
+                {"id": 2, "owner": 1, "weapons": [
+                    {"name": "Medium Laser", "location": 1, "damage": 5, "destroyed": False},
+                ]},
+            ],
+            "firing_report": {
+                "rl_entity": {"entity_id": 1, "owner": 0},
+                "opp_entities": [{"entity_id": 2, "owner": 1}],
+                "opp_entity": {"entity_id": 2, "owner": 1},
+                "rl_weapons": [],
+                "opp_weapons": [
+                    [{"weapon_name": "Medium Laser", "location": 1,
+                      "can_fire": True, "impossible": False, "to_hit_value": 7}],
+                ],
+            },
+        }
+        reward = r.compute({}, obs, False)
+        expected = -1.0 * (5 * 21 / 36) / 20.0
+        assert reward == pytest.approx(expected)
+
+    def test_flat_format_still_works(self):
+        """Java backend flat format (no opp_entities key) still works."""
+        r = self._make_reward()
+        obs = _make_fr_obs(
+            opp_weapons_fr=[
+                {"weapon_name": "Medium Laser", "location": 1,
+                 "can_fire": True, "impossible": False, "to_hit_value": 7},
+            ],
+            opp_unit_weapons=[
+                {"name": "Medium Laser", "location": 1, "damage": 5,
+                 "destroyed": False},
+            ],
+        )
+        reward = r.compute({}, obs, False)
+        expected = -1.0 * (5 * 21 / 36) / 20.0
         assert reward == pytest.approx(expected)

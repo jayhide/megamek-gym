@@ -66,11 +66,21 @@ class MegaMekSimEnv(gymnasium.Env):
             # Load board from .board file or embedded data
             board = self._load_board(config)
 
+            # opponent_unit is normalized to list by config.__post_init__
+            opp_units = config.opponent_unit
+            opp_coords = config.opponent_fixed_coords
+            # Default start positions for each opponent
+            default_starts = [(1, 15), (1, 13), (1, 11), (1, 9)]
+            opp_starts = []
+            for i in range(len(opp_units)):
+                coord = opp_coords[i] if i < len(opp_coords) else None
+                opp_starts.append(coord or default_starts[i % len(default_starts)])
+
             self._game = Game(
                 rl_unit_name=config.rl_unit,
-                opponent_unit_name=config.opponent_unit,
+                opponent_unit_names=opp_units,
                 rl_start=config.rl_fixed_coords or (14, 1),
-                opp_start=config.opponent_fixed_coords or (1, 15),
+                opp_starts=opp_starts,
                 max_rounds=config.max_game_rounds,
                 board=board,
                 allow_sprint=config.allow_sprint,
@@ -84,29 +94,43 @@ class MegaMekSimEnv(gymnasium.Env):
 
             self._game = Game(
                 rl_unit_name=rl_unit,
-                opponent_unit_name=opponent_unit,
+                opponent_unit_names=opponent_unit,
                 rl_start=rl_fixed_coords,
-                opp_start=opponent_fixed_coords,
+                opp_starts=opponent_fixed_coords,
                 max_rounds=max_game_rounds,
             )
 
         # Random deployment settings
         self._randomize_start = config.randomize_start if config is not None else False
         self._swap_start_sides = config.swap_start_sides if config is not None else False
+        self._deploy_axis = config.deploy_axis if config is not None else "ns"
         self._deploy_rng = _random.Random()
         if self._randomize_start:
             from megamek_gym.sim.board import Terrain
             board = self._game.board
-            zone_depth = max(2, self.board_height // 6)
-            self._north_zone = [
-                (x, y) for x in range(self.board_width) for y in range(zone_depth)
-                if board.get(x, y).terrain != Terrain.WATER
-            ]
-            self._south_zone = [
-                (x, y) for x in range(self.board_width)
-                for y in range(self.board_height - zone_depth, self.board_height)
-                if board.get(x, y).terrain != Terrain.WATER
-            ]
+            if self._deploy_axis == "ew":
+                zone_depth = max(2, self.board_width // 6)
+                self._zone_a = [
+                    (x, y) for x in range(zone_depth)
+                    for y in range(self.board_height)
+                    if board.get(x, y).terrain != Terrain.WATER
+                ]
+                self._zone_b = [
+                    (x, y) for x in range(self.board_width - zone_depth, self.board_width)
+                    for y in range(self.board_height)
+                    if board.get(x, y).terrain != Terrain.WATER
+                ]
+            else:
+                zone_depth = max(2, self.board_height // 6)
+                self._zone_a = [
+                    (x, y) for x in range(self.board_width) for y in range(zone_depth)
+                    if board.get(x, y).terrain != Terrain.WATER
+                ]
+                self._zone_b = [
+                    (x, y) for x in range(self.board_width)
+                    for y in range(self.board_height - zone_depth, self.board_height)
+                    if board.get(x, y).terrain != Terrain.WATER
+                ]
 
         # Spatial CNN mode
         self._use_cnn = config.use_cnn if config is not None else False
@@ -183,13 +207,15 @@ class MegaMekSimEnv(gymnasium.Env):
         rl_start = None
         opp_start = None
         if self._randomize_start:
-            north, south = self._north_zone, self._south_zone
+            zone_rl, zone_opp = self._zone_a, self._zone_b
             if self._swap_start_sides and self._deploy_rng.random() < 0.5:
-                north, south = south, north
-            rl_start = self._deploy_rng.choice(north)
-            opp_start = self._deploy_rng.choice(south)
+                zone_rl, zone_opp = zone_opp, zone_rl
+            rl_start = self._deploy_rng.choice(zone_rl)
+            # Pick distinct positions for each opponent
+            n_opp = len(self._game.opp_units)
+            opp_start = self._deploy_rng.sample(zone_opp, min(n_opp, len(zone_opp)))
 
-        obs_dict = self._game.reset(seed=seed, rl_start=rl_start, opp_start=opp_start)
+        obs_dict = self._game.reset(seed=seed, rl_start=rl_start, opp_starts=opp_start)
         self._last_raw_obs = obs_dict
 
         self._rl_owner = identify_rl_owner(

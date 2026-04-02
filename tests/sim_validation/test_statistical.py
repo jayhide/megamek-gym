@@ -48,9 +48,9 @@ def _run_single_sim_game(args: tuple) -> GameStats:
     game_seed, max_rounds = args
     game = Game(
         rl_unit_name="Trebuchet TBT-5S",
-        opponent_unit_name="Trebuchet TBT-5S",
+        opponent_unit_names="Trebuchet TBT-5S",
         rl_start=(14, 1),
-        opp_start=(1, 15),
+        opp_starts=(1, 15),
         max_rounds=max_rounds,
     )
     obs = game.reset(seed=game_seed)

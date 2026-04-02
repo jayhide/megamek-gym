@@ -25,7 +25,8 @@ class MegaMekConfig:
     backend: str = "sim"              # "java" or "sim"
     megamek_dir: str = "../megamek"
     rl_unit: str = "Commando COM-2D"
-    opponent_unit: str = "Commando COM-2D"
+    opponent_unit: str | list[str] = "Commando COM-2D"
+    num_opponents: int = 1
     board: str = "Map Set 6/16x17 BattleForce 2"
     board_width: int | None = None
     board_height: int | None = None
@@ -39,7 +40,7 @@ class MegaMekConfig:
     paranoid_autosave: bool = False
     save_budget_mb: int = 1000
     rl_starting_pos: int = 2
-    opponent_starting_pos: int = 6
+    opponent_starting_pos: int | list[int] = 6
     rl_deployment: bool = False
     firing_strategy: str = "princess"
     step_timeout_seconds: int = 30
@@ -51,7 +52,7 @@ class MegaMekConfig:
     auto_wake_pilot: bool = True
     force_unconscious_on_turn: int = 0
     rl_fixed_coords: tuple[int, int] | None = None
-    opponent_fixed_coords: tuple[int, int] | None = None
+    opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None
     enable_game_reports: bool = False
     validate_caches: bool = False
     # Training hyperparameters (used by train_ppo.py)
@@ -81,7 +82,8 @@ class MegaMekConfig:
     use_cnn: bool = True               # enable multi-channel CNN board encoding (recommended)
     cnn_embed_dim: int = 64            # CNN spatial embedding output dimension
     randomize_start: bool = False      # randomize deployment hex within starting zone each game
-    swap_start_sides: bool = False     # randomly swap which side (N/S) RL and opponent start on
+    swap_start_sides: bool = False     # randomly swap which side RL and opponent start on
+    deploy_axis: str = "ns"             # "ns" (north/south) or "ew" (east/west) deployment zones
     reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
     draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty)
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
@@ -90,8 +92,48 @@ class MegaMekConfig:
         # YAML deserializes [x, y] as list; convert to tuple
         if isinstance(self.rl_fixed_coords, list):
             self.rl_fixed_coords = tuple(self.rl_fixed_coords)
-        if isinstance(self.opponent_fixed_coords, list):
-            self.opponent_fixed_coords = tuple(self.opponent_fixed_coords)
+
+        # Normalize opponent_unit to list
+        if isinstance(self.opponent_unit, str):
+            self.opponent_unit = [self.opponent_unit] * self.num_opponents
+        if len(self.opponent_unit) != self.num_opponents:
+            raise ValueError(
+                f"opponent_unit has {len(self.opponent_unit)} entries "
+                f"but num_opponents={self.num_opponents}"
+            )
+
+        # Normalize opponent_starting_pos to list
+        if isinstance(self.opponent_starting_pos, int):
+            self.opponent_starting_pos = [self.opponent_starting_pos] * self.num_opponents
+        if len(self.opponent_starting_pos) != self.num_opponents:
+            raise ValueError(
+                f"opponent_starting_pos has {len(self.opponent_starting_pos)} entries "
+                f"but num_opponents={self.num_opponents}"
+            )
+
+        # Normalize opponent_fixed_coords to list of tuples/None
+        if self.opponent_fixed_coords is None:
+            self.opponent_fixed_coords = [None] * self.num_opponents
+        elif isinstance(self.opponent_fixed_coords, tuple):
+            # Single tuple: replicate for all opponents (backward compat)
+            self.opponent_fixed_coords = [self.opponent_fixed_coords] * self.num_opponents
+        elif (isinstance(self.opponent_fixed_coords, list)
+              and len(self.opponent_fixed_coords) == 2
+              and all(isinstance(c, (int, float)) for c in self.opponent_fixed_coords)):
+            # Flat [x, y] list (YAML deserializes tuples as lists)
+            coord = tuple(self.opponent_fixed_coords)
+            self.opponent_fixed_coords = [coord] * self.num_opponents
+        else:
+            # List of coords/None from YAML
+            self.opponent_fixed_coords = [
+                tuple(c) if isinstance(c, list) else c
+                for c in self.opponent_fixed_coords
+            ]
+        if len(self.opponent_fixed_coords) != self.num_opponents:
+            raise ValueError(
+                f"opponent_fixed_coords has {len(self.opponent_fixed_coords)} entries "
+                f"but num_opponents={self.num_opponents}"
+            )
         if self.backend == "sim" and self.action_space_type != "hierarchical":
             raise ValueError("backend='sim' requires action_space_type='hierarchical'")
         if self.use_cnn and self.action_space_type != "hierarchical":

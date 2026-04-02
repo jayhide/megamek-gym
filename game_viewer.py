@@ -701,36 +701,42 @@ def _build_sim_snapshots(game, board_dict: dict) -> list:
     # Get round-1 starting positions from the first round's movement entries
     r0 = round_log[0]
     rl_move_r0 = r0["rl_movement"]
-    opp_move_r0 = r0["opp_movement"]
+    opp_moves_r0 = r0["opp_movements"]  # list (one per opponent)
 
     rl_start_pos = rl_move_r0["from_pos"] if rl_move_r0 else (game.rl_unit.x, game.rl_unit.y)
-    opp_start_pos = opp_move_r0["from_pos"] if opp_move_r0 else (game.opp_unit.x, game.opp_unit.y)
-    rl_start_facing = rl_move_r0.get("from_facing", rl_move_r0["facing"]) if rl_move_r0 else game.rl_unit.facing
-    opp_start_facing = opp_move_r0.get("from_facing", opp_move_r0["facing"]) if opp_move_r0 else game.opp_unit.facing
 
-    # For round 1, compute initial facing from starting positions (toward opponent)
+    opp_start_positions = []
+    for j, opp in enumerate(game.opp_units):
+        m = opp_moves_r0[j] if opp_moves_r0 and j < len(opp_moves_r0) else None
+        opp_start_positions.append(m["from_pos"] if m else (opp.x, opp.y))
+
+    # For round 1, compute initial facing from starting positions (toward first opponent / RL)
     from megamek_gym.reward import hex_bearing
-    rl_start_facing = round(hex_bearing(*rl_start_pos, *opp_start_pos) / 60) % 6
-    opp_start_facing = round(hex_bearing(*opp_start_pos, *rl_start_pos) / 60) % 6
+    rl_start_facing = round(hex_bearing(*rl_start_pos, *opp_start_positions[0]) / 60) % 6
 
     initial_states = [
         _make_fresh_unit_dict(game.rl_unit.template, 0, game.rl_unit.entity_id,
                               rl_start_pos[0], rl_start_pos[1], rl_start_facing),
-        _make_fresh_unit_dict(game.opp_unit.template, 1, game.opp_unit.entity_id,
-                              opp_start_pos[0], opp_start_pos[1], opp_start_facing),
     ]
+    for j, opp in enumerate(game.opp_units):
+        opp_facing = round(hex_bearing(*opp_start_positions[j], *rl_start_pos) / 60) % 6
+        initial_states.append(
+            _make_fresh_unit_dict(opp.template, 1, opp.entity_id,
+                                  opp_start_positions[j][0], opp_start_positions[j][1], opp_facing),
+        )
 
     for i, entry in enumerate(round_log):
         game_round = entry["round"]
         rl_move = entry["rl_movement"]
-        opp_move = entry["opp_movement"]
+        opp_moves = entry["opp_movements"]  # list (one per opponent)
+        all_moves = [rl_move] + (opp_moves or [None] * len(game.opp_units))
 
         # Previous round's unit_states (post-firing = pre-movement of current)
         prev_states = round_log[i - 1]["unit_states"] if i > 0 else initial_states
 
         # --- TURN_START snapshot ---
         turn_start_units = []
-        for idx_u, move in enumerate([rl_move, opp_move]):
+        for idx_u, move in enumerate(all_moves):
             u = copy.deepcopy(prev_states[idx_u])
             # Override position with from_pos if available
             if move and move.get("from_pos"):
@@ -752,8 +758,9 @@ def _build_sim_snapshots(game, board_dict: dict) -> list:
         # --- AFTER_FIRST snapshot ---
         first_mover_is_rl = entry["rl_moves_first"]
         after_first_units = []
-        for idx_u, move in enumerate([rl_move, opp_move]):
+        for idx_u, move in enumerate(all_moves):
             u = copy.deepcopy(prev_states[idx_u])
+            # idx_u == 0 is RL, idx_u >= 1 are opponents
             is_first = (idx_u == 0) == first_mover_is_rl
 
             if is_first and move:
@@ -853,11 +860,11 @@ def _json_default(obj):
 def _save_sim_log(save_path, game, step_log, outcome, game_rounds, elapsed, args):
     """Write sim game data to a JSON file for post-game review."""
     rl = game.rl_unit
-    opp = game.opp_unit
+    opp_labels = [f"{o.template.chassis} {o.template.model}" for o in game.opp_units]
     data = {
         "metadata": {
             "rl_unit": f"{rl.template.chassis} {rl.template.model}",
-            "opponent_unit": f"{opp.template.chassis} {opp.template.model}",
+            "opponent_unit": opp_labels if len(opp_labels) > 1 else opp_labels[0],
             "outcome": outcome,
             "game_rounds": game_rounds,
             "elapsed_seconds": round(elapsed, 2),
@@ -986,7 +993,7 @@ def main():
     if args.sim:
         from transcript import build_sim_transcript
         rl_label = f"{game.rl_unit.template.chassis} {game.rl_unit.template.model}"
-        opp_label = f"{game.opp_unit.template.chassis} {game.opp_unit.template.model}"
+        opp_label = f"{game.opp_units[0].template.chassis} {game.opp_units[0].template.model}"
         round_data = build_sim_transcript(game.round_log, step_log, rl_label, opp_label)
 
         # Derive end condition from game state
@@ -996,7 +1003,7 @@ def main():
         elif outcome == "LOSS":
             end_condition = "mech destroyed"
         elif outcome == "DRAW":
-            if game.rl_unit.destroyed and game.opp_unit.destroyed:
+            if game.rl_unit.destroyed and all(o.destroyed for o in game.opp_units):
                 end_condition = "mutual destruction"
             else:
                 end_condition = f"round limit ({game.max_rounds})"

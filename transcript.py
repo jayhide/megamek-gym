@@ -1228,26 +1228,33 @@ def build_sim_transcript(round_log: list[dict], step_log: list[dict],
         }
 
         rl_move = _sim_movement(entry["rl_movement"], "RLBot")
-        opp_move = _sim_movement(entry["opp_movement"], "Princess")
+        opp_movements = entry["opp_movements"]  # list (one per opponent)
+        opp_move_entries = []
+        if opp_movements:
+            for om in opp_movements:
+                m = _sim_movement(om, "Princess")
+                if m:
+                    opp_move_entries.append(m)
 
         if entry["rl_moves_first"]:
             first_movement = [rl_move] if rl_move else []
-            second_movement = [opp_move] if opp_move else []
+            second_movement = opp_move_entries
         else:
-            first_movement = [opp_move] if opp_move else []
+            first_movement = opp_move_entries
             second_movement = [rl_move] if rl_move else []
 
         # Combat
-        combat = (
-            _sim_combat(entry["rl_firing"], rl_name, opp_name)
-            + _sim_combat(entry["opp_firing"], opp_name, rl_name)
-        )
+        opp_firings = entry["opp_firings"]  # list (one per opponent)
+        combat = _sim_combat(entry["rl_firing"], rl_name, opp_name)
+        if opp_firings:
+            for of in opp_firings:
+                combat += _sim_combat(of, opp_name, rl_name)
 
         # Damage
-        damage = (
-            _sim_damage(entry["rl_firing"], opp_name)
-            + _sim_damage(entry["opp_firing"], rl_name)
-        )
+        damage = _sim_damage(entry["rl_firing"], opp_name)
+        if opp_firings:
+            for of in opp_firings:
+                damage += _sim_damage(of, rl_name)
 
         # Unit status after this round
         bot_tags = ["RLBot", "Princess"]

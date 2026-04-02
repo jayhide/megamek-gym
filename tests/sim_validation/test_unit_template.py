@@ -54,9 +54,9 @@ def validate_initial_facing(
     # Run sim game to get its initial facings
     game = Game(
         rl_unit_name=template_name,
-        opponent_unit_name=template_name,
+        opponent_unit_names=template_name,
         rl_start=rl_start,
-        opp_start=opp_start,
+        opp_starts=opp_start,
     )
     game.reset()
 

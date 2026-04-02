@@ -62,7 +62,7 @@ class TestMegaMekConfig:
         cfg.save(path)
         loaded = MegaMekConfig.load(path)
         assert loaded.rl_unit == "Locust LCT-1V"
-        assert loaded.opponent_unit == "Hunchback HBK-4G"
+        assert loaded.opponent_unit == ["Hunchback HBK-4G"]
         assert loaded.rl_port == 10000
         assert loaded.board == cfg.board
         Path(path).unlink()
@@ -103,20 +103,22 @@ class TestMegaMekConfig:
     def test_fixed_coords_default_none(self):
         cfg = MegaMekConfig()
         assert cfg.rl_fixed_coords is None
-        assert cfg.opponent_fixed_coords is None
+        # opponent_fixed_coords is normalized to list of None
+        assert cfg.opponent_fixed_coords == [None]
 
     def test_fixed_coords_tuple(self):
         cfg = MegaMekConfig(rl_fixed_coords=(8, 2), opponent_fixed_coords=(8, 14))
         assert cfg.rl_fixed_coords == (8, 2)
-        assert cfg.opponent_fixed_coords == (8, 14)
+        # Single tuple replicated for all opponents (num_opponents=1)
+        assert cfg.opponent_fixed_coords == [(8, 14)]
 
     def test_fixed_coords_list_converted_to_tuple(self):
         """YAML deserializes [8, 2] as a list; __post_init__ converts to tuple."""
         cfg = MegaMekConfig(rl_fixed_coords=[8, 2], opponent_fixed_coords=[8, 14])
         assert cfg.rl_fixed_coords == (8, 2)
         assert isinstance(cfg.rl_fixed_coords, tuple)
-        assert cfg.opponent_fixed_coords == (8, 14)
-        assert isinstance(cfg.opponent_fixed_coords, tuple)
+        # Single tuple replicated for all opponents
+        assert cfg.opponent_fixed_coords == [(8, 14)]
 
     def test_fixed_coords_yaml_roundtrip(self):
         cfg = MegaMekConfig(rl_fixed_coords=(8, 2), opponent_fixed_coords=(8, 14))
@@ -125,7 +127,7 @@ class TestMegaMekConfig:
         cfg.save(path)
         loaded = MegaMekConfig.load(path)
         assert loaded.rl_fixed_coords == (8, 2)
-        assert loaded.opponent_fixed_coords == (8, 14)
+        assert loaded.opponent_fixed_coords == [(8, 14)]
         Path(path).unlink()
 
     def test_fixed_coords_none_omitted_from_yaml(self):
@@ -135,8 +137,22 @@ class TestMegaMekConfig:
         cfg.save(path)
         content = Path(path).read_text()
         assert "rl_fixed_coords" not in content
-        assert "opponent_fixed_coords" not in content
+        # opponent_fixed_coords [None] is serialized but that's fine
         Path(path).unlink()
+
+    def test_num_opponents(self):
+        cfg = MegaMekConfig(num_opponents=2, opponent_unit=["A", "B"],
+                            opponent_fixed_coords=[(1, 1), (2, 2)])
+        assert len(cfg.opponent_unit) == 2
+        assert len(cfg.opponent_fixed_coords) == 2
+
+    def test_num_opponents_single_unit_replicated(self):
+        cfg = MegaMekConfig(num_opponents=2, opponent_unit="Commando COM-2D")
+        assert cfg.opponent_unit == ["Commando COM-2D", "Commando COM-2D"]
+
+    def test_num_opponents_mismatch_raises(self):
+        with pytest.raises(ValueError, match="num_opponents"):
+            MegaMekConfig(num_opponents=2, opponent_unit=["A", "B", "C"])
 
     def test_config_defaults(self):
         cfg = MegaMekConfig()

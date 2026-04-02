@@ -10,6 +10,7 @@ from megamek_gym.observation import (
     DEST_FEATURES,
     FACING_FEATURES,
     GLOBAL_FEATURES,
+    MAX_OPPONENTS,
     MOVE_FEATURES,
     OBS_SIZE,
     TACTICAL_FEATURES,
@@ -211,14 +212,14 @@ class TestFlattenObservation:
     def test_rl_moves_first_false(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        global_offset = BOARD_SIZE + 2 * UNIT_FEATURES
+        global_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
         assert flat[global_offset] == 0.0
 
     def test_rl_moves_first_true(self):
         obs = _make_obs()
         obs["rl_moves_first"] = True
         flat = flatten_observation(obs, rl_owner_id=0)
-        global_offset = BOARD_SIZE + 2 * UNIT_FEATURES
+        global_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
         assert flat[global_offset] == 1.0
 
     def test_terminal_empty_obs(self):
@@ -258,7 +259,7 @@ class TestMoveFeatures:
 
     def test_obs_size_with_moves(self):
         size = compute_obs_size(16, 17, max_legal_moves=1000)
-        assert size == BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + 1000 * MOVE_FEATURES
+        assert size == BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + 1000 * MOVE_FEATURES
 
     def test_backward_compat_no_moves(self):
         """Without max_legal_moves, obs size is unchanged."""
@@ -272,7 +273,7 @@ class TestMoveFeatures:
 
     def test_kinematic_feature_values(self):
         flat = self._flat_with_moves()
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
 
         # Move 0: dest_x=5, dest_y=6, facing=2, mp_used=1
         assert flat[move_offset] == pytest.approx(5 / 16)
@@ -290,7 +291,7 @@ class TestMoveFeatures:
     def test_padding_zeros(self):
         """Unused move slots should be all zeros."""
         flat = self._flat_with_moves()
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Moves 2..9 should be zeros (only 2 legal moves)
         pad_start = move_offset + 2 * MOVE_FEATURES
         pad_end = move_offset + self.MAX_MOVES * MOVE_FEATURES
@@ -305,7 +306,7 @@ class TestMoveFeatures:
             legal_moves=[],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         move_end = move_offset + self.MAX_MOVES * MOVE_FEATURES
         np.testing.assert_array_equal(flat[move_offset:move_end], 0.0)
 
@@ -320,7 +321,7 @@ class TestMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         assert flat[move_offset] == pytest.approx(3 / 16)
         assert flat[move_offset + 1] == pytest.approx(4 / 17)
         assert flat[move_offset + 2] == pytest.approx(0 / 5.0)
@@ -353,7 +354,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         expected_dist = hex_distance(5, 6, 10, 12)
         max_dim = 16 + 17
         assert flat[move_offset + 4] == pytest.approx(expected_dist / max_dim)
@@ -372,7 +373,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         dist = hex_distance(5, 6, 7, 7)
         raw_rq = range_quality(
             obs["units"][0], dist,
@@ -394,7 +395,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         dist = hex_distance(5, 6, 7, 7)
         raw_rq = range_quality(
             obs["units"][1], dist,
@@ -416,7 +417,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Move 0 dest (5,6) is Light Woods → cover_value=1.0, normalized /2.0 = 0.5
         assert flat[move_offset + 7] == pytest.approx(0.5)
         # Move 1 dest (6,7) has no terrain → 0.0
@@ -435,7 +436,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Move 0 dest (5,6) elev=3, enemy (10,12) elev=1 → diff=2, /10 = 0.2
         assert flat[move_offset + 8] == pytest.approx(0.2)
 
@@ -447,7 +448,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Move 0 has_los=True → 1.0
         assert flat[move_offset + 9] == pytest.approx(1.0)
         # Move 1 has_los=False → 0.0
@@ -466,7 +467,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         assert flat[move_offset + 9] == pytest.approx(0.0)
 
     def test_tactical_features_no_enemy(self):
@@ -478,7 +479,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # All 6 tactical features should be 0.0 (dist, range_quality, enemy_range_quality, cover, elev_diff, has_los)
         for feat_idx in range(4, 10):
             assert flat[move_offset + feat_idx] == 0.0
@@ -491,7 +492,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Slots 2..9 should be all zeros
         pad_start = move_offset + 2 * MOVE_FEATURES
         pad_end = move_offset + self.MAX_MOVES * MOVE_FEATURES
@@ -521,7 +522,7 @@ class TestFeatureBounds:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         dist_feat = flat[move_offset + 4]
         assert 0.0 < dist_feat <= 1.0, f"dist_to_enemy={dist_feat} exceeds [0, 1]"
 
@@ -535,7 +536,7 @@ class TestFeatureBounds:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         rl_rq = flat[move_offset + 5]
         enemy_rq = flat[move_offset + 6]
         assert 0.0 <= rl_rq <= 1.0, f"rl_range_quality={rl_rq} out of [0, 1]"
@@ -556,7 +557,7 @@ class TestFeatureBounds:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         rl_rq = flat[move_offset + 5]
         # Raw rq is [-0.5, -0.25] (arc penalty on rear weapons), normalized to [0.0, ~0.17]
         assert 0.0 <= rl_rq <= 0.2, f"out-of-range rq should be near 0, got {rl_rq}"
@@ -697,7 +698,7 @@ class TestHierarchicalObservation:
     def test_obs_size(self):
         """compute_obs_size_hierarchical returns correct size."""
         size = compute_obs_size_hierarchical(16, 17, self.MAX_DEST)
-        expected = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + \
+        expected = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + \
             self.MAX_DEST * DEST_FEATURES + self.MAX_DEST * 6 * FACING_FEATURES
         assert size == expected
 
@@ -720,7 +721,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        base_size = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        base_size = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         np.testing.assert_array_equal(hier[:base_size], flat[:base_size])
 
     def test_dest_feature_values(self):
@@ -730,7 +731,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        base = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
 
         # Dest 0: stand-still at (5,7), mp_used=0
         d0 = hier[base:base + DEST_FEATURES]
@@ -757,7 +758,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        base = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Slots 3..MAX_DEST-1 should be zero
         unused_start = base + 3 * DEST_FEATURES
         unused_end = base + self.MAX_DEST * DEST_FEATURES
@@ -770,7 +771,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        facing_offset = (BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
                          + self.MAX_DEST * DEST_FEATURES)
 
         # Dest 0 (stand-still at (5,7) facing 2): only facing 2 should be filled
@@ -800,7 +801,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        facing_offset = (BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
                          + self.MAX_DEST * DEST_FEATURES)
         # Destinations 3..MAX_DEST-1 should have all-zero facing features
         unused_start = facing_offset + 3 * 6 * FACING_FEATURES
@@ -814,7 +815,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        base = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         assert np.all(hier[base:] == 0.0)
 
     def test_facing_head_receives_correct_dest_features(self):
@@ -884,7 +885,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        base = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
 
         # All 3 destinations should have enemy_range_quality at index 7
         # (enemy is at (10,12) facing 4 — values depend on distance but should be set)
@@ -900,7 +901,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        base = BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         facing_offset = base + self.MAX_DEST * DEST_FEATURES
 
         for dest_idx in range(3):
@@ -926,7 +927,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        facing_offset = (BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
                          + self.MAX_DEST * DEST_FEATURES)
 
         assert FACING_FEATURES == 2
@@ -950,7 +951,7 @@ class TestHierarchicalObservation:
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
             legal_moves=obs["legal_moves"],
         )
-        facing_offset = (BOARD_SIZE + 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
                          + self.MAX_DEST * DEST_FEATURES)
 
         # Dest 0: stand-still at (5,7), enemy at (10,12)
@@ -1070,45 +1071,45 @@ class TestSpatialObservation:
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # RL unit at (5, 7) — ch 3
-        assert board[3, 7, 5] == pytest.approx(1.0)
-        assert board[3].sum() == pytest.approx(1.0)  # only one nonzero
-        # Enemy at (10, 12) — ch 4
-        assert board[4, 12, 10] == pytest.approx(1.0)
-        assert board[4].sum() == pytest.approx(1.0)
+        # RL unit at (5, 7) — ch 5
+        assert board[5, 7, 5] == pytest.approx(1.0)
+        assert board[5].sum() == pytest.approx(1.0)  # only one nonzero
+        # Enemy at (10, 12) — ch 7 (enemy_1 location)
+        assert board[7, 12, 10] == pytest.approx(1.0)
+        assert board[7].sum() == pytest.approx(1.0)
 
     def test_board_channel_enemy_facing(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS, _hex_neighbor
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Enemy at (10, 12) facing 4 — ch 6 should have 1.0 at unit hex
-        assert board[6, 12, 10] == pytest.approx(1.0)
+        # Enemy at (10, 12) facing 4 — ch 8 (enemy_1 facing) should have 1.0 at unit hex
+        assert board[8, 12, 10] == pytest.approx(1.0)
         # 0.5 at front-arc neighbor hexes (facing dirs 3, 4, 5)
         for d in [3, 4, 5]:
             nx, ny = _hex_neighbor(10, 12, d)
             if 0 <= nx < 16 and 0 <= ny < 17:
-                assert board[6, ny, nx] == pytest.approx(0.5), f"dir {d} neighbor ({nx},{ny})"
+                assert board[8, ny, nx] == pytest.approx(0.5), f"dir {d} neighbor ({nx},{ny})"
 
     def test_board_channel_reachable(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Two legal moves: (5,6) and (6,7)
-        assert board[7, 6, 5] == pytest.approx(1.0)
-        assert board[7, 7, 6] == pytest.approx(1.0)
-        assert board[7].sum() == pytest.approx(2.0)
+        # Two legal moves: (5,6) and (6,7) — ch 11 (reachable mask)
+        assert board[11, 6, 5] == pytest.approx(1.0)
+        assert board[11, 7, 6] == pytest.approx(1.0)
+        assert board[11].sum() == pytest.approx(2.0)
 
     def test_board_channel_mp_used(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Move to (5,6) with mp_used=1
-        assert board[8, 6, 5] == pytest.approx(1.0 / 20.0)
+        # Move to (5,6) with mp_used=1 — ch 12
+        assert board[12, 6, 5] == pytest.approx(1.0 / 20.0)
         # Move to (6,7) with mp_used=2
-        assert board[8, 7, 6] == pytest.approx(2.0 / 20.0)
+        assert board[12, 7, 6] == pytest.approx(2.0 / 20.0)
 
 
 class TestSpatialMasks:
@@ -1155,3 +1156,209 @@ class TestSpatialMasks:
         dest_mask, facing_mask = compute_spatial_masks([], walk_mp=6)
         assert dest_mask.sum() == 0
         assert facing_mask.sum() == 0
+
+
+# --- Multi-enemy observation tests ---
+
+def _make_1v2_obs(
+    rl_x=5, rl_y=7,
+    enemy1_x=10, enemy1_y=7, enemy1_id=2,
+    enemy2_x=1, enemy2_y=1, enemy2_id=3,
+    has_los_per_enemy_move0=None,
+    has_los_per_enemy_move1=None,
+):
+    """Build a 1v2 observation with per-enemy LOS data."""
+    hexes = [{"x": x, "y": y, "elevation": 0}
+             for x in range(16) for y in range(17)]
+    # Default: enemy1 has LOS, enemy2 doesn't
+    if has_los_per_enemy_move0 is None:
+        has_los_per_enemy_move0 = [True, False]
+    if has_los_per_enemy_move1 is None:
+        has_los_per_enemy_move1 = [False, True]
+    moves = [
+        {"index": 0, "dest_x": 6, "dest_y": 7, "facing": 2, "mp_used": 1,
+         "jumping": False, "prone": False,
+         "has_los": any(has_los_per_enemy_move0),
+         "has_los_per_enemy": has_los_per_enemy_move0},
+        {"index": 1, "dest_x": 6, "dest_y": 7, "facing": 3, "mp_used": 1,
+         "jumping": False, "prone": False,
+         "has_los": any(has_los_per_enemy_move1),
+         "has_los_per_enemy": has_los_per_enemy_move1},
+        {"index": 2, "dest_x": 7, "dest_y": 8, "facing": 1, "mp_used": 2,
+         "jumping": False, "prone": False,
+         "has_los": True,
+         "has_los_per_enemy": [True, True]},
+    ]
+    return {
+        "type": "observation",
+        "round": 1,
+        "phase": "MOVEMENT",
+        "active_entity_id": 1,
+        "reward": 0.0,
+        "terminated": False,
+        "truncated": False,
+        "board": {"width": 16, "height": 17, "hexes": hexes},
+        "units": [
+            _make_unit(0, unit_id=1, x=rl_x, y=rl_y),
+            _make_unit(1, unit_id=enemy1_id, x=enemy1_x, y=enemy1_y, facing=4),
+            _make_unit(1, unit_id=enemy2_id, x=enemy2_x, y=enemy2_y, facing=0),
+        ],
+        "has_los_current": True,
+        "has_los_current_per_enemy": [True, False],
+        "rl_moves_first": True,
+        "prev_round_enemy_x": [enemy1_x, enemy2_x],
+        "prev_round_enemy_y": [enemy1_y, enemy2_y],
+        "prev_round_enemy_facing": [4, 0],
+        "prev_round_enemy_id": [enemy1_id, enemy2_id],
+        "legal_moves": moves,
+    }
+
+
+class TestMultiEnemyCNNLOS:
+    """Per-enemy LOS channels (16 and 20) must differ when enemies have different LOS."""
+
+    def test_per_enemy_los_channels_differ(self):
+        from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        obs = _make_1v2_obs(
+            has_los_per_enemy_move0=[True, False],
+            has_los_per_enemy_move1=[True, False],
+        )
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
+
+        # Move 0 and 1 both go to (6,7); move 2 goes to (7,8)
+        # Closest enemy (enemy1 at 10,7) → channels 14-17
+        # Farther enemy (enemy2 at 1,1) → channels 18-21
+
+        # At dest (6,7): enemy1 has LOS (True), enemy2 doesn't (False)
+        ch16_val = board[16, 7, 6]  # enemy1 LOS at (6,7)
+        ch20_val = board[20, 7, 6]  # enemy2 LOS at (6,7)
+        assert ch16_val == 1.0, f"Enemy1 should have LOS at (6,7), got {ch16_val}"
+        assert ch20_val == 0.0, f"Enemy2 should NOT have LOS at (6,7), got {ch20_val}"
+
+        # At dest (7,8): both have LOS
+        ch16_val = board[16, 8, 7]  # enemy1 LOS at (7,8)
+        ch20_val = board[20, 8, 7]  # enemy2 LOS at (7,8)
+        assert ch16_val == 1.0
+        assert ch20_val == 1.0
+
+    def test_per_enemy_los_not_identical(self):
+        """Regression: channels 16 and 20 must NOT be identical when enemies differ."""
+        from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        obs = _make_1v2_obs(
+            has_los_per_enemy_move0=[True, False],
+            has_los_per_enemy_move1=[True, False],
+        )
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
+
+        ch16 = board[16]  # enemy1 LOS channel
+        ch20 = board[20]  # enemy2 LOS channel
+        # They should differ because enemy1 has LOS but enemy2 doesn't at (6,7)
+        assert not np.array_equal(ch16, ch20), \
+            "Per-enemy LOS channels should NOT be identical when enemies have different LOS"
+
+    def test_1v1_backward_compat(self):
+        """Single-enemy obs still works (has_los_per_enemy with 1 entry)."""
+        from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        obs = _make_obs()
+        # Add per-enemy fields matching the single OR'd value
+        for m in obs["legal_moves"]:
+            m["has_los_per_enemy"] = [m["has_los"]]
+        obs["has_los_current_per_enemy"] = [obs.get("has_los_current", False)
+                                            if "has_los_current" in obs else True]
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        assert flat.shape[0] == OBS_SIZE + BOARD_CHANNELS * 17 * 16
+
+    def test_fallback_without_per_enemy_field(self):
+        """When has_los_per_enemy is absent, falls back to OR'd has_los."""
+        from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        obs = _make_obs()
+        # No has_los_per_enemy field — should use has_los fallback
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
+        # Move 0 has has_los=True, dest (5,6)
+        assert board[16, 6, 5] == 1.0
+
+
+class TestMultiEnemyHierarchicalLOS:
+    """Per-dest LOS features in hierarchical mode use closest enemy's LOS."""
+
+    def test_hierarchical_uses_closest_enemy_los(self):
+        obs = _make_1v2_obs(
+            # enemy1 closer (at 10,7), enemy2 farther (at 1,1)
+            # Move to (6,7): enemy1 has LOS, enemy2 doesn't
+            has_los_per_enemy_move0=[True, False],
+            has_los_per_enemy_move1=[True, False],
+        )
+        flat = flatten_observation_hierarchical(
+            obs, rl_owner_id=0, legal_moves=obs["legal_moves"],
+        )
+        # Enemy1 (id=2) is closer to RL at (5,7) than enemy2 (id=3, at 1,1)
+        # Per-dest has_los should use enemy1's LOS (True), not OR'd
+        # Since enemy1 has LOS=True, the result is True here (same as OR'd)
+        # Let's test the case where only enemy2 has LOS
+        obs2 = _make_1v2_obs(
+            has_los_per_enemy_move0=[False, True],
+            has_los_per_enemy_move1=[False, True],
+        )
+        flat2 = flatten_observation_hierarchical(
+            obs2, rl_owner_id=0, legal_moves=obs2["legal_moves"],
+        )
+        # Dest features: offset = BOARD_SIZE + 3*UNIT_FEATURES + GLOBAL + TACTICAL
+        offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+                  + GLOBAL_FEATURES + TACTICAL_FEATURES)
+        # First dest (6,7): has_los feature is at index 6 within DEST_FEATURES
+        has_los_idx = offset + 6
+        # Closest enemy (enemy1) has LOS=False, so per-dest should be 0
+        assert flat2[has_los_idx] == 0.0, \
+            "has_los should be False when closest enemy has no LOS (not OR'd)"
+
+
+class TestMultiEnemyFlatLOS:
+    """Per-move LOS features in flat mode use closest enemy's LOS."""
+
+    def test_flat_uses_closest_enemy_los(self):
+        obs = _make_1v2_obs(
+            has_los_per_enemy_move0=[False, True],
+            has_los_per_enemy_move1=[False, True],
+        )
+        max_legal_moves = 10
+        flat = flatten_observation(
+            obs, rl_owner_id=0, max_legal_moves=max_legal_moves,
+            legal_moves=obs["legal_moves"],
+        )
+        # Move features start after unit/global/tactical features
+        move_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+                       + GLOBAL_FEATURES + TACTICAL_FEATURES)
+        # has_los is feature index 9 within MOVE_FEATURES
+        has_los_idx = move_offset + 9
+        # Closest enemy (enemy1) has LOS=False, so should be 0
+        assert flat[has_los_idx] == 0.0, \
+            "has_los should use closest enemy's LOS (False), not OR'd (True)"
+
+
+class TestMultiEnemyTacticalLOS:
+    """Tactical has_los_current uses closest enemy's per-enemy value."""
+
+    def test_tactical_los_uses_closest_enemy(self):
+        from megamek_gym.observation import flatten_observation_spatial
+        obs = _make_1v2_obs()
+        # has_los_current_per_enemy: [True, False]
+        # enemy1 (closer) has LOS → tactical has_los should be True
+        obs["has_los_current_per_enemy"] = [True, False]
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        tac_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
+        # has_los is tactical feature index 3
+        assert flat[tac_offset + 3] == 1.0
+
+    def test_tactical_los_closest_enemy_no_los(self):
+        from megamek_gym.observation import flatten_observation_spatial
+        obs = _make_1v2_obs()
+        # enemy1 (closer) has NO LOS, enemy2 does
+        obs["has_los_current_per_enemy"] = [False, True]
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        tac_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
+        # Closest enemy has LOS=False → tactical has_los should be 0
+        assert flat[tac_offset + 3] == 0.0, \
+            "Tactical has_los should use closest enemy (False), not OR'd (True)"
