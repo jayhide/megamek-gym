@@ -13,6 +13,8 @@ Always use `poetry run python` instead of bare `python`.
 
 **IMPORTANT: The sim backend (`megamek_gym/sim/`) is the primary training backend.** It is 3x faster than the Java bridge and requires no JVM. All feature changes (rewards, observations, config options, etc.) MUST be implemented in both `megamek_gym/env.py` (Java) AND `megamek_gym/sim/env.py` + `megamek_gym/sim/game.py` (sim). Never implement a feature only in the Java backend — if it doesn't work in the sim, it doesn't work for training.
 
+**CNN-based architecture out-performs the prior architectures, and is the primary path forward.**
+
 ## Testing
 
 All tests are unified under pytest with markers. **Run after any non-trivial code change.**
@@ -127,7 +129,7 @@ megamek_gym/
 
 configs/
 ├── default.yaml         # Default: Trebuchet mirror, sim backend, CNN architecture
-├── asymmetric.yaml      # COM-2D (RL) vs Flea FLE-15 (short-range opponent)
+├── asymmetric.yaml      # COM-2D (RL) vs Flea FLE-15 — Java backend only (units not in sim)
 ├── quick_test.yaml      # Fast smoke test settings (Java backend, CNN)
 ├── sanity_check_cnn.yaml # CNN spatial agent with sim backend
 └── desert_mountain.yaml  # Desert Mountain 2 map (rough terrain, high elevation)
@@ -206,6 +208,8 @@ cfg = MegaMekConfig(action_space_type="flat", use_cnn=False, backend="java")
 Board dimensions are auto-derived from the board name (e.g., `"16x17"` in `"Map Set 6/16x17 BattleForce 2"`). For boards without parseable dimensions, set `board_width` and `board_height` explicitly.
 
 The `smoke_test.py` accepts `--config path/to/config.yaml` with optional `--megamek-dir` and `--port` overrides.
+
+**Sim backend units**: The sim supports only the 5 units defined in `megamek_gym/sim/unit.py` (`UNIT_TEMPLATES`): Trebuchet TBT-5S, Preta C-PRT-O Invictus, Hunchback HBK-4G, Locust LCT-1V, and Jenner JR7-D. The config default `rl_unit="Commando COM-2D"` is Java-only; `configs/default.yaml` overrides to `"Trebuchet TBT-5S"`. See `megamek_gym/sim/CLAUDE.md` for the full supported unit, board, and config reference.
 
 **Fixed deployment coordinates**: Set `rl_fixed_coords: [x, y]` and/or `opponent_fixed_coords: [x, y]` in YAML config (or as tuples in Python) to pin a unit to an exact hex every game. Uses MegaMek's `Board.START_ANY` zone with a 1-hex rectangle. When not set (default `null`), the heuristic picks a hex within the configured zone as before.
 

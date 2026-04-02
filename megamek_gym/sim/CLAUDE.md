@@ -4,13 +4,17 @@ Pure-Python reimplementation of the MegaMek game engine for RL training. Replace
 
 ## Scope
 
-Only implements the rules exercised during RL training:
-- 1v1 matches on 16x17 boards (Woodland, Desert Mountain 2)
-- Walk/run/jump movement (jump jets supported: terrain-ignoring movement, max(3, distance) heat, +3 attacker to-hit, landing PSR for damaged units)
-- Weapon firing with to-hit modifiers, hit location tables, damage cascade, SRM clusters
-- Heat tracking and dissipation
-- Simplified Princess AI opponent
-- No physical attacks, no multi-unit, no deployment choices, no aerospace
+Implements the subset of BattleTech rules exercised during RL training:
+- **Matches**: 1v1 and 1vN (up to 4 opponents) on 16×17 hex boards
+- **Units**: 5 mechs (20-50 tons) with full armor/weapons/ammo/crit tracking (see [Supported Units](#supported-units))
+- **Boards**: 1 embedded (Woodland) + any MegaMek `.board` file (see [Supported Boards](#supported-boards))
+- **Movement**: Walk, run, jump (terrain-ignoring, max(3, distance) heat, +3 to-hit), sprint (TacOps optional)
+- **Combat**: Weapon firing with 12+ to-hit modifiers, hit location tables, damage cascade, cluster weapons (SRM/LRM), variable-damage weapons, AMS
+- **Critical hits**: Engine, gyro, actuator, sensor, heat sink, ammo explosion, cockpit
+- **Heat**: Generation, dissipation, water cooling, shutdown/startup, ammo cook-off
+- **PSR/falls**: Elevation changes, damage-induced, gyro/hip/leg crits, mid-movement resolution
+- **Opponent AI**: Simplified Princess AI (scoring-based move selection)
+- **Not implemented**: Physical attacks (kick/punch/charge), aerospace, deployment choices
 
 ## Architecture
 
@@ -68,6 +72,51 @@ while True:
         break
 ```
 
+## Configuration Reference
+
+These config options (from `MegaMekConfig` in `config.py`) affect the sim backend. Options not listed here (`rl_port`, `java_timeout_minutes`, `firing_strategy`, `opponent_type`, `connection_retries`, etc.) are Java-backend-only and have no effect when `backend="sim"`.
+
+**Game setup:**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `backend` | `"sim"` | Must be `"sim"` for Python sim |
+| `board` | `"Map Set 6/16x17 BattleForce 2"` | Board name (see [Supported Boards](#supported-boards)) |
+| `rl_unit` | `"Commando COM-2D"` | RL agent mech — must be in `UNIT_TEMPLATES` (see note below) |
+| `opponent_unit` | same as `rl_unit` | Opponent mech(s), string or list of strings |
+| `num_opponents` | `1` | Number of opponent units (1-4) |
+| `max_game_rounds` | `50` | Truncate game after this many rounds |
+| `allow_sprint` | `false` | Enable TacOps sprint (2× walk MP, +3 heat, no firing) |
+| `firing_mode` | `"heuristic"` | `"heuristic"` (closest enemy) or `"agent_target"` (agent picks) |
+
+**Deployment:**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `rl_fixed_coords` | `null` | Fixed deploy hex `[x, y]` for RL unit |
+| `opponent_fixed_coords` | `null` | Fixed deploy hex(es) for opponent(s) |
+| `randomize_start` | `false` | Randomize deploy hex within zone each game |
+| `swap_start_sides` | `false` | Randomly swap RL/opponent deployment zones |
+| `deploy_axis` | `"ns"` | `"ns"` (north/south) or `"ew"` (east/west) deployment |
+
+**Observation/action:**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `use_cnn` | `true` | CNN spatial board encoding (recommended) |
+| `action_space_type` | `"hierarchical"` | Only `"hierarchical"` supported with sim backend |
+| `max_destinations` | `100` | Cap on destinations in hierarchical action space |
+| `cnn_embed_dim` | `64` | CNN spatial embedding dimension |
+
+**Reward:**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `reward_mode` | `"actual"` | `"actual"` (HP deltas) or `"expected"` (P(hit)×damage) |
+| `draw_penalty` | `0.5` | WinLoss penalty for draws/truncation (0.0-1.0) |
+
+> **Note:** The `config.py` default `rl_unit="Commando COM-2D"` is a Java-only unit not in `UNIT_TEMPLATES`. The standard training config `configs/default.yaml` overrides this to `"Trebuchet TBT-5S"`. Always use a YAML config or explicitly set `rl_unit` to a supported unit when using the sim backend.
+
 ## Known Simplifications vs Java MegaMek
 
 - **Critical hits**: Random equipment in location rather than numbered slot table. Crit roll uses TW table (8-9=1 crit, 10-11=2, 12=3 or head blown off). Through-armor crits (TAC) on hit location roll of 2 grant 1 guaranteed crit. Head crits include cockpit (kills pilot), sensors, life support. Heat sink crits in torso locations (CT/RT/LT) for non-integral sinks. Ammo explosion damage uses actual per-round weapon damage (not hard-coded). Leg locations can roll hip or non-hip actuator crits (tracked per-leg), reducing walk MP.
@@ -81,19 +130,33 @@ while True:
 - **Water terrain**: Passable with depth-dependent MP costs (depth 1: +1 extra, depth 2+: +3 extra). Running into water is prohibited (pathfinder sets `run_blocked` flag). Water PSR on entry: depth 1 = modifier -1, depth 2 = 0, depth 3+ = +1. Water partial cover: +1 to-hit for targets standing in depth 1+ water. Water heat cooling: depth 2+ or prone in water grants `min(6, effective_heat_sinks)` extra dissipation; standing in depth 1 grants `min(6, leg_heat_sinks)` (0 for TBT-5S). CNN observation channel 15 encodes water depth. Simplifications vs Java: no drowning mechanics (prone in deep water), no submerged weapon restrictions, no ice mechanics, no terrain-based water level changes.
 - **Bridge terrain**: Parsed from board files with 3 components: `bridge:LEVEL:EXITS`, `bridge_cf:CF`, `bridge_elev:ELEV`. Bridges are passable from exit-matching directions (treated as clear terrain for MP cost, using bridge surface elevation for elev diffs). Pathfinder blocks movement onto bridges that would collapse under unit weight (tonnage > CF), matching Java's `BoardEdgePathFinder` weight check. Bridge collapse in `_resolve_movement_psrs()`: removes bridge, applies fall damage, unit ends up in base terrain (e.g., water). CNN observation channel 16 encodes bridge presence. Simplifications vs Java: no walking under bridges (bridge_elev > 0 clearance), no bridge damage from weapons, no multi-unit weight accumulation, no bridge repair. BattleForce 2 bridge (CF=40) always collapses under Trebuchet (50t) — pathfinder blocks it.
 
-## Adding New Units
+## Supported Units
 
-Trebuchet TBT-5S, Hunchback HBK-4G, Preta C-PRT-O Invictus, Locust LCT-1V, and Jenner JR7-D (jump-capable) are defined. To add a new unit:
-1. Add a `UnitTemplate` to `unit.py::UNIT_TEMPLATES` with armor, weapons, ammo data
-2. Pass the unit name to `MegaMekSimEnv(rl_unit="New Unit Name")`
+Five mechs are defined in `unit.py::UNIT_TEMPLATES`. All have gunnery 4 / piloting 5.
 
-## Adding New Boards
+| Unit | Tons | Walk/Run/Jump | HS | Weapons | Notes |
+|------|------|---------------|-----|---------|-------|
+| Trebuchet TBT-5S | 50 | 5/8/— | 18 | 3× ML, 2× SRM-6 | Default training unit |
+| Preta C-PRT-O Invictus | 45 | 6/9/— | 11 (DHS) | Snub-Nose PPC, Light PPC | Small cockpit (+1 piloting), AMS, no RA lower arm |
+| Hunchback HBK-4G | 50 | 4/6/— | 13 | AC/20, 2× ML, SL | 4 leg heat sinks |
+| Locust LCT-1V | 20 | 8/12/— | 10 | ML, 2× MG | No arms quirk |
+| Jenner JR7-D | 35 | 7/11/5 | 10 | 4× ML, SRM-4 | Jump-capable, no arms quirk |
 
-Boards are loaded from MegaMek `.board` files by `MegaMekSimEnv`. Set the `board` config field (e.g., `"Map Set 3/16x17 Desert Mountain 2"`) and the env resolves the path via `megamek_dir/megamek/data/boards/<board>.board`. The `LosTable` recomputes automatically for any board. To add support for new terrain types:
-1. Add the type to the `Terrain` enum in `board.py`
-2. Update `_parse_terrain()` to recognize the board file string
-3. Update `_hex_mp_cost()` with movement cost
-4. Add a CNN channel in `observation.py` (increment `BOARD_CHANNELS`)
+**Adding a new unit**: Add a `UnitTemplate` to `unit.py::UNIT_TEMPLATES` with armor, weapons, and ammo data, then pass the unit name to `MegaMekSimEnv(rl_unit="New Unit Name")`.
+
+## Supported Boards
+
+All boards are 16×17 hex grids. Any MegaMek `.board` file can be loaded by setting `board` in config; the `LosTable` recomputes automatically.
+
+| Board | Source | Key Terrain | Notes |
+|-------|--------|-------------|-------|
+| Map Set 6/16x17 Woodland | Embedded (`Board.from_embedded()`) | Light/heavy woods, elevation 0-2 | Default. Max adj elev diff = 1 (no cliff PSR) |
+| Map Set 3/16x17 Desert Mountain 2 | File-based | Rough, high elevation variation | Requires `megamek_dir` pointing to MegaMek checkout |
+| Map Set 6/16x17 BattleForce 2 | File-based | Water, bridges (CF=40) | Requires `megamek_dir`. Bridge collapses under 50t+ mechs |
+
+**Supported terrain types** (from `Terrain` enum in `board.py`): Clear, Light Woods (+1 MP, +1 cover), Heavy Woods (+2 MP, +2 cover), Water (depth-dependent MP/PSR/cooling), Rough (+1 MP).
+
+**Adding new terrain types**: (1) Add to `Terrain` enum in `board.py`, (2) update `_parse_terrain()` to recognize the board file string, (3) update `_hex_mp_cost()` with movement cost, (4) add a CNN channel in `observation.py` (increment `BOARD_CHANNELS`).
 
 ## Cross-Validation Against Java MegaMek
 
