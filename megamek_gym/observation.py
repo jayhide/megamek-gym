@@ -24,7 +24,7 @@ BOARD_SIZE = BOARD_WIDTH * BOARD_HEIGHT if INCLUDE_BOARD_ELEVATION else 0
 UNIT_FEATURES = 60
 MAX_OPPONENTS = 2
 DEST_FEATURES = 9 # Multi-Discrete Mode
-FACING_FEATURES = 2 # Multi-Discrete Mode: rl_range_quality + bearing_cosine
+FACING_FEATURES = 3 # Multi-Discrete Mode: rl_range_quality + bearing_cosine + bearing_sine
 GLOBAL_FEATURES = 1  # rl_moves_first
 TACTICAL_FEATURES = 6  # hex_distance, rl_range_quality, enemy_range_quality, has_los, relative_elev, round
 MOVE_FEATURE_NAMES = [
@@ -519,7 +519,7 @@ def _flatten_dest_features(
                 unit_facing=enemy_facing,
             ))
 
-        # --- Per-facing features (6 facings × 2: rl_range_quality + bearing_cosine) ---
+        # --- Per-facing features (6 facings × 3: rl_range_quality + bearing_cosine + bearing_sine) ---
         # Compute bearing once per destination (shared across facings)
         bearing_to_enemy = hex_bearing(dest_x, dest_y, ex, ey) if has_enemy else 0.0
 
@@ -538,9 +538,13 @@ def _flatten_dest_features(
                 if rl_rq > best_rl_rq:
                     best_rl_rq = rl_rq
 
-                # Bearing cosine: 1.0 = pointing at enemy, -1.0 = pointing away
+                # Bearing cosine/sine: full unit-circle encoding of relative bearing
+                # cosine: 1.0 = pointing at enemy, -1.0 = pointing away
+                # sine: +1.0 = enemy on right, -1.0 = enemy on left
                 facing_deg = facing * 60.0  # 0=N(0°), 1=NE(60°), ..., 5=NW(300°)
-                buf[f_base + 1] = math.cos(math.radians(facing_deg - bearing_to_enemy))
+                angle_rad = math.radians(facing_deg - bearing_to_enemy)
+                buf[f_base + 1] = math.cos(angle_rad)
+                buf[f_base + 2] = math.sin(angle_rad)
 
         # Best RL range quality across all available facings
         buf[base + 8] = _norm_rq(best_rl_rq)

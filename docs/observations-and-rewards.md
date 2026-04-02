@@ -54,7 +54,7 @@ Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(m
 
 Config: `action_space_type: hierarchical`
 
-`Box(shape=(121 + max_destinations * 9 + max_destinations * 6,), float32)` -- base features + per-destination features (9 each) + per-destination facing features (6 facings x 1 feature each). Destinations are grouped by (hex, mp_category) with walk preferred over run. Action space: `MultiDiscrete([max_destinations, 6])` with separate destination and facing masks.
+`Box(shape=(121 + max_destinations * 9 + max_destinations * 18,), float32)` -- base features + per-destination features (9 each) + per-destination facing features (6 facings x 3 features each: rl_range_quality, bearing_cosine, bearing_sine). Destinations are grouped by (hex, mp_category) with walk preferred over run. Action space: `MultiDiscrete([max_destinations, 6])` with separate destination and facing masks.
 
 ## Spatial/CNN Observation Space
 
