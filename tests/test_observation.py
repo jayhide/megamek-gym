@@ -921,7 +921,7 @@ class TestHierarchicalObservation:
                 f"Dest {dest_idx}: best_rl_rq={best_rq} != max(facing_rqs)={expected_max}"
 
     def test_facing_features_values(self):
-        """Each facing slot has FACING_FEATURES=3 values (rl_range_quality + bearing_cosine + bearing_sine)."""
+        """Each facing slot has FACING_FEATURES=6 values (3 per opponent × MAX_OPPONENTS)."""
         obs = self._make_hierarchical_obs()
         hier = flatten_observation_hierarchical(
             obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
@@ -930,19 +930,21 @@ class TestHierarchicalObservation:
         facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
                          + self.MAX_DEST * DEST_FEATURES)
 
-        assert FACING_FEATURES == 3
+        assert FACING_FEATURES == 3 * MAX_OPPONENTS
 
-        # Dest 0 (stand-still, facing 2 only): facing 2 slot has 3 values
+        # Dest 0 (stand-still, facing 2 only): facing 2 slot has 6 values
         f_base_valid = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
-        # Index 0: rl_range_quality (normalized [0, 1])
+        # Opponent 0: indices 0-2
         assert np.isfinite(hier[f_base_valid])
-        assert 0.0 <= hier[f_base_valid] <= 1.0
-        # Index 1: bearing_cosine (in [-1, 1])
+        assert 0.0 <= hier[f_base_valid] <= 1.0      # rl_range_quality
         assert np.isfinite(hier[f_base_valid + 1])
-        assert -1.0 <= hier[f_base_valid + 1] <= 1.0
-        # Index 2: bearing_sine (in [-1, 1])
+        assert -1.0 <= hier[f_base_valid + 1] <= 1.0  # bearing_cosine
         assert np.isfinite(hier[f_base_valid + 2])
-        assert -1.0 <= hier[f_base_valid + 2] <= 1.0
+        assert -1.0 <= hier[f_base_valid + 2] <= 1.0  # bearing_sine
+        # Opponent 1: indices 3-5 (no second enemy in fixture)
+        assert hier[f_base_valid + 3] == 0.0
+        assert hier[f_base_valid + 4] == 0.0
+        assert hier[f_base_valid + 5] == 0.0
 
     def test_bearing_cosine_sine_correctness(self):
         """Bearing cosine/sine values match expected cos/sin(facing_angle - bearing_to_enemy)."""
@@ -962,18 +964,28 @@ class TestHierarchicalObservation:
         # Only facing 2 is valid for dest 0
         f_base = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
         angle_rad = math.radians(2 * 60.0 - bearing)
+        # Opponent 0
         assert hier[f_base + 1] == pytest.approx(math.cos(angle_rad), abs=1e-6)
         assert hier[f_base + 2] == pytest.approx(math.sin(angle_rad), abs=1e-6)
+        # Opponent 1 (absent)
+        assert hier[f_base + 3] == 0.0
+        assert hier[f_base + 4] == 0.0
+        assert hier[f_base + 5] == 0.0
 
         # Dest 1: walk to (6,8), facings 0 and 1 valid
         bearing_d1 = hex_bearing(6, 8, 10, 12)
         for facing in (0, 1):
             f_base = facing_offset + 1 * 6 * FACING_FEATURES + facing * FACING_FEATURES
             angle_rad = math.radians(facing * 60.0 - bearing_d1)
+            # Opponent 0
             assert hier[f_base + 1] == pytest.approx(math.cos(angle_rad), abs=1e-6), \
                 f"Dest 1 facing {facing}: bearing_cosine mismatch"
             assert hier[f_base + 2] == pytest.approx(math.sin(angle_rad), abs=1e-6), \
                 f"Dest 1 facing {facing}: bearing_sine mismatch"
+            # Opponent 1 (absent)
+            assert hier[f_base + 3] == 0.0
+            assert hier[f_base + 4] == 0.0
+            assert hier[f_base + 5] == 0.0
 
     def test_facing_head_receives_correct_facing_features(self):
         """The agent's facing head can gather per-facing features for the selected dest."""
@@ -1000,6 +1012,41 @@ class TestHierarchicalObservation:
             ]
             np.testing.assert_array_equal(gathered, direct,
                 err_msg=f"Gathered facing features for dest {dest_idx} don't match")
+
+    def test_facing_features_two_opponents(self):
+        """With two enemies, both opponent slots in facing features are populated."""
+        import math
+        from megamek_gym.reward import hex_bearing
+
+        obs = self._make_hierarchical_obs()
+        # Add second enemy (closer than first so it becomes opp 0 after distance sort)
+        obs["units"].append(_make_unit(1, unit_id=3, x=7, y=8, facing=1))
+        hier = flatten_observation_hierarchical(
+            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
+            legal_moves=obs["legal_moves"],
+        )
+        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+                         + GLOBAL_FEATURES + TACTICAL_FEATURES
+                         + self.MAX_DEST * DEST_FEATURES)
+
+        # Dest 0 (stand-still at (5,7), facing 2): both opponent slots should be filled
+        f_base = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
+
+        # enemies sorted by distance: (7,8) is closer to (5,7) than (10,12)
+        # Opponent 0 = (7,8), Opponent 1 = (10,12)
+        bearing_opp0 = hex_bearing(5, 7, 7, 8)
+        angle_opp0 = math.radians(2 * 60.0 - bearing_opp0)
+        assert hier[f_base + 1] == pytest.approx(math.cos(angle_opp0), abs=1e-6)
+        assert hier[f_base + 2] == pytest.approx(math.sin(angle_opp0), abs=1e-6)
+
+        bearing_opp1 = hex_bearing(5, 7, 10, 12)
+        angle_opp1 = math.radians(2 * 60.0 - bearing_opp1)
+        assert hier[f_base + 4] == pytest.approx(math.cos(angle_opp1), abs=1e-6)
+        assert hier[f_base + 5] == pytest.approx(math.sin(angle_opp1), abs=1e-6)
+
+        # Both range quality slots should be finite
+        assert np.isfinite(hier[f_base])      # opp 0 rq
+        assert np.isfinite(hier[f_base + 3])  # opp 1 rq
 
 
 class TestSpatialObservation:

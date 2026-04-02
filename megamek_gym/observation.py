@@ -24,7 +24,7 @@ BOARD_SIZE = BOARD_WIDTH * BOARD_HEIGHT if INCLUDE_BOARD_ELEVATION else 0
 UNIT_FEATURES = 60
 MAX_OPPONENTS = 2
 DEST_FEATURES = 9 # Multi-Discrete Mode
-FACING_FEATURES = 3 # Multi-Discrete Mode: rl_range_quality + bearing_cosine + bearing_sine
+FACING_FEATURES = 3 * MAX_OPPONENTS  # per facing: (rl_range_quality + bearing_cos + bearing_sin) × MAX_OPPONENTS
 GLOBAL_FEATURES = 1  # rl_moves_first
 TACTICAL_FEATURES = 6  # hex_distance, rl_range_quality, enemy_range_quality, has_los, relative_elev, round
 MOVE_FEATURE_NAMES = [
@@ -294,11 +294,10 @@ def flatten_observation_hierarchical(
     # Destination + facing feature blocks
     if legal_moves:
         walk_mp = rl_unit.get("mp_walk", 0) if rl_unit else 0
-        closest_opp_idx = enemy_unit.get("id", 2) - 2 if enemy_unit else 0
         _flatten_dest_features(
             result, offset, legal_moves, max_destinations, board_width, board_height,
-            walk_mp=walk_mp, rl_unit=rl_unit, enemy_unit=enemy_unit, board_hexes=board_hexes,
-            enemy_opp_index=closest_opp_idx,
+            walk_mp=walk_mp, rl_unit=rl_unit, enemy_units=enemy_units,
+            board_hexes=board_hexes,
         )
 
     # Multi-channel CNN board encoding (appended at end)
@@ -446,24 +445,44 @@ def _flatten_dest_features(
     board_height: int,
     walk_mp: int,
     rl_unit: dict | None = None,
-    enemy_unit: dict | None = None,
+    enemy_units: list | None = None,
     board_hexes: list | None = None,
-    enemy_opp_index: int = 0,
 ) -> None:
     """Write per-destination and per-facing features into the buffer.
 
     Dest block: buf[offset : offset + max_destinations * DEST_FEATURES]
     Facing block: buf[facing_offset : facing_offset + max_destinations * 6 * FACING_FEATURES]
+
+    Facing features are duplicated per opponent (MAX_OPPONENTS slots per facing).
+    Layout per facing: [opp0_rq, opp0_cos, opp0_sin, opp1_rq, opp1_cos, opp1_sin, ...]
+    Opponents ordered by distance (closest first). Empty slots stay zero.
     """
-    # Pre-compute enemy info and elevation lookup
+    if enemy_units is None:
+        enemy_units = []
+
+    # Per-dest features still use closest alive enemy (backward compat)
+    enemy_unit = _closest_alive_enemy(enemy_units)
     has_enemy = (enemy_unit is not None
                  and enemy_unit.get("x", -1) >= 0
                  and enemy_unit.get("y", -1) >= 0)
     if has_enemy:
         ex, ey = enemy_unit["x"], enemy_unit["y"]
         enemy_facing = enemy_unit.get("facing")
+        enemy_opp_index = enemy_unit.get("id", 2) - 2
     else:
         ex = ey = enemy_facing = None
+        enemy_opp_index = 0
+
+    # Build per-opponent info for facing features (distance-sorted)
+    opp_infos: list[tuple[int, int] | None] = []
+    for i in range(MAX_OPPONENTS):
+        if i < len(enemy_units) and not enemy_units[i].get("destroyed", False):
+            eu = enemy_units[i]
+            ox, oy = eu.get("x", -1), eu.get("y", -1)
+            if ox >= 0 and oy >= 0:
+                opp_infos.append((ox, oy))
+                continue
+        opp_infos.append(None)
 
     max_dim = board_width + board_height
     elev_map: dict[tuple[int, int], float] = {}
@@ -519,34 +538,42 @@ def _flatten_dest_features(
                 unit_facing=enemy_facing,
             ))
 
-        # --- Per-facing features (6 facings × 3: rl_range_quality + bearing_cosine + bearing_sine) ---
-        # Compute bearing once per destination (shared across facings)
-        bearing_to_enemy = hex_bearing(dest_x, dest_y, ex, ey) if has_enemy else 0.0
-
+        # --- Per-facing features (6 facings × FACING_FEATURES) ---
+        # FACING_FEATURES = 3 * MAX_OPPONENTS
+        # Layout per facing: [opp0_rq, opp0_cos, opp0_sin, opp1_rq, opp1_cos, opp1_sin]
         for facing, move_idx in dest["facing_options"].items():
             f_base = facing_offset + i * 6 * FACING_FEATURES + facing * FACING_FEATURES
 
-            if has_enemy:
-                # RL weapon effectiveness at this facing (arc-dependent)
+            for opp_i in range(MAX_OPPONENTS):
+                opp = opp_infos[opp_i]
+                if opp is None:
+                    continue
+                ox, oy = opp
+                opp_slot = opp_i * 3
+
+                dist_opp = hex_distance(dest_x, dest_y, ox, oy)
+
+                # RL weapon effectiveness at this facing toward this opponent
                 rl_rq = range_quality(
-                    rl_unit, dist,
-                    target_x=ex, target_y=ey,
+                    rl_unit, dist_opp,
+                    target_x=ox, target_y=oy,
                     unit_x=dest_x, unit_y=dest_y,
                     unit_facing=facing,
                 ) if rl_unit else 0.0
-                buf[f_base] = _norm_rq(rl_rq)
-                if rl_rq > best_rl_rq:
+                buf[f_base + opp_slot] = _norm_rq(rl_rq)
+                if opp_i == 0 and rl_rq > best_rl_rq:
                     best_rl_rq = rl_rq
 
                 # Bearing cosine/sine: full unit-circle encoding of relative bearing
                 # cosine: 1.0 = pointing at enemy, -1.0 = pointing away
                 # sine: +1.0 = enemy on right, -1.0 = enemy on left
+                bearing_to_opp = hex_bearing(dest_x, dest_y, ox, oy)
                 facing_deg = facing * 60.0  # 0=N(0°), 1=NE(60°), ..., 5=NW(300°)
-                angle_rad = math.radians(facing_deg - bearing_to_enemy)
-                buf[f_base + 1] = math.cos(angle_rad)
-                buf[f_base + 2] = math.sin(angle_rad)
+                angle_rad = math.radians(facing_deg - bearing_to_opp)
+                buf[f_base + opp_slot + 1] = math.cos(angle_rad)
+                buf[f_base + opp_slot + 2] = math.sin(angle_rad)
 
-        # Best RL range quality across all available facings
+        # Best RL range quality across all available facings (vs closest enemy)
         buf[base + 8] = _norm_rq(best_rl_rq)
 
 
