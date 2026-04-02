@@ -1,0 +1,25 @@
+backend: sim
+rl_unit: Trebuchet TBT-5S
+num_opponents: 2
+opponent_unit:
+  - Locust LCT-1V
+  - Jenner JR7-D
+board: Map Set 6/16x17 Woodland
+max_game_rounds: 30
+action_space_type: hierarchical
+use_cnn: true
+randomize_start: true
+swap_start_sides: true
+reward_mode: expected
+firing_mode: agent_target
+
+# Training (high-lr winner settings)
+exp_name: cnn-1v2-firing
+num_envs: 38
+total_timesteps: 3000000
+num_steps: 128
+hidden_size: 512
+ent_coef: 0.05
+gamma: 0.9
+learning_rate: 0.001
+save_interval: 25

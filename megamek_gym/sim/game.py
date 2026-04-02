@@ -93,6 +93,9 @@ class Game:
         # (avoids re-enumerating in step())
         self._cached_rl_moves: list[dict] = []
 
+        # Agent-controlled firing target (None=heuristic, 0=no_fire, 1+=opp index)
+        self._fire_target: int | None = None
+
         # Firing report from previous round (included in next observation)
         self._last_firing_report: dict | None = None
 
@@ -181,14 +184,21 @@ class Game:
             hexes.add((u.x, u.y))
         return hexes
 
-    def step(self, action: int) -> dict:
+    def step(self, action: int, fire_target: int | None = None) -> dict:
         """Execute one step: movement (initiative order), firing, heat.
+
+        Args:
+            action: Index into cached legal moves.
+            fire_target: Firing target selection (None=heuristic closest enemy,
+                0=no fire, 1+=opponent index 1-based). Used when
+                firing_mode="agent_target".
 
         Initiative loser moves first (disadvantaged — opponent sees your
         position before choosing theirs).  For 1vN with all opponents on
         one team, the Java proportional turn algorithm reduces to:
         loser-side moves all units, then winner-side moves all units.
         """
+        self._fire_target = fire_target
         if self.terminated or self.truncated:
             return self._build_terminal_observation()
 
@@ -897,8 +907,25 @@ class Game:
         for opp in self.opp_units:
             opp.damage_this_phase = 0
 
-        # RL fires at closest enemy with LOS
-        rl_target = self._find_closest_enemy_with_los()
+        # RL target selection
+        fire_target = getattr(self, "_fire_target", None)
+        if fire_target is not None:
+            # Agent-controlled firing
+            if fire_target == 0:
+                rl_target = None  # no_fire
+            else:
+                opp_idx = fire_target - 1  # 1-based -> 0-based
+                if (0 <= opp_idx < len(self.opp_units)
+                        and not self.opp_units[opp_idx].destroyed
+                        and self.los_table.has_los(
+                            self.rl_unit.x, self.rl_unit.y,
+                            self.opp_units[opp_idx].x, self.opp_units[opp_idx].y)):
+                    rl_target = self.opp_units[opp_idx]
+                else:
+                    rl_target = None  # invalid target -> no fire
+        else:
+            # Heuristic: closest enemy with LOS
+            rl_target = self._find_closest_enemy_with_los()
         if rl_target is not None and not self.rl_unit.destroyed:
             rl_result = resolve_firing(
                 self.rl_unit, rl_target, self.board, self.los_table, self.rng

@@ -87,6 +87,7 @@ class MegaMekConfig:
     reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
     draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty)
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
+    firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
 
     def __post_init__(self):
         # YAML deserializes [x, y] as list; convert to tuple

@@ -17,6 +17,7 @@ from megamek_gym.observation import (
     GLOBAL_FEATURES,
     DEST_FEATURES,
     FACING_FEATURES,
+    MAX_OPPONENTS,
     flatten_observation_hierarchical,
     flatten_observation_spatial,
     compute_obs_size_hierarchical,
@@ -135,18 +136,34 @@ class MegaMekSimEnv(gymnasium.Env):
         # Spatial CNN mode
         self._use_cnn = config.use_cnn if config is not None else False
 
+        # Agent-controlled firing
+        self._agent_firing = (
+            config.firing_mode == "agent_target" if config is not None else False
+        )
+        self._n_fire_targets = MAX_OPPONENTS + 1  # 0=no_fire, 1..N=opponents
+
         # Observation and action spaces
         if self._use_cnn:
             obs_size = compute_obs_size_spatial(self.board_width, self.board_height)
             n_hexes = self.board_height * self.board_width
-            self.action_space = gymnasium.spaces.MultiDiscrete([n_hexes, 6])
+            if self._agent_firing:
+                self.action_space = gymnasium.spaces.MultiDiscrete(
+                    [n_hexes, 6, self._n_fire_targets]
+                )
+            else:
+                self.action_space = gymnasium.spaces.MultiDiscrete([n_hexes, 6])
         else:
             obs_size = compute_obs_size_hierarchical(
                 self.board_width, self.board_height, self.max_destinations
             )
-            self.action_space = gymnasium.spaces.MultiDiscrete(
-                [self.max_destinations, 6]
-            )
+            if self._agent_firing:
+                self.action_space = gymnasium.spaces.MultiDiscrete(
+                    [self.max_destinations, 6, self._n_fire_targets]
+                )
+            else:
+                self.action_space = gymnasium.spaces.MultiDiscrete(
+                    [self.max_destinations, 6]
+                )
         self.observation_space = gymnasium.spaces.Box(
             low=-np.inf, high=np.inf, shape=(obs_size,), dtype=np.float32
         )
@@ -233,8 +250,9 @@ class MegaMekSimEnv(gymnasium.Env):
         return flat_obs, info
 
     def step(self, action):
-        # Decode hierarchical action [dest_idx, facing_idx]
+        # Decode hierarchical action [dest_idx, facing_idx, (fire_target)]
         dest_idx, facing_idx = int(action[0]), int(action[1])
+        fire_target = int(action[2]) if self._agent_firing else None
 
         # Map hierarchical action to flat move index using the cached
         # legal moves from the observation the agent saw
@@ -242,7 +260,7 @@ class MegaMekSimEnv(gymnasium.Env):
 
         # Execute game step (uses game's cached legal moves internally)
         self._prev_obs = self._curr_obs
-        obs_dict = self._game.step(move_idx)
+        obs_dict = self._game.step(move_idx, fire_target=fire_target)
         self._curr_obs = obs_dict
         self._last_raw_obs = obs_dict
 
@@ -364,7 +382,11 @@ class MegaMekSimEnv(gymnasium.Env):
             dest_mask[i] = True
             for facing in self._destinations[i]["facing_options"]:
                 facing_mask[i, facing] = True
-        return {"dest_mask": dest_mask, "facing_mask": facing_mask}
+
+        masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
+        if self._agent_firing:
+            masks["target_mask"] = self._build_target_mask_hierarchical()
+        return masks
 
     def _action_masks_spatial(self) -> dict:
         """Return spatial action masks indexed by hex position."""
@@ -377,7 +399,61 @@ class MegaMekSimEnv(gymnasium.Env):
                 dest_mask[flat_idx] = True
                 if 0 <= f < 6:
                     facing_mask[flat_idx, f] = True
-        return {"dest_mask": dest_mask, "facing_mask": facing_mask}
+
+        masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
+        if self._agent_firing:
+            masks["target_mask"] = self._build_target_mask_spatial(n_hexes)
+        return masks
+
+    def _build_target_mask_spatial(self, n_hexes: int) -> np.ndarray:
+        """Build per-hex target mask for spatial mode.
+
+        Shape: (n_hexes, MAX_OPPONENTS+1).
+        Slot 0 (no_fire) always True for reachable hexes.
+        Slot k+1 True when opponent k is alive and has LOS from that hex.
+        """
+        n_targets = self._n_fire_targets
+        mask = np.zeros((n_hexes, n_targets), dtype=bool)
+
+        # Collect reachable hex set from the move lookup
+        reachable_hexes: set[tuple[int, int]] = set()
+        for (hx, hy, _f) in self._hex_move_lookup:
+            reachable_hexes.add((hx, hy))
+
+        game = self._game
+        for (hx, hy) in reachable_hexes:
+            flat_idx = hy * self.board_width + hx
+            mask[flat_idx, 0] = True  # no_fire always valid
+            for i, opp in enumerate(game.opp_units):
+                if i >= MAX_OPPONENTS:
+                    break
+                if not opp.destroyed and game.los_table.has_los(hx, hy, opp.x, opp.y):
+                    mask[flat_idx, i + 1] = True
+
+        return mask
+
+    def _build_target_mask_hierarchical(self) -> np.ndarray:
+        """Build per-destination target mask for hierarchical mode.
+
+        Shape: (max_destinations, MAX_OPPONENTS+1).
+        """
+        max_dest = self.max_destinations
+        n_targets = self._n_fire_targets
+        mask = np.zeros((max_dest, n_targets), dtype=bool)
+
+        game = self._game
+        n = min(len(self._destinations), max_dest)
+        for i in range(n):
+            dest = self._destinations[i]
+            dx, dy = dest["dest_x"], dest["dest_y"]
+            mask[i, 0] = True  # no_fire always valid
+            for j, opp in enumerate(game.opp_units):
+                if j >= MAX_OPPONENTS:
+                    break
+                if not opp.destroyed and game.los_table.has_los(dx, dy, opp.x, opp.y):
+                    mask[i, j + 1] = True
+
+        return mask
 
     def _build_info(self, obs_dict: dict) -> dict:
         """Build info dict (vector-safe types only for AsyncVectorEnv).

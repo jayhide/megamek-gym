@@ -200,6 +200,7 @@ if __name__ == "__main__":
     try:  # try/finally to guarantee envs.close() on any exception
 
         hierarchical = cfg.action_space_type == "hierarchical" or cfg.use_cnn
+        agent_firing = cfg.firing_mode == "agent_target"
         obs_size = envs.single_observation_space.shape[0]
 
         critic_obs_size = OBS_SIZE  # base features only for non-CNN critics
@@ -210,10 +211,11 @@ if __name__ == "__main__":
                 board_h=bh, board_w=bw,
                 cnn_channels=BOARD_CHANNELS,
                 hidden_size=cfg.hidden_size,
+                agent_firing=agent_firing,
             ).to(device)
             critic_obs_size = None  # spatial agent handles its own critic input
         elif hierarchical:
-            agent = HierarchicalAgent(obs_size, cfg.max_destinations, hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size).to(device)
+            agent = HierarchicalAgent(obs_size, cfg.max_destinations, hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size, agent_firing=agent_firing).to(device)
         else:
             agent = Agent(obs_size, envs.single_action_space.n, hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size).to(device)
         optimizer = optim.Adam(agent.parameters(), lr=cfg.learning_rate, eps=1e-5)
@@ -249,10 +251,15 @@ if __name__ == "__main__":
         values_buf = torch.zeros((cfg.num_steps, cfg.num_envs)).to(device)
 
         if hierarchical:
-            actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs, 2), dtype=torch.long).to(device)
+            from megamek_gym.observation import MAX_OPPONENTS
+            n_fire_targets = MAX_OPPONENTS + 1
+            n_action_dims = 3 if agent_firing else 2
+            actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_action_dims), dtype=torch.long).to(device)
             n_dest_slots = (bh * bw) if cfg.use_cnn else cfg.max_destinations
             dest_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots), dtype=torch.bool).to(device)
             facing_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 6), dtype=torch.bool).to(device)
+            if agent_firing:
+                target_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, n_fire_targets), dtype=torch.bool).to(device)
         else:
             actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs)).to(device)
             masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, envs.single_action_space.n), dtype=torch.bool).to(device)
@@ -284,6 +291,8 @@ if __name__ == "__main__":
         if hierarchical:
             next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"])).to(device)
             next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"])).to(device)
+            if agent_firing:
+                next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
         else:
             next_mask = torch.tensor(np.array(info["action_mask"])).to(device)
         num_updates = cfg.total_timesteps // batch_size
@@ -293,9 +302,11 @@ if __name__ == "__main__":
         print(f"  Backend: {cfg.backend} | Device: {device} | Envs: {cfg.num_envs} | Stagger: {cfg.stagger_delay}s")
         n_params = sum(p.numel() for p in agent.parameters())
         if cfg.use_cnn:
-            print(f"  Obs: {obs_size} (CNN: {BOARD_CHANNELS}ch) | Action: MultiDiscrete([{n_dest_slots}, 6]) | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
+            action_desc = f"MultiDiscrete([{n_dest_slots}, 6, {n_fire_targets}])" if agent_firing else f"MultiDiscrete([{n_dest_slots}, 6])"
+            print(f"  Obs: {obs_size} (CNN: {BOARD_CHANNELS}ch) | Action: {action_desc} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
         elif hierarchical:
-            print(f"  Obs: {obs_size} (critic: {critic_obs_size}) | Action: MultiDiscrete([{cfg.max_destinations}, 6]) | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
+            action_desc = f"MultiDiscrete([{cfg.max_destinations}, 6, {n_fire_targets}])" if agent_firing else f"MultiDiscrete([{cfg.max_destinations}, 6])"
+            print(f"  Obs: {obs_size} (critic: {critic_obs_size}) | Action: {action_desc} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
         else:
             print(f"  Obs: {obs_size} (critic: {critic_obs_size}) | Actions: {envs.single_action_space.n} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
         print(f"  Timesteps: {cfg.total_timesteps:,} | Updates: {num_updates}")
@@ -343,10 +354,13 @@ if __name__ == "__main__":
                 if hierarchical:
                     dest_masks_buf[step] = next_dest_mask
                     facing_masks_buf[step] = next_facing_mask
+                    if agent_firing:
+                        target_masks_buf[step] = next_target_mask
 
                     with torch.no_grad():
                         action, logprob, _, value = agent.get_action_and_value(
-                            next_obs, next_dest_mask, next_facing_mask)
+                            next_obs, next_dest_mask, next_facing_mask,
+                            target_mask=next_target_mask if agent_firing else None)
                         values_buf[step] = value.flatten()
 
                     actions_buf[step] = action
@@ -359,6 +373,8 @@ if __name__ == "__main__":
                     next_done = torch.Tensor(done).to(device)
                     next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"])).to(device)
                     next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"])).to(device)
+                    if agent_firing:
+                        next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
                 else:
                     masks_buf[step] = next_mask
 
@@ -470,9 +486,11 @@ if __name__ == "__main__":
             b_values = values_buf.reshape(-1)
 
             if hierarchical:
-                b_actions = actions_buf.reshape(-1, 2)
+                b_actions = actions_buf.reshape(-1, n_action_dims)
                 b_dest_masks = dest_masks_buf.reshape(-1, n_dest_slots)
                 b_facing_masks = facing_masks_buf.reshape(-1, n_dest_slots, 6)
+                if agent_firing:
+                    b_target_masks = target_masks_buf.reshape(-1, n_dest_slots, n_fire_targets)
             else:
                 b_actions = actions_buf.reshape(-1)
                 b_masks = masks_buf.reshape((-1, envs.single_action_space.n))
@@ -491,7 +509,8 @@ if __name__ == "__main__":
                     if hierarchical:
                         _, newlogprob, entropy, newvalue = agent.get_action_and_value(
                             b_obs[mb_inds], b_dest_masks[mb_inds], b_facing_masks[mb_inds],
-                            b_actions[mb_inds])
+                            b_actions[mb_inds],
+                            target_mask=b_target_masks[mb_inds] if agent_firing else None)
                     else:
                         _, newlogprob, entropy, newvalue = agent.get_action_and_value(b_obs[mb_inds], b_masks[mb_inds], b_actions.long()[mb_inds])
                     logratio = newlogprob - b_logprobs[mb_inds]

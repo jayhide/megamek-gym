@@ -3,7 +3,7 @@ rl_unit: Trebuchet TBT-5S
 num_opponents: 2
 opponent_unit:
   - Locust LCT-1V
-  - Locust LCT-1V
+  - Jenner JR7-D
 board: Map Set 6/16x17 Woodland
 max_game_rounds: 30
 action_space_type: hierarchical

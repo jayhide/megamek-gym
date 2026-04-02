@@ -19,6 +19,7 @@ from gymnasium import spaces
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.java_process import JavaProcess
 from megamek_gym.observation import (
+    MAX_OPPONENTS,
     _group_moves_by_destination,
     compute_obs_size,
     compute_obs_size_hierarchical,
@@ -55,21 +56,31 @@ class MegaMekEnv(gymnasium.Env):
         self.reward_fn = reward_fn or build_composite_reward(config)
         self._hierarchical = config.action_space_type == "hierarchical"
         self._use_cnn = config.use_cnn
+        self._agent_firing = config.firing_mode == "agent_target"
+        self._n_fire_targets = MAX_OPPONENTS + 1
 
         if self._use_cnn:
             obs_size = compute_obs_size_spatial(
                 config.resolved_board_width, config.resolved_board_height,
             )
             n_hexes = config.resolved_board_height * config.resolved_board_width
-            self.action_space = spaces.MultiDiscrete([n_hexes, 6])
+            if self._agent_firing:
+                self.action_space = spaces.MultiDiscrete([n_hexes, 6, self._n_fire_targets])
+            else:
+                self.action_space = spaces.MultiDiscrete([n_hexes, 6])
         elif self._hierarchical:
             obs_size = compute_obs_size_hierarchical(
                 config.resolved_board_width, config.resolved_board_height,
                 config.max_destinations,
             )
-            self.action_space = spaces.MultiDiscrete(
-                [config.max_destinations, 6]
-            )
+            if self._agent_firing:
+                self.action_space = spaces.MultiDiscrete(
+                    [config.max_destinations, 6, self._n_fire_targets]
+                )
+            else:
+                self.action_space = spaces.MultiDiscrete(
+                    [config.max_destinations, 6]
+                )
         else:
             obs_size = compute_obs_size(
                 config.resolved_board_width, config.resolved_board_height,
@@ -339,6 +350,8 @@ class MegaMekEnv(gymnasium.Env):
         if self._java_crashed:
             return self._handle_crash("Java already crashed, awaiting reset")
 
+        fire_target = int(action[2]) if self._agent_firing else None
+
         if self._use_cnn:
             hex_idx, facing = int(action[0]), int(action[1])
             bw = self.config.resolved_board_width
@@ -363,7 +376,10 @@ class MegaMekEnv(gymnasium.Env):
                 move_index = 0
         else:
             move_index = int(action)
-        action_msg = json.dumps({"type": "action", "move_index": move_index}) + "\n"
+        action_dict = {"type": "action", "move_index": move_index}
+        if fire_target is not None:
+            action_dict["fire_target"] = fire_target
+        action_msg = json.dumps(action_dict) + "\n"
         try:
             self._sock.sendall(action_msg.encode("utf-8"))
         except (BrokenPipeError, ConnectionError, OSError) as e:
@@ -598,7 +614,10 @@ class MegaMekEnv(gymnasium.Env):
                 dest_mask[flat_idx] = True
                 if 0 <= f < 6:
                     facing_mask[flat_idx, f] = True
-        return {"dest_mask": dest_mask, "facing_mask": facing_mask}
+        masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
+        if self._agent_firing:
+            masks["target_mask"] = self._build_target_mask_spatial(n_hexes)
+        return masks
 
     def _action_masks_hierarchical(self) -> dict:
         """Return dest_mask and facing_mask for hierarchical action space."""
@@ -610,7 +629,68 @@ class MegaMekEnv(gymnasium.Env):
             dest_mask[i] = True
             for facing in self._destinations[i]["facing_options"]:
                 facing_mask[i, facing] = True
-        return {"dest_mask": dest_mask, "facing_mask": facing_mask}
+        masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
+        if self._agent_firing:
+            masks["target_mask"] = self._build_target_mask_hierarchical()
+        return masks
+
+    def _get_enemy_alive_flags(self) -> list[bool]:
+        """Get alive status for each opponent from last raw observation."""
+        if not self._last_raw_obs:
+            return [False] * MAX_OPPONENTS
+        units = self._last_raw_obs.get("units", [])
+        rl_owner = self._rl_owner_id
+        enemies = [u for u in units if u.get("owner") != rl_owner]
+        enemies.sort(key=lambda e: e.get("id", 0))
+        flags = []
+        for i in range(MAX_OPPONENTS):
+            if i < len(enemies):
+                flags.append(not enemies[i].get("destroyed", False))
+            else:
+                flags.append(False)
+        return flags
+
+    def _build_target_mask_spatial(self, n_hexes: int) -> np.ndarray:
+        """Build per-hex target mask from legal moves' per-enemy LOS data."""
+        n_targets = self._n_fire_targets
+        bw = self.config.resolved_board_width
+        mask = np.zeros((n_hexes, n_targets), dtype=bool)
+        enemy_alive = self._get_enemy_alive_flags()
+
+        # Aggregate per-move LOS into per-hex LOS (any move to that hex with LOS counts)
+        for m in self._legal_moves:
+            hx, hy = m.get("dest_x", -1), m.get("dest_y", -1)
+            if not (0 <= hx < bw):
+                continue
+            flat_idx = hy * bw + hx
+            mask[flat_idx, 0] = True  # no_fire always valid
+            per_enemy_los = m.get("has_los_per_enemy", [])
+            for i in range(min(len(per_enemy_los), MAX_OPPONENTS)):
+                if enemy_alive[i] and per_enemy_los[i]:
+                    mask[flat_idx, i + 1] = True
+
+        return mask
+
+    def _build_target_mask_hierarchical(self) -> np.ndarray:
+        """Build per-destination target mask from destination grouping."""
+        max_dest = self.config.max_destinations
+        n_targets = self._n_fire_targets
+        mask = np.zeros((max_dest, n_targets), dtype=bool)
+        enemy_alive = self._get_enemy_alive_flags()
+
+        n = min(len(self._destinations), max_dest)
+        for i in range(n):
+            mask[i, 0] = True  # no_fire always valid
+            dest = self._destinations[i]
+            # Check per-enemy LOS from any move to this destination
+            for move_idx in dest.get("facing_options", {}).values():
+                if move_idx < len(self._legal_moves):
+                    per_enemy_los = self._legal_moves[move_idx].get("has_los_per_enemy", [])
+                    for j in range(min(len(per_enemy_los), MAX_OPPONENTS)):
+                        if enemy_alive[j] and per_enemy_los[j]:
+                            mask[i, j + 1] = True
+
+        return mask
 
     def close(self):
         self._cleanup()
