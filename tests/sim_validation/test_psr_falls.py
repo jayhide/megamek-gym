@@ -384,3 +384,100 @@ def validate_psr_fall_trace(
                         )
 
     return result
+
+
+def validate_no_elevation_psr(
+    trace_steps: list, rl_owner_id: int,
+    board,
+    rl_template: str = "Trebuchet TBT-5S",
+    opponent_template: str = "Trebuchet TBT-5S",
+) -> dict:
+    """Verify that elevation changes do NOT produce PSR (no cliff terrain).
+
+    On boards without cliff terrain (e.g., Desert Mountain 2), moves through
+    hexes with 2+ level elevation differences should have success_probability
+    = 1.0.  Water PSR is still expected where applicable.
+
+    Returns dict with counts and any errors.
+    """
+    from megamek_gym.sim.movement import enumerate_moves
+    from tests.sim_validation.test_legal_moves import _match_template
+    from tests.sim_validation.reconstruct import reconstruct_unit
+
+    result = {
+        "steps_checked": 0,
+        "moves_with_elev2": 0,
+        "errors": [],
+    }
+
+    for step in trace_steps:
+        obs = step.raw_obs
+        if obs.get("terminated") or obs.get("truncated"):
+            continue
+        if not obs.get("legal_moves"):
+            continue
+
+        active_id = obs.get("active_entity_id", -1)
+        java_unit = None
+        owner = -1
+        for u in obs.get("units", []):
+            if u.get("id") == active_id:
+                owner = u.get("owner", -1)
+                java_unit = u
+                break
+
+        if java_unit is None or owner < 0:
+            continue
+
+        # Skip partial-move steps
+        if java_unit.get("mp_used", 0) > 0:
+            continue
+
+        template_name = _match_template(
+            java_unit, rl_template, opponent_template
+        )
+        sim_unit = reconstruct_unit(java_unit, template_name)
+
+        # Build enemy for stacking
+        sim_enemy = None
+        for u in obs.get("units", []):
+            if u.get("owner") != owner:
+                enemy_tmpl = _match_template(
+                    u, rl_template, opponent_template
+                )
+                sim_enemy = reconstruct_unit(u, enemy_tmpl)
+                break
+
+        sim_moves = enumerate_moves(sim_unit, board, enemy=sim_enemy)
+        result["steps_checked"] += 1
+
+        for m in sim_moves:
+            path = m.get("path", ())
+            if not path:
+                continue
+
+            # Check if any step in the path has elev diff >= 2
+            prev_x, prev_y = sim_unit.x, sim_unit.y
+            has_elev2 = False
+            has_water = False
+            for hx, hy in path:
+                elev_from = board.elevation(prev_x, prev_y)
+                elev_to = board.elevation(hx, hy)
+                if abs(elev_from - elev_to) >= 2:
+                    has_elev2 = True
+                if board._depth[hx][hy] > 0:
+                    has_water = True
+                prev_x, prev_y = hx, hy
+
+            if has_elev2:
+                result["moves_with_elev2"] += 1
+                sp = m.get("success_probability", 1.0)
+                # Water PSR is still valid, so only flag if there's no water
+                if sp < 1.0 and not has_water:
+                    result["errors"].append(
+                        f"step {step.step_idx}: move to "
+                        f"({m['dest_x']},{m['dest_y']})f{m['facing']} "
+                        f"has psr={sp:.3f} from elevation (no cliff terrain)"
+                    )
+
+    return result

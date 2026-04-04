@@ -229,11 +229,11 @@ class TestResolveMovementPsrs:
         """PSR failure on a risky path causes fall at the triggering hex."""
         unit = game.rl_unit
         _reset_unit(unit)
-        orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
+        orig_depth = BOARD._depth[nx][ny]
 
         try:
-            BOARD.elev_diff_table[8][8][0] = 2  # Force PSR trigger
+            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -241,7 +241,8 @@ class TestResolveMovementPsrs:
                 "path": ((nx, ny),),
             }
 
-            # RNG: PSR roll [1,1]=2 < TN 5 → fail, facing=3, hit_loc [3,4]=7→CT
+            # RNG: PSR roll [1,1]=2 < TN 4 (piloting 5 + water depth 1 modifier -1) → fail,
+            # facing=3, hit_loc [3,4]=7→CT
             game.rng = MockRng([1, 1, 3, 3, 4])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
@@ -249,17 +250,17 @@ class TestResolveMovementPsrs:
             assert result["fall_hex"] == (nx, ny)
             assert "fall_damage" in result
         finally:
-            BOARD.elev_diff_table[8][8][0] = orig_val
+            BOARD._depth[nx][ny] = orig_depth
 
     def test_psr_pass_no_fall(self, game):
         """PSR success on a risky path — move completes normally."""
         unit = game.rl_unit
         _reset_unit(unit)
-        orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
+        orig_depth = BOARD._depth[nx][ny]
 
         try:
-            BOARD.elev_diff_table[8][8][0] = 2
+            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -267,13 +268,13 @@ class TestResolveMovementPsrs:
                 "path": ((nx, ny),),
             }
 
-            # RNG: PSR roll [3,3]=6 >= TN 5 → pass
+            # RNG: PSR roll [3,3]=6 >= TN 4 → pass
             game.rng = MockRng([3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is None
             assert unit.x == 8 and unit.y == 8
         finally:
-            BOARD.elev_diff_table[8][8][0] = orig_val
+            BOARD._depth[nx][ny] = orig_depth
 
 
 class TestRecoveryAfterFall:
@@ -289,11 +290,11 @@ class TestRecoveryAfterFall:
         """Fall + successful stand-up PSR → unit recovers and is not prone."""
         unit = game.rl_unit
         _reset_unit(unit)
-        orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
+        orig_depth = BOARD._depth[nx][ny]
 
         try:
-            BOARD.elev_diff_table[8][8][0] = 2
+            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -301,7 +302,7 @@ class TestRecoveryAfterFall:
                 "path": ((nx, ny),),
             }
 
-            # RNG: movement PSR fail [1,1]=2<5, fall facing=3,
+            # RNG: movement PSR fail [1,1]=2 < TN 4, fall facing=3,
             # hit_loc [3,4]=7→CT (5 dmg absorbed), stand-up PSR pass [3,3]=6>=5
             game.rng = MockRng([1, 1, 3, 3, 4, 3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
@@ -309,17 +310,17 @@ class TestRecoveryAfterFall:
             assert result.get("stood_up") is True
             assert unit.prone is False
         finally:
-            BOARD.elev_diff_table[8][8][0] = orig_val
+            BOARD._depth[nx][ny] = orig_depth
 
     def test_recovery_fails_insufficient_mp(self, game):
         """Hip-damaged unit with barely enough MP: stand but no walking."""
         unit = game.rl_unit
         _reset_unit(unit)
-        orig_val = BOARD.elev_diff_table[8][8][0]
         nx, ny = BOARD.neighbor_table[8][8][0]
+        orig_depth = BOARD._depth[nx][ny]
 
         try:
-            BOARD.elev_diff_table[8][8][0] = 2
+            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
             unit.hip_hits[0] = True  # walk_mp = ceil(5/2) = 3
 
             move = {
@@ -328,7 +329,7 @@ class TestRecoveryAfterFall:
                 "path": ((nx, ny),),
             }
 
-            # RNG: movement PSR fail [1,1]=2 < TN 5+2(hip)=7, fall facing=3,
+            # RNG: movement PSR fail [1,1]=2 < TN 4+2(hip)=6, fall facing=3,
             # hit_loc [3,4]=7→CT (5 dmg absorbed),
             # stand-up PSR pass [4,4]=8 >= TN 7 (hip adds +2)
             # remaining_mp = 3 - 1(fall) - 2(stand) = 0, no walking
@@ -338,7 +339,7 @@ class TestRecoveryAfterFall:
             assert result.get("stood_up") is True
             assert result["hexes_moved"] == 0
         finally:
-            BOARD.elev_diff_table[8][8][0] = orig_val
+            BOARD._depth[nx][ny] = orig_depth
 
 
 class TestExecuteMoveWithFalls:

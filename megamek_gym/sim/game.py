@@ -465,7 +465,6 @@ class Game:
 
         nb_table = self.board.neighbor_table
         mc_table = self.board.mp_cost_table
-        ed_table = self.board.elev_diff_table
         for hx, hy in path:
             # Compute MP cost for this step using the direction from prev to current
             step_dir = None
@@ -503,12 +502,11 @@ class Game:
                 fall_info["hexes_moved"] = 0
                 return fall_info
 
-            elev_diff = ed_table[prev_x][prev_y][step_dir]
             psr_needed = False
 
-            # Elevation PSR
-            if elev_diff >= 2:
-                psr_needed = True
+            # No elevation PSR — only cliff terrain triggers PSR, and no
+            # supported boards have cliff terrain.  Java ref:
+            # SharedUtility.doPSRCheck() → hasCliffTopTowards().
 
             # Water PSR (Entity.checkWaterMove)
             dest_depth = self.board._depth[hx][hy]
@@ -929,25 +927,84 @@ class Game:
         return best_opp
 
     def _build_firing_report(self) -> dict:
-        """Build firing_report for 1vN, called before resolve_firing."""
-        # Find RL's target (closest with LOS)
-        rl_target = self._find_closest_enemy_with_los()
+        """Build firing_report for 1vN, called before resolve_firing.
+
+        When the agent controls firing (self._fire_target is set):
+        - fire_target == 0 (no fire): rl_weapons are all marked can_fire=False
+          so ExpectedDamageReward computes 0 for the RL side.
+        - fire_target >= 1: weapon telemetry computed against the chosen opponent.
+        - fire_target is None (heuristic mode): closest enemy with LOS (original behavior).
+        """
+        fire_target = getattr(self, "_fire_target", None)
+
         report: dict = {
             "rl_entity": self._build_entity_firing_state(self.rl_unit),
             "opp_entities": [self._build_entity_firing_state(o) for o in self.opp_units],
         }
-        if rl_target is not None:
-            report["rl_weapons"] = self._build_weapon_telemetry(self.rl_unit, rl_target)
-            report["rl_target_entity_id"] = rl_target.entity_id
+
+        if fire_target is not None:
+            # Agent-controlled firing
+            if fire_target == 0:
+                # Agent chose no_fire — mark all weapons as unable to fire
+                report["rl_weapons"] = self._build_no_fire_telemetry(self.rl_unit)
+            else:
+                opp_idx = fire_target - 1
+                if (0 <= opp_idx < len(self.opp_units)
+                        and not self.opp_units[opp_idx].destroyed):
+                    rl_target = self.opp_units[opp_idx]
+                    report["rl_weapons"] = self._apply_heat_filter(
+                        self._build_weapon_telemetry(self.rl_unit, rl_target),
+                        self.rl_unit, rl_target)
+                    report["rl_target_entity_id"] = rl_target.entity_id
+                else:
+                    # Invalid target — same as no fire
+                    report["rl_weapons"] = self._build_no_fire_telemetry(self.rl_unit)
         else:
-            report["rl_weapons"] = self._build_weapon_telemetry(self.rl_unit, self.opp_units[0])
+            # Heuristic mode: closest enemy with LOS
+            rl_target = self._find_closest_enemy_with_los()
+            if rl_target is not None:
+                report["rl_weapons"] = self._apply_heat_filter(
+                    self._build_weapon_telemetry(self.rl_unit, rl_target),
+                    self.rl_unit, rl_target)
+                report["rl_target_entity_id"] = rl_target.entity_id
+            else:
+                report["rl_weapons"] = self._build_weapon_telemetry(
+                    self.rl_unit, self.opp_units[0])
+
         report["opp_weapons"] = [
-            self._build_weapon_telemetry(o, self.rl_unit) for o in self.opp_units
+            self._apply_heat_filter(
+                self._build_weapon_telemetry(o, self.rl_unit),
+                o, self.rl_unit)
+            for o in self.opp_units
         ]
         # Keep backward-compat keys for 1v1
         if len(self.opp_units) == 1:
             report["opp_entity"] = report["opp_entities"][0]
         return report
+
+    def _apply_heat_filter(self, weapons_telemetry: list[dict],
+                          attacker: Unit, target: Unit) -> list[dict]:
+        """Mark weapons excluded by heat constraints as can_fire=False."""
+        selected = set(select_weapons_under_heat(
+            attacker, target, self.board, self.los_table
+        ))
+        for entry in weapons_telemetry:
+            if entry.get("can_fire") and entry["weapon_index"] not in selected:
+                entry["can_fire"] = False
+        return weapons_telemetry
+
+    def _build_no_fire_telemetry(self, unit) -> list[dict]:
+        """Build weapon telemetry with all weapons marked as unable to fire."""
+        weapons = []
+        for i, w in enumerate(unit.template.weapons):
+            weapons.append({
+                "weapon_name": w.name,
+                "weapon_index": i,
+                "location": int(w.location),
+                "destroyed": unit.weapon_destroyed[i],
+                "can_fire": False,
+            })
+        return weapons
 
     def _resolve_firing(self) -> tuple[dict, list[dict]]:
         """Resolve firing phase. Returns (rl_firing_result, [opp_firing_results])."""
@@ -985,8 +1042,12 @@ class Game:
             # Heuristic: closest enemy with LOS
             rl_target = self._find_closest_enemy_with_los()
         if rl_target is not None and not self.rl_unit.destroyed:
+            selected = select_weapons_under_heat(
+                self.rl_unit, rl_target, self.board, self.los_table
+            )
             rl_result = resolve_firing(
-                self.rl_unit, rl_target, self.board, self.los_table, self.rng
+                self.rl_unit, rl_target, self.board, self.los_table, self.rng,
+                weapon_indices=selected,
             )
         else:
             rl_result = {}

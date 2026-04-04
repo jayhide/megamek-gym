@@ -341,8 +341,10 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
             continue
 
         new_psr = psr
-        if board.elev_diff_table[cx][cy][cf] >= 2:
-            new_psr *= _PSR_PROBS.get(piloting, 0.0)
+        # Note: elevation changes ≥2 do NOT trigger PSR unless the hex has
+        # cliff terrain (Terrains.CLIFF_TOP).  None of the currently supported
+        # boards have cliff terrain, so no elevation PSR is applied here.
+        # Java ref: SharedUtility.doPSRCheck() → hasCliffTopTowards().
         # Water PSR (Entity.checkWaterMove)
         dest_depth = board._depth[nx][ny]
         if dest_depth > 0:
@@ -590,8 +592,8 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                     new_mp_f = mp + cost
                     if new_mp_f <= new_eff_run:
                         new_psr = psr
-                        if board.elev_diff_table[cx][cy][move_dir] >= 2:
-                            new_psr *= _PSR_PROBS.get(piloting, 0.0)
+                        # No elevation PSR — only cliff terrain triggers PSR
+                        # (see BFS comment above).
                         # Water PSR (Entity.checkWaterMove)
                         dest_depth = board._depth[nx][ny]
                         if dest_depth > 0:
