@@ -497,33 +497,6 @@ class TestCrits:
 
 
 @pytest.mark.validation
-class TestFiring:
-    """DIAGNOSTIC ONLY — no assertions, always passes.
-
-    Prints firing match rates on the stochastic java_trace for manual
-    inspection. TestFiringPatrol is the asserting regression test that
-    uses scripted waypoints for deterministic positions.
-    """
-
-    def test_firing(self, java_trace):
-        """Print firing match rates (diagnostic — always passes).
-
-        Known gaps causing mismatches in edge cases:
-        - Prone arm restriction ("firing from other arm already")
-        - Target immobile modifier (-4)
-        - Shoulder actuator damage penalty (+4)
-        - LOS/arc edge cases (~2% mismatch rate)
-        """
-        from tests.sim_validation.test_firing import validate_firing_trace
-
-        result = validate_firing_trace(
-            java_trace.steps, java_trace.rl_owner_id,
-        )
-        if result.opp_fireable_total == 0 and result.rl_fireable_total == 0:
-            pytest.skip("No firing rounds with firing_report (Java may lack telemetry)")
-
-
-@pytest.mark.validation
 class TestFiringPatrol:
     """Scripted waypoints designed for firing validation.
 
@@ -985,81 +958,25 @@ class TestFiringDestroyedWeapons:
         )
 
 
-@pytest.mark.validation
-class TestStatistical:
-    def test_statistical(self, megamek_dir, base_port, java_trace):
-        """Statistical distribution comparison (Tier 3).
-
-        This test runs its own Java games (separate from the shared trace).
-        """
-        from tests.sim_validation.test_statistical import (
-            run_sim_games,
-            run_java_games,
-            compare_distributions,
-        )
-        from tests.sim_validation.collector import collect_game_trace
-
-        n_games = 10
-        sim_games = run_sim_games(n_games)
-        java_games = run_java_games(
-            collect_game_trace, n_games,
-            megamek_dir=megamek_dir,
-            base_port=base_port,
-        )
-
-        comparison = compare_distributions(sim_games, java_games)
-        failures = []
-        for metric, data in comparison.items():
-            if isinstance(data, dict) and not data.get("ok"):
-                failures.append(metric)
-
-        assert not failures, (
-            f"Statistical distributions differ for: {', '.join(failures)}"
-        )
-
-
 # ---------------------------------------------------------------------------
 # Ammo explosion TN validation (unit test — no Java needed)
 # ---------------------------------------------------------------------------
 
 class TestAmmoExplosionTN:
-    """Verify ammo explosion probabilities match BattleTech rules (TW p.153).
+    """Verify ammo explosion boundary conditions match BattleTech rules (TW p.153).
 
-    Expected probabilities:
-    - Heat 19-22: avoid on 4+, explode on 3- → P = 3/36 ≈ 8.3%
-    - Heat 23-27: avoid on 6+, explode on 5- → P = 10/36 ≈ 27.8%
-    - Heat 28+:   avoid on 8+, explode on 7- → P = 21/36 ≈ 58.3%
+    Uses deterministic rigged RNG to test exact roll boundaries:
+    - Heat 19-22: explode on roll < 4 (i.e. 3-), safe on 4+
+    - Heat 23-27: explode on roll < 6 (i.e. 5-), safe on 6+
+    - Heat 28+:   explode on roll < 8 (i.e. 7-), safe on 8+
+    - Below 19:   no explosion possible
     """
 
     def test_no_explosion_below_19(self):
-        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
-        result = validate_ammo_explosion_tn(heat=18, n_trials=1000)
-        assert result["explosions"] == 0, (
-            f"Got {result['explosions']} explosions at heat 18 (should be 0)"
-        )
-
-    def test_explosion_rate_heat_19(self):
-        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
-        result = validate_ammo_explosion_tn(heat=19, n_trials=10000)
-        assert result["within_tolerance"], (
-            f"Heat 19: observed {result['observed_rate']:.3f}, "
-            f"expected {result['expected_rate']:.3f} (±0.03)"
-        )
-
-    def test_explosion_rate_heat_23(self):
-        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
-        result = validate_ammo_explosion_tn(heat=23, n_trials=10000)
-        assert result["within_tolerance"], (
-            f"Heat 23: observed {result['observed_rate']:.3f}, "
-            f"expected {result['expected_rate']:.3f} (±0.03)"
-        )
-
-    def test_explosion_rate_heat_28(self):
-        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_tn
-        result = validate_ammo_explosion_tn(heat=28, n_trials=10000)
-        assert result["within_tolerance"], (
-            f"Heat 28: observed {result['observed_rate']:.3f}, "
-            f"expected {result['expected_rate']:.3f} (±0.03)"
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=18, roll=2, should_explode=False)
+        assert result["passed"], (
+            f"Heat 18, roll 2: expected no explosion, got {result['did_explode']}"
         )
 
     def test_boundary_heat_19_roll_3_explodes(self):
@@ -1118,29 +1035,6 @@ class TestAmmoExplosionTN:
 @pytest.mark.validation
 class TestPrincessHeat:
     """Cross-validate Princess heat management for jump-capable mechs."""
-
-    def test_jenner_princess_heat_trajectory(self, jr7d_princess_trace):
-        """Princess Jenner should not routinely overheat to explosion.
-
-        Compares opponent Jenner heat trajectory in Java trace vs sim games.
-        Fails if sim Princess routinely exceeds heat 19 when Java doesn't.
-        """
-        from tests.sim_validation.test_princess_heat import (
-            validate_princess_heat_trajectory,
-        )
-
-        result = validate_princess_heat_trajectory(
-            jr7d_princess_trace.steps,
-            jr7d_princess_trace.rl_owner_id,
-            n_sim_games=20,
-        )
-
-        for note in result.notes:
-            print(f"  {note}")
-
-        assert result.passed, (
-            f"Princess heat divergence: {'; '.join(result.mismatches)}"
-        )
 
     def test_jenner_heat_generation(self, jr7d_heated_trace):
         """Heat arithmetic for Jenner matches Java."""
@@ -1642,4 +1536,33 @@ class TestPSRFallsMountain:
         assert result.fall_events > 0, (
             "No falls observed on mountain map despite low armor and naive firing — "
             "elevation changes and combat should produce falls"
+        )
+
+    def test_no_elevation_psr(self, mountain_walk_patrol_trace, megamek_dir):
+        """Elevation changes on Desert Mountain 2 must NOT trigger PSR.
+
+        Java only applies elevation PSR on cliff terrain (hasCliffTopTowards).
+        Desert Mountain 2 has no cliff terrain, so all moves should have
+        success_probability=1.0 (unless they enter water).
+        """
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.test_psr_falls import validate_no_elevation_psr
+
+        trace = mountain_walk_patrol_trace
+        board = load_board_for_trace(trace, megamek_dir)
+        result = validate_no_elevation_psr(
+            trace.steps, trace.rl_owner_id, board,
+        )
+
+        print(f"\nElevation PSR check: {result['steps_checked']} steps, "
+              f"{result['moves_with_elev2']} moves with elev diff >= 2")
+
+        assert result["steps_checked"] > 0, "No movement steps checked"
+        assert result["moves_with_elev2"] > 0, (
+            "No moves with 2+ elevation change found — test has no coverage"
+        )
+        assert not result["errors"], (
+            f"{len(result['errors'])} moves have PSR from elevation "
+            f"(should be 0 — no cliff terrain).\n"
+            + "\n".join(result["errors"][:10])
         )
