@@ -21,6 +21,24 @@ from megamek_gym.sim.princess import select_move
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
 
+def _arms_that_will_fire(weapon_telemetry: list[dict]) -> set[int]:
+    """Return set of arm indices (0=RA, 1=LA) that have fireable weapons.
+
+    Used to determine which arms cannot punch after firing.
+    RA = Location 4, LA = Location 5.
+    """
+    arms: set[int] = set()
+    for w in weapon_telemetry:
+        if not w.get("can_fire", False) or w.get("impossible", False):
+            continue
+        loc = w.get("location", -1)
+        if loc == 4:  # RA
+            arms.add(0)
+        elif loc == 5:  # LA
+            arms.add(1)
+    return arms
+
+
 def _find_stand_still(moves: list[dict], unit: Unit) -> int:
     """Find index of stand-still move (same position, same facing, 0 MP)."""
     for i, m in enumerate(moves):
@@ -249,7 +267,7 @@ class Game:
             return self._build_terminal_observation()
 
         # Physical attack phase (after firing, before heat)
-        physical_results = self._resolve_physical()
+        physical_results = self._resolve_physical(opp_firings)
 
         if self._check_game_end():
             self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
@@ -989,6 +1007,22 @@ class Game:
                 o, self.rl_unit)
             for o in self.opp_units
         ]
+
+        # Compute expected melee damage per opponent (for ExpectedDamageReward)
+        report["opp_melee_expected"] = []
+        for i, opp in enumerate(self.opp_units):
+            if opp.destroyed or opp.prone or opp.shutdown:
+                report["opp_melee_expected"].append(0.0)
+                continue
+            # Determine which arms will fire (can't punch with those)
+            arms_fired = _arms_that_will_fire(report["opp_weapons"][i])
+            attack = select_best_physical(
+                opp, self.rl_unit, self.rng, arms_fired=arms_fired,
+            )
+            report["opp_melee_expected"].append(
+                attack["expected_damage"] if attack else 0.0
+            )
+
         # Keep backward-compat keys for 1v1
         if len(self.opp_units) == 1:
             report["opp_entity"] = report["opp_entities"][0]
@@ -1121,11 +1155,15 @@ class Game:
 
         return rl_result, opp_results
 
-    def _resolve_physical(self) -> list[dict]:
+    def _resolve_physical(self, opp_firing_results: list[dict]) -> list[dict]:
         """Resolve physical attack phase.
 
         Runs after firing, before heat. Only Princess opponents attack;
         the RL bot does not make melee attacks (v1 scope).
+
+        *opp_firing_results*: per-opponent firing result dicts from
+        ``_resolve_firing()``, used to determine which arms fired weapons
+        (and therefore cannot punch).
         """
         results = []
         all_alive = not self.rl_unit.destroyed and any(
@@ -1140,12 +1178,16 @@ class Game:
             opp.damage_this_phase = 0
 
         # Each opponent tries to melee the RL unit
-        for opp in self.opp_units:
+        for i, opp in enumerate(self.opp_units):
             if opp.destroyed or opp.prone or opp.shutdown:
                 continue
             if self.rl_unit.destroyed:
                 break
-            attack = select_best_physical(opp, self.rl_unit, self.rng)
+            opp_fr = opp_firing_results[i] if i < len(opp_firing_results) else {}
+            arms_fired = opp_fr.get("arms_fired", set())
+            attack = select_best_physical(
+                opp, self.rl_unit, self.rng, arms_fired=arms_fired,
+            )
             if attack is not None:
                 result = resolve_physical_attack(
                     opp, self.rl_unit, attack, self.rng

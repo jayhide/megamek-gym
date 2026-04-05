@@ -1477,6 +1477,44 @@ class TestExpectedDamageReward:
         expected = -1.0 * (5 * 21 / 36) / 20.0
         assert reward == pytest.approx(expected)
 
+    def test_melee_expected_adds_to_opponent(self):
+        """opp_melee_expected adds to opponent's expected damage."""
+        r = self._make_reward()
+        obs = _make_fr_obs()  # no weapons on either side
+        obs["firing_report"]["opp_melee_expected"] = [5.0]
+        reward = r.compute({}, obs, False)
+        # Opponent has 5.0 melee expected, RL has 0 → negative reward
+        expected = -5.0 / 20.0
+        assert reward == pytest.approx(expected)
+
+    def test_melee_expected_missing_is_safe(self):
+        """Firing report without opp_melee_expected behaves identically to before."""
+        r = self._make_reward()
+        obs = _make_fr_obs()
+        assert "opp_melee_expected" not in obs["firing_report"]
+        reward = r.compute({}, obs, False)
+        assert reward == pytest.approx(0.0)
+
+    def test_melee_combined_with_firing(self):
+        """Melee expected damage combines with weapon expected damage."""
+        r = self._make_reward()
+        obs = _make_fr_obs(
+            opp_weapons_fr=[
+                {"weapon_name": "Medium Laser", "location": 1,
+                 "can_fire": True, "impossible": False, "to_hit_value": 7},
+            ],
+            opp_unit_weapons=[
+                {"name": "Medium Laser", "location": 1, "damage": 5,
+                 "destroyed": False},
+            ],
+        )
+        obs["firing_report"]["opp_melee_expected"] = [3.0]
+        reward = r.compute({}, obs, False)
+        firing_exp = 5 * 21 / 36
+        melee_exp = 3.0
+        expected = -1.0 * (firing_exp + melee_exp) / 20.0
+        assert reward == pytest.approx(expected)
+
     def test_flat_format_still_works(self):
         """Java backend flat format (no opp_entities key) still works."""
         r = self._make_reward()

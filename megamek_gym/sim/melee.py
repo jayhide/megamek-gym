@@ -69,7 +69,8 @@ def can_kick(attacker: Unit, target: Unit) -> bool:
     return True
 
 
-def can_punch(attacker: Unit, target: Unit, arm_idx: int) -> bool:
+def can_punch(attacker: Unit, target: Unit, arm_idx: int,
+              arms_fired: set[int] | None = None) -> bool:
     """Whether the attacker can punch with the given arm (0=RA, 1=LA).
 
     Java PunchAttackAction.toHit() impossibility checks:
@@ -77,12 +78,16 @@ def can_punch(attacker: Unit, target: Unit, arm_idx: int) -> bool:
     - Shoulder not destroyed
     - Has lower arm actuator (template.has_lower_arm)
     - Not prone, not shutdown, adjacent, target in arc
+    - Did not fire weapons from this arm in the firing phase
     """
     if attacker.destroyed or attacker.prone or attacker.shutdown:
         return False
     if target.destroyed:
         return False
     if hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
+        return False
+    # Can't punch with an arm that fired weapons
+    if arms_fired is not None and arm_idx in arms_fired:
         return False
     arm_loc = Location.RA if arm_idx == 0 else Location.LA
     if attacker.loc_destroyed[arm_loc]:
@@ -273,7 +278,8 @@ def roll_melee_hit_location(
 # ---------------------------------------------------------------------------
 
 def select_best_physical(
-    attacker: Unit, target: Unit, rng: random.Random
+    attacker: Unit, target: Unit, rng: random.Random,
+    arms_fired: set[int] | None = None,
 ) -> dict | None:
     """Princess AI melee decision: pick the best physical attack.
 
@@ -281,6 +287,9 @@ def select_best_physical(
     Evaluates kicks and punches, picks highest expected damage.
     Returns dict with keys: attack_type, arm_or_leg_idx, expected_damage.
     Returns None if no attack is worthwhile.
+
+    *arms_fired*: set of arm indices (0=RA, 1=LA) that fired weapons this
+    turn and therefore cannot punch.
     """
     best = None
     best_score = 0.0
@@ -328,7 +337,7 @@ def select_best_physical(
 
     # Evaluate punches (RA=0, LA=1)
     for arm_idx in (0, 1):
-        if not can_punch(attacker, target, arm_idx):
+        if not can_punch(attacker, target, arm_idx, arms_fired=arms_fired):
             continue
         tn = compute_punch_tn(attacker, target, arm_idx)
         if tn is None or tn > 12:
@@ -349,7 +358,8 @@ def select_best_physical(
             }
 
     # Also evaluate double punch (both arms)
-    if (can_punch(attacker, target, 0) and can_punch(attacker, target, 1)):
+    if (can_punch(attacker, target, 0, arms_fired=arms_fired)
+            and can_punch(attacker, target, 1, arms_fired=arms_fired)):
         tn_ra = compute_punch_tn(attacker, target, 0)
         tn_la = compute_punch_tn(attacker, target, 1)
         if tn_ra is not None and tn_ra <= 12 and tn_la is not None and tn_la <= 12:

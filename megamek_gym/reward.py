@@ -714,6 +714,17 @@ class ExpectedDamageReward(RewardFunction):
                 entity_id=opp_entity.get("entity_id"),
             )
 
+        # Add melee expected damage (opponents → RL unit)
+        opp_melee = firing_report.get("opp_melee_expected")
+        if opp_melee:
+            melee_total = sum(opp_melee)
+            if rl_ek == "rl_entity":
+                # Normal: melee adds to opponent's expected damage
+                opp_expected += melee_total
+            else:
+                # Keys swapped (dual-bot): melee adds to RL's expected damage
+                rl_expected += melee_total
+
         return self.scale * (rl_expected - opp_expected) / self.normalizer
 
     def _resolve_keys(

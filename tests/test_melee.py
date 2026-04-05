@@ -508,3 +508,52 @@ class TestPerActuatorCritTracking:
         assert u.upper_leg_destroyed == [False, False]
         assert u.lower_leg_destroyed == [False, False]
         assert u.foot_destroyed == [False, False]
+
+
+# ---------------------------------------------------------------------------
+# Arm-fired restriction (can't punch with arm that fired weapons)
+# ---------------------------------------------------------------------------
+
+class TestArmFiredRestriction:
+
+    def test_punch_blocked_after_arm_fires(self):
+        """Can't punch with an arm that fired weapons."""
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        # Without restriction, RA can punch
+        assert can_punch(attacker, target, 0)
+        # With RA marked as fired, can't punch with RA
+        assert not can_punch(attacker, target, 0, arms_fired={0})
+        # LA still can
+        assert can_punch(attacker, target, 1, arms_fired={0})
+
+    def test_both_arms_fired_blocks_all_punches(self):
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        assert not can_punch(attacker, target, 0, arms_fired={0, 1})
+        assert not can_punch(attacker, target, 1, arms_fired={0, 1})
+
+    def test_kick_unaffected_by_arm_firing(self):
+        """Kicks don't care about arm firing."""
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        assert can_kick(attacker, target)
+        # can_kick doesn't take arms_fired (kicks use legs, not arms)
+
+    def test_select_best_physical_with_arms_fired(self):
+        """With both arms fired, only kicks are viable."""
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        # Default: kick preferred anyway (2x damage)
+        result = select_best_physical(
+            attacker, target, random.Random(42), arms_fired={0, 1},
+        )
+        assert result is not None
+        assert result["attack_type"] == "kick"
+
+    def test_select_best_physical_empty_arms_fired(self):
+        """Empty arms_fired set doesn't restrict anything."""
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        result_none = select_best_physical(
+            attacker, target, random.Random(42),
+        )
+        result_empty = select_best_physical(
+            attacker, target, random.Random(42), arms_fired=set(),
+        )
+        assert result_none["expected_damage"] == result_empty["expected_damage"]

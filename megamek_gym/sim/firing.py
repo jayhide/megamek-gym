@@ -343,9 +343,11 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
     defender_ams_heat = 0
     hits: list[dict] = []
 
+    arms_fired: set[int] = set()  # 0=RA, 1=LA — arms that fire, can't punch
+
     empty_result = {"attacker": attacker.entity_id, "target": target.entity_id,
                     "heat_generated": 0, "total_damage": 0, "hits": [],
-                    "defender_ams_heat": 0}
+                    "defender_ams_heat": 0, "arms_fired": set()}
 
     # Shutdown: cannot fire at all
     if attacker.shutdown:
@@ -402,6 +404,12 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
                 prone_arm_fired = w.location
             elif prone_arm_fired != w.location:
                 continue
+
+        # Track arm usage for punch restriction
+        if w.location == Location.RA:
+            arms_fired.add(0)
+        elif w.location == Location.LA:
+            arms_fired.add(1)
 
         # Fire weapon — accumulate heat
         total_heat += w.heat
@@ -472,6 +480,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
         "total_damage": total_damage,
         "hits": hits,
         "defender_ams_heat": defender_ams_heat,
+        "arms_fired": arms_fired,
     }
 
 
