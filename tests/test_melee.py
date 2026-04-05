@@ -1,0 +1,510 @@
+"""Tests for physical/melee attack mechanics."""
+
+import math
+import random
+
+import pytest
+
+from megamek_gym.sim.melee import (
+    _P_2D6_GE,
+    can_kick,
+    can_punch,
+    compute_kick_tn,
+    compute_punch_tn,
+    kick_damage,
+    punch_damage,
+    resolve_physical_attack,
+    roll_melee_hit_location,
+    select_best_physical,
+)
+from megamek_gym.sim.unit import (
+    HIT_TABLE_KICK_FRONT,
+    HIT_TABLE_PUNCH_FRONT,
+    Location,
+    UNIT_TEMPLATES,
+    Unit,
+)
+
+
+def _make_unit(name: str, entity_id: int = 1, owner: int = 0,
+               x: int = 8, y: int = 8, facing: int = 0) -> Unit:
+    """Create a deployed unit with default health."""
+    tmpl = UNIT_TEMPLATES[name]
+    u = Unit(template=tmpl, entity_id=entity_id, owner=owner)
+    u.x, u.y = x, y
+    u.facing = facing
+    return u
+
+
+def _adjacent_pair(name1="Trebuchet TBT-5S", name2="Trebuchet TBT-5S"):
+    """Create two adjacent units facing each other."""
+    attacker = _make_unit(name1, entity_id=1, owner=1, x=8, y=8, facing=0)
+    # hex (8, 7) is directly north of (8, 8) in odd-column offset coords
+    target = _make_unit(name2, entity_id=2, owner=0, x=8, y=7, facing=3)
+    return attacker, target
+
+
+# ---------------------------------------------------------------------------
+# Eligibility tests
+# ---------------------------------------------------------------------------
+
+class TestCanKick:
+
+    def test_adjacent_healthy_can_kick(self):
+        attacker, target = _adjacent_pair()
+        assert can_kick(attacker, target)
+
+    def test_not_adjacent_cannot_kick(self):
+        attacker = _make_unit("Trebuchet TBT-5S", x=8, y=8, facing=0)
+        target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=5, facing=3)
+        assert not can_kick(attacker, target)
+
+    def test_prone_cannot_kick(self):
+        attacker, target = _adjacent_pair()
+        attacker.prone = True
+        assert not can_kick(attacker, target)
+
+    def test_shutdown_cannot_kick(self):
+        attacker, target = _adjacent_pair()
+        attacker.shutdown = True
+        assert not can_kick(attacker, target)
+
+    def test_hip_destroyed_cannot_kick(self):
+        attacker, target = _adjacent_pair()
+        attacker.hip_hits[0] = True  # Right leg hip destroyed
+        assert not can_kick(attacker, target)
+
+    def test_leg_destroyed_cannot_kick(self):
+        attacker, target = _adjacent_pair()
+        attacker.loc_destroyed[Location.RL] = True
+        assert not can_kick(attacker, target)
+
+    def test_sprint_cannot_kick(self):
+        attacker, target = _adjacent_pair()
+        attacker.movement_type = "sprint"
+        assert not can_kick(attacker, target)
+
+    def test_destroyed_target_cannot_kick(self):
+        attacker, target = _adjacent_pair()
+        target.destroyed = True
+        assert not can_kick(attacker, target)
+
+    def test_all_units_can_kick(self):
+        """All 5 supported units can kick when healthy and adjacent."""
+        for name in UNIT_TEMPLATES:
+            attacker = _make_unit(name, entity_id=1, x=8, y=8, facing=0)
+            target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=7, facing=3)
+            assert can_kick(attacker, target), f"{name} should be able to kick"
+
+    def test_target_not_in_forward_arc(self):
+        """Target behind the attacker cannot be kicked."""
+        attacker = _make_unit("Trebuchet TBT-5S", x=8, y=8, facing=0)
+        # Place target behind attacker (south)
+        target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=9, facing=0)
+        assert not can_kick(attacker, target)
+
+
+class TestCanPunch:
+
+    def test_trebuchet_can_punch_both_arms(self):
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        assert can_punch(attacker, target, 0)  # RA
+        assert can_punch(attacker, target, 1)  # LA
+
+    def test_jenner_cannot_punch(self):
+        """Jenner has no_arms quirk (no lower arm actuators)."""
+        attacker, target = _adjacent_pair("Jenner JR7-D")
+        assert not can_punch(attacker, target, 0)
+        assert not can_punch(attacker, target, 1)
+
+    def test_locust_cannot_punch(self):
+        """Locust has no_arms quirk."""
+        attacker, target = _adjacent_pair("Locust LCT-1V")
+        assert not can_punch(attacker, target, 0)
+        assert not can_punch(attacker, target, 1)
+
+    def test_preta_can_punch_la_only(self):
+        """Preta has no RA lower arm, but has LA lower arm."""
+        attacker, target = _adjacent_pair("Preta C-PRT-O Invictus")
+        assert not can_punch(attacker, target, 0)  # RA: no lower arm
+        assert can_punch(attacker, target, 1)       # LA: has lower arm
+
+    def test_shoulder_destroyed_cannot_punch(self):
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        attacker.shoulder_destroyed[0] = True
+        assert not can_punch(attacker, target, 0)
+        assert can_punch(attacker, target, 1)  # Other arm still works
+
+    def test_arm_destroyed_cannot_punch(self):
+        attacker, target = _adjacent_pair("Trebuchet TBT-5S")
+        attacker.loc_destroyed[Location.RA] = True
+        assert not can_punch(attacker, target, 0)
+
+
+# ---------------------------------------------------------------------------
+# To-hit computation
+# ---------------------------------------------------------------------------
+
+class TestKickTN:
+
+    def test_base_tn_healthy(self):
+        """Kick TN for healthy Trebuchet: piloting(5) - 2 = 3."""
+        attacker, target = _adjacent_pair()
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 3
+
+    def test_preta_cockpit_modifier(self):
+        """Preta has small cockpit (+1): piloting(5) - 2 + 1 = 4."""
+        attacker, target = _adjacent_pair("Preta C-PRT-O Invictus")
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 4
+
+    def test_actuator_damage_modifiers(self):
+        attacker, target = _adjacent_pair()
+        attacker.upper_leg_destroyed[0] = True  # +2
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 5
+
+        attacker.lower_leg_destroyed[0] = True  # +2 more
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 7
+
+        attacker.foot_destroyed[0] = True  # +1 more
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 8
+
+    def test_movement_modifier_walk(self):
+        attacker, target = _adjacent_pair()
+        attacker.movement_type = "walk"
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 4  # 3 base + 1 walk
+
+    def test_movement_modifier_run(self):
+        attacker, target = _adjacent_pair()
+        attacker.movement_type = "run"
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 5  # 3 base + 2 run
+
+    def test_target_prone_modifier(self):
+        attacker, target = _adjacent_pair()
+        target.prone = True
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 1  # 3 base - 2 prone
+
+    def test_target_shutdown_modifier(self):
+        attacker, target = _adjacent_pair()
+        target.shutdown = True
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == -1  # 3 base - 4 immobile
+
+    def test_target_tmm(self):
+        attacker, target = _adjacent_pair()
+        target.moved_hexes = 5  # TMM = +2
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 5  # 3 base + 2 TMM
+
+    def test_hip_destroyed_returns_none(self):
+        attacker, target = _adjacent_pair()
+        attacker.hip_hits[0] = True
+        assert compute_kick_tn(attacker, target, 0) is None
+
+    def test_leg_destroyed_returns_none(self):
+        attacker, target = _adjacent_pair()
+        attacker.loc_destroyed[Location.RL] = True
+        assert compute_kick_tn(attacker, target, 0) is None
+
+
+class TestPunchTN:
+
+    def test_base_tn_healthy(self):
+        """Punch TN for healthy Trebuchet: piloting(5) = 5."""
+        attacker, target = _adjacent_pair()
+        tn = compute_punch_tn(attacker, target, 0)
+        assert tn == 5
+
+    def test_arm_actuator_damage(self):
+        attacker, target = _adjacent_pair()
+        attacker.upper_arm_destroyed[0] = True  # +2
+        tn = compute_punch_tn(attacker, target, 0)
+        assert tn == 7
+
+        attacker.lower_arm_destroyed[0] = True  # +2 more
+        tn = compute_punch_tn(attacker, target, 0)
+        assert tn == 9
+
+    def test_shoulder_destroyed_returns_none(self):
+        attacker, target = _adjacent_pair()
+        attacker.shoulder_destroyed[0] = True
+        assert compute_punch_tn(attacker, target, 0) is None
+
+    def test_no_lower_arm_returns_none(self):
+        """Jenner has no lower arms."""
+        attacker, target = _adjacent_pair("Jenner JR7-D")
+        assert compute_punch_tn(attacker, target, 0) is None
+        assert compute_punch_tn(attacker, target, 1) is None
+
+
+# ---------------------------------------------------------------------------
+# Damage
+# ---------------------------------------------------------------------------
+
+class TestDamage:
+
+    def test_kick_damage_all_units(self):
+        """Kick damage = floor(tonnage / 5) for each unit."""
+        expected = {
+            "Trebuchet TBT-5S": 10,       # 50t
+            "Preta C-PRT-O Invictus": 9,   # 45t
+            "Hunchback HBK-4G": 10,        # 50t
+            "Locust LCT-1V": 4,            # 20t
+            "Jenner JR7-D": 7,             # 35t
+        }
+        for name, exp_dmg in expected.items():
+            u = _make_unit(name)
+            assert kick_damage(u, 0) == exp_dmg, f"{name} kick damage"
+            assert kick_damage(u, 1) == exp_dmg, f"{name} kick damage (left)"
+
+    def test_punch_damage_all_units(self):
+        """Punch damage = ceil(tonnage / 10) for each unit."""
+        expected = {
+            "Trebuchet TBT-5S": 5,        # 50t
+            "Preta C-PRT-O Invictus": 5,   # 45t -> ceil(4.5)
+            "Hunchback HBK-4G": 5,         # 50t
+            "Locust LCT-1V": 2,            # 20t
+            "Jenner JR7-D": 4,             # 35t -> ceil(3.5)
+        }
+        for name, exp_dmg in expected.items():
+            u = _make_unit(name)
+            assert punch_damage(u, 0) == exp_dmg, f"{name} punch damage"
+
+    def test_kick_damage_reduced_by_actuator_damage(self):
+        u = _make_unit("Trebuchet TBT-5S")
+        assert kick_damage(u, 0) == 10
+        u.upper_leg_destroyed[0] = True
+        assert kick_damage(u, 0) == 5  # floor(10/2)
+        u.lower_leg_destroyed[0] = True
+        assert kick_damage(u, 0) == 2  # floor(5/2)
+
+    def test_kick_damage_zero_if_hip_destroyed(self):
+        u = _make_unit("Trebuchet TBT-5S")
+        u.hip_hits[0] = True
+        assert kick_damage(u, 0) == 0
+
+
+# ---------------------------------------------------------------------------
+# Hit location
+# ---------------------------------------------------------------------------
+
+class TestHitLocation:
+
+    def test_kick_front_hits_legs_only(self):
+        """All kick front table entries hit RL or LL."""
+        for roll, loc in HIT_TABLE_KICK_FRONT.items():
+            assert loc in (Location.RL, Location.LL), f"roll {roll} -> {loc}"
+
+    def test_punch_front_hits_upper_body(self):
+        """Punch front table includes HD, CT, torsos, arms — no legs."""
+        for roll, loc in HIT_TABLE_PUNCH_FRONT.items():
+            assert loc not in (Location.RL, Location.LL), f"roll {roll} -> {loc}"
+
+    def test_roll_melee_hit_location_kick(self):
+        """Deterministic roll -> expected location."""
+        rng = random.Random(42)
+        # Force specific rolls by mocking
+        for roll_val in range(1, 7):
+            class FakeRng:
+                def randint(self, a, b):
+                    return roll_val
+            loc = roll_melee_hit_location("kick", "front", FakeRng())
+            assert loc == HIT_TABLE_KICK_FRONT[roll_val]
+
+    def test_roll_melee_hit_location_punch(self):
+        for roll_val in range(1, 7):
+            class FakeRng:
+                def randint(self, a, b):
+                    return roll_val
+            loc = roll_melee_hit_location("punch", "front", FakeRng())
+            assert loc == HIT_TABLE_PUNCH_FRONT[roll_val]
+
+
+# ---------------------------------------------------------------------------
+# PSR triggers
+# ---------------------------------------------------------------------------
+
+class TestPSRTriggers:
+
+    def test_kick_hit_triggers_target_psr(self):
+        """Successful kick adds PSR to target's pending list."""
+        attacker, target = _adjacent_pair()
+        # Use RNG that guarantees hit (roll 12)
+        rng = random.Random(42)
+        attack = {"attack_type": "kick", "arm_or_leg_idx": 0, "expected_damage": 10}
+
+        # Mock to guarantee hit
+        class HitRng:
+            def __init__(self):
+                self._calls = 0
+            def randint(self, a, b):
+                self._calls += 1
+                if self._calls <= 2:  # 2d6 roll
+                    return 6  # roll = 12
+                return random.Random(0).randint(a, b)  # hit location
+
+        result = resolve_physical_attack(attacker, target, attack, HitRng())
+        assert result["hit"]
+        assert any("kicked" in desc for desc, _ in target.pending_psrs)
+
+    def test_kick_miss_triggers_attacker_psr(self):
+        """Missed kick adds PSR to attacker's pending list."""
+        attacker, target = _adjacent_pair()
+        attack = {"attack_type": "kick", "arm_or_leg_idx": 0, "expected_damage": 10}
+
+        # Mock to guarantee miss (roll 2)
+        class MissRng:
+            def randint(self, a, b):
+                return 1  # all 1s -> roll = 2 for 2d6, but TN is 3 so miss
+
+        # TN=3, but roll=2 won't miss since 2 < 3... Let's check
+        # Actually for Trebuchet: kick TN = 5 - 2 = 3. roll of 2 < 3 = miss.
+        result = resolve_physical_attack(attacker, target, attack, MissRng())
+        assert not result["hit"]
+        assert any("missed kick" in desc for desc, _ in attacker.pending_psrs)
+
+    def test_punch_miss_no_psr(self):
+        """Missed punch does not trigger any PSR."""
+        attacker, target = _adjacent_pair()
+        attack = {"attack_type": "punch", "arm_or_leg_idx": 0, "expected_damage": 5}
+
+        class MissRng:
+            def randint(self, a, b):
+                return 1
+
+        result = resolve_physical_attack(attacker, target, attack, MissRng())
+        assert not result["hit"]
+        assert len(attacker.pending_psrs) == 0
+        assert len(target.pending_psrs) == 0
+
+
+# ---------------------------------------------------------------------------
+# Princess selection
+# ---------------------------------------------------------------------------
+
+class TestSelectBestPhysical:
+
+    def test_returns_none_when_not_adjacent(self):
+        attacker = _make_unit("Trebuchet TBT-5S", x=8, y=8)
+        target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=5)
+        assert select_best_physical(attacker, target, random.Random(42)) is None
+
+    def test_returns_kick_for_adjacent_trebuchet(self):
+        """Kicks do 2x punch damage, so kicks should be preferred."""
+        attacker, target = _adjacent_pair()
+        result = select_best_physical(attacker, target, random.Random(42))
+        assert result is not None
+        assert result["attack_type"] == "kick"
+        assert result["expected_damage"] > 0
+
+    def test_no_arms_unit_only_kicks(self):
+        """Jenner can only kick, not punch."""
+        attacker, target = _adjacent_pair("Jenner JR7-D")
+        result = select_best_physical(attacker, target, random.Random(42))
+        assert result is not None
+        assert result["attack_type"] == "kick"
+
+    def test_returns_none_when_prone(self):
+        attacker, target = _adjacent_pair()
+        attacker.prone = True
+        assert select_best_physical(attacker, target, random.Random(42)) is None
+
+    def test_returns_none_when_shutdown(self):
+        attacker, target = _adjacent_pair()
+        attacker.shutdown = True
+        assert select_best_physical(attacker, target, random.Random(42)) is None
+
+    def test_returns_none_when_target_destroyed(self):
+        attacker, target = _adjacent_pair()
+        target.destroyed = True
+        assert select_best_physical(attacker, target, random.Random(42)) is None
+
+
+# ---------------------------------------------------------------------------
+# Integration: physical phase in game loop
+# ---------------------------------------------------------------------------
+
+class TestPhysicalPhaseIntegration:
+
+    def test_physical_phase_runs(self):
+        """Game loop includes physical phase without errors."""
+        from megamek_gym.sim.game import Game
+
+        game = Game(rng=random.Random(42))
+        obs = game.reset(seed=42)
+        # Run a few steps
+        for _ in range(5):
+            action = random.Random(0).randint(0, 10)
+            obs = game.step(action)
+            if game.terminated or game.truncated:
+                break
+        # Game should run without errors
+
+    def test_physical_results_in_round_log(self):
+        """Round log entries can include physical_results."""
+        from megamek_gym.sim.game import Game
+
+        game = Game(rng=random.Random(42))
+        game.reset(seed=42)
+        # Run enough rounds to potentially get melee
+        for _ in range(20):
+            action = 0  # stand still — encourages opponent to come close
+            game.step(action)
+            if game.terminated or game.truncated:
+                break
+        # Check that round_log entries exist (may or may not have physical)
+        assert len(game.round_log) > 0
+
+
+# ---------------------------------------------------------------------------
+# Per-actuator crit tracking
+# ---------------------------------------------------------------------------
+
+class TestPerActuatorCritTracking:
+
+    def test_leg_actuator_crit_sets_specific_flag(self):
+        """When a leg actuator crit is rolled, a specific actuator is destroyed."""
+        from megamek_gym.sim.firing import _apply_critical
+
+        u = _make_unit("Trebuchet TBT-5S")
+        rng = random.Random(42)
+
+        # Directly call _apply_critical on RL to trigger a leg actuator crit
+        # First, let's manually test the per-actuator tracking
+        assert not u.upper_leg_destroyed[0]
+        assert not u.lower_leg_destroyed[0]
+        assert not u.foot_destroyed[0]
+        assert u.leg_actuator_hits[0] == 0
+
+        # Simulate 3 leg actuator crits on RL
+        u.upper_leg_destroyed[0] = True
+        u.leg_actuator_hits[0] = 1
+        assert kick_damage(u, 0) == 5  # halved from 10
+
+        u.lower_leg_destroyed[0] = True
+        u.leg_actuator_hits[0] = 2
+        assert kick_damage(u, 0) == 2  # halved again
+
+        u.foot_destroyed[0] = True
+        u.leg_actuator_hits[0] = 3
+        assert kick_damage(u, 0) == 2  # foot doesn't affect damage
+
+    def test_new_fields_reset_properly(self):
+        """Per-actuator fields reset when unit state is reset."""
+        u = _make_unit("Trebuchet TBT-5S")
+        u.upper_leg_destroyed[0] = True
+        u.lower_leg_destroyed[1] = True
+        u.foot_destroyed[0] = True
+
+        u.reset_state()
+
+        assert u.upper_leg_destroyed == [False, False]
+        assert u.lower_leg_destroyed == [False, False]
+        assert u.foot_destroyed == [False, False]

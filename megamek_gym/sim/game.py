@@ -15,6 +15,7 @@ from megamek_gym.sim.heat import (
     dissipate_heat,
 )
 from megamek_gym.sim.los import LosTable
+from megamek_gym.sim.melee import resolve_physical_attack, select_best_physical
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import select_move
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
@@ -247,17 +248,25 @@ class Game:
             self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings)
             return self._build_terminal_observation()
 
+        # Physical attack phase (after firing, before heat)
+        physical_results = self._resolve_physical()
+
+        if self._check_game_end():
+            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
+                                   physical_results=physical_results)
+            return self._build_terminal_observation()
+
         # Heat phase
         heat_events = self._resolve_heat()
 
         if self._check_game_end():
             self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                                   heat_events)
+                                   heat_events, physical_results=physical_results)
             return self._build_terminal_observation()
 
         # Log this round's events before advancing
         self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                               heat_events)
+                               heat_events, physical_results=physical_results)
 
         # End of round
         self.rl_unit.clear_turn_state()
@@ -280,6 +289,7 @@ class Game:
         rl_firing: dict,
         opp_firings: list[dict] | dict,
         heat_events: list[dict] | None = None,
+        physical_results: list[dict] | None = None,
     ) -> None:
         # Normalize for backward compat (single opp_move_info / opp_firing)
         if isinstance(opp_move_infos, dict):
@@ -298,6 +308,8 @@ class Game:
         }
         if heat_events:
             entry["heat_events"] = heat_events
+        if physical_results:
+            entry["physical_results"] = physical_results
         self.round_log.append(entry)
 
     def _roll_initiative(self) -> None:
@@ -1108,6 +1120,63 @@ class Game:
                     opp_results[idx]["damage_falls"] = fall_results
 
         return rl_result, opp_results
+
+    def _resolve_physical(self) -> list[dict]:
+        """Resolve physical attack phase.
+
+        Runs after firing, before heat. Only Princess opponents attack;
+        the RL bot does not make melee attacks (v1 scope).
+        """
+        results = []
+        all_alive = not self.rl_unit.destroyed and any(
+            not o.destroyed for o in self.opp_units
+        )
+        if not all_alive:
+            return results
+
+        # Reset damage tracking for the physical phase (separate from firing)
+        self.rl_unit.damage_this_phase = 0
+        for opp in self.opp_units:
+            opp.damage_this_phase = 0
+
+        # Each opponent tries to melee the RL unit
+        for opp in self.opp_units:
+            if opp.destroyed or opp.prone or opp.shutdown:
+                continue
+            if self.rl_unit.destroyed:
+                break
+            attack = select_best_physical(opp, self.rl_unit, self.rng)
+            if attack is not None:
+                result = resolve_physical_attack(
+                    opp, self.rl_unit, attack, self.rng
+                )
+                results.append(result)
+
+        # Check 20+ damage PSR triggers from physical attacks
+        all_units = [self.rl_unit, *self.opp_units]
+        for unit in all_units:
+            if (unit.damage_this_phase >= 20
+                    and not unit.prone
+                    and not unit.destroyed):
+                mod = unit.damage_this_phase // 20
+                unit.pending_psrs.append(
+                    (f"{unit.damage_this_phase} physical damage", mod)
+                )
+
+        # Resolve all pending PSRs (from kick hits, misses, 20+ damage, crits)
+        for unit in all_units:
+            fall_results = self._resolve_pending_psrs(unit)
+            if fall_results:
+                # Attach fall results to the last physical result for that unit
+                for r in results:
+                    if r.get("attacker") == unit.entity_id:
+                        r["attacker_falls"] = fall_results
+                        break
+                    if r.get("target") == unit.entity_id:
+                        r["target_falls"] = fall_results
+                        break
+
+        return results
 
     def _resolve_heat(self) -> list[dict]:
         events = []

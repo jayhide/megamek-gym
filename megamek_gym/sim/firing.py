@@ -693,6 +693,22 @@ def _apply_critical(target: Unit, loc: Location,
             target.pending_psrs.append(("hip actuator hit", 2))
         elif crit_idx == "leg_actuator":
             leg_idx = 0 if loc == Location.RL else 1
+            # Pick a specific undestroyed actuator (upper_leg, lower_leg, foot)
+            available = []
+            if not target.upper_leg_destroyed[leg_idx]:
+                available.append("upper_leg")
+            if not target.lower_leg_destroyed[leg_idx]:
+                available.append("lower_leg")
+            if not target.foot_destroyed[leg_idx]:
+                available.append("foot")
+            if available:
+                picked = rng.choice(available)
+                if picked == "upper_leg":
+                    target.upper_leg_destroyed[leg_idx] = True
+                elif picked == "lower_leg":
+                    target.lower_leg_destroyed[leg_idx] = True
+                elif picked == "foot":
+                    target.foot_destroyed[leg_idx] = True
             target.leg_actuator_hits[leg_idx] = min(3, target.leg_actuator_hits[leg_idx] + 1)
             target.pending_psrs.append(("leg actuator hit", 1))
         elif crit_idx == "shoulder":

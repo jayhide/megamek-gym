@@ -251,6 +251,6 @@ In approximate priority order:
 
 4. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess AI (or `naive`/`none` strategies). Giving the agent control over weapon selection, target choice, and torso twist would be a major capability expansion.
 
-5. **Melee** — Neither the RL agent nor Princess currently considers melee attacks (punches, kicks, charges, DFA). Adding melee as an option would expand tactical depth, especially at close range.
+5. **Melee for RL agent** — Princess AI now executes kicks/punches in the sim's physical phase, but the RL agent does not yet have a melee action space. Adding melee as an action dimension would let the agent choose to kick/punch when adjacent. Charge and DFA attacks are still unimplemented.
 
 6. **Self-play** — Train the agent against copies of itself instead of (or in addition to) Princess AI. A significant milestone to pursue once performance against Princess plateaus and gives diminishing returns.

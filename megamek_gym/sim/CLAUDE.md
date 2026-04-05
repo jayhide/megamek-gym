@@ -14,18 +14,20 @@ Implements the subset of BattleTech rules exercised during RL training:
 - **Heat**: Generation, dissipation, water cooling, shutdown/startup, ammo cook-off
 - **PSR/falls**: Elevation changes, damage-induced, gyro/hip/leg crits, mid-movement resolution
 - **Opponent AI**: Princess AI (scoring-based move selection + heat-constrained weapon selection)
-- **Not implemented**: Physical attacks (kick/punch/charge), aerospace, deployment choices
+- **Physical attacks**: Kick and punch for Princess AI opponents (RL bot does not melee). Separate phase after firing, before heat. Kick damage = floor(tonnage/5), punch = ceil(tonnage/10). Missed kicks force attacker PSR; successful kicks force target PSR. Per-actuator damage tracking for TN modifiers and damage reduction.
+- **Not implemented**: Charge/DFA attacks, club attacks, RL melee action space, aerospace, deployment choices
 
 ## Architecture
 
 ```
 MegaMekSimEnv (gymnasium.Env)
-  └── Game (game loop: initiative → movement → firing → heat → end)
+  └── Game (game loop: initiative → movement → firing → physical → heat → end)
         ├── Board (hex grid from .board files or embedded data; terrain, elevation)
         ├── Unit × 2 (state: armor, weapons, heat, position)
         ├── Movement (BFS move enumeration, PSR filtering)
         ├── LosTable (precomputed LOS + terrain modifier + partial cover for all 272×272 hex pairs)
         ├── Firing (to-hit calc, hit location, damage, crits)
+        ├── Melee (kick/punch to-hit, damage, hit location, Princess selection)
         ├── Heat (generation, dissipation, shutdown/explosion)
         └── Princess (heuristic opponent: score_move → select best)
 ```
@@ -39,10 +41,11 @@ MegaMekSimEnv (gymnasium.Env)
 | `movement.py` | Move enumeration (default: deque-relaxation port of Java's `LongestPathFinder`; also has BFS). Tracks walk vs run paths, PSR probability filtering (< 0.3 = rejected). Pre-computed neighbor table. |
 | `los.py` | Geometric hex-line LOS algorithm ported from Java's `IdealHex`/`Coords.intervening()`. `LosTable` precomputes LOS, terrain modifier, and partial cover for all pairs once (~2.3s), cached across resets. |
 | `firing.py` | `compute_to_hit()` (gunnery + range + movement + TMM + terrain + partial cover + heat modifiers), `roll_hit_location()` (front/left/right/rear tables), `apply_damage()` (armor → internal → transfer → crits). Reuses `in_firing_arc_with_twist()` from `reward.py`. |
+| `melee.py` | Physical attack resolution: `can_kick()`/`can_punch()` eligibility, `compute_kick_tn()`/`compute_punch_tn()` to-hit, `kick_damage()`/`punch_damage()`, `select_best_physical()` (Princess AI decision), `resolve_physical_attack()`. Hit location tables use 1d6 (kick→legs, punch→upper body). Reuses `apply_damage()` from `firing.py`. |
 | `heat.py` | Walking = +1 heat, running = +2 heat, weapon heat per weapon, engine damage = +5 heat per engine hit per turn. Dissipate = min(heat, sinks + water_bonus). Water cooling bonus: depth 2+ or prone in water = min(6, sinks); standing in depth 1 = min(6, leg_heat_sinks). Shutdown check at 14+ heat (TNs match Java's `HeatResolver`: 14→4, 18→6, 22→8, 26→10, 30→12). Ammo explosion at 19+ (roll < tn: 19→4, 23→6, 28→8, matching Java's convention). |
 | `princess.py` | Ports Java's `BasicPathRanker.rankPath()` formula for 1v1: `utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod`. Uses Java's default behavior weights and quick damage estimate (maxDmgAtRange × 0.42). Herding = distance to own current position × 1.0 (self-herding in 1v1). |
 | `firing.py::select_weapons_under_heat()` | Heat-constrained weapon selection for Princess AI opponents. Simplified port of Java's `FireControl.calcFiringPlansUnderHeat()`: computes heat budget (effective_sinks - current_heat - movement_heat + 5), greedily selects weapons by damage/heat efficiency, applies overheat disutility (5.0 per point over budget). Both RL and Princess units use heat-constrained weapon selection via `select_weapons_under_heat()`. |
-| `game.py` | Round loop: initiative roll → movement (loser first) → simultaneous firing → heat → end checks. Caches RL legal moves between `_build_observation()` and `step()`. |
+| `game.py` | Round loop: initiative roll → movement (loser first) → simultaneous firing → physical attacks → heat → end checks. Caches RL legal moves between `_build_observation()` and `step()`. |
 | `env.py` | `MegaMekSimEnv(gymnasium.Env)` — drop-in replacement for `MegaMekEnv`. Same obs/action spaces, reuses `observation.py` and `reward.py`. |
 
 ## Performance

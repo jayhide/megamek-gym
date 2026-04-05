@@ -394,6 +394,34 @@ HIT_TABLE_REAR = {
     12: Location.HD,
 }
 
+# Physical attack hit tables (1d6, not 2d6) — from Mek.java:2160-2279
+# Kick: front/rear — 1-3=RL, 4-6=LL
+HIT_TABLE_KICK_FRONT = {
+    1: Location.RL, 2: Location.RL, 3: Location.RL,
+    4: Location.LL, 5: Location.LL, 6: Location.LL,
+}
+HIT_TABLE_KICK_REAR = HIT_TABLE_KICK_FRONT  # Same distribution, rear armor flag handled separately
+HIT_TABLE_KICK_LEFT = {i: Location.LL for i in range(1, 7)}
+HIT_TABLE_KICK_RIGHT = {i: Location.RL for i in range(1, 7)}
+
+# Punch: front (1d6) — 1=LA, 2=LT, 3=CT, 4=RT, 5=RA, 6=HD
+HIT_TABLE_PUNCH_FRONT = {
+    1: Location.LA, 2: Location.LT, 3: Location.CT,
+    4: Location.RT, 5: Location.RA, 6: Location.HD,
+}
+HIT_TABLE_PUNCH_LEFT = {
+    1: Location.LT, 2: Location.LT, 3: Location.CT,
+    4: Location.LA, 5: Location.LA, 6: Location.HD,
+}
+HIT_TABLE_PUNCH_RIGHT = {
+    1: Location.RT, 2: Location.RT, 3: Location.CT,
+    4: Location.RA, 5: Location.RA, 6: Location.HD,
+}
+HIT_TABLE_PUNCH_REAR = {
+    1: Location.LA, 2: Location.LT, 3: Location.CT,
+    4: Location.RT, 5: Location.RA, 6: Location.HD,
+}
+
 
 @dataclass
 class Unit:
@@ -441,6 +469,10 @@ class Unit:
     # Leg actuator damage (index 0=RL, 1=LL)
     hip_hits: list = field(default_factory=lambda: [False, False])
     leg_actuator_hits: list = field(default_factory=lambda: [0, 0])
+    # Per-actuator detail for melee TN/damage modifiers (index 0=RL, 1=LL)
+    upper_leg_destroyed: list = field(default_factory=lambda: [False, False])
+    lower_leg_destroyed: list = field(default_factory=lambda: [False, False])
+    foot_destroyed: list = field(default_factory=lambda: [False, False])
 
     # Damage-induced fall tracking
     damage_this_phase: int = 0
@@ -488,6 +520,9 @@ class Unit:
         self.gyro_hits = 0
         self.hip_hits = [False, False]
         self.leg_actuator_hits = [0, 0]
+        self.upper_leg_destroyed = [False, False]
+        self.lower_leg_destroyed = [False, False]
+        self.foot_destroyed = [False, False]
         self.damage_this_phase = 0
         self.pending_psrs = []
         self.shoulder_destroyed = [False, False]
