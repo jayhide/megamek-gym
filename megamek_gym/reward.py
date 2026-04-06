@@ -662,6 +662,10 @@ class ExpectedDamageReward(RewardFunction):
 
     def __init__(self, scale: float = 1.0, normalizer: float = 20.0):
         self.scale = scale
+        # normalizer keeps reward in a [-1, 1]-ish range by dividing by a
+        # rough estimate of typical per-step expected damage (firing + melee)
+        # for Trebuchet-class loadouts.  Not derived analytically — just a
+        # tuning constant that works well in practice.
         self.normalizer = normalizer
         self._rl_owner: int = -1
 

@@ -19,6 +19,8 @@ Always use `poetry run python` instead of bare `python`.
 
 All tests are unified under pytest with markers. **Run after any non-trivial code change.**
 
+**Important: `--megamek-dir ../megamek` is always available.** The sibling `../megamek` repo is checked out and ready. Pass `--megamek-dir ../megamek` to pytest and it will launch JVMs as needed for integration and validation tests. There is no barrier to running any test suite — just use the commands below.
+
 **How to run tests (important for Claude):** Tests can exceed tool timeouts. Always run in background with output redirected to a log file, then poll for completion:
 
 ```bash
@@ -65,7 +67,7 @@ poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11 >
 - `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Each launches its own JVM.
 - `validation` — sim cross-validation against Java MegaMek. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
 
-The standalone scripts `smoke_test_all.py` and `validate_sim.py` are kept for manual debugging but the pytest wrappers (`tests/test_smoke.py`, `tests/test_sim_validation.py`) are the canonical way to run these tests.
+The standalone scripts `smoke_test_all.py` and `validate_sim.py` are kept for manual debugging but the pytest wrappers (`tests/test_smoke.py`, `tests/test_val_*.py`) are the canonical way to run these tests.
 
 ## Architecture
 
@@ -98,6 +100,7 @@ The Java side lives at:
 | `RLGameRunner.java` | Headless game lifecycle manager; entry point launched by Gradle |
 | `RLBotClient.java` | Bot client that opens a `ServerSocket` bridge to the Python agent |
 | `ObservationBuilder.java` | Serializes full game state (board, units, legal moves) to JSON. Weapon damage for cluster weapons (SRM/LRM) is serialized as effective damage (rackSize × per-missile damage: SRM=2, LRM=1) rather than the raw `getDamage()` sentinel (-2). |
+| `RollLog.java` | Static collector for dice roll outcomes during weapon/PSR/heat resolution. Enabled per-game by RLGameRunner; read+cleared by ObservationBuilder each observation. Used for deterministic cross-validation. |
 | `NoFiringStrategy.java` | No-fire strategy: sends empty attack vector during firing phase (used for dual-bot validation tests) |
 | `ActionTranslator.java` | Parses `{"type": "action", "move_index": N}` and returns the corresponding `MovePath` |
 | `RewardCalculator.java` | Tracks armor/internal damage between steps; computes per-step and episode rewards |
@@ -158,9 +161,22 @@ tests/
 ├── test_config.py            # Config parsing, validation, and YAML roundtrip tests
 ├── test_cross_validation.py  # Python-vs-Java cross-validation (hex distance, firing arcs)
 ├── test_observation.py       # Observation flattening correctness tests
-├── test_reward.py            # Reward function logic tests
+├── test_reward_core.py       # DamageDelta, WinLoss, LocationDestruction, Composite reward tests
+├── test_reward_hex_geometry.py  # Hex distance, bearing, firing arc tests
+├── test_reward_range.py      # Range quality and RangeAdvantageReward tests
+├── test_reward_cover.py      # Cover value and CoverReward tests
+├── test_reward_prone.py      # Prone status and PronePenaltyReward tests
+├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
 ├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
-├── test_sim_validation.py    # @validation: pytest wrappers for validate_sim.py (9 tests)
+├── test_val_board.py         # @validation: board/terrain cross-validation
+├── test_val_unit_state.py    # @validation: unit template and initial state
+├── test_val_los.py           # @validation: line of sight
+├── test_val_legal_moves.py   # @validation: legal move enumeration + stacking
+├── test_val_features.py      # @validation: observation/move feature vectors
+├── test_val_combat.py        # @validation: distance, to-hit, firing
+├── test_val_damage.py        # @validation: damage and critical hits
+├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion
+├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
 └── sim_validation/           # Sim-vs-Java cross-validation suite
     ├── collector.py          # Run Java game, collect per-step observation traces
     ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints
@@ -176,6 +192,7 @@ tests/
     ├── test_crits.py         # Crit state consistency (monotonicity, side effects, MP)
     ├── test_heat.py          # Heat consistency
     ├── test_psr_falls.py     # PSR/fall mechanics (prone transitions, triggers, stand-up, gyro/hip)
+    ├── test_roll_log.py      # Roll log validation (weapon attack roll consistency)
     └── test_statistical.py   # Game distribution comparison
 ```
 

@@ -247,6 +247,9 @@ def validate_firing_single_round(
         ("opp", opp_key, opp_wkey, opp_owner_id, rl_owner_id),
     ]:
         java_weapons = firing_report.get(weapons_key, [])
+        # Java always emits opp_weapons as list-of-lists; flatten for 1v1
+        if java_weapons and isinstance(java_weapons[0], list):
+            java_weapons = java_weapons[0]
         entity_state = firing_report.get(entity_key)
 
         if not java_weapons or not entity_state:

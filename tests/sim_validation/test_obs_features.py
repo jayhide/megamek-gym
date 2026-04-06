@@ -1,4 +1,4 @@
-"""End-to-end validation of the 127-dim observation feature vector.
+"""End-to-end validation of the observation feature vector.
 
 Calls flatten_observation() on raw Java obs dicts and compares each feature
 against an independently computed expected value derived from the same raw
@@ -16,6 +16,7 @@ from megamek_gym.observation import (
     BOARD_WIDTH,
     GLOBAL_FEATURES,
     MAX_ARMOR_LOCATIONS,
+    MAX_OPPONENTS,
     MAX_WEAPONS,
     TACTICAL_FEATURES,
     UNIT_FEATURES,
@@ -29,31 +30,39 @@ from tests.sim_validation.reconstruct import extract_unit_state
 # ---------------------------------------------------------------------------
 # Feature name map (127 entries) for readable mismatch diagnostics
 # ---------------------------------------------------------------------------
+def _unit_feature_names(prefix: str) -> list[str]:
+    names: list[str] = []
+    names.append(f"{prefix}_pos_x")
+    names.append(f"{prefix}_pos_y")
+    for f in range(6):
+        names.append(f"{prefix}_facing_{f}")
+    names.append(f"{prefix}_mp_walk")
+    names.append(f"{prefix}_mp_run")
+    names.append(f"{prefix}_mp_jump")
+    names.append(f"{prefix}_heat")
+    for flag in ("prone", "destroyed", "deployed", "retreated"):
+        names.append(f"{prefix}_{flag}")
+    loc_names = ["HD", "CT", "RT", "LT", "RA", "LA", "RL", "LL"]
+    for loc_idx in range(MAX_ARMOR_LOCATIONS):
+        loc_label = loc_names[loc_idx] if loc_idx < len(loc_names) else f"loc{loc_idx}"
+        for val in ("armor", "internal", "rear", "destroyed"):
+            names.append(f"{prefix}_{loc_label}_{val}")
+    for w in range(MAX_WEAPONS):
+        names.append(f"{prefix}_weapon{w}_destroyed")
+    names.append(f"{prefix}_terrain_cover")
+    names.append(f"{prefix}_elevation")
+    names.append(f"{prefix}_engine_hits")
+    names.append(f"{prefix}_gyro_hits")
+    names.append(f"{prefix}_sensor_hits")
+    return names
+
+
 def _build_feature_names() -> list[str]:
     names: list[str] = []
-    for prefix in ("rl", "enemy"):
-        names.append(f"{prefix}_pos_x")
-        names.append(f"{prefix}_pos_y")
-        for f in range(6):
-            names.append(f"{prefix}_facing_{f}")
-        names.append(f"{prefix}_mp_walk")
-        names.append(f"{prefix}_mp_run")
-        names.append(f"{prefix}_mp_jump")
-        names.append(f"{prefix}_heat")
-        for flag in ("prone", "destroyed", "deployed", "retreated"):
-            names.append(f"{prefix}_{flag}")
-        loc_names = ["HD", "CT", "RT", "LT", "RA", "LA", "RL", "LL"]
-        for loc_idx in range(MAX_ARMOR_LOCATIONS):
-            loc_label = loc_names[loc_idx] if loc_idx < len(loc_names) else f"loc{loc_idx}"
-            for val in ("armor", "internal", "rear", "destroyed"):
-                names.append(f"{prefix}_{loc_label}_{val}")
-        for w in range(MAX_WEAPONS):
-            names.append(f"{prefix}_weapon{w}_destroyed")
-        names.append(f"{prefix}_terrain_cover")
-        names.append(f"{prefix}_elevation")
-        names.append(f"{prefix}_engine_hits")
-        names.append(f"{prefix}_gyro_hits")
-        names.append(f"{prefix}_sensor_hits")
+    names.extend(_unit_feature_names("rl"))
+    for i in range(MAX_OPPONENTS):
+        prefix = "enemy" if i == 0 else f"enemy{i+1}"
+        names.extend(_unit_feature_names(prefix))
     names.append("rl_moves_first")
     for n in ("hex_distance", "rl_range_quality", "enemy_range_quality",
               "has_los", "relative_elevation", "round_number"):
@@ -62,7 +71,7 @@ def _build_feature_names() -> list[str]:
 
 
 FEATURE_NAMES = _build_feature_names()
-assert len(FEATURE_NAMES) == 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+assert len(FEATURE_NAMES) == (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
 
 
 # ---------------------------------------------------------------------------
@@ -193,8 +202,8 @@ def _build_expected(
     board_width: int = BOARD_WIDTH,
     board_height: int = BOARD_HEIGHT,
 ) -> np.ndarray:
-    """Build the expected 127-dim vector independently from raw obs fields."""
-    n = 2 * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+    """Build the expected feature vector independently from raw obs fields."""
+    n = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
     expected = np.zeros(n, dtype=np.float32)
 
     board = raw_obs.get("board", {})
@@ -205,29 +214,52 @@ def _build_expected(
 
     # Split units
     rl_unit = None
-    enemy_unit = None
+    enemy_units: list[dict] = []
     for u in raw_obs.get("units", []):
         if u["owner"] == rl_owner_id:
             rl_unit = u
         else:
-            enemy_unit = u
+            enemy_units.append(u)
 
-    # RL unit features (0:60)
+    # RL unit features
     rl_feats = _encode_unit_expected(rl_unit, board_hexes, elev_map,
                                      board_width, board_height)
     expected[0:UNIT_FEATURES] = rl_feats
 
-    # Enemy unit features (60:120)
-    enemy_feats = _encode_unit_expected(enemy_unit, board_hexes, elev_map,
-                                        board_width, board_height)
-    expected[UNIT_FEATURES:2 * UNIT_FEATURES] = enemy_feats
+    # Enemy unit features (one block per MAX_OPPONENTS slot)
+    for i in range(MAX_OPPONENTS):
+        eu = enemy_units[i] if i < len(enemy_units) else None
+        start = (1 + i) * UNIT_FEATURES
+        if eu is not None:
+            enemy_feats = _encode_unit_expected(eu, board_hexes, elev_map,
+                                                board_width, board_height)
+            expected[start:start + UNIT_FEATURES] = enemy_feats
 
-    # Global features (120)
-    offset = 2 * UNIT_FEATURES
+    # Pick closest alive enemy for tactical features (matching flatten_observation)
+    enemy_unit = None
+    if rl_unit is not None and enemy_units:
+        rl_x = rl_unit.get("x", -1)
+        rl_y = rl_unit.get("y", -1)
+        best_dist = float("inf")
+        for eu in enemy_units:
+            if eu.get("destroyed"):
+                continue
+            ex, ey = eu.get("x", -1), eu.get("y", -1)
+            if ex < 0 or ey < 0:
+                continue
+            d = hex_distance(rl_x, rl_y, ex, ey)
+            if d < best_dist:
+                best_dist = d
+                enemy_unit = eu
+        if enemy_unit is None and enemy_units:
+            enemy_unit = enemy_units[0]
+
+    # Global features
+    offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES
     expected[offset] = float(raw_obs.get("rl_moves_first", False))
     offset += GLOBAL_FEATURES
 
-    # Tactical features (121:127)
+    # Tactical features
     max_dim = board_width + board_height
     has_rl = (rl_unit is not None and rl_unit.get("x", -1) >= 0
               and rl_unit.get("y", -1) >= 0)

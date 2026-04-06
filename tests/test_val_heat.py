@@ -1,0 +1,289 @@
+"""Heat, shutdown, and ammo explosion cross-validation tests.
+
+Validation tests are deselected by default; run with:
+
+    poetry run pytest -m validation --megamek-dir ../megamek
+
+TestAmmoExplosionTN is a unit test (no Java needed) and runs without -m validation.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.mark.validation
+class TestHeat:
+    """Heat rule validation on stochastic java_trace.
+
+    Validates rules hold when heat changes, but changes are not guaranteed
+    (depends on weapons firing). TestHeatInjected and TestHeatGeneration
+    are the deterministic counterparts.
+    Best with --random-actions to increase combat activity.
+    """
+
+    def test_heat(self, java_trace):
+        from tests.sim_validation.test_heat import validate_heat_trace
+
+        result = validate_heat_trace(
+            java_trace.steps, java_trace.rl_owner_id,
+        )
+        assert not result.dissipation_errors, (
+            f"{len(result.dissipation_errors)} heat errors. "
+            f"First: {result.dissipation_errors[0]}"
+        )
+        if result.heat_changes == 0:
+            print("  NOTE: No heat changes in trace -- use --random-actions "
+                  "for more combat activity")
+
+
+@pytest.mark.validation
+class TestHeatInjected:
+    """Validate heat mechanics with deterministic inject_state.
+
+    Uses heated_patrol_trace: RL unit starts at heat=15 via inject_state.
+    Cross-validates Java's heat MP penalty formula on the first step.
+    """
+
+    def test_initial_heat(self, heated_patrol_trace):
+        """Verify inject_state applied correctly and Java MP formula matches."""
+        from tests.sim_validation.test_heat import validate_initial_heat
+
+        trace = heated_patrol_trace
+        rl_owner = trace.rl_owner_id
+        assert rl_owner >= 0, "Could not determine RL owner ID"
+
+        # First non-terminal step for the RL unit
+        for step in trace.steps:
+            obs = step.raw_obs
+            if obs.get("terminated") or obs.get("truncated"):
+                continue
+            active_id = obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            if owner != rl_owner:
+                continue
+
+            errors = validate_initial_heat(
+                obs, rl_owner,
+                expected_heat=15,
+                expected_walk_mp=2,  # base 5 - heat//5 (15//5=3) = 2
+            )
+            assert not errors, (
+                f"Initial heat validation failed: {'; '.join(errors)}"
+            )
+            break
+        else:
+            pytest.fail("No RL movement step found in heated_patrol_trace")
+
+    def test_heat_dissipation(self, heated_patrol_trace):
+        """Validate heat rules across the trace (dissipation, bounds)."""
+        from tests.sim_validation.test_heat import validate_heat_trace
+
+        trace = heated_patrol_trace
+        result = validate_heat_trace(trace.steps, trace.rl_owner_id)
+
+        assert result.heat_changes > 0, (
+            "No heat changes observed despite starting at heat=15 and naive firing"
+        )
+        assert not result.dissipation_errors, (
+            f"{len(result.dissipation_errors)} heat errors. "
+            f"First: {result.dissipation_errors[0]}"
+        )
+
+
+@pytest.mark.validation
+class TestHeatGeneration:
+    """Cross-validate heat arithmetic against Java MegaMek.
+
+    Verifies: expected = max(0, prev_heat + weapon_heat + movement_heat
+                             + 5*engine_hits - effective_sinks)
+    using weapons_fired_heat from the Java firing report (actual weapon
+    heat recorded after the firing phase completes).
+    """
+
+    def test_heat_generation_heated(self, heated_patrol_trace):
+        """Validate on high-heat trace with naive firing."""
+        from tests.sim_validation.test_heat import validate_heat_generation
+
+        trace = heated_patrol_trace
+        result = validate_heat_generation(trace.steps, trace.rl_owner_id)
+
+        print(f"\nHeat generation (heated): {result.rounds_validated} rounds, "
+              f"{result.rounds_matched} matched, "
+              f"{len(result.mismatches)} mismatches, "
+              f"{len(result.skips)} skips")
+        for m in result.mismatches:
+            print(f"  {m}")
+
+        assert result.rounds_validated > 0, (
+            "No rounds validated for heat generation"
+        )
+        assert not result.mismatches, (
+            f"{len(result.mismatches)} heat generation mismatches. "
+            f"First: {result.mismatches[0]}"
+        )
+
+    def test_heat_generation_damaged(self, damaged_patrol_trace):
+        """Validate on damaged trace (engine crit heat)."""
+        from tests.sim_validation.test_heat import validate_heat_generation
+
+        trace = damaged_patrol_trace
+        result = validate_heat_generation(trace.steps, trace.rl_owner_id)
+
+        print(f"\nHeat generation (damaged): {result.rounds_validated} rounds, "
+              f"{result.rounds_matched} matched, "
+              f"{len(result.mismatches)} mismatches, "
+              f"{len(result.skips)} skips")
+        for m in result.mismatches:
+            print(f"  {m}")
+
+        assert not result.mismatches, (
+            f"{len(result.mismatches)} heat generation mismatches. "
+            f"First: {result.mismatches[0]}"
+            )
+
+
+@pytest.mark.validation
+class TestShutdownConsistency:
+    """Validate shutdown mechanics consistency in Java traces.
+
+    Uses shutdown_patrol_trace: RL at heat=35, disarmed opponent.
+    Verifies shutdown transitions only occur when heat >= 14.
+
+    Inherently probabilistic: with heat=35 (walk), post-dissipation=18,
+    shutdown TN=6 -> 27.8% per round, and only 1 round in shutdown zone
+    before heat dissipates below threshold. Cannot raise heat further
+    without triggering ammo explosion checks (TN=6 at heat 23+).
+    The rule validation (shutdown only at heat >= 14) is the primary value;
+    observing an actual shutdown is a bonus.
+    """
+
+    def test_shutdown(self, shutdown_patrol_trace):
+        from tests.sim_validation.test_heat import validate_shutdown_consistency
+        from tests.sim_validation.reconstruct import extract_unit_state
+
+        trace = shutdown_patrol_trace
+        rl_owner = trace.rl_owner_id
+        print(f"\nShutdown trace: {len(trace.steps)} steps, rl_owner={rl_owner}")
+        for step in trace.steps[:20]:
+            obs = step.raw_obs
+            unit = extract_unit_state(obs, rl_owner)
+            if unit:
+                print(f"  step {step.step_idx} round {obs.get('round')} "
+                      f"heat={unit.get('heat')} shutdown={unit.get('shutdown')} "
+                      f"destroyed={unit.get('destroyed')}")
+            elif obs.get("terminated"):
+                print(f"  step {step.step_idx}: TERMINAL "
+                      f"outcome={obs.get('game_outcome')}")
+
+        result = validate_shutdown_consistency(trace.steps, trace.rl_owner_id)
+
+        print(f"\nShutdown consistency: {result.total_transitions} transitions, "
+              f"{result.shutdown_transitions} shutdowns, "
+              f"{result.recovery_transitions} recoveries")
+
+        assert not result.invalid_shutdowns, (
+            f"{len(result.invalid_shutdowns)} invalid shutdowns. "
+            f"First: {result.invalid_shutdowns[0]}"
+        )
+        if result.shutdown_transitions == 0:
+            print("  NOTE: No shutdown observed (probabilistic -- 27.8% chance)")
+
+
+@pytest.mark.validation
+class TestPrincessHeat:
+    """Cross-validate Princess heat management for jump-capable mechs."""
+
+    def test_jenner_heat_generation(self, jr7d_heated_trace):
+        """Heat arithmetic for Jenner matches Java."""
+        from tests.sim_validation.test_heat import validate_heat_generation
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+
+        jr7d_sinks = UNIT_TEMPLATES["Jenner JR7-D"].heat_sinks
+        result = validate_heat_generation(
+            jr7d_heated_trace.steps,
+            jr7d_heated_trace.rl_owner_id,
+            heat_sinks=jr7d_sinks,
+        )
+
+        print(f"  Rounds validated: {result.rounds_validated}")
+        print(f"  Rounds matched:   {result.rounds_matched}")
+
+        if result.mismatches:
+            for m in result.mismatches[:5]:
+                print(f"  MISMATCH: {m}")
+
+        assert result.passed, (
+            f"{len(result.mismatches)} heat generation mismatches for Jenner. "
+            f"First: {result.mismatches[0]}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Ammo explosion TN validation (unit test -- no Java needed)
+# ---------------------------------------------------------------------------
+
+class TestAmmoExplosionTN:
+    """Verify ammo explosion boundary conditions match BattleTech rules (TW p.153).
+
+    Uses deterministic rigged RNG to test exact roll boundaries:
+    - Heat 19-22: explode on roll < 4 (i.e. 3-), safe on 4+
+    - Heat 23-27: explode on roll < 6 (i.e. 5-), safe on 6+
+    - Heat 28+:   explode on roll < 8 (i.e. 7-), safe on 8+
+    - Below 19:   no explosion possible
+    """
+
+    def test_no_explosion_below_19(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=18, roll=2, should_explode=False)
+        assert result["passed"], (
+            f"Heat 18, roll 2: expected no explosion, got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_19_roll_3_explodes(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=19, roll=3, should_explode=True)
+        assert result["passed"], (
+            f"Heat 19, roll 3: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_19_roll_4_safe(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=19, roll=4, should_explode=False)
+        assert result["passed"], (
+            f"Heat 19, roll 4: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_23_roll_5_explodes(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=23, roll=5, should_explode=True)
+        assert result["passed"], (
+            f"Heat 23, roll 5: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_23_roll_6_safe(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=23, roll=6, should_explode=False)
+        assert result["passed"], (
+            f"Heat 23, roll 6: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_28_roll_7_explodes(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=28, roll=7, should_explode=True)
+        assert result["passed"], (
+            f"Heat 28, roll 7: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )
+
+    def test_boundary_heat_28_roll_8_safe(self):
+        from tests.sim_validation.test_princess_heat import validate_ammo_explosion_boundary
+        result = validate_ammo_explosion_boundary(heat=28, roll=8, should_explode=False)
+        assert result["passed"], (
+            f"Heat 28, roll 8: expected explosion={result['should_explode']}, "
+            f"got {result['did_explode']}"
+        )

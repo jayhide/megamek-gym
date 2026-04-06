@@ -206,3 +206,12 @@ def compute_armor_deltas(prev_unit: dict, curr_unit: dict) -> list[dict]:
             })
 
     return deltas
+
+
+def extract_roll_log(raw_obs: dict) -> dict | None:
+    """Extract the roll_log dict from a raw observation.
+
+    Returns None if the observation doesn't contain a roll_log
+    (e.g., first round before any resolution has occurred).
+    """
+    return raw_obs.get("roll_log")

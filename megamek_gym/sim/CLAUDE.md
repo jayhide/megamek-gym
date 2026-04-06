@@ -195,6 +195,7 @@ poetry run python validate_sim.py --megamek-dir ../megamek --only legal_moves --
 | Tier | Tests | Method |
 |------|-------|--------|
 | 1 | board, unit_template, los, legal_moves, distances, to_hit_components | Exact match (deterministic) |
+| 1.5 | weapon attack roll consistency | Exact match: roll_log reports to-hit rolls; verify roll ≥ TN ↔ hit |
 | 2 | damage, heat, firing | Infer outcomes from Java armor/heat deltas; compare weapon fireability + TNs |
 
 ### Current status (known divergences)
@@ -213,6 +214,79 @@ poetry run python validate_sim.py --megamek-dir ../megamek --only legal_moves --
 - **Firing**: `compute_to_hit()` includes base gunnery, range modifier, min range penalty, attacker movement (+1/+2 walk/run), TMM, heat gunnery modifier, terrain (intervening + target woods with elevation gating), partial cover (+1 when intervening hex adjacent to target has elevation == target height, precomputed in `LosTable`), attacker prone (+2, leg weapons impossible), target prone (-2 adjacent / +1 at range), target immobile (-4), arm actuator damage (shoulder +4, upper/lower arm +1 each), sensor damage (+2 per sensor hit). `resolve_firing()` blocks all fire when sensors are destroyed (2+ hits) and enforces prone arm restriction (biped can only fire arm weapons from one arm when prone). Validated against Java's `WeaponAttackAction.toHit()` via `firing_report` telemetry. Known gaps: rare arc edge cases.
 - **PSR/Falls**: Cross-validated via deterministic state injection: `gyro_destroyed_trace` (both units gyro_hits=2, reduced limb armor) validates that PSR triggers cause falls when gyro auto-fails, `hip_damaged_trace` validates MP halving from hip actuator damage. `test_psr_falls.py` checks: every fall has a valid trigger, combat gyro destruction causes fall, stand-up requires sufficient MP, and fall events occur in damaged traces. Known limitation: observation deltas span multiple sub-phases, so single-phase damage (20+ PSR trigger) can't be accurately isolated from total step damage.
 - Board, unit template, distances, to-hit components, damage consistency, heat consistency all **pass**.
+
+### Roll log (deterministic outcome validation)
+
+The Java bridge reports actual dice roll outcomes via a `roll_log` field in each observation. This enables **exact** cross-validation of stochastic mechanics — instead of just checking consistency bounds, tests can verify the sim produces identical outcomes given the same roll values.
+
+**Architecture:**
+
+```
+WeaponHandler.handle()          ──→  RollLog.recordWeaponAttack(...)
+MissileWeaponHandler.handle()   ──→  RollLog.recordWeaponAttack(...)
+  ↓
+ObservationBuilder.writeRollLog()  ──→  serialize to JSON + clear
+  ↓
+Python observation["roll_log"]  ──→  validate / replay
+```
+
+- **`RollLog.java`** (`../megamek/src/megamek/client/bot/rl/`): Static collector enabled per-game by `RLGameRunner`. Records structured outcomes from weapon resolution. Thread-safe (volatile flag, synchronized lists). Cleared after each observation serialization.
+- **`ObservationBuilder.writeRollLog()`**: Serializes all recorded outcomes into the observation JSON, then clears the log.
+- **`WeaponHandler.java`** + **`MissileWeaponHandler.java`**: Instrumented to call `RollLog.recordWeaponAttack()` after hit/miss determination. Captures attacker/target IDs, weapon name/index, to-hit TN, actual 2d6 roll, hit/miss, damage per hit, and cluster hits.
+
+**JSON format** (in each observation):
+```json
+{
+  "roll_log": {
+    "weapon_attacks": [
+      {
+        "attacker_id": 0, "target_id": 1,
+        "weapon_name": "Medium Laser", "weapon_index": 3,
+        "to_hit_tn": 7, "to_hit_roll": 8, "hit": true,
+        "damage_per_hit": 5, "cluster_roll": -1, "cluster_hits": -1
+      }
+    ],
+    "hit_locations": [],
+    "psrs": [],
+    "heat_checks": [],
+    "physical_attacks": [],
+    "initiative": null
+  }
+}
+```
+
+**What's implemented (Phase 1):**
+- Weapon attack to-hit rolls and hit/miss outcomes for all weapon types (energy, ballistic, missile)
+- Validated via `test_roll_log.py` → `TestRollLog` in `test_val_combat.py`
+
+**What's not yet implemented (Phase 2+):**
+- Hit location rolls (requires instrumenting `Mek.innerRollHitLocation()` or `TWDamageManager`)
+- Critical hit rolls (requires instrumenting `TWGameManager.criticalEntity()`)
+- PSR rolls (requires instrumenting PSR resolution in `TWGameManager`)
+- Heat shutdown/startup/ammo explosion rolls (requires instrumenting heat resolution)
+- Initiative rolls (requires instrumenting `TWPhasePreparationManager`)
+- Physical attack rolls (requires instrumenting physical attack resolution)
+
+**Python-side utilities:**
+- **`ReplayRng`** (`megamek_gym/sim/replay_rng.py`): Mock RNG that replays a predetermined sequence of values via `randint()` and `choice()`. Used to feed Java's actual dice rolls through the sim for deterministic end-to-end replay.
+- **`extract_roll_log()`** (`tests/sim_validation/reconstruct.py`): Extracts the `roll_log` dict from a raw observation.
+
+**How to use for new tests:**
+```python
+from tests.sim_validation.reconstruct import extract_roll_log
+
+# In a validation test with a trace that uses firing_strategy="naive":
+for step in trace.steps:
+    roll_log = extract_roll_log(step.raw_obs)
+    if roll_log is None:
+        continue
+    for wa in roll_log.get("weapon_attacks", []):
+        # wa["to_hit_tn"], wa["to_hit_roll"], wa["hit"]
+        # Verify sim logic agrees: roll >= tn ↔ hit
+        ...
+```
+
+**Important:** The `roll_log` only contains data when weapons actually fire. Traces using `firing_strategy="none"` (the dual_collector default) will have empty `weapon_attacks` arrays. Use traces with `firing_strategy="naive"` (e.g., `damaged_patrol_trace`, `heated_patrol_trace`) to get weapon attack data.
 
 ### Java-side per-move debug logging
 

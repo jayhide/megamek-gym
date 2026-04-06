@@ -1026,6 +1026,7 @@ class Game:
         # Keep backward-compat keys for 1v1
         if len(self.opp_units) == 1:
             report["opp_entity"] = report["opp_entities"][0]
+            report["opp_weapons"] = report["opp_weapons"][0]
         return report
 
     def _apply_heat_filter(self, weapons_telemetry: list[dict],
