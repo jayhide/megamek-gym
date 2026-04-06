@@ -577,6 +577,117 @@ class TestActuatorPsr:
         assert unit.prone is True
 
 
+class TestLocationDestruction:
+    """Test location destruction side-effects deterministically."""
+
+    def test_leg_destruction_causes_fall(self, game):
+        """Destroying a leg queues auto-fall PSR and unit goes prone."""
+        unit = game.rl_unit
+        # Strip armor and reduce internal to 1 on right leg
+        unit.armor[Location.RL][0] = 0  # front armor
+        unit.armor[Location.RL][2] = 1  # internal
+        unit.pending_psrs = []
+
+        # MockRng: crit roll <= 7 (no crits), then fall facing + hit loc
+        game.rng = MockRng([3, 4, 3, 3, 4])
+        apply_damage(unit, Location.RL, 1, rng=game.rng)
+
+        assert unit.loc_destroyed[Location.RL] is True
+        assert any(desc == "leg destroyed" for desc, _ in unit.pending_psrs)
+
+        # Resolve PSRs — auto-fall (modifier=None)
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
+
+    def test_torso_destruction_cascades_to_arm(self, game):
+        """RT destruction also destroys RA."""
+        unit = game.rl_unit
+        unit.armor[Location.RT][0] = 0
+        unit.armor[Location.RT][2] = 1
+
+        # MockRng: crit roll <= 7 (no crits) for RT and RA destruction
+        game.rng = MockRng([3, 4] * 10)
+        apply_damage(unit, Location.RT, 1, rng=game.rng)
+
+        assert unit.loc_destroyed[Location.RT] is True
+        assert unit.loc_destroyed[Location.RA] is True
+
+    def test_ct_destruction_kills_unit(self, game):
+        """CT destruction kills the unit."""
+        unit = game.rl_unit
+        unit.armor[Location.CT][0] = 0
+        unit.armor[Location.CT][2] = 1
+
+        game.rng = MockRng([3, 4] * 10)
+        apply_damage(unit, Location.CT, 1, rng=game.rng)
+
+        assert unit.loc_destroyed[Location.CT] is True
+        assert unit.destroyed is True
+
+    def test_both_legs_destroyed_kills_unit(self, game):
+        """Destroying both legs kills the unit."""
+        unit = game.rl_unit
+        for leg in (Location.RL, Location.LL):
+            unit.armor[leg][0] = 0
+            unit.armor[leg][2] = 1
+
+        game.rng = MockRng([3, 4] * 20)
+        apply_damage(unit, Location.RL, 1, rng=game.rng)
+        apply_damage(unit, Location.LL, 1, rng=game.rng)
+
+        assert unit.loc_destroyed[Location.RL] is True
+        assert unit.loc_destroyed[Location.LL] is True
+        assert unit.destroyed is True
+
+
+class TestGyroDestroyedPsrFailure:
+    """Test that gyro_hits=2 makes normal PSR checks effectively impossible."""
+
+    def test_damage_psr_fails_with_destroyed_gyro(self, game):
+        """With gyro_hits=2, a damage PSR that would normally pass now fails.
+
+        TN without gyro: piloting(5) + mod(1) = 6. Roll of 7 passes.
+        TN with gyro_hits=2: 5 + 2 + 1 = 8. Same roll of 7 now fails.
+        """
+        unit = game.rl_unit
+        unit.gyro_hits = 2
+        unit.pending_psrs = [("20 damage", 1)]
+
+        # Roll [3,4]=7 < TN 8 → fail. Then fall facing + hit loc.
+        game.rng = MockRng([3, 4, 3, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
+
+    def test_hip_psr_fails_with_destroyed_gyro(self, game):
+        """With gyro_hits=2, hip PSR also fails due to elevated TN.
+
+        TN = piloting(5) + gyro(2) + mod(2) + hip(2) = 11. Any roll fails.
+        """
+        unit = game.rl_unit
+        unit.gyro_hits = 2
+        unit.hip_hits[0] = True
+        unit.pending_psrs = [("hip actuator hit", 2)]
+
+        # Roll [6,6]=12 >= 11 would barely pass, but [5,5]=10 < 11 fails
+        game.rng = MockRng([5, 5, 3, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
+
+    def test_leg_actuator_psr_fails_with_destroyed_gyro(self, game):
+        """With gyro_hits=2, even a +1 leg actuator PSR is very hard.
+
+        TN = piloting(5) + gyro(2) + mod(1) = 8. Roll of 7 fails.
+        """
+        unit = game.rl_unit
+        unit.gyro_hits = 2
+        unit.pending_psrs = [("leg actuator hit", 1)]
+
+        # Roll [3,4]=7 < TN 8 → fail
+        game.rng = MockRng([3, 4, 3, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
+
+
 class TestCascadingFalls:
     """Test cascading PSR resolution and edge cases."""
 
