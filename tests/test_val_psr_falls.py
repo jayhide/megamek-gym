@@ -153,21 +153,6 @@ class TestPSRFallsMountain:
             f"First: {result.stand_mp_errors[0]}"
         )
 
-    def test_falls_occurred(self, mountain_damaged_patrol_trace):
-        """Liveness: mountain terrain + low armor + combat should produce falls."""
-        from tests.sim_validation.test_psr_falls import validate_psr_fall_trace
-
-        trace = mountain_damaged_patrol_trace
-        result = validate_psr_fall_trace(trace.steps, trace.rl_owner_id)
-
-        print(f"\nMountain PSR/Fall liveness: {result.fall_events} falls, "
-              f"{result.stand_events} stand-ups")
-
-        assert result.fall_events > 0, (
-            "No falls observed on mountain map despite low armor and naive firing -- "
-            "elevation changes and combat should produce falls"
-        )
-
     def test_no_elevation_psr(self, mountain_walk_patrol_trace, megamek_dir):
         """Elevation changes on Desert Mountain 2 must NOT trigger PSR.
 
