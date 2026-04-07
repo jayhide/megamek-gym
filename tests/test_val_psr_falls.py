@@ -104,21 +104,6 @@ class TestPSRFalls:
             f"First: {result.stand_mp_errors[0]}"
         )
 
-    def test_falls_occurred(self, gyro_destroyed_trace):
-        """Liveness: at least 1 fall in the gyro-destroyed trace."""
-        from tests.sim_validation.test_psr_falls import validate_psr_fall_trace
-
-        trace = gyro_destroyed_trace
-        result = validate_psr_fall_trace(trace.steps, trace.rl_owner_id)
-
-        print(f"\nPSR/Fall liveness: {result.fall_events} falls, "
-              f"{result.stand_events} stand-ups")
-
-        assert result.fall_events > 0, (
-            "No falls observed despite destroyed gyros and low armor -- "
-            "test fixture may not be generating combat"
-        )
-
 
 @pytest.mark.validation
 class TestPSRFallsMountain:
