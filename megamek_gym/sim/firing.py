@@ -31,18 +31,24 @@ def d6(n: int = 1, rng: random.Random | None = None) -> int:
     return sum(r.randint(1, 6) for _ in range(n))
 
 
-def target_movement_modifier(hexes_moved: int) -> int:
-    """TMM based on number of hexes moved."""
+def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
+    """TMM based on number of hexes moved (+ jump bonus).
+
+    Java adds +1 TMM when the target jumped (Compute.java:3056).
+    """
     if hexes_moved <= 2:
-        return 0
+        tmm = 0
     elif hexes_moved <= 4:
-        return 1
+        tmm = 1
     elif hexes_moved <= 6:
-        return 2
+        tmm = 2
     elif hexes_moved <= 9:
-        return 3
+        tmm = 3
     else:
-        return 4
+        tmm = 4
+    if is_jump:
+        tmm += 1
+    return tmm
 
 
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
@@ -115,7 +121,8 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         tn += 1
 
     # Target movement modifier (TMM)
-    tn += target_movement_modifier(target.moved_hexes)
+    tn += target_movement_modifier(target.moved_hexes,
+                                   is_jump=(target.movement_type == "jump"))
     if target.movement_type == "sprint":
         tn -= 1  # Sprint penalty: easier to hit (TacOps)
 

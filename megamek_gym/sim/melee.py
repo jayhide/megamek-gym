@@ -147,7 +147,8 @@ def compute_kick_tn(attacker: Unit, target: Unit, leg_idx: int) -> int | None:
     tn += _attacker_movement_mod(attacker)
 
     # Target movement modifier (TMM)
-    tn += target_movement_modifier(target.moved_hexes)
+    tn += target_movement_modifier(target.moved_hexes,
+                                   is_jump=(target.movement_type == "jump"))
 
     # Target prone (-2 for adjacent physical attacks)
     if target.prone:
@@ -190,7 +191,8 @@ def compute_punch_tn(attacker: Unit, target: Unit, arm_idx: int) -> int | None:
     tn += _attacker_movement_mod(attacker)
 
     # Target movement modifier
-    tn += target_movement_modifier(target.moved_hexes)
+    tn += target_movement_modifier(target.moved_hexes,
+                                   is_jump=(target.movement_type == "jump"))
 
     # Target prone (-2)
     if target.prone:

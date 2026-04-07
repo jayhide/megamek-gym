@@ -175,6 +175,37 @@ class TestSprintGameMechanics:
             f"Sprint should reduce TN by 1: walk={tn_walk}, sprint={tn_sprint}"
         )
 
+    def test_jump_tmm_bonus(self):
+        """Jumped target should be +1 harder to hit (Compute.java:3056)."""
+        from megamek_gym.sim.firing import compute_to_hit
+        from megamek_gym.sim.los import LosTable
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+
+        attacker = Unit(template=tmpl, entity_id=1, owner=0)
+        attacker.deploy(8, 8, 3)
+        attacker.movement_type = "walk"
+        attacker.mp_used = 1
+
+        target = Unit(template=tmpl, entity_id=2, owner=1)
+        target.deploy(8, 10, 0)
+
+        los = LosTable(BOARD)
+        w = attacker.template.weapons[0]
+
+        # Baseline: target walked 5 hexes (TMM = 2)
+        target.movement_type = "walk"
+        target.moved_hexes = 5
+        tn_walk = compute_to_hit(attacker, target, w, BOARD, los)
+
+        # Jump: same hexes moved but +1 TMM bonus
+        target.movement_type = "jump"
+        target.moved_hexes = 5
+        tn_jump = compute_to_hit(attacker, target, w, BOARD, los)
+
+        assert tn_jump == tn_walk + 1, (
+            f"Jump should increase TN by 1: walk={tn_walk}, jump={tn_jump}"
+        )
+
 
 class TestSprintMovementType:
     def test_movement_type_classification(self):

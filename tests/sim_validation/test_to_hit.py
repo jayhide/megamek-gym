@@ -50,6 +50,23 @@ def validate_to_hit_components() -> ToHitValidationResult:
                 f"TMM({hexes_moved} hexes): expected={expected} got={actual}"
             )
 
+    # Jump TMM = base TMM + 1 (Total Warfare p.44, Compute.java:3056)
+    jump_tmm_expected = {
+        0: 1,              # 0 hexes jumped → +1 from jump alone
+        1: 1, 2: 1,        # 0 base + 1 jump
+        3: 2, 4: 2,        # 1 base + 1 jump
+        5: 3, 6: 3,        # 2 base + 1 jump
+        7: 4, 9: 4,        # 3 base + 1 jump
+        10: 5,             # 4 base + 1 jump
+    }
+    for hexes_moved, expected in jump_tmm_expected.items():
+        actual = target_movement_modifier(hexes_moved, is_jump=True)
+        result.component_checks += 1
+        if actual != expected:
+            result.component_mismatches.append(
+                f"Jump TMM({hexes_moved} hexes): expected={expected} got={actual}"
+            )
+
     # Heat gunnery modifier (Total Warfare p.153)
     # Heat 0-7: +0, 8-12: +1, 13-16: +2, 17-20: +3, 21-24: +4, 25+: +5
     heat_expected = {

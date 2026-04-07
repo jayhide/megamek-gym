@@ -203,6 +203,13 @@ class TestKickTN:
         tn = compute_kick_tn(attacker, target, 0)
         assert tn == 5  # 3 base + 2 TMM
 
+    def test_target_jump_tmm(self):
+        attacker, target = _adjacent_pair()
+        target.moved_hexes = 5  # base TMM = +2
+        target.movement_type = "jump"  # +1 jump bonus
+        tn = compute_kick_tn(attacker, target, 0)
+        assert tn == 6  # 3 base + 2 TMM + 1 jump
+
     def test_hip_destroyed_returns_none(self):
         attacker, target = _adjacent_pair()
         attacker.hip_hits[0] = True
