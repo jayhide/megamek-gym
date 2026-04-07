@@ -21,41 +21,31 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 
 **Important: `--megamek-dir ../megamek` is always available.** The sibling `../megamek` repo is checked out and ready. Pass `--megamek-dir ../megamek` to pytest and it will launch JVMs as needed for integration and validation tests. There is no barrier to running any test suite — just use the commands below.
 
-**How to run tests:** Unit + integration tests complete in ~90s with `-n auto`, well within tool timeouts. Run them directly:
-
-```bash
-poetry run pytest --megamek-dir ../megamek -n auto -v
-```
-
-Validation tests take longer (~5-7 min) and should be run in background:
-
-```bash
-# Validation only (self-parallelizing, ~5-7 min) — run in background
-poetry run pytest -m validation --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
-sleep 480 && tail -1 /tmp/test_output.log
-```
-
-**Parallelization:** Tests use pytest-xdist (`-n auto`) to run unit and integration tests across multiple workers. Each xdist worker gets an isolated port range (stride of 100) to avoid JVM port conflicts. Validation tests are automatically excluded when `-n` is active because they self-parallelize via ThreadPoolExecutor internally.
+**How to run tests:** All test suites complete within the 2-minute tool timeout. Run them directly:
 
 ```bash
 # Unit + integration in parallel (recommended, ~90s)
 poetry run pytest --megamek-dir ../megamek -n auto -v
 
-# Validation only (self-parallelizing, ~5-7 min) — run separately
-poetry run pytest -m validation --megamek-dir ../megamek -v > /tmp/test_output.log 2>&1 &
+# Validation only (~60s) — run separately (auto-excluded by -n)
+poetry run pytest -m validation --megamek-dir ../megamek -v
+```
 
+**Parallelization:** Tests use pytest-xdist (`-n auto`) to run unit and integration tests across multiple workers. Each xdist worker gets an isolated port range (stride of 100) to avoid JVM port conflicts. Validation tests are automatically excluded when `-n` is active because they self-parallelize via ThreadPoolExecutor internally.
+
+```bash
 # Useful options
 poetry run pytest -m integration --megamek-dir ../megamek -n auto -v --port 9999
-poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions > /tmp/test_output.log 2>&1 &
-poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11 > /tmp/test_output.log 2>&1 &
+poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions
+poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11
 ```
 
 **Typical timing** (16-core machine):
-| Suite | Time | Notes |
-|-------|------|-------|
-| Unit + integration (`-n auto`) | ~90s | Parallel across cores. Validation auto-excluded. Run directly. |
-| Unit + integration (`-n 4`) | ~1.5 min | Fewer workers if memory-constrained. Run directly. |
-| Validation (`-m validation`) | ~5-7 min | 14 JVM traces collected in parallel (default: all concurrent, `--trace-workers` to tune). Run in background, poll after ~8 min. |
+| Suite | Time |
+|-------|------|
+| Unit + integration (`-n auto`) | ~90s |
+| Unit + integration (`-n 4`) | ~1.5 min |
+| Validation (`-m validation`) | ~60s |
 
 **Markers:**
 - *(no marker)* — unit tests: config, observation, reward, early termination, heat MP.
