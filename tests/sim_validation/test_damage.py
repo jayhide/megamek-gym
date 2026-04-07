@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from megamek_gym.sim.unit import LOC_NAMES, Location, TRANSFER_TABLE
 from tests.sim_validation.reconstruct import (
     compute_armor_deltas,
+    compute_firing_damage_from_roll_log,
     extract_unit_state,
 )
 
@@ -178,5 +179,86 @@ def validate_damage_trace(trace_steps: list, rl_owner_id: int) -> DamageValidati
                     result.side_effect_errors.append(err)
                 else:
                     result.transfer_errors.append(err)
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Roll-log damage cross-validation
+# ---------------------------------------------------------------------------
+
+@dataclass
+class DamageRollLogResult:
+    """Results of roll_log vs observed armor delta cross-validation."""
+    steps_checked: int = 0
+    weapon_damage_accounted: int = 0   # Total weapon damage matched to deltas
+    excess_damage_events: int = 0       # Steps where observed > weapon (physical/ammo)
+    undercount_errors: list[str] = field(default_factory=list)  # weapon > observed
+
+    @property
+    def passed(self) -> bool:
+        return not self.undercount_errors
+
+
+def validate_damage_vs_roll_log(
+    trace_steps: list, rl_owner_id: int,
+) -> DamageRollLogResult:
+    """Cross-reference roll_log weapon damage with observed armor deltas.
+
+    For each step pair, computes:
+    - observed_delta: total armor/internal loss from compute_armor_deltas()
+    - weapon_damage: sum of firing-phase weapon hits from roll_log
+
+    Asserts weapon_damage <= observed_delta (weapon hits can't exceed total
+    damage absorbed). When observed > weapon, records as excess (expected
+    from physical attacks, ammo explosions, or fall damage).
+    """
+    result = DamageRollLogResult()
+
+    for i in range(1, len(trace_steps)):
+        prev_obs = trace_steps[i - 1].raw_obs
+        curr_obs = trace_steps[i].raw_obs
+        step_idx = trace_steps[i].step_idx
+
+        if curr_obs.get("terminated") or curr_obs.get("truncated"):
+            continue
+
+        for owner_id in (rl_owner_id, 1 - rl_owner_id):
+            prev_unit = extract_unit_state(prev_obs, owner_id)
+            curr_unit = extract_unit_state(curr_obs, owner_id)
+            if prev_unit is None or curr_unit is None:
+                continue
+
+            # Get entity_id for roll_log lookup
+            entity_id = curr_unit.get("id")
+            if entity_id is None:
+                continue
+
+            weapon_dmg = compute_firing_damage_from_roll_log(curr_obs, entity_id)
+            if weapon_dmg is None:
+                continue  # No roll_log this step
+
+            deltas = compute_armor_deltas(prev_unit, curr_unit)
+            observed = sum(
+                max(0, d["front_delta"]) + max(0, d["rear_delta"])
+                + max(0, d["internal_delta"])
+                for d in deltas
+            )
+
+            if weapon_dmg == 0 and observed == 0:
+                continue  # No damage, nothing to check
+
+            result.steps_checked += 1
+            result.weapon_damage_accounted += weapon_dmg
+
+            if weapon_dmg > observed:
+                result.undercount_errors.append(
+                    f"step {step_idx} owner={owner_id}: "
+                    f"roll_log weapon damage={weapon_dmg} > "
+                    f"observed armor delta={observed} "
+                    f"(damage not reflected in armor)"
+                )
+            elif observed > weapon_dmg:
+                result.excess_damage_events += 1
 
     return result

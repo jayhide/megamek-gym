@@ -18,6 +18,7 @@ from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import compute_to_hit
 from megamek_gym.sim.los import LosTable
 from tests.sim_validation.reconstruct import (
+    extract_roll_log,
     extract_unit_state,
     reconstruct_unit,
     set_firing_state,
@@ -427,3 +428,185 @@ def _print_summary(summary: FiringValidationSummary) -> None:
             print(m)
         if len(mismatches) > 20:
             print(f"  ... and {len(mismatches) - 20} more")
+
+
+# ---------------------------------------------------------------------------
+# Roll-log TN cross-validation
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RollLogTNComparison:
+    """Single weapon TN comparison between Python, firing_report, and roll_log."""
+    weapon_name: str
+    weapon_index: int
+    attacker_entity_label: str  # "rl" or "opp"
+    roll_log_tn: int
+    firing_report_tn: int | None
+    python_tn: int | None
+    fr_matches_rl: bool | None = None   # firing_report TN == roll_log TN
+    py_matches_rl: bool | None = None   # python TN == roll_log TN
+
+    def __post_init__(self):
+        if self.firing_report_tn is not None:
+            self.fr_matches_rl = (self.firing_report_tn == self.roll_log_tn)
+        if self.python_tn is not None:
+            self.py_matches_rl = (self.python_tn == self.roll_log_tn)
+
+
+@dataclass
+class RollLogTNValidationResult:
+    """Aggregate results of roll-log TN cross-validation."""
+    total_attacks: int = 0
+    matched_to_fr: int = 0          # roll_log attacks matched to a firing_report weapon
+    fr_tn_matches: int = 0
+    fr_tn_total: int = 0
+    py_tn_matches: int = 0
+    py_tn_total: int = 0
+    fr_mismatches: list[str] = field(default_factory=list)
+    py_mismatches: list[str] = field(default_factory=list)
+    skipped_attacks: int = 0
+
+    @property
+    def passed(self) -> bool:
+        return not self.fr_mismatches and not self.py_mismatches
+
+
+def validate_firing_vs_roll_log(
+    steps: list,
+    rl_owner_id: int,
+    template_name: str = "Trebuchet TBT-5S",
+) -> RollLogTNValidationResult:
+    """Cross-validate Python TNs and firing_report TNs against roll_log TNs.
+
+    For each weapon attack in roll_log:
+    1. Match to a firing_report weapon by name + weapon_index
+    2. Compare firing_report TN vs roll_log TN (Java consistency)
+    3. Reconstruct sim units from firing_report state, compute Python TN,
+       compare vs roll_log TN
+
+    Only processes steps that have both a firing_report and roll_log.
+    """
+    board = BOARD
+    los_table = LosTable(board)
+    result = RollLogTNValidationResult()
+
+    for step in steps:
+        raw_obs = step.raw_obs
+        if raw_obs.get("terminated") or raw_obs.get("truncated"):
+            continue
+
+        roll_log = extract_roll_log(raw_obs)
+        firing_report = raw_obs.get("firing_report")
+        if roll_log is None or firing_report is None:
+            continue
+
+        weapon_attacks = roll_log.get("weapon_attacks", [])
+        if not weapon_attacks:
+            continue
+
+        round_num = raw_obs.get("round", -1)
+
+        # Build entity_id → owner mapping
+        id_to_owner = {}
+        for u in raw_obs.get("units", []):
+            id_to_owner[u["id"]] = u["owner"]
+
+        # Resolve firing_report key mapping (dual-bot swaps rl/opp)
+        rl_entity_state = firing_report.get("rl_entity")
+        fr_rl_owner = rl_entity_state.get("owner") if rl_entity_state else None
+        if fr_rl_owner is not None and fr_rl_owner != rl_owner_id:
+            owner_to_keys = {
+                rl_owner_id: ("opp_entity", "opp_weapons"),
+                1 - rl_owner_id: ("rl_entity", "rl_weapons"),
+            }
+        else:
+            owner_to_keys = {
+                rl_owner_id: ("rl_entity", "rl_weapons"),
+                1 - rl_owner_id: ("opp_entity", "opp_weapons"),
+            }
+
+        # Build firing_report weapon lookup: (owner, weapon_name, weapon_index) → java_tn
+        fr_weapon_tns: dict[tuple[int, str, int], int | None] = {}
+        for owner_id, (_, wkey) in owner_to_keys.items():
+            java_weapons = firing_report.get(wkey, [])
+            if java_weapons and isinstance(java_weapons[0], list):
+                java_weapons = java_weapons[0]
+            for jw in java_weapons:
+                can_fire = jw.get("can_fire", False)
+                impossible = jw.get("impossible", False)
+                tn = jw.get("to_hit_value") if can_fire and not impossible else None
+                fr_weapon_tns[(owner_id, jw["weapon_name"], jw["weapon_index"])] = tn
+
+        # Reconstruct sim units for Python TN computation
+        sim_units: dict[int, object] = {}  # owner_id → sim.Unit
+        for owner_id, (ekey, _) in owner_to_keys.items():
+            entity_state = firing_report.get(ekey)
+            unit_dict = extract_unit_state(raw_obs, owner_id)
+            if entity_state and unit_dict and not unit_dict.get("destroyed"):
+                unit = reconstruct_unit(unit_dict, template_name)
+                set_firing_state(unit, entity_state)
+                sim_units[owner_id] = unit
+
+        for wa in weapon_attacks:
+            result.total_attacks += 1
+            attacker_id = wa["attacker_id"]
+            rl_tn = wa["to_hit_tn"]
+
+            # Skip special TNs (AUTOMATIC_SUCCESS/FAIL)
+            if not (2 <= rl_tn <= 12):
+                result.skipped_attacks += 1
+                continue
+
+            attacker_owner = id_to_owner.get(attacker_id)
+            if attacker_owner is None:
+                result.skipped_attacks += 1
+                continue
+
+            target_owner = 1 - attacker_owner  # 1v1
+            entity_label = "rl" if attacker_owner == rl_owner_id else "opp"
+
+            # Match to firing_report weapon
+            fr_key = (attacker_owner, wa["weapon_name"], wa["weapon_index"])
+            fr_tn = fr_weapon_tns.get(fr_key)
+
+            if fr_tn is not None:
+                result.matched_to_fr += 1
+                result.fr_tn_total += 1
+                if fr_tn == rl_tn:
+                    result.fr_tn_matches += 1
+                else:
+                    result.fr_mismatches.append(
+                        f"Round {round_num} {entity_label} {wa['weapon_name']}"
+                        f"[{wa['weapon_index']}]: "
+                        f"firing_report TN={fr_tn} vs roll_log TN={rl_tn}"
+                    )
+
+            # Compute Python TN
+            attacker_unit = sim_units.get(attacker_owner)
+            target_unit = sim_units.get(target_owner)
+            if attacker_unit and target_unit:
+                # Find matching weapon in template
+                py_tn = None
+                for wi, w in enumerate(attacker_unit.template.weapons):
+                    if (w.name == wa["weapon_name"]
+                            and wi == wa["weapon_index"]
+                            and not attacker_unit.weapon_destroyed[wi]
+                            and not attacker_unit.loc_destroyed[w.location]
+                            and attacker_unit.has_ammo_for(wi)):
+                        py_tn = compute_to_hit(
+                            attacker_unit, target_unit, w, board, los_table,
+                        )
+                        break
+
+                if py_tn is not None:
+                    result.py_tn_total += 1
+                    if py_tn == rl_tn:
+                        result.py_tn_matches += 1
+                    else:
+                        result.py_mismatches.append(
+                            f"Round {round_num} {entity_label} "
+                            f"{wa['weapon_name']}[{wa['weapon_index']}]: "
+                            f"python TN={py_tn} vs roll_log TN={rl_tn}"
+                        )
+
+    return result

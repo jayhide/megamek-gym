@@ -246,6 +246,65 @@ class TestFiringDestroyedWeapons:
 
 
 @pytest.mark.validation
+class TestFiringRollLogTNs:
+    """Cross-validate Python and firing_report TNs against roll_log resolution TNs.
+
+    Three-way comparison: Python compute_to_hit() vs firing_report (pre-firing
+    estimate) vs roll_log (actual resolution TN). Uses traces with naive firing.
+    """
+
+    def test_roll_log_tns_damaged(self, damaged_patrol_trace):
+        from tests.sim_validation.test_firing import validate_firing_vs_roll_log
+
+        trace = damaged_patrol_trace
+        result = validate_firing_vs_roll_log(
+            trace.steps, trace.rl_owner_id,
+        )
+
+        print(f"\nRoll-log TN validation (damaged): "
+              f"{result.total_attacks} attacks, "
+              f"{result.matched_to_fr} matched to FR, "
+              f"FR TNs {result.fr_tn_matches}/{result.fr_tn_total}, "
+              f"Python TNs {result.py_tn_matches}/{result.py_tn_total}")
+
+        if result.total_attacks == 0:
+            pytest.skip("No weapon attacks in roll_log (short game)")
+        assert not result.fr_mismatches, (
+            f"{len(result.fr_mismatches)} firing_report vs roll_log TN mismatches.\n"
+            + "\n".join(result.fr_mismatches[:10])
+        )
+        assert not result.py_mismatches, (
+            f"{len(result.py_mismatches)} Python vs roll_log TN mismatches.\n"
+            + "\n".join(result.py_mismatches[:10])
+        )
+
+    def test_roll_log_tns_heated(self, heated_patrol_trace):
+        from tests.sim_validation.test_firing import validate_firing_vs_roll_log
+
+        trace = heated_patrol_trace
+        result = validate_firing_vs_roll_log(
+            trace.steps, trace.rl_owner_id,
+        )
+
+        print(f"\nRoll-log TN validation (heated): "
+              f"{result.total_attacks} attacks, "
+              f"FR TNs {result.fr_tn_matches}/{result.fr_tn_total}, "
+              f"Python TNs {result.py_tn_matches}/{result.py_tn_total}")
+
+        assert result.total_attacks > 0, (
+            "No weapon attacks in roll_log"
+        )
+        assert not result.fr_mismatches, (
+            f"{len(result.fr_mismatches)} firing_report vs roll_log TN mismatches.\n"
+            + "\n".join(result.fr_mismatches[:10])
+        )
+        assert not result.py_mismatches, (
+            f"{len(result.py_mismatches)} Python vs roll_log TN mismatches.\n"
+            + "\n".join(result.py_mismatches[:10])
+        )
+
+
+@pytest.mark.validation
 class TestRollLog:
     """Validate that roll_log weapon attack data is present and consistent."""
 

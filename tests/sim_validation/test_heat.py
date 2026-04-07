@@ -9,7 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from megamek_gym.sim.unit import UNIT_TEMPLATES
-from tests.sim_validation.reconstruct import extract_unit_state, extract_crit_state
+from tests.sim_validation.reconstruct import (
+    extract_roll_log,
+    extract_unit_state,
+    extract_crit_state,
+)
 
 # Weapon heat lookup by name across all units
 _WEAPON_HEAT_BY_NAME: dict[str, int] = {}
@@ -357,5 +361,106 @@ def validate_shutdown_consistency(trace_steps: list,
 
         prev_shutdown = curr_shutdown
         prev_heat = curr_heat
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Weapon heat cross-validation: firing_report vs roll_log (H6)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class WeaponHeatRollLogResult:
+    """Results of weapons_fired_heat vs roll_log heat sum cross-validation."""
+    steps_checked: int = 0
+    steps_matched: int = 0
+    mismatches: list[str] = field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        return not self.mismatches
+
+
+def validate_weapon_heat_vs_roll_log(
+    trace_steps: list, rl_owner_id: int,
+) -> WeaponHeatRollLogResult:
+    """Cross-validate firing_report.weapons_fired_heat against roll_log heat sum.
+
+    For each step with both firing_report and roll_log, sums heat from each
+    weapon attack in roll_log (using _WEAPON_HEAT_BY_NAME lookup) and
+    compares with the Java-reported weapons_fired_heat aggregate.
+
+    In dual-bot mode, ObservationBuilder.writeRollLog() clears after the
+    first observation per round. We process ALL observations (not just
+    rl_owner_id's) and match the FR's rl_entity against roll_log attacks.
+    Only steps where the roll_log has attacks for the entity are validated.
+    Roll_log heat <= FR heat is expected (partial clearing); only
+    roll_log heat > FR heat is flagged as a genuine inconsistency.
+    """
+    result = WeaponHeatRollLogResult()
+
+    for step in trace_steps:
+        obs = step.raw_obs
+        if obs.get("terminated") or obs.get("truncated"):
+            continue
+
+        firing_report = obs.get("firing_report")
+        roll_log = extract_roll_log(obs)
+        if firing_report is None or roll_log is None:
+            continue
+
+        fr_weapon_heat = _get_weapon_heat(firing_report)
+        if fr_weapon_heat is None:
+            continue
+
+        # Get the FR's rl_entity owner and find its entity_id
+        fr_rl_entity = firing_report.get("rl_entity")
+        if fr_rl_entity is None:
+            continue
+        fr_rl_owner = fr_rl_entity.get("owner")
+        if fr_rl_owner is None:
+            continue
+
+        fr_entity_id = None
+        for u in obs.get("units", []):
+            if u.get("owner") == fr_rl_owner:
+                fr_entity_id = u.get("id")
+                break
+        if fr_entity_id is None:
+            continue
+
+        # Filter roll_log attacks by this entity
+        entity_attacks = [wa for wa in roll_log.get("weapon_attacks", [])
+                          if wa["attacker_id"] == fr_entity_id]
+
+        # Skip steps with no attacks (roll_log cleared by prior observation)
+        if not entity_attacks:
+            continue
+
+        rl_heat_sum = 0
+        unknown_weapons = []
+        for wa in entity_attacks:
+            weapon_name = wa["weapon_name"]
+            weapon_heat = _WEAPON_HEAT_BY_NAME.get(weapon_name)
+            if weapon_heat is not None:
+                rl_heat_sum += weapon_heat
+            else:
+                unknown_weapons.append(weapon_name)
+
+        result.steps_checked += 1
+        if rl_heat_sum == fr_weapon_heat:
+            result.steps_matched += 1
+        elif rl_heat_sum > fr_weapon_heat:
+            # Roll_log reports more heat than FR — genuine inconsistency
+            detail = (f"step {step.step_idx} round {obs.get('round')}: "
+                      f"roll_log heat sum={rl_heat_sum} > "
+                      f"firing_report weapons_fired_heat={fr_weapon_heat} "
+                      f"(attacks={len(entity_attacks)}")
+            if unknown_weapons:
+                detail += f", unknown_weapons={unknown_weapons}"
+            detail += ")"
+            result.mismatches.append(detail)
+        # rl_heat_sum < fr_weapon_heat is expected in dual-bot mode
+        # (roll_log may be partial due to clearing)
 
     return result

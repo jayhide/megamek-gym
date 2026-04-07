@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from tests.sim_validation.reconstruct import (
     compute_armor_deltas,
+    compute_firing_damage_from_roll_log,
     extract_crit_state,
     extract_unit_state,
 )
@@ -245,6 +246,251 @@ def validate_gyro_destroyed_auto_fall(
                     f"PSR triggers={psr_triggers}, dmg={total_dmg}, "
                     f"but unit did NOT fall"
                 )
+
+    return result
+
+
+def _classify_fall_trigger_with_roll_log(
+    prev_unit: dict, curr_unit: dict,
+    prev_crit: dict | None, curr_crit: dict | None,
+    armor_deltas: list[dict],
+    curr_obs: dict,
+    owner_id: int,
+) -> list[str]:
+    """Classify fall triggers using roll_log for precise firing-phase damage.
+
+    Same as _classify_fall_trigger() but replaces the ambiguous total-delta
+    'damage_20plus' with 'firing_damage_20plus' when roll_log data is
+    available, enabling precise single-phase damage attribution.
+    """
+    triggers = []
+
+    # 1. Leg destroyed
+    if _leg_destroyed_this_step(armor_deltas):
+        triggers.append("leg_destroyed")
+
+    if prev_crit is None or curr_crit is None:
+        return triggers
+
+    # 2. Gyro just destroyed (auto-fall)
+    prev_gyro = prev_crit.get("gyro_hits", 0)
+    curr_gyro = curr_crit.get("gyro_hits", 0)
+    if prev_gyro < 2 and curr_gyro >= 2:
+        triggers.append("gyro_destroyed")
+
+    # 3. New gyro hit (PSR with +3)
+    if curr_gyro > prev_gyro and curr_gyro < 2:
+        triggers.append("new_gyro_hit")
+
+    # 4. Firing-phase damage >= 20 (from roll_log)
+    # Only use roll_log when:
+    # - armor deltas confirm damage was taken this step
+    # - roll_log damage <= observed delta (roll_log is from THIS round)
+    # In dual-bot mode, roll_log clearing can cause stale data misattribution.
+    total_dmg = _compute_total_damage(armor_deltas)
+    unit = extract_unit_state(curr_obs, owner_id)
+    target_entity_id = unit["id"] if unit else None
+    firing_dmg = None
+    if target_entity_id is not None and total_dmg > 0:
+        firing_dmg = compute_firing_damage_from_roll_log(curr_obs, target_entity_id)
+        if (firing_dmg is not None and firing_dmg >= 20
+                and firing_dmg <= total_dmg):
+            triggers.append("firing_damage_20plus")
+
+    # Fall back to total-delta check when no usable roll_log
+    if firing_dmg is None or firing_dmg > total_dmg:
+        if total_dmg >= 20:
+            triggers.append("damage_20plus")
+
+    # 5. New hip hit
+    for leg_name in ("right_leg", "left_leg"):
+        prev_leg = prev_crit.get(leg_name, {})
+        curr_leg = curr_crit.get(leg_name, {})
+        if curr_leg.get("hip_hits", 0) > prev_leg.get("hip_hits", 0):
+            triggers.append(f"hip_hit_{leg_name}")
+
+    # 6. New leg actuator hit
+    for leg_name in ("right_leg", "left_leg"):
+        prev_leg = prev_crit.get(leg_name, {})
+        curr_leg = curr_crit.get(leg_name, {})
+        for f in ("upper_leg_hits", "lower_leg_hits", "foot_hits"):
+            if curr_leg.get(f, 0) > prev_leg.get(f, 0):
+                triggers.append(f"leg_actuator_{leg_name}_{f}")
+
+    return triggers
+
+
+def validate_gyro_destroyed_auto_fall_with_roll_log(
+    trace_steps: list, owner_id: int,
+) -> dict:
+    """Like validate_gyro_destroyed_auto_fall but uses roll_log for damage triggers.
+
+    With gyro_hits=2, all PSR checks auto-fail. Roll_log enables precise
+    firing-phase damage attribution, so 'firing_damage_20plus' can be
+    included as a valid PSR trigger (unlike the original which excludes
+    'damage_20plus' due to cross-phase ambiguity).
+
+    Allows multi-step lag: in dual-bot mode, both bots receive observations
+    per round, so a trigger detected in step N may not produce a visible
+    fall until step N+2 (next round's observations). We check up to 2
+    subsequent observations for the fall.
+    """
+    result = {
+        "standing_with_trigger": 0,
+        "fell_after_trigger": 0,
+        "errors": [],
+    }
+    pending_step = -1
+    pending_triggers = []
+    pending_countdown = 0  # observations remaining to check
+
+    for i in range(1, len(trace_steps)):
+        prev_obs = trace_steps[i - 1].raw_obs
+        curr_obs = trace_steps[i].raw_obs
+
+        if curr_obs.get("terminated") or curr_obs.get("truncated"):
+            if pending_countdown > 0:
+                result["errors"].append(
+                    f"step {pending_step}: gyro_hits=2, standing, "
+                    f"PSR triggers={pending_triggers}, "
+                    f"but unit did NOT fall (end of trace)"
+                )
+                pending_countdown = 0
+            continue
+
+        curr_unit = extract_unit_state(curr_obs, owner_id)
+        if curr_unit is None:
+            continue
+
+        curr_prone = curr_unit.get("prone", False)
+        is_destroyed = curr_unit.get("destroyed", False)
+
+        # Resolve pending check
+        if pending_countdown > 0:
+            if curr_prone or is_destroyed:
+                result["fell_after_trigger"] += 1
+                pending_countdown = 0
+            else:
+                pending_countdown -= 1
+                if pending_countdown == 0:
+                    result["errors"].append(
+                        f"step {pending_step}: gyro_hits=2, standing, "
+                        f"PSR triggers={pending_triggers}, "
+                        f"but unit did NOT fall "
+                        f"(checked through step {trace_steps[i].step_idx})"
+                    )
+
+        prev_unit = extract_unit_state(prev_obs, owner_id)
+        prev_crit = extract_crit_state(prev_obs, owner_id)
+        curr_crit = extract_crit_state(curr_obs, owner_id)
+
+        if prev_unit is None:
+            continue
+        if prev_unit.get("destroyed") or is_destroyed:
+            continue
+
+        prev_prone = prev_unit.get("prone", False)
+        gyro_hits = (curr_crit or {}).get("gyro_hits", 0)
+
+        if gyro_hits < 2 or prev_prone:
+            continue
+
+        armor_deltas = compute_armor_deltas(prev_unit, curr_unit)
+        triggers = _classify_fall_trigger_with_roll_log(
+            prev_unit, curr_unit, prev_crit, curr_crit,
+            armor_deltas, curr_obs, owner_id,
+        )
+
+        # Only count firing_damage_20plus (the new roll_log capability).
+        # Crit-based triggers (hip_hit, leg_actuator, etc.) have
+        # observation-timing ambiguity in dual-bot mode and are excluded
+        # (same issue as the original validate_gyro_destroyed_auto_fall).
+        psr_triggers = [t for t in triggers if t == "firing_damage_20plus"]
+
+        if psr_triggers:
+            result["standing_with_trigger"] += 1
+            if curr_prone:
+                result["fell_after_trigger"] += 1
+            else:
+                # Allow 2-step lag (dual-bot: 2 observations per round)
+                pending_countdown = 2
+                pending_step = trace_steps[i].step_idx
+                pending_triggers = psr_triggers
+
+    if pending_countdown > 0:
+        result["errors"].append(
+            f"step {pending_step}: gyro_hits=2, standing, "
+            f"PSR triggers={pending_triggers}, "
+            f"but unit did NOT fall (end of trace)"
+        )
+
+    return result
+
+
+def validate_psr_fall_trace_with_roll_log(
+    trace_steps: list, rl_owner_id: int,
+) -> PSRFallValidationResult:
+    """Like validate_psr_fall_trace but uses roll_log for fall trigger classification."""
+    result = PSRFallValidationResult()
+
+    for owner_id in (rl_owner_id, 1 - rl_owner_id):
+        gyro_errors = validate_gyro_destroyed_implies_prone(
+            trace_steps, owner_id,
+        )
+        result.gyro_destroyed_not_prone.extend(gyro_errors)
+
+        for i in range(1, len(trace_steps)):
+            prev_obs = trace_steps[i - 1].raw_obs
+            curr_obs = trace_steps[i].raw_obs
+
+            if curr_obs.get("terminated") or curr_obs.get("truncated"):
+                continue
+
+            prev_unit = extract_unit_state(prev_obs, owner_id)
+            curr_unit = extract_unit_state(curr_obs, owner_id)
+            if prev_unit is None or curr_unit is None:
+                continue
+            if curr_unit.get("destroyed", False):
+                continue
+
+            prev_prone = prev_unit.get("prone", False)
+            curr_prone = curr_unit.get("prone", False)
+
+            if not prev_prone and curr_prone:
+                result.fall_events += 1
+
+                prev_crit = extract_crit_state(prev_obs, owner_id)
+                curr_crit = extract_crit_state(curr_obs, owner_id)
+                armor_deltas = compute_armor_deltas(prev_unit, curr_unit)
+
+                triggers = _classify_fall_trigger_with_roll_log(
+                    prev_unit, curr_unit, prev_crit, curr_crit,
+                    armor_deltas, curr_obs, owner_id,
+                )
+
+                if not triggers:
+                    result.unexplained_falls.append(
+                        f"step {trace_steps[i].step_idx} owner={owner_id}: "
+                        f"fell prone with no identifiable trigger "
+                        f"(dmg={_compute_total_damage(armor_deltas)}, "
+                        f"gyro={curr_crit.get('gyro_hits', '?') if curr_crit else '?'})"
+                    )
+                else:
+                    result.notes.append(
+                        f"step {trace_steps[i].step_idx} owner={owner_id}: "
+                        f"fall triggered by {triggers}"
+                    )
+
+            if prev_prone and not curr_prone:
+                result.stand_events += 1
+
+                prev_mp_walk = prev_unit.get("mp_walk", 0)
+                if prev_mp_walk < 2:
+                    if prev_mp_walk < 1:
+                        result.stand_mp_errors.append(
+                            f"step {trace_steps[i].step_idx} owner={owner_id}: "
+                            f"stood up with mp_walk={prev_mp_walk} (need >= 2)"
+                        )
 
     return result
 

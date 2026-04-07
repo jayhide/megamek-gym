@@ -219,6 +219,51 @@ class TestPrincessHeat:
         )
 
 
+@pytest.mark.validation
+class TestWeaponHeatVsRollLog:
+    """Cross-validate firing_report.weapons_fired_heat against roll_log heat sum.
+
+    Consistency check between two Java data sources: the aggregate
+    weapons_fired_heat recorded by the firing report vs the sum of
+    per-weapon heat from individual weapon attacks in roll_log.
+    """
+
+    def test_weapon_heat_heated(self, heated_patrol_trace):
+        from tests.sim_validation.test_heat import validate_weapon_heat_vs_roll_log
+
+        trace = heated_patrol_trace
+        result = validate_weapon_heat_vs_roll_log(trace.steps, trace.rl_owner_id)
+
+        print(f"\nWeapon heat vs roll_log (heated): "
+              f"{result.steps_checked} steps, "
+              f"{result.steps_matched} matched")
+
+        assert result.steps_checked > 0, (
+            "No steps with both firing_report and roll_log"
+        )
+        assert not result.mismatches, (
+            f"{len(result.mismatches)} heat mismatches.\n"
+            + "\n".join(result.mismatches[:10])
+        )
+
+    def test_weapon_heat_damaged(self, damaged_patrol_trace):
+        from tests.sim_validation.test_heat import validate_weapon_heat_vs_roll_log
+
+        trace = damaged_patrol_trace
+        result = validate_weapon_heat_vs_roll_log(trace.steps, trace.rl_owner_id)
+
+        print(f"\nWeapon heat vs roll_log (damaged): "
+              f"{result.steps_checked} steps, "
+              f"{result.steps_matched} matched")
+
+        if result.steps_checked == 0:
+            pytest.skip("No steps with both firing_report and roll_log (short game)")
+        assert not result.mismatches, (
+            f"{len(result.mismatches)} heat mismatches.\n"
+            + "\n".join(result.mismatches[:10])
+        )
+
+
 # ---------------------------------------------------------------------------
 # Ammo explosion TN validation (unit test -- no Java needed)
 # ---------------------------------------------------------------------------

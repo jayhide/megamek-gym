@@ -104,6 +104,37 @@ class TestDamageInjected:
 
 
 @pytest.mark.validation
+class TestDamageVsRollLog:
+    """Cross-reference roll_log weapon damage with observed armor deltas.
+
+    Validates that weapon hits recorded in roll_log are reflected as armor
+    reduction. Excess damage (observed > weapon) is expected from physical
+    attacks, ammo explosions, or fall damage.
+    """
+
+    def test_weapon_damage_reflected(self, damaged_patrol_trace):
+        """Roll_log weapon damage must not exceed observed armor delta."""
+        from tests.sim_validation.test_damage import validate_damage_vs_roll_log
+
+        trace = damaged_patrol_trace
+        result = validate_damage_vs_roll_log(trace.steps, trace.rl_owner_id)
+
+        print(f"\nDamage vs roll_log: {result.steps_checked} steps checked, "
+              f"weapon_damage={result.weapon_damage_accounted}, "
+              f"excess_events={result.excess_damage_events}")
+
+        assert result.steps_checked > 0, (
+            "No steps with both roll_log and damage — "
+            "trace may lack naive firing"
+        )
+        assert not result.undercount_errors, (
+            f"{len(result.undercount_errors)} undercount errors "
+            f"(weapon damage > observed delta).\n"
+            + "\n".join(result.undercount_errors[:10])
+        )
+
+
+@pytest.mark.validation
 class TestCrits:
     """Crit rule validation on stochastic java_trace.
 

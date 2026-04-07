@@ -196,3 +196,54 @@ class TestPSRFallsMountain:
             f"(should be 0 -- no cliff terrain).\n"
             + "\n".join(result["errors"][:10])
         )
+
+
+@pytest.mark.validation
+class TestPSRFallsRollLog:
+    """PSR/fall validation using roll_log for precise firing-phase damage attribution.
+
+    Enables 'firing_damage_20plus' trigger classification (previously excluded
+    as 'damage_20plus' due to cross-phase ambiguity in observation deltas).
+    """
+
+    def test_gyro_destroyed_auto_fall_with_roll_log(self, gyro_destroyed_trace):
+        """With gyro_hits=2, any firing-phase PSR trigger must cause a fall."""
+        from tests.sim_validation.test_psr_falls import (
+            validate_gyro_destroyed_auto_fall_with_roll_log,
+        )
+
+        trace = gyro_destroyed_trace
+        for owner_id in (trace.rl_owner_id, 1 - trace.rl_owner_id):
+            result = validate_gyro_destroyed_auto_fall_with_roll_log(
+                trace.steps, owner_id,
+            )
+
+            print(f"\nGyro auto-fall (roll_log) owner={owner_id}: "
+                  f"{result['standing_with_trigger']} triggers, "
+                  f"{result['fell_after_trigger']} falls")
+
+            assert not result["errors"], (
+                f"owner={owner_id}: {len(result['errors'])} auto-fall errors.\n"
+                + "\n".join(result["errors"][:10])
+            )
+
+    def test_falls_have_triggers_with_roll_log(self, damaged_patrol_trace):
+        """Every fall has a valid trigger (using roll_log for damage attribution)."""
+        from tests.sim_validation.test_psr_falls import (
+            validate_psr_fall_trace_with_roll_log,
+        )
+
+        trace = damaged_patrol_trace
+        result = validate_psr_fall_trace_with_roll_log(
+            trace.steps, trace.rl_owner_id,
+        )
+
+        print(f"\nPSR/Fall (roll_log): {result.fall_events} falls, "
+              f"{result.stand_events} stand-ups")
+        for note in result.notes[:10]:
+            print(f"  {note}")
+
+        assert not result.unexplained_falls, (
+            f"{len(result.unexplained_falls)} unexplained falls.\n"
+            + "\n".join(result.unexplained_falls[:10])
+        )

@@ -260,3 +260,36 @@ def extract_roll_log(raw_obs: dict) -> dict | None:
     (e.g., first round before any resolution has occurred).
     """
     return raw_obs.get("roll_log")
+
+
+def compute_firing_damage_from_roll_log(
+    raw_obs: dict, target_entity_id: int,
+) -> int | None:
+    """Sum weapon damage dealt to a target during the firing phase.
+
+    Uses roll_log weapon_attacks to compute exact firing-phase damage.
+    For cluster weapons (SRM/LRM), uses cluster_hits × damage_per_hit.
+    For non-cluster weapons, uses damage_per_hit directly.
+
+    Returns:
+        Total damage from weapon hits, or None if no roll_log present.
+        Returns 0 if roll_log present but no hits on target.
+    """
+    roll_log = extract_roll_log(raw_obs)
+    if roll_log is None:
+        return None
+
+    total = 0
+    for wa in roll_log.get("weapon_attacks", []):
+        if wa["target_id"] != target_entity_id:
+            continue
+        if not wa["hit"]:
+            continue
+        dmg = wa["damage_per_hit"]
+        cluster = wa.get("cluster_hits", -1)
+        if cluster > 0:
+            total += dmg * cluster
+        else:
+            total += dmg
+
+    return total
