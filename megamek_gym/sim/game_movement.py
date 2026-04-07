@@ -1,0 +1,453 @@
+"""Movement phase resolution mixin for Game."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from megamek_gym.reward import hex_distance
+from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
+from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.princess import select_move
+
+if TYPE_CHECKING:
+    from megamek_gym.sim.unit import Unit
+
+
+def _find_stand_still(moves: list[dict], unit: Unit) -> int:
+    """Find index of stand-still move (same position, same facing, 0 MP)."""
+    for i, m in enumerate(moves):
+        if (m["dest_x"] == unit.x and m["dest_y"] == unit.y
+                and m["facing"] == unit.facing and m["mp_used"] == 0):
+            return i
+    for i, m in enumerate(moves):
+        if m["dest_x"] == unit.x and m["dest_y"] == unit.y:
+            return i
+    return 0
+
+
+class MovementPhaseMixin:
+    """Movement execution, opponent movement ordering, and stacking."""
+
+    def _resolve_movement_psrs(self, unit: Unit, move: dict,
+                               enemy_xy: tuple[int, int] | None) -> dict | None:
+        """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
+
+        Returns fall info dict if a fall occurred, None if the move succeeds.
+        """
+        path = move.get("path", ())
+        if not path:
+            return None  # No hexes traversed, no PSR possible
+
+        # Check if any PSR is needed (quick exit for safe paths)
+        # But still walk path if any hex has a bridge (collapse check needed)
+        if move.get("success_probability", 1.0) >= 1.0:
+            has_bridge_on_path = any(
+                self.board.has_bridge(hx, hy) for hx, hy in path
+            )
+            if not has_bridge_on_path:
+                return None
+
+        start_x, start_y = unit.x, unit.y
+        prev_x, prev_y = start_x, start_y
+        mp_spent = 0
+
+        nb_table = self.board.neighbor_table
+        mc_table = self.board.mp_cost_table
+        for hx, hy in path:
+            # Compute MP cost for this step using the direction from prev to current
+            step_dir = None
+            for d in range(6):
+                nx, ny = nb_table[prev_x][prev_y][d]
+                if nx == hx and ny == hy:
+                    step_dir = d
+                    break
+
+            if step_dir is None:
+                # Path contains a non-adjacent hop (shouldn't happen)
+                prev_x, prev_y = hx, hy
+                continue
+
+            cost = mc_table[prev_x][prev_y][step_dir]
+            if cost > 0:
+                mp_spent += cost
+
+            # Bridge collapse check: if unit is too heavy for bridge, it collapses
+            if (self.board.has_bridge(hx, hy)
+                    and unit.template.tonnage > self.board.bridge_cf(hx, hy)):
+                bridge_elev = self.board.bridge_elev(hx, hy)
+                self.board.collapse_bridge(hx, hy)
+                self._board_hexes = None  # Invalidate observation cache
+
+                # Unit falls from bridge surface to ground level
+                elev_from = self.board.elevation(hx, hy) + bridge_elev
+                elev_to = self.board.elevation(hx, hy)
+                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
+                fall_info["mp_at_fall"] = mp_spent
+                fall_info["bridge_collapse"] = True
+                fall_info["stood_up"] = False
+                fall_info["recovery_dest"] = (hx, hy)
+                fall_info["mp_spent"] = mp_spent
+                fall_info["hexes_moved"] = 0
+                return fall_info
+
+            psr_needed = False
+
+            # No elevation PSR — only cliff terrain triggers PSR, and no
+            # supported boards have cliff terrain.  Java ref:
+            # SharedUtility.doPSRCheck() → hasCliffTopTowards().
+
+            # Water PSR (Entity.checkWaterMove)
+            dest_depth = self.board._depth[hx][hy]
+            if dest_depth > 0:
+                psr_needed = True
+
+            if psr_needed and not self._roll_psr(unit):
+                # PSR failed — fall at this hex
+                elev_from = self.board.elevation(prev_x, prev_y)
+                elev_to = self.board.elevation(hx, hy)
+                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
+                fall_info["mp_at_fall"] = mp_spent
+
+                if unit.destroyed:
+                    fall_info["stood_up"] = False
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+                    return fall_info
+
+                # Attempt automated recovery
+                # After a fall, only walking is allowed
+                remaining_mp = unit.walk_mp - mp_spent
+                dest_x, dest_y = move["dest_x"], move["dest_y"]
+
+                if remaining_mp < 2:
+                    # Not enough MP to stand
+                    fall_info["stood_up"] = False
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+                    return fall_info
+
+                # Roll stand-up PSR
+                if not self._roll_psr(unit):
+                    fall_info["stood_up"] = False
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+                    return fall_info
+
+                # Stand up successful
+                stand_cost = 2
+                remaining_mp -= stand_cost
+                mp_spent += stand_cost
+                unit.prone = False
+                fall_info["stood_up"] = True
+
+                # Greedy walk toward original destination
+                if remaining_mp > 0:
+                    fx, fy, ff, walk_mp, walk_hm = self._greedy_walk_toward(
+                        unit, dest_x, dest_y, remaining_mp,
+                        unit.facing, enemy_xy,
+                    )
+                    unit.x = fx
+                    unit.y = fy
+                    unit.facing = ff
+                    mp_spent += walk_mp
+                    fall_info["recovery_dest"] = (fx, fy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = walk_hm
+                else:
+                    fall_info["recovery_dest"] = (hx, hy)
+                    fall_info["mp_spent"] = mp_spent
+                    fall_info["hexes_moved"] = 0
+
+                return fall_info
+
+            prev_x, prev_y = hx, hy
+
+        return None  # All PSRs passed
+
+    def _resolve_jump_landing_psr(self, unit: Unit) -> dict | None:
+        """Check landing PSR after a jump (Java's checkLandingWithDamage).
+
+        A PSR is required if the unit has gyro hits or leg actuator damage.
+        On failure, the unit falls at the landing hex.
+        """
+        has_damage = (unit.gyro_hits > 0
+                      or any(unit.hip_hits)
+                      or any(h > 0 for h in unit.leg_actuator_hits))
+        if not has_damage:
+            return None
+
+        psr_target = (unit.template.piloting
+                      + unit.template.cockpit_modifier
+                      + unit.gyro_hits * 3)
+        for i in range(2):
+            if unit.hip_hits[i]:
+                psr_target += 2
+            psr_target += unit.leg_actuator_hits[i]
+
+        roll = d6(2, self.rng)
+        if roll >= psr_target:
+            return None  # Passed
+
+        # Failed — unit falls at landing hex
+        unit.prone = True
+        new_facing = self.rng.randint(0, 5)
+        unit.facing = new_facing
+        fall_damage = unit.template.tonnage // 10
+        loc = roll_hit_location("front", self.rng)
+        apply_damage(unit, loc, fall_damage, self.board, self.rng)
+
+        return {
+            "fall_hex": (unit.x, unit.y),
+            "fall_damage": fall_damage,
+            "fall_location": int(loc),
+            "mp_spent": unit.mp_used,
+            "hexes_moved": unit.moved_hexes,
+            "psr_target": psr_target,
+            "psr_roll": roll,
+        }
+
+    def _execute_move(self, unit: Unit, moves: list[dict], action: int,
+                      enemy_xy: tuple[int, int] | None = None) -> dict | None:
+        if not moves or action < 0:
+            return None
+
+        move = moves[action]
+        old_x, old_y = unit.x, unit.y
+        was_prone = unit.prone
+        is_jump = move.get("is_jump", False)
+
+        if is_jump:
+            # Jump moves: no mid-movement PSR (unit flies over terrain).
+            # Landing PSR if damaged (gyro/leg actuator damage).
+            unit.x = move["dest_x"]
+            unit.y = move["dest_y"]
+            unit.facing = move["facing"]
+            unit.mp_used = move["mp_used"]
+            unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.movement_type = "jump"
+
+            # Check landing PSR (Java's checkLandingWithDamage)
+            fall_result = self._resolve_jump_landing_psr(unit)
+            if fall_result is not None:
+                return {
+                    "entity_id": unit.entity_id,
+                    "owner": unit.owner,
+                    "name": f"{unit.template.chassis} {unit.template.model}",
+                    "from_pos": (old_x, old_y),
+                    "to_pos": (unit.x, unit.y),
+                    "facing": unit.facing,
+                    "movement_type": unit.movement_type,
+                    "prone": unit.prone,
+                    "was_prone": was_prone,
+                    "fell": True,
+                    **fall_result,
+                }
+
+            return {
+                "entity_id": unit.entity_id,
+                "owner": unit.owner,
+                "name": f"{unit.template.chassis} {unit.template.model}",
+                "from_pos": (old_x, old_y),
+                "to_pos": (unit.x, unit.y),
+                "facing": unit.facing,
+                "movement_type": unit.movement_type,
+                "prone": unit.prone,
+                "was_prone": was_prone,
+                "fell": False,
+            }
+
+        # Check for mid-movement PSR falls (walk/run/sprint only)
+        fall_result = self._resolve_movement_psrs(unit, move, enemy_xy)
+        if fall_result is not None:
+            # Unit state already updated by _resolve_movement_psrs
+            unit.mp_used = fall_result["mp_spent"]
+            unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.movement_type = "walk"  # always walk after fall
+            return {
+                "entity_id": unit.entity_id,
+                "owner": unit.owner,
+                "name": f"{unit.template.chassis} {unit.template.model}",
+                "from_pos": (old_x, old_y),
+                "to_pos": (unit.x, unit.y),
+                "facing": unit.facing,
+                "movement_type": unit.movement_type,
+                "prone": unit.prone,
+                "was_prone": was_prone,
+                "fell": True,
+                **fall_result,
+            }
+
+        # Normal atomic move (no fall)
+        unit.x = move["dest_x"]
+        unit.y = move["dest_y"]
+        unit.facing = move["facing"]
+        unit.mp_used = move["mp_used"]
+
+        unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+
+        walk_mp = unit.walk_mp
+        if unit.mp_used == 0:
+            unit.movement_type = "none"
+        elif unit.mp_used <= walk_mp:
+            unit.movement_type = "walk"
+        elif move.get("is_sprint"):
+            unit.movement_type = "sprint"
+        else:
+            unit.movement_type = "run"
+
+        if unit.prone and unit.mp_used > 0:
+            unit.prone = False
+
+        return {
+            "entity_id": unit.entity_id,
+            "owner": unit.owner,
+            "name": f"{unit.template.chassis} {unit.template.model}",
+            "from_pos": (old_x, old_y),
+            "to_pos": (unit.x, unit.y),
+            "facing": unit.facing,
+            "movement_type": unit.movement_type,
+            "prone": unit.prone,
+            "was_prone": was_prone,
+            "fell": False,
+        }
+
+    def _move_rl(self, rl_moves: list[dict], action: int) -> tuple[dict, int]:
+        """Execute RL unit's movement with stacking validation.
+
+        Returns (move_info, possibly-corrected action).
+        """
+        opp_hexes = {(o.x, o.y) for o in self.opp_units
+                     if not o.destroyed and o.deployed}
+        if rl_moves and action >= 0:
+            chosen = rl_moves[action]
+            if (chosen["dest_x"], chosen["dest_y"]) in opp_hexes:
+                action = _find_stand_still(rl_moves, self.rl_unit)
+        move_info = self._execute_move(self.rl_unit, rl_moves, action,
+                                       enemy_xy=None)
+        return move_info, action
+
+    def _move_all_opponents(self, rl_has_moved: bool) -> list[dict | None]:
+        """Move all opponent units sequentially.
+
+        Matches Java Princess's multi-unit move ordering:
+        - ``calculateMoveIndex() = distance_to_enemy / max_speed``
+        - Highest index moves first (far/slow units before close/fast ones)
+        - Friendly stacking: opponents can path through each other but
+          cannot end on the same hex.
+
+        Args:
+            rl_has_moved: Whether RL has already moved this round.
+                When True, Princess uses evaluateMovedEnemy (actual positions).
+                When False, Princess uses evaluateUnmovedEnemy (estimated range).
+        """
+        # Build list of alive opponents with their move indices
+        alive_opps: list[tuple[float, int, Unit]] = []
+        for i, opp in enumerate(self.opp_units):
+            if opp.destroyed or opp.shutdown:
+                continue
+            dist = hex_distance(opp.x, opp.y, self.rl_unit.x, self.rl_unit.y)
+            max_speed = max(opp.run_mp, opp.template.jump_mp)
+            if max_speed > 0:
+                move_idx = dist / max_speed
+            else:
+                move_idx = dist * 2  # immobile: high priority
+            if opp.prone:
+                move_idx *= 1.1
+            alive_opps.append((move_idx, i, opp))
+
+        # Sort descending by move index (highest = far/slow moves first)
+        alive_opps.sort(key=lambda t: t[0], reverse=True)
+
+        # Stacking prevention: friendly units can path through each other but
+        # cannot end on the same hex. Track ALL alive opponent hexes, then
+        # remove the current unit's own hex (it will vacate it).
+        all_opp_hexes: set[tuple[int, int]] = {
+            (o.x, o.y) for _, _, o in alive_opps
+        }
+
+        opp_move_infos: list[dict | None] = [None] * len(self.opp_units)
+        for _move_idx, orig_idx, opp in alive_opps:
+            enemies_for_opp = [self.rl_unit]
+            opp_moves = enumerate_moves(opp, self.board,
+                                        enemies_for_opp,
+                                        algorithm=self.move_algorithm,
+                                        allow_sprint=self.allow_sprint)
+            # Filter out destinations occupied by other opponents (moved or not).
+            # The current unit's own hex is excluded from the block set since
+            # standing still is always valid.
+            blocked = all_opp_hexes - {(opp.x, opp.y)}
+            if blocked:
+                filtered = [
+                    m for m in opp_moves
+                    if (m["dest_x"], m["dest_y"]) not in blocked
+                ]
+                if filtered:
+                    opp_moves = filtered
+                # else: all destinations blocked by teammates — keep original
+                # moves to avoid empty action set (rare edge case)
+            opp_action = self._select_opponent_move(
+                opp, opp_moves, rl_has_moved=rl_has_moved)
+            pre_move_pos = (opp.x, opp.y)
+            rl_xy = (self.rl_unit.x, self.rl_unit.y)
+            opp_move_info = self._execute_move(opp, opp_moves, opp_action,
+                                               enemy_xy=rl_xy)
+            opp_move_infos[orig_idx] = opp_move_info
+            # Update the hex set: remove pre-move position, add post-move
+            all_opp_hexes.discard(pre_move_pos)
+            all_opp_hexes.add((opp.x, opp.y))
+            if self._check_game_end():
+                return opp_move_infos
+        return opp_move_infos
+
+    def _compute_opp_friends_coords(
+        self, exclude: Unit | None = None,
+    ) -> tuple[int, int] | None:
+        """Compute mean position of alive opponent units for herding.
+
+        Matches Java's ``BasicPathRanker.calcAllyCenter()``:
+        - Excludes the moving unit itself (``exclude`` parameter).
+        - Returns ``None`` when zero friends remain (Java returns null for
+          ``friends.size() <= 1``), which yields ``herdingMod = 0``.
+        - Uses ``round()`` (matching Java's ``Math.round((float))``) instead
+          of floor division.
+        """
+        alive = [
+            (o.x, o.y) for o in self.opp_units
+            if not o.destroyed and o.deployed and o is not exclude
+        ]
+        if not alive:
+            return None
+        mx = round(sum(x for x, _ in alive) / len(alive))
+        my = round(sum(y for _, y in alive) / len(alive))
+        return (mx, my)
+
+    def _select_opponent_move(self, opp: Unit, moves: list[dict],
+                              rl_has_moved: bool = False) -> int:
+        if not moves:
+            return 0
+
+        if not rl_has_moved:
+            # RL hasn't moved yet — pre-compute reachable hexes for estimation
+            rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
+                                       algorithm=self.move_algorithm,
+                                       allow_sprint=self.allow_sprint)
+            enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
+        else:
+            enemy_reachable = set()
+
+        # Compute friends center BEFORE this unit's move, excluding self.
+        # Matches Java's calcAllyCenter() which skips the moving entity.
+        # Returns None when this is the only opponent (1v1) → herding=0.
+        friends_coords = self._compute_opp_friends_coords(exclude=opp)
+
+        result = select_move(
+            moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
+            self.board, self.board_hexes, self.los_table,
+            enemy_has_moved=rl_has_moved,
+            friends_coords=friends_coords,
+            enemy_reachable_hexes=enemy_reachable,
+        )
+        return result

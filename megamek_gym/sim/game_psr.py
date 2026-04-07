@@ -1,0 +1,139 @@
+"""PSR (Piloting Skill Roll) and fall resolution mixin for Game."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from megamek_gym.reward import hex_distance
+from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
+
+if TYPE_CHECKING:
+    from megamek_gym.sim.unit import Unit
+
+
+class PsrMixin:
+    """PSR rolls, falls, and post-fall recovery."""
+
+    def _roll_psr(self, unit: Unit, modifier: int = 0) -> bool:
+        """Roll 2d6 against piloting skill (modified by damage). True = success."""
+        target = (unit.template.piloting + unit.gyro_hits + modifier
+                  + unit.template.cockpit_modifier)
+        for i in range(2):
+            if unit.hip_hits[i]:
+                target += 2
+        roll = d6(2, self.rng)
+        return roll >= target
+
+    def _resolve_pending_psrs(self, unit: Unit) -> list[dict]:
+        """Resolve all pending PSRs for a unit, applying falls on failure.
+
+        Uses a while loop to handle cascading: fall damage from a failed PSR
+        can trigger crits that add more PSRs to the queue.
+
+        Returns list of fall info dicts.
+        """
+        falls = []
+        safety = 0
+        while unit.pending_psrs and safety < 10:
+            safety += 1
+            desc, modifier = unit.pending_psrs.pop(0)
+
+            # Skip if already prone or destroyed
+            if unit.prone or unit.destroyed:
+                continue
+
+            if modifier is None:
+                # Automatic fall (gyro destroyed, leg destroyed)
+                passed = False
+            else:
+                passed = self._roll_psr(unit, modifier)
+
+            if not passed:
+                elev = self.board.elevation(unit.x, unit.y)
+                fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev)
+                fall_info["psr_reason"] = desc
+                falls.append(fall_info)
+                # _apply_fall -> apply_damage -> _check_critical -> _apply_critical
+                # may have added more entries to unit.pending_psrs;
+                # the while loop naturally handles this cascading.
+
+        return falls
+
+    def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,
+                    elev_from: int, elev_to: int) -> dict:
+        """Apply fall consequences: prone, random facing, damage.
+
+        Returns info dict with fall details.
+        """
+        unit.x = fall_x
+        unit.y = fall_y
+        unit.prone = True
+        unit.facing = self.rng.randint(0, 5)
+
+        # Fall height: elevation difference if going downhill, else 0
+        fall_height = max(0, elev_from - elev_to)
+        damage = (unit.template.tonnage // 10) * (fall_height + 1)
+
+        # Apply damage to a random front hit location
+        hit_loc, is_tac = roll_hit_location("front", self.rng)
+        apply_damage(unit, hit_loc, damage, rng=self.rng, is_tac=is_tac)
+
+        return {
+            "fall_hex": (fall_x, fall_y),
+            "fall_facing": unit.facing,
+            "fall_height": fall_height,
+            "fall_damage": damage,
+            "fall_hit_loc": hit_loc.name,
+        }
+
+    def _greedy_walk_toward(self, unit: Unit, dest_x: int, dest_y: int,
+                            remaining_mp: int, facing: int,
+                            enemy_xy: tuple[int, int] | None) -> tuple[int, int, int, int, int]:
+        """Greedy walk from current position toward destination.
+
+        Walk only (no running). Returns (final_x, final_y, final_facing, mp_used, hexes_moved).
+        """
+        cx, cy = unit.x, unit.y
+        cf = facing
+        mp_used = 0
+        hexes_moved = 0
+
+        while remaining_mp > 0:
+            best_dir = -1
+            best_dist = hex_distance(cx, cy, dest_x, dest_y)
+            best_cost = 0
+
+            # Check all 6 neighbors, pick one that reduces distance
+            nb_table = self.board.neighbor_table
+            mc_table = self.board.mp_cost_table
+            for d in range(6):
+                nx, ny = nb_table[cx][cy][d]
+                if nx < 0:
+                    continue
+                if enemy_xy is not None and (nx, ny) == enemy_xy:
+                    continue
+                cost = mc_table[cx][cy][d]
+                if cost < 0:
+                    continue
+                # Add turn cost: number of hex-side turns to face direction d
+                turn_cost = min((d - cf) % 6, (cf - d) % 6)
+                total_cost = cost + turn_cost
+                if total_cost > remaining_mp:
+                    continue
+                dist = hex_distance(nx, ny, dest_x, dest_y)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_dir = d
+                    best_cost = total_cost
+
+            if best_dir < 0:
+                break  # No improving neighbor affordable
+
+            nx, ny = nb_table[cx][cy][best_dir]
+            remaining_mp -= best_cost
+            mp_used += best_cost
+            hexes_moved += 1
+            cx, cy = nx, ny
+            cf = best_dir  # Face the direction we moved
+
+        return cx, cy, cf, mp_used, hexes_moved
