@@ -546,10 +546,13 @@ class Unit:
     def walk_mp(self) -> int:
         """Current walk MP (reduced by leg damage and heat).
 
-        Matches Java BipedMek.getWalkMP() + Entity.getHeatMPReduction():
-        - Destroyed leg: MP = 0
-        - Hip destroyed: MP = ceil(MP / 2) (applied per leg, sequentially)
-        - Each non-hip actuator crit (upper leg, lower leg, foot): MP -= 1
+        Matches Java BipedMek.getWalkMP() + Entity.getHeatMPReduction()
+        (non-PLAYTEST2, non-TAC_OPS_LEG_DAMAGE):
+        - Pass 1: count destroyed legs, hip hits, actuator hits
+          (skip actuator counting for legs with hip crits)
+        - Destroyed leg: 1 destroyed → MP=1, both → MP=0
+        - Hip hits: 1 → ceil(MP/2), 2+ → MP=0
+        - Actuator hits (from non-hip legs only): MP -= count
         - Heat penalty: MP -= heat // 5
 
         If _mp_walk_override is set (e.g. by reconstruct_unit from Java obs),
@@ -558,12 +561,31 @@ class Unit:
         if hasattr(self, '_mp_walk_override') and self._mp_walk_override is not None:
             return self._mp_walk_override
         mp = self.template.walk_mp
+
+        # Pass 1: count destroyed legs, hip hits, actuator hits
+        # Java skips countLegActuatorCrits for legs with hip crits (continue)
+        legs_destroyed = 0
+        hip_hits = 0
+        actuator_hits = 0
         for i, loc in enumerate((Location.RL, Location.LL)):
             if self.loc_destroyed[loc]:
-                return 0
-            if self.hip_hits[i]:
+                legs_destroyed += 1
+            elif self.hip_hits[i]:
+                hip_hits += 1
+                # Java: continue -- skip actuator counting for hip-crit legs
+            else:
+                actuator_hits += self.leg_actuator_hits[i]
+
+        # Pass 2: apply damage effects
+        if legs_destroyed > 0:
+            mp = 1 if legs_destroyed == 1 else 0
+        else:
+            if hip_hits == 1:
                 mp = math.ceil(mp / 2)
-            mp -= self.leg_actuator_hits[i]
+            elif hip_hits >= 2:
+                mp = 0
+
+        mp -= actuator_hits
         mp -= self.heat // 5
         return max(0, mp)
 

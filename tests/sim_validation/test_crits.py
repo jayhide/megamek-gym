@@ -124,48 +124,57 @@ def validate_crit_step(prev_obs: dict, curr_obs: dict,
             )
 
     # 6. Walk MP consistency with leg damage
-    # Java's BipedMek.getWalkMP() formula (non-PLAYTEST2):
-    #   start with base walk MP
-    #   for each leg: if destroyed → mp=0; if hip hit → ceil(mp/2);
-    #                 actuator hits (upper+lower+foot) → mp -= count
-    #   heat penalty: mp -= heat // 5
+    # Java's BipedMek.getWalkMP() formula (non-PLAYTEST2, non-TAC_OPS):
+    #   Pass 1: for each leg: count destroyed, hip hits, actuator hits
+    #           (skip actuator counting for legs with hip crits)
+    #   Pass 2: destroyed legs → mp=1 (one) or mp=0 (both)
+    #           hip hits → 1: ceil(mp/2), 2+: mp=0
+    #           mp -= actuator hits (only from non-hip legs)
+    #           mp -= heat // 5
     java_walk = curr_unit.get("mp_walk")
     if java_walk is not None and not curr_unit.get("destroyed", False):
         import math
         base_mp = 5  # TBT-5S walk MP
 
-        # Check for destroyed legs
+        # Check for destroyed legs (RL=index 6, LL=index 7)
         curr_armor = curr_unit.get("armor", [])
         rl_destroyed = False
         ll_destroyed = False
-        if len(curr_armor) > 5:
-            rl_internal = curr_armor[5].get("internal", 1)
-            ll_internal = curr_armor[6].get("internal", 1)
+        if len(curr_armor) > 7:
+            rl_internal = curr_armor[6].get("internal", 1)
+            ll_internal = curr_armor[7].get("internal", 1)
             rl_destroyed = rl_internal <= 0
             ll_destroyed = ll_internal <= 0
 
-        if rl_destroyed or ll_destroyed:
-            # With a destroyed leg, Java sets mp to 1 (one leg) or 0 (both)
-            if rl_destroyed and ll_destroyed:
-                expected = 0
-            else:
-                expected = 1
+        legs_destroyed = int(rl_destroyed) + int(ll_destroyed)
+
+        if legs_destroyed > 0:
+            expected = 1 if legs_destroyed == 1 else 0
         else:
             mp = base_mp
             rl = curr_crit.get("right_leg", {})
             ll = curr_crit.get("left_leg", {})
 
-            # Hip hits halve MP (ceil)
-            if rl.get("hip_hits", 0) > 0:
-                mp = math.ceil(mp / 2)
-            if ll.get("hip_hits", 0) > 0:
-                mp = math.ceil(mp / 2)
-
-            # Actuator hits reduce MP
+            # Count total hip hits and actuator hits (Java counts first)
+            # Java skips countLegActuatorCrits for legs with hip crits
+            hip_hits = 0
+            actuator_hits = 0
             for leg in (rl, ll):
-                mp -= leg.get("upper_leg_hits", 0)
-                mp -= leg.get("lower_leg_hits", 0)
-                mp -= leg.get("foot_hits", 0)
+                if leg.get("hip_hits", 0) > 0:
+                    hip_hits += 1
+                else:
+                    actuator_hits += leg.get("upper_leg_hits", 0)
+                    actuator_hits += leg.get("lower_leg_hits", 0)
+                    actuator_hits += leg.get("foot_hits", 0)
+
+            # Hip penalty (total count, applied once)
+            if hip_hits == 1:
+                mp = math.ceil(mp / 2)
+            elif hip_hits >= 2:
+                mp = 0
+
+            # Actuator hits applied after all hip logic
+            mp -= actuator_hits
 
             # Heat penalty
             heat = curr_unit.get("heat", 0)
@@ -174,7 +183,6 @@ def validate_crit_step(prev_obs: dict, curr_obs: dict,
             expected = max(0, mp)
 
         if java_walk != expected:
-            # Only flag as error if significant (allow for edge cases)
             errors.append(
                 f"step {step_idx}: mp_walk={java_walk} but expected={expected} "
                 f"(engine={curr_crit.get('engine_hits', 0)} "
