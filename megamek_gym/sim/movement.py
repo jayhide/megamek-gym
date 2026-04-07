@@ -73,7 +73,7 @@ def _psr_success_prob(target: int) -> float:
 _PSR_PROBS = {t: _psr_success_prob(t) for t in range(2, 14)}
 
 
-def _water_psr_modifier(depth: int) -> int:
+def water_psr_modifier(depth: int) -> int:
     """PSR modifier for entering water of given depth.
 
     Matches Java Entity.checkWaterMove(): depth 1 = -1, depth 2 = 0, depth 3+ = +1.
@@ -84,6 +84,17 @@ def _water_psr_modifier(depth: int) -> int:
         return 0
     else:
         return 1
+
+
+def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
+    """PSR modifier for terrain at (x, y), matching Java Terrain.applyPilotingModifier().
+
+    Currently returns 0 for all supported terrain types (clear, woods, water, rough).
+    Java adds modifiers for: jungle (+1/+2/+3), rubble (+0/+1), ice (+4),
+    swamp (+1/+2), mud (+1), tundra (+1), sand (+1), deep snow (+1), rapids (+2/+3).
+    WOODS is NOT in Java's modifier list — only JUNGLE triggers modifiers.
+    """
+    return 0
 
 
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
@@ -348,7 +359,7 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
         # Water PSR (Entity.checkWaterMove)
         dest_depth = board._depth[nx][ny]
         if dest_depth > 0:
-            water_tn = piloting + _water_psr_modifier(dest_depth)
+            water_tn = piloting + water_psr_modifier(dest_depth)
             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
 
         new_path = path + ((nx, ny),)
@@ -597,7 +608,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         # Water PSR (Entity.checkWaterMove)
                         dest_depth = board._depth[nx][ny]
                         if dest_depth > 0:
-                            water_tn = piloting + _water_psr_modifier(dest_depth)
+                            water_tn = piloting + water_psr_modifier(dest_depth)
                             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
                         new_path = path + ((nx, ny),)
                         seq += 1
@@ -837,32 +848,31 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     Matches Java's jump move enumeration: any hex within getJumpMPWithTerrain()
     range, any facing, 1 MP per hex distance.
 
-    PSR on landing: if gyro hits > 0 or any leg actuator damage, a landing PSR
-    is required (Java's ``checkLandingWithDamage``).  The success probability is
-    included for PSR fall tolerance filtering.
+    PSR on landing: damage-induced PSR (Java's ``checkLandingWithDamage``) and
+    water landing PSR (Java's ``checkWaterMove``).  Both are included in
+    ``success_probability`` for PSR fall tolerance filtering, matching Java's
+    ``SharedUtility.doPSRCheck()`` which includes both checks.
     """
     jump_mp = unit.jump_mp
     if jump_mp <= 0:
         return []
 
     sx, sy = unit.x, unit.y
+    piloting = unit.template.piloting
+    cockpit_mod = unit.template.cockpit_modifier
     moves: list[dict] = []
 
-    # Compute landing PSR probability (if damaged)
+    # Base piloting target including all entity bonuses (gyro/hip/leg damage).
+    # Used for both damage-induced and water PSR target computation.
+    base_piloting_target = piloting + cockpit_mod + unit.gyro_hits * 3
+    for i in range(2):
+        if unit.hip_hits[i]:
+            base_piloting_target += 2
+        base_piloting_target += unit.leg_actuator_hits[i]
+
     has_damage = (unit.gyro_hits > 0
                   or any(unit.hip_hits)
                   or any(h > 0 for h in unit.leg_actuator_hits))
-    if has_damage:
-        psr_target = (unit.template.piloting
-                      + unit.template.cockpit_modifier
-                      + unit.gyro_hits * 3)  # gyro hit modifier
-        for i in range(2):
-            if unit.hip_hits[i]:
-                psr_target += 2
-            psr_target += unit.leg_actuator_hits[i]
-        landing_psr_prob = _PSR_PROBS.get(psr_target, 0.0)
-    else:
-        landing_psr_prob = 1.0
 
     # Enumerate all hexes within jump_mp range
     for x in range(board.width):
@@ -873,9 +883,24 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             # Cannot land on enemy hex
             if enemy_xy is not None and (x, y) == enemy_xy:
                 continue
-            # Cannot land on impassable terrain (elevation check not needed
-            # for jump — jumping ignores terrain, but the hex must exist on
-            # the board, which it does since we iterate board dimensions)
+
+            # Damage-induced landing PSR with terrain modifier
+            if has_damage:
+                t_mod = terrain_psr_modifier(board, x, y)
+                damage_prob = _PSR_PROBS.get(base_piloting_target + t_mod, 0.0)
+            else:
+                damage_prob = 1.0
+
+            # Water landing PSR (Java MovePathHandler.java:804-858)
+            dest_depth = board._depth[x][y]
+            if dest_depth > 0:
+                water_target = base_piloting_target + water_psr_modifier(dest_depth)
+                water_prob = _PSR_PROBS.get(water_target, 0.0)
+            else:
+                water_prob = 1.0
+
+            success_probability = damage_prob * water_prob
+
             for facing in range(6):
                 moves.append({
                     "dest_x": x,
@@ -883,7 +908,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                     "facing": facing,
                     "mp_used": dist,
                     "hexes_moved": dist,
-                    "success_probability": landing_psr_prob,
+                    "success_probability": success_probability,
                     "path": ((sx, sy), (x, y)),
                     "is_jump": True,
                 })

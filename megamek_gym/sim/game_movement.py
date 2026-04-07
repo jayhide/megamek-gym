@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from megamek_gym.reward import hex_distance
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
-from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.movement import enumerate_moves, water_psr_modifier, terrain_psr_modifier
 from megamek_gym.sim.princess import select_move
 
 if TYPE_CHECKING:
@@ -186,6 +186,8 @@ class MovementPhaseMixin:
             if unit.hip_hits[i]:
                 psr_target += 2
             psr_target += unit.leg_actuator_hits[i]
+        # Terrain modifier at landing hex (Java's addPilotingModifierForTerrain)
+        psr_target += terrain_psr_modifier(self.board, unit.x, unit.y)
 
         roll = d6(2, self.rng)
         if roll >= psr_target:
@@ -196,8 +198,8 @@ class MovementPhaseMixin:
         new_facing = self.rng.randint(0, 5)
         unit.facing = new_facing
         fall_damage = unit.template.tonnage // 10
-        loc = roll_hit_location("front", self.rng)
-        apply_damage(unit, loc, fall_damage, self.board, self.rng)
+        loc, is_tac = roll_hit_location("front", self.rng)
+        apply_damage(unit, loc, fall_damage, rng=self.rng, is_tac=is_tac)
 
         return {
             "fall_hex": (unit.x, unit.y),
@@ -207,6 +209,44 @@ class MovementPhaseMixin:
             "hexes_moved": unit.moved_hexes,
             "psr_target": psr_target,
             "psr_roll": roll,
+        }
+
+    def _resolve_jump_water_psr(self, unit: Unit, depth: int) -> dict | None:
+        """Check water PSR after jumping into water (Java MovePathHandler.java:804-858).
+
+        Separate check from the damage-induced landing PSR. Uses full base
+        piloting roll (including gyro/hip/leg damage modifiers) plus the
+        depth-dependent water modifier.
+        """
+        target = (unit.template.piloting
+                  + unit.template.cockpit_modifier
+                  + unit.gyro_hits * 3
+                  + water_psr_modifier(depth))
+        for i in range(2):
+            if unit.hip_hits[i]:
+                target += 2
+            target += unit.leg_actuator_hits[i]
+
+        roll = d6(2, self.rng)
+        if roll >= target:
+            return None  # Passed
+
+        # Failed — unit falls at landing hex (flat fall, no elevation change)
+        unit.prone = True
+        unit.facing = self.rng.randint(0, 5)
+        fall_damage = unit.template.tonnage // 10
+        loc, is_tac = roll_hit_location("front", self.rng)
+        apply_damage(unit, loc, fall_damage, rng=self.rng, is_tac=is_tac)
+
+        return {
+            "fall_hex": (unit.x, unit.y),
+            "fall_damage": fall_damage,
+            "fall_location": int(loc),
+            "mp_spent": unit.mp_used,
+            "hexes_moved": unit.moved_hexes,
+            "psr_target": target,
+            "psr_roll": roll,
+            "psr_reason": "water_landing",
         }
 
     def _execute_move(self, unit: Unit, moves: list[dict], action: int,
@@ -231,22 +271,20 @@ class MovementPhaseMixin:
 
             # Check landing PSR (Java's checkLandingWithDamage)
             fall_result = self._resolve_jump_landing_psr(unit)
-            if fall_result is not None:
-                return {
-                    "entity_id": unit.entity_id,
-                    "owner": unit.owner,
-                    "name": f"{unit.template.chassis} {unit.template.model}",
-                    "from_pos": (old_x, old_y),
-                    "to_pos": (unit.x, unit.y),
-                    "facing": unit.facing,
-                    "movement_type": unit.movement_type,
-                    "prone": unit.prone,
-                    "was_prone": was_prone,
-                    "fell": True,
-                    **fall_result,
-                }
 
-            return {
+            # Water landing PSR (Java MovePathHandler.java:804-858)
+            # Separate check — only if not already prone from damage PSR.
+            water_fall_result = None
+            if not unit.prone and not unit.destroyed:
+                dest_depth = self.board._depth[unit.x][unit.y]
+                if dest_depth > 0:
+                    water_fall_result = self._resolve_jump_water_psr(unit, dest_depth)
+
+            fell = fall_result is not None or water_fall_result is not None
+            # Use whichever fall result is available (damage PSR takes priority)
+            active_fall = fall_result or water_fall_result
+
+            base_info = {
                 "entity_id": unit.entity_id,
                 "owner": unit.owner,
                 "name": f"{unit.template.chassis} {unit.template.model}",
@@ -256,8 +294,11 @@ class MovementPhaseMixin:
                 "movement_type": unit.movement_type,
                 "prone": unit.prone,
                 "was_prone": was_prone,
-                "fell": False,
+                "fell": fell,
             }
+            if active_fall is not None:
+                base_info.update(active_fall)
+            return base_info
 
         # Check for mid-movement PSR falls (walk/run/sprint only)
         fall_result = self._resolve_movement_psrs(unit, move, enemy_xy)
