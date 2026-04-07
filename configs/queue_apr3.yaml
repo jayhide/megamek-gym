@@ -1,0 +1,5 @@
+runs:
+  - name: "1v2-locusts"
+    config: configs/cnn_1v2_locusts.yaml
+  - name: "1v2-firing"
+    config: configs/cnn_1v2_firing.yaml

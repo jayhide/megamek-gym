@@ -1,0 +1,9 @@
+runs:
+  - name: "desert-vs-hunchback-ew"
+    config: configs/cnn_desert_vs_hunchback_ew.yaml
+  - name: "desert-mountain-ew"
+    config: configs/cnn_desert_mountain_ew.yaml
+  - name: "1v2-locusts"
+    config: configs/cnn_1v2_locusts.yaml
+  - name: "1v2-firing"
+    config: configs/cnn_1v2_firing.yaml
