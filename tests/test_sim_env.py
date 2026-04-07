@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from megamek_gym.config import MegaMekConfig
-from megamek_gym.sim.env import MegaMekSimEnv
+from megamek_gym.sim.env import MegaMekSimEnv, _PSR_JUMP_THRESHOLD
 
 
 @pytest.fixture
@@ -162,6 +162,152 @@ class TestConfigValidation:
         cfg = MegaMekConfig(backend="sim", action_space_type="hierarchical")
         assert cfg.backend == "sim"
 
+    def test_jump_mode_validation(self):
+        with pytest.raises(ValueError, match="jump_mode"):
+            MegaMekConfig(backend="sim", jump_mode="invalid")
+
+
+class TestJumpModeHeuristic:
+    """Test jump_mode='heuristic' with a jump-capable unit (Jenner JR7-D)."""
+
+    @pytest.fixture
+    def jenner_env(self):
+        cfg = MegaMekConfig(
+            backend="sim",
+            rl_unit="Jenner JR7-D",
+            opponent_unit="Trebuchet TBT-5S",
+            rl_fixed_coords=(8, 1),
+            opponent_fixed_coords=(8, 15),
+            use_cnn=True,
+            jump_mode="heuristic",
+        )
+        e = MegaMekSimEnv(config=cfg)
+        yield e
+        e.close()
+
+    def test_action_space_unchanged(self, jenner_env):
+        """Heuristic mode keeps [n_hexes, 6] action space."""
+        dims = jenner_env.action_space.nvec
+        assert len(dims) == 2
+        assert dims[0] == 16 * 17  # n_hexes
+        assert dims[1] == 6  # facings
+
+    def test_jump_only_hexes_reachable(self, jenner_env):
+        """Jump-only hexes should appear in dest_mask."""
+        obs, info = jenner_env.reset(seed=42)
+        masks = info["action_mask"]
+        n_reachable = masks["dest_mask"].sum()
+        # Jenner has jump_mp=5, walk_mp=7 — should have many reachable hexes
+        assert n_reachable > 10
+
+    def test_episode_completes(self, jenner_env):
+        """Full episode with Jenner in heuristic mode."""
+        obs, info = jenner_env.reset(seed=42)
+        for _ in range(500):
+            action = _sample_action_spatial(info["action_mask"])
+            obs, reward, terminated, truncated, info = jenner_env.step(action)
+            if terminated or truncated:
+                break
+        assert terminated or truncated
+
+
+class TestJumpModeAction:
+    """Test jump_mode='action' with a jump-capable unit (Jenner JR7-D)."""
+
+    @pytest.fixture
+    def jenner_env(self):
+        cfg = MegaMekConfig(
+            backend="sim",
+            rl_unit="Jenner JR7-D",
+            opponent_unit="Trebuchet TBT-5S",
+            rl_fixed_coords=(8, 1),
+            opponent_fixed_coords=(8, 15),
+            use_cnn=True,
+            jump_mode="action",
+        )
+        e = MegaMekSimEnv(config=cfg)
+        yield e
+        e.close()
+
+    def test_action_space_has_mode(self, jenner_env):
+        """Action mode gives [n_hexes, 2, 6] action space."""
+        dims = jenner_env.action_space.nvec
+        assert len(dims) == 3
+        assert dims[0] == 16 * 17  # n_hexes
+        assert dims[1] == 2  # mode: ground, jump
+        assert dims[2] == 6  # facings
+
+    def test_mode_mask_present(self, jenner_env):
+        """Action masks include mode_mask."""
+        obs, info = jenner_env.reset(seed=42)
+        masks = info["action_mask"]
+        assert "mode_mask" in masks
+        assert masks["mode_mask"].shape == (16 * 17, 2)
+        # Ground mode should be available for some hexes
+        assert masks["mode_mask"][:, 0].any()
+        # Jump mode should be available for some hexes (Jenner has jump_mp=5)
+        assert masks["mode_mask"][:, 1].any()
+
+    def test_facing_mask_has_mode_dim(self, jenner_env):
+        """Facing mask is (n_hexes, 2, 6) in action mode."""
+        obs, info = jenner_env.reset(seed=42)
+        masks = info["action_mask"]
+        assert masks["facing_mask"].shape == (16 * 17, 2, 6)
+
+    def test_obs_size_larger(self, jenner_env):
+        """Obs should include 3 extra jump channels."""
+        from megamek_gym.observation import OBS_SIZE, BOARD_CHANNELS, JUMP_CHANNELS
+        expected = OBS_SIZE + (BOARD_CHANNELS + JUMP_CHANNELS) * 17 * 16
+        obs, _ = jenner_env.reset(seed=42)
+        assert obs.shape[0] == expected
+
+    def test_episode_completes(self, jenner_env):
+        """Full episode with Jenner in action mode."""
+        obs, info = jenner_env.reset(seed=42)
+        for _ in range(500):
+            action = _sample_action_spatial(info["action_mask"])
+            obs, reward, terminated, truncated, info = jenner_env.step(action)
+            if terminated or truncated:
+                break
+        assert terminated or truncated
+
+
+class TestJumpModeTrebuchet:
+    """Verify non-jump unit works identically with both modes."""
+
+    @pytest.fixture(params=["heuristic", "action"])
+    def tbt_env(self, request):
+        cfg = MegaMekConfig(
+            backend="sim",
+            rl_unit="Trebuchet TBT-5S",
+            opponent_unit="Trebuchet TBT-5S",
+            rl_fixed_coords=(8, 1),
+            opponent_fixed_coords=(8, 15),
+            use_cnn=True,
+            jump_mode=request.param,
+        )
+        e = MegaMekSimEnv(config=cfg)
+        yield e
+        e.close()
+
+    def test_no_jump_mode_available(self, tbt_env):
+        """Trebuchet has no jump_mp — jump mode never available."""
+        obs, info = tbt_env.reset(seed=42)
+        masks = info["action_mask"]
+        if "mode_mask" in masks:
+            # action mode: jump column should be all-False
+            assert not masks["mode_mask"][:, 1].any()
+
+    def test_episode_completes(self, tbt_env):
+        """Trebuchet should work fine in both modes."""
+        obs, info = tbt_env.reset(seed=42)
+        for _ in range(500):
+            action = _sample_action_spatial(info["action_mask"])
+            obs, reward, terminated, truncated, info = tbt_env.step(action)
+            if terminated or truncated:
+                break
+        assert terminated or truncated
+
 
 def _sample_action(mask):
     """Sample a valid hierarchical action from action masks."""
@@ -176,6 +322,33 @@ def _sample_action(mask):
         return np.array([dest, 0])
     facing = np.random.choice(valid_facings)
     return np.array([dest, facing])
+
+
+def _sample_action_spatial(mask):
+    """Sample a valid spatial action from action masks, handling mode dimension."""
+    dest_mask = mask["dest_mask"]
+    valid_dests = np.where(dest_mask)[0]
+    if len(valid_dests) == 0:
+        if "mode_mask" in mask:
+            return np.array([0, 0, 0])
+        return np.array([0, 0])
+    dest = np.random.choice(valid_dests)
+
+    if "mode_mask" in mask:
+        # jump_mode="action": pick mode, then facing
+        mode_mask = mask["mode_mask"][dest]
+        valid_modes = np.where(mode_mask)[0]
+        mode = np.random.choice(valid_modes) if len(valid_modes) > 0 else 0
+        facing_mask = mask["facing_mask"][dest, mode]
+        valid_facings = np.where(facing_mask)[0]
+        facing = np.random.choice(valid_facings) if len(valid_facings) > 0 else 0
+        return np.array([dest, mode, facing])
+    else:
+        # heuristic or no jump: pick facing
+        facing_mask = mask["facing_mask"][dest]
+        valid_facings = np.where(facing_mask)[0]
+        facing = np.random.choice(valid_facings) if len(valid_facings) > 0 else 0
+        return np.array([dest, facing])
 
 
 class TestFiringReport:
@@ -516,3 +689,143 @@ class TestUrbanTerrain:
         assert board[6, 0, 5] == pytest.approx(1.0)
         # Ch 6: building hex should not be road
         assert board[6, 0, 0] == pytest.approx(0.0)
+
+
+class TestPSRAwareJumpHeuristic:
+    """Test that heuristic jump mode prefers jump when ground path has high PSR risk."""
+
+    @pytest.fixture
+    def jenner_env(self):
+        """Jenner JR7-D (jump-capable) on default Woodland board."""
+        cfg = MegaMekConfig(
+            backend="sim",
+            rl_unit="Jenner JR7-D",
+            opponent_unit="Trebuchet TBT-5S",
+            use_cnn=True,
+            jump_mode="heuristic",
+        )
+        e = MegaMekSimEnv(config=cfg)
+        yield e
+        e.close()
+
+    def _build_lookup(self, env, legal_moves):
+        """Run the heuristic dedup and return hex_move_lookup.
+
+        Jenner JR7-D has walk_mp=7, so mp_used > 7 is run.
+        Patches flatten_observation_spatial to avoid needing a full obs dict.
+        """
+        from unittest.mock import patch
+        env._hex_move_lookup = {}
+        env._jump_mode = "heuristic"
+        with patch("megamek_gym.sim.env.flatten_observation_spatial",
+                    return_value=np.zeros(1, dtype=np.float32)):
+            env._flatten_spatial({"units": [], "legal_moves": legal_moves}, legal_moves)
+        return env._hex_move_lookup
+
+    def test_safe_ground_preferred_over_jump(self, jenner_env):
+        """Ground at prob=0.95 beats jump at prob=1.0 (delta 0.05 < 0.25)."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3,
+             "success_probability": 0.95, "path": ((4, 4), (4, 5), (5, 5))},
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3, "is_jump": True,
+             "success_probability": 1.0, "path": ((4, 4), (5, 5))},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        # Ground move (index 0) should be selected
+        assert lookup[(5, 5, 0)] == 0
+
+    def test_risky_ground_replaced_by_jump(self, jenner_env):
+        """Ground at prob=0.35 replaced by jump at prob=0.97 (delta 0.62 >= 0.25)."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3,
+             "success_probability": 0.35, "path": ((4, 4), (4, 5), (5, 5))},
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3, "is_jump": True,
+             "success_probability": 0.97, "path": ((4, 4), (5, 5))},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        # Jump move (index 1) should be selected
+        assert lookup[(5, 5, 0)] == 1
+
+    def test_borderline_below_threshold(self, jenner_env):
+        """Delta of 0.24 (just below 0.25) keeps ground."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3,
+             "success_probability": 0.76, "path": ()},
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3, "is_jump": True,
+             "success_probability": 1.0, "path": ()},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        assert lookup[(5, 5, 0)] == 0
+
+    def test_borderline_at_threshold(self, jenner_env):
+        """Delta of exactly 0.25 prefers jump."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3,
+             "success_probability": 0.75, "path": ()},
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3, "is_jump": True,
+             "success_probability": 1.0, "path": ()},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        assert lookup[(5, 5, 0)] == 1
+
+    def test_jump_only_hex(self, jenner_env):
+        """Hex reachable only by jump is selected."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 10, "dest_y": 10, "facing": 3, "mp_used": 5, "is_jump": True,
+             "success_probability": 1.0, "path": ()},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        assert lookup[(10, 10, 3)] == 0
+
+    def test_ground_only_hex(self, jenner_env):
+        """Hex reachable only by ground is selected."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 6, "dest_y": 3, "facing": 1, "mp_used": 2,
+             "success_probability": 1.0, "path": ()},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        assert lookup[(6, 3, 1)] == 0
+
+    def test_walk_preferred_over_run(self, jenner_env):
+        """Walk replaces run for same hex (ground-vs-ground unchanged)."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 8,
+             "success_probability": 1.0, "path": ()},  # run (mp > walk_mp=7)
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 5,
+             "success_probability": 1.0, "path": ()},  # walk
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        assert lookup[(5, 5, 0)] == 1  # walk (index 1) replaces run
+
+    def test_jump_seen_first_safe_ground_replaces(self, jenner_env):
+        """When jump is seen first and ground is safe enough, ground replaces it."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3, "is_jump": True,
+             "success_probability": 1.0, "path": ()},
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3,
+             "success_probability": 0.90, "path": ()},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        # Delta = 0.10 < 0.25, ground replaces jump
+        assert lookup[(5, 5, 0)] == 1
+
+    def test_jump_seen_first_risky_ground_kept_out(self, jenner_env):
+        """When jump is seen first and ground is too risky, jump stays."""
+        jenner_env.reset(seed=42)
+        moves = [
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3, "is_jump": True,
+             "success_probability": 0.97, "path": ()},
+            {"dest_x": 5, "dest_y": 5, "facing": 0, "mp_used": 3,
+             "success_probability": 0.40, "path": ()},
+        ]
+        lookup = self._build_lookup(jenner_env, moves)
+        # Delta = 0.57 >= 0.25, jump stays
+        assert lookup[(5, 5, 0)] == 0
