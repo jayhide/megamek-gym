@@ -21,7 +21,7 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 
 **Important: `--megamek-dir ../megamek` is always available.** The sibling `../megamek` repo is checked out and ready. Pass `--megamek-dir ../megamek` to pytest and it will launch JVMs as needed for integration and validation tests. There is no barrier to running any test suite — just use the commands below.
 
-**How to run tests:** All test suites complete within the 2-minute tool timeout. Run them directly:
+**How to run tests:** All test suites complete within the 2-minute tool timeout. Run them directly — do NOT use `run_in_background`:
 
 ```bash
 # Unit + integration in parallel (recommended, ~90s)
@@ -67,7 +67,8 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
         └── Sends action index                                  └── Translates index → MovePath
 ```
 
-- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (25-channel board encoding + MultiDiscrete[n_hexes, 6] action space). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, and per-destination features. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (25-channel board encoding + MultiDiscrete[n_hexes, 6] action space; 28 channels with `jump_mode="action"`). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, and per-destination features. Jump channels (25-27) encode jump reachability, MP cost, and heat cost. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Jump movement**: Controlled by `jump_mode` config. `"heuristic"` (default): backend auto-picks ground movement, uses jump only for hexes unreachable by walk/run — no architecture changes. `"action"`: adds a mode dimension to the action space (`MultiDiscrete[n_hexes, 2, 6]`), 3 extra observation channels, and a `mode_head` in the agent — full agent control over walk vs jump.
 - **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, WinLoss). Selectable via `reward_mode` config. See `docs/observations-and-rewards.md` for component details.
 
 Newline-delimited JSON over TCP (default port 9999). See `docs/java-bridge.md` for protocol details, persistent JVM reset, and known pitfalls.
@@ -186,7 +187,7 @@ tests/
 
 Game parameters are managed via `MegaMekConfig` (a dataclass in `megamek_gym/config.py`). Configs can be saved/loaded as YAML for experiment reproducibility.
 
-**Defaults**: `backend="sim"`, `action_space_type="hierarchical"`, `use_cnn=True`. Flat and hierarchical MLP modes are deprecated and emit `DeprecationWarning`.
+**Defaults**: `backend="sim"`, `action_space_type="hierarchical"`, `use_cnn=True`, `jump_mode="heuristic"`. Flat and hierarchical MLP modes are deprecated and emit `DeprecationWarning`.
 
 ```python
 from megamek_gym import MegaMekConfig

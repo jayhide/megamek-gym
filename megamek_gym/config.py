@@ -88,6 +88,7 @@ class MegaMekConfig:
     draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty)
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
     firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
+    jump_mode: str = "heuristic"       # "heuristic" (auto-pick walk/jump per hex) or "action" (model picks mode)
 
     def __post_init__(self):
         # YAML deserializes [x, y] as list; convert to tuple
@@ -150,6 +151,10 @@ class MegaMekConfig:
                 "Hierarchical MLP mode (use_cnn=False) is deprecated; use use_cnn=True",
                 DeprecationWarning,
                 stacklevel=2,
+            )
+        if self.jump_mode not in ("heuristic", "action"):
+            raise ValueError(
+                f"jump_mode must be 'heuristic' or 'action', got '{self.jump_mode}'"
             )
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width

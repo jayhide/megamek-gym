@@ -92,6 +92,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `max_game_rounds` | `50` | Truncate game after this many rounds |
 | `allow_sprint` | `false` | Enable TacOps sprint (2× walk MP, +3 heat, no firing) |
 | `firing_mode` | `"heuristic"` | `"heuristic"` (closest enemy) or `"agent_target"` (agent picks) |
+| `jump_mode` | `"heuristic"` | `"heuristic"` (auto-pick walk/jump) or `"action"` (agent picks mode) |
 
 **Deployment:**
 

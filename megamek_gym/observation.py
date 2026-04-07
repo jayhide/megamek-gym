@@ -40,7 +40,7 @@ MOVE_FEATURES = len(MOVE_FEATURE_NAMES)
 # OBS_SIZE: 1 RL unit + MAX_OPPONENTS enemy unit blocks + global + tactical
 OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 187
 
-# Multi-channel CNN board encoding (25 channels over H×W grid)
+# Multi-channel CNN board encoding (25 base channels over H×W grid)
 # See channel layout documentation in _encode_board_channels().
 #
 # Channels 0-6: Static terrain (elevation, woods, rough, water, bridge, building, road)
@@ -50,7 +50,9 @@ OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + 
 # Channels 16-19: Per-destination enemy_1 relative (distance, elev_adv, LOS, rq)
 # Channels 20-23: Per-destination enemy_2 relative
 # Channel 24: Best RL range quality across facings (vs closest enemy)
+# Channels 25-27: Jump channels (only when jump_mode="action")
 BOARD_CHANNELS = 25
+JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
 
 MAX_ARMOR_LOCATIONS = 8
 MAX_WEAPONS = 7
@@ -93,13 +95,24 @@ def compute_obs_size_hierarchical(
     return size
 
 
-def compute_obs_size_spatial(board_width: int, board_height: int) -> int:
+def board_channels_for_jump_mode(jump_mode: str = "heuristic") -> int:
+    """Return total board channel count based on jump_mode."""
+    if jump_mode == "action":
+        return BOARD_CHANNELS + JUMP_CHANNELS
+    return BOARD_CHANNELS
+
+
+def compute_obs_size_spatial(
+    board_width: int, board_height: int,
+    jump_mode: str = "heuristic",
+) -> int:
     """Compute observation vector size for spatial CNN agent.
 
-    Layout: [base features (OBS_SIZE)] + [board channels (BOARD_CHANNELS * H * W)]
+    Layout: [base features (OBS_SIZE)] + [board channels * H * W]
     No per-dest/facing scalar blocks — those are encoded as board channels.
     """
-    return OBS_SIZE + BOARD_CHANNELS * board_height * board_width
+    n_channels = board_channels_for_jump_mode(jump_mode)
+    return OBS_SIZE + n_channels * board_height * board_width
 
 
 # ===========================================================================
@@ -532,15 +545,16 @@ def flatten_observation_spatial(
     board_width: int = BOARD_WIDTH,
     board_height: int = BOARD_HEIGHT,
     legal_moves: list | None = None,
+    jump_mode: str = "heuristic",
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
-    Layout: [base features (OBS_SIZE)] | [board channels (BOARD_CHANNELS * H * W)]
+    Layout: [base features (OBS_SIZE)] | [board channels * H * W]
     """
     if legal_moves is None:
         legal_moves = obs.get("legal_moves", [])
 
-    obs_size = compute_obs_size_spatial(board_width, board_height)
+    obs_size = compute_obs_size_spatial(board_width, board_height, jump_mode=jump_mode)
     result = np.zeros(obs_size, dtype=np.float32)
 
     board = obs.get("board", {})
@@ -587,13 +601,13 @@ def flatten_observation_spatial(
     offset += TACTICAL_FEATURES
     # --- End base encoding ---
 
-    # Board channels (23 channels × H × W)
+    # Board channels (25 or 28 channels × H × W depending on jump_mode)
     board_offset = OBS_SIZE
     walk_mp = rl_unit.get("mp_walk", 0) if rl_unit else 0
     _encode_board_channels(
         result, board_offset, board_hexes, board_width, board_height,
         rl_unit=rl_unit, enemy_units=enemy_units, legal_moves=legal_moves,
-        walk_mp=walk_mp,
+        walk_mp=walk_mp, jump_mode=jump_mode,
     )
 
     return result
@@ -959,8 +973,9 @@ def _encode_board_channels(
     enemy_units: list[dict] | None = None,
     legal_moves: list | None = None,
     walk_mp: int = 0,
+    jump_mode: str = "heuristic",
 ) -> None:
-    """Write BOARD_CHANNELS * H * W floats into buf[offset:].
+    """Write board channel floats into buf[offset:].
 
     Channel layout (channel-major, row-major within each channel):
       buf[offset + c * H * W + y * W + x]
@@ -997,6 +1012,10 @@ def _encode_board_channels(
       23: enemy_2 range quality
     Per-destination — RL firing (1 channel):
       24: best RL range quality (vs closest enemy, across facings)
+    Jump channels (only when jump_mode="action", 3 channels):
+      25: jump reachable mask (1.0 at jump-reachable hexes)
+      26: jump MP used / 20.0
+      27: jump heat cost (max(3, dist) / 20.0)
     """
     if enemy_units is None:
         enemy_units = []
@@ -1116,6 +1135,27 @@ def _encode_board_channels(
                         if rq > best_rq:
                             best_rq = rq
                     buf[offset + 24 * hw + idx] = _norm_rq(best_rq)
+
+        # Ch 25-27: jump channels (only when jump_mode="action")
+        if jump_mode == "action" and legal_moves:
+            for m in legal_moves:
+                if not (m.get("is_jump") or m.get("jumping")):
+                    continue
+                dx = m.get("dest_x", -1)
+                dy = m.get("dest_y", -1)
+                if not (0 <= dx < board_width and 0 <= dy < board_height):
+                    continue
+                idx = dy * board_width + dx
+                mp = m.get("mp_used", 0)
+                # Ch 25: jump reachable (take first hit per hex)
+                if buf[offset + 25 * hw + idx] == 0.0:
+                    buf[offset + 25 * hw + idx] = 1.0
+                    buf[offset + 26 * hw + idx] = mp / 20.0
+                    buf[offset + 27 * hw + idx] = max(3, mp) / 20.0
+                elif mp < buf[offset + 26 * hw + idx] * 20.0:
+                    # Keep lowest MP jump to this hex
+                    buf[offset + 26 * hw + idx] = mp / 20.0
+                    buf[offset + 27 * hw + idx] = max(3, mp) / 20.0
 
 
 # ===========================================================================

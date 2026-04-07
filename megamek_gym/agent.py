@@ -5,7 +5,7 @@ from torch.distributions import Categorical
 
 from megamek_gym.observation import (
     BOARD_CHANNELS, BOARD_HEIGHT, BOARD_WIDTH, DEST_FEATURES, FACING_FEATURES,
-    MAX_OPPONENTS, OBS_SIZE,
+    MAX_OPPONENTS, OBS_SIZE, board_channels_for_jump_mode,
 )
 
 
@@ -226,13 +226,15 @@ class SpatialHierarchicalAgent(nn.Module):
 
     Destination selection uses a 1×1 conv over per-hex CNN feature maps.
     Facing selection uses features at the chosen hex + base scalar features.
-    Optional target selection (3rd stage) picks a firing target.
+    Optional mode selection (jump_mode="action") picks walk vs jump.
+    Optional target selection picks a firing target.
     Critic uses global-avg-pooled CNN features + base features.
     """
 
     def __init__(self, board_h: int = BOARD_HEIGHT, board_w: int = BOARD_WIDTH,
                  cnn_channels: int = BOARD_CHANNELS, hidden_channels: int = 32,
-                 hidden_size: int = 512, agent_firing: bool = False):
+                 hidden_size: int = 512, agent_firing: bool = False,
+                 jump_mode: str = "heuristic"):
         super().__init__()
         self.board_h = board_h
         self.board_w = board_w
@@ -241,6 +243,7 @@ class SpatialHierarchicalAgent(nn.Module):
         self.hidden_channels = hidden_channels
         self.board_channel_size = cnn_channels * board_h * board_w
         self.agent_firing = agent_firing
+        self.jump_mode = jump_mode
         self.n_fire_targets = MAX_OPPONENTS + 1  # 0=no_fire, 1..N=opponents
 
         # Spatial encoder (preserves H×W resolution)
@@ -249,17 +252,29 @@ class SpatialHierarchicalAgent(nn.Module):
         # Destination head: per-hex logits via 1×1 conv
         self.dest_head = nn.Conv2d(hidden_channels, 1, 1)
 
-        # Facing head: hex features + base scalar features → 6 facing logits
-        facing_input = hidden_channels + OBS_SIZE
+        # Mode head: hex features + base → 2 mode logits (only for jump_mode="action")
+        if jump_mode == "action":
+            mode_input = hidden_channels + OBS_SIZE
+            self.mode_head = nn.Sequential(
+                nn.Linear(mode_input, 32),
+                nn.ReLU(),
+                nn.Linear(32, 2),
+            )
+            mode_onehot_size = 2
+        else:
+            mode_onehot_size = 0
+
+        # Facing head: hex features + base + mode one-hot → 6 facing logits
+        facing_input = hidden_channels + OBS_SIZE + mode_onehot_size
         self.facing_head = nn.Sequential(
             nn.Linear(facing_input, 64),
             nn.ReLU(),
             nn.Linear(64, 6),
         )
 
-        # Target head: hex features + base features + facing one-hot → target logits
+        # Target head: hex features + base + mode one-hot + facing one-hot → target logits
         if agent_firing:
-            target_input = hidden_channels + OBS_SIZE + 6  # +6 for facing one-hot
+            target_input = hidden_channels + OBS_SIZE + mode_onehot_size + 6
             self.target_head = nn.Sequential(
                 nn.Linear(target_input, 64),
                 nn.ReLU(),
@@ -292,22 +307,19 @@ class SpatialHierarchicalAgent(nn.Module):
         return self.critic(critic_input)
 
     def get_action_and_value(self, obs, dest_mask, facing_mask, action=None,
-                             target_mask=None):
-        """Spatial action selection: pick hex, then facing, then optionally target.
+                             target_mask=None, mode_mask=None):
+        """Spatial action selection: pick hex, then [mode], then facing, then [target].
 
         Args:
             obs: (batch, obs_size) float tensor
             dest_mask: (batch, H*W) bool tensor — which hexes are reachable
-            facing_mask: (batch, H*W, 6) bool tensor — which facings valid per hex
-            action: optional (batch, 2 or 3) long tensor [hex_idx, facing, (target)]
-            target_mask: optional (batch, H*W, n_fire_targets) bool tensor —
-                which targets valid per hex. Required when agent_firing=True.
+            facing_mask: (batch, H*W, 6) or (batch, H*W, 2, 6) bool tensor
+            action: optional long tensor [hex, (mode), facing, (target)]
+            target_mask: optional (batch, H*W, n_fire_targets) bool tensor
+            mode_mask: optional (batch, H*W, 2) bool tensor (jump_mode="action" only)
 
         Returns:
-            action: (batch, 2 or 3) long tensor
-            log_prob: (batch,) joint log probability
-            entropy: (batch,) joint entropy
-            value: (batch, 1) state value
+            action, log_prob, entropy, value
         """
         base, board = self._split_obs(obs)
         hex_features = self.spatial_encoder(board)  # (batch, C, H, W)
@@ -323,60 +335,103 @@ class SpatialHierarchicalAgent(nn.Module):
         else:
             dest_action = action[:, 0]
 
-        # Stage 2: facing selection (conditioned on chosen hex features)
-        # Gather the feature vector at the selected hex
+        # Gather per-hex features at selected destination
         hex_y = dest_action // self.board_w
         hex_x = dest_action % self.board_w
-        # hex_features is (batch, C, H, W) — gather at (hex_y, hex_x) for each batch
         batch_size = obs.shape[0]
         batch_idx = torch.arange(batch_size, device=obs.device)
         selected_hex_feats = hex_features[batch_idx, :, hex_y, hex_x]  # (batch, C)
 
-        facing_input = torch.cat([selected_hex_feats, base], dim=-1)
-        facing_logits = self.facing_head(facing_input)
+        log_prob = dest_dist.log_prob(dest_action)
+        entropy = dest_dist.entropy()
 
-        # Gather facing mask for chosen hex
-        per_sample_facing_mask = facing_mask[batch_idx, dest_action]  # (batch, 6)
+        # Track action index for decoding provided actions
+        act_idx = 1
+
+        # Stage 2 (optional): mode selection (jump_mode="action")
+        if self.jump_mode == "action":
+            mode_input = torch.cat([selected_hex_feats, base], dim=-1)
+            mode_logits = self.mode_head(mode_input)
+
+            # Gather mode mask for chosen hex: (batch, 2)
+            per_sample_mode_mask = mode_mask[batch_idx, dest_action]
+            mode_logits = mode_logits.masked_fill(~per_sample_mode_mask, -1e8)
+            mode_dist = Categorical(logits=mode_logits)
+
+            if action is None:
+                mode_action = mode_dist.sample()
+            else:
+                mode_action = action[:, act_idx]
+            act_idx += 1
+
+            log_prob = log_prob + mode_dist.log_prob(mode_action)
+            entropy = entropy + mode_dist.entropy()
+
+            mode_onehot = torch.nn.functional.one_hot(
+                mode_action, num_classes=2
+            ).float()  # (batch, 2)
+        else:
+            mode_action = None
+            mode_onehot = None  # Not used in heuristic mode
+
+        # Stage 3: facing selection
+        if mode_onehot is not None:
+            facing_in = torch.cat([selected_hex_feats, base, mode_onehot], dim=-1)
+        else:
+            facing_in = torch.cat([selected_hex_feats, base], dim=-1)
+        facing_logits = self.facing_head(facing_in)
+
+        # Gather facing mask — shape depends on jump_mode
+        if self.jump_mode == "action":
+            # facing_mask: (batch, H*W, 2, 6) — index by dest and mode
+            per_sample_facing_mask = facing_mask[batch_idx, dest_action, mode_action]  # (batch, 6)
+        else:
+            # facing_mask: (batch, H*W, 6) — index by dest only
+            per_sample_facing_mask = facing_mask[batch_idx, dest_action]  # (batch, 6)
         facing_logits = facing_logits.masked_fill(~per_sample_facing_mask, -1e8)
         facing_dist = Categorical(logits=facing_logits)
 
         if action is None:
             facing_action = facing_dist.sample()
         else:
-            facing_action = action[:, 1]
+            facing_action = action[:, act_idx]
+        act_idx += 1
 
-        # Joint log prob and entropy
-        log_prob = dest_dist.log_prob(dest_action) + facing_dist.log_prob(facing_action)
-        entropy = dest_dist.entropy() + facing_dist.entropy()
+        log_prob = log_prob + facing_dist.log_prob(facing_action)
+        entropy = entropy + facing_dist.entropy()
 
-        # Stage 3: target selection (optional, conditioned on hex + facing)
+        # Stage 4 (optional): target selection
         if self.agent_firing:
             facing_onehot = torch.nn.functional.one_hot(
                 facing_action, num_classes=6
             ).float()  # (batch, 6)
-            target_input = torch.cat(
-                [selected_hex_feats, base, facing_onehot], dim=-1
-            )
+            parts = [selected_hex_feats, base]
+            if mode_onehot is not None:
+                parts.append(mode_onehot)
+            parts.append(facing_onehot)
+            target_input = torch.cat(parts, dim=-1)
             target_logits = self.target_head(target_input)
 
-            # Gather target mask for chosen hex
-            per_sample_target_mask = target_mask[batch_idx, dest_action]  # (batch, n_fire_targets)
+            per_sample_target_mask = target_mask[batch_idx, dest_action]
             target_logits = target_logits.masked_fill(~per_sample_target_mask, -1e8)
             target_dist = Categorical(logits=target_logits)
 
             if action is None:
                 target_action = target_dist.sample()
             else:
-                target_action = action[:, 2]
+                target_action = action[:, act_idx]
 
             log_prob = log_prob + target_dist.log_prob(target_action)
             entropy = entropy + target_dist.entropy()
 
-            combined_action = torch.stack(
-                [dest_action, facing_action, target_action], dim=-1
-            )
-        else:
-            combined_action = torch.stack([dest_action, facing_action], dim=-1)
+        # Build combined action tensor
+        action_parts = [dest_action]
+        if mode_action is not None:
+            action_parts.append(mode_action)
+        action_parts.append(facing_action)
+        if self.agent_firing:
+            action_parts.append(target_action)
+        combined_action = torch.stack(action_parts, dim=-1)
 
         # Critic
         pooled = self.pool(hex_features).squeeze(-1).squeeze(-1)
@@ -441,9 +496,14 @@ def load_spatial_agent(checkpoint_path, board_h=BOARD_HEIGHT, board_w=BOARD_WIDT
     cfg = checkpoint.get("config", checkpoint.get("args", {}))
     hidden_size = cfg.get("hidden_size", 512)
     hidden_channels = cfg.get("hidden_channels", 32)
+    agent_firing = cfg.get("firing_mode", "heuristic") == "agent_target"
+    jump_mode = cfg.get("jump_mode", "heuristic")
+    cnn_channels = board_channels_for_jump_mode(jump_mode)
     agent = SpatialHierarchicalAgent(
         board_h=board_h, board_w=board_w,
+        cnn_channels=cnn_channels,
         hidden_channels=hidden_channels, hidden_size=hidden_size,
+        agent_firing=agent_firing, jump_mode=jump_mode,
     ).to(device)
     agent.load_state_dict(checkpoint["model"])
     agent.eval()
