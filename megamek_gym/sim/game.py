@@ -259,32 +259,43 @@ class Game:
             self.prev_round_enemy_y[i] = opp.y
             self.prev_round_enemy_facing[i] = opp.facing
 
+        # --- Per-phase snapshots (built incrementally) ---
+        phase_snapshots: dict[str, list[dict]] = {}
+        phase_snapshots["post_movement"] = self._snapshot_all_units()
+
         # Firing phase (simultaneous)
         rl_firing, opp_firings = self._resolve_firing()
+        phase_snapshots["post_firing"] = self._snapshot_all_units()
 
         if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings)
+            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
+                                   phase_snapshots=phase_snapshots)
             return self._build_terminal_observation()
 
         # Physical attack phase (after firing, before heat)
         physical_results = self._resolve_physical(opp_firings)
+        phase_snapshots["post_physical"] = self._snapshot_all_units()
 
         if self._check_game_end():
             self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                                   physical_results=physical_results)
+                                   physical_results=physical_results,
+                                   phase_snapshots=phase_snapshots)
             return self._build_terminal_observation()
 
         # Heat phase
         heat_events = self._resolve_heat()
+        phase_snapshots["post_heat"] = self._snapshot_all_units()
 
         if self._check_game_end():
             self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                                   heat_events, physical_results=physical_results)
+                                   heat_events, physical_results=physical_results,
+                                   phase_snapshots=phase_snapshots)
             return self._build_terminal_observation()
 
         # Log this round's events before advancing
         self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                               heat_events, physical_results=physical_results)
+                               heat_events, physical_results=physical_results,
+                               phase_snapshots=phase_snapshots)
 
         # End of round
         self.rl_unit.clear_turn_state()
@@ -300,6 +311,10 @@ class Game:
         self._roll_initiative()
         return self._build_observation()
 
+    def _snapshot_all_units(self) -> list[dict]:
+        """Snapshot all unit states (rl first, then opponents)."""
+        return [self.rl_unit.to_obs_dict()] + [o.to_obs_dict() for o in self.opp_units]
+
     def _append_round_log(
         self,
         rl_move_info: dict | None,
@@ -308,12 +323,18 @@ class Game:
         opp_firings: list[dict] | dict,
         heat_events: list[dict] | None = None,
         physical_results: list[dict] | None = None,
+        phase_snapshots: dict[str, list[dict]] | None = None,
     ) -> None:
         # Normalize for backward compat (single opp_move_info / opp_firing)
         if isinstance(opp_move_infos, dict):
             opp_move_infos = [opp_move_infos]
         if isinstance(opp_firings, dict):
             opp_firings = [opp_firings]
+        # unit_states: backward-compat alias for post_heat (or current state)
+        if phase_snapshots and "post_heat" in phase_snapshots:
+            unit_states = phase_snapshots["post_heat"]
+        else:
+            unit_states = self._snapshot_all_units()
         entry = {
             "round": self.round,
             "initiative": dict(self._last_initiative),
@@ -322,7 +343,8 @@ class Game:
             "opp_movements": opp_move_infos,
             "rl_firing": rl_firing,
             "opp_firings": opp_firings,
-            "unit_states": [self.rl_unit.to_obs_dict()] + [o.to_obs_dict() for o in self.opp_units],
+            "unit_states": unit_states,
+            "phase_snapshots": phase_snapshots or {},
         }
         if heat_events:
             entry["heat_events"] = heat_events

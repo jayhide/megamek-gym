@@ -208,6 +208,51 @@ def compute_armor_deltas(prev_unit: dict, curr_unit: dict) -> list[dict]:
     return deltas
 
 
+def extract_sim_phase_snapshot(
+    round_entry: dict, phase: str, unit_index: int
+) -> dict | None:
+    """Extract a unit state dict from a sim round_log's phase_snapshots.
+
+    Args:
+        round_entry: One entry from Game.round_log.
+        phase: Phase name — "post_movement", "post_firing",
+               "post_physical", or "post_heat".
+        unit_index: 0 for RL unit, 1+ for opponents.
+
+    Returns:
+        Unit state dict (same format as to_obs_dict()), or None if the
+        phase snapshot doesn't exist (e.g., early termination before that
+        phase completed).
+    """
+    snapshots = round_entry.get("phase_snapshots", {})
+    phase_units = snapshots.get(phase)
+    if phase_units is None or unit_index >= len(phase_units):
+        return None
+    return phase_units[unit_index]
+
+
+def compute_phase_deltas(
+    round_entry: dict, phase_before: str, phase_after: str, unit_index: int
+) -> list[dict]:
+    """Compute per-location armor deltas between two phases in one round.
+
+    Args:
+        round_entry: One entry from Game.round_log.
+        phase_before: Starting phase (e.g., "post_movement").
+        phase_after: Ending phase (e.g., "post_firing").
+        unit_index: 0 for RL unit, 1+ for opponents.
+
+    Returns:
+        List of location deltas (same format as compute_armor_deltas()),
+        or empty list if either snapshot is missing.
+    """
+    before = extract_sim_phase_snapshot(round_entry, phase_before, unit_index)
+    after = extract_sim_phase_snapshot(round_entry, phase_after, unit_index)
+    if before is None or after is None:
+        return []
+    return compute_armor_deltas(before, after)
+
+
 def extract_roll_log(raw_obs: dict) -> dict | None:
     """Extract the roll_log dict from a raw observation.
 

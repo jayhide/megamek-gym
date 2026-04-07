@@ -152,6 +152,7 @@ tests/
 ├── test_reward_cover.py      # Cover value and CoverReward tests
 ├── test_reward_prone.py      # Prone status and PronePenaltyReward tests
 ├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
+├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state
@@ -165,7 +166,7 @@ tests/
 └── sim_validation/           # Sim-vs-Java cross-validation suite
     ├── collector.py          # Run Java game, collect per-step observation traces
     ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints
-    ├── reconstruct.py        # Build sim.Unit from Java observation dict
+    ├── reconstruct.py        # Build sim.Unit from Java observation dict + per-phase snapshot helpers
     ├── test_board.py         # Board terrain/elevation comparison
     ├── test_unit_template.py # Unit armor, weapons, MP comparison
     ├── test_los.py           # LOS comparison

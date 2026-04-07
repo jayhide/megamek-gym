@@ -190,6 +190,43 @@ poetry run python validate_sim.py --megamek-dir ../megamek --tier 2 --random-act
 poetry run python validate_sim.py --megamek-dir ../megamek --only legal_moves --verbose
 ```
 
+### Per-phase snapshots (`Game.round_log`)
+
+Within a single round, 4 phases execute sequentially: movement, firing, physical, heat. The sim captures unit state snapshots at each phase boundary, stored in `round_log[i]["phase_snapshots"]`:
+
+| Key | Captured after | State reflects |
+|-----|---------------|----------------|
+| `post_movement` | All units moved | Positions updated, mid-movement falls applied |
+| `post_firing` | `_resolve_firing()` | Weapon damage, crits, weapon heat applied |
+| `post_physical` | `_resolve_physical()` | Kick/punch damage, physical-phase falls |
+| `post_heat` | `_resolve_heat()` | Heat dissipation, shutdown, ammo explosion |
+
+Each snapshot is a list of `unit.to_obs_dict()` dicts: `[rl_unit, opp_unit_0, ...]`. The existing `unit_states` key is a backward-compatible alias for `post_heat`.
+
+**Early termination**: If a game ends mid-round (unit destroyed during firing), only completed phases appear in `phase_snapshots`. Always check for key presence before accessing.
+
+**Helpers** (`tests/sim_validation/reconstruct.py`):
+- `extract_sim_phase_snapshot(round_entry, phase, unit_index)` — pull one unit's state from a phase
+- `compute_phase_deltas(round_entry, phase_before, phase_after, unit_index)` — armor deltas between two phases within a single round
+
+**Usage in tests** (`tests/test_phase_snapshots.py`):
+```python
+from tests.sim_validation.reconstruct import compute_phase_deltas
+
+# Isolate firing-phase damage for the opponent (unit_index=1)
+firing_deltas = compute_phase_deltas(entry, "post_movement", "post_firing", 1)
+
+# Verify no armor damage during heat phase
+heat_deltas = compute_phase_deltas(entry, "post_physical", "post_heat", 0)
+assert len(heat_deltas) == 0  # unless ammo explosion
+```
+
+**Key invariants** validated by `test_phase_snapshots.py`:
+- Positions (x, y) don't change after movement phase
+- Heat doesn't change during physical phase
+- No armor damage occurs in heat phase (absent ammo explosions)
+- `unit_states == phase_snapshots["post_heat"]` for backward compatibility
+
 ### Validation tiers
 
 | Tier | Tests | Method |
