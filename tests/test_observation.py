@@ -1123,45 +1123,45 @@ class TestSpatialObservation:
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # RL unit at (5, 7) — ch 5
-        assert board[5, 7, 5] == pytest.approx(1.0)
-        assert board[5].sum() == pytest.approx(1.0)  # only one nonzero
-        # Enemy at (10, 12) — ch 7 (enemy_1 location)
-        assert board[7, 12, 10] == pytest.approx(1.0)
-        assert board[7].sum() == pytest.approx(1.0)
+        # RL unit at (5, 7) — ch 7
+        assert board[7, 7, 5] == pytest.approx(1.0)
+        assert board[7].sum() == pytest.approx(1.0)  # only one nonzero
+        # Enemy at (10, 12) — ch 9 (enemy_1 location)
+        assert board[9, 12, 10] == pytest.approx(1.0)
+        assert board[9].sum() == pytest.approx(1.0)
 
     def test_board_channel_enemy_facing(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS, _hex_neighbor
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Enemy at (10, 12) facing 4 — ch 8 (enemy_1 facing) should have 1.0 at unit hex
-        assert board[8, 12, 10] == pytest.approx(1.0)
+        # Enemy at (10, 12) facing 4 — ch 10 (enemy_1 facing) should have 1.0 at unit hex
+        assert board[10, 12, 10] == pytest.approx(1.0)
         # 0.5 at front-arc neighbor hexes (facing dirs 3, 4, 5)
         for d in [3, 4, 5]:
             nx, ny = _hex_neighbor(10, 12, d)
             if 0 <= nx < 16 and 0 <= ny < 17:
-                assert board[8, ny, nx] == pytest.approx(0.5), f"dir {d} neighbor ({nx},{ny})"
+                assert board[10, ny, nx] == pytest.approx(0.5), f"dir {d} neighbor ({nx},{ny})"
 
     def test_board_channel_reachable(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Two legal moves: (5,6) and (6,7) — ch 11 (reachable mask)
-        assert board[11, 6, 5] == pytest.approx(1.0)
-        assert board[11, 7, 6] == pytest.approx(1.0)
-        assert board[11].sum() == pytest.approx(2.0)
+        # Two legal moves: (5,6) and (6,7) — ch 13 (reachable mask)
+        assert board[13, 6, 5] == pytest.approx(1.0)
+        assert board[13, 7, 6] == pytest.approx(1.0)
+        assert board[13].sum() == pytest.approx(2.0)
 
     def test_board_channel_mp_used(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
         obs = _make_obs()
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
-        # Move to (5,6) with mp_used=1 — ch 12
-        assert board[12, 6, 5] == pytest.approx(1.0 / 20.0)
+        # Move to (5,6) with mp_used=1 — ch 14
+        assert board[14, 6, 5] == pytest.approx(1.0 / 20.0)
         # Move to (6,7) with mp_used=2
-        assert board[12, 7, 6] == pytest.approx(2.0 / 20.0)
+        assert board[14, 7, 6] == pytest.approx(2.0 / 20.0)
 
 
 class TestSpatialMasks:
@@ -1279,23 +1279,23 @@ class TestMultiEnemyCNNLOS:
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
 
         # Move 0 and 1 both go to (6,7); move 2 goes to (7,8)
-        # Enemy1 (id=2, at 10,7) → channels 14-17
-        # Enemy2 (id=3, at 1,1) → channels 18-21
+        # Enemy1 (id=2, at 10,7) → channels 16-19
+        # Enemy2 (id=3, at 1,1) → channels 20-23
 
         # At dest (6,7): enemy1 has LOS (True), enemy2 doesn't (False)
-        ch16_val = board[16, 7, 6]  # enemy1 LOS at (6,7)
-        ch20_val = board[20, 7, 6]  # enemy2 LOS at (6,7)
-        assert ch16_val == 1.0, f"Enemy1 should have LOS at (6,7), got {ch16_val}"
-        assert ch20_val == 0.0, f"Enemy2 should NOT have LOS at (6,7), got {ch20_val}"
+        ch18_val = board[18, 7, 6]  # enemy1 LOS at (6,7)
+        ch22_val = board[22, 7, 6]  # enemy2 LOS at (6,7)
+        assert ch18_val == 1.0, f"Enemy1 should have LOS at (6,7), got {ch18_val}"
+        assert ch22_val == 0.0, f"Enemy2 should NOT have LOS at (6,7), got {ch22_val}"
 
         # At dest (7,8): both have LOS
-        ch16_val = board[16, 8, 7]  # enemy1 LOS at (7,8)
-        ch20_val = board[20, 8, 7]  # enemy2 LOS at (7,8)
-        assert ch16_val == 1.0
-        assert ch20_val == 1.0
+        ch18_val = board[18, 8, 7]  # enemy1 LOS at (7,8)
+        ch22_val = board[22, 8, 7]  # enemy2 LOS at (7,8)
+        assert ch18_val == 1.0
+        assert ch22_val == 1.0
 
     def test_per_enemy_los_not_identical(self):
-        """Regression: channels 16 and 20 must NOT be identical when enemies differ."""
+        """Regression: channels 18 and 22 must NOT be identical when enemies differ."""
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
         obs = _make_1v2_obs(
             has_los_per_enemy_move0=[True, False],
@@ -1304,10 +1304,10 @@ class TestMultiEnemyCNNLOS:
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
 
-        ch16 = board[16]  # enemy1 LOS channel
-        ch20 = board[20]  # enemy2 LOS channel
+        ch18 = board[18]  # enemy1 LOS channel
+        ch22 = board[22]  # enemy2 LOS channel
         # They should differ because enemy1 has LOS but enemy2 doesn't at (6,7)
-        assert not np.array_equal(ch16, ch20), \
+        assert not np.array_equal(ch18, ch22), \
             "Per-enemy LOS channels should NOT be identical when enemies have different LOS"
 
     def test_1v1_backward_compat(self):
@@ -1330,7 +1330,7 @@ class TestMultiEnemyCNNLOS:
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
         # Move 0 has has_los=True, dest (5,6)
-        assert board[16, 6, 5] == 1.0
+        assert board[18, 6, 5] == 1.0
 
 
 class TestMultiEnemyHierarchicalLOS:

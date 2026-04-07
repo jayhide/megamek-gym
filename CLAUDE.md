@@ -67,7 +67,7 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
         └── Sends action index                                  └── Translates index → MovePath
 ```
 
-- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (15-channel board encoding + MultiDiscrete[n_hexes, 6] action space). Channels include elevation, woods, rough terrain, unit positions/facings, and per-destination features. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (25-channel board encoding + MultiDiscrete[n_hexes, 6] action space). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, and per-destination features. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
 - **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, WinLoss). Selectable via `reward_mode` config. See `docs/observations-and-rewards.md` for component details.
 
 Newline-delimited JSON over TCP (default port 9999). See `docs/java-bridge.md` for protocol details, persistent JVM reset, and known pitfalls.

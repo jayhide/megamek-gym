@@ -70,8 +70,12 @@ class MegaMekSimEnv(gymnasium.Env):
             # opponent_unit is normalized to list by config.__post_init__
             opp_units = config.opponent_unit
             opp_coords = config.opponent_fixed_coords
-            # Default start positions for each opponent
-            default_starts = [(1, 15), (1, 13), (1, 11), (1, 9)]
+            # Default start positions derived from board dimensions
+            bw = self.board_width
+            bh = self.board_height
+            default_starts = [
+                (1, bh - 2 - 2 * i) for i in range(4)
+            ]
             opp_starts = []
             for i in range(len(opp_units)):
                 coord = opp_coords[i] if i < len(opp_coords) else None
@@ -80,7 +84,7 @@ class MegaMekSimEnv(gymnasium.Env):
             self._game = Game(
                 rl_unit_name=config.rl_unit,
                 opponent_unit_names=opp_units,
-                rl_start=config.rl_fixed_coords or (14, 1),
+                rl_start=config.rl_fixed_coords or (bw - 2, 1),
                 opp_starts=opp_starts,
                 max_rounds=config.max_game_rounds,
                 board=board,
@@ -114,23 +118,23 @@ class MegaMekSimEnv(gymnasium.Env):
                 self._zone_a = [
                     (x, y) for x in range(zone_depth)
                     for y in range(self.board_height)
-                    if board.get(x, y).terrain != Terrain.WATER
+                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
                 ]
                 self._zone_b = [
                     (x, y) for x in range(self.board_width - zone_depth, self.board_width)
                     for y in range(self.board_height)
-                    if board.get(x, y).terrain != Terrain.WATER
+                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
                 ]
             else:
                 zone_depth = max(2, self.board_height // 6)
                 self._zone_a = [
                     (x, y) for x in range(self.board_width) for y in range(zone_depth)
-                    if board.get(x, y).terrain != Terrain.WATER
+                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
                 ]
                 self._zone_b = [
                     (x, y) for x in range(self.board_width)
                     for y in range(self.board_height - zone_depth, self.board_height)
-                    if board.get(x, y).terrain != Terrain.WATER
+                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
                 ]
 
         # Spatial CNN mode

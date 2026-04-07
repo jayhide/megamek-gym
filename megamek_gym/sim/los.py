@@ -255,6 +255,14 @@ def _los_hex_score(board: Board, hx: int, hy: int,
             (target_adjacent and hex_elev > tgt_abs_height)):
         return True, 0, 0
 
+    # Building elevation blocking (building top = hex_elev + bldg_elev)
+    if board.has_building(hx, hy):
+        bldg_top = hex_elev + board.building_elev(hx, hy)
+        if (bldg_top > max_unit_height or
+                (attacker_adjacent and bldg_top > src_abs_height) or
+                (target_adjacent and bldg_top > tgt_abs_height)):
+            return True, 0, 0
+
     terrain = board.terrain(hx, hy)
     light = 0
     heavy = 0
@@ -651,7 +659,10 @@ def _has_partial_cover_straight(board: Board, line: list[tuple[int, int]],
             continue
         if hex_distance(x2, y2, hx, hy) != 1:
             continue
-        if board.elevation(hx, hy) == tgt_elev + 1:
+        eff_elev = board.elevation(hx, hy)
+        if board.has_building(hx, hy):
+            eff_elev += board.building_elev(hx, hy)
+        if eff_elev == tgt_elev + 1:
             return True
     return False
 
@@ -685,7 +696,10 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
             continue
         if not board.in_bounds(hx, hy):
             continue
-        if hex_distance(x2, y2, hx, hy) == 1 and board.elevation(hx, hy) == cover_threshold:
+        eff_elev = board.elevation(hx, hy)
+        if board.has_building(hx, hy):
+            eff_elev += board.building_elev(hx, hy)
+        if hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
             return True
 
     # Split pairs
@@ -700,7 +714,10 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
                 continue
             if not board.in_bounds(hx, hy):
                 continue
-            if hex_distance(x2, y2, hx, hy) == 1 and board.elevation(hx, hy) == cover_threshold:
+            eff_elev = board.elevation(hx, hy)
+            if board.has_building(hx, hy):
+                eff_elev += board.building_elev(hx, hy)
+            if hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
                 return True
 
     return False

@@ -20,6 +20,8 @@ class Terrain(IntEnum):
     HEAVY_WOODS = 2
     WATER = 3       # Passable with depth-dependent MP cost
     ROUGH = 4       # +1 MP to enter
+    BUILDING = 5    # Impassable elevated terrain (v1)
+    ROAD = 6        # Clear terrain for bipedal mechs (CNN awareness only)
 
 
 class HexData(NamedTuple):
@@ -29,6 +31,10 @@ class HexData(NamedTuple):
     bridge_cf: int = 0    # Bridge construction factor (0 = no bridge)
     bridge_elev: int = 0  # Bridge elevation above ground
     bridge_exits: int = 0  # 6-bit exit bitmask (directions bridge connects)
+    bldg_cf: int = 0      # Building construction factor (0 = no building)
+    bldg_elev: int = 0    # Building height in levels above ground
+    bldg_type: int = 0    # 1=Light, 2=Medium, 3=Heavy, 4=Hardened
+    bldg_exits: int = 0   # 6-bit exit bitmask (directions building connects)
 
 
 # Default dimensions (Woodland 16x17) — kept for backward compat
@@ -46,6 +52,10 @@ def _parse_terrain(terrain_str: str) -> Terrain:
         return Terrain.WATER
     elif "rough" in terrain_str:
         return Terrain.ROUGH
+    elif "building:" in terrain_str:
+        return Terrain.BUILDING
+    elif "road:" in terrain_str:
+        return Terrain.ROAD
     return Terrain.CLEAR
 
 
@@ -84,6 +94,34 @@ def _parse_bridge(terrain_str: str) -> tuple[int, int, int]:
     return cf, elev, exits
 
 
+def _parse_building(terrain_str: str) -> tuple[int, int, int, int]:
+    """Extract building CF, elevation, type, and exits from terrain string.
+
+    Returns (bldg_cf, bldg_elev, bldg_type, bldg_exits). All 0 if no building.
+    Board file format: "bldg_elev:H;building:TYPE:EXITS;bldg_cf:CF"
+    """
+    if "building:" not in terrain_str:
+        return 0, 0, 0, 0
+    # Parse type and exits from "building:TYPE:EXITS"
+    bldg_type = 0
+    exits = 0
+    m = re.search(r"building:(\d+):(\d+)", terrain_str)
+    if m:
+        bldg_type = int(m.group(1))
+        exits = int(m.group(2))
+    # Parse CF from "bldg_cf:N"
+    cf = 0
+    m = re.search(r"bldg_cf:(\d+)", terrain_str)
+    if m:
+        cf = int(m.group(1))
+    # Parse elevation from "bldg_elev:N"
+    elev = 0
+    m = re.search(r"bldg_elev:(\d+)", terrain_str)
+    if m:
+        elev = int(m.group(1))
+    return cf, elev, bldg_type, exits
+
+
 def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
     """Parse hex data from embedded board string (XXYY elevation "terrain")."""
     hexes: dict[tuple[int, int], HexData] = {}
@@ -95,9 +133,11 @@ def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
         col = int(hex_id[:2]) - 1  # 0-based x
         row = int(hex_id[2:]) - 1  # 0-based y
         b_cf, b_elev, b_exits = _parse_bridge(terrain_str)
+        bl_cf, bl_elev, bl_type, bl_exits = _parse_building(terrain_str)
         hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
                                     _parse_water_depth(terrain_str),
-                                    b_cf, b_elev, b_exits)
+                                    b_cf, b_elev, b_exits,
+                                    bl_cf, bl_elev, bl_type, bl_exits)
     return hexes
 
 
@@ -157,6 +197,8 @@ def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
     If on_bridge=True, the unit walks on the bridge surface (clear terrain cost,
     using bridge elevation for elev diff).
     """
+    if terrain_to == Terrain.BUILDING:
+        return -1  # Impassable
     if abs(elev_to - elev_from) > 2:
         return -1
     cost = 1  # Base
@@ -243,6 +285,10 @@ class Board:
         self._bridge_cf = [[0] * height for _ in range(width)]
         self._bridge_elev = [[0] * height for _ in range(width)]
         self._bridge_exits = [[0] * height for _ in range(width)]
+        self._bldg_cf = [[0] * height for _ in range(width)]
+        self._bldg_elev = [[0] * height for _ in range(width)]
+        self._bldg_type = [[0] * height for _ in range(width)]
+        self._bldg_exits = [[0] * height for _ in range(width)]
         for (x, y), hd in self._hexes.items():
             self._elev[x][y] = hd.elevation
             self._terr[x][y] = int(hd.terrain)
@@ -250,6 +296,10 @@ class Board:
             self._bridge_cf[x][y] = hd.bridge_cf
             self._bridge_elev[x][y] = hd.bridge_elev
             self._bridge_exits[x][y] = hd.bridge_exits
+            self._bldg_cf[x][y] = hd.bldg_cf
+            self._bldg_elev[x][y] = hd.bldg_elev
+            self._bldg_type[x][y] = hd.bldg_type
+            self._bldg_exits[x][y] = hd.bldg_exits
 
         # Precomputed tables (formerly module-level globals)
         self.neighbor_table = _build_neighbor_table(width, height)
@@ -295,9 +345,11 @@ class Board:
                     col = int(hex_id[:2]) - 1
                     row = int(hex_id[2:]) - 1
                     b_cf, b_elev, b_exits = _parse_bridge(terrain_str)
+                    bl_cf, bl_elev, bl_type, bl_exits = _parse_building(terrain_str)
                     hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
                                                 _parse_water_depth(terrain_str),
-                                                b_cf, b_elev, b_exits)
+                                                b_cf, b_elev, b_exits,
+                                                bl_cf, bl_elev, bl_type, bl_exits)
         if width == 0 or height == 0:
             raise ValueError(f"Board file {path} missing 'size W H' header")
         return cls(width, height, hexes)
@@ -347,6 +399,22 @@ class Board:
 
     def bridge_exits(self, x: int, y: int) -> int:
         return self._bridge_exits[x][y]
+
+    def has_building(self, x: int, y: int) -> bool:
+        """Check if hex has a building."""
+        return self._bldg_cf[x][y] > 0
+
+    def building_cf(self, x: int, y: int) -> int:
+        return self._bldg_cf[x][y]
+
+    def building_elev(self, x: int, y: int) -> int:
+        return self._bldg_elev[x][y]
+
+    def building_type(self, x: int, y: int) -> int:
+        return self._bldg_type[x][y]
+
+    def building_exits(self, x: int, y: int) -> int:
+        return self._bldg_exits[x][y]
 
     def collapse_bridge(self, x: int, y: int) -> None:
         """Remove bridge from hex and rebuild cost tables for affected hexes."""
@@ -399,7 +467,7 @@ class Board:
 
     def is_passable(self, x: int, y: int) -> bool:
         """Check if a ground mech can enter this hex."""
-        return True  # All terrain types are passable (water costs extra MP)
+        return self._terr[x][y] != Terrain.BUILDING
 
     def to_obs_hexes(self) -> list[dict]:
         """Produce hex list matching Java's ObservationBuilder format."""
@@ -416,6 +484,10 @@ class Board:
                     terrain_str = "Water"
                 elif h.terrain == Terrain.ROUGH:
                     terrain_str = "Rough"
+                elif h.terrain == Terrain.BUILDING:
+                    terrain_str = "Building"
+                elif h.terrain == Terrain.ROAD:
+                    terrain_str = "Road"
                 hex_dict: dict = {
                     "x": x,
                     "y": y,
@@ -427,6 +499,9 @@ class Board:
                 if self._bridge_cf[x][y] > 0:
                     hex_dict["bridge"] = True
                     hex_dict["bridge_cf"] = self._bridge_cf[x][y]
+                if self._bldg_cf[x][y] > 0:
+                    hex_dict["bldg_elev"] = self._bldg_elev[x][y]
+                    hex_dict["bldg_type"] = self._bldg_type[x][y]
                 result.append(hex_dict)
         return result
 

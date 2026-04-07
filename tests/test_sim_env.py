@@ -311,3 +311,208 @@ class TestTorsoTwistCommitment:
             f"Expected all 5 weapons to fire at target in front, got {weapons_fired}: "
             f"{[h['weapon'] for h in result['hits']]}"
         )
+
+
+class TestLargerBoard:
+    """Verify the sim works correctly on boards larger than the default 16x17."""
+
+    BOARD_32x17 = "Grasslands BattleMats/32x17 Grasslands C BattleMat"
+
+    @pytest.fixture
+    def env_32x17(self, request):
+        megamek_dir = request.config.getoption("--megamek-dir")
+        cfg = MegaMekConfig(
+            backend="sim",
+            board=self.BOARD_32x17,
+            rl_unit="Trebuchet TBT-5S",
+            opponent_unit="Trebuchet TBT-5S",
+            use_cnn=True,
+            action_space_type="hierarchical",
+            randomize_start=True,
+            megamek_dir=megamek_dir,
+        )
+        e = MegaMekSimEnv(config=cfg, megamek_dir=megamek_dir)
+        yield e
+        e.close()
+
+    def test_obs_and_action_space_scale(self, env_32x17):
+        """Observation and action spaces should reflect 32x17 dimensions."""
+        from megamek_gym.observation import compute_obs_size_spatial, BOARD_CHANNELS, OBS_SIZE
+        expected_obs = OBS_SIZE + BOARD_CHANNELS * 32 * 17
+        assert env_32x17.observation_space.shape == (expected_obs,)
+        # Action space: MultiDiscrete([n_hexes, 6])
+        assert env_32x17.action_space.nvec[0] == 32 * 17
+        assert env_32x17.action_space.nvec[1] == 6
+
+    def test_reset_and_step(self, env_32x17):
+        """Reset and step should work on a larger board."""
+        obs, info = env_32x17.reset(seed=42)
+        assert obs.shape == env_32x17.observation_space.shape
+        assert info["n_legal_moves"] > 0
+        action = _sample_action(env_32x17.action_masks())
+        obs2, reward, term, trunc, info2 = env_32x17.step(action)
+        assert obs2.shape == env_32x17.observation_space.shape
+
+    def test_full_episode(self, env_32x17):
+        """A full episode should complete on a larger board."""
+        obs, info = env_32x17.reset(seed=7)
+        for _ in range(500):
+            action = _sample_action(env_32x17.action_masks())
+            obs, reward, term, trunc, info = env_32x17.step(action)
+            if term or trunc:
+                break
+        assert term or trunc, "Episode did not finish"
+        assert info["game_outcome"] in (1, -1, 0)
+
+
+# ===========================================================================
+# Urban Terrain Tests
+# ===========================================================================
+
+class TestUrbanTerrain:
+    """Tests for building and road terrain support."""
+
+    @pytest.fixture
+    def downtown_board(self, megamek_dir):
+        from pathlib import Path
+        from megamek_gym.sim.board import Board
+        if megamek_dir is None:
+            pytest.skip("--megamek-dir not provided")
+        path = Path(megamek_dir) / "megamek/data/boards/Map Set 6/16x17 City (Downtown).board"
+        if not path.exists():
+            pytest.skip("City (Downtown) board not found")
+        return Board.from_file(path)
+
+    def test_board_parsing_downtown(self, downtown_board):
+        """City (Downtown) board should parse buildings and roads correctly."""
+        from megamek_gym.sim.board import Terrain
+        b = downtown_board
+        assert b.width == 16
+        assert b.height == 17
+        counts = {}
+        for y in range(b.height):
+            for x in range(b.width):
+                t = Terrain(b.terrain(x, y))
+                counts[t.name] = counts.get(t.name, 0) + 1
+        assert counts.get("BUILDING", 0) > 100, f"Expected 100+ building hexes, got {counts}"
+        assert counts.get("ROAD", 0) > 50, f"Expected 50+ road hexes, got {counts}"
+
+    def test_building_metadata(self, downtown_board):
+        """Building hexes should have CF, elevation, and type parsed."""
+        from megamek_gym.sim.board import Terrain
+        b = downtown_board
+        # Hex 0101 = (0,0) is building:1:8 bldg_cf:15 bldg_elev:2
+        assert b.terrain(0, 0) == Terrain.BUILDING
+        assert b.has_building(0, 0)
+        assert b.building_cf(0, 0) == 15
+        assert b.building_elev(0, 0) == 2
+        assert b.building_type(0, 0) == 1  # Light
+
+    def test_building_impassable(self, downtown_board):
+        """Building hexes should be impassable."""
+        from megamek_gym.sim.board import Terrain
+        b = downtown_board
+        for y in range(b.height):
+            for x in range(b.width):
+                if b.terrain(x, y) == Terrain.BUILDING:
+                    assert not b.is_passable(x, y), f"Building at ({x},{y}) should be impassable"
+
+    def test_road_passable(self, downtown_board):
+        """Road hexes should be passable with base MP cost."""
+        from megamek_gym.sim.board import Terrain
+        b = downtown_board
+        for y in range(b.height):
+            for x in range(b.width):
+                if b.terrain(x, y) == Terrain.ROAD:
+                    assert b.is_passable(x, y), f"Road at ({x},{y}) should be passable"
+                    assert b.movement_cost(x, y) == 0, f"Road at ({x},{y}) should have 0 extra MP"
+
+    def test_movement_avoids_buildings(self, downtown_board):
+        """Legal moves on a city board should never enter building hexes."""
+        from megamek_gym.sim.board import Terrain
+        from megamek_gym.sim.movement import enumerate_moves
+        from megamek_gym.sim.unit import Unit, UNIT_TEMPLATES
+        b = downtown_board
+        # Place unit on a road hex
+        unit = Unit(UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=0, owner=0)
+        # Hex (5,0) = 0601 is a road
+        unit.x, unit.y, unit.facing = 5, 0, 3
+        moves = enumerate_moves(unit, b)
+        building_hexes = {
+            (x, y) for x in range(b.width) for y in range(b.height)
+            if b.terrain(x, y) == Terrain.BUILDING
+        }
+        for m in moves:
+            dest = (m["dest_x"], m["dest_y"])
+            assert dest not in building_hexes, f"Move to building hex {dest}"
+
+    def test_los_blocked_by_building(self, downtown_board):
+        """A tall building should block LOS between mechs on either side."""
+        from megamek_gym.sim.los import compute_los
+        b = downtown_board
+        # (9,2) has bldg_elev=9 (heavy). Check LOS through it.
+        assert b.has_building(9, 2)
+        assert b.building_elev(9, 2) == 9
+        # LOS from (7,2) to (11,2) should be blocked by the 9-level building
+        assert not compute_los(b, 7, 2, 11, 2), "LOS should be blocked by 9-level building"
+
+    def test_los_clear_between_roads(self, downtown_board):
+        """Adjacent road hexes should have clear LOS."""
+        from megamek_gym.sim.board import Terrain
+        from megamek_gym.sim.los import compute_los
+        b = downtown_board
+        # Find two adjacent road hexes
+        for y in range(b.height):
+            for x in range(b.width):
+                if b.terrain(x, y) == Terrain.ROAD:
+                    for nx, ny in b.neighbors(x, y):
+                        if b.terrain(nx, ny) == Terrain.ROAD:
+                            assert compute_los(b, x, y, nx, ny), \
+                                f"Adjacent roads ({x},{y})->({nx},{ny}) should have LOS"
+                            return
+        pytest.fail("No adjacent road hexes found")
+
+    def test_obs_hexes_include_building_info(self, downtown_board):
+        """to_obs_hexes() should include building terrain and metadata."""
+        b = downtown_board
+        obs_hexes = b.to_obs_hexes()
+        # Find hex (0,0) — building
+        h00 = next(h for h in obs_hexes if h["x"] == 0 and h["y"] == 0)
+        assert h00["terrain"] == "Building"
+        assert h00["bldg_elev"] == 2
+        assert h00["bldg_type"] == 1
+
+    def test_cnn_building_channel(self, downtown_board):
+        """CNN channel 5 should encode building height."""
+        from megamek_gym.observation import (
+            flatten_observation_spatial, BOARD_CHANNELS, OBS_SIZE,
+        )
+        b = downtown_board
+        obs_hexes = b.to_obs_hexes()
+        # Build a minimal observation dict
+        rl = {"id": 0, "x": 5, "y": 0, "facing": 3,
+              "armor": {}, "weapons": [], "destroyed": False,
+              "walk_mp": 5, "run_mp": 8, "jump_mp": 0,
+              "heat": 0, "prone": False, "shutdown": False, "owner": 0}
+        opp = {"id": 1, "x": 10, "y": 10, "facing": 0,
+               "armor": {}, "weapons": [], "destroyed": False,
+               "walk_mp": 5, "run_mp": 8, "jump_mp": 0,
+               "heat": 0, "prone": False, "shutdown": False, "owner": 1}
+        obs = {
+            "board": {"hexes": obs_hexes},
+            "board_width": b.width,
+            "board_height": b.height,
+            "units": [rl, opp],
+            "legal_moves": [],
+            "rl_moves_first": True,
+        }
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, b.height, b.width)
+        # Ch 5: building height at (0,0) should be 2/15.0
+        assert board[5, 0, 0] == pytest.approx(2.0 / 15.0)
+        # Ch 5: non-building hex should be 0
+        assert board[5, 0, 5] == pytest.approx(0.0)  # (5,0) is a road
+        # Ch 6: road at (5,0) should be 1.0
+        assert board[6, 0, 5] == pytest.approx(1.0)
+        # Ch 6: building hex should not be road
+        assert board[6, 0, 0] == pytest.approx(0.0)
