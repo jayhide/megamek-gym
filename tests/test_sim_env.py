@@ -695,6 +695,260 @@ class TestUrbanTerrain:
         assert board[6, 0, 0] == pytest.approx(0.0)
 
 
+class TestDynamicTerrain:
+    """Tests for building collapse → rubble and board isolation."""
+
+    @pytest.fixture
+    def downtown_board(self, megamek_dir):
+        from pathlib import Path
+        from megamek_gym.sim.board import Board
+        if megamek_dir is None:
+            pytest.skip("--megamek-dir not provided")
+        path = Path(megamek_dir) / "megamek/data/boards/Map Set 6/16x17 City (Downtown).board"
+        if not path.exists():
+            pytest.skip("City (Downtown) board not found")
+        return Board.from_file(path)
+
+    def test_collapse_building_produces_rubble(self, downtown_board):
+        """Collapsing a building should set terrain to RUBBLE, not CLEAR."""
+        from megamek_gym.sim.board import Terrain
+        b = downtown_board.snapshot()
+        assert b.terrain(0, 0) == Terrain.BUILDING
+        b.collapse_building(0, 0)
+        assert b.terrain(0, 0) == Terrain.RUBBLE
+
+    def test_rubble_mp_cost(self, downtown_board):
+        """Rubble hex should cost +1 MP to enter (same as rough)."""
+        from megamek_gym.sim.board import Terrain
+        b = downtown_board.snapshot()
+        b.collapse_building(0, 0)
+        assert b.terrain(0, 0) == Terrain.RUBBLE
+        assert b.movement_cost(0, 0) == 1
+
+    def test_snapshot_isolation(self, downtown_board):
+        """Mutations on a snapshot must not affect the original board."""
+        from megamek_gym.sim.board import Terrain
+        original = downtown_board
+        snap = original.snapshot()
+        assert original.terrain(0, 0) == Terrain.BUILDING
+        snap.collapse_building(0, 0)
+        assert snap.terrain(0, 0) == Terrain.RUBBLE
+        assert original.terrain(0, 0) == Terrain.BUILDING, \
+            "Collapse on snapshot leaked to original board"
+
+    def test_terrain_generation_increments(self, downtown_board):
+        """collapse_building/bridge should increment _terrain_generation."""
+        b = downtown_board.snapshot()
+        assert b._terrain_generation == 0
+        b.collapse_building(0, 0)
+        assert b._terrain_generation == 1
+
+    def test_los_updates_after_collapse(self, downtown_board):
+        """LOS blocked by a building should become clear after collapse."""
+        from megamek_gym.sim.los import compute_los
+        b = downtown_board.snapshot()
+        # (12,1) has bldg_elev=3. LOS from (12,0) to (12,2) is blocked.
+        assert b.has_building(12, 1)
+        assert not compute_los(b, 12, 0, 12, 2)
+        b.collapse_building(12, 1)
+        assert compute_los(b, 12, 0, 12, 2), \
+            "LOS should be clear after building collapse"
+
+    def test_obs_hexes_rubble_terrain_string(self, downtown_board):
+        """to_obs_hexes() should report 'Rubble' after building collapse."""
+        b = downtown_board.snapshot()
+        b.collapse_building(0, 0)
+        obs_hexes = b.to_obs_hexes()
+        h00 = next(h for h in obs_hexes if h["x"] == 0 and h["y"] == 0)
+        assert h00["terrain"] == "Rubble"
+
+    def test_cnn_rubble_channel(self, downtown_board):
+        """CNN channel 29 should encode rubble presence after collapse."""
+        from megamek_gym.observation import (
+            flatten_observation_spatial, BOARD_CHANNELS, OBS_SIZE,
+            _CH_RUBBLE,
+        )
+        b = downtown_board.snapshot()
+        b.collapse_building(0, 0)
+        obs_hexes = b.to_obs_hexes()
+        rl = {"id": 0, "x": 5, "y": 0, "facing": 3,
+              "armor": {}, "weapons": [], "destroyed": False,
+              "walk_mp": 5, "run_mp": 8, "jump_mp": 0,
+              "heat": 0, "prone": False, "shutdown": False, "owner": 0}
+        opp = {"id": 1, "x": 10, "y": 10, "facing": 0,
+               "armor": {}, "weapons": [], "destroyed": False,
+               "walk_mp": 5, "run_mp": 8, "jump_mp": 0,
+               "heat": 0, "prone": False, "shutdown": False, "owner": 1}
+        obs = {
+            "board": {"hexes": obs_hexes},
+            "board_width": b.width,
+            "board_height": b.height,
+            "units": [rl, opp],
+            "legal_moves": [],
+            "rl_moves_first": True,
+        }
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, b.height, b.width)
+        assert board[_CH_RUBBLE, 0, 0] == pytest.approx(1.0), \
+            "Rubble channel should be 1.0 at collapsed building"
+        assert board[5, 0, 0] == pytest.approx(0.0), \
+            "Building height channel should be 0 after collapse"
+        # Non-collapsed building should still show in building channel
+        assert board[5, 0, 1] > 0.0 or board[_CH_RUBBLE, 0, 1] == 0.0
+
+    def test_game_reset_restores_board(self, downtown_board):
+        """Game.reset() should restore pristine board after collapses."""
+        from megamek_gym.sim.board import Terrain
+        from megamek_gym.sim.game import Game
+        g = Game(
+            rl_unit_name="Trebuchet TBT-5S",
+            opponent_unit_names="Trebuchet TBT-5S",
+            board=downtown_board,
+            rl_start=(5, 0),
+            opp_starts=(10, 16),
+        )
+        g.reset(seed=1)
+        # Manually collapse a building
+        g.board.collapse_building(0, 0)
+        assert g.board.terrain(0, 0) == Terrain.RUBBLE
+        # Reset should give a fresh board
+        g.reset(seed=2)
+        assert g.board.terrain(0, 0) == Terrain.BUILDING, \
+            "Board should be pristine after reset"
+
+
+class TestBuildingDamageAbsorption:
+    """Building absorbs ceil(CF/10) damage before remainder hits the unit."""
+
+    @pytest.fixture
+    def downtown_board(self, megamek_dir):
+        from pathlib import Path
+        from megamek_gym.sim.board import Board
+        if megamek_dir is None:
+            pytest.skip("--megamek-dir not provided")
+        path = Path(megamek_dir) / "megamek/data/boards/Map Set 6/16x17 City (Downtown).board"
+        if not path.exists():
+            pytest.skip("City (Downtown) board not found")
+        return Board.from_file(path)
+
+    def _make_unit_at(self, board, x, y):
+        """Create a Trebuchet at a specific hex for testing."""
+        from megamek_gym.sim.unit import Unit, UNIT_TEMPLATES
+        u = Unit(UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=0, owner=0)
+        u.x, u.y = x, y
+        return u
+
+    def test_weapon_damage_absorbed_by_building(self, downtown_board):
+        """Direct fire damage should be reduced by ceil(CF/10)."""
+        import math
+        from megamek_gym.sim.firing import apply_damage
+        from megamek_gym.sim.unit import Location
+        b = downtown_board
+        # Hex (0,0) has bldg_cf=15 (light building)
+        assert b.has_building(0, 0)
+        cf_before = b.building_cf(0, 0)
+        absorption = math.ceil(cf_before / 10.0)  # ceil(15/10) = 2
+
+        target = self._make_unit_at(b, 0, 0)
+        armor_before = target.armor[Location.CT][0]
+
+        # Apply 10 damage to CT; building should absorb 2, unit takes 8
+        applied = apply_damage(target, Location.CT, 10, board=b)
+        assert applied == 10 - absorption, (
+            f"Unit should take {10 - absorption} damage, got {applied}"
+        )
+        assert target.armor[Location.CT][0] == armor_before - (10 - absorption)
+        assert b.building_cf(0, 0) == cf_before - absorption
+
+    def test_building_absorbs_all_small_damage(self, downtown_board):
+        """If damage <= absorption, building eats it all, unit takes 0."""
+        import math
+        from megamek_gym.sim.firing import apply_damage
+        from megamek_gym.sim.unit import Location
+        b = downtown_board
+        cf_before = b.building_cf(0, 0)
+        absorption = math.ceil(cf_before / 10.0)  # 2
+
+        target = self._make_unit_at(b, 0, 0)
+        armor_before = target.armor[Location.CT][0]
+
+        # Apply 1 damage — fully absorbed
+        applied = apply_damage(target, Location.CT, 1, board=b)
+        assert applied == 0
+        assert target.armor[Location.CT][0] == armor_before
+        assert b.building_cf(0, 0) == cf_before - 1
+
+    def test_no_absorption_outside_building(self, downtown_board):
+        """Units not in a building should take full damage."""
+        from megamek_gym.sim.firing import apply_damage
+        from megamek_gym.sim.unit import Location
+        b = downtown_board
+        # Find a clear hex (no building)
+        clear_x, clear_y = None, None
+        for x in range(b.width):
+            for y in range(b.height):
+                if not b.has_building(x, y):
+                    clear_x, clear_y = x, y
+                    break
+            if clear_x is not None:
+                break
+
+        target = self._make_unit_at(b, clear_x, clear_y)
+        armor_before = target.armor[Location.CT][0]
+
+        applied = apply_damage(target, Location.CT, 10, board=b)
+        assert applied == 10
+        assert target.armor[Location.CT][0] == armor_before - 10
+
+    def test_building_collapse_from_weapon_damage(self, downtown_board):
+        """Repeated weapon hits should reduce CF to 0 and collapse building."""
+        import math
+        from megamek_gym.sim.board import Terrain
+        from megamek_gym.sim.firing import apply_damage
+        from megamek_gym.sim.unit import Location
+        b = downtown_board
+        # Hex (0,0) has CF=15. Each hit absorbs ceil(CF/10), reducing CF.
+        # Keep hitting until CF reaches 0.
+        target = self._make_unit_at(b, 0, 0)
+        while b.has_building(0, 0):
+            apply_damage(target, Location.CT, 50, board=b)
+        assert b.terrain(0, 0) == Terrain.RUBBLE
+        # Further hits should have no absorption (no building)
+        armor_before = target.armor[Location.LA][0]
+        applied = apply_damage(target, Location.LA, 5, board=b)
+        assert applied == 5
+
+    def test_cluster_absorption_per_group(self, downtown_board):
+        """Each cluster 5-point group should get separate absorption."""
+        import math
+        from megamek_gym.sim.firing import apply_damage
+        from megamek_gym.sim.unit import Location
+        import random as stdlib_random
+        b = downtown_board
+        cf_before = b.building_cf(0, 0)
+        absorption = math.ceil(cf_before / 10.0)  # 2
+
+        target = self._make_unit_at(b, 0, 0)
+        total_armor_before = sum(
+            target.armor[loc][0] for loc in Location
+            if not target.loc_destroyed[loc]
+        )
+
+        # Simulate 3 cluster groups of 5 damage each (like SRM hits)
+        rng = stdlib_random.Random(42)
+        total_applied = 0
+        for _ in range(3):
+            from megamek_gym.sim.firing import roll_hit_location
+            loc, is_tac = roll_hit_location("front", rng)
+            applied = apply_damage(target, loc, 5, board=b)
+            total_applied += applied
+
+        # Each group: 5 damage, 2 absorbed -> 3 to unit. Total: 9 to unit
+        # Building CF reduced by 2 per group -> 15 - 6 = 9
+        assert total_applied == 3 * (5 - absorption)
+        assert b.building_cf(0, 0) == cf_before - 3 * absorption
+
+
 class TestPSRAwareJumpHeuristic:
     """Test that heuristic jump mode prefers jump when ground path has high PSR risk."""
 

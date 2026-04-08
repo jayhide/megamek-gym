@@ -387,28 +387,32 @@ def select_best_physical(
 def resolve_physical_attack(
     attacker: Unit, target: Unit,
     attack: dict, rng: random.Random,
+    board: "Board | None" = None,
 ) -> dict:
     """Resolve a physical attack chosen by select_best_physical().
 
     Returns a result dict with attack details and outcome.
+    If *board* is provided, building damage absorption applies to the target.
     """
     attack_type = attack["attack_type"]
     side = determine_hit_side(attacker, target)
     is_rear = (side == "rear")
 
     if attack_type == "double_punch":
-        return _resolve_double_punch(attacker, target, side, is_rear, rng)
+        return _resolve_double_punch(attacker, target, side, is_rear, rng,
+                                     board=board)
     elif attack_type == "kick":
         return _resolve_kick(attacker, target, attack["arm_or_leg_idx"],
-                             side, is_rear, rng)
+                             side, is_rear, rng, board=board)
     else:  # punch
         return _resolve_punch(attacker, target, attack["arm_or_leg_idx"],
-                              side, is_rear, rng)
+                              side, is_rear, rng, board=board)
 
 
 def _resolve_kick(
     attacker: Unit, target: Unit, leg_idx: int,
     side: str, is_rear: bool, rng: random.Random,
+    board: "Board | None" = None,
 ) -> dict:
     tn = compute_kick_tn(attacker, target, leg_idx)
     dmg = kick_damage(attacker, leg_idx)
@@ -429,7 +433,8 @@ def _resolve_kick(
 
     if hit:
         loc = roll_melee_hit_location("kick", side, rng)
-        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng)
+        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
+                                  board=board)
         result["damage"] = actual_dmg
         result["location"] = loc
         # Successful kick forces target PSR (modifier 0)
@@ -446,6 +451,7 @@ def _resolve_kick(
 def _resolve_punch(
     attacker: Unit, target: Unit, arm_idx: int,
     side: str, is_rear: bool, rng: random.Random,
+    board: "Board | None" = None,
 ) -> dict:
     tn = compute_punch_tn(attacker, target, arm_idx)
     dmg = punch_damage(attacker, arm_idx)
@@ -466,7 +472,8 @@ def _resolve_punch(
 
     if hit:
         loc = roll_melee_hit_location("punch", side, rng)
-        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng)
+        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
+                                  board=board)
         result["damage"] = actual_dmg
         result["location"] = loc
     # No PSR for missed punches or hit punches (standard rules)
@@ -477,6 +484,7 @@ def _resolve_punch(
 def _resolve_double_punch(
     attacker: Unit, target: Unit,
     side: str, is_rear: bool, rng: random.Random,
+    board: "Board | None" = None,
 ) -> dict:
     """Resolve a double punch (both arms attack)."""
     results = []
@@ -499,7 +507,8 @@ def _resolve_double_punch(
 
         if hit:
             loc = roll_melee_hit_location("punch", side, rng)
-            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng)
+            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
+                                      board=board)
             sub["damage"] = actual_dmg
             sub["location"] = loc
             total_damage += actual_dmg

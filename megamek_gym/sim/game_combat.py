@@ -336,7 +336,8 @@ class CombatPhaseMixin:
             )
             if attack is not None:
                 result = resolve_physical_attack(
-                    opp, self.rl_unit, attack, self.rng
+                    opp, self.rl_unit, attack, self.rng,
+                    board=self.board,
                 )
                 results.append(result)
 

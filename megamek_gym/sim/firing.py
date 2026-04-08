@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from typing import TYPE_CHECKING
 
@@ -458,7 +459,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
 
                 loc, is_tac = roll_hit_location(side, r)
                 dmg_dealt = apply_damage(target, loc, group_damage, use_rear, r,
-                                         is_tac=is_tac)
+                                         is_tac=is_tac, board=board)
                 total_damage += dmg_dealt
 
             hits.append({
@@ -472,7 +473,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
 
             loc, is_tac = roll_hit_location(side, r)
             dmg_dealt = apply_damage(target, loc, actual_damage, use_rear, r,
-                                     is_tac=is_tac)
+                                     is_tac=is_tac, board=board)
             total_damage += dmg_dealt
 
             hits.append({
@@ -493,15 +494,32 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
 
 def apply_damage(target: Unit, loc: Location, damage: int,
                  rear: bool = False, rng: random.Random | None = None,
-                 is_tac: bool = False) -> int:
+                 is_tac: bool = False, board: Board | None = None) -> int:
     """Apply damage to a specific location, with transfer.
 
     If is_tac is True, a through-armor critical is guaranteed on the first
     location that takes internal structure damage.
 
-    Returns total damage actually applied.
+    If *board* is provided and the target is inside a building, the building
+    absorbs ceil(CF/10) of the incoming damage (reducing building CF) before
+    the remainder reaches the unit.
+
+    Returns total damage actually applied to the unit (excludes building
+    absorption).
     """
     r = rng or random
+
+    # Building damage absorption
+    if board is not None and board.has_building(target.x, target.y):
+        bldg_cf = board.building_cf(target.x, target.y)
+        absorption = math.ceil(bldg_cf / 10.0)
+        absorbed = min(absorption, damage)
+        if absorbed > 0:
+            board.damage_building(target.x, target.y, absorbed)
+            damage -= absorbed
+        if damage <= 0:
+            return 0
+
     total_applied = 0
     remaining = damage
     current_loc = loc
