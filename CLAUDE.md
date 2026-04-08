@@ -97,7 +97,7 @@ The Java side lives at:
 
 **Gradle task** in `megamek/build.gradle` (~line 596):
 ```
-./gradlew :megamek:runRLGameRunner -PrlArgs="unit1|unit2|board|port|timeout|maxSaves|paranoidSave|rlStartPos|oppStartPos|rlDeployment|firingStrategy|maxGameRounds|perfLog|opponentType|forceGC|memLog|autoWakePilot|forceUnconsciousOnTurn|rlFixedX|rlFixedY|oppFixedX|oppFixedY|enableGameReports|validateCaches"
+./gradlew :megamek:runRLGameRunner -PrlArgs="unit1|unit2|board|port|timeout|maxSaves|paranoidSave|rlStartPos|oppStartPos|rlDeployment|firingStrategy|maxGameRounds|perfLog|opponentType|forceGC|memLog|autoWakePilot|forceUnconsciousOnTurn|rlFixedX|rlFixedY|oppFixedX|oppFixedY|enableGameReports|validateCaches|scriptedRolls"
 ```
 Launches `RLGameRunner.main()` with pipe-delimited arguments. All args are optional and positional. Key options: `unit2` (opponent) accepts comma-delimited names for multiple opponents (e.g., `"Jenner JR7-D,Locust LCT-1V"`); `oppFixedX`/`oppFixedY` accept comma-delimited coordinates (e.g., `"5,10"`/`"3,12"`); `firingStrategy` accepts `"princess"` (default), `"naive"`, or `"none"` (no firing); `opponentType` accepts `"princess"` (default) or `"rl"` (second RLBotClient sharing the same socket, for dual-bot validation). See `megamek/src/megamek/client/bot/rl/CLAUDE.md` for the full arg reference table.
 

@@ -92,6 +92,7 @@ def collect_game_trace(
     num_opponents: int = 1,
     firing_strategy: str = "naive",
     initial_state: dict | None = None,
+    scripted_rolls_path: str = "",
 ) -> GameTrace:
     """Play a Java game and return all raw observations.
 
@@ -110,6 +111,8 @@ def collect_game_trace(
         initial_state: Optional state injection spec. Dict with "entities" list,
             each containing "owner" (int) and optional "heat", "prone", "armor",
             "internal" fields. Entity IDs are resolved from the first observation.
+        scripted_rolls_path: Path to JSON file with predetermined rolls for
+            deterministic RNG. Empty string (default) uses normal RNG.
 
     Returns:
         GameTrace with all step observations.
@@ -134,6 +137,7 @@ def collect_game_trace(
         backend="java",
         use_cnn=False,
         action_space_type="flat",
+        scripted_rolls_path=scripted_rolls_path,
     )
 
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)

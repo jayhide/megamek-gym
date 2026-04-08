@@ -262,6 +262,15 @@ def extract_roll_log(raw_obs: dict) -> dict | None:
     return raw_obs.get("roll_log")
 
 
+def extract_raw_rolls(raw_obs: dict) -> list[list[int]] | None:
+    """Extract the raw_rolls list from a raw observation.
+
+    Returns None if the observation doesn't contain raw_rolls
+    (e.g., ScriptedRng not installed on Java side).
+    """
+    return raw_obs.get("raw_rolls")
+
+
 def compute_firing_damage_from_roll_log(
     raw_obs: dict, target_entity_id: int,
 ) -> int | None:

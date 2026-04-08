@@ -253,6 +253,7 @@ class MegaMekEnv(gymnasium.Env):
             opponent_fixed_coords=cfg.opponent_fixed_coords,
             enable_game_reports=cfg.enable_game_reports,
             validate_caches=cfg.validate_caches,
+            scripted_rolls_path=cfg.scripted_rolls_path,
         )
         self._java.start()
 

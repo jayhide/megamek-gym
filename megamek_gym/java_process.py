@@ -72,6 +72,7 @@ class JavaProcess:
         opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None,
         enable_game_reports: bool = False,
         validate_caches: bool = False,
+        scripted_rolls_path: str = "",
     ):
         self.megamek_dir = Path(megamek_dir).resolve()
         self.rl_unit = rl_unit
@@ -96,6 +97,7 @@ class JavaProcess:
         self.opponent_fixed_coords = opponent_fixed_coords
         self.enable_game_reports = enable_game_reports
         self.validate_caches = validate_caches
+        self.scripted_rolls_path = scripted_rolls_path
         self._process: subprocess.Popen | None = None
         self._stderr_file = None
 
@@ -207,6 +209,7 @@ class JavaProcess:
             opp_fy_arg,
             str(self.enable_game_reports).lower(),
             str(self.validate_caches).lower(),
+            self.scripted_rolls_path,
         ]
         cmd = [
             "java",

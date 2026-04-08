@@ -1,8 +1,8 @@
-"""Mock RNG that replays a predetermined sequence of values.
+"""Mock RNG classes for deterministic cross-validation.
 
-Used to replay Java's actual dice rolls through the Python sim
-for deterministic cross-validation. Satisfies the same interface
-as random.Random (randint, choice) used by the sim's d6() helper.
+ReplayRng replays final dice values (1-6 for d6).
+RawReplayRng replays Java's raw randomInt(maxValue) calls as [maxValue, result]
+pairs, with maxValue assertions to catch roll-order misalignment.
 """
 
 from __future__ import annotations
@@ -56,3 +56,61 @@ class ReplayRng:
     def remaining(self) -> int:
         """Number of rolls remaining in the sequence."""
         return len(self.rolls) - self.index
+
+
+class RawReplayRng:
+    """RNG that replays Java's raw randomInt(maxValue) calls.
+
+    Each entry is a [maxValue, result] pair where result is in [0, maxValue).
+    This maps to Python's RNG interface:
+    - randint(a, b): asserts maxValue == (b - a + 1), returns result + a
+    - choice(items): asserts maxValue == len(items), returns items[result]
+
+    The maxValue assertion is the key safety mechanism: if Python and Java
+    consume rolls in a different order, the mismatch is detected immediately.
+    """
+
+    def __init__(self, raw_rolls: list[list[int]]) -> None:
+        self.raw_rolls = list(raw_rolls)
+        self.index = 0
+
+    def randint(self, a: int, b: int) -> int:
+        """Consume next raw roll, mapping [0, maxValue) to [a, b]."""
+        if self.index >= len(self.raw_rolls):
+            raise IndexError(
+                f"RawReplayRng exhausted: consumed all {len(self.raw_rolls)} rolls"
+            )
+        max_val, result = self.raw_rolls[self.index]
+        self.index += 1
+        expected_max = b - a + 1
+        if max_val != expected_max:
+            raise ValueError(
+                f"RawReplayRng maxValue mismatch at index {self.index - 1}: "
+                f"expected {expected_max} (for randint({a}, {b})), got {max_val}"
+            )
+        return result + a
+
+    def choice(self, items):
+        """Consume next raw roll as an index into items."""
+        if self.index >= len(self.raw_rolls):
+            raise IndexError(
+                f"RawReplayRng exhausted: consumed all {len(self.raw_rolls)} rolls"
+            )
+        max_val, result = self.raw_rolls[self.index]
+        self.index += 1
+        if max_val != len(items):
+            raise ValueError(
+                f"RawReplayRng maxValue mismatch at index {self.index - 1}: "
+                f"expected {len(items)} (for choice of {len(items)} items), got {max_val}"
+            )
+        return items[result]
+
+    @property
+    def consumed(self) -> int:
+        """Number of rolls consumed so far."""
+        return self.index
+
+    @property
+    def remaining(self) -> int:
+        """Number of rolls remaining in the sequence."""
+        return len(self.raw_rolls) - self.index

@@ -55,6 +55,7 @@ class MegaMekConfig:
     opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None
     enable_game_reports: bool = False
     validate_caches: bool = False
+    scripted_rolls_path: str = ""
     # Training hyperparameters (used by train_ppo.py)
     exp_name: str = "megamek-ppo"
     seed: int | None = None

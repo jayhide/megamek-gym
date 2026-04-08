@@ -309,8 +309,10 @@ Python observation["roll_log"]  ──→  validate / replay
 - Physical attack rolls (requires instrumenting physical attack resolution)
 
 **Python-side utilities:**
-- **`ReplayRng`** (`megamek_gym/sim/replay_rng.py`): Mock RNG that replays a predetermined sequence of values via `randint()` and `choice()`. Used to feed Java's actual dice rolls through the sim for deterministic end-to-end replay.
+- **`ReplayRng`** (`megamek_gym/sim/replay_rng.py`): Mock RNG that replays final dice values (1-6 for d6) via `randint()` and `choice()`. Used to feed specific roll outcomes through the sim.
+- **`RawReplayRng`** (`megamek_gym/sim/replay_rng.py`): Mock RNG that replays Java's raw `randomInt(maxValue)` calls as `[maxValue, result]` pairs, with maxValue assertions to catch roll-order misalignment. See [Scripted RNG](#scripted-rng-deterministic-cross-validation) section below.
 - **`extract_roll_log()`** (`tests/sim_validation/reconstruct.py`): Extracts the `roll_log` dict from a raw observation.
+- **`extract_raw_rolls()`** (`tests/sim_validation/reconstruct.py`): Extracts the `raw_rolls` list from a raw observation (when `ScriptedRng` is active on Java side).
 
 **How to use for new tests:**
 ```python
@@ -328,6 +330,50 @@ for step in trace.steps:
 ```
 
 **Important:** The `roll_log` only contains data when weapons actually fire. Traces using `firing_strategy="none"` (the dual_collector default) will have empty `weapon_attacks` arrays. Use traces with `firing_strategy="naive"` (e.g., `damaged_patrol_trace`, `heated_patrol_trace`) to get weapon attack data.
+
+### Scripted RNG (deterministic cross-validation)
+
+Injects a predetermined roll sequence into **both** Java and Python so that both engines get identical dice values. This enables fully deterministic cross-validation tests — no stochastic flakiness, and the ability to force specific scenarios (all hits, specific hit locations, guaranteed crits).
+
+**How it works:** All MegaMek RNG flows through `MMRandom.randomInt(int maxValue)` → returns `[0, maxValue)`. A d6 roll is `randomInt(6)` + 1. Each scripted roll is a `[maxValue, result]` pair. Both engines consume rolls in order; if they disagree on what `maxValue` should be next, the assertion catches the misalignment immediately.
+
+**Java side:**
+- **`ScriptedRng.java`** (`../megamek/src/megamek/client/bot/rl/`): Extends `MMRandom`, feeds from a `int[][] rolls` sequence. On each `randomInt(maxValue)` call, asserts caller's `maxValue` matches the scripted one and returns the scripted result. Falls back to default RNG when sequence is exhausted. Install via `ScriptedRng.install(rolls)` which calls `Compute.setRNG()`.
+- **`ScriptedRng.loadRolls(path)`**: Loads rolls from a JSON file (`[[6, 3], [6, 5], ...]`).
+- **`RLGameRunner`**: Accepts `scriptedRolls` arg (index 24) — path to JSON file. When set, installs `ScriptedRng` at game start.
+
+**Python side:**
+- **`RawReplayRng`** (`megamek_gym/sim/replay_rng.py`): Consumes `[maxValue, result]` pairs. `randint(a, b)` asserts `maxValue == (b - a + 1)` and returns `result + a`. `choice(items)` asserts `maxValue == len(items)` and returns `items[result]`. The maxValue assertion catches roll-order misalignment between Java and Python.
+- **`scripted_rolls_path`** config option: Flows through `MegaMekConfig` → `JavaProcess` → JVM arg.
+- **`collect_game_trace(scripted_rolls_path=...)`**: Passes the path to the Java game.
+
+**Roll sequence format** (JSON file):
+```json
+[[6, 3], [6, 5], [6, 0], [6, 2], [8, 3]]
+```
+Each `[maxValue, result]` pair: `result` is in `[0, maxValue)`. For d6 rolls, `maxValue=6` and `result` 0-5 maps to dice 1-6.
+
+**Usage for deterministic tests:**
+```python
+import json
+from megamek_gym.sim.replay_rng import RawReplayRng
+
+# Define rolls: two d6 rolls summing to 8 (to-hit), then hit location roll
+rolls = [[6, 2], [6, 4], [6, 3], [6, 1]]  # to-hit: 3+5=8, location: 4+2=6
+
+# Python sim
+rng = RawReplayRng(rolls)
+game = Game(rng=rng, ...)
+
+# Java (via collector)
+with open("/tmp/rolls.json", "w") as f:
+    json.dump(rolls, f)
+trace = collect_game_trace(..., scripted_rolls_path="/tmp/rolls.json")
+
+# Compare resulting states
+```
+
+**Known limitation — crit slot divergence:** Python uses `rng.choice(equipment_list)` for crit slot selection while Java uses `randomInt(numCritSlots)` with a numbered slot table. These have different `maxValue`, so the maxValue assertion will fail at the first crit roll. Until the Python sim ports Java's slot table, tests using scripted RNG should use roll sequences that avoid internal structure exposure (no crits), or stop replay before crit resolution.
 
 ### Java-side per-move debug logging
 
