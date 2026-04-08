@@ -12,6 +12,7 @@ from megamek_gym.sim.movement import (
     enumerate_moves,
     water_psr_modifier,
 )
+from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
 
@@ -63,25 +64,6 @@ class TestJumpWaterPsrExecution:
         # Water hex at (8, 5), within jump range of start (8, 8)
         game = _make_game_with_water(water_hexes={(8, 5): 1})
 
-        # Undamaged Jenner: water PSR target = 5 (piloting) + (-1) (depth 1) = 4
-        # Roll < 4 means fail. We need roll = 3 (dice: 1+2).
-        # Sequence: d6×2 for PSR, randint(0,5) for fall facing,
-        # d6×2 for hit location roll
-        class MockRng:
-            def __init__(self):
-                # Water PSR: 1+2=3 (fail), hit loc: 3+4=7
-                self._d6_values = [1, 2, 3, 4]
-                self._d6_idx = 0
-                self._randint_idx = 0
-            def randint(self, a, b):
-                if a == 1 and b == 6:
-                    val = self._d6_values[self._d6_idx]
-                    self._d6_idx += 1
-                    return val
-                return 3  # fall facing
-            def random(self):
-                return 0.5
-
         unit = game.rl_unit
         assert unit.gyro_hits == 0
         assert not any(unit.hip_hits)
@@ -94,7 +76,8 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        game.rng = MockRng()
+        # Water PSR: 1+2=3 (fail, TN=4), facing=3, hit loc: 3+4=7
+        game.rng = ReplayRng([1, 2, 3, 3, 4])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
@@ -117,20 +100,7 @@ class TestJumpWaterPsrExecution:
         }
 
         # Water PSR target = 4, need roll >= 4. Dice: 2+3=5 (pass)
-        class MockRng:
-            def __init__(self):
-                self._d6_values = [2, 3]
-                self._d6_idx = 0
-            def randint(self, a, b):
-                if a == 1 and b == 6:
-                    val = self._d6_values[self._d6_idx]
-                    self._d6_idx += 1
-                    return val
-                return 0
-            def random(self):
-                return 0.5
-
-        game.rng = MockRng()
+        game.rng = ReplayRng([2, 3])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is False
@@ -150,27 +120,9 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        # Damage PSR target = 8 (piloting 5 + gyro 3)
-        # Water PSR target = 5 + 3 + (-1) = 7
-        # Sequence: damage PSR d6×2 (4+4=8, pass), water PSR d6×2 (3+3=6, fail),
-        # fall facing randint, hit location d6×2
-        class MockRng:
-            def __init__(self):
-                # Damage PSR: 4+4=8 (pass)
-                # Water PSR: 3+3=6 (fail, target 7)
-                # Hit location: 3+4=7
-                self._d6_values = [4, 4, 3, 3, 3, 4]
-                self._d6_idx = 0
-            def randint(self, a, b):
-                if a == 1 and b == 6:
-                    val = self._d6_values[self._d6_idx]
-                    self._d6_idx += 1
-                    return val
-                return 2  # fall facing
-            def random(self):
-                return 0.5
-
-        game.rng = MockRng()
+        # Damage PSR: 4+4=8 (pass, TN=8)
+        # Water PSR: 3+3=6 (fail, TN=7), facing=2, hit loc: 3+4=7
+        game.rng = ReplayRng([4, 4, 3, 3, 2, 3, 4])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
@@ -192,40 +144,18 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        # Damage PSR: 3+4=7 (fail, target 8)
+        # Damage PSR: 3+4=7 (fail, TN=8), facing=1, hit loc: 4+3=7
         # After fall: unit is prone, water PSR should be skipped.
-        # Fall uses: randint(0,5) for facing, then d6(2) for hit location
-        d6_calls = []
-
-        class MockRng:
-            def __init__(self):
-                # Damage PSR: 3+4=7 (fail)
-                # Hit location roll: 4+3=7
-                self._d6_values = [3, 4, 4, 3]
-                self._d6_idx = 0
-                self._randint_values = [1]  # fall facing
-                self._randint_idx = 0
-            def randint(self, a, b):
-                if a == 1 and b == 6:
-                    val = self._d6_values[self._d6_idx]
-                    self._d6_idx += 1
-                    d6_calls.append(val)
-                    return val
-                val = self._randint_values[self._randint_idx % len(self._randint_values)]
-                self._randint_idx += 1
-                return val
-            def random(self):
-                return 0.5
-
-        game.rng = MockRng()
+        rng = ReplayRng([3, 4, 1, 4, 3])
+        game.rng = rng
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
         assert unit.prone is True
         # Should NOT have "water_landing" reason — fell from damage PSR
         assert result.get("psr_reason") is None or result["psr_reason"] != "water_landing"
-        # Only 4 d6 calls: 2 for damage PSR + 2 for hit location (no water PSR)
-        assert len(d6_calls) == 4
+        # Only 5 RNG calls: 2 for damage PSR + 1 facing + 2 for hit location (no water PSR)
+        assert rng.consumed == 5
 
     def test_jump_to_dry_hex_no_water_psr(self):
         """Jump to dry hex with water elsewhere on board -> no water PSR."""
