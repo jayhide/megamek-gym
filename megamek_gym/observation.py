@@ -27,7 +27,7 @@ BOARD_HEIGHT = 17
 BOARD_SIZE = BOARD_WIDTH * BOARD_HEIGHT if INCLUDE_BOARD_ELEVATION else 0
 UNIT_FEATURES = 60
 MAX_OPPONENTS = 2
-DEST_FEATURES = 9 # Multi-Discrete Mode
+DEST_FEATURES = 11 # Multi-Discrete Mode
 FACING_FEATURES = 3 * MAX_OPPONENTS  # per facing: (rl_range_quality + bearing_cos + bearing_sin) × MAX_OPPONENTS
 GLOBAL_FEATURES = 1  # rl_moves_first
 TACTICAL_FEATURES = 6  # hex_distance, rl_range_quality, enemy_range_quality, has_los, relative_elev, round
@@ -35,24 +35,39 @@ MOVE_FEATURE_NAMES = [
     "dest_x", "dest_y", "facing", "mp_used",
     "dist_to_enemy", "range_quality", "enemy_range_quality",
     "terrain_cover", "elevation_diff", "has_los",
+    "defensive_partial_cover", "offensive_partial_cover",
 ]
 MOVE_FEATURES = len(MOVE_FEATURE_NAMES)
 # OBS_SIZE: 1 RL unit + MAX_OPPONENTS enemy unit blocks + global + tactical
 OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 187
 
-# Multi-channel CNN board encoding (25 base channels over H×W grid)
+# Multi-channel CNN board encoding (29 base channels over H×W grid)
 # See channel layout documentation in _encode_board_channels().
 #
 # Channels 0-6: Static terrain (elevation, woods, rough, water, bridge, building, road)
 # Channels 7-8: RL unit (location, facing)
 # Channels 9-12: Enemy units (2 per enemy: location, facing)
 # Channels 13-15: Per-destination RL features (reachable, mp_used, terrain_cover)
-# Channels 16-19: Per-destination enemy_1 relative (distance, elev_adv, LOS, rq)
-# Channels 20-23: Per-destination enemy_2 relative
-# Channel 24: Best RL range quality across facings (vs closest enemy)
-# Channels 25-27: Jump channels (only when jump_mode="action")
-BOARD_CHANNELS = 25
+# Channels 16-21: Per-destination enemy_1 relative (distance, elev_adv, LOS, rq, def_cover, off_cover)
+# Channels 22-27: Per-destination enemy_2 relative
+# Channel 28: Best RL range quality across facings (vs closest enemy)
+# Channels 29-31: Jump channels (only when jump_mode="action")
+BOARD_CHANNELS = 29
 JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
+
+# Named channel offsets for per-enemy groups (6 channels each)
+_ENEMY_CH_STRIDE = 6  # channels per enemy in CNN encoding
+_ENEMY1_CH_BASE = 16  # first channel of enemy_1 group
+_ENEMY2_CH_BASE = _ENEMY1_CH_BASE + _ENEMY_CH_STRIDE  # first channel of enemy_2 group
+# Offsets within each enemy group:
+_ECH_DISTANCE = 0
+_ECH_ELEV_ADV = 1
+_ECH_LOS = 2
+_ECH_RANGE_QUALITY = 3
+_ECH_DEF_COVER = 4
+_ECH_OFF_COVER = 5
+_CH_BEST_RL_RQ = _ENEMY1_CH_BASE + MAX_OPPONENTS * _ENEMY_CH_STRIDE  # 28
+_CH_JUMP_BASE = _CH_BEST_RL_RQ + 1  # 29
 
 MAX_ARMOR_LOCATIONS = 8
 MAX_WEAPONS = 7
@@ -752,6 +767,14 @@ def _flatten_dest_features(
                 unit_facing=enemy_facing,
             ))
 
+            # Partial cover (both directions, vs closest enemy)
+            def_pc = legal_moves[any_move_idx].get("defensive_partial_cover_per_enemy")
+            if def_pc is not None and enemy_opp_index < len(def_pc):
+                buf[base + 9] = float(def_pc[enemy_opp_index])
+            off_pc = legal_moves[any_move_idx].get("offensive_partial_cover_per_enemy")
+            if off_pc is not None and enemy_opp_index < len(off_pc):
+                buf[base + 10] = float(off_pc[enemy_opp_index])
+
         # --- Per-facing features (6 facings × FACING_FEATURES) ---
         # FACING_FEATURES = 3 * MAX_OPPONENTS
         # Layout per facing: [opp0_rq, opp0_cos, opp0_sin, opp1_rq, opp1_cos, opp1_sin]
@@ -875,6 +898,14 @@ def _flatten_move_features(
             else:
                 buf[base + 9] = float(m.get("has_los", False))
 
+            # Partial cover (both directions, vs closest enemy)
+            def_pc = m.get("defensive_partial_cover_per_enemy")
+            if def_pc is not None and enemy_opp_index < len(def_pc):
+                buf[base + 10] = float(def_pc[enemy_opp_index])
+            off_pc = m.get("offensive_partial_cover_per_enemy")
+            if off_pc is not None and enemy_opp_index < len(off_pc):
+                buf[base + 11] = float(off_pc[enemy_opp_index])
+
 
 # ===========================================================================
 # Board channel (CNN) encoding
@@ -923,10 +954,11 @@ def _encode_per_dest_enemy_channels(
     board_width: int, board_height: int,
     opp_index: int = 0,
 ) -> None:
-    """Write 4 per-destination channels for one enemy: distance, elev_adv, LOS, rq.
+    """Write 6 per-destination channels for one enemy.
 
-    opp_index: creation-order index into opp_units, used to read per-enemy LOS
-    from move["has_los_per_enemy"][opp_index].
+    Channels: distance, elev_adv, LOS, rq, defensive_partial_cover, offensive_partial_cover.
+    opp_index: creation-order index into opp_units, used to read per-enemy LOS/cover
+    from move["has_los_per_enemy"][opp_index] etc.
     """
     ex = enemy.get("x", -1)
     ey = enemy.get("y", -1)
@@ -961,6 +993,14 @@ def _encode_per_dest_enemy_channels(
             unit_x=ex, unit_y=ey,
             unit_facing=enemy_facing,
         ))
+        # defensive partial cover: enemy shooting at this destination
+        def_pc = legal_moves[any_move_idx].get("defensive_partial_cover_per_enemy")
+        if def_pc is not None and opp_index < len(def_pc):
+            buf[offset + (ch_base + 4) * hw + idx] = float(def_pc[opp_index])
+        # offensive partial cover: RL shooting from this destination at enemy
+        off_pc = legal_moves[any_move_idx].get("offensive_partial_cover_per_enemy")
+        if off_pc is not None and opp_index < len(off_pc):
+            buf[offset + (ch_base + 5) * hw + idx] = float(off_pc[opp_index])
 
 
 def _encode_board_channels(
@@ -1000,22 +1040,26 @@ def _encode_board_channels(
       13: reachable mask
       14: mp_used / 20.0
       15: terrain cover / 2.0
-    Per-destination — enemy_1 relative (4 channels):
+    Per-destination — enemy_1 relative (6 channels):
       16: distance to enemy_1
       17: elevation advantage vs enemy_1
       18: has LOS to enemy_1
       19: enemy_1 range quality
-    Per-destination — enemy_2 relative (4 channels):
-      20: distance to enemy_2
-      21: elevation advantage vs enemy_2
-      22: has LOS to enemy_2
-      23: enemy_2 range quality
+      20: defensive partial cover from enemy_1 (enemy→dest, harder for them to hit RL)
+      21: offensive partial cover vs enemy_1 (dest→enemy, harder for RL to hit them)
+    Per-destination — enemy_2 relative (6 channels):
+      22: distance to enemy_2
+      23: elevation advantage vs enemy_2
+      24: has LOS to enemy_2
+      25: enemy_2 range quality
+      26: defensive partial cover from enemy_2
+      27: offensive partial cover vs enemy_2
     Per-destination — RL firing (1 channel):
-      24: best RL range quality (vs closest enemy, across facings)
+      28: best RL range quality (vs closest enemy, across facings)
     Jump channels (only when jump_mode="action", 3 channels):
-      25: jump reachable mask (1.0 at jump-reachable hexes)
-      26: jump MP used / 20.0
-      27: jump heat cost (max(3, dist) / 20.0)
+      29: jump reachable mask (1.0 at jump-reachable hexes)
+      30: jump MP used / 20.0
+      31: jump heat cost (max(3, dist) / 20.0)
     """
     if enemy_units is None:
         enemy_units = []
@@ -1073,7 +1117,7 @@ def _encode_board_channels(
 
     max_dim = board_width + board_height
 
-    # Ch 13-24: per-destination features
+    # Ch 13-28: per-destination features
     if legal_moves:
         destinations, _ = _group_moves_by_destination(legal_moves, walk_mp)
         hex_dests: dict[tuple[int, int], dict] = {}
@@ -1095,7 +1139,7 @@ def _encode_board_channels(
             if board_hexes:
                 buf[offset + 15 * hw + idx] = cover_value(board_hexes, dx, dy) / 2.0
 
-        # Per-dest enemy-relative channels (4 per enemy)
+        # Per-dest enemy-relative channels (6 per enemy)
         # enemy_units is in entity-ID order; map to creation-order index
         # via entity_id (opp_units[i].entity_id = i + 2)
         for i in range(MAX_OPPONENTS):
@@ -1103,7 +1147,7 @@ def _encode_board_channels(
                 opp_idx = enemy_units[i].get("id", i + 2) - 2
                 _encode_per_dest_enemy_channels(
                     buf, offset, hw,
-                    ch_base=16 + i * 4,
+                    ch_base=_ENEMY1_CH_BASE + i * _ENEMY_CH_STRIDE,
                     enemy=enemy_units[i],
                     hex_dests=hex_dests,
                     elev_map=elev_map,
@@ -1114,7 +1158,7 @@ def _encode_board_channels(
                     opp_index=opp_idx,
                 )
 
-        # Ch 24: best RL range quality (vs closest alive enemy, across facings)
+        # Best RL range quality (vs closest alive enemy, across facings)
         closest = _closest_alive_enemy(enemy_units, rl_unit)
         if closest is not None and rl_unit is not None:
             cex, cey = closest.get("x", -1), closest.get("y", -1)
@@ -1134,10 +1178,11 @@ def _encode_board_channels(
                         )
                         if rq > best_rq:
                             best_rq = rq
-                    buf[offset + 24 * hw + idx] = _norm_rq(best_rq)
+                    buf[offset + _CH_BEST_RL_RQ * hw + idx] = _norm_rq(best_rq)
 
-        # Ch 25-27: jump channels (only when jump_mode="action")
+        # Jump channels (only when jump_mode="action")
         if jump_mode == "action" and legal_moves:
+            jb = _CH_JUMP_BASE
             for m in legal_moves:
                 if not (m.get("is_jump") or m.get("jumping")):
                     continue
@@ -1147,15 +1192,15 @@ def _encode_board_channels(
                     continue
                 idx = dy * board_width + dx
                 mp = m.get("mp_used", 0)
-                # Ch 25: jump reachable (take first hit per hex)
-                if buf[offset + 25 * hw + idx] == 0.0:
-                    buf[offset + 25 * hw + idx] = 1.0
-                    buf[offset + 26 * hw + idx] = mp / 20.0
-                    buf[offset + 27 * hw + idx] = max(3, mp) / 20.0
-                elif mp < buf[offset + 26 * hw + idx] * 20.0:
+                # jump reachable (take first hit per hex)
+                if buf[offset + jb * hw + idx] == 0.0:
+                    buf[offset + jb * hw + idx] = 1.0
+                    buf[offset + (jb + 1) * hw + idx] = mp / 20.0
+                    buf[offset + (jb + 2) * hw + idx] = max(3, mp) / 20.0
+                elif mp < buf[offset + (jb + 1) * hw + idx] * 20.0:
                     # Keep lowest MP jump to this hex
-                    buf[offset + 26 * hw + idx] = mp / 20.0
-                    buf[offset + 27 * hw + idx] = max(3, mp) / 20.0
+                    buf[offset + (jb + 1) * hw + idx] = mp / 20.0
+                    buf[offset + (jb + 2) * hw + idx] = max(3, mp) / 20.0
 
 
 # ===========================================================================

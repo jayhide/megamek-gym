@@ -377,7 +377,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
                                    algorithm=self.move_algorithm,
                                    allow_sprint=self.allow_sprint)
 
-        # Add per-enemy and OR'd LOS info to moves
+        # Add per-enemy LOS and partial cover info to moves
         for m in rl_moves:
             dx, dy = m["dest_x"], m["dest_y"]
             per_enemy = [
@@ -387,6 +387,19 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             ]
             m["has_los"] = any(per_enemy)
             m["has_los_per_enemy"] = per_enemy
+            # Partial cover: asymmetric between two hexes
+            # Defensive: enemy→dest (harder for enemy to hit RL at dest)
+            m["defensive_partial_cover_per_enemy"] = [
+                self.los_table.has_partial_cover(o.x, o.y, dx, dy)
+                if (not o.destroyed and o.deployed) else False
+                for o in self.opp_units
+            ]
+            # Offensive: dest→enemy (harder for RL at dest to hit enemy)
+            m["offensive_partial_cover_per_enemy"] = [
+                self.los_table.has_partial_cover(dx, dy, o.x, o.y)
+                if (not o.destroyed and o.deployed) else False
+                for o in self.opp_units
+            ]
 
         # LOS from current position (per-enemy and OR'd)
         rl_x, rl_y = self.rl_unit.x, self.rl_unit.y

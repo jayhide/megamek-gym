@@ -15,6 +15,10 @@ from megamek_gym.observation import (
     OBS_SIZE,
     TACTICAL_FEATURES,
     UNIT_FEATURES,
+    _ENEMY1_CH_BASE,
+    _ENEMY2_CH_BASE,
+    _ENEMY_CH_STRIDE,
+    _ECH_LOS,
     _group_moves_by_destination,
     compute_obs_size,
     compute_obs_size_hierarchical,
@@ -342,7 +346,7 @@ class TestTacticalMoveFeatures:
     MAX_MOVES = 10
 
     def test_move_feature_count(self):
-        assert MOVE_FEATURES == 10
+        assert MOVE_FEATURES == 12
 
     def test_dist_to_enemy(self):
         """Distance from move destination to enemy position."""
@@ -1267,10 +1271,12 @@ def _make_1v2_obs(
 
 
 class TestMultiEnemyCNNLOS:
-    """Per-enemy LOS channels (16 and 20) must differ when enemies have different LOS."""
+    """Per-enemy LOS channels must differ when enemies have different LOS."""
 
     def test_per_enemy_los_channels_differ(self):
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        e1_los = _ENEMY1_CH_BASE + _ECH_LOS
+        e2_los = _ENEMY2_CH_BASE + _ECH_LOS
         obs = _make_1v2_obs(
             has_los_per_enemy_move0=[True, False],
             has_los_per_enemy_move1=[True, False],
@@ -1279,24 +1285,19 @@ class TestMultiEnemyCNNLOS:
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
 
         # Move 0 and 1 both go to (6,7); move 2 goes to (7,8)
-        # Enemy1 (id=2, at 10,7) → channels 16-19
-        # Enemy2 (id=3, at 1,1) → channels 20-23
-
         # At dest (6,7): enemy1 has LOS (True), enemy2 doesn't (False)
-        ch18_val = board[18, 7, 6]  # enemy1 LOS at (6,7)
-        ch22_val = board[22, 7, 6]  # enemy2 LOS at (6,7)
-        assert ch18_val == 1.0, f"Enemy1 should have LOS at (6,7), got {ch18_val}"
-        assert ch22_val == 0.0, f"Enemy2 should NOT have LOS at (6,7), got {ch22_val}"
+        assert board[e1_los, 7, 6] == 1.0, f"Enemy1 should have LOS at (6,7)"
+        assert board[e2_los, 7, 6] == 0.0, f"Enemy2 should NOT have LOS at (6,7)"
 
         # At dest (7,8): both have LOS
-        ch18_val = board[18, 8, 7]  # enemy1 LOS at (7,8)
-        ch22_val = board[22, 8, 7]  # enemy2 LOS at (7,8)
-        assert ch18_val == 1.0
-        assert ch22_val == 1.0
+        assert board[e1_los, 8, 7] == 1.0
+        assert board[e2_los, 8, 7] == 1.0
 
     def test_per_enemy_los_not_identical(self):
-        """Regression: channels 18 and 22 must NOT be identical when enemies differ."""
+        """Regression: per-enemy LOS channels must NOT be identical when enemies differ."""
         from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS
+        e1_los = _ENEMY1_CH_BASE + _ECH_LOS
+        e2_los = _ENEMY2_CH_BASE + _ECH_LOS
         obs = _make_1v2_obs(
             has_los_per_enemy_move0=[True, False],
             has_los_per_enemy_move1=[True, False],
@@ -1304,10 +1305,8 @@ class TestMultiEnemyCNNLOS:
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
 
-        ch18 = board[18]  # enemy1 LOS channel
-        ch22 = board[22]  # enemy2 LOS channel
         # They should differ because enemy1 has LOS but enemy2 doesn't at (6,7)
-        assert not np.array_equal(ch18, ch22), \
+        assert not np.array_equal(board[e1_los], board[e2_los]), \
             "Per-enemy LOS channels should NOT be identical when enemies have different LOS"
 
     def test_1v1_backward_compat(self):
@@ -1330,7 +1329,7 @@ class TestMultiEnemyCNNLOS:
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
         board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
         # Move 0 has has_los=True, dest (5,6)
-        assert board[18, 6, 5] == 1.0
+        assert board[_ENEMY1_CH_BASE + _ECH_LOS, 6, 5] == 1.0
 
 
 class TestMultiEnemyHierarchicalLOS:
