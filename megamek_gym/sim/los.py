@@ -749,6 +749,7 @@ class LosTable:
 
     def __init__(self, board: Board) -> None:
         self.board = board
+        self._terrain_generation = board._terrain_generation
         w, h = board.width, board.height
         size = w * h * w * h
         # Parallel flat arrays: LOS boolean + terrain modifier int + partial cover boolean

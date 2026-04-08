@@ -22,6 +22,7 @@ class Terrain(IntEnum):
     ROUGH = 4       # +1 MP to enter
     BUILDING = 5    # Enterable with type-dependent MP cost and PSR
     ROAD = 6        # Clear terrain for bipedal mechs (CNN awareness only)
+    RUBBLE = 7      # +1 MP to enter; created when buildings collapse
 
 
 class HexData(NamedTuple):
@@ -218,6 +219,8 @@ def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
             # MoveStep.java:2959-2983 — extra MP = building type value
             # Light=1, Medium=2, Heavy=3, Hardened=4
             cost += bldg_type
+        elif terrain_to == Terrain.RUBBLE:
+            cost += 1  # Java Terrain.java:424 — +1 MP for mechs in rubble
     # Bridge surface is like clear terrain — no extra terrain cost
     cost += abs(elev_to - elev_from)
     return cost
@@ -315,6 +318,9 @@ class Board:
             self._depth, self._bridge_cf, self._bridge_elev,
             self._bridge_exits, self._bldg_type,
         )
+        # Generation counter: incremented on any terrain mutation (collapse).
+        # Used by Game to detect when LOS table needs recomputation.
+        self._terrain_generation: int = 0
 
     @classmethod
     def from_embedded(cls, name: str = "Woodland") -> Board:
@@ -428,6 +434,7 @@ class Board:
         self._bridge_cf[x][y] = 0
         self._bridge_elev[x][y] = 0
         self._bridge_exits[x][y] = 0
+        self._terrain_generation += 1
         # Rebuild cost/elev_diff entries for this hex and its neighbors
         self._rebuild_cost_entries(x, y)
         for d in range(6):
@@ -452,7 +459,8 @@ class Board:
         self._bldg_elev[x][y] = 0
         self._bldg_type[x][y] = 0
         self._bldg_exits[x][y] = 0
-        self._terr[x][y] = int(Terrain.CLEAR)
+        self._terr[x][y] = int(Terrain.RUBBLE)
+        self._terrain_generation += 1
         self._rebuild_cost_entries(x, y)
         for d in range(6):
             nx, ny = self.neighbor_table[x][y][d]
@@ -496,6 +504,8 @@ class Board:
             return 2
         elif t == Terrain.ROUGH:
             return 1
+        elif t == Terrain.RUBBLE:
+            return 1
         elif t == Terrain.BUILDING:
             return self._bldg_type[x][y]  # Light=1..Hardened=4
         return 0
@@ -504,33 +514,68 @@ class Board:
         """Check if a ground mech can enter this hex."""
         return True  # All terrain types are passable (buildings since v2)
 
+    def snapshot(self) -> Board:
+        """Create a mutable copy of this board for per-game isolation.
+
+        Shares immutable data (neighbor_table, _hexes) but copies all mutable
+        arrays so that terrain mutations (building collapse) don't leak between
+        games.  Cost: ~0.08ms for a 16x17 board.
+        """
+        b = Board.__new__(Board)
+        b.width = self.width
+        b.height = self.height
+        b._hexes = self._hexes  # read-only reference data
+        b.neighbor_table = self.neighbor_table  # topology never changes
+        # Copy 10 mutable 2D arrays
+        b._elev = [col[:] for col in self._elev]
+        b._terr = [col[:] for col in self._terr]
+        b._depth = [col[:] for col in self._depth]
+        b._bridge_cf = [col[:] for col in self._bridge_cf]
+        b._bridge_elev = [col[:] for col in self._bridge_elev]
+        b._bridge_exits = [col[:] for col in self._bridge_exits]
+        b._bldg_cf = [col[:] for col in self._bldg_cf]
+        b._bldg_elev = [col[:] for col in self._bldg_elev]
+        b._bldg_type = [col[:] for col in self._bldg_type]
+        b._bldg_exits = [col[:] for col in self._bldg_exits]
+        # Copy 3D cost tables
+        b.mp_cost_table = [[row[:] for row in col] for col in self.mp_cost_table]
+        b.elev_diff_table = [[row[:] for row in col] for col in self.elev_diff_table]
+        b._terrain_generation = 0
+        return b
+
     def to_obs_hexes(self) -> list[dict]:
-        """Produce hex list matching Java's ObservationBuilder format."""
+        """Produce hex list matching Java's ObservationBuilder format.
+
+        Reads from mutable arrays (not _hexes) so that terrain changes
+        (building collapse → rubble) are reflected in observations.
+        """
         result = []
         for y in range(self.height):
             for x in range(self.width):
-                h = self.get(x, y)
+                t = self._terr[x][y]
                 terrain_str = ""
-                if h.terrain == Terrain.LIGHT_WOODS:
+                if t == Terrain.LIGHT_WOODS:
                     terrain_str = "Light Woods"
-                elif h.terrain == Terrain.HEAVY_WOODS:
+                elif t == Terrain.HEAVY_WOODS:
                     terrain_str = "Heavy Woods"
-                elif h.terrain == Terrain.WATER:
+                elif t == Terrain.WATER:
                     terrain_str = "Water"
-                elif h.terrain == Terrain.ROUGH:
+                elif t == Terrain.ROUGH:
                     terrain_str = "Rough"
-                elif h.terrain == Terrain.BUILDING:
+                elif t == Terrain.BUILDING:
                     terrain_str = "Building"
-                elif h.terrain == Terrain.ROAD:
+                elif t == Terrain.ROAD:
                     terrain_str = "Road"
+                elif t == Terrain.RUBBLE:
+                    terrain_str = "Rubble"
                 hex_dict: dict = {
                     "x": x,
                     "y": y,
-                    "elevation": h.elevation,
+                    "elevation": self._elev[x][y],
                     "terrain": terrain_str,
                 }
-                if h.depth > 0:
-                    hex_dict["depth"] = h.depth
+                if self._depth[x][y] > 0:
+                    hex_dict["depth"] = self._depth[x][y]
                 if self._bridge_cf[x][y] > 0:
                     hex_dict["bridge"] = True
                     hex_dict["bridge_cf"] = self._bridge_cf[x][y]

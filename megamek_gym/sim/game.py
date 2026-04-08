@@ -30,13 +30,16 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         board: Board | None = None,
         allow_sprint: bool = False,
     ) -> None:
-        self.board: Board = board if board is not None else BOARD
+        self._pristine_board: Board = board if board is not None else BOARD
+        self.board: Board = self._pristine_board.snapshot()
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
         self.move_algorithm = move_algorithm
         self.allow_sprint = allow_sprint
 
-        # LOS table (computed once, reused across resets)
+        # LOS table: computed once for the pristine board, reused across
+        # resets.  Recomputed on-demand if terrain changes (building collapse).
+        self._pristine_los_table: LosTable | None = None
         self._los_table: LosTable | None = None
 
         # Normalize opponent args to lists
@@ -93,8 +96,13 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
 
     @property
     def los_table(self) -> LosTable:
-        if self._los_table is None:
+        if (self._los_table is None
+                or self._los_table._terrain_generation
+                != self.board._terrain_generation):
             self._los_table = LosTable(self.board)
+            # Cache the first LOS table as the pristine one
+            if self._pristine_los_table is None:
+                self._pristine_los_table = self._los_table
         return self._los_table
 
     @property
@@ -115,6 +123,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         if seed is not None:
             self.rng = random.Random(seed)
+
+        # Fresh board snapshot each game so collapses don't leak between games
+        self.board = self._pristine_board.snapshot()
+        self._los_table = self._pristine_los_table
+        self._board_hexes = None
 
         self.rl_unit.reset_state()
         for opp in self.opp_units:

@@ -230,10 +230,10 @@ class TestResolveMovementPsrs:
         unit = game.rl_unit
         _reset_unit(unit)
         nx, ny = BOARD.neighbor_table[8][8][0]
-        orig_depth = BOARD._depth[nx][ny]
+        orig_depth = game.board._depth[nx][ny]
 
         try:
-            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
+            game.board._depth[nx][ny] = 1  # Force water PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -250,17 +250,17 @@ class TestResolveMovementPsrs:
             assert result["fall_hex"] == (nx, ny)
             assert "fall_damage" in result
         finally:
-            BOARD._depth[nx][ny] = orig_depth
+            game.board._depth[nx][ny] = orig_depth
 
     def test_psr_pass_no_fall(self, game):
         """PSR success on a risky path — move completes normally."""
         unit = game.rl_unit
         _reset_unit(unit)
         nx, ny = BOARD.neighbor_table[8][8][0]
-        orig_depth = BOARD._depth[nx][ny]
+        orig_depth = game.board._depth[nx][ny]
 
         try:
-            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
+            game.board._depth[nx][ny] = 1  # Force water PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -274,7 +274,7 @@ class TestResolveMovementPsrs:
             assert result is None
             assert unit.x == 8 and unit.y == 8
         finally:
-            BOARD._depth[nx][ny] = orig_depth
+            game.board._depth[nx][ny] = orig_depth
 
 
 class TestRecoveryAfterFall:
@@ -291,10 +291,10 @@ class TestRecoveryAfterFall:
         unit = game.rl_unit
         _reset_unit(unit)
         nx, ny = BOARD.neighbor_table[8][8][0]
-        orig_depth = BOARD._depth[nx][ny]
+        orig_depth = game.board._depth[nx][ny]
 
         try:
-            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
+            game.board._depth[nx][ny] = 1  # Force water PSR trigger
 
             move = {
                 "dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
@@ -310,17 +310,17 @@ class TestRecoveryAfterFall:
             assert result.get("stood_up") is True
             assert unit.prone is False
         finally:
-            BOARD._depth[nx][ny] = orig_depth
+            game.board._depth[nx][ny] = orig_depth
 
     def test_recovery_fails_insufficient_mp(self, game):
         """Hip-damaged unit with barely enough MP: stand but no walking."""
         unit = game.rl_unit
         _reset_unit(unit)
         nx, ny = BOARD.neighbor_table[8][8][0]
-        orig_depth = BOARD._depth[nx][ny]
+        orig_depth = game.board._depth[nx][ny]
 
         try:
-            BOARD._depth[nx][ny] = 1  # Force water PSR trigger
+            game.board._depth[nx][ny] = 1  # Force water PSR trigger
             unit.hip_hits[0] = True  # walk_mp = ceil(5/2) = 3
 
             move = {
@@ -339,7 +339,7 @@ class TestRecoveryAfterFall:
             assert result.get("stood_up") is True
             assert result["hexes_moved"] == 0
         finally:
-            BOARD._depth[nx][ny] = orig_depth
+            game.board._depth[nx][ny] = orig_depth
 
 
 class TestExecuteMoveWithFalls:
