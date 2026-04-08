@@ -628,67 +628,90 @@ def _ammo_explosion_damage(target: Unit, ammo_idx: int) -> int:
 
 def _apply_critical(target: Unit, loc: Location,
                     rng: random.Random) -> None:
-    """Apply a critical hit to a random piece of equipment in the location."""
-    # Find weapons in this location
-    weapon_indices = [i for i, w in enumerate(target.template.weapons)
-                      if w.location == loc and not target.weapon_destroyed[i]]
+    """Apply a critical hit to a random piece of equipment in the location.
 
-    # Find ammo bins in this location
-    ammo_indices = [i for i, a in enumerate(target.template.ammo)
-                    if a.location == loc and target.ammo_remaining[i] > 0]
+    Builds a weighted pool matching Java's numbered critical slot table.
+    Each item appears once per crit slot it occupies, so multi-slot equipment
+    (e.g. AC/20 = 10 slots) is proportionally more likely to be hit.
+    """
+    pool: list[tuple[str, object]] = []
 
-    # System crits (gyro in CT, engine in CT/RT/LT, actuators in legs/arms,
-    # cockpit/sensors/life_support in HD, heat sinks in torsos)
-    system_options: list[str] = []
+    # --- Weapons: weighted by slots ---
+    for i, w in enumerate(target.template.weapons):
+        if w.location == loc and not target.weapon_destroyed[i]:
+            pool += [("weapon", i)] * w.slots
+
+    # --- Ammo bins: 1 slot each ---
+    for i, a in enumerate(target.template.ammo):
+        if a.location == loc and target.ammo_remaining[i] > 0:
+            pool.append(("ammo", i))
+
+    # --- System crits: weighted by slot count from Java's slot table ---
     if loc == Location.HD:
-        system_options.extend(["cockpit", "sensors", "life_support"])
+        # Standard cockpit: LS=2, Sensors=2, Cockpit=1
+        # Small cockpit (cockpit_modifier=1): LS=1, Sensors=2, Cockpit=1
+        small = target.template.cockpit_modifier > 0
+        ls_slots = 1 if small else 2
+        # Each slot is individually hittable; reduce by hits taken
+        ls_remaining = max(0, ls_slots - target.life_support_hits)
+        sensor_remaining = max(0, 2 - target.sensor_hits)
+        pool += [("system", "life_support")] * ls_remaining
+        pool += [("system", "sensors")] * sensor_remaining
+        if not target.destroyed:  # cockpit hit = instant death
+            pool.append(("system", "cockpit"))
     elif loc == Location.CT:
-        system_options.extend(["gyro", "engine"])
+        # Standard gyro: 4 slots; each hit marks one slot unhittable
+        gyro_remaining = max(0, 4 - target.gyro_hits)
+        pool += [("system", "gyro")] * gyro_remaining
+        # Standard engine in CT: 6 slots
+        if target.engine_hits < 3:
+            pool += [("system", "engine")] * 6
     elif loc in (Location.RT, Location.LT):
-        system_options.append("engine")
+        # Side torso engine slots (0 for standard, 2 for light, 3 for XL)
+        if target.template.engine_side_slots > 0 and target.engine_hits < 3:
+            pool += [("system", "engine")] * target.template.engine_side_slots
     elif loc in (Location.RL, Location.LL):
         leg_idx = 0 if loc == Location.RL else 1
+        # Each leg actuator is a separate 1-slot entry
         if not target.hip_hits[leg_idx]:
-            system_options.append("hip")
-        if target.leg_actuator_hits[leg_idx] < 3:
-            system_options.append("leg_actuator")
+            pool.append(("system", "hip"))
+        if not target.upper_leg_destroyed[leg_idx]:
+            pool.append(("system", "upper_leg"))
+        if not target.lower_leg_destroyed[leg_idx]:
+            pool.append(("system", "lower_leg"))
+        if not target.foot_destroyed[leg_idx]:
+            pool.append(("system", "foot"))
     elif loc in (Location.RA, Location.LA):
         arm_idx = 0 if loc == Location.RA else 1
         if not target.shoulder_destroyed[arm_idx]:
-            system_options.append("shoulder")
+            pool.append(("system", "shoulder"))
         if not target.upper_arm_destroyed[arm_idx]:
-            system_options.append("upper_arm")
-        # Only offer lower_arm as crit target if the actuator is present
+            pool.append(("system", "upper_arm"))
         has_lower = target.template.has_lower_arm[arm_idx]
         if has_lower and not target.lower_arm_destroyed[arm_idx]:
-            system_options.append("lower_arm")
+            pool.append(("system", "lower_arm"))
+        if target.template.has_hand[arm_idx] and not target.hand_destroyed[arm_idx]:
+            pool.append(("system", "hand"))
 
-    # Heat sinks as crit targets in torso locations
-    # (10 sinks are integral to the engine and not separately destroyable)
-    extra_sinks = target.template.heat_sinks - 10
-    if (loc in (Location.CT, Location.RT, Location.LT)
-            and extra_sinks > 0
-            and target.heat_sinks_destroyed < extra_sinks):
-        system_options.append("heat_sink")
+    # --- Heat sinks: per-location crit slots from template ---
+    hs_remaining = target.heat_sink_slots_remaining.get(loc, 0)
+    if hs_remaining > 0:
+        pool += [("system", "heat_sink")] * hs_remaining
 
-    # Equipment crit targets in this location (AMS, Retractable Blade, etc.)
-    equipment_indices = []
+    # --- Jump jets: per-location crit slots from template ---
+    jj_remaining = target.jump_jets_remaining.get(loc, 0)
+    if jj_remaining > 0:
+        pool += [("system", "jump_jet")] * jj_remaining
+
+    # --- Equipment (AMS, Retractable Blade, CASE, C3i, etc.) ---
     for i, eq in enumerate(target.template.equipment):
         if eq.location == loc and not target.equipment_destroyed[i]:
-            equipment_indices.append(i)
+            pool += [("equipment", i)] * eq.slots
 
-    all_options = (
-        [("weapon", i) for i in weapon_indices]
-        + [("ammo", i) for i in ammo_indices]
-        + [("system", s) for s in system_options]
-        + [("equipment", i) for i in equipment_indices
-           for _ in range(target.template.equipment[i].slots)]
-    )
-
-    if not all_options:
+    if not pool:
         return
 
-    choice = rng.choice(all_options)
+    choice = rng.choice(pool)
     crit_type, crit_idx = choice
 
     if crit_type == "weapon":
@@ -725,25 +748,23 @@ def _apply_critical(target: Unit, loc: Location,
             leg_idx = 0 if loc == Location.RL else 1
             target.hip_hits[leg_idx] = True
             target.pending_psrs.append(("hip actuator hit", 2))
-        elif crit_idx == "leg_actuator":
+        elif crit_idx == "upper_leg":
             leg_idx = 0 if loc == Location.RL else 1
-            # Pick a specific undestroyed actuator (upper_leg, lower_leg, foot)
-            available = []
-            if not target.upper_leg_destroyed[leg_idx]:
-                available.append("upper_leg")
-            if not target.lower_leg_destroyed[leg_idx]:
-                available.append("lower_leg")
-            if not target.foot_destroyed[leg_idx]:
-                available.append("foot")
-            if available:
-                picked = rng.choice(available)
-                if picked == "upper_leg":
-                    target.upper_leg_destroyed[leg_idx] = True
-                elif picked == "lower_leg":
-                    target.lower_leg_destroyed[leg_idx] = True
-                elif picked == "foot":
-                    target.foot_destroyed[leg_idx] = True
-            target.leg_actuator_hits[leg_idx] = min(3, target.leg_actuator_hits[leg_idx] + 1)
+            target.upper_leg_destroyed[leg_idx] = True
+            target.leg_actuator_hits[leg_idx] = min(
+                3, target.leg_actuator_hits[leg_idx] + 1)
+            target.pending_psrs.append(("leg actuator hit", 1))
+        elif crit_idx == "lower_leg":
+            leg_idx = 0 if loc == Location.RL else 1
+            target.lower_leg_destroyed[leg_idx] = True
+            target.leg_actuator_hits[leg_idx] = min(
+                3, target.leg_actuator_hits[leg_idx] + 1)
+            target.pending_psrs.append(("leg actuator hit", 1))
+        elif crit_idx == "foot":
+            leg_idx = 0 if loc == Location.RL else 1
+            target.foot_destroyed[leg_idx] = True
+            target.leg_actuator_hits[leg_idx] = min(
+                3, target.leg_actuator_hits[leg_idx] + 1)
             target.pending_psrs.append(("leg actuator hit", 1))
         elif crit_idx == "shoulder":
             arm_idx = 0 if loc == Location.RA else 1
@@ -754,6 +775,9 @@ def _apply_critical(target: Unit, loc: Location,
         elif crit_idx == "lower_arm":
             arm_idx = 0 if loc == Location.RA else 1
             target.lower_arm_destroyed[arm_idx] = True
+        elif crit_idx == "hand":
+            arm_idx = 0 if loc == Location.RA else 1
+            target.hand_destroyed[arm_idx] = True
         elif crit_idx == "cockpit":
             target.destroyed = True  # Pilot killed
         elif crit_idx == "sensors":
@@ -761,7 +785,14 @@ def _apply_critical(target: Unit, loc: Location,
         elif crit_idx == "life_support":
             target.life_support_hits += 1
         elif crit_idx == "heat_sink":
+            # Destroy one heat sink; reduce per-location remaining slots
+            dhs = target.template.dhs_slots
+            target.heat_sink_slots_remaining[loc] = max(
+                0, target.heat_sink_slots_remaining.get(loc, 0) - dhs)
             target.heat_sinks_destroyed += 1
+        elif crit_idx == "jump_jet":
+            target.jump_jets_remaining[loc] = max(
+                0, target.jump_jets_remaining.get(loc, 0) - 1)
     elif crit_type == "equipment":
         target.equipment_destroyed[crit_idx] = True
         eq_name = target.template.equipment[crit_idx].name

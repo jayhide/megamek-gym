@@ -50,6 +50,7 @@ class WeaponData(NamedTuple):
     damage_short: int = 0
     damage_medium: int = 0
     damage_long: int = 0
+    slots: int = 1    # Number of critical slots occupied
 
 
 def weapon_damage_at_range(w: WeaponData, distance: int) -> int:
@@ -104,6 +105,16 @@ class UnitTemplate(NamedTuple):
     equipment: list[EquipmentData] = []
     # Heat sinks mounted in leg locations (for water cooling bonus)
     leg_heat_sinks: int = 0
+    # Crit slot layout: engine side torso slots (0=standard, 2=light, 3=XL)
+    engine_side_slots: int = 0
+    # Hand actuators per arm: (RA, LA).  Needed as crit absorbers.
+    has_hand: tuple[bool, bool] = (True, True)
+    # Extra heat sink crit slots per location (from MTF data)
+    heat_sink_slots: dict[Location, int] = {}
+    # Crit slots per extra heat sink (1=single, 3=IS double)
+    dhs_slots: int = 1
+    # Jump jet crit slots per location (from MTF data)
+    jump_jet_locations: dict[Location, int] = {}
 
 
 # Trebuchet TBT-5S template
@@ -133,13 +144,15 @@ TBT_5S = UnitTemplate(
         WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
         WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
         WeaponData("Medium Laser", Location.LA, 5, 3, 0, 3, 6, 9, False, 0),
-        WeaponData("SRM 6", Location.LA, 2, 4, 0, 3, 6, 9, True, 6),
-        WeaponData("SRM 6", Location.RT, 2, 4, 0, 3, 6, 9, True, 6),
+        WeaponData("SRM 6", Location.LA, 2, 4, 0, 3, 6, 9, True, 6, slots=2),
+        WeaponData("SRM 6", Location.RT, 2, 4, 0, 3, 6, 9, True, 6, slots=2),
     ],
     ammo=[
         AmmoBin("SRM 6", Location.LT, 15),
         AmmoBin("SRM 6", Location.RT, 15),
     ],
+    has_hand=(False, True),
+    heat_sink_slots={Location.RT: 2, Location.LT: 2, Location.RL: 2, Location.LL: 2},
 )
 
 # Preta C-PRT-O Invictus (Prime) template
@@ -169,9 +182,9 @@ PRETA_INVICTUS = UnitTemplate(
     weapons=[
         # Snub-Nose PPC: variable damage 10/8/5 by range bracket
         WeaponData("Snub-Nose PPC", Location.RA, 10, 10, 0, 9, 13, 15, False, 0,
-                   damage_short=10, damage_medium=8, damage_long=5),
+                   damage_short=10, damage_medium=8, damage_long=5, slots=2),
         # Light PPC: 5 damage, min range 3
-        WeaponData("Light PPC", Location.HD, 5, 5, 3, 6, 12, 18, False, 0),
+        WeaponData("Light PPC", Location.HD, 5, 5, 3, 6, 12, 18, False, 0, slots=2),
     ],
     ammo=[
         AmmoBin("AMS", Location.LT, 12),
@@ -186,6 +199,10 @@ PRETA_INVICTUS = UnitTemplate(
         EquipmentData("CASE", Location.LT, 1),
         EquipmentData("C3i", Location.CT, 2),
     ],
+    engine_side_slots=2,
+    has_hand=(False, True),
+    heat_sink_slots={Location.RT: 3},
+    dhs_slots=3,
 )
 
 # Hunchback HBK-4G template
@@ -213,7 +230,7 @@ HBK_4G = UnitTemplate(
         Location.LL: (20, 0, 12),
     },
     weapons=[
-        WeaponData("AC/20", Location.RT, 20, 7, 0, 3, 6, 9, False, 0),
+        WeaponData("AC/20", Location.RT, 20, 7, 0, 3, 6, 9, False, 0, slots=10),
         WeaponData("Medium Laser", Location.LA, 5, 3, 0, 3, 6, 9, False, 0),
         WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
         WeaponData("Small Laser", Location.HD, 3, 1, 0, 1, 2, 3, False, 0),
@@ -223,6 +240,7 @@ HBK_4G = UnitTemplate(
         AmmoBin("AC/20", Location.LT, 5),
     ],
     leg_heat_sinks=4,
+    heat_sink_slots={Location.CT: 1, Location.RL: 2, Location.LL: 2},
 )
 
 # Locust LCT-1V template
@@ -259,6 +277,8 @@ LCT_1V = UnitTemplate(
     ],
     has_lower_arm=(False, False),  # no_arms quirk
     leg_heat_sinks=4,
+    has_hand=(False, False),
+    heat_sink_slots={Location.RL: 2, Location.LL: 2},
 )
 
 # Jenner JR7-D template
@@ -294,6 +314,9 @@ JR7_D = UnitTemplate(
     ],
     ammo=[AmmoBin("SRM 4", Location.RT, 25)],
     has_lower_arm=(False, False),  # no_arms quirk (no lower arm actuators)
+    has_hand=(False, False),
+    heat_sink_slots={Location.HD: 1},
+    jump_jet_locations={Location.LT: 2, Location.RT: 2, Location.CT: 1},
 )
 
 UNIT_TEMPLATES = {
@@ -483,6 +506,9 @@ class Unit:
     upper_arm_destroyed: list = field(default_factory=lambda: [False, False])
     lower_arm_destroyed: list = field(default_factory=lambda: [False, False])
 
+    # Hand actuator damage (index 0=RA, 1=LA) — no mechanical effect, crit absorber
+    hand_destroyed: list = field(default_factory=lambda: [False, False])
+
     # Head system damage
     sensor_hits: int = 0
     life_support_hits: int = 0
@@ -492,6 +518,12 @@ class Unit:
 
     # Equipment destroyed (parallel to template.equipment)
     equipment_destroyed: list[bool] = field(default_factory=list)
+
+    # Per-location heat sink crit slots remaining (initialized from template)
+    heat_sink_slots_remaining: dict = field(default_factory=dict)
+
+    # Per-location jump jet crit slots remaining (initialized from template)
+    jump_jets_remaining: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.armor:
@@ -528,10 +560,13 @@ class Unit:
         self.shoulder_destroyed = [False, False]
         self.upper_arm_destroyed = [False, False]
         self.lower_arm_destroyed = [False, False]
+        self.hand_destroyed = [False, False]
         self.sensor_hits = 0
         self.life_support_hits = 0
         self.ams_destroyed = False
         self.equipment_destroyed = [False] * len(t.equipment)
+        self.heat_sink_slots_remaining = dict(t.heat_sink_slots)
+        self.jump_jets_remaining = dict(t.jump_jet_locations)
 
     def deploy(self, x: int, y: int, facing: int) -> None:
         self.x = x
@@ -603,18 +638,21 @@ class Unit:
 
     @property
     def jump_mp(self) -> int:
-        """Current jump MP (reduced by leg destruction only).
+        """Current jump MP (reduced by JJ destruction and leg destruction).
 
         Matches Java Entity.getJumpMP(): jump MP is NOT reduced by heat
         (unlike walk MP). Leg destruction sets jump MP to 0 (can't land
-        without legs).
+        without legs). Each destroyed jump jet reduces MP by 1.
         """
         if self.template.jump_mp == 0:
             return 0
         for loc in (Location.RL, Location.LL):
             if self.loc_destroyed[loc]:
                 return 0
-        return self.template.jump_mp
+        total_jj = sum(self.template.jump_jet_locations.values())
+        remaining_jj = sum(self.jump_jets_remaining.values())
+        destroyed_jj = total_jj - remaining_jj
+        return max(0, self.template.jump_mp - destroyed_jj)
 
     @property
     def effective_heat_sinks(self) -> int:
