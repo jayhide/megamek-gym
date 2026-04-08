@@ -12,32 +12,14 @@ from concurrent.futures import ProcessPoolExecutor
 import pytest
 
 from megamek_gym.sim.board import BOARD
-from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
+from megamek_gym.sim.firing import (
+    apply_damage, d6, roll_hit_location,
+    _check_critical, _apply_critical,
+)
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import Location, UNIT_TEMPLATES, Unit
-
-
-class MockRng:
-    """RNG returning predetermined values for deterministic testing.
-
-    Values are consumed in order by randint() and choice() calls.
-    Wraps around via modulo if more calls are made than values provided.
-    """
-
-    def __init__(self, values):
-        self._values = list(values)
-        self._idx = 0
-
-    def randint(self, a, b):
-        val = self._values[self._idx % len(self._values)]
-        self._idx += 1
-        return val
-
-    def choice(self, seq):
-        idx = self._values[self._idx % len(self._values)] % len(seq)
-        self._idx += 1
-        return seq[idx]
 
 
 @pytest.fixture
@@ -121,22 +103,22 @@ class TestRollPsr:
         """PSR can both pass and fail depending on the roll."""
         unit = game.rl_unit
         # Trebuchet piloting = 5, TN = 5. Roll >= 5 passes.
-        game.rng = MockRng([3, 3])  # roll = 6 >= 5 → pass
+        game.rng = ReplayRng([3, 3])  # roll = 6 >= 5 → pass
         assert game._roll_psr(unit) is True
 
-        game.rng = MockRng([1, 1])  # roll = 2 < 5 → fail
+        game.rng = ReplayRng([1, 1])  # roll = 2 < 5 → fail
         assert game._roll_psr(unit) is False
 
     def test_psr_harder_with_gyro_damage(self, game):
         """Gyro damage raises the TN, making rolls that previously passed now fail."""
         unit = game.rl_unit
         # TN without gyro = 5. Roll of exactly 5 passes.
-        game.rng = MockRng([2, 3])  # roll = 5 >= 5 → pass
+        game.rng = ReplayRng([2, 3])  # roll = 5 >= 5 → pass
         assert game._roll_psr(unit) is True
 
         # TN with gyro_hits=1 = 6. Same roll of 5 now fails.
         unit.gyro_hits = 1
-        game.rng = MockRng([2, 3])  # roll = 5 < 6 → fail
+        game.rng = ReplayRng([2, 3])  # roll = 5 < 6 → fail
         assert game._roll_psr(unit) is False
 
 
@@ -159,13 +141,13 @@ class TestApplyFall:
         """_apply_fall uses rng.randint(0,5) for facing."""
         unit = game.rl_unit
         # First call: facing=0, then hit_loc d6s, damage absorbed by armor
-        game.rng = MockRng([0, 3, 4])
+        game.rng = ReplayRng([0, 3, 4])
         _reset_unit(unit)
         game._apply_fall(unit, 5, 5, 0, 0)
         assert unit.facing == 0
 
         # Second call: facing=4
-        game.rng = MockRng([4, 3, 4])
+        game.rng = ReplayRng([4, 3, 4])
         _reset_unit(unit)
         game._apply_fall(unit, 5, 5, 0, 0)
         assert unit.facing == 4
@@ -242,8 +224,9 @@ class TestResolveMovementPsrs:
             }
 
             # RNG: PSR roll [1,1]=2 < TN 4 (piloting 5 + water depth 1 modifier -1) → fail,
-            # facing=3, hit_loc [3,4]=7→CT
-            game.rng = MockRng([1, 1, 3, 3, 4])
+            # facing=3, hit_loc [3,4]=7→CT (5 dmg absorbed by armor),
+            # stand-up PSR [1,1]=2 < 5 → fail (stays prone)
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert unit.prone or unit.destroyed or result.get("stood_up")
@@ -269,7 +252,7 @@ class TestResolveMovementPsrs:
             }
 
             # RNG: PSR roll [3,3]=6 >= TN 4 → pass
-            game.rng = MockRng([3, 3])
+            game.rng = ReplayRng([3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is None
             assert unit.x == 8 and unit.y == 8
@@ -304,7 +287,7 @@ class TestRecoveryAfterFall:
 
             # RNG: movement PSR fail [1,1]=2 < TN 4, fall facing=3,
             # hit_loc [3,4]=7→CT (5 dmg absorbed), stand-up PSR pass [3,3]=6>=5
-            game.rng = MockRng([1, 1, 3, 3, 4, 3, 3])
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
@@ -333,7 +316,7 @@ class TestRecoveryAfterFall:
             # hit_loc [3,4]=7→CT (5 dmg absorbed),
             # stand-up PSR pass [4,4]=8 >= TN 7 (hip adds +2)
             # remaining_mp = 3 - 1(fall) - 2(stand) = 0, no walking
-            game.rng = MockRng([1, 1, 3, 3, 4, 4, 4])
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 4, 4])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
@@ -411,7 +394,7 @@ class TestDamagePsr:
         unit.pending_psrs = [("20 damage", 1)]  # mod=1, TN = 5+1 = 6
 
         # RNG: PSR roll [1,1]=2 < TN 6 → fail, facing=3, hit_loc [3,4]=7→CT
-        game.rng = MockRng([1, 1, 3, 3, 4])
+        game.rng = ReplayRng([1, 1, 3, 3, 4])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -427,14 +410,14 @@ class TestDamagePsr:
         unit = game.rl_unit
         # mod=1: TN = 5+1 = 6. Roll of 6 passes.
         unit.pending_psrs = [("20 damage", 1)]
-        game.rng = MockRng([3, 3])  # roll = 6 >= 6 → pass
+        game.rng = ReplayRng([3, 3])  # roll = 6 >= 6 → pass
         game._resolve_pending_psrs(unit)
         assert unit.prone is False
 
         # mod=2: TN = 5+2 = 7. Same roll of 6 now fails.
         _reset_unit(unit)
         unit.pending_psrs = [("40 damage", 2)]
-        game.rng = MockRng([3, 3, 3, 3, 4])  # roll=6 < 7 → fail, then fall RNG
+        game.rng = ReplayRng([3, 3, 3, 3, 4])  # roll=6 < 7 → fail, then fall RNG
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -465,7 +448,7 @@ class TestDamagePsr:
         )
 
         # RNG: PSR fail [1,1]=2<6, facing=3, hit_loc [3,4]=7→CT
-        game.rng = MockRng([1, 1, 3, 3, 4])
+        game.rng = ReplayRng([1, 1, 3, 3, 4])
         falls = game._resolve_pending_psrs(unit)
 
         assert len(falls) == 1
@@ -563,7 +546,7 @@ class TestActuatorPsr:
         unit.hip_hits[0] = True
         unit.pending_psrs = [("hip actuator hit", 2)]
         # TN = 5 + 2(mod) + 2(hip) = 9. Roll [1,1]=2 < 9 → fail
-        game.rng = MockRng([1, 1, 3, 3, 4])
+        game.rng = ReplayRng([1, 1, 3, 3, 4])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -572,7 +555,7 @@ class TestActuatorPsr:
         unit = game.rl_unit
         unit.pending_psrs = [("leg actuator hit", 1)]
         # TN = 5 + 1(mod) = 6. Roll [1,1]=2 < 6 → fail
-        game.rng = MockRng([1, 1, 3, 3, 4])
+        game.rng = ReplayRng([1, 1, 3, 3, 4])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -588,8 +571,8 @@ class TestLocationDestruction:
         unit.armor[Location.RL][2] = 1  # internal
         unit.pending_psrs = []
 
-        # MockRng: crit roll <= 7 (no crits), then fall facing + hit loc
-        game.rng = MockRng([3, 4, 3, 3, 4])
+        # ReplayRng: crit roll <= 7 (no crits), then fall facing + hit loc
+        game.rng = ReplayRng([3, 4, 3, 3, 4])
         apply_damage(unit, Location.RL, 1, rng=game.rng)
 
         assert unit.loc_destroyed[Location.RL] is True
@@ -605,8 +588,8 @@ class TestLocationDestruction:
         unit.armor[Location.RT][0] = 0
         unit.armor[Location.RT][2] = 1
 
-        # MockRng: crit roll <= 7 (no crits) for RT and RA destruction
-        game.rng = MockRng([3, 4] * 10)
+        # ReplayRng: crit roll <= 7 (no crits) for RT and RA destruction
+        game.rng = ReplayRng([3, 4] * 10)
         apply_damage(unit, Location.RT, 1, rng=game.rng)
 
         assert unit.loc_destroyed[Location.RT] is True
@@ -618,7 +601,7 @@ class TestLocationDestruction:
         unit.armor[Location.CT][0] = 0
         unit.armor[Location.CT][2] = 1
 
-        game.rng = MockRng([3, 4] * 10)
+        game.rng = ReplayRng([3, 4] * 10)
         apply_damage(unit, Location.CT, 1, rng=game.rng)
 
         assert unit.loc_destroyed[Location.CT] is True
@@ -631,7 +614,7 @@ class TestLocationDestruction:
             unit.armor[leg][0] = 0
             unit.armor[leg][2] = 1
 
-        game.rng = MockRng([3, 4] * 20)
+        game.rng = ReplayRng([3, 4] * 20)
         apply_damage(unit, Location.RL, 1, rng=game.rng)
         apply_damage(unit, Location.LL, 1, rng=game.rng)
 
@@ -654,7 +637,7 @@ class TestGyroDestroyedPsrFailure:
         unit.pending_psrs = [("20 damage", 1)]
 
         # Roll [3,4]=7 < TN 8 → fail. Then fall facing + hit loc.
-        game.rng = MockRng([3, 4, 3, 3, 4])
+        game.rng = ReplayRng([3, 4, 3, 3, 4])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -669,7 +652,7 @@ class TestGyroDestroyedPsrFailure:
         unit.pending_psrs = [("hip actuator hit", 2)]
 
         # Roll [6,6]=12 >= 11 would barely pass, but [5,5]=10 < 11 fails
-        game.rng = MockRng([5, 5, 3, 3, 4])
+        game.rng = ReplayRng([5, 5, 3, 3, 4])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -683,7 +666,7 @@ class TestGyroDestroyedPsrFailure:
         unit.pending_psrs = [("leg actuator hit", 1)]
 
         # Roll [3,4]=7 < TN 8 → fail
-        game.rng = MockRng([3, 4, 3, 3, 4])
+        game.rng = ReplayRng([3, 4, 3, 3, 4])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -702,7 +685,7 @@ class TestCascadingFalls:
         ]
         # RNG: only _apply_fall calls needed (no PSR roll for auto-fail)
         # facing=3, hit_loc [3,4]=7→CT
-        game.rng = MockRng([3, 3, 4])
+        game.rng = ReplayRng([3, 3, 4])
         falls = game._resolve_pending_psrs(unit)
 
         assert unit.prone is True
@@ -749,6 +732,408 @@ class TestCascadingFalls:
 
         # Just verify no crash — the damage PSR mechanism was exercised
         assert True
+
+
+def _build_crit_pool(target, loc):
+    """Build the weighted crit pool for a location, matching _apply_critical."""
+    pool = []
+    for i, w in enumerate(target.template.weapons):
+        if w.location == loc and not target.weapon_destroyed[i]:
+            pool += [("weapon", i)] * w.slots
+    for i, a in enumerate(target.template.ammo):
+        if a.location == loc and target.ammo_remaining[i] > 0:
+            pool.append(("ammo", i))
+    if loc == Location.HD:
+        small = target.template.cockpit_modifier > 0
+        ls_slots = 1 if small else 2
+        ls_remaining = max(0, ls_slots - target.life_support_hits)
+        sensor_remaining = max(0, 2 - target.sensor_hits)
+        pool += [("system", "life_support")] * ls_remaining
+        pool += [("system", "sensors")] * sensor_remaining
+        if not target.destroyed:
+            pool.append(("system", "cockpit"))
+    elif loc == Location.CT:
+        gyro_remaining = max(0, 4 - target.gyro_hits)
+        pool += [("system", "gyro")] * gyro_remaining
+        if target.engine_hits < 3:
+            pool += [("system", "engine")] * 6
+    elif loc in (Location.RT, Location.LT):
+        if target.template.engine_side_slots > 0 and target.engine_hits < 3:
+            pool += [("system", "engine")] * target.template.engine_side_slots
+    elif loc in (Location.RL, Location.LL):
+        leg_idx = 0 if loc == Location.RL else 1
+        if not target.hip_hits[leg_idx]:
+            pool.append(("system", "hip"))
+        if not target.upper_leg_destroyed[leg_idx]:
+            pool.append(("system", "upper_leg"))
+        if not target.lower_leg_destroyed[leg_idx]:
+            pool.append(("system", "lower_leg"))
+        if not target.foot_destroyed[leg_idx]:
+            pool.append(("system", "foot"))
+    elif loc in (Location.RA, Location.LA):
+        arm_idx = 0 if loc == Location.RA else 1
+        if not target.shoulder_destroyed[arm_idx]:
+            pool.append(("system", "shoulder"))
+        if not target.upper_arm_destroyed[arm_idx]:
+            pool.append(("system", "upper_arm"))
+        has_lower = target.template.has_lower_arm[arm_idx]
+        if has_lower and not target.lower_arm_destroyed[arm_idx]:
+            pool.append(("system", "lower_arm"))
+        if target.template.has_hand[arm_idx] and not target.hand_destroyed[arm_idx]:
+            pool.append(("system", "hand"))
+    hs_remaining = target.heat_sink_slots_remaining.get(loc, 0)
+    if hs_remaining > 0:
+        pool += [("system", "heat_sink")] * hs_remaining
+    jj_remaining = target.jump_jets_remaining.get(loc, 0)
+    if jj_remaining > 0:
+        pool += [("system", "jump_jet")] * jj_remaining
+    for i, eq in enumerate(target.template.equipment):
+        if eq.location == loc and not target.equipment_destroyed[i]:
+            pool += [("equipment", i)] * eq.slots
+    return pool
+
+
+def _pool_index_of(pool, crit_type, crit_idx):
+    """Find the first index of (crit_type, crit_idx) in pool."""
+    for i, entry in enumerate(pool):
+        if entry == (crit_type, crit_idx):
+            return i
+    raise ValueError(f"({crit_type}, {crit_idx}) not found in pool")
+
+
+class TestCritRolls:
+    """Test crit roll table via _check_critical with scripted RNG."""
+
+    def test_crit_roll_7_no_crits(self):
+        """Roll ≤7 produces no crits."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        # Snapshot state before
+        gyro_before = u.gyro_hits
+        engine_before = u.engine_hits
+        rng = ReplayRng([3, 4])  # 3+4=7 → no crits
+        _check_critical(u, Location.CT, rng)
+        assert u.gyro_hits == gyro_before
+        assert u.engine_hits == engine_before
+        assert rng.remaining == 0
+
+    def test_crit_roll_8_one_crit(self):
+        """Roll 8 produces exactly 1 crit."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        gyro_idx = _pool_index_of(pool, "system", "gyro")
+        # Roll [3,5]=8 → 1 crit, choice hits gyro
+        rng = ReplayRng([3, 5, gyro_idx])
+        _check_critical(u, Location.CT, rng)
+        assert u.gyro_hits == 1
+        assert rng.remaining == 0
+
+    def test_crit_roll_10_two_crits(self):
+        """Roll 10 produces exactly 2 crits."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        gyro_idx = _pool_index_of(pool, "system", "gyro")
+        engine_idx = _pool_index_of(pool, "system", "engine")
+        # Roll [4,6]=10 → 2 crits: gyro then engine
+        rng = ReplayRng([4, 6, gyro_idx, engine_idx])
+        _check_critical(u, Location.CT, rng)
+        assert u.gyro_hits == 1
+        assert u.engine_hits == 1
+        assert rng.remaining == 0
+
+    def test_crit_roll_12_three_crits(self):
+        """Roll 12 on non-head produces 3 crits."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        engine_idx = _pool_index_of(pool, "system", "engine")
+        # Roll [6,6]=12 → 3 crits, all engine
+        rng = ReplayRng([6, 6, engine_idx, engine_idx, engine_idx])
+        _check_critical(u, Location.CT, rng)
+        assert u.engine_hits == 3
+        assert u.destroyed is True
+        assert rng.remaining == 0
+
+    def test_crit_roll_12_head_blowoff(self):
+        """Roll 12 on head blows it off — unit destroyed, no choice() needed."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        rng = ReplayRng([6, 6])  # 12 on head → blowoff
+        _check_critical(u, Location.HD, rng)
+        assert u.destroyed is True
+        assert u.loc_destroyed[Location.HD] is True
+        assert rng.remaining == 0
+
+
+class TestCritTargeting:
+    """Test _apply_critical hits correct equipment with scripted choice()."""
+
+    def test_gyro_crit_via_apply_critical(self):
+        """Scripted choice → gyro: increments gyro_hits, queues PSR."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        gyro_idx = _pool_index_of(pool, "system", "gyro")
+        rng = ReplayRng([gyro_idx])
+        _apply_critical(u, Location.CT, rng)
+        assert u.gyro_hits == 1
+        assert len(u.pending_psrs) == 1
+        assert u.pending_psrs[0] == ("gyro hit", 3)
+
+    def test_engine_crit_via_apply_critical(self):
+        """Scripted choice → engine: increments engine_hits."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        engine_idx = _pool_index_of(pool, "system", "engine")
+        rng = ReplayRng([engine_idx])
+        _apply_critical(u, Location.CT, rng)
+        assert u.engine_hits == 1
+        assert not u.destroyed
+
+    def test_engine_three_hits_destroys(self):
+        """Three engine crits destroy the unit."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        engine_idx = _pool_index_of(pool, "system", "engine")
+        for i in range(3):
+            rng = ReplayRng([engine_idx])
+            _apply_critical(u, Location.CT, rng)
+        assert u.engine_hits == 3
+        assert u.destroyed is True
+
+    def test_ammo_crit_explodes(self):
+        """Scripted choice → ammo: ammo_remaining zeroed, internals damaged."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        # RT has SRM 6 ammo at ammo index 1
+        pool = _build_crit_pool(u, Location.RT)
+        ammo_idx = _pool_index_of(pool, "ammo", 1)
+        internal_before = u.armor[Location.RT][2]
+        rng = ReplayRng([ammo_idx])
+        _apply_critical(u, Location.RT, rng)
+        assert u.ammo_remaining[1] == 0
+        assert u.armor[Location.RT][2] < internal_before
+
+    def test_hip_crit_queues_psr(self):
+        """Scripted choice → hip: sets hip_hits, queues PSR +2."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.RL)
+        hip_idx = _pool_index_of(pool, "system", "hip")
+        rng = ReplayRng([hip_idx])
+        _apply_critical(u, Location.RL, rng)
+        assert u.hip_hits[0] is True  # RL → leg_idx 0
+        assert len(u.pending_psrs) == 1
+        assert u.pending_psrs[0] == ("hip actuator hit", 2)
+
+    def test_cockpit_crit_kills(self):
+        """Scripted choice → cockpit: unit destroyed."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.HD)
+        cockpit_idx = _pool_index_of(pool, "system", "cockpit")
+        rng = ReplayRng([cockpit_idx])
+        _apply_critical(u, Location.HD, rng)
+        assert u.destroyed is True
+
+
+class TestCritPsrCascade:
+    """End-to-end: apply_damage → crit → PSR → fall with scripted RNG."""
+
+    def test_gyro_crit_to_fall_end_to_end(self):
+        """Damage to CT → gyro crit → PSR fail → prone with fall damage."""
+        game = Game(rng=random.Random(42))
+        game.reset()
+        unit = game.rl_unit
+        # Strip CT front armor so 1 damage reaches internals
+        unit.armor[Location.CT][0] = 0
+        unit.pending_psrs = []
+
+        # Build pool to find gyro index
+        pool = _build_crit_pool(unit, Location.CT)
+        gyro_idx = _pool_index_of(pool, "system", "gyro")
+
+        # Roll sequence:
+        # 1. _check_critical: crit roll [3,5]=8 → 1 crit
+        # 2. _apply_critical: choice → gyro (gyro_hits=1, queues PSR +3)
+        game.rng = ReplayRng([3, 5, gyro_idx])
+        apply_damage(unit, Location.CT, 1, rng=game.rng)
+
+        assert unit.gyro_hits == 1
+        assert len(unit.pending_psrs) == 1
+        assert unit.pending_psrs[0] == ("gyro hit", 3)
+
+        total_before = sum(
+            unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
+        )
+
+        # Resolve PSR: TN = piloting(5) + gyro(1) + mod(3) = 9
+        # PSR roll [1,1]=2 < 9 → fail
+        # Fall: facing=3, hit_loc [3,4]=7→CT, damage=5 (50t, flat)
+        # CT front armor is 0, so 5 damage goes to internal → crit check
+        # Crit roll [3,4]=7 → no crits
+        game.rng = ReplayRng([1, 1, 3, 3, 4, 3, 4])
+        game._resolve_pending_psrs(unit)
+
+        assert unit.prone is True
+        total_after = sum(
+            unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
+        )
+        assert total_before > total_after
+
+    def test_double_gyro_crit_auto_fall(self):
+        """Two gyro crits → auto-fall (no PSR roll, just fall)."""
+        game = Game(rng=random.Random(42))
+        game.reset()
+        unit = game.rl_unit
+        unit.armor[Location.CT][0] = 0
+        unit.pending_psrs = []
+
+        pool = _build_crit_pool(unit, Location.CT)
+        gyro_idx = _pool_index_of(pool, "system", "gyro")
+
+        # First gyro crit: roll 8, choice → gyro
+        game.rng = ReplayRng([3, 5, gyro_idx])
+        apply_damage(unit, Location.CT, 1, rng=game.rng)
+        assert unit.gyro_hits == 1
+
+        # Resolve first PSR (gyro hit +3): TN=9, roll [5,5]=10 ≥ 9 → pass
+        game.rng = ReplayRng([5, 5])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is False
+
+        # Second gyro crit: pool changes (gyro_remaining=3)
+        pool2 = _build_crit_pool(unit, Location.CT)
+        gyro_idx2 = _pool_index_of(pool2, "system", "gyro")
+        # Crit roll [3,5]=8, choice → gyro → gyro_hits=2, queues auto-fall
+        game.rng = ReplayRng([3, 5, gyro_idx2])
+        apply_damage(unit, Location.CT, 1, rng=game.rng)
+        assert unit.gyro_hits == 2
+        assert any(d == "gyro destroyed" for d, _ in unit.pending_psrs)
+
+        # Resolve: auto-fall (no PSR roll). Fall: facing=3, hit_loc [3,4]=7→CT
+        # CT armor=0, 5 dmg to internal → crit roll [3,4]=7 → no crits
+        game.rng = ReplayRng([3, 3, 4, 3, 4])
+        game._resolve_pending_psrs(unit)
+        assert unit.prone is True
+
+    def test_ammo_explosion_cascade(self):
+        """Ammo crit via apply_damage → explosion destroys internals."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        u.x, u.y = 8, 8
+        # Strip RT front armor so damage reaches internal
+        u.armor[Location.RT][0] = 0
+
+        pool = _build_crit_pool(u, Location.RT)
+        ammo_idx = _pool_index_of(pool, "ammo", 1)
+
+        # Damage 1 to RT (no front armor) → internal → crit roll [3,5]=8 → 1 crit
+        # Choice → ammo → explosion (15 rounds × 12 dmg = 180 dmg to internals)
+        # SRM 6 effective damage = 6 missiles × 2 dmg = 12 per round
+        rng = ReplayRng([3, 5, ammo_idx])
+        apply_damage(u, Location.RT, 1, rng=rng)
+
+        assert u.ammo_remaining[1] == 0
+        # RT internal should be destroyed from explosion
+        assert u.loc_destroyed[Location.RT] is True
+
+    def test_leg_destroyed_to_auto_fall(self):
+        """Destroy leg via damage → auto-fall PSR → prone + fall damage."""
+        game = Game(rng=random.Random(42))
+        game.reset()
+        unit = game.rl_unit
+        # Strip RL armor and reduce internal to 1
+        unit.armor[Location.RL][0] = 0
+        unit.armor[Location.RL][2] = 1
+        unit.pending_psrs = []
+
+        # 1 damage to RL → internal 1→0 → location destroyed
+        # Crit roll [3,4]=7 → no crits (but location destroyed queues auto-fall)
+        game.rng = ReplayRng([3, 4])
+        apply_damage(unit, Location.RL, 1, rng=game.rng)
+
+        assert unit.loc_destroyed[Location.RL] is True
+        assert any(d == "leg destroyed" for d, _ in unit.pending_psrs)
+
+        total_before = sum(
+            unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
+        )
+
+        # Resolve: auto-fall. facing=3, hit_loc [3,4]=7→CT, damage=5
+        game.rng = ReplayRng([3, 3, 4])
+        game._resolve_pending_psrs(unit)
+
+        assert unit.prone is True
+        total_after = sum(
+            unit.armor[loc][0] + unit.armor[loc][2] for loc in range(8)
+        )
+        assert total_before > total_after
+
+
+class TestCritPool:
+    """Verify crit pool is built correctly for known unit templates."""
+
+    def test_trebuchet_ct_pool_size(self):
+        """TBT-5S CT: gyro(4) + engine(6) = 10 entries."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.CT)
+        gyro_count = sum(1 for t, i in pool if (t, i) == ("system", "gyro"))
+        engine_count = sum(1 for t, i in pool if (t, i) == ("system", "engine"))
+        assert gyro_count == 4
+        assert engine_count == 6
+        assert len(pool) == 10
+
+    def test_trebuchet_rl_pool_size(self):
+        """TBT-5S RL: hip(1) + upper_leg(1) + lower_leg(1) + foot(1) + HS(2) = 6."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.RL)
+        assert ("system", "hip") in pool
+        assert ("system", "upper_leg") in pool
+        assert ("system", "lower_leg") in pool
+        assert ("system", "foot") in pool
+        hs_count = sum(1 for t, i in pool if (t, i) == ("system", "heat_sink"))
+        assert hs_count == 2
+        assert len(pool) == 6
+
+    def test_trebuchet_hd_pool_size(self):
+        """TBT-5S HD: life_support(2) + sensors(2) + cockpit(1) = 5."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.HD)
+        ls_count = sum(1 for t, i in pool if (t, i) == ("system", "life_support"))
+        sensor_count = sum(1 for t, i in pool if (t, i) == ("system", "sensors"))
+        cockpit_count = sum(1 for t, i in pool if (t, i) == ("system", "cockpit"))
+        assert ls_count == 2
+        assert sensor_count == 2
+        assert cockpit_count == 1
+        assert len(pool) == 5
+
+    def test_pool_shrinks_after_crit(self):
+        """Destroying equipment reduces pool size."""
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool_before = _build_crit_pool(u, Location.RL)
+        # Destroy hip
+        u.hip_hits[0] = True
+        pool_after = _build_crit_pool(u, Location.RL)
+        assert len(pool_after) == len(pool_before) - 1
+        assert ("system", "hip") not in pool_after
+
+    def test_multi_slot_weapon_weighted(self):
+        """Hunchback AC/20 (10 slots) should have 10 entries in RT pool."""
+        tmpl = UNIT_TEMPLATES["Hunchback HBK-4G"]
+        u = Unit(template=tmpl, entity_id=1, owner=0)
+        pool = _build_crit_pool(u, Location.RT)
+        ac20_entries = sum(1 for t, i in pool if t == "weapon" and
+                          u.template.weapons[i].name == "AC/20")
+        assert ac20_entries == 10
 
 
 def _run_game_with_seed(seed, max_rounds=20):
