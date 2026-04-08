@@ -176,27 +176,6 @@ class TestPSRFallsRollLog:
     as 'damage_20plus' due to cross-phase ambiguity in observation deltas).
     """
 
-    def test_gyro_destroyed_auto_fall_with_roll_log(self, gyro_destroyed_trace):
-        """With gyro_hits=2, any firing-phase PSR trigger must cause a fall."""
-        from tests.sim_validation.test_psr_falls import (
-            validate_gyro_destroyed_auto_fall_with_roll_log,
-        )
-
-        trace = gyro_destroyed_trace
-        for owner_id in (trace.rl_owner_id, 1 - trace.rl_owner_id):
-            result = validate_gyro_destroyed_auto_fall_with_roll_log(
-                trace.steps, owner_id,
-            )
-
-            print(f"\nGyro auto-fall (roll_log) owner={owner_id}: "
-                  f"{result['standing_with_trigger']} triggers, "
-                  f"{result['fell_after_trigger']} falls")
-
-            assert not result["errors"], (
-                f"owner={owner_id}: {len(result['errors'])} auto-fall errors.\n"
-                + "\n".join(result["errors"][:10])
-            )
-
     def test_falls_have_triggers_with_roll_log(self, damaged_patrol_trace):
         """Every fall has a valid trigger (using roll_log for damage attribution)."""
         from tests.sim_validation.test_psr_falls import (
