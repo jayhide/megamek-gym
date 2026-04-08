@@ -41,7 +41,7 @@ MOVE_FEATURES = len(MOVE_FEATURE_NAMES)
 # OBS_SIZE: 1 RL unit + MAX_OPPONENTS enemy unit blocks + global + tactical
 OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 187
 
-# Multi-channel CNN board encoding (29 base channels over H×W grid)
+# Multi-channel CNN board encoding (30 base channels over H×W grid)
 # See channel layout documentation in _encode_board_channels().
 #
 # Channels 0-6: Static terrain (elevation, woods, rough, water, bridge, building, road)
@@ -51,8 +51,9 @@ OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + 
 # Channels 16-21: Per-destination enemy_1 relative (distance, elev_adv, LOS, rq, def_cover, off_cover)
 # Channels 22-27: Per-destination enemy_2 relative
 # Channel 28: Best RL range quality across facings (vs closest enemy)
-# Channels 29-31: Jump channels (only when jump_mode="action")
-BOARD_CHANNELS = 29
+# Channel 29: Rubble terrain (1.0 at collapsed-building hexes)
+# Channels 30-32: Jump channels (only when jump_mode="action")
+BOARD_CHANNELS = 30
 JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
 
 # Named channel offsets for per-enemy groups (6 channels each)
@@ -67,7 +68,8 @@ _ECH_RANGE_QUALITY = 3
 _ECH_DEF_COVER = 4
 _ECH_OFF_COVER = 5
 _CH_BEST_RL_RQ = _ENEMY1_CH_BASE + MAX_OPPONENTS * _ENEMY_CH_STRIDE  # 28
-_CH_JUMP_BASE = _CH_BEST_RL_RQ + 1  # 29
+_CH_RUBBLE = _CH_BEST_RL_RQ + 1  # 29
+_CH_JUMP_BASE = _CH_RUBBLE + 1  # 30
 
 MAX_ARMOR_LOCATIONS = 8
 MAX_WEAPONS = 7
@@ -1056,10 +1058,12 @@ def _encode_board_channels(
       27: offensive partial cover vs enemy_2
     Per-destination — RL firing (1 channel):
       28: best RL range quality (vs closest enemy, across facings)
+    Dynamic terrain (1 channel):
+      29: rubble presence (1.0 at collapsed-building hexes)
     Jump channels (only when jump_mode="action", 3 channels):
-      29: jump reachable mask (1.0 at jump-reachable hexes)
-      30: jump MP used / 20.0
-      31: jump heat cost (max(3, dist) / 20.0)
+      30: jump reachable mask (1.0 at jump-reachable hexes)
+      31: jump MP used / 20.0
+      32: jump heat cost (max(3, dist) / 20.0)
     """
     if enemy_units is None:
         enemy_units = []
@@ -1091,6 +1095,8 @@ def _encode_board_channels(
                 buf[offset + 5 * hw + idx] = bldg_h / 15.0      # Ch 5
             if "Road" in terrain:
                 buf[offset + 6 * hw + idx] = 1.0                # Ch 6
+            if "Rubble" in terrain:
+                buf[offset + _CH_RUBBLE * hw + idx] = 1.0       # Ch 29
 
     # Ch 7-8: RL unit location + facing
     if rl_unit is not None:
