@@ -86,6 +86,31 @@ def water_psr_modifier(depth: int) -> int:
         return 1
 
 
+def building_type_psr_modifier(bldg_type: int) -> int:
+    """PSR modifier for building type (Entity.java:8784-8828).
+
+    Light=+0, Medium=+1, Heavy=+2, Hardened=+5.
+    """
+    return {1: 0, 2: 1, 3: 2, 4: 5}.get(bldg_type, 0)
+
+
+def building_distance_psr_modifier(hexes_moved: int) -> int:
+    """Cumulative distance modifier for building entry PSR (Entity.java:8835-8847)."""
+    if hexes_moved >= 25:
+        return 6
+    if hexes_moved >= 18:
+        return 5
+    if hexes_moved >= 10:
+        return 4
+    if hexes_moved >= 7:
+        return 3
+    if hexes_moved >= 5:
+        return 2
+    if hexes_moved >= 3:
+        return 1
+    return 0
+
+
 def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
     """PSR modifier for terrain at (x, y), matching Java Terrain.applyPilotingModifier().
 
@@ -339,6 +364,11 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
                 and unit_tonnage > board._bridge_cf[nx][ny]):
             continue
 
+        # Can't enter building that would collapse under unit weight
+        if (unit_tonnage > 0 and board._bldg_cf[nx][ny] > 0
+                and unit_tonnage > board._bldg_cf[nx][ny]):
+            continue
+
         cost = board.mp_cost_table[cx][cy][cf]
         if cost < 0:
             continue  # Impassable or OOB
@@ -361,6 +391,13 @@ def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
         if dest_depth > 0:
             water_tn = piloting + water_psr_modifier(dest_depth)
             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
+
+        # Building entry PSR (Entity.rollMovementInBuilding)
+        if board._bldg_cf[nx][ny] > 0 and board._bldg_type[nx][ny] > 0:
+            bldg_mod = building_type_psr_modifier(board._bldg_type[nx][ny])
+            bldg_mod += building_distance_psr_modifier(hm + 1)
+            bldg_tn = piloting + bldg_mod
+            new_psr *= _PSR_PROBS.get(bldg_tn, 0.0)
 
         new_path = path + ((nx, ny),)
         new_hm = hm + 1
@@ -592,6 +629,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             elif (unit_tonnage > 0 and board._bridge_cf[nx][ny] > 0
                   and unit_tonnage > board._bridge_cf[nx][ny]):
                 pass  # skip — bridge would collapse under unit weight
+            elif (unit_tonnage > 0 and board._bldg_cf[nx][ny] > 0
+                  and unit_tonnage > board._bldg_cf[nx][ny]):
+                pass  # skip — building would collapse under unit weight
             elif backward and board.elev_diff_table[cx][cy][move_dir] != 0:
                 pass  # skip — backward movement impossible across elevation change
             else:
@@ -610,6 +650,14 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         if dest_depth > 0:
                             water_tn = piloting + water_psr_modifier(dest_depth)
                             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
+                        # Building entry PSR (Entity.rollMovementInBuilding)
+                        if (board._bldg_cf[nx][ny] > 0
+                                and board._bldg_type[nx][ny] > 0):
+                            bldg_mod = building_type_psr_modifier(
+                                board._bldg_type[nx][ny])
+                            bldg_mod += building_distance_psr_modifier(hm + 1)
+                            bldg_tn = piloting + bldg_mod
+                            new_psr *= _PSR_PROBS.get(bldg_tn, 0.0)
                         new_path = path + ((nx, ny),)
                         seq += 1
                         heapq.heappush(heap, (

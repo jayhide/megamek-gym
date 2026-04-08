@@ -20,7 +20,7 @@ class Terrain(IntEnum):
     HEAVY_WOODS = 2
     WATER = 3       # Passable with depth-dependent MP cost
     ROUGH = 4       # +1 MP to enter
-    BUILDING = 5    # Impassable elevated terrain (v1)
+    BUILDING = 5    # Enterable with type-dependent MP cost and PSR
     ROAD = 6        # Clear terrain for bipedal mechs (CNN awareness only)
 
 
@@ -189,16 +189,16 @@ def _build_neighbor_table(width: int, height: int) -> list[list[list[tuple[int, 
 
 
 def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
-                 depth_to: int = 0, on_bridge: bool = False) -> int:
+                 depth_to: int = 0, on_bridge: bool = False,
+                 bldg_type: int = 0) -> int:
     """Total MP cost to enter a hex from an adjacent hex.
 
     Returns -1 if the hex is impassable (elevation change > 2).
     Water is passable: depth 1 = +1 MP extra, depth 2+ = +3 MP extra.
+    Buildings are passable: extra MP = building type value (Light=1..Hardened=4).
     If on_bridge=True, the unit walks on the bridge surface (clear terrain cost,
     using bridge elevation for elev diff).
     """
-    if terrain_to == Terrain.BUILDING:
-        return -1  # Impassable
     if abs(elev_to - elev_from) > 2:
         return -1
     cost = 1  # Base
@@ -214,6 +214,10 @@ def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
             cost += 2
         elif terrain_to == Terrain.ROUGH:
             cost += 1
+        elif terrain_to == Terrain.BUILDING and bldg_type > 0:
+            # MoveStep.java:2959-2983 — extra MP = building type value
+            # Light=1, Medium=2, Heavy=3, Hardened=4
+            cost += bldg_type
     # Bridge surface is like clear terrain — no extra terrain cost
     cost += abs(elev_to - elev_from)
     return cost
@@ -228,6 +232,7 @@ def _build_cost_tables(
     bridge_cf: list[list[int]] | None = None,
     bridge_elev: list[list[int]] | None = None,
     bridge_exits: list[list[int]] | None = None,
+    bldg_type: list[list[int]] | None = None,
 ) -> tuple[list, list]:
     """Build precomputed MP cost and elevation diff tables.
 
@@ -260,9 +265,11 @@ def _build_cost_tables(
                 if (bridge_cf is not None and bridge_cf[x][y] > 0
                         and bridge_exits[x][y] & (1 << d)):
                     eff_elev_from = elev[x][y] + bridge_elev[x][y]
+                bt = bldg_type[nx][ny] if bldg_type is not None else 0
                 mp_cost[x][y][d] = _hex_mp_cost(
                     eff_elev_from, eff_elev_to, terr[nx][ny],
-                    depth[nx][ny], on_bridge=on_bridge)
+                    depth[nx][ny], on_bridge=on_bridge,
+                    bldg_type=bt)
                 elev_diff_t[x][y][d] = abs(eff_elev_to - eff_elev_from)
     return mp_cost, elev_diff_t
 
@@ -306,7 +313,7 @@ class Board:
         self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
             width, height, self.neighbor_table, self._elev, self._terr,
             self._depth, self._bridge_cf, self._bridge_elev,
-            self._bridge_exits,
+            self._bridge_exits, self._bldg_type,
         )
 
     @classmethod
@@ -428,6 +435,31 @@ class Board:
             if nx >= 0:
                 self._rebuild_cost_entries(nx, ny)
 
+    def damage_building(self, x: int, y: int, damage: int) -> bool:
+        """Reduce building CF by *damage*. Returns True if building collapsed."""
+        old_cf = self._bldg_cf[x][y]
+        if old_cf <= 0:
+            return False
+        new_cf = max(0, old_cf - damage)
+        self._bldg_cf[x][y] = new_cf
+        if new_cf <= 0:
+            return self.collapse_building(x, y)
+        return False
+
+    def collapse_building(self, x: int, y: int) -> bool:
+        """Remove building from hex and rebuild cost tables for affected hexes."""
+        self._bldg_cf[x][y] = 0
+        self._bldg_elev[x][y] = 0
+        self._bldg_type[x][y] = 0
+        self._bldg_exits[x][y] = 0
+        self._terr[x][y] = int(Terrain.CLEAR)
+        self._rebuild_cost_entries(x, y)
+        for d in range(6):
+            nx, ny = self.neighbor_table[x][y][d]
+            if nx >= 0:
+                self._rebuild_cost_entries(nx, ny)
+        return True
+
     def _rebuild_cost_entries(self, x: int, y: int) -> None:
         """Rebuild mp_cost_table and elev_diff_table for hex (x, y) in all directions."""
         for d in range(6):
@@ -448,7 +480,8 @@ class Board:
                 eff_elev_from = self._elev[x][y] + self._bridge_elev[x][y]
             self.mp_cost_table[x][y][d] = _hex_mp_cost(
                 eff_elev_from, eff_elev_to, self._terr[nx][ny],
-                self._depth[nx][ny], on_bridge=on_bridge)
+                self._depth[nx][ny], on_bridge=on_bridge,
+                bldg_type=self._bldg_type[nx][ny])
             self.elev_diff_table[x][y][d] = abs(eff_elev_to - eff_elev_from)
 
     def movement_cost(self, x: int, y: int) -> int:
@@ -463,11 +496,13 @@ class Board:
             return 2
         elif t == Terrain.ROUGH:
             return 1
+        elif t == Terrain.BUILDING:
+            return self._bldg_type[x][y]  # Light=1..Hardened=4
         return 0
 
     def is_passable(self, x: int, y: int) -> bool:
         """Check if a ground mech can enter this hex."""
-        return self._terr[x][y] != Terrain.BUILDING
+        return True  # All terrain types are passable (buildings since v2)
 
     def to_obs_hexes(self) -> list[dict]:
         """Produce hex list matching Java's ObservationBuilder format."""

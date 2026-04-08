@@ -581,14 +581,18 @@ class TestUrbanTerrain:
         assert b.building_elev(0, 0) == 2
         assert b.building_type(0, 0) == 1  # Light
 
-    def test_building_impassable(self, downtown_board):
-        """Building hexes should be impassable."""
+    def test_building_passable_with_mp_cost(self, downtown_board):
+        """Building hexes should be passable with type-dependent MP cost."""
         from megamek_gym.sim.board import Terrain
         b = downtown_board
         for y in range(b.height):
             for x in range(b.width):
                 if b.terrain(x, y) == Terrain.BUILDING:
-                    assert not b.is_passable(x, y), f"Building at ({x},{y}) should be impassable"
+                    assert b.is_passable(x, y), f"Building at ({x},{y}) should be passable"
+                    bt = b.building_type(x, y)
+                    assert b.movement_cost(x, y) == bt, (
+                        f"Building at ({x},{y}) type={bt} should cost {bt} extra MP"
+                    )
 
     def test_road_passable(self, downtown_board):
         """Road hexes should be passable with base MP cost."""

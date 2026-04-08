@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING
 
 from megamek_gym.reward import hex_distance
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
-from megamek_gym.sim.movement import enumerate_moves, water_psr_modifier, terrain_psr_modifier
+import math
+
+from megamek_gym.sim.movement import (
+    enumerate_moves, water_psr_modifier, terrain_psr_modifier,
+    building_type_psr_modifier, building_distance_psr_modifier,
+)
 from megamek_gym.sim.princess import select_move
 
 if TYPE_CHECKING:
@@ -39,17 +44,19 @@ class MovementPhaseMixin:
             return None  # No hexes traversed, no PSR possible
 
         # Check if any PSR is needed (quick exit for safe paths)
-        # But still walk path if any hex has a bridge (collapse check needed)
+        # But still walk path if any hex has a bridge or building (structural checks)
         if move.get("success_probability", 1.0) >= 1.0:
-            has_bridge_on_path = any(
-                self.board.has_bridge(hx, hy) for hx, hy in path
+            has_structure_on_path = any(
+                self.board.has_bridge(hx, hy) or self.board.has_building(hx, hy)
+                for hx, hy in path
             )
-            if not has_bridge_on_path:
+            if not has_structure_on_path:
                 return None
 
         start_x, start_y = unit.x, unit.y
         prev_x, prev_y = start_x, start_y
         mp_spent = 0
+        hexes_moved = 0
 
         nb_table = self.board.neighbor_table
         mc_table = self.board.mp_cost_table
@@ -90,7 +97,9 @@ class MovementPhaseMixin:
                 fall_info["hexes_moved"] = 0
                 return fall_info
 
+            hexes_moved += 1
             psr_needed = False
+            psr_modifier = 0
 
             # No elevation PSR — only cliff terrain triggers PSR, and no
             # supported boards have cliff terrain.  Java ref:
@@ -101,8 +110,34 @@ class MovementPhaseMixin:
             if dest_depth > 0:
                 psr_needed = True
 
-            if psr_needed and not self._roll_psr(unit):
-                # PSR failed — fall at this hex
+            # Building entry PSR (Entity.rollMovementInBuilding)
+            in_building = (self.board._bldg_cf[hx][hy] > 0
+                           and self.board._bldg_type[hx][hy] > 0)
+            if in_building:
+                psr_needed = True
+                psr_modifier = building_type_psr_modifier(
+                    self.board._bldg_type[hx][hy])
+                psr_modifier += building_distance_psr_modifier(hexes_moved)
+
+            # Building always takes damage on entry (TWGameManager.passBuildingWall)
+            # regardless of PSR outcome
+            if in_building:
+                bldg_dmg = math.ceil(unit.template.tonnage / 10.0)
+                collapsed = self.board.damage_building(hx, hy, bldg_dmg)
+                if collapsed:
+                    self._board_hexes = None
+
+            if psr_needed and not self._roll_psr(unit, psr_modifier):
+                # PSR failed — apply building collision damage before fall
+                if in_building and self.board._bldg_cf[hx][hy] > 0:
+                    collision_dmg = math.ceil(
+                        self.board._bldg_cf[hx][hy] / 10.0)
+                    if collision_dmg > 0:
+                        loc, is_tac = roll_hit_location("front", self.rng)
+                        apply_damage(unit, loc, collision_dmg,
+                                     rng=self.rng, is_tac=is_tac)
+
+                # Fall at this hex
                 elev_from = self.board.elevation(prev_x, prev_y)
                 elev_to = self.board.elevation(hx, hy)
                 fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
