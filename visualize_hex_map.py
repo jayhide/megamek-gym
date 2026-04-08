@@ -42,6 +42,9 @@ TERRAIN_COLORS = {
     "Water": "#4488cc",
     "Rough": "#c4a55a",
     "Pavement": "#888888",
+    "Building": "#8b7355",
+    "Rubble": "#a0937d",
+    "Road": "#aaaaaa",
 }
 DEFAULT_TERRAIN_COLOR = "#d4d4a0"
 
@@ -223,8 +226,16 @@ def draw_board(ax, board_data: dict, hex_size: float,
                        edgecolor="#888888", linewidth=0.5)
         ax.add_patch(poly)
 
+        # Building height label (always shown for buildings)
+        bldg_elev = h.get("bldg_elev", 0)
+        if bldg_elev > 0:
+            ax.text(cx, cy, f"B{bldg_elev}",
+                    ha="center", va="center", fontsize=6, color="white",
+                    fontweight="bold", zorder=2)
+
         if show_coords:
-            ax.text(cx, cy + hex_size * 0.25, f"{x},{y}",
+            y_offset = 0.35 if bldg_elev > 0 else 0.25
+            ax.text(cx, cy + hex_size * y_offset, f"{x},{y}",
                     ha="center", va="center", fontsize=5, color="#555555")
         if show_elevation and elev != 0:
             ax.text(cx, cy - hex_size * 0.25, f"e{elev}",
@@ -438,6 +449,12 @@ def render_step(ax, snapshot: StepSnapshot, walk_mp: int, hex_size: float,
                        linewidth=0.5, label="Rough"),
         mpatches.Patch(facecolor=TERRAIN_COLORS["Water"], edgecolor="#888888",
                        linewidth=0.5, label="Water"),
+        mpatches.Patch(facecolor=TERRAIN_COLORS["Building"], edgecolor="#888888",
+                       linewidth=0.5, label="Building"),
+        mpatches.Patch(facecolor=TERRAIN_COLORS["Rubble"], edgecolor="#888888",
+                       linewidth=0.5, label="Rubble"),
+        mpatches.Patch(facecolor=TERRAIN_COLORS["Road"], edgecolor="#888888",
+                       linewidth=0.5, label="Road"),
         mpatches.Patch(facecolor=TERRAIN_COLORS["Pavement"], edgecolor="#888888",
                        linewidth=0.5, label="Pavement"),
         # Reachable hexes

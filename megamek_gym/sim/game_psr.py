@@ -13,15 +13,18 @@ if TYPE_CHECKING:
 class PsrMixin:
     """PSR rolls, falls, and post-fall recovery."""
 
-    def _roll_psr(self, unit: Unit, modifier: int = 0) -> bool:
-        """Roll 2d6 against piloting skill (modified by damage). True = success."""
+    def _roll_psr(self, unit: Unit, modifier: int = 0) -> tuple[bool, int, int]:
+        """Roll 2d6 against piloting skill (modified by damage).
+
+        Returns (passed, target, roll).
+        """
         target = (unit.template.piloting + unit.gyro_hits + modifier
                   + unit.template.cockpit_modifier)
         for i in range(2):
             if unit.hip_hits[i]:
                 target += 2
         roll = d6(2, self.rng)
-        return roll >= target
+        return roll >= target, target, roll
 
     def _resolve_pending_psrs(self, unit: Unit) -> list[dict]:
         """Resolve all pending PSRs for a unit, applying falls on failure.
@@ -44,13 +47,17 @@ class PsrMixin:
             if modifier is None:
                 # Automatic fall (gyro destroyed, leg destroyed)
                 passed = False
+                psr_target, psr_roll = None, None
             else:
-                passed = self._roll_psr(unit, modifier)
+                passed, psr_target, psr_roll = self._roll_psr(unit, modifier)
 
             if not passed:
                 elev = self.board.elevation(unit.x, unit.y)
                 fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev)
                 fall_info["psr_reason"] = desc
+                if psr_target is not None:
+                    fall_info["psr_target"] = psr_target
+                    fall_info["psr_roll"] = psr_roll
                 falls.append(fall_info)
                 # _apply_fall -> apply_damage -> _check_critical -> _apply_critical
                 # may have added more entries to unit.pending_psrs;

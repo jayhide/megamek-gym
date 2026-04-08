@@ -1115,7 +1115,7 @@ def _sim_movement(move_info: dict | None, bot_tag: str = "") -> dict | None:
     if bot_tag:
         name = f"{name} ({bot_tag})"
 
-    return {
+    result = {
         "name": name,
         "from_pos": list(move_info["from_pos"]),
         "to_pos": list(move_info["to_pos"]),
@@ -1123,6 +1123,21 @@ def _sim_movement(move_info: dict | None, bot_tag: str = "") -> dict | None:
         "move_type": move_type,
         "prone_change": prone_change,
     }
+
+    # Pass through fall/PSR details when present
+    if move_info.get("fell"):
+        fall_details = {}
+        for key in ("fall_hex", "fall_damage", "fall_hit_loc", "fall_height",
+                     "psr_reason", "psr_modifier", "collision_dmg",
+                     "collision_loc", "stood_up", "recovery_dest",
+                     "psr_target", "psr_roll", "psr_reason"):
+            if key in move_info:
+                val = move_info[key]
+                fall_details[key] = list(val) if isinstance(val, tuple) else val
+        if fall_details:
+            result["fall_details"] = fall_details
+
+    return result
 
 
 def _sim_combat(firing_result: dict, attacker_label: str, target_label: str) -> list[dict]:
@@ -1143,6 +1158,67 @@ def _sim_combat(firing_result: dict, attacker_label: str, target_label: str) -> 
         }
         combat.append(entry)
     return combat
+
+
+def _sim_combat_falls(firing_result: dict, unit_label: str) -> list[dict]:
+    """Extract damage-induced falls from a firing result."""
+    if not firing_result:
+        return []
+    falls = []
+    for f in firing_result.get("damage_falls", []):
+        entry = {"unit": unit_label}
+        for key in ("psr_reason", "psr_target", "psr_roll",
+                     "fall_damage", "fall_hit_loc", "fall_height",
+                     "fall_hex"):
+            if key in f:
+                val = f[key]
+                entry[key] = list(val) if isinstance(val, tuple) else val
+        falls.append(entry)
+    return falls
+
+
+def _sim_physical(physical_results: list[dict], unit_labels: dict,
+                   rl_entity_ids: set | None = None) -> list[dict]:
+    """Convert physical attack results to transcript entries."""
+    rl_ids = rl_entity_ids or set()
+    entries = []
+    for p in physical_results:
+        atk_id = p.get("attacker")
+        tgt_id = p.get("target")
+        atk_label = unit_labels.get(atk_id, f"Unit {atk_id}")
+        tgt_label = unit_labels.get(tgt_id, f"Unit {tgt_id}")
+        attack_type = p.get("attack_type", "melee")
+        tn = p.get("tn")
+        roll = p.get("roll")
+        hit = p.get("hit", False)
+        dmg = p.get("damage", 0)
+        loc = p.get("location")
+
+        entry = {
+            "attacker": atk_label,
+            "target": tgt_label,
+            "attack_type": attack_type,
+            "tn": tn,
+            "roll": roll,
+            "hit": hit,
+            "damage": dmg,
+            "location": loc.name if hasattr(loc, "name") else str(loc) if loc else None,
+            "target_is_rl": tgt_id in rl_ids,
+        }
+
+        # Falls from physical attacks
+        for key in ("target_falls", "attacker_falls"):
+            for f in p.get(key, []):
+                fall = {"unit": tgt_label if key == "target_falls" else atk_label}
+                for fk in ("psr_reason", "psr_target", "psr_roll",
+                           "fall_damage", "fall_hit_loc", "fall_height"):
+                    if fk in f:
+                        val = f[fk]
+                        fall[fk] = list(val) if isinstance(val, tuple) else val
+                entry.setdefault("falls", []).append(fall)
+
+        entries.append(entry)
+    return entries
 
 
 def _sim_damage(firing_result: dict, target_label: str) -> list[dict]:
@@ -1256,6 +1332,28 @@ def build_sim_transcript(round_log: list[dict], step_log: list[dict],
             for of in opp_firings:
                 damage += _sim_damage(of, rl_name)
 
+        # Combat-phase falls (20+ damage PSR, crit-induced falls)
+        combat_falls = _sim_combat_falls(entry["rl_firing"], rl_name)
+        if opp_firings:
+            for of in opp_firings:
+                combat_falls += _sim_combat_falls(of, opp_name)
+
+        # Physical attacks
+        phys_results = entry.get("physical_results", [])
+        # Build entity_id → label map for physical attacks
+        unit_labels = {}
+        rl_entity_ids = set()
+        for u in entry.get("unit_states", []):
+            eid = u.get("id", u.get("entity_id"))
+            owner = u.get("owner")
+            chassis = u.get("chassis", "?")
+            model = u.get("model", "")
+            tag = "RLBot" if owner == 0 else "Princess"
+            unit_labels[eid] = f"{chassis} {model} ({tag})"
+            if owner == 0:
+                rl_entity_ids.add(eid)
+        physical = _sim_physical(phys_results, unit_labels, rl_entity_ids)
+
         # Unit status after this round
         bot_tags = ["RLBot", "Princess"]
         unit_status = [_sim_unit_status(u, bot_tags[i] if i < len(bot_tags) else "")
@@ -1276,6 +1374,8 @@ def build_sim_transcript(round_log: list[dict], step_log: list[dict],
             "second_movement": second_movement,
             "combat": combat,
             "damage": damage,
+            "combat_falls": combat_falls,
+            "physical": physical,
             "heat_events": heat_events,
             "unit_status": unit_status,
             "rl_steps": rl_steps,

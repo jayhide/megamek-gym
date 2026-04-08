@@ -126,8 +126,18 @@ class MovementPhaseMixin:
                 if collapsed:
                     self._board_hexes = None
 
-            if psr_needed and not self._roll_psr(unit, psr_modifier):
+            psr_passed, psr_target, psr_roll = True, None, None
+            if psr_needed:
+                psr_passed, psr_target, psr_roll = self._roll_psr(
+                    unit, psr_modifier)
+
+            if psr_needed and not psr_passed:
+                # Record PSR trigger reason
+                psr_reason = "building_entry" if in_building else "water_entry"
+
                 # PSR failed — apply building collision damage before fall
+                collision_dmg = 0
+                collision_loc = None
                 if in_building and self.board._bldg_cf[hx][hy] > 0:
                     collision_dmg = math.ceil(
                         self.board._bldg_cf[hx][hy] / 10.0)
@@ -135,12 +145,20 @@ class MovementPhaseMixin:
                         loc, is_tac = roll_hit_location("front", self.rng)
                         apply_damage(unit, loc, collision_dmg,
                                      rng=self.rng, is_tac=is_tac)
+                        collision_loc = loc.name
 
                 # Fall at this hex
                 elev_from = self.board.elevation(prev_x, prev_y)
                 elev_to = self.board.elevation(hx, hy)
                 fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
                 fall_info["mp_at_fall"] = mp_spent
+                fall_info["psr_reason"] = psr_reason
+                fall_info["psr_modifier"] = psr_modifier
+                fall_info["psr_target"] = psr_target
+                fall_info["psr_roll"] = psr_roll
+                if collision_dmg > 0:
+                    fall_info["collision_dmg"] = collision_dmg
+                    fall_info["collision_loc"] = collision_loc
 
                 if unit.destroyed:
                     fall_info["stood_up"] = False
@@ -163,7 +181,8 @@ class MovementPhaseMixin:
                     return fall_info
 
                 # Roll stand-up PSR
-                if not self._roll_psr(unit):
+                standup_passed, _, _ = self._roll_psr(unit)
+                if not standup_passed:
                     fall_info["stood_up"] = False
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent

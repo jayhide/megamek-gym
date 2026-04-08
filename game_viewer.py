@@ -407,6 +407,7 @@ def build_combined_html(svgs, step_meta, round_data, outcome, title, verbose, en
   .loc-destroyed {{ color: #d9534f; font-weight: bold; }}
   .loc-internal {{ color: #f0ad4e; }}
   .prone-tag {{ color: #f0ad4e; font-weight: bold; }}
+  .fall-details {{ color: #c9a040; font-size: 11px; margin-left: 12px; font-style: italic; }}
   .destroyed-tag {{ color: #d9534f; font-weight: bold; }}
   .end-condition {{ font-weight: bold; padding: 4px 0; font-size: 14px; }}
   .outcome-bar {{
@@ -480,6 +481,44 @@ function renderMovementEntries(entries) {{
     }}
     line += `facing ${{m.facing}}, ${{m.move_type}}`;
     h += `<div>${{line}}</div>`;
+
+    // Fall/PSR details
+    const fd = m.fall_details;
+    if (fd) {{
+      let details = [];
+      if (fd.psr_reason === 'building_entry') {{
+        let reason = 'Building entry PSR';
+        if (fd.psr_modifier != null) reason += ` (modifier +${{fd.psr_modifier}})`;
+        details.push(reason);
+      }} else if (fd.psr_reason === 'water_entry') {{
+        details.push('Water entry PSR');
+      }} else if (fd.psr_reason === 'water_landing') {{
+        details.push('Jump water landing PSR');
+      }} else if (fd.psr_reason === 'jump_landing_damage') {{
+        details.push('Jump landing PSR (damaged)');
+      }} else if (fd.psr_reason) {{
+        details.push(`PSR: ${{fd.psr_reason}}`);
+      }}
+      if (fd.psr_target != null && fd.psr_roll != null) {{
+        details.push(`rolled ${{fd.psr_roll}} vs TN ${{fd.psr_target}}`);
+      }}
+      if (fd.collision_dmg) {{
+        details.push(`Collision: ${{fd.collision_dmg}} dmg &rarr; ${{fd.collision_loc}}`);
+      }}
+      if (fd.fall_damage != null) {{
+        let fallMsg = `Fall: ${{fd.fall_damage}} dmg &rarr; ${{fd.fall_hit_loc}}`;
+        if (fd.fall_height > 0) fallMsg += ` (height ${{fd.fall_height}})`;
+        details.push(fallMsg);
+      }}
+      if (fd.stood_up === true) {{
+        details.push('<span class="armor-good">Stood up (recovery)</span>');
+      }} else if (fd.stood_up === false && fd.recovery_dest) {{
+        details.push('Failed to stand / insufficient MP');
+      }}
+      if (details.length > 0) {{
+        h += `<div class="fall-details">${{details.join(' &bull; ')}}</div>`;
+      }}
+    }}
   }}
   return h;
 }}
@@ -580,6 +619,50 @@ function renderRound(rd, cutoff) {{
     for (const d of rd.damage) {{
       const dmgCls = d.entity && d.entity.includes('(RLBot)') ? 'damage-rl' : 'damage-enemy';
       h += `<div class="${{dmgCls}}">${{escHtml(d.entity)}} takes ${{d.amount}} to ${{escHtml(d.location)}}</div>`;
+    }}
+  }}
+
+  // Physical attacks (kicks, punches)
+  if (rd.physical && rd.physical.length > 0) {{
+    h += `<div class="section-label">Physical attacks</div>`;
+    for (const p of rd.physical) {{
+      const resultCls = p.hit ? (p.target_is_rl ? 'combat-enemy-hit' : 'combat-rl-hit') : 'combat-miss';
+      const verb = p.attack_type === 'kick' ? 'kicks' : (p.attack_type === 'double_punch' ? 'punches' : p.attack_type + 's');
+      let line = `${{escHtml(p.attacker)}} ${{verb}} ${{escHtml(p.target)}}: needs ${{p.tn}}, rolls ${{p.roll}} &rarr; ${{p.hit ? 'HIT' : 'MISS'}}`;
+      if (p.hit && p.location) line += ` (${{p.location}})`;
+      h += `<div class="${{resultCls}}">${{line}}</div>`;
+      if (p.falls) {{
+        for (const f of p.falls) {{
+          let detail = `<span class="prone-tag">${{escHtml(f.unit)}}: FELL PRONE</span> `;
+          let parts = [];
+          if (f.psr_reason) parts.push(`PSR: ${{escHtml(f.psr_reason)}}`);
+          if (f.psr_target != null && f.psr_roll != null) parts.push(`rolled ${{f.psr_roll}} vs TN ${{f.psr_target}}`);
+          if (f.fall_damage != null) {{
+            let fallMsg = `Fall: ${{f.fall_damage}} dmg &rarr; ${{f.fall_hit_loc}}`;
+            if (f.fall_height > 0) fallMsg += ` (height ${{f.fall_height}})`;
+            parts.push(fallMsg);
+          }}
+          if (parts.length > 0) detail += `<span class="fall-details">${{parts.join(' &bull; ')}}</span>`;
+          h += `<div>${{detail}}</div>`;
+        }}
+      }}
+    }}
+  }}
+
+  // Combat-phase falls (20+ damage PSR, crit-induced)
+  if (rd.combat_falls && rd.combat_falls.length > 0) {{
+    for (const f of rd.combat_falls) {{
+      let detail = `<span class="prone-tag">${{escHtml(f.unit)}}: FELL PRONE</span> `;
+      let parts = [];
+      if (f.psr_reason) parts.push(`PSR: ${{escHtml(f.psr_reason)}}`);
+      if (f.psr_target != null && f.psr_roll != null) parts.push(`rolled ${{f.psr_roll}} vs TN ${{f.psr_target}}`);
+      if (f.fall_damage != null) {{
+        let fallMsg = `Fall: ${{f.fall_damage}} dmg &rarr; ${{f.fall_hit_loc}}`;
+        if (f.fall_height > 0) fallMsg += ` (height ${{f.fall_height}})`;
+        parts.push(fallMsg);
+      }}
+      if (parts.length > 0) detail += `<span class="fall-details">${{parts.join(' &bull; ')}}</span>`;
+      h += `<div>${{detail}}</div>`;
     }}
   }}
 
@@ -894,6 +977,8 @@ def _json_default(obj):
         return obj.tolist()
     if isinstance(obj, tuple):
         return list(obj)
+    if isinstance(obj, set):
+        return sorted(obj)
     raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 
 
