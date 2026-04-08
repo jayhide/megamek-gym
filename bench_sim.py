@@ -133,16 +133,20 @@ def _wrap_method(cls, method_name: str, phase_name: str):
 def install_hooks():
     """Monkey-patch sim internals with timing wrappers."""
     import megamek_gym.sim.game as game_mod
+    import megamek_gym.sim.game_movement as game_movement_mod
+    import megamek_gym.sim.game_combat as game_combat_mod
     import megamek_gym.sim.env as env_mod
     from megamek_gym.reward import CompositeReward
 
-    # Game-internal functions (patched on game module where they're imported)
+    # Movement enumeration (imported in game.py)
     _wrap(game_mod, "enumerate_moves", "enumerate", owner_split=True)
-    _wrap(game_mod, "select_move", "princess")
-    _wrap(game_mod, "resolve_firing", "firing")
-    _wrap(game_mod, "apply_heat", "apply_heat")
-    _wrap(game_mod, "dissipate_heat", "dissipate_heat")
-    _wrap(game_mod, "check_overheat", "check_overheat")
+    # Princess move selection (imported in game_movement.py)
+    _wrap(game_movement_mod, "select_move", "princess")
+    # Firing/heat functions (imported in game_combat.py)
+    _wrap(game_combat_mod, "resolve_firing", "firing")
+    _wrap(game_combat_mod, "apply_heat", "apply_heat")
+    _wrap(game_combat_mod, "dissipate_heat", "dissipate_heat")
+    _wrap(game_combat_mod, "check_overheat", "check_overheat")
 
     # Observation flattening (patched on env module)
     _wrap(env_mod, "flatten_observation_hierarchical", "flatten_obs")

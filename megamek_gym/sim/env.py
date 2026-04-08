@@ -384,6 +384,7 @@ class MegaMekSimEnv(gymnasium.Env):
             board_height=self.board_height,
             legal_moves=legal_moves,
             max_destinations=self.max_destinations,
+            board_obj=self._game.board,
         )
 
     def _flatten_spatial(self, obs_dict: dict, legal_moves: list) -> np.ndarray:

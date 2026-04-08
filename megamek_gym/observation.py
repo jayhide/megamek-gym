@@ -477,6 +477,7 @@ def flatten_observation_hierarchical(
     legal_moves: list | None = None,
     max_destinations: int = 100,
     include_board_channels: bool = False,
+    board_obj: "Board | None" = None,
 ) -> np.ndarray:
     """Flatten observation for hierarchical (dest + facing) action space.
 
@@ -540,7 +541,7 @@ def flatten_observation_hierarchical(
         _flatten_dest_features(
             result, offset, legal_moves, max_destinations, board_width, board_height,
             walk_mp=walk_mp, rl_unit=rl_unit, enemy_units=enemy_units,
-            board_hexes=board_hexes,
+            board_hexes=board_hexes, board_obj=board_obj,
         )
 
     # Multi-channel CNN board encoding (appended at end)
@@ -681,6 +682,7 @@ def _flatten_dest_features(
     rl_unit: dict | None = None,
     enemy_units: list | None = None,
     board_hexes: list | None = None,
+    board_obj: "Board | None" = None,
 ) -> None:
     """Write per-destination and per-facing features into the buffer.
 
@@ -722,6 +724,20 @@ def _flatten_dest_features(
     elev_map = _build_elev_map(board_hexes) if board_hexes else {}
     enemy_elev = elev_map.get((ex, ey), 0) if has_enemy else 0
 
+    # Precompute cover map to avoid O(272) linear scan per destination
+    cover_map: dict[tuple[int, int], float] = {}
+    if board_hexes:
+        for h in board_hexes:
+            t = h.get("terrain", "")
+            if "Heavy Woods" in t:
+                cover_map[(h["x"], h["y"])] = 2.0
+            elif "Light Woods" in t:
+                cover_map[(h["x"], h["y"])] = 1.0
+
+    # Local references for O(1) table lookups (avoid repeated attribute access)
+    _hdist = board_obj.hex_distance if board_obj is not None else hex_distance
+    _hbear = board_obj.hex_bearing if board_obj is not None else hex_bearing
+
     # Group moves into destinations
     destinations, _ = _group_moves_by_destination(legal_moves, walk_mp)
     n_dest = min(len(destinations), max_destinations)
@@ -742,12 +758,12 @@ def _flatten_dest_features(
         best_rl_rq = 0.0
 
         if has_enemy:
-            dist = hex_distance(dest_x, dest_y, ex, ey)
+            dist = _hdist(dest_x, dest_y, ex, ey)
             buf[base + 3] = dist / max_dim
 
             # Terrain cover at destination
             if board_hexes:
-                buf[base + 4] = cover_value(board_hexes, dest_x, dest_y) / 2.0
+                buf[base + 4] = cover_map.get((dest_x, dest_y), 0.0) / 2.0
 
             # Elevation advantage
             dest_elev = elev_map.get((dest_x, dest_y), 0)
@@ -790,7 +806,7 @@ def _flatten_dest_features(
                 ox, oy = opp
                 opp_slot = opp_i * 3
 
-                dist_opp = hex_distance(dest_x, dest_y, ox, oy)
+                dist_opp = _hdist(dest_x, dest_y, ox, oy)
 
                 # RL weapon effectiveness at this facing toward this opponent
                 rl_rq = range_quality(
@@ -806,7 +822,7 @@ def _flatten_dest_features(
                 # Bearing cosine/sine: full unit-circle encoding of relative bearing
                 # cosine: 1.0 = pointing at enemy, -1.0 = pointing away
                 # sine: +1.0 = enemy on right, -1.0 = enemy on left
-                bearing_to_opp = hex_bearing(dest_x, dest_y, ox, oy)
+                bearing_to_opp = _hbear(dest_x, dest_y, ox, oy)
                 facing_deg = facing * 60.0  # 0=N(0°), 1=NE(60°), ..., 5=NW(300°)
                 angle_rad = math.radians(facing_deg - bearing_to_opp)
                 buf[f_base + opp_slot + 1] = math.cos(angle_rad)

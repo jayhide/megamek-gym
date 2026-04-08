@@ -8,6 +8,7 @@ Coordinate system: odd-column offset (same as MegaMek).
 
 from __future__ import annotations
 
+import math
 import re
 from enum import IntEnum
 from pathlib import Path
@@ -277,6 +278,47 @@ def _build_cost_tables(
     return mp_cost, elev_diff_t
 
 
+def _to_cube(x: int, y: int) -> tuple[int, int, int]:
+    """Convert odd-q offset coordinates to cube coordinates."""
+    q = x
+    r = y - (x - (x & 1)) // 2
+    s = -q - r
+    return q, r, s
+
+
+def _build_dist_bearing_tables(
+    width: int, height: int,
+) -> tuple[list[int], list[float]]:
+    """Precompute hex distance and bearing for all hex pairs.
+
+    Returns flat arrays indexed by ``(y1 * W + x1) * (W * H) + y2 * W + x2``.
+    """
+    size = width * height
+    dist = [0] * (size * size)
+    bearing = [0.0] * (size * size)
+    sqrt3 = math.sqrt(3)
+    for y1 in range(height):
+        for x1 in range(width):
+            idx1 = (y1 * width + x1) * size
+            q1, r1, s1 = _to_cube(x1, y1)
+            px1 = 1.5 * q1
+            py1 = sqrt3 * (r1 + q1 / 2.0)
+            for y2 in range(height):
+                for x2 in range(width):
+                    flat = idx1 + y2 * width + x2
+                    q2, r2, s2 = _to_cube(x2, y2)
+                    dist[flat] = (abs(q1 - q2) + abs(r1 - r2) + abs(s1 - s2)) // 2
+                    if x1 == x2 and y1 == y2:
+                        bearing[flat] = 0.0
+                    else:
+                        px2 = 1.5 * q2
+                        py2 = sqrt3 * (r2 + q2 / 2.0)
+                        bearing[flat] = math.degrees(
+                            math.atan2(px2 - px1, -(py2 - py1))
+                        ) % 360
+    return dist, bearing
+
+
 class Board:
     """Static hex board with terrain and elevation.
 
@@ -317,6 +359,11 @@ class Board:
             width, height, self.neighbor_table, self._elev, self._terr,
             self._depth, self._bridge_cf, self._bridge_elev,
             self._bridge_exits, self._bldg_type,
+        )
+        # Precomputed distance and bearing for all hex pairs (O(1) lookup)
+        self._wh = width * height
+        self._dist_table, self._bearing_table = _build_dist_bearing_tables(
+            width, height,
         )
         # Generation counter: incremented on any terrain mutation (collapse).
         # Used by Game to detect when LOS table needs recomputation.
@@ -514,6 +561,18 @@ class Board:
         """Check if a ground mech can enter this hex."""
         return True  # All terrain types are passable (buildings since v2)
 
+    def hex_distance(self, x1: int, y1: int, x2: int, y2: int) -> int:
+        """O(1) hex distance lookup from precomputed table."""
+        return self._dist_table[
+            (y1 * self.width + x1) * self._wh + y2 * self.width + x2
+        ]
+
+    def hex_bearing(self, x1: int, y1: int, x2: int, y2: int) -> float:
+        """O(1) hex bearing lookup from precomputed table."""
+        return self._bearing_table[
+            (y1 * self.width + x1) * self._wh + y2 * self.width + x2
+        ]
+
     def snapshot(self) -> Board:
         """Create a mutable copy of this board for per-game isolation.
 
@@ -526,6 +585,9 @@ class Board:
         b.height = self.height
         b._hexes = self._hexes  # read-only reference data
         b.neighbor_table = self.neighbor_table  # topology never changes
+        b._wh = self._wh
+        b._dist_table = self._dist_table      # immutable, shared
+        b._bearing_table = self._bearing_table  # immutable, shared
         # Copy 10 mutable 2D arrays
         b._elev = [col[:] for col in self._elev]
         b._terr = [col[:] for col in self._terr]

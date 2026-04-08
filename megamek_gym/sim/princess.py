@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 
-from megamek_gym.reward import hex_bearing, hex_distance, in_firing_arc_with_twist
+from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.los import LosTable, compute_terrain_modifier
 
@@ -34,9 +34,10 @@ _HERD_MENTALITY = 1.0  # Default index 5
 _KICK_HIT_PROB = 30 / 36  # P(2d6 >= piloting_skill=5) = 0.833
 
 
-def _hex_direction(x1: int, y1: int, x2: int, y2: int) -> int:
+def _hex_direction(x1: int, y1: int, x2: int, y2: int,
+                   board: Board | None = None) -> int:
     """Hex direction (0-5) from (x1,y1) to (x2,y2), matching Java Coords.direction()."""
-    bearing = hex_bearing(x1, y1, x2, y2)
+    bearing = board.hex_bearing(x1, y1, x2, y2) if board else _hex_bearing_math(x1, y1, x2, y2)
     return round(bearing / 60) % 6
 
 
@@ -63,7 +64,8 @@ def _armor_bias(unit_obs: dict) -> int:
 
 def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
                  target_x: int, target_y: int,
-                 unit_obs: dict | None = None) -> int:
+                 unit_obs: dict | None = None,
+                 board: Board | None = None) -> int:
     """Facing difference after tolerance, matching Java's FacingDiffCalculator.
 
     Raw diff (0-3) has tolerance subtracted and is clamped to >= 0.
@@ -72,7 +74,7 @@ def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
     """
     if dest_x == target_x and dest_y == target_y:
         return 0
-    desired = _hex_direction(dest_x, dest_y, target_x, target_y)
+    desired = _hex_direction(dest_x, dest_y, target_x, target_y, board)
     if unit_obs is not None:
         desired = (desired + _armor_bias(unit_obs)) % 6
     diff = abs(dest_facing - desired)
@@ -161,12 +163,13 @@ def _max_damage_at_range(unit_obs: dict, from_x: int, from_y: int,
     if not los_table.has_los(from_x, from_y, target_x, target_y):
         return 0.0
 
-    dist = hex_distance(from_x, from_y, target_x, target_y)
+    dist = board.hex_distance(from_x, from_y, target_x, target_y)
     return _sum_weapon_damage(unit_obs, dist)
 
 
 def _is_in_forward_arc(dest_x: int, dest_y: int, facing: int,
-                       target_x: int, target_y: int) -> bool:
+                       target_x: int, target_y: int,
+                       board: Board | None = None) -> bool:
     """Check if target is in forward 240-degree cone (not in rear arc).
 
     Approximates Java's isInMyLoS for evaluateUnmovedEnemy. Java checks
@@ -179,7 +182,7 @@ def _is_in_forward_arc(dest_x: int, dest_y: int, facing: int,
     """
     if dest_x == target_x and dest_y == target_y:
         return True
-    bearing = hex_bearing(dest_x, dest_y, target_x, target_y)
+    bearing = board.hex_bearing(dest_x, dest_y, target_x, target_y) if board else _hex_bearing_math(dest_x, dest_y, target_x, target_y)
     facing_angle = facing * 60
     relative = (round(bearing) - facing_angle) % 360
     # Rear arc is the 120-degree zone directly behind: (120, 240) exclusive.
@@ -189,28 +192,43 @@ def _is_in_forward_arc(dest_x: int, dest_y: int, facing: int,
 
 def _approx_closest_range(dest_x: int, dest_y: int,
                           enemy_x: int, enemy_y: int,
-                          enemy_run_mp: int) -> int:
+                          enemy_run_mp: int,
+                          board: Board | None = None) -> int:
     """Approximate range to the closest hex an unmoved enemy can reach.
 
     Fallback when enemy reachable hexes aren't available. Uses linear
     approximation: max(1, dist - run_mp). Prefer _closest_reachable_range
     with actual reachable hexes when available.
     """
-    current_dist = hex_distance(dest_x, dest_y, enemy_x, enemy_y)
+    current_dist = board.hex_distance(dest_x, dest_y, enemy_x, enemy_y) if board else _hex_distance_math(dest_x, dest_y, enemy_x, enemy_y)
     return max(1, current_dist - enemy_run_mp)
 
 
 def _closest_reachable_range(dest_x: int, dest_y: int,
-                             reachable_hexes: set[tuple[int, int]]) -> int:
+                             reachable_hexes: set[tuple[int, int]],
+                             board: Board | None = None) -> int:
     """Find actual range to closest hex in the enemy's reachable set.
 
     Matches Java's ConvexBoardArea.getClosestCoordsTo() but uses exact
     reachable hexes from move enumeration instead of a convex hull.
     Returns 0 if dest is in the reachable set (enemy can reach this hex).
     """
+    if board is not None:
+        _dist = board._dist_table
+        _w = board.width
+        _wh = board._wh
+        idx1 = (dest_y * _w + dest_x) * _wh
+        min_dist = 999
+        for rx, ry in reachable_hexes:
+            d = _dist[idx1 + ry * _w + rx]
+            if d == 0:
+                return 0
+            if d < min_dist:
+                min_dist = d
+        return min_dist
     min_dist = 999
     for rx, ry in reachable_hexes:
-        d = hex_distance(dest_x, dest_y, rx, ry)
+        d = _hex_distance_math(dest_x, dest_y, rx, ry)
         if d == 0:
             return 0
         if d < min_dist:
@@ -265,7 +283,7 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
         fall_mod = (1.0 - success_prob) * _FALL_SHAME
 
     # --- braveryMod = successProb * maxDamageDone * bravery - expectedDamageTaken ---
-    dist_to_enemy = hex_distance(dest_x, dest_y, ex, ey)
+    dist_to_enemy = board.hex_distance(dest_x, dest_y, ex, ey)
 
     if enemy_has_moved:
         # === evaluateMovedEnemy path ===
@@ -303,10 +321,10 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
         discount = _UNMOVED_DAMAGE_DISCOUNT
 
         if enemy_reachable_hexes is not None:
-            approx_range = _closest_reachable_range(dest_x, dest_y, enemy_reachable_hexes)
+            approx_range = _closest_reachable_range(dest_x, dest_y, enemy_reachable_hexes, board)
         else:
             enemy_run_mp = enemy_obs.get("mp_run", 0)
-            approx_range = _approx_closest_range(dest_x, dest_y, ex, ey, enemy_run_mp)
+            approx_range = _approx_closest_range(dest_x, dest_y, ex, ey, enemy_run_mp, board)
 
         # Own damage: forward arc check replaces terrain LOS.
         # Java's isInMyLoS requires the ENTIRE enemy movable area to be within
@@ -315,11 +333,11 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
         my_firing_damage = 0.0
         if enemy_reachable_hexes is not None:
             in_arc = all(
-                _is_in_forward_arc(dest_x, dest_y, facing, rx, ry)
+                _is_in_forward_arc(dest_x, dest_y, facing, rx, ry, board)
                 for rx, ry in enemy_reachable_hexes
             )
         else:
-            in_arc = _is_in_forward_arc(dest_x, dest_y, facing, ex, ey)
+            in_arc = _is_in_forward_arc(dest_x, dest_y, facing, ex, ey, board)
         if in_arc:
             my_firing_damage = _sum_weapon_damage(
                 unit_obs, approx_range,
@@ -357,12 +375,12 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
         fx, fy = friends_coords
 
     if fx >= 0 and fy >= 0:
-        herding_mod = hex_distance(dest_x, dest_y, fx, fy) * _HERD_MENTALITY
+        herding_mod = board.hex_distance(dest_x, dest_y, fx, fy) * _HERD_MENTALITY
     else:
         herding_mod = 0.0
 
     # --- facingMod = 50 * facingDiff ---
-    facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs)
+    facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs, board)
 
     return -fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod
 
