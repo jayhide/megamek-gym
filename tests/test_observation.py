@@ -1167,6 +1167,21 @@ class TestSpatialObservation:
         # Move to (6,7) with mp_used=2
         assert board[14, 7, 6] == pytest.approx(2.0 / 20.0)
 
+    def test_board_channel_fall_risk(self):
+        from megamek_gym.observation import flatten_observation_spatial, BOARD_CHANNELS, _CH_FALL_RISK
+        obs = _make_obs()
+        # Add success_probability to legal moves: (5,6) risky, (6,7) safe
+        obs["legal_moves"][0]["success_probability"] = 0.7
+        obs["legal_moves"][1]["success_probability"] = 1.0
+        flat = flatten_observation_spatial(obs, rl_owner_id=0)
+        board = flat[OBS_SIZE:].reshape(BOARD_CHANNELS, 17, 16)
+        # (5,6) has fall risk = 1.0 - 0.7 = 0.3
+        assert board[_CH_FALL_RISK, 6, 5] == pytest.approx(0.3)
+        # (6,7) has fall risk = 0.0
+        assert board[_CH_FALL_RISK, 7, 6] == pytest.approx(0.0)
+        # Only one non-zero entry
+        assert board[_CH_FALL_RISK].sum() == pytest.approx(0.3)
+
 
 class TestSpatialMasks:
     """Tests for spatial action masks."""

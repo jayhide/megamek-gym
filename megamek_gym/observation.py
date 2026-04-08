@@ -53,7 +53,7 @@ OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + 
 # Channel 28: Best RL range quality across facings (vs closest enemy)
 # Channel 29: Rubble terrain (1.0 at collapsed-building hexes)
 # Channels 30-32: Jump channels (only when jump_mode="action")
-BOARD_CHANNELS = 30
+BOARD_CHANNELS = 31
 JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
 
 # Named channel offsets for per-enemy groups (6 channels each)
@@ -69,7 +69,8 @@ _ECH_DEF_COVER = 4
 _ECH_OFF_COVER = 5
 _CH_BEST_RL_RQ = _ENEMY1_CH_BASE + MAX_OPPONENTS * _ENEMY_CH_STRIDE  # 28
 _CH_RUBBLE = _CH_BEST_RL_RQ + 1  # 29
-_CH_JUMP_BASE = _CH_RUBBLE + 1  # 30
+_CH_FALL_RISK = _CH_RUBBLE + 1  # 30
+_CH_JUMP_BASE = _CH_FALL_RISK + 1  # 31
 
 MAX_ARMOR_LOCATIONS = 8
 MAX_WEAPONS = 7
@@ -228,8 +229,12 @@ def _group_moves_by_destination(legal_moves, walk_mp):
         if dest_idx in grouping_dict:
             grouping_dict[dest_idx]["facing_options"][facing] = index
             grouping_dict[dest_idx]["mp_used"] = min(grouping_dict[dest_idx]["mp_used"], move["mp_used"])
+            grouping_dict[dest_idx]["success_probability"] = min(
+                grouping_dict[dest_idx]["success_probability"],
+                move.get("success_probability", 1.0))
         else:
             features = {k:v for k, v in move.items() if k in ["dest_x", "dest_y", "mp_used"]}
+            features["success_probability"] = move.get("success_probability", 1.0)
             features["facing_options"] = {facing: index}
             grouping_dict[dest_idx] = features
 
@@ -1080,10 +1085,12 @@ def _encode_board_channels(
       28: best RL range quality (vs closest enemy, across facings)
     Dynamic terrain (1 channel):
       29: rubble presence (1.0 at collapsed-building hexes)
+    Per-destination — fall risk (1 channel):
+      30: fall risk (1.0 - success_probability; 0=safe, 1=certain fall)
     Jump channels (only when jump_mode="action", 3 channels):
-      30: jump reachable mask (1.0 at jump-reachable hexes)
-      31: jump MP used / 20.0
-      32: jump heat cost (max(3, dist) / 20.0)
+      31: jump reachable mask (1.0 at jump-reachable hexes)
+      32: jump MP used / 20.0
+      33: jump heat cost (max(3, dist) / 20.0)
     """
     if enemy_units is None:
         enemy_units = []
@@ -1166,6 +1173,9 @@ def _encode_board_channels(
             # Ch 15: terrain cover
             if board_hexes:
                 buf[offset + 15 * hw + idx] = cover_value(board_hexes, dx, dy) / 2.0
+            # Ch 30: fall risk (1.0 - success_probability)
+            sp = dest.get("success_probability", 1.0)
+            buf[offset + _CH_FALL_RISK * hw + idx] = 1.0 - sp
 
         # Per-dest enemy-relative channels (6 per enemy)
         # enemy_units is in entity-ID order; map to creation-order index
