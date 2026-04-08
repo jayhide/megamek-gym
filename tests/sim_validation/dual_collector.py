@@ -53,10 +53,12 @@ class DualGameTrace:
 class WaypointController:
     """Selects moves that steer a unit toward a sequence of waypoints."""
 
-    def __init__(self, waypoints: list[tuple[int, int]], prefer_run: bool = False):
+    def __init__(self, waypoints: list[tuple[int, int]], prefer_run: bool = False,
+                 prefer_jump: bool = False):
         self.waypoints = waypoints
         self.target_idx = 0
         self.prefer_run = prefer_run
+        self.prefer_jump = prefer_jump
 
     def select_move(self, legal_moves: list[dict], walk_mp: int) -> int:
         """Pick the legal move index closest to the current waypoint target.
@@ -75,8 +77,14 @@ class WaypointController:
 
         for i, move in enumerate(legal_moves):
             dist = hex_distance(move["dest_x"], move["dest_y"], target_x, target_y)
-            is_run = move["mp_used"] > walk_mp
-            is_preferred = (is_run == self.prefer_run) if self.prefer_run else True
+            is_jump = move.get("jumping", False) or move.get("is_jump", False)
+            is_run = move["mp_used"] > walk_mp and not is_jump
+            if self.prefer_jump:
+                is_preferred = is_jump
+            elif self.prefer_run:
+                is_preferred = is_run
+            else:
+                is_preferred = True
 
             # Prefer moves of the right speed class, then closest to target
             if is_preferred and not best_is_preferred:
@@ -223,7 +231,7 @@ def collect_dual_game_trace(
         megamek_dir: Path to MegaMek checkout.
         port: TCP port for the Java bridge.
         max_rounds: Max game rounds before truncation.
-        movement_mode: "walk" or "run" — controls waypoint controller preference.
+        movement_mode: "walk", "run", or "jump" — controls waypoint controller preference.
         rl_unit: RL player's mech.
         opponent_unit: Opponent mech.
         board: Board name.
@@ -238,6 +246,7 @@ def collect_dual_game_trace(
         firing_strategy: Firing strategy for both bots ("none", "naive", "princess").
     """
     prefer_run = movement_mode == "run"
+    prefer_jump = movement_mode == "jump"
 
     config = MegaMekConfig(
         megamek_dir=megamek_dir,
@@ -345,9 +354,9 @@ def collect_dual_game_trace(
             if owner >= 0 and owner not in owners_seen:
                 owners_seen.append(owner)
                 if len(owners_seen) == 1:
-                    controllers[owner] = WaypointController(wp_a, prefer_run)
+                    controllers[owner] = WaypointController(wp_a, prefer_run, prefer_jump)
                 else:
-                    controllers[owner] = WaypointController(wp_b, prefer_run)
+                    controllers[owner] = WaypointController(wp_b, prefer_run, prefer_jump)
 
             # Select action
             if legal_moves and owner in controllers:
