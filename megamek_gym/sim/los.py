@@ -12,7 +12,6 @@ from __future__ import annotations
 import math
 
 from megamek_gym.sim.board import Board, Terrain
-from megamek_gym.reward import hex_distance
 
 
 # -- Geometric hex primitives (ported from IdealHex.java / Coords.java) ------
@@ -246,8 +245,8 @@ def _los_hex_score(board: Board, hx: int, hy: int,
         return False, 0, 0
 
     hex_elev = board.elevation(hx, hy)
-    attacker_adjacent = hex_distance(x1, y1, hx, hy) == 1
-    target_adjacent = hex_distance(x2, y2, hx, hy) == 1
+    attacker_adjacent = board.hex_distance(x1, y1, hx, hy) == 1
+    target_adjacent = board.hex_distance(x2, y2, hx, hy) == 1
 
     # Bare elevation blocking
     if (hex_elev > max_unit_height or
@@ -657,7 +656,7 @@ def _has_partial_cover_straight(board: Board, line: list[tuple[int, int]],
             continue
         if not board.in_bounds(hx, hy):
             continue
-        if hex_distance(x2, y2, hx, hy) != 1:
+        if board.hex_distance(x2, y2, hx, hy) != 1:
             continue
         eff_elev = board.elevation(hx, hy)
         if board.has_building(hx, hy):
@@ -699,7 +698,7 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
         eff_elev = board.elevation(hx, hy)
         if board.has_building(hx, hy):
             eff_elev += board.building_elev(hx, hy)
-        if hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
+        if board.hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
             return True
 
     # Split pairs
@@ -717,7 +716,7 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
             eff_elev = board.elevation(hx, hy)
             if board.has_building(hx, hy):
                 eff_elev += board.building_elev(hx, hy)
-            if hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
+            if board.hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
                 return True
 
     return False

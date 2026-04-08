@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from megamek_gym.reward import hex_distance
 from megamek_gym.sim.firing import (
     apply_damage, compute_to_hit, resolve_firing,
     select_weapons_under_heat,
@@ -96,7 +95,7 @@ class CombatPhaseMixin:
         for opp in self.opp_units:
             if opp.destroyed:
                 continue
-            dist = hex_distance(rl_x, rl_y, opp.x, opp.y)
+            dist = self.board.hex_distance(rl_x, rl_y, opp.x, opp.y)
             if dist < best_dist and self.los_table.has_los(rl_x, rl_y, opp.x, opp.y):
                 best_dist = dist
                 best_opp = opp
@@ -164,6 +163,7 @@ class CombatPhaseMixin:
             arms_fired = _arms_that_will_fire(report["opp_weapons"][i])
             attack = select_best_physical(
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
+                board=self.board,
             )
             report["opp_melee_expected"].append(
                 attack["expected_damage"] if attack else 0.0
@@ -333,6 +333,7 @@ class CombatPhaseMixin:
             arms_fired = opp_fr.get("arms_fired", set())
             attack = select_best_physical(
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
+                board=self.board,
             )
             if attack is not None:
                 result = resolve_physical_attack(

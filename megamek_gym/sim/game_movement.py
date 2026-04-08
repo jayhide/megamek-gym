@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from megamek_gym.reward import hex_distance
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 import math
 
@@ -301,7 +300,7 @@ class MovementPhaseMixin:
             unit.y = move["dest_y"]
             unit.facing = move["facing"]
             unit.mp_used = move["mp_used"]
-            unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.moved_hexes = self.board.hex_distance(old_x, old_y, unit.x, unit.y)
             unit.movement_type = "jump"
 
             # Check landing PSR (Java's checkLandingWithDamage)
@@ -340,7 +339,7 @@ class MovementPhaseMixin:
         if fall_result is not None:
             # Unit state already updated by _resolve_movement_psrs
             unit.mp_used = fall_result["mp_spent"]
-            unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.moved_hexes = self.board.hex_distance(old_x, old_y, unit.x, unit.y)
             unit.movement_type = "walk"  # always walk after fall
             return {
                 "entity_id": unit.entity_id,
@@ -362,7 +361,7 @@ class MovementPhaseMixin:
         unit.facing = move["facing"]
         unit.mp_used = move["mp_used"]
 
-        unit.moved_hexes = hex_distance(old_x, old_y, unit.x, unit.y)
+        unit.moved_hexes = self.board.hex_distance(old_x, old_y, unit.x, unit.y)
 
         walk_mp = unit.walk_mp
         if unit.mp_used == 0:
@@ -424,7 +423,7 @@ class MovementPhaseMixin:
         for i, opp in enumerate(self.opp_units):
             if opp.destroyed or opp.shutdown:
                 continue
-            dist = hex_distance(opp.x, opp.y, self.rl_unit.x, self.rl_unit.y)
+            dist = self.board.hex_distance(opp.x, opp.y, self.rl_unit.x, self.rl_unit.y)
             max_speed = max(opp.run_mp, opp.template.jump_mp)
             if max_speed > 0:
                 move_idx = dist / max_speed

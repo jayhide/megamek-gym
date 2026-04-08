@@ -293,7 +293,8 @@ class MegaMekSimEnv(gymnasium.Env):
         truncated = obs_dict.get("truncated", False)
 
         # Compute reward
-        reward = self._reward_fn.compute(self._prev_obs, obs_dict, terminated)
+        reward = self._reward_fn.compute(self._prev_obs, obs_dict, terminated,
+                                         board=self._game.board)
 
         flat_obs = self._flatten(obs_dict)
         info = self._build_info(obs_dict)
@@ -452,6 +453,7 @@ class MegaMekSimEnv(gymnasium.Env):
             board_height=self.board_height,
             legal_moves=legal_moves,
             jump_mode=self._jump_mode,
+            board_obj=self._game.board,
         )
 
     def action_masks(self) -> dict:

@@ -8,7 +8,8 @@ from abc import ABC, abstractmethod
 
 class RewardFunction(ABC):
     @abstractmethod
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         ...
 
     @abstractmethod
@@ -60,7 +61,8 @@ class DamageDeltaReward(RewardFunction):
         self._prev_own: float | None = None
         self._prev_enemy: float | None = None
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         if terminated and not curr_obs.get("units"):
             # Terminal obs with no units — no delta to compute
             return 0.0
@@ -106,7 +108,8 @@ class WinLossReward(RewardFunction):
         self.draw_penalty = draw_penalty
         self._rl_owner: int = -1
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         if not terminated and not curr_obs.get("truncated", False):
             return 0.0
 
@@ -172,7 +175,8 @@ class LocationDestructionReward(RewardFunction):
         self._prev_own: dict[tuple[int, str], float] | None = None
         self._prev_enemy: dict[tuple[int, str], float] | None = None
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         if terminated and not curr_obs.get("units"):
             return 0.0
 
@@ -328,7 +332,8 @@ def in_firing_arc_with_twist(facing: int, weapon_location: int, bearing: float,
 def range_quality(unit: dict, distance: int,
                    target_x: int | None = None, target_y: int | None = None,
                    unit_x: int | None = None, unit_y: int | None = None,
-                   unit_facing: int | None = None) -> float:
+                   unit_facing: int | None = None,
+                   board=None) -> float:
     """Score how well a unit's weapons perform at the given distance.
 
     Returns a damage-weighted average of per-weapon range bracket scores:
@@ -347,7 +352,8 @@ def range_quality(unit: dict, distance: int,
     bearing = None
     if (unit_facing is not None and unit_x is not None and unit_y is not None
             and target_x is not None and target_y is not None):
-        bearing = hex_bearing(unit_x, unit_y, target_x, target_y)
+        bearing = (board.hex_bearing(unit_x, unit_y, target_x, target_y)
+                   if board else hex_bearing(unit_x, unit_y, target_x, target_y))
 
     total_score = 0.0
     total_damage = 0.0
@@ -400,7 +406,8 @@ class RangeAdvantageReward(RewardFunction):
         self.absolute_weight = absolute_weight
         self._rl_owner: int = -1
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         units = curr_obs.get("units", [])
         if not units:
             return 0.0
@@ -430,7 +437,8 @@ class RangeAdvantageReward(RewardFunction):
         for eu in enemy_units:
             if eu.get("x", -1) < 0:
                 continue
-            d = hex_distance(rl_x, rl_y, eu["x"], eu["y"])
+            d = (board.hex_distance(rl_x, rl_y, eu["x"], eu["y"])
+                 if board else hex_distance(rl_x, rl_y, eu["x"], eu["y"]))
             if d < best_dist:
                 best_dist = d
                 best_enemy = eu
@@ -476,19 +484,22 @@ class RangeAdvantageReward(RewardFunction):
 
         rl_facing = rl_unit.get("facing")
 
-        dist = hex_distance(rl_x, rl_y, ex, ey)
+        dist = (board.hex_distance(rl_x, rl_y, ex, ey)
+                if board else hex_distance(rl_x, rl_y, ex, ey))
 
         rl_quality = range_quality(
             rl_unit, dist,
             target_x=ex, target_y=ey,
             unit_x=rl_x, unit_y=rl_y,
             unit_facing=rl_facing,
+            board=board,
         )
         enemy_quality = range_quality(
             enemy_unit, dist,
             target_x=rl_x, target_y=rl_y,
             unit_x=ex, unit_y=ey,
             unit_facing=enemy_facing,
+            board=board,
         )
         differential = rl_quality - enemy_quality
         aw = self.absolute_weight
@@ -529,7 +540,8 @@ class CoverReward(RewardFunction):
         self.scale = scale
         self._rl_owner: int = -1
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         units = curr_obs.get("units", [])
         if not units:
             return 0.0
@@ -583,7 +595,8 @@ class PronePenaltyReward(RewardFunction):
         self._rl_owner: int = -1
         self._prev_prone: bool | None = None
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         units = curr_obs.get("units", [])
         if not units:
             return 0.0
@@ -669,7 +682,8 @@ class ExpectedDamageReward(RewardFunction):
         self.normalizer = normalizer
         self._rl_owner: int = -1
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         if terminated and not curr_obs.get("units"):
             return 0.0
 
@@ -808,11 +822,12 @@ class CompositeReward(RewardFunction):
         self.components = components
         self.last_details: list[tuple[str, float, float]] = []
 
-    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool) -> float:
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
         self.last_details = []
         total = 0.0
         for fn, weight in self.components:
-            raw = fn.compute(prev_obs, curr_obs, terminated)
+            raw = fn.compute(prev_obs, curr_obs, terminated, board=board)
             weighted = weight * raw
             self.last_details.append((type(fn).__name__, raw, weighted))
             total += weighted

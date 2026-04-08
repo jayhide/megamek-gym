@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from megamek_gym.reward import hex_distance
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 
 if TYPE_CHECKING:
@@ -100,7 +99,7 @@ class PsrMixin:
 
         while remaining_mp > 0:
             best_dir = -1
-            best_dist = hex_distance(cx, cy, dest_x, dest_y)
+            best_dist = self.board.hex_distance(cx, cy, dest_x, dest_y)
             best_cost = 0
 
             # Check all 6 neighbors, pick one that reduces distance
@@ -120,7 +119,7 @@ class PsrMixin:
                 total_cost = cost + turn_cost
                 if total_cost > remaining_mp:
                     continue
-                dist = hex_distance(nx, ny, dest_x, dest_y)
+                dist = self.board.hex_distance(nx, ny, dest_x, dest_y)
                 if dist < best_dist:
                     best_dist = dist
                     best_dir = d

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import random
 
-from megamek_gym.reward import hex_bearing, hex_distance
 from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.firing import d6
 from megamek_gym.sim.game_combat import CombatPhaseMixin
@@ -146,13 +145,13 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
 
         # Deploy RL unit facing first opponent
         first_opp_pos = opp_positions[0] if opp_positions else rl_pos
-        rl_facing = round(hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
+        rl_facing = round(self.board.hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
 
         # Deploy each opponent facing the RL unit
         for i, opp in enumerate(self.opp_units):
             opp_pos = opp_positions[i] if i < len(opp_positions) else opp_positions[-1]
-            opp_facing = round(hex_bearing(*opp_pos, *rl_pos) / 60) % 6
+            opp_facing = round(self.board.hex_bearing(*opp_pos, *rl_pos) / 60) % 6
             opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
 
         self.round = 1

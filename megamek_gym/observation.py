@@ -551,7 +551,7 @@ def flatten_observation_hierarchical(
         _encode_board_channels(
             result, board_offset, board_hexes, board_width, board_height,
             rl_unit=rl_unit, enemy_units=enemy_units, legal_moves=legal_moves,
-            walk_mp=walk_mp_cnn,
+            walk_mp=walk_mp_cnn, board_obj=board_obj,
         )
 
     return result
@@ -564,6 +564,7 @@ def flatten_observation_spatial(
     board_height: int = BOARD_HEIGHT,
     legal_moves: list | None = None,
     jump_mode: str = "heuristic",
+    board_obj=None,
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
@@ -625,7 +626,7 @@ def flatten_observation_spatial(
     _encode_board_channels(
         result, board_offset, board_hexes, board_width, board_height,
         rl_unit=rl_unit, enemy_units=enemy_units, legal_moves=legal_moves,
-        walk_mp=walk_mp, jump_mode=jump_mode,
+        walk_mp=walk_mp, jump_mode=jump_mode, board_obj=board_obj,
     )
 
     return result
@@ -971,6 +972,7 @@ def _encode_per_dest_enemy_channels(
     max_dim: int,
     board_width: int, board_height: int,
     opp_index: int = 0,
+    board_obj=None,
 ) -> None:
     """Write 6 per-destination channels for one enemy.
 
@@ -978,6 +980,7 @@ def _encode_per_dest_enemy_channels(
     opp_index: creation-order index into opp_units, used to read per-enemy LOS/cover
     from move["has_los_per_enemy"][opp_index] etc.
     """
+    _hdist = board_obj.hex_distance if board_obj is not None else hex_distance
     ex = enemy.get("x", -1)
     ey = enemy.get("y", -1)
     if ex < 0 or ey < 0:
@@ -989,7 +992,7 @@ def _encode_per_dest_enemy_channels(
         if not (0 <= dx < board_width and 0 <= dy < board_height):
             continue
         idx = dy * board_width + dx
-        dist = hex_distance(dx, dy, ex, ey)
+        dist = _hdist(dx, dy, ex, ey)
 
         # distance
         buf[offset + ch_base * hw + idx] = dist / max_dim
@@ -1032,6 +1035,7 @@ def _encode_board_channels(
     legal_moves: list | None = None,
     walk_mp: int = 0,
     jump_mode: str = "heuristic",
+    board_obj=None,
 ) -> None:
     """Write board channel floats into buf[offset:].
 
@@ -1084,6 +1088,8 @@ def _encode_board_channels(
     if enemy_units is None:
         enemy_units = []
     hw = board_height * board_width
+
+    _hdist = board_obj.hex_distance if board_obj is not None else hex_distance
 
     # Channels 0-4: static terrain
     elev_map: dict[tuple[int, int], float] = {}
@@ -1178,6 +1184,7 @@ def _encode_board_channels(
                     board_width=board_width,
                     board_height=board_height,
                     opp_index=opp_idx,
+                    board_obj=board_obj,
                 )
 
         # Best RL range quality (vs closest alive enemy, across facings)
@@ -1189,7 +1196,7 @@ def _encode_board_channels(
                     if not (0 <= dx < board_width and 0 <= dy < board_height):
                         continue
                     idx = dy * board_width + dx
-                    dist = hex_distance(dx, dy, cex, cey)
+                    dist = _hdist(dx, dy, cex, cey)
                     best_rq = -0.5
                     for facing_val in dest["facing_options"]:
                         rq = range_quality(
@@ -1197,6 +1204,7 @@ def _encode_board_channels(
                             target_x=cex, target_y=cey,
                             unit_x=dx, unit_y=dy,
                             unit_facing=facing_val,
+                            board=board_obj,
                         )
                         if rq > best_rq:
                             best_rq = rq

@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import random
 
-from megamek_gym.reward import hex_bearing, hex_distance
+from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import (
     apply_damage, d6, determine_hit_side, target_movement_modifier,
 )
@@ -36,7 +36,7 @@ RIGHT = 1
 # Eligibility
 # ---------------------------------------------------------------------------
 
-def can_kick(attacker: Unit, target: Unit) -> bool:
+def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:
     """Whether the attacker can kick the target at all (any leg).
 
     Java KickAttackAction.toHit() impossibility checks:
@@ -52,7 +52,7 @@ def can_kick(attacker: Unit, target: Unit) -> bool:
         return False
     if target.destroyed:
         return False
-    if hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
+    if board.hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
         return False
     # Both legs must be present
     if attacker.loc_destroyed[Location.RL] or attacker.loc_destroyed[Location.LL]:
@@ -64,12 +64,12 @@ def can_kick(attacker: Unit, target: Unit) -> bool:
     if attacker.movement_type == "sprint":
         return False
     # Target must be in forward arc
-    if not _in_forward_arc(attacker, target):
+    if not _in_forward_arc(attacker, target, board):
         return False
     return True
 
 
-def can_punch(attacker: Unit, target: Unit, arm_idx: int,
+def can_punch(attacker: Unit, target: Unit, arm_idx: int, board: Board,
               arms_fired: set[int] | None = None) -> bool:
     """Whether the attacker can punch with the given arm (0=RA, 1=LA).
 
@@ -84,7 +84,7 @@ def can_punch(attacker: Unit, target: Unit, arm_idx: int,
         return False
     if target.destroyed:
         return False
-    if hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
+    if board.hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
         return False
     # Can't punch with an arm that fired weapons
     if arms_fired is not None and arm_idx in arms_fired:
@@ -99,14 +99,14 @@ def can_punch(attacker: Unit, target: Unit, arm_idx: int,
     if attacker.movement_type == "sprint":
         return False
     # Target must be in forward arc
-    if not _in_forward_arc(attacker, target):
+    if not _in_forward_arc(attacker, target, board):
         return False
     return True
 
 
-def _in_forward_arc(attacker: Unit, target: Unit) -> bool:
+def _in_forward_arc(attacker: Unit, target: Unit, board: Board) -> bool:
     """Check if target is in attacker's forward 60-degree arc (each side)."""
-    bearing = hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
     facing_angle = attacker.facing * 60
     relative = (round(bearing) - facing_angle) % 360
     return relative <= 60 or relative >= 300
@@ -282,6 +282,7 @@ def roll_melee_hit_location(
 def select_best_physical(
     attacker: Unit, target: Unit, rng: random.Random,
     arms_fired: set[int] | None = None,
+    board: Board | None = None,
 ) -> dict | None:
     """Princess AI melee decision: pick the best physical attack.
 
@@ -297,7 +298,7 @@ def select_best_physical(
     best_score = 0.0
 
     # Evaluate kicks (left and right leg)
-    if can_kick(attacker, target):
+    if can_kick(attacker, target, board):
         for leg_idx in (0, 1):
             tn = compute_kick_tn(attacker, target, leg_idx)
             if tn is None or tn > 12:
@@ -339,7 +340,7 @@ def select_best_physical(
 
     # Evaluate punches (RA=0, LA=1)
     for arm_idx in (0, 1):
-        if not can_punch(attacker, target, arm_idx, arms_fired=arms_fired):
+        if not can_punch(attacker, target, arm_idx, board, arms_fired=arms_fired):
             continue
         tn = compute_punch_tn(attacker, target, arm_idx)
         if tn is None or tn > 12:
@@ -360,8 +361,8 @@ def select_best_physical(
             }
 
     # Also evaluate double punch (both arms)
-    if (can_punch(attacker, target, 0, arms_fired=arms_fired)
-            and can_punch(attacker, target, 1, arms_fired=arms_fired)):
+    if (can_punch(attacker, target, 0, board, arms_fired=arms_fired)
+            and can_punch(attacker, target, 1, board, arms_fired=arms_fired)):
         tn_ra = compute_punch_tn(attacker, target, 0)
         tn_la = compute_punch_tn(attacker, target, 1)
         if tn_ra is not None and tn_ra <= 12 and tn_la is not None and tn_la <= 12:
@@ -387,7 +388,7 @@ def select_best_physical(
 def resolve_physical_attack(
     attacker: Unit, target: Unit,
     attack: dict, rng: random.Random,
-    board: "Board | None" = None,
+    board: Board | None = None,
 ) -> dict:
     """Resolve a physical attack chosen by select_best_physical().
 
@@ -395,7 +396,7 @@ def resolve_physical_attack(
     If *board* is provided, building damage absorption applies to the target.
     """
     attack_type = attack["attack_type"]
-    side = determine_hit_side(attacker, target)
+    side = determine_hit_side(attacker, target, board)
     is_rear = (side == "rear")
 
     if attack_type == "double_punch":

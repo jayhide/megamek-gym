@@ -23,7 +23,6 @@ import math
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.board import Board, Terrain
-from megamek_gym.reward import hex_distance
 
 
 if TYPE_CHECKING:
@@ -925,7 +924,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     # Enumerate all hexes within jump_mp range
     for x in range(board.width):
         for y in range(board.height):
-            dist = hex_distance(sx, sy, x, y)
+            dist = board.hex_distance(sx, sy, x, y)
             if dist == 0 or dist > jump_mp:
                 continue
             # Cannot land on enemy hex

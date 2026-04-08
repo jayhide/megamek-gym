@@ -5,6 +5,7 @@ import random
 
 import pytest
 
+from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.melee import (
     _P_2D6_GE,
     can_kick,
@@ -24,6 +25,8 @@ from megamek_gym.sim.unit import (
     UNIT_TEMPLATES,
     Unit,
 )
+
+_BOARD = BOARD
 
 
 def _make_unit(name: str, entity_id: int = 1, owner: int = 0,
@@ -52,93 +55,93 @@ class TestCanKick:
 
     def test_adjacent_healthy_can_kick(self):
         attacker, target = _adjacent_pair()
-        assert can_kick(attacker, target)
+        assert can_kick(attacker, target, _BOARD)
 
     def test_not_adjacent_cannot_kick(self):
         attacker = _make_unit("Trebuchet TBT-5S", x=8, y=8, facing=0)
         target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=5, facing=3)
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_prone_cannot_kick(self):
         attacker, target = _adjacent_pair()
         attacker.prone = True
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_shutdown_cannot_kick(self):
         attacker, target = _adjacent_pair()
         attacker.shutdown = True
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_hip_destroyed_cannot_kick(self):
         attacker, target = _adjacent_pair()
         attacker.hip_hits[0] = True  # Right leg hip destroyed
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_leg_destroyed_cannot_kick(self):
         attacker, target = _adjacent_pair()
         attacker.loc_destroyed[Location.RL] = True
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_sprint_cannot_kick(self):
         attacker, target = _adjacent_pair()
         attacker.movement_type = "sprint"
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_destroyed_target_cannot_kick(self):
         attacker, target = _adjacent_pair()
         target.destroyed = True
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
     def test_all_units_can_kick(self):
         """All 5 supported units can kick when healthy and adjacent."""
         for name in UNIT_TEMPLATES:
             attacker = _make_unit(name, entity_id=1, x=8, y=8, facing=0)
             target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=7, facing=3)
-            assert can_kick(attacker, target), f"{name} should be able to kick"
+            assert can_kick(attacker, target, _BOARD), f"{name} should be able to kick"
 
     def test_target_not_in_forward_arc(self):
         """Target behind the attacker cannot be kicked."""
         attacker = _make_unit("Trebuchet TBT-5S", x=8, y=8, facing=0)
         # Place target behind attacker (south)
         target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=9, facing=0)
-        assert not can_kick(attacker, target)
+        assert not can_kick(attacker, target, _BOARD)
 
 
 class TestCanPunch:
 
     def test_trebuchet_can_punch_both_arms(self):
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
-        assert can_punch(attacker, target, 0)  # RA
-        assert can_punch(attacker, target, 1)  # LA
+        assert can_punch(attacker, target, 0, _BOARD)  # RA
+        assert can_punch(attacker, target, 1, _BOARD)  # LA
 
     def test_jenner_cannot_punch(self):
         """Jenner has no_arms quirk (no lower arm actuators)."""
         attacker, target = _adjacent_pair("Jenner JR7-D")
-        assert not can_punch(attacker, target, 0)
-        assert not can_punch(attacker, target, 1)
+        assert not can_punch(attacker, target, 0, _BOARD)
+        assert not can_punch(attacker, target, 1, _BOARD)
 
     def test_locust_cannot_punch(self):
         """Locust has no_arms quirk."""
         attacker, target = _adjacent_pair("Locust LCT-1V")
-        assert not can_punch(attacker, target, 0)
-        assert not can_punch(attacker, target, 1)
+        assert not can_punch(attacker, target, 0, _BOARD)
+        assert not can_punch(attacker, target, 1, _BOARD)
 
     def test_preta_can_punch_la_only(self):
         """Preta has no RA lower arm, but has LA lower arm."""
         attacker, target = _adjacent_pair("Preta C-PRT-O Invictus")
-        assert not can_punch(attacker, target, 0)  # RA: no lower arm
-        assert can_punch(attacker, target, 1)       # LA: has lower arm
+        assert not can_punch(attacker, target, 0, _BOARD)  # RA: no lower arm
+        assert can_punch(attacker, target, 1, _BOARD)       # LA: has lower arm
 
     def test_shoulder_destroyed_cannot_punch(self):
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
         attacker.shoulder_destroyed[0] = True
-        assert not can_punch(attacker, target, 0)
-        assert can_punch(attacker, target, 1)  # Other arm still works
+        assert not can_punch(attacker, target, 0, _BOARD)
+        assert can_punch(attacker, target, 1, _BOARD)  # Other arm still works
 
     def test_arm_destroyed_cannot_punch(self):
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
         attacker.loc_destroyed[Location.RA] = True
-        assert not can_punch(attacker, target, 0)
+        assert not can_punch(attacker, target, 0, _BOARD)
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +360,7 @@ class TestPSRTriggers:
                     return 6  # roll = 12
                 return random.Random(0).randint(a, b)  # hit location
 
-        result = resolve_physical_attack(attacker, target, attack, HitRng())
+        result = resolve_physical_attack(attacker, target, attack, HitRng(), board=_BOARD)
         assert result["hit"]
         assert any("kicked" in desc for desc, _ in target.pending_psrs)
 
@@ -373,7 +376,7 @@ class TestPSRTriggers:
 
         # TN=3, but roll=2 won't miss since 2 < 3... Let's check
         # Actually for Trebuchet: kick TN = 5 - 2 = 3. roll of 2 < 3 = miss.
-        result = resolve_physical_attack(attacker, target, attack, MissRng())
+        result = resolve_physical_attack(attacker, target, attack, MissRng(), board=_BOARD)
         assert not result["hit"]
         assert any("missed kick" in desc for desc, _ in attacker.pending_psrs)
 
@@ -386,7 +389,7 @@ class TestPSRTriggers:
             def randint(self, a, b):
                 return 1
 
-        result = resolve_physical_attack(attacker, target, attack, MissRng())
+        result = resolve_physical_attack(attacker, target, attack, MissRng(), board=_BOARD)
         assert not result["hit"]
         assert len(attacker.pending_psrs) == 0
         assert len(target.pending_psrs) == 0
@@ -401,12 +404,12 @@ class TestSelectBestPhysical:
     def test_returns_none_when_not_adjacent(self):
         attacker = _make_unit("Trebuchet TBT-5S", x=8, y=8)
         target = _make_unit("Trebuchet TBT-5S", entity_id=2, x=8, y=5)
-        assert select_best_physical(attacker, target, random.Random(42)) is None
+        assert select_best_physical(attacker, target, random.Random(42), board=_BOARD) is None
 
     def test_returns_kick_for_adjacent_trebuchet(self):
         """Kicks do 2x punch damage, so kicks should be preferred."""
         attacker, target = _adjacent_pair()
-        result = select_best_physical(attacker, target, random.Random(42))
+        result = select_best_physical(attacker, target, random.Random(42), board=_BOARD)
         assert result is not None
         assert result["attack_type"] == "kick"
         assert result["expected_damage"] > 0
@@ -414,24 +417,24 @@ class TestSelectBestPhysical:
     def test_no_arms_unit_only_kicks(self):
         """Jenner can only kick, not punch."""
         attacker, target = _adjacent_pair("Jenner JR7-D")
-        result = select_best_physical(attacker, target, random.Random(42))
+        result = select_best_physical(attacker, target, random.Random(42), board=_BOARD)
         assert result is not None
         assert result["attack_type"] == "kick"
 
     def test_returns_none_when_prone(self):
         attacker, target = _adjacent_pair()
         attacker.prone = True
-        assert select_best_physical(attacker, target, random.Random(42)) is None
+        assert select_best_physical(attacker, target, random.Random(42), board=_BOARD) is None
 
     def test_returns_none_when_shutdown(self):
         attacker, target = _adjacent_pair()
         attacker.shutdown = True
-        assert select_best_physical(attacker, target, random.Random(42)) is None
+        assert select_best_physical(attacker, target, random.Random(42), board=_BOARD) is None
 
     def test_returns_none_when_target_destroyed(self):
         attacker, target = _adjacent_pair()
         target.destroyed = True
-        assert select_best_physical(attacker, target, random.Random(42)) is None
+        assert select_best_physical(attacker, target, random.Random(42), board=_BOARD) is None
 
 
 # ---------------------------------------------------------------------------
@@ -527,21 +530,21 @@ class TestArmFiredRestriction:
         """Can't punch with an arm that fired weapons."""
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
         # Without restriction, RA can punch
-        assert can_punch(attacker, target, 0)
+        assert can_punch(attacker, target, 0, _BOARD)
         # With RA marked as fired, can't punch with RA
-        assert not can_punch(attacker, target, 0, arms_fired={0})
+        assert not can_punch(attacker, target, 0, _BOARD, arms_fired={0})
         # LA still can
-        assert can_punch(attacker, target, 1, arms_fired={0})
+        assert can_punch(attacker, target, 1, _BOARD, arms_fired={0})
 
     def test_both_arms_fired_blocks_all_punches(self):
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
-        assert not can_punch(attacker, target, 0, arms_fired={0, 1})
-        assert not can_punch(attacker, target, 1, arms_fired={0, 1})
+        assert not can_punch(attacker, target, 0, _BOARD, arms_fired={0, 1})
+        assert not can_punch(attacker, target, 1, _BOARD, arms_fired={0, 1})
 
     def test_kick_unaffected_by_arm_firing(self):
         """Kicks don't care about arm firing."""
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
-        assert can_kick(attacker, target)
+        assert can_kick(attacker, target, _BOARD)
         # can_kick doesn't take arms_fired (kicks use legs, not arms)
 
     def test_select_best_physical_with_arms_fired(self):
@@ -550,6 +553,7 @@ class TestArmFiredRestriction:
         # Default: kick preferred anyway (2x damage)
         result = select_best_physical(
             attacker, target, random.Random(42), arms_fired={0, 1},
+            board=_BOARD,
         )
         assert result is not None
         assert result["attack_type"] == "kick"
@@ -558,9 +562,10 @@ class TestArmFiredRestriction:
         """Empty arms_fired set doesn't restrict anything."""
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
         result_none = select_best_physical(
-            attacker, target, random.Random(42),
+            attacker, target, random.Random(42), board=_BOARD,
         )
         result_empty = select_best_physical(
             attacker, target, random.Random(42), arms_fired=set(),
+            board=_BOARD,
         )
         assert result_none["expected_damage"] == result_empty["expected_damage"]

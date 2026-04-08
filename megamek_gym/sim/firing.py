@@ -6,7 +6,7 @@ import math
 import random
 from typing import TYPE_CHECKING
 
-from megamek_gym.reward import hex_bearing, hex_distance, in_firing_arc_with_twist
+from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.los import LosTable
 from megamek_gym.sim.unit import (
@@ -72,7 +72,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if attacker.movement_type == "sprint":
         return None  # Cannot fire after sprinting (TacOps)
 
-    dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
+    dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
 
     # Range check
     if dist > weapon.long_range:
@@ -86,7 +86,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         return None
 
     # Firing arc check (with torso twist)
-    bearing = hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
     if twisted_facing is not None:
         # Committed twist: leg weapons use primary facing, others use twist
         arc_facing = (attacker.facing if weapon.location in (Location.RL, Location.LL)
@@ -179,9 +179,9 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     return max(2, tn)
 
 
-def determine_hit_side(attacker: Unit, target: Unit) -> str:
+def determine_hit_side(attacker: Unit, target: Unit, board: Board) -> str:
     """Determine which hit table to use based on relative facing."""
-    bearing = hex_bearing(target.x, target.y, attacker.x, attacker.y)
+    bearing = board.hex_bearing(target.x, target.y, attacker.x, attacker.y)
     facing_angle = target.facing * 60
     relative = (round(bearing) - facing_angle) % 360
 
@@ -217,12 +217,13 @@ def roll_hit_location(side: str, rng: random.Random | None = None) -> tuple[Loca
     return loc, is_tac
 
 
-def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int]) -> int:
+def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int],
+                     board: Board) -> int:
     """Find the best torso twist facing to maximize weapons in arc.
 
     Returns the twist offset (-1, 0, or +1).
     """
-    bearing = hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
     best_twist = 0
     best_count = 0
 
@@ -297,7 +298,7 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
 
     # Check which weapons can actually hit the target
     # Use a temporary twist to check to-hit (we don't commit yet)
-    dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
+    dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
     candidates = []  # (weapon_index, heat, damage)
     zero_heat = []   # Zero-heat weapons always fire
 
@@ -370,7 +371,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
         return empty_result
 
     # Compute distance once for variable-damage weapons and AMS
-    dist = hex_distance(attacker.x, attacker.y, target.x, target.y)
+    dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
 
     # Find weapons to fire
     if weapon_indices is not None:
@@ -389,7 +390,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
             fireable.append(i)
 
     # Commit to a single torso twist for the entire firing phase
-    twist = _find_best_twist(attacker, target, fireable)
+    twist = _find_best_twist(attacker, target, fireable, board)
     committed_facing = (attacker.facing + twist) % 6
 
     # Prone arm restriction: biped can only fire arm weapons from one arm
@@ -431,7 +432,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
             continue
 
         # Determine hit side
-        side = determine_hit_side(attacker, target)
+        side = determine_hit_side(attacker, target, board)
         use_rear = (side == "rear")
 
         if w.is_cluster:
