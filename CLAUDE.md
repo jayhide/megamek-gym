@@ -164,6 +164,7 @@ tests/
 ├── test_val_damage.py        # @validation: damage and critical hits
 ├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion
 ├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
+├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
 └── sim_validation/           # Sim-vs-Java cross-validation suite
     ├── collector.py          # Run Java game, collect per-step observation traces
     ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints
@@ -171,7 +172,7 @@ tests/
     ├── test_board.py         # Board terrain/elevation comparison
     ├── test_unit_template.py # Unit armor, weapons, MP comparison
     ├── test_los.py           # LOS comparison
-    ├── test_legal_moves.py   # Legal move set comparison (highest priority)
+    ├── test_legal_moves.py   # Legal move set comparison + format_mismatch_diagnostic()
     ├── test_to_hit.py        # To-hit modifier tables + distance cross-validation
     ├── test_firing.py        # Weapon fireability + to-hit TN cross-validation
     ├── test_princess_behavior.py  # Princess movement selection comparison

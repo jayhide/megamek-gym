@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from megamek_gym.sim.board import BOARD, Board
+from megamek_gym.sim.board import BOARD, Board, Terrain
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES
 from tests.sim_validation.reconstruct import reconstruct_unit, extract_unit_state
+
+# Building type names for diagnostic output
+_BLDG_TYPE_NAMES = {1: "Light", 2: "Medium", 3: "Heavy", 4: "Hardened"}
 
 
 def _match_template(java_unit: dict, *candidates: str) -> str:
@@ -151,6 +154,163 @@ def diagnose_prone_extras(result: LegalMoveResult, sim_moves: list[dict],
         )
 
     lines.append(f"  Summary: {n_walk} walk + {n_run} run extras, mp_values={mp_values}")
+    return "\n".join(lines)
+
+
+def _hex_context(board: Board, x: int, y: int) -> str:
+    """One-line terrain context for a hex."""
+    t = board.terrain(x, y)
+    terrain_name = t.name if isinstance(t, Terrain) else Terrain(t).name
+    parts = [f"elev={board.elevation(x, y)}", f"terrain={terrain_name}"]
+    if board.has_building(x, y):
+        btype = _BLDG_TYPE_NAMES.get(board.building_type(x, y), str(board.building_type(x, y)))
+        parts.append(f"bldg={btype}")
+        parts.append(f"cf={board.building_cf(x, y)}")
+        parts.append(f"bldg_elev={board.building_elev(x, y)}")
+    depth = board.water_depth(x, y)
+    if depth > 0:
+        parts.append(f"depth={depth}")
+    if board.has_bridge(x, y):
+        parts.append(f"bridge_cf={board.bridge_cf(x, y)}")
+    return " ".join(parts)
+
+
+def _filter_reason_str(pre_filter_entry: dict) -> str:
+    """Format the Java filter reason from a pre_filter_legal_moves entry."""
+    status = pre_filter_entry.get("filter_status", "")
+    if not status:
+        return "no filter info"
+    if status == "illegal":
+        reason = pre_filter_entry.get("illegal_reason", "")
+        return f"illegal ({reason})" if reason else "illegal (unknown)"
+    if status == "building_collapse":
+        return "building_collapse"
+    if status == "psr":
+        prob = pre_filter_entry.get("psr_probability", -1.0)
+        return f"psr ({prob:.3f} < 0.3)"
+    if status == "legal":
+        return "legal"
+    return status
+
+
+def format_mismatch_diagnostic(
+    result: LegalMoveResult,
+    java_obs: dict,
+    board: Board,
+) -> str:
+    """Build a rich diagnostic string explaining why legal moves disagree.
+
+    For sim-only hexes: looks up the hex in Java's pre_filter_legal_moves to
+    show which filter rejected it and why.
+    For java-only hexes: shows terrain context to help identify what the sim's
+    pathfinder missed.
+
+    Returns empty string if no mismatches.
+    """
+    if result.passed:
+        return ""
+
+    sx, sy, sf = result.unit_pos
+    lines = [
+        f"=== Step {result.step_idx} at ({sx},{sy},f={sf}) walk_mp={result._walk_mp} ===",
+        f"  java={result.java_move_count} moves, sim={result.sim_move_count} moves",
+    ]
+
+    # Build pre-filter index: (x, y) -> list of pre-filter move dicts
+    pre_filter = java_obs.get("pre_filter_legal_moves", [])
+    pf_by_hex: dict[tuple[int, int], list[dict]] = {}
+    for pf in pre_filter:
+        key = (pf.get("dest_x", -1), pf.get("dest_y", -1))
+        pf_by_hex.setdefault(key, []).append(pf)
+
+    # Build sim move index for sim-only hex details
+    sim_by_hex: dict[tuple[int, int], list[dict]] = {}
+    for m in result._sim_moves:
+        key = (m["dest_x"], m["dest_y"])
+        sim_by_hex.setdefault(key, []).append(m)
+
+    # Build java move index for java-only hex details
+    java_moves = java_obs.get("legal_moves", [])
+    java_by_hex: dict[tuple[int, int], list[dict]] = {}
+    for m in java_moves:
+        key = (m["dest_x"], m["dest_y"])
+        java_by_hex.setdefault(key, []).append(m)
+
+    MAX_PER_SECTION = 10
+
+    # --- Sim-only hexes (sim allows, Java rejects) ---
+    if result.sim_only_hexes:
+        lines.append(f"\n  SIM-ONLY hexes ({len(result.sim_only_hexes)}) "
+                     f"-- sim allows, Java rejects:")
+        sorted_hexes = sorted(result.sim_only_hexes)
+        for hx, hy in sorted_hexes[:MAX_PER_SECTION]:
+            ctx = _hex_context(board, hx, hy)
+
+            # Check pre-filter data for Java's reason
+            pf_entries = pf_by_hex.get((hx, hy), [])
+            if pf_entries:
+                # Pick most informative: prefer non-empty illegal_reason,
+                # else lowest psr_probability
+                best = pf_entries[0]
+                for e in pf_entries:
+                    if e.get("illegal_reason", ""):
+                        best = e
+                        break
+                    if e.get("psr_probability", -1) > best.get("psr_probability", -1):
+                        best = e
+                java_filter = _filter_reason_str(best)
+                java_detail = (f"mp={best.get('mp_used', '?')} "
+                               f"jump={best.get('jumping', '?')}")
+            else:
+                java_filter = "not in Java pre-filter (unreachable by Java BFS)"
+                java_detail = ""
+
+            # Sim move details
+            sim_entries = sim_by_hex.get((hx, hy), [])
+            if sim_entries:
+                sm = sim_entries[0]
+                sim_detail = (f"mp={sm['mp_used']} "
+                              f"jump={sm.get('is_jump', False)}")
+            else:
+                sim_detail = ""
+
+            parts = [f"    ({hx},{hy}) {ctx}"]
+            parts.append(f"| Java: {java_filter}")
+            if java_detail:
+                parts.append(java_detail)
+            if sim_detail:
+                parts.append(f"| sim: {sim_detail}")
+            lines.append(" ".join(parts))
+
+        if len(result.sim_only_hexes) > MAX_PER_SECTION:
+            lines.append(f"    ...and {len(result.sim_only_hexes) - MAX_PER_SECTION} more")
+
+    # --- Java-only hexes (Java allows, sim rejects) ---
+    if result.java_only_hexes:
+        lines.append(f"\n  JAVA-ONLY hexes ({len(result.java_only_hexes)}) "
+                     f"-- Java allows, sim rejects:")
+        sorted_hexes = sorted(result.java_only_hexes)
+        for hx, hy in sorted_hexes[:MAX_PER_SECTION]:
+            ctx = _hex_context(board, hx, hy)
+
+            # Java move details
+            jm_entries = java_by_hex.get((hx, hy), [])
+            if jm_entries:
+                jm = jm_entries[0]
+                java_detail = (f"mp={jm.get('mp_used', '?')} "
+                               f"f={jm.get('facing', '?')} "
+                               f"jump={jm.get('jumping', False)}")
+            else:
+                java_detail = ""
+
+            parts = [f"    ({hx},{hy}) {ctx}"]
+            if java_detail:
+                parts.append(f"| java: {java_detail}")
+            lines.append(" ".join(parts))
+
+        if len(result.java_only_hexes) > MAX_PER_SECTION:
+            lines.append(f"    ...and {len(result.java_only_hexes) - MAX_PER_SECTION} more")
+
     return "\n".join(lines)
 
 

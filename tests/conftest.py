@@ -15,6 +15,7 @@ import pytest
 logger = logging.getLogger(__name__)
 
 MOUNTAIN_BOARD = "Map Set 3/16x17 Desert Mountain 2"
+DOWNTOWN_BOARD = "Map Set 6/16x17 City (Downtown)"
 
 
 def load_board_for_trace(trace, megamek_dir):
@@ -219,6 +220,54 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
         max_rounds=15, movement_mode="jump",
         rl_unit="Jenner JR7-D",
         opponent_unit="Trebuchet TBT-5S",
+        firing_strategy="none",
+    )
+
+    # --- Downtown (City) board traces ---
+
+    # Downtown deploy coords: (14,1) is a building hex, so use clear hexes.
+    # North: (13,1), South: (1,15) — both clear terrain on Downtown board.
+    DT_NORTH = (13, 1)
+    DT_SOUTH = (1, 15)
+
+    # 18. downtown_walk_trace — Trebuchet on downtown (50t > CF=40, can't enter buildings)
+    tasks["downtown_walk_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 18,
+        max_rounds=15, movement_mode="walk",
+        board=DOWNTOWN_BOARD,
+        rl_fixed_coords=DT_NORTH,
+        opponent_fixed_coords=DT_SOUTH,
+    )
+
+    # 19. downtown_damaged_trace — Trebuchet with reduced armor + naive firing on downtown
+    tasks["downtown_damaged_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 19,
+        max_rounds=20, movement_mode="walk",
+        board=DOWNTOWN_BOARD,
+        rl_fixed_coords=DT_NORTH,
+        opponent_fixed_coords=DT_SOUTH,
+        waypoints_a=FIRING_WAYPOINTS_A,
+        waypoints_b=FIRING_WAYPOINTS_B,
+        firing_strategy="naive",
+        initial_state={"entities": [
+            {"owner": 0,
+             "armor": {"RT": 0, "LT": 0, "RA": 0, "LA": 0, "RL": 0, "LL": 0},
+             "internal": {"RT": 1, "LT": 1, "RA": 1, "LA": 1, "RL": 1, "LL": 1}},
+            {"owner": 1,
+             "armor": {"RT": 0, "LT": 0, "RA": 0, "LA": 0, "RL": 0, "LL": 0},
+             "internal": {"RT": 1, "LT": 1, "RA": 1, "LA": 1, "RL": 1, "LL": 1}},
+        ]},
+    )
+
+    # 20. downtown_building_trace — Jenner (35t < CF=40) can enter buildings, with jumps
+    tasks["downtown_building_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 20,
+        max_rounds=15, movement_mode="jump",
+        board=DOWNTOWN_BOARD,
+        rl_fixed_coords=DT_NORTH,
+        opponent_fixed_coords=DT_SOUTH,
+        rl_unit="Jenner JR7-D",
+        opponent_unit="Jenner JR7-D",
         firing_strategy="none",
     )
 
@@ -429,3 +478,18 @@ def jr7d_heated_trace(_all_traces):
 @pytest.fixture(scope="session")
 def jr7d_jump_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "jr7d_jump_patrol_trace")
+
+
+@pytest.fixture(scope="session")
+def downtown_walk_trace(_all_traces):
+    return _get_trace(_all_traces, "downtown_walk_trace")
+
+
+@pytest.fixture(scope="session")
+def downtown_damaged_trace(_all_traces):
+    return _get_trace(_all_traces, "downtown_damaged_trace")
+
+
+@pytest.fixture(scope="session")
+def downtown_building_trace(_all_traces):
+    return _get_trace(_all_traces, "downtown_building_trace")

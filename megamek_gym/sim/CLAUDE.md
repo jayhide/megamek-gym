@@ -377,7 +377,73 @@ trace = collect_game_trace(..., scripted_rolls_path="/tmp/rolls.json")
 
 ### Java-side per-move debug logging
 
-Enable with `-Drl.debug.moves=true` JVM flag. Logs `[rl-moves-debug]` lines with full per-move details (destination, facing, MP, hexes moved, walk/run, PSR, step sequence) and `[rl-moves-filtered]` lines for paths filtered by legality, building collapse, or PSR with trigger details.
+Enable with `-Drl.debug.moves=true` JVM flag. Logs `[rl-jump-imp-blocked]` lines when `isMovementPossible()` blocks a jump step (with `illegalReason`), `[rl-jump-filter]` lines from `MovePathLegalityFilter` (with `illegalReason` and `rawMovType`), `[rl-moves-debug]` lines with full per-move details (destination, facing, MP, hexes moved, walk/run, PSR, step sequence), and `[rl-moves-filtered]` lines for paths filtered by legality, building collapse, or PSR with trigger details.
+
+### Pre-filter move metadata (cross-validation diagnostics)
+
+The Java observation JSON includes a `pre_filter_legal_moves` array containing ALL moves before the legality/building/PSR filters, annotated with why each was kept or rejected. Three fields per move:
+
+| Field | Values | Description |
+|-------|--------|-------------|
+| `filter_status` | `"legal"`, `"illegal"`, `"building_collapse"`, `"psr"` | Which filter stage caught this move |
+| `illegal_reason` | e.g. `"altitude"`, `"below-roof"`, `"elev-change srcAlt=..."`, `"cascade((2,0):altitude)"`, `"isMovementPossible"`, `""` | From `MoveStep.getIllegalReason()` — root cause for MOVE_ILLEGAL |
+| `psr_probability` | `0.0`–`1.0` or `-1.0` | PSR success probability (`-1.0` if filtered before PSR check) |
+
+**`illegalReason` values** (set in `MoveStep.java` during `compileMove()`):
+- `"altitude"` — jump destination altitude exceeds jump MP
+- `"below-roof"` — can't land below a building roof
+- `"same-building"` — can't jump within same building
+- `"elev-change srcAlt=N destAlt=N maxDown=N maxChange=N"` — elevation change exceeds limits
+- `"isMovementPossible"` — generic `isMovementPossible()` failure (no specific sub-check identified)
+- `"cascade(prevCoords:reason)"` — inherited illegality from a previous step in the path
+- `""` — reason not captured (e.g. `isLegalEndPos()` failure, or move was legal)
+
+**Architecture:**
+```
+MoveStep.compileMove()           →  sets illegalReason on MOVE_ILLEGAL
+RLBotClient.enumerateLegalMoves() →  builds PreFilterMoveInfo(path, filterStatus, illegalReason, psrProb)
+ObservationBuilder.writePreFilterMoves() →  serializes to JSON
+Python format_mismatch_diagnostic()  →  consumes for diagnostic output
+```
+
+### `format_mismatch_diagnostic()` (Python)
+
+**File:** `tests/sim_validation/test_legal_moves.py`
+
+Produces rich diagnostic output explaining why legal moves disagree between sim and Java. Used in cross-validation test assertions (e.g. `test_val_downtown.py`).
+
+```python
+from tests.sim_validation.test_legal_moves import format_mismatch_diagnostic
+
+diag = format_mismatch_diagnostic(result, obs, board)
+# Returns multi-line string, or "" if no mismatches
+```
+
+**Inputs:**
+- `result: LegalMoveResult` — from `validate_legal_moves()`
+- `obs: dict` — raw Java observation (must contain `pre_filter_legal_moves` and `legal_moves`)
+- `board: Board` — Python board for terrain context
+
+**Output** (example):
+```
+=== Step 2 at (11,5,f=0) walk_mp=7 ===
+  java=511 moves, sim=930 moves
+
+  SIM-ONLY hexes (48) -- sim allows, Java rejects:
+    (6,3) elev=0 terrain=BUILDING bldg=Medium cf=40 bldg_elev=5 | Java: building_collapse mp=5 jump=True | sim: mp=5 jump=True
+    (8,2) elev=0 terrain=BUILDING bldg=Heavy cf=90 bldg_elev=9 | Java: not in Java pre-filter (unreachable by Java BFS)
+    (8,3) elev=0 terrain=BUILDING bldg=Heavy cf=90 bldg_elev=9 | Java: illegal (altitude) mp=5 jump=True | sim: mp=5 jump=True
+    ...and 38 more
+
+  JAVA-ONLY hexes (2) -- Java allows, sim rejects:
+    (10,3) elev=1 terrain=CLEAR | java: mp=4 f=2 jump=False
+```
+
+**Diagnostic categories for sim-only hexes:**
+- **`building_collapse`** — sim's jump enumeration doesn't filter buildings where tonnage > CF
+- **`illegal (reason)`** — Java's `isMovementPossible()` rejected the step (altitude, below-roof, etc.)
+- **`psr (0.194 < 0.3)`** — PSR fall risk too high
+- **`not in Java pre-filter`** — Java's pathfinder never reached this hex (unreachable by BFS)
 
 ## Princess AI Scoring Debug Logs
 
