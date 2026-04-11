@@ -372,12 +372,19 @@ def collect_dual_game_trace(
                 ))
                 break
 
-            # Inject initial state on first non-terminal observation
+            # Inject initial state on first non-terminal observation.
+            # Track whether we just injected so we can skip the observation
+            # callback on this step — sending validate_moves immediately
+            # after inject_state desynchronizes the Java bridge protocol
+            # (Java reads validate_moves as the inject_state loop's exit
+            # message and tries to parse it as an action).
+            just_injected = False
             if initial_state and not state_injected:
                 obs = _send_inject_state(
                     sock, reader, obs, initial_state,
                 )
                 state_injected = True
+                just_injected = True
 
             active_id = obs.get("active_entity_id", -1)
             owner = _find_entity_owner(obs, active_id)
@@ -402,8 +409,9 @@ def collect_dual_game_trace(
             else:
                 action = 0
 
-            # Invoke observation callback (e.g. for inline move validation)
-            if on_observation is not None:
+            # Invoke observation callback (e.g. for inline move validation).
+            # Skip on the inject_state step to avoid protocol desync.
+            if on_observation is not None and not just_injected:
                 on_observation(sock, reader, obs, step_idx)
 
             # Record trace

@@ -440,8 +440,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             dq.append((mp, hm, psr))
 
         # Update output dicts
-        # Water entry forces TYPE to walk: run_blocked paths can't be runs
-        is_run = mp > walk_mp and not run_blocked
+        # Classify by MP cost, matching Java's addWalkAndRunPaths():
+        # mpUsed <= walkMP → walk, mpUsed > walkMP → run.
+        is_run = mp > walk_mp
         best = best_run if is_run else best_walk
         existing = best.get(key)
         if existing is None or _is_better_output(hm, psr,
@@ -467,8 +468,8 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         else:
             eff_last = last_step
 
-        # Water entry prohibits running: cap MP budget to walk_mp.
-        # Java MoveStep.compileIllegal(): isRunProhibited → mpUsed > walkMP = ILLEGAL.
+        # Water entry prohibits running: cap MP budget to walk_mp for
+        # SUBSEQUENT steps (not the step into water itself).
         # Backward movement also caps at walk_mp (set at function level).
         eff_run_mp_cur = walk_mp if run_blocked else eff_run_mp
 
@@ -523,10 +524,12 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             else:
                 cost = board.mp_cost_table[cx][cy][move_dir]
                 if cost >= 0:
-                    # Water entry prohibits running: cap total MP to walk_mp.
                     new_run_blocked = run_blocked or board._depth[nx][ny] > 0
                     new_mp_f = mp + cost
-                    if new_mp_f <= (walk_mp if new_run_blocked else eff_run_mp):
+                    # Use run_blocked (pre-destination) for the MP cap:
+                    # the step INTO water can use run MP, but subsequent
+                    # steps after water are capped at walk_mp.
+                    if new_mp_f <= (walk_mp if run_blocked else eff_run_mp):
                         new_psr = psr
                         # No elevation PSR — only cliff terrain triggers PSR
                         # (see BFS comment above).
