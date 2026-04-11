@@ -213,13 +213,28 @@ def _filter_reason_str(pre_filter_entry: dict) -> str:
     return status
 
 
-def _format_java_path(path_steps: list[dict], walk_mp: int | None = None) -> str:
-    """Format Java path_steps into a compact diagnostic string."""
+def _format_java_path(path_steps: list[dict], walk_mp: int | None = None,
+                      board: Board | None = None) -> str:
+    """Format Java path_steps into a compact diagnostic string.
+
+    When *board* is provided, annotates intermediate steps with terrain context
+    (building CF, non-CLEAR terrain) so the reader can spot pathfinding blocks
+    without cross-referencing the board data manually.
+    """
     if not path_steps:
         return "(no path)"
     parts = []
     for s in path_steps:
-        parts.append(f"({s['x']},{s['y']},e={s.get('elevation', '?')})+{s['mp_cost']}mp")
+        x, y = s['x'], s['y']
+        terrain_tag = ""
+        if board is not None:
+            t = board.terrain(x, y)
+            tname = t.name if isinstance(t, Terrain) else Terrain(t).name
+            if board.has_building(x, y):
+                terrain_tag = f",{tname}/cf={board.building_cf(x, y)}"
+            elif tname != "CLEAR":
+                terrain_tag = f",{tname}"
+        parts.append(f"({x},{y},e={s.get('elevation', '?')}{terrain_tag})+{s['mp_cost']}mp")
     total = path_steps[-1].get("mp_cumulative", "?") if path_steps else 0
     mode = ""
     if walk_mp is not None and isinstance(total, int):
@@ -346,7 +361,7 @@ def format_mismatch_diagnostic(
             lines.append(" ".join(parts))
             # Show Java's pre-filter path if available
             if pf_entries and pf_entries[0].get("path_steps"):
-                lines.append(f"      java path: {_format_java_path(pf_entries[0]['path_steps'], walk_mp)}")
+                lines.append(f"      java path: {_format_java_path(pf_entries[0]['path_steps'], walk_mp, board)}")
             if sim_path_str:
                 lines.append(f"      sim path:  {sim_path_str}")
 
@@ -368,7 +383,7 @@ def format_mismatch_diagnostic(
                 java_detail = (f"mp={jm.get('mp_used', '?')} "
                                f"f={jm.get('facing', '?')} "
                                f"jump={jm.get('jumping', False)}")
-                java_path_str = _format_java_path(jm.get("path_steps", []), walk_mp)
+                java_path_str = _format_java_path(jm.get("path_steps", []), walk_mp, board)
             else:
                 java_detail = ""
                 java_path_str = ""
@@ -445,7 +460,7 @@ def format_mismatch_diagnostic(
                 lines.append(f"      {pf_detail}")
                 # Show Java's pre-filter path (same as sim-only hex section)
                 if pf_entries and best.get("path_steps"):
-                    lines.append(f"      java pf path: {_format_java_path(best['path_steps'], walk_mp)}")
+                    lines.append(f"      java pf path: {_format_java_path(best['path_steps'], walk_mp, board)}")
             if sm:
                 bfs_pass = sm.get("bfs_pass", "?")
                 lines.append(
@@ -479,7 +494,7 @@ def format_mismatch_diagnostic(
             lines.append(" ".join(parts))
             ps = jm.get("path_steps", []) if jm else []
             if ps:
-                lines.append(f"      java path: {_format_java_path(ps, walk_mp)}")
+                lines.append(f"      java path: {_format_java_path(ps, walk_mp, board)}")
         if len(java_only_facing) > MAX_PER_SECTION:
             lines.append(f"    ...and {len(java_only_facing) - MAX_PER_SECTION} more")
 
@@ -501,7 +516,7 @@ def format_mismatch_diagnostic(
                     ps = jm.get("path_steps", [])
                     if ps:
                         label = f"java path[{i}]:" if len(jm_list) > 1 else "java path:"
-                        lines.append(f"      {label} {_format_java_path(ps, walk_mp)}")
+                        lines.append(f"      {label} {_format_java_path(ps, walk_mp, board)}")
                 # Show ALL sim paths (not just the first)
                 sm_list = sim_xyf_moves.get(key, [])
                 for i, sm in enumerate(sm_list):
