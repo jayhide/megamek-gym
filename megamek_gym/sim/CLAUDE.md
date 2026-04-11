@@ -233,11 +233,39 @@ assert len(heat_deltas) == 0  # unless ammo explosion
 
 ### Validation tiers
 
+**Pathfinding validation** (`tests/test_val_legal_moves.py`) uses a three-tier structure, in priority order:
+
+| Tier | Name | Severity | What it checks |
+|------|------|----------|----------------|
+| 1 | No Illegal Moves | Critical | Every sim-generated `(x, y, facing)` must be legal in Java. Uses inline `validate_moves` results collected during trace playback. A single illegal move is a hard failure. |
+| 2 | Destination Coverage | Important | Sim must reach every hex and facing Java can reach (zero `java_only_hexes`, zero `java_only_moves`). Sim-only hexes are acceptable — their legality is already verified by Tier 1. |
+| 3 | Path Optimality | Nice-to-have | Sim paths should not be less optimal (higher MP cost or higher PSR risk) than Java's. Sim-more-optimal paths are fine. Reports as warning, not hard failure. |
+
+Test classes: `TestTier1NoIllegalMoves`, `TestTier2DestinationCoverage`, `TestTier3PathOptimality` in `tests/test_val_legal_moves.py`. Tier 1 uses inline Java-side validation (the `validate_moves` protocol in `conftest.py`); Tiers 2-3 use `LegalMoveResult` from `tests/sim_validation/test_legal_moves.py` which compares sim vs Java move sets offline.
+
+**Other validation tiers:**
+
 | Tier | Tests | Method |
 |------|-------|--------|
-| 1 | board, unit_template, los, legal_moves, distances, to_hit_components | Exact match (deterministic) |
-| 1.5 | weapon attack roll consistency | Exact match: roll_log reports to-hit rolls; verify roll ≥ TN ↔ hit |
-| 2 | damage, heat, firing | Infer outcomes from Java armor/heat deltas; compare weapon fireability + TNs |
+| 1 (deterministic) | board, unit_template, los, distances, to_hit_components | Exact match against Java |
+| 1.5 | weapon attack roll consistency | Exact match: `roll_log` reports to-hit rolls; verify roll >= TN iff hit |
+| 2 (delta inference) | damage, heat, firing | Infer outcomes from Java armor/heat deltas; compare weapon fireability + TNs |
+
+### Deterministic traces with `--rng-seed`
+
+Pass `--rng-seed <int>` to pytest to make Java game outcomes deterministic and reproducible. This is invaluable for debugging validation failures — rerun the exact same game to isolate a mismatch.
+
+```bash
+# Deterministic traces (same game every time)
+poetry run pytest -m validation --megamek-dir ../megamek --rng-seed 42
+
+# Default: non-deterministic (rng_seed=-1, Java uses its own random init)
+poetry run pytest -m validation --megamek-dir ../megamek
+```
+
+**How it flows:** `conftest.py` reads `--rng-seed` → `_build_trace_tasks()` binds it via `partial(collect_dual_game_trace, rng_seed=...)` → `dual_collector.py` passes it to `JavaProcess(rng_seed=...)` → Java installs `SeededRandom(seed)` via `Compute.setRNG()`.
+
+Default value `-1` means Java uses its own random initialization (non-deterministic). Any other value produces a fully reproducible game sequence. Note: this is separate from the [Scripted RNG](#scripted-rng-deterministic-cross-validation) system which injects specific roll-by-roll values into both engines.
 
 ### Current status (known divergences)
 

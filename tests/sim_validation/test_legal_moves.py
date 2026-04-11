@@ -73,6 +73,9 @@ class LegalMoveResult:
     sim_less_optimal_paths: list[str] = field(default_factory=list)
     sim_more_optimal_paths: list[str] = field(default_factory=list)
 
+    # PSR probability mismatches at shared (x, y, facing) — Tier 3
+    psr_mismatches: list[str] = field(default_factory=list)
+
     # Step skipped because entity already partially moved this round
     skipped_partial_move: bool = False
 
@@ -105,7 +108,9 @@ class LegalMoveResult:
     @property
     def tier3_passed(self) -> bool:
         """Tier 3: sim paths are not less optimal than Java's."""
-        return not self.sim_less_optimal_paths and not self.walk_run_mismatches
+        return (not self.sim_less_optimal_paths
+                and not self.walk_run_mismatches
+                and not self.psr_mismatches)
 
 
 @dataclass
@@ -604,19 +609,21 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
     # --- Level 3: walk/run classification ---
     walk_mp = sim_unit.walk_mp
 
-    # Build lookup: (x, y, facing) -> mp_used for Java
+    # Build lookup: (x, y, facing) -> mp_used and success_probability for Java
     java_mp = {}
+    java_psr = {}
     for m in java_moves:
         key = (m["dest_x"], m["dest_y"], m["facing"])
-        mp = m["mp_used"]
-        java_mp.setdefault(key, []).append(mp)
+        java_mp.setdefault(key, []).append(m["mp_used"])
+        java_psr.setdefault(key, []).append(m.get("success_probability", 1.0))
 
     # Build lookup for sim
     sim_mp = {}
+    sim_psr = {}
     for m in sim_moves:
         key = (m["dest_x"], m["dest_y"], m["facing"])
-        mp = m["mp_used"]
-        sim_mp.setdefault(key, []).append(mp)
+        sim_mp.setdefault(key, []).append(m["mp_used"])
+        sim_psr.setdefault(key, []).append(m.get("success_probability", 1.0))
 
     # Compare at shared moves
     for key in java_xyf & sim_xyf:
@@ -647,6 +654,19 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
                 result.sim_less_optimal_paths.append(mismatch_str)
             elif s_min < j_min:
                 result.sim_more_optimal_paths.append(mismatch_str)
+
+        # --- Level 5: PSR probability comparison ---
+        # Compare best (max) success_probability per destination.
+        # Java uses hardcoded odds table (~0.002 rounding vs Python's exact
+        # fractions), so allow 0.01 tolerance.
+        j_best_psr = max(java_psr.get(key, [1.0]))
+        s_best_psr = max(sim_psr.get(key, [1.0]))
+        if abs(j_best_psr - s_best_psr) > 0.01:
+            x, y, f = key
+            result.psr_mismatches.append(
+                f"({x},{y},f={f}): java_psr={j_best_psr:.4f} "
+                f"sim_psr={s_best_psr:.4f}"
+            )
 
     return result
 

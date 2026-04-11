@@ -285,22 +285,24 @@ class TestTier2DestinationCoverage:
 
 @pytest.mark.validation
 class TestTier3PathOptimality:
-    """Sim paths should not be less optimal (higher MP) than Java's.
+    """Sim paths should not be less optimal (higher MP or higher PSR risk).
 
     Sim-more-optimal (lower MP, still legal) is fine.
-    Sim-less-optimal or walk/run classification mismatches are warnings.
+    Sim-less-optimal, walk/run classification, or PSR mismatches are warnings.
     """
 
     def _assert_optimality(self, trace, board=None, **kwargs):
         less_optimal_total = 0
         more_optimal_total = 0
         walk_run_mismatch_total = 0
+        psr_mismatch_total = 0
         validated = 0
         for step, result in _iter_validated_results(trace, board=board, **kwargs):
             validated += 1
             less_optimal_total += len(result.sim_less_optimal_paths)
             more_optimal_total += len(result.sim_more_optimal_paths)
             walk_run_mismatch_total += len(result.walk_run_mismatches)
+            psr_mismatch_total += len(result.psr_mismatches)
 
         assert validated > 0, "No movement steps validated"
         if more_optimal_total:
@@ -314,6 +316,12 @@ class TestTier3PathOptimality:
         if walk_run_mismatch_total:
             warnings.warn(
                 f"{walk_run_mismatch_total} walk/run classification mismatches "
+                f"across {validated} steps",
+                stacklevel=2,
+            )
+        if psr_mismatch_total:
+            warnings.warn(
+                f"{psr_mismatch_total} PSR probability mismatches "
                 f"across {validated} steps",
                 stacklevel=2,
             )
