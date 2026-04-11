@@ -468,8 +468,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         else:
             eff_last = last_step
 
-        # Water entry prohibits running: cap MP budget to walk_mp for
-        # SUBSEQUENT steps (not the step into water itself).
+        # Water entry prohibits running: cap turn MP budget to walk_mp
+        # for steps after water entry.  The first forward step into water
+        # gets amnesty (see MP cap logic below).
         # Backward movement also caps at walk_mp (set at function level).
         eff_run_mp_cur = walk_mp if run_blocked else eff_run_mp
 
@@ -526,10 +527,18 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 if cost >= 0:
                     new_run_blocked = run_blocked or board._depth[nx][ny] > 0
                     new_mp_f = mp + cost
-                    # Use new_run_blocked (post-destination) for the MP cap:
-                    # Java's isRunProhibited is set on the step INTO water,
-                    # so mp > walk_mp at a water hex is MOVE_ILLEGAL.
-                    if new_mp_f <= (walk_mp if new_run_blocked else eff_run_mp):
+                    # First forward step amnesty (Java MoveStep.java:2329):
+                    # even if the destination prohibits running (water),
+                    # the first forward step is allowed up to eff_run_mp.
+                    # Subsequent steps after water entry are capped at
+                    # walk_mp (isRunProhibited propagates).
+                    if hm == 0 and new_run_blocked and not run_blocked:
+                        mp_cap = eff_run_mp
+                    elif new_run_blocked:
+                        mp_cap = walk_mp
+                    else:
+                        mp_cap = eff_run_mp
+                    if new_mp_f <= mp_cap:
                         new_psr = psr
                         # No elevation PSR — only cliff terrain triggers PSR
                         # (see BFS comment above).

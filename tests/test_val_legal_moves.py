@@ -142,7 +142,9 @@ class TestTier2DestinationCoverage:
     """
 
     def _assert_coverage(self, trace, board=None, **kwargs):
+        from tests.sim_validation.test_legal_moves import format_mismatch_diagnostic
         failures = []
+        diagnostics = []
         validated = 0
         total_sim_only = 0
         for step, result in _iter_validated_results(trace, board=board, **kwargs):
@@ -173,13 +175,45 @@ class TestTier2DestinationCoverage:
                     f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
                     + ", ".join(parts)
                 )
+                # Collect rich diagnostics
+                if board is not None:
+                    diag = format_mismatch_diagnostic(
+                        result, step.raw_obs, board)
+                    if diag:
+                        diagnostics.append(diag)
+                    # Dump raw Java move entries for java-only hexes
+                    for hx, hy in sorted(result.java_only_hexes):
+                        java_entries = [
+                            m for m in result._java_moves
+                            if m["dest_x"] == hx and m["dest_y"] == hy
+                        ]
+                        for jm in java_entries:
+                            diagnostics.append(
+                                f"  RAW java move to ({hx},{hy}): {jm}")
+                    # Dump pre_filter entries for java-only hexes
+                    pre_filter = step.raw_obs.get(
+                        "pre_filter_legal_moves", [])
+                    for hx, hy in sorted(result.java_only_hexes):
+                        pf_entries = [
+                            pf for pf in pre_filter
+                            if pf.get("dest_x") == hx
+                            and pf.get("dest_y") == hy
+                        ]
+                        for pf in pf_entries:
+                            diagnostics.append(
+                                f"  PRE-FILTER ({hx},{hy}): {pf}")
         assert validated > 0, "No movement steps validated"
         if total_sim_only:
             print(f"\n  Info: {total_sim_only} total sim-only hexes "
                   f"across {validated} steps (OK — legal per Tier 1)")
+        if diagnostics:
+            diag_str = "\n".join(diagnostics)
+        else:
+            diag_str = ""
         assert not failures, (
             f"Tier 2 FAIL: {len(failures)}/{validated} steps have missing destinations.\n"
             + "\n".join(failures[:10])
+            + ("\n\nDiagnostics:\n" + diag_str if diag_str else "")
         )
 
     def test_walk_patrol(self, walk_patrol_trace):

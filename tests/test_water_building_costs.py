@@ -217,12 +217,13 @@ class TestWaterPathEnumeration:
             f"got {best['mp_used']}"
         )
 
-    def test_deep_water_unreachable_for_trebuchet(self):
-        """Depth-2 water costs 6 MP and blocks running — unreachable at walk=5.
+    def test_deep_water_first_step_amnesty(self):
+        """Depth-2 water costs 6 MP — reachable on first step via amnesty.
 
-        Water entry sets run_blocked, capping effective MP to walk_mp.
-        Depth-2 costs 6 MP (1 base + 3 water + 2 elev) > walk_mp 5, so
-        the Trebuchet cannot enter it at all.
+        Java MoveStep.java:2329 grants "amnesty for the first step":
+        even though water entry sets isRunProhibited, the first forward
+        step is promoted to MOVE_RUN, allowing up to run_mp (8).
+        Cost 6 <= 8, so the Trebuchet CAN enter on a direct first step.
         """
         board = _make_board({
             (8, 7): HexData(0, Terrain.WATER, depth=2),
@@ -232,8 +233,15 @@ class TestWaterPathEnumeration:
 
         to_87 = [m for m in moves
                  if m["dest_x"] == 8 and m["dest_y"] == 7]
-        assert len(to_87) == 0, (
-            "Depth-2 water at 6 MP should be unreachable (walk=5, running blocked)"
+        assert len(to_87) > 0, (
+            "Depth-2 water at 6 MP should be reachable on first step "
+            "(amnesty: 6 <= run_mp 8)"
+        )
+        # But only reachable facing direction 0 (direct forward, no turn)
+        # because a turn first would make it NOT the first forward step,
+        # and then mp_used > walk_mp would be blocked.
+        assert all(m["facing"] == 0 for m in to_87), (
+            "Should only reach water facing 0 (direct first step)"
         )
 
 
