@@ -262,7 +262,7 @@ class TestJumpEnumerationProbability:
         # Combined prob = _PSR_PROBS[12] * _PSR_PROBS[12] = (1/36)^2 ≈ 0.00077
         # This should be filtered out (< 0.3)
 
-        all_moves = enumerate_moves(unit, board, enemy=None, algorithm="bfs")
+        all_moves = enumerate_moves(unit, board, enemy=None)
         water_jumps = [m for m in all_moves
                        if m.get("is_jump") and m["dest_x"] == 8 and m["dest_y"] == 5]
         # Should be filtered out by fall tolerance

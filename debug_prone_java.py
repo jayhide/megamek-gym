@@ -58,8 +58,7 @@ def main():
                         sim_enemy = reconstruct_unit(u, "Trebuchet TBT-5S")
                         break
 
-                sim_moves = enumerate_moves(sim_unit, BOARD, enemy=sim_enemy,
-                                            algorithm="deque")
+                sim_moves = enumerate_moves(sim_unit, BOARD, enemy=sim_enemy)
 
                 java_moves = raw.get("legal_moves", [])
                 java_hexes = {(m["dest_x"], m["dest_y"]) for m in java_moves}

@@ -148,47 +148,48 @@ def validate_crit_step(prev_obs: dict, curr_obs: dict,
 
         legs_destroyed = int(rl_destroyed) + int(ll_destroyed)
 
+        rl = curr_crit.get("right_leg", {})
+        ll = curr_crit.get("left_leg", {})
+
+        # Count hip hits and actuator hits (Java counts first).
+        # Java skips countLegActuatorCrits for legs with hip crits,
+        # and returns 0 for destroyed locations.
+        hip_hits = 0
+        actuator_hits = 0
+        for leg, destroyed in ((rl, rl_destroyed), (ll, ll_destroyed)):
+            if destroyed:
+                continue
+            if leg.get("hip_hits", 0) > 0:
+                hip_hits += 1
+            else:
+                actuator_hits += leg.get("upper_leg_hits", 0)
+                actuator_hits += leg.get("lower_leg_hits", 0)
+                actuator_hits += leg.get("foot_hits", 0)
+
         if legs_destroyed > 0:
-            expected = 1 if legs_destroyed == 1 else 0
+            mp = 1 if legs_destroyed == 1 else 0
+            # Java skips hip penalty when legsDestroyed > 0
         else:
             mp = base_mp
-            rl = curr_crit.get("right_leg", {})
-            ll = curr_crit.get("left_leg", {})
-
-            # Count total hip hits and actuator hits (Java counts first)
-            # Java skips countLegActuatorCrits for legs with hip crits
-            hip_hits = 0
-            actuator_hits = 0
-            for leg in (rl, ll):
-                if leg.get("hip_hits", 0) > 0:
-                    hip_hits += 1
-                else:
-                    actuator_hits += leg.get("upper_leg_hits", 0)
-                    actuator_hits += leg.get("lower_leg_hits", 0)
-                    actuator_hits += leg.get("foot_hits", 0)
-
-            # Hip penalty (total count, applied once)
             if hip_hits == 1:
                 mp = math.ceil(mp / 2)
             elif hip_hits >= 2:
                 mp = 0
 
-            # Actuator hits applied after all hip logic
-            mp -= actuator_hits
+        # Actuator and heat applied regardless of leg destruction
+        mp -= actuator_hits
+        heat = curr_unit.get("heat", 0)
+        mp -= heat // 5
 
-            # Heat penalty
-            heat = curr_unit.get("heat", 0)
-            mp -= heat // 5
-
-            expected = max(0, mp)
+        expected = max(0, mp)
 
         if java_walk != expected:
             errors.append(
                 f"step {step_idx}: mp_walk={java_walk} but expected={expected} "
-                f"(engine={curr_crit.get('engine_hits', 0)} "
+                f"(legs_destroyed={legs_destroyed} "
                 f"rl_hip={_get_nested(curr_crit, 'right_leg', 'hip_hits')} "
                 f"ll_hip={_get_nested(curr_crit, 'left_leg', 'hip_hits')} "
-                f"heat={curr_unit.get('heat', 0)})"
+                f"actuators={actuator_hits} heat={heat})"
             )
 
     return errors

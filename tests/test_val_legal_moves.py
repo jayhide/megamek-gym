@@ -1,4 +1,18 @@
-"""Legal move enumeration cross-validation tests.
+"""Legal move enumeration cross-validation tests — tiered structure.
+
+Three tiers of validation, in priority order:
+
+  Tier 1 — No Illegal Moves (Critical)
+    Every sim-generated (x,y,facing) must be legal in Java.
+    Uses inline validate_moves results collected during trace playback.
+
+  Tier 2 — Destination Coverage (Important)
+    Sim must reach every hex Java can reach (zero java-only hexes).
+    Sim-only hexes are acceptable (their legality is verified by Tier 1).
+
+  Tier 3 — Path Optimality (Nice-to-have)
+    Sim paths should not be less optimal (higher MP) than Java's.
+    Sim-more-optimal paths are fine. Reports as warning, not hard failure.
 
 Deselected by default; run with:
 
@@ -7,333 +21,333 @@ Deselected by default; run with:
 
 from __future__ import annotations
 
+import logging
+import warnings
+
 import pytest
 
+from tests.sim_validation.test_legal_moves import validate_legal_moves
 
-@pytest.mark.validation
-class TestLegalMovesWalkPatrol:
-    """Both mechs walk scripted waypoints; validate legal moves at every step."""
+logger = logging.getLogger(__name__)
 
-    def test_walk_patrol(self, walk_patrol_trace):
-        from tests.sim_validation.test_legal_moves import validate_legal_moves
 
-        trace = walk_patrol_trace
-        failures = []
-        validated = 0
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
 
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
+def _iter_validated_results(trace, board=None, rl_template="Trebuchet TBT-5S",
+                            opponent_template="Trebuchet TBT-5S"):
+    """Yield (step, LegalMoveResult) for every non-skipped movement step."""
+    for step in trace.steps:
+        obs = step.raw_obs
+        if obs.get("terminated") or obs.get("truncated"):
+            continue
+        if not obs.get("legal_moves"):
+            continue
 
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
+        active_id = obs.get("active_entity_id", -1)
+        owner = trace.entity_owners.get(active_id, -1)
+        if owner < 0:
+            continue
 
-            result = validate_legal_moves(obs, owner, step.step_idx,
-                                            algorithm="deque")
-            if result.skipped_partial_move:
-                continue
-            validated += 1
-            if not result.passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} java-only hexes, "
-                    f"{len(result.sim_only_hexes)} sim-only hexes, "
-                    f"{len(result.java_only_moves)} java-only moves, "
-                    f"{len(result.sim_only_moves)} sim-only moves"
-                )
-
-        assert validated > 0, "No movement steps validated"
-        assert not failures, (
-            f"{len(failures)}/{validated} steps failed.\n"
-            + "\n".join(failures[:10])
+        result = validate_legal_moves(
+            obs, owner, step.step_idx,
+            board=board,
+            rl_template=rl_template,
+            opponent_template=opponent_template,
         )
+        if result.skipped_partial_move:
+            continue
+        yield step, result
 
 
-@pytest.mark.validation
-class TestLegalMovesRunPatrol:
-    """Both mechs run scripted waypoints; validate legal moves at every step."""
+def _check_move_validation(trace, trace_name: str):
+    """Assert no illegal sim moves found in a trace's inline validation results."""
+    validation = getattr(trace, "move_validation", None)
+    if not validation:
+        return  # no validation data (e.g. java_trace which is single-bot)
 
-    def test_run_patrol(self, run_patrol_trace):
-        from tests.sim_validation.test_legal_moves import validate_legal_moves
+    total_moves = sum(v.total_moves for v in validation)
+    total_illegal = sum(len(v.illegal) for v in validation)
 
-        trace = run_patrol_trace
-        failures = []
-        validated = 0
+    failures = []
+    for v in validation:
+        if v.illegal:
+            failures.append(
+                f"step {v.step_idx}: {len(v.illegal)}/{v.total_moves} illegal\n"
+                + "\n".join(f"    {d}" for d in v.illegal[:5])
+            )
 
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
+    print(f"\n[{trace_name}] Validated {total_moves} sim moves "
+          f"across {len(validation)} steps, {total_illegal} illegal")
 
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
+    assert not failures, (
+        f"[{trace_name}] {total_illegal} illegal sim moves across "
+        f"{len(failures)}/{len(validation)} steps:\n"
+        + "\n".join(failures[:10])
+    )
 
-            result = validate_legal_moves(obs, owner, step.step_idx,
-                                            algorithm="deque")
-            if result.skipped_partial_move:
-                continue
-            validated += 1
-            if not result.passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} java-only hexes, "
-                    f"{len(result.sim_only_hexes)} sim-only hexes, "
-                    f"{len(result.java_only_moves)} java-only moves, "
-                    f"{len(result.sim_only_moves)} sim-only moves"
-                )
 
-        assert validated > 0, "No movement steps validated"
-        assert not failures, (
-            f"{len(failures)}/{validated} steps failed.\n"
-            + "\n".join(failures[:10])
-        )
-
+# ---------------------------------------------------------------------------
+# Tier 1 — No Illegal Moves (Critical)
+# ---------------------------------------------------------------------------
 
 @pytest.mark.validation
-class TestProneMoves:
-    """Validate legal moves when the RL unit is prone.
+class TestTier1NoIllegalMoves:
+    """Every sim-generated move must be legal in Java.
 
-    Uses prone_patrol_trace: a dual-bot trace where the RL unit (owner 0) starts
-    prone via inject_state. This guarantees prone steps every run without relying
-    on stochastic falls.
+    Uses inline ``validate_moves`` results from Java's pathfinders,
+    collected during trace playback. A single illegal move is a hard failure.
     """
 
-    def test_prone_moves(self, prone_patrol_trace):
-        from tests.sim_validation.test_legal_moves import (
-            validate_legal_moves, diagnose_prone_extras,
+    def test_walk_patrol(self, walk_patrol_trace):
+        _check_move_validation(walk_patrol_trace, "walk_patrol")
+
+    def test_run_patrol(self, run_patrol_trace):
+        _check_move_validation(run_patrol_trace, "run_patrol")
+
+    def test_prone_patrol(self, prone_patrol_trace):
+        _check_move_validation(prone_patrol_trace, "prone_patrol")
+
+    def test_mountain_walk(self, mountain_walk_patrol_trace):
+        _check_move_validation(mountain_walk_patrol_trace, "mountain_walk")
+
+    def test_mountain_run(self, mountain_run_patrol_trace):
+        _check_move_validation(mountain_run_patrol_trace, "mountain_run")
+
+    def test_jr7d_walk(self, jr7d_walk_patrol_trace):
+        _check_move_validation(jr7d_walk_patrol_trace, "jr7d_walk")
+
+    def test_jr7d_jump(self, jr7d_jump_patrol_trace):
+        _check_move_validation(jr7d_jump_patrol_trace, "jr7d_jump")
+
+    def test_downtown_walk(self, downtown_walk_trace):
+        _check_move_validation(downtown_walk_trace, "downtown_walk")
+
+    def test_downtown_building(self, downtown_building_trace):
+        _check_move_validation(downtown_building_trace, "downtown_building")
+
+
+# ---------------------------------------------------------------------------
+# Tier 2 — Destination Coverage (Important)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.validation
+class TestTier2DestinationCoverage:
+    """Sim must cover all Java destinations (hexes and facings).
+
+    Zero java-only hexes and zero java-only facings required — the agent
+    must not be trained on a subset of available (destination, facing) options.
+    Sim-only hexes/facings are acceptable (their legality is verified by Tier 1).
+    """
+
+    def _assert_coverage(self, trace, board=None, **kwargs):
+        failures = []
+        validated = 0
+        total_sim_only = 0
+        for step, result in _iter_validated_results(trace, board=board, **kwargs):
+            validated += 1
+            total_sim_only += len(result.sim_only_hexes)
+            if not result.tier2_passed:
+                # Separate java-only hexes from java-only facings at shared hexes
+                shared_hex_set = (
+                    {(m["dest_x"], m["dest_y"]) for m in result._java_moves}
+                    & {(m["dest_x"], m["dest_y"]) for m in result._sim_moves}
+                )
+                java_only_facing_at_shared = [
+                    xyf for xyf in result.java_only_moves
+                    if (xyf[0], xyf[1]) in shared_hex_set
+                ]
+                parts = []
+                if result.java_only_hexes:
+                    parts.append(
+                        f"{len(result.java_only_hexes)} missing hexes"
+                    )
+                if java_only_facing_at_shared:
+                    parts.append(
+                        f"{len(java_only_facing_at_shared)} missing facings "
+                        f"at shared hexes"
+                    )
+                failures.append(
+                    f"step {step.step_idx} at "
+                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
+                    + ", ".join(parts)
+                )
+        assert validated > 0, "No movement steps validated"
+        if total_sim_only:
+            print(f"\n  Info: {total_sim_only} total sim-only hexes "
+                  f"across {validated} steps (OK — legal per Tier 1)")
+        assert not failures, (
+            f"Tier 2 FAIL: {len(failures)}/{validated} steps have missing destinations.\n"
+            + "\n".join(failures[:10])
         )
+
+    def test_walk_patrol(self, walk_patrol_trace):
+        self._assert_coverage(walk_patrol_trace)
+
+    def test_run_patrol(self, run_patrol_trace):
+        self._assert_coverage(run_patrol_trace)
+
+    def test_prone_patrol(self, prone_patrol_trace):
+        """Prone movement: asserts full destination coverage.
+
+        Sim-only hexes are common on prone steps due to has_just_stood
+        pathfinding differences; they are tolerated as long as they are
+        legal (Tier 1).
+        """
+        from tests.sim_validation.test_legal_moves import diagnose_prone_extras
         from tests.sim_validation.reconstruct import extract_unit_state
 
         trace = prone_patrol_trace
         rl_owner = trace.rl_owner_id
-        prone_steps = []
-        for step in trace.steps:
-            raw_obs = step.raw_obs
-            if raw_obs.get("terminated") or raw_obs.get("truncated"):
-                continue
-            if not raw_obs.get("legal_moves"):
-                continue
-            active_id = raw_obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner != rl_owner:
-                continue  # Only check the prone RL unit
-            java_unit = extract_unit_state(raw_obs, owner)
-            if java_unit and java_unit.get("prone", False):
-                prone_steps.append((step, owner))
-
-        assert prone_steps, (
-            "No prone steps found in prone_patrol_trace. "
-            "inject_state may not have applied correctly."
-        )
-
+        failures = []
+        validated = 0
         diagnostics = []
-        total_sim_only = 0
-        steps_with_extras = 0
-        java_only_total = 0
 
-        for step, owner in prone_steps:
-            result = validate_legal_moves(
-                step.raw_obs, owner,
-                step_idx=step.step_idx, algorithm="deque",
-            )
-            if result.skipped_partial_move:
+        for step, result in _iter_validated_results(trace):
+            active_id = step.raw_obs.get("active_entity_id", -1)
+            owner = trace.entity_owners.get(active_id, -1)
+            validated += 1
+            if not result.tier2_passed:
+                parts = []
+                if result.java_only_hexes:
+                    parts.append(f"{len(result.java_only_hexes)} missing hexes")
+                java_only_facing_count = len(result.java_only_moves) - len(result.java_only_hexes) * 6
+                # More precise: count java-only facings at shared hexes
+                shared_hex_set = (
+                    {(m["dest_x"], m["dest_y"]) for m in result._java_moves}
+                    & {(m["dest_x"], m["dest_y"]) for m in result._sim_moves}
+                )
+                java_only_facing_at_shared = [
+                    xyf for xyf in result.java_only_moves
+                    if (xyf[0], xyf[1]) in shared_hex_set
+                ]
+                if java_only_facing_at_shared:
+                    parts.append(
+                        f"{len(java_only_facing_at_shared)} missing facings "
+                        f"at shared hexes"
+                    )
+                failures.append(
+                    f"step {step.step_idx} at "
+                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
+                    + ", ".join(parts)
+                )
+            if owner != rl_owner:
                 continue
-            if result.sim_only_hexes:
-                steps_with_extras += 1
-                total_sim_only += len(result.sim_only_hexes)
+
+            # Diagnostic output for prone sim-only hexes
+            if result.unit_prone and result.sim_only_hexes:
                 diag = diagnose_prone_extras(
                     result, result._sim_moves, result._walk_mp,
                 )
                 if diag:
                     diagnostics.append(diag)
-            java_only_total += len(result.java_only_hexes)
-
-        summary = (
-            f"Prone steps: {len(prone_steps)}, "
-            f"with extras: {steps_with_extras}, "
-            f"total sim-only hexes: {total_sim_only}"
-        )
-        print(f"\n{summary}")
-        for d in diagnostics:
-            print(d)
-
-        assert java_only_total == 0, (
-            f"{java_only_total} java-only hexes in prone steps "
-            f"(Python sim is MISSING moves)"
-        )
-
-
-@pytest.mark.validation
-class TestLegalMovesMountainWalkPatrol:
-    """Legal moves (walk) on Desert Mountain 2 -- elevation changes, rough terrain."""
-
-    def test_walk_patrol(self, mountain_walk_patrol_trace, megamek_dir):
-        from tests.conftest import load_board_for_trace
-        from tests.sim_validation.test_legal_moves import validate_legal_moves
-
-        trace = mountain_walk_patrol_trace
-        board = load_board_for_trace(trace, megamek_dir)
-        failures = []
-        validated = 0
-
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
-
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
-
-            result = validate_legal_moves(obs, owner, step.step_idx,
-                                          algorithm="deque", board=board)
-            if result.skipped_partial_move:
-                continue
-            validated += 1
-            if not result.passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} java-only hexes, "
-                    f"{len(result.sim_only_hexes)} sim-only hexes, "
-                    f"{len(result.java_only_moves)} java-only moves, "
-                    f"{len(result.sim_only_moves)} sim-only moves"
-                )
 
         assert validated > 0, "No movement steps validated"
+        if diagnostics:
+            print(f"\nProne sim-only diagnostics ({len(diagnostics)} steps):")
+            for d in diagnostics:
+                print(d)
         assert not failures, (
-            f"{len(failures)}/{validated} steps failed.\n"
+            f"Tier 2 FAIL: {len(failures)}/{validated} steps have missing destinations.\n"
             + "\n".join(failures[:10])
         )
 
-
-@pytest.mark.validation
-class TestLegalMovesMountainRunPatrol:
-    """Legal moves (run) on Desert Mountain 2."""
-
-    def test_run_patrol(self, mountain_run_patrol_trace, megamek_dir):
+    def test_mountain_walk(self, mountain_walk_patrol_trace, megamek_dir):
         from tests.conftest import load_board_for_trace
-        from tests.sim_validation.test_legal_moves import validate_legal_moves
+        board = load_board_for_trace(mountain_walk_patrol_trace, megamek_dir)
+        self._assert_coverage(mountain_walk_patrol_trace, board=board)
 
-        trace = mountain_run_patrol_trace
-        board = load_board_for_trace(trace, megamek_dir)
-        failures = []
-        validated = 0
+    def test_mountain_run(self, mountain_run_patrol_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        board = load_board_for_trace(mountain_run_patrol_trace, megamek_dir)
+        self._assert_coverage(mountain_run_patrol_trace, board=board)
 
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
-
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
-
-            result = validate_legal_moves(obs, owner, step.step_idx,
-                                          algorithm="deque", board=board)
-            if result.skipped_partial_move:
-                continue
-            validated += 1
-            if not result.passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} java-only hexes, "
-                    f"{len(result.sim_only_hexes)} sim-only hexes, "
-                    f"{len(result.java_only_moves)} java-only moves, "
-                    f"{len(result.sim_only_moves)} sim-only moves"
-                )
-
-        assert validated > 0, "No movement steps validated"
-        assert not failures, (
-            f"{len(failures)}/{validated} steps failed.\n"
-            + "\n".join(failures[:10])
+    def test_jr7d_walk(self, jr7d_walk_patrol_trace):
+        rl_template = jr7d_walk_patrol_trace.config.rl_unit
+        opp_unit = jr7d_walk_patrol_trace.config.opponent_unit
+        opp_template = opp_unit[0] if isinstance(opp_unit, list) else opp_unit
+        self._assert_coverage(
+            jr7d_walk_patrol_trace,
+            rl_template=rl_template,
+            opponent_template=opp_template,
         )
 
+    def test_downtown_walk(self, downtown_walk_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        board = load_board_for_trace(downtown_walk_trace, megamek_dir)
+        self._assert_coverage(downtown_walk_trace, board=board)
+
+
+# ---------------------------------------------------------------------------
+# Tier 3 — Path Optimality (Nice-to-have)
+# ---------------------------------------------------------------------------
 
 @pytest.mark.validation
-class TestLegalMovesJR7DWalkPatrol:
-    """Legal moves for jump-capable Jenner JR7-D -- validates walk/run/jump enumeration."""
+class TestTier3PathOptimality:
+    """Sim paths should not be less optimal (higher MP) than Java's.
 
-    def test_jr7d_walk_patrol(self, jr7d_walk_patrol_trace):
-        from tests.sim_validation.test_legal_moves import validate_legal_moves
+    Sim-more-optimal (lower MP, still legal) is fine.
+    Sim-less-optimal or walk/run classification mismatches are warnings.
+    """
 
-        trace = jr7d_walk_patrol_trace
-        failures = []
+    def _assert_optimality(self, trace, board=None, **kwargs):
+        less_optimal_total = 0
+        more_optimal_total = 0
+        walk_run_mismatch_total = 0
         validated = 0
-        jr7d_steps = 0
+        for step, result in _iter_validated_results(trace, board=board, **kwargs):
+            validated += 1
+            less_optimal_total += len(result.sim_less_optimal_paths)
+            more_optimal_total += len(result.sim_more_optimal_paths)
+            walk_run_mismatch_total += len(result.walk_run_mismatches)
 
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
-
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
-
-            # Determine which template the active entity uses
-            rl_template = trace.config.rl_unit
-            opp_unit = trace.config.opponent_unit
-            opp_template = opp_unit[0] if isinstance(opp_unit, list) else opp_unit
-
-            result = validate_legal_moves(
-                obs, owner, step.step_idx,
-                algorithm="deque",
-                rl_template=rl_template,
-                opponent_template=opp_template,
+        assert validated > 0, "No movement steps validated"
+        if more_optimal_total:
+            print(f"\n  Info: {more_optimal_total} sim-more-optimal paths (OK)")
+        if less_optimal_total:
+            warnings.warn(
+                f"{less_optimal_total} sim-less-optimal paths "
+                f"across {validated} steps",
+                stacklevel=2,
             )
-            if result.skipped_partial_move:
-                continue
-            validated += 1
+        if walk_run_mismatch_total:
+            warnings.warn(
+                f"{walk_run_mismatch_total} walk/run classification mismatches "
+                f"across {validated} steps",
+                stacklevel=2,
+            )
 
-            # Track steps where the JR7-D is the active entity
-            unit_dict = None
-            for u in obs.get("units", []):
-                if u.get("owner") == owner:
-                    unit_dict = u
-                    break
-            if unit_dict and unit_dict.get("mp_jump", 0) > 0:
-                jr7d_steps += 1
+    def test_walk_patrol(self, walk_patrol_trace):
+        self._assert_optimality(walk_patrol_trace)
 
-            if not result.passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} java-only hexes, "
-                    f"{len(result.sim_only_hexes)} sim-only hexes, "
-                    f"{len(result.java_only_moves)} java-only moves, "
-                    f"{len(result.sim_only_moves)} sim-only moves"
-                )
+    def test_run_patrol(self, run_patrol_trace):
+        self._assert_optimality(run_patrol_trace)
 
-        assert validated > 0, "No movement steps validated"
-        assert jr7d_steps > 0, "No JR7-D steps validated"
-        assert not failures, (
-            f"{len(failures)}/{validated} steps failed "
-            f"({jr7d_steps} JR7-D steps).\n"
-            + "\n".join(failures[:10])
+    def test_mountain_walk(self, mountain_walk_patrol_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        board = load_board_for_trace(mountain_walk_patrol_trace, megamek_dir)
+        self._assert_optimality(mountain_walk_patrol_trace, board=board)
+
+    def test_mountain_run(self, mountain_run_patrol_trace, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        board = load_board_for_trace(mountain_run_patrol_trace, megamek_dir)
+        self._assert_optimality(mountain_run_patrol_trace, board=board)
+
+    def test_jr7d_walk(self, jr7d_walk_patrol_trace):
+        rl_template = jr7d_walk_patrol_trace.config.rl_unit
+        opp_unit = jr7d_walk_patrol_trace.config.opponent_unit
+        opp_template = opp_unit[0] if isinstance(opp_unit, list) else opp_unit
+        self._assert_optimality(
+            jr7d_walk_patrol_trace,
+            rl_template=rl_template,
+            opponent_template=opp_template,
         )
 
+
+# ---------------------------------------------------------------------------
+# Stacking (orthogonal constraint)
+# ---------------------------------------------------------------------------
 
 @pytest.mark.validation
 class TestStacking:

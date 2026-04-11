@@ -33,31 +33,43 @@ def pytest_configure(config):
         "markers",
         "validation: sim-vs-Java cross-validation requiring a live JVM",
     )
-
-
-def pytest_collection_modifyitems(config, items):
-    """Auto-exclude validation tests when running under xdist.
-
-    Validation tests share a session-scoped trace fixture that already
-    parallelizes internally via ThreadPoolExecutor.  Distributing them
-    across xdist workers would duplicate trace collection, cause port
-    conflicts, and exhaust memory.
-    """
-    if not _is_xdist_active(config):
-        return
-    # Don't override if user explicitly requested validation via -m
+    # Disable xdist for integration/validation — both self-parallelize
+    # via ThreadPoolExecutor and must not be distributed across workers.
     try:
         markexpr = config.getoption("markexpr", default="")
     except (ValueError, AttributeError):
         markexpr = ""
-    if markexpr:
+    if "validation" in markexpr or "integration" in markexpr:
+        config.option.numprocesses = 0
+
+
+def pytest_collection_modifyitems(config, items):
+    """Auto-exclude integration and validation tests unless explicitly requested.
+
+    A bare ``pytest`` run executes only unit tests (fast, no JVM).
+    Use ``-m integration`` or ``-m validation`` to include those suites.
+    Integration tests run under xdist (port isolation via worker stride).
+    Validation tests disable xdist (they self-parallelize internally).
+    """
+    try:
+        markexpr = config.getoption("markexpr", default="")
+    except (ValueError, AttributeError):
+        markexpr = ""
+
+    # Determine which markers to exclude (those not explicitly requested)
+    exclude_markers = set()
+    if "integration" not in markexpr:
+        exclude_markers.add("integration")
+    if "validation" not in markexpr:
+        exclude_markers.add("validation")
+
+    if not exclude_markers:
         return
 
-    skip_validation = pytest.mark.skip(reason="validation tests excluded under xdist")
     kept = []
     deselected = []
     for item in items:
-        if item.get_closest_marker("validation"):
+        if any(item.get_closest_marker(m) for m in exclude_markers):
             deselected.append(item)
         else:
             kept.append(item)
@@ -96,4 +108,10 @@ def pytest_addoption(parser):
         default=11,
         type=int,
         help="Parallel workers for trace collection (1 = sequential)",
+    )
+    parser.addoption(
+        "--rng-seed",
+        default=-1,
+        type=int,
+        help="Integer seed for deterministic Java RNG (-1 = stochastic, default)",
     )

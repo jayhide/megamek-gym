@@ -160,7 +160,7 @@ class TestBuildingEntryPsr:
 
         move = {
             "dest_x": 8, "dest_y": 7, "facing": 0,
-            "mp_used": 3, "hexes_moved": 1,  # 1 base + 2 medium cost
+            "mp_used": 2, "hexes_moved": 1,  # 1 base + 1 elev (climb mode: roof)
             "success_probability": 0.8,
             "path": ((8, 7),),
         }
@@ -181,18 +181,20 @@ class TestBuildingEntryPsr:
 
         move = {
             "dest_x": 8, "dest_y": 7, "facing": 0,
-            "mp_used": 4, "hexes_moved": 1,  # 1 base + 3 heavy cost
+            "mp_used": 2, "hexes_moved": 1,  # 1 base + 1 elev (climb mode: roof)
             "success_probability": 0.6,
             "path": ((8, 7),),
         }
 
         # After entry: CF = 60 - 5 = 55. Collision = ceil(55/10) = 6
         # PSR TN = 5 + 2 (heavy) = 7. Roll 3+3=6 < 7 -> FAIL
+        # Stand-up attempt: remaining_mp = 5 - 2 = 3 >= 2
         game.rng = ReplayRng([
             3, 3,    # PSR: 3+3=6 < 7 -> FAIL
             4, 4,    # collision hit loc: 8 -> LT
             3,       # fall facing
             3, 3,    # fall hit loc: 6 -> RT
+            1, 1,    # stand-up PSR: 2 < 5 -> FAIL
         ])
         result = game._execute_move(unit, [move], 0)
 

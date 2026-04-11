@@ -30,6 +30,8 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     java_armor = java_unit_dict.get("armor", [])
     for loc_dict in java_armor:
         loc_name = loc_dict["location"]
+        if loc_name not in LOC_NAMES:
+            continue  # skip non-mech locations (e.g. ejected pilot)
         loc_idx = LOC_NAMES.index(loc_name)
 
         front = loc_dict.get("armor", 0)
@@ -139,7 +141,7 @@ def set_firing_state(unit: Unit, firing_entity: dict) -> None:
 def extract_unit_state(raw_obs: dict, owner_id: int) -> dict | None:
     """Extract the unit dict for a given owner from a raw observation."""
     for u in raw_obs.get("units", []):
-        if u.get("owner") == owner_id:
+        if u.get("owner") == owner_id and u.get("crit_state") is not None:
             return u
     return None
 

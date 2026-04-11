@@ -56,8 +56,7 @@ def _connect_and_play_until_prone(megamek_dir: str, port: int, max_attempts: int
             java_unit = extract_unit_state(raw, inner._rl_owner_id)
             if java_unit and java_unit.get("prone", False):
                 result = validate_legal_moves(
-                    raw, inner._rl_owner_id, step_idx=step, algorithm="deque"
-                )
+                    raw, inner._rl_owner_id, step_idx=step)
                 if result.sim_only_hexes:
                     return env, inner, raw, result
 
@@ -125,8 +124,7 @@ class TestProneHexValidity:
             java_unit = extract_unit_state(raw_obs, owner)
             if java_unit and java_unit.get("prone", False):
                 result = validate_legal_moves(
-                    raw_obs, owner, step_idx=step.step_idx, algorithm="deque",
-                )
+                    raw_obs, owner, step_idx=step.step_idx)
                 if not result.skipped_partial_move and result.sim_only_hexes:
                     has_sim_only = True
                     break

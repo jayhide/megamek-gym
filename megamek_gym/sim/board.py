@@ -43,6 +43,9 @@ class HexData(NamedTuple):
 WIDTH = 16
 HEIGHT = 17
 
+# Max elevation change per step for bipedal Meks (Mek.getMaxElevationChange())
+_MAX_ELEV_CHANGE = 2
+
 
 def _parse_terrain(terrain_str: str) -> Terrain:
     """Parse a terrain string into a Terrain enum value."""
@@ -237,6 +240,7 @@ def _build_cost_tables(
     bridge_elev: list[list[int]] | None = None,
     bridge_exits: list[list[int]] | None = None,
     bldg_type: list[list[int]] | None = None,
+    bldg_elev: list[list[int]] | None = None,
 ) -> tuple[list, list]:
     """Build precomputed MP cost and elevation diff tables.
 
@@ -264,12 +268,23 @@ def _build_cost_tables(
                     if bridge_exits[nx][ny] & (1 << reverse_d):
                         on_bridge = True
                         eff_elev_to = elev[nx][ny] + bridge_elev[nx][ny]
+                # Building elevation (climb mode ON, Java default for Meks):
+                # entity always on roof; impassable if elev change > 2
+                if not on_bridge and bldg_elev is not None and bldg_elev[nx][ny] > 0:
+                    eff_elev_to = elev[nx][ny] + bldg_elev[nx][ny]
+                # Water entity elevation: mech descends to bottom
+                if not on_bridge and (bldg_elev is None or bldg_elev[nx][ny] == 0) and terr[nx][ny] == Terrain.WATER:
+                    eff_elev_to = elev[nx][ny] - depth[nx][ny]
                 # Also check if source hex has bridge and we're leaving via exit
                 eff_elev_from = elev[x][y]
                 if (bridge_cf is not None and bridge_cf[x][y] > 0
                         and bridge_exits[x][y] & (1 << d)):
                     eff_elev_from = elev[x][y] + bridge_elev[x][y]
-                bt = bldg_type[nx][ny] if bldg_type is not None else 0
+                elif bldg_elev is not None and bldg_elev[x][y] > 0:
+                    eff_elev_from = elev[x][y] + bldg_elev[x][y]
+                elif terr[x][y] == Terrain.WATER:
+                    eff_elev_from = elev[x][y] - depth[x][y]
+                bt = 0  # Climb mode ON: no building type surcharge
                 mp_cost[x][y][d] = _hex_mp_cost(
                     eff_elev_from, eff_elev_to, terr[nx][ny],
                     depth[nx][ny], on_bridge=on_bridge,
@@ -353,12 +368,18 @@ class Board:
             self._bldg_type[x][y] = hd.bldg_type
             self._bldg_exits[x][y] = hd.bldg_exits
 
+        # Fast flag: does this board have any buildings?
+        self.has_any_building = any(
+            self._bldg_cf[x][y] > 0
+            for x in range(width) for y in range(height)
+        )
+
         # Precomputed tables (formerly module-level globals)
         self.neighbor_table = _build_neighbor_table(width, height)
         self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
             width, height, self.neighbor_table, self._elev, self._terr,
             self._depth, self._bridge_cf, self._bridge_elev,
-            self._bridge_exits, self._bldg_type,
+            self._bridge_exits, self._bldg_type, self._bldg_elev,
         )
         # Precomputed distance and bearing for all hex pairs (O(1) lookup)
         self._wh = width * height
@@ -529,14 +550,25 @@ class Board:
                 if self._bridge_exits[nx][ny] & (1 << reverse_d):
                     on_bridge = True
                     eff_elev_to = self._elev[nx][ny] + self._bridge_elev[nx][ny]
+            # Building elevation (climb mode ON): entity always on roof
+            if not on_bridge and self._bldg_elev[nx][ny] > 0:
+                eff_elev_to = self._elev[nx][ny] + self._bldg_elev[nx][ny]
+            # Water entity elevation: mech descends to bottom
+            if not on_bridge and self._bldg_elev[nx][ny] == 0 and self._terr[nx][ny] == Terrain.WATER:
+                eff_elev_to = self._elev[nx][ny] - self._depth[nx][ny]
             eff_elev_from = self._elev[x][y]
             if (self._bridge_cf[x][y] > 0
                     and self._bridge_exits[x][y] & (1 << d)):
                 eff_elev_from = self._elev[x][y] + self._bridge_elev[x][y]
+            elif self._bldg_elev[x][y] > 0:
+                eff_elev_from = self._elev[x][y] + self._bldg_elev[x][y]
+            elif self._terr[x][y] == Terrain.WATER:
+                eff_elev_from = self._elev[x][y] - self._depth[x][y]
+            bt = 0  # Climb mode ON: no building type surcharge
             self.mp_cost_table[x][y][d] = _hex_mp_cost(
                 eff_elev_from, eff_elev_to, self._terr[nx][ny],
                 self._depth[nx][ny], on_bridge=on_bridge,
-                bldg_type=self._bldg_type[nx][ny])
+                bldg_type=bt)
             self.elev_diff_table[x][y][d] = abs(eff_elev_to - eff_elev_from)
 
     def movement_cost(self, x: int, y: int) -> int:
@@ -554,7 +586,7 @@ class Board:
         elif t == Terrain.RUBBLE:
             return 1
         elif t == Terrain.BUILDING:
-            return self._bldg_type[x][y]  # Light=1..Hardened=4
+            return 0  # Climb mode ON: entity on roof, no type surcharge
         return 0
 
     def is_passable(self, x: int, y: int) -> bool:
@@ -572,6 +604,30 @@ class Board:
         return self._bearing_table[
             (y1 * self.width + x1) * self._wh + y2 * self.width + x2
         ]
+
+    def compute_path_costs(self, path: tuple | list,
+                           start_x: int, start_y: int) -> list[int]:
+        """Compute per-step MP costs for a hex path.
+
+        Given a sequence of (x, y) intermediate hexes (as stored in move dicts),
+        returns a list of MP costs, one per step.  Uses the precomputed
+        mp_cost_table to find the direction from each hex to the next.
+        """
+        if not path:
+            return []
+        costs: list[int] = []
+        px, py = start_x, start_y
+        for hx, hy in path:
+            # Find direction from previous hex to this one
+            cost = -1
+            for d in range(6):
+                nx, ny = self.neighbor_table[px][py][d]
+                if nx == hx and ny == hy:
+                    cost = self.mp_cost_table[px][py][d]
+                    break
+            costs.append(max(cost, 1))  # fallback 1 if not found (shouldn't happen)
+            px, py = hx, hy
+        return costs
 
     def snapshot(self) -> Board:
         """Create a mutable copy of this board for per-game isolation.
@@ -603,6 +659,7 @@ class Board:
         b.mp_cost_table = [[row[:] for row in col] for col in self.mp_cost_table]
         b.elev_diff_table = [[row[:] for row in col] for col in self.elev_diff_table]
         b._terrain_generation = 0
+        b.has_any_building = self.has_any_building
         return b
 
     def to_obs_hexes(self) -> list[dict]:

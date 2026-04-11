@@ -162,7 +162,9 @@ class TestBridgeCollapse:
         board = self._make_bridge_board()
         # Before collapse: entering (2,2) from any direction is bridge (clear cost)
         # Cost from (1,2) direction 2 (SE) to (2,2) should be 1 (bridge/clear)
-        # After collapse: entering (2,2) is water (cost = 1 + 1 = 2)
+        # After collapse: entering (2,2) is water depth 1
+        # Cost = base(1) + water(1) + elev_change(1) = 3
+        # (mech descends to hex_elev - depth = -1, so elev diff from clear = 1)
         # First find a neighbor and direction
         for d in range(6):
             nx, ny = board.neighbor_table[2][2][d]
@@ -174,10 +176,8 @@ class TestBridgeCollapse:
         board.collapse_bridge(2, 2)
 
         cost_after = board.mp_cost_table[nx][ny][reverse_d]
-        # After collapse: water:1 terrain, should cost more than bridge (clear)
-        assert cost_after > cost_before or cost_after == cost_before  # water:1 = 2 MP vs clear = 1 MP
-        # Specifically: water depth 1 = base 1 + 1 = 2
-        assert cost_after == 2
+        assert cost_after > cost_before
+        assert cost_after == 3
 
     def test_collapse_obs_hex_updated(self):
         board = self._make_bridge_board()
@@ -219,7 +219,7 @@ class TestBridgeMovement:
         unit = Unit(template=tmpl, entity_id=1, owner=0)
         unit.deploy(1, 2, 2)  # Facing SE toward bridge
 
-        moves = enumerate_moves(unit, board, algorithm="bfs")
+        moves = enumerate_moves(unit, board)
         # Should not include any move ending at (2,2)
         bridge_moves = [m for m in moves if m["dest_x"] == 2 and m["dest_y"] == 2]
         assert len(bridge_moves) == 0, "50t mech should not path to CF=40 bridge"
@@ -242,7 +242,7 @@ class TestBridgeMovement:
         unit = Unit(template=tmpl, entity_id=1, owner=0)
         unit.deploy(1, 2, 2)  # Facing SE toward bridge
 
-        moves = enumerate_moves(unit, board, algorithm="bfs")
+        moves = enumerate_moves(unit, board)
         bridge_moves = [m for m in moves if m["dest_x"] == 2 and m["dest_y"] == 2]
         assert len(bridge_moves) > 0, "50t mech should be able to cross CF=100 bridge"
 

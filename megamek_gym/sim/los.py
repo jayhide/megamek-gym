@@ -175,6 +175,10 @@ def _intervening(x1: int, y1: int, x2: int, y2: int,
     return result
 
 
+# Public alias for use by movement.py (jump intermediate hex checking).
+intervening_hexes = _intervening
+
+
 def _intervening_split(x1: int, y1: int, x2: int, y2: int,
                        nb_table: list) -> list[tuple[int, int]]:
     """Trace hex line in split mode for divided lines.

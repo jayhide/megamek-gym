@@ -52,7 +52,6 @@ class TestJumpExecution:
             # Standard legal move validation (hex + facing exact match)
             result = validate_legal_moves(
                 obs, owner, step.step_idx,
-                algorithm="deque",
                 rl_template=rl_template,
                 opponent_template=opp_template,
             )
@@ -96,8 +95,7 @@ class TestJumpExecution:
                     enemy_tmpl = _match_template(u, rl_template, opp_template)
                     sim_enemy = reconstruct_unit(u, enemy_tmpl)
                     break
-            sim_moves = enumerate_moves(sim_unit, BOARD, enemy=sim_enemy,
-                                        algorithm="deque")
+            sim_moves = enumerate_moves(sim_unit, BOARD, enemy=sim_enemy)
             sim_set = {
                 (m["dest_x"], m["dest_y"], m["facing"],
                  bool(m.get("is_jump", False)))

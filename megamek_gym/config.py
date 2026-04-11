@@ -56,6 +56,7 @@ class MegaMekConfig:
     enable_game_reports: bool = False
     validate_caches: bool = False
     scripted_rolls_path: str = ""
+    rng_seed: int = -1
     # Training hyperparameters (used by train_ppo.py)
     exp_name: str = "megamek-ppo"
     seed: int | None = None

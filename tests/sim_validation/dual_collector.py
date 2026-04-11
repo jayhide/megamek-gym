@@ -12,7 +12,9 @@ import json
 import logging
 import socket
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from io import BufferedReader
 
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.java_process import JavaProcess
@@ -31,11 +33,20 @@ class DualStepTrace:
 
 
 @dataclass
+class MoveValidationStep:
+    """Inline validation result for one movement step."""
+    step_idx: int
+    total_moves: int
+    illegal: list[str] = field(default_factory=list)  # detail strings for illegal moves
+
+
+@dataclass
 class DualGameTrace:
     """Complete trace of a dual-bot game."""
     steps: list[DualStepTrace] = field(default_factory=list)
     entity_owners: dict[int, int] = field(default_factory=dict)  # entity_id -> owner
     config: MegaMekConfig | None = None
+    move_validation: list[MoveValidationStep] = field(default_factory=list)
 
     @property
     def rl_owner_id(self) -> int:
@@ -121,6 +132,26 @@ RUN_WAYPOINTS_B = WALK_WAYPOINTS_B
 # All waypoint hexes are clear terrain at elevation 0.
 FIRING_WAYPOINTS_A = [(10, 5), (8, 8), (10, 8), (8, 8), (10, 10), (8, 8)]
 FIRING_WAYPOINTS_B = [(5, 11), (5, 8), (3, 8), (5, 8), (3, 10), (5, 8)]
+
+# Downtown (City) board waypoints for Jenner JR7-D (jump_mp=5).
+# All clear/road hexes. Routes cross through Heavy building clusters
+# (cf=90, bldg_elev=4-10) on both flanks of the central hardened block.
+# Path A goes south via the east side; Path B goes north via the west side.
+DOWNTOWN_JUMP_WAYPOINTS_A = [
+    (13, 1),   # start (north clear)
+    (10, 4),   # near NE heavy buildings (9,1-2), (10,2-3)
+    (8, 6),    # gap between medium buildings and hardened block
+    (6, 10),   # west of hardened block
+    (4, 11),   # adjacent to SW heavy cluster (5,11-13)
+    (1, 15),   # south end
+]
+DOWNTOWN_JUMP_WAYPOINTS_B = [
+    (1, 15),   # start (south clear)
+    (3, 8),    # through west medium building area
+    (6, 6),    # between medium and hardened buildings
+    (9, 3),    # near NE heavy buildings
+    (13, 1),   # north end
+]
 
 
 def _find_walk_mp(obs: dict, entity_id: int) -> int:
@@ -221,6 +252,8 @@ def collect_dual_game_trace(
     waypoints_a: list[tuple[int, int]] | None = None,
     waypoints_b: list[tuple[int, int]] | None = None,
     firing_strategy: str = "none",
+    rng_seed: int = -1,
+    on_observation: Callable[[socket.socket, BufferedReader, dict, int], None] | None = None,
 ) -> DualGameTrace:
     """Play a dual-bot Java game with scripted waypoint movement.
 
@@ -244,6 +277,9 @@ def collect_dual_game_trace(
         waypoints_a: Custom waypoints for first player (default: diagonal patrol).
         waypoints_b: Custom waypoints for second player (default: diagonal patrol).
         firing_strategy: Firing strategy for both bots ("none", "naive", "princess").
+        on_observation: Optional callback invoked after receiving each observation
+            and before sending the action. Receives (sock, reader, obs, step_idx).
+            Can send additional protocol messages (e.g. validate_moves) inline.
     """
     prefer_run = movement_mode == "run"
     prefer_jump = movement_mode == "jump"
@@ -283,6 +319,7 @@ def collect_dual_game_trace(
         opponent_fixed_coords=opp_coords,
         opponent_type=config.opponent_type,
         auto_wake_pilot=config.auto_wake_pilot,
+        rng_seed=rng_seed,
     )
     java.start()
 
@@ -364,6 +401,10 @@ def collect_dual_game_trace(
                 action = controllers[owner].select_move(legal_moves, walk_mp)
             else:
                 action = 0
+
+            # Invoke observation callback (e.g. for inline move validation)
+            if on_observation is not None:
+                on_observation(sock, reader, obs, step_idx)
 
             # Record trace
             trace.steps.append(DualStepTrace(

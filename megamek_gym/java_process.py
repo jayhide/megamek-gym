@@ -73,6 +73,7 @@ class JavaProcess:
         enable_game_reports: bool = False,
         validate_caches: bool = False,
         scripted_rolls_path: str = "",
+        rng_seed: int = -1,
     ):
         self.megamek_dir = Path(megamek_dir).resolve()
         self.rl_unit = rl_unit
@@ -98,6 +99,7 @@ class JavaProcess:
         self.enable_game_reports = enable_game_reports
         self.validate_caches = validate_caches
         self.scripted_rolls_path = scripted_rolls_path
+        self.rng_seed = rng_seed
         self._process: subprocess.Popen | None = None
         self._stderr_file = None
 
@@ -210,6 +212,7 @@ class JavaProcess:
             str(self.enable_game_reports).lower(),
             str(self.validate_caches).lower(),
             self.scripted_rolls_path,
+            str(self.rng_seed),
         ]
         cmd = [
             "java",

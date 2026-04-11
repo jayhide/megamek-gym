@@ -24,33 +24,37 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 **How to run tests:** All test suites complete within the 2-minute tool timeout. Run them directly — do NOT use `run_in_background`:
 
 ```bash
-# Unit + integration in parallel (recommended, ~90s)
-poetry run pytest --megamek-dir ../megamek -n auto -v
+# Unit tests (default, ~90s)
+poetry run pytest -v
 
-# Validation only (~60s) — run separately (auto-excluded by -n)
+# Integration tests (~25s) — requires JVM
+poetry run pytest -m integration --megamek-dir ../megamek -v
+
+# Validation tests (~60s) — requires JVM
 poetry run pytest -m validation --megamek-dir ../megamek -v
 ```
 
-**Parallelization:** Tests use pytest-xdist (`-n auto`) to run unit and integration tests across multiple workers. Each xdist worker gets an isolated port range (stride of 100) to avoid JVM port conflicts. Validation tests are automatically excluded when `-n` is active because they self-parallelize via ThreadPoolExecutor internally.
+**Parallelization:** `-n auto` is the default (set in `pyproject.toml` `addopts`). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
 
 ```bash
 # Useful options
-poetry run pytest -m integration --megamek-dir ../megamek -n auto -v --port 9999
+poetry run pytest -m integration --megamek-dir ../megamek -v --port 9999
 poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions
 poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11
+poetry run pytest -m validation --megamek-dir ../megamek -v --rng-seed 42  # deterministic Java RNG
 ```
 
 **Typical timing** (16-core machine):
 | Suite | Time |
 |-------|------|
-| Unit + integration (`-n auto`) | ~90s |
-| Unit + integration (`-n 4`) | ~1.5 min |
+| Unit (default) | ~90s |
+| Integration (`-m integration`) | ~25s |
 | Validation (`-m validation`) | ~60s |
 
 **Markers:**
-- *(no marker)* — unit tests: config, observation, reward, early termination, heat MP.
-- `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Each launches its own JVM.
-- `validation` — sim cross-validation against Java MegaMek. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
+- *(no marker)* — unit tests: config, observation, reward, early termination, heat MP. Parallelized via xdist.
+- `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Self-parallelized via ThreadPoolExecutor (11 JVMs concurrently).
+- `validation` — sim cross-validation against Java MegaMek. Self-parallelized via ThreadPoolExecutor. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
 
 The standalone scripts `smoke_test_all.py` and `validate_sim.py` are kept for manual debugging but the pytest wrappers (`tests/test_smoke.py`, `tests/test_val_*.py`) are the canonical way to run these tests.
 
@@ -91,15 +95,16 @@ The Java side lives at:
 | `ActionTranslator.java` | Parses `{"type": "action", "move_index": N}` and returns the corresponding `MovePath` |
 | `RewardCalculator.java` | Tracks armor/internal damage between steps; computes per-step and episode rewards |
 | `LosLookupTable.java` | Precomputed LOS for all hex pairs; built once per JVM, cached in `RLBotClient` |
+| `SeededRandom.java` | Deterministic `MMRandom` subclass wrapping `java.util.Random(seed)`. Installed via `Compute.setRNG()` when `rngSeed` arg is set. |
 | `CLAUDE.md` | Architecture docs and known limitations for the Java side |
 | `smoke_test_agent.py` | Minimal Python script that connects to the bridge and sends random actions |
 | `verbose_smoke_test.py` | Dumps full JSON observations for debugging |
 
 **Gradle task** in `megamek/build.gradle` (~line 596):
 ```
-./gradlew :megamek:runRLGameRunner -PrlArgs="unit1|unit2|board|port|timeout|maxSaves|paranoidSave|rlStartPos|oppStartPos|rlDeployment|firingStrategy|maxGameRounds|perfLog|opponentType|forceGC|memLog|autoWakePilot|forceUnconsciousOnTurn|rlFixedX|rlFixedY|oppFixedX|oppFixedY|enableGameReports|validateCaches|scriptedRolls"
+./gradlew :megamek:runRLGameRunner -PrlArgs="unit1|unit2|board|port|timeout|maxSaves|paranoidSave|rlStartPos|oppStartPos|rlDeployment|firingStrategy|maxGameRounds|perfLog|opponentType|forceGC|memLog|autoWakePilot|forceUnconsciousOnTurn|rlFixedX|rlFixedY|oppFixedX|oppFixedY|enableGameReports|validateCaches|scriptedRolls|rngSeed"
 ```
-Launches `RLGameRunner.main()` with pipe-delimited arguments. All args are optional and positional. Key options: `unit2` (opponent) accepts comma-delimited names for multiple opponents (e.g., `"Jenner JR7-D,Locust LCT-1V"`); `oppFixedX`/`oppFixedY` accept comma-delimited coordinates (e.g., `"5,10"`/`"3,12"`); `firingStrategy` accepts `"princess"` (default), `"naive"`, or `"none"` (no firing); `opponentType` accepts `"princess"` (default) or `"rl"` (second RLBotClient sharing the same socket, for dual-bot validation). See `megamek/src/megamek/client/bot/rl/CLAUDE.md` for the full arg reference table.
+Launches `RLGameRunner.main()` with pipe-delimited arguments. All args are optional and positional. Key options: `unit2` (opponent) accepts comma-delimited names for multiple opponents (e.g., `"Jenner JR7-D,Locust LCT-1V"`); `oppFixedX`/`oppFixedY` accept comma-delimited coordinates (e.g., `"5,10"`/`"3,12"`); `firingStrategy` accepts `"princess"` (default), `"naive"`, or `"none"` (no firing); `opponentType` accepts `"princess"` (default) or `"rl"` (second RLBotClient sharing the same socket, for dual-bot validation); `rngSeed` accepts a long integer for deterministic RNG (-1 = disabled, ignored if `scriptedRolls` is set). See `megamek/src/megamek/client/bot/rl/CLAUDE.md` for the full arg reference table.
 
 **Documentation**: `docs/rl-python-side.md` in the megamek repo contains the original task spec for this Python environment.
 

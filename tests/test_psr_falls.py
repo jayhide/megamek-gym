@@ -104,22 +104,26 @@ class TestRollPsr:
         unit = game.rl_unit
         # Trebuchet piloting = 5, TN = 5. Roll >= 5 passes.
         game.rng = ReplayRng([3, 3])  # roll = 6 >= 5 → pass
-        assert game._roll_psr(unit) is True
+        passed, tn, roll = game._roll_psr(unit)
+        assert passed is True
 
         game.rng = ReplayRng([1, 1])  # roll = 2 < 5 → fail
-        assert game._roll_psr(unit) is False
+        passed, tn, roll = game._roll_psr(unit)
+        assert passed is False
 
     def test_psr_harder_with_gyro_damage(self, game):
         """Gyro damage raises the TN, making rolls that previously passed now fail."""
         unit = game.rl_unit
         # TN without gyro = 5. Roll of exactly 5 passes.
         game.rng = ReplayRng([2, 3])  # roll = 5 >= 5 → pass
-        assert game._roll_psr(unit) is True
+        passed, tn, roll = game._roll_psr(unit)
+        assert passed is True
 
         # TN with gyro_hits=1 = 6. Same roll of 5 now fails.
         unit.gyro_hits = 1
         game.rng = ReplayRng([2, 3])  # roll = 5 < 6 → fail
-        assert game._roll_psr(unit) is False
+        passed, tn, roll = game._roll_psr(unit)
+        assert passed is False
 
 
 class TestApplyFall:
@@ -330,8 +334,7 @@ class TestExecuteMoveWithFalls:
 
     def test_normal_move_has_fell_false(self, game):
         game.reset()
-        moves = enumerate_moves(game.rl_unit, BOARD, game.opp_unit,
-                                algorithm=game.move_algorithm)
+        moves = enumerate_moves(game.rl_unit, BOARD, game.opp_unit)
         if moves:
             result = game._execute_move(game.rl_unit, moves, 0)
             assert result is not None
@@ -724,8 +727,7 @@ class TestCascadingFalls:
         for round_num in range(30):
             if game.terminated or game.truncated:
                 break
-            moves = enumerate_moves(game.rl_unit, BOARD, game.opp_unit,
-                                    algorithm=game.move_algorithm)
+            moves = enumerate_moves(game.rl_unit, BOARD, game.opp_unit)
             if not moves:
                 break
             game.step(0)

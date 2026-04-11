@@ -253,7 +253,7 @@ def validate_princess_single_round(
     sim_rl = reconstruct_unit(obs.enemy_unit_dict, template_name)
 
     # Enumerate opponent's legal moves (deque matches Java's LongestPathFinder)
-    opp_moves = enumerate_moves(sim_opp, board, sim_rl, algorithm="deque")
+    opp_moves = enumerate_moves(sim_opp, board, sim_rl)
 
     if not opp_moves:
         return PrincessComparison(
@@ -276,7 +276,7 @@ def validate_princess_single_round(
     # Pre-compute enemy reachable hexes for unmoved enemy evaluation
     enemy_reachable = None
     if not enemy_has_moved:
-        rl_moves = enumerate_moves(sim_rl, board, sim_opp, algorithm="deque")
+        rl_moves = enumerate_moves(sim_rl, board, sim_opp)
         enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
 
     python_idx = select_move(opp_moves, unit_obs, enemy_obs, board, board_hexes, los_table,

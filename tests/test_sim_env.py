@@ -582,16 +582,17 @@ class TestUrbanTerrain:
         assert b.building_type(0, 0) == 1  # Light
 
     def test_building_passable_with_mp_cost(self, downtown_board):
-        """Building hexes should be passable with type-dependent MP cost."""
+        """Building hexes: climb mode ON, entity on roof, no type surcharge."""
         from megamek_gym.sim.board import Terrain
         b = downtown_board
         for y in range(b.height):
             for x in range(b.width):
                 if b.terrain(x, y) == Terrain.BUILDING:
                     assert b.is_passable(x, y), f"Building at ({x},{y}) should be passable"
-                    bt = b.building_type(x, y)
-                    assert b.movement_cost(x, y) == bt, (
-                        f"Building at ({x},{y}) type={bt} should cost {bt} extra MP"
+                    cost = b.movement_cost(x, y)
+                    assert cost == 0, (
+                        f"Building at ({x},{y}) bldg_elev={b.building_elev(x,y)}: "
+                        f"expected 0 extra MP (climb mode ON, roof entry), got {cost}"
                     )
 
     def test_road_passable(self, downtown_board):
@@ -604,24 +605,27 @@ class TestUrbanTerrain:
                     assert b.is_passable(x, y), f"Road at ({x},{y}) should be passable"
                     assert b.movement_cost(x, y) == 0, f"Road at ({x},{y}) should have 0 extra MP"
 
-    def test_movement_avoids_buildings(self, downtown_board):
-        """Legal moves on a city board should never enter building hexes."""
+    def test_movement_avoids_collapse_buildings(self, downtown_board):
+        """Legal moves should avoid buildings that would collapse under unit weight."""
         from megamek_gym.sim.board import Terrain
         from megamek_gym.sim.movement import enumerate_moves
         from megamek_gym.sim.unit import Unit, UNIT_TEMPLATES
         b = downtown_board
-        # Place unit on a road hex
         unit = Unit(UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=0, owner=0)
         # Hex (5,0) = 0601 is a road
         unit.x, unit.y, unit.facing = 5, 0, 3
         moves = enumerate_moves(unit, b)
-        building_hexes = {
+        # Trebuchet = 50t, collapse threshold = tonnage + 10 = 60
+        collapse_hexes = {
             (x, y) for x in range(b.width) for y in range(b.height)
-            if b.terrain(x, y) == Terrain.BUILDING
+            if b.terrain(x, y) == Terrain.BUILDING and b.building_cf(x, y) < 60
         }
         for m in moves:
             dest = (m["dest_x"], m["dest_y"])
-            assert dest not in building_hexes, f"Move to building hex {dest}"
+            assert dest not in collapse_hexes, (
+                f"Move to building hex {dest} with CF={b.building_cf(*dest)} "
+                f"should be filtered (< 60 collapse threshold)"
+            )
 
     def test_los_blocked_by_building(self, downtown_board):
         """A tall building should block LOS between mechs on either side."""

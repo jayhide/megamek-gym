@@ -25,7 +25,6 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         opp_starts: list[tuple[int, int]] | tuple[int, int] = (1, 15),
         max_rounds: int = 40,
         rng: random.Random | None = None,
-        move_algorithm: str = "bfs",
         board: Board | None = None,
         allow_sprint: bool = False,
     ) -> None:
@@ -33,7 +32,6 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self.board: Board = self._pristine_board.snapshot()
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
-        self.move_algorithm = move_algorithm
         self.allow_sprint = allow_sprint
 
         # LOS table: computed once for the pristine board, reused across
@@ -386,7 +384,6 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
     def _build_observation(self) -> dict:
         """Build observation dict and cache legal moves."""
         rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
-                                   algorithm=self.move_algorithm,
                                    allow_sprint=self.allow_sprint)
 
         # Add per-enemy LOS and partial cover info to moves

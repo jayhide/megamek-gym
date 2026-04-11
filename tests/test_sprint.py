@@ -95,15 +95,8 @@ class TestSprintMovement:
         assert not any(m.get("is_sprint") for m in moves)
 
     def test_deque_algorithm_sprint(self, tbt_unit, enemy_unit):
-        """Sprint should also work with the deque algorithm."""
-        moves = enumerate_moves(tbt_unit, BOARD, enemy_unit, algorithm="deque",
-                                allow_sprint=True)
-        sprint_moves = [m for m in moves if m.get("is_sprint")]
-        assert len(sprint_moves) > 0
-
-    def test_bfs_algorithm_sprint(self, tbt_unit, enemy_unit):
-        """Sprint should also work with the BFS algorithm."""
-        moves = enumerate_moves(tbt_unit, BOARD, enemy_unit, algorithm="bfs",
+        """Sprint should work with the deque pathfinder."""
+        moves = enumerate_moves(tbt_unit, BOARD, enemy_unit,
                                 allow_sprint=True)
         sprint_moves = [m for m in moves if m.get("is_sprint")]
         assert len(sprint_moves) > 0

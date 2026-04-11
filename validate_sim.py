@@ -162,8 +162,7 @@ def test_legal_moves(trace, verbose: bool) -> bool:
     """Tier 1: Legal move enumeration comparison."""
     from tests.sim_validation.test_legal_moves import validate_legal_moves_trace
 
-    summary = validate_legal_moves_trace(trace.steps, trace.rl_owner_id,
-                                         algorithm="deque")
+    summary = validate_legal_moves_trace(trace.steps, trace.rl_owner_id)
 
     checked = len(summary.per_step)
     if summary.skipped_partial_moves:

@@ -6,7 +6,11 @@ against the Java MegaMek LongestPathFinder output.
 
 from __future__ import annotations
 
+import json
+import re
+import socket
 from dataclasses import dataclass, field
+from io import BufferedReader
 
 from megamek_gym.sim.board import BOARD, Board, Terrain
 from megamek_gym.sim.movement import enumerate_moves
@@ -65,11 +69,16 @@ class LegalMoveResult:
     # Level 4: mp_used disagreements at shared (x, y, facing)
     mp_mismatches: list[str] = field(default_factory=list)
 
+    # Directional MP comparisons (Tier 3)
+    sim_less_optimal_paths: list[str] = field(default_factory=list)
+    sim_more_optimal_paths: list[str] = field(default_factory=list)
+
     # Step skipped because entity already partially moved this round
     skipped_partial_move: bool = False
 
     # Diagnostic data (populated for prone steps with extras)
     _sim_moves: list[dict] = field(default_factory=list, repr=False)
+    _java_moves: list[dict] = field(default_factory=list, repr=False)
     _walk_mp: int = 0
 
     @property
@@ -84,8 +93,19 @@ class LegalMoveResult:
 
     @property
     def passed(self) -> bool:
+        """Legacy strict match: all levels must agree exactly."""
         return (not self.java_only_hexes and not self.sim_only_hexes
                 and not self.java_only_moves and not self.sim_only_moves)
+
+    @property
+    def tier2_passed(self) -> bool:
+        """Tier 2: sim covers all Java destinations (hexes and facings)."""
+        return len(self.java_only_hexes) == 0 and len(self.java_only_moves) == 0
+
+    @property
+    def tier3_passed(self) -> bool:
+        """Tier 3: sim paths are not less optimal than Java's."""
+        return not self.sim_less_optimal_paths and not self.walk_run_mismatches
 
 
 @dataclass
@@ -193,6 +213,42 @@ def _filter_reason_str(pre_filter_entry: dict) -> str:
     return status
 
 
+def _format_java_path(path_steps: list[dict], walk_mp: int | None = None) -> str:
+    """Format Java path_steps into a compact diagnostic string."""
+    if not path_steps:
+        return "(no path)"
+    parts = []
+    for s in path_steps:
+        parts.append(f"({s['x']},{s['y']},e={s.get('elevation', '?')})+{s['mp_cost']}mp")
+    total = path_steps[-1].get("mp_cumulative", "?") if path_steps else 0
+    mode = ""
+    if walk_mp is not None and isinstance(total, int):
+        mode = " run" if total > walk_mp else " walk"
+    return " -> ".join(parts) + f" [total={total}{mode}]"
+
+
+def _format_sim_path(move: dict, board: Board, start_x: int, start_y: int,
+                     walk_mp: int | None = None) -> str:
+    """Format a sim move's path with per-step costs and terrain context."""
+    path = move.get("path", ())
+    if not path:
+        return "(no path)"
+    costs = board.compute_path_costs(path, start_x, start_y)
+    parts = []
+    for (hx, hy), c in zip(path, costs):
+        t = board.terrain(hx, hy)
+        tname = t.name if isinstance(t, Terrain) else Terrain(t).name
+        bldg = ""
+        if board.has_building(hx, hy):
+            bldg = f"/bldg_cf={board.building_cf(hx, hy)}"
+        parts.append(f"({hx},{hy},{tname}{bldg})+{c}mp")
+    mp = move.get('mp_used', '?')
+    mode = ""
+    if walk_mp is not None and isinstance(mp, int):
+        mode = " run" if mp > walk_mp else " walk"
+    return " -> ".join(parts) + f" [total={mp}{mode}]"
+
+
 def format_mismatch_diagnostic(
     result: LegalMoveResult,
     java_obs: dict,
@@ -216,12 +272,17 @@ def format_mismatch_diagnostic(
         f"  java={result.java_move_count} moves, sim={result.sim_move_count} moves",
     ]
 
+    walk_mp = result._walk_mp
+
     # Build pre-filter index: (x, y) -> list of pre-filter move dicts
     pre_filter = java_obs.get("pre_filter_legal_moves", [])
     pf_by_hex: dict[tuple[int, int], list[dict]] = {}
+    pf_by_xyf: dict[tuple[int, int, int], list[dict]] = {}
     for pf in pre_filter:
         key = (pf.get("dest_x", -1), pf.get("dest_y", -1))
         pf_by_hex.setdefault(key, []).append(pf)
+        xyf_key = (pf.get("dest_x", -1), pf.get("dest_y", -1), pf.get("facing", -1))
+        pf_by_xyf.setdefault(xyf_key, []).append(pf)
 
     # Build sim move index for sim-only hex details
     sim_by_hex: dict[tuple[int, int], list[dict]] = {}
@@ -265,14 +326,16 @@ def format_mismatch_diagnostic(
                 java_filter = "not in Java pre-filter (unreachable by Java BFS)"
                 java_detail = ""
 
-            # Sim move details
+            # Sim move details + path
             sim_entries = sim_by_hex.get((hx, hy), [])
             if sim_entries:
                 sm = sim_entries[0]
                 sim_detail = (f"mp={sm['mp_used']} "
                               f"jump={sm.get('is_jump', False)}")
+                sim_path_str = _format_sim_path(sm, board, sx, sy, walk_mp)
             else:
                 sim_detail = ""
+                sim_path_str = ""
 
             parts = [f"    ({hx},{hy}) {ctx}"]
             parts.append(f"| Java: {java_filter}")
@@ -281,6 +344,11 @@ def format_mismatch_diagnostic(
             if sim_detail:
                 parts.append(f"| sim: {sim_detail}")
             lines.append(" ".join(parts))
+            # Show Java's pre-filter path if available
+            if pf_entries and pf_entries[0].get("path_steps"):
+                lines.append(f"      java path: {_format_java_path(pf_entries[0]['path_steps'], walk_mp)}")
+            if sim_path_str:
+                lines.append(f"      sim path:  {sim_path_str}")
 
         if len(result.sim_only_hexes) > MAX_PER_SECTION:
             lines.append(f"    ...and {len(result.sim_only_hexes) - MAX_PER_SECTION} more")
@@ -293,30 +361,162 @@ def format_mismatch_diagnostic(
         for hx, hy in sorted_hexes[:MAX_PER_SECTION]:
             ctx = _hex_context(board, hx, hy)
 
-            # Java move details
+            # Java move details + path
             jm_entries = java_by_hex.get((hx, hy), [])
             if jm_entries:
                 jm = jm_entries[0]
                 java_detail = (f"mp={jm.get('mp_used', '?')} "
                                f"f={jm.get('facing', '?')} "
                                f"jump={jm.get('jumping', False)}")
+                java_path_str = _format_java_path(jm.get("path_steps", []), walk_mp)
             else:
                 java_detail = ""
+                java_path_str = ""
 
             parts = [f"    ({hx},{hy}) {ctx}"]
             if java_detail:
                 parts.append(f"| java: {java_detail}")
             lines.append(" ".join(parts))
+            if java_path_str:
+                lines.append(f"      java path: {java_path_str}")
 
         if len(result.java_only_hexes) > MAX_PER_SECTION:
             lines.append(f"    ...and {len(result.java_only_hexes) - MAX_PER_SECTION} more")
+
+    # --- Facing mismatches at shared hexes ---
+    # Build (x,y,facing)-keyed indexes for path lookup
+    sim_xyf_moves: dict[tuple[int, int, int], list[dict]] = {}
+    for m in result._sim_moves:
+        key = (m["dest_x"], m["dest_y"], m["facing"])
+        sim_xyf_moves.setdefault(key, []).append(m)
+
+    java_xyf_moves: dict[tuple[int, int, int], list[dict]] = {}
+    for m in result._java_moves:
+        key = (m["dest_x"], m["dest_y"], m["facing"])
+        java_xyf_moves.setdefault(key, []).append(m)
+
+    shared_hexes = (
+        {(m["dest_x"], m["dest_y"]) for m in result._java_moves}
+        & {(m["dest_x"], m["dest_y"]) for m in result._sim_moves}
+    )
+
+    # Sim-only facings: sim has (x,y,f) at a hex both reach, but Java doesn't
+    sim_only_facing = sorted(
+        xyf for xyf in result.sim_only_moves if (xyf[0], xyf[1]) in shared_hexes
+    )
+    if sim_only_facing:
+        lines.append(f"\n  SIM-ONLY facings ({len(sim_only_facing)}) "
+                     f"-- shared hex, but facing only in sim:")
+        for x, y, f in sim_only_facing[:MAX_PER_SECTION]:
+            ctx = _hex_context(board, x, y)
+            sm_list = sim_xyf_moves.get((x, y, f), [])
+            sm = sm_list[0] if sm_list else {}
+            mp_val = sm.get('mp_used', '?') if sm else '?'
+            mode = ""
+            if isinstance(mp_val, int):
+                mode = " run" if mp_val > walk_mp else " walk"
+            sim_detail = f"mp={mp_val}{mode}" if sm else ""
+
+            # Java facings at this hex with their MP costs
+            java_facing_details = []
+            for jf in sorted({xyf[2] for xyf in java_xyf_moves
+                              if xyf[0] == x and xyf[1] == y}):
+                jm_list = java_xyf_moves.get((x, y, jf), [])
+                jmps = sorted({m.get('mp_used', '?') for m in jm_list})
+                java_facing_details.append(f"{jf}(mp={jmps})")
+
+            # Check pre-filter for this specific (x,y,f) — why did Java reject?
+            pf_entries = pf_by_xyf.get((x, y, f), [])
+            pf_detail = ""
+            if pf_entries:
+                best = pf_entries[0]
+                for e in pf_entries:
+                    if e.get("illegal_reason", ""):
+                        best = e
+                        break
+                pf_detail = f"pre-filter: {_filter_reason_str(best)}"
+
+            parts = [f"    ({x},{y},f={f}) {ctx}"]
+            if sim_detail:
+                parts.append(f"| sim: {sim_detail}")
+            parts.append(f"| java facings at hex: [{', '.join(java_facing_details)}]")
+            lines.append(" ".join(parts))
+            if pf_detail:
+                lines.append(f"      {pf_detail}")
+                # Show Java's pre-filter path (same as sim-only hex section)
+                if pf_entries and best.get("path_steps"):
+                    lines.append(f"      java pf path: {_format_java_path(best['path_steps'], walk_mp)}")
+            if sm:
+                bfs_pass = sm.get("bfs_pass", "?")
+                lines.append(
+                    f"      sim path ({bfs_pass}):  {_format_sim_path(sm, board, sx, sy, walk_mp)}")
+        if len(sim_only_facing) > MAX_PER_SECTION:
+            lines.append(f"    ...and {len(sim_only_facing) - MAX_PER_SECTION} more")
+
+    # Java-only facings: Java has (x,y,f) at a hex both reach, but sim doesn't
+    java_only_facing = sorted(
+        xyf for xyf in result.java_only_moves if (xyf[0], xyf[1]) in shared_hexes
+    )
+    if java_only_facing:
+        lines.append(f"\n  JAVA-ONLY facings ({len(java_only_facing)}) "
+                     f"-- shared hex, but facing only in Java:")
+        for x, y, f in java_only_facing[:MAX_PER_SECTION]:
+            ctx = _hex_context(board, x, y)
+            jm_list = java_xyf_moves.get((x, y, f), [])
+            jm = jm_list[0] if jm_list else {}
+            mp_val = jm.get('mp_used', '?') if jm else '?'
+            mode = ""
+            if isinstance(mp_val, int):
+                mode = " run" if mp_val > walk_mp else " walk"
+            java_detail = f"mp={mp_val}{mode}" if jm else ""
+            sim_facings = sorted({
+                xyf[2] for xyf in sim_xyf_moves if xyf[0] == x and xyf[1] == y
+            })
+            parts = [f"    ({x},{y},f={f}) {ctx}"]
+            if java_detail:
+                parts.append(f"| java: {java_detail}")
+            parts.append(f"| sim facings at hex: {sim_facings}")
+            lines.append(" ".join(parts))
+            ps = jm.get("path_steps", []) if jm else []
+            if ps:
+                lines.append(f"      java path: {_format_java_path(ps, walk_mp)}")
+        if len(java_only_facing) > MAX_PER_SECTION:
+            lines.append(f"    ...and {len(java_only_facing) - MAX_PER_SECTION} more")
+
+    # --- MP mismatches at shared hexes (side-by-side path comparison) ---
+    if result.mp_mismatches:
+        lines.append(f"\n  MP MISMATCHES ({len(result.mp_mismatches)}) "
+                     f"-- both reach hex but disagree on cost:")
+
+        for mismatch_str in result.mp_mismatches[:MAX_PER_SECTION]:
+            lines.append(f"    {mismatch_str}")
+
+            # Parse (x,y,f=N) from the mismatch string to look up paths
+            m = re.match(r"\((\d+),(\d+),f=(\d+)\)", mismatch_str)
+            if m:
+                key = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                # Show ALL Java paths (not just the first)
+                jm_list = java_xyf_moves.get(key, [])
+                for i, jm in enumerate(jm_list):
+                    ps = jm.get("path_steps", [])
+                    if ps:
+                        label = f"java path[{i}]:" if len(jm_list) > 1 else "java path:"
+                        lines.append(f"      {label} {_format_java_path(ps, walk_mp)}")
+                # Show ALL sim paths (not just the first)
+                sm_list = sim_xyf_moves.get(key, [])
+                for i, sm in enumerate(sm_list):
+                    label = f"sim path[{i}]:" if len(sm_list) > 1 else "sim path:"
+                    lines.append(
+                        f"      {label}  {_format_sim_path(sm, board, sx, sy, walk_mp)}")
+
+        if len(result.mp_mismatches) > MAX_PER_SECTION:
+            lines.append(f"    ...and {len(result.mp_mismatches) - MAX_PER_SECTION} more")
 
     return "\n".join(lines)
 
 
 def validate_legal_moves(java_obs: dict, rl_owner_id: int,
                          step_idx: int = 0,
-                         algorithm: str = "deque",
                          board: Board | None = None,
                          rl_template: str = "Trebuchet TBT-5S",
                          opponent_template: str = "Trebuchet TBT-5S",
@@ -330,6 +530,7 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
     # Extract Java moves
     java_moves = java_obs.get("legal_moves", [])
     result.java_move_count = len(java_moves)
+    result._java_moves = java_moves
 
     if not java_moves:
         return result
@@ -359,12 +560,12 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
     # Reconstruct enemy unit for stacking violation check
     sim_enemy = None
     for u in java_obs.get("units", []):
-        if u.get("owner") != rl_owner_id:
+        if u.get("owner") != rl_owner_id and u.get("crit_state") is not None:
             enemy_template = _match_template(u, rl_template, opponent_template)
             sim_enemy = reconstruct_unit(u, enemy_template)
             break
 
-    sim_moves = enumerate_moves(sim_unit, board, enemy=sim_enemy, algorithm=algorithm)
+    sim_moves = enumerate_moves(sim_unit, board, enemy=sim_enemy)
     result.sim_move_count = len(sim_moves)
     result._sim_moves = sim_moves
     result._walk_mp = sim_unit.walk_mp
@@ -423,15 +624,19 @@ def validate_legal_moves(java_obs: dict, rl_owner_id: int,
         # --- Level 4: mp_used comparison ---
         if j_mps != s_mps:
             x, y, f = key
-            result.mp_mismatches.append(
-                f"({x},{y},f={f}): java_mp={j_mps} sim_mp={s_mps}"
-            )
+            mismatch_str = f"({x},{y},f={f}): java_mp={j_mps} sim_mp={s_mps}"
+            result.mp_mismatches.append(mismatch_str)
+            j_min = min(j_mps)
+            s_min = min(s_mps)
+            if s_min > j_min:
+                result.sim_less_optimal_paths.append(mismatch_str)
+            elif s_min < j_min:
+                result.sim_more_optimal_paths.append(mismatch_str)
 
     return result
 
 
 def validate_legal_moves_trace(trace_steps: list, rl_owner_id: int,
-                               algorithm: str = "deque",
                                board: Board | None = None) -> LegalMoveSummary:
     """Validate legal moves across all non-terminal steps in a game trace."""
     summary = LegalMoveSummary()
@@ -461,3 +666,29 @@ def validate_legal_moves_trace(trace_steps: list, rl_owner_id: int,
         summary.total_sim_only_moves += len(result.sim_only_moves)
 
     return summary
+
+
+def send_validate_moves(
+    sock: socket.socket,
+    reader: BufferedReader,
+    moves: list[tuple[int, int, int]],
+) -> list[dict]:
+    """Send validate_moves to Java and return per-move legality results.
+
+    Args:
+        sock: Connected socket to Java bridge.
+        reader: Line-buffered reader wrapping the socket.
+        moves: List of (x, y, facing) tuples to validate.
+
+    Returns:
+        List of result dicts with keys: x, y, facing, reachable, legal,
+        mp_used, hexes_moved, move_type.
+    """
+    move_list = [{"x": x, "y": y, "facing": f} for x, y, f in moves]
+    msg = json.dumps({"type": "validate_moves", "moves": move_list})
+    sock.sendall((msg + "\n").encode("utf-8"))
+    response_line = reader.readline()
+    if not response_line:
+        raise ConnectionError("Java closed connection during validate_moves")
+    result = json.loads(response_line)
+    return result.get("results", [])

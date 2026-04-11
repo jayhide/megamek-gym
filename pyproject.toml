@@ -27,6 +27,7 @@ __root__ = "megamek_gym:register_envs"
 megamek-gym = "megamek_gym.pytest_plugin"
 
 [tool.pytest.ini_options]
+addopts = "-n auto"
 markers = [
     "integration: smoke tests requiring a live JVM",
     "validation: sim-vs-Java cross-validation requiring a live JVM",

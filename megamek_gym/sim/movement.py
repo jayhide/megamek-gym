@@ -1,19 +1,13 @@
-"""Movement enumeration via BFS, replicating MegaMek's LongestPathFinder.
+"""Movement enumeration replicating MegaMek's LongestPathFinder.
 
 Produces legal moves matching the Java bridge's JSON format so that
 observation.py can consume them directly.
 
-Two algorithms are available (selected via the ``algorithm`` parameter):
-
-- ``"deque"`` (default): Faithful port of Java's ``LongestPathFinder``
-  deque-based relaxation.  Uses a priority queue sorted by (mp ASC, hexes
-  DESC) and stores a Pareto-frontier of (mp, hexes) per ``(x, y, facing)``
-  node, expanding from every accepted path.  Runs forward and backward
-  passes separately (matching Java's two ``LongestPathFinder`` invocations)
-  and merges results.  Higher fidelity but ~2-4x slower per call.
-
-- ``"bfs"``: Multi-objective BFS with flat per-state tracking.
-  Fast (~97% hex match vs Java).
+Uses a faithful port of Java's ``LongestPathFinder`` deque-based relaxation.
+A priority queue sorted by (mp ASC, hexes DESC) stores a Pareto-frontier of
+(mp, hexes) per ``(x, y, facing)`` node, expanding from every accepted path.
+Runs forward and backward passes separately (matching Java's two
+``LongestPathFinder`` invocations) and merges results.
 """
 
 from __future__ import annotations
@@ -162,15 +156,11 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
 
 def enumerate_moves(unit: Unit, board: Board,
                     enemy: Unit | list[Unit] | None = None,
-                    algorithm: str = "deque",
                     allow_sprint: bool = False) -> list[dict]:
     """Enumerate legal moves for a unit.
 
     *enemy* can be a single Unit or a list of Units. All non-destroyed,
     deployed enemy hexes are blocked during pathfinding.
-
-    *algorithm*: ``"deque"`` (default, Java LongestPathFinder port with
-    Pareto-deque relaxation) or ``"bfs"`` (simpler multi-objective BFS).
     """
     if unit.destroyed or not unit.deployed:
         return []
@@ -204,11 +194,9 @@ def enumerate_moves(unit: Unit, board: Board,
     sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
 
     if unit.prone:
-        moves = _enumerate_prone_moves(unit, board, algorithm=algorithm,
-                                       enemy_xy=enemy_xy)
+        moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy)
     else:
-        moves = _enumerate_standing_moves(unit, board, algorithm=algorithm,
-                                          enemy_xy=enemy_xy,
+        moves = _enumerate_standing_moves(unit, board, enemy_xy=enemy_xy,
                                           sprint_mp=sprint_mp)
         # Append jump moves (can't jump when prone)
         if unit.jump_mp > 0:
@@ -222,9 +210,25 @@ def enumerate_moves(unit: Unit, board: Board,
     # any enemy hex.  The pathfinder already blocks entering the primary
     # enemy hex during exploration, but this output filter catches all
     # blocked hexes and edge cases.
+    # Exception: building hexes where the entering mech would be at a
+    # different elevation than the enemy (see _building_allows_stacking).
     if blocked_hexes:
+        sx, sy = unit.x, unit.y
         moves = [m for m in moves
-                 if (m["dest_x"], m["dest_y"]) not in blocked_hexes]
+                 if (m["dest_x"], m["dest_y"]) not in blocked_hexes
+                 or _building_allows_stacking(
+                     board, sx, sy, m["dest_x"], m["dest_y"],
+                     jumping=m.get("is_jump", False))]
+
+    # Building collapse filter with 10-ton safety margin, matching Java's
+    # willBuildingCollapse() (RLBotClient.java:1365-1397).  For jump moves,
+    # only the destination is checked.  For walk/run moves, every hex in the
+    # path is checked — if ANY intermediate building would collapse under
+    # (tonnage + 10), the entire path is rejected.
+    effective_tonnage = unit.template.tonnage + 10
+    moves = [m for m in moves
+             if not _will_building_collapse(m, board, effective_tonnage,
+                                            start_x=unit.x, start_y=unit.y)]
 
     # PSR fall tolerance: reject paths with >70% cumulative fall risk,
     # matching Java's getMovePathSuccessProbability() < FALL_TOLERANCE (0.3).
@@ -238,6 +242,65 @@ def enumerate_moves(unit: Unit, board: Board,
     return moves
 
 
+def _will_building_collapse(move: dict, board: Board,
+                            effective_tonnage: float,
+                            start_x: int = -1, start_y: int = -1) -> bool:
+    """Check if a move would cause a building collapse.
+
+    Matches Java's willBuildingCollapse() (RLBotClient.java:1365-1397).
+    For jump moves: only the destination hex is checked.
+    For walk/run moves: every hex in the path is checked.
+    Uses tonnage + 10t safety margin (passed as effective_tonnage).
+
+    Java iterates ``path.getSteps()`` which contains step DESTINATIONS
+    (hexes the unit moves TO), not the starting hex.  Turn steps at the
+    start hex DO include the starting position, but the stand-still move
+    (empty MovePath) has zero steps so the check is skipped entirely.
+
+    The sim's ``path`` tuple stores hexes entered via FORWARD steps —
+    equivalent to Java's step destinations.  For a stand-still move the
+    path is empty and ``dest == start``, so neither the path loop nor the
+    destination check should trigger.
+
+    When the entity starts at a weak building (tonnage > CF), Java's
+    behavior is:
+    - Stand-still: survives (no steps to check)
+    - Forward moves: turn steps at the start hex ARE steps, so the
+      building is caught.  Since the sim's path doesn't include turns,
+      we explicitly check the start hex for non-stand-still walk/run
+      moves via ``start_x/start_y``.
+    """
+    if move.get("is_jump", False):
+        # Jump: only check destination
+        dx, dy = move["dest_x"], move["dest_y"]
+        cf = board._bldg_cf[dx][dy]
+        return cf > 0 and effective_tonnage > cf
+
+    # Walk/run: check every hex in the path (FORWARD step destinations)
+    path = move.get("path", ())
+    for hx, hy in path:
+        cf = board._bldg_cf[hx][hy]
+        if cf > 0 and effective_tonnage > cf:
+            return True
+    # Check destination hex
+    dx, dy = move["dest_x"], move["dest_y"]
+    cf = board._bldg_cf[dx][dy]
+    if cf > 0 and effective_tonnage > cf:
+        # Stand-still: dest == start with empty path → skip (matches Java)
+        if not path and dx == start_x and dy == start_y:
+            return False
+        return True
+    # For non-stand-still moves, also check the starting hex.  Java's
+    # paths include turn steps at the starting position, which get caught
+    # by willBuildingCollapse.  The sim's path tuple omits turns, so we
+    # check explicitly.
+    if path and start_x >= 0:
+        cf_start = board._bldg_cf[start_x][start_y]
+        if cf_start > 0 and effective_tonnage > cf_start:
+            return True
+    return False
+
+
 def _is_better_output(new_hm: int, new_psr: float,
                       e_hm: int, e_psr: float) -> bool:
     """Check if a new path is better for output selection.
@@ -249,187 +312,6 @@ def _is_better_output(new_hm: int, new_psr: float,
         return new_hm > e_hm
     return new_psr > e_psr
 
-
-def _facing_bfs(board: Board, start_x: int, start_y: int, start_facing: int,
-                walk_mp: int, run_mp: int, piloting: int,
-                free_turns: bool = False,
-                start_facings: list[int] | None = None,
-                blocked_hex: tuple[int, int] | None = None,
-                unit_tonnage: int = 0,
-                ) -> tuple[dict, dict]:
-    """Run facing-aware BFS to find reachable (x, y, facing) states.
-
-    Returns (best_walk, best_run) dicts mapping
-    (x, y, facing) -> (mp_used, hexes_moved, psr_prob).
-
-    Uses multi-objective exploration to match Java's LongestPathFinder, which
-    keeps a deque of Pareto-optimal paths per state. A state is re-explored
-    when EITHER a cheaper path (lower MP) or a longer path (more hexes) is
-    found within each walk/run category. This ensures intermediate states are
-    explored via both short routes (for reachability) and long routes (for TMM),
-    allowing the BFS to find both walk-speed and run-speed variants that Java
-    finds through its multi-path storage.
-
-    Output dicts store the best path per Java's isBetterPath criterion: most
-    hexes moved, tiebroken by highest PSR success probability.
-
-    Transitions:
-    - FORWARD: move to hex in current facing direction (terrain MP cost)
-    - TURN_LEFT/RIGHT: same hex, facing ±1 (1 MP each, or 0 if free_turns)
-
-    free_turns: True for units that just stood up from prone (hasJustStood).
-
-    start_facings: Seed BFS from multiple facings at the start hex (all at
-    mp=0).  Used for prone paths where GET_UP allows free initial turns:
-    seeding all 6 facings in a single BFS is equivalent to free turns at
-    the start hex only, without making ALL turns free.
-    """
-    turn_cost = 0 if free_turns else 1
-
-    # Output dicts: track best path per Java's criterion (max hexes, then PSR)
-    # Values: (mp, hexes_moved, psr, path) where path is tuple of (x,y) hexes entered
-    best_walk: dict[tuple[int, int, int], tuple[int, int, float, tuple]] = {}
-    best_run: dict[tuple[int, int, int], tuple[int, int, float, tuple]] = {}
-
-    # Multi-objective exploration: track (min_mp, max_hm) per state per
-    # category. Re-explore when either objective improves. Bounded by
-    # run_mp × states per category (each state explored at most run_mp times
-    # for hexes improvements + once for each cheaper path).
-    min_mp_walk: dict[tuple[int, int, int], int] = {}
-    max_hm_walk: dict[tuple[int, int, int], int] = {}
-    min_mp_run: dict[tuple[int, int, int], int] = {}
-    max_hm_run: dict[tuple[int, int, int], int] = {}
-
-    facings = start_facings if start_facings is not None else [start_facing]
-    # State: (cx, cy, cf, mp, hm, psr, path, run_blocked)
-    # run_blocked: True if path has entered water (cannot run)
-    queue: list[tuple[int, int, int, int, int, float, tuple, bool]] = []
-    for sf in facings:
-        key = (start_x, start_y, sf)
-        best_walk[key] = (0, 0, 1.0, ())
-        min_mp_walk[key] = 0
-        max_hm_walk[key] = 0
-        queue.append((start_x, start_y, sf, 0, 0, 1.0, (), False))
-    qi = 0
-
-    while qi < len(queue):
-        cx, cy, cf, mp, hm, psr, path, run_blocked = queue[qi]
-        qi += 1
-
-        # Effective run MP: capped at walk_mp if path entered water
-        eff_run = walk_mp if run_blocked else run_mp
-
-        # --- TURN transitions ---
-        for new_facing in ((cf + 1) % 6, (cf + 5) % 6):
-            new_mp = mp + turn_cost
-            if new_mp > eff_run:
-                continue
-
-            key = (cx, cy, new_facing)
-            is_run = new_mp > walk_mp
-            best = best_run if is_run else best_walk
-            min_mp_d = min_mp_run if is_run else min_mp_walk
-            max_hm_d = max_hm_run if is_run else max_hm_walk
-
-            # Update output dict (best path for this walk/run category)
-            existing = best.get(key)
-            if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
-                best[key] = (new_mp, hm, psr, path)
-
-            # Re-explore if cheaper MP or more hexes (multi-objective gate)
-            prev_min = min_mp_d.get(key)
-            prev_max = max_hm_d.get(key)
-            should_explore = False
-            if prev_min is None or new_mp < prev_min:
-                min_mp_d[key] = new_mp
-                should_explore = True
-            if prev_max is None or hm > prev_max:
-                max_hm_d[key] = hm
-                should_explore = True
-            if should_explore:
-                queue.append((cx, cy, new_facing, new_mp, hm, psr, path, run_blocked))
-
-        # --- FORWARD transition (move in facing direction) ---
-        nx, ny = board.neighbor_table[cx][cy][cf]
-        if nx < 0:
-            continue
-
-        # Can't enter enemy-occupied hex (MoveStep.java:3396-3401)
-        if blocked_hex is not None and (nx, ny) == blocked_hex:
-            continue
-
-        # Can't enter bridge that would collapse under unit weight
-        if (unit_tonnage > 0 and board._bridge_cf[nx][ny] > 0
-                and unit_tonnage > board._bridge_cf[nx][ny]):
-            continue
-
-        # Can't enter building that would collapse under unit weight
-        if (unit_tonnage > 0 and board._bldg_cf[nx][ny] > 0
-                and unit_tonnage > board._bldg_cf[nx][ny]):
-            continue
-
-        cost = board.mp_cost_table[cx][cy][cf]
-        if cost < 0:
-            continue  # Impassable or OOB
-
-        # Water entry: block running (MoveStep.java:658-691)
-        new_run_blocked = run_blocked or board._depth[nx][ny] > 0
-        new_eff_run = walk_mp if new_run_blocked else run_mp
-
-        new_mp = mp + cost
-        if new_mp > new_eff_run:
-            continue
-
-        new_psr = psr
-        # Note: elevation changes ≥2 do NOT trigger PSR unless the hex has
-        # cliff terrain (Terrains.CLIFF_TOP).  None of the currently supported
-        # boards have cliff terrain, so no elevation PSR is applied here.
-        # Java ref: SharedUtility.doPSRCheck() → hasCliffTopTowards().
-        # Water PSR (Entity.checkWaterMove)
-        dest_depth = board._depth[nx][ny]
-        if dest_depth > 0:
-            water_tn = piloting + water_psr_modifier(dest_depth)
-            new_psr *= _PSR_PROBS.get(water_tn, 0.0)
-
-        # Building entry PSR (Entity.rollMovementInBuilding)
-        if board._bldg_cf[nx][ny] > 0 and board._bldg_type[nx][ny] > 0:
-            bldg_mod = building_type_psr_modifier(board._bldg_type[nx][ny])
-            bldg_mod += building_distance_psr_modifier(hm + 1)
-            bldg_tn = piloting + bldg_mod
-            new_psr *= _PSR_PROBS.get(bldg_tn, 0.0)
-
-        new_path = path + ((nx, ny),)
-        new_hm = hm + 1
-        key = (nx, ny, cf)  # After FORWARD, facing stays the same
-        is_run = new_mp > walk_mp
-        best = best_run if is_run else best_walk
-        min_mp_d = min_mp_run if is_run else min_mp_walk
-        max_hm_d = max_hm_run if is_run else max_hm_walk
-
-        # Update output dict (best path for this walk/run category)
-        existing = best.get(key)
-        if existing is None or _is_better_output(new_hm, new_psr, existing[1], existing[2]):
-            best[key] = (new_mp, new_hm, new_psr, new_path)
-
-        # Re-explore if cheaper MP or more hexes (multi-objective gate)
-        prev_min = min_mp_d.get(key)
-        prev_max = max_hm_d.get(key)
-        should_explore = False
-        if prev_min is None or new_mp < prev_min:
-            min_mp_d[key] = new_mp
-            should_explore = True
-        if prev_max is None or new_hm > prev_max:
-            max_hm_d[key] = new_hm
-            should_explore = True
-        if should_explore:
-            queue.append((nx, ny, cf, new_mp, new_hm, new_psr, new_path, new_run_blocked))
-
-    return best_walk, best_run
-
-
-# ---------------------------------------------------------------------------
-# Deque-based relaxation pathfinder (Java LongestPathFinder port)
-# ---------------------------------------------------------------------------
 
 def _candidate_is_worse(deque: list[tuple[int, int, float]],
                         cand_mp: int, cand_hm: int) -> bool:
@@ -558,7 +440,8 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             dq.append((mp, hm, psr))
 
         # Update output dicts
-        is_run = mp > walk_mp
+        # Water entry forces TYPE to walk: run_blocked paths can't be runs
+        is_run = mp > walk_mp and not run_blocked
         best = best_run if is_run else best_walk
         existing = best.get(key)
         if existing is None or _is_better_output(hm, psr,
@@ -584,7 +467,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         else:
             eff_last = last_step
 
-        # Effective run MP: capped at walk_mp if path entered water
+        # Water entry prohibits running: cap MP budget to walk_mp.
+        # Java MoveStep.compileIllegal(): isRunProhibited → mpUsed > walkMP = ILLEGAL.
+        # Backward movement also caps at walk_mp (set at function level).
         eff_run_mp_cur = walk_mp if run_blocked else eff_run_mp
 
         # TURN_RIGHT (facing + 1)
@@ -623,7 +508,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         nx, ny = board.neighbor_table[cx][cy][move_dir]
 
         if nx >= 0:
-            if blocked_hex is not None and (nx, ny) == blocked_hex:
+            if (blocked_hex is not None and (nx, ny) == blocked_hex
+                    and not _building_allows_stacking(
+                        board, start_x, start_y, nx, ny)):
                 pass  # skip — can't enter enemy-occupied hex (MoveStep:3396)
             elif (unit_tonnage > 0 and board._bridge_cf[nx][ny] > 0
                   and unit_tonnage > board._bridge_cf[nx][ny]):
@@ -636,11 +523,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             else:
                 cost = board.mp_cost_table[cx][cy][move_dir]
                 if cost >= 0:
-                    # Water entry blocks running (MoveStep.java:658-691)
+                    # Water entry prohibits running: cap total MP to walk_mp.
                     new_run_blocked = run_blocked or board._depth[nx][ny] > 0
-                    new_eff_run = walk_mp if new_run_blocked else eff_run_mp
                     new_mp_f = mp + cost
-                    if new_mp_f <= new_eff_run:
+                    if new_mp_f <= (walk_mp if new_run_blocked else eff_run_mp):
                         new_psr = psr
                         # No elevation PSR — only cliff terrain triggers PSR
                         # (see BFS comment above).
@@ -687,9 +573,11 @@ def _partition_run_sprint(best_run: dict, actual_run_mp: int
 
 def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
                    walk_data: tuple | None, run_data: tuple | None,
-                   sprint_data: tuple | None = None) -> None:
+                   sprint_data: tuple | None = None,
+                   backward: bool = False) -> None:
     """Append walk, run, and/or sprint move dicts, applying run/sprint-only-if-more-hexes filter."""
     x, y, f = key
+    bfs_pass = "backward" if backward else "forward"
     if walk_data and run_data and run_data[1] <= walk_data[1]:
         run_data = None
     # Sprint only if more hexes than best of walk/run
@@ -701,23 +589,22 @@ def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
     if walk_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": walk_data[0],
                        "hexes_moved": walk_data[1], "success_probability": walk_data[2],
-                       "path": walk_data[3]})
+                       "path": walk_data[3], "bfs_pass": bfs_pass})
     if run_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": run_data[0],
                        "hexes_moved": run_data[1], "success_probability": run_data[2],
-                       "path": run_data[3]})
+                       "path": run_data[3], "bfs_pass": bfs_pass})
     if sprint_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": sprint_data[0],
                        "hexes_moved": sprint_data[1], "success_probability": sprint_data[2],
-                       "path": sprint_data[3], "is_sprint": True})
+                       "path": sprint_data[3], "is_sprint": True, "bfs_pass": bfs_pass})
 
 
 def _enumerate_standing_moves(unit: Unit, board: Board,
-                              algorithm: str = "bfs",
                               enemy_xy: tuple[int, int] | None = None,
                               sprint_mp: int | None = None,
                               ) -> list[dict]:
-    """Enumerate moves for a standing mech using facing-aware BFS."""
+    """Enumerate moves for a standing mech using deque-based pathfinder."""
     walk_mp = unit.walk_mp
     run_mp = unit.run_mp
     # When sprint enabled, pass sprint_mp as run budget to pathfinder,
@@ -727,101 +614,27 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     if walk_mp <= 0:
         return _stand_still_moves(unit)
 
-    tonnage = unit.template.tonnage
-    if algorithm == "deque":
-        fwd_w, fwd_r = _facing_bfs_deque(
-            board, unit.x, unit.y, unit.facing,
-            walk_mp, pathfinder_run_mp, unit.template.piloting,
-            backward=False, blocked_hex=enemy_xy,
-            unit_tonnage=tonnage,
-        )
-        bwd_w, bwd_r = _facing_bfs_deque(
-            board, unit.x, unit.y, unit.facing,
-            walk_mp, pathfinder_run_mp, unit.template.piloting,
-            backward=True, blocked_hex=enemy_xy,
-            unit_tonnage=tonnage,
-        )
-        if sprint_mp is not None:
-            fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
-            bwd_r, bwd_s = _partition_run_sprint(bwd_r, run_mp)
-        else:
-            fwd_s = {}
-            bwd_s = {}
-        return _build_moves_deque(unit, fwd_w, fwd_r, bwd_w, bwd_r,
-                                  fwd_s=fwd_s, bwd_s=bwd_s)
-
-    best_walk, best_run = _facing_bfs(
+    tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
+    fwd_w, fwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
         walk_mp, pathfinder_run_mp, unit.template.piloting,
-        blocked_hex=enemy_xy,
+        backward=False, blocked_hex=enemy_xy,
+        unit_tonnage=tonnage,
+    )
+    bwd_w, bwd_r = _facing_bfs_deque(
+        board, unit.x, unit.y, unit.facing,
+        walk_mp, pathfinder_run_mp, unit.template.piloting,
+        backward=True, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
     )
     if sprint_mp is not None:
-        best_run, best_sprint = _partition_run_sprint(best_run, run_mp)
+        fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
+        bwd_r, bwd_s = _partition_run_sprint(bwd_r, run_mp)
     else:
-        best_sprint = {}
-
-    # Build move dicts
-    moves: list[dict] = []
-
-    # Standing still at current position (original facing only, matching Java's
-    # empty MovePath which preserves entity facing)
-    moves.append({"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 0,
-                   "hexes_moved": 0, "success_probability": 1.0, "path": ()})
-
-    # Collect all reachable (x, y, facing) with walk/run/sprint dedup
-    all_keys = set(best_walk.keys()) | set(best_run.keys()) | set(best_sprint.keys())
-
-    for key in sorted(all_keys):
-        x, y, f = key
-        if x == unit.x and y == unit.y:
-            # Standing-still moves already added above; but facing changes
-            # at the start hex with mp > 0 are valid moves too
-            walk_data = best_walk.get(key)
-            if walk_data and walk_data[0] > 0:
-                moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": walk_data[0],
-                               "hexes_moved": walk_data[1], "success_probability": walk_data[2],
-                               "path": walk_data[3]})
-            # Run data at start hex unlikely but handle it
-            run_data = best_run.get(key)
-            if run_data and run_data[0] > 0:
-                walk_hm = walk_data[1] if walk_data else -1
-                if run_data[1] > walk_hm:
-                    moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": run_data[0],
-                                   "hexes_moved": run_data[1], "success_probability": run_data[2],
-                                   "path": run_data[3]})
-            continue
-
-        walk_data = best_walk.get(key)
-        run_data = best_run.get(key)
-        sprint_data = best_sprint.get(key)
-
-        # Skip run if it doesn't provide more hexes than walk
-        if walk_data and run_data:
-            if run_data[1] <= walk_data[1]:
-                run_data = None
-
-        # Skip sprint if it doesn't provide more hexes than best of walk/run
-        if sprint_data:
-            best_hm = max((walk_data[1] if walk_data else -1),
-                          (run_data[1] if run_data else -1))
-            if sprint_data[1] <= best_hm:
-                sprint_data = None
-
-        if walk_data:
-            moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": walk_data[0],
-                           "hexes_moved": walk_data[1], "success_probability": walk_data[2],
-                           "path": walk_data[3]})
-        if run_data:
-            moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": run_data[0],
-                           "hexes_moved": run_data[1], "success_probability": run_data[2],
-                           "path": run_data[3]})
-        if sprint_data:
-            moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": sprint_data[0],
-                           "hexes_moved": sprint_data[1], "success_probability": sprint_data[2],
-                           "path": sprint_data[3], "is_sprint": True})
-
-    return moves
+        fwd_s = {}
+        bwd_s = {}
+    return _build_moves_deque(unit, fwd_w, fwd_r, bwd_w, bwd_r,
+                              fwd_s=fwd_s, bwd_s=bwd_s)
 
 
 def _build_moves_deque(unit: Unit,
@@ -873,10 +686,109 @@ def _build_moves_deque(unit: Unit,
 
         # Per-pass run/sprint dedup: run only if more hexes than walk,
         # sprint only if more hexes than best of walk/run in SAME pass
-        _emit_walk_run(moves, key, fw, fr, sprint_data=fs)
-        _emit_walk_run(moves, key, bw, br, sprint_data=bs)
+        _emit_walk_run(moves, key, fw, fr, sprint_data=fs, backward=False)
+        _emit_walk_run(moves, key, bw, br, sprint_data=bs, backward=True)
 
     return moves
+
+
+def _calc_entering_building_elevation(
+    board: Board,
+    orig_x: int, orig_y: int,
+    dest_x: int, dest_y: int,
+    assumed_elevation: int,
+    climb: bool = True,
+    jumping: bool = False,
+) -> int:
+    """Compute the entering entity's elevation at a building hex.
+
+    Ports the building branch of Java's ``Entity.calcElevation()``
+    (Entity.java:2411-2457).  Java's ``Compute.stackingViolation()`` calls
+    this with the entity's **start-of-turn position** as the source hex,
+    not the previous step in the path.
+
+    With climb mode ON (default for Mechs):
+    - If already on a building roof at source and climbing/jumping, the entity
+      goes to the destination roof (``bldg_elev``).
+    - If the destination building is taller and exceeds ``maxElevChange`` (2
+      for bipedal Mechs), the entity enters at ground level
+      (``hex.getLevel()``) — *inside* the building, not on the roof.  This
+      is what enables two Mechs to coexist in the same building hex.
+    - With climb mode OFF (not yet modelled in the sim), a Mek always enters
+      at ground level.  The function also handles this case for
+      future-proofing.
+
+    Returns the entity's elevation (relative to hex surface) at the
+    destination.
+    """
+    dest_bldg = board._bldg_elev[dest_x][dest_y]
+    if dest_bldg <= 0:
+        return assumed_elevation  # No building → use assumed
+
+    src_bldg = board._bldg_elev[orig_x][orig_y]
+    retVal = assumed_elevation
+
+    # Branch A (Entity.java:2421-2423):
+    # Entity on source roof AND (climb or jumping) → goes to dest roof.
+    # OR retVal already above dest building → cap at roof.
+    if ((retVal == src_bldg and (climb or jumping))
+            or retVal > dest_bldg):
+        return dest_bldg
+
+    # Branch B (Entity.java:2427-2437):
+    # Destination is taller (absolute altitude) than source.
+    dest_alt = board._elev[dest_x][dest_y] + dest_bldg
+    src_alt = board._elev[orig_x][orig_y] + src_bldg
+    if dest_alt > src_alt:
+        if climb or jumping:
+            # Tall building with climb mode → enter at ground level (inside)
+            # maxElevationChange = 2 for bipedal Mechs
+            if dest_alt > 2 and climb:
+                return board._elev[dest_x][dest_y]  # Ground level
+            else:
+                return dest_bldg  # Roof level
+        # Else: no climb, no jump → retVal stays as-is (ground level)
+
+    # Branch C (Entity.java:2445-2456):
+    # Entity at basement depth → goes to dest roof if climb/jump.
+    # Not applicable (sim has no basements).
+
+    return retVal
+
+
+def _building_allows_stacking(
+    board: Board,
+    orig_x: int, orig_y: int,
+    dest_x: int, dest_y: int,
+    climb: bool = True,
+    jumping: bool = False,
+) -> bool:
+    """Check if a move to an enemy-occupied building hex avoids stacking.
+
+    Returns True when the entering mech would be at a different elevation
+    than the enemy on the building roof, allowing both to coexist in the
+    same hex.  This matches Java's ``Compute.stackingViolation()`` which
+    compares stacking levels computed via ``Entity.calcElevation()``.
+
+    The enemy is assumed to be on the roof (elevation = ``bldg_elev``),
+    which is always the case with climb mode ON (Java default for Mechs).
+    """
+    dest_bldg = board._bldg_elev[dest_x][dest_y]
+    if dest_bldg <= 0:
+        return False  # No building → normal stacking rules
+
+    # The entering mech's assumed elevation at the destination is the
+    # building roof height (the MoveStep compilation places climb-mode
+    # mechs on the roof).
+    assumed_elev = dest_bldg
+
+    entering_elev = _calc_entering_building_elevation(
+        board, orig_x, orig_y, dest_x, dest_y,
+        assumed_elev, climb=climb, jumping=jumping,
+    )
+    enemy_elev = dest_bldg  # Enemy on roof (climb mode ON)
+
+    return entering_elev != enemy_elev
 
 
 def _enumerate_jump_moves(unit: Unit, board: Board,
@@ -886,7 +798,9 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
 
     Jump movement ignores terrain costs — each hex costs 1 MP regardless of
     terrain.  The unit can land on any hex within jump_mp hex distance, choosing
-    any facing.  Intervening terrain is irrelevant (the unit flies over it).
+    any facing.  However, the unit cannot jump over terrain taller than its
+    maximum jump altitude (start_elev + jump_mp) — intermediate hexes along
+    the path are checked for buildings/elevation that exceed this limit.
 
     Returns move dicts with ``"is_jump": True`` flag.  These are appended to
     walk/run moves in ``enumerate_moves()`` — no dedup against walk/run since
@@ -921,14 +835,76 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                   or any(unit.hip_hits)
                   or any(h > 0 for h in unit.leg_actuator_hits))
 
+    # Unit tonnage with 10-ton safety margin, matching Java's
+    # willBuildingCollapse() in RLBotClient.java:1371
+    effective_tonnage = unit.template.tonnage + 10
+
+    # Max jump altitude: start elevation + jump MP
+    # Matches Java's MoveStep.isMovementPossible() destination altitude check
+    # Climb mode: if starting on a building roof, use roof elevation
+    start_elev = board._elev[sx][sy] + board._bldg_elev[sx][sy]
+    max_alt = start_elev + jump_mp
+
     # Enumerate all hexes within jump_mp range
     for x in range(board.width):
         for y in range(board.height):
             dist = board.hex_distance(sx, sy, x, y)
             if dist == 0 or dist > jump_mp:
                 continue
-            # Cannot land on enemy hex
+            # Cannot land on enemy hex — unless building elevation allows
+            # stacking (Java Compute.stackingViolation uses calcElevation
+            # from jump ORIGIN, not previous step; entering a tall building
+            # from ground level ends at elev 0 while enemy on roof at
+            # bldg_elev — different elevations, no violation).
             if enemy_xy is not None and (x, y) == enemy_xy:
+                if not _building_allows_stacking(board, sx, sy, x, y,
+                                                 jumping=True):
+                    continue
+
+            # Building collapse: tonnage + 10t margin > CF
+            # (RLBotClient.willBuildingCollapse, Java:1365-1380)
+            if (board._bldg_cf[x][y] > 0
+                    and effective_tonnage > board._bldg_cf[x][y]):
+                continue
+
+            # Jump altitude check: destination altitude (ground + building
+            # height) must not exceed start elevation + jump MP
+            dest_alt = board._elev[x][y] + board._bldg_elev[x][y]
+            if dest_alt > max_alt:
+                continue
+
+            # Intermediate hex altitude check: Java compiles each jump step
+            # and the altitude check (MoveStep.java:3492) cascades to
+            # MOVE_ILLEGAL if any intermediate hex exceeds max_alt.  Java's
+            # LongestPathFinder explores ALL geodesic paths, so we BFS
+            # layer-by-layer checking connected reachability: each layer d
+            # must have at least one hex that is (a) on a geodesic from
+            # source to dest, (b) a neighbor of a reachable hex in layer
+            # d-1, and (c) has altitude <= max_alt.
+            path_blocked = False
+            if dist > 1:
+                reachable = {(sx, sy)}
+                nb = board.neighbor_table
+                for d in range(1, dist):
+                    target_d = dist - d
+                    next_reachable = set()
+                    for cx, cy in reachable:
+                        for direction in range(6):
+                            nx, ny = nb[cx][cy][direction]
+                            if nx < 0:
+                                continue
+                            if board.hex_distance(sx, sy, nx, ny) != d:
+                                continue
+                            if board.hex_distance(nx, ny, x, y) != target_d:
+                                continue
+                            if board._elev[nx][ny] + board._bldg_elev[nx][ny] > max_alt:
+                                continue
+                            next_reachable.add((nx, ny))
+                    reachable = next_reachable
+                    if not reachable:
+                        path_blocked = True
+                        break
+            if path_blocked:
                 continue
 
             # Damage-induced landing PSR with terrain modifier
@@ -964,7 +940,6 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
 
 
 def _enumerate_prone_moves(unit: Unit, board: Board,
-                           algorithm: str = "bfs",
                            enemy_xy: tuple[int, int] | None = None,
                            ) -> list[dict]:
     """Enumerate moves for a prone mech."""
@@ -998,69 +973,24 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     # After GET_UP, turns are free until the first FORWARD step.
     # Java starts from ONE facing (the entity's current facing) and lets the
     # free-turn chain explore other facings organically, with proper turn
-    # constraints (no opposite turn, max 3 consecutive).  The "deque"
-    # algorithm uses has_just_stood=True to model this; the "bfs" algorithm
-    # seeds all 6 facings (faster approximation, ~97% match).
-    all_facings = list(range(6))
-
-    tonnage = unit.template.tonnage
-    if algorithm == "deque":
-        fwd_w, fwd_r = _facing_bfs_deque(
-            board, unit.x, unit.y, unit.facing,
-            remaining_walk, eff_run_mp, unit.template.piloting,
-            free_turns=False, backward=False,
-            blocked_hex=enemy_xy, has_just_stood=True,
-            unit_tonnage=tonnage,
-        )
-        bwd_w, bwd_r = _facing_bfs_deque(
-            board, unit.x, unit.y, unit.facing,
-            remaining_walk, eff_run_mp, unit.template.piloting,
-            free_turns=False, backward=True,
-            blocked_hex=enemy_xy, has_just_stood=True,
-            unit_tonnage=tonnage,
-        )
-        return _build_prone_moves_deque(
-            unit, stand_cost, fwd_w, fwd_r, bwd_w, bwd_r, moves)
-
-    best_walk, best_run = _facing_bfs(
+    # constraints (no opposite turn, max 3 consecutive).
+    tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
+    fwd_w, fwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp,
-        unit.template.piloting,
-        free_turns=False, start_facings=all_facings,
-        blocked_hex=enemy_xy,
+        remaining_walk, eff_run_mp, unit.template.piloting,
+        free_turns=False, backward=False,
+        blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,
     )
-
-    all_keys = set(best_walk.keys()) | set(best_run.keys())
-
-    for key in sorted(all_keys):
-        x, y, f = key
-        walk_data = best_walk.get(key)
-        run_data = best_run.get(key)
-
-        if walk_data and run_data and run_data[1] <= walk_data[1]:
-            run_data = None
-
-        if walk_data:
-            total_mp = walk_data[0] + stand_cost
-            # Skip if this duplicates the stay-prone move (0 MP at start hex)
-            if not (x == unit.x and y == unit.y and total_mp == 0):
-                moves.append({
-                    "dest_x": x, "dest_y": y, "facing": f,
-                    "mp_used": total_mp,
-                    "hexes_moved": walk_data[1], "success_probability": walk_data[2],
-                    "path": walk_data[3],
-                })
-        if run_data:
-            total_mp = run_data[0] + stand_cost
-            moves.append({
-                "dest_x": x, "dest_y": y, "facing": f,
-                "mp_used": total_mp,
-                "hexes_moved": run_data[1], "success_probability": run_data[2],
-                "path": run_data[3],
-            })
-
-    return moves
+    bwd_w, bwd_r = _facing_bfs_deque(
+        board, unit.x, unit.y, unit.facing,
+        remaining_walk, eff_run_mp, unit.template.piloting,
+        free_turns=False, backward=True,
+        blocked_hex=enemy_xy, has_just_stood=True,
+        unit_tonnage=tonnage,
+    )
+    return _build_prone_moves_deque(
+        unit, stand_cost, fwd_w, fwd_r, bwd_w, bwd_r, moves)
 
 
 def _build_prone_moves_deque(unit: Unit, stand_cost: int,
@@ -1075,8 +1005,10 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
     for key in sorted(all_keys):
         x, y, f = key
 
-        for w, r in [(fwd_w.get(key), fwd_r.get(key)),
-                      (bwd_w.get(key), bwd_r.get(key))]:
+        for (w, r), bfs_pass in [
+            ((fwd_w.get(key), fwd_r.get(key)), "forward"),
+            ((bwd_w.get(key), bwd_r.get(key)), "backward"),
+        ]:
             # Per-pass run dedup
             if w and r and r[1] <= w[1]:
                 r = None
@@ -1087,7 +1019,7 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
                         "dest_x": x, "dest_y": y, "facing": f,
                         "mp_used": total_mp,
                         "hexes_moved": w[1], "success_probability": w[2],
-                        "path": w[3],
+                        "path": w[3], "bfs_pass": bfs_pass,
                     })
             if r:
                 total_mp = r[0] + stand_cost
@@ -1095,7 +1027,7 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
                     "dest_x": x, "dest_y": y, "facing": f,
                     "mp_used": total_mp,
                     "hexes_moved": r[1], "success_probability": r[2],
-                    "path": r[3],
+                    "path": r[3], "bfs_pass": bfs_pass,
                 })
 
     return moves

@@ -467,7 +467,6 @@ class MovementPhaseMixin:
             enemies_for_opp = [self.rl_unit]
             opp_moves = enumerate_moves(opp, self.board,
                                         enemies_for_opp,
-                                        algorithm=self.move_algorithm,
                                         allow_sprint=self.allow_sprint)
             # Filter out destinations occupied by other opponents (moved or not).
             # The current unit's own hex is excluded from the block set since
@@ -526,7 +525,6 @@ class MovementPhaseMixin:
         if not rl_has_moved:
             # RL hasn't moved yet — pre-compute reachable hexes for estimation
             rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
-                                       algorithm=self.move_algorithm,
                                        allow_sprint=self.allow_sprint)
             enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
         else:

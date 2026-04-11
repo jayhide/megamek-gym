@@ -40,17 +40,123 @@ def load_board_for_trace(trace, megamek_dir):
 # Trace task builder
 # ---------------------------------------------------------------------------
 
-def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
+def _make_move_validation_callback(board, rl_template, opponent_template, results_out):
+    """Build an on_observation callback that validates sim moves via Java.
+
+    Args:
+        board: Board object for sim move enumeration.
+        rl_template: RL unit template name.
+        opponent_template: Opponent unit template name.
+        results_out: Mutable list to append MoveValidationStep results to.
+    """
+    from megamek_gym.sim.movement import enumerate_moves
+    from tests.sim_validation.reconstruct import extract_unit_state, reconstruct_unit
+    from tests.sim_validation.test_legal_moves import _match_template, send_validate_moves
+
+    def on_obs(sock, reader, obs, step_idx):
+        if obs.get("terminated") or obs.get("truncated"):
+            return
+        legal_moves = obs.get("legal_moves")
+        if not legal_moves:
+            return
+
+        active_id = obs.get("active_entity_id", -1)
+        for u in obs.get("units", []):
+            if u.get("id") == active_id:
+                owner = u.get("owner", -1)
+                break
+        else:
+            return
+
+        java_unit = extract_unit_state(obs, owner)
+        if java_unit is None:
+            return
+        if java_unit.get("mp_used", 0) > 0:
+            return
+
+        active_template = _match_template(java_unit, rl_template, opponent_template)
+        sim_unit = reconstruct_unit(java_unit, active_template)
+
+        sim_enemy = None
+        for u in obs.get("units", []):
+            if u.get("owner") != owner and u.get("crit_state") is not None:
+                enemy_template = _match_template(u, rl_template, opponent_template)
+                sim_enemy = reconstruct_unit(u, enemy_template)
+                break
+
+        sim_moves = enumerate_moves(sim_unit, board, enemy=sim_enemy)
+        if not sim_moves:
+            return
+
+        xyf_set = {(m["dest_x"], m["dest_y"], m["facing"]) for m in sim_moves}
+        xyf_list = sorted(xyf_set)
+
+        results = send_validate_moves(sock, reader, xyf_list)
+
+        from tests.sim_validation.dual_collector import MoveValidationStep
+        illegal = []
+        for (x, y, f), r in zip(xyf_list, results):
+            if not r.get("legal", False):
+                illegal.append(
+                    f"({x},{y},f={f}) reachable={r.get('reachable')} "
+                    f"mp={r.get('mp_used')} type={r.get('move_type')}"
+                )
+        results_out.append(MoveValidationStep(
+            step_idx=step_idx, total_moves=len(xyf_list), illegal=illegal,
+        ))
+
+    return on_obs
+
+
+def _collect_with_validation(sim_board, rl_template, opponent_template, **kwargs):
+    """Wrapper around collect_dual_game_trace that adds inline move validation."""
+    from tests.sim_validation.dual_collector import collect_dual_game_trace
+
+    validation_results = []
+    callback = _make_move_validation_callback(
+        sim_board, rl_template, opponent_template, validation_results,
+    )
+    trace = collect_dual_game_trace(on_observation=callback, **kwargs)
+    trace.move_validation = validation_results
+    return trace
+
+
+def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_seed=-1):
     """Build dict of name -> callable for all trace collections."""
+    from functools import partial
     from tests.sim_validation.collector import collect_game_trace, random_action_fn
     from tests.sim_validation.dual_collector import (
-        collect_dual_game_trace,
+        collect_dual_game_trace as _collect_dual,
         FIRING_WAYPOINTS_A, FIRING_WAYPOINTS_B,
+        DOWNTOWN_JUMP_WAYPOINTS_A, DOWNTOWN_JUMP_WAYPOINTS_B,
     )
+    # Bind rng_seed so every trace call gets it without repeating the kwarg
+    collect_dual_game_trace = partial(_collect_dual, rng_seed=rng_seed)
+
+    # --- Board loading for inline move validation ---
+    from pathlib import Path
+    from megamek_gym.sim.board import BOARD, Board
+
+    def _load_board(board_name):
+        board_path = Path(megamek_dir) / "megamek" / "data" / "boards" / (board_name + ".board")
+        if board_path.exists():
+            return Board.from_file(board_path)
+        return BOARD  # fallback to embedded Woodland
+
+    woodland_board = BOARD
+    mountain_board = _load_board(MOUNTAIN_BOARD)
+    downtown_board = _load_board(DOWNTOWN_BOARD)
+
+    # Helper: collect a dual trace with inline move validation
+    TBT = "Trebuchet TBT-5S"
+    JR7D = "Jenner JR7-D"
+
+    def _validated(sim_board, rl_t, opp_t, **kw):
+        return _collect_with_validation(sim_board, rl_t, opp_t, rng_seed=rng_seed, **kw)
 
     tasks = {}
 
-    # 1. java_trace (single-bot, via MegaMekEnv)
+    # 1. java_trace (single-bot, via MegaMekEnv — no move validation callback)
     action_fn = random_action_fn if random_actions else None
     tasks["java_trace"] = lambda: collect_game_trace(
         megamek_dir=megamek_dir,
@@ -60,26 +166,30 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 2. walk_patrol_trace
-    tasks["walk_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["walk_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 1,
         max_rounds=15, movement_mode="walk",
     )
 
     # 3. run_patrol_trace
-    tasks["run_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["run_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 2,
         max_rounds=15, movement_mode="run",
     )
 
     # 4. prone_patrol_trace
-    tasks["prone_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["prone_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 3,
         max_rounds=15, movement_mode="walk",
         initial_state={"entities": [{"owner": 0, "prone": True}]},
     )
 
     # 5. firing_patrol_trace
-    tasks["firing_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["firing_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 4,
         max_rounds=15, movement_mode="walk",
         waypoints_a=FIRING_WAYPOINTS_A,
@@ -87,7 +197,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 6. damaged_patrol_trace
-    tasks["damaged_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["damaged_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 5,
         max_rounds=20, movement_mode="walk",
         waypoints_a=FIRING_WAYPOINTS_A,
@@ -104,7 +215,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 7. heated_patrol_trace
-    tasks["heated_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["heated_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 6,
         max_rounds=15, movement_mode="walk",
         firing_strategy="naive",
@@ -112,7 +224,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 8. weapons_damaged_patrol_trace
-    tasks["weapons_damaged_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["weapons_damaged_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 7,
         max_rounds=15, movement_mode="walk",
         waypoints_a=FIRING_WAYPOINTS_A,
@@ -122,7 +235,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 9. gyro_destroyed_trace
-    tasks["gyro_destroyed_trace"] = lambda: collect_dual_game_trace(
+    tasks["gyro_destroyed_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 8,
         max_rounds=20, movement_mode="walk",
         waypoints_a=FIRING_WAYPOINTS_A,
@@ -139,7 +253,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 10. hip_damaged_trace
-    tasks["hip_damaged_trace"] = lambda: collect_dual_game_trace(
+    tasks["hip_damaged_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 9,
         max_rounds=15, movement_mode="walk",
         initial_state={"entities": [
@@ -149,7 +264,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 11. shutdown_patrol_trace
-    tasks["shutdown_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["shutdown_patrol_trace"] = lambda: _validated(
+        woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 10,
         max_rounds=15, movement_mode="walk",
         firing_strategy="none",
@@ -161,21 +277,24 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     # --- Mountain map (Desert Mountain 2) traces ---
 
     # 12. mountain_walk_patrol_trace
-    tasks["mountain_walk_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["mountain_walk_patrol_trace"] = lambda: _validated(
+        mountain_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 11,
         max_rounds=15, movement_mode="walk",
         board=MOUNTAIN_BOARD,
     )
 
     # 13. mountain_run_patrol_trace
-    tasks["mountain_run_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["mountain_run_patrol_trace"] = lambda: _validated(
+        mountain_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 12,
         max_rounds=15, movement_mode="run",
         board=MOUNTAIN_BOARD,
     )
 
     # 14. mountain_damaged_patrol_trace
-    tasks["mountain_damaged_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["mountain_damaged_patrol_trace"] = lambda: _validated(
+        mountain_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 13,
         max_rounds=20, movement_mode="walk",
         board=MOUNTAIN_BOARD,
@@ -195,19 +314,21 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     # --- Jump-capable mech (Jenner JR7-D) traces ---
 
     # 15. jr7d_walk_patrol_trace
-    tasks["jr7d_walk_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["jr7d_walk_patrol_trace"] = lambda: _validated(
+        woodland_board, JR7D, TBT,
         megamek_dir=megamek_dir, port=base_port + 14,
         max_rounds=15, movement_mode="walk",
-        rl_unit="Jenner JR7-D",
-        opponent_unit="Trebuchet TBT-5S",
+        rl_unit=JR7D,
+        opponent_unit=TBT,
     )
 
     # 16. jr7d_heated_trace — dual-bot Jenner with injected heat + naive firing
-    tasks["jr7d_heated_trace"] = lambda: collect_dual_game_trace(
+    tasks["jr7d_heated_trace"] = lambda: _validated(
+        woodland_board, JR7D, JR7D,
         megamek_dir=megamek_dir, port=base_port + 16,
         max_rounds=15, movement_mode="walk",
-        rl_unit="Jenner JR7-D",
-        opponent_unit="Jenner JR7-D",
+        rl_unit=JR7D,
+        opponent_unit=JR7D,
         waypoints_a=FIRING_WAYPOINTS_A,
         waypoints_b=FIRING_WAYPOINTS_B,
         firing_strategy="naive",
@@ -215,11 +336,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 17. jr7d_jump_patrol_trace — Jenner jumps every turn
-    tasks["jr7d_jump_patrol_trace"] = lambda: collect_dual_game_trace(
+    tasks["jr7d_jump_patrol_trace"] = lambda: _validated(
+        woodland_board, JR7D, TBT,
         megamek_dir=megamek_dir, port=base_port + 17,
         max_rounds=15, movement_mode="jump",
-        rl_unit="Jenner JR7-D",
-        opponent_unit="Trebuchet TBT-5S",
+        rl_unit=JR7D,
+        opponent_unit=TBT,
         firing_strategy="none",
     )
 
@@ -231,7 +353,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     DT_SOUTH = (1, 15)
 
     # 18. downtown_walk_trace — Trebuchet on downtown (50t > CF=40, can't enter buildings)
-    tasks["downtown_walk_trace"] = lambda: collect_dual_game_trace(
+    tasks["downtown_walk_trace"] = lambda: _validated(
+        downtown_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 18,
         max_rounds=15, movement_mode="walk",
         board=DOWNTOWN_BOARD,
@@ -240,7 +363,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 19. downtown_damaged_trace — Trebuchet with reduced armor + naive firing on downtown
-    tasks["downtown_damaged_trace"] = lambda: collect_dual_game_trace(
+    tasks["downtown_damaged_trace"] = lambda: _validated(
+        downtown_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 19,
         max_rounds=20, movement_mode="walk",
         board=DOWNTOWN_BOARD,
@@ -260,15 +384,19 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions):
     )
 
     # 20. downtown_building_trace — Jenner (35t < CF=40) can enter buildings, with jumps
-    tasks["downtown_building_trace"] = lambda: collect_dual_game_trace(
+    # Scripted waypoints through Heavy building clusters for deterministic coverage.
+    tasks["downtown_building_trace"] = lambda: _validated(
+        downtown_board, JR7D, JR7D,
         megamek_dir=megamek_dir, port=base_port + 20,
         max_rounds=15, movement_mode="jump",
         board=DOWNTOWN_BOARD,
         rl_fixed_coords=DT_NORTH,
         opponent_fixed_coords=DT_SOUTH,
-        rl_unit="Jenner JR7-D",
-        opponent_unit="Jenner JR7-D",
+        rl_unit=JR7D,
+        opponent_unit=JR7D,
         firing_strategy="none",
+        waypoints_a=DOWNTOWN_JUMP_WAYPOINTS_A,
+        waypoints_b=DOWNTOWN_JUMP_WAYPOINTS_B,
     )
 
     return tasks
@@ -321,13 +449,24 @@ def _all_traces(request):
     max_rounds = request.config.getoption("--max-rounds")
     random_actions = request.config.getoption("--random-actions")
     workers = request.config.getoption("--trace-workers")
+    rng_seed = request.config.getoption("--rng-seed")
 
     # Pre-warm classpath to avoid concurrent Gradle invocations
     t_cp = time.monotonic()
     JavaProcess.warmup_classpath(megamek_dir)
     cp_secs = time.monotonic() - t_cp
 
-    tasks = _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions)
+    tasks = _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_seed=rng_seed)
+
+    # Only collect traces needed by selected tests (respects -k filtering)
+    needed = set()
+    for item in request.session.items:
+        needed.update(set(item.fixturenames) & tasks.keys())
+    tasks = {k: v for k, v in tasks.items() if k in needed}
+
+    if not tasks:
+        return {}
+
     timings = {}  # name -> seconds
 
     def _timed(name, fn):
