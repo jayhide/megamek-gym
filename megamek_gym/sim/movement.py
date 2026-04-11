@@ -526,10 +526,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 if cost >= 0:
                     new_run_blocked = run_blocked or board._depth[nx][ny] > 0
                     new_mp_f = mp + cost
-                    # Use run_blocked (pre-destination) for the MP cap:
-                    # the step INTO water can use run MP, but subsequent
-                    # steps after water are capped at walk_mp.
-                    if new_mp_f <= (walk_mp if run_blocked else eff_run_mp):
+                    # Use new_run_blocked (post-destination) for the MP cap:
+                    # Java's isRunProhibited is set on the step INTO water,
+                    # so mp > walk_mp at a water hex is MOVE_ILLEGAL.
+                    if new_mp_f <= (walk_mp if new_run_blocked else eff_run_mp):
                         new_psr = psr
                         # No elevation PSR — only cliff terrain triggers PSR
                         # (see BFS comment above).
