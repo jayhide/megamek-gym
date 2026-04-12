@@ -140,6 +140,16 @@ class MegaMekConfig:
             )
         if self.backend == "sim" and self.action_space_type != "hierarchical":
             raise ValueError("backend='sim' requires action_space_type='hierarchical'")
+        if self.backend == "sim":
+            from megamek_gym.sim.board import SUPPORTED_BOARDS
+            if self.board not in SUPPORTED_BOARDS:
+                warnings.warn(
+                    f"Board {self.board!r} is not in SUPPORTED_BOARDS; "
+                    f"sim backend may fail to load it. "
+                    f"Supported: {list(SUPPORTED_BOARDS)}",
+                    UserWarning,
+                    stacklevel=2,
+                )
         if self.use_cnn and self.action_space_type != "hierarchical":
             raise ValueError("use_cnn=True requires action_space_type='hierarchical'")
         if self.action_space_type == "flat":

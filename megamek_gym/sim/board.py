@@ -15,6 +15,20 @@ from pathlib import Path
 from typing import NamedTuple
 
 
+class BoardInfo(NamedTuple):
+    """Metadata for a supported board."""
+    embedded: bool  # True = bundled in board.py, no megamek_dir needed
+
+
+SUPPORTED_BOARDS: dict[str, BoardInfo] = {
+    "Map Set 6/16x17 Woodland": BoardInfo(embedded=True),
+    "Map Set 3/16x17 Desert Mountain 2": BoardInfo(embedded=False),
+    "Map Set 6/16x17 BattleForce 2": BoardInfo(embedded=False),
+    "Map Set 6/16x17 City (Downtown)": BoardInfo(embedded=False),
+    "Grasslands BattleMats/32x17 Grasslands C BattleMat": BoardInfo(embedded=False),
+}
+
+
 class Terrain(IntEnum):
     CLEAR = 0
     LIGHT_WOODS = 1
@@ -24,6 +38,10 @@ class Terrain(IntEnum):
     BUILDING = 5    # Enterable with type-dependent MP cost and PSR
     ROAD = 6        # Clear terrain for bipedal mechs (CNN awareness only)
     RUBBLE = 7      # +1 MP to enter; created when buildings collapse
+
+
+# All terrain types the sim knows how to handle.
+SUPPORTED_TERRAINS: set[int] = {int(t) for t in Terrain}
 
 
 class HexData(NamedTuple):

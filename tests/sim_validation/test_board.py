@@ -21,23 +21,30 @@ class BoardValidationResult:
                 and self.dimension_mismatch is None)
 
 
-def _java_terrain_to_sim(terrain_str: str) -> Terrain:
-    """Map Java terrain string to sim Terrain enum.
+def _java_terrain_to_sim(terrain_str: str) -> int:
+    """Map Java terrain string to sim terrain int value.
 
     Java sends terrain as "Level: N  Features: Light Woods; foliage_elev(2, 0); "
+    Returns int matching Terrain enum values (board stores terrain as int).
     """
     if not terrain_str:
-        return Terrain.CLEAR
+        return int(Terrain.CLEAR)
     ts = terrain_str.lower()
     if "heavy woods" in ts:
-        return Terrain.HEAVY_WOODS
+        return int(Terrain.HEAVY_WOODS)
     if "light woods" in ts:
-        return Terrain.LIGHT_WOODS
+        return int(Terrain.LIGHT_WOODS)
     if "water" in ts:
-        return Terrain.WATER
+        return int(Terrain.WATER)
     if "rough" in ts:
-        return Terrain.ROUGH
-    return Terrain.CLEAR
+        return int(Terrain.ROUGH)
+    if "building" in ts:
+        return int(Terrain.BUILDING)
+    if "road" in ts:
+        return int(Terrain.ROAD)
+    if "rubble" in ts:
+        return int(Terrain.RUBBLE)
+    return int(Terrain.CLEAR)
 
 
 def validate_board(java_obs: dict,
@@ -80,8 +87,10 @@ def validate_board(java_obs: dict,
         java_terrain = _java_terrain_to_sim(java_terrain_str)
         sim_terrain = board.terrain(x, y)
         if java_terrain != sim_terrain:
+            sim_name = Terrain(sim_terrain).name if sim_terrain in Terrain._value2member_map_ else str(sim_terrain)
+            java_name = Terrain(java_terrain).name if java_terrain in Terrain._value2member_map_ else str(java_terrain)
             result.terrain_mismatches.append(
-                f"({x},{y}): sim={sim_terrain.name} java={java_terrain.name} "
+                f"({x},{y}): sim={sim_name} java={java_name} "
                 f"(raw='{java_terrain_str}')"
             )
 

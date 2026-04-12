@@ -31,7 +31,9 @@ class TestMegaMekConfig:
         assert cfg.resolved_board_height == 17
 
     def test_auto_derive_dimensions(self):
-        cfg = MegaMekConfig(board="Map Set 2/32x34 Something")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            cfg = MegaMekConfig(board="Map Set 2/32x34 Something")
         assert cfg.board_width is None
         assert cfg.resolved_board_width == 32
         assert cfg.resolved_board_height == 34
@@ -43,11 +45,15 @@ class TestMegaMekConfig:
         assert cfg.resolved_board_height == 24
 
     def test_unparseable_board_no_dims_raises(self):
-        with pytest.raises(ValueError, match="Cannot derive board width"):
-            MegaMekConfig(board="Custom Board Without Dims")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with pytest.raises(ValueError, match="Cannot derive board width"):
+                MegaMekConfig(board="Custom Board Without Dims")
 
     def test_unparseable_board_with_explicit_dims(self):
-        cfg = MegaMekConfig(board="Custom Board", board_width=10, board_height=12)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            cfg = MegaMekConfig(board="Custom Board", board_width=10, board_height=12)
         assert cfg.resolved_board_width == 10
         assert cfg.resolved_board_height == 12
 

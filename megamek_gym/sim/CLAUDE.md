@@ -153,7 +153,9 @@ Five mechs are defined in `unit.py::UNIT_TEMPLATES`. All have gunnery 4 / piloti
 
 ## Supported Boards
 
-All boards are 16×17 hex grids. Any MegaMek `.board` file can be loaded by setting `board` in config; the `LosTable` recomputes automatically.
+The canonical list is `SUPPORTED_BOARDS` in `megamek_gym/sim/board.py`. Add new boards there; config validation warns if a sim-backend board is not in the list, and `test_val_board.py` automatically validates all listed boards against Java.
+
+Any MegaMek `.board` file can be loaded by setting `board` in config; the `LosTable` recomputes automatically.
 
 | Board | Source | Key Terrain | Notes |
 |-------|--------|-------------|-------|
@@ -161,8 +163,9 @@ All boards are 16×17 hex grids. Any MegaMek `.board` file can be loaded by sett
 | Map Set 3/16x17 Desert Mountain 2 | File-based | Rough, high elevation variation | Requires `megamek_dir` pointing to MegaMek checkout |
 | Map Set 6/16x17 BattleForce 2 | File-based | Water, bridges (CF=40) | Requires `megamek_dir`. Bridge collapses under 50t+ mechs |
 | Map Set 6/16x17 City (Downtown) | File-based | Buildings (light/medium/heavy), roads | Requires `megamek_dir`. Buildings enterable with PSR |
+| Grasslands BattleMats/32x17 Grasslands C BattleMat | File-based | Light/heavy woods, rough | Requires `megamek_dir`. 32×17 (non-default dimensions) |
 
-**Supported terrain types** (from `Terrain` enum in `board.py`): Clear, Light Woods (+1 MP, +1 cover), Heavy Woods (+2 MP, +2 cover), Water (depth-dependent MP/PSR/cooling), Rough (+1 MP), Building (enterable, type-dependent MP/PSR, blocks LOS, CNN channel for height), Road (clear terrain for bipedal mechs, CNN channel for awareness), Rubble (+1 MP, created when buildings collapse, CNN channel for presence).
+**Supported terrain types** (from `Terrain` enum and `SUPPORTED_TERRAINS` set in `board.py`): Clear, Light Woods (+1 MP, +1 cover), Heavy Woods (+2 MP, +2 cover), Water (depth-dependent MP/PSR/cooling), Rough (+1 MP), Building (enterable, type-dependent MP/PSR, blocks LOS, CNN channel for height), Road (clear terrain for bipedal mechs, CNN channel for awareness), Rubble (+1 MP, created when buildings collapse, CNN channel for presence). The `test_val_board.py::TestSupportedTerrainTypes` test validates that every supported board contains only these terrain types.
 
 **Adding new terrain types**: (1) Add to `Terrain` enum in `board.py`, (2) update `_parse_terrain()` to recognize the board file string, (3) update `_hex_mp_cost()` with movement cost, (4) add a CNN channel in `observation.py` (increment `BOARD_CHANNELS`).
 

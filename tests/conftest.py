@@ -15,6 +15,7 @@ import pytest
 logger = logging.getLogger(__name__)
 
 MOUNTAIN_BOARD = "Map Set 3/16x17 Desert Mountain 2"
+BF2_BOARD = "Map Set 6/16x17 BattleForce 2"
 DOWNTOWN_BOARD = "Map Set 6/16x17 City (Downtown)"
 
 
@@ -145,6 +146,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
 
     woodland_board = BOARD
     mountain_board = _load_board(MOUNTAIN_BOARD)
+    bf2_board = _load_board(BF2_BOARD)
     downtown_board = _load_board(DOWNTOWN_BOARD)
 
     # Helper: collect a dual trace with inline move validation
@@ -163,6 +165,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         port=base_port,
         max_rounds=max_rounds,
         action_fn=action_fn,
+        rng_seed=rng_seed,
     )
 
     # 2. walk_patrol_trace
@@ -343,6 +346,16 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_unit=JR7D,
         opponent_unit=TBT,
         firing_strategy="none",
+    )
+
+    # --- BattleForce 2 board traces ---
+
+    # 21. bf2_walk_trace — Trebuchet walking on BattleForce 2 (water, bridges)
+    tasks["bf2_walk_trace"] = lambda: _validated(
+        bf2_board, TBT, TBT,
+        megamek_dir=megamek_dir, port=base_port + 21,
+        max_rounds=15, movement_mode="walk",
+        board=BF2_BOARD,
     )
 
     # --- Downtown (City) board traces ---
@@ -620,6 +633,11 @@ def jr7d_jump_patrol_trace(_all_traces):
 
 
 @pytest.fixture(scope="session")
+def bf2_walk_trace(_all_traces):
+    return _get_trace(_all_traces, "bf2_walk_trace")
+
+
+@pytest.fixture(scope="session")
 def downtown_walk_trace(_all_traces):
     return _get_trace(_all_traces, "downtown_walk_trace")
 
@@ -632,3 +650,5 @@ def downtown_damaged_trace(_all_traces):
 @pytest.fixture(scope="session")
 def downtown_building_trace(_all_traces):
     return _get_trace(_all_traces, "downtown_building_trace")
+
+
