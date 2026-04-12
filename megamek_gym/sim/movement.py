@@ -963,10 +963,13 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
 
     # GET_UP costs 2 MP (or 1 if run_mp == 1), matching Java's GetUpStep.java
     stand_cost = 1 if unit.run_mp == 1 else 2
-    remaining_walk = unit.walk_mp - stand_cost
 
-    if remaining_walk < 0:
+    # Java uses runMP as maxMP for pathfinding (RLBotClient.java:1143).
+    # Standing is possible if run_mp >= stand_cost, even when walk_mp < stand_cost.
+    if unit.run_mp < stand_cost:
         return moves
+
+    remaining_walk = max(0, unit.walk_mp - stand_cost)
 
     remaining_run = unit.run_mp - stand_cost
     eff_run_mp = max(remaining_walk, remaining_run)
