@@ -10,7 +10,9 @@ import random
 import pytest
 
 from megamek_gym.reward import hex_distance
+from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.game import Game
+from megamek_gym.sim.movement import enumerate_moves
 
 
 class TestMovementEndToEnd:
@@ -101,8 +103,9 @@ class TestMovementEndToEnd:
 
         assert opp_moved, "Opponent never moved from spawn"
 
-    def test_no_stacking_after_movement(self):
-        """RL and opponent should never occupy the same hex after a step."""
+    def test_no_stacking(self):
+        """Enumerated moves should never target the enemy hex, and units
+        should never occupy the same hex after a step."""
         game = Game(
             rl_unit_name="Locust LCT-1V",
             opponent_unit_names="Locust LCT-1V",
@@ -117,6 +120,19 @@ class TestMovementEndToEnd:
             if obs["terminated"] or obs["truncated"]:
                 break
 
+            # Verify enumerate_moves never offers the enemy hex
+            enemy_xy = (game.opp_unit.x, game.opp_unit.y)
+            board = game.board
+            sim_moves = enumerate_moves(game.rl_unit, board, enemy=game.opp_unit)
+            stacking_moves = [
+                m for m in sim_moves
+                if (m["dest_x"], m["dest_y"]) == enemy_xy
+            ]
+            assert not stacking_moves, (
+                f"Round {rnd + 1}: {len(stacking_moves)} enumerated moves "
+                f"target enemy hex {enemy_xy}"
+            )
+
             # Pick a move toward the opponent to force close encounters
             moves = obs["legal_moves"]
             best_idx = 0
@@ -130,6 +146,7 @@ class TestMovementEndToEnd:
 
             obs = game.step(best_idx)
 
+            # Verify units don't end up on the same hex after resolution
             if not game.rl_unit.destroyed and not game.opp_unit.destroyed:
                 assert (game.rl_unit.x, game.rl_unit.y) != \
                        (game.opp_unit.x, game.opp_unit.y), \

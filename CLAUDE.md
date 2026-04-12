@@ -163,7 +163,7 @@ tests/
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state
 ├── test_val_los.py           # @validation: line of sight
-├── test_val_legal_moves.py   # @validation: legal move enumeration + stacking
+├── test_val_legal_moves.py   # @validation: legal move enumeration
 ├── test_val_features.py      # @validation: observation/move feature vectors
 ├── test_val_combat.py        # @validation: distance, to-hit, firing
 ├── test_val_damage.py        # @validation: damage and critical hits
