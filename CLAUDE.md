@@ -42,6 +42,14 @@ poetry run pytest -m integration --megamek-dir ../megamek -v --port 9999
 poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions
 poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11
 poetry run pytest -m validation --megamek-dir ../megamek -v --rng-seed 42  # deterministic Java RNG
+
+# Stochastic tests (combat RNG — damage, crits, heat, PSR)
+poetry run pytest -m stochastic --megamek-dir ../megamek -v              # single run
+poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed 42  # reproducible run
+# Parallel sweep: 5 seeds at a time, each on isolated port range (~90s for 10 seeds)
+seq 1 10 | xargs -P5 -I{} bash -c 'poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed {} --port $((9999 + {} * 100))'
+# Sequential fallback (stops on first failure — useful for debugging):
+for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed $i || break; done
 ```
 
 **Typical timing** (16-core machine):
@@ -50,11 +58,13 @@ poetry run pytest -m validation --megamek-dir ../megamek -v --rng-seed 42  # det
 | Unit (default) | ~90s |
 | Integration (`-m integration`) | ~25s |
 | Validation (`-m validation`) | ~60s |
+| Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
 
 **Markers:**
 - *(no marker)* — unit tests: config, observation, reward, early termination, heat MP. Parallelized via xdist.
 - `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Self-parallelized via ThreadPoolExecutor (11 JVMs concurrently).
-- `validation` — sim cross-validation against Java MegaMek. Self-parallelized via ThreadPoolExecutor. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
+- `validation` — **deterministic** sim cross-validation against Java MegaMek. Scripted waypoints, no combat RNG — results are identical across runs. Used for exact cross-validation of sim logic. Self-parallelized via ThreadPoolExecutor. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
+- `stochastic` — **non-deterministic** cross-validation with combat RNG (damage, crits, heat shutdown, PSR/falls, firing). Results vary between runs. A given `--rng-seed` produces identical results (Java `SeededRandom` controls all dice rolls including Princess AI decisions). Run parallel sweeps with different seeds to find rare bugs. Each sweep run uses its own `--port` range for isolation — see sweep commands above.
 
 The standalone scripts `smoke_test_all.py` and `validate_sim.py` are kept for manual debugging but the pytest wrappers (`tests/test_smoke.py`, `tests/test_val_*.py`) are the canonical way to run these tests.
 
