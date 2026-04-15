@@ -290,14 +290,14 @@ def _will_building_collapse(move: dict, board: Board,
         if not path and dx == start_x and dy == start_y:
             return False
         return True
-    # For non-stand-still moves, also check the starting hex.  Java's
-    # paths include turn steps at the starting position, which get caught
-    # by willBuildingCollapse.  The sim's path tuple omits turns, so we
-    # check explicitly.
-    if path and start_x >= 0:
-        cf_start = board._bldg_cf[start_x][start_y]
-        if cf_start > 0 and effective_tonnage > cf_start:
-            return True
+    # Do NOT check the starting hex.  Java's willBuildingCollapse()
+    # iterates path.getSteps() which only contains step DESTINATIONS:
+    # forward steps at the hex entered, and turn steps at the current
+    # position.  When a mech starts inside a building and walks straight
+    # out, the starting hex never appears as a step destination, so Java
+    # does not filter the path.  The pathfinder already blocks entering
+    # weak buildings during enumeration (unit_tonnage > bldg_cf check),
+    # so the start hex is safe to skip here.
     return False
 
 
@@ -853,8 +853,10 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
 
     # Max jump altitude: start elevation + jump MP
     # Matches Java's MoveStep.isMovementPossible() destination altitude check
-    # Climb mode: if starting on a building roof, use roof elevation
-    start_elev = board._elev[sx][sy] + board._bldg_elev[sx][sy]
+    # Climb mode: if starting on a building roof, use building-group roof
+    # elevation (Java's Building.getHeight() returns group-wide max, not
+    # per-hex bldg_elev).
+    start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
     max_alt = start_elev + jump_mp
 
     # Enumerate all hexes within jump_mp range

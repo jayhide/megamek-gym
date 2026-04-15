@@ -211,6 +211,59 @@ def _build_neighbor_table(width: int, height: int) -> list[list[list[tuple[int, 
     ]
 
 
+def _compute_building_roof_elevations(
+    width: int, height: int,
+    neighbor_table: list,
+    bldg_cf: list[list[int]],
+    bldg_elev: list[list[int]],
+    bldg_exits: list[list[int]],
+) -> list[list[int]]:
+    """Compute building-group roof elevations.
+
+    In Java, ``Building.getHeight()`` returns a building-wide constant: all
+    hexes in a connected building group share the same height (the max
+    ``bldg_elev`` across all hexes in the group).  This function replicates
+    that by flood-filling connected building hexes via exit bitmasks and
+    setting each hex's roof to the group maximum.
+
+    For non-building hexes, returns 0.
+    """
+    roof = [[0] * height for _ in range(width)]
+    visited = [[False] * height for _ in range(width)]
+
+    for sx in range(width):
+        for sy in range(height):
+            if visited[sx][sy] or bldg_cf[sx][sy] <= 0:
+                continue
+            # Flood-fill this building group via exits
+            group: list[tuple[int, int]] = []
+            max_elev = 0
+            stack = [(sx, sy)]
+            while stack:
+                cx, cy = stack.pop()
+                if visited[cx][cy]:
+                    continue
+                visited[cx][cy] = True
+                group.append((cx, cy))
+                if bldg_elev[cx][cy] > max_elev:
+                    max_elev = bldg_elev[cx][cy]
+                # Follow building exits to connected hexes
+                exits = bldg_exits[cx][cy]
+                for d in range(6):
+                    if exits & (1 << d):
+                        nx, ny = neighbor_table[cx][cy][d]
+                        if nx >= 0 and not visited[nx][ny] and bldg_cf[nx][ny] > 0:
+                            # Verify reverse exit exists (bidirectional connection)
+                            reverse_d = (d + 3) % 6
+                            if bldg_exits[nx][ny] & (1 << reverse_d):
+                                stack.append((nx, ny))
+            # Set all hexes in the group to the max elevation
+            for gx, gy in group:
+                roof[gx][gy] = max_elev
+
+    return roof
+
+
 def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
                  depth_to: int = 0, on_bridge: bool = False,
                  bldg_type: int = 0) -> int:
@@ -394,6 +447,17 @@ class Board:
 
         # Precomputed tables (formerly module-level globals)
         self.neighbor_table = _build_neighbor_table(width, height)
+
+        # Building-group roof elevation: Java's Building.getHeight() returns a
+        # building-wide constant (the same for all hexes in a connected building
+        # group).  When hexes in the same building have different bldg_elev
+        # values, the entity's elevation is the building-wide height (max
+        # bldg_elev across connected hexes), not the per-hex value.  This
+        # affects jump altitude calculations.
+        self._bldg_roof = _compute_building_roof_elevations(
+            width, height, self.neighbor_table,
+            self._bldg_cf, self._bldg_elev, self._bldg_exits,
+        )
         self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
             width, height, self.neighbor_table, self._elev, self._terr,
             self._depth, self._bridge_cf, self._bridge_elev,
@@ -545,6 +609,7 @@ class Board:
         self._bldg_elev[x][y] = 0
         self._bldg_type[x][y] = 0
         self._bldg_exits[x][y] = 0
+        self._bldg_roof[x][y] = 0
         self._terr[x][y] = int(Terrain.RUBBLE)
         self._terrain_generation += 1
         self._rebuild_cost_entries(x, y)
@@ -673,6 +738,7 @@ class Board:
         b._bldg_elev = [col[:] for col in self._bldg_elev]
         b._bldg_type = [col[:] for col in self._bldg_type]
         b._bldg_exits = [col[:] for col in self._bldg_exits]
+        b._bldg_roof = [col[:] for col in self._bldg_roof]
         # Copy 3D cost tables
         b.mp_cost_table = [[row[:] for row in col] for col in self.mp_cost_table]
         b.elev_diff_table = [[row[:] for row in col] for col in self.elev_diff_table]
