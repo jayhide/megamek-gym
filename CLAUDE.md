@@ -138,6 +138,14 @@ configs/
 ├── sanity_check_cnn.yaml # CNN spatial agent with sim backend
 └── desert_mountain.yaml  # Desert Mountain 2 map (rough terrain, high elevation)
 
+docs/
+├── sim-status.md        # Sim feature-status tracker (single source of truth for sim rules coverage)
+├── observations-and-rewards.md  # Observation channels and reward component breakdowns
+├── training.md          # Training commands, hyperparameters, evaluation, queue
+├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
+├── benchmarking.md      # Performance/memory benchmarking commands
+└── self-play-plan.md    # Implementation plan for self-play training
+
 smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
 smoke_test.py            # Quick single-episode integration test with live Java process
 smoke_test_truncation.py # Tests max_game_rounds truncation (RL bot stands still)
@@ -229,7 +237,7 @@ Board dimensions are auto-derived from the board name (e.g., `"16x17"` in `"Map 
 
 The `smoke_test.py` accepts `--config path/to/config.yaml` with optional `--megamek-dir` and `--port` overrides.
 
-**Sim backend units**: The sim supports only the 5 units defined in `megamek_gym/sim/unit.py` (`UNIT_TEMPLATES`): Trebuchet TBT-5S, Preta C-PRT-O Invictus, Hunchback HBK-4G, Locust LCT-1V, and Jenner JR7-D. The config default `rl_unit="Commando COM-2D"` is Java-only; `configs/default.yaml` overrides to `"Trebuchet TBT-5S"`. See `megamek_gym/sim/CLAUDE.md` for the full supported unit, board, and config reference.
+**Sim backend units**: The canonical list is `SUPPORTED_UNITS` in `megamek_gym/sim/unit.py` (derived from `UNIT_TEMPLATES`): Trebuchet TBT-5S, Preta C-PRT-O Invictus, Hunchback HBK-4G, Locust LCT-1V, Jenner JR7-D, and UrbanMech UM-R60. Config validation warns if a sim-backend unit is not in the list. Component type constants (`SUPPORTED_WEAPON_TYPES`, `SUPPORTED_AMMO_TYPES`, `SUPPORTED_EQUIPMENT_TYPES`, `SUPPORTED_QUIRKS`) are also derived from templates — the sim has weapon-specific code paths, so unlisted types will silently malfunction. See `megamek_gym/sim/CLAUDE.md` for the full supported unit, board, and config reference.
 
 **Fixed deployment coordinates**: Set `rl_fixed_coords: [x, y]` and/or `opponent_fixed_coords: [x, y]` in YAML config (or as tuples in Python) to pin a unit to an exact hex every game. Uses MegaMek's `Board.START_ANY` zone with a 1-hex rectangle. When not set (default `null`), the heuristic picks a hex within the configured zone as before.
 
@@ -254,6 +262,7 @@ See `docs/java-bridge.md` for communication protocol, persistent JVM reset, know
 - **Reward shaping** is done in Python (not Java) so you can iterate without recompiling
 - Parallel training uses per-environment port offsets: `port = rl_port + env_index`
 - The opponent is MegaMek's built-in Princess AI
+- **Sim status tracking**: `docs/sim-status.md` is the single source of truth for sim-harness feature status. When you implement, simplify, descope, or plan a sim feature — or add/extend its validation coverage — update the relevant row in `docs/sim-status.md` in the same commit. Do not add feature-status inventories to CLAUDE.md files; link to the tracker instead. The Validation column references test files, not match percentages.
 
 ## Benchmarking & Diagnostics
 
@@ -261,7 +270,7 @@ Scripts for performance testing, memory benchmarking, sim profiling, feature pre
 
 ## Future Goals
 
-In approximate priority order:
+In approximate priority order. Sim rules-coverage subsets of these goals (pathing choice, sprinting, firing control, melee, charge/DFA) are tracked with per-feature status in `docs/sim-status.md`:
 
 1. **Pathing decisions** — The current CNN architecture selects a (hex, facing) destination but only one path per hex is available. Multiple paths to the same hex can differ strategically (e.g., more hexes moved = higher TMM, different terrain traversed = different fall risk). Expose path choice to the agent, likely as a third action dimension in the hierarchical/spatial action space.
 

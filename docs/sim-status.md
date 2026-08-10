@@ -1,0 +1,187 @@
+# Sim Harness Feature Status
+
+Single source of truth for the Python sim's rules coverage vs Java MegaMek. Scope: the sim harness only (`megamek_gym/sim/`). Project-wide RL goals live in the root `CLAUDE.md` "Future Goals" section.
+
+**Maintenance rule:** when you implement, simplify, descope, or plan a sim feature — or add/extend its validation coverage — update the relevant row here in the same commit.
+
+## Legend
+
+| Status | Meaning |
+|--------|---------|
+| Implemented | Matches Java MegaMek for the supported scope; any divergence is a bug |
+| Simplified | Deliberately diverges from Java; Notes describe the delta |
+| Planned | Not yet implemented; intended future work (see [Planned Improvements](#planned-improvements)) |
+| Not planned | Out of scope for the sim harness; no current intent |
+
+**Validation column:** names the pytest file/class that cross-validates the row against Java (`tests/test_val_*.py`, `tests/sim_validation/*`, or unit tests), or `—` if uncovered. Reference test files, not match percentages — tests stay accurate as code evolves.
+
+## Movement
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Walk/run enumeration (deque `LongestPathFinder` port, default) | Implemented | `test_val_legal_moves.py` (Tier 1/2/3) | Lazy relaxation, separate forward/backward passes (backward walk-only), walk/run dedup, turn constraints (no opposite turn, max 3 consecutive), FIFO PQ tie-breaking. ~2.1ms/call. Zero java-only hexes. |
+| BFS alternative algorithm | Simplified | `test_val_legal_moves.py` | Non-default (`algorithm="bfs"`). Multi-objective, forward-only, ~1.0ms/call; small hex-coverage gap vs deque. |
+| Jump movement | Implemented | `test_val_jump.py` | Terrain-ignoring, max(3, distance) heat, +3 to-hit. Jump onto collapsing buildings blocked (tonnage > CF). |
+| Sprint (TacOps) | Implemented | `test_sprint.py` | `allow_sprint` config, off by default. 2× walk MP, +3 heat, no firing. Training integration pending (see Planned Improvements). |
+| Prone movement / stand-up | Implemented | `test_val_legal_moves.py` | Java's `hasJustStood` free-turn chain from current facing; GET_UP costs 2 MP (`GetUpStep.java`, not ceil(walk/2)); standing still emits only the original facing. |
+| Backward movement | Implemented | `test_val_legal_moves.py` | Blocked across elevation changes (`MoveStep.isMovementPossible()`); backward pass limited to walk MP (`BackwardStep.setRunProhibited(true)`). |
+| Enemy-hex blocking + stacking filter | Implemented | `test_val_legal_moves.py` | Pathfinder blocks entering enemy-occupied hexes (`MovePathLegalityFilter`); output filter prevents ending on enemy or teammate hexes. |
+| Damaged-unit move restrictions | Implemented | `test_val_legal_moves.py`, `test_val_psr_falls.py` | `_apply_move_legality_filter()` matches `MoveStep.compileIllegal()`: gyro destroyed → turn-one-hexside (prone) or stand still; both arms + leg destroyed → no stand-up; shutdown → no moves. |
+| Leg/hip actuator MP reduction | Implemented | `test_val_psr_falls.py` | Matches `BipedMek.getWalkMP()`: hip halves MP, each non-hip leg actuator crit = −1 MP. |
+| Partial-move second turn after mid-move fall | Not planned | — | Java gives a prone entity a second movement turn in the same round with accumulated state (`mpUsed > 0`, `movedBackwards`); sim enumerates from clean state. Such steps (`mp_used > 0` in obs) are skipped during cross-validation. |
+| Climb mode OFF | Not planned | — | Sim uses climb mode ON only (Java default for Meks, `GUIPreferences.java:583`): no under-building movement, no building-type MP surcharge. |
+| Skidding | Not planned | — | Pavement/road skid mechanics absent. |
+| Agent path choice (multiple paths per hex) | Planned | — | Currently one path per (hex, facing); paths to the same hex can differ in TMM and fall risk. Root Future Goal 1. |
+
+## Combat / Firing
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| `compute_to_hit()` modifier stack | Implemented | `test_val_combat.py` | Base gunnery, range, min-range penalty, attacker movement (+1/+2 walk/run), TMM, heat gunnery modifier, terrain (intervening + target woods with elevation gating), partial cover (+1, precomputed in `LosTable`), attacker prone (+2, leg weapons impossible), target prone (−2 adjacent / +1 at range), target immobile (−4), arm actuator damage (shoulder +4, upper/lower arm +1 each), sensor damage (+2 per hit). Validated against `WeaponAttackAction.toHit()` via `firing_report` telemetry. |
+| Firing arcs + torso twist | Implemented | `test_cross_validation.py` | Reuses `in_firing_arc_with_twist()` from `reward.py`; `ext_twist` quirk widens twist. |
+| Rare firing-arc edge cases | Simplified | `test_val_combat.py` | Known gap; specific edge cases in arc computation can diverge. |
+| Cluster weapons (SRM/LRM), variable-damage weapons, AMS | Implemented | `test_val_combat.py`, `test_val_damage.py` | Cluster hit table; AMS reduces missile hits. |
+| Prone / sensor-destroyed firing restrictions | Implemented | `test_val_combat.py` | Sensors destroyed (2+ hits) blocks all fire; prone biped fires arm weapons from only one arm. |
+| Heat-constrained weapon selection | Simplified | — | `select_weapons_under_heat()` is a simplified port of `FireControl.calcFiringPlansUnderHeat()`: heat budget = effective_sinks − current_heat − movement_heat + 5, greedy selection by damage/heat efficiency, `OVERHEAT_DISUTILITY = 5.0` per point over budget. Java iterates all heat levels building optimal plans; sim is greedy single-pass. Used by both RL and Princess units. |
+| Building cover modifier for firing | Simplified | — | Absent. |
+| RL agent firing control | Planned | — | `firing_mode="agent_target"` (agent picks target) exists; full weapon selection and torso-twist control not yet. Root Future Goal 4. |
+
+## Damage & Critical Hits
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Damage cascade (armor → internal → transfer) | Implemented | `test_val_damage.py`, `sim_validation/test_damage.py` | Damage transfer map; location destruction. |
+| Hit location tables | Implemented | `test_val_damage.py` | Front/left/right/rear 2d6 tables; cluster hit table. |
+| Slot-weighted crit selection | Implemented | `test_val_damage.py`, `sim_validation/test_crits.py` | Matches Java's numbered crit slot table: each item appears once per slot occupied (`WeaponData.slots`; gyro=4, engine CT=6, engine side=0/2/3, sensors=2, life support=2/1, cockpit=1, actuators=1 each). Per-location `heat_sink_slots` / `jump_jet_locations` from MTF data. Hand actuators are no-op crit absorbers for correct weighting. Leg actuators individually tracked (hip, upper, lower, foot). DHS destruction removes `dhs_slots` from the pool. |
+| TW crit roll table + TAC | Implemented | `test_val_damage.py` | 8-9 = 1 crit, 10-11 = 2, 12 = 3 or head blown off. Through-armor crit on hit-location roll of 2 grants 1 guaranteed crit. |
+| Head crits (cockpit / sensors / life support) | Implemented | `test_val_damage.py` | Cockpit crit kills pilot. |
+| Heat sink / jump jet crits | Implemented | `test_val_damage.py` | HS crits in any location with extra sinks; each destroyed JJ = −1 jump MP. |
+| Engine & sensor crit effects | Implemented | `test_engine_sensor_damage.py` | Engine hit = +5 heat/turn each; sensor hits add to-hit / block fire (see Combat). |
+| Ammo explosion from crits | Simplified | — | Full bin explodes at once. Explosion damage uses actual per-round weapon damage (not hard-coded). |
+| Fall damage hit location | Simplified | — | Applied to a single random front location; Java can spread across multiple locations. |
+
+## Heat
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Heat generation | Implemented | `test_val_heat.py`, `test_heat_mp.py` | Walk +1, run +2, sprint +3, jump max(3, distance), per-weapon heat, +5 per engine hit per turn. |
+| Dissipation + water cooling | Implemented | `test_val_heat.py` | Dissipate = min(heat, sinks + water bonus). Depth 2+ or prone in water: min(6, effective sinks); standing in depth 1: min(6, leg heat sinks). |
+| Shutdown / startup | Implemented | `test_val_heat.py` | TNs match Java's `HeatResolver`: 14→4, 18→6, 22→8, 26→10, 30→12. |
+| Ammo cook-off (heat 19+) | Implemented | `test_val_heat.py` (`TestAmmoExplosionTN`), `sim_validation/test_princess_heat.py` | Java's `roll < tn` convention with TNs 19→4, 23→6, 28→8; boundary and statistical cross-validation. |
+
+## PSR & Falls
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Mid-movement falls | Implemented | `test_val_psr_falls.py`, `sim_validation/test_psr_falls.py` | `_resolve_movement_psrs()` walks the stored path hex-by-hex, rolls water-entry PSR; first failure = fall at that hex (prone, random 1d6 facing), fall damage `tonnage // 10 × (fall_height + 1)`, then automated recovery: if ≥2 MP remain, stand-up PSR and greedy walk toward original destination (walk only). |
+| Damage-induced fall queue | Implemented | `test_val_psr_falls.py`, `sim_validation/test_psr_falls.py` | Pending-PSR queue on Unit. Triggers: 20+ damage in a phase (modifier `damage // 20`), gyro hit (+3; destroyed = auto-fall), hip crit (+2), leg actuator crit (+1); leg destruction = auto-fall. Resolved after firing via `Game._resolve_pending_psrs()` with cascading (fall damage can queue more PSRs). |
+| Automated stand-up recovery | Implemented | `test_val_psr_falls.py` | Stand-up requires sufficient MP; validated via `gyro_destroyed_trace` / `hip_damaged_trace` deterministic state injection. |
+| PSR path pre-filter (< 0.3) | Implemented | `test_val_legal_moves.py` | Cumulative water-entry PSR; matches `getMovePathSuccessProbability() < FALL_TOLERANCE`. GET_UP PSR excluded (matching Java). No false triggers for running-in-heavy-woods or forward elevation change (server-side-only checks in Java). |
+| Water entry PSR | Implemented | `test_val_psr_falls.py`, `test_val_bf2.py` | Modifiers: depth 1 = −1, depth 2 = 0, depth 3+ = +1. |
+| Building entry PSR | Implemented | `test_building_psr.py`, `test_val_downtown.py` | Type modifier (Light +0, Medium +1, Heavy +2, Hardened +5) + distance modifier (3-4 hexes +1 … 25+ +6), matching `Entity.rollMovementInBuilding()`. Failure deals `ceil(CF/10)` collision damage. |
+| Jump landing PSR | Implemented | `test_jump_landing_psr.py` | |
+| Cliff / elevation PSR | Not planned | — | Java only triggers on explicit cliff terrain (`hasCliffTopTowards()`), not any 2-level drop. No supported board has cliff terrain. If added, gate PSR on a per-hex cliff flag. |
+| Skid / rubble / ice PSR | Simplified | — | Absent (Java calls `Entity.checkRubbleMove()` etc.). Water PSR is implemented. |
+| Weight-class PSR modifier | Not planned | — | TacOps optional rule. |
+
+**Known validation limitation:** observation deltas span multiple sub-phases, so single-phase damage (the 20+ PSR trigger) can't be precisely isolated from total step damage in traces.
+
+## Physical Attacks
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Princess kick / punch | Implemented | `test_melee.py` | Separate phase after firing, before heat. Kick = floor(tonnage/5), punch = ceil(tonnage/10); 1d6 hit location tables (kick→legs, punch→upper body); per-actuator damage affects TN and damage; missed kick = attacker PSR, landed kick = target PSR. `select_best_physical()` ports Princess's decision. |
+| RL melee action space | Planned | — | RL bot cannot melee; Princess can. Root Future Goal 5. |
+| Charge / DFA | Planned | — | Low priority; part of root Future Goal 5. |
+| Club attacks | Not planned | — | |
+
+## Terrain & Boards
+
+The canonical board list is `SUPPORTED_BOARDS` in `megamek_gym/sim/board.py`; config validation warns on unlisted boards and `test_val_board.py` validates all listed boards against Java. Any MegaMek `.board` file can be loaded by setting `board` in config; the `LosTable` recomputes automatically.
+
+| Board | Source | Key Terrain | Notes |
+|-------|--------|-------------|-------|
+| Map Set 6/16x17 Woodland | Embedded (`Board.from_embedded()`) | Light/heavy woods, elevation 0-2 | Default. Max adj elev diff = 1 (no cliff PSR) |
+| Map Set 3/16x17 Desert Mountain 2 | File-based | Rough, high elevation variation | Requires `megamek_dir` pointing to MegaMek checkout |
+| Map Set 6/16x17 BattleForce 2 | File-based | Water, bridges (CF=40) | Requires `megamek_dir`. Bridge collapses under 50t+ mechs |
+| Map Set 6/16x17 City (Downtown) | File-based | Buildings (light/medium/heavy), roads | Requires `megamek_dir`. Buildings enterable with PSR |
+| Grasslands BattleMats/32x17 Grasslands C BattleMat | File-based | Light/heavy woods, rough | Requires `megamek_dir`. 32×17 (non-default dimensions) |
+
+**Supported terrain types** (from the `Terrain` enum and `SUPPORTED_TERRAINS` in `board.py`): Clear, Light Woods (+1 MP, +1 cover), Heavy Woods (+2 MP, +2 cover), Water (depth-dependent MP/PSR/cooling), Rough (+1 MP), Building (enterable, type-dependent MP/PSR, blocks LOS, CNN channel for height), Road (clear terrain for bipedal mechs, CNN channel for awareness), Rubble (+1 MP, created when buildings collapse, CNN channel for presence). `test_val_board.py::TestSupportedTerrainTypes` validates every supported board contains only these types.
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| LOS (geometric hex-line algorithm) | Implemented | `test_val_los.py`, `sim_validation/test_los.py` | Port of Java's `IdealHex.isIntersectedBy()` cross-product test + `Coords.intervening()` neighbor walk; divided-line detection via `degree % 60 == 30`, triplet evaluation matching `losDivided()`. Building LOS blocking by height; collapsed buildings stop blocking (`LosTable` recomputed on `_terrain_generation` change). |
+| Water movement / cover / cooling | Implemented | `test_val_bf2.py`, `test_val_heat.py` | Depth 1 = +1 extra MP, depth 2+ = +3; running into water prohibited; +1 to-hit partial cover for targets in depth 1+; cooling bonus (see Heat). Depth parsed from `water:N`. |
+| Drowning / submerged weapons / ice | Simplified | — | Absent: no drowning when prone in deep water, no submerged weapon restrictions, no ice mechanics, no water level changes. |
+| Building movement + collapse | Implemented | `test_val_downtown.py`, `test_building_psr.py` | Climb mode ON: entity always on roof (`hex_elev + bldg_elev`). Roof reachable if elev change ≤ 2 (`Mek.getMaxElevationChange()`); taller = impassable. Entry deals `ceil(tonnage/10)` CF damage; buildings with CF < tonnage filtered from legal moves (`RLBotClient.willBuildingCollapse()`). Collapse at CF=0 converts hex to rubble and rebuilds cost/LOS tables. |
+| Building exit-direction checks / hangar-fortress variants | Simplified | — | Each hex treated independently; only light/medium/heavy/hardened types. Building cover modifier for firing also absent (see Combat). |
+| Bridge movement + collapse | Implemented | `test_val_bf2.py` | Parsed from `bridge:LEVEL:EXITS` + `bridge_cf` + `bridge_elev`. Passable from exit-matching directions at bridge surface elevation; pathfinder blocks bridges that would collapse (tonnage > CF, matching `BoardEdgePathFinder`); collapse in `_resolve_movement_psrs()` drops unit into base terrain with fall damage. BF2 bridge (CF=40) always blocked for 50t+ mechs. |
+| Under-bridge movement / bridge weapon damage / multi-unit weight | Simplified | — | Absent: no walking under bridges (clearance), no bridge damage from weapons, no weight accumulation across units, no repair. |
+| Road / pavement | Simplified | — | Roads are mechanically identical to clear terrain for bipedal mechs (Java's +1 MP road bonus is vehicles-only; sim has no vehicles). Pavement (Java terrain ID 12) not separately parsed — both map to `Terrain.ROAD`. |
+| Rubble entry PSR | Simplified | — | Absent (see PSR & Falls). Rubble is +1 MP. |
+| Fire / smoke | Not planned | — | Disabled on the Java side too (`tacops_start_fire`, `woods_burn_down` off); empirically negligible (~1 ignition per 70 rounds). |
+
+## Units & Equipment
+
+The canonical list is `SUPPORTED_UNITS` in `megamek_gym/sim/unit.py`, derived from `UNIT_TEMPLATES`. Component type constants (`SUPPORTED_WEAPON_TYPES`, `SUPPORTED_AMMO_TYPES`, `SUPPORTED_EQUIPMENT_TYPES`, `SUPPORTED_QUIRKS`) are also derived from templates and validated by `test_val_unit_state.py::TestSupportedUnitComponents`. Config validation warns if a sim-backend unit is not in the list. The sim has weapon-specific code paths, so unlisted component types will silently malfunction.
+
+Six mechs are defined in `unit.py::UNIT_TEMPLATES`. All have gunnery 4 / piloting 5.
+
+| Unit | Tons | Walk/Run/Jump | HS | Weapons | Notes |
+|------|------|---------------|-----|---------|-------|
+| Trebuchet TBT-5S | 50 | 5/8/— | 18 | 3× ML, 2× SRM-6 | Default training unit |
+| Preta C-PRT-O Invictus | 45 | 6/9/— | 11 (DHS) | Snub-Nose PPC, Light PPC | Small cockpit (+1 piloting), AMS, no RA lower arm |
+| Hunchback HBK-4G | 50 | 4/6/— | 13 | AC/20, 2× ML, SL | 4 leg heat sinks |
+| Locust LCT-1V | 20 | 8/12/— | 10 | ML, 2× MG | No arms quirk |
+| Jenner JR7-D | 35 | 7/11/5 | 10 | 4× ML, SRM-4 | Jump-capable, no arms quirk |
+| UrbanMech UM-R60 | 30 | 2/3/2 | 11 | AC/10, SL | ext_twist, low_profile, no arms quirk |
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Quirks | Implemented | `test_val_unit_state.py` | `quirks` tuple + mechanical fields: `max_torso_twist` (1 standard, 2 for `ext_twist`), `low_profile` (+1 to-hit for attackers). Currently supported: `ext_twist`, `low_profile`, `no_arms`. |
+| Starting facing | Implemented | `test_val_unit_state.py` | Computed toward opponent via `hex_bearing`, matching Java's `Coords.direction()`. |
+| Aerospace / vehicles / infantry | Not planned | — | Mechs only. |
+| Agent deployment choice | Not planned | — | Deployment is config-driven (`rl_fixed_coords`, zones, `randomize_start`, `swap_start_sides`); the agent does not choose. |
+
+## Princess AI Fidelity
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| `rankPath` utility formula | Implemented | `sim_validation/test_princess_behavior.py` | `utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod` with Java default behavior weights. Herding in 1v1 = distance to own current position (self-herding). |
+| Multi-unit coordination | Implemented | `test_princess_multi.py` | Move ordering by `distance_to_enemy / max_speed` (`Princess.calculateMoveIndex()`); friends-center excludes the moving unit (`calcAllyCenter()`, `None` in 1v1); friendly stacking prevention. |
+| Moved / unmoved enemy evaluation | Implemented | `sim_validation/test_princess_behavior.py` | `evaluateMovedEnemy` (terrain LOS, actual positions, 0.42 discount, kick if adjacent) and `evaluateUnmovedEnemy` (forward-arc check, `max(1, dist − run_mp)` range approximation, 0.25 discount, flank kick if reachable). |
+| Quick damage estimate | Implemented | `sim_validation/test_princess_behavior.py` | `maxDamageAtRange × 0.42`; cluster weapons contribute rackSize (not effective damage); ignores firing arcs — all matching Java's quick-estimate mode. |
+| Crowding tolerance | Simplified | — | Anti-bunching penalty absent; only matters with 5+ units. |
+| Self-preservation / movement modifiers | Simplified | — | Absent; movement modifier is usually 0 in Java too (enemies visible). |
+
+Heat-constrained weapon selection for Princess is tracked under [Combat / Firing](#combat--firing).
+
+## Validation Infrastructure
+
+| Feature | Status | Validation | Notes |
+|---------|--------|------------|-------|
+| Roll log Phase 1: weapon attack rolls | Implemented | `sim_validation/test_roll_log.py`, `TestRollLog` in `test_val_combat.py` | `WeaponHandler`/`MissileWeaponHandler` instrumented; captures TN, 2d6 roll, hit/miss, damage, cluster hits for all weapon types. |
+| Roll log: hit location rolls | Planned | — | Requires instrumenting `Mek.innerRollHitLocation()` or `TWDamageManager`. |
+| Roll log: critical hit rolls | Planned | — | Requires instrumenting `TWGameManager.criticalEntity()`. |
+| Roll log: PSR rolls | Planned | — | Requires instrumenting PSR resolution in `TWGameManager`. |
+| Roll log: heat shutdown/startup/ammo rolls | Planned | — | Requires instrumenting heat resolution. |
+| Roll log: initiative rolls | Planned | — | Requires instrumenting `TWPhasePreparationManager`. |
+| Roll log: physical attack rolls | Planned | — | Requires instrumenting physical attack resolution. |
+| Scripted RNG (dual-engine roll injection) | Implemented | used across `sim_validation/` deterministic tests | `ScriptedRng.java` + `RawReplayRng` consume identical `[maxValue, result]` sequences; maxValue assertion catches misalignment. |
+| Scripted RNG crit-slot alignment | Simplified | — | Python uses `rng.choice(equipment_list)` while Java uses `randomInt(numCritSlots)` over a numbered slot table — maxValue mismatch at the first crit roll. Until Python ports the slot table, scripted sequences must avoid crits or stop before crit resolution. See Planned Improvements. |
+| Per-phase snapshots (`Game.round_log`) | Implemented | `test_phase_snapshots.py` | `post_movement` / `post_firing` / `post_physical` / `post_heat` unit-state snapshots per round. |
+| Pre-filter move metadata + `format_mismatch_diagnostic()` | Implemented | used by `test_val_downtown.py` | Java reports all moves pre-filter with `filter_status` / `illegal_reason` / `psr_probability` for rich mismatch diagnostics. |
+
+## Planned Improvements
+
+In priority order (sim-scope items; rows above carry per-feature detail):
+
+1. **Roll log Phase 2 instrumentation** — hit location, crit, PSR, heat, initiative, and physical attack rolls (see [Validation Infrastructure](#validation-infrastructure)) to extend exact cross-validation beyond weapon attacks.
+2. **RL firing control** — weapon selection, target choice, torso twist as agent actions (sim subset of root Future Goal 4; `firing_mode="agent_target"` is the first step).
+3. **RL melee action space + charge/DFA** — let the agent kick/punch when adjacent; implement charge and DFA (root Future Goal 5).
+4. **Path-choice action dimension** — expose multiple paths per (hex, facing) so the agent can trade MP/TMM/fall risk (root Future Goal 1).
+5. **Sprint training integration** — mechanics are implemented (`allow_sprint`); enable and evaluate in training (root Future Goal 3).
+6. **Crit-slot table for scripted RNG** — port Java's numbered crit slot table so scripted sequences survive crit resolution.
+
+Project-wide RL goals (self-play, deployment variety, CNN architecture work) are tracked in the root `CLAUDE.md` "Future Goals" section.
