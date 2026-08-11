@@ -1,0 +1,281 @@
+"""Unit tests for megamek_gym.run_records (run.json experiment records)."""
+
+import json
+import os
+import socket
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from megamek_gym import run_records
+from megamek_gym.run_records import (
+    append_eval_record,
+    collect_git,
+    create_record,
+    finalize_record,
+    find_run_dir_for_checkpoint,
+    git_info,
+    infer_status,
+    is_pid_alive,
+    iter_records,
+    iter_run_dirs,
+    load_eval_records,
+    load_record,
+    metrics_from_checkpoint,
+    queue_info_from_env,
+    update_record,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# A pid that cannot exist (beyond Linux's default pid_max of 2^22)
+DEAD_PID = 2**30
+
+
+def make_cfg(**kwargs):
+    defaults = dict(exp_name="test-exp", seed=42, total_timesteps=1000)
+    defaults.update(kwargs)
+    return SimpleNamespace(**defaults)
+
+
+def make_run(tmp_path, name="test-exp__42__20260810_120000", **create_kwargs):
+    run_dir = tmp_path / "runs" / name
+    run_dir.mkdir(parents=True)
+    record = create_record(run_dir, make_cfg(), argv=["train_ppo.py"], **create_kwargs)
+    assert record is not None
+    return run_dir
+
+
+class TestRecordIO:
+    def test_create_load_roundtrip(self, tmp_path):
+        run_dir = make_run(tmp_path, cli_overrides={"num_envs": 2},
+                           git={"megamek_gym": None, "megamek": None})
+        record = load_record(run_dir)
+        assert record["schema_version"] == 1
+        assert record["run_name"] == "test-exp__42__20260810_120000"
+        assert record["exp_name"] == "test-exp"
+        assert record["seed"] == 42
+        assert record["status"] == "running"
+        assert record["pid"] == os.getpid()
+        assert record["hostname"] == socket.gethostname()
+        assert record["command"] == ["train_ppo.py"]
+        assert record["cli_overrides"] == {"num_envs": 2}
+        assert record["progress"]["total_timesteps"] == 1000
+        assert record["metrics"] is None
+        assert len(record["sessions"]) == 1
+        assert record["backfilled"] is False
+
+    def test_update_merges_progress_and_metrics(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        update_record(run_dir, progress={"global_step": 500},
+                      metrics={"total_games": 10, "win_rate": 60.0})
+        update_record(run_dir, metrics={"total_games": 20})
+        record = load_record(run_dir)
+        assert record["progress"]["global_step"] == 500
+        assert record["progress"]["total_timesteps"] == 1000  # preserved
+        assert record["metrics"]["total_games"] == 20  # overwritten
+        assert record["metrics"]["win_rate"] == 60.0  # preserved
+        assert record["updated_at"] is not None
+
+    def test_finalize_sets_status_and_closes_session(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        finalize_record(run_dir, "completed", metrics={"total_games": 5})
+        record = load_record(run_dir)
+        assert record["status"] == "completed"
+        assert record["ended_at"] is not None
+        assert record["sessions"][-1]["ended_at"] is not None
+        assert record["sessions"][-1]["exit"] == "completed"
+        assert record["metrics"]["total_games"] == 5
+
+    def test_finalize_crashed_records_error(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        finalize_record(run_dir, "crashed", error="Traceback: boom")
+        record = load_record(run_dir)
+        assert record["status"] == "crashed"
+        assert record["error"] == "Traceback: boom"
+
+    def test_atomic_write_leaves_no_tmp(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        update_record(run_dir, progress={"global_step": 1})
+        assert not list(run_dir.glob("*.tmp"))
+
+    def test_corrupt_record_returns_none(self, tmp_path, capsys):
+        run_dir = tmp_path / "bad-run"
+        run_dir.mkdir()
+        (run_dir / "run.json").write_text("{not json")
+        assert load_record(run_dir) is None
+
+    def test_missing_record_returns_none(self, tmp_path):
+        assert load_record(tmp_path) is None
+
+    def test_update_missing_record_is_noop(self, tmp_path):
+        update_record(tmp_path, progress={"global_step": 1})  # must not raise
+        assert load_record(tmp_path) is None
+
+
+class TestResume:
+    def test_resume_appends_session_and_preserves_created_at(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        original = load_record(run_dir)
+        finalize_record(run_dir, "aborted")
+
+        resume_info = {"from_checkpoint": "x/latest.pt", "from_run": run_dir.name,
+                       "at_global_step": 500}
+        create_record(run_dir, make_cfg(), argv=["train_ppo.py", "--resume"],
+                      resume_info=resume_info)
+        record = load_record(run_dir)
+        assert record["created_at"] == original["created_at"]
+        assert record["status"] == "running"
+        assert record["ended_at"] is None
+        assert record["resume"] == resume_info
+        assert len(record["sessions"]) == 2
+        assert record["sessions"][-1]["start_step"] == 500
+        assert record["command"] == ["train_ppo.py"]  # original launch preserved
+
+
+class TestGit:
+    def test_git_info_on_real_repo(self):
+        info = git_info(REPO_ROOT)
+        assert info is not None
+        assert len(info["commit"]) == 40
+        assert isinstance(info["dirty"], bool)
+        assert isinstance(info["branch"], str)
+
+    def test_git_info_on_non_repo(self, tmp_path):
+        assert git_info(tmp_path) is None
+
+    def test_git_info_on_missing_dir(self, tmp_path):
+        assert git_info(tmp_path / "nope") is None
+
+    def test_collect_git_shape(self, tmp_path):
+        git = collect_git(str(tmp_path))
+        assert git["megamek_gym"] is not None
+        assert git["megamek"] is None  # tmp_path is not a repo
+
+
+class TestStatusInference:
+    def test_alive_pid_stays_running(self, tmp_path):
+        run_dir = make_run(tmp_path)  # pid = this test process
+        assert infer_status(load_record(run_dir)) == "running"
+
+    def test_dead_pid_infers_crashed(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        update_record(run_dir, pid=DEAD_PID)
+        assert infer_status(load_record(run_dir)) == "crashed?"
+
+    def test_other_host_stale_infers_crashed(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        stale = (datetime.now().astimezone() - timedelta(hours=7)).isoformat(timespec="seconds")
+        record = load_record(run_dir)
+        record["hostname"] = "some-other-host"
+        record["updated_at"] = stale
+        assert infer_status(record) == "crashed?"
+
+    def test_other_host_fresh_stays_running(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        record = load_record(run_dir)
+        record["hostname"] = "some-other-host"
+        assert infer_status(record) == "running"
+
+    def test_final_statuses_never_reinterpreted(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        update_record(run_dir, pid=DEAD_PID)
+        finalize_record(run_dir, "completed")
+        assert infer_status(load_record(run_dir)) == "completed"
+
+    def test_is_pid_alive(self):
+        assert is_pid_alive(os.getpid())
+        assert not is_pid_alive(DEAD_PID)
+        assert not is_pid_alive(None)
+
+
+class TestDiscovery:
+    def test_iter_run_dirs_skips_queue_and_junk(self, tmp_path):
+        runs = tmp_path / "runs"
+        make_run(tmp_path, name="a__1__20260810_120000")
+        (runs / "queue__20260810_120000").mkdir()
+        (runs / "random-junk").mkdir()  # no config.yaml or run.json
+        (runs / "old-run").mkdir()
+        (runs / "old-run" / "config.yaml").write_text("exp_name: old\n")
+        dirs = [d.name for d in iter_run_dirs(runs)]
+        assert dirs == ["a__1__20260810_120000", "old-run"]
+
+    def test_iter_records_attaches_run_dir(self, tmp_path):
+        make_run(tmp_path, name="a__1__20260810_120000")
+        records = iter_records(tmp_path / "runs")
+        assert len(records) == 1
+        assert records[0]["run_dir"].endswith("a__1__20260810_120000")
+
+    def test_iter_run_dirs_missing_root(self, tmp_path):
+        assert iter_run_dirs(tmp_path / "nope") == []
+
+
+class TestEvalRecords:
+    def test_append_and_load(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        path = append_eval_record(run_dir, {"summary": {"win_rate": 90.0}})
+        assert path.exists()
+        assert path.parent.name == "evals"
+        records = load_eval_records(run_dir)
+        assert len(records) == 1
+        assert records[0]["summary"]["win_rate"] == 90.0
+
+    def test_unique_filenames_same_second(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        p1 = append_eval_record(run_dir, {"n": 1})
+        p2 = append_eval_record(run_dir, {"n": 2})
+        assert p1 != p2
+        assert len(load_eval_records(run_dir)) == 2
+
+    def test_load_empty(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        assert load_eval_records(run_dir) == []
+
+
+class TestFindRunDir:
+    def test_path_shape(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        ckpt = run_dir / "checkpoints" / "latest.pt"
+        ckpt.parent.mkdir()
+        ckpt.write_bytes(b"")
+        assert find_run_dir_for_checkpoint(ckpt) == run_dir.resolve()
+
+    def test_run_name_fallback(self, tmp_path):
+        run_dir = make_run(tmp_path)
+        orphan = tmp_path / "copied.pt"
+        orphan.write_bytes(b"")
+        found = find_run_dir_for_checkpoint(
+            orphan, {"run_name": run_dir.name}, runs_root=tmp_path / "runs")
+        assert found == tmp_path / "runs" / run_dir.name
+
+    def test_orphan_returns_none(self, tmp_path):
+        orphan = tmp_path / "copied.pt"
+        orphan.write_bytes(b"")
+        assert find_run_dir_for_checkpoint(
+            orphan, {"run_name": "nope"}, runs_root=tmp_path / "runs") is None
+
+
+class TestHelpers:
+    def test_metrics_from_checkpoint(self):
+        ckpt = {"total_games": 100, "total_wins": 60, "total_losses": 35,
+                "total_draws": 5, "total_crashes": 0, "total_early_terms": 0,
+                "rolling_outcomes": [1] * 40 + [0] * 10}
+        m = metrics_from_checkpoint(ckpt)
+        assert m["win_rate"] == 60.0
+        assert m["rolling_win_pct"] == 80.0
+
+    def test_metrics_zero_games_and_short_rolling(self):
+        m = metrics_from_checkpoint({"rolling_outcomes": [1, 0]})
+        assert m["win_rate"] is None
+        assert m["rolling_win_pct"] is None
+
+    def test_queue_info_from_env(self, monkeypatch):
+        monkeypatch.delenv("MEGAMEK_QUEUE_DIR", raising=False)
+        assert queue_info_from_env() is None
+        monkeypatch.setenv("MEGAMEK_QUEUE_DIR", "runs/queue__x")
+        monkeypatch.setenv("MEGAMEK_QUEUE_NAME", "lr-high")
+        monkeypatch.setenv("MEGAMEK_QUEUE_INDEX", "3")
+        assert queue_info_from_env() == {
+            "queue_dir": "runs/queue__x", "name": "lr-high", "index": 3}

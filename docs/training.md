@@ -44,11 +44,50 @@ poetry run python eval.py --random --num-episodes 10
 
 ```
 runs/{exp_name}__{seed}__{timestamp}/
+├── run.json                        # Experiment record (status, git, metrics — see Experiment Tracking)
+├── config.yaml                     # Fully-resolved config snapshot
 ├── events.out.tfevents.*           # TensorBoard logs
+├── evals/
+│   └── eval_{timestamp}.json       # Persisted eval.py results
 └── checkpoints/
     ├── step_NNNNN.pt               # Periodic checkpoints
     └── latest.pt                   # Most recent checkpoint
 ```
+
+## Experiment Tracking
+
+Every training run writes `runs/<run>/run.json` — a machine-readable record created at launch and updated atomically at each checkpoint (which doubles as a liveness heartbeat). It captures the setup (fully-resolved config pointer, CLI overrides, command line, git commit+dirty state of **both** this repo and `../megamek`), progress (global step, last checkpoint), results (games, win rate, rolling win %, SPS, duration), and lifecycle status:
+
+- `running` → `completed` (finished), `aborted` (Ctrl+C/SIGTERM), or `crashed` (exception; traceback tail stored in `error`)
+- A hard kill (`kill -9`, OOM, power loss) leaves the record `running`; `experiments.py` displays it as `crashed?` when the recorded process is dead, and `list --fix-status` persists that inference.
+
+`eval.py` appends its results to `runs/<run>/evals/eval_<timestamp>.json` (resolved from the checkpoint path; `--label "text"` tags the record, `--no-save` skips persistence).
+
+**`experiments.py`** is the query CLI — instant, reads only the JSON records (use `tb_summary.py` for time-series analysis):
+
+```bash
+poetry run python experiments.py                        # list all runs (newest first)
+poetry run python experiments.py list --exp cnn-1v2 --status completed --sort win_rate
+poetry run python experiments.py show <run>             # full record + key config + evals
+poetry run python experiments.py compare --last 5       # shared setup + config diff + results, latest 5 runs
+poetry run python experiments.py compare 'cnn-1v2*' --tb   # add tb_summary's TensorBoard comparison
+poetry run python experiments.py md --last 3 --eval     # paste-ready markdown table for the experiment log
+poetry run python experiments.py note <run> "diverged after 2M steps"
+poetry run python experiments.py tag <run> +good --rm stale
+```
+
+Run names/globs/prefixes all resolve (`cnn-1v2-firing`, `'cnn-1v2*'`, a full `runs/...` path).
+
+**Backfill** (one-time, already run): `experiments.py backfill` generates records for pre-tracking run dirs from `config.yaml` + `checkpoints/latest.pt` + `queue_state.yaml` (marked `"backfilled": true`; no git info available). Idempotent — it skips dirs that already have `run.json` unless `--force`.
+
+### Curated experiment log — `docs/experiments/`
+
+`runs/` is gitignored, so the checked-in log under `docs/experiments/` is the *durable* record of what was tried and learned. Workflow:
+
+1. Copy `docs/experiments/TEMPLATE.md` to `docs/experiments/YYYY-MM-DD-<slug>.md` and fill in the **Hypothesis** before launching.
+2. Run the training (or queue).
+3. Generate the results table with `poetry run python experiments.py md 'runs/<glob>' --eval` and paste it into the **Runs** section.
+4. Write **Results**, **Conclusion**, and **Next steps**; add a row to the index in `docs/experiments/README.md`.
 
 ## Key Hyperparameters
 

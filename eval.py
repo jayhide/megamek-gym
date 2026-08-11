@@ -10,6 +10,7 @@ import gymnasium as gym
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent, load_agent, load_config_from_checkpoint, load_hierarchical_agent, load_spatial_agent, select_action, OUTCOME_MAP
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import hex_bearing
+from megamek_gym import run_records
 
 
 def parse_args():
@@ -28,6 +29,10 @@ def parse_args():
     parser.add_argument("--verbose", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True)
     parser.add_argument("--override-facing", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
                         help="Override agent facing to always point toward enemy (test facing quality)")
+    parser.add_argument("--label", type=str, default=None,
+                        help="Free-text label stored in the persisted eval record")
+    parser.add_argument("--no-save", action="store_true",
+                        help="Do not persist the eval record to the run's evals/ directory")
 
     args = parser.parse_args()
     if not args.random and args.checkpoint is None:
@@ -276,3 +281,45 @@ if __name__ == "__main__":
     print(f"Win rate:       {100 * wins / n:.1f}% ({wins}W / {losses}L / {draws}D)")
     print(f"Avg return:     {np.mean(returns):.2f} +/- {np.std(returns):.2f}")
     print(f"Avg length:     {np.mean(lengths):.1f} +/- {np.std(lengths):.1f}")
+
+    # Persist eval record next to the run that produced the checkpoint
+    if args.checkpoint and not args.no_save:
+        run_dir = run_records.find_run_dir_for_checkpoint(args.checkpoint, checkpoint)
+        if run_dir is None:
+            print("\nNOTE: eval result not persisted (checkpoint not inside a run directory)")
+        else:
+            record = {
+                "schema_version": run_records.SCHEMA_VERSION,
+                "created_at": run_records.now_iso(),
+                "checkpoint": {
+                    "path": str(args.checkpoint),
+                    "global_step": checkpoint.get("global_step"),
+                    "update": checkpoint.get("update"),
+                },
+                "args": {
+                    "num_episodes": args.num_episodes,
+                    "deterministic": args.deterministic,
+                    "seed": args.seed,
+                    "override_facing": args.override_facing,
+                    "config": args.config,
+                    "label": args.label,
+                },
+                "git": run_records.collect_git(args.megamek_dir),
+                "episodes": [
+                    {"return": round(float(r), 4), "length": int(l), "result": res}
+                    for r, l, res in zip(returns, lengths, results)
+                ],
+                "summary": {
+                    "episodes": n,
+                    "wins": wins,
+                    "losses": losses,
+                    "draws": draws,
+                    "win_rate": round(100 * wins / n, 1),
+                    "avg_return": round(float(np.mean(returns)), 4),
+                    "std_return": round(float(np.std(returns)), 4),
+                    "avg_length": round(float(np.mean(lengths)), 1),
+                    "std_length": round(float(np.std(lengths)), 1),
+                },
+            }
+            path = run_records.append_eval_record(run_dir, record)
+            print(f"\nEval record saved: {path}")

@@ -8,6 +8,7 @@ from pathlib import Path
 import signal
 import sys
 import time
+import traceback
 import random
 
 import numpy as np
@@ -21,6 +22,7 @@ from torch.utils.tensorboard import SummaryWriter
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
 from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
 from megamek_gym.config import MegaMekConfig
+from megamek_gym import run_records
 
 
 def fmt_time(seconds):
@@ -62,7 +64,7 @@ _CLI_TO_CONFIG_RENAMES = {
 }
 
 # CLI args that are session-specific and NOT backed by config.
-_SESSION_ONLY = {"config", "resume", "track"}
+_SESSION_ONLY = {"config", "resume"}
 
 
 def parse_args():
@@ -71,7 +73,6 @@ def parse_args():
     # Session-only args (never saved to config)
     parser.add_argument("--config", type=str, default=None)
     parser.add_argument("--resume", type=str, default=None)
-    parser.add_argument("--track", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True)
 
     # All config-backed args: default=None so we detect CLI overrides
     parser.add_argument("--backend", type=str, default=None, choices=["java", "sim"])
@@ -172,6 +173,22 @@ if __name__ == "__main__":
     os.makedirs(f"runs/{run_name}", exist_ok=True)
     cfg.save(f"runs/{run_name}/config.yaml")
 
+    resume_info = None
+    if checkpoint is not None:
+        resume_info = {
+            "from_checkpoint": args.resume,
+            "from_run": checkpoint.get("run_name"),
+            "at_global_step": checkpoint.get("global_step"),
+        }
+    run_records.create_record(
+        f"runs/{run_name}", cfg,
+        argv=sys.argv,
+        cli_overrides=cli_overrides,
+        git=run_records.collect_git(cfg.megamek_dir),
+        resume_info=resume_info,
+        queue_info=run_records.queue_info_from_env(),
+    )
+
     # Resolve classpath once in the main process before spawning workers.
     # Workers read from the cached file, avoiding concurrent Gradle races.
     if cfg.backend != "sim":
@@ -190,6 +207,7 @@ if __name__ == "__main__":
             return  # Avoid re-entrancy
         _shutting_down = True
         print(f"\nCaught signal {signum}, shutting down envs...")
+        run_records.finalize_record(f"runs/{run_name}", "aborted")
         envs.close()
         writer.close()
         sys.exit(1)
@@ -690,6 +708,21 @@ if __name__ == "__main__":
                 torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/latest.pt")
 
                 elapsed = time.time() - start_time
+                run_records.update_record(
+                    f"runs/{run_name}",
+                    progress={
+                        "global_step": global_step,
+                        "update": update,
+                        "total_timesteps": cfg.total_timesteps,
+                        "last_checkpoint": f"checkpoints/step_{global_step}.pt",
+                        "last_checkpoint_at": run_records.now_iso(),
+                    },
+                    metrics={
+                        **run_records.metrics_from_checkpoint(save_checkpoint),
+                        "sps": sps,
+                        "elapsed_seconds": round(elapsed, 1),
+                    },
+                )
                 summary_start = max(start_update, update - cfg.save_interval + 1)
                 n_recent = len(recent_returns)
                 n_recent_w = len(recent_wins)
@@ -744,6 +777,24 @@ if __name__ == "__main__":
         print(f"    poetry run tensorboard --logdir runs/{run_name} --samples_per_plugin=scalars=99999")
         print(f"{'='*60}")
 
+        run_records.finalize_record(f"runs/{run_name}", "completed", metrics={
+            "total_games": total_games,
+            "total_wins": total_wins,
+            "total_losses": total_losses,
+            "total_draws": total_draws,
+            "total_crashes": total_crashes,
+            "total_early_terms": total_early_terms,
+            "win_rate": round(final_wr, 1) if total_games > 0 else None,
+            "rolling_win_pct": (round(sum(rolling_outcomes) / len(rolling_outcomes) * 100, 1)
+                                if len(rolling_outcomes) >= 10 else None),
+            "sps": sps,
+            "elapsed_seconds": round(elapsed, 1),
+        })
+
+    except Exception:
+        run_records.finalize_record(f"runs/{run_name}", "crashed",
+                                    error=traceback.format_exc()[-2000:])
+        raise
     finally:
         writer.close()
         envs.close()

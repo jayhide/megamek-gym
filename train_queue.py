@@ -27,6 +27,8 @@ from pathlib import Path
 import torch
 import yaml
 
+from megamek_gym import run_records
+
 
 def fmt_time(seconds):
     h = int(seconds // 3600)
@@ -83,8 +85,20 @@ def save_state(path, state):
         yaml.dump(state, f, default_flow_style=False, sort_keys=False)
 
 
+def find_run_dir_by_record(queue_dir, index):
+    """Find the run dir whose run.json records this queue entry (deterministic)."""
+    queue_dir = str(queue_dir)
+    for record in run_records.iter_records():
+        q = record.get("queue")
+        if q and q.get("queue_dir") == queue_dir and q.get("index") == index:
+            return record["run_dir"]
+    return None
+
+
 def find_run_dir(exp_name, start_time):
-    """Find the run directory created by train_ppo.py after start_time."""
+    """Find the run directory created by train_ppo.py after start_time.
+
+    mtime-based fallback for runs without a run.json queue record."""
     runs_dir = Path("runs")
     if not runs_dir.exists():
         return None
@@ -109,9 +123,21 @@ def get_exp_name(config_path):
 
 
 def load_run_stats(run_dir):
-    """Load game stats from a completed run's checkpoint."""
+    """Load game stats from a run's record (fast) or its checkpoint (fallback)."""
     if not run_dir:
         return None
+    record = run_records.load_record(run_dir)
+    if record and record.get("metrics"):
+        m = record["metrics"]
+        return {
+            "total_games": m.get("total_games", 0),
+            "total_wins": m.get("total_wins", 0),
+            "total_losses": m.get("total_losses", 0),
+            "total_draws": m.get("total_draws", 0),
+            "total_crashes": m.get("total_crashes", 0),
+            "total_early_terms": m.get("total_early_terms", 0),
+            "rolling_win_pct": m.get("rolling_win_pct"),
+        }
     ckpt_path = Path(run_dir) / "checkpoints" / "latest.pt"
     if not ckpt_path.exists():
         return None
@@ -218,7 +244,11 @@ def main():
 
         run_start = time.time()
         try:
-            result = subprocess.run(cmd)
+            env = {**os.environ,
+                   "MEGAMEK_QUEUE_DIR": str(queue_dir),
+                   "MEGAMEK_QUEUE_NAME": run["name"],
+                   "MEGAMEK_QUEUE_INDEX": str(i)}
+            result = subprocess.run(cmd, env=env)
             exit_code = result.returncode
         except Exception as e:
             print(f"  Error launching: {e}")
@@ -226,9 +256,11 @@ def main():
 
         duration = time.time() - run_start
         success = exit_code == 0
-        run_dir = find_run_dir(exp_name, run_start) if success else None
+        run_dir = find_run_dir_by_record(queue_dir, i)
+        if run_dir is None and success:
+            run_dir = find_run_dir(exp_name, run_start)
 
-        stats = load_run_stats(run_dir) if success else None
+        stats = load_run_stats(run_dir)
 
         status_str = "SUCCESS" if success else f"FAILED (exit code {exit_code})"
         print(f"  {status_str} in {fmt_time(duration)}")

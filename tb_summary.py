@@ -18,6 +18,8 @@ import numpy as np
 import yaml
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
+from megamek_gym.run_records import config_diff
+
 # ---------------------------------------------------------------------------
 # Metric groups
 # ---------------------------------------------------------------------------
@@ -454,14 +456,7 @@ def print_comparison(runs):
     # Config diff
     configs = [r["config"] for r in runs if r["config"]]
     if len(configs) >= 2:
-        all_keys = set()
-        for c in configs:
-            all_keys.update(c.keys())
-        diffs = []
-        for k in sorted(all_keys):
-            vals = [str(c.get(k, "—")) for c in configs]
-            if len(set(vals)) > 1:
-                diffs.append((k, vals))
+        diffs = config_diff(configs)
         if diffs:
             print(f"\n--- Config Differences ---")
             header = f"  {'Key':<28}" + "".join(f"{n:>{col_w}}" for n in names)

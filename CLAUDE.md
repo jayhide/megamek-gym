@@ -129,7 +129,8 @@ megamek_gym/
 ├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher
 ├── observation.py       # Flattens variable JSON observations → fixed float array
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options
-└── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
+├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
+└── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records
 
 configs/
 ├── default.yaml         # Default: Trebuchet mirror, sim backend, CNN architecture
@@ -141,10 +142,13 @@ configs/
 docs/
 ├── sim-status.md        # Sim feature-status tracker (single source of truth for sim rules coverage)
 ├── observations-and-rewards.md  # Observation channels and reward component breakdowns
-├── training.md          # Training commands, hyperparameters, evaluation, queue
+├── training.md          # Training commands, hyperparameters, evaluation, queue, experiment tracking
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── benchmarking.md      # Performance/memory benchmarking commands
-└── self-play-plan.md    # Implementation plan for self-play training
+├── self-play-plan.md    # Implementation plan for self-play training
+└── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
+    ├── README.md        # Index table of experiments
+    └── TEMPLATE.md      # Per-experiment template: hypothesis, runs, results, conclusion
 
 smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
 smoke_test.py            # Quick single-episode integration test with live Java process
@@ -155,7 +159,8 @@ mem_growth.py            # Track JVM memory growth over many games (single JVM)
 train_ppo.py             # CleanRL-style PPO training script
 train_queue.py           # Sequential training queue runner (overnight sweeps)
 tb_summary.py            # TensorBoard run analyzer (text summaries, diagnostics, comparison)
-eval.py                  # Evaluation script for trained checkpoints
+experiments.py           # Experiment tracking CLI: list/show/compare/md/note/tag over runs/*/run.json
+eval.py                  # Evaluation script for trained checkpoints (persists results to runs/<run>/evals/)
 clean_saves.py           # Delete training artifacts (saves, run dirs, logs, heap dumps)
 analyze_full_moves.py    # Compare current (longest-only) vs full (Pareto frontier) legal moves
 analyze_move_distributions.py  # Multi-game legal move distribution analysis with matplotlib charts
@@ -177,6 +182,8 @@ tests/
 ├── test_reward_prone.py      # Prone status and PronePenaltyReward tests
 ├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
+├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
+├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill)
 ├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state
@@ -250,6 +257,8 @@ Quick reference:
 poetry run python train_ppo.py --megamek-dir ../megamek
 poetry run python eval.py --checkpoint path/to/checkpoint.pt --num-episodes 10
 ```
+
+**Experiment tracking**: every run writes `runs/<run>/run.json` (status, git hashes, final metrics); `eval.py` persists results to `runs/<run>/evals/`. Query with `poetry run python experiments.py` (`list` / `show` / `compare --last 5` / `md`). Conclusions from experiments belong in the curated log `docs/experiments/` — see `docs/training.md` for the workflow.
 
 ## Java Bridge
 
