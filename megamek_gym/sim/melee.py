@@ -13,7 +13,8 @@ import random
 
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import (
-    apply_damage, d6, determine_hit_side, target_movement_modifier,
+    apply_damage, d6, determine_hit_side, roll_hit_location,
+    target_movement_modifier,
 )
 from megamek_gym.sim.unit import (
     HIT_TABLE_KICK_FRONT, HIT_TABLE_KICK_LEFT, HIT_TABLE_KICK_REAR,
@@ -433,9 +434,16 @@ def _resolve_kick(
     }
 
     if hit:
-        loc = roll_melee_hit_location("kick", side, rng)
-        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                  board=board)
+        if target.prone:
+            # Java KickAttackAction.toHit(): a prone mek has height 0, so
+            # the kick resolves on the full-body table (HIT_NORMAL), TAC on 2.
+            loc, is_tac = roll_hit_location(side, rng)
+            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
+                                      is_tac=is_tac, board=board)
+        else:
+            loc = roll_melee_hit_location("kick", side, rng)
+            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
+                                      board=board)
         result["damage"] = actual_dmg
         result["location"] = loc
         # Successful kick forces target PSR (modifier 0)

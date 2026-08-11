@@ -1,17 +1,63 @@
-"""Validate roll log data from Java weapon attack resolution.
+"""Validate roll log data from Java dice roll resolution.
 
-Cross-validates that:
+Phase 1 (weapon attacks) cross-validates that:
 1. roll_log is present in observations (after the first round)
 2. Weapon attack outcomes are consistent with to-hit TNs
    (roll >= TN ↔ hit, roll < TN ↔ miss)
 3. Weapon attacks reference valid entity IDs
+
+Phase 2 adds validators for the remaining roll types:
+- hit_locations: exact cross-check of Java's rolled location against the
+  sim's hit tables (normal 2d6 front/left/right/rear, punch/kick 1d6)
+- crits: crit-determination roll → num_crits mapping, blow-off markers
+- psrs: roll vs TN vs passed consistency, fall facing attachment
+- heat_checks: exact TN formula recompute from the record's own heat value
+- initiative: 2d6 pairs with tie-reroll structure
+- physical_attacks: roll vs TN vs hit, hit table + full kick/punch damage
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
+from megamek_gym.sim.unit import (
+    HIT_TABLE_FRONT,
+    HIT_TABLE_LEFT,
+    HIT_TABLE_RIGHT,
+    HIT_TABLE_REAR,
+    HIT_TABLE_KICK_FRONT,
+    HIT_TABLE_KICK_LEFT,
+    HIT_TABLE_KICK_RIGHT,
+    HIT_TABLE_KICK_REAR,
+    HIT_TABLE_PUNCH_FRONT,
+    HIT_TABLE_PUNCH_LEFT,
+    HIT_TABLE_PUNCH_RIGHT,
+    HIT_TABLE_PUNCH_REAR,
+    LOC_NAMES,
+    UNIT_TEMPLATES,
+)
 from tests.sim_validation.reconstruct import extract_roll_log
+
+# Sim hit tables keyed by (java_table, java_side) — exact lookup targets
+NORMAL_TABLES = {
+    "front": HIT_TABLE_FRONT,
+    "left": HIT_TABLE_LEFT,
+    "right": HIT_TABLE_RIGHT,
+    "rear": HIT_TABLE_REAR,
+}
+KICK_TABLES = {
+    "front": HIT_TABLE_KICK_FRONT,
+    "left": HIT_TABLE_KICK_LEFT,
+    "right": HIT_TABLE_KICK_RIGHT,
+    "rear": HIT_TABLE_KICK_REAR,
+}
+PUNCH_TABLES = {
+    "front": HIT_TABLE_PUNCH_FRONT,
+    "left": HIT_TABLE_PUNCH_LEFT,
+    "right": HIT_TABLE_PUNCH_RIGHT,
+    "rear": HIT_TABLE_PUNCH_REAR,
+}
 
 
 @dataclass
@@ -116,4 +162,389 @@ def validate_roll_log_trace(steps: list, entity_owners: dict | None = None) -> R
         else:
             result.hit_miss_consistent += len(weapon_attacks)
 
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 validators
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Phase2ValidationResult:
+    """Count + error aggregate for one Phase 2 roll type across a trace."""
+    total: int = 0
+    errors: list[str] = field(default_factory=list)
+    # Extra observations surfaced for wrapper tests (e.g. PSR trigger strings)
+    seen: set = field(default_factory=set)
+
+
+def _iter_roll_log_steps(steps):
+    """Yield (step_idx, raw_obs, roll_log) for steps that carry a roll_log."""
+    for step in steps:
+        obs = step.raw_obs
+        roll_log = extract_roll_log(obs)
+        if roll_log is None:
+            continue
+        yield step.step_idx, obs, roll_log
+
+
+def _tonnage_by_entity_id(raw_obs: dict) -> dict[int, float]:
+    """Map entity id → tonnage by matching unit chassis+model to sim templates."""
+    result = {}
+    for u in raw_obs.get("units", []):
+        name = f"{u.get('chassis', '')} {u.get('model', '')}".strip()
+        tmpl = UNIT_TEMPLATES.get(name)
+        if tmpl is not None:
+            result[u["id"]] = tmpl.tonnage
+    return result
+
+
+def validate_hit_locations_trace(steps) -> Phase2ValidationResult:
+    """Exact cross-check of hit location rolls against the sim's hit tables.
+
+    Normal/partial-cover tables roll 2d6; punch/kick tables roll 1d6. For
+    table="normal" the resolved location must exactly match the sim's
+    HIT_TABLE_{FRONT,LEFT,RIGHT,REAR}[roll]; punch/kick likewise. Partial
+    cover records get range/name checks only (Java redirects leg hits to
+    the cover — no sim table to compare against).
+    """
+    result = Phase2ValidationResult()
+    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+        entity_ids = {u["id"] for u in obs.get("units", [])}
+        crit_entities = {c["entity_id"] for c in roll_log.get("crits", [])}
+        for i, hl in enumerate(roll_log.get("hit_locations", [])):
+            result.total += 1
+            where = f"Step {step_idx} hit_location {i}"
+            table, side = hl["table"], hl["side"]
+            roll, location, rear = hl["roll"], hl["location"], hl["rear"]
+
+            if hl["entity_id"] not in entity_ids:
+                result.errors.append(f"{where}: unknown entity_id {hl['entity_id']}")
+            if location not in LOC_NAMES:
+                result.errors.append(f"{where}: unknown location {location!r}")
+                continue
+            if rear and side != "rear":
+                result.errors.append(f"{where}: rear hit from side {side!r}")
+
+            if table in ("normal", "partial_cover"):
+                if not (2 <= roll <= 12):
+                    result.errors.append(f"{where}: roll {roll} outside 2d6 range")
+                    continue
+            elif table in ("punch", "kick"):
+                if not (1 <= roll <= 6):
+                    result.errors.append(f"{where}: roll {roll} outside 1d6 range")
+                    continue
+            else:
+                result.errors.append(f"{where}: unexpected table {table!r}")
+                continue
+
+            sim_tables = {
+                "normal": NORMAL_TABLES,
+                "punch": PUNCH_TABLES,
+                "kick": KICK_TABLES,
+            }.get(table)
+            if sim_tables is not None:
+                sim_table = sim_tables.get(side)
+                if sim_table is None:
+                    result.errors.append(f"{where}: unexpected side {side!r}")
+                    continue
+                expected = LOC_NAMES[sim_table[roll]]
+                if location != expected:
+                    result.errors.append(
+                        f"{where}: table={table} side={side} roll={roll} → "
+                        f"Java resolved {location}, sim table says {expected}"
+                    )
+                # TAC: roll of 2 on a normal table grants a guaranteed crit
+                # check — a crits record for this entity must appear this step.
+                if table == "normal" and roll == 2 and hl["entity_id"] not in crit_entities:
+                    result.errors.append(
+                        f"{where}: TAC (roll=2) but no crits record for "
+                        f"entity {hl['entity_id']} this step"
+                    )
+    return result
+
+
+def validate_crits_trace(steps) -> Phase2ValidationResult:
+    """Validate crit-determination roll → num_crits mapping (standard rules).
+
+    roll ≤7 → 0 crits; 8-9 → 1; 10-11 → 2; 12+ → 3 crits (torso) or limb/head
+    blow-off (marked "<LOC>_blown_off" with num_crits=0). roll=-1 means crits
+    were applied without a determination roll (rollNumber=false paths).
+    crits_applied may be shorter than num_crits when hittable slots run out.
+    """
+    result = Phase2ValidationResult()
+    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+        entity_ids = {u["id"] for u in obs.get("units", [])}
+        for i, cr in enumerate(roll_log.get("crits", [])):
+            result.total += 1
+            where = f"Step {step_idx} crit {i}"
+            roll, num_crits = cr["roll"], cr["num_crits"]
+            applied = cr["crits_applied"]
+            result.seen.update(applied)
+
+            if cr["entity_id"] not in entity_ids:
+                result.errors.append(f"{where}: unknown entity_id {cr['entity_id']}")
+            if cr["location"] not in LOC_NAMES:
+                result.errors.append(f"{where}: unknown location {cr['location']!r}")
+
+            blown_off = len(applied) == 1 and applied[0].endswith("_blown_off")
+            if blown_off:
+                if num_crits != 0:
+                    result.errors.append(f"{where}: blow-off with num_crits={num_crits}")
+                if roll != -1 and roll < 12:
+                    result.errors.append(f"{where}: blow-off on roll {roll} (< 12)")
+                continue
+
+            if roll == -1:
+                expected = 1  # rollNumber=false applies exactly one crit
+            elif roll <= 7:
+                expected = 0
+            elif roll <= 9:
+                expected = 1
+            elif roll <= 11:
+                expected = 2
+            else:
+                expected = 3
+            if num_crits != expected:
+                result.errors.append(
+                    f"{where}: roll={roll} → expected {expected} crits, got {num_crits}"
+                )
+            if len(applied) > max(num_crits, 0):
+                result.errors.append(
+                    f"{where}: {len(applied)} crits applied > num_crits {num_crits}"
+                )
+    return result
+
+
+def validate_psrs_trace(steps) -> Phase2ValidationResult:
+    """Validate PSR roll/TN/passed/fall-facing consistency.
+
+    roll=-1 marks an auto-fail (AUTOMATIC_FAIL/IMPOSSIBLE base, e.g. destroyed
+    gyro) — passed must be False and the TN sentinel is not range-checked.
+    Normal rolls: passed == (roll >= target_number). fall_facing is the
+    absolute post-fall facing (0-5) attached when the entity actually falls;
+    -1 when passed or when failure didn't cause a fall.
+    """
+    result = Phase2ValidationResult()
+    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+        entity_ids = {u["id"] for u in obs.get("units", [])}
+        for i, psr in enumerate(roll_log.get("psrs", [])):
+            result.total += 1
+            where = f"Step {step_idx} psr {i}"
+            roll, tn = psr["roll"], psr["target_number"]
+            passed, facing = psr["passed"], psr["fall_facing"]
+            result.seen.add(psr["trigger"])
+
+            if psr["entity_id"] not in entity_ids:
+                result.errors.append(f"{where}: unknown entity_id {psr['entity_id']}")
+            if not psr["trigger"]:
+                result.errors.append(f"{where}: empty trigger")
+
+            if roll == -1:
+                if passed:
+                    result.errors.append(f"{where}: auto-fail marked passed")
+            else:
+                if not (2 <= roll <= 12):
+                    result.errors.append(f"{where}: roll {roll} outside 2d6 range")
+                elif passed != (roll >= tn):
+                    result.errors.append(
+                        f"{where}: trigger={psr['trigger']!r} roll={roll} tn={tn} "
+                        f"→ expected {'pass' if roll >= tn else 'fail'}, got "
+                        f"{'pass' if passed else 'fail'}"
+                    )
+
+            if facing not in (-1, 0, 1, 2, 3, 4, 5):
+                result.errors.append(f"{where}: fall_facing {facing} invalid")
+            if passed and facing != -1:
+                result.errors.append(f"{where}: passed PSR has fall_facing {facing}")
+    return result
+
+
+def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
+    """Exact TN formula cross-check for heat shutdown/startup/ammo records.
+
+    All TNs recompute from the record's own heat field (matches sim/heat.py):
+    - shutdown/startup TN = 4 + ((heat - 14) // 4) * 2, shutdown on roll < TN,
+      startup on roll >= TN
+    - ammo TN = 4 + 2*(heat>=23) + 2*(heat>=28), explosion on roll < TN
+    TN=-1 marks automatic outcomes: startup auto-succeeds below heat 14;
+    shutdown is automatic at heat 30+ (or a KO pilot at 14+).
+    """
+    result = Phase2ValidationResult()
+    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+        entity_ids = {u["id"] for u in obs.get("units", [])}
+        for i, hc in enumerate(roll_log.get("heat_checks", [])):
+            result.total += 1
+            where = f"Step {step_idx} heat_check {i}"
+            heat = hc["heat"]
+
+            if hc["entity_id"] not in entity_ids:
+                result.errors.append(f"{where}: unknown entity_id {hc['entity_id']}")
+
+            expected_sd_tn = 4 + ((heat - 14) // 4) * 2
+
+            sd_tn, sd_roll = hc["shutdown_tn"], hc["shutdown_roll"]
+            if sd_tn >= 0:
+                if sd_tn != expected_sd_tn:
+                    result.errors.append(
+                        f"{where}: heat={heat} shutdown_tn={sd_tn}, "
+                        f"formula says {expected_sd_tn}"
+                    )
+                if not (2 <= sd_roll <= 12):
+                    result.errors.append(f"{where}: shutdown_roll {sd_roll} invalid")
+                elif hc["shutdown"] != (sd_roll < sd_tn):
+                    result.errors.append(
+                        f"{where}: shutdown roll={sd_roll} tn={sd_tn} → "
+                        f"inconsistent shutdown={hc['shutdown']}"
+                    )
+            elif hc["shutdown"] and heat < 14:
+                result.errors.append(
+                    f"{where}: automatic shutdown at heat {heat} (< 14)"
+                )
+
+            ammo_tn, ammo_roll = hc["ammo_explosion_tn"], hc["ammo_explosion_roll"]
+            if ammo_tn >= 0:
+                expected_ammo_tn = 4 + (2 if heat >= 23 else 0) + (2 if heat >= 28 else 0)
+                if heat < 19:
+                    result.errors.append(f"{where}: ammo check at heat {heat} (< 19)")
+                if ammo_tn != expected_ammo_tn:
+                    result.errors.append(
+                        f"{where}: heat={heat} ammo_tn={ammo_tn}, "
+                        f"formula says {expected_ammo_tn}"
+                    )
+                if not (2 <= ammo_roll <= 12):
+                    result.errors.append(f"{where}: ammo_roll {ammo_roll} invalid")
+                elif hc["ammo_exploded"] != (ammo_roll < ammo_tn):
+                    result.errors.append(
+                        f"{where}: ammo roll={ammo_roll} tn={ammo_tn} → "
+                        f"inconsistent ammo_exploded={hc['ammo_exploded']}"
+                    )
+            elif hc["ammo_exploded"]:
+                result.errors.append(f"{where}: ammo_exploded without a roll")
+
+            su_tn, su_roll = hc["startup_tn"], hc["startup_roll"]
+            if su_tn >= 0:
+                if not (14 <= heat < 30):
+                    result.errors.append(
+                        f"{where}: rolled startup at heat {heat} (outside 14-29)"
+                    )
+                if su_tn != expected_sd_tn:
+                    result.errors.append(
+                        f"{where}: heat={heat} startup_tn={su_tn}, "
+                        f"formula says {expected_sd_tn}"
+                    )
+                if not (2 <= su_roll <= 12):
+                    result.errors.append(f"{where}: startup_roll {su_roll} invalid")
+                elif hc["started_up"] != (su_roll >= su_tn):
+                    result.errors.append(
+                        f"{where}: startup roll={su_roll} tn={su_tn} → "
+                        f"inconsistent started_up={hc['started_up']}"
+                    )
+            elif hc["started_up"] and heat >= 14:
+                result.errors.append(
+                    f"{where}: automatic startup at heat {heat} (>= 14)"
+                )
+    return result
+
+
+def validate_initiative_trace(steps) -> Phase2ValidationResult:
+    """Validate initiative roll structure: 2d6 pairs, tie → reroll pair follows,
+    final pair untied (matching sim _roll_initiative's reroll-on-tie loop)."""
+    result = Phase2ValidationResult()
+    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+        initiative = roll_log.get("initiative")
+        if not initiative:
+            continue
+        result.total += 1
+        where = f"Step {step_idx} initiative"
+        rolls = initiative.get("rolls", [])
+
+        if len(rolls) < 2 or len(rolls) % 2 != 0:
+            result.errors.append(f"{where}: {len(rolls)} rolls (expected 2 per round)")
+            continue
+        pairs = [(rolls[j], rolls[j + 1]) for j in range(0, len(rolls), 2)]
+        for k, (a, b) in enumerate(pairs):
+            for entry in (a, b):
+                if not (2 <= entry["roll"] <= 12):
+                    result.errors.append(
+                        f"{where}: pair {k} roll {entry['roll']} outside 2d6 range"
+                    )
+            if a["player_id"] == b["player_id"]:
+                result.errors.append(f"{where}: pair {k} has duplicate player ids")
+            tied = a["roll"] == b["roll"]
+            is_last = k == len(pairs) - 1
+            if tied and is_last:
+                result.errors.append(f"{where}: final pair tied at {a['roll']}")
+            if not tied and not is_last:
+                result.errors.append(
+                    f"{where}: pair {k} untied but reroll pair follows"
+                )
+    return result
+
+
+def validate_physical_attacks_trace(steps) -> Phase2ValidationResult:
+    """Validate physical attack rolls: hit ↔ roll >= TN, hit table membership,
+    full kick floor(t/5) / punch ceil(t/10) damage, and the missed-kick PSR."""
+    result = Phase2ValidationResult()
+    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+        entity_ids = {u["id"] for u in obs.get("units", [])}
+        tonnage = _tonnage_by_entity_id(obs)
+        psr_entities = {
+            p["entity_id"] for p in roll_log.get("psrs", [])
+            if "kick" in p["trigger"].lower()
+        }
+        for i, pa in enumerate(roll_log.get("physical_attacks", [])):
+            result.total += 1
+            where = f"Step {step_idx} physical {i}"
+            attack_type = pa["attack_type"]
+            tn, roll, hit = pa["to_hit_tn"], pa["to_hit_roll"], pa["hit"]
+            result.seen.add(attack_type)
+
+            if pa["attacker_id"] not in entity_ids:
+                result.errors.append(f"{where}: unknown attacker_id {pa['attacker_id']}")
+            if pa["target_id"] not in entity_ids:
+                result.errors.append(f"{where}: unknown target_id {pa['target_id']}")
+            if attack_type not in ("punch_left", "punch_right", "kick_left", "kick_right"):
+                result.errors.append(f"{where}: unexpected attack_type {attack_type!r}")
+                continue
+
+            if not (2 <= roll <= 12):
+                result.errors.append(f"{where}: roll {roll} outside 2d6 range")
+            elif hit != (roll >= tn):
+                result.errors.append(
+                    f"{where}: {attack_type} roll={roll} tn={tn} → expected "
+                    f"{'hit' if roll >= tn else 'miss'}, got {'hit' if hit else 'miss'}"
+                )
+
+            is_kick = attack_type.startswith("kick")
+            if hit:
+                # Location membership is NOT restricted per attack type: Java
+                # picks the hit table by target posture/height (kick vs prone
+                # uses the full-body table), and the hit_locations records
+                # exact-check whichever table was rolled.
+                if pa["hit_location"] not in LOC_NAMES:
+                    result.errors.append(
+                        f"{where}: {attack_type} hit location "
+                        f"{pa['hit_location']!r} unknown"
+                    )
+                tons = tonnage.get(pa["attacker_id"])
+                if tons is not None:
+                    expected_dmg = (
+                        math.floor(tons / 5) if is_kick else math.ceil(tons / 10)
+                    )
+                    if pa["damage"] != expected_dmg:
+                        result.errors.append(
+                            f"{where}: {attack_type} damage {pa['damage']} != "
+                            f"{expected_dmg} (tonnage {tons}, undamaged attacker)"
+                        )
+            else:
+                if pa["hit_location"]:
+                    result.errors.append(
+                        f"{where}: miss with hit_location {pa['hit_location']!r}"
+                    )
+                if is_kick and pa["attacker_id"] not in psr_entities:
+                    result.errors.append(
+                        f"{where}: missed kick but no kick PSR for attacker "
+                        f"{pa['attacker_id']} this step"
+                    )
     return result

@@ -230,22 +230,30 @@ class TestWeaponHeatVsRollLog:
     per-weapon heat from individual weapon attacks in roll_log.
     """
 
-    def test_weapon_heat_heated(self, heated_patrol_trace):
+    def test_weapon_heat_heated(self, heated_patrol_trace, roll_log_trace):
         from tests.sim_validation.test_heat import validate_weapon_heat_vs_roll_log
 
-        trace = heated_patrol_trace
-        result = validate_weapon_heat_vs_roll_log(trace.steps, trace.rl_owner_id)
+        steps_checked = 0
+        mismatches = []
+        for name, trace in [
+            ("heated_patrol", heated_patrol_trace),
+            ("roll_log", roll_log_trace),
+        ]:
+            result = validate_weapon_heat_vs_roll_log(trace.steps, trace.rl_owner_id)
+            print(f"\nWeapon heat vs roll_log ({name}): "
+                  f"{result.steps_checked} steps, "
+                  f"{result.steps_matched} matched")
+            steps_checked += result.steps_checked
+            mismatches.extend(result.mismatches)
 
-        print(f"\nWeapon heat vs roll_log (heated): "
-              f"{result.steps_checked} steps, "
-              f"{result.steps_matched} matched")
-
-        assert result.steps_checked > 0, (
+        # roll_log_trace guarantees firing even at seeds where the dual
+        # heated patrol ends quietly (units never close to range).
+        assert steps_checked > 0, (
             "No steps with both firing_report and roll_log"
         )
-        assert not result.mismatches, (
-            f"{len(result.mismatches)} heat mismatches.\n"
-            + "\n".join(result.mismatches[:10])
+        assert not mismatches, (
+            f"{len(mismatches)} heat mismatches.\n"
+            + "\n".join(mismatches[:10])
         )
 
     def test_weapon_heat_damaged(self, damaged_patrol_trace):
@@ -263,6 +271,45 @@ class TestWeaponHeatVsRollLog:
         assert not result.mismatches, (
             f"{len(result.mismatches)} heat mismatches.\n"
             + "\n".join(result.mismatches[:10])
+        )
+
+
+@pytest.mark.stochastic
+class TestHeatRollLog:
+    """Validate roll_log heat_checks: exact TN formula recompute from the
+    record's own heat value, plus roll/outcome consistency.
+
+    shutdown_patrol_trace injects heat 35 → after round-1 dissipation the unit
+    sits at 14+ heat, guaranteeing at least one rolled shutdown check; auto
+    startup records follow as heat drains.
+    """
+
+    def test_heat_checks_shutdown(self, shutdown_patrol_trace):
+        from tests.sim_validation.test_roll_log import validate_heat_checks_trace
+
+        result = validate_heat_checks_trace(shutdown_patrol_trace.steps)
+        print(f"\nHeat checks (shutdown trace): {result.total} records validated")
+
+        assert result.total > 0, (
+            "No heat_checks recorded — check HeatResolver instrumentation "
+            "(heat 35 injection guarantees a round-1 shutdown check)"
+        )
+        assert not result.errors, (
+            f"{len(result.errors)} heat check errors:\n"
+            + "\n".join(result.errors[:10])
+        )
+
+    def test_heat_checks_heated(self, heated_patrol_trace):
+        """Consistency-only pass — heat 15 dissipates below 14 unless weapons
+        fire, so a record count is not guaranteed on this trace."""
+        from tests.sim_validation.test_roll_log import validate_heat_checks_trace
+
+        result = validate_heat_checks_trace(heated_patrol_trace.steps)
+        print(f"\nHeat checks (heated trace): {result.total} records validated")
+
+        assert not result.errors, (
+            f"{len(result.errors)} heat check errors:\n"
+            + "\n".join(result.errors[:10])
         )
 
 

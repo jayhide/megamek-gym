@@ -504,6 +504,48 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=rng_seed,
     )
 
+    # 30. roll_log_trace — single-bot vs Princess with naive RL firing.
+    # Princess reliably closes to weapon range (unlike scripted dual-bot
+    # waypoint patrols, which can end quietly at some seeds), so weapon
+    # attacks and hit-location rolls occur across seeds. All the RL unit's
+    # body armor is zeroed (head kept): every Princess body hit deals
+    # internal damage and rolls a crit determination, while full internals
+    # keep locations alive. Princess keeps full armor — a crippled Princess
+    # triggers Forced Withdrawal and flees the board, ending the game in
+    # ~3 rounds.
+    tasks["roll_log_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir,
+        port=base_port + 30,
+        max_rounds=20,
+        rl_unit=TBT,
+        opponent_unit=TBT,
+        firing_strategy="naive",
+        initial_state={"entities": [
+            {"owner": 0, "armor": {"CT": 0, "RT": 0, "LT": 0,
+                                   "RA": 0, "LA": 0, "RL": 0, "LL": 0}},
+        ]},
+        rng_seed=rng_seed,
+    )
+
+    # 29. melee_trace — single-bot vs Princess, adjacent start, Princess weapons
+    # destroyed so kicking/punching is her only offense. RL stands still and
+    # doesn't fire. Produces physical attacks, kick-table hit locations, and
+    # missed-kick PSRs for roll-log validation.
+    tasks["melee_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir,
+        port=base_port + 29,
+        max_rounds=20,
+        rl_unit=TBT,
+        opponent_unit=TBT,
+        rl_fixed_coords=(8, 8),
+        opponent_fixed_coords=(8, 9),
+        firing_strategy="none",
+        initial_state={"entities": [
+            {"owner": 1, "weapons_destroyed": [0, 1, 2, 3, 4]},
+        ]},
+        rng_seed=rng_seed,
+    )
+
     return tasks
 
 
@@ -842,5 +884,15 @@ def woodland_trebuchet_probes(_all_traces):
 @pytest.fixture(scope="session")
 def woodland_jenner_probes(_all_traces):
     return _get_trace(_all_traces, "woodland_jenner_probes")
+
+
+@pytest.fixture(scope="session")
+def melee_trace(_all_traces):
+    return _get_trace(_all_traces, "melee_trace")
+
+
+@pytest.fixture(scope="session")
+def roll_log_trace(_all_traces):
+    return _get_trace(_all_traces, "roll_log_trace")
 
 

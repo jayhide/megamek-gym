@@ -336,6 +336,29 @@ class TestHitLocation:
             loc = roll_melee_hit_location("punch", "front", FakeRng())
             assert loc == HIT_TABLE_PUNCH_FRONT[roll_val]
 
+    def test_kick_vs_prone_uses_full_body_table(self):
+        """Kick against a prone target resolves on the 2d6 full-body table
+        (Java KickAttackAction.toHit: prone mek height 0 → HIT_NORMAL),
+        not the 1d6 leg table."""
+        from megamek_gym.sim.melee import resolve_physical_attack
+
+        hit_locs = set()
+        for seed in range(40):
+            attacker, target = _adjacent_pair()
+            target.prone = True
+            rng = random.Random(seed)
+            result = resolve_physical_attack(
+                attacker, target,
+                {"attack_type": "kick", "arm_or_leg_idx": 0}, rng,
+                board=_BOARD,
+            )
+            if result["hit"] and result["location"] is not None:
+                hit_locs.add(result["location"])
+        # Full-body table reaches torso/arm locations legs-only never could
+        assert any(
+            loc not in (Location.RL, Location.LL) for loc in hit_locs
+        ), f"kick vs prone only hit {hit_locs} — still using the leg table?"
+
 
 # ---------------------------------------------------------------------------
 # PSR triggers

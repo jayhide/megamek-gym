@@ -309,11 +309,15 @@ class TestFiringRollLogTNs:
 class TestRollLog:
     """Validate that roll_log weapon attack data is present and consistent."""
 
-    def test_roll_log_weapon_attacks(self, damaged_patrol_trace, heated_patrol_trace):
+    def test_roll_log_weapon_attacks(self, damaged_patrol_trace, heated_patrol_trace,
+                                     roll_log_trace):
         """Validate weapon attack roll consistency across multiple traces.
 
         Uses traces with naive firing (weapons actually fire) to ensure
-        roll outcomes (hit/miss) are consistent with to-hit TNs.
+        roll outcomes (hit/miss) are consistent with to-hit TNs. The
+        single-bot roll_log_trace guarantees attacks even at seeds where
+        the dual-bot patrol traces end quietly (crippled units trigger
+        Forced Withdrawal and flee within a few rounds).
         """
         from tests.sim_validation.test_roll_log import validate_roll_log_trace
 
@@ -324,8 +328,9 @@ class TestRollLog:
         for name, trace in [
             ("damaged_patrol", damaged_patrol_trace),
             ("heated_patrol", heated_patrol_trace),
+            ("roll_log", roll_log_trace),
         ]:
-            result = validate_roll_log_trace(trace.steps, trace.entity_owners)
+            result = validate_roll_log_trace(trace.steps, getattr(trace, "entity_owners", None))
             print(f"\n{name}: {result.steps_with_roll_log} steps with roll_log, "
                   f"{result.total_weapon_attacks} attacks, "
                   f"{result.hit_miss_consistent} consistent, "
@@ -341,4 +346,127 @@ class TestRollLog:
         assert not all_inconsistencies, (
             f"{len(all_inconsistencies)} hit/miss inconsistencies:\n"
             + "\n".join(all_inconsistencies[:10])
+        )
+
+    def test_roll_log_hit_locations(self, roll_log_trace, melee_trace):
+        """Exact cross-check of hit location rolls against the sim's tables.
+
+        Every Java hit-location record carries (table, side, roll); the
+        resolved location must exactly match the sim's HIT_TABLE_* lookup.
+        Aggregates roll_log_trace (weapon fire) and melee_trace (kick/punch
+        tables) — a kick lands round 1 in the melee trace, so the combined
+        record count is robust across seeds even when a game ends early.
+        """
+        from tests.sim_validation.test_roll_log import validate_hit_locations_trace
+
+        total = 0
+        all_errors = []
+        for name, trace in [("roll_log", roll_log_trace), ("melee", melee_trace)]:
+            result = validate_hit_locations_trace(trace.steps)
+            print(f"\nHit locations ({name}): {result.total} records validated")
+            total += result.total
+            all_errors.extend(result.errors)
+
+        assert total > 0, (
+            "No hit_locations recorded in any trace — check "
+            "Mek.innerRollHitLocation instrumentation"
+        )
+        assert not all_errors, (
+            f"{len(all_errors)} hit location errors:\n" + "\n".join(all_errors[:10])
+        )
+
+    def test_roll_log_crits(self, roll_log_trace, melee_trace):
+        """Validate crit roll → num_crits mapping.
+
+        roll_log_trace zeroes the RL unit's side armor, so Princess hits
+        deal internal damage and roll crit determinations while full
+        internal structure keeps locations alive. melee_trace contributes
+        consistency-only coverage (kick TACs)."""
+        from tests.sim_validation.test_roll_log import validate_crits_trace
+
+        total = 0
+        all_errors = []
+        seen = set()
+        for name, trace in [("roll_log", roll_log_trace), ("melee", melee_trace)]:
+            result = validate_crits_trace(trace.steps)
+            print(f"\nCrits ({name}): {result.total} records validated")
+            total += result.total
+            seen.update(result.seen)
+            all_errors.extend(result.errors)
+        print(f"Crits applied: {sorted(seen)[:8]}")
+
+        assert total > 0, (
+            "No crits recorded — check TWGameManager.criticalEntity "
+            "instrumentation"
+        )
+        assert not all_errors, (
+            f"{len(all_errors)} crit errors:\n" + "\n".join(all_errors[:10])
+        )
+
+    def test_roll_log_initiative(self, roll_log_trace):
+        """Validate initiative roll pairs (2d6 range, tie-reroll structure)."""
+        from tests.sim_validation.test_roll_log import validate_initiative_trace
+
+        result = validate_initiative_trace(roll_log_trace.steps)
+        print(f"\nInitiative: {result.total} rounds validated")
+
+        assert result.total > 0, (
+            "No initiative records — check TWGameManager.rollInitiative "
+            "instrumentation"
+        )
+        assert not result.errors, (
+            f"{len(result.errors)} initiative errors:\n"
+            + "\n".join(result.errors[:10])
+        )
+
+
+@pytest.mark.stochastic
+class TestPhysicalRollLog:
+    """Validate physical attack roll records on the melee trace.
+
+    The melee trace starts the units adjacent with the Princess opponent's
+    weapons destroyed, so kicking/punching is her only offense.
+    """
+
+    def test_roll_log_physical_attacks(self, melee_trace):
+        from tests.sim_validation.test_roll_log import (
+            validate_hit_locations_trace,
+            validate_physical_attacks_trace,
+            validate_psrs_trace,
+        )
+
+        result = validate_physical_attacks_trace(melee_trace.steps)
+        print(f"\nPhysical attacks: {result.total} records validated; "
+              f"types seen: {sorted(result.seen)}")
+
+        assert result.total > 0, (
+            "No physical attacks recorded — Princess should kick every round "
+            "when adjacent with destroyed weapons"
+        )
+        assert not result.errors, (
+            f"{len(result.errors)} physical attack errors:\n"
+            + "\n".join(result.errors[:10])
+        )
+
+        # Kick/punch 1d6 hit locations land in hit_locations with
+        # table="kick"/"punch" — exact-checked against the sim's tables.
+        hl_result = validate_hit_locations_trace(melee_trace.steps)
+        assert not hl_result.errors, (
+            f"{len(hl_result.errors)} hit location errors in melee trace:\n"
+            + "\n".join(hl_result.errors[:10])
+        )
+
+        # Kick PSRs are guaranteed here: a round-1 kick either hits (target
+        # PSR) or misses (attacker PSR). This is the count-required PSR
+        # coverage; crippled-unit traces can end before PSRs trigger.
+        psr_result = validate_psrs_trace(melee_trace.steps)
+        print(f"PSRs in melee trace: {psr_result.total}; "
+              f"triggers: {sorted(psr_result.seen)}")
+        assert psr_result.total > 0, (
+            "No PSR records — a kick hit forces a target PSR and a kick "
+            "miss forces an attacker PSR, so at least one must appear"
+        )
+        assert not psr_result.errors, (
+            f"{len(psr_result.errors)} PSR errors in melee trace:\n"
+            + "\n".join(psr_result.errors[:10])
         )

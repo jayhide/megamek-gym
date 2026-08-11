@@ -90,7 +90,7 @@ Single source of truth for the Python sim's rules coverage vs Java MegaMek. Scop
 
 | Feature | Status | Validation | Notes |
 |---------|--------|------------|-------|
-| Princess kick / punch | Implemented | `test_melee.py` | Separate phase after firing, before heat. Kick = floor(tonnage/5), punch = ceil(tonnage/10); 1d6 hit location tables (kick→legs, punch→upper body); per-actuator damage affects TN and damage; missed kick = attacker PSR, landed kick = target PSR. `select_best_physical()` ports Princess's decision. |
+| Princess kick / punch | Implemented | `test_melee.py`, `TestPhysicalRollLog` in `test_val_combat.py` | Separate phase after firing, before heat. Kick = floor(tonnage/5), punch = ceil(tonnage/10); 1d6 hit location tables (kick→legs, punch→upper body); kick vs prone target uses the 2d6 full-body table with TAC on 2 (Java `KickAttackAction.toHit()`: prone mek height 0 → HIT_NORMAL — discovered via roll log Phase 2); per-actuator damage affects TN and damage; missed kick = attacker PSR, landed kick = target PSR. `select_best_physical()` ports Princess's decision. Elevation-based table shifts (attacker above standing target → punch table) not modeled. |
 | RL melee action space | Planned | — | RL bot cannot melee; Princess can. Root Future Goal 5. |
 | Charge / DFA | Planned | — | Low priority; part of root Future Goal 5. |
 | Club attacks | Not planned | — | |
@@ -162,12 +162,12 @@ Heat-constrained weapon selection for Princess is tracked under [Combat / Firing
 | Feature | Status | Validation | Notes |
 |---------|--------|------------|-------|
 | Roll log Phase 1: weapon attack rolls | Implemented | `sim_validation/test_roll_log.py`, `TestRollLog` in `test_val_combat.py` | `WeaponHandler`/`MissileWeaponHandler` instrumented; captures TN, 2d6 roll, hit/miss, damage, cluster hits for all weapon types. |
-| Roll log: hit location rolls | Planned | — | Requires instrumenting `Mek.innerRollHitLocation()` or `TWDamageManager`. |
-| Roll log: critical hit rolls | Planned | — | Requires instrumenting `TWGameManager.criticalEntity()`. |
-| Roll log: PSR rolls | Planned | — | Requires instrumenting PSR resolution in `TWGameManager`. |
-| Roll log: heat shutdown/startup/ammo rolls | Planned | — | Requires instrumenting heat resolution. |
-| Roll log: initiative rolls | Planned | — | Requires instrumenting `TWPhasePreparationManager`. |
-| Roll log: physical attack rolls | Planned | — | Requires instrumenting physical attack resolution. |
+| Roll log: hit location rolls | Implemented | `sim_validation/test_roll_log.py`, `TestRollLog` in `test_val_combat.py` | `Mek.innerRollHitLocation()` wrapper records (table, side, roll, location, rear) for every roll — weapon fire, physicals, fall damage. Exact cross-check against sim `HIT_TABLE_*` lookups. Edge rerolls would emit one record per inner roll (RL crews have no Edge). |
+| Roll log: critical hit rolls | Implemented | `sim_validation/test_roll_log.py`, `TestRollLog` in `test_val_combat.py` | `TWGameManager.criticalEntity()` records modified crit roll, num crits, applied slot names; limb/head blow-off marked `<LOC>_blown_off`. Validates roll→count mapping (≤7→0, 8-9→1, 10-11→2, 12→3/blow-off). |
+| Roll log: PSR rolls | Implemented | `sim_validation/test_roll_log.py`, `TestPsrRollLog` in `test_val_psr_falls.py` | `doSkillCheckInPlace`, `doSkillCheckWhileMoving`, `resolvePilotingRolls` record (trigger, TN, roll, passed); auto-fails carry roll=-1; `doEntityFall` attaches post-fall facing. Gravity/skid checks not instrumented (inactive in RL configs). |
+| Roll log: heat shutdown/startup/ammo rolls | Implemented | `sim_validation/test_roll_log.py`, `TestHeatRollLog` in `test_val_heat.py` | `HeatResolver.resolveHeat()` records one entry per Mek per heat phase; TN=-1 marks automatic outcomes. TNs exact-recomputed from the record's heat via the sim formulas. |
+| Roll log: initiative rolls | Implemented | `sim_validation/test_roll_log.py`, `TestRollLog` in `test_val_combat.py` | `TWGameManager.rollInitiative()` records (playerId, roll) pairs after the team loop; tie rerolls append extra pairs. |
+| Roll log: physical attack rolls | Implemented | `sim_validation/test_roll_log.py`, `TestPhysicalRollLog` in `test_val_combat.py` | `resolvePunchAttack`/`resolveKickAttack` record (type, TN, roll, hit, location, damage); misses pair with the missed-kick PSR. `melee_trace` fixture (adjacent start, Princess weapons destroyed) guarantees physicals. |
 | Scripted RNG (dual-engine roll injection) | Implemented | used across `sim_validation/` deterministic tests | `ScriptedRng.java` + `RawReplayRng` consume identical `[maxValue, result]` sequences; maxValue assertion catches misalignment. |
 | Scripted RNG crit-slot alignment | Simplified | — | Python uses `rng.choice(equipment_list)` while Java uses `randomInt(numCritSlots)` over a numbered slot table — maxValue mismatch at the first crit roll. Until Python ports the slot table, scripted sequences must avoid crits or stop before crit resolution. See Planned Improvements. |
 | Per-phase snapshots (`Game.round_log`) | Implemented | `test_phase_snapshots.py` | `post_movement` / `post_firing` / `post_physical` / `post_heat` unit-state snapshots per round. |
@@ -177,11 +177,10 @@ Heat-constrained weapon selection for Princess is tracked under [Combat / Firing
 
 In priority order (sim-scope items; rows above carry per-feature detail):
 
-1. **Roll log Phase 2 instrumentation** — hit location, crit, PSR, heat, initiative, and physical attack rolls (see [Validation Infrastructure](#validation-infrastructure)) to extend exact cross-validation beyond weapon attacks.
-2. **RL firing control** — weapon selection, target choice, torso twist as agent actions (sim subset of root Future Goal 4; `firing_mode="agent_target"` is the first step).
-3. **RL melee action space + charge/DFA** — let the agent kick/punch when adjacent; implement charge and DFA (root Future Goal 5).
-4. **Path-choice action dimension** — expose multiple paths per (hex, facing) so the agent can trade MP/TMM/fall risk (root Future Goal 1).
-5. **Sprint training integration** — mechanics are implemented (`allow_sprint`); enable and evaluate in training (root Future Goal 3).
-6. **Crit-slot table for scripted RNG** — port Java's numbered crit slot table so scripted sequences survive crit resolution.
+1. **RL firing control** — weapon selection, target choice, torso twist as agent actions (sim subset of root Future Goal 4; `firing_mode="agent_target"` is the first step).
+2. **RL melee action space + charge/DFA** — let the agent kick/punch when adjacent; implement charge and DFA (root Future Goal 5).
+3. **Path-choice action dimension** — expose multiple paths per (hex, facing) so the agent can trade MP/TMM/fall risk (root Future Goal 1).
+4. **Sprint training integration** — mechanics are implemented (`allow_sprint`); enable and evaluate in training (root Future Goal 3).
+5. **Crit-slot table for scripted RNG** — port Java's numbered crit slot table so scripted sequences survive crit resolution.
 
 Project-wide RL goals (self-play, deployment variety, CNN architecture work) are tracked in the root `CLAUDE.md` "Future Goals" section.

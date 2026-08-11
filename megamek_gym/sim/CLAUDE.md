@@ -265,17 +265,25 @@ The Java bridge reports actual dice roll outcomes via a `roll_log` field in each
 **Architecture:**
 
 ```
-WeaponHandler.handle()          ──→  RollLog.recordWeaponAttack(...)
-MissileWeaponHandler.handle()   ──→  RollLog.recordWeaponAttack(...)
+WeaponHandler / MissileWeaponHandler       ──→  RollLog.recordWeaponAttack(...)
+Mek.innerRollHitLocation()                 ──→  RollLog.noteHitLocationRoll() + completeHitLocation()
+TWGameManager.criticalEntity()             ──→  RollLog.recordCrit(...)
+TWGameManager.doSkillCheckInPlace() /
+  doSkillCheckWhileMoving() /
+  resolvePilotingRolls()                   ──→  RollLog.recordPsr(...)
+TWGameManager.doEntityFall()               ──→  RollLog.attachFallFacing(...)
+HeatResolver.resolveHeat()                 ──→  RollLog.recordHeatCheck(...)
+TWGameManager.rollInitiative()             ──→  RollLog.recordInitiative(...)
+TWGameManager.resolvePunch/KickAttack()    ──→  RollLog.recordPhysicalAttack(...)
   ↓
 ObservationBuilder.writeRollLog()  ──→  serialize to JSON + clear
   ↓
 Python observation["roll_log"]  ──→  validate / replay
 ```
 
-- **`RollLog.java`** (`../megamek/src/megamek/client/bot/rl/`): Static collector enabled per-game by `RLGameRunner`. Records structured outcomes from weapon resolution. Thread-safe (volatile flag, synchronized lists). Cleared after each observation serialization.
+- **`RollLog.java`** (`../megamek/src/megamek/client/bot/rl/`): Static collector enabled per-game by `RLGameRunner`. Records structured outcomes from server-side resolution. Thread-safe (volatile flag, synchronized lists). Cleared after each observation serialization.
 - **`ObservationBuilder.writeRollLog()`**: Serializes all recorded outcomes into the observation JSON, then clears the log.
-- **`WeaponHandler.java`** + **`MissileWeaponHandler.java`**: Instrumented to call `RollLog.recordWeaponAttack()` after hit/miss determination. Captures attacker/target IDs, weapon name/index, to-hit TN, actual 2d6 roll, hit/miss, damage per hit, and cluster hits.
+- Hit locations use a two-step stash: `noteHitLocationRoll(roll)` right after each die roll inside `innerRollHitLocationImpl`, consumed by `completeHitLocation()` in the wrapper (single-threaded server resolution). Covers weapon fire, physical attacks, and fall damage uniformly. Quad/Tripod overrides bypass the wrapper (RL units are all bipeds); aimed shots record roll=-1.
 
 **JSON format** (in each observation):
 ```json
@@ -289,16 +297,38 @@ Python observation["roll_log"]  ──→  validate / replay
         "damage_per_hit": 5, "cluster_roll": -1, "cluster_hits": -1
       }
     ],
-    "hit_locations": [],
-    "psrs": [],
-    "heat_checks": [],
-    "physical_attacks": [],
-    "initiative": null
+    "hit_locations": [
+      {"entity_id": 1, "table": "normal", "side": "front",
+       "roll": 7, "location": "CT", "rear": false}
+    ],
+    "crits": [
+      {"entity_id": 1, "location": "LA", "roll": 9,
+       "num_crits": 1, "crits_applied": ["Medium Laser"]}
+    ],
+    "psrs": [
+      {"entity_id": 1, "trigger": "missed a kick", "target_number": 5,
+       "roll": 4, "passed": false, "fall_facing": 2}
+    ],
+    "heat_checks": [
+      {"entity_id": 1, "heat": 18, "shutdown_tn": 6, "shutdown_roll": 9,
+       "shutdown": false, "ammo_explosion_tn": -1, "ammo_explosion_roll": -1,
+       "ammo_exploded": false, "startup_tn": -1, "startup_roll": -1,
+       "started_up": false}
+    ],
+    "physical_attacks": [
+      {"attacker_id": 2, "target_id": 1, "attack_type": "kick_left",
+       "to_hit_tn": 3, "to_hit_roll": 8, "hit": true,
+       "hit_location": "LL", "damage": 10}
+    ],
+    "initiative": {"rolls": [{"player_id": 0, "roll": 5},
+                             {"player_id": 1, "roll": 6}]}
   }
 }
 ```
 
-Per-phase roll-log coverage status (Phase 1 implemented, Phase 2+ planned with Java instrumentation points) is tracked in [docs/sim-status.md](../../docs/sim-status.md#validation-infrastructure).
+Semantics worth knowing: `hit_locations.table` is `"normal"`/`"partial_cover"` (2d6) or `"punch"`/`"kick"` (1d6) — kicks against prone targets legitimately produce `table="normal"`. `crits` marks limb/head blow-off (roll 12) as a single `"<LOC>_blown_off"` entry with `num_crits=0`; `crits_applied` can be shorter than `num_crits` when hittable slots run out. `psrs.roll=-1` is an auto-fail (destroyed gyro); `fall_facing` is attached by `doEntityFall` (−1 if the failure caused no fall). `heat_checks` TN=-1 marks automatic outcomes (startup below heat 14, shutdown at 30+/KO pilot). `initiative` tie rerolls append extra (player, roll) pairs. Correlation between `weapon_attacks`/`physical_attacks` and their `hit_locations`/`crits` is by within-step record ordering.
+
+Per-phase roll-log coverage status (all six roll types implemented) is tracked in [docs/sim-status.md](../../docs/sim-status.md#validation-infrastructure). Phase 2 validators live in `tests/sim_validation/test_roll_log.py` (`validate_hit_locations_trace`, `validate_crits_trace`, `validate_psrs_trace`, `validate_heat_checks_trace`, `validate_initiative_trace`, `validate_physical_attacks_trace`); hit-location records are exact-checked against the sim's `HIT_TABLE_*` lookups and heat TNs are exact-recomputed from the record's own heat value.
 
 **Python-side utilities:**
 - **`ReplayRng`** (`megamek_gym/sim/replay_rng.py`): Mock RNG that replays final dice values (1-6 for d6) via `randint()` and `choice()`. Used to feed specific roll outcomes through the sim.
@@ -321,7 +351,12 @@ for step in trace.steps:
         ...
 ```
 
-**Important:** The `roll_log` only contains data when weapons actually fire. Traces using `firing_strategy="none"` (the dual_collector default) will have empty `weapon_attacks` arrays. Use traces with `firing_strategy="naive"` (e.g., `damaged_patrol_trace`, `heated_patrol_trace`) to get weapon attack data.
+**Important:** The `roll_log` only contains data when the corresponding events occur. Traces using `firing_strategy="none"` (the dual_collector default) will have empty `weapon_attacks` arrays. Fixture guidance per roll type:
+- **Weapon attacks / hit locations / crits**: `roll_log_trace` (single-bot vs Princess, naive firing, zero torso/arm armor with full internals) — Princess reliably closes to weapon range at any seed, unlike scripted dual-bot patrols which can end quietly. Dual traces like `damaged_patrol_trace` also work at seeds where shots land.
+- **Physical attacks (+ missed-kick PSRs, kick/punch hit locations)**: `melee_trace` — adjacent start, Princess's weapons destroyed via `inject_state`, so kicking is her only offense.
+- **Heat checks**: `shutdown_patrol_trace` (heat 35 → guaranteed round-1 shutdown check); `heated_patrol_trace` only produces checks when weapons fire.
+- **PSR auto-fails + fall facing**: `gyro_destroyed_trace`. Rolled PSRs: `shutdown_patrol_trace` (reactor shutdown +3), `melee_trace` (missed kicks).
+- **Initiative**: any trace (recorded every round).
 
 ### Scripted RNG (deterministic cross-validation)
 

@@ -197,3 +197,63 @@ class TestPSRFallsRollLog:
             f"{len(result.unexplained_falls)} unexplained falls.\n"
             + "\n".join(result.unexplained_falls[:10])
         )
+
+
+@pytest.mark.stochastic
+class TestPsrRollLog:
+    """Validate roll_log psrs records: roll vs TN vs passed consistency,
+    auto-fail sentinels, and fall-facing attachment."""
+
+    def test_psr_roll_log_gyro(self, gyro_destroyed_trace):
+        """Destroyed gyro makes the base PSR an auto-fail: records carry
+        roll=-1, passed=False, and a fall facing once the entity drops.
+
+        Consistency-only on the record count: the gyro trace's crippled
+        units can trigger Forced Withdrawal and end the game before any
+        PSR trigger fires (a guaranteed PSR count is asserted on
+        melee_trace in TestPhysicalRollLog instead)."""
+        from tests.sim_validation.reconstruct import extract_roll_log
+        from tests.sim_validation.test_roll_log import validate_psrs_trace
+
+        result = validate_psrs_trace(gyro_destroyed_trace.steps)
+        print(f"\nPSRs (gyro trace): {result.total} records; "
+              f"triggers: {sorted(result.seen)}")
+
+        assert not result.errors, (
+            f"{len(result.errors)} PSR errors:\n" + "\n".join(result.errors[:10])
+        )
+
+        # Any PSR a gyro-destroyed unit does record must be an auto-fail
+        # (roll=-1) when its trigger mentions the gyro.
+        for step in gyro_destroyed_trace.steps:
+            roll_log = extract_roll_log(step.raw_obs)
+            if roll_log is None:
+                continue
+            for psr in roll_log.get("psrs", []):
+                if "gyro" in psr["trigger"].lower() and "destroyed" in psr["trigger"].lower():
+                    assert psr["roll"] == -1 and not psr["passed"], (
+                        f"Destroyed-gyro PSR should auto-fail: {psr}"
+                    )
+
+    def test_psr_roll_log_consistency(self, shutdown_patrol_trace, damaged_patrol_trace):
+        """Consistency-only pass over traces that can produce rolled PSRs
+        (reactor shutdown +3, 20+ damage) without guaranteeing a count."""
+        from tests.sim_validation.test_roll_log import validate_psrs_trace
+
+        all_errors = []
+        total = 0
+        triggers = set()
+        for name, trace in [
+            ("shutdown_patrol", shutdown_patrol_trace),
+            ("damaged_patrol", damaged_patrol_trace),
+        ]:
+            result = validate_psrs_trace(trace.steps)
+            print(f"\nPSRs ({name}): {result.total} records; "
+                  f"triggers: {sorted(result.seen)}")
+            total += result.total
+            triggers.update(result.seen)
+            all_errors.extend(result.errors)
+
+        assert not all_errors, (
+            f"{len(all_errors)} PSR errors:\n" + "\n".join(all_errors[:10])
+        )
