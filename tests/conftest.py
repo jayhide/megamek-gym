@@ -128,6 +128,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     from tests.sim_validation.collector import collect_game_trace, random_action_fn
     from tests.sim_validation.dual_collector import (
         collect_dual_game_trace as _collect_dual,
+        collect_position_probes as _collect_probes,
         FIRING_WAYPOINTS_A, FIRING_WAYPOINTS_B,
         DOWNTOWN_JUMP_WAYPOINTS_A, DOWNTOWN_JUMP_WAYPOINTS_B,
     )
@@ -358,21 +359,24 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         board=BF2_BOARD,
     )
 
-    # --- Downtown (City) board traces ---
+    # --- Downtown (City) board position probes ---
 
     # Downtown deploy coords: (14,1) is a building hex, so use clear hexes.
     # North: (13,1), South: (1,15) — both clear terrain on Downtown board.
     DT_NORTH = (13, 1)
     DT_SOUTH = (1, 15)
 
-    # 18. downtown_walk_trace — Trebuchet on downtown (50t > CF=40, can't enter buildings)
-    tasks["downtown_walk_trace"] = lambda: _validated(
-        downtown_board, TBT, TBT,
+    downtown_positions = _all_board_positions(downtown_board)
+
+    # 18. downtown_trebuchet_probes — all hexes, Trebuchet (50t, can't enter buildings)
+    tasks["downtown_trebuchet_probes"] = lambda: _collect_probes(
         megamek_dir=megamek_dir, port=base_port + 18,
-        max_rounds=15, movement_mode="walk",
+        rl_unit=TBT, opponent_unit=TBT,
         board=DOWNTOWN_BOARD,
         rl_fixed_coords=DT_NORTH,
         opponent_fixed_coords=DT_SOUTH,
+        positions=downtown_positions,
+        rng_seed=rng_seed,
     )
 
     # 19. downtown_damaged_trace — Trebuchet with reduced armor + naive firing on downtown
@@ -396,20 +400,108 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         ]},
     )
 
-    # 20. downtown_building_trace — Jenner (35t < CF=40) can enter buildings, with jumps
-    # Scripted waypoints through Heavy building clusters for deterministic coverage.
-    tasks["downtown_building_trace"] = lambda: _validated(
-        downtown_board, JR7D, JR7D,
+    # 20. downtown_jenner_probes — all hexes, Jenner (35t, can enter short buildings)
+    tasks["downtown_jenner_probes"] = lambda: _collect_probes(
         megamek_dir=megamek_dir, port=base_port + 20,
-        max_rounds=15, movement_mode="jump",
+        rl_unit=JR7D, opponent_unit=JR7D,
         board=DOWNTOWN_BOARD,
         rl_fixed_coords=DT_NORTH,
         opponent_fixed_coords=DT_SOUTH,
-        rl_unit=JR7D,
-        opponent_unit=JR7D,
-        firing_strategy="none",
-        waypoints_a=DOWNTOWN_JUMP_WAYPOINTS_A,
-        waypoints_b=DOWNTOWN_JUMP_WAYPOINTS_B,
+        positions=downtown_positions,
+        rng_seed=rng_seed,
+    )
+
+    # --- Programmatic position probes (all hexes on board) ---
+
+    LCT = "Locust LCT-1V"
+
+    # Deploy coords per board (all verified clear terrain at elev=0)
+    BF2_NORTH = (0, 0)
+    BF2_SOUTH = (15, 16)
+    MTN_NORTH = (0, 0)
+    MTN_SOUTH = (15, 16)
+    WL_NORTH = (14, 1)
+    WL_SOUTH = (1, 15)
+
+    bf2_positions = _all_board_positions(bf2_board)
+    mountain_positions = _all_board_positions(mountain_board)
+    woodland_positions = _all_board_positions(woodland_board)
+
+    # 22. bf2_trebuchet_probes — Trebuchet (50t) on BattleForce 2 (bridge blocked)
+    tasks["bf2_trebuchet_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 22,
+        rl_unit=TBT, opponent_unit=TBT,
+        board=BF2_BOARD,
+        rl_fixed_coords=BF2_NORTH,
+        opponent_fixed_coords=BF2_SOUTH,
+        positions=bf2_positions,
+        rng_seed=rng_seed,
+    )
+
+    # 23. bf2_jenner_probes — Jenner (35t, jump) on BattleForce 2 (bridge allowed)
+    tasks["bf2_jenner_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 23,
+        rl_unit=JR7D, opponent_unit=JR7D,
+        board=BF2_BOARD,
+        rl_fixed_coords=BF2_NORTH,
+        opponent_fixed_coords=BF2_SOUTH,
+        positions=bf2_positions,
+        rng_seed=rng_seed,
+    )
+
+    # 24. bf2_locust_probes — Locust (20t, walk 8/run 12) on BattleForce 2 (bridge allowed)
+    tasks["bf2_locust_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 24,
+        rl_unit=LCT, opponent_unit=LCT,
+        board=BF2_BOARD,
+        rl_fixed_coords=BF2_NORTH,
+        opponent_fixed_coords=BF2_SOUTH,
+        positions=bf2_positions,
+        rng_seed=rng_seed,
+    )
+
+    # 25. mountain_trebuchet_probes — Trebuchet on Desert Mountain 2 (cliffs, rough)
+    tasks["mountain_trebuchet_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 25,
+        rl_unit=TBT, opponent_unit=TBT,
+        board=MOUNTAIN_BOARD,
+        rl_fixed_coords=MTN_NORTH,
+        opponent_fixed_coords=MTN_SOUTH,
+        positions=mountain_positions,
+        rng_seed=rng_seed,
+    )
+
+    # 26. mountain_jenner_probes — Jenner on Desert Mountain 2 (jump over cliffs)
+    tasks["mountain_jenner_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 26,
+        rl_unit=JR7D, opponent_unit=JR7D,
+        board=MOUNTAIN_BOARD,
+        rl_fixed_coords=MTN_NORTH,
+        opponent_fixed_coords=MTN_SOUTH,
+        positions=mountain_positions,
+        rng_seed=rng_seed,
+    )
+
+    # 27. woodland_trebuchet_probes — Trebuchet on Woodland (woods, mild elevation)
+    tasks["woodland_trebuchet_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 27,
+        rl_unit=TBT, opponent_unit=TBT,
+        board="Map Set 6/16x17 Woodland",
+        rl_fixed_coords=WL_NORTH,
+        opponent_fixed_coords=WL_SOUTH,
+        positions=woodland_positions,
+        rng_seed=rng_seed,
+    )
+
+    # 28. woodland_jenner_probes — Jenner on Woodland (jump ignores terrain cost)
+    tasks["woodland_jenner_probes"] = lambda: _collect_probes(
+        megamek_dir=megamek_dir, port=base_port + 28,
+        rl_unit=JR7D, opponent_unit=JR7D,
+        board="Map Set 6/16x17 Woodland",
+        rl_fixed_coords=WL_NORTH,
+        opponent_fixed_coords=WL_SOUTH,
+        positions=woodland_positions,
+        rng_seed=rng_seed,
     )
 
     return tasks
@@ -418,6 +510,71 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _all_board_positions(board, facing=3):
+    """Generate probe positions for every hex on the board."""
+    return [
+        {"x": x, "y": y, "facing": facing, "desc": f"({x},{y})"}
+        for y in range(board.height)
+        for x in range(board.width)
+    ]
+
+
+def validate_position_probes(probes, board, rl_template, opponent_template,
+                             terrain_filter=None):
+    """Validate legal moves at probed positions against Java.
+
+    Args:
+        probes: PositionProbeResult from collect_position_probes().
+        board: Board object for sim move enumeration.
+        rl_template: RL unit template name (e.g. "Trebuchet TBT-5S").
+        opponent_template: Opponent unit template name.
+        terrain_filter: Optional callable(probe, board) -> bool. If provided,
+            only probes where terrain_filter returns True are validated.
+
+    Returns:
+        (validated, failures, diagnostics) tuple.
+    """
+    from tests.sim_validation.test_legal_moves import (
+        validate_legal_moves, format_mismatch_diagnostic,
+    )
+
+    rl_owner = probes.rl_owner_id
+    failures = []
+    diagnostics = []
+    validated = 0
+
+    for probe in probes.probes:
+        if terrain_filter is not None and not terrain_filter(probe, board):
+            continue
+
+        obs = probe.raw_obs
+        if obs.get("terminated") or obs.get("truncated"):
+            continue
+        if not obs.get("legal_moves"):
+            continue
+
+        result = validate_legal_moves(
+            obs, rl_owner, step_idx=0,
+            board=board,
+            rl_template=rl_template,
+            opponent_template=opponent_template,
+        )
+        if result.skipped_partial_move:
+            continue
+        validated += 1
+
+        if not result.tier2_passed:
+            failures.append(
+                f"({probe.x},{probe.y},f={probe.facing}) [{probe.desc}]: "
+                f"{len(result.java_only_hexes)} missing destinations"
+            )
+            diag = format_mismatch_diagnostic(result, obs, board)
+            if diag and len(diagnostics) < 3:
+                diagnostics.append(diag)
+
+    return validated, failures, diagnostics
+
 
 def _worker_base_port(config):
     """Compute a per-xdist-worker base port to avoid port collisions.
@@ -638,8 +795,8 @@ def bf2_walk_trace(_all_traces):
 
 
 @pytest.fixture(scope="session")
-def downtown_walk_trace(_all_traces):
-    return _get_trace(_all_traces, "downtown_walk_trace")
+def downtown_trebuchet_probes(_all_traces):
+    return _get_trace(_all_traces, "downtown_trebuchet_probes")
 
 
 @pytest.fixture(scope="session")
@@ -648,7 +805,42 @@ def downtown_damaged_trace(_all_traces):
 
 
 @pytest.fixture(scope="session")
-def downtown_building_trace(_all_traces):
-    return _get_trace(_all_traces, "downtown_building_trace")
+def downtown_jenner_probes(_all_traces):
+    return _get_trace(_all_traces, "downtown_jenner_probes")
+
+
+@pytest.fixture(scope="session")
+def bf2_trebuchet_probes(_all_traces):
+    return _get_trace(_all_traces, "bf2_trebuchet_probes")
+
+
+@pytest.fixture(scope="session")
+def bf2_jenner_probes(_all_traces):
+    return _get_trace(_all_traces, "bf2_jenner_probes")
+
+
+@pytest.fixture(scope="session")
+def bf2_locust_probes(_all_traces):
+    return _get_trace(_all_traces, "bf2_locust_probes")
+
+
+@pytest.fixture(scope="session")
+def mountain_trebuchet_probes(_all_traces):
+    return _get_trace(_all_traces, "mountain_trebuchet_probes")
+
+
+@pytest.fixture(scope="session")
+def mountain_jenner_probes(_all_traces):
+    return _get_trace(_all_traces, "mountain_jenner_probes")
+
+
+@pytest.fixture(scope="session")
+def woodland_trebuchet_probes(_all_traces):
+    return _get_trace(_all_traces, "woodland_trebuchet_probes")
+
+
+@pytest.fixture(scope="session")
+def woodland_jenner_probes(_all_traces):
+    return _get_trace(_all_traces, "woodland_jenner_probes")
 
 

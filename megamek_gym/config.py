@@ -24,8 +24,8 @@ class MegaMekConfig:
 
     backend: str = "sim"              # "java" or "sim"
     megamek_dir: str = "../megamek"
-    rl_unit: str = "Commando COM-2D"
-    opponent_unit: str | list[str] = "Commando COM-2D"
+    rl_unit: str = "Trebuchet TBT-5S"
+    opponent_unit: str | list[str] = "Trebuchet TBT-5S"
     num_opponents: int = 1
     board: str = "Map Set 6/16x17 BattleForce 2"
     board_width: int | None = None
@@ -142,6 +142,7 @@ class MegaMekConfig:
             raise ValueError("backend='sim' requires action_space_type='hierarchical'")
         if self.backend == "sim":
             from megamek_gym.sim.board import SUPPORTED_BOARDS
+            from megamek_gym.sim.unit import SUPPORTED_UNITS
             if self.board not in SUPPORTED_BOARDS:
                 warnings.warn(
                     f"Board {self.board!r} is not in SUPPORTED_BOARDS; "
@@ -150,6 +151,23 @@ class MegaMekConfig:
                     UserWarning,
                     stacklevel=2,
                 )
+            if self.rl_unit not in SUPPORTED_UNITS:
+                warnings.warn(
+                    f"rl_unit {self.rl_unit!r} is not in SUPPORTED_UNITS; "
+                    f"sim backend will fail with KeyError. "
+                    f"Supported: {sorted(SUPPORTED_UNITS)}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            for opp in self.opponent_unit:
+                if opp not in SUPPORTED_UNITS:
+                    warnings.warn(
+                        f"opponent_unit {opp!r} is not in SUPPORTED_UNITS; "
+                        f"sim backend will fail with KeyError. "
+                        f"Supported: {sorted(SUPPORTED_UNITS)}",
+                        UserWarning,
+                        stacklevel=2,
+                    )
         if self.use_cnn and self.action_space_type != "hierarchical":
             raise ValueError("use_cnn=True requires action_space_type='hierarchical'")
         if self.action_space_type == "flat":

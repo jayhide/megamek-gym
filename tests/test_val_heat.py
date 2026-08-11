@@ -1,10 +1,12 @@
 """Heat, shutdown, and ammo explosion cross-validation tests.
 
-Validation tests are deselected by default; run with:
+Stochastic tests are deselected by default; run with:
 
-    poetry run pytest -m validation --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek --sweep 10
 
-TestAmmoExplosionTN is a unit test (no Java needed) and runs without -m validation.
+TestShutdownConsistency uses a deterministic trace (validation marker).
+TestAmmoExplosionTN is a unit test (no Java needed) and runs without any marker.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestHeat:
     """Heat rule validation on stochastic java_trace.
 
@@ -37,7 +39,7 @@ class TestHeat:
                   "for more combat activity")
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestHeatInjected:
     """Validate heat mechanics with deterministic inject_state.
 
@@ -91,7 +93,7 @@ class TestHeatInjected:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestHeatGeneration:
     """Cross-validate heat arithmetic against Java MegaMek.
 
@@ -190,7 +192,7 @@ class TestShutdownConsistency:
             print("  NOTE: No shutdown observed (probabilistic -- 27.8% chance)")
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestPrincessHeat:
     """Cross-validate Princess heat management for jump-capable mechs."""
 
@@ -219,7 +221,7 @@ class TestPrincessHeat:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestWeaponHeatVsRollLog:
     """Cross-validate firing_report.weapons_fired_heat against roll_log heat sum.
 

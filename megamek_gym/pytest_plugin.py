@@ -33,13 +33,17 @@ def pytest_configure(config):
         "markers",
         "validation: sim-vs-Java cross-validation requiring a live JVM",
     )
-    # Disable xdist for integration/validation — both self-parallelize
+    config.addinivalue_line(
+        "markers",
+        "stochastic: non-deterministic tests with combat RNG (run with -m stochastic)",
+    )
+    # Disable xdist for integration/validation/stochastic — all self-parallelize
     # via ThreadPoolExecutor and must not be distributed across workers.
     try:
         markexpr = config.getoption("markexpr", default="")
     except (ValueError, AttributeError):
         markexpr = ""
-    if "validation" in markexpr or "integration" in markexpr:
+    if "validation" in markexpr or "integration" in markexpr or "stochastic" in markexpr:
         config.option.numprocesses = 0
 
 
@@ -62,6 +66,8 @@ def pytest_collection_modifyitems(config, items):
         exclude_markers.add("integration")
     if "validation" not in markexpr:
         exclude_markers.add("validation")
+    if "stochastic" not in markexpr:
+        exclude_markers.add("stochastic")
 
     if not exclude_markers:
         return

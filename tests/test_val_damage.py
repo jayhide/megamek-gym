@@ -1,8 +1,9 @@
 """Damage and critical hit cross-validation tests.
 
-Deselected by default; run with:
+Stochastic tests — deselected by default; run with:
 
-    poetry run pytest -m validation --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek --sweep 10
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestDamage:
     """Damage rule validation on stochastic java_trace.
 
@@ -40,7 +41,7 @@ class TestDamage:
                   "for more combat activity")
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestDamageInjected:
     """Validate damage mechanics with deterministic inject_state.
 
@@ -103,7 +104,7 @@ class TestDamageInjected:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestDamageVsRollLog:
     """Cross-reference roll_log weapon damage with observed armor deltas.
 
@@ -134,7 +135,7 @@ class TestDamageVsRollLog:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestCrits:
     """Crit rule validation on stochastic java_trace.
 
@@ -186,7 +187,7 @@ class TestCrits:
                   "--max-rounds 20 for more internal damage")
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestCritsInjected:
     """Validate crit mechanics with deterministic inject_state.
 

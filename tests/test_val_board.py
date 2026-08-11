@@ -22,7 +22,7 @@ BOARD_TRACES = {
     "Map Set 6/16x17 Woodland": "java_trace",
     "Map Set 3/16x17 Desert Mountain 2": "mountain_walk_patrol_trace",
     "Map Set 6/16x17 BattleForce 2": "bf2_walk_trace",
-    "Map Set 6/16x17 City (Downtown)": "downtown_walk_trace",
+    "Map Set 6/16x17 City (Downtown)": "downtown_trebuchet_probes",
 }
 
 # Every trace must reference a supported board.
@@ -45,7 +45,7 @@ class TestBoard:
         java_trace,
         mountain_walk_patrol_trace,
         bf2_walk_trace,
-        downtown_walk_trace,
+        downtown_trebuchet_probes,
     ):
         from tests.conftest import load_board_for_trace
         from tests.sim_validation.test_board import validate_board
@@ -54,11 +54,15 @@ class TestBoard:
             "java_trace": java_trace,
             "mountain_walk_patrol_trace": mountain_walk_patrol_trace,
             "bf2_walk_trace": bf2_walk_trace,
-            "downtown_walk_trace": downtown_walk_trace,
+            "downtown_trebuchet_probes": downtown_trebuchet_probes,
         }
-        trace = traces[BOARD_TRACES[board_name]]
-        board = load_board_for_trace(trace, megamek_dir)
-        first_obs = trace.steps[0].raw_obs
+        trace_or_probes = traces[BOARD_TRACES[board_name]]
+        board = load_board_for_trace(trace_or_probes, megamek_dir)
+        # Support both DualGameTrace (has .steps) and PositionProbeResult (has .probes)
+        if hasattr(trace_or_probes, "steps"):
+            first_obs = trace_or_probes.steps[0].raw_obs
+        else:
+            first_obs = trace_or_probes.probes[0].raw_obs
 
         result = validate_board(first_obs, board=board)
 

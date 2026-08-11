@@ -95,7 +95,8 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                                          max_twist=0):
             return None
     else:
-        if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing):
+        if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing,
+                                         max_twist=attacker.template.max_torso_twist):
             return None
 
     # Base to-hit
@@ -165,6 +166,10 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if getattr(target, 'immobile', False) or target.shutdown:
         tn -= 4
 
+    # Low profile quirk: +1 to-hit for attackers (target is harder to hit)
+    if target.template.low_profile:
+        tn += 1
+
     # Arm actuator damage modifier
     tn += attacker.arm_actuator_modifier(weapon.location)
 
@@ -221,13 +226,14 @@ def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int],
                      board: Board) -> int:
     """Find the best torso twist facing to maximize weapons in arc.
 
-    Returns the twist offset (-1, 0, or +1).
+    Returns the twist offset (within ±max_torso_twist).
     """
     bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
     best_twist = 0
     best_count = 0
+    max_tw = attacker.template.max_torso_twist
 
-    for twist in (-1, 0, 1):
+    for twist in range(-max_tw, max_tw + 1):
         twisted_facing = (attacker.facing + twist) % 6
         count = 0
         for wi in weapon_indices:

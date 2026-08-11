@@ -115,6 +115,12 @@ class UnitTemplate(NamedTuple):
     dhs_slots: int = 1
     # Jump jet crit slots per location (from MTF data)
     jump_jet_locations: dict[Location, int] = {}
+    # Quirk names present on this unit (for SUPPORTED_QUIRKS derivation)
+    quirks: tuple[str, ...] = ()
+    # Max torso twist in hex-sides (1=standard, 2=ext_twist quirk)
+    max_torso_twist: int = 1
+    # Low profile quirk: +1 attacker to-hit TN (harder to hit)
+    low_profile: bool = False
 
 
 # Trebuchet TBT-5S template
@@ -319,13 +325,75 @@ JR7_D = UnitTemplate(
     jump_jet_locations={Location.LT: 2, Location.RT: 2, Location.CT: 1},
 )
 
+# UrbanMech UM-R60 template
+# 30-ton IS light mech, extremely slow urban garrison ambusher
+# Quirks: ext_twist (±2 torso twist), low_profile (+1 attacker TN), no_arms
+UM_R60 = UnitTemplate(
+    name="UrbanMech UM-R60",
+    chassis="UrbanMech",
+    model="UM-R60",
+    tonnage=30,
+    walk_mp=2,
+    run_mp=3,
+    jump_mp=2,
+    heat_sinks=11,
+    gunnery=4,
+    piloting=5,
+    armor={
+        #                  front, rear, internal
+        Location.HD: (9, 0, 3),
+        Location.CT: (11, 8, 10),
+        Location.RT: (8, 4, 7),
+        Location.LT: (8, 4, 7),
+        Location.RA: (10, 0, 5),
+        Location.LA: (10, 0, 5),
+        Location.RL: (12, 0, 7),
+        Location.LL: (12, 0, 7),
+    },
+    weapons=[
+        WeaponData("AC/10", Location.RA, 10, 3, 0, 5, 10, 15, False, 0, slots=7),
+        WeaponData("Small Laser", Location.LA, 3, 1, 0, 1, 2, 3, False, 0),
+    ],
+    ammo=[
+        AmmoBin("AC/10", Location.RT, 10),
+    ],
+    has_lower_arm=(False, False),  # no_arms quirk
+    has_hand=(False, False),
+    leg_heat_sinks=4,
+    heat_sink_slots={Location.LT: 2, Location.RT: 2, Location.RL: 2, Location.LL: 2},
+    jump_jet_locations={Location.CT: 2},
+    quirks=("ext_twist", "low_profile", "no_arms"),
+    max_torso_twist=2,
+    low_profile=True,
+)
+
 UNIT_TEMPLATES = {
     "Trebuchet TBT-5S": TBT_5S,
     "Preta C-PRT-O Invictus": PRETA_INVICTUS,
     "Hunchback HBK-4G": HBK_4G,
     "Locust LCT-1V": LCT_1V,
     "Jenner JR7-D": JR7_D,
+    "UrbanMech UM-R60": UM_R60,
 }
+
+# Canonical set of units the sim supports.
+SUPPORTED_UNITS: frozenset[str] = frozenset(UNIT_TEMPLATES)
+
+# Component types present across all supported units. The sim has specific
+# code paths for these (cluster handling, variable damage, AMS, crit slots).
+# A unit with an unlisted type will silently malfunction.
+SUPPORTED_WEAPON_TYPES: frozenset[str] = frozenset(
+    w.name for t in UNIT_TEMPLATES.values() for w in t.weapons
+)
+SUPPORTED_AMMO_TYPES: frozenset[str] = frozenset(
+    a.weapon_name for t in UNIT_TEMPLATES.values() for a in t.ammo
+)
+SUPPORTED_EQUIPMENT_TYPES: frozenset[str] = frozenset(
+    e.name for t in UNIT_TEMPLATES.values() for e in t.equipment
+)
+SUPPORTED_QUIRKS: frozenset[str] = frozenset(
+    q for t in UNIT_TEMPLATES.values() for q in t.quirks
+)
 
 
 # Cluster hit table (2d6 roll → hits for given rack size)

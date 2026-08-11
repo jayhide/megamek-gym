@@ -3,6 +3,10 @@
 Validates legal moves, firing, and LOS on City (Downtown) — the only
 supported board with buildings (light/medium/heavy/hardened).
 
+Position-based tests probe every hex on the board via inject_state,
+comparing Java vs sim legal moves. No game advancement, no PSR risk —
+fully deterministic.
+
 Deselected by default; run with:
 
     poetry run pytest -m validation --megamek-dir ../megamek -k downtown
@@ -14,72 +18,33 @@ import pytest
 
 
 @pytest.mark.validation
-class TestDowntownLegalMoves:
-    """Legal move cross-validation on City (Downtown) board with buildings."""
+class TestDowntownTrebuchetPositions:
+    """Legal move validation at all Downtown hexes with Trebuchet (50t).
 
-    def test_downtown_walk(self, downtown_walk_trace, megamek_dir):
-        """Validates legal moves around buildings with a Trebuchet (50t).
+    The Trebuchet cannot enter any downtown buildings (50t > max CF=40).
+    Building hexes are still probed (inject_state places the mech on
+    the roof) but legal moves from those positions will be limited.
+    """
 
-        The Trebuchet cannot enter any downtown buildings (50t > max CF=40),
-        so this test covers movement *around* buildings, not *through* them.
-        See TestDowntownBuildingMoves for building entry/exit validation.
-        """
-        from tests.conftest import load_board_for_trace
-        from tests.sim_validation.test_legal_moves import (
-            validate_legal_moves, format_mismatch_diagnostic,
+    def test_all_positions(self, downtown_trebuchet_probes, megamek_dir):
+        from tests.conftest import load_board_for_trace, validate_position_probes
+
+        probes = downtown_trebuchet_probes
+        board = load_board_for_trace(probes, megamek_dir)
+        validated, failures, diagnostics = validate_position_probes(
+            probes, board, "Trebuchet TBT-5S", "Trebuchet TBT-5S",
         )
 
-        trace = downtown_walk_trace
-        board = load_board_for_trace(trace, megamek_dir)
-        failures = []
-        diagnostics = []
-        validated = 0
-        building_steps = 0
-
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
-
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
-
-            result = validate_legal_moves(obs, owner, step.step_idx,
-                                          board=board)
-            if result.skipped_partial_move:
-                continue
-            validated += 1
-
-            # Track steps where the unit is adjacent to or inside a building
-            ux, uy = result.unit_pos[0], result.unit_pos[1]
-            if board.has_building(ux, uy):
-                building_steps += 1
-
-            if not result.tier2_passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({result.unit_pos[0]},{result.unit_pos[1]},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} missing destination hexes"
-                )
-                diag = format_mismatch_diagnostic(result, obs, board)
-                if diag and len(diagnostics) < 3:
-                    diagnostics.append(diag)
-
-        print(f"\nDowntown walk: {validated} steps validated, "
-              f"{building_steps} in building hexes")
-        assert validated > 0, "No movement steps validated"
+        print(f"\nDowntown Trebuchet: {validated}/{len(probes.probes)} positions validated")
+        assert validated > 0, "No positions validated"
         assert not failures, (
-            f"Tier 2 FAIL: {len(failures)}/{validated} steps have missing destinations.\n"
+            f"Tier 2 FAIL: {len(failures)}/{validated} positions have missing destinations.\n"
             + "\n".join(failures[:10])
             + ("\n\nDiagnostics:\n" + "\n\n".join(diagnostics) if diagnostics else "")
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestDowntownDamagedPatrol:
     """Legal moves + firing on Downtown with reduced armor and naive firing."""
 
@@ -218,66 +183,26 @@ class TestDowntownDamagedPatrol:
 
 
 @pytest.mark.validation
-class TestDowntownBuildingMoves:
-    """Legal move validation with building entry/exit using Jenner (35t < CF=40)."""
+class TestDowntownJennerPositions:
+    """Legal move validation at all Downtown hexes with Jenner (35t, jump 5).
 
-    def test_downtown_building_legal_moves(self, downtown_building_trace, megamek_dir):
-        from tests.conftest import load_board_for_trace
-        from tests.sim_validation.test_legal_moves import (
-            validate_legal_moves, format_mismatch_diagnostic,
+    The Jenner can enter short buildings (bldg_elev <= 2, 35t <= CF).
+    inject_state places the mech on the building roof (climb mode ON).
+    """
+
+    def test_all_positions(self, downtown_jenner_probes, megamek_dir):
+        from tests.conftest import load_board_for_trace, validate_position_probes
+
+        probes = downtown_jenner_probes
+        board = load_board_for_trace(probes, megamek_dir)
+        validated, failures, diagnostics = validate_position_probes(
+            probes, board, "Jenner JR7-D", "Jenner JR7-D",
         )
 
-        trace = downtown_building_trace
-        board = load_board_for_trace(trace, megamek_dir)
-        failures = []
-        diagnostics = []
-        validated = 0
-        building_steps = 0
-
-        for step in trace.steps:
-            obs = step.raw_obs
-            if obs.get("terminated") or obs.get("truncated"):
-                continue
-            if not obs.get("legal_moves"):
-                continue
-
-            active_id = obs.get("active_entity_id", -1)
-            owner = trace.entity_owners.get(active_id, -1)
-            if owner < 0:
-                continue
-
-            result = validate_legal_moves(
-                obs, owner, step.step_idx,
-                board=board,
-                rl_template="Jenner JR7-D",
-                opponent_template="Jenner JR7-D",
-            )
-            if result.skipped_partial_move:
-                continue
-            validated += 1
-
-            ux, uy = result.unit_pos[0], result.unit_pos[1]
-            if board.has_building(ux, uy):
-                building_steps += 1
-
-            if not result.tier2_passed:
-                failures.append(
-                    f"step {step.step_idx} entity {active_id} at "
-                    f"({ux},{uy},f={result.unit_pos[2]}): "
-                    f"{len(result.java_only_hexes)} missing destinations"
-                )
-                diag = format_mismatch_diagnostic(result, obs, board)
-                if diag and len(diagnostics) < 3:
-                    diagnostics.append(diag)
-
-        print(f"\nDowntown building moves: {validated} steps validated, "
-              f"{building_steps} in building hexes")
-        assert validated > 0, "No movement steps validated"
-        assert building_steps > 0, (
-            "No steps inside building hexes — waypoints may not cross buildings"
-        )
+        print(f"\nDowntown Jenner: {validated}/{len(probes.probes)} positions validated")
+        assert validated > 0, "No positions validated"
         assert not failures, (
-            f"Tier 2 FAIL: {len(failures)}/{validated} steps have missing destinations.\n"
+            f"Tier 2 FAIL: {len(failures)}/{validated} positions have missing destinations.\n"
             + "\n".join(failures[:10])
             + ("\n\nDiagnostics:\n" + "\n\n".join(diagnostics) if diagnostics else "")
         )

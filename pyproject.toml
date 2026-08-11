@@ -31,6 +31,7 @@ addopts = "-n auto"
 markers = [
     "integration: smoke tests requiring a live JVM",
     "validation: sim-vs-Java cross-validation requiring a live JVM",
+    "stochastic: non-deterministic tests with combat RNG (run with -m stochastic)",
 ]
 
 [build-system]

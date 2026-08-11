@@ -93,6 +93,7 @@ def collect_game_trace(
     firing_strategy: str = "naive",
     initial_state: dict | None = None,
     scripted_rolls_path: str = "",
+    rng_seed: int = -1,
 ) -> GameTrace:
     """Play a Java game and return all raw observations.
 
@@ -138,6 +139,7 @@ def collect_game_trace(
         use_cnn=False,
         action_space_type="flat",
         scripted_rolls_path=scripted_rolls_path,
+        rng_seed=rng_seed,
     )
 
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)

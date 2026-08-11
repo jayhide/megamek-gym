@@ -26,7 +26,7 @@ class TestParseBoardDimensions:
 class TestMegaMekConfig:
     def test_defaults(self):
         cfg = MegaMekConfig()
-        assert cfg.rl_unit == "Commando COM-2D"
+        assert cfg.rl_unit == "Trebuchet TBT-5S"
         assert cfg.resolved_board_width == 16
         assert cfg.resolved_board_height == 17
 
@@ -153,8 +153,8 @@ class TestMegaMekConfig:
         assert len(cfg.opponent_fixed_coords) == 2
 
     def test_num_opponents_single_unit_replicated(self):
-        cfg = MegaMekConfig(num_opponents=2, opponent_unit="Commando COM-2D")
-        assert cfg.opponent_unit == ["Commando COM-2D", "Commando COM-2D"]
+        cfg = MegaMekConfig(num_opponents=2, opponent_unit="Trebuchet TBT-5S")
+        assert cfg.opponent_unit == ["Trebuchet TBT-5S", "Trebuchet TBT-5S"]
 
     def test_num_opponents_mismatch_raises(self):
         with pytest.raises(ValueError, match="num_opponents"):
@@ -179,6 +179,14 @@ class TestMegaMekConfig:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             MegaMekConfig()
+
+    def test_sim_backend_warns_unsupported_rl_unit(self):
+        with pytest.warns(UserWarning, match="not in SUPPORTED_UNITS"):
+            MegaMekConfig(backend="sim", rl_unit="Commando COM-2D")
+
+    def test_sim_backend_warns_unsupported_opponent_unit(self):
+        with pytest.warns(UserWarning, match="not in SUPPORTED_UNITS"):
+            MegaMekConfig(backend="sim", opponent_unit="Flea FLE-15")
 
     def test_cnn_requires_hierarchical(self):
         with pytest.raises(ValueError, match="use_cnn.*hierarchical"):

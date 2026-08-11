@@ -1,8 +1,9 @@
 """PSR and fall mechanics cross-validation tests.
 
-Deselected by default; run with:
+Stochastic tests — deselected by default; run with:
 
-    poetry run pytest -m validation --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek --sweep 10
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestPSRFalls:
     """Deterministic PSR/fall cross-validation.
 
@@ -105,7 +106,7 @@ class TestPSRFalls:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestPSRFallsMountain:
     """PSR/fall validation on Desert Mountain 2 -- elevation changes, rough terrain."""
 
@@ -168,7 +169,7 @@ class TestPSRFallsMountain:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestPSRFallsRollLog:
     """PSR/fall validation using roll_log for precise firing-phase damage attribution.
 

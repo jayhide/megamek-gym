@@ -441,3 +441,195 @@ def collect_dual_game_trace(
         len(trace.steps), len(trace.entity_owners), movement_mode,
     )
     return trace
+
+
+@dataclass
+class PositionProbe:
+    """Legal move observation at a specific board position."""
+    x: int
+    y: int
+    facing: int
+    raw_obs: dict  # Full Java observation with legal_moves
+    desc: str = ""  # Human-readable description
+
+
+@dataclass
+class PositionProbeResult:
+    """Collection of position probes from a single Java game."""
+    probes: list[PositionProbe] = field(default_factory=list)
+    entity_owners: dict[int, int] = field(default_factory=dict)
+    config: MegaMekConfig | None = None
+    rl_entity_id: int = -1
+
+    @property
+    def rl_owner_id(self) -> int:
+        """RL player's owner from config deploy position."""
+        return self.entity_owners.get(self.rl_entity_id, -1)
+
+
+def collect_position_probes(
+    megamek_dir: str,
+    port: int = 9999,
+    rl_unit: str = "Trebuchet TBT-5S",
+    opponent_unit: str = "Trebuchet TBT-5S",
+    board: str = "Map Set 6/16x17 Woodland",
+    rl_fixed_coords: tuple[int, int] = (14, 1),
+    opponent_fixed_coords: tuple[int, int] = (1, 15),
+    positions: list[dict] | None = None,
+    rng_seed: int = -1,
+) -> PositionProbeResult:
+    """Probe legal moves at specific board positions via inject_state.
+
+    Starts ONE Java game, then teleports the RL unit to each position
+    via inject_state with x/y/facing fields. Reads the updated observation
+    (with re-enumerated legal moves) at each position. No game advancement,
+    no PSR risk.
+
+    Args:
+        megamek_dir: Path to MegaMek checkout.
+        port: TCP port for the Java bridge.
+        rl_unit: RL player's mech type.
+        opponent_unit: Opponent mech type.
+        board: Board name.
+        rl_fixed_coords: Initial deploy hex for RL unit.
+        opponent_fixed_coords: Initial deploy hex for opponent.
+        positions: List of dicts with "x", "y", "facing", optional "desc".
+        rng_seed: Java RNG seed (-1 = random).
+
+    Returns:
+        PositionProbeResult with one probe per position.
+    """
+    if not positions:
+        return PositionProbeResult()
+
+    config = MegaMekConfig(
+        megamek_dir=megamek_dir,
+        rl_port=port,
+        rl_unit=rl_unit,
+        opponent_unit=opponent_unit,
+        board=board,
+        max_game_rounds=40,
+        rl_fixed_coords=rl_fixed_coords,
+        opponent_fixed_coords=opponent_fixed_coords,
+        firing_strategy="none",
+        opponent_type="rl",
+        max_rotating_round_saves=0,
+        auto_wake_pilot=True,
+    )
+
+    opp_unit = config.opponent_unit[0] if isinstance(config.opponent_unit, list) else config.opponent_unit
+    opp_coords = config.opponent_fixed_coords[0] if isinstance(config.opponent_fixed_coords, list) else config.opponent_fixed_coords
+
+    java = JavaProcess(
+        megamek_dir=config.megamek_dir,
+        rl_unit=config.rl_unit,
+        opponent_unit=opp_unit,
+        board=config.board,
+        port=config.rl_port,
+        timeout_minutes=config.java_timeout_minutes,
+        max_rotating_round_saves=config.max_rotating_round_saves,
+        firing_strategy=config.firing_strategy,
+        max_game_rounds=config.max_game_rounds,
+        rl_fixed_coords=config.rl_fixed_coords,
+        opponent_fixed_coords=opp_coords,
+        opponent_type=config.opponent_type,
+        auto_wake_pilot=config.auto_wake_pilot,
+        rng_seed=rng_seed,
+    )
+    java.start()
+
+    result = PositionProbeResult(config=config)
+    sock = None
+
+    try:
+        # Connect to the bridge socket
+        for attempt in range(60):
+            try:
+                sock = socket.create_connection(("localhost", port), timeout=5)
+                break
+            except (ConnectionRefusedError, OSError):
+                time.sleep(1)
+        else:
+            raise ConnectionError(f"Could not connect to Java bridge on port {port}")
+
+        sock.settimeout(60)
+        reader = sock.makefile("r", encoding="utf-8")
+
+        # Read first observation to get entity IDs
+        line = reader.readline()
+        if not line:
+            raise ConnectionError("No initial observation from Java bridge")
+        obs = json.loads(line)
+
+        if obs.get("terminated") or obs.get("truncated"):
+            raise RuntimeError("Game terminated before probing could start")
+
+        # Identify entities
+        active_id = obs.get("active_entity_id", -1)
+        for unit in obs.get("units", []):
+            result.entity_owners[unit["id"]] = unit["owner"]
+            if unit["x"] == rl_fixed_coords[0] and unit["y"] == rl_fixed_coords[1]:
+                result.rl_entity_id = unit["id"]
+
+        if active_id < 0:
+            raise RuntimeError("No active entity in initial observation")
+
+        # The inject_state handler only applies to the ACTIVE entity (the one
+        # whose continueMovementFor() is running). In a mirror match both units
+        # have the same template, so we probe whichever entity is active.
+        # Store its ID so the test can look up the correct owner.
+        probe_entity_id = active_id
+        result.rl_entity_id = probe_entity_id  # for rl_owner_id property
+
+        # Probe each position via inject_state
+        for pos in positions:
+            inject_msg = {
+                "type": "inject_state",
+                "entities": [{
+                    "id": probe_entity_id,
+                    "x": pos["x"],
+                    "y": pos["y"],
+                    "facing": pos["facing"],
+                }],
+            }
+            payload = json.dumps(inject_msg) + "\n"
+            sock.sendall(payload.encode("utf-8"))
+
+            line = reader.readline()
+            if not line:
+                logger.warning("No response after inject_state for position %s", pos)
+                break
+            probe_obs = json.loads(line)
+
+            result.probes.append(PositionProbe(
+                x=pos["x"],
+                y=pos["y"],
+                facing=pos["facing"],
+                raw_obs=copy.deepcopy(probe_obs),
+                desc=pos.get("desc", ""),
+            ))
+
+        # Send a normal action to let Java proceed, then forfeit cleanly
+        if obs.get("legal_moves"):
+            action_msg = json.dumps({"type": "action", "move_index": 0}) + "\n"
+            sock.sendall(action_msg.encode("utf-8"))
+            # Read next obs and forfeit
+            line = reader.readline()
+            if line:
+                forfeit_msg = json.dumps({"type": "forfeit"}) + "\n"
+                sock.sendall(forfeit_msg.encode("utf-8"))
+                reader.readline()  # read terminal response
+
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        java.stop()
+
+    logger.info(
+        "Position probes: %d/%d probed for %s on %s",
+        len(result.probes), len(positions), rl_unit, board,
+    )
+    return result

@@ -121,11 +121,7 @@ class TestTier1NoIllegalMoves:
     def test_jr7d_jump(self, jr7d_jump_patrol_trace):
         _check_move_validation(jr7d_jump_patrol_trace, "jr7d_jump")
 
-    def test_downtown_walk(self, downtown_walk_trace):
-        _check_move_validation(downtown_walk_trace, "downtown_walk")
-
-    def test_downtown_building(self, downtown_building_trace):
-        _check_move_validation(downtown_building_trace, "downtown_building")
+    # Downtown tests moved to test_val_downtown.py (position-based probing)
 
 
 # ---------------------------------------------------------------------------
@@ -307,10 +303,7 @@ class TestTier2DestinationCoverage:
             opponent_template=opp_template,
         )
 
-    def test_downtown_walk(self, downtown_walk_trace, megamek_dir):
-        from tests.conftest import load_board_for_trace
-        board = load_board_for_trace(downtown_walk_trace, megamek_dir)
-        self._assert_coverage(downtown_walk_trace, board=board)
+    # Downtown coverage tests moved to test_val_downtown.py (position-based probing)
 
 
 # ---------------------------------------------------------------------------

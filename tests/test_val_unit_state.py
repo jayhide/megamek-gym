@@ -9,6 +9,48 @@ from __future__ import annotations
 
 import pytest
 
+from megamek_gym.sim.unit import (
+    SUPPORTED_UNITS,
+    SUPPORTED_WEAPON_TYPES,
+    SUPPORTED_AMMO_TYPES,
+    SUPPORTED_EQUIPMENT_TYPES,
+    UNIT_TEMPLATES,
+)
+
+
+class TestSupportedUnitsConstant:
+    """Verify SUPPORTED_UNITS stays in sync with UNIT_TEMPLATES."""
+
+    def test_supported_units_matches_templates(self):
+        assert SUPPORTED_UNITS == frozenset(UNIT_TEMPLATES), (
+            f"SUPPORTED_UNITS out of sync with UNIT_TEMPLATES. "
+            f"Missing: {frozenset(UNIT_TEMPLATES) - SUPPORTED_UNITS}, "
+            f"Extra: {SUPPORTED_UNITS - frozenset(UNIT_TEMPLATES)}"
+        )
+
+
+class TestSupportedUnitComponents:
+    """Verify every supported unit only uses supported component types."""
+
+    @pytest.mark.parametrize("unit_name", sorted(UNIT_TEMPLATES.keys()))
+    def test_no_unsupported_components(self, unit_name):
+        template = UNIT_TEMPLATES[unit_name]
+
+        unsupported = []
+        for w in template.weapons:
+            if w.name not in SUPPORTED_WEAPON_TYPES:
+                unsupported.append(f"weapon {w.name!r}")
+        for a in template.ammo:
+            if a.weapon_name not in SUPPORTED_AMMO_TYPES:
+                unsupported.append(f"ammo {a.weapon_name!r}")
+        for e in template.equipment:
+            if e.name not in SUPPORTED_EQUIPMENT_TYPES:
+                unsupported.append(f"equipment {e.name!r}")
+
+        assert not unsupported, (
+            f"Unit {unit_name!r} has unsupported components: {unsupported}"
+        )
+
 
 @pytest.mark.validation
 class TestUnitTemplate:

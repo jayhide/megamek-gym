@@ -1,8 +1,9 @@
 """Distance, to-hit, and firing cross-validation tests.
 
-Deselected by default; run with:
+Deterministic tests run with -m validation; stochastic tests with -m stochastic.
 
     poetry run pytest -m validation --megamek-dir ../megamek
+    poetry run pytest -m stochastic --megamek-dir ../megamek --sweep 10
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ class TestDistancesWalkPatrol:
 
 @pytest.mark.validation
 class TestToHitComponents:
-    def test_to_hit_components(self, java_trace):
+    def test_to_hit_components(self):
         from tests.sim_validation.test_to_hit import validate_to_hit_components
 
         result = validate_to_hit_components()
@@ -151,7 +152,7 @@ class TestFiringPatrol:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestFiringDestroyedWeapons:
     """Validate that destroyed weapons correctly show as unfireable.
 
@@ -245,7 +246,7 @@ class TestFiringDestroyedWeapons:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestFiringRollLogTNs:
     """Cross-validate Python and firing_report TNs against roll_log resolution TNs.
 
@@ -304,7 +305,7 @@ class TestFiringRollLogTNs:
         )
 
 
-@pytest.mark.validation
+@pytest.mark.stochastic
 class TestRollLog:
     """Validate that roll_log weapon attack data is present and consistent."""
 
