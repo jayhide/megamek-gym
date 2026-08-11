@@ -426,7 +426,15 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     while heap:
         mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path, run_blocked = heapq.heappop(heap)
         hm = -neg_hm
-        key = (cx, cy, cf)
+        # run_blocked is part of the node key: a run-prohibited path (capped
+        # at walk MP) must not dominate a run-capable path with equal
+        # (mp, hexes) — its continuations are budget-limited, so letting it
+        # claim the node can sterilize hexes the run-capable path would
+        # reach.  Java instead explores run-prohibited paths uncapped and
+        # discards them in the end-stage legality filter; splitting the node
+        # reaches a superset of Java's surviving destinations, which Tier 2
+        # allows (sim-only extras are acceptable, Java-only misses are not).
+        key = (cx, cy, cf, run_blocked)
 
         # --- Lazy relaxation: relax the popped candidate against its node ---
         # Matches Java's AbstractPathFinder.run() which calls
@@ -439,15 +447,17 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         else:
             dq.append((mp, hm, psr))
 
-        # Update output dicts
+        # Update output dicts (keyed by (x, y, facing) — run_blocked variants
+        # of the same destination merge here via _is_better_output)
         # Classify by MP cost, matching Java's addWalkAndRunPaths():
         # mpUsed <= walkMP → walk, mpUsed > walkMP → run.
+        out_key = (cx, cy, cf)
         is_run = mp > walk_mp
         best = best_run if is_run else best_walk
-        existing = best.get(key)
+        existing = best.get(out_key)
         if existing is None or _is_better_output(hm, psr,
                                                  existing[1], existing[2]):
-            best[key] = (mp, hm, psr, path)
+            best[out_key] = (mp, hm, psr, path)
 
         # --- Generate neighbor candidates and push unconditionally ---
         # Matches Java: accepted path generates neighbors, all pushed to queue.
@@ -506,7 +516,20 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 ))
 
         # FORWARD / BACKWARD movement (clears hasJustStood)
-        move_dir = (cf + 3) % 6 if backward else cf
+        # Java's NextStepsAdjacencyMap.getAdjacent() generates a BACKWARDS
+        # step only when the hex behind the unit is on the board; otherwise
+        # it falls back to a FORWARDS step.  This board-edge fallback lets
+        # "backward" paths mix in forward movement near edges (the pass-level
+        # walk-MP cap still applies, matching Java's run prohibition for
+        # paths containing a backward step).
+        step_backward = False
+        if backward:
+            rear_dir = (cf + 3) % 6
+            rx, _ry = board.neighbor_table[cx][cy][rear_dir]
+            step_backward = rx >= 0
+            move_dir = rear_dir if step_backward else cf
+        else:
+            move_dir = cf
         nx, ny = board.neighbor_table[cx][cy][move_dir]
 
         if nx >= 0:
@@ -520,12 +543,20 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             elif (unit_tonnage > 0 and board._bldg_cf[nx][ny] > 0
                   and unit_tonnage > board._bldg_cf[nx][ny]):
                 pass  # skip — building would collapse under unit weight
-            elif backward and board.elev_diff_table[cx][cy][move_dir] != 0:
+            elif step_backward and board.elev_diff_table[cx][cy][move_dir] != 0:
                 pass  # skip — backward movement impossible across elevation change
             else:
                 cost = board.mp_cost_table[cx][cy][move_dir]
                 if cost >= 0:
-                    new_run_blocked = run_blocked or board._depth[nx][ny] > 0
+                    # A mech entering a bridge hex ends up ON the deck from
+                    # any direction (climb mode ON, Java default) — it never
+                    # wades in the water below.  On the deck running stays
+                    # legal (MoveStep.java BRIDGE_ELEV == elevation
+                    # exemption) and no water-entry PSR applies
+                    # (Entity.checkWaterMove).
+                    on_bridge = board.on_bridge_deck(nx, ny)
+                    new_run_blocked = run_blocked or (
+                        board._depth[nx][ny] > 0 and not on_bridge)
                     new_mp_f = mp + cost
                     # First forward step amnesty (Java MoveStep.java:2329):
                     # even if the destination prohibits running (water),
@@ -542,9 +573,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         new_psr = psr
                         # No elevation PSR — only cliff terrain triggers PSR
                         # (see BFS comment above).
-                        # Water PSR (Entity.checkWaterMove)
+                        # Water PSR (Entity.checkWaterMove) — skipped when
+                        # crossing on a bridge
                         dest_depth = board._depth[nx][ny]
-                        if dest_depth > 0:
+                        if dest_depth > 0 and not on_bridge:
                             water_tn = piloting + water_psr_modifier(dest_depth)
                             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
                         # Building entry PSR (Entity.rollMovementInBuilding)
@@ -875,10 +907,14 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                                                  jumping=True):
                     continue
 
-            # Building collapse: tonnage + 10t margin > CF
-            # (RLBotClient.willBuildingCollapse, Java:1365-1380)
+            # Building/bridge collapse: tonnage + 10t margin > CF
+            # (RLBotClient.willBuildingCollapse, Java:1365-1380 — bridges
+            # are Building objects in Java, so getBuildingAt() covers both)
             if (board._bldg_cf[x][y] > 0
                     and effective_tonnage > board._bldg_cf[x][y]):
+                continue
+            if (board._bridge_cf[x][y] > 0
+                    and effective_tonnage > board._bridge_cf[x][y]):
                 continue
 
             # Jump altitude check: destination altitude (ground + building
@@ -928,9 +964,10 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             else:
                 damage_prob = 1.0
 
-            # Water landing PSR (Java MovePathHandler.java:804-858)
+            # Water landing PSR (Java MovePathHandler.java:804-858) —
+            # skipped when landing on a bridge deck (climb mode ON)
             dest_depth = board._depth[x][y]
-            if dest_depth > 0:
+            if dest_depth > 0 and not board.on_bridge_deck(x, y):
                 water_target = base_piloting_target + water_psr_modifier(dest_depth)
                 water_prob = _PSR_PROBS.get(water_target, 0.0)
             else:

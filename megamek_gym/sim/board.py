@@ -329,27 +329,31 @@ def _build_cost_tables(
                 nx, ny = neighbor_table[x][y][d]
                 if nx < 0:
                     continue  # OOB stays -2
-                # Check if destination has a bridge accessible from this direction
+                # Bridge destination: climb mode ON (Java default for Meks)
+                # puts the mech on the deck from ANY entry direction — it
+                # never wades beneath the bridge.  Exit-matching directions
+                # additionally get the pavement-step discount (no terrain
+                # cost); non-exit entries still pay the water/terrain cost.
                 on_bridge = False
                 eff_elev_to = elev[nx][ny]
                 if (bridge_cf is not None and bridge_cf[nx][ny] > 0):
+                    eff_elev_to = elev[nx][ny] + bridge_elev[nx][ny]
                     # Reverse direction: entering nx,ny from direction d means
                     # the bridge exit at nx,ny must have bit (d+3)%6 set
                     reverse_d = (d + 3) % 6
                     if bridge_exits[nx][ny] & (1 << reverse_d):
                         on_bridge = True
-                        eff_elev_to = elev[nx][ny] + bridge_elev[nx][ny]
-                # Building elevation (climb mode ON, Java default for Meks):
-                # entity always on roof; impassable if elev change > 2
-                if not on_bridge and bldg_elev is not None and bldg_elev[nx][ny] > 0:
+                elif bldg_elev is not None and bldg_elev[nx][ny] > 0:
+                    # Building elevation (climb mode ON): entity always on
+                    # roof; impassable if elev change > 2
                     eff_elev_to = elev[nx][ny] + bldg_elev[nx][ny]
-                # Water entity elevation: mech descends to bottom
-                if not on_bridge and (bldg_elev is None or bldg_elev[nx][ny] == 0) and terr[nx][ny] == Terrain.WATER:
+                elif terr[nx][ny] == Terrain.WATER:
+                    # Water entity elevation: mech descends to bottom
                     eff_elev_to = elev[nx][ny] - depth[nx][ny]
-                # Also check if source hex has bridge and we're leaving via exit
+                # Source elevation: bridge deck if standing on a bridge hex
+                # (climb mode ON — leaving in any direction starts from deck)
                 eff_elev_from = elev[x][y]
-                if (bridge_cf is not None and bridge_cf[x][y] > 0
-                        and bridge_exits[x][y] & (1 << d)):
+                if bridge_cf is not None and bridge_cf[x][y] > 0:
                     eff_elev_from = elev[x][y] + bridge_elev[x][y]
                 elif bldg_elev is not None and bldg_elev[x][y] > 0:
                     eff_elev_from = elev[x][y] + bldg_elev[x][y]
@@ -625,23 +629,25 @@ class Board:
             nx, ny = self.neighbor_table[x][y][d]
             if nx < 0:
                 continue
-            # Check bridge at destination
+            # Bridge destination: climb mode ON — mech lands on the deck from
+            # ANY entry direction; exit-matching entries get the pavement
+            # discount (no terrain cost).  See _build_cost_tables.
             on_bridge = False
             eff_elev_to = self._elev[nx][ny]
             if self._bridge_cf[nx][ny] > 0:
+                eff_elev_to = self._elev[nx][ny] + self._bridge_elev[nx][ny]
                 reverse_d = (d + 3) % 6
                 if self._bridge_exits[nx][ny] & (1 << reverse_d):
                     on_bridge = True
-                    eff_elev_to = self._elev[nx][ny] + self._bridge_elev[nx][ny]
-            # Building elevation (climb mode ON): entity always on roof
-            if not on_bridge and self._bldg_elev[nx][ny] > 0:
+            elif self._bldg_elev[nx][ny] > 0:
+                # Building elevation (climb mode ON): entity always on roof
                 eff_elev_to = self._elev[nx][ny] + self._bldg_elev[nx][ny]
-            # Water entity elevation: mech descends to bottom
-            if not on_bridge and self._bldg_elev[nx][ny] == 0 and self._terr[nx][ny] == Terrain.WATER:
+            elif self._terr[nx][ny] == Terrain.WATER:
+                # Water entity elevation: mech descends to bottom
                 eff_elev_to = self._elev[nx][ny] - self._depth[nx][ny]
+            # Source elevation: bridge deck if standing on a bridge hex
             eff_elev_from = self._elev[x][y]
-            if (self._bridge_cf[x][y] > 0
-                    and self._bridge_exits[x][y] & (1 << d)):
+            if self._bridge_cf[x][y] > 0:
                 eff_elev_from = self._elev[x][y] + self._bridge_elev[x][y]
             elif self._bldg_elev[x][y] > 0:
                 eff_elev_from = self._elev[x][y] + self._bldg_elev[x][y]
@@ -653,6 +659,18 @@ class Board:
                 self._depth[nx][ny], on_bridge=on_bridge,
                 bldg_type=bt)
             self.elev_diff_table[x][y][d] = abs(eff_elev_to - eff_elev_from)
+
+    def on_bridge_deck(self, x: int, y: int) -> bool:
+        """True if a mech standing at hex (x, y) is on a bridge deck.
+
+        Climb mode is always ON for Meks (Java default), so entering a
+        bridge hex from ANY direction puts the mech on the deck — it never
+        wades beneath the bridge.  On the deck there is no water run
+        prohibition (MoveStep.java's ``BRIDGE_ELEV == elevation``
+        exemption) and no water-entry PSR (``Entity.checkWaterMove``).
+        Exit directions only govern the pavement-step MP discount.
+        """
+        return self._bridge_cf[x][y] > 0
 
     def movement_cost(self, x: int, y: int) -> int:
         """Extra MP cost for terrain in this hex (added to base cost of 1)."""

@@ -104,9 +104,10 @@ class MovementPhaseMixin:
             # supported boards have cliff terrain.  Java ref:
             # SharedUtility.doPSRCheck() → hasCliffTopTowards().
 
-            # Water PSR (Entity.checkWaterMove)
+            # Water PSR (Entity.checkWaterMove) — skipped when crossing on
+            # a bridge (mech is on the bridge deck, not in the water)
             dest_depth = self.board._depth[hx][hy]
-            if dest_depth > 0:
+            if dest_depth > 0 and not self.board.on_bridge_deck(hx, hy):
                 psr_needed = True
 
             # Building entry PSR (Entity.rollMovementInBuilding)
@@ -327,10 +328,12 @@ class MovementPhaseMixin:
 
             # Water landing PSR (Java MovePathHandler.java:804-858)
             # Separate check — only if not already prone from damage PSR.
+            # Skipped when landing on a bridge deck (climb mode ON — mech
+            # lands on the bridge, not in the water below).
             water_fall_result = None
             if not unit.prone and not unit.destroyed:
                 dest_depth = self.board._depth[unit.x][unit.y]
-                if dest_depth > 0:
+                if dest_depth > 0 and not self.board.on_bridge_deck(unit.x, unit.y):
                     water_fall_result = self._resolve_jump_water_psr(unit, dest_depth)
 
             fell = fall_result is not None or water_fall_result is not None
