@@ -581,8 +581,24 @@ def collect_position_probes(
         probe_entity_id = active_id
         result.rl_entity_id = probe_entity_id  # for rl_owner_id property
 
+        # Hexes occupied by OTHER (stationary) units. Teleporting the probe
+        # unit onto one would create an illegal stacked state (two units in
+        # one hex) that is unreachable in real play: Java still emits its
+        # null stand-still move there, while the sim's stacking check drops
+        # all moves ending in an enemy-occupied hex. Skip those positions.
+        occupied = {
+            (unit["x"], unit["y"])
+            for unit in obs.get("units", [])
+            if unit["id"] != probe_entity_id
+        }
+
         # Probe each position via inject_state
         for pos in positions:
+            if (pos["x"], pos["y"]) in occupied:
+                logger.info(
+                    "Skipping probe at occupied hex (%d,%d)", pos["x"], pos["y"],
+                )
+                continue
             inject_msg = {
                 "type": "inject_state",
                 "entities": [{
