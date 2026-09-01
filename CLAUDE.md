@@ -11,7 +11,7 @@ poetry run pytest --megamek-dir ../megamek   # unit tests only (fast)
 
 Always use `poetry run python` instead of bare `python`.
 
-**IMPORTANT: The sim backend (`megamek_gym/sim/`) is the primary training backend.** It is 3x faster than the Java bridge and requires no JVM. All feature changes (rewards, observations, config options, etc.) MUST be implemented in both `megamek_gym/env.py` (Java) AND `megamek_gym/sim/env.py` + `megamek_gym/sim/game.py` (sim). Never implement a feature only in the Java backend — if it doesn't work in the sim, it doesn't work for training.
+**IMPORTANT: The sim backend (`megamek_gym/sim/`) is the training backend; the Java side is a validation oracle.** The sim is several times faster than the Java bridge and requires no JVM. Implement all training-facing features (rewards, observations, config options, action dimensions) sim-first in `megamek_gym/sim/env.py` + `megamek_gym/sim/game.py`; the Java Gymnasium env (`megamek_gym/env.py`) no longer needs to keep feature parity. Grow the Java side (`../megamek/src/megamek/client/bot/rl/`) only where cross-validation requires it — collectors, roll logs, probes, and the rules behavior the sim must be validated against. Never implement a feature only in the Java backend — if it doesn't work in the sim, it doesn't work for training.
 
 **CNN-based architecture out-performs the prior architectures, and is the primary path forward.**
 
