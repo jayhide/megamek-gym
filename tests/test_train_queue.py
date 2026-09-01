@@ -22,7 +22,9 @@ from pathlib import Path
 cfg = yaml.safe_load(open(sys.argv[1]))
 Path("markers").mkdir(exist_ok=True)
 (Path("markers") / cfg["marker"]).write_text(repr(time.monotonic()))
-print(f"stub {cfg['marker']} running")
+print(f"stub {cfg['marker']} running", flush=True)
+for line in cfg.get("print_lines", []):
+    print(line, flush=True)
 time.sleep(cfg.get("sleep", 0))
 sys.exit(cfg.get("exit_code", 0))
 """
@@ -44,10 +46,11 @@ def queue_env(tmp_path, monkeypatch):
     return tmp_path
 
 
-def make_run(tmp_path, name, sleep=0.05, exit_code=0):
+def make_run(tmp_path, name, sleep=0.05, exit_code=0, print_lines=None):
     path = tmp_path / "configs" / f"{name}.yaml"
     path.write_text(yaml.safe_dump(
-        {"marker": name, "sleep": sleep, "exit_code": exit_code}))
+        {"marker": name, "sleep": sleep, "exit_code": exit_code,
+         "print_lines": print_lines or []}))
     return {"name": name, "config": f"configs/{name}.yaml"}
 
 
@@ -233,6 +236,68 @@ def test_dry_run_uses_index_set(queue_env, capsys):
     assert "d1 (PENDING)" in out
     assert "d2 (DONE)" in out
     assert not (tmp / "markers").exists()
+
+
+def _lane_for(log_path):
+    return {"log_path": log_path, "log_offset": 0, "last_update_line": None}
+
+
+def test_poll_lane_progress_incremental_and_sticky(tmp_path):
+    log = tmp_path / "lane.log"
+    lane = _lane_for(log)
+
+    log.write_text(
+        "  episode done: return=1.0\n"
+        "[update 1/8 | 12.5% | ETA 00:01:10] SPS=100 | pg=0.1 vf=1.0\n"
+        "  rollout 2: ste")  # trailing partial line
+    train_queue.poll_lane_progress(lane)
+    assert lane["last_update_line"].startswith("[update 1/8")
+    assert train_queue._trim_update_line(lane["last_update_line"]) == \
+        "[update 1/8 | 12.5% | ETA 00:01:10] SPS=100"
+
+    # A rollout's worth of noise (far more than any fixed tail window)
+    # arrives with no new update line: the last one must stick.
+    with open(log, "a") as f:
+        f.write("p 0/32\n")
+        for i in range(3000):
+            f.write(f"  episode done: return={i}.0, len=9, rounds=9, outcome=LOSS\n")
+    train_queue.poll_lane_progress(lane)
+    assert lane["last_update_line"].startswith("[update 1/8")
+
+    with open(log, "a") as f:
+        f.write("[update 2/8 | 25.0% | ETA 00:00:55] SPS=200 | pg=-0.5\n")
+    train_queue.poll_lane_progress(lane)
+    assert lane["last_update_line"].startswith("[update 2/8")
+
+    # Missing file: no crash, state unchanged
+    ghost = _lane_for(tmp_path / "missing.log")
+    train_queue.poll_lane_progress(ghost)
+    assert ghost["last_update_line"] is None
+
+
+def test_status_lines_during_parallel_run(queue_env, capsys):
+    tmp = queue_env
+    update = "[update 3/8 | 37.5% | ETA 00:01:00] SPS=500 | pg=-0.01 vf=1.5 ent=4.0"
+    runs = [make_run(tmp, "st1", sleep=0.7, print_lines=[update]),
+            make_run(tmp, "st2", sleep=0.7, print_lines=[update])]
+    train_queue.main([make_queue_yaml(tmp, runs), "--parallel", "2",
+                      "--status-interval", "0.2"])
+    out = capsys.readouterr().out
+    assert "--- status" in out
+    # Trimmed progress line, prefixed with lane number and name
+    assert "[1] st1: [update 3/8 | 37.5% | ETA 00:01:00] SPS=500" in out
+    assert "pg=-0.01" not in out  # detail tail trimmed from status lines
+    assert "tail -f" in out  # follow-live hint printed at launch
+
+
+def test_no_status_lines_when_disabled(queue_env, capsys):
+    tmp = queue_env
+    update = "[update 1/2 | 50.0% | ETA 00:00:05] SPS=400 | pg=0.0"
+    runs = [make_run(tmp, "q1", sleep=0.4, print_lines=[update]),
+            make_run(tmp, "q2", sleep=0.4, print_lines=[update])]
+    train_queue.main([make_queue_yaml(tmp, runs), "--parallel", "2",
+                      "--status-interval", "0"])
+    assert "--- status" not in capsys.readouterr().out
 
 
 def test_save_state_atomic_and_build_cmd(tmp_path):

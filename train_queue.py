@@ -38,6 +38,7 @@ POLL_SECONDS = 1.0            # lane poll interval
 # timestamp resolution, so simultaneous launches of the same config+seed
 # would collide on the run directory.
 LAUNCH_STAGGER_SECONDS = 2.0
+STATUS_INTERVAL_SECONDS = 30.0  # default --status-interval for parallel lanes
 
 
 def fmt_time(seconds):
@@ -55,6 +56,9 @@ def parse_args(argv=None):
                         help="Max concurrent training runs (lanes). Default: 1, "
                              "or the value stored in queue_state.yaml on --resume. "
                              "Machine-specific knob — deliberately not a config field.")
+    parser.add_argument("--status-interval", type=float, default=STATUS_INTERVAL_SECONDS,
+                        help="Seconds between per-lane progress lines when --parallel > 1 "
+                             "(tailed from each lane's log; 0 disables)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print commands without executing")
     parser.add_argument("--resume", type=str, default=None,
@@ -248,7 +252,8 @@ def launch_run(run, index, total, queue_dir, parallel):
                             stdout=log_file, stderr=log_file)
     return {"index": index, "run": run, "exp_name": get_exp_name(run["config"]),
             "proc": proc, "start_time": time.time(),
-            "log_path": log_path, "log_file": log_file}
+            "log_path": log_path, "log_file": log_file,
+            "log_offset": 0, "last_update_line": None}
 
 
 def complete_lane(lane, exit_code, queue_dir, parallel):
@@ -285,6 +290,42 @@ def complete_lane(lane, exit_code, queue_dir, parallel):
     if lane["log_path"]:
         entry["log_file"] = str(lane["log_path"])
     return entry
+
+
+def poll_lane_progress(lane):
+    """Read new log bytes since the last poll and remember the latest
+    '[update ...]' line. Incremental + sticky: a rollout emits tens of KB
+    of per-episode lines between update lines, so a fixed-size tail would
+    intermittently miss them."""
+    if not lane["log_path"]:
+        return
+    try:
+        with open(lane["log_path"], "rb") as f:
+            f.seek(lane["log_offset"])
+            chunk = f.read()
+    except OSError:
+        return
+    if not chunk:
+        return
+    end = chunk.rfind(b"\n") + 1  # re-read any trailing partial line next poll
+    lane["log_offset"] += end
+    for line in chunk[:end].decode(errors="replace").splitlines():
+        if line.startswith("[update "):
+            lane["last_update_line"] = line.strip()
+
+
+def _trim_update_line(line):
+    """Keep the glanceable prefix: '[update N/M | pct | ETA hh:mm:ss] SPS=X'."""
+    return line.split(" | pg=")[0]
+
+
+def print_lane_status(lanes):
+    print(f"  --- status {time.strftime('%H:%M:%S')} ---")
+    for lane in sorted(lanes, key=lambda l: l["index"]):
+        poll_lane_progress(lane)
+        line = lane["last_update_line"]
+        desc = _trim_update_line(line) if line else "(starting — no updates yet)"
+        print(f"  [{lane['index'] + 1}] {lane['run']['name']}: {desc}")
 
 
 def _signal_lane(lane, sig):
@@ -339,7 +380,12 @@ def main(argv=None):
     validate_ports(runs, parallel)
 
     lane_desc = f", {parallel} parallel lanes" if parallel > 1 else ""
-    print(f"\n=== Training Queue: {total_runs} runs{lane_desc} ===\n")
+    print(f"\n=== Training Queue: {total_runs} runs{lane_desc} ===")
+    if parallel > 1 and not args.dry_run:
+        print(f"  Lane output: {queue_dir}/logs/ (follow live: tail -f {queue_dir}/logs/*.log)")
+        if args.status_interval > 0:
+            print(f"  Progress lines every {args.status_interval:.0f}s (--status-interval)")
+    print()
 
     if args.dry_run:
         for i, run in enumerate(runs):
@@ -369,6 +415,7 @@ def main(argv=None):
     results = list(completed)  # carry forward completed results
     lanes = []
     last_launch = float("-inf")
+    last_status = time.monotonic()
     signaled_stage = 0
 
     try:
@@ -414,6 +461,12 @@ def main(argv=None):
                     })
                     state["completed"] = results
                     save_state(state_path, state)
+
+            # Periodic per-lane progress (K>1 only; K=1 inherits child stdio)
+            if (parallel > 1 and lanes and args.status_interval > 0
+                    and time.monotonic() - last_status >= args.status_interval):
+                print_lane_status(lanes)
+                last_status = time.monotonic()
 
             if lanes or (pending and _interrupt_count == 0):
                 time.sleep(POLL_SECONDS)
