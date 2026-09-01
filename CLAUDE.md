@@ -158,7 +158,7 @@ perf_test.py             # Multi-env startup timing and diagnostics
 mem_benchmark.py         # Measure memory usage across N parallel environments
 mem_growth.py            # Track JVM memory growth over many games (single JVM)
 train_ppo.py             # CleanRL-style PPO training script
-train_queue.py           # Sequential training queue runner (overnight sweeps)
+train_queue.py           # Training queue runner, sequential or parallel lanes (overnight sweeps)
 tune_envs.py             # Calibrate num_envs for max throughput (short real training runs per candidate)
 tb_summary.py            # TensorBoard run analyzer (text summaries, diagnostics, comparison)
 experiments.py           # Experiment tracking CLI: list/show/compare/md/note/tag over runs/*/run.json
@@ -187,6 +187,7 @@ tests/
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
+├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs
 ├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state

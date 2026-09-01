@@ -1,10 +1,15 @@
-"""Sequential training queue runner.
+"""Training queue runner (sequential or parallel lanes).
 
-Runs multiple train_ppo.py sessions one after another, with error recovery
-so a single bad run doesn't kill the whole batch.
+Runs multiple train_ppo.py sessions with error recovery so a single bad run
+doesn't kill the whole batch. With --parallel K, up to K runs execute
+concurrently ("lanes") and the next queued run launches whenever a lane
+frees up — one training run only uses a fraction of the machine (see
+docs/training.md "Throughput Calibration"), so lanes scale sweep throughput
+near-linearly.
 
 Usage:
     poetry run python train_queue.py sweep.yaml
+    poetry run python train_queue.py sweep.yaml --parallel 2
     poetry run python train_queue.py sweep.yaml --dry-run
     poetry run python train_queue.py --resume runs/queue__*/queue_state.yaml
 
@@ -24,10 +29,15 @@ import sys
 import time
 from pathlib import Path
 
-import torch
 import yaml
 
 from megamek_gym import run_records
+
+POLL_SECONDS = 1.0            # lane poll interval
+# Minimum gap between launches: train_ppo run dirs are named with 1-second
+# timestamp resolution, so simultaneous launches of the same config+seed
+# would collide on the run directory.
+LAUNCH_STAGGER_SECONDS = 2.0
 
 
 def fmt_time(seconds):
@@ -37,15 +47,19 @@ def fmt_time(seconds):
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Run a queue of training sessions")
     parser.add_argument("queue_file", type=str, nargs="?", default=None,
                         help="Path to queue YAML file")
+    parser.add_argument("--parallel", type=int, default=None,
+                        help="Max concurrent training runs (lanes). Default: 1, "
+                             "or the value stored in queue_state.yaml on --resume. "
+                             "Machine-specific knob — deliberately not a config field.")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print commands without executing")
     parser.add_argument("--resume", type=str, default=None,
                         help="Path to queue_state.yaml from an interrupted queue")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def load_queue(path):
@@ -81,8 +95,10 @@ def load_state(path):
 
 
 def save_state(path, state):
-    with open(path, "w") as f:
+    tmp = Path(str(path) + ".tmp")
+    with open(tmp, "w") as f:
         yaml.dump(state, f, default_flow_style=False, sort_keys=False)
+    os.replace(tmp, path)
 
 
 def find_run_dir_by_record(queue_dir, index):
@@ -142,6 +158,8 @@ def load_run_stats(run_dir):
     if not ckpt_path.exists():
         return None
     try:
+        import torch  # deferred: keeps queue startup light on the common path
+
         ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
         rolling = ckpt.get("rolling_outcomes", [])
         rolling_wr = sum(rolling) / len(rolling) * 100 if len(rolling) >= 10 else None
@@ -171,24 +189,132 @@ def fmt_stats(stats):
     return f"{g:,} games (W:{w} L:{l} D:{d} C:{c} E:{e} — {wr:.1f}% win rate{rwr_str})"
 
 
-_stop_after_current = False
+def build_cmd(run):
+    """Command line for one training run (also the test seam)."""
+    return ["poetry", "run", "python", "train_ppo.py", "--config", run["config"]]
 
 
-def main():
-    global _stop_after_current
-    args = parse_args()
+def validate_ports(runs, parallel):
+    """With parallel lanes, any two runs may overlap in time, so java-backend
+    configs must occupy disjoint port ranges [rl_port, rl_port + num_envs).
+
+    Config YAML is the source of truth for ports — the queue never injects
+    --port-base; it refuses ambiguous queues instead."""
+    if parallel <= 1:
+        return
+    ranges = []
+    for run in runs:
+        try:
+            with open(run["config"]) as f:
+                cfg = yaml.safe_load(f) or {}
+        except Exception:
+            continue
+        if cfg.get("backend", "sim") == "sim":
+            continue
+        base = cfg.get("rl_port", 9999)
+        ranges.append((run["name"], run["config"], base, base + cfg.get("num_envs", 8)))
+    for i in range(len(ranges)):
+        for j in range(i + 1, len(ranges)):
+            a, b = ranges[i], ranges[j]
+            if a[2] < b[3] and b[2] < a[3]:
+                print(f"Error: java-backend port ranges overlap with --parallel {parallel}:")
+                print(f"  {a[0]} ({a[1]}): ports {a[2]}-{a[3] - 1}")
+                print(f"  {b[0]} ({b[1]}): ports {b[2]}-{b[3] - 1}")
+                print("  Give each java config a disjoint rl_port (stride >= num_envs).")
+                sys.exit(1)
+
+
+def launch_run(run, index, total, queue_dir, parallel):
+    """Launch one training subprocess; returns its lane dict."""
+    env = {**os.environ,
+           "MEGAMEK_QUEUE_DIR": str(queue_dir),
+           "MEGAMEK_QUEUE_NAME": run["name"],
+           "MEGAMEK_QUEUE_INDEX": str(index)}
+    log_path = None
+    log_file = None
+    if parallel > 1:
+        logs_dir = queue_dir / "logs"
+        logs_dir.mkdir(exist_ok=True)
+        log_path = logs_dir / f"{index:02d}_{run['name']}.log"
+        log_file = open(log_path, "w")
+
+    print(f"[{index + 1}/{total}] {run['name']} ({run['config']})")
+    print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}"
+          + (f" | log: {log_path}" if log_path else ""))
+
+    # start_new_session detaches the child from our process group so a
+    # terminal Ctrl+C reaches only the queue, enabling the graceful drain.
+    proc = subprocess.Popen(build_cmd(run), env=env, start_new_session=True,
+                            stdout=log_file, stderr=log_file)
+    return {"index": index, "run": run, "exp_name": get_exp_name(run["config"]),
+            "proc": proc, "start_time": time.time(),
+            "log_path": log_path, "log_file": log_file}
+
+
+def complete_lane(lane, exit_code, queue_dir, parallel):
+    """Build the queue_state entry for a finished lane and print its outcome."""
+    if lane["log_file"]:
+        lane["log_file"].close()
+    duration = time.time() - lane["start_time"]
+    success = exit_code == 0
+    index = lane["index"]
+    run_dir = find_run_dir_by_record(queue_dir, index)
+    if run_dir is None and success and parallel == 1:
+        # mtime fallback can mis-attribute dirs between concurrent lanes
+        run_dir = find_run_dir(lane["exp_name"], lane["start_time"])
+    stats = load_run_stats(run_dir)
+
+    status_str = "SUCCESS" if success else f"FAILED (exit code {exit_code})"
+    print(f"[{index + 1}] {lane['run']['name']}: {status_str} in {fmt_time(duration)}")
+    if run_dir:
+        print(f"  Run dir: {run_dir}")
+    if stats:
+        print(f"  {fmt_stats(stats)}")
+    print()
+
+    entry = {
+        "index": index,
+        "name": lane["run"]["name"],
+        "config": lane["run"]["config"],
+        "status": "success" if success else "failed",
+        "exit_code": exit_code,
+        "duration_seconds": round(duration, 1),
+        "run_dir": run_dir,
+        "stats": stats,
+    }
+    if lane["log_path"]:
+        entry["log_file"] = str(lane["log_path"])
+    return entry
+
+
+def _signal_lane(lane, sig):
+    try:
+        os.killpg(lane["proc"].pid, sig)  # pgid == pid via start_new_session
+    except ProcessLookupError:
+        pass
+
+
+_interrupt_count = 0
+
+
+def main(argv=None):
+    global _interrupt_count
+    _interrupt_count = 0
+    args = parse_args(argv)
 
     if args.resume:
         state = load_state(args.resume)
         queue_dir = Path(args.resume).parent
         runs = load_queue(state["queue_file"])
         completed = state.get("completed", [])
+        parallel = args.parallel or state.get("parallel") or 1
         print(f"Resuming queue from {args.resume} ({len(completed)}/{len(runs)} completed)")
     else:
         if not args.queue_file:
             print("Error: queue_file is required (or use --resume)")
             sys.exit(1)
         runs = load_queue(args.queue_file)
+        parallel = args.parallel or 1
         timestamp = time.strftime("%Y%m%d_%H%M%S")
         queue_dir = Path(f"runs/queue__{timestamp}")
         queue_dir.mkdir(parents=True, exist_ok=True)
@@ -199,93 +325,108 @@ def main():
             "completed": [],
         }
         completed = []
+    state["parallel"] = parallel
+
+    if parallel < 1:
+        print(f"Error: --parallel must be >= 1 (got {parallel})")
+        sys.exit(1)
 
     state_path = queue_dir / "queue_state.yaml"
     total_runs = len(runs)
-    start_idx = len(completed)
+    done = {e["index"] for e in completed}
+    pending = [i for i in range(total_runs) if i not in done]
 
-    print(f"\n=== Training Queue: {total_runs} runs ===\n")
+    validate_ports(runs, parallel)
+
+    lane_desc = f", {parallel} parallel lanes" if parallel > 1 else ""
+    print(f"\n=== Training Queue: {total_runs} runs{lane_desc} ===\n")
 
     if args.dry_run:
         for i, run in enumerate(runs):
-            status = "DONE" if i < start_idx else "PENDING"
-            cmd = ["poetry", "run", "python", "train_ppo.py", "--config", run["config"]]
-            print(f"[{i+1}/{total_runs}] {run['name']} ({status})")
-            print(f"  {' '.join(cmd)}")
+            status = "DONE" if i in done else "PENDING"
+            print(f"[{i + 1}/{total_runs}] {run['name']} ({status})")
+            print(f"  {' '.join(build_cmd(run))}")
         return
 
-    # Signal handling: first Ctrl+C stops after current run, second kills
+    # Signal handling: 1st Ctrl+C drains (in-flight runs continue), 2nd aborts
+    # them gracefully (SIGINT -> train_ppo finalizes run.json), 3rd force-kills.
+    # The handler only counts + prints; all process actions live in the loop.
     def handle_signal(sig, frame):
-        global _stop_after_current
-        if _stop_after_current:
-            print("\nForce quit.")
-            sys.exit(1)
-        _stop_after_current = True
-        print("\nInterrupted -- will stop after current run finishes.")
-        print("Press Ctrl+C again to force quit.")
+        global _interrupt_count
+        _interrupt_count += 1
+        if _interrupt_count == 1:
+            print("\nInterrupted -- draining: no new runs will launch; "
+                  "in-flight runs continue. Ctrl+C again to abort them.")
+        elif _interrupt_count == 2:
+            print("\nAborting in-flight runs gracefully. Ctrl+C again to force kill.")
+        else:
+            print("\nForce killing in-flight runs.")
 
-    signal.signal(signal.SIGINT, handle_signal)
-    signal.signal(signal.SIGTERM, handle_signal)
+    prev_handlers = {sig: signal.signal(sig, handle_signal)
+                     for sig in (signal.SIGINT, signal.SIGTERM)}
 
     queue_start = time.time()
     results = list(completed)  # carry forward completed results
+    lanes = []
+    last_launch = float("-inf")
+    signaled_stage = 0
 
-    for i in range(start_idx, total_runs):
-        if _stop_after_current:
-            print(f"\nStopping queue (interrupted before run {i+1}).")
-            break
+    try:
+        while lanes or (pending and _interrupt_count == 0):
+            # Reap finished lanes
+            for lane in list(lanes):
+                rc = lane["proc"].poll()
+                if rc is None:
+                    continue
+                results.append(complete_lane(lane, rc, queue_dir, parallel))
+                state["completed"] = results
+                save_state(state_path, state)
+                lanes.remove(lane)
 
-        run = runs[i]
-        cmd = ["poetry", "run", "python", "train_ppo.py", "--config", run["config"]]
-        exp_name = get_exp_name(run["config"])
+            # Interrupt escalation (act once per stage)
+            if _interrupt_count >= 2 and signaled_stage < 2:
+                for lane in lanes:
+                    _signal_lane(lane, signal.SIGINT)
+                signaled_stage = 2
+            if _interrupt_count >= 3 and signaled_stage < 3:
+                for lane in lanes:
+                    _signal_lane(lane, signal.SIGKILL)
+                signaled_stage = 3
 
-        print(f"[{i+1}/{total_runs}] {run['name']} ({run['config']})")
-        print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}")
+            # Launch next pending run (one per tick, enforcing the stagger)
+            if (pending and _interrupt_count == 0 and len(lanes) < parallel
+                    and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
+                i = pending.pop(0)
+                try:
+                    lanes.append(launch_run(runs[i], i, total_runs, queue_dir, parallel))
+                    last_launch = time.monotonic()
+                except Exception as e:
+                    print(f"  Error launching {runs[i]['name']}: {e}")
+                    results.append({
+                        "index": i,
+                        "name": runs[i]["name"],
+                        "config": runs[i]["config"],
+                        "status": "failed",
+                        "exit_code": -1,
+                        "duration_seconds": 0.0,
+                        "run_dir": None,
+                        "stats": None,
+                    })
+                    state["completed"] = results
+                    save_state(state_path, state)
 
-        run_start = time.time()
-        try:
-            env = {**os.environ,
-                   "MEGAMEK_QUEUE_DIR": str(queue_dir),
-                   "MEGAMEK_QUEUE_NAME": run["name"],
-                   "MEGAMEK_QUEUE_INDEX": str(i)}
-            result = subprocess.run(cmd, env=env)
-            exit_code = result.returncode
-        except Exception as e:
-            print(f"  Error launching: {e}")
-            exit_code = -1
+            if lanes or (pending and _interrupt_count == 0):
+                time.sleep(POLL_SECONDS)
+    finally:
+        for sig, handler in prev_handlers.items():
+            signal.signal(sig, handler)
 
-        duration = time.time() - run_start
-        success = exit_code == 0
-        run_dir = find_run_dir_by_record(queue_dir, i)
-        if run_dir is None and success:
-            run_dir = find_run_dir(exp_name, run_start)
-
-        stats = load_run_stats(run_dir)
-
-        status_str = "SUCCESS" if success else f"FAILED (exit code {exit_code})"
-        print(f"  {status_str} in {fmt_time(duration)}")
-        if run_dir:
-            print(f"  Run dir: {run_dir}")
-        if stats:
-            print(f"  {fmt_stats(stats)}")
-        print()
-
-        entry = {
-            "index": i,
-            "name": run["name"],
-            "config": run["config"],
-            "status": "success" if success else "failed",
-            "exit_code": exit_code,
-            "duration_seconds": round(duration, 1),
-            "run_dir": run_dir,
-            "stats": stats,
-        }
-        results.append(entry)
-        state["completed"] = results
-        save_state(state_path, state)
+    if pending and _interrupt_count > 0:
+        print(f"\nStopping queue ({len(pending)} run(s) skipped after interrupt).")
 
     # Summary
     total_time = time.time() - queue_start
+    results.sort(key=lambda r: r.get("index", 0))  # completion order -> queue order
     succeeded = sum(1 for r in results if r["status"] == "success")
     failed = sum(1 for r in results if r["status"] == "failed")
 

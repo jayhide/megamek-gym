@@ -131,11 +131,14 @@ Prints a table (SPS, CPU cores used, RSS, RAM headroom per candidate), saves a J
 
 ## Training Queue
 
-Queue multiple training runs to execute sequentially (e.g., overnight hyperparameter sweeps). Each run is a subprocess with full process isolation -- crashes in one run don't affect the queue.
+Queue multiple training runs (e.g., overnight hyperparameter sweeps). Each run is a subprocess with full process isolation -- crashes in one run don't affect the queue.
 
 ```bash
-# Run a queue
+# Run a queue (sequential)
 poetry run python train_queue.py sweep.yaml
+
+# Parallel lanes: up to 2 runs execute concurrently
+poetry run python train_queue.py sweep.yaml --parallel 2
 
 # Preview commands without running
 poetry run python train_queue.py sweep.yaml --dry-run
@@ -143,6 +146,8 @@ poetry run python train_queue.py sweep.yaml --dry-run
 # Resume an interrupted queue
 poetry run python train_queue.py --resume runs/queue__*/queue_state.yaml
 ```
+
+**Parallel lanes (`--parallel K`):** keeps up to K training subprocesses alive, launching the next queued run whenever a lane frees up. One training run only occupies a fraction of the machine (see Throughput Calibration above), so 2-3 lanes scale *sweep* throughput near-linearly — individual runs don't get faster. `--parallel` is a machine-specific knob and deliberately CLI-only (not a config or queue-YAML field); the chosen K is stored in `queue_state.yaml` and reused on `--resume` unless `--parallel` is passed again. With K>1 each run's output is redirected to `runs/queue__*/logs/{index}_{name}.log` (recorded as `log_file` in the state entry) and the queue prints lifecycle lines only. Watch the `sys/` telemetry (RAM especially) when choosing K. Java-backend configs in a parallel queue must have pairwise disjoint port ranges `[rl_port, rl_port + num_envs)` — the queue validates this at launch and refuses overlaps rather than injecting port overrides (config YAML stays the source of truth); sim-backend configs need nothing.
 
 **Queue YAML format** -- each run references a complete config file (the config is the source of truth):
 ```yaml
@@ -156,6 +161,6 @@ runs:
 
 **Error recovery:** If a run fails (nonzero exit), the queue logs the failure and continues to the next run. A summary table at the end shows which succeeded/failed.
 
-**Interrupt handling:** First Ctrl+C lets the current run finish gracefully, then stops the queue. Second Ctrl+C force-quits.
+**Interrupt handling (three-stage):** Training subprocesses run in their own sessions, so Ctrl+C reaches only the queue. First Ctrl+C drains: no new runs launch, in-flight runs continue to completion. Second Ctrl+C aborts in-flight runs gracefully (SIGINT — `train_ppo.py` finalizes `run.json` as `aborted`). Third Ctrl+C force-kills them.
 
-**State persistence:** Progress is saved to `runs/queue__{timestamp}/queue_state.yaml` after each run. Use `--resume` to pick up where an interrupted queue left off.
+**State persistence:** Progress is saved atomically to `runs/queue__{timestamp}/queue_state.yaml` after each run completes. Use `--resume` to pick up where an interrupted queue left off — resume is index-based (it runs exactly the entries not yet in `completed`), so out-of-order completions from parallel lanes resume correctly.
