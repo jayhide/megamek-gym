@@ -109,6 +109,24 @@ poetry run python train_ppo.py --megamek-dir ../megamek --config configs/default
 
 **Timing instrumentation:** Each update prints `rollout=Xs train=Ys episodes=N` to identify bottlenecks. Also logged to TensorBoard under `timing/rollout_seconds`, `timing/train_seconds`, `timing/episodes_per_rollout`.
 
+**System telemetry:** Each update logs resource usage to TensorBoard under `sys/`: process-tree CPU (`sys/tree_cpu_cores` — main process + env workers + JVMs), tree RSS, system-wide CPU %, available RAM, swap, and VRAM used/reserved. Use these to tune `num_envs`: raise it while `sys/tree_cpu_cores` is well below `sys/cpu_cores_total` and RAM headroom remains. Warnings print when available RAM drops below 10%, swap grows >100 MB, or VRAM exceeds 90% — reduce `num_envs` when they fire. `sys/gpu_util_pct` additionally requires `nvidia-ml-py` (optional). Implemented in `megamek_gym/telemetry.py`.
+
+## Throughput Calibration
+
+`tune_envs.py` finds the best `num_envs` for this machine by running short **real** `train_ppo.py` sessions at each candidate count and measuring steady-state SPS (first update discarded as warmup; `bench_sim.py`'s random-action SPS overestimates real training by 3-4×, so don't tune from it):
+
+```bash
+# Default candidates derived from core count, config's num_steps
+poetry run python tune_envs.py --config configs/default.yaml
+
+# Faster sweep: shorter rollouts (same per-step cost), explicit candidates
+poetry run python tune_envs.py --config configs/default.yaml --env-counts 8,12,16,20 --updates 3 --num-steps 128
+```
+
+Prints a table (SPS, CPU cores used, RSS, RAM headroom per candidate), saves a JSON report to `runs/calibration/`, and recommends the smallest candidate within `--tolerance` (default 5%) of the best SPS — candidates that triggered resource warnings (low RAM/swap/VRAM, via the `sys/` telemetry) are excluded. Calibration run dirs are deleted afterward (`--keep-runs` to inspect them). The tool never modifies configs; apply the recommendation by setting `num_envs` in your config YAML. Note that `num_envs` also changes the PPO batch size (`num_envs × num_steps`), so a throughput-motivated change is still a hyperparameter change. Re-run after hardware changes or major sim perf changes.
+
+**Thread caps:** `train_ppo.py` sets `OMP_NUM_THREADS=1` (and MKL/OpenBLAS/numexpr equivalents) before importing numpy/torch; forked env workers inherit the cap, preventing `num_envs × n_cores` BLAS thread oversubscription during rollouts. The main process gets 2 torch intra-op threads on GPU (half the cores for CPU-only training). Pre-set the env vars yourself to override.
+
 **Dependencies:** `torch`, `tensorboard` (added to pyproject.toml alongside gymnasium/numpy/pyyaml)
 
 ## Training Queue

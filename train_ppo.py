@@ -1,9 +1,18 @@
+import os
+
+# Cap BLAS/OpenMP pools before numpy/torch load them (they read these at
+# import time). AsyncVectorEnv workers are forked from this process and
+# inherit the caps, preventing num_envs x n_cores thread oversubscription
+# during rollouts. Pre-set values in the environment are respected.
+for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
+             "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import argparse
 from collections import deque
 import dataclasses
 from distutils.util import strtobool
 import logging
-import os
 from pathlib import Path
 import signal
 import sys
@@ -23,6 +32,7 @@ from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
 from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
 from megamek_gym.config import MegaMekConfig
 from megamek_gym import run_records
+from megamek_gym.telemetry import SystemTelemetry
 
 
 def fmt_time(seconds):
@@ -157,6 +167,11 @@ if __name__ == "__main__":
     torch.backends.cudnn.deterministic = cfg.cuda
 
     device = torch.device("cuda" if torch.cuda.is_available() and cfg.cuda else "cpu")
+
+    # Env vars above cap this process at 1 intra-op thread; give the main
+    # process a bit more (workers keep the 1-thread cap from the env vars).
+    # CPU-only training gets half the cores since torch does the heavy math.
+    torch.set_num_threads(2 if device.type == "cuda" else max(1, (os.cpu_count() or 2) // 2))
 
     # Reuse original run directory when resuming
     if checkpoint is not None:
@@ -327,6 +342,10 @@ if __name__ == "__main__":
         else:
             next_mask = torch.tensor(np.array(info["action_mask"])).to(device)
         num_updates = cfg.total_timesteps // batch_size
+
+        # Instantiated after reset so worker processes (and JVMs) exist and
+        # their CPU counters get primed for the first update's sample.
+        telemetry = SystemTelemetry(device)
 
         print(f"\n{'='*60}")
         print(f"  PPO Training — {cfg.exp_name}")
@@ -644,6 +663,9 @@ if __name__ == "__main__":
             writer.add_scalar("debug/grad_norm_total", mean_grad_norm, global_step)
             writer.add_scalar("debug/grad_norm_policy", np.mean(policy_grad_norms), global_step)
             writer.add_scalar("debug/grad_norm_value", np.mean(value_grad_norms), global_step)
+
+            for sys_warning in telemetry.log(writer, global_step):
+                print(f"  WARNING: {sys_warning}")
 
             legal_mean = int(np.mean(rollout_n_legal)) if rollout_n_legal else 0
             legal_max = int(np.max(rollout_n_legal)) if rollout_n_legal else 0
