@@ -87,7 +87,7 @@ Run names/globs/prefixes all resolve (`cnn-1v2-firing`, `'cnn-1v2*'`, a full `ru
 1. Copy `docs/experiments/TEMPLATE.md` to `docs/experiments/YYYY-MM-DD-<slug>.md` and fill in the **Hypothesis** before launching.
 2. Run the training (or queue).
 3. Generate the results table with `poetry run python experiments.py md 'runs/<glob>' --eval` and paste it into the **Runs** section.
-4. Write **Results**, **Conclusion**, and **Next steps**; add a row to the index in `docs/experiments/README.md`.
+4. Write **Results**, **Conclusion**, and **Next steps**; add a row to the index in `docs/experiments/README.md` and update the idea's row in `docs/experiments/BACKLOG.md` (proposed → confirmed/rejected).
 
 ## Key Hyperparameters
 

@@ -2,6 +2,8 @@
 
 Curated record of training experiments: what was tried, what happened, and what to do next. One file per experiment (an experiment usually spans several runs). `runs/` is gitignored, so this log is the durable record — see the workflow in [docs/training.md](../training.md#curated-experiment-log--docsexperiments).
 
+Proposed ideas and their status live in [BACKLOG.md](BACKLOG.md).
+
 To start a new entry: copy [TEMPLATE.md](TEMPLATE.md) to `YYYY-MM-DD-<slug>.md`, fill in the hypothesis before launching, and add a row here when concluded.
 
 ## Index
@@ -10,3 +12,6 @@ Newest first.
 
 | Date | Experiment | Question | Outcome | File |
 |---|---|---|---|---|
+| 2026-09-01 | Desert elevation follow-up | Was the desert wrapper-on outlier seed noise, elevation scaling, or channel suppression? | Outlier (+17.6) was a rare policy bifurcation — didn't replicate (fresh on-seeds: 68.0±0.3 vs off 65.2±0.4). Wrapper keeps a small real +2.8 on desert; `board_max` elevation scaling rejected (63.4). Defaults unchanged; static-channel ablation proposed. | [2026-09-01-desert-elevation-followup.md](2026-09-01-desert-elevation-followup.md) |
+| 2026-09-01 | Critic head probe | Is the critic's global-average-pool the cause of the explained-variance plateau? | Rejected: all head designs within ~2 R² points offline; plateau is transition noise (next-state lifts R² 0.43→0.56). Next lever: separate critic / lower vf_coef. | [2026-09-01-critic-head-probe.md](2026-09-01-critic-head-probe.md) |
+| 2026-08-31 | Remove obs normalization | Does dropping NormalizeObservation (fixed scaling only) help? | No net win-rate effect (2 ties, +8.6, −17.6 across 4 matched pairs); kept removed for train/eval consistency + stationarity. Desert outlier → seed replication pending. | [2026-08-31-remove-obs-normalization.md](2026-08-31-remove-obs-normalization.md) |
