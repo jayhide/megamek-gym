@@ -101,7 +101,7 @@ The canonical board list is `SUPPORTED_BOARDS` in `megamek_gym/sim/board.py`; co
 
 | Board | Source | Key Terrain | Notes |
 |-------|--------|-------------|-------|
-| Map Set 6/16x17 Woodland | Embedded (`Board.from_embedded()`) | Light/heavy woods, elevation 0-2 | Default. Max adj elev diff = 1 (no cliff PSR) |
+| Map Set 6/16x17 Woodland | Embedded (`Board.from_embedded()`) | Light/heavy woods, elevation 0-3 | Default. Max adj elev diff = 1 (no cliff PSR) |
 | Map Set 3/16x17 Desert Mountain 2 | File-based | Rough, high elevation variation | Requires `megamek_dir` pointing to MegaMek checkout |
 | Map Set 6/16x17 BattleForce 2 | File-based | Water, bridges (CF=40) | Requires `megamek_dir`. Bridge collapses under 50t+ mechs |
 | Map Set 6/16x17 City (Downtown) | File-based | Buildings (light/medium/heavy), roads | Requires `megamek_dir`. Buildings enterable with PSR |

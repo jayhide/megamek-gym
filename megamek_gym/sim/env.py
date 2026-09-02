@@ -142,6 +142,15 @@ class MegaMekSimEnv(gymnasium.Env):
                     if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
                 ]
 
+        # Elevation feature divisor: fixed 10, or the board's max elevation
+        self._elev_scale = 10.0
+        if config is not None and config.elevation_scale == "board_max":
+            board = self._game.board
+            self._elev_scale = float(max(
+                1, max(board.elevation(x, y) for x in range(board.width)
+                       for y in range(board.height))
+            ))
+
         # Spatial CNN mode
         self._use_cnn = config.use_cnn if config is not None else False
 
@@ -386,6 +395,8 @@ class MegaMekSimEnv(gymnasium.Env):
             legal_moves=legal_moves,
             max_destinations=self.max_destinations,
             board_obj=self._game.board,
+            max_game_rounds=self._game.max_rounds,
+            elev_scale=self._elev_scale,
         )
 
     def _flatten_spatial(self, obs_dict: dict, legal_moves: list) -> np.ndarray:
@@ -454,6 +465,8 @@ class MegaMekSimEnv(gymnasium.Env):
             legal_moves=legal_moves,
             jump_mode=self._jump_mode,
             board_obj=self._game.board,
+            max_game_rounds=self._game.max_rounds,
+            elev_scale=self._elev_scale,
         )
 
     def action_masks(self) -> dict:

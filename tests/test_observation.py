@@ -244,6 +244,43 @@ class TestFlattenObservation:
         assert flat.min() >= -1.0
         assert flat.max() <= 1.0
 
+    def test_heat_clipped_at_shutdown_threshold(self):
+        obs = _make_obs()
+        obs["units"][0]["heat"] = 45  # sim heat is uncapped
+        flat = flatten_observation(obs, rl_owner_id=0)
+        offset = BOARD_SIZE + 11  # pos + facing + mp
+        assert flat[offset] == pytest.approx(1.0)
+
+    def test_elev_scale_param(self):
+        """elev_scale divides elev_at_hex and tactical relative_elev."""
+        hexes = [
+            {"x": 5, "y": 7, "elevation": 6},    # RL unit hex
+            {"x": 10, "y": 12, "elevation": 2},  # enemy hex
+        ]
+        obs = _make_obs(hexes=hexes)
+        elev_offset = BOARD_SIZE + 56  # pos(2)+facing(6)+mp(3)+heat(1)+status(4)+armor(32)+weapons(7)+cover(1)
+        tac_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
+
+        flat = flatten_observation(obs, rl_owner_id=0, elev_scale=6.0)
+        assert flat[elev_offset] == pytest.approx(6 / 6)
+        assert flat[tac_offset + 4] == pytest.approx((6 - 2) / 6)
+
+        # Default keeps the legacy /10 divisor
+        flat = flatten_observation(obs, rl_owner_id=0)
+        assert flat[elev_offset] == pytest.approx(6 / 10)
+        assert flat[tac_offset + 4] == pytest.approx((6 - 2) / 10)
+
+    def test_round_normalized_by_max_game_rounds(self):
+        obs = _make_obs()
+        obs["round"] = 20
+        round_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+                        + GLOBAL_FEATURES + 5)
+        flat = flatten_observation(obs, rl_owner_id=0, max_game_rounds=40)
+        assert flat[round_offset] == pytest.approx(20 / 40)
+        # Default keeps the legacy /50 divisor
+        flat = flatten_observation(obs, rl_owner_id=0)
+        assert flat[round_offset] == pytest.approx(20 / 50)
+
 
 class TestMoveFeatures:
     """Tests for legal move feature embedding in the observation."""

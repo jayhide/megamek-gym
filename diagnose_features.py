@@ -89,7 +89,10 @@ def make_env(env_index, cfg):
                 time.sleep(delay)
             env_cfg = dataclasses.replace(cfg, env_index=env_index, megamek_dir=megamek_dir)
             env = gym.make("MegaMekGym/MegaMek-v0", config=env_cfg)
-        env = gym.wrappers.NormalizeObservation(env)
+        # No NormalizeObservation by default: observations carry fixed constant
+        # scaling (see observation.py), matching train_ppo.py.
+        if cfg.normalize_obs:
+            env = gym.wrappers.NormalizeObservation(env)
         env = gym.wrappers.RecordEpisodeStatistics(env)
         return env
     return thunk

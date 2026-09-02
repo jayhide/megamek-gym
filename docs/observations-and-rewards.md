@@ -13,7 +13,7 @@
 - Armor per location (32): 8 locations x 4 values
 - Weapon destroyed flags (7)
 - Terrain cover at current hex (/2.0, 1)
-- Elevation at current hex (/10.0, 1)
+- Elevation at current hex (/10.0, or /board-max with `elevation_scale: board_max`; 1)
 - Engine hits (/3.0, 1)
 - Gyro hits (/2.0, 1)
 - Sensor hits (/2.0, 1)
@@ -25,8 +25,8 @@
 - `rl_range_quality` from current position (arc-aware, `_norm_rq`)
 - `enemy_range_quality` from current position
 - `has_los` from current position
-- `relative_elevation` (rl - enemy) / 10
-- `round_number / 50`
+- `relative_elevation` (rl - enemy) / 10 (or / board-max elevation with `elevation_scale: board_max`)
+- `round_number / max_game_rounds` (1.0 at truncation; callers without a config fall back to /50)
 
 Tactical features default to 0.0 when the enemy is missing/undeployed.
 
@@ -45,7 +45,7 @@ Config: `action_space_type: flat`
 6. `range_quality` -- RL weapon effectiveness from dest, arc-aware, normalized from [-0.5, 1.0] to [0.0, 1.0]
 7. `enemy_range_quality` -- enemy weapon effectiveness at this distance, arc-aware, normalized to [0.0, 1.0]
 8. `terrain_cover / 2` -- Light Woods=0.5, Heavy Woods=1.0
-9. `elevation_diff / 10` -- dest elevation minus enemy elevation
+9. `elevation_diff / 10` -- dest elevation minus enemy elevation (divisor follows `elevation_scale`)
 10. `has_los` -- 1.0 if a standing Mech at dest has LOS to enemy hex, 0.0 if blocked; precomputed once per JVM lifetime via `LosLookupTable`
 
 Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(max_legal_moves)` with action masking.

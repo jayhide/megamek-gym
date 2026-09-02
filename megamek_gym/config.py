@@ -91,11 +91,21 @@ class MegaMekConfig:
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
     firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
     jump_mode: str = "heuristic"       # "heuristic" (auto-pick walk/jump per hex) or "action" (model picks mode)
+    normalize_obs: bool = False        # ablation only: re-add NormalizeObservation running whitening on top of
+                                       # observation.py's fixed scaling. Checkpoints from such runs are not
+                                       # resumable (obs_rms is no longer saved/restored).
+    elevation_scale: str = "fixed"     # elevation feature divisor: "fixed" (/10) or "board_max"
+                                       # (/max elevation of the board, so elevation spans the full [0, 1])
 
     def __post_init__(self):
         # YAML deserializes [x, y] as list; convert to tuple
         if isinstance(self.rl_fixed_coords, list):
             self.rl_fixed_coords = tuple(self.rl_fixed_coords)
+
+        if self.elevation_scale not in ("fixed", "board_max"):
+            raise ValueError(
+                f"elevation_scale must be 'fixed' or 'board_max', got {self.elevation_scale!r}"
+            )
 
         # Normalize opponent_unit to list
         if isinstance(self.opponent_unit, str):

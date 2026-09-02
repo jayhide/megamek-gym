@@ -569,9 +569,25 @@ class MegaMekEnv(gymnasium.Env):
         }
         return info
 
+    def _elev_scale_for(self, raw_obs: dict) -> float:
+        """Elevation divisor: fixed 10, or the board's max elevation (cached)."""
+        if self.config.elevation_scale != "board_max":
+            return 10.0
+        cached = getattr(self, "_elev_scale_cache", None)
+        if cached is not None:
+            return cached
+        hexes = raw_obs.get("board", {}).get("hexes", [])
+        if not hexes:
+            return 10.0  # board not in this obs; don't cache
+        self._elev_scale_cache = float(max(
+            1, max(h.get("elevation", 0) for h in hexes)
+        ))
+        return self._elev_scale_cache
+
     def _flatten_obs(self, raw_obs: dict) -> np.ndarray:
         """Flatten observation using the appropriate mode (flat, hierarchical, or spatial)."""
         cfg = self.config
+        elev_scale = self._elev_scale_for(raw_obs)
         if self._use_cnn:
             # Build hex→move_index lookup
             self._hex_move_lookup = {}
@@ -640,6 +656,8 @@ class MegaMekEnv(gymnasium.Env):
                 cfg.resolved_board_width, cfg.resolved_board_height,
                 legal_moves=self._legal_moves,
                 jump_mode=self._jump_mode,
+                max_game_rounds=cfg.max_game_rounds,
+                elev_scale=elev_scale,
             )
         elif self._hierarchical:
             # Update destination grouping from current legal moves
@@ -656,6 +674,8 @@ class MegaMekEnv(gymnasium.Env):
                 cfg.resolved_board_width, cfg.resolved_board_height,
                 legal_moves=self._legal_moves,
                 max_destinations=cfg.max_destinations,
+                max_game_rounds=cfg.max_game_rounds,
+                elev_scale=elev_scale,
             )
         else:
             return flatten_observation(
@@ -663,6 +683,8 @@ class MegaMekEnv(gymnasium.Env):
                 cfg.resolved_board_width, cfg.resolved_board_height,
                 legal_moves=self._legal_moves,
                 max_legal_moves=cfg.max_legal_moves,
+                max_game_rounds=cfg.max_game_rounds,
+                elev_scale=elev_scale,
             )
 
     def action_masks(self):

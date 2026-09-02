@@ -1091,3 +1091,38 @@ class TestPSRAwareJumpHeuristic:
         lookup = self._build_lookup(jenner_env, moves)
         # Delta = 0.57 >= 0.25, jump stays
         assert lookup[(5, 5, 0)] == 0
+
+
+class TestElevationScale:
+    def _make_env(self, elevation_scale):
+        cfg = MegaMekConfig(
+            backend="sim",
+            use_cnn=True,
+            board="Map Set 6/16x17 Woodland",  # max elevation 3
+            rl_fixed_coords=(8, 1),
+            opponent_fixed_coords=(8, 16),
+            elevation_scale=elevation_scale,
+        )
+        return MegaMekSimEnv(config=cfg)
+
+    def test_board_max_scale_fills_unit_range(self):
+        from megamek_gym.observation import OBS_SIZE
+        env = self._make_env("board_max")
+        assert env._elev_scale == 3.0
+        obs, _ = env.reset(seed=1)
+        ch0 = obs[OBS_SIZE:OBS_SIZE + 16 * 17]  # elevation channel
+        assert ch0.max() == pytest.approx(1.0)  # 3 / 3
+        env.close()
+
+    def test_fixed_scale_default(self):
+        from megamek_gym.observation import OBS_SIZE
+        env = self._make_env("fixed")
+        assert env._elev_scale == 10.0
+        obs, _ = env.reset(seed=1)
+        ch0 = obs[OBS_SIZE:OBS_SIZE + 16 * 17]
+        assert ch0.max() == pytest.approx(0.3)  # 3 / 10
+        env.close()
+
+    def test_invalid_value_rejected(self):
+        with pytest.raises(ValueError, match="elevation_scale"):
+            MegaMekConfig(backend="sim", elevation_scale="bogus")

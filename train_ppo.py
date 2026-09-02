@@ -59,7 +59,13 @@ def make_env(env_index, cfg):
                 time.sleep(delay)
             env_cfg = dataclasses.replace(cfg, env_index=env_index, megamek_dir=megamek_dir)
             env = gym.make("MegaMekGym/MegaMek-v0", config=env_cfg)
-        env = gym.wrappers.NormalizeObservation(env)
+        # No NormalizeObservation wrapper by default: observation.py applies
+        # fixed constant scaling to every feature, so running per-element
+        # whitening only added nonstationarity and spatially-varying distortion
+        # of the CNN channels. normalize_obs=True re-adds it for ablations only
+        # (such checkpoints are not resumable — obs_rms is not saved).
+        if cfg.normalize_obs:
+            env = gym.wrappers.NormalizeObservation(env)
         env = gym.wrappers.RecordEpisodeStatistics(env)
         return env
     return thunk
@@ -146,6 +152,16 @@ if __name__ == "__main__":
     checkpoint = None
     if args.resume:
         checkpoint = torch.load(args.resume, map_location="cpu")
+        # Legacy checkpoints were trained with a NormalizeObservation wrapper
+        # (per-element running whitening) that has since been removed. Resuming
+        # one would feed the network a different observation distribution than
+        # it was trained on, so refuse rather than silently corrupt the run.
+        if "obs_rms" in checkpoint:
+            raise SystemExit(
+                "Checkpoint was trained with the removed NormalizeObservation "
+                "wrapper (contains obs_rms); resuming it against raw observations "
+                "would mismatch the trained input distribution. Start a fresh run."
+            )
         # Use checkpoint config as base if no --config was explicitly provided
         if not args.config:
             # Filter out keys not in MegaMekConfig (e.g. critic_obs_size)
@@ -315,20 +331,6 @@ if __name__ == "__main__":
             global_step = 0
 
         next_obs, info = envs.reset()
-
-        # Restore observation normalization running stats after envs are alive
-        if checkpoint is not None and "obs_rms" in checkpoint:
-            from gymnasium.wrappers.utils import RunningMeanStd
-            restored_rms = []
-            for state in checkpoint["obs_rms"]:
-                mean = np.array(state["mean"])
-                rms = RunningMeanStd(shape=mean.shape)
-                rms.mean = mean
-                rms.var = np.array(state["var"])
-                rms.count = state["count"]
-                restored_rms.append(rms)
-            envs.set_attr("obs_rms", restored_rms)
-            print(f"  Restored obs normalization stats (count={checkpoint['obs_rms'][0]['count']:.0f})")
 
         next_obs = torch.Tensor(next_obs).to(device)
         next_done = torch.zeros(cfg.num_envs).to(device)
@@ -713,9 +715,6 @@ if __name__ == "__main__":
                     "update": update,
                     "config": cfg_dict,
                     "run_name": run_name,
-                    "obs_rms": [{"mean": rms.mean.tolist(), "var": rms.var.tolist(),
-                                 "count": float(rms.count)}
-                                for rms in envs.get_attr("obs_rms")],
                     "total_games": total_games,
                     "total_wins": total_wins,
                     "total_losses": total_losses,

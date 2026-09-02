@@ -115,6 +115,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `action_space_type` | `"hierarchical"` | Only `"hierarchical"` supported with sim backend |
 | `max_destinations` | `100` | Cap on destinations in hierarchical action space |
 | `cnn_embed_dim` | `64` | CNN spatial embedding dimension |
+| `elevation_scale` | `"fixed"` | Elevation feature divisor: `"fixed"` (/10) or `"board_max"` (/board max elevation) |
 
 **Reward:**
 
