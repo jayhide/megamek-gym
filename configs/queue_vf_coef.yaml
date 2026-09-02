@@ -1,0 +1,29 @@
+# vf_coef A/B: does shrinking the value-loss weight (shared-encoder gradient
+# interference) improve the policy? Arms: 1.0 (current default), 0.25, 0.05.
+# Setups: vs-Hunchback/Woodland/expected (needs its own fresh 1.0 baseline) and
+# Desert-mirror/expected (baseline = desert_rep_off arm, 65.2 across 4 seeds at
+# vf_coef 1.0, code unchanged since).
+# Interleaved by seed so partial results cover all arms early.
+# See docs/experiments/2026-09-02-vf-coef.md.
+# Launch: poetry run python train_queue.py configs/queue_vf_coef.yaml --parallel 2
+runs:
+  - name: vf-hb-100-s1
+    config: configs/vf_hb_100_s1.yaml
+  - name: vf-hb-025-s1
+    config: configs/vf_hb_025_s1.yaml
+  - name: vf-hb-005-s1
+    config: configs/vf_hb_005_s1.yaml
+  - name: vf-desert-025-s1
+    config: configs/vf_desert_025_s1.yaml
+  - name: vf-desert-005-s1
+    config: configs/vf_desert_005_s1.yaml
+  - name: vf-hb-100-s2
+    config: configs/vf_hb_100_s2.yaml
+  - name: vf-hb-025-s2
+    config: configs/vf_hb_025_s2.yaml
+  - name: vf-hb-005-s2
+    config: configs/vf_hb_005_s2.yaml
+  - name: vf-desert-025-s2
+    config: configs/vf_desert_025_s2.yaml
+  - name: vf-desert-005-s2
+    config: configs/vf_desert_005_s2.yaml
