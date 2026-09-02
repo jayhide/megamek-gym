@@ -1,0 +1,28 @@
+# Desert/expected follow-up: 3 fresh seeds x 3 arms to explain the wrapper's
+# outlier win on desert-expected (82.8% vs 65.2% end-of-training).
+# Arms: off = no wrapper (current default), on = normalize_obs wrapper,
+#       elev = no wrapper + elevation_scale board_max (/7 instead of /10).
+# Interleaved by seed so partial results cover all arms early.
+# The 2026-09-01 pair (seed 555601805 off/on) joins the analysis as a 4th seed
+# for the off/on arms.
+# See docs/experiments/2026-09-01-desert-elevation-followup.md.
+# Launch: poetry run python train_queue.py configs/queue_desert_followup.yaml --parallel 2
+runs:
+  - name: desert-rep-off-s1
+    config: configs/desert_rep_off_s1.yaml
+  - name: desert-rep-on-s1
+    config: configs/desert_rep_on_s1.yaml
+  - name: desert-rep-elev-s1
+    config: configs/desert_rep_elev_s1.yaml
+  - name: desert-rep-off-s2
+    config: configs/desert_rep_off_s2.yaml
+  - name: desert-rep-on-s2
+    config: configs/desert_rep_on_s2.yaml
+  - name: desert-rep-elev-s2
+    config: configs/desert_rep_elev_s2.yaml
+  - name: desert-rep-off-s3
+    config: configs/desert_rep_off_s3.yaml
+  - name: desert-rep-on-s3
+    config: configs/desert_rep_on_s3.yaml
+  - name: desert-rep-elev-s3
+    config: configs/desert_rep_elev_s3.yaml

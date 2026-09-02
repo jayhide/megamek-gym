@@ -1,0 +1,16 @@
+# Control group for the normalization-removal experiment: same four configs
+# and seeds as queue_nonorm_ab.yaml but with normalize_obs: true, run on the
+# SAME current code. Comparing these against the completed nonorm runs is the
+# valid A/B (the March 31 baseline runs predate melee, the Princess mountain
+# fix, and three observation channels — not comparable).
+# See docs/experiments/2026-08-31-remove-obs-normalization.md.
+# Launch: poetry run python train_queue.py configs/queue_norm_control.yaml --parallel 2
+runs:
+  - name: normctl-vs-hunchback-expected
+    config: configs/normctl_vs_hunchback_expected.yaml
+  - name: normctl-vs-hunchback-actual
+    config: configs/normctl_vs_hunchback_actual.yaml
+  - name: normctl-desert-expected
+    config: configs/normctl_desert_expected.yaml
+  - name: normctl-desert-actual
+    config: configs/normctl_desert_actual.yaml

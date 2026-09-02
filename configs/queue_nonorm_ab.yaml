@@ -1,0 +1,20 @@
+# A/B rerun after removing the NormalizeObservation wrapper (fixed constant
+# scaling only). Four runs mirror four baselines exactly (config + seed) —
+# two matchups × two reward modes, each a 1:1 matched comparison:
+#   cnn-vs-hunchback__669442732   56.8%  (expected reward)
+#   cnn-vs-hunchback__1558967398  45.6%  (actual reward)
+#   cnn-desert-mountain__555601805   63.5%  (expected reward)
+#   cnn-desert-mountain__1483962100  59.9%  (actual reward)
+# Note: within each matchup the two baselines differ in reward_mode, not just
+# seed — compare each nonorm run only against its own baseline.
+# See docs/experiments/2026-08-31-remove-obs-normalization.md.
+# Launch: poetry run python train_queue.py configs/queue_nonorm_ab.yaml --parallel 2
+runs:
+  - name: nonorm-vs-hunchback-expected
+    config: configs/nonorm_vs_hunchback_expected.yaml
+  - name: nonorm-vs-hunchback-actual
+    config: configs/nonorm_vs_hunchback_actual.yaml
+  - name: nonorm-desert-expected
+    config: configs/nonorm_desert_expected.yaml
+  - name: nonorm-desert-actual
+    config: configs/nonorm_desert_actual.yaml
