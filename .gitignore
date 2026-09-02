@@ -29,6 +29,7 @@ inspected_games/
 game_viewer_saves*/
 game_viewer.json
 game_viewer_*.json
+game_views/
 output.txt
 
 # Test save directories

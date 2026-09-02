@@ -72,6 +72,8 @@ def parse_args():
 
     # Output
     parser.add_argument("--output", type=str, default="game_viewer.html")
+    parser.add_argument("--no-open", action="store_true",
+                        help="Don't open the result in a browser (for batch runs)")
     parser.add_argument("--verbose", "-v", action="store_true",
                         help="Show damage details in transcript panel")
 
@@ -1017,15 +1019,16 @@ def main():
         valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
         ckpt_config = {k: v for k, v in ckpt_config.items() if k in valid_fields}
         cfg = MegaMekConfig(**ckpt_config)
-        # Infer --sim from checkpoint config
-        if not args.sim and cfg.backend == "sim":
-            args.sim = True
     else:
         cfg = MegaMekConfig()
         cfg.rl_unit = "Trebuchet TBT-5S" if args.sim else "Commando COM-2D"
         cfg.opponent_unit = "Trebuchet TBT-5S" if args.sim else "Commando COM-2D"
         cfg.max_game_rounds = 40
         cfg.firing_strategy = "naive"
+
+    # Infer --sim from the loaded config (YAML or checkpoint)
+    if not args.sim and cfg.backend == "sim":
+        args.sim = True
 
     if args.sim:
         from megamek_gym.sim.env import MegaMekSimEnv
@@ -1224,6 +1227,8 @@ def main():
     import os
     import shutil
     import subprocess
+    if args.no_open:
+        return
     abs_path = os.path.abspath(args.output)
 
     opened = False
