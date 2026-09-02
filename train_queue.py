@@ -13,6 +13,13 @@ Usage:
     poetry run python train_queue.py sweep.yaml --dry-run
     poetry run python train_queue.py --resume runs/queue__*/queue_state.yaml
 
+--resume launches runs that never started, and also retries failed/aborted
+ones: if a failed run's directory has a checkpoints/latest.pt (written on
+graceful abort and periodically during training), it relaunches with
+train_ppo.py --resume so training continues from that checkpoint in the
+original run dir; otherwise it restarts from scratch. Successful runs are
+never rerun.
+
 Queue YAML format:
     runs:
       - name: "lr-high"              # optional display label
@@ -62,7 +69,9 @@ def parse_args(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="Print commands without executing")
     parser.add_argument("--resume", type=str, default=None,
-                        help="Path to queue_state.yaml from an interrupted queue")
+                        help="Path to queue_state.yaml from an interrupted queue. "
+                             "Launches never-started runs and retries failed ones "
+                             "(resuming from their checkpoints/latest.pt when present)")
     return parser.parse_args(argv)
 
 
@@ -193,9 +202,24 @@ def fmt_stats(stats):
     return f"{g:,} games (W:{w} L:{l} D:{d} C:{c} E:{e} — {wr:.1f}% win rate{rwr_str})"
 
 
-def build_cmd(run):
+def build_cmd(run, resume_from=None):
     """Command line for one training run (also the test seam)."""
-    return ["poetry", "run", "python", "train_ppo.py", "--config", run["config"]]
+    cmd = ["poetry", "run", "python", "train_ppo.py", "--config", run["config"]]
+    if resume_from:
+        cmd += ["--resume", str(resume_from)]
+    return cmd
+
+
+def resume_checkpoint(entry):
+    """Checkpoint a previously-failed queue entry can resume from, if any.
+
+    train_ppo.py --resume restores full training state (model, optimizer,
+    global_step, game tallies) and continues in the original run directory."""
+    run_dir = entry.get("run_dir")
+    if not run_dir:
+        return None
+    ckpt = Path(run_dir) / "checkpoints" / "latest.pt"
+    return str(ckpt) if ckpt.exists() else None
 
 
 def validate_ports(runs, parallel):
@@ -228,7 +252,7 @@ def validate_ports(runs, parallel):
                 sys.exit(1)
 
 
-def launch_run(run, index, total, queue_dir, parallel):
+def launch_run(run, index, total, queue_dir, parallel, resume_from=None):
     """Launch one training subprocess; returns its lane dict."""
     env = {**os.environ,
            "MEGAMEK_QUEUE_DIR": str(queue_dir),
@@ -240,18 +264,21 @@ def launch_run(run, index, total, queue_dir, parallel):
         logs_dir = queue_dir / "logs"
         logs_dir.mkdir(exist_ok=True)
         log_path = logs_dir / f"{index:02d}_{run['name']}.log"
-        log_file = open(log_path, "w")
+        log_file = open(log_path, "a" if resume_from else "w")
 
     print(f"[{index + 1}/{total}] {run['name']} ({run['config']})")
+    if resume_from:
+        print(f"  Resuming from {resume_from}")
     print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}"
           + (f" | log: {log_path}" if log_path else ""))
 
     # start_new_session detaches the child from our process group so a
     # terminal Ctrl+C reaches only the queue, enabling the graceful drain.
-    proc = subprocess.Popen(build_cmd(run), env=env, start_new_session=True,
+    proc = subprocess.Popen(build_cmd(run, resume_from), env=env,
+                            start_new_session=True,
                             stdout=log_file, stderr=log_file)
     return {"index": index, "run": run, "exp_name": get_exp_name(run["config"]),
-            "proc": proc, "start_time": time.time(),
+            "proc": proc, "start_time": time.time(), "resume_from": resume_from,
             "log_path": log_path, "log_file": log_file,
             "log_offset": 0, "last_update_line": None}
 
@@ -289,6 +316,8 @@ def complete_lane(lane, exit_code, queue_dir, parallel):
     }
     if lane["log_path"]:
         entry["log_file"] = str(lane["log_path"])
+    if lane.get("resume_from"):
+        entry["resumed_from"] = lane["resume_from"]
     return entry
 
 
@@ -349,7 +378,9 @@ def main(argv=None):
         runs = load_queue(state["queue_file"])
         completed = state.get("completed", [])
         parallel = args.parallel or state.get("parallel") or 1
-        print(f"Resuming queue from {args.resume} ({len(completed)}/{len(runs)} completed)")
+        succeeded_before = sum(1 for e in completed if e["status"] == "success")
+        print(f"Resuming queue from {args.resume} "
+              f"({succeeded_before}/{len(runs)} succeeded)")
     else:
         if not args.queue_file:
             print("Error: queue_file is required (or use --resume)")
@@ -374,8 +405,18 @@ def main(argv=None):
 
     state_path = queue_dir / "queue_state.yaml"
     total_runs = len(runs)
-    done = {e["index"] for e in completed}
+    # Only successful entries are done. Failed/aborted entries go back into
+    # pending: relaunched with --resume from their run's latest.pt when one
+    # exists (continuing in the original run dir), from scratch otherwise.
+    by_index = {e["index"]: e for e in completed}
+    done = {i for i, e in by_index.items() if e["status"] == "success"}
+    resume_ckpts = {i: resume_checkpoint(e) for i, e in by_index.items()
+                    if e["status"] != "success"}
     pending = [i for i in range(total_runs) if i not in done]
+    if resume_ckpts:
+        resumable = sum(1 for c in resume_ckpts.values() if c)
+        print(f"Retrying {len(resume_ckpts)} failed run(s) "
+              f"({resumable} resumable from checkpoint)")
 
     validate_ports(runs, parallel)
 
@@ -389,9 +430,16 @@ def main(argv=None):
 
     if args.dry_run:
         for i, run in enumerate(runs):
-            status = "DONE" if i in done else "PENDING"
+            if i in done:
+                status = "DONE"
+            elif resume_ckpts.get(i):
+                status = "RESUME"
+            elif i in resume_ckpts:
+                status = "RETRY"
+            else:
+                status = "PENDING"
             print(f"[{i + 1}/{total_runs}] {run['name']} ({status})")
-            print(f"  {' '.join(build_cmd(run))}")
+            print(f"  {' '.join(build_cmd(run, resume_ckpts.get(i)))}")
         return
 
     # Signal handling: 1st Ctrl+C drains (in-flight runs continue), 2nd aborts
@@ -413,6 +461,15 @@ def main(argv=None):
 
     queue_start = time.time()
     results = list(completed)  # carry forward completed results
+
+    def record_result(entry):
+        """Add a result, replacing any prior entry for the same index (a
+        retried run's outcome supersedes its old failed entry)."""
+        results[:] = [r for r in results if r.get("index") != entry["index"]]
+        results.append(entry)
+        state["completed"] = results
+        save_state(state_path, state)
+
     lanes = []
     last_launch = float("-inf")
     last_status = time.monotonic()
@@ -425,9 +482,7 @@ def main(argv=None):
                 rc = lane["proc"].poll()
                 if rc is None:
                     continue
-                results.append(complete_lane(lane, rc, queue_dir, parallel))
-                state["completed"] = results
-                save_state(state_path, state)
+                record_result(complete_lane(lane, rc, queue_dir, parallel))
                 lanes.remove(lane)
 
             # Interrupt escalation (act once per stage)
@@ -445,22 +500,23 @@ def main(argv=None):
                     and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
                 i = pending.pop(0)
                 try:
-                    lanes.append(launch_run(runs[i], i, total_runs, queue_dir, parallel))
+                    lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
+                                            parallel, resume_ckpts.get(i)))
                     last_launch = time.monotonic()
                 except Exception as e:
                     print(f"  Error launching {runs[i]['name']}: {e}")
-                    results.append({
+                    record_result({
                         "index": i,
                         "name": runs[i]["name"],
                         "config": runs[i]["config"],
                         "status": "failed",
                         "exit_code": -1,
                         "duration_seconds": 0.0,
-                        "run_dir": None,
+                        # keep the old run_dir so a later --resume can still
+                        # find this run's checkpoint
+                        "run_dir": by_index.get(i, {}).get("run_dir"),
                         "stats": None,
                     })
-                    state["completed"] = results
-                    save_state(state_path, state)
 
             # Periodic per-lane progress (K>1 only; K=1 inherits child stdio)
             if (parallel > 1 and lanes and args.status_interval > 0

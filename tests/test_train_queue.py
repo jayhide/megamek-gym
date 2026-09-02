@@ -22,6 +22,7 @@ from pathlib import Path
 cfg = yaml.safe_load(open(sys.argv[1]))
 Path("markers").mkdir(exist_ok=True)
 (Path("markers") / cfg["marker"]).write_text(repr(time.monotonic()))
+(Path("markers") / (cfg["marker"] + ".argv")).write_text(repr(sys.argv[2:]))
 print(f"stub {cfg['marker']} running", flush=True)
 for line in cfg.get("print_lines", []):
     print(line, flush=True)
@@ -41,8 +42,11 @@ def queue_env(tmp_path, monkeypatch):
     stub = tmp_path / "stub.py"
     stub.write_text(STUB)
     (tmp_path / "configs").mkdir()
-    monkeypatch.setattr(train_queue, "build_cmd",
-                        lambda run: [sys.executable, str(stub), run["config"]])
+    monkeypatch.setattr(
+        train_queue, "build_cmd",
+        lambda run, resume_from=None: (
+            [sys.executable, str(stub), run["config"]]
+            + (["--resume", str(resume_from)] if resume_from else [])))
     return tmp_path
 
 
@@ -70,10 +74,22 @@ def marker_time(tmp_path, name):
     return float((tmp_path / "markers" / name).read_text())
 
 
-def make_entry(index, name, status="success"):
+def make_entry(index, name, status="success", run_dir=None):
     return {"index": index, "name": name, "config": f"configs/{name}.yaml",
             "status": status, "exit_code": 0 if status == "success" else 1,
-            "duration_seconds": 1.0, "run_dir": None, "stats": None}
+            "duration_seconds": 1.0, "run_dir": run_dir, "stats": None}
+
+
+def stub_argv(tmp_path, name):
+    import ast
+    return ast.literal_eval((tmp_path / "markers" / f"{name}.argv").read_text())
+
+
+def make_checkpoint_dir(tmp_path, run_dir):
+    ckpt_dir = tmp_path / run_dir / "checkpoints"
+    ckpt_dir.mkdir(parents=True)
+    (ckpt_dir / "latest.pt").write_bytes(b"fake")
+    return f"{run_dir}/checkpoints/latest.pt"
 
 
 def test_parallel_out_of_order_completion(queue_env):
@@ -116,6 +132,68 @@ def test_index_set_resume_with_gap(queue_env):
     assert not (tmp / "markers" / "c").exists()
     final = yaml.safe_load(state_path.read_text())
     assert {e["index"] for e in final["completed"]} == {0, 1, 2}
+
+
+def test_resume_retries_failed_runs(queue_env):
+    tmp = queue_env
+    runs = [make_run(tmp, "ok"), make_run(tmp, "aborted"), make_run(tmp, "crashed")]
+    queue_yaml = make_queue_yaml(tmp, runs)
+    ckpt = make_checkpoint_dir(tmp, "runs/aborted_run")
+    queue_dir = tmp / "runs" / "queue__prefab"
+    queue_dir.mkdir(parents=True)
+    state_path = queue_dir / "queue_state.yaml"
+    state_path.write_text(yaml.safe_dump({
+        "queue_file": queue_yaml,
+        "started_at": "2026-09-01T00:00:00",
+        "completed": [
+            make_entry(0, "ok"),
+            make_entry(1, "aborted", status="failed", run_dir="runs/aborted_run"),
+            make_entry(2, "crashed", status="failed"),  # no run_dir/checkpoint
+        ],
+    }))
+
+    train_queue.main(["--resume", str(state_path)])
+
+    # Successful run untouched; both failed runs relaunched
+    assert not (tmp / "markers" / "ok").exists()
+    # Failed run with a checkpoint resumes from it...
+    assert stub_argv(tmp, "aborted") == ["--resume", ckpt]
+    # ...failed run without one restarts from scratch
+    assert stub_argv(tmp, "crashed") == []
+
+    # Retried outcomes replace the old failed entries (no duplicate indices)
+    final = yaml.safe_load(state_path.read_text())["completed"]
+    assert sorted(e["index"] for e in final) == [0, 1, 2]
+    by_index = {e["index"]: e for e in final}
+    assert all(e["status"] == "success" for e in final)
+    assert by_index[1]["resumed_from"] == ckpt
+    assert "resumed_from" not in by_index[2]
+
+
+def test_dry_run_marks_resume_and_retry(queue_env, capsys):
+    tmp = queue_env
+    runs = [make_run(tmp, "r0"), make_run(tmp, "r1"), make_run(tmp, "r2")]
+    queue_yaml = make_queue_yaml(tmp, runs)
+    ckpt = make_checkpoint_dir(tmp, "runs/r1_run")
+    queue_dir = tmp / "runs" / "queue__prefab"
+    queue_dir.mkdir(parents=True)
+    state_path = queue_dir / "queue_state.yaml"
+    state_path.write_text(yaml.safe_dump({
+        "queue_file": queue_yaml, "started_at": "x",
+        "completed": [
+            make_entry(0, "r0"),
+            make_entry(1, "r1", status="failed", run_dir="runs/r1_run"),
+            make_entry(2, "r2", status="failed"),
+        ],
+    }))
+
+    train_queue.main(["--resume", str(state_path), "--dry-run"])
+    out = capsys.readouterr().out
+    assert "r0 (DONE)" in out
+    assert "r1 (RESUME)" in out
+    assert f"--resume {ckpt}" in out
+    assert "r2 (RETRY)" in out
+    assert not (tmp / "markers").exists()
 
 
 def test_failure_does_not_block_others(queue_env, capsys):
@@ -308,3 +386,7 @@ def test_save_state_atomic_and_build_cmd(tmp_path):
     # The real (unpatched) command line
     assert train_queue.build_cmd({"config": "configs/x.yaml"}) == [
         "poetry", "run", "python", "train_ppo.py", "--config", "configs/x.yaml"]
+    assert train_queue.build_cmd({"config": "configs/x.yaml"},
+                                 "runs/x/checkpoints/latest.pt") == [
+        "poetry", "run", "python", "train_ppo.py", "--config", "configs/x.yaml",
+        "--resume", "runs/x/checkpoints/latest.pt"]
