@@ -74,7 +74,7 @@ class MegaMekConfig:
     clip_coef: float = 0.2
     clip_vloss: bool = False
     ent_coef: float = 0.05
-    vf_coef: float = 1.0
+    vf_coef: float = 0.25
     max_grad_norm: float = 0.5
     target_kl: float = 0.03
     hidden_size: int = 512
