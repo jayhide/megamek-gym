@@ -140,6 +140,35 @@ class TestFullEpisode:
                 steps += 1
             assert done, f"Episode {ep} did not finish"
 
+    def test_reward_components_sum_to_return(self, env):
+        """info["reward_components"] holds per-component episodic sums that
+        reproduce the episodic return, and resets between episodes."""
+        _, info = env.reset(seed=42)
+        names = env.reward_fn.component_names
+        assert set(info["reward_components"]) == set(names)
+        assert all(v == 0.0 for v in info["reward_components"].values())
+        assert "WinLossReward" in names
+
+        ep_return = 0.0
+        for _ in range(500):
+            action = _sample_action(env.action_masks())
+            _, reward, terminated, truncated, info = env.step(action)
+            ep_return += reward
+            comps = info["reward_components"]
+            assert set(comps) == set(names)
+            assert abs(sum(comps.values()) - ep_return) < 1e-9
+            if terminated or truncated:
+                break
+        assert terminated or truncated
+        # Terminal WinLoss sum matches the outcome (+1 win, -1 loss, -draw_penalty draw)
+        draw_penalty = env.config.draw_penalty if env.config is not None else 0.5
+        expected_wl = {1: 1.0, -1: -1.0, 0: -draw_penalty}[info["game_outcome"]]
+        assert comps["WinLossReward"] == pytest.approx(expected_wl)
+
+        # Reset clears the accumulators
+        _, info = env.reset(seed=43)
+        assert all(v == 0.0 for v in info["reward_components"].values())
+
     def test_rewards_are_finite(self, env):
         """All rewards in an episode should be finite."""
         env.reset(seed=42)

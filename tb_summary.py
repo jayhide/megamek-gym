@@ -38,11 +38,21 @@ TIMING_METRICS = [
 STABILITY_METRICS = [
     "charts/java_crashes", "charts/early_terminations",
 ]
+# Per-component episodic return sums (sim backend logs info["reward_components"]).
+# Component names follow megamek_gym.reward class names; only those present in
+# the run's reward_mode will have data.
+REWARD_METRICS = [
+    "reward/WinLossReward", "reward/DamageDeltaReward", "reward/ExpectedDamageReward",
+    "reward/LocationDestructionReward", "reward/RangeAdvantageReward",
+    "reward/CoverReward", "reward/PronePenaltyReward",
+    "reward/shaping_total", "reward/win_loss_share",
+]
 ALL_GROUPS = {
     "performance": PERFORMANCE_METRICS,
     "losses": LOSS_METRICS,
     "timing": TIMING_METRICS,
     "stability": STABILITY_METRICS,
+    "reward": REWARD_METRICS,
 }
 
 # ---------------------------------------------------------------------------
@@ -178,7 +188,15 @@ def fmt_val(v, tag=""):
 
 
 def short_tag(tag):
-    return tag.split("/")[-1]
+    name = tag.split("/")[-1]
+    if tag.startswith("reward/"):
+        # Reward component class names are long; abbreviate for column headers
+        name = name.removesuffix("Reward")
+        name = {"DamageDelta": "dmg_delta", "ExpectedDamage": "exp_dmg",
+                "LocationDestruction": "loc_destr", "RangeAdvantage": "range_adv",
+                "Cover": "cover", "PronePenalty": "prone", "WinLoss": "win_loss",
+                "shaping_total": "shaping", "win_loss_share": "wl_share"}.get(name, name)
+    return name
 
 
 def hms(seconds):
@@ -488,7 +506,7 @@ def main():
     parser.add_argument("--windows", "-w", type=int, default=10, help="Number of summary windows (default 10)")
     parser.add_argument("--tail", "-t", type=float, default=100, help="Only analyze last N%% of training (default 100)")
     parser.add_argument("--diagnostics-only", "-d", action="store_true", help="Only show diagnostics")
-    parser.add_argument("--groups", "-g", help="Comma-separated groups: performance,losses,timing,stability")
+    parser.add_argument("--groups", "-g", help="Comma-separated groups: performance,losses,timing,stability,reward")
     parser.add_argument("--raw", "-r", help="Dump raw values for a specific metric")
     parser.add_argument("--list-metrics", "-l", action="store_true", help="List available metrics and exit")
     args = parser.parse_args()
@@ -576,6 +594,8 @@ def main():
             print_timing(tags)
         if "stability" in groups:
             print_windowed_section(tags, STABILITY_METRICS, args.windows, "Stability")
+        if "reward" in groups:
+            print_windowed_section(tags, REWARD_METRICS, args.windows, "Reward decomposition")
 
     diags = run_diagnostics(tags, run["config"])
     print_diagnostics(diags)

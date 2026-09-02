@@ -335,3 +335,27 @@ class TestCompositeReward:
         reward = r.compute(obs1, obs2, True)
         # dd: 2.0 * 5/100 = 0.1, wl: 5.0 * 1.0 = 5.0
         assert reward == pytest.approx(5.1)
+
+    def test_episode_totals_accumulate_and_reset(self):
+        dd = DamageDeltaReward(normalizer=100.0)
+        wl = WinLossReward(scale=1.0)
+        r = CompositeReward([(dd, 2.0), (wl, 5.0)])
+        r.reset()
+        r.set_rl_owner(0)
+        assert r.component_names == ["DamageDeltaReward", "WinLossReward"]
+        assert r.episode_totals == {"DamageDeltaReward": 0.0, "WinLossReward": 0.0}
+
+        obs1 = _make_obs(enemy_armor=15)
+        r.compute({}, obs1, False)
+        obs2 = _make_obs(enemy_armor=10)
+        r.compute(obs1, obs2, False)          # dd +0.1
+        obs3 = _make_obs(enemy_armor=5, enemy_destroyed=True)
+        r.compute(obs2, obs3, True)           # dd +0.1, wl +5.0
+
+        # Weighted sums, and they reproduce the episodic return
+        assert r.episode_totals["DamageDeltaReward"] == pytest.approx(0.2)
+        assert r.episode_totals["WinLossReward"] == pytest.approx(5.0)
+        assert sum(r.episode_totals.values()) == pytest.approx(5.2)
+
+        r.reset()
+        assert r.episode_totals == {"DamageDeltaReward": 0.0, "WinLossReward": 0.0}

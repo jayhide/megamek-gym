@@ -95,6 +95,8 @@ Computed Python-side via composable `RewardFunction` classes. Default compositio
 
 Selectable via `reward_mode` config: `"actual"` (default) uses DamageDelta, `"expected"` uses ExpectedDamage.
 
+`CompositeReward.episode_totals` accumulates each component's weighted contribution over the episode (cleared on reset); the sim env exposes it as `info["reward_components"]` and `train_ppo.py` logs it under `reward/` — see [training.md](training.md#training).
+
 ### DamageDelta
 
 Actual HP changes. Weights internal structure damage at 2x armor and normalizes by 20 (so a 20-damage hit = reward 1.0).

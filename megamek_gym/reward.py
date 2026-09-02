@@ -821,6 +821,12 @@ class CompositeReward(RewardFunction):
             ]
         self.components = components
         self.last_details: list[tuple[str, float, float]] = []
+        # Running per-episode sum of each component's *weighted* contribution,
+        # keyed by component class name.  Summing the values reproduces the
+        # episodic return, so this decomposes "how much of the return came
+        # from shaping vs. the win/loss term".  Cleared on reset().
+        self.component_names: list[str] = [type(fn).__name__ for fn, _ in components]
+        self.episode_totals: dict[str, float] = {n: 0.0 for n in self.component_names}
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
                 board=None) -> float:
@@ -829,7 +835,9 @@ class CompositeReward(RewardFunction):
         for fn, weight in self.components:
             raw = fn.compute(prev_obs, curr_obs, terminated, board=board)
             weighted = weight * raw
-            self.last_details.append((type(fn).__name__, raw, weighted))
+            name = type(fn).__name__
+            self.last_details.append((name, raw, weighted))
+            self.episode_totals[name] += weighted
             total += weighted
         return total
 
@@ -837,6 +845,7 @@ class CompositeReward(RewardFunction):
         for fn, _ in self.components:
             fn.reset()
         self.last_details = []
+        self.episode_totals = {n: 0.0 for n in self.component_names}
 
     def set_rl_owner(self, owner_id: int) -> None:
         for fn, _ in self.components:

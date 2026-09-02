@@ -602,4 +602,7 @@ class MegaMekSimEnv(gymnasium.Env):
             "java_crash": 0,
             "early_termination": 0,
             "auto_wake_count": 0,
+            # Per-component episodic return so far (weighted); at episode end
+            # this is the full decomposition of the episodic return.
+            "reward_components": dict(self._reward_fn.episode_totals),
         }

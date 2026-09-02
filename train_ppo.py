@@ -383,6 +383,9 @@ if __name__ == "__main__":
         recent_returns = []
         recent_wins, recent_losses, recent_draws, recent_rounds = [], [], [], []
         rolling_outcomes = deque(maxlen=50)  # 1=win, 0=loss/draw for rolling win%
+        # Per-component episodic return sums (from info["reward_components"]) for
+        # the rolling win-loss share metric: |WinLoss| / sum(|component|).
+        rolling_components = deque(maxlen=50)
         if checkpoint is not None and "rolling_outcomes" in checkpoint:
             rolling_outcomes.extend(checkpoint["rolling_outcomes"])
         recent_lengths = []
@@ -509,6 +512,22 @@ if __name__ == "__main__":
                         print(f"  episode done: return={ep_return:.2f}, len={ep_len}, rounds={rounds}, outcome={outcome_str}")
                         writer.add_scalar("charts/episodic_return", ep_return, global_step)
                         writer.add_scalar("charts/episodic_length", ep_len, global_step)
+                        # Reward decomposition: per-component episodic sums (sim backend)
+                        comp = final_info.get("reward_components")
+                        if isinstance(comp, dict) and comp:
+                            # Skip the "_<name>" presence masks the vector env adds
+                            ep_comp = {k: float(v[i]) for k, v in comp.items()
+                                       if not k.startswith("_")}
+                            for k, v in ep_comp.items():
+                                writer.add_scalar(f"reward/{k}", v, global_step)
+                            win_loss = ep_comp.get("WinLossReward", 0.0)
+                            writer.add_scalar("reward/shaping_total",
+                                              sum(ep_comp.values()) - win_loss, global_step)
+                            rolling_components.append(ep_comp)
+                            abs_total = sum(sum(abs(v) for v in c.values()) for c in rolling_components)
+                            if abs_total > 0:
+                                abs_wl = sum(abs(c.get("WinLossReward", 0.0)) for c in rolling_components)
+                                writer.add_scalar("reward/win_loss_share", abs_wl / abs_total, global_step)
                         writer.add_scalar("charts/game_outcome", outcome, global_step)
                         writer.add_scalar("charts/game_rounds", rounds, global_step)
                         if not crashed:
