@@ -97,3 +97,28 @@ poetry run python analyze_move_distributions.py --megamek-dir ../megamek --walk-
 ```
 
 Generates an 8-panel PNG visualization (move count histograms, box plots by round, reachable hex % over time, hex category stacked bars, facing coverage scatter, walk vs run scatter, summary stats) plus detailed text statistics to stdout. Separates mobile steps (>10 moves) from immobile steps (prone/fallen) for cleaner analysis.
+
+## Search Oracle (per-decision regret)
+
+Use `search_oracle.py` to ask whether a plateaued checkpoint is at a dice/map ceiling or leaving wins on the table. At every RL movement decision of a sim eval game it clones the `Game`, scores candidate actions (policy top-k hexes, the other legal facings at the agent's hex, random legal moves) by the win fraction of M independently-seeded rollouts — the trained policy acting greedily, Princess opposing — and records the agent's value, the best candidate's value, and their difference (regret). Best-of-k selection is optimistic, so the best candidate and the agent's action are re-scored with fresh rollouts and regret is reported from the re-scored values.
+
+```bash
+# Dry run: tiny search, one game, nothing saved
+poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
+    --num-games 1 --k 2 --n-random 1 --rollouts 2 --max-rollout-rounds 3 --no-save --verbose
+
+# Regret along the agent's own trajectory (where is the policy wrong?)
+poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
+    --num-games 100 --k 8 --n-random 4 --rollouts 32 --drive agent --workers 12
+
+# Oracle win rate: the live game plays the oracle's best candidate (empirical upper bound)
+poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
+    --num-games 100 --k 8 --n-random 4 --rollouts 32 --drive oracle --workers 12
+```
+
+Reports the live win rate, mean/median regret, the fraction of decisions with regret > 0.1, and regret broken down by round, range band, approach (closes/holds/opens), facing relative to the enemy, initiative, whether the best candidate differs by hex or only by facing, and own HP. Results persist to `runs/<run>/oracle/oracle_<ts>.json` (summary) and `oracle_<ts>_decisions.jsonl` (one line per decision with every candidate's counts and situation features) unless `--no-save`; `--out DIR` writes under `DIR/oracle/` instead.
+
+Reading it: near-zero regret everywhere ⇒ ceiling; regret concentrated in a bucket ⇒ a specific learnable failure. Both the live agent and the rollouts act greedily, so compare the live win rate against `eval.py --deterministic` on the same checkpoint, not the stochastic training-time rate. Per-decision values have SE ≈ sqrt(p(1−p)/M) ≈ 0.09 at M=32 — interpret aggregates over ≥ ~1000 decisions, not single decisions. Draws and depth-capped rollouts score 0 (value = win fraction); all four counts are stored so other scorings can be recomputed from the JSONL.
+
+Measured cost at the defaults (desert mirror, 17 candidates, M=32): ~13.5 s per decision and ~170 s per game single-core — early-round decisions cost ~30 s, late ones a few seconds because rollouts end as soon as the game is decided. Cost knobs: candidates ≈ `--k` + `--n-random` + up to 5 facing alternatives (`--no-facing-alts` drops them); rollouts per decision ≈ candidates × `--rollouts` (+ 2 × `--rollouts` for `--rescore`). `--max-rollout-rounds` caps rollout depth. Rollouts are batched in lockstep with one policy forward per round (`--forward-chunk`); `--workers N` distributes games across processes (each loads the agent on CPU with one thread). The oracle needs `backend: sim` and `use_cnn: true`; it never touches the live game's RNG.
+

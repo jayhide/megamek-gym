@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 
 from megamek_gym.sim.board import BOARD, Board
@@ -12,6 +13,18 @@ from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim.los import LosTable
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+
+# Pristine LOS tables keyed by id(pristine Board).  A LosTable is a pure
+# function of terrain and only reads its board while being built, so every
+# Game on the same pristine board (parallel envs, tests, search workers in
+# one process) can share the generation-0 table instead of paying the
+# ~2-5 s build each.  The Board is kept in the entry to guard id() reuse.
+_PRISTINE_LOS_CACHE: dict[int, tuple[Board, LosTable]] = {}
+
+
+def _cached_pristine_los(board: Board) -> LosTable | None:
+    entry = _PRISTINE_LOS_CACHE.get(id(board))
+    return entry[1] if entry is not None and entry[0] is board else None
 
 
 class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
@@ -36,8 +49,8 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
 
         # LOS table: computed once for the pristine board, reused across
         # resets.  Recomputed on-demand if terrain changes (building collapse).
-        self._pristine_los_table: LosTable | None = None
-        self._los_table: LosTable | None = None
+        self._pristine_los_table: LosTable | None = _cached_pristine_los(self._pristine_board)
+        self._los_table: LosTable | None = self._pristine_los_table
 
         # Normalize opponent args to lists
         if isinstance(opponent_unit_names, str):
@@ -97,9 +110,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
                 or self._los_table._terrain_generation
                 != self.board._terrain_generation):
             self._los_table = LosTable(self.board)
-            # Cache the first LOS table as the pristine one
+            # Cache the first LOS table as the pristine one (and share it
+            # with other Games on the same pristine board)
             if self._pristine_los_table is None:
                 self._pristine_los_table = self._los_table
+                _PRISTINE_LOS_CACHE[id(self._pristine_board)] = (
+                    self._pristine_board, self._los_table)
         return self._los_table
 
     @property
@@ -167,6 +183,46 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
 
         self._roll_initiative()
         return self._build_observation()
+
+    def clone(self, seed: int) -> "Game":
+        """Independent copy of the current game state for search rollouts.
+
+        Shares immutable data by reference (pristine board, LOS table, unit
+        templates, the ``board_hexes`` cache, and the legal-move dicts in
+        ``_cached_rl_moves``, which ``step()`` only reads) and copies every
+        piece of mutable state (board terrain arrays, units, per-opponent
+        position tracking, initiative record).  The clone gets a fresh
+        ``random.Random(seed)`` so rollouts never touch the live game's RNG
+        stream, and an empty ``round_log``.
+
+        Call between ``_build_observation()`` and ``step()`` so the clone's
+        cached legal moves are the list the agent saw; a move index chosen
+        for the live game is then valid on the clone.
+
+        A building collapse inside a clone bumps the clone's terrain
+        generation and triggers a per-clone LOS rebuild (~2-4 s); the live
+        game's shared table is unaffected.
+        """
+        c = copy.copy(self)
+        c.board = self.board.snapshot()
+        # Board.snapshot() resets _terrain_generation to 0.  Restore it so
+        # the shared LOS table (tagged with the live generation) stays valid
+        # and the los_table property does not rebuild it on first access.
+        c.board._terrain_generation = self.board._terrain_generation
+        # UnitTemplate is a NamedTuple holding dicts, so deepcopy would copy
+        # it; seeding the memo keeps every clone on the shared template.
+        memo = {id(u.template): u.template for u in (self.rl_unit, *self.opp_units)}
+        c.rl_unit = copy.deepcopy(self.rl_unit, memo)
+        c.opp_units = [copy.deepcopy(o, memo) for o in self.opp_units]
+        c.rng = random.Random(seed)
+        c.round_log = []
+        c._cached_rl_moves = list(self._cached_rl_moves)
+        c.prev_round_enemy_x = list(self.prev_round_enemy_x)
+        c.prev_round_enemy_y = list(self.prev_round_enemy_y)
+        c.prev_round_enemy_facing = list(self.prev_round_enemy_facing)
+        c._last_initiative = dict(self._last_initiative)
+        c._fire_target = None
+        return c
 
     def _all_unit_hexes(self, exclude: Unit | None = None) -> set[tuple[int, int]]:
         """Return set of hexes occupied by all non-destroyed deployed units, excluding one."""

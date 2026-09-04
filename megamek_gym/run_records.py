@@ -21,6 +21,7 @@ from pathlib import Path
 SCHEMA_VERSION = 1
 RECORD_NAME = "run.json"
 EVALS_DIRNAME = "evals"
+ORACLE_DIRNAME = "oracle"
 
 # Statuses written by train_ppo.py. "crashed?" is never written by training;
 # it is inferred by infer_status() for records stuck in "running".
@@ -294,6 +295,31 @@ def append_eval_record(run_dir, record):
         n += 1
     atomic_write_json(path, record)
     return path
+
+
+def append_oracle_record(run_dir, record, decisions=None):
+    """Write a search-oracle record to runs/<run>/oracle/oracle_<ts>.json.
+
+    ``decisions`` (a list of per-decision dicts) is written alongside as
+    oracle_<ts>_decisions.jsonl.  Returns (json_path, jsonl_path_or_None).
+    """
+    out_dir = Path(run_dir) / ORACLE_DIRNAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    stem = f"oracle_{stamp}"
+    n = 1
+    while (out_dir / f"{stem}.json").exists():
+        stem = f"oracle_{stamp}_{n}"
+        n += 1
+    path = out_dir / f"{stem}.json"
+    atomic_write_json(path, record)
+    jsonl_path = None
+    if decisions is not None:
+        jsonl_path = out_dir / f"{stem}_decisions.jsonl"
+        with open(jsonl_path, "w") as f:
+            for d in decisions:
+                f.write(json.dumps(d) + "\n")
+    return path, jsonl_path
 
 
 def load_eval_records(run_dir):

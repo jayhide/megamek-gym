@@ -102,86 +102,26 @@ def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_rand
             return np.array([dest, facing, target])
         return np.array([dest, facing])
 
-    target_mask = action_mask.get("target_mask")
+    if deterministic:
+        from megamek_gym.agent import select_action_greedy
+        return select_action_greedy(agent, obs, action_mask, device)
 
+    target_mask = action_mask.get("target_mask")
     obs_t = torch.tensor(obs, dtype=torch.float32).unsqueeze(0).to(device)
     dm_t = torch.tensor(dest_mask, dtype=torch.bool).unsqueeze(0).to(device)
     fm_t = torch.tensor(facing_mask, dtype=torch.bool).unsqueeze(0).to(device)
     tm_t = torch.tensor(target_mask, dtype=torch.bool).unsqueeze(0).to(device) if target_mask is not None else None
+    mode_mask = action_mask.get("mode_mask")
+    mm_t = torch.tensor(mode_mask, dtype=torch.bool).unsqueeze(0).to(device) if mode_mask is not None else None
 
     with torch.no_grad():
-        if deterministic:
-            from megamek_gym.agent import SpatialHierarchicalAgent
-            if isinstance(agent, SpatialHierarchicalAgent):
-                # Spatial agent: use CNN dest_head (1x1 conv) + facing_head
-                base, board = agent._split_obs(obs_t)
-                hex_features = agent.spatial_encoder(board)
-                dest_logits = agent.dest_head(hex_features).view(-1, agent.n_hexes)
-                dest_logits = dest_logits.masked_fill(~dm_t, -1e8)
-                dest = dest_logits.argmax(dim=1)
-
-                hex_y = dest // agent.board_w
-                hex_x = dest % agent.board_w
-                selected_hex_feats = hex_features[0, :, hex_y, hex_x].view(1, -1)
-                facing_input = torch.cat([selected_hex_feats, base], dim=-1)
-                facing_logits = agent.facing_head(facing_input)
-                batch_fm = fm_t[torch.arange(1), dest]
-                facing_logits = facing_logits.masked_fill(~batch_fm, -1e8)
-                facing = facing_logits.argmax(dim=1)
-
-                result = [dest.item(), facing.item()]
-
-                # Target selection (if agent supports it)
-                if agent.agent_firing and tm_t is not None:
-                    facing_onehot = torch.nn.functional.one_hot(
-                        facing, num_classes=6
-                    ).float()
-                    target_input = torch.cat(
-                        [selected_hex_feats, base, facing_onehot], dim=-1
-                    )
-                    target_logits = agent.target_head(target_input)
-                    batch_tm = tm_t[torch.arange(1), dest]
-                    target_logits = target_logits.masked_fill(~batch_tm, -1e8)
-                    target = target_logits.argmax(dim=1)
-                    result.append(target.item())
-            else:
-                # HierarchicalAgent: use feature_net + dest_head (linear)
-                from megamek_gym.observation import DEST_FEATURES
-                features = agent.feature_net(obs_t)
-                dest_logits = agent.dest_head(features)
-                dest_logits = dest_logits.masked_fill(~dm_t, -1e8)
-                dest = dest_logits.argmax(dim=1)
-
-                off = agent.dest_block_offset
-                dest_start = off + dest * DEST_FEATURES
-                idx = dest_start.unsqueeze(1) + torch.arange(DEST_FEATURES, device=obs_t.device)
-                dest_feats = obs_t.gather(1, idx)
-                facing_input = torch.cat([features, dest_feats], dim=-1)
-                facing_logits = agent.facing_head(facing_input)
-                batch_fm = fm_t[torch.arange(1), dest]
-                facing_logits = facing_logits.masked_fill(~batch_fm, -1e8)
-                facing = facing_logits.argmax(dim=1)
-
-                result = [dest.item(), facing.item()]
-
-                if agent.agent_firing and tm_t is not None:
-                    facing_onehot = torch.nn.functional.one_hot(
-                        facing, num_classes=6
-                    ).float()
-                    target_input = torch.cat(
-                        [features, dest_feats, facing_onehot], dim=-1
-                    )
-                    target_logits = agent.target_head(target_input)
-                    batch_tm = tm_t[torch.arange(1), dest]
-                    target_logits = target_logits.masked_fill(~batch_tm, -1e8)
-                    target = target_logits.argmax(dim=1)
-                    result.append(target.item())
-
-            return np.array(result)
-        else:
+        from megamek_gym.agent import SpatialHierarchicalAgent
+        if isinstance(agent, SpatialHierarchicalAgent):
             action, _, _, _ = agent.get_action_and_value(
-                obs_t, dm_t, fm_t, target_mask=tm_t)
-            return action[0].cpu().numpy()
+                obs_t, dm_t, fm_t, target_mask=tm_t, mode_mask=mm_t)
+        else:
+            action, _, _, _ = agent.get_action_and_value(obs_t, dm_t, fm_t, target_mask=tm_t)
+        return action[0].cpu().numpy()
 
 
 def play_game(env, agent, device, deterministic, max_steps, hierarchical=False):

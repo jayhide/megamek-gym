@@ -130,6 +130,7 @@ megamek_gym/
 ├── env.py               # MegaMekEnv — full Gymnasium.Env implementation
 ├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher
 ├── observation.py       # Flattens variable JSON observations → fixed float array
+├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options
 ├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
 ├── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records
@@ -173,6 +174,7 @@ game_viewer.py           # Combined hex map + transcript viewer (side-by-side HT
 bench_sim.py             # Profile sim latency (per-phase breakdown) and memory usage
 validate_sim.py          # Cross-validate Python sim against Java MegaMek (tiered tests)
 diagnose_features.py     # Test if critic features can predict returns (sklearn R² diagnostic)
+search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/)
 
 tests/
 ├── conftest.py               # Shared fixtures: megamek_dir, base_port, java_trace
@@ -185,6 +187,7 @@ tests/
 ├── test_reward_cover.py      # Cover value and CoverReward tests
 ├── test_reward_prone.py      # Prone status and PronePenaltyReward tests
 ├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
+├── test_oracle.py            # Game.clone isolation, greedy/top-k helpers, encode_game, rollouts, search_oracle CLI
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill)

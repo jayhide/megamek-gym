@@ -105,6 +105,36 @@ class HierarchicalAgent(nn.Module):
             obs = obs[:, :self.critic_obs_size]
         return self.critic(obs)
 
+    @torch.no_grad()
+    def greedy_action(self, obs, dest_mask, facing_mask, target_mask=None):
+        """Argmax action per stage: dest, facing, (target). Returns (batch, A) long."""
+        features = self.feature_net(obs)
+        dest_logits = self.dest_head(features).masked_fill(~dest_mask, -1e8)
+        dest_action = dest_logits.argmax(dim=1)
+
+        off = self.dest_block_offset
+        dest_start = off + dest_action * DEST_FEATURES
+        idx = dest_start.unsqueeze(1) + torch.arange(DEST_FEATURES, device=obs.device)
+        dest_feats = obs.gather(1, idx)
+        f_off = self.facing_block_offset
+        n_facing_feats = self.num_facings * FACING_FEATURES
+        facing_start = f_off + dest_action * n_facing_feats
+        f_idx = facing_start.unsqueeze(1) + torch.arange(n_facing_feats, device=obs.device)
+        facing_feats = obs.gather(1, f_idx)
+
+        batch_idx = torch.arange(dest_action.shape[0], device=obs.device)
+        facing_logits = self.facing_head(torch.cat([features, dest_feats, facing_feats], dim=-1))
+        facing_logits = facing_logits.masked_fill(~facing_mask[batch_idx, dest_action], -1e8)
+        facing_action = facing_logits.argmax(dim=1)
+
+        parts = [dest_action, facing_action]
+        if self.agent_firing:
+            facing_onehot = torch.nn.functional.one_hot(facing_action, num_classes=6).float()
+            target_logits = self.target_head(torch.cat([features, dest_feats, facing_onehot], dim=-1))
+            target_logits = target_logits.masked_fill(~target_mask[batch_idx, dest_action], -1e8)
+            parts.append(target_logits.argmax(dim=1))
+        return torch.stack(parts, dim=-1)
+
     def get_action_and_value(self, obs, dest_mask, facing_mask, action=None,
                              target_mask=None):
         """Autoregressive action selection: destination, facing, then optionally target.
@@ -305,6 +335,77 @@ class SpatialHierarchicalAgent(nn.Module):
         pooled = self.pool(hex_features).squeeze(-1).squeeze(-1)
         critic_input = torch.cat([pooled, base], dim=-1)
         return self.critic(critic_input)
+
+    def _complete_actions(self, base, hex_features, hexes, facing_mask,
+                          mode_mask=None, target_mask=None):
+        """Greedy completion of (batch, k) destination hexes into full actions.
+
+        For each hex: argmax mode under ``mode_mask`` (jump_mode="action"),
+        argmax facing under ``facing_mask[hex(, mode)]``, argmax target under
+        ``target_mask[hex]``.  Returns (batch, k, A) long with the same action
+        layout as ``get_action_and_value``.
+        """
+        batch_size, k = hexes.shape
+        b_idx = torch.arange(batch_size, device=hexes.device).unsqueeze(1).expand(batch_size, k)
+        hex_y = hexes // self.board_w
+        hex_x = hexes % self.board_w
+        feats = hex_features[b_idx, :, hex_y, hex_x]  # (batch, k, C)
+        base_k = base.unsqueeze(1).expand(batch_size, k, base.shape[-1])
+
+        parts = [hexes]
+        if self.jump_mode == "action":
+            mode_logits = self.mode_head(torch.cat([feats, base_k], dim=-1))
+            mode_logits = mode_logits.masked_fill(~mode_mask[b_idx, hexes], -1e8)
+            mode = mode_logits.argmax(dim=-1)  # (batch, k)
+            mode_onehot = torch.nn.functional.one_hot(mode, num_classes=2).float()
+            facing_in = torch.cat([feats, base_k, mode_onehot], dim=-1)
+            per_facing_mask = facing_mask[b_idx, hexes, mode]
+            parts.append(mode)
+        else:
+            mode_onehot = None
+            facing_in = torch.cat([feats, base_k], dim=-1)
+            per_facing_mask = facing_mask[b_idx, hexes]
+        facing_logits = self.facing_head(facing_in).masked_fill(~per_facing_mask, -1e8)
+        facing = facing_logits.argmax(dim=-1)  # (batch, k)
+        parts.append(facing)
+
+        if self.agent_firing:
+            facing_onehot = torch.nn.functional.one_hot(facing, num_classes=6).float()
+            t_parts = [feats, base_k]
+            if mode_onehot is not None:
+                t_parts.append(mode_onehot)
+            t_parts.append(facing_onehot)
+            target_logits = self.target_head(torch.cat(t_parts, dim=-1))
+            target_logits = target_logits.masked_fill(~target_mask[b_idx, hexes], -1e8)
+            parts.append(target_logits.argmax(dim=-1))
+        return torch.stack(parts, dim=-1)
+
+    @torch.no_grad()
+    def top_k_actions(self, obs, dest_mask, facing_mask, k, mode_mask=None, target_mask=None):
+        """The k highest-logit legal hexes, each completed greedily.
+
+        Returns:
+            actions: (batch, k, A) long — same layout as ``get_action_and_value``
+            dest_logits: (batch, k) masked destination logits, descending
+            valid: (batch, k) bool — False for slots beyond the number of legal hexes
+        """
+        base, board = self._split_obs(obs)
+        hex_features = self.spatial_encoder(board)
+        dest_logits = self.dest_head(hex_features).view(-1, self.n_hexes)
+        dest_logits = dest_logits.masked_fill(~dest_mask, -1e8)
+        k = min(k, self.n_hexes)
+        top_logits, hexes = dest_logits.topk(k, dim=1)
+        valid = dest_mask.gather(1, hexes)
+        actions = self._complete_actions(base, hex_features, hexes, facing_mask,
+                                         mode_mask=mode_mask, target_mask=target_mask)
+        return actions, top_logits, valid
+
+    @torch.no_grad()
+    def greedy_action(self, obs, dest_mask, facing_mask, mode_mask=None, target_mask=None):
+        """Argmax action per stage: hex, (mode), facing, (target). Returns (batch, A) long."""
+        actions, _, _ = self.top_k_actions(obs, dest_mask, facing_mask, 1,
+                                           mode_mask=mode_mask, target_mask=target_mask)
+        return actions[:, 0]
 
     def get_action_and_value(self, obs, dest_mask, facing_mask, action=None,
                              target_mask=None, mode_mask=None):
@@ -526,3 +627,32 @@ def select_action(agent, obs, action_mask, device, deterministic=False):
         else:
             action, _, _, _ = agent.get_action_and_value(obs_t, mask_t)
             return action.item()
+
+
+def masks_to_tensors(action_mask: dict, device) -> dict:
+    """Tensorize an env action-mask dict (bool, batch dim added) for the two-stage agents."""
+    out = {}
+    for key in ("dest_mask", "facing_mask", "mode_mask", "target_mask"):
+        m = action_mask.get(key)
+        if m is not None:
+            out[key] = torch.tensor(np.asarray(m), dtype=torch.bool).unsqueeze(0).to(device)
+    return out
+
+
+def select_action_greedy(agent, obs, action_mask: dict, device) -> np.ndarray:
+    """Greedy (argmax per stage) action for a single observation.
+
+    Works for SpatialHierarchicalAgent and HierarchicalAgent; passes the
+    mode mask through when present (jump_mode="action").  Returns a numpy
+    action in the env's MultiDiscrete layout.
+    """
+    obs_t = torch.tensor(obs, dtype=torch.float32).unsqueeze(0).to(device)
+    m = masks_to_tensors(action_mask, device)
+    if isinstance(agent, SpatialHierarchicalAgent):
+        action = agent.greedy_action(obs_t, m["dest_mask"], m["facing_mask"],
+                                     mode_mask=m.get("mode_mask"),
+                                     target_mask=m.get("target_mask"))
+    else:
+        action = agent.greedy_action(obs_t, m["dest_mask"], m["facing_mask"],
+                                     target_mask=m.get("target_mask"))
+    return action[0].cpu().numpy()

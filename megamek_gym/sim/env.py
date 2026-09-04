@@ -7,6 +7,7 @@ action spaces, same reward computation.
 from __future__ import annotations
 
 import random as _random
+from typing import NamedTuple
 
 import gymnasium
 import numpy as np
@@ -34,6 +35,184 @@ from megamek_gym.sim.game import Game
 # Minimum PSR advantage required to prefer jump over ground for the same
 # (hex, facing).  Jump replaces ground when: jump_prob - ground_prob >= threshold.
 _PSR_JUMP_THRESHOLD = 0.25
+
+
+# ---------------------------------------------------------------------------
+# Spatial action codec (pure functions)
+#
+# The CNN action space is MultiDiscrete[n_hexes, (2,) 6, (n_targets)].  These
+# functions map between that space and the flat legal-move list the sim
+# executes.  They carry no env state so they can be applied to many Game
+# snapshots at once (search rollouts); the env methods below are thin
+# wrappers that also cache the lookup on the instance.
+# ---------------------------------------------------------------------------
+
+def build_hex_move_lookup(legal_moves: list, walk_mp: int, jump_mode: str) -> dict[tuple, int]:
+    """Map (x, y, facing[, mode]) -> index into ``legal_moves``.
+
+    jump_mode="action": 4-tuple keys with mode 0=ground, 1=jump.  Within
+    ground, walk beats run/sprint; for jump, the first (shortest) jump wins.
+
+    jump_mode="heuristic": 3-tuple keys.  Ground is preferred unless a jump
+    to the same (hex, facing) is at least ``_PSR_JUMP_THRESHOLD`` safer.
+    """
+    lookup: dict[tuple, int] = {}
+    if jump_mode == "action":
+        for i, m in enumerate(legal_moves):
+            dx, dy, f = m.get("dest_x", -1), m.get("dest_y", -1), m.get("facing", 0)
+            is_jump = m.get("is_jump", False)
+            mode = 1 if is_jump else 0
+            key = (dx, dy, f, mode)
+            if mode == 0:
+                is_sprint = m.get("is_sprint", False)
+                is_run = not is_sprint and m.get("mp_used", 0) > walk_mp
+                if key not in lookup:
+                    lookup[key] = i
+                elif not (is_sprint or is_run):
+                    lookup[key] = i  # walk replaces run/sprint
+            else:
+                if key not in lookup:
+                    lookup[key] = i
+        return lookup
+
+    jump_keys: set[tuple[int, int, int]] = set()
+    for i, m in enumerate(legal_moves):
+        dx, dy, f = m.get("dest_x", -1), m.get("dest_y", -1), m.get("facing", 0)
+        is_jump = m.get("is_jump", False)
+        key = (dx, dy, f)
+        if is_jump:
+            if key not in lookup:
+                lookup[key] = i
+                jump_keys.add(key)
+            elif key not in jump_keys:
+                # Ground already stored — replace only if jump is much safer
+                ground_prob = legal_moves[lookup[key]].get("success_probability", 1.0)
+                jump_prob = m.get("success_probability", 1.0)
+                if jump_prob - ground_prob >= _PSR_JUMP_THRESHOLD:
+                    lookup[key] = i
+                    jump_keys.add(key)
+        else:
+            is_sprint = m.get("is_sprint", False)
+            is_run = not is_sprint and m.get("mp_used", 0) > walk_mp
+            if key not in lookup:
+                lookup[key] = i
+            elif key in jump_keys:
+                # Jump stored — only replace if ground is safe enough
+                jump_prob = legal_moves[lookup[key]].get("success_probability", 1.0)
+                ground_prob = m.get("success_probability", 1.0)
+                if jump_prob - ground_prob < _PSR_JUMP_THRESHOLD:
+                    lookup[key] = i
+                    jump_keys.discard(key)
+            elif not (is_sprint or is_run):
+                lookup[key] = i  # walk replaces run/sprint
+    return lookup
+
+
+def spatial_action_masks(lookup: dict, board_width: int, board_height: int,
+                         jump_mode: str) -> dict[str, np.ndarray]:
+    """Build dest/facing(/mode) masks indexed by flat hex position."""
+    n_hexes = board_height * board_width
+    dest_mask = np.zeros(n_hexes, dtype=bool)
+    if jump_mode == "action":
+        mode_mask = np.zeros((n_hexes, 2), dtype=bool)
+        facing_mask = np.zeros((n_hexes, 2, 6), dtype=bool)
+        for key in lookup:
+            hx, hy, f, mode = key
+            if 0 <= hx < board_width and 0 <= hy < board_height and 0 <= f < 6:
+                flat_idx = hy * board_width + hx
+                dest_mask[flat_idx] = True
+                mode_mask[flat_idx, mode] = True
+                facing_mask[flat_idx, mode, f] = True
+        return {"dest_mask": dest_mask, "mode_mask": mode_mask, "facing_mask": facing_mask}
+
+    facing_mask = np.zeros((n_hexes, 6), dtype=bool)
+    for key in lookup:
+        hx, hy, f = key
+        if 0 <= hx < board_width and 0 <= hy < board_height and 0 <= f < 6:
+            flat_idx = hy * board_width + hx
+            dest_mask[flat_idx] = True
+            facing_mask[flat_idx, f] = True
+    return {"dest_mask": dest_mask, "facing_mask": facing_mask}
+
+
+def spatial_target_mask(lookup: dict, game: Game, board_width: int,
+                        n_hexes: int, n_targets: int) -> np.ndarray:
+    """Per-hex fire-target mask, shape (n_hexes, n_targets).
+
+    Slot 0 (no_fire) is always valid at reachable hexes; slot k+1 is valid
+    when opponent k is alive and has LOS from that hex.
+    """
+    mask = np.zeros((n_hexes, n_targets), dtype=bool)
+    reachable_hexes = {(key[0], key[1]) for key in lookup}
+    for (hx, hy) in reachable_hexes:
+        flat_idx = hy * board_width + hx
+        mask[flat_idx, 0] = True
+        for i, opp in enumerate(game.opp_units):
+            if i >= MAX_OPPONENTS:
+                break
+            if not opp.destroyed and game.los_table.has_los(hx, hy, opp.x, opp.y):
+                mask[flat_idx, i + 1] = True
+    return mask
+
+
+def resolve_spatial_move(lookup: dict, hex_idx: int, facing_idx: int, board_width: int,
+                         jump_mode: str, mode_idx: int | None = None) -> int:
+    """Map a spatial (hex, facing[, mode]) action to a flat move index.
+
+    Falls back to the other mode, then any facing at that hex, then move 0
+    (stand still) when the exact key is not legal.
+    """
+    if not lookup:
+        return 0
+    hx = hex_idx % board_width
+    hy = hex_idx // board_width
+
+    if jump_mode == "action" and mode_idx is not None:
+        move_idx = lookup.get((hx, hy, facing_idx, mode_idx))
+        if move_idx is not None:
+            return move_idx
+        other_mode = 1 - mode_idx
+        move_idx = lookup.get((hx, hy, facing_idx, other_mode))
+        if move_idx is not None:
+            return move_idx
+        for f in range(6):
+            for m in (mode_idx, other_mode):
+                move_idx = lookup.get((hx, hy, f, m))
+                if move_idx is not None:
+                    return move_idx
+    else:
+        move_idx = lookup.get((hx, hy, facing_idx))
+        if move_idx is not None:
+            return move_idx
+        for f in range(6):
+            move_idx = lookup.get((hx, hy, f))
+            if move_idx is not None:
+                return move_idx
+    return 0
+
+
+def decode_spatial_action(action, jump_mode: str, agent_firing: bool
+                          ) -> tuple[int, int | None, int, int | None]:
+    """Split a spatial action into (hex_idx, mode_idx, facing_idx, fire_target).
+
+    Layout: [hex, (mode if jump_mode="action"), facing, (target if agent_firing)].
+    """
+    i = 0
+    hex_idx = int(action[i]); i += 1
+    if jump_mode == "action":
+        mode_idx: int | None = int(action[i]); i += 1
+    else:
+        mode_idx = None
+    facing_idx = int(action[i]); i += 1
+    fire_target = int(action[i]) if agent_firing else None
+    return hex_idx, mode_idx, facing_idx, fire_target
+
+
+class EncodedState(NamedTuple):
+    """A Game observation encoded for the spatial agent, plus its action lookup."""
+    obs: np.ndarray
+    masks: dict[str, np.ndarray]
+    lookup: dict[tuple, int]
 
 
 class MegaMekSimEnv(gymnasium.Env):
@@ -279,14 +458,14 @@ class MegaMekSimEnv(gymnasium.Env):
         # Action layout depends on jump_mode:
         #   heuristic: [dest_idx, facing_idx, (fire_target)]
         #   action:    [dest_idx, mode_idx, facing_idx, (fire_target)]
-        action_idx = 0
-        dest_idx = int(action[action_idx]); action_idx += 1
-        if self._use_cnn and self._jump_mode == "action":
-            mode_idx = int(action[action_idx]); action_idx += 1
+        if self._use_cnn:
+            dest_idx, mode_idx, facing_idx, fire_target = decode_spatial_action(
+                action, self._jump_mode, self._agent_firing)
         else:
+            dest_idx = int(action[0])
             mode_idx = None
-        facing_idx = int(action[action_idx]); action_idx += 1
-        fire_target = int(action[action_idx]) if self._agent_firing else None
+            facing_idx = int(action[1])
+            fire_target = int(action[2]) if self._agent_firing else None
 
         # Map hierarchical action to flat move index using the cached
         # legal moves from the observation the agent saw
@@ -338,36 +517,8 @@ class MegaMekSimEnv(gymnasium.Env):
 
     def _resolve_action_spatial(self, hex_idx: int, facing_idx: int, *, mode_idx: int | None = None) -> int:
         """Map spatial (hex_index, facing, [mode]) action to a flat move index."""
-        if not self._hex_move_lookup:
-            return 0
-        hx = hex_idx % self.board_width
-        hy = hex_idx // self.board_width
-
-        if self._jump_mode == "action" and mode_idx is not None:
-            # 4-tuple lookup: (x, y, facing, mode)
-            move_idx = self._hex_move_lookup.get((hx, hy, facing_idx, mode_idx))
-            if move_idx is not None:
-                return move_idx
-            # Fallback: try other mode, then other facings
-            other_mode = 1 - mode_idx
-            move_idx = self._hex_move_lookup.get((hx, hy, facing_idx, other_mode))
-            if move_idx is not None:
-                return move_idx
-            for f in range(6):
-                for m in (mode_idx, other_mode):
-                    move_idx = self._hex_move_lookup.get((hx, hy, f, m))
-                    if move_idx is not None:
-                        return move_idx
-        else:
-            # 3-tuple lookup: (x, y, facing)
-            move_idx = self._hex_move_lookup.get((hx, hy, facing_idx))
-            if move_idx is not None:
-                return move_idx
-            for f in range(6):
-                move_idx = self._hex_move_lookup.get((hx, hy, f))
-                if move_idx is not None:
-                    return move_idx
-        return 0
+        return resolve_spatial_move(self._hex_move_lookup, hex_idx, facing_idx,
+                                    self.board_width, self._jump_mode, mode_idx=mode_idx)
 
     def _flatten(self, obs_dict: dict) -> np.ndarray:
         """Flatten observation dict to fixed-size array."""
@@ -401,61 +552,8 @@ class MegaMekSimEnv(gymnasium.Env):
 
     def _flatten_spatial(self, obs_dict: dict, legal_moves: list) -> np.ndarray:
         """Flatten for spatial CNN mode."""
-        self._hex_move_lookup = {}
-        walk_mp = self._game.rl_unit.walk_mp
-
-        if self._jump_mode == "action":
-            # 4-tuple keys: (x, y, facing, mode) — separate ground (0) and jump (1)
-            for i, m in enumerate(legal_moves):
-                dx, dy, f = m.get("dest_x", -1), m.get("dest_y", -1), m.get("facing", 0)
-                is_jump = m.get("is_jump", False)
-                mode = 1 if is_jump else 0
-                key = (dx, dy, f, mode)
-                if mode == 0:
-                    # Within ground: prefer walk > run > sprint
-                    is_sprint = m.get("is_sprint", False)
-                    is_run = not is_sprint and m.get("mp_used", 0) > walk_mp
-                    if key not in self._hex_move_lookup:
-                        self._hex_move_lookup[key] = i
-                    elif not (is_sprint or is_run):
-                        self._hex_move_lookup[key] = i  # walk replaces run/sprint
-                else:
-                    # Jump: keep first (shortest) jump to this (hex, facing)
-                    if key not in self._hex_move_lookup:
-                        self._hex_move_lookup[key] = i
-        else:
-            # 3-tuple keys: (x, y, facing) — prefer ground unless jump is
-            # significantly safer (PSR-aware heuristic).
-            jump_keys: set[tuple[int, int, int]] = set()
-            for i, m in enumerate(legal_moves):
-                dx, dy, f = m.get("dest_x", -1), m.get("dest_y", -1), m.get("facing", 0)
-                is_jump = m.get("is_jump", False)
-                key = (dx, dy, f)
-                if is_jump:
-                    if key not in self._hex_move_lookup:
-                        self._hex_move_lookup[key] = i
-                        jump_keys.add(key)
-                    elif key not in jump_keys:
-                        # Ground already stored — replace only if jump is much safer
-                        ground_prob = legal_moves[self._hex_move_lookup[key]].get("success_probability", 1.0)
-                        jump_prob = m.get("success_probability", 1.0)
-                        if jump_prob - ground_prob >= _PSR_JUMP_THRESHOLD:
-                            self._hex_move_lookup[key] = i
-                            jump_keys.add(key)
-                else:
-                    is_sprint = m.get("is_sprint", False)
-                    is_run = not is_sprint and m.get("mp_used", 0) > walk_mp
-                    if key not in self._hex_move_lookup:
-                        self._hex_move_lookup[key] = i
-                    elif key in jump_keys:
-                        # Jump stored — only replace if ground is safe enough
-                        jump_prob = legal_moves[self._hex_move_lookup[key]].get("success_probability", 1.0)
-                        ground_prob = m.get("success_probability", 1.0)
-                        if jump_prob - ground_prob < _PSR_JUMP_THRESHOLD:
-                            self._hex_move_lookup[key] = i
-                            jump_keys.discard(key)
-                    elif not (is_sprint or is_run):
-                        self._hex_move_lookup[key] = i  # walk replaces run/sprint
+        self._hex_move_lookup = build_hex_move_lookup(
+            legal_moves, self._game.rl_unit.walk_mp, self._jump_mode)
 
         return flatten_observation_spatial(
             obs_dict,
@@ -490,60 +588,49 @@ class MegaMekSimEnv(gymnasium.Env):
 
     def _action_masks_spatial(self) -> dict:
         """Return spatial action masks indexed by hex position."""
-        n_hexes = self.board_height * self.board_width
-        dest_mask = np.zeros(n_hexes, dtype=bool)
+        return self._spatial_masks_for(self._hex_move_lookup, self._game)
 
-        if self._jump_mode == "action":
-            mode_mask = np.zeros((n_hexes, 2), dtype=bool)
-            facing_mask = np.zeros((n_hexes, 2, 6), dtype=bool)
-            for key in self._hex_move_lookup:
-                hx, hy, f, mode = key
-                if 0 <= hx < self.board_width and 0 <= hy < self.board_height and 0 <= f < 6:
-                    flat_idx = hy * self.board_width + hx
-                    dest_mask[flat_idx] = True
-                    mode_mask[flat_idx, mode] = True
-                    facing_mask[flat_idx, mode, f] = True
-            masks = {"dest_mask": dest_mask, "mode_mask": mode_mask, "facing_mask": facing_mask}
-        else:
-            facing_mask = np.zeros((n_hexes, 6), dtype=bool)
-            for key in self._hex_move_lookup:
-                hx, hy, f = key
-                if 0 <= hx < self.board_width and 0 <= hy < self.board_height and 0 <= f < 6:
-                    flat_idx = hy * self.board_width + hx
-                    dest_mask[flat_idx] = True
-                    facing_mask[flat_idx, f] = True
-            masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
-
+    def _spatial_masks_for(self, lookup: dict, game: Game) -> dict:
+        masks = spatial_action_masks(lookup, self.board_width, self.board_height,
+                                     self._jump_mode)
         if self._agent_firing:
-            masks["target_mask"] = self._build_target_mask_spatial(n_hexes)
+            n_hexes = self.board_height * self.board_width
+            masks["target_mask"] = spatial_target_mask(
+                lookup, game, self.board_width, n_hexes, self._n_fire_targets)
         return masks
 
-    def _build_target_mask_spatial(self, n_hexes: int) -> np.ndarray:
-        """Build per-hex target mask for spatial mode.
+    def encode_game(self, game: Game, obs_dict: dict) -> EncodedState:
+        """Encode any Game's observation for the spatial agent, without touching env state.
 
-        Shape: (n_hexes, MAX_OPPONENTS+1).
-        Slot 0 (no_fire) always True for reachable hexes.
-        Slot k+1 True when opponent k is alive and has LOS from that hex.
+        Reads only config-derived fields (board dims, jump mode, elevation
+        scale, firing mode); never reads or writes ``self._game``,
+        ``self._hex_move_lookup`` or the reward function.  Used by search
+        rollouts that hold many Game snapshots at once.  CNN mode only.
         """
-        n_targets = self._n_fire_targets
-        mask = np.zeros((n_hexes, n_targets), dtype=bool)
+        if not self._use_cnn:
+            raise ValueError("encode_game requires use_cnn=True")
+        legal_moves = obs_dict.get("legal_moves", [])
+        lookup = build_hex_move_lookup(legal_moves, game.rl_unit.walk_mp, self._jump_mode)
+        obs = flatten_observation_spatial(
+            obs_dict,
+            game.rl_unit.owner,
+            board_width=self.board_width,
+            board_height=self.board_height,
+            legal_moves=legal_moves,
+            jump_mode=self._jump_mode,
+            board_obj=game.board,
+            max_game_rounds=game.max_rounds,
+            elev_scale=self._elev_scale,
+        )
+        return EncodedState(obs=obs, masks=self._spatial_masks_for(lookup, game), lookup=lookup)
 
-        # Collect reachable hex set from the move lookup
-        reachable_hexes: set[tuple[int, int]] = set()
-        for key in self._hex_move_lookup:
-            reachable_hexes.add((key[0], key[1]))
-
-        game = self._game
-        for (hx, hy) in reachable_hexes:
-            flat_idx = hy * self.board_width + hx
-            mask[flat_idx, 0] = True  # no_fire always valid
-            for i, opp in enumerate(game.opp_units):
-                if i >= MAX_OPPONENTS:
-                    break
-                if not opp.destroyed and game.los_table.has_los(hx, hy, opp.x, opp.y):
-                    mask[flat_idx, i + 1] = True
-
-        return mask
+    def move_index_for(self, lookup: dict, action) -> tuple[int, int | None]:
+        """(flat move index, fire_target) for a spatial action under ``lookup``."""
+        hex_idx, mode_idx, facing_idx, fire_target = decode_spatial_action(
+            action, self._jump_mode, self._agent_firing)
+        move_idx = resolve_spatial_move(lookup, hex_idx, facing_idx, self.board_width,
+                                        self._jump_mode, mode_idx=mode_idx)
+        return move_idx, fire_target
 
     def _build_target_mask_hierarchical(self) -> np.ndarray:
         """Build per-destination target mask for hierarchical mode.
