@@ -83,6 +83,10 @@ class UnitTemplate(NamedTuple):
     chassis: str
     model: str
     tonnage: int
+    # MegaMek Battle Value (base BV: undamaged, no C3, gunnery 4 / piloting 5).
+    # Computed by Java's Entity.calculateBattleValue(true, true); cross-validated
+    # against the bridge's per-unit "bv" field in test_val_unit_state.py.
+    bv: int
     walk_mp: int
     run_mp: int
     jump_mp: int
@@ -129,6 +133,7 @@ TBT_5S = UnitTemplate(
     chassis="Trebuchet",
     model="TBT-5S",
     tonnage=50,
+    bv=984,
     walk_mp=5,
     run_mp=8,
     jump_mp=0,
@@ -168,6 +173,7 @@ PRETA_INVICTUS = UnitTemplate(
     chassis="Preta",
     model="C-PRT-O Invictus",
     tonnage=45,
+    bv=1067,
     walk_mp=6,
     run_mp=9,
     jump_mp=0,
@@ -218,6 +224,7 @@ HBK_4G = UnitTemplate(
     chassis="Hunchback",
     model="HBK-4G",
     tonnage=50,
+    bv=1041,
     walk_mp=4,
     run_mp=6,
     jump_mp=0,
@@ -256,6 +263,7 @@ LCT_1V = UnitTemplate(
     chassis="Locust",
     model="LCT-1V",
     tonnage=20,
+    bv=432,
     walk_mp=8,
     run_mp=12,
     jump_mp=0,
@@ -294,6 +302,7 @@ JR7_D = UnitTemplate(
     chassis="Jenner",
     model="JR7-D",
     tonnage=35,
+    bv=875,
     walk_mp=7,
     run_mp=11,
     jump_mp=5,
@@ -333,6 +342,7 @@ UM_R60 = UnitTemplate(
     chassis="UrbanMech",
     model="UM-R60",
     tonnage=30,
+    bv=504,
     walk_mp=2,
     run_mp=3,
     jump_mp=2,
@@ -378,6 +388,9 @@ UNIT_TEMPLATES = {
 
 # Canonical set of units the sim supports.
 SUPPORTED_UNITS: frozenset[str] = frozenset(UNIT_TEMPLATES)
+
+# Battle Value per supported unit, for matchup balancing when writing configs.
+UNIT_BV: dict[str, int] = {name: t.bv for name, t in UNIT_TEMPLATES.items()}
 
 # Component types present across all supported units. The sim has specific
 # code paths for these (cluster handling, variable damage, AMS, crit slots).
@@ -830,6 +843,7 @@ class Unit:
             "chassis": self.template.chassis,
             "model": self.template.model,
             "tonnage": self.template.tonnage,
+            "bv": self.template.bv,
             "x": self.x,
             "y": self.y,
             "facing": self.facing,

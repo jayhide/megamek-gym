@@ -25,6 +25,16 @@ By default, the JVM stays alive between games. When `reset()` is called after a 
 
 ## Known Pitfalls
 
+### Java edits are not compiled automatically
+
+`JavaProcess` launches the JVM directly (`java -cp ...`) using a classpath cached in `../megamek/megamek/rl_classpath.txt` that points at `build/classes/java/main`. It never runs Gradle's compile step, so after editing anything under `../megamek/src/megamek/client/bot/rl/` you must recompile by hand or every integration/validation test silently runs the stale classes:
+
+```bash
+cd ../megamek && ./gradlew :megamek:compileJava -q
+```
+
+A validation mismatch of the form `<field> missing from Java obs (Java bridge may need updating)` right after a Java edit is the usual symptom.
+
 ### JVM shutdown race (terminal observation lost)
 
 When a game ends, Java sends a terminal observation (`"terminated": true`) then exits. If `System.exit(0)` fires before the OS finishes transmitting the TCP data, the terminal observation is lost and Python's `readline()` hangs forever. With `AsyncVectorEnv`, this blocks all envs (they step in lockstep). Fixed on the Java side with `SO_LINGER` + a 200ms shutdown delay -- see the Java-side `CLAUDE.md` for details.

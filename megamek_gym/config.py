@@ -27,6 +27,9 @@ class MegaMekConfig:
     rl_unit: str = "Trebuchet TBT-5S"
     opponent_unit: str | list[str] = "Trebuchet TBT-5S"
     num_opponents: int = 1
+    max_bv_ratio: float = 1.5         # warn when the stronger side's total Battle Value exceeds
+                                       # the weaker side's by more than this factor (0 disables).
+                                       # BV per sim unit lives in megamek_gym.sim.unit.UNIT_BV.
     board: str = "Map Set 6/16x17 BattleForce 2"
     board_width: int | None = None
     board_height: int | None = None
@@ -106,6 +109,11 @@ class MegaMekConfig:
         # YAML deserializes [x, y] as list; convert to tuple
         if isinstance(self.rl_fixed_coords, list):
             self.rl_fixed_coords = tuple(self.rl_fixed_coords)
+
+        if self.max_bv_ratio < 0:
+            raise ValueError(
+                f"max_bv_ratio must be >= 0 (0 disables), got {self.max_bv_ratio}"
+            )
 
         if self.win_loss_scale <= 0:
             raise ValueError(
@@ -188,6 +196,21 @@ class MegaMekConfig:
                         UserWarning,
                         stacklevel=2,
                     )
+        # Matchup balance: warn when one side's Battle Value dwarfs the other's.
+        bv = self.bv_summary()
+        if bv is not None and self.max_bv_ratio > 0:
+            rl_bv, opp_bv, ratio = bv
+            if ratio > self.max_bv_ratio:
+                stronger = "rl_unit" if rl_bv > opp_bv else "opponent_unit"
+                warnings.warn(
+                    f"Unbalanced matchup: rl_unit {self.rl_unit!r} BV={rl_bv} vs "
+                    f"opponent_unit {self.opponent_unit!r} total BV={opp_bv} "
+                    f"(ratio {ratio:.2f} > max_bv_ratio={self.max_bv_ratio}; "
+                    f"{stronger} is stronger). Pick units with closer BV or raise "
+                    f"max_bv_ratio if the mismatch is intentional.",
+                    UserWarning,
+                    stacklevel=2,
+                )
         if self.use_cnn and self.action_space_type != "hierarchical":
             raise ValueError("use_cnn=True requires action_space_type='hierarchical'")
         if self.action_space_type == "flat":
@@ -209,6 +232,25 @@ class MegaMekConfig:
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height
+
+    def bv_summary(self) -> tuple[int, int, float] | None:
+        """Battle Value of each side: (rl_bv, opponent_total_bv, ratio).
+
+        ``ratio`` is max(side)/min(side), so 1.0 is a perfectly even matchup.
+        Returns None when any unit is not a sim template (BV unknown).
+        """
+        from megamek_gym.sim.unit import UNIT_BV
+
+        opponents = (
+            [self.opponent_unit] if isinstance(self.opponent_unit, str)
+            else list(self.opponent_unit)
+        )
+        if self.rl_unit not in UNIT_BV or any(o not in UNIT_BV for o in opponents):
+            return None
+        rl_bv = UNIT_BV[self.rl_unit]
+        opp_bv = sum(UNIT_BV[o] for o in opponents)
+        ratio = max(rl_bv, opp_bv) / min(rl_bv, opp_bv)
+        return rl_bv, opp_bv, ratio
 
     @property
     def resolved_board_width(self) -> int:

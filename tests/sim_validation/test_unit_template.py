@@ -92,6 +92,13 @@ def validate_unit_template(java_unit_dict: dict,
         result.mismatches.append(f"Template '{template_name}' not found in sim")
         return result
 
+    # Battle Value (base BV, registered by RLGameRunner at load time)
+    java_bv = java_unit_dict.get("bv")
+    if java_bv is None:
+        result.mismatches.append("bv missing from Java obs (Java bridge may need updating)")
+    elif java_bv != tmpl.bv:
+        result.mismatches.append(f"bv: sim={tmpl.bv} java={java_bv}")
+
     # Walk/run/jump MP
     java_walk = java_unit_dict.get("mp_walk", -1)
     java_run = java_unit_dict.get("mp_run", -1)

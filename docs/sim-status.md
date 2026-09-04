@@ -126,19 +126,20 @@ The canonical board list is `SUPPORTED_BOARDS` in `megamek_gym/sim/board.py`; co
 
 The canonical list is `SUPPORTED_UNITS` in `megamek_gym/sim/unit.py`, derived from `UNIT_TEMPLATES`. Component type constants (`SUPPORTED_WEAPON_TYPES`, `SUPPORTED_AMMO_TYPES`, `SUPPORTED_EQUIPMENT_TYPES`, `SUPPORTED_QUIRKS`) are also derived from templates and validated by `test_val_unit_state.py::TestSupportedUnitComponents`. Config validation warns if a sim-backend unit is not in the list. The sim has weapon-specific code paths, so unlisted component types will silently malfunction.
 
-Six mechs are defined in `unit.py::UNIT_TEMPLATES`. All have gunnery 4 / piloting 5.
+Six mechs are defined in `unit.py::UNIT_TEMPLATES`. All have gunnery 4 / piloting 5. BV is MegaMek's base Battle Value (undamaged, no C3, 4/5 pilot) from `Entity.calculateBattleValue(true, true)`; use it to keep matchups balanced when writing configs (`MegaMekConfig` warns when one side's total BV exceeds the other's by more than `max_bv_ratio`, default 1.5). `UNIT_BV` in `unit.py` exposes the name → BV map.
 
-| Unit | Tons | Walk/Run/Jump | HS | Weapons | Notes |
-|------|------|---------------|-----|---------|-------|
-| Trebuchet TBT-5S | 50 | 5/8/— | 18 | 3× ML, 2× SRM-6 | Default training unit |
-| Preta C-PRT-O Invictus | 45 | 6/9/— | 11 (DHS) | Snub-Nose PPC, Light PPC | Small cockpit (+1 piloting), AMS, no RA lower arm |
-| Hunchback HBK-4G | 50 | 4/6/— | 13 | AC/20, 2× ML, SL | 4 leg heat sinks |
-| Locust LCT-1V | 20 | 8/12/— | 10 | ML, 2× MG | No arms quirk |
-| Jenner JR7-D | 35 | 7/11/5 | 10 | 4× ML, SRM-4 | Jump-capable, no arms quirk |
-| UrbanMech UM-R60 | 30 | 2/3/2 | 11 | AC/10, SL | ext_twist, low_profile, no arms quirk |
+| Unit | Tons | BV | Walk/Run/Jump | HS | Weapons | Notes |
+|------|------|----|---------------|-----|---------|-------|
+| Trebuchet TBT-5S | 50 | 984 | 5/8/— | 18 | 3× ML, 2× SRM-6 | Default training unit |
+| Preta C-PRT-O Invictus | 45 | 1067 | 6/9/— | 11 (DHS) | Snub-Nose PPC, Light PPC | Small cockpit (+1 piloting), AMS, no RA lower arm |
+| Hunchback HBK-4G | 50 | 1041 | 4/6/— | 13 | AC/20, 2× ML, SL | 4 leg heat sinks |
+| Locust LCT-1V | 20 | 432 | 8/12/— | 10 | ML, 2× MG | No arms quirk |
+| Jenner JR7-D | 35 | 875 | 7/11/5 | 10 | 4× ML, SRM-4 | Jump-capable, no arms quirk |
+| UrbanMech UM-R60 | 30 | 504 | 2/3/2 | 11 | AC/10, SL | ext_twist, low_profile, no arms quirk |
 
 | Feature | Status | Validation | Notes |
 |---------|--------|------------|-------|
+| Battle Value | Implemented | `test_val_unit_state.py::TestUnitTemplate`, `TestBattleValue` | `UnitTemplate.bv` is a static per-template constant (not recomputed as the unit takes damage). Java registers base BV at load time (`RLGameRunner.addUnit` → `ObservationBuilder.registerBaseBV`) and emits it as the per-unit `bv` observation field; the template value must match exactly. |
 | Quirks | Implemented | `test_val_unit_state.py` | `quirks` tuple + mechanical fields: `max_torso_twist` (1 standard, 2 for `ext_twist`), `low_profile` (+1 to-hit for attackers). Currently supported: `ext_twist`, `low_profile`, `no_arms`. |
 | Starting facing | Implemented | `test_val_unit_state.py` | Computed toward opponent via `hex_bearing`, matching Java's `Coords.direction()`. |
 | Aerospace / vehicles / infantry | Not planned | — | Mechs only. |

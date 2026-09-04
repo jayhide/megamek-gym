@@ -14,6 +14,7 @@ from megamek_gym.sim.unit import (
     SUPPORTED_WEAPON_TYPES,
     SUPPORTED_AMMO_TYPES,
     SUPPORTED_EQUIPMENT_TYPES,
+    UNIT_BV,
     UNIT_TEMPLATES,
 )
 
@@ -27,6 +28,17 @@ class TestSupportedUnitsConstant:
             f"Missing: {frozenset(UNIT_TEMPLATES) - SUPPORTED_UNITS}, "
             f"Extra: {SUPPORTED_UNITS - frozenset(UNIT_TEMPLATES)}"
         )
+
+
+class TestBattleValue:
+    """Every template carries a positive Battle Value and UNIT_BV mirrors it."""
+
+    @pytest.mark.parametrize("unit_name", sorted(UNIT_TEMPLATES.keys()))
+    def test_template_has_bv(self, unit_name):
+        assert UNIT_TEMPLATES[unit_name].bv > 0
+
+    def test_unit_bv_matches_templates(self):
+        assert UNIT_BV == {n: t.bv for n, t in UNIT_TEMPLATES.items()}
 
 
 class TestSupportedUnitComponents:

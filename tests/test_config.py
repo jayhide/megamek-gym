@@ -62,6 +62,7 @@ class TestMegaMekConfig:
             rl_unit="Locust LCT-1V",
             opponent_unit="Hunchback HBK-4G",
             rl_port=10000,
+            max_bv_ratio=0,  # intentionally lopsided matchup; silence the BV warning
         )
         with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w", delete=False) as f:
             path = f.name
@@ -70,6 +71,7 @@ class TestMegaMekConfig:
         assert loaded.rl_unit == "Locust LCT-1V"
         assert loaded.opponent_unit == ["Hunchback HBK-4G"]
         assert loaded.rl_port == 10000
+        assert loaded.max_bv_ratio == 0
         assert loaded.board == cfg.board
         Path(path).unlink()
 
@@ -187,6 +189,48 @@ class TestMegaMekConfig:
     def test_sim_backend_warns_unsupported_opponent_unit(self):
         with pytest.warns(UserWarning, match="not in SUPPORTED_UNITS"):
             MegaMekConfig(backend="sim", opponent_unit="Flea FLE-15")
+
+    def test_bv_summary_even_matchup(self):
+        rl_bv, opp_bv, ratio = MegaMekConfig().bv_summary()
+        assert rl_bv == opp_bv
+        assert ratio == 1.0
+
+    def test_bv_summary_sums_multiple_opponents(self):
+        from megamek_gym.sim.unit import UNIT_BV
+        cfg = MegaMekConfig(
+            num_opponents=2, opponent_unit=["Locust LCT-1V", "UrbanMech UM-R60"]
+        )
+        rl_bv, opp_bv, _ = cfg.bv_summary()
+        assert rl_bv == UNIT_BV["Trebuchet TBT-5S"]
+        assert opp_bv == UNIT_BV["Locust LCT-1V"] + UNIT_BV["UrbanMech UM-R60"]
+
+    def test_bv_summary_none_for_unknown_units(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cfg = MegaMekConfig(backend="java", rl_unit="Commando COM-2D")
+        assert cfg.bv_summary() is None
+
+    def test_unbalanced_matchup_warns(self):
+        with pytest.warns(UserWarning, match="Unbalanced matchup.*rl_unit is stronger"):
+            MegaMekConfig(opponent_unit="Locust LCT-1V")
+
+    def test_unbalanced_matchup_warns_when_opponent_stronger(self):
+        with pytest.warns(UserWarning, match="Unbalanced matchup.*opponent_unit is stronger"):
+            MegaMekConfig(rl_unit="Locust LCT-1V")
+
+    def test_balanced_matchup_no_warning(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            MegaMekConfig(opponent_unit="Hunchback HBK-4G")
+
+    def test_max_bv_ratio_zero_disables_warning(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            MegaMekConfig(opponent_unit="Locust LCT-1V", max_bv_ratio=0)
+
+    def test_max_bv_ratio_negative_rejected(self):
+        with pytest.raises(ValueError, match="max_bv_ratio"):
+            MegaMekConfig(max_bv_ratio=-1)
 
     def test_cnn_requires_hierarchical(self):
         with pytest.raises(ValueError, match="use_cnn.*hierarchical"):

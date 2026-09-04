@@ -19,6 +19,8 @@ Always use `poetry run python` instead of bare `python`.
 
 All tests are unified under pytest with markers. **Run after any non-trivial code change.**
 
+**Java edits need a manual recompile** (`cd ../megamek && ./gradlew :megamek:compileJava -q`): the launcher runs cached classes directly and never compiles. See `docs/java-bridge.md`.
+
 **Important: `--megamek-dir ../megamek` is always available.** The sibling `../megamek` repo is checked out and ready. Pass `--megamek-dir ../megamek` to pytest and it will launch JVMs as needed for integration and validation tests. There is no barrier to running any test suite — just use the commands below.
 
 **How to run tests:** All test suites complete within the 2-minute tool timeout. Run them directly — do NOT use `run_in_background`:
@@ -99,7 +101,7 @@ The Java side lives at:
 |------|---------|
 | `RLGameRunner.java` | Headless game lifecycle manager; entry point launched by Gradle |
 | `RLBotClient.java` | Bot client that opens a `ServerSocket` bridge to the Python agent |
-| `ObservationBuilder.java` | Serializes full game state (board, units, legal moves) to JSON. Weapon damage for cluster weapons (SRM/LRM) is serialized as effective damage (rackSize × per-missile damage: SRM=2, LRM=1) rather than the raw `getDamage()` sentinel (-2). |
+| `ObservationBuilder.java` | Serializes full game state (board, units, legal moves) to JSON. Emits each unit's base Battle Value (`bv`), registered by `RLGameRunner.addUnit()` via `registerBaseBV()` while the entity is pristine. Weapon damage for cluster weapons (SRM/LRM) is serialized as effective damage (rackSize × per-missile damage: SRM=2, LRM=1) rather than the raw `getDamage()` sentinel (-2). |
 | `RollLog.java` | Static collector for dice roll outcomes during weapon/PSR/heat resolution. Enabled per-game by RLGameRunner; read+cleared by ObservationBuilder each observation. Used for deterministic cross-validation. |
 | `NoFiringStrategy.java` | No-fire strategy: sends empty attack vector during firing phase (used for dual-bot validation tests) |
 | `ActionTranslator.java` | Parses `{"type": "action", "move_index": N}` and returns the corresponding `MovePath` |
@@ -249,6 +251,8 @@ Board dimensions are auto-derived from the board name (e.g., `"16x17"` in `"Map 
 The `smoke_test.py` accepts `--config path/to/config.yaml` with optional `--megamek-dir` and `--port` overrides.
 
 **Sim backend units**: The canonical list is `SUPPORTED_UNITS` in `megamek_gym/sim/unit.py` (derived from `UNIT_TEMPLATES`): Trebuchet TBT-5S, Preta C-PRT-O Invictus, Hunchback HBK-4G, Locust LCT-1V, Jenner JR7-D, and UrbanMech UM-R60. Config validation warns if a sim-backend unit is not in the list. Component type constants (`SUPPORTED_WEAPON_TYPES`, `SUPPORTED_AMMO_TYPES`, `SUPPORTED_EQUIPMENT_TYPES`, `SUPPORTED_QUIRKS`) are also derived from templates — the sim has weapon-specific code paths, so unlisted types will silently malfunction. See `megamek_gym/sim/CLAUDE.md` for the full supported unit, board, and config reference.
+
+**Matchup balance (Battle Value)**: every sim template carries MegaMek's base BV (`UnitTemplate.bv`, map in `UNIT_BV`; table in `docs/sim-status.md`). `MegaMekConfig.bv_summary()` returns `(rl_bv, opponent_total_bv, ratio)`, and config validation warns when the ratio exceeds `max_bv_ratio` (default 1.5, `0` disables) so a config doesn't accidentally set up a trivially winnable or hopeless fight. Raise `max_bv_ratio` in the YAML when a lopsided matchup is intentional. Java cross-validates the constants via the per-unit `bv` observation field (`tests/test_val_unit_state.py`).
 
 **Fixed deployment coordinates**: Set `rl_fixed_coords: [x, y]` and/or `opponent_fixed_coords: [x, y]` in YAML config (or as tuples in Python) to pin a unit to an exact hex every game. Uses MegaMek's `Board.START_ANY` zone with a 1-hex rectangle. When not set (default `null`), the heuristic picks a hex within the configured zone as before.
 
