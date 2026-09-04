@@ -1,0 +1,38 @@
+# gamma sweep: is the discount (0.9) suppressing outcome-level signal relative
+# to per-step shaping? Arms: 0.95, 0.99 vs the 0.9 baseline. Setups:
+# vs-Hunchback/Woodland/expected and Desert-mirror/expected (the vf_coef sweep
+# setups; the 0.9 baselines at seeds 9201/9202 are the vf025 runs from
+# docs/experiments/2026-09-02-vf-coef.md, code unchanged in training-relevant
+# ways since). Seed 9203 runs a fresh 0.9 baseline so every arm has 3 seeds.
+# Interleaved by seed so partial results cover all arms early.
+# See docs/experiments/2026-09-04-gamma-sweep.md.
+# Launch: poetry run python train_queue.py configs/queue_gamma.yaml --parallel 2
+runs:
+  - name: gamma-hb-095-s1
+    config: configs/gamma_hb_095_s1.yaml
+  - name: gamma-hb-099-s1
+    config: configs/gamma_hb_099_s1.yaml
+  - name: gamma-desert-095-s1
+    config: configs/gamma_desert_095_s1.yaml
+  - name: gamma-desert-099-s1
+    config: configs/gamma_desert_099_s1.yaml
+  - name: gamma-hb-095-s2
+    config: configs/gamma_hb_095_s2.yaml
+  - name: gamma-hb-099-s2
+    config: configs/gamma_hb_099_s2.yaml
+  - name: gamma-desert-095-s2
+    config: configs/gamma_desert_095_s2.yaml
+  - name: gamma-desert-099-s2
+    config: configs/gamma_desert_099_s2.yaml
+  - name: gamma-hb-090-s3
+    config: configs/gamma_hb_090_s3.yaml
+  - name: gamma-hb-095-s3
+    config: configs/gamma_hb_095_s3.yaml
+  - name: gamma-hb-099-s3
+    config: configs/gamma_hb_099_s3.yaml
+  - name: gamma-desert-090-s3
+    config: configs/gamma_desert_090_s3.yaml
+  - name: gamma-desert-095-s3
+    config: configs/gamma_desert_095_s3.yaml
+  - name: gamma-desert-099-s3
+    config: configs/gamma_desert_099_s3.yaml
