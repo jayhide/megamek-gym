@@ -129,4 +129,8 @@ Applies -1.0 when the RL unit transitions from not-prone to prone. All such tran
 
 ### WinLoss
 
-Terminal reward for game outcome.
+Terminal reward for game outcome: win = `+win_loss_scale`, loss = `-win_loss_scale`, draw/truncation = `-draw_penalty * win_loss_scale` (defaults 1.0 and 0.5). Raise `win_loss_scale` in config to make the terminal outcome outvote the dense shaping terms (the draw penalty scales with it so a draw stays worth the same fraction of a loss).
+
+### Potential-based shaping (`potential_shaping` config)
+
+RangeAdvantage and Cover pay per step for *holding* a good position, so a long game at favorable range earns more total reward than a fast kill. With `potential_shaping: true`, both are wrapped in `PotentialShapingReward`, which treats the component's per-step value as a potential Φ(s) and emits `γΦ(s') − Φ(s)` instead (γ = the training `gamma` from config; terminal and truncated states have Φ = 0). This rewards only *improving* position and provably leaves the optimal policy unchanged (Ng et al. 1999). Wrapped components log as `reward/PotentialRangeAdvantageReward` / `reward/PotentialCoverReward`. Damage-flow components (DamageDelta, ExpectedDamage, LocationDestruction) are never wrapped — they track real per-step damage, not a held position.

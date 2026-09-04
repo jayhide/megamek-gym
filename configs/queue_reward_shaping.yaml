@@ -1,0 +1,57 @@
+# Reward-shaping battery: win/loss scale sweep {1, 5, 20} + potential-based
+# shaping A/B, on Trebuchet mirror (mir) and vs-Hunchback (hb), Woodland,
+# reward_mode=actual (the default composition the backlog rows target),
+# 3 seeds (9301/9302/9303). The wl1 arms are the shared control: they also
+# provide experiment 1's reward/win_loss_share read on a plateaued baseline.
+# Interleaved by seed so partial results cover all arms early.
+# See docs/experiments/2026-09-02-reward-shaping.md.
+# Launch: poetry run python train_queue.py configs/queue_reward_shaping.yaml --parallel 2
+runs:
+  - name: shape-mir-wl1-s1
+    config: configs/shape_mir_wl1_s1.yaml
+  - name: shape-mir-wl5-s1
+    config: configs/shape_mir_wl5_s1.yaml
+  - name: shape-mir-wl20-s1
+    config: configs/shape_mir_wl20_s1.yaml
+  - name: shape-mir-pot-s1
+    config: configs/shape_mir_pot_s1.yaml
+  - name: shape-hb-wl1-s1
+    config: configs/shape_hb_wl1_s1.yaml
+  - name: shape-hb-wl5-s1
+    config: configs/shape_hb_wl5_s1.yaml
+  - name: shape-hb-wl20-s1
+    config: configs/shape_hb_wl20_s1.yaml
+  - name: shape-hb-pot-s1
+    config: configs/shape_hb_pot_s1.yaml
+  - name: shape-mir-wl1-s2
+    config: configs/shape_mir_wl1_s2.yaml
+  - name: shape-mir-wl5-s2
+    config: configs/shape_mir_wl5_s2.yaml
+  - name: shape-mir-wl20-s2
+    config: configs/shape_mir_wl20_s2.yaml
+  - name: shape-mir-pot-s2
+    config: configs/shape_mir_pot_s2.yaml
+  - name: shape-hb-wl1-s2
+    config: configs/shape_hb_wl1_s2.yaml
+  - name: shape-hb-wl5-s2
+    config: configs/shape_hb_wl5_s2.yaml
+  - name: shape-hb-wl20-s2
+    config: configs/shape_hb_wl20_s2.yaml
+  - name: shape-hb-pot-s2
+    config: configs/shape_hb_pot_s2.yaml
+  - name: shape-mir-wl1-s3
+    config: configs/shape_mir_wl1_s3.yaml
+  - name: shape-mir-wl5-s3
+    config: configs/shape_mir_wl5_s3.yaml
+  - name: shape-mir-wl20-s3
+    config: configs/shape_mir_wl20_s3.yaml
+  - name: shape-mir-pot-s3
+    config: configs/shape_mir_pot_s3.yaml
+  - name: shape-hb-wl1-s3
+    config: configs/shape_hb_wl1_s3.yaml
+  - name: shape-hb-wl5-s3
+    config: configs/shape_hb_wl5_s3.yaml
+  - name: shape-hb-wl20-s3
+    config: configs/shape_hb_wl20_s3.yaml
+  - name: shape-hb-pot-s3
+    config: configs/shape_hb_pot_s3.yaml

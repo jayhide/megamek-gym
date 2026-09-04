@@ -806,6 +806,67 @@ class ExpectedDamageReward(RewardFunction):
         self._rl_owner = owner_id
 
 
+class PotentialShapingReward(RewardFunction):
+    """Convert a per-step state-score reward into potential-based shaping.
+
+    The wrapped reward must be a pure function of the current observation —
+    a potential Φ(s) — as RangeAdvantageReward and CoverReward are. Instead
+    of paying Φ(s') every step (which rewards *holding* a good position, so a
+    long game at favorable range out-earns a fast kill), this emits
+
+        γ·Φ(s') − Φ(s)
+
+    which rewards only *improving* position and, with the terminal potential
+    defined as 0, provably leaves the optimal policy unchanged (Ng et al.
+    1999). γ must match the training discount for the invariance guarantee.
+
+    Truncation is treated like termination (Φ := 0), consistent with
+    WinLossReward scoring truncated games as draws.
+    """
+
+    def __init__(self, inner: RewardFunction, gamma: float):
+        self.inner = inner
+        self.gamma = gamma
+        self._prev_phi: float | None = None
+
+    @property
+    def name(self) -> str:
+        """Distinct per-component log key, e.g. 'PotentialCoverReward'."""
+        return "Potential" + type(self.inner).__name__
+
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
+        if self._prev_phi is None:
+            # First step of the episode: prev_obs is the reset observation,
+            # and the inner reward only reads curr_obs, so evaluating it with
+            # curr_obs=prev_obs yields Φ(s0).
+            self._prev_phi = self.inner.compute(prev_obs, prev_obs, False,
+                                                board=board)
+
+        if terminated or curr_obs.get("truncated", False):
+            curr_phi = 0.0
+        else:
+            curr_phi = self.inner.compute(prev_obs, curr_obs, terminated,
+                                          board=board)
+
+        shaped = self.gamma * curr_phi - self._prev_phi
+        self._prev_phi = curr_phi
+        return shaped
+
+    def reset(self) -> None:
+        self.inner.reset()
+        self._prev_phi = None
+
+    def set_rl_owner(self, owner_id: int) -> None:
+        if hasattr(self.inner, "set_rl_owner"):
+            self.inner.set_rl_owner(owner_id)
+
+
+def _component_name(fn: RewardFunction) -> str:
+    """Log key for a composite component (wrappers override via .name)."""
+    return getattr(fn, "name", type(fn).__name__)
+
+
 class CompositeReward(RewardFunction):
     """Weighted sum of multiple reward functions."""
 
@@ -825,7 +886,7 @@ class CompositeReward(RewardFunction):
         # keyed by component class name.  Summing the values reproduces the
         # episodic return, so this decomposes "how much of the return came
         # from shaping vs. the win/loss term".  Cleared on reset().
-        self.component_names: list[str] = [type(fn).__name__ for fn, _ in components]
+        self.component_names: list[str] = [_component_name(fn) for fn, _ in components]
         self.episode_totals: dict[str, float] = {n: 0.0 for n in self.component_names}
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
@@ -835,7 +896,7 @@ class CompositeReward(RewardFunction):
         for fn, weight in self.components:
             raw = fn.compute(prev_obs, curr_obs, terminated, board=board)
             weighted = weight * raw
-            name = type(fn).__name__
+            name = _component_name(fn)
             self.last_details.append((name, raw, weighted))
             self.episode_totals[name] += weighted
             total += weighted
@@ -856,6 +917,19 @@ class CompositeReward(RewardFunction):
 def build_composite_reward(config) -> CompositeReward:
     """Build CompositeReward based on config.reward_mode."""
     draw_penalty = getattr(config, "draw_penalty", 0.5)
+    wl_scale = getattr(config, "win_loss_scale", 1.0)
+    # Scale the draw penalty with the win/loss term so a draw stays worth
+    # -draw_penalty of a loss regardless of win_loss_scale.
+    win_loss = WinLossReward(scale=wl_scale, draw_penalty=draw_penalty * wl_scale)
+
+    # Positional "holding" rewards (pure functions of the current state) can
+    # be converted to potential-based shaping γΦ(s')−Φ(s). DamageDelta /
+    # ExpectedDamage / LocationDestruction are left as-is: they track real
+    # per-step damage flows, not a held position.
+    def _pos(fn: RewardFunction) -> RewardFunction:
+        if getattr(config, "potential_shaping", False):
+            return PotentialShapingReward(fn, gamma=getattr(config, "gamma", 0.99))
+        return fn
 
     if getattr(config, "reward_mode", "actual") == "expected":
         # Expected damage subsumes range advantage (TNs already encode range +
@@ -863,16 +937,16 @@ def build_composite_reward(config) -> CompositeReward:
         return CompositeReward([
             (ExpectedDamageReward(normalizer=20.0), 1.0),
             (LocationDestructionReward(), 1.0),
-            (CoverReward(), 0.05),
+            (_pos(CoverReward()), 0.05),
             (PronePenaltyReward(), 0.5),
-            (WinLossReward(draw_penalty=draw_penalty), 1.0),
+            (win_loss, 1.0),
         ])
 
     return CompositeReward([
         (DamageDeltaReward(normalizer=20.0), 1.0),
         (LocationDestructionReward(), 1.0),
-        (RangeAdvantageReward(), 0.5),
-        (CoverReward(), 0.05),
+        (_pos(RangeAdvantageReward()), 0.5),
+        (_pos(CoverReward()), 0.05),
         (PronePenaltyReward(), 0.5),
-        (WinLossReward(draw_penalty=draw_penalty), 1.0),
+        (win_loss, 1.0),
     ])

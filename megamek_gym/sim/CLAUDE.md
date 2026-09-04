@@ -122,7 +122,9 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | Option | Default | Description |
 |--------|---------|-------------|
 | `reward_mode` | `"actual"` | `"actual"` (HP deltas) or `"expected"` (P(hit)×damage) |
-| `draw_penalty` | `0.5` | WinLoss penalty for draws/truncation (0.0-1.0) |
+| `draw_penalty` | `0.5` | WinLoss penalty for draws/truncation (0.0-1.0), as a fraction of `win_loss_scale` |
+| `win_loss_scale` | `1.0` | WinLoss terminal reward scale (win=+s, loss=-s, draw=-`draw_penalty`×s) |
+| `potential_shaping` | `false` | Convert RangeAdvantage/Cover to potential-based shaping γΦ(s')−Φ(s) |
 
 > **Note:** The `config.py` default `rl_unit` is `"Trebuchet TBT-5S"`, which is in `SUPPORTED_UNITS`. Config validation warns if a unit is not in the supported list when using the sim backend.
 

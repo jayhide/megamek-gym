@@ -2,8 +2,11 @@
 
 import pytest
 
+from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import (
-    CompositeReward, DamageDeltaReward, LocationDestructionReward, WinLossReward,
+    CompositeReward, DamageDeltaReward, LocationDestructionReward,
+    PotentialShapingReward, RewardFunction, WinLossReward,
+    build_composite_reward,
 )
 
 
@@ -359,3 +362,138 @@ class TestCompositeReward:
 
         r.reset()
         assert r.episode_totals == {"DamageDeltaReward": 0.0, "WinLossReward": 0.0}
+
+
+class _StubPotential(RewardFunction):
+    """State-score stub: Φ(s) = curr_obs["phi"]. Tracks reset/owner calls."""
+
+    def __init__(self):
+        self.reset_calls = 0
+        self.rl_owner = None
+
+    def compute(self, prev_obs, curr_obs, terminated, board=None):
+        return curr_obs.get("phi", 0.0)
+
+    def reset(self):
+        self.reset_calls += 1
+
+    def set_rl_owner(self, owner_id):
+        self.rl_owner = owner_id
+
+
+class TestPotentialShapingReward:
+    def test_emits_potential_difference(self):
+        r = PotentialShapingReward(_StubPotential(), gamma=0.9)
+        r.reset()
+        # First step: prev_obs is the reset observation, so Φ(s0)=2.0
+        reward = r.compute({"phi": 2.0}, {"phi": 3.0}, False)
+        assert reward == pytest.approx(0.9 * 3.0 - 2.0)
+        # Second step continues from Φ=3.0
+        reward = r.compute({"phi": 3.0}, {"phi": 1.0}, False)
+        assert reward == pytest.approx(0.9 * 1.0 - 3.0)
+
+    def test_terminal_potential_is_zero(self):
+        r = PotentialShapingReward(_StubPotential(), gamma=0.9)
+        r.reset()
+        r.compute({"phi": 2.0}, {"phi": 3.0}, False)
+        reward = r.compute({"phi": 3.0}, {"phi": 5.0}, True)
+        assert reward == pytest.approx(-3.0)
+
+    def test_truncation_potential_is_zero(self):
+        r = PotentialShapingReward(_StubPotential(), gamma=0.9)
+        r.reset()
+        r.compute({"phi": 2.0}, {"phi": 3.0}, False)
+        reward = r.compute({"phi": 3.0}, {"phi": 5.0, "truncated": True}, False)
+        assert reward == pytest.approx(-3.0)
+
+    def test_episode_sum_telescopes(self):
+        # With gamma=1 the episode sum must be exactly -Φ(s0): no reward for
+        # holding a good position, only the net change.
+        r = PotentialShapingReward(_StubPotential(), gamma=1.0)
+        r.reset()
+        phis = [2.0, 4.0, 4.0, 4.0, 1.0]  # long linger at Φ=4 earns nothing
+        total = 0.0
+        prev = {"phi": phis[0]}
+        for i, phi in enumerate(phis[1:]):
+            terminal = i == len(phis) - 2
+            total += r.compute(prev, {"phi": phi}, terminal)
+            prev = {"phi": phi}
+        assert total == pytest.approx(-phis[0])
+
+    def test_reset_clears_state_and_propagates(self):
+        inner = _StubPotential()
+        r = PotentialShapingReward(inner, gamma=0.9)
+        r.reset()
+        r.compute({"phi": 2.0}, {"phi": 3.0}, False)
+        r.reset()
+        assert inner.reset_calls == 2
+        # After reset, Φ(prev) is re-derived from the new episode's first obs
+        reward = r.compute({"phi": 5.0}, {"phi": 5.0}, False)
+        assert reward == pytest.approx(0.9 * 5.0 - 5.0)
+
+    def test_set_rl_owner_propagates(self):
+        inner = _StubPotential()
+        r = PotentialShapingReward(inner, gamma=0.9)
+        r.set_rl_owner(7)
+        assert inner.rl_owner == 7
+
+    def test_distinct_log_name(self):
+        r = PotentialShapingReward(_StubPotential(), gamma=0.9)
+        assert r.name == "Potential_StubPotential"
+        composite = CompositeReward([(r, 1.0)])
+        assert composite.component_names == ["Potential_StubPotential"]
+
+
+class TestBuildCompositeReward:
+    @staticmethod
+    def _components_by_name(composite):
+        return {n: (fn, w) for n, (fn, w) in
+                zip(composite.component_names, composite.components)}
+
+    def test_win_loss_scale_scales_draw_penalty_too(self):
+        cfg = MegaMekConfig(win_loss_scale=5.0, draw_penalty=0.5)
+        comps = self._components_by_name(build_composite_reward(cfg))
+        wl, weight = comps["WinLossReward"]
+        assert wl.scale == pytest.approx(5.0)
+        assert wl.draw_penalty == pytest.approx(2.5)
+        assert weight == pytest.approx(1.0)
+
+    def test_win_loss_scale_default_unchanged(self):
+        cfg = MegaMekConfig()
+        comps = self._components_by_name(build_composite_reward(cfg))
+        wl, _ = comps["WinLossReward"]
+        assert wl.scale == pytest.approx(1.0)
+        assert wl.draw_penalty == pytest.approx(0.5)
+
+    def test_win_loss_scale_must_be_positive(self):
+        with pytest.raises(ValueError, match="win_loss_scale"):
+            MegaMekConfig(win_loss_scale=0.0)
+
+    def test_potential_shaping_wraps_positional_components_actual(self):
+        cfg = MegaMekConfig(potential_shaping=True, gamma=0.9)
+        comps = self._components_by_name(build_composite_reward(cfg))
+        assert "PotentialRangeAdvantageReward" in comps
+        assert "PotentialCoverReward" in comps
+        assert "RangeAdvantageReward" not in comps
+        assert "CoverReward" not in comps
+        # Weights preserved; gamma taken from config
+        assert comps["PotentialRangeAdvantageReward"][1] == pytest.approx(0.5)
+        assert comps["PotentialCoverReward"][1] == pytest.approx(0.05)
+        assert comps["PotentialCoverReward"][0].gamma == pytest.approx(0.9)
+        # Damage-flow components stay unwrapped
+        assert "DamageDeltaReward" in comps
+        assert "LocationDestructionReward" in comps
+
+    def test_potential_shaping_expected_mode_wraps_cover_only(self):
+        cfg = MegaMekConfig(potential_shaping=True, reward_mode="expected")
+        comps = self._components_by_name(build_composite_reward(cfg))
+        assert "PotentialCoverReward" in comps
+        assert "ExpectedDamageReward" in comps
+        assert "PotentialExpectedDamageReward" not in comps
+
+    def test_potential_shaping_off_by_default(self):
+        cfg = MegaMekConfig()
+        comps = self._components_by_name(build_composite_reward(cfg))
+        assert "RangeAdvantageReward" in comps
+        assert "CoverReward" in comps
+        assert not any(n.startswith("Potential") for n in comps)

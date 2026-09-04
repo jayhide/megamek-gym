@@ -87,7 +87,12 @@ class MegaMekConfig:
     swap_start_sides: bool = False     # randomly swap which side RL and opponent start on
     deploy_axis: str = "ns"             # "ns" (north/south) or "ew" (east/west) deployment zones
     reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
-    draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty)
+    draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty),
+                                       # as a fraction of win_loss_scale
+    win_loss_scale: float = 1.0        # WinLossReward scale (win=+s, loss=-s, draw=-draw_penalty*s);
+                                       # raise to make the terminal outcome outvote dense shaping
+    potential_shaping: bool = False    # convert positional holding rewards (RangeAdvantage, Cover)
+                                       # to potential-based shaping gamma*phi(s')-phi(s) (Ng et al. 1999)
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
     firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
     jump_mode: str = "heuristic"       # "heuristic" (auto-pick walk/jump per hex) or "action" (model picks mode)
@@ -101,6 +106,11 @@ class MegaMekConfig:
         # YAML deserializes [x, y] as list; convert to tuple
         if isinstance(self.rl_fixed_coords, list):
             self.rl_fixed_coords = tuple(self.rl_fixed_coords)
+
+        if self.win_loss_scale <= 0:
+            raise ValueError(
+                f"win_loss_scale must be positive, got {self.win_loss_scale}"
+            )
 
         if self.elevation_scale not in ("fixed", "board_max"):
             raise ValueError(
