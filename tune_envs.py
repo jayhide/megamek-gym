@@ -174,6 +174,14 @@ def run_candidate(n_envs, num_steps, updates, args):
     result["resource_warnings"] = parsed["resource_warnings"]
     if result["error"] is None:
         result["sps"] = steady_sps(parsed["updates"], n_envs * num_steps, args.warmup)
+        if result["sps"] is None:
+            # Exit 0 but nothing measurable — surface the output tail instead
+            # of an ambiguous sps=None "success".
+            tail = " / ".join(output.strip().splitlines()[-3:]) or "no output"
+            result["error"] = (
+                f"no update timings parsed from train output "
+                f"({result['updates_measured']} update lines); tail: {tail[:300]}"
+            )
 
     run_dir = parsed["run_dir"]
     if run_dir and Path(run_dir).is_dir():

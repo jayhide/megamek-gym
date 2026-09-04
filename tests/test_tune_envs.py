@@ -90,7 +90,7 @@ def test_end_to_end_sim_sweep(tmp_path, monkeypatch):
     assert report["recommended_num_envs"] in (1, 2)
     assert len(report["results"]) == 2
     for r in report["results"]:
-        assert r["error"] is None
+        assert r["error"] is None, r
         assert r["sps"] > 0
         assert r["updates_measured"] == 2
         # sys/ telemetry summarized from the run's TensorBoard events
