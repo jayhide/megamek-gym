@@ -82,9 +82,27 @@ Checkpoint `cnn-desert-vf025__9201__20260902_013523/checkpoints/latest.pt` (2.9M
 
 **The headroom is diffuse.** In oracle-drive, the 90 decisions with rescored regret > 0.15 are spread over 57 games and all round buckets (34 in rounds 1–3), 81/90 differ by hex not facing, and the oracle's hex usually shares the agent's approach category (opens→opens 26, closes→closes 18), LOS status (81/90 same), and elevation (51/90 both at 0). No bucket — round, range band, approach, facing, initiative, HP — carries it. The policy is choosing the wrong hex among similar-looking hexes, not the wrong kind of hex. Round-1 values are fine (agent 0.713 vs best 0.736, rescored).
 
+## Replication (2026-09-04): vs-Hunchback and a second desert seed
+
+Same oracle settings (k=8 + 4 random + facing alternatives, M=32, rescored, seed 1, 100 games per drive mode, 12 workers). Baselines are greedy `eval.py --deterministic` runs (200 episodes).
+
+| Setup | Checkpoint | Greedy baseline | Agent-drive live | Oracle-drive live | Headroom | Summed regret / game (oracle-drive) | Records |
+|---|---|---|---|---|---|---|---|
+| Desert mirror (original) | `cnn-desert-vf025__9201` | 67.0 (100 ep) | 67/31/2 = 67.0 | 87/12/1 = **87.0** | **+20** | 0.104 (SE 0.034) | `oracle_20260903_2134*`, `oracle_20260903_2244*` |
+| Woodland vs-Hunchback | `cnn-hb-vf025__9201` | 52.0 (`evals/eval_20260904_112004`) | 50/48/2 = 50.0 | 70/29/1 = **70.0** | **+20** | 0.126 (SE 0.033) | `oracle/oracle_20260904_172717.json`, `oracle/oracle_20260904_184731.json` |
+| Desert mirror, 2nd training seed | `cnn-desert-vf025__9202` | 74.5 (`evals/eval_20260904_202203`; an independent 200-ep eval at seed 2 also gave 74.5) | — | 84/15/1 = **84.0** | **+9.5** | 0.051 (SE 0.030) | `oracle/oracle_20260904_202137.json` |
+
+Vs-Hunchback agent-drive: 1113 decisions, mean rescored regret 0.011, median 0, summed 0.120/game (SE 0.039), 40 s/decision (longer games: 11.2 rounds vs 10.4 on desert).
+
+**The optimization gap generalises.** Vs-Hunchback reproduces the desert result almost exactly: +20 points (50 → 70, difference SE ≈ 7), and the summed per-game regret (0.12) again predicts roughly half of it — the same "compounding beyond 1-ply" pattern as desert. The stronger desert seed (74.5 greedy) has less room but lands at essentially the same oracle-drive ceiling (84 vs 87, within noise), which suggests that ~85% is what policy + 1-ply search reaches on desert regardless of which policy of this recipe you start from; the seed-to-seed greedy spread (67 vs 74.5) is variation in how much of that the policy itself captured.
+
+**Same structure everywhere.** In every run the gap is hex choice, not facing (`best_differs_by = facing` regret −0.004 to −0.010), and no situational bucket concentrates it: the largest vs-Hunchback bucket is `adjacent` at +0.03 (n=50) and rounds 11+ at +0.017. Where the oracle's hex is in the policy's top-k (about 45% of decisions), it sits at median rank 3 with 5–7% of the top-k softmax mass against 58–73% on the agent's hex — the same confident mis-ranking as desert, and the policy is *more* confident vs-Hunchback (73% on its own hex) than on desert (51%). Random candidates supply the best move at 11–14% of decisions in all runs, so the top-k pruning is not hiding most of the headroom. On vs-Hunchback 320/325 high-regret overrides are at the agent's elevation and 266/325 share its LOS status (Woodland is flat; the difference is woods/range geometry rather than height).
+
+**No new narrow defect.** The desert hill (7,2) stalemate does not recur on the second desert seed (no standing-still decisions after round 25). Vs-Hunchback has a few long games (rounds 33–41, 2 draws in agent-drive) but these are low-HP standoffs where the oracle agrees standing still is best (agent value ≈ best value ≈ 0), i.e. lost positions being dragged to a draw, not a learnable loop.
+
 ## Conclusion
 
-**Not a ceiling.** The desert plateau (~67% greedy, 65–68% stochastic) leaves at least ~10 and probably ~20 points on the table for this policy class, reachable with 1-ply search over the policy's own top-k plus a few random moves. Per the pre-registered rule the oracle-drive criterion (≥ baseline + 10) fires; the per-decision mean-regret thresholds (0.03 / 0.08) were mis-calibrated — they ignore that ~10 decisions per game compound, so 0.015/decision is already ~15 points/game. Use per-game summed regret in future.
+**Not a ceiling.** The desert plateau (~67% greedy, 65–68% stochastic) leaves at least ~10 and probably ~20 points on the table for this policy class — replicated 2026-09-04 on vs-Hunchback (+20, 50 → 70) and a second desert seed (+9.5, 74.5 → 84; same ~85% oracle-drive ceiling), reachable with 1-ply search over the policy's own top-k plus a few random moves. Per the pre-registered rule the oracle-drive criterion (≥ baseline + 10) fires; the per-decision mean-regret thresholds (0.03 / 0.08) were mis-calibrated — they ignore that ~10 decisions per game compound, so 0.015/decision is already ~15 points/game. Use per-game summed regret in future.
 
 Two distinct findings: (1) a narrow, fully learnable defect — the deterministic no-LOS stalemate on hill (7,2), worth ~1 point (one draw → win) and only visible under greedy play; (2) a diffuse fine-positioning gap worth 10–20 points that no situational feature isolates, mostly among same-elevation, same-LOS hexes in the open.
 
@@ -95,6 +113,6 @@ Two distinct findings: (1) a narrow, fully learnable defect — the deterministi
 - **Behavior-clone the oracle** (backlog follow-up) from the agent's own observations: the two decisions JSONLs (2117 decisions, every candidate's rescored/initial counts) are the seed dataset; an oracle-drive run at 500+ games gives enough for a clone. Clone matches oracle ⇒ PPO optimization gap; clone falls short ⇒ the encoding cannot distinguish the hexes the oracle prefers.
 - **Expert iteration** is the direct use: since the diffuse gain is hex ranking among similar hexes, train the dest head toward the oracle's rescored values (or its argmax) on oracle-labelled states rather than waiting for PPO to find them.
 - **Stalemate breaker**: detect N consecutive rounds with no movement and no LOS on both sides during eval, or add a small per-round cost — cheap, ~1 point, and removes a greedy-eval artifact.
-- Re-run the oracle at a second seed / on the vs-Hunchback matchup before generalising the 20-point figure; 100 games gives ±6 points on the difference.
-- **Gamma sweep** (0.9 → 0.95 / 0.99 / annealed): free config change; tests whether the discount is suppressing outcome signal relative to shaping.
+- ~~Re-run the oracle at a second seed / on the vs-Hunchback matchup before generalising the 20-point figure.~~ Done 2026-09-04 (see Replication): +20 on vs-Hunchback, +9.5 on the second desert seed.
+- ~~**Gamma sweep**~~ Rejected 2026-09-04 ([2026-09-04-gamma-sweep.md](2026-09-04-gamma-sweep.md)).
 - **Princess-reply feature**: per-destination channel or shaping term computed from the sim's deterministic Princess response to each candidate hex (range/LOS/expected exchange after her move). Benchmark the per-step cost (one Princess evaluation per reachable hex) before building.
