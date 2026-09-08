@@ -101,7 +101,7 @@ poetry run python train_bc.py --checkpoint $CK --data $DATA --init checkpoint --
 poetry run python train_bc.py --checkpoint $CK --data $DATA --init checkpoint --train head --lr 1e-3 --exp-name bc-desert-head
 poetry run python train_bc.py --checkpoint $CK --data $DATA --init fresh      --train dest --lr 3e-4 --exp-name bc-desert-fresh
 for arm in ft head fresh; do
-  poetry run python eval.py --checkpoint runs/bc-desert-$arm__1__*/checkpoints/latest.pt \
+  poetry run python eval.py --checkpoint runs/bc-desert-${arm}__1__*/checkpoints/latest.pt \
     --deterministic --num-episodes 300 --seed 1 --label "bc $arm"
 done
 # optional: remaining regret of a clone (compare summed per-game regret with the source's 0.104)
