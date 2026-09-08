@@ -21,10 +21,16 @@ Usage:
     poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \\
         --num-games 100 --drive oracle --workers 12
 
+    # Behavior-cloning dataset: also store each decision's observation + masks
+    poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
+        --num-games 400 --drive oracle --save-obs --no-facing-alts --workers 12 --seed 2
+
 Results are persisted to runs/<run>/oracle/oracle_<ts>.json (summary) and
-oracle_<ts>_decisions.jsonl (one line per decision) unless --no-save.
-Compare the live win rate against `eval.py --deterministic` on the same
-checkpoint: both the live agent and the rollouts act greedily here.
+oracle_<ts>_decisions.jsonl (one line per decision) unless --no-save;
+--save-obs adds oracle_<ts>_obs.npz (row i = jsonl line i; see
+megamek_gym/bc.py and train_bc.py).  Compare the live win rate against
+`eval.py --deterministic` on the same checkpoint: both the live agent and
+the rollouts act greedily here.
 """
 
 from __future__ import annotations
@@ -41,7 +47,7 @@ import warnings
 import numpy as np
 import torch
 
-from megamek_gym import run_records
+from megamek_gym import bc, run_records
 from megamek_gym.agent import load_config_from_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.oracle import OracleConfig, run_oracle
@@ -73,19 +79,31 @@ def parse_args(argv=None):
     p.add_argument("--out", default=None, help="Write results under DIR/oracle/ (default: the checkpoint's runs/<run>/oracle/)")
     p.add_argument("--label", default=None)
     p.add_argument("--no-save", action="store_true")
+    p.add_argument("--save-obs", action="store_true",
+                   help="Also write oracle_<ts>_obs.npz (each decision's observation + masks) "
+                        "for behavior cloning")
     p.add_argument("--verbose", action="store_true", help="One line per decision (workers=1 only)")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.save_obs and args.no_save:
+        p.error("--save-obs cannot be combined with --no-save")
+    return args
 
 
-def resolve_config(args) -> tuple[MegaMekConfig, dict]:
-    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    if args.config:
-        cfg = MegaMekConfig.load(args.config)
+def resolve_config(checkpoint_path, config_path=None,
+                   megamek_dir="../megamek") -> tuple[MegaMekConfig, dict]:
+    """(MegaMekConfig, raw checkpoint dict) for a spatial sim checkpoint.
+
+    The config comes from ``config_path`` when given, else from the
+    checkpoint's stored config.  Shared with oracle_replay.py.
+    """
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    if config_path:
+        cfg = MegaMekConfig.load(config_path)
     else:
-        ckpt_config = load_config_from_checkpoint(args.checkpoint, device=torch.device("cpu"))
+        ckpt_config = load_config_from_checkpoint(checkpoint_path, device=torch.device("cpu"))
         valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
         cfg = MegaMekConfig(**{k: v for k, v in ckpt_config.items() if k in valid_fields})
-    cfg.megamek_dir = args.megamek_dir
+    cfg.megamek_dir = megamek_dir
     cfg.env_index = 0
     if cfg.backend != "sim":
         raise SystemExit("search_oracle.py requires backend: sim")
@@ -134,12 +152,12 @@ def main(argv=None) -> int:
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     torch.set_num_threads(1)
 
-    mm_cfg, checkpoint = resolve_config(args)
+    mm_cfg, checkpoint = resolve_config(args.checkpoint, args.config, args.megamek_dir)
     cfg = OracleConfig(k=args.k, n_random=args.n_random, rollouts=args.rollouts,
                        rescore=args.rescore, drive=args.drive,
                        max_rollout_rounds=args.max_rollout_rounds,
                        facing_alts=args.facing_alts, forward_chunk=args.forward_chunk,
-                       seed=args.seed)
+                       seed=args.seed, save_obs=args.save_obs)
     print(f"Checkpoint: {args.checkpoint} (global_step={checkpoint.get('global_step')})")
     print(f"Matchup: {mm_cfg.rl_unit} vs {mm_cfg.opponent_unit} on {mm_cfg.board}")
     print(f"Oracle: {dataclasses.asdict(cfg)}; games={args.num_games}, workers={args.workers}")
@@ -179,10 +197,12 @@ def main(argv=None) -> int:
         "args": {**dataclasses.asdict(cfg), "num_games": args.num_games,
                  "workers": args.workers, "config": args.config, "label": args.label},
         "git": run_records.collect_git(args.megamek_dir),
-        "games": [{k: v for k, v in g.items() if k != "decisions"} for g in games],
+        "games": [{k: v for k, v in g.items() if k not in ("decisions", "obs_rows")}
+                  for g in games],
         "summary": summary,
     }
     decisions = [d for g in games for d in g["decisions"]]
+    obs_rows = [r for g in games for r in g.get("obs_rows", [])]
     if args.out:
         out_dir = args.out
     else:
@@ -192,6 +212,11 @@ def main(argv=None) -> int:
             return 0
     json_path, jsonl_path = run_records.append_oracle_record(out_dir, record, decisions)
     print(f"\nOracle record saved: {json_path}\nDecisions: {jsonl_path}")
+    if args.save_obs and decisions:
+        meta = bc.dataset_meta(mm_cfg, record, "live", json_path, jsonl_path)
+        obs_path = bc.write_obs_dataset(bc.obs_path_for(jsonl_path), obs_rows, decisions,
+                                        record["games"], meta)
+        print(f"Observations: {obs_path} ({len(obs_rows)} rows)")
     return 0
 
 

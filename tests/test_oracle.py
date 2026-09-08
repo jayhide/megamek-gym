@@ -451,5 +451,6 @@ class TestEndToEnd:
         assert [f.suffix for f in files] == [".json", ".jsonl"]
         rec = json.loads(files[0].read_text())
         assert rec["args"]["label"] == "t" and rec["summary"]["games"] == 1
+        assert all(set(g) == {"game", "seed", "outcome", "rounds"} for g in rec["games"])
         lines = files[1].read_text().splitlines()
         assert len(lines) == rec["summary"]["decisions"]

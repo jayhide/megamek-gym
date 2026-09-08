@@ -63,6 +63,7 @@ class OracleConfig:
     facing_alts: bool = True      # every other legal facing at the agent's hex
     forward_chunk: int = 64       # policy forward batch size during rollouts
     seed: int = 1
+    save_obs: bool = False        # return each decision's observation + masks ("obs_rows")
 
     def __post_init__(self):
         if self.drive not in ("agent", "oracle"):
@@ -294,6 +295,18 @@ def situation_features(game: Game, move: dict, enemy) -> dict:
     return feats
 
 
+OBS_ROW_MASKS = ("dest_mask", "facing_mask", "mode_mask")
+
+
+def obs_row(enc: EncodedState) -> dict:
+    """Copy of the agent's inputs at one decision: observation + movement masks."""
+    row = {"obs": np.array(enc.obs, dtype=np.float32, copy=True)}
+    for key in OBS_ROW_MASKS:
+        if key in enc.masks:
+            row[key] = np.array(enc.masks[key], dtype=bool, copy=True)
+    return row
+
+
 # ---------------------------------------------------------------------------
 # Worker: env + agent, candidate generation, rollouts
 # ---------------------------------------------------------------------------
@@ -518,23 +531,36 @@ class OracleWorker:
     # -- live game ----------------------------------------------------------
 
     def play_game(self, game_idx: int, on_decision=None) -> dict:
+        """Play one live game; returns a game record with per-decision dicts.
+
+        With ``cfg.save_obs`` the record also carries ``obs_rows`` — one
+        ``{"obs", "dest_mask", "facing_mask"[, "mode_mask"]}`` dict per
+        decision (index-aligned with ``decisions``) — the exact inputs the
+        agent saw, for behavior-cloning datasets (see ``megamek_gym.bc``).
+        """
         env = self.env
         seed = derive_seed(self.cfg.seed, "live", game_idx)
         obs, info = env.reset(seed=seed)
         decisions: list[DecisionRecord] = []
+        obs_rows: list[dict] = []
         done = False
         while not done:
             enc = EncodedState(obs=obs, masks=info["action_mask"], lookup=env._hex_move_lookup)
             rec = self.score_decision(env._game, enc, game_idx, len(decisions))
             decisions.append(rec)
+            if self.cfg.save_obs:
+                obs_rows.append(obs_row(enc))
             if on_decision is not None:
                 on_decision(rec)
             obs, _, terminated, truncated, info = env.step(rec.candidates[rec.played_cand].action())
             done = terminated or truncated
         outcome = {1: "WIN", -1: "LOSS", 0: "DRAW"}.get(info.get("game_outcome", 0), "DRAW")
-        return {"game": game_idx, "seed": seed, "outcome": outcome,
-                "rounds": int(info.get("game_rounds", env._game.round)),
-                "decisions": [d.to_dict() for d in decisions]}
+        record = {"game": game_idx, "seed": seed, "outcome": outcome,
+                  "rounds": int(info.get("game_rounds", env._game.round)),
+                  "decisions": [d.to_dict() for d in decisions]}
+        if self.cfg.save_obs:
+            record["obs_rows"] = obs_rows
+        return record
 
 
 # ---------------------------------------------------------------------------

@@ -110,7 +110,7 @@ Two distinct findings: (1) a narrow, fully learnable defect — the deterministi
 
 ## Next steps
 
-- **Behavior-clone the oracle** (backlog follow-up) from the agent's own observations: the two decisions JSONLs (2117 decisions, every candidate's rescored/initial counts) are the seed dataset; an oracle-drive run at 500+ games gives enough for a clone. Clone matches oracle ⇒ PPO optimization gap; clone falls short ⇒ the encoding cannot distinguish the hexes the oracle prefers.
+- **Behavior-clone the oracle** — tooling landed 2026-09-05, see [2026-09-05-behavior-clone-oracle.md](2026-09-05-behavior-clone-oracle.md). Original note: from the agent's own observations: the two decisions JSONLs (2117 decisions, every candidate's rescored/initial counts) are the seed dataset; an oracle-drive run at 500+ games gives enough for a clone. Clone matches oracle ⇒ PPO optimization gap; clone falls short ⇒ the encoding cannot distinguish the hexes the oracle prefers.
 - **Expert iteration** is the direct use: since the diffuse gain is hex ranking among similar hexes, train the dest head toward the oracle's rescored values (or its argmax) on oracle-labelled states rather than waiting for PPO to find them.
 - **Stalemate breaker**: detect N consecutive rounds with no movement and no LOS on both sides during eval, or add a small per-round cost — cheap, ~1 point, and removes a greedy-eval artifact.
 - ~~Re-run the oracle at a second seed / on the vs-Hunchback matchup before generalising the 20-point figure.~~ Done 2026-09-04 (see Replication): +20 on vs-Hunchback, +9.5 on the second desert seed.

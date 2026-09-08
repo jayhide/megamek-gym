@@ -40,6 +40,38 @@ poetry run python eval.py --checkpoint path/to/checkpoint.pt --deterministic  # 
 poetry run python eval.py --random --num-episodes 10
 ```
 
+## Behavior cloning from the search oracle
+
+The search oracle (`search_oracle.py`, `docs/benchmarking.md`) labels each decision of a live game with rollout-scored candidate hexes. `train_bc.py` clones the oracle's chosen hex into the spatial agent's destination head — the diagnostic that splits "PPO cannot learn it" from "the observation cannot express it" ([2026-09-05-behavior-clone-oracle.md](experiments/2026-09-05-behavior-clone-oracle.md)), and the direct route to the measured headroom.
+
+**Datasets** (`megamek_gym/bc.py`): `runs/<run>/oracle/oracle_<ts>_obs.npz`, row *i* = line *i* of the sibling `_decisions.jsonl`. Each row holds the flat observation (8619 floats on 16×17 boards), `dest_mask`/`facing_mask`, every candidate's hex/facing/source/initial and rescored win fractions, `best_cand`/`agent_cand`/`played_cand`, and the live game seed. Produce them live with `search_oracle.py --save-obs` (use `--no-facing-alts`: facing contributed nothing in the oracle experiments, and it halves the candidates) or after the fact with `oracle_replay.py`, which replays each recorded game from its seed and fails loudly if any decision or outcome diverges from the record:
+
+```bash
+poetry run python oracle_replay.py runs/<run>/oracle/oracle_<ts>.json --workers 10
+poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
+    --num-games 400 --drive oracle --save-obs --no-facing-alts --workers 12 --seed 2
+```
+
+Use a fresh `--seed` per data run: the live game seed is derived from the master seed and the game index, so two runs with the same master seed replay the same game starts.
+
+**Training**:
+
+```bash
+CK=runs/<run>/checkpoints/latest.pt
+DATA='runs/<run>/oracle/oracle_*_obs.npz'
+poetry run python train_bc.py --checkpoint $CK --data $DATA --exp-name bc-ft                     # fine-tune encoder + dest head
+poetry run python train_bc.py --checkpoint $CK --data $DATA --train head --lr 1e-3 --exp-name bc-head   # dest head only (encoder frozen)
+poetry run python train_bc.py --checkpoint $CK --data $DATA --init fresh --lr 3e-4 --exp-name bc-fresh  # same architecture from scratch
+poetry run python eval.py --checkpoint runs/bc-ft__1__*/checkpoints/latest.pt --deterministic --num-episodes 300 --seed 1
+```
+
+- **Loss**: cross-entropy of the policy's hex distribution *renormalised over the candidate hexes* toward the oracle's best candidate (`--loss-mask candidates`, default). Hexes the oracle never scored get zero gradient — they are unknown, not known-worse. `--loss-mask legal` (plain masked CE over all legal hexes) is the ablation.
+- **Label**: `--label-rule best_cand` (default) is the candidate oracle-drive actually played: the argmax of the *initial* rollout values, ties → earlier candidate. Do not use the rescored values as labels: only the best and agent candidates are rescored, so a "rescored where present" rule demotes the best below still-optimistic runners-up on ~65% of decisions (`--label-rule mixed` exists to measure that).
+- **Parameters**: `--train dest` (encoder + dest head, default) or `--train head` (the 33-parameter 1×1 conv only). Facing/mode/target heads and the critic stay frozen; `--train-facing` (default on for `--init fresh`, whose random facing head would otherwise be incoherent) adds a facing CE at the target hex. The critic is left stale on purpose — greedy eval never reads it; resume PPO from the clone if it needs re-fitting.
+- **Split**: by game (`--holdout-frac`, `--split-seed`), keyed on the live game seed so a game recorded in two oracle runs never straddles the split. `--max-train-games N` subsamples the training games for a learning curve.
+- **Metrics** (`bc/` in TensorBoard, `bc_val_*` in `run.json`): `ce`; `top1_cand` (argmax over candidates equals the label); `top1_legal` (argmax over all legal hexes equals the label — what greedy eval plays); `agree_agent` (argmax equals the original agent's hex; 1.0 at epoch 0 for a fine-tune); `regret_proxy` (best initial value − initial value at the clone's argmax hex). Labels are noisy (values are quantised to 1/32 and about half the decisions tie at the maximum), so agreement is a training diagnostic only — judge clones on greedy eval win rate against the source checkpoint's baseline and oracle-drive numbers.
+- **Outputs**: `runs/<exp>__<seed>__<ts>/` with `config.yaml`, `run.json`, TensorBoard events and `checkpoints/latest.pt` (best epoch by held-out CE, `--patience` early stopping) in the `train_ppo.py` layout plus a `bc` provenance block, so `eval.py`, `search_oracle.py` (expert iteration: `--checkpoint <clone> --drive agent --save-obs`) and `experiments.py` all accept it.
+
 ## Run Directory Structure
 
 ```
