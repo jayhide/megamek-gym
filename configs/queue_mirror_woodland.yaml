@@ -1,0 +1,31 @@
+# Woodland Trebuchet mirror rerun on the current default settings (expected
+# reward, vf_coef 0.25, gamma 0.9, no obs normalization, randomize_start).
+# The March Woodland mirror runs (84-88% cumulative) predate those changes and
+# the only September Woodland mirrors were the shaping-battery arms (reward_mode
+# actual). This gives a clean 3-seed Woodland baseline comparable to the
+# Desert-mirror baselines (gamma_desert_090_s3 / vf_desert_025_s*).
+#
+# Preta C-PRT-O Invictus vs Hunchback HBK-4G (same Woodland board, same recipe):
+# a range-management testbed for the search-oracle / behavior-cloning line.
+# Every weapon in the Trebuchet / Hunchback setups shares the 3/6/9 bracket, so
+# hex choice is nearly flat (oracle regret ~1.5 pts per decision). The Preta
+# (6/9 MP, Snub PPC 9/13/15, Light PPC 6/12/18 min 3, BV 1067) can kite the
+# Hunchback (4/6 MP, AC/20 3/6/9, BV 1041), so positioning should carry real
+# win-probability differences. Follow-up: search_oracle.py --drive agent on
+# each checkpoint, compare per-decision regret and range-band buckets with the
+# desert / vs-Hunchback records.
+#
+# Launch: poetry run python train_queue.py configs/queue_mirror_woodland.yaml --parallel 2
+runs:
+  - name: mirror-woodland-s1
+    config: configs/mirror_woodland_s1.yaml
+  - name: mirror-woodland-s2
+    config: configs/mirror_woodland_s2.yaml
+  - name: mirror-woodland-s3
+    config: configs/mirror_woodland_s3.yaml
+  - name: preta-hb-woodland-s1
+    config: configs/preta_hb_woodland_s1.yaml
+  - name: preta-hb-woodland-s2
+    config: configs/preta_hb_woodland_s2.yaml
+  - name: preta-hb-woodland-s3
+    config: configs/preta_hb_woodland_s3.yaml
