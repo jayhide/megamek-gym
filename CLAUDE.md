@@ -85,7 +85,7 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
 
 - **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (31-channel board encoding + MultiDiscrete[n_hexes, 6] action space; 34 channels with `jump_mode="action"`). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, per-destination features, rubble, and fall risk. Jump channels (31-33) encode jump reachability, MP cost, and heat cost. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
 - **Jump movement**: Controlled by `jump_mode` config. `"heuristic"` (default): backend auto-picks ground movement, uses jump only for hexes unreachable by walk/run — no architecture changes. `"action"`: adds a mode dimension to the action space (`MultiDiscrete[n_hexes, 2, 6]`), 3 extra observation channels, and a `mode_head` in the agent — full agent control over walk vs jump.
-- **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, WinLoss). Selectable via `reward_mode` config. See `docs/observations-and-rewards.md` for component details.
+- **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, TimeCost, WinLoss). Selectable via `reward_mode` config; `time_cost`, `shaping_anneal_start`, `draw_penalty`, `win_loss_scale` and `potential_shaping` are ablation switches (see `megamek_gym/sim/CLAUDE.md` for the table). See `docs/observations-and-rewards.md` for component details.
 
 Newline-delimited JSON over TCP (default port 9999). See `docs/java-bridge.md` for protocol details, persistent JVM reset, and known pitfalls.
 
@@ -302,7 +302,7 @@ In approximate priority order. Sim rules-coverage subsets of these goals (pathin
 
 3. **Sprinting** — An additional movement mode (beyond walk/run) that is currently disabled. Sprinting trades all ability to fire for maximum movement speed.
 
-4. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess AI (or `naive`/`none` strategies). Giving the agent control over weapon selection, target choice, and torso twist would be a major capability expansion.
+4. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess AI (or `naive`/`none` strategies). Giving the agent control over weapon selection, target choice, and torso twist would be a major capability expansion. Motivating case: Preta vs Hunchback draws ~50% under every objective tried (`docs/experiments/2026-10-20-preta-objective.md`) — the remaining headroom there is per-round damage rate, not movement.
 
 5. **Melee for RL agent** — Princess AI now executes kicks/punches in the sim's physical phase, but the RL agent does not yet have a melee action space. Adding melee as an action dimension would let the agent choose to kick/punch when adjacent. Charge and DFA attacks are still unimplemented.
 
