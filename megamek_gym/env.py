@@ -803,6 +803,11 @@ class MegaMekEnv(gymnasium.Env):
 
         return mask
 
+    def set_shaping_scale(self, scale: float) -> None:
+        """Scale every non-WinLoss reward weight (trainer-driven shaping anneal)."""
+        if hasattr(self.reward_fn, "set_shaping_scale"):
+            self.reward_fn.set_shaping_scale(scale)
+
     def close(self):
         self._cleanup()
 

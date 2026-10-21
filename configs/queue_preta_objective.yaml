@@ -1,0 +1,46 @@
+# Remove the per-step length incentive on Preta vs Hunchback.
+#
+# Baseline (2026-10-07, configs/preta_hb_woodland_s{1,2,3}.yaml): all 3 seeds
+# learn a 34-round dance at 4-9 hexes that draws ~50% (greedy 42 / 9 / 49).
+# Per-episode shaping is ~4.8 vs a win/loss term near 0, so a 40-round draw
+# out-earns a quick win. Four arms, each a single config-field delta from the
+# baseline (same seeds 9501-9503 for paired comparison):
+#
+#   anneal   shaping_anneal_start: 0.5  - all non-WinLoss weights decay linearly
+#                                         to 0 over the last half of training
+#   timecost time_cost: 0.2             - flat -0.2 per round (baseline shaping
+#                                         rate is ~0.14/round), local so it is
+#                                         not discounted away by gamma 0.9
+#   draw1    draw_penalty: 1.0          - a draw is scored as a loss
+#   cap25    max_game_rounds: 25        - convert-or-draw decision forced earlier
+#
+# Judge on greedy win rate AND draw share vs 42 / 9 / 49; watch for the
+# mirror-image failure (reckless closing: losses up, wins flat).
+# Seed-major order so every arm has a seed-1 read early.
+#
+# Launch: poetry run python train_queue.py configs/queue_preta_objective.yaml --parallel 2
+runs:
+- name: preta-hb-anneal-s1
+  config: configs/preta_hb_anneal_s1.yaml
+- name: preta-hb-timecost-s1
+  config: configs/preta_hb_timecost_s1.yaml
+- name: preta-hb-draw1-s1
+  config: configs/preta_hb_draw1_s1.yaml
+- name: preta-hb-cap25-s1
+  config: configs/preta_hb_cap25_s1.yaml
+- name: preta-hb-anneal-s2
+  config: configs/preta_hb_anneal_s2.yaml
+- name: preta-hb-timecost-s2
+  config: configs/preta_hb_timecost_s2.yaml
+- name: preta-hb-draw1-s2
+  config: configs/preta_hb_draw1_s2.yaml
+- name: preta-hb-cap25-s2
+  config: configs/preta_hb_cap25_s2.yaml
+- name: preta-hb-anneal-s3
+  config: configs/preta_hb_anneal_s3.yaml
+- name: preta-hb-timecost-s3
+  config: configs/preta_hb_timecost_s3.yaml
+- name: preta-hb-draw1-s3
+  config: configs/preta_hb_draw1_s3.yaml
+- name: preta-hb-cap25-s3
+  config: configs/preta_hb_cap25_s3.yaml

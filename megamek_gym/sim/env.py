@@ -418,6 +418,10 @@ class MegaMekSimEnv(gymnasium.Env):
     def reward_fn(self) -> CompositeReward:
         return self._reward_fn
 
+    def set_shaping_scale(self, scale: float) -> None:
+        """Scale every non-WinLoss reward weight (trainer-driven shaping anneal)."""
+        self._reward_fn.set_shaping_scale(scale)
+
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
         if seed is not None:

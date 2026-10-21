@@ -96,6 +96,11 @@ class MegaMekConfig:
                                        # raise to make the terminal outcome outvote dense shaping
     potential_shaping: bool = False    # convert positional holding rewards (RangeAdvantage, Cover)
                                        # to potential-based shaping gamma*phi(s')-phi(s) (Ng et al. 1999)
+    time_cost: float = 0.0             # per-decision (= per game round) cost subtracted from the reward on
+                                       # every step (0 = off); removes the per-step incentive to prolong games
+    shaping_anneal_start: float = 1.0  # fraction of total_timesteps at which every non-WinLoss reward weight
+                                       # (shaping + time_cost) starts a linear decay to 0 at the end of
+                                       # training (1.0 = never anneal, 0.5 = anneal over the last half)
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
     firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
     jump_mode: str = "heuristic"       # "heuristic" (auto-pick walk/jump per hex) or "action" (model picks mode)
@@ -118,6 +123,14 @@ class MegaMekConfig:
         if self.win_loss_scale <= 0:
             raise ValueError(
                 f"win_loss_scale must be positive, got {self.win_loss_scale}"
+            )
+
+        if self.time_cost < 0:
+            raise ValueError(f"time_cost must be >= 0 (0 disables), got {self.time_cost}")
+
+        if not 0.0 <= self.shaping_anneal_start <= 1.0:
+            raise ValueError(
+                f"shaping_anneal_start must be in [0, 1] (1.0 disables), got {self.shaping_anneal_start}"
             )
 
         if self.elevation_scale not in ("fixed", "board_max"):

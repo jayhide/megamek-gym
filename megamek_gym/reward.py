@@ -100,6 +100,23 @@ class DamageDeltaReward(RewardFunction):
         self._rl_owner = owner_id
 
 
+class TimeCostReward(RewardFunction):
+    """Constant -1 on every step (one RL decision = one game round).
+
+    Weighted by ``time_cost`` in the composite, this charges a flat price per
+    round so a long, safe game no longer out-earns a short decisive one. It
+    is a local (per-step) incentive, so unlike a terminal draw penalty it is
+    not discounted away by a short gamma horizon.
+    """
+
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
+        return -1.0
+
+    def reset(self) -> None:
+        pass
+
+
 class WinLossReward(RewardFunction):
     """Binary reward at episode end."""
 
@@ -888,13 +905,23 @@ class CompositeReward(RewardFunction):
         # from shaping vs. the win/loss term".  Cleared on reset().
         self.component_names: list[str] = [_component_name(fn) for fn, _ in components]
         self.episode_totals: dict[str, float] = {n: 0.0 for n in self.component_names}
+        # Multiplier applied to every non-terminal (non-WinLoss) weight.  The
+        # trainer lowers it over training for the shaping anneal
+        # (``shaping_anneal_start``); 1.0 = the configured weights as-is.
+        self.shaping_scale: float = 1.0
+        self._is_terminal: list[bool] = [isinstance(fn, WinLossReward) for fn, _ in components]
+
+    def set_shaping_scale(self, scale: float) -> None:
+        self.shaping_scale = float(scale)
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
                 board=None) -> float:
         self.last_details = []
         total = 0.0
-        for fn, weight in self.components:
+        for (fn, weight), is_terminal in zip(self.components, self._is_terminal):
             raw = fn.compute(prev_obs, curr_obs, terminated, board=board)
+            if not is_terminal:
+                weight = weight * self.shaping_scale
             weighted = weight * raw
             name = _component_name(fn)
             self.last_details.append((name, raw, weighted))
@@ -931,6 +958,14 @@ def build_composite_reward(config) -> CompositeReward:
             return PotentialShapingReward(fn, gamma=getattr(config, "gamma", 0.99))
         return fn
 
+    # Flat per-round cost; omitted entirely at 0 so the reward/ log keys of
+    # existing runs are unchanged.
+    time_cost = getattr(config, "time_cost", 0.0)
+    tail: list[tuple[RewardFunction, float]] = []
+    if time_cost > 0:
+        tail.append((TimeCostReward(), time_cost))
+    tail.append((win_loss, 1.0))
+
     if getattr(config, "reward_mode", "actual") == "expected":
         # Expected damage subsumes range advantage (TNs already encode range +
         # arc + movement + terrain), so RangeAdvantageReward is omitted.
@@ -939,8 +974,7 @@ def build_composite_reward(config) -> CompositeReward:
             (LocationDestructionReward(), 1.0),
             (_pos(CoverReward()), 0.05),
             (PronePenaltyReward(), 0.5),
-            (win_loss, 1.0),
-        ])
+        ] + tail)
 
     return CompositeReward([
         (DamageDeltaReward(normalizer=20.0), 1.0),
@@ -948,5 +982,16 @@ def build_composite_reward(config) -> CompositeReward:
         (_pos(RangeAdvantageReward()), 0.5),
         (_pos(CoverReward()), 0.05),
         (PronePenaltyReward(), 0.5),
-        (win_loss, 1.0),
-    ])
+    ] + tail)
+
+
+def shaping_anneal_scale(progress: float, anneal_start: float) -> float:
+    """Shaping-weight multiplier at training *progress* (0..1 fraction done).
+
+    1.0 until *anneal_start*, then linear to 0.0 at progress 1.0.
+    ``anneal_start >= 1.0`` disables the anneal (always 1.0).
+    """
+    if anneal_start >= 1.0 or progress <= anneal_start:
+        return 1.0
+    span = 1.0 - anneal_start
+    return float(min(1.0, max(0.0, 1.0 - (progress - anneal_start) / span)))

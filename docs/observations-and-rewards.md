@@ -131,6 +131,14 @@ Applies -1.0 when the RL unit transitions from not-prone to prone. All such tran
 
 Terminal reward for game outcome: win = `+win_loss_scale`, loss = `-win_loss_scale`, draw/truncation = `-draw_penalty * win_loss_scale` (defaults 1.0 and 0.5). Raise `win_loss_scale` in config to make the terminal outcome outvote the dense shaping terms (the draw penalty scales with it so a draw stays worth the same fraction of a loss).
 
+### TimeCost (`time_cost` config)
+
+Flat −1 on every step (one RL decision = one game round), weighted by `time_cost` (default 0 = component omitted, so the `reward/` log keys of existing runs are unchanged). Charges a per-round price so a long safe game no longer out-earns a short decisive one. Because it is paid every step it is a *local* incentive and is not discounted away by a short `gamma` horizon, unlike a larger terminal draw penalty. Logged as `reward/TimeCostReward`. Added for the Preta vs Hunchback length-incentive experiment (2026-10-20).
+
+### Shaping anneal (`shaping_anneal_start` config)
+
+`CompositeReward.shaping_scale` multiplies every non-WinLoss weight (all shaping terms plus TimeCost); the WinLoss weight is never scaled. `train_ppo.py` drives it: with `shaping_anneal_start: f` (fraction of `total_timesteps`, default 1.0 = off) the scale stays 1.0 until progress `f`, then decays linearly to 0 at the end of training, so the final updates optimise the win/loss term alone. The trainer pushes the scale into every env via `envs.call("set_shaping_scale", s)` at the start of each update and logs it as `charts/shaping_scale`. `info["reward_components"]` and the `reward/` logs carry the *scaled* contributions, so `reward/win_loss_share` rises as the anneal proceeds. The annealed objective applies to training only: `eval.py` builds the reward at scale 1.0, so eval returns stay comparable across arms (compare arms on greedy win rate, not return).
+
 ### Potential-based shaping (`potential_shaping` config)
 
 RangeAdvantage and Cover pay per step for *holding* a good position, so a long game at favorable range earns more total reward than a fast kill. With `potential_shaping: true`, both are wrapped in `PotentialShapingReward`, which treats the component's per-step value as a potential Φ(s) and emits `γΦ(s') − Φ(s)` instead (γ = the training `gamma` from config; terminal and truncated states have Φ = 0). This rewards only *improving* position and provably leaves the optimal policy unchanged (Ng et al. 1999). Wrapped components log as `reward/PotentialRangeAdvantageReward` / `reward/PotentialCoverReward`. Damage-flow components (DamageDelta, ExpectedDamage, LocationDestruction) are never wrapped — they track real per-step damage, not a held position.

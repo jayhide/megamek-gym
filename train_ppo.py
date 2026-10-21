@@ -31,6 +31,7 @@ from torch.utils.tensorboard import SummaryWriter
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
 from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
 from megamek_gym.config import MegaMekConfig
+from megamek_gym.reward import shaping_anneal_scale
 from megamek_gym import run_records
 from megamek_gym.telemetry import SystemTelemetry
 
@@ -401,6 +402,14 @@ if __name__ == "__main__":
             if cfg.anneal_lr:
                 frac = 1.0 - (update - 1) / num_updates
                 optimizer.param_groups[0]["lr"] = frac * cfg.learning_rate
+
+            if cfg.shaping_anneal_start < 1.0:
+                # Linear decay of every non-WinLoss reward weight to 0 at the
+                # end of training; the envs' CompositeReward applies it.
+                shaping_scale = shaping_anneal_scale((update - 1) / num_updates,
+                                                     cfg.shaping_anneal_start)
+                envs.call("set_shaping_scale", shaping_scale)
+                writer.add_scalar("charts/shaping_scale", shaping_scale, global_step)
 
             t_rollout_start = time.time()
             episodes_this_rollout = 0

@@ -5,8 +5,8 @@ import pytest
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import (
     CompositeReward, DamageDeltaReward, LocationDestructionReward,
-    PotentialShapingReward, RewardFunction, WinLossReward,
-    build_composite_reward,
+    PotentialShapingReward, RewardFunction, TimeCostReward, WinLossReward,
+    build_composite_reward, shaping_anneal_scale,
 )
 
 
@@ -444,6 +444,96 @@ class TestPotentialShapingReward:
         assert composite.component_names == ["Potential_StubPotential"]
 
 
+class TestTimeCostReward:
+    def test_minus_one_every_step_including_terminal(self):
+        r = TimeCostReward()
+        r.reset()
+        obs = _make_obs()
+        assert r.compute({}, obs, False) == -1.0
+        assert r.compute(obs, obs, False) == -1.0
+        assert r.compute(obs, _make_obs(enemy_destroyed=True), True) == -1.0
+
+    def test_weighted_in_composite_and_logged(self):
+        r = CompositeReward([(TimeCostReward(), 0.2), (WinLossReward(), 1.0)])
+        r.reset()
+        r.set_rl_owner(0)
+        obs = _make_obs()
+        assert r.compute({}, obs, False) == pytest.approx(-0.2)
+        assert r.compute(obs, obs, False) == pytest.approx(-0.2)
+        assert r.episode_totals["TimeCostReward"] == pytest.approx(-0.4)
+        assert r.episode_totals["WinLossReward"] == 0.0
+
+
+class TestShapingScale:
+    def _composite(self):
+        dd = DamageDeltaReward(normalizer=100.0)
+        wl = WinLossReward(scale=1.0)
+        r = CompositeReward([(dd, 2.0), (TimeCostReward(), 0.5), (wl, 5.0)])
+        r.reset()
+        r.set_rl_owner(0)
+        return r
+
+    def test_default_scale_is_one(self):
+        assert self._composite().shaping_scale == 1.0
+
+    def test_scale_applies_to_non_terminal_components_only(self):
+        r = self._composite()
+        r.set_shaping_scale(0.25)
+        obs1 = _make_obs(enemy_armor=15)
+        r.compute({}, obs1, False)
+        obs2 = _make_obs(enemy_armor=5, enemy_destroyed=True)
+        # dd: 2.0*0.25 * 10/100 = 0.05, time: 0.5*0.25 * -1 = -0.125, wl: 5.0 (unscaled)
+        reward = r.compute(obs1, obs2, True)
+        assert reward == pytest.approx(0.05 - 0.125 + 5.0)
+        # episode_totals carry the scaled weights so reward/ logs and
+        # win_loss_share reflect the annealed objective
+        assert r.episode_totals["DamageDeltaReward"] == pytest.approx(0.05)
+        assert r.episode_totals["TimeCostReward"] == pytest.approx(-0.125 * 2)
+        assert r.episode_totals["WinLossReward"] == pytest.approx(5.0)
+
+    def test_scale_zero_leaves_only_win_loss(self):
+        r = self._composite()
+        r.set_shaping_scale(0.0)
+        obs1 = _make_obs(enemy_armor=15)
+        r.compute({}, obs1, False)
+        obs2 = _make_obs(enemy_armor=5, enemy_destroyed=True)
+        assert r.compute(obs1, obs2, True) == pytest.approx(5.0)
+
+    def test_scale_survives_reset(self):
+        r = self._composite()
+        r.set_shaping_scale(0.5)
+        r.reset()
+        assert r.shaping_scale == 0.5
+
+    def test_base_weights_are_not_mutated(self):
+        r = self._composite()
+        r.set_shaping_scale(0.1)
+        obs = _make_obs()
+        r.compute({}, obs, False)
+        assert [w for _, w in r.components] == [2.0, 0.5, 5.0]
+
+
+class TestShapingAnnealSchedule:
+    def test_disabled_at_one(self):
+        for p in (0.0, 0.5, 0.999, 1.0):
+            assert shaping_anneal_scale(p, 1.0) == 1.0
+
+    def test_linear_over_last_half(self):
+        assert shaping_anneal_scale(0.0, 0.5) == 1.0
+        assert shaping_anneal_scale(0.5, 0.5) == 1.0
+        assert shaping_anneal_scale(0.75, 0.5) == pytest.approx(0.5)
+        assert shaping_anneal_scale(0.9, 0.5) == pytest.approx(0.2)
+        assert shaping_anneal_scale(1.0, 0.5) == 0.0
+
+    def test_clamped(self):
+        assert shaping_anneal_scale(1.5, 0.5) == 0.0
+        assert shaping_anneal_scale(-1.0, 0.5) == 1.0
+
+    def test_anneal_from_start(self):
+        assert shaping_anneal_scale(0.0, 0.0) == 1.0
+        assert shaping_anneal_scale(0.25, 0.0) == pytest.approx(0.75)
+
+
 class TestBuildCompositeReward:
     @staticmethod
     def _components_by_name(composite):
@@ -468,6 +558,38 @@ class TestBuildCompositeReward:
     def test_win_loss_scale_must_be_positive(self):
         with pytest.raises(ValueError, match="win_loss_scale"):
             MegaMekConfig(win_loss_scale=0.0)
+
+    def test_time_cost_omitted_by_default(self):
+        for mode in ("actual", "expected"):
+            cfg = MegaMekConfig(reward_mode=mode)
+            comps = self._components_by_name(build_composite_reward(cfg))
+            assert "TimeCostReward" not in comps
+            assert list(comps)[-1] == "WinLossReward"
+
+    def test_time_cost_adds_weighted_component(self):
+        for mode in ("actual", "expected"):
+            cfg = MegaMekConfig(reward_mode=mode, time_cost=0.2)
+            composite = build_composite_reward(cfg)
+            comps = self._components_by_name(composite)
+            fn, weight = comps["TimeCostReward"]
+            assert isinstance(fn, TimeCostReward)
+            assert weight == pytest.approx(0.2)
+            # Still a non-terminal component: subject to the shaping anneal
+            assert composite.component_names[-1] == "WinLossReward"
+            assert composite._is_terminal == [False] * (len(composite.components) - 1) + [True]
+
+    def test_time_cost_must_be_non_negative(self):
+        with pytest.raises(ValueError, match="time_cost"):
+            MegaMekConfig(time_cost=-0.1)
+
+    def test_shaping_anneal_start_range(self):
+        MegaMekConfig(shaping_anneal_start=0.0)
+        MegaMekConfig(shaping_anneal_start=0.5)
+        MegaMekConfig(shaping_anneal_start=1.0)
+        with pytest.raises(ValueError, match="shaping_anneal_start"):
+            MegaMekConfig(shaping_anneal_start=1.5)
+        with pytest.raises(ValueError, match="shaping_anneal_start"):
+            MegaMekConfig(shaping_anneal_start=-0.1)
 
     def test_potential_shaping_wraps_positional_components_actual(self):
         cfg = MegaMekConfig(potential_shaping=True, gamma=0.9)
