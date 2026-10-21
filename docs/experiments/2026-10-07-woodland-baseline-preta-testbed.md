@@ -140,6 +140,9 @@ posed, for two reasons:
    demonstration so far that per-step shaping buys draws when the unit can
    disengage, and turns the backlog's shaping-anneal idea from "risk of
    stall-for-draw" into the thing to fix.
+   **Update 2026-10-20:** refuted — removing, out-weighing or annealing
+   the per-step payment leaves the policy unchanged; see
+   [2026-10-20-preta-objective.md](2026-10-20-preta-objective.md).
 
 ## Next steps
 
