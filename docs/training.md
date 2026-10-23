@@ -65,7 +65,7 @@ DATA='runs/<run>/oracle/oracle_*_obs.npz'
 poetry run python train_bc.py --checkpoint $CK --data $DATA --exp-name bc-ft                     # fine-tune encoder + dest head
 poetry run python train_bc.py --checkpoint $CK --data $DATA --train head --lr 1e-3 --exp-name bc-head   # dest head only (encoder frozen)
 poetry run python train_bc.py --checkpoint $CK --data $DATA --init fresh --lr 3e-4 --exp-name bc-fresh  # same architecture from scratch
-poetry run python eval.py --checkpoint runs/bc-ft__1__*/checkpoints/latest.pt --deterministic --num-episodes 300 --seed 1
+poetry run python eval.py --checkpoint runs/bc-ft__1__*/checkpoints/latest.pt --deterministic --num-episodes 1000 --seed 1   # >= 1000 episodes: SE ~1.4 points
 ```
 
 - **Loss**: cross-entropy of the policy's hex distribution *renormalised over the candidate hexes* toward the oracle's best candidate (`--loss-mask candidates`, default). Hexes the oracle never scored get zero gradient — they are unknown, not known-worse. `--loss-mask legal` (plain masked CE over all legal hexes) is the ablation.

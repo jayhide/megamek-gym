@@ -371,7 +371,7 @@ def main(argv=None) -> int:
         print(f"\nBest epoch {best_epoch}: val {_fmt(best_val)}")
         print(f"Checkpoint: {ckpt_dir / 'latest.pt'}")
         print("\n  Greedy eval (compare with the source checkpoint's baseline and oracle-drive win rates):")
-        print(f"    poetry run python eval.py --checkpoint {ckpt_dir / 'latest.pt'} --deterministic --num-episodes 300 --seed 1")
+        print(f"    poetry run python eval.py --checkpoint {ckpt_dir / 'latest.pt'} --deterministic --num-episodes 1000 --seed 1")
         print("\n  Remaining regret of the clone:")
         print(f"    poetry run python search_oracle.py --checkpoint {ckpt_dir / 'latest.pt'} --drive agent --num-games 100 --workers 12")
     except BaseException:

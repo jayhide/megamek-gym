@@ -1,6 +1,6 @@
 # Behavior-clone the search oracle: optimizer gap or encoding gap?
 
-Date: 2026-09-05 · Status: in-progress — **phase 2 result retracted 2026-10-22** (clone = source once evals are seeded and pooled; see Phase 3)
+Date: 2026-09-05 · Status: **concluded 2026-10-22 — rejected** (no arm beats the source at 2,000 seeded episodes; the phase-2 +8 was unseeded-eval noise)
 Git: megamek-gym `46d655e` (tooling added on top — exact hash in each run's `run.json`), megamek `—` (no Java changes)
 
 ## Hypothesis
@@ -369,18 +369,50 @@ applies to every greedy-eval comparison in this log before 2026-10-22
 (see `docs/training.md`): differences under ~5 points between two
 300-episode evals were never significant.
 
+**Phase 3 fine-tunes (2026-10-22).** Six arms on the phase-3 file alone:
+`--label-rule confirmed` at threshold 0.1 (`bc-p3-conf01-ft`, 1,845 /
+285 train/val rows, ~90 confirmed) and 0.2 (`bc-p3-conf02-ft`, ~54
+confirmed), three BC seeds each, fine-tuning the phase-2 clone. Each
+checkpoint evaluated greedily on 1,000 seeded episodes at seeds 1 and 2
+(`eval.py --deterministic --cuda false`), the same 2,000 games for every
+row (SE ≈ 1.0 per row):
+
+| checkpoint | seed 1 | seed 2 | pooled | draws / 2,000 |
+|---|---|---|---|---|
+| source `cnn-desert-vf025__9201` | 73.3 | 71.6 | **72.5** | 39 |
+| phase-2 clone `bc-desert-conf01-ft__2` | 71.3 | 72.2 | 71.8 | 40 |
+| `bc-p3-conf01-ft__1` | 73.6 | 72.2 | 72.9 | 80 |
+| `bc-p3-conf01-ft__2` | 70.9 | 70.1 | 70.5 | 67 |
+| `bc-p3-conf01-ft__3` | 71.0 | 70.8 | 70.9 | 72 |
+| `bc-p3-conf02-ft__1` | 73.2 | 74.9 | 74.1 | 32 |
+| `bc-p3-conf02-ft__2` | 71.7 | 71.7 | 71.7 | 40 |
+| `bc-p3-conf02-ft__3` | 74.0 | 71.1 | 72.6 | 32 |
+
+Arm means: threshold 0.1 → 71.4 (−1.1 vs source, and twice the draws:
+the noisier labels push the policy toward hedging), threshold 0.2 →
+72.8 (+0.3). The best single checkpoint (74.1) is 1.6 points over the
+source, within 1.2 SE of a difference and the maximum of six draws.
+Nothing here is distinguishable from the source.
+
 ## Conclusion
 
-**2026-10-22: no measurable gain from behavior cloning so far.** With
-seeded evals pooled over 1,600–1,800 greedy episodes, the best phase-2
-clone (72.3) equals its source (72.6). The phase-2 conclusion below was
-drawn from unseeded 300-episode evals and is retracted; the label-quality
-mechanism it proposed may still be right (phase 3's audit shows the
-sharper labels are much cleaner), but nothing has yet moved the greedy
-win rate. The oracle-drive ceiling (78.8 over 400 games on the source) is
-~6 points above the source's true 72.6, not ~10. Any future BC arm must
-be judged on ≥ 1,000 seeded greedy episodes per checkpoint (SE ≈ 1.4),
-not 300.
+**Rejected: behavior cloning the 1-ply oracle does not move the greedy
+win rate.** Across three phases — best-cand labels, confirmed-regret
+labels at 32 rollouts, and confirmed-regret labels at 128 rescoring
+rollouts on on-policy data — no checkpoint beats the source once evals
+are seeded and pooled to 2,000 episodes: source 72.5, phase-2 clone
+71.8, phase-3 arms 70.5–74.1 (means 71.4 and 72.8). The phase-2
+conclusion below was drawn from unseeded 300-episode evals and is
+retracted. The label-quality mechanism was real (phase 3's labels are
+85% precise at threshold 0.2) but it did not matter: the oracle's
+corrections are ~0.5 net-true per game, worth ~0.01 win probability
+each, and cloning them into the dest head changes the policy on a few
+percent of decisions without a measurable effect on outcomes. The
+oracle-drive ceiling (78.8 over 400 games on the source) is ~6 points
+above the source's true 72.5, not ~10, and that headroom comes from
+re-searching every decision with 32 rollouts, which a one-shot policy
+does not inherit from ~100 labels. Any future comparison on this matchup
+needs ≥ 1,000 seeded greedy episodes per checkpoint (SE ≈ 1.4).
 
 *Written 2026-10-21, before the eval fix — kept for the record:*
 **Optimizer gap, mostly closed; the remaining lever is label quality, not
@@ -409,18 +441,14 @@ to use. Best clone to build on: `runs/bc-desert-conf01-ft__2__20261021_171815`
 
 ## Next steps
 
-- **Phase 3 fine-tune, judged properly.** The phase-3 file is the cleanest
-  BC data so far (0.85 precision at threshold 0.2). Fine-tune the clone on
-  it (`--label-rule confirmed`, thresholds 0.1 and 0.2, 3 BC seeds) and
-  evaluate each arm with `eval.py --deterministic --num-episodes 1000`
-  on two seeds against the source and the clone on the same seeds. Expect
-  at most a few points: the measured headroom is ~6.
-- **Re-measure the oracle-drive ceiling on the clone** (200 games) so the
-  headroom comparison uses the same policy for rollouts and live play.
-- **Do not** collect more oracle-drive data for BC; keep oracle-drive for
-  measuring the ceiling.
-- If phase 3 is also flat at ≥ 1,000 episodes, close the BC line: the
-  diffuse hex-choice regret the oracle measures is not being converted
-  into wins by cloning, and the remaining levers are the Princess-reply
-  feature (backlog) or firing control.
+- **BC line closed.** Do not spend more oracle hours on desert-mirror BC
+  data; the remaining ~6 points there are a search-time effect.
+- **Keep the tooling**: the oracle + `--rescore-rollouts` + `oracle_replay`
+  + `train_bc.py` stack is the right instrument for a matchup with real
+  per-decision regret. Preta vs Hunchback had none either (regret 0 under
+  cap25). A matchup with firing control (weapon / target choice) is where
+  per-decision regret should be large enough to clone.
+- Candidate obs-side lever if desert movement is revisited: the
+  Princess-reply per-destination feature (backlog), which distils the
+  first rollout step into the observation instead of into labels.
 - Independent ~1 pt: the desert hill (7,2) stalemate breaker.
