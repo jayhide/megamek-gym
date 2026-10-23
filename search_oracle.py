@@ -21,9 +21,11 @@ Usage:
     poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \\
         --num-games 100 --drive oracle --workers 12
 
-    # Behavior-cloning dataset: also store each decision's observation + masks
+    # Behavior-cloning dataset: also store each decision's observation + masks.
+    # Agent-drive (on-policy states) with sharper rescoring of best + agent
     poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
-        --num-games 400 --drive oracle --save-obs --no-facing-alts --workers 12 --seed 2
+        --num-games 200 --drive agent --save-obs --no-facing-alts \
+        --rollouts 32 --rescore-rollouts 128 --workers 12 --seed 3
 
 Results are persisted to runs/<run>/oracle/oracle_<ts>.json (summary) and
 oracle_<ts>_decisions.jsonl (one line per decision) unless --no-save;
@@ -70,6 +72,9 @@ def parse_args(argv=None):
     p.add_argument("--rescore", dest="rescore", action="store_true", default=True,
                    help="Re-score best + agent with fresh rollouts (default)")
     p.add_argument("--no-rescore", dest="rescore", action="store_false")
+    p.add_argument("--rescore-rollouts", type=int, default=None,
+                   help="Rollouts per rescored candidate (best + agent); default: --rollouts. "
+                        "128 makes a 0.1 rescored difference ~2 SE instead of ~1 at 32")
     p.add_argument("--drive", choices=("agent", "oracle"), default="agent",
                    help="Which action the live game plays")
     p.add_argument("--max-rollout-rounds", type=int, default=40,
@@ -154,7 +159,8 @@ def main(argv=None) -> int:
 
     mm_cfg, checkpoint = resolve_config(args.checkpoint, args.config, args.megamek_dir)
     cfg = OracleConfig(k=args.k, n_random=args.n_random, rollouts=args.rollouts,
-                       rescore=args.rescore, drive=args.drive,
+                       rescore=args.rescore, rescore_rollouts=args.rescore_rollouts,
+                       drive=args.drive,
                        max_rollout_rounds=args.max_rollout_rounds,
                        facing_alts=args.facing_alts, forward_chunk=args.forward_chunk,
                        seed=args.seed, save_obs=args.save_obs)

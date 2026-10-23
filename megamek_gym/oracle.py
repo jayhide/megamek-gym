@@ -57,7 +57,8 @@ class OracleConfig:
     k: int = 8                    # policy top-k hexes (each with its greedy facing)
     n_random: int = 4             # random legal (hex[, mode], facing) candidates
     rollouts: int = 32            # M rollouts per candidate
-    rescore: bool = True          # re-score best + agent with a fresh batch of M
+    rescore: bool = True          # re-score best + agent with a fresh batch of rollouts
+    rescore_rollouts: int | None = None  # rollouts per rescored candidate (None = ``rollouts``)
     drive: str = "agent"          # "agent" | "oracle": which action the live game plays
     max_rollout_rounds: int = 40  # rounds a rollout may advance before it is capped (scored 0)
     facing_alts: bool = True      # every other legal facing at the agent's hex
@@ -70,6 +71,19 @@ class OracleConfig:
             raise ValueError(f"drive must be 'agent' or 'oracle', got {self.drive!r}")
         if self.k < 1 or self.rollouts < 1 or self.max_rollout_rounds < 1:
             raise ValueError("k, rollouts and max_rollout_rounds must be >= 1")
+        if self.rescore_rollouts is not None and self.rescore_rollouts < 1:
+            raise ValueError("rescore_rollouts must be >= 1 (or None to reuse rollouts)")
+
+    @property
+    def n_rescore(self) -> int:
+        """Rollouts per rescored candidate (best + agent).
+
+        Rescoring the two candidates that define the label with more rollouts
+        than the initial k-way screen tightens the rescored best − agent
+        difference (SE ≈ sqrt(2 p(1-p) / n)) at a cost that grows only with
+        two candidates, not k.
+        """
+        return self.rollouts if self.rescore_rollouts is None else self.rescore_rollouts
 
 
 @dataclass
@@ -511,7 +525,7 @@ class OracleWorker:
         if cfg.rescore:
             idxs = [best_idx] if best_idx == 0 else [best_idx, 0]
             seeds = [[derive_seed(cfg.seed, game_idx, decision_idx, ci, r, 1)
-                      for r in range(cfg.rollouts)] for ci in idxs]
+                      for r in range(cfg.n_rescore)] for ci in idxs]
             for ci, score in zip(idxs, self.run_rollouts(game, [cands[i] for i in idxs], seeds)):
                 cands[ci].rescored = score
 

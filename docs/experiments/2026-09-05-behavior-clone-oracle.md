@@ -345,12 +345,13 @@ to use. Best clone to build on: `runs/bc-desert-conf01-ft__2__20261021_171815`
 
 ## Next steps
 
-- **Sharper labels before more games.** Add a `--rescore-rollouts` option to
-  `search_oracle.py` (rescoring currently reuses `--rollouts`); at 128
-  rollouts for best + agent the difference SE drops to ~0.055 and threshold
-  0.1 becomes ~2 SE (expected precision ≳ 80%). Cost +50% per decision. Then
+- **Sharper labels before more games.** `search_oracle.py --rescore-rollouts`
+  (added 2026-10-22; `OracleConfig.rescore_rollouts`, recorded in the
+  oracle JSON `args`) sizes the best + agent rescoring independently of the
+  k-way screen; at 128 the difference SE drops to ~0.055 and threshold 0.1
+  becomes ~2 SE (expected precision ≳ 80%). Cost ≈ +50% per decision. Then
   **agent-drive** data on the best clone (expert iteration, on-policy
-  states): `search_oracle.py --checkpoint runs/bc-desert-conf01-ft__2__*/checkpoints/latest.pt --drive agent --save-obs --no-facing-alts --rollouts 32 --rescore-rollouts 128 --num-games 200 --seed 3`.
+  states): `search_oracle.py --checkpoint runs/bc-desert-conf01-ft__2__20261021_171815/checkpoints/latest.pt --drive agent --save-obs --no-facing-alts --rollouts 32 --rescore-rollouts 128 --num-games 200 --workers 12 --seed 3`.
   Judge against the clone's own baseline (77.3) and the oracle-drive
   ceiling (~79 on the source; re-measure on the clone).
 - **Offline re-rescoring** of the existing 6,989 decisions is the cheaper

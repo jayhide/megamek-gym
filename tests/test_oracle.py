@@ -394,6 +394,34 @@ class TestRollouts:
             assert c["wins"] + c["draws"] + c["losses"] + c["capped"] == c["n"] == 2
         assert set(d["state"]) >= {"rl_x", "rl_y", "dist_to_enemy", "own_hp_frac", "enemy_hp_frac"}
 
+    def test_rescore_rollouts_sizes_only_the_rescored_pair(self, worker):
+        """--rescore-rollouts sharpens the label (best + agent) without touching the k-way screen."""
+        env = worker.env
+        obs, info = env.reset(seed=35)
+        enc = _live_enc(env, obs, info)
+        cfg = OracleConfig(k=3, n_random=2, rollouts=2, rescore_rollouts=5,
+                           max_rollout_rounds=3, seed=7)
+        assert cfg.n_rescore == 5 and worker.cfg.n_rescore == 2
+        w = OracleWorker(env, worker.agent, worker.mm_cfg, cfg)
+        rec = w.score_decision(env._game, enc, game_idx=0, decision_idx=0)
+        d = rec.to_dict()
+        for c in d["candidates"]:
+            assert c["n"] == 2
+            if c["rescored"] is not None:
+                assert c["rescored"]["n"] == 5
+        assert rec.agent.rescored.n == rec.best.rescored.n == 5
+        assert d["regret"] == round(d["best_value_rescored"] - d["agent_value_rescored"], 4)
+        # Initial scores are identical to the default-rescore worker (same seeds, same screen)
+        base = worker.score_decision(env._game, enc, game_idx=0, decision_idx=0).to_dict()
+        assert [c["value"] for c in base["candidates"]] == [c["value"] for c in d["candidates"]]
+        assert base["best_cand"] == d["best_cand"]
+
+    def test_rescore_rollouts_validation(self):
+        assert OracleConfig(rollouts=32).n_rescore == 32
+        assert OracleConfig(rollouts=32, rescore_rollouts=128).n_rescore == 128
+        with pytest.raises(ValueError, match="rescore_rollouts"):
+            OracleConfig(rescore_rollouts=0)
+
     def test_range_band_bins(self):
         assert [range_band(x) for x in (1, 2, 3, 4, 6, 7, 9, 10, 25)] == [
             "adjacent", "short", "short", "medium", "medium", "long", "long", "far", "far"]
@@ -444,13 +472,15 @@ class TestEndToEnd:
         import search_oracle
         rc = search_oracle.main([
             "--checkpoint", str(tmp_checkpoint), "--num-games", "1", "--k", "1",
-            "--n-random", "0", "--rollouts", "1", "--max-rollout-rounds", "1",
-            "--no-facing-alts", "--no-rescore", "--out", str(tmp_path), "--label", "t"])
+            "--n-random", "0", "--rollouts", "1",
+            "--no-facing-alts", "--rescore-rollouts", "2", "--max-rollout-rounds", "1",
+            "--out", str(tmp_path), "--label", "t"])
         assert rc == 0
         files = sorted((tmp_path / "oracle").iterdir())
         assert [f.suffix for f in files] == [".json", ".jsonl"]
         rec = json.loads(files[0].read_text())
         assert rec["args"]["label"] == "t" and rec["summary"]["games"] == 1
+        assert rec["args"]["rollouts"] == 1 and rec["args"]["rescore_rollouts"] == 2
         assert all(set(g) == {"game", "seed", "outcome", "rounds"} for g in rec["games"])
         lines = files[1].read_text().splitlines()
         assert len(lines) == rec["summary"]["decisions"]

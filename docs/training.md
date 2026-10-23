@@ -49,10 +49,13 @@ The search oracle (`search_oracle.py`, `docs/benchmarking.md`) labels each decis
 ```bash
 poetry run python oracle_replay.py runs/<run>/oracle/oracle_<ts>.json --workers 10
 poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
-    --num-games 400 --drive oracle --save-obs --no-facing-alts --workers 12 --seed 2
+    --num-games 200 --drive agent --save-obs --no-facing-alts \
+    --rollouts 32 --rescore-rollouts 128 --workers 12 --seed 3
 ```
 
 Use a fresh `--seed` per data run: the live game seed is derived from the master seed and the game index, so two runs with the same master seed replay the same game starts.
+
+Collect BC data with `--drive agent`, not `--drive oracle`: the oracle's corrections live on the agent's own trajectory (phase 2b measured ~0.9 genuine improvements per agent-drive game vs ~0.16 per oracle-drive game). `--rescore-rollouts N` sizes the fresh rescoring of best + agent independently of the k-way screen; at 128 the rescored best − agent difference has SE ≈ 0.055, so the confirmed-label threshold of 0.1 is ~2 SE instead of ~1 at 32. It adds 2 × (N − 32) rollouts per decision (~+50% at the defaults).
 
 **Training**:
 
