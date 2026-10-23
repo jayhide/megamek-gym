@@ -55,6 +55,7 @@ OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + 
 # Channels 30-32: Jump channels (only when jump_mode="action")
 BOARD_CHANNELS = 31
 JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
+REPLY_CHANNELS = 4  # Additional channels for princess_reply_channels=true (sim only)
 
 # Named channel offsets for per-enemy groups (6 channels each)
 _ENEMY_CH_STRIDE = 6  # channels per enemy in CNN encoding
@@ -113,23 +114,38 @@ def compute_obs_size_hierarchical(
     return size
 
 
-def board_channels_for_jump_mode(jump_mode: str = "heuristic") -> int:
-    """Return total board channel count based on jump_mode."""
+def board_channels_for_jump_mode(jump_mode: str = "heuristic",
+                                 princess_reply: bool = False) -> int:
+    """Total board channel count for a config: base + jump (``jump_mode="action"``)
+    + Princess-reply channels (``princess_reply_channels: true``).
+
+    Channel order is fixed: base | jump | reply, so the reply block starts at
+    ``reply_channel_base(jump_mode)``.
+    """
+    n = BOARD_CHANNELS
     if jump_mode == "action":
-        return BOARD_CHANNELS + JUMP_CHANNELS
-    return BOARD_CHANNELS
+        n += JUMP_CHANNELS
+    if princess_reply:
+        n += REPLY_CHANNELS
+    return n
+
+
+def reply_channel_base(jump_mode: str = "heuristic") -> int:
+    """First channel index of the Princess-reply block."""
+    return BOARD_CHANNELS + (JUMP_CHANNELS if jump_mode == "action" else 0)
 
 
 def compute_obs_size_spatial(
     board_width: int, board_height: int,
     jump_mode: str = "heuristic",
+    princess_reply: bool = False,
 ) -> int:
     """Compute observation vector size for spatial CNN agent.
 
     Layout: [base features (OBS_SIZE)] + [board channels * H * W]
     No per-dest/facing scalar blocks — those are encoded as board channels.
     """
-    n_channels = board_channels_for_jump_mode(jump_mode)
+    n_channels = board_channels_for_jump_mode(jump_mode, princess_reply)
     return OBS_SIZE + n_channels * board_height * board_width
 
 
@@ -588,15 +604,22 @@ def flatten_observation_spatial(
     board_obj=None,
     max_game_rounds: int = 50,
     elev_scale: float = 10.0,
+    princess_reply: bool = False,
+    reply_features: dict | None = None,
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
     Layout: [base features (OBS_SIZE)] | [board channels * H * W]
+
+    ``princess_reply`` adds the REPLY_CHANNELS block after the jump block;
+    ``reply_features`` is ``{(x, y): megamek_gym.sim.reply.Reply}`` for the
+    reachable hexes (zeros elsewhere / when None).
     """
     if legal_moves is None:
         legal_moves = obs.get("legal_moves", [])
 
-    obs_size = compute_obs_size_spatial(board_width, board_height, jump_mode=jump_mode)
+    obs_size = compute_obs_size_spatial(board_width, board_height, jump_mode=jump_mode,
+                                        princess_reply=princess_reply)
     result = np.zeros(obs_size, dtype=np.float32)
 
     board = obs.get("board", {})
@@ -656,8 +679,30 @@ def flatten_observation_spatial(
         walk_mp=walk_mp, jump_mode=jump_mode, board_obj=board_obj,
         elev_scale=elev_scale,
     )
+    if princess_reply and reply_features:
+        _encode_reply_channels(result, board_offset, board_width, board_height,
+                               jump_mode, reply_features)
 
     return result
+
+
+def _encode_reply_channels(buf: np.ndarray, offset: int, board_width: int,
+                           board_height: int, jump_mode: str,
+                           reply_features: dict) -> None:
+    """Write the Princess-reply block (see ``megamek_gym.sim.reply``):
+      base+0: enemy distance at firing time / 20
+      base+1: LOS to the enemy at firing time
+      base+2: expected damage enemy → RL / 20
+      base+3: expected damage RL → enemy / 20
+    Nonzero only at reachable hexes."""
+    hw = board_height * board_width
+    base = reply_channel_base(jump_mode)
+    for (x, y), rep in reply_features.items():
+        if not (0 <= x < board_width and 0 <= y < board_height):
+            continue
+        idx = y * board_width + x
+        for c, v in enumerate(rep.channels()):
+            buf[offset + (base + c) * hw + idx] = v
 
 
 def compute_spatial_masks(

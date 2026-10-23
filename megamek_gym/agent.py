@@ -599,7 +599,7 @@ def load_spatial_agent(checkpoint_path, board_h=BOARD_HEIGHT, board_w=BOARD_WIDT
     hidden_channels = cfg.get("hidden_channels", 32)
     agent_firing = cfg.get("firing_mode", "heuristic") == "agent_target"
     jump_mode = cfg.get("jump_mode", "heuristic")
-    cnn_channels = board_channels_for_jump_mode(jump_mode)
+    cnn_channels = board_channels_for_jump_mode(jump_mode, cfg.get("princess_reply_channels", False))
     agent = SpatialHierarchicalAgent(
         board_h=board_h, board_w=board_w,
         cnn_channels=cnn_channels,

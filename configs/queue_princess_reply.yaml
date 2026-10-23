@@ -1,0 +1,35 @@
+# Princess-reply per-destination channels (docs/experiments/2026-10-22-princess-reply-feature.md).
+#
+# Four extra CNN channels per reachable hex: the enemy's predicted position at
+# the firing phase given the RL unit ends there (Princess's deterministic reply
+# when the RL unit moves first; her current hex when it moves second) as
+# distance, LOS and expected damage both ways. Everything else is the
+# 2026-09-02 vf_coef-0.25 baseline (desert mirror / desert vs Hunchback).
+#
+# Arms: reply on, seeds 9201-9203, both matchups. Baselines: the existing
+# cnn-desert-vf025 / cnn-hb-vf025 runs at 9201-9202 plus a fresh 9203 of each
+# (off arms here) so both matchups compare 3 vs 3 seeds.
+#
+# Judge on greedy eval.py --deterministic at >= 1000 seeded episodes per
+# checkpoint on seeds 1 and 2 (SE ~1 point pooled), not the training curve.
+# Reply arms step ~5x slower in the env (20-28 ms vs 4-5 ms); expect ~3-5 h
+# per reply run vs ~1.3 h for an off run.
+#
+# Launch: poetry run python train_queue.py configs/queue_princess_reply.yaml --parallel 2
+runs:
+- name: reply-desert-on-s1
+  config: configs/reply_desert_on_s1.yaml
+- name: reply-hb-on-s1
+  config: configs/reply_hb_on_s1.yaml
+- name: reply-desert-off-s3
+  config: configs/reply_desert_off_s3.yaml
+- name: reply-hb-off-s3
+  config: configs/reply_hb_off_s3.yaml
+- name: reply-desert-on-s2
+  config: configs/reply_desert_on_s2.yaml
+- name: reply-hb-on-s2
+  config: configs/reply_hb_on_s2.yaml
+- name: reply-desert-on-s3
+  config: configs/reply_desert_on_s3.yaml
+- name: reply-hb-on-s3
+  config: configs/reply_hb_on_s3.yaml

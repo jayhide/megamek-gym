@@ -335,6 +335,7 @@ class MegaMekSimEnv(gymnasium.Env):
 
         # Jump mode
         self._jump_mode = config.jump_mode if config is not None else "heuristic"
+        self._princess_reply = bool(getattr(config, "princess_reply_channels", False)) if config is not None else False
 
         # Agent-controlled firing
         self._agent_firing = (
@@ -346,6 +347,7 @@ class MegaMekSimEnv(gymnasium.Env):
         if self._use_cnn:
             obs_size = compute_obs_size_spatial(
                 self.board_width, self.board_height, jump_mode=self._jump_mode,
+                princess_reply=self._princess_reply,
             )
             n_hexes = self.board_height * self.board_width
             dims = [n_hexes]
@@ -569,7 +571,16 @@ class MegaMekSimEnv(gymnasium.Env):
             board_obj=self._game.board,
             max_game_rounds=self._game.max_rounds,
             elev_scale=self._elev_scale,
+            princess_reply=self._princess_reply,
+            reply_features=self._reply_features(self._game, legal_moves),
         )
+
+    def _reply_features(self, game: Game, legal_moves: list) -> dict | None:
+        """Princess-reply per-destination features (None unless enabled)."""
+        if not self._princess_reply:
+            return None
+        from megamek_gym.sim.reply import predict_replies
+        return predict_replies(game, legal_moves)
 
     def action_masks(self) -> dict:
         """Return action masks for hierarchical/spatial action space."""
@@ -625,6 +636,8 @@ class MegaMekSimEnv(gymnasium.Env):
             board_obj=game.board,
             max_game_rounds=game.max_rounds,
             elev_scale=self._elev_scale,
+            princess_reply=self._princess_reply,
+            reply_features=self._reply_features(game, legal_moves),
         )
         return EncodedState(obs=obs, masks=self._spatial_masks_for(lookup, game), lookup=lookup)
 

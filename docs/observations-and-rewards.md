@@ -58,29 +58,36 @@ Config: `action_space_type: hierarchical`
 
 ## Spatial/CNN Observation Space
 
-Config: `use_cnn: true`
+Config: `use_cnn: true` (default)
 
-`Box(shape=(121 + 14 * H * W,), float32)` -- base features + 14-channel board grid (channel-major).
+`Box(shape=(121 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true` (order: base | jump | reply; `observation.board_channels_for_jump_mode(jump_mode, princess_reply)` and `reply_channel_base()` give the counts/offsets).
 
-**14 channels:**
+**Base channels (31):**
 | Channel | Content |
 |---------|---------|
-| 0 | elevation / 3 |
-| 1 | woods cover |
-| 2 | self location |
-| 3 | enemy location |
-| 4 | self facing with arc |
-| 5 | enemy facing with arc |
-| 6 | reachable mask |
-| 7 | mp_used / 20 |
-| 8 | dist_to_enemy |
-| 9 | elevation advantage |
-| 10 | has_los |
-| 11 | enemy range quality |
-| 12 | best RL range quality |
-| 13 | terrain cover |
+| 0-6 | static terrain: elevation / 10 (or / board max with `elevation_scale: board_max`), woods cover (light 0.5 / heavy 1.0), rough, water depth / 3, bridge, building height / 15, road |
+| 7-8 | self location; self facing (1.0 at hex, 0.5 at front-arc neighbours) |
+| 9-12 | enemy_1 location / facing, enemy_2 location / facing |
+| 13-15 | per destination: reachable mask, mp_used / 20, terrain cover / 2 |
+| 16-21 | per destination vs enemy_1: distance, elevation advantage, has LOS, enemy range quality, defensive partial cover, offensive partial cover |
+| 22-27 | the same six vs enemy_2 |
+| 28 | per destination: best RL range quality vs the closest enemy across facings |
+| 29 | rubble (collapsed buildings) |
+| 30 | per destination: fall risk (1 - PSR success probability) |
 
-Facing channels encode 1.0 at unit hex and 0.5 at front-arc neighbor hexes. Per-destination channels are nonzero only at reachable hexes; walk moves preferred over run for same hex. Action space: `MultiDiscrete([H*W, 6])` with spatial destination and facing masks.
+**Jump channels (`jump_mode: action`, 31-33):** jump-reachable mask, jump MP used / 20, jump heat cost / 20.
+
+**Princess-reply channels (`princess_reply_channels: true`, sim + CNN + 1v1; `megamek_gym/sim/reply.py`):** the enemy's position *at the firing phase* given the RL unit ends on that hex. When the RL unit moves first this is Princess's deterministic reply to that destination (the same `select_move` the game makes after the RL move, hex-exact against the live game in `tests/test_reply.py`); when it moves second she has already moved and it is her current hex.
+| Channel | Content (reachable hexes only) |
+|---------|---------|
+| base+0 | enemy distance at firing time / 20 |
+| base+1 | LOS to the enemy at firing time |
+| base+2 | expected damage enemy -> RL this firing phase / 20 |
+| base+3 | expected damage RL -> enemy / 20 (RL facing toward the enemy) |
+
+Costs ~2 ms per reachable hex on moves-first rounds (~4x env step time). Motivation and precheck: `docs/experiments/2026-10-22-princess-reply-feature.md`.
+
+Per-destination channels are nonzero only at reachable hexes; walk moves are preferred over run for the same hex. Action space: `MultiDiscrete([H*W, 6])` (`[H*W, 2, 6]` with `jump_mode: action`) with spatial destination and facing masks.
 
 ## Critic Input
 

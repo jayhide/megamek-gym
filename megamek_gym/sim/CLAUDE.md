@@ -50,6 +50,7 @@ MegaMekSimEnv (gymnasium.Env)
 | `firing.py::select_weapons_under_heat()` | Heat-constrained weapon selection for Princess AI opponents. Simplified port of Java's `FireControl.calcFiringPlansUnderHeat()`: computes heat budget (effective_sinks - current_heat - movement_heat + 5), greedily selects weapons by damage/heat efficiency, applies overheat disutility (5.0 per point over budget). Both RL and Princess units use heat-constrained weapon selection via `select_weapons_under_heat()`. |
 | `game.py` | Round loop: initiative roll → movement (loser first) → simultaneous firing → physical attacks → heat → end checks. Caches RL legal moves between `_build_observation()` and `step()`. **Cloning for search** (`Game.clone(seed)`): a ~0.15 ms copy that shares the pristine board, LOS table, unit templates, `board_hexes` and the legal-move dicts (read-only in `step()`), deep-copies units and the board snapshot, and installs a fresh `random.Random(seed)` so rollouts never consume the live game's RNG. `Board.snapshot()` zeroes `_terrain_generation`; `clone()` restores it so the shared LOS table stays valid (otherwise the `los_table` property rebuilds it, ~2–5 s). Call it between `_build_observation()` and `step()` so a move index chosen for the live game is valid on the clone. A building collapse inside a clone triggers a per-clone LOS rebuild. All dice go through `Game.rng` and Princess is deterministic, so two clones with the same seed replay identically. |
 | `env.py` | `MegaMekSimEnv(gymnasium.Env)` — drop-in replacement for `MegaMekEnv`. Same obs/action spaces, reuses `observation.py` and `reward.py`. |
+| `reply.py` | Princess-reply prediction for the optional per-destination channels (`princess_reply_channels`): for every reachable RL destination, the enemy's position at the firing phase (her `select_move` reply when the RL unit moves first, her current hex otherwise) plus distance / LOS / expected damage both ways. Read-only on the game; ~2 ms per hex. |
 
 ## Performance
 
@@ -116,6 +117,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `max_destinations` | `100` | Cap on destinations in hierarchical action space |
 | `cnn_embed_dim` | `64` | CNN spatial embedding dimension |
 | `elevation_scale` | `"fixed"` | Elevation feature divisor: `"fixed"` (/10) or `"board_max"` (/board max elevation) |
+| `princess_reply_channels` | `false` | Add 4 CNN channels per reachable hex with the enemy's predicted position at firing time (see `reply.py`); CNN + 1v1 only, ~4× env step cost |
 
 **Reward:**
 

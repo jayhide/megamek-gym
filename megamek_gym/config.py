@@ -104,6 +104,10 @@ class MegaMekConfig:
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
     firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
     jump_mode: str = "heuristic"       # "heuristic" (auto-pick walk/jump per hex) or "action" (model picks mode)
+    princess_reply_channels: bool = False  # sim + CNN + 1v1 only: add 4 per-destination channels with the
+                                       # enemy's predicted position at firing time (Princess's reply to each
+                                       # destination when the RL unit moves first) — distance, LOS, expected
+                                       # damage both ways. See megamek_gym/sim/reply.py.
     normalize_obs: bool = False        # ablation only: re-add NormalizeObservation running whitening on top of
                                        # observation.py's fixed scaling. Checkpoints from such runs are not
                                        # resumable (obs_rms is no longer saved/restored).
@@ -242,6 +246,11 @@ class MegaMekConfig:
             raise ValueError(
                 f"jump_mode must be 'heuristic' or 'action', got '{self.jump_mode}'"
             )
+        if self.princess_reply_channels:
+            if self.backend != "sim" or not self.use_cnn:
+                raise ValueError("princess_reply_channels requires backend='sim' and use_cnn=True")
+            if self.num_opponents != 1:
+                raise ValueError("princess_reply_channels supports exactly one opponent (1v1)")
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height

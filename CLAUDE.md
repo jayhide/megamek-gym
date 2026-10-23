@@ -83,7 +83,7 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
         └── Sends action index                                  └── Translates index → MovePath
 ```
 
-- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (31-channel board encoding + MultiDiscrete[n_hexes, 6] action space; 34 channels with `jump_mode="action"`). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, per-destination features, rubble, and fall risk. Jump channels (31-33) encode jump reachability, MP cost, and heat cost. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (31-channel board encoding + MultiDiscrete[n_hexes, 6] action space; 34 channels with `jump_mode="action"`). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, per-destination features, rubble, and fall risk. Jump channels (31-33) encode jump reachability, MP cost, and heat cost. `princess_reply_channels: true` (sim, 1v1) appends 4 channels with the enemy's predicted position at the firing phase per destination (Princess's deterministic reply; `megamek_gym/sim/reply.py`). Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
 - **Jump movement**: Controlled by `jump_mode` config. `"heuristic"` (default): backend auto-picks ground movement, uses jump only for hexes unreachable by walk/run — no architecture changes. `"action"`: adds a mode dimension to the action space (`MultiDiscrete[n_hexes, 2, 6]`), 3 extra observation channels, and a `mode_head` in the agent — full agent control over walk vs jump.
 - **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, TimeCost, WinLoss). Selectable via `reward_mode` config; `time_cost`, `shaping_anneal_start`, `draw_penalty`, `win_loss_scale` and `potential_shaping` are ablation switches (see `megamek_gym/sim/CLAUDE.md` for the table). See `docs/observations-and-rewards.md` for component details.
 
@@ -178,6 +178,7 @@ diagnose_features.py     # Test if critic features can predict returns (sklearn 
 search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/; --save-obs adds a BC dataset)
 oracle_replay.py         # Regenerate observations for recorded oracle games by deterministic replay (verified against the record) → oracle_<ts>_obs.npz
 train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh; use --label-rule confirmed); checkpoints load in eval.py + search_oracle.py
+princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
 ├── conftest.py               # Shared fixtures: megamek_dir, base_port, java_trace
@@ -192,6 +193,7 @@ tests/
 ├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
 ├── test_oracle.py            # Game.clone isolation, greedy/top-k helpers, encode_game, rollouts, search_oracle CLI
 ├── test_bc.py                # Oracle obs datasets (--save-obs), replay verifier, aggregation/splits/labels, candidate CE loss, train_bc CLI
+├── test_reply.py             # Princess-reply channels: config validation, channel layout, reply hex vs the live Princess move, encode_game parity, checkpoint load
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill)
