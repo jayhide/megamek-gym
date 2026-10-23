@@ -96,7 +96,7 @@ Every training run writes `runs/<run>/run.json` — a machine-readable record cr
 - `running` → `completed` (finished), `aborted` (Ctrl+C/SIGTERM), or `crashed` (exception; traceback tail stored in `error`)
 - A hard kill (`kill -9`, OOM, power loss) leaves the record `running`; `experiments.py` displays it as `crashed?` when the recorded process is dead, and `list --fix-status` persists that inference.
 
-`eval.py` appends its results to `runs/<run>/evals/eval_<timestamp>.json` (resolved from the checkpoint path; `--label "text"` tags the record, `--no-save` skips persistence).
+`eval.py --seed N` seeds the env's episode stream (deployment, initiative, dice) as well as torch/numpy, so `--deterministic` evals with the same seed replay identical episodes and two checkpoints can be compared on the same games (added 2026-10-22; records before that date were unseeded — the sim env's RNGs came from OS entropy — so any two of them are independent draws with SE ≈ 2.5 points at 300 episodes). Pairing helps less than it sounds: trajectories diverge at the first decision and outcomes agree on only ~60% of episodes, so budget ≥ 1,000 episodes per checkpoint (SE ≈ 1.4) to resolve differences under ~5 points. `eval.py` appends its results to `runs/<run>/evals/eval_<timestamp>.json` (resolved from the checkpoint path; `--label "text"` tags the record, `--no-save` skips persistence).
 
 **`experiments.py`** is the query CLI — instant, reads only the JSON records (use `tb_summary.py` for time-series analysis):
 

@@ -468,6 +468,20 @@ class TestEndToEnd:
         out = capsys.readouterr().out
         assert "Search oracle summary" in out and "Mean regret" in out
 
+    def test_eval_py_is_seeded(self, tmp_checkpoint):
+        """eval.py --seed must seed the sim env's episode stream, not just torch/numpy."""
+        import subprocess, sys
+        def run(seed):
+            out = subprocess.run(
+                [sys.executable, "eval.py", "--checkpoint", str(tmp_checkpoint), "--num-episodes", "4",
+                 "--deterministic", "--cuda", "false", "--no-save", "--seed", str(seed)],
+                capture_output=True, text=True, check=True).stdout
+            return [l for l in out.splitlines() if l.startswith("Episode ")]
+        a, b = run(11), run(11)
+        assert len(a) == 4 and a == b
+        # a different seed changes the episode stream (returns/lengths differ somewhere)
+        assert run(12) != a
+
     def test_cli_saves_records(self, tmp_checkpoint, tmp_path):
         import search_oracle
         rc = search_oracle.main([

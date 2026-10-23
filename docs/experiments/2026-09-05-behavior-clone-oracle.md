@@ -1,6 +1,6 @@
 # Behavior-clone the search oracle: optimizer gap or encoding gap?
 
-Date: 2026-09-05 · Status: in-progress (phases 2 + 2b done 2026-10-21; sharper labels + agent-drive data next)
+Date: 2026-09-05 · Status: in-progress — **phase 2 result retracted 2026-10-22** (clone = source once evals are seeded and pooled; see Phase 3)
 Git: megamek-gym `46d655e` (tooling added on top — exact hash in each run's `run.json`), megamek `—` (no Java changes)
 
 ## Hypothesis
@@ -317,8 +317,72 @@ wins 78.8%, not 87 (100 games, SE 3.4). Against the source's 68–70 that is
 ~10 points, and the best clone (76.6) already recovers most of it; the
 typical confirmed-label clone (~72–73) recovers about half.
 
+### Phase 3: sharper labels, agent-drive data — and the +8 does not replicate
+
+**Data.** `search_oracle.py --rescore-rollouts 128` (added 2026-10-22) on
+the best phase-2 clone, agent-drive, 200 games / 2,130 decisions, seed 3,
+44 s per decision on 12 workers (`runs/bc-desert-conf01-ft__2__20261021_171815/oracle/oracle_20261022_195101*`).
+Live greedy win rate 68.5% (137/59/4). Mean rescored regret +0.012
+(initial +0.083), 8.5% of decisions above 0.1.
+
+Label audit across every BC file (rescored best − agent; net = above − below
+the threshold, precision = 1 − below/above):
+
+| file | drive | rescore M | rows | sd(rr) | ≥0.1 / ≤−0.1 | net per game | precision | ≥0.2 / ≤−0.2 | net per game | precision |
+|---|---|---|---|---|---|---|---|---|---|---|
+| phase 1, source | agent | 32 | 1042 | 0.182 | 178 / 84 | 0.94 | 0.53 | 81 / 22 | 0.59 | 0.73 |
+| phase 1, source | oracle | 32 | 1075 | 0.095 | 142 / 94 | 0.48 | 0.34 | 40 / 23 | 0.17 | 0.43 |
+| phase 2b, source | oracle | 32 | 4872 | 0.094 | 548 / 483 | 0.16 | 0.12 | 136 / 107 | 0.07 | 0.21 |
+| phase 3, clone | agent | 128 | 2130 | 0.076 | 182 / 77 | 0.53 | 0.58 | 54 / 8 | 0.23 | 0.85 |
+
+The sharper rescoring does what it was meant to: sd of the rescored
+difference falls from 0.18 to 0.08 and the 0.2 threshold is now 85%
+precise (46 net labels in 200 games). The 0.1 threshold still yields
+~105 net-true labels against ~77 false ones.
+
+**The clone is not better than its source.** While the data ran, the
+clone's live rate (68.5) sat 9 points under its recorded greedy eval
+(77.3), so the eval was re-run. Every `eval.py` result before 2026-10-22
+was **unseeded**: `--seed` seeded torch/numpy only, and the sim env's
+game and deployment RNGs were constructed from OS entropy, so two
+"paired" 300-episode evals were independent draws with SE ≈ 2.5 each
+(fixed the same day: `eval.py` now seeds the env's episode stream, with a
+reproducibility test). Fresh evals, greedy, desert mirror:
+
+| checkpoint | 2026-10-21 (unseeded, GPU) | CPU s2 / s3, 200 ep | GPU, 300 ep | seeded CPU s1 / s2, 300 ep | pooled |
+|---|---|---|---|---|---|
+| source `cnn-desert-vf025__9201` | 68.3 | 73.5 / 71.5 | 76.7 | 75.3 / 70.0 | **72.6** (1,600 ep) |
+| clone `bc-desert-conf01-ft__2` | 77.3 | 71.0 / 74.0 | 70.3 | 69.7 / 74.0 | **72.3** (1,800 ep, incl. the 200 oracle live games at 68.5) |
+
+Seeded pairs (same deployment + dice stream, 300 episodes): seed 1 clone
+69.7 vs source 75.3, seed 2 clone 74.0 vs source 70.0; outcomes agree on
+only 60–65% of episodes because trajectories diverge at the first
+decision, so pairing buys almost nothing (paired SE ≈ 2.5 on 300
+episodes, same as unpaired). Pooled difference clone − source =
+−0.3 ± 1.7.
+
+So the phase-2 "+8.2 ± 2.1" was a false positive: six to eight unseeded
+300-episode draws, with the best clone selected on the same noisy
+measurement. Phase 2b's ~72–73 clones, read then as "no better than
+phase 2", were in fact at the level everything is at. The same caveat
+applies to every greedy-eval comparison in this log before 2026-10-22
+(see `docs/training.md`): differences under ~5 points between two
+300-episode evals were never significant.
+
 ## Conclusion
 
+**2026-10-22: no measurable gain from behavior cloning so far.** With
+seeded evals pooled over 1,600–1,800 greedy episodes, the best phase-2
+clone (72.3) equals its source (72.6). The phase-2 conclusion below was
+drawn from unseeded 300-episode evals and is retracted; the label-quality
+mechanism it proposed may still be right (phase 3's audit shows the
+sharper labels are much cleaner), but nothing has yet moved the greedy
+win rate. The oracle-drive ceiling (78.8 over 400 games on the source) is
+~6 points above the source's true 72.6, not ~10. Any future BC arm must
+be judged on ≥ 1,000 seeded greedy episodes per checkpoint (SE ≈ 1.4),
+not 300.
+
+*Written 2026-10-21, before the eval fix — kept for the record:*
 **Optimizer gap, mostly closed; the remaining lever is label quality, not
 data volume.** Confirmed-regret labels fix phase 1's failure: the fine-tune
 goes from −4.3 to +8.2 ± 2.1 on the same 84 games (76.6 ± 0.7 over three BC
@@ -345,23 +409,18 @@ to use. Best clone to build on: `runs/bc-desert-conf01-ft__2__20261021_171815`
 
 ## Next steps
 
-- **Sharper labels before more games.** `search_oracle.py --rescore-rollouts`
-  (added 2026-10-22; `OracleConfig.rescore_rollouts`, recorded in the
-  oracle JSON `args`) sizes the best + agent rescoring independently of the
-  k-way screen; at 128 the difference SE drops to ~0.055 and threshold 0.1
-  becomes ~2 SE (expected precision ≳ 80%). Cost ≈ +50% per decision. Then
-  **agent-drive** data on the best clone (expert iteration, on-policy
-  states): `search_oracle.py --checkpoint runs/bc-desert-conf01-ft__2__20261021_171815/checkpoints/latest.pt --drive agent --save-obs --no-facing-alts --rollouts 32 --rescore-rollouts 128 --num-games 200 --workers 12 --seed 3`.
-  Judge against the clone's own baseline (77.3) and the oracle-drive
-  ceiling (~79 on the source; re-measure on the clone).
-- **Offline re-rescoring** of the existing 6,989 decisions is the cheaper
-  alternative: replay each recorded game to the decision (the
-  `oracle_replay.py` machinery already does this) and run 96 more rollouts
-  for best + agent. Same states, better labels — a clean test of the
-  label-noise reading at ~2 h on 12 workers.
-- **Model selection by greedy eval**, not held-out CE: one seed in three
-  still stalls (24 draws) on small data while its validation metrics look
-  normal.
-- Do **not** collect more oracle-drive data for BC; keep oracle-drive for
+- **Phase 3 fine-tune, judged properly.** The phase-3 file is the cleanest
+  BC data so far (0.85 precision at threshold 0.2). Fine-tune the clone on
+  it (`--label-rule confirmed`, thresholds 0.1 and 0.2, 3 BC seeds) and
+  evaluate each arm with `eval.py --deterministic --num-episodes 1000`
+  on two seeds against the source and the clone on the same seeds. Expect
+  at most a few points: the measured headroom is ~6.
+- **Re-measure the oracle-drive ceiling on the clone** (200 games) so the
+  headroom comparison uses the same policy for rollouts and live play.
+- **Do not** collect more oracle-drive data for BC; keep oracle-drive for
   measuring the ceiling.
+- If phase 3 is also flat at ≥ 1,000 episodes, close the BC line: the
+  diffuse hex-choice regret the oracle measures is not being converted
+  into wins by cloning, and the remaining levers are the Princess-reply
+  feature (backlog) or firing control.
 - Independent ~1 pt: the desert hill (7,2) stalemate breaker.

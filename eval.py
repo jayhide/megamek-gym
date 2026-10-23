@@ -24,7 +24,9 @@ def parse_args():
     parser.add_argument("--megamek-dir", type=str, default="../megamek")
     parser.add_argument("--config", type=str, default=None)
     parser.add_argument("--port", type=int, default=9999)
-    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=1,
+                        help="Seeds torch/numpy and the env's episode stream (deployment, initiative, dice); "
+                             "same seed + --deterministic = identical episodes, so checkpoints can be compared paired")
     parser.add_argument("--cuda", type=lambda x: bool(strtobool(x)), default=True, nargs="?", const=True)
     parser.add_argument("--verbose", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True)
     parser.add_argument("--override-facing", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
@@ -154,7 +156,11 @@ if __name__ == "__main__":
     results = []
 
     for ep in range(1, args.num_episodes + 1):
-        obs, info = env.reset()
+        # Seed the env on the first reset so the episode sequence (deployment,
+        # initiative, dice) is a deterministic function of --seed; later resets
+        # continue that stream.  Without this the sim env's RNGs come from OS
+        # entropy and two "same-seed" evals are independent samples.
+        obs, info = env.reset(seed=args.seed if ep == 1 else None)
         done = False
         episode_return = 0.0
         episode_length = 0
