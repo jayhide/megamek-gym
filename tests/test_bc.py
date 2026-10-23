@@ -285,6 +285,26 @@ class TestDataset:
         assert idx_m[0] == 2 and hexes_m[0] == 9
         with pytest.raises(ValueError):
             ds.labels("nope")
+        # Confirmed rule: row 0's best (0.5 rescored) does not beat the agent (0.5) → agent's hex
+        ds.cand_rescored[0, :3] = True
+        rr = ds.rescored_regret()
+        assert rr[0] == pytest.approx(0.0)
+        idx_c, hexes_c = ds.labels("confirmed", 0.1)
+        assert idx_c[0] == 0 and hexes_c[0] == 3 and not ds.confirmed_mask(0.1)[0]
+        # Rescore the best up: confirmed at 0.1, not at 0.3
+        ds.cand_final_value[0, 1] = 0.75
+        assert ds.rescored_regret()[0] == pytest.approx(0.25)
+        assert ds.confirmed_mask(0.1)[0] and not ds.confirmed_mask(0.3)[0]
+        assert ds.labels("confirmed", 0.1)[0][0] == 1 and ds.labels("confirmed", 0.3)[0][0] == 0
+        # Without rescored values a row is never confirmed (regret NaN), even with a big initial gap
+        ds.cand_rescored[0, 1] = False
+        assert np.isnan(ds.rescored_regret()[0]) and not ds.confirmed_mask(0.0)[0]
+        assert ds.labels("confirmed", 0.0)[0][0] == 0
+        # Rows where best == agent have zero regret and label the agent under every rule
+        same = ds.best_cand == ds.agent_cand
+        if same.any():
+            assert (ds.rescored_regret()[same] == 0).all()
+            assert (ds.labels("confirmed", 0.0)[0][same] == ds.agent_cand[same]).all()
         m = ds.cand_hex_mask()
         assert m.shape == (ds.n, ds.n_hexes)
         assert m[0, [3, 7, 9]].all() and m[0].sum() == 3
@@ -491,3 +511,21 @@ class TestTrainBC:
         for k, v in saved["model"].items():
             if k.startswith("spatial_encoder"):
                 assert torch.equal(v, src[k]), k
+
+    def test_cli_confirmed_labels(self, live_run, tmp_checkpoint, tmp_path):
+        import train_bc
+        npz = _files(live_run)["npz"]
+        ds = bc.load_obs_dataset(npz)
+        rc = train_bc.main([
+            "--checkpoint", str(tmp_checkpoint), "--data", str(npz), "--epochs", "1",
+            "--label-rule", "confirmed", "--label-threshold", "0.2", "--device", "cpu",
+            "--holdout-frac", "0.0", "--out", str(tmp_path), "--exp-name", "bc-conf"])
+        assert rc == 0
+        ckpt = next(tmp_path.glob("bc-conf__1__*/checkpoints/latest.pt"))
+        saved = torch.load(ckpt, map_location="cpu")
+        assert saved["bc"]["label_rule"] == "confirmed" and saved["bc"]["label_threshold"] == 0.2
+        audit = saved["bc"]["label_audit"]
+        assert audit["threshold"] == 0.2 and audit["confirmed_val"] == 0 and audit["override_val"] == 0
+        assert audit["confirmed_train"] == int(ds.confirmed_mask(0.2).sum())
+        assert audit["override_train"] == audit["confirmed_train"]  # confirmed rule overrides only when confirmed
+        assert audit["confirmed_train"] <= int((ds.best_cand != ds.agent_cand).sum())

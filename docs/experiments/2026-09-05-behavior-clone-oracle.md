@@ -1,6 +1,6 @@
 # Behavior-clone the search oracle: optimizer gap or encoding gap?
 
-Date: 2026-09-05 · Status: in-progress
+Date: 2026-09-05 · Status: in-progress (phases 2 + 2b done 2026-10-21; sharper labels + agent-drive data next)
 Git: megamek-gym `46d655e` (tooling added on top — exact hash in each run's `run.json`), megamek `—` (no Java changes)
 
 ## Hypothesis
@@ -142,6 +142,73 @@ game starts and the deltas below are paired.
 
 Eval records: `evals/eval_20260907_*.json` in each run dir (source: `cnn-desert-vf025__9201/evals/eval_20260907_*`, label "bc baseline 300"; the ft eval is `eval_20260905_122550`).
 
+Phase 2 (2026-10-21): `--label-rule confirmed` — the oracle's hex is the label
+only where rescored best − rescored agent ≥ `--label-threshold`, else the
+agent's own hex. Same data, split, arms and 300-game paired greedy eval as
+phase 1 (`--seed 1`, so every Δ below is paired against the same source eval,
+68.3). Label counts on the 1,775 training rows: 256 overrides at threshold
+0.1, 103 at 0.2, 42 at 0.3 (estimated precision 0.44 / 0.63 / 0.94 from the
+count of equally large *negative* rescored regrets). Fresh-init arm dropped:
+with 85% "stay" labels it can only re-learn the source from 1.8k samples.
+
+| Arm | Threshold | BC seed | Best epoch | Val top-1 vs label | Agree w/ source | Greedy win % | W/L/D | Paired Δ vs source |
+|---|---|---|---|---|---|---|---|---|
+| Fine-tune (`--train dest`, lr 1e-4) | 0.1 | 1 | 18 | 0.749 | 0.90 | **76.0** | 228/67/5 | +7.7 ± 3.7 |
+| Fine-tune | 0.1 | 2 | 18 | 0.757 | 0.91 | **77.3** | 232/63/5 | +9.0 ± 3.5 |
+| Fine-tune | 0.1 | 3 | 21 | 0.751 | 0.90 | **76.3** | 229/69/2 | +8.0 ± 3.7 |
+| Fine-tune | 0.2 | 1 | 26 | 0.880 | 0.93 | 72.7 | 218/81/1 | +4.3 ± 3.8 |
+| Fine-tune | 0.3 | 1 | 26 | 0.898 | 0.92 | 73.0 | 219/73/8 | +4.7 ± 3.8 |
+| Head-only (`--train head`, lr 1e-3) | 0.1 | 1 | 9 | 0.822 | 0.98 | 75.3 | 226/71/3 | +7.0 ± 3.7 |
+| Head-only | 0.1 | 2 | 9 | 0.822 | 0.98 | 70.7 | 212/80/8 | +2.3 ± 3.7 |
+| Head-only | 0.1 | 3 | 9 | 0.819 | 0.98 | 68.3 | 205/88/7 | +0.0 ± 3.9 |
+| Head-only | 0.2 | 1 | 52 | 0.927 | 0.98 | 69.7 | 209/83/8 | +1.3 ± 3.9 |
+| Head-only | 0.3 | 1 | 79 | 0.968 | 0.99 | 67.7 | 203/91/6 | −0.7 ± 3.8 |
+| Fine-tune, 25 train games | 0.1 | 1 | 9 | 0.737 | 0.89 | 56.0 | 168/81/51 | −12.3 ± 3.9 |
+| Fine-tune, 50 train games | 0.1 | 1 | 12 | 0.746 | 0.89 | 58.3 | 175/76/49 | −10.0 ± 3.9 |
+
+Pooled over the three BC seeds: fine-tune 0.1 **76.6 ± 0.7** (paired Δ
+**+8.2 ± 2.1**), head-only 0.1 71.4 ± 3.6 (paired Δ +3.1 ± 2.2). Run dirs
+`runs/bc-desert-conf0{1,2,3}-{ft,head}__{1,2,3}__20261021_17*` and
+`bc-desert-conf01-ft-g{25,50}__1__*`, eval records `evals/eval_20261021_17*`.
+
+Phase 2b (2026-10-21, data run): 400 oracle-drive games on the source
+checkpoint (`oracle_20261021_212823`, master seed 2, `--no-facing-alts`,
+32 rollouts, rescore on; 4,872 decisions, 35 s each, ~47 h CPU / ~4 h on 12
+workers). **Live oracle-drive 315 / 81 / 4 = 78.8%** — the 87% that set the
+20-point headroom was a 100-game draw 2.4 SE above this. Combined data 6,989
+rows / 500 games; 15% held out by game → 5,867 train / 1,122 val rows
+(420 / 80 games). All arms fine-tune (`--train dest`, lr 1e-4), confirmed
+labels, same 300-game paired eval.
+
+| Data | Threshold | BC seed | Train rows / games | Confirmed labels (train) | Best epoch | Val top-1 | Agree w/ source | Greedy win % | W/L/D | Paired Δ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all 500 games | 0.1 | 1 | 5,867 / 420 | 724 | 37 | 0.799 | 0.90 | 73.7 | 221/68/11 | +5.3 ± 3.7 |
+| all 500 games | 0.1 | 2 | 5,867 / 420 | 724 | 37 | 0.805 | 0.91 | 75.7 | 227/67/6 | +7.3 ± 3.8 |
+| all 500 games | 0.1 | 3 | 5,867 / 420 | 724 | 31 | 0.803 | 0.91 | 69.3 | 208/88/4 | +1.0 ± 3.8 |
+| all, 100 train games | 0.1 | 1 | 1,476 / 100 | 184 | 22 | 0.781 | 0.88 | 73.0 | 219/77/4 | +4.7 ± 3.6 |
+| all, 200 train games | 0.1 | 1 | 2,806 / 200 | 367 | 34 | 0.776 | 0.88 | 69.3 | 208/85/7 | +1.0 ± 3.8 |
+| all, 300 train games | 0.1 | 1 | 4,160 / 300 | 522 | 28 | 0.787 | 0.89 | 69.0 | 207/92/1 | +0.7 ± 3.8 |
+| all 500 games | 0.2 | 1 | 5,867 / 420 | 226 | 37 | 0.895 | 0.92 | 71.7 | 215/81/4 | +3.3 ± 3.7 |
+| new 400-game file only | 0.1 | 1 | 4,092 / 336 | 468 | 41 | 0.813 | 0.91 | 71.7 | 215/84/1 | +3.3 ± 3.8 |
+| phase-1 agent-drive file only | 0.1 | 1 | 893 / 84 | 149 | 41 | 0.732 | 0.86 | 67.0 | 201/75/24 | −1.3 ± 3.9 |
+| phase-1 agent-drive file only | 0.1 | 2 | 893 / 84 | 149 | 36 | 0.738 | 0.87 | 73.3 | 220/78/2 | +5.0 ± 3.8 |
+| phase-1 agent-drive file only | 0.1 | 3 | 893 / 84 | 149 | 46 | 0.732 | 0.86 | 73.0 | 219/74/7 | +4.7 ± 3.9 |
+| phase-1 agent-drive file only | 0.2 | 1 | 893 / 84 | 71 | 32 | 0.846 | 0.91 | 67.7 | 203/83/14 | −0.7 ± 3.8 |
+
+Pooled: all-data 0.1 **72.9 ± 3.3** (paired +4.5 ± 2.2); agent-drive-only
+0.1 71.1 ± 3.6 (+2.8 ± 2.2). For reference the phase-2 clone on the two
+phase-1 files (84 games) was 76.6 ± 0.7. Run dirs
+`runs/bc-desert-conf0{1,2}-ft-{all,agentdrive,new400,g100,g200,g300}__*__20261021_23*`.
+
+Per-file label audit (rescored regret, overrides at ≥ t vs equally large
+negatives; the excess is the net count of genuine improvements):
+
+| File | Drive | Games | Mean rescored regret | ≥ 0.1 / ≤ −0.1 | Net / game | ≥ 0.2 / ≤ −0.2 | Net / game |
+|---|---|---|---|---|---|---|---|
+| `oracle_20260903_213430` | agent | 100 | +0.040 | 178 / 84 | 0.94 | 81 / 22 | 0.59 |
+| `oracle_20260903_224436` | oracle | 100 | +0.010 | 142 / 94 | 0.48 | 40 / 23 | 0.17 |
+| `oracle_20261021_212823` | oracle | 400 | +0.005 | 548 / 483 | 0.16 | 136 / 107 | 0.07 |
+
 ## Results
 
 **Formally inconclusive under the pre-registered rule** (fine-tune 64.0 is
@@ -177,25 +244,123 @@ cannot memorise 1,775 decisions, so the noise averages out and the informative
 arm's collapse (50.0) is expected for a from-scratch encoder on 84 games and
 carries no information about the encoding.
 
+### Phase 2: confirmed-regret labels
+
+**The label rule was the problem.** With the same 1,775 training rows, the
+fine-tune goes from −4.3 (phase 1, `best_cand`) to **+8.2 ± 2.1** (pooled
+over three BC seeds, 76.0 / 77.3 / 76.3 — seed spread 0.7, so the training
+seed is not a factor). Draws stay at 2–5 instead of phase 1's 33: the clone
+plays the source's game with ~10% of its hexes changed. 76.6 sits on the
+pre-registered 77 bar (≥ half the 20-point headroom) and ~4 SE above the
+source.
+
+**Not an encoding gap.** The encoding-gap verdict required a flat learning
+curve, and the curve is anything but: 25 games → 56.0, 50 → 58.3, 84 → 76.6.
+The information the oracle uses is in the observation and the network can
+extract it given enough confirmed labels.
+
+**Label volume beats label purity.** Threshold 0.1 (256 overrides, ~44%
+estimated precision) beats 0.2 and 0.3 (103 / 42 overrides at ~63% / ~94%
+precision) by 3–4 points on a single seed. Noisy-but-many confirmed labels
+average out in the encoder; the purer sets leave too few examples to move
+it. 0.1 (about one rollout SE) stays the default.
+
+**The frozen encoder is not enough.** Head-only pooled +3.1 ± 2.2, and its
+three seeds (75.3 / 70.7 / 68.3) have *identical* validation metrics (agree
+0.98, top-1 0.82): these are near-identical policies, so the 7-point spread
+is eval noise. Phase 1's head-only +4.7 was that noise. The ~8 points come
+from adapting the encoder; the oracle's preference is not linearly readable
+from the source's hex features.
+
+**Fine-tuning is fragile at low data.** At 25–50 training games the
+fine-tune falls *below* the source with ~50 draws — the same stall signature
+as the phase-1 fine-tune — while its validation CE and top-1 look fine.
+Held-out CE is not a safe model-selection criterion for this loss; the
+greedy eval is the only verdict, and more data is what cures the drift.
+
+**Eval noise lesson.** A paired 300-game greedy eval has SE ≈ 3.7 even
+with shared game starts (dice and Princess diverge immediately). Read
+single-eval differences under ~7 points as noise; use three BC seeds (or
+900 games) before concluding.
+
+### Phase 2b: five times the data did not help
+
+**The learning curve is flat from 100 to 420 games** (73.0 / 69.3 / 69.0 /
+72.9 ± 3.3) and the all-data clone is *below* the 84-game phase-2 clone
+(76.6 ± 0.7). Training on the new 400-game file alone gives 71.7; raising
+the threshold to 0.2 on all data gives 71.7. Nothing in phase 2b beats 76.
+
+**The new data carries almost no label signal.** On the 400 oracle-drive
+games the rescored regret is +0.005 on average and the confirmed overrides
+at 0.1 (548) are nearly matched by equally large negative regrets (483):
+about 65 genuine improvements in 4,872 decisions, 0.16 per game, buried in
+~480 false ones. The phase-1 agent-drive file has six times that per game
+(0.94) and the phase-1 oracle-drive file three times (0.48). Oracle-driven
+trajectories visit states the oracle already steered into, where the
+agent's own choice is usually fine; the oracle's corrections live on the
+*agent's* trajectory. The 400-game run was the wrong drive for data.
+
+**Rollout noise is the binding constraint, not volume.** With 32 rollouts
+per candidate and values around 0.73, one rescored value has SE ≈ 0.08 and
+the best − agent difference SE ≈ 0.11, so threshold 0.1 is one SE and the
+label precision is 44% on the phase-1 data and ~12% on the new file. The
+clone's quality tracks the net-true-label density of its data, not the row
+count.
+
+**Agent-drive alone is not enough either.** 67.0 / 73.3 / 73.0 (one seed
+stalled: 24 draws) on 84 games — 149 confirmed labels is too few for the
+encoder to move safely, and the phase-1 oracle-drive file's 142 labels were
+pulling in the same direction when the two were combined (76.6).
+
+**The headroom was smaller than measured.** Oracle-drive over 400 games
+wins 78.8%, not 87 (100 games, SE 3.4). Against the source's 68–70 that is
+~10 points, and the best clone (76.6) already recovers most of it; the
+typical confirmed-label clone (~72–73) recovers about half.
+
 ## Conclusion
 
-_pending — next round with a confirmed-regret label rule (label = best hex only
-when rescored best − rescored agent ≥ threshold, else the agent's own hex,
-optionally regret-weighted), same three arms, same data and evaluation. If the
-fine-tune arm then clears 77 the optimizer-gap reading stands; if it stays flat
-after the label fix, run the learning curve on the 400-game dataset before
-calling it an encoding gap._
+**Optimizer gap, mostly closed; the remaining lever is label quality, not
+data volume.** Confirmed-regret labels fix phase 1's failure: the fine-tune
+goes from −4.3 to +8.2 ± 2.1 on the same 84 games (76.6 ± 0.7 over three BC
+seeds), and the 25 → 84-game learning curve (56 → 77) rules out the
+encoding-gap branch — the network extracts what the oracle uses once the
+labels are clean. But adding 400 oracle-drive games left the clone at
+72.9 ± 3.3 with a flat 100 → 420-game curve, because those games carry
+~0.16 genuine improvements per game against ~1.2 false confirmations: with
+32 rollouts the per-decision label is one SE from noise, and oracle-driven
+states are the wrong place to look for corrections to the agent.
 
-## Conclusion
+Two corrections to the plan: the oracle's ceiling on this matchup is
+~79 (400 games), not 87, so the total headroom was ~10 points and the best
+clone has most of it; and the next data must be **agent-drive** (on-policy
+states, 3–6× the signal per game) with **more rescoring rollouts** so a
+0.1 difference is 2–3 SE rather than one.
 
-_pending_
+Tooling: `--label-rule confirmed` / `--label-threshold` in `train_bc.py`
+(`BCDataset.rescored_regret()` / `confirmed_mask()` in `megamek_gym/bc.py`),
+label audit stored in the checkpoint's `bc.label_audit`. Default label rule
+left at `best_cand` for backward compatibility; `confirmed` 0.1 is the rule
+to use. Best clone to build on: `runs/bc-desert-conf01-ft__2__20261021_171815`
+(77.3, phase-1 files, threshold 0.1).
 
 ## Next steps
 
-- If optimizer gap: expert iteration — oracle-label the clone's own
-  trajectory (`--drive agent --save-obs`), aggregate, re-clone; then decide
-  whether to resume PPO from the clone (critic needs re-fitting) or keep
-  iterating supervised.
-- If encoding gap: benchmark and build the Princess-reply per-destination
-  feature (backlog).
-- Either way: the desert hill (7,2) stalemate breaker is an independent ~1 pt.
+- **Sharper labels before more games.** Add a `--rescore-rollouts` option to
+  `search_oracle.py` (rescoring currently reuses `--rollouts`); at 128
+  rollouts for best + agent the difference SE drops to ~0.055 and threshold
+  0.1 becomes ~2 SE (expected precision ≳ 80%). Cost +50% per decision. Then
+  **agent-drive** data on the best clone (expert iteration, on-policy
+  states): `search_oracle.py --checkpoint runs/bc-desert-conf01-ft__2__*/checkpoints/latest.pt --drive agent --save-obs --no-facing-alts --rollouts 32 --rescore-rollouts 128 --num-games 200 --seed 3`.
+  Judge against the clone's own baseline (77.3) and the oracle-drive
+  ceiling (~79 on the source; re-measure on the clone).
+- **Offline re-rescoring** of the existing 6,989 decisions is the cheaper
+  alternative: replay each recorded game to the decision (the
+  `oracle_replay.py` machinery already does this) and run 96 more rollouts
+  for best + agent. Same states, better labels — a clean test of the
+  label-noise reading at ~2 h on 12 workers.
+- **Model selection by greedy eval**, not held-out CE: one seed in three
+  still stalls (24 draws) on small data while its validation metrics look
+  normal.
+- Do **not** collect more oracle-drive data for BC; keep oracle-drive for
+  measuring the ceiling.
+- Independent ~1 pt: the desert hill (7,2) stalemate breaker.

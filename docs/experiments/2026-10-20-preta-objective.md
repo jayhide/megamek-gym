@@ -155,6 +155,49 @@ basin even with a strong gradient against lingering. Only a P(win) oracle
 can split those two, and `cap25` now makes one affordable here (25-round
 rollouts, ~2× desert cost).
 
+### Oracle probe under `cap25` (2026-10-21)
+
+Run on `cnn-preta-hb-cap25__9501` (`step_2432000.pt`, update 500; the
+200-game evals above used `latest.pt`, update 600), 20 game seeds, the same
+seeds in both drives. Candidates: policy top-8 + 4 random + every other
+facing at the agent's hex; 32 rollouts per candidate, rollout cap 25 rounds,
+best + agent rescored with fresh rollouts. ~70 s per decision on 12 workers
+(~8.5 h per drive).
+
+| Drive | W / L / D | Avg rounds | Decisions | Mean rescored regret | Regret ≥ 0.1 | Regret ≤ −0.1 | Σ regret |
+|---|---|---|---|---|---|---|---|
+| agent | 2 / 1 / 17 | 25.2 | 487 | −0.001 | 21 (4.3%) | 24 | −0.44 |
+| oracle | 4 / 4 / 12 | 22.9 | 445 | +0.002 | 21 (4.7%) | 15 | +1.06 |
+
+Reference: the checkpoint's own greedy eval under the 25-round cap is
+18 / 12 / 170 (200 games, 9% win).
+
+- **No headroom.** Rescored regret averages zero and is symmetric: the 4–5%
+  of decisions at ≥ 0.1 are matched by as many at ≤ −0.1, which is the noise
+  floor of 32 rollouts (per-candidate SE ≈ 0.07). On desert the same probe
+  summed to a predicted ≥ +10 points per 100 games and oracle-drive delivered
+  +20 (2026-09-03). Here Σ regret is +1 over 20 games, and oracle-drive's net
+  W − L is 0 against the agent's +1.
+- **Oracle-drive trades draws for both outcomes equally.** Paired by seed it
+  turned 3 agent draws and 1 agent loss into wins, but 4 agent draws into
+  losses and 2 agent wins into draws: +2 wins, +3 losses.
+- **The two styles differ, and the learned one is the better damage rate.**
+  The oracle closes to 1 hex in 11 / 20 games and ends with own HP 0.47–0.93
+  (median 0.71); the agent never comes inside 4 hexes and ends at 0.78–1.00.
+  Yet the agent strips the Hunchback harder: enemy end HP median 0.68
+  (agent-drive) vs 0.80 (oracle-drive). Closing is a gamble on a crit, not a
+  conversion.
+- **Rollouts are 82–87% draws** from nearly every state (only 0.4–2% of
+  decisions had *no* decisive rollout, but no candidate gets far from zero).
+  Under the 25-round cap the game is a draw from almost anywhere given the
+  policy's continuation, so a one-move deviation has nothing to rank. That is
+  the conversion ceiling made concrete.
+
+Caveat: a 1-ply search with the policy as its continuation cannot find a
+fighting style that needs many coordinated deviations, and 20 games is
+small. But it is the same instrument that found +20 on desert and
+vs-Hunchback, and it finds nothing here.
+
 ## Conclusion
 
 Rejected, all four arms. Per-step shaping is **not** what holds the Preta
@@ -163,24 +206,27 @@ shaping income, a shaping anneal to zero, a draw-as-loss penalty and a
 25-round cap all leave greedy W/L/D and game length where the baseline put
 them (the draw penalty is mildly harmful). The headroom on this matchup,
 if any, is in *how* the Preta fights — damage rate and hit probability per
-round — not in *when* it stops dancing, and under the current policy class
-(movement only, Princess fires) that may simply be the ceiling.
+round — not in *when* it stops dancing. The oracle probe under `cap25`
+(above) confirms that under the current policy class (movement only,
+Princess fires) this is the ceiling: oracle-drive finds zero rescored regret
+and converts no more draws net than the agent does. **Preta vs Hunchback is
+closed as a movement-only problem.**
 
 `time_cost` and `shaping_anneal_start` stay in the config as ablation
 switches, default off. Defaults unchanged.
 
 ## Next steps
 
-- **Oracle probe under `cap25`** (cheap now: 25-round rollouts, ~2× desert
-  cost; 10–20 agent-drive games on `cnn-preta-hb-cap25__9501`). If
-  oracle-drive also draws ~80% within 25 rounds, the ceiling is confirmed and
-  Preta vs Hunchback is closed as a movement-only problem; if it converts
-  materially more often, the gap is the optimizer's and the BC line applies
-  here too.
+- **Oracle probe under `cap25`: done (2026-10-21), ceiling confirmed.** See
+  the results subsection. No further movement-side work on this matchup.
 - **Firing control** (CLAUDE.md future goal 4) is the lever this matchup
   exposes: the Preta shoots on the run (+2) at a running target in woods;
   choosing when to walk-and-fire vs run, target and torso twist are the
-  decisions that change the per-round damage rate. This entry is the
-  motivating case.
+  decisions that change the per-round damage rate. This entry and the probe
+  are the motivating case. Preta vs Hunchback under `cap25` is the natural
+  first testbed: the movement-only ceiling there is now measured (9–20%
+  win, 60–85% draws), so any gain is attributable to firing.
 - No further objective arms on Preta. Do not re-run `draw_penalty` 1.0.
-- BC phase 2 stays on desert (`2026-09-05-behavior-clone-oracle.md`).
+- BC phase 2 stays on desert (`2026-09-05-behavior-clone-oracle.md`); the
+  Preta oracle records (`runs/cnn-preta-hb-cap25__9501__*/oracle/`) carry
+  no learnable signal and should not be added to the BC data.

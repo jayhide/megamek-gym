@@ -66,6 +66,9 @@ def parse_args(argv=None):
     p.add_argument("--max-train-games", type=int, default=None,
                    help="Subsample the training split to this many games (learning curve)")
     p.add_argument("--label-rule", choices=bc.LABEL_RULES, default="best_cand")
+    p.add_argument("--label-threshold", type=float, default=bc.DEFAULT_LABEL_THRESHOLD,
+                   help="--label-rule confirmed: minimum rescored best − agent value for the oracle's "
+                        "hex to be the label (else the agent's own hex)")
     p.add_argument("--loss-mask", choices=bc.LOSS_MASKS, default="candidates")
     p.add_argument("--train", choices=bc.TRAIN_GROUPS, default="dest",
                    help="dest = encoder + dest head; head = dest head only")
@@ -110,9 +113,10 @@ def build_agent(args, mm_cfg: MegaMekConfig, checkpoint: dict, device) -> Spatia
     return agent
 
 
-def to_tensors(ds: bc.BCDataset, label_rule: str, device) -> dict[str, torch.Tensor | None]:
+def to_tensors(ds: bc.BCDataset, label_rule: str, device,
+               label_threshold: float = bc.DEFAULT_LABEL_THRESHOLD) -> dict[str, torch.Tensor | None]:
     """Move a dataset to ``device`` as the tensors the loss and metrics need."""
-    target_cand, target_hex = ds.labels(label_rule)
+    target_cand, target_hex = ds.labels(label_rule, label_threshold)
     rows = np.arange(ds.n)
     t = {
         "obs": torch.from_numpy(ds.obs).to(device),
@@ -240,7 +244,16 @@ def main(argv=None) -> int:
     agent = build_agent(args, mm_cfg, checkpoint, device)
     params = bc.select_trainable(agent, args.train, args.train_facing)
     optimizer = torch.optim.Adam(params, lr=args.lr, weight_decay=args.weight_decay)
-    t = to_tensors(ds, args.label_rule, device)
+    t = to_tensors(ds, args.label_rule, device, args.label_threshold)
+    confirmed = ds.confirmed_mask(args.label_threshold)
+    override = ds.labels(args.label_rule, args.label_threshold)[0] != ds.agent_cand
+    label_audit = {
+        "threshold": args.label_threshold,
+        "confirmed_train": int((confirmed & train_rows).sum()),
+        "confirmed_val": int((confirmed & val_rows).sum()),
+        "override_train": int((override & train_rows).sum()),
+        "override_val": int((override & val_rows).sum()),
+    }
     train_idx = torch.from_numpy(np.flatnonzero(train_rows)).to(device)
     val_idx = torch.from_numpy(np.flatnonzero(val_rows)).to(device)
     gen = torch.Generator().manual_seed(args.seed)
@@ -270,6 +283,9 @@ def main(argv=None) -> int:
           f"train {int(train_rows.sum())} rows / {n_train_games} games, "
           f"val {int(val_rows.sum())} rows / {n_val_games} games; label={args.label_rule}, "
           f"loss_mask={args.loss_mask}")
+    print(f"Labels: {label_audit['override_train']} train / {label_audit['override_val']} val rows "
+          f"label a hex other than the agent's; {label_audit['confirmed_train']} / "
+          f"{label_audit['confirmed_val']} are confirmed at rescored regret >= {args.label_threshold}")
     print(f"Trainable: {args.train}{' + facing' if args.train_facing else ''} ({n_params} params), "
           f"lr={args.lr}, batch={args.batch_size}, device={device}")
     print(f"Run dir: {run_dir}")
@@ -339,7 +355,8 @@ def main(argv=None) -> int:
                 "datasets": [m["path"] for m in ds.meta],
                 "n_train": int(train_rows.sum()), "n_val": int(val_rows.sum()),
                 "train_games": n_train_games, "val_games": n_val_games,
-                "label_rule": args.label_rule, "loss_mask": args.loss_mask,
+                "label_rule": args.label_rule, "label_threshold": args.label_threshold,
+                "label_audit": label_audit, "loss_mask": args.loss_mask,
                 "train": args.train, "train_facing": bool(args.train_facing),
                 "critic": args.critic,
                 "epochs_run": epochs_run, "best_epoch": best_epoch,

@@ -131,7 +131,7 @@ megamek_gym/
 ├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher
 ├── observation.py       # Flattens variable JSON observations → fixed float array
 ├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns
-├── bc.py                # Behavior cloning from the oracle: obs-carrying datasets (_obs.npz), replay verifier, candidate-renormalised CE loss + metrics
+├── bc.py                # Behavior cloning from the oracle: obs-carrying datasets (_obs.npz), replay verifier, label rules (best_cand / confirmed-regret), candidate-renormalised CE loss + metrics
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options
 ├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
 ├── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records
@@ -177,7 +177,7 @@ validate_sim.py          # Cross-validate Python sim against Java MegaMek (tiere
 diagnose_features.py     # Test if critic features can predict returns (sklearn R² diagnostic)
 search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/; --save-obs adds a BC dataset)
 oracle_replay.py         # Regenerate observations for recorded oracle games by deterministic replay (verified against the record) → oracle_<ts>_obs.npz
-train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh); checkpoints load in eval.py + search_oracle.py
+train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh; use --label-rule confirmed); checkpoints load in eval.py + search_oracle.py
 
 tests/
 ├── conftest.py               # Shared fixtures: megamek_dir, base_port, java_trace

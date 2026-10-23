@@ -35,7 +35,8 @@ SCHEMA_VERSION = 1
 OBS_SUFFIX = "_obs.npz"
 SOURCE_CODES = {"agent": 0, "topk": 1, "facing_alt": 2, "random": 3}
 OUTCOME_CODES = {"WIN": 1, "LOSS": -1, "DRAW": 0}
-LABEL_RULES = ("best_cand", "mixed")
+LABEL_RULES = ("best_cand", "confirmed", "mixed")
+DEFAULT_LABEL_THRESHOLD = 0.1
 LOSS_MASKS = ("candidates", "legal")
 TRAIN_GROUPS = ("dest", "head")
 MASK_KEYS = ("dest_mask", "facing_mask", "mode_mask")
@@ -251,17 +252,48 @@ class BCDataset:
 
     # -- labels and per-hex views -------------------------------------------
 
-    def labels(self, rule: str = "best_cand") -> tuple[np.ndarray, np.ndarray]:
+    def rescored_regret(self) -> np.ndarray:
+        """(N,) rescored best − rescored agent; NaN where either was not rescored.
+
+        The oracle rescores its best and the agent's candidate with fresh
+        rollouts, so this difference is free of the best-of-k winner's curse
+        on the initial values.  Zero by construction where best == agent.
+        """
+        rows = np.arange(self.n)
+        bi = self.best_cand.astype(np.int64)
+        ai = self.agent_cand.astype(np.int64)
+        out = (self.cand_final_value[rows, bi] - self.cand_final_value[rows, ai]).astype(np.float32)
+        both = self.cand_rescored[rows, bi] & self.cand_rescored[rows, ai]
+        out[~both] = np.nan
+        out[bi == ai] = 0.0
+        return out
+
+    def confirmed_mask(self, threshold: float = DEFAULT_LABEL_THRESHOLD) -> np.ndarray:
+        """(N,) bool — decisions whose best candidate beats the agent's by ``threshold``
+        after rescoring (the oracle's label counts as a confirmed improvement)."""
+        rr = self.rescored_regret()
+        return (~np.isnan(rr)) & (rr >= threshold) & (self.best_cand != self.agent_cand)
+
+    def labels(self, rule: str = "best_cand",
+               threshold: float = DEFAULT_LABEL_THRESHOLD) -> tuple[np.ndarray, np.ndarray]:
         """(target candidate index, target hex) per row.
 
         ``best_cand``: the candidate the oracle chose (argmax of initial
         values, ties → earlier index) — the action oracle-drive played.
+        ``confirmed``: ``best_cand`` only where ``confirmed_mask(threshold)``
+        holds (rescored best − rescored agent ≥ threshold), else the agent's
+        own candidate.  Unconfirmed overrides are winner's-curse noise on the
+        initial values (2026-09-05 label audit); this rule keeps the ~15%
+        of labels that survive rescoring and tells the clone to stay put
+        elsewhere.  Rows without rescored values are never confirmed.
         ``mixed``: argmax of rescored-where-present values.  Only best and
         agent are rescored, so this systematically demotes the best candidate
         below still-optimistic runners-up; kept for measurement only.
         """
         if rule == "best_cand":
             idx = self.best_cand.astype(np.int64)
+        elif rule == "confirmed":
+            idx = np.where(self.confirmed_mask(threshold), self.best_cand, self.agent_cand).astype(np.int64)
         elif rule == "mixed":
             vals = np.where(np.isnan(self.cand_final_value), -np.inf, self.cand_final_value)
             idx = np.argmax(vals, axis=1)  # first max = earliest index
