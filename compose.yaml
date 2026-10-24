@@ -1,0 +1,15 @@
+services:
+  queue:
+    build: .
+    image: megamek-gym:dev
+    user: "${UID}:${GID}"
+    volumes:
+      - .:/app
+      - ${BOARDS_DIR:-../megamek/megamek/data/boards}:/megamek/megamek/data/boards:ro
+    environment:
+      HOME: /tmp
+      PYTHONUNBUFFERED: "1"
+      USER: "trainer"
+      LOGNAME: "trainer"
+    command: python train_queue.py --inbox runs/queue_inbox --parallel ${LANES:-2}
+    restart: unless-stopped

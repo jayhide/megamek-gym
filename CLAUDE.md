@@ -142,7 +142,8 @@ configs/
 ├── asymmetric.yaml      # COM-2D (RL) vs Flea FLE-15 — Java backend only (units not in sim)
 ├── quick_test.yaml      # Fast smoke test settings (Java backend, CNN)
 ├── sanity_check_cnn.yaml # CNN spatial agent with sim backend
-└── desert_mountain.yaml  # Desert Mountain 2 map (rough terrain, high elevation)
+├── desert_mountain.yaml  # Desert Mountain 2 map (rough terrain, high elevation)
+└── docker_smoke.yaml     # Tiny sim run for smoke-testing the Docker inbox daemon
 
 docs/
 ├── sim-status.md        # Sim feature-status tracker (single source of truth for sim rules coverage)
@@ -150,12 +151,13 @@ docs/
 ├── training.md          # Training commands, hyperparameters, evaluation, queue, experiment tracking
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── benchmarking.md      # Performance/memory benchmarking commands
-├── remote-compute.md    # Renting CPU servers for more concurrent experiments: workload profile, requirements, cost estimate
+├── remote-compute.md    # Remote CPU box plan: workload profile, cost estimate, Docker usage (Dockerfile + compose.yaml at repo root), operating model
 ├── self-play-plan.md    # Implementation plan for self-play training
 └── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
     ├── README.md        # Index table of experiments
     └── TEMPLATE.md      # Per-experiment template: hypothesis, runs, results, conclusion
 
+Dockerfile, compose.yaml # CPU-only training image + inbox-daemon service for the rented box (docs/remote-compute.md "Docker usage")
 smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
 smoke_test.py            # Quick single-episode integration test with live Java process
 smoke_test_truncation.py # Tests max_game_rounds truncation (RL bot stands still)

@@ -101,7 +101,7 @@ Beyond the Docker image and the sync wrapper above:
 
 In order; each step is testable on the workstation before the box exists, and nothing is rented until step 5.
 
-1. **Docker image, locally** (guided walkthrough — the user writes it, Claude explains and reviews). Dockerfile from `python:3.10-slim` with Poetry and the CPU-only torch wheel; compose file with bind mounts for the repo, `../megamek/megamek/data/boards` and `runs/`. Done when the sim unit tests pass inside the container and a short `tune_envs.py` calibration inside it reports SPS comparable to the 685 SPS CPU-only baseline.
+1. **Docker image, locally** — **done 2026-10-24**, see "Docker usage" below. (guided walkthrough — the user writes it, Claude explains and reviews). Dockerfile from `python:3.10-slim` with Poetry and the CPU-only torch wheel; compose file with bind mounts for the repo, `../megamek/megamek/data/boards` and `runs/`. Done when the sim unit tests pass inside the container and a short `tune_envs.py` calibration inside it reports SPS comparable to the 685 SPS CPU-only baseline.
 2. **Thread cap** in `train_ppo.py`: a config/env-var cap on the main process's torch intra-op threads for CPU training (work item 3). Unit test + a two-lane local calibration to confirm no regression.
 3. **Inbox queue daemon**: `train_queue.py` inbox mode (or a wrapper) that watches `queue_inbox/`, runs each queue YAML with `--parallel K`, moves it to `queue_done/`, resumes interrupted state on start; eval and oracle job types; cancel. Becomes the container entrypoint. Tested locally with a two-run queue of tiny configs.
 4. **Checkpoint pruning + sync-back**: keep `latest.pt` plus milestones on the box; `rsync` script pulling `run.json`, `evals/`, events and `latest.pt` into the workstation's `runs/`. Confirm `experiments.py` and `tb_summary.py` read the synced copy unchanged.
@@ -111,6 +111,30 @@ In order; each step is testable on the workstation before the box exists, and no
 8. **Scale** by adding a second AX102 when the inbox is consistently backed up; one daemon per box.
 
 To make *single* runs faster the lever is code, not hardware: with lockstep `AsyncVectorEnv`, 38 env processes idle during every policy forward, which is why a lane keeps only ~9 threads busy. An async batching loop in the style of EnvPool / Sample Factory would raise per-lane SPS on any machine.
+
+## Docker usage
+
+Files: `Dockerfile` (python:3.10-slim + git + Poetry, dependencies installed from the lockfile via `poetry export` with torch swapped for the CPU-only wheel, editable install of `megamek_gym` for its entry points), `.dockerignore`, `compose.yaml` (one service, `queue`), and a machine-specific, gitignored `.env`.
+
+Design points (each was a failure first):
+
+- **Code is bind-mounted, dependencies are baked.** `compose.yaml` mounts the repo at `/app` over the copy the build made, and the editable install points at `/app`, so `git pull` on the host is a deploy; rebuild only when `poetry.lock` changes. Boards mount read-only at `/megamek/megamek/data/boards` so the configs' `megamek_dir: ../megamek` resolves unchanged.
+- **Run as the host user, not root.** `user: "${UID}:${GID}"` from `.env`. Otherwise everything written to `runs/` is root-owned and git refuses the checkout ("dubious ownership"), which silently drops the commit hash from run records.
+- **The uid has no passwd entry**, so the environment supplies what libraries would otherwise look up: `HOME=/tmp`, `USER`/`LOGNAME` (torch's inductor cache calls `getpass.getuser()` and crashes without them), `PYTHONUNBUFFERED=1` so `docker compose logs` is live.
+- **Inside the container there is no `poetry run`**: dependencies are in the system Python, so commands are `python train_ppo.py ...`.
+
+```bash
+echo "UID=$(id -u)" > .env; echo "GID=$(id -g)" >> .env   # once per machine
+docker compose build                                       # after lockfile changes
+docker compose run --rm queue pytest -q --megamek-dir ../megamek   # unit tests in the container
+docker compose run --rm queue python tune_envs.py --config <cfg> --env-counts 38 --updates 3 --warmup 1 --num-steps 64 --cuda False
+docker compose up -d        # start the inbox daemon (restart: unless-stopped); LANES in .env sets --parallel
+cp configs/docker_smoke.yaml runs/queue_inbox/   # submit a job
+docker compose logs -f      # daemon output; experiments.py status works on the host unchanged
+docker compose down         # stop and remove the container
+```
+
+Measured 2026-10-24 inside the container (same calibration as the CPU-only host baseline): 649 SPS vs 685 on the host, **peak RSS 7.3 GB per lane vs 13.4 GB** — the CPU-only torch build does not map the CUDA libraries. On a 128 GB box RAM therefore stops being the binding constraint; threads decide the lane count.
 
 ## Sources
 

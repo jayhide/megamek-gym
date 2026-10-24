@@ -1,0 +1,14 @@
+# Tiny sim run for smoke-testing the Docker inbox daemon (docs/remote-compute.md).
+# Desert Mountain 2 is read from the bind-mounted boards directory, so a pass
+# also proves the boards mount. Finishes in well under a minute.
+backend: sim
+megamek_dir: ../megamek
+rl_unit: Trebuchet TBT-5S
+opponent_unit: Trebuchet TBT-5S
+board: Map Set 3/16x17 Desert Mountain 2
+exp_name: docker-smoke
+cuda: false
+num_envs: 4
+num_steps: 32
+total_timesteps: 1024
+save_interval: 2
