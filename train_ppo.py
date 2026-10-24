@@ -32,7 +32,7 @@ from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
 from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
-from megamek_gym import resources, run_records
+from megamek_gym import checkpoints, resources, run_records
 from megamek_gym.telemetry import SystemTelemetry
 
 
@@ -191,6 +191,7 @@ if __name__ == "__main__":
     # its lanes via MEGAMEK_TORCH_THREADS (megamek_gym/resources.py).
     torch_threads = resources.torch_threads(device.type)
     torch.set_num_threads(torch_threads)
+    keep_checkpoints = checkpoints.keep_checkpoints()  # 0 = keep all (megamek_gym/checkpoints.py)
 
     # Reuse original run directory when resuming
     if checkpoint is not None:
@@ -225,7 +226,7 @@ if __name__ == "__main__":
     run_records.update_record(
         f"runs/{run_name}",
         resources={"device": device.type, "torch_threads": torch_threads,
-                   "cpu_count": os.cpu_count()},
+                   "cpu_count": os.cpu_count(), "keep_checkpoints": keep_checkpoints},
     )
 
     # Resolve classpath once in the main process before spawning workers.
@@ -785,6 +786,7 @@ if __name__ == "__main__":
                 }
                 torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/step_{global_step}.pt")
                 torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/latest.pt")
+                checkpoints.prune_checkpoints(f"runs/{run_name}/checkpoints", keep_checkpoints)
 
                 elapsed = time.time() - start_time
                 run_records.update_record(

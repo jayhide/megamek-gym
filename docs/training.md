@@ -124,6 +124,10 @@ poetry run python eval.py --checkpoint runs/bc-ft__1__*/checkpoints/latest.pt --
 
 ## Run Directory Structure
 
+**Checkpoint retention:** `train_ppo.py` writes `checkpoints/step_<global_step>.pt` every `save_interval` updates plus `checkpoints/latest.pt`. With `MEGAMEK_KEEP_CHECKPOINTS=N` in the environment (unset/0 = keep all, the workstation default; `compose.yaml` sets 5 for the box) it prunes after every save to the newest step file plus milestones spread over the run — files whose step is a multiple of a power-of-two stride, between N/2 and N of them (`megamek_gym/checkpoints.py`). `latest.pt` is never pruned. The resolved value is recorded under `resources.keep_checkpoints` in `run.json`.
+
+**Pulling results from a remote box:** `poetry run python sync_runs.py pull box:megamek-gym/runs` rsyncs only what the local tooling reads (`run.json`, `config.yaml`, TensorBoard events, `checkpoints/latest.pt`, `evals/`, `oracle/*.json`, queue dirs and the inbox daemon state) into the local `runs/`, never deleting anything local; `--only 'exp__*'` restricts to named runs, `--all-checkpoints` also pulls `step_*.pt`, `--dry-run` lists. After a pull, `experiments.py`, `tb_summary.py` and `eval.py --checkpoint .../latest.pt` work on the local copy unchanged (`infer_status` uses heartbeat age, not pid liveness, for records from another host).
+
 ```
 runs/{exp_name}__{seed}__{timestamp}/
 ├── run.json                        # Experiment record (status, git, metrics — see Experiment Tracking)
@@ -253,6 +257,18 @@ runs:
   - name: "lr-low"
     config: configs/lr_low.yaml
   - config: configs/ent_sweep.yaml   # name defaults to config stem
+```
+
+**Job kinds (`kind:`)** -- entries default to `kind: train`. `kind: eval` and `kind: oracle` run `eval.py` / `search_oracle.py` on a `checkpoint:` instead, so evaluations and oracle probes queue like training runs (and fill lanes on the remote box). `args:` is a mapping of flag -> value (`num_episodes: 200` -> `--num-episodes 200`; `true` -> bare flag, `false`/`null` -> omitted; underscores become dashes), `extra_args:` is a list passed through verbatim, `config:` is optional. Eval entries default to `--num-episodes 1000 --deterministic` (the project's paired-comparison standard; override by setting the keys). Results land where the scripts always put them: `runs/<run>/evals/` and `runs/<run>/oracle/` of the checkpoint's run; the queue entry records `kind`, `checkpoint` and that run dir. Failed eval/oracle entries are retried from scratch on `--resume` (no checkpoint resume). Names default to `eval-<run>` / `oracle-<run>`.
+```yaml
+runs:
+  - kind: eval
+    checkpoint: runs/exp__1__20261101_120000/checkpoints/latest.pt
+    args: {seed: 1, label: "post-training"}            # + the defaults above
+  - kind: oracle
+    checkpoint: runs/exp__1__20261101_120000/checkpoints/latest.pt
+    args: {workers: 8, num_games: 40, rescore_rollouts: 128}
+    extra_args: ["--save-obs"]
 ```
 
 **Error recovery:** If a run fails (nonzero exit), the queue logs the failure and continues to the next run. A summary table at the end shows which succeeded/failed.

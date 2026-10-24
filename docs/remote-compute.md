@@ -103,8 +103,8 @@ In order; each step is testable on the workstation before the box exists, and no
 
 1. **Docker image, locally** — **done 2026-10-24**, see "Docker usage" below. (guided walkthrough — the user writes it, Claude explains and reviews). Dockerfile from `python:3.10-slim` with Poetry and the CPU-only torch wheel; compose file with bind mounts for the repo, `../megamek/megamek/data/boards` and `runs/`. Done when the sim unit tests pass inside the container and a short `tune_envs.py` calibration inside it reports SPS comparable to the 685 SPS CPU-only baseline.
 2. **Thread cap** — **done 2026-10-24** (`MEGAMEK_TORCH_THREADS`, derived per lane by `train_queue.py` from `--parallel`; `megamek_gym/resources.py`). Measured in the container, two concurrent 38-env lanes on the 16-thread workstation: **463/501 SPS per lane at 4 threads vs 360/368 at the old default of 8** (~+30%), so the cap matters on the workstation too, not only on the box. Original item: a config/env-var cap on the main process's torch intra-op threads for CPU training (work item 3). Unit test + a two-lane local calibration to confirm no regression.
-3. **Inbox queue daemon**: `train_queue.py` inbox mode (or a wrapper) that watches `queue_inbox/`, runs each queue YAML with `--parallel K`, moves it to `queue_done/`, resumes interrupted state on start; eval and oracle job types; cancel. Becomes the container entrypoint. Tested locally with a two-run queue of tiny configs.
-4. **Checkpoint pruning + sync-back**: keep `latest.pt` plus milestones on the box; `rsync` script pulling `run.json`, `evals/`, events and `latest.pt` into the workstation's `runs/`. Confirm `experiments.py` and `tb_summary.py` read the synced copy unchanged.
+3. **Inbox queue daemon** — **done 2026-10-24**: `train_queue.py --inbox` (filename order = priority; delete a file to cancel; `experiments.py stop` aborts in flight), `kind: eval` / `kind: oracle` queue entries (`docs/training.md` "Job kinds"). Original item: `train_queue.py` inbox mode (or a wrapper) that watches `queue_inbox/`, runs each queue YAML with `--parallel K`, moves it to `queue_done/`, resumes interrupted state on start; eval and oracle job types; cancel. Becomes the container entrypoint. Tested locally with a two-run queue of tiny configs.
+4. **Checkpoint pruning + sync-back** — **done 2026-10-24**: `MEGAMEK_KEEP_CHECKPOINTS` (set to 5 in `compose.yaml`; `megamek_gym/checkpoints.py`) and `sync_runs.py pull box:megamek-gym/runs` (`docs/training.md` "Run Directory Structure"). Original item: keep `latest.pt` plus milestones on the box; `rsync` script pulling `run.json`, `evals/`, events and `latest.pt` into the workstation's `runs/`. Confirm `experiments.py` and `tb_summary.py` read the synced copy unchanged.
 5. **Rent one Hetzner AX102**, install Docker, add the SSH alias, start the container with `restart: unless-stopped`, bind-mount the inbox. Smoke test: one short queue end to end — drop YAML, watch heartbeat over SSH, sync results home.
 6. **First real queue** at `--parallel 4`; watch `sys/` RAM telemetry for the first hour to confirm the 4-lane sizing (~14 GB per lane of 128 GB).
 7. **Monitoring routine**: scheduled polling over SSH (heartbeats, `experiments.py list --fix-status`, telemetry warnings) with a reporting format for finished / crashed / idle. Then move the experiment backlog onto the box and keep the inbox non-empty.
@@ -132,7 +132,10 @@ docker compose up -d        # start the inbox daemon (restart: unless-stopped); 
 cp configs/docker_smoke.yaml runs/queue_inbox/   # submit a job
 docker compose logs -f      # daemon output; experiments.py status works on the host unchanged
 docker compose down         # stop and remove the container
+poetry run python sync_runs.py pull box:megamek-gym/runs   # from the workstation: pull results (sync_runs.py --help)
 ```
+
+`compose.yaml` also sets `MEGAMEK_KEEP_CHECKPOINTS=5`, so a run on the box keeps `latest.pt` plus ~5 milestone checkpoints (~55 MB) instead of 25 (~225 MB); `sync_runs.py` pulls only `latest.pt` by default.
 
 Measured 2026-10-24 inside the container (same calibration as the CPU-only host baseline): 649 SPS vs 685 on the host, **peak RSS 7.3 GB per lane vs 13.4 GB** — the CPU-only torch build does not map the CUDA libraries. On a 128 GB box RAM therefore stops being the binding constraint; threads decide the lane count.
 

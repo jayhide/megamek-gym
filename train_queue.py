@@ -123,20 +123,65 @@ def parse_args(argv=None):
 # Inputs
 # ---------------------------------------------------------------------------
 
+JOB_KINDS = ("train", "eval", "oracle")
+JOB_SCRIPTS = {"eval": "eval.py", "oracle": "search_oracle.py"}
+EVAL_DEFAULT_ARGS = {"num-episodes": 1000, "deterministic": True}
+RUN_KEYS = ("name", "kind", "config", "checkpoint", "args", "extra_args")
+
+
 def _normalize_runs(runs, source):
+    """Validate queue entries in place. `kind` is train (default: needs
+    `config`), eval or oracle (need `checkpoint`; optional `config`, `args`
+    dict -> --flags, `extra_args` list passed through verbatim)."""
     if not isinstance(runs, list) or len(runs) == 0:
         print(f"Error: {source} 'runs' must be a non-empty list")
         sys.exit(1)
     for i, run in enumerate(runs):
-        if not isinstance(run, dict) or "config" not in run:
-            print(f"Error: {source} run {i} missing 'config' field")
+        if not isinstance(run, dict):
+            print(f"Error: {source} run {i} must be a mapping")
             sys.exit(1)
-        if not os.path.exists(run["config"]):
+        kind = run.setdefault("kind", "train")
+        if kind not in JOB_KINDS:
+            print(f"Error: {source} run {i} has unknown kind {kind!r} (one of {', '.join(JOB_KINDS)})")
+            sys.exit(1)
+        if kind == "train":
+            if "config" not in run:
+                print(f"Error: {source} run {i} missing 'config' field")
+                sys.exit(1)
+        else:
+            if "checkpoint" not in run:
+                print(f"Error: {source} run {i} ({kind}) missing 'checkpoint' field")
+                sys.exit(1)
+            if not os.path.exists(run["checkpoint"]):
+                print(f"Error: checkpoint not found: {run['checkpoint']}")
+                sys.exit(1)
+            run.setdefault("config", None)
+            if run.get("args") is not None and not isinstance(run["args"], dict):
+                print(f"Error: {source} run {i} 'args' must be a mapping of flag -> value")
+                sys.exit(1)
+            if run.get("extra_args") is not None and not isinstance(run["extra_args"], list):
+                print(f"Error: {source} run {i} 'extra_args' must be a list")
+                sys.exit(1)
+        if run.get("config") is not None and not os.path.exists(run["config"]):
             print(f"Error: config not found: {run['config']}")
             sys.exit(1)
         if "name" not in run:
-            run["name"] = Path(run["config"]).stem
+            if kind == "train":
+                run["name"] = Path(run["config"]).stem
+            else:
+                run["name"] = f"{kind}-{checkpoint_run_dir(run['checkpoint']).name}"
     return runs
+
+
+def checkpoint_run_dir(checkpoint):
+    """runs/<run>/ for a runs/<run>/checkpoints/<file>.pt path (else its parent)."""
+    path = Path(checkpoint)
+    return path.parent.parent if path.parent.name == "checkpoints" else path.parent
+
+
+def run_target(run):
+    """What a queue entry operates on, for display: its config or checkpoint."""
+    return run.get("config") or run.get("checkpoint") or ""
 
 
 def load_queue(path):
@@ -209,7 +254,8 @@ def write_queue_file(queue_dir, runs):
     """Materialise the resolved runs list as queue_dir/queue.yaml."""
     path = queue_dir / "queue.yaml"
     with open(path, "w") as f:
-        yaml.dump({"runs": [{"name": r["name"], "config": r["config"]} for r in runs]},
+        yaml.dump({"runs": [{k: r[k] for k in RUN_KEYS if r.get(k) is not None
+                             or k in ("name", "config")} for r in runs]},
                   f, default_flow_style=False, sort_keys=False)
     return path
 
@@ -316,11 +362,40 @@ def fmt_stats(stats):
     return f"{g:,} games (W:{w} L:{l} D:{d} C:{c} E:{e} — {wr:.1f}% win rate{rwr_str})"
 
 
+def args_to_flags(args):
+    """{'num-episodes': 1000, 'deterministic': True, 'skip': False} ->
+    ['--num-episodes', '1000', '--deterministic']; underscores become dashes."""
+    flags = []
+    for key, value in (args or {}).items():
+        flag = "--" + str(key).replace("_", "-")
+        if value is True:
+            flags.append(flag)
+        elif value is False or value is None:
+            continue
+        elif isinstance(value, (list, tuple)):
+            flags += [flag, *[str(v) for v in value]]
+        else:
+            flags += [flag, str(value)]
+    return flags
+
+
 def build_cmd(run, resume_from=None):
-    """Command line for one training run (also the test seam)."""
-    cmd = ["poetry", "run", "python", "train_ppo.py", "--config", run["config"]]
-    if resume_from:
-        cmd += ["--resume", str(resume_from)]
+    """Command line for one queue entry (also the test seam). Uses this
+    interpreter, so the queue works both under `poetry run` and inside the
+    Docker image (no Poetry venv there)."""
+    kind = run.get("kind", "train")
+    if kind == "train":
+        cmd = [sys.executable, "train_ppo.py", "--config", run["config"]]
+        if resume_from:
+            cmd += ["--resume", str(resume_from)]
+        return cmd
+    cmd = [sys.executable, JOB_SCRIPTS[kind], "--checkpoint", run["checkpoint"]]
+    if run.get("config"):
+        cmd += ["--config", run["config"]]
+    args = dict(EVAL_DEFAULT_ARGS) if kind == "eval" else {}
+    args.update({str(k).replace("_", "-"): v for k, v in (run.get("args") or {}).items()})
+    cmd += args_to_flags(args)
+    cmd += [str(a) for a in run.get("extra_args") or []]
     return cmd
 
 
@@ -330,7 +405,7 @@ def resume_checkpoint(entry):
     train_ppo.py --resume restores full training state (model, optimizer,
     global_step, game tallies) and continues in the original run directory."""
     run_dir = entry.get("run_dir")
-    if not run_dir:
+    if not run_dir or entry.get("kind", "train") != "train":
         return None
     ckpt = Path(run_dir) / "checkpoints" / "latest.pt"
     return str(ckpt) if ckpt.exists() else None
@@ -346,6 +421,8 @@ def validate_ports(runs, parallel):
         return
     ranges = []
     for run in runs:
+        if run.get("kind", "train") != "train":
+            continue
         try:
             with open(run["config"]) as f:
                 cfg = yaml.safe_load(f) or {}
@@ -395,7 +472,7 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
         log_file = open(log_path, "a" if resume_from else "w")
         env["MEGAMEK_QUEUE_LOG"] = str(log_path)
 
-    print(f"[{index + 1}/{total}] {run['name']} ({run['config']})")
+    print(f"[{index + 1}/{total}] {run['name']} ({run_target(run)})")
     if resume_from:
         print(f"  Resuming from {resume_from}")
     print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}"
@@ -406,16 +483,25 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
     proc = subprocess.Popen(build_cmd(run, resume_from), env=env,
                             start_new_session=True,
                             stdout=log_file, stderr=log_file)
-    return {"index": index, "run": run, "exp_name": get_exp_name(run["config"]),
+    exp_name = get_exp_name(run["config"]) if run.get("kind", "train") == "train" else run["name"]
+    return {"index": index, "run": run, "exp_name": exp_name,
             "proc": proc, "start_time": time.time(), "resume_from": resume_from,
             "log_path": log_path, "log_file": log_file,
             "log_offset": 0, "last_update_line": None}
+
+
+def job_fields(run):
+    """kind/checkpoint for non-train entries (train entries stay as before)."""
+    if run.get("kind", "train") == "train":
+        return {}
+    return {"kind": run["kind"], "checkpoint": run["checkpoint"]}
 
 
 def lane_state_entry(lane):
     """The queue_state.yaml 'lanes' entry for an in-flight lane."""
     entry = {"index": lane["index"], "name": lane["run"]["name"],
              "config": lane["run"]["config"], "pid": lane["proc"].pid,
+             **job_fields(lane["run"]),
              "started_at": time.strftime("%Y-%m-%dT%H:%M:%S",
                                          time.localtime(lane["start_time"]))}
     if lane["log_path"]:
@@ -432,11 +518,16 @@ def complete_lane(lane, exit_code, queue_dir, parallel):
     duration = time.time() - lane["start_time"]
     success = exit_code == 0
     index = lane["index"]
-    run_dir = find_run_dir_by_record(queue_dir, index)
-    if run_dir is None and success and parallel == 1:
-        # mtime fallback can mis-attribute dirs between concurrent lanes
-        run_dir = find_run_dir(lane["exp_name"], lane["start_time"])
-    stats = load_run_stats(run_dir)
+    if lane["run"].get("kind", "train") != "train":
+        # eval/oracle jobs write into the checkpoint's run dir (evals/, oracle/)
+        run_dir = str(checkpoint_run_dir(lane["run"]["checkpoint"]))
+        stats = None
+    else:
+        run_dir = find_run_dir_by_record(queue_dir, index)
+        if run_dir is None and success and parallel == 1:
+            # mtime fallback can mis-attribute dirs between concurrent lanes
+            run_dir = find_run_dir(lane["exp_name"], lane["start_time"])
+        stats = load_run_stats(run_dir)
 
     status_str = "SUCCESS" if success else f"FAILED (exit code {exit_code})"
     print(f"[{index + 1}] {lane['run']['name']}: {status_str} in {fmt_time(duration)}")
@@ -450,6 +541,7 @@ def complete_lane(lane, exit_code, queue_dir, parallel):
         "index": index,
         "name": lane["run"]["name"],
         "config": lane["run"]["config"],
+        **job_fields(lane["run"]),
         "status": "success" if success else "failed",
         "exit_code": exit_code,
         "duration_seconds": round(duration, 1),
@@ -660,6 +752,7 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
                     "index": i,
                     "name": runs[i]["name"],
                     "config": runs[i]["config"],
+                    **job_fields(runs[i]),
                     "status": "failed",
                     "exit_code": -1,
                     "duration_seconds": 0.0,
@@ -705,7 +798,7 @@ def print_summary(results, total_runs, total_time, state_path):
     print("=== Queue Summary ===")
     name_width = max(len(r["name"]) for r in results) if results else 10
     if has_stats:
-        print(f"  {'Run':<{name_width}}  Status    Duration   Win Rate  Roll50  Games      W/L/D/C              Config")
+        print(f"  {'Run':<{name_width}}  Status    Duration   Win Rate  Roll50  Games      W/L/D/C              Config/Checkpoint")
         for r in results:
             status = "SUCCESS" if r["status"] == "success" else "FAILED"
             dur = fmt_time(r["duration_seconds"])
@@ -722,13 +815,13 @@ def print_summary(results, total_runs, total_time, state_path):
                 rwr_str = "    —"
                 games_str = "     —"
                 wldc = "—"
-            print(f"  {r['name']:<{name_width}}  {status:<9} {dur}   {wr_str}  {rwr_str}  {games_str}  {wldc:<20} {r['config']}")
+            print(f"  {r['name']:<{name_width}}  {status:<9} {dur}   {wr_str}  {rwr_str}  {games_str}  {wldc:<20} {run_target(r)}")
     else:
-        print(f"  {'Run':<{name_width}}  Status    Duration   Config")
+        print(f"  {'Run':<{name_width}}  Status    Duration   Config/Checkpoint")
         for r in results:
             status = "SUCCESS" if r["status"] == "success" else "FAILED"
             dur = fmt_time(r["duration_seconds"])
-            print(f"  {r['name']:<{name_width}}  {status:<9} {dur}  {r['config']}")
+            print(f"  {r['name']:<{name_width}}  {status:<9} {dur}  {run_target(r)}")
 
     print()
     completed_count = len(results)

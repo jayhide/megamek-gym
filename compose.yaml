@@ -11,5 +11,6 @@ services:
       PYTHONUNBUFFERED: "1"
       USER: "trainer"
       LOGNAME: "trainer"
+      MEGAMEK_KEEP_CHECKPOINTS: "5"   # latest.pt + ~5 milestones per run; 0 keeps all
     command: python train_queue.py --inbox runs/queue_inbox --parallel ${LANES:-2}
     restart: unless-stopped

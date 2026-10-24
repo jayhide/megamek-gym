@@ -131,6 +131,7 @@ megamek_gym/
 ├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher
 ├── observation.py       # Flattens variable JSON observations → fixed float array
 ├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns
+├── checkpoints.py       # Checkpoint retention: MEGAMEK_KEEP_CHECKPOINTS prunes step_*.pt to newest + milestones (latest.pt untouched)
 ├── bc.py                # Behavior cloning from the oracle: obs-carrying datasets (_obs.npz), replay verifier, label rules (best_cand / confirmed-regret), candidate-renormalised CE loss + metrics
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options
 ├── resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS; queue derives it from --parallel)
@@ -168,6 +169,7 @@ mem_growth.py            # Track JVM memory growth over many games (single JVM)
 train_ppo.py             # CleanRL-style PPO training script
 train_queue.py           # Training queue runner: configs/queue YAMLs, parallel lanes, --detach (background), --inbox daemon
 tune_envs.py             # Calibrate num_envs for max throughput (short real training runs per candidate)
+sync_runs.py             # Pull results (run.json, events, latest.pt, evals/, oracle/*.json, queue state) from a remote box's runs/ via rsync
 tb_summary.py            # TensorBoard run analyzer (text summaries, diagnostics, comparison)
 experiments.py           # Experiment tracking CLI: list/show/compare/md/note/tag + status/stop/wait over runs/*/run.json
 eval.py                  # Evaluation script for trained checkpoints (persists results to runs/<run>/evals/)
@@ -202,7 +204,10 @@ tests/
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
-├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox
+├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox, eval/oracle job kinds, per-lane thread cap
+├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS)
+├── test_checkpoints.py       # Checkpoint retention rule (MEGAMEK_KEEP_CHECKPOINTS)
+├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull
 ├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state
@@ -279,7 +284,7 @@ poetry run python train_ppo.py --megamek-dir ../megamek
 poetry run python eval.py --checkpoint path/to/checkpoint.pt --num-episodes 10
 ```
 
-**Launching and monitoring (Claude-operable):** launch training detached through the queue runner, never as a bare foreground `train_ppo.py` (its stdout would be lost): `poetry run python train_queue.py <configs and/or queue YAMLs> --parallel K --detach` prints the queue dir, pid and log and returns. Check progress with `poetry run python experiments.py status` (live queues/lanes, per-run update N/M, %, ETA, SPS, rolling win%, heartbeat age with a `STALLED?` flag, finished-recently list); block on completion with `experiments.py wait [targets] --timeout S` (run it in a background shell to be notified; exit 0 ok / 1 failed / 2 timeout); abort with `experiments.py stop <run|queue_dir|inbox> [--drain|--force]`. `train_queue.py --inbox --parallel K --detach` runs a daemon that processes every YAML dropped into `runs/queue_inbox/` in filename order. The trainer writes a progress heartbeat to `runs/<run>/run.json` after every update, so all of this works from the records alone. Details: `docs/training.md` "Launching and monitoring runs (detached)".
+**Launching and monitoring (Claude-operable):** launch training detached through the queue runner, never as a bare foreground `train_ppo.py` (its stdout would be lost): `poetry run python train_queue.py <configs and/or queue YAMLs> --parallel K --detach` prints the queue dir, pid and log and returns. Check progress with `poetry run python experiments.py status` (live queues/lanes, per-run update N/M, %, ETA, SPS, rolling win%, heartbeat age with a `STALLED?` flag, finished-recently list); block on completion with `experiments.py wait [targets] --timeout S` (run it in a background shell to be notified; exit 0 ok / 1 failed / 2 timeout); abort with `experiments.py stop <run|queue_dir|inbox> [--drain|--force]`. `train_queue.py --inbox --parallel K --detach` runs a daemon that processes every YAML dropped into `runs/queue_inbox/` in filename order. Queue entries may be `kind: eval` / `kind: oracle` on a `checkpoint:` as well as training configs (`docs/training.md` "Job kinds"). On the remote box (`docs/remote-compute.md`) the same daemon runs in Docker; `sync_runs.py pull box:megamek-gym/runs` brings results home. The trainer writes a progress heartbeat to `runs/<run>/run.json` after every update, so all of this works from the records alone. Details: `docs/training.md` "Launching and monitoring runs (detached)".
 
 **Experiment tracking**: every run writes `runs/<run>/run.json` (status, git hashes, final metrics); `eval.py` persists results to `runs/<run>/evals/`. Query with `poetry run python experiments.py` (`list` / `show` / `compare --last 5` / `md`). Conclusions from experiments belong in the curated log `docs/experiments/` — see `docs/training.md` for the workflow.
 

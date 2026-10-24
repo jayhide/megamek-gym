@@ -386,10 +386,10 @@ def test_save_state_atomic_and_build_cmd(tmp_path):
     assert not path.with_name(path.name + ".tmp").exists()
     # The real (unpatched) command line
     assert train_queue.build_cmd({"config": "configs/x.yaml"}) == [
-        "poetry", "run", "python", "train_ppo.py", "--config", "configs/x.yaml"]
+        sys.executable, "train_ppo.py", "--config", "configs/x.yaml"]
     assert train_queue.build_cmd({"config": "configs/x.yaml"},
                                  "runs/x/checkpoints/latest.pt") == [
-        "poetry", "run", "python", "train_ppo.py", "--config", "configs/x.yaml",
+        sys.executable, "train_ppo.py", "--config", "configs/x.yaml",
         "--resume", "runs/x/checkpoints/latest.pt"]
 
 
@@ -623,3 +623,112 @@ def test_inbox_rejects_files_and_resume(queue_env):
         train_queue.main(["--inbox", "x", "sweep.yaml"])
     with pytest.raises(SystemExit):
         train_queue.main(["--inbox-once"])
+
+
+# ---------------------------------------------------------------------------
+# eval / oracle job kinds
+# ---------------------------------------------------------------------------
+
+def _ckpt(tmp_path, run="exp__1__20261101_120000"):
+    ckpt = tmp_path / "runs" / run / "checkpoints" / "latest.pt"
+    ckpt.parent.mkdir(parents=True, exist_ok=True)
+    ckpt.write_bytes(b"pt")
+    return f"runs/{run}/checkpoints/latest.pt"
+
+
+class TestJobKinds:
+    def test_eval_command_has_defaults_and_args(self, queue_env, monkeypatch):
+        monkeypatch.undo()  # real build_cmd
+        monkeypatch.chdir(queue_env)
+        ckpt = _ckpt(queue_env)
+        runs = train_queue._normalize_runs(
+            [{"kind": "eval", "checkpoint": ckpt, "args": {"seed": 7, "label": "box"}}], "q.yaml")
+        run = runs[0]
+        assert run["name"] == "eval-exp__1__20261101_120000"
+        cmd = train_queue.build_cmd(run)
+        assert cmd[:4] == [sys.executable, "eval.py", "--checkpoint", ckpt]
+        assert "--num-episodes" in cmd and cmd[cmd.index("--num-episodes") + 1] == "1000"
+        assert "--deterministic" in cmd
+        assert cmd[cmd.index("--seed") + 1] == "7" and cmd[cmd.index("--label") + 1] == "box"
+
+    def test_eval_args_override_defaults_and_false_drops_flag(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        ckpt = _ckpt(tmp_path)
+        run = train_queue._normalize_runs(
+            [{"kind": "eval", "checkpoint": ckpt,
+              "args": {"num_episodes": 200, "deterministic": False}}], "q")[0]
+        cmd = train_queue.build_cmd(run)
+        assert cmd[cmd.index("--num-episodes") + 1] == "200"
+        assert "--deterministic" not in cmd
+
+    def test_oracle_command_passes_config_and_extra_args(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        ckpt = _ckpt(tmp_path)
+        (tmp_path / "c.yaml").write_text("exp_name: x")
+        run = train_queue._normalize_runs(
+            [{"kind": "oracle", "checkpoint": ckpt, "config": "c.yaml",
+              "args": {"workers": 8, "num_games": 20}, "extra_args": ["--no-rescore"]}], "q")[0]
+        cmd = train_queue.build_cmd(run)
+        assert cmd[:6] == [sys.executable, "search_oracle.py", "--checkpoint", ckpt, "--config", "c.yaml"]
+        assert cmd[cmd.index("--workers") + 1] == "8" and cmd[-1] == "--no-rescore"
+        assert "--num-episodes" not in cmd  # eval defaults only apply to eval
+
+    def test_args_to_flags(self):
+        assert train_queue.args_to_flags(
+            {"num_episodes": 5, "deterministic": True, "skip": False, "none": None, "k": [1, 2]}
+        ) == ["--num-episodes", "5", "--deterministic", "--k", "1", "2"]
+
+    @pytest.mark.parametrize("entry,msg", [
+        ({"kind": "eval"}, "missing 'checkpoint'"),
+        ({"kind": "eval", "checkpoint": "runs/nope/checkpoints/latest.pt"}, "checkpoint not found"),
+        ({"kind": "bogus", "config": "c.yaml"}, "unknown kind"),
+        ({"kind": "train"}, "missing 'config'"),
+    ])
+    def test_rejects_bad_entries(self, tmp_path, monkeypatch, capsys, entry, msg):
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit):
+            train_queue._normalize_runs([entry], "q.yaml")
+        assert msg in capsys.readouterr().out
+
+    def test_queue_file_roundtrips_job_fields(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        ckpt = _ckpt(tmp_path)
+        (tmp_path / "configs").mkdir()
+        (tmp_path / "configs" / "a.yaml").write_text("exp_name: a")
+        runs = train_queue._normalize_runs(
+            [{"config": "configs/a.yaml"},
+             {"kind": "eval", "checkpoint": ckpt, "args": {"seed": 1}}], "q")
+        qdir = tmp_path / "queue"; qdir.mkdir()
+        path = train_queue.write_queue_file(qdir, runs)
+        reloaded = train_queue.load_queue(str(path))
+        assert reloaded[0] == {"name": "a", "config": "configs/a.yaml", "kind": "train"}
+        assert reloaded[1]["kind"] == "eval" and reloaded[1]["checkpoint"] == ckpt
+        assert reloaded[1]["args"] == {"seed": 1} and reloaded[1]["config"] is None
+
+    def test_eval_job_runs_through_the_queue(self, queue_env, monkeypatch):
+        """An eval entry runs its command, is attributed to the checkpoint's
+        run dir, carries kind/checkpoint in the state, and never 'resumes'."""
+        tmp = queue_env
+        ckpt = _ckpt(tmp)
+        stub = tmp / "stub.py"
+        monkeypatch.setattr(
+            train_queue, "build_cmd",
+            lambda run, resume_from=None: [sys.executable, str(stub), run["config"] or "configs/ev.yaml"])
+        make_run(tmp, "ev")
+        make_run(tmp, "tr")
+        qfile = tmp / "q.yaml"
+        qfile.write_text(yaml.safe_dump({"runs": [
+            {"name": "tr", "config": "configs/tr.yaml"},
+            {"name": "ev", "kind": "eval", "checkpoint": ckpt, "args": {"seed": 3}}]}))
+        assert train_queue.main([str(qfile)]) == 0
+        state, state_path = read_state(tmp)
+        ev = next(e for e in state["completed"] if e["name"] == "ev")
+        assert ev["status"] == "success" and ev["kind"] == "eval" and ev["checkpoint"] == ckpt
+        assert ev["run_dir"] == "runs/exp__1__20261101_120000" and ev["stats"] is None
+        assert ev["config"] is None
+        tr = next(e for e in state["completed"] if e["name"] == "tr")
+        assert "kind" not in tr
+        assert train_queue.resume_checkpoint(ev) is None
+        saved = yaml.safe_load((state_path.parent / "queue.yaml").read_text())["runs"]
+        assert saved[1]["kind"] == "eval" and saved[1]["args"] == {"seed": 3}
+
