@@ -10,8 +10,28 @@ near-linearly.
 Usage:
     poetry run python train_queue.py sweep.yaml
     poetry run python train_queue.py sweep.yaml --parallel 2
+    poetry run python train_queue.py configs/a.yaml configs/b.yaml --parallel 2   # configs directly
+    poetry run python train_queue.py sweep.yaml --parallel 2 --detach             # background
+    poetry run python train_queue.py --inbox runs/queue_inbox --parallel 2 --detach  # daemon
     poetry run python train_queue.py sweep.yaml --dry-run
     poetry run python train_queue.py --resume runs/queue__*/queue_state.yaml
+
+Inputs are queue YAMLs (a `runs:` list) or plain training configs (each
+becomes a one-run entry); they may be mixed. The resolved list is written to
+runs/queue__<ts>/queue.yaml, which is what --resume reads.
+
+--detach re-launches this script in its own session with output going to
+runs/queue__<ts>/queue.log (or <inbox>/daemon.log), prints the queue dir,
+pid and log, and returns. queue_state.yaml records the runner's pid and the
+in-flight lanes, so `experiments.py status` / `stop` / `wait` can find it.
+
+--inbox DIR turns the runner into a daemon: every *.yaml dropped into DIR
+(a queue file or a training config) is processed in filename order (prefix
+names to prioritise), each as its own runs/queue__<ts>/ queue, then moved
+to DIR/done/ or DIR/failed/. The daemon keeps polling until interrupted
+(--inbox-once: exit when the inbox is empty). Delete a file from DIR to
+cancel it before it starts; `experiments.py stop <queue_dir>` aborts one in
+flight.
 
 --resume launches runs that never started, and also retries failed/aborted
 ones: if a failed run's directory has a checkpoints/latest.pt (written on
@@ -31,6 +51,7 @@ import argparse
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -46,6 +67,9 @@ POLL_SECONDS = 1.0            # lane poll interval
 # would collide on the run directory.
 LAUNCH_STAGGER_SECONDS = 2.0
 STATUS_INTERVAL_SECONDS = 30.0  # default --status-interval for parallel lanes
+INBOX_POLL_SECONDS = 15.0       # idle inbox poll interval
+DETACH_CONFIRM_SECONDS = 3.0    # how long --detach watches the child for an early exit
+DEFAULT_INBOX = run_records.DEFAULT_INBOX
 
 
 def fmt_time(seconds):
@@ -57,8 +81,9 @@ def fmt_time(seconds):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Run a queue of training sessions")
-    parser.add_argument("queue_file", type=str, nargs="?", default=None,
-                        help="Path to queue YAML file")
+    parser.add_argument("files", type=str, nargs="*", default=[],
+                        help="Queue YAML files (a `runs:` list) and/or training "
+                             "config YAMLs (one run each); may be mixed")
     parser.add_argument("--parallel", type=int, default=None,
                         help="Max concurrent training runs (lanes). Default: 1, "
                              "or the value stored in queue_state.yaml on --resume. "
@@ -72,35 +97,89 @@ def parse_args(argv=None):
                         help="Path to queue_state.yaml from an interrupted queue. "
                              "Launches never-started runs and retries failed ones "
                              "(resuming from their checkpoints/latest.pt when present)")
-    return parser.parse_args(argv)
+    parser.add_argument("--detach", action="store_true",
+                        help="Run the queue (or inbox daemon) in the background: output to "
+                             "runs/queue__<ts>/queue.log (or <inbox>/daemon.log); prints "
+                             "queue dir, pid and log, then returns")
+    parser.add_argument("--inbox", type=str, nargs="?", const=DEFAULT_INBOX, default=None,
+                        metavar="DIR",
+                        help=f"Daemon mode: process every *.yaml dropped into DIR "
+                             f"(default {DEFAULT_INBOX}) in filename order, forever")
+    parser.add_argument("--inbox-once", action="store_true",
+                        help="With --inbox: exit once the inbox is empty instead of polling")
+    parser.add_argument("--inbox-poll", type=float, default=INBOX_POLL_SECONDS,
+                        help=argparse.SUPPRESS)
+    # Set by the --detach parent so the child reuses the dir it already announced.
+    parser.add_argument("--queue-dir", type=str, default=None, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.inbox and (args.files or args.resume):
+        parser.error("--inbox takes no queue files or --resume")
+    if args.inbox_once and not args.inbox:
+        parser.error("--inbox-once requires --inbox")
+    return args
 
 
-def load_queue(path):
-    with open(path) as f:
-        queue = yaml.safe_load(f)
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
 
-    if not isinstance(queue, dict) or "runs" not in queue:
-        print(f"Error: {path} must contain a 'runs' list")
-        sys.exit(1)
-
-    runs = queue["runs"]
+def _normalize_runs(runs, source):
     if not isinstance(runs, list) or len(runs) == 0:
-        print(f"Error: {path} 'runs' must be a non-empty list")
+        print(f"Error: {source} 'runs' must be a non-empty list")
         sys.exit(1)
-
-    # Validate and normalize
     for i, run in enumerate(runs):
-        if "config" not in run:
-            print(f"Error: run {i} missing 'config' field")
+        if not isinstance(run, dict) or "config" not in run:
+            print(f"Error: {source} run {i} missing 'config' field")
             sys.exit(1)
         if not os.path.exists(run["config"]):
             print(f"Error: config not found: {run['config']}")
             sys.exit(1)
         if "name" not in run:
             run["name"] = Path(run["config"]).stem
-
     return runs
 
+
+def load_queue(path):
+    """Runs list from a queue YAML (must contain a `runs:` list)."""
+    with open(path) as f:
+        queue = yaml.safe_load(f)
+    if not isinstance(queue, dict) or "runs" not in queue:
+        print(f"Error: {path} must contain a 'runs' list")
+        sys.exit(1)
+    return _normalize_runs(queue["runs"], path)
+
+
+def is_queue_file(path):
+    """True for a queue YAML (`runs:` list); False for a training config."""
+    try:
+        with open(path) as f:
+            data = yaml.safe_load(f)
+    except Exception as e:
+        print(f"Error: cannot read {path}: {e}")
+        sys.exit(1)
+    return isinstance(data, dict) and "runs" in data
+
+
+def load_inputs(paths):
+    """Resolve queue files and/or training configs into one runs list."""
+    runs = []
+    for path in paths:
+        if not os.path.exists(path):
+            print(f"Error: file not found: {path}")
+            sys.exit(1)
+        if is_queue_file(path):
+            runs.extend(load_queue(path))
+        else:
+            runs.append({"name": Path(path).stem, "config": str(path)})
+    if not runs:
+        print("Error: no runs given")
+        sys.exit(1)
+    return runs
+
+
+# ---------------------------------------------------------------------------
+# State
+# ---------------------------------------------------------------------------
 
 def load_state(path):
     with open(path) as f:
@@ -112,6 +191,41 @@ def save_state(path, state):
     with open(tmp, "w") as f:
         yaml.dump(state, f, default_flow_style=False, sort_keys=False)
     os.replace(tmp, path)
+
+
+def new_queue_dir():
+    """Fresh runs/queue__<ts>/ (suffix on same-second collisions)."""
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    queue_dir = Path(f"runs/queue__{stamp}")
+    n = 1
+    while queue_dir.exists():
+        queue_dir = Path(f"runs/queue__{stamp}_{n}")
+        n += 1
+    queue_dir.mkdir(parents=True)
+    return queue_dir
+
+
+def write_queue_file(queue_dir, runs):
+    """Materialise the resolved runs list as queue_dir/queue.yaml."""
+    path = queue_dir / "queue.yaml"
+    with open(path, "w") as f:
+        yaml.dump({"runs": [{"name": r["name"], "config": r["config"]} for r in runs]},
+                  f, default_flow_style=False, sort_keys=False)
+    return path
+
+
+def fresh_state(queue_file, parallel, **extra):
+    return {
+        "queue_file": str(queue_file),
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "parallel": parallel,
+        "status": "running",
+        "pid": os.getpid(),
+        "hostname": socket.gethostname(),
+        "lanes": [],
+        "completed": [],
+        **extra,
+    }
 
 
 def find_run_dir_by_record(queue_dir, index):
@@ -252,7 +366,11 @@ def validate_ports(runs, parallel):
                 sys.exit(1)
 
 
-def launch_run(run, index, total, queue_dir, parallel, resume_from=None):
+# ---------------------------------------------------------------------------
+# Lanes
+# ---------------------------------------------------------------------------
+
+def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None):
     """Launch one training subprocess; returns its lane dict."""
     env = {**os.environ,
            "MEGAMEK_QUEUE_DIR": str(queue_dir),
@@ -260,17 +378,18 @@ def launch_run(run, index, total, queue_dir, parallel, resume_from=None):
            "MEGAMEK_QUEUE_INDEX": str(index)}
     log_path = None
     log_file = None
-    if parallel > 1:
+    if lane_logs:
         logs_dir = queue_dir / "logs"
         logs_dir.mkdir(exist_ok=True)
         log_path = logs_dir / f"{index:02d}_{run['name']}.log"
         log_file = open(log_path, "a" if resume_from else "w")
+        env["MEGAMEK_QUEUE_LOG"] = str(log_path)
 
     print(f"[{index + 1}/{total}] {run['name']} ({run['config']})")
     if resume_from:
         print(f"  Resuming from {resume_from}")
     print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}"
-          + (f" | log: {log_path}" if log_path else ""))
+          + (f" | log: {log_path}" if log_path else ""), flush=True)
 
     # start_new_session detaches the child from our process group so a
     # terminal Ctrl+C reaches only the queue, enabling the graceful drain.
@@ -281,6 +400,19 @@ def launch_run(run, index, total, queue_dir, parallel, resume_from=None):
             "proc": proc, "start_time": time.time(), "resume_from": resume_from,
             "log_path": log_path, "log_file": log_file,
             "log_offset": 0, "last_update_line": None}
+
+
+def lane_state_entry(lane):
+    """The queue_state.yaml 'lanes' entry for an in-flight lane."""
+    entry = {"index": lane["index"], "name": lane["run"]["name"],
+             "config": lane["run"]["config"], "pid": lane["proc"].pid,
+             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S",
+                                         time.localtime(lane["start_time"]))}
+    if lane["log_path"]:
+        entry["log_file"] = str(lane["log_path"])
+    if lane.get("resume_from"):
+        entry["resumed_from"] = lane["resume_from"]
+    return entry
 
 
 def complete_lane(lane, exit_code, queue_dir, parallel):
@@ -302,7 +434,7 @@ def complete_lane(lane, exit_code, queue_dir, parallel):
         print(f"  Run dir: {run_dir}")
     if stats:
         print(f"  {fmt_stats(stats)}")
-    print()
+    print(flush=True)
 
     entry = {
         "index": index,
@@ -355,6 +487,7 @@ def print_lane_status(lanes):
         line = lane["last_update_line"]
         desc = _trim_update_line(line) if line else "(starting — no updates yet)"
         print(f"  [{lane['index'] + 1}] {lane['run']['name']}: {desc}")
+    sys.stdout.flush()
 
 
 def _signal_lane(lane, sig):
@@ -364,46 +497,67 @@ def _signal_lane(lane, sig):
         pass
 
 
+# ---------------------------------------------------------------------------
+# Signals
+# ---------------------------------------------------------------------------
+
 _interrupt_count = 0
 
 
-def main(argv=None):
+def _handle_signal(sig, frame):
+    """1st: drain (in-flight runs continue, nothing new launches; an inbox
+    daemon exits after the current queue). 2nd: abort in-flight runs
+    gracefully (SIGINT -> train_ppo finalizes run.json). 3rd: force-kill.
+    The handler only counts + prints; all process actions live in the loop."""
     global _interrupt_count
-    _interrupt_count = 0
-    args = parse_args(argv)
-
-    if args.resume:
-        state = load_state(args.resume)
-        queue_dir = Path(args.resume).parent
-        runs = load_queue(state["queue_file"])
-        completed = state.get("completed", [])
-        parallel = args.parallel or state.get("parallel") or 1
-        succeeded_before = sum(1 for e in completed if e["status"] == "success")
-        print(f"Resuming queue from {args.resume} "
-              f"({succeeded_before}/{len(runs)} succeeded)")
+    _interrupt_count += 1
+    if _interrupt_count == 1:
+        print("\nInterrupted -- draining: no new runs will launch; "
+              "in-flight runs continue. Ctrl+C again to abort them.", flush=True)
+    elif _interrupt_count == 2:
+        print("\nAborting in-flight runs gracefully. Ctrl+C again to force kill.",
+              flush=True)
     else:
-        if not args.queue_file:
-            print("Error: queue_file is required (or use --resume)")
-            sys.exit(1)
-        runs = load_queue(args.queue_file)
-        parallel = args.parallel or 1
-        timestamp = time.strftime("%Y%m%d_%H%M%S")
-        queue_dir = Path(f"runs/queue__{timestamp}")
-        queue_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(args.queue_file, queue_dir / "queue.yaml")
-        state = {
-            "queue_file": args.queue_file,
-            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "completed": [],
-        }
-        completed = []
-    state["parallel"] = parallel
+        print("\nForce killing in-flight runs.", flush=True)
 
-    if parallel < 1:
-        print(f"Error: --parallel must be >= 1 (got {parallel})")
-        sys.exit(1)
 
+def install_signal_handlers():
+    return {sig: signal.signal(sig, _handle_signal)
+            for sig in (signal.SIGINT, signal.SIGTERM)}
+
+
+def restore_signal_handlers(prev):
+    for sig, handler in prev.items():
+        signal.signal(sig, handler)
+
+
+# ---------------------------------------------------------------------------
+# One queue
+# ---------------------------------------------------------------------------
+
+def print_dry_run(runs, done, resume_ckpts):
+    total_runs = len(runs)
+    for i, run in enumerate(runs):
+        if i in done:
+            status = "DONE"
+        elif resume_ckpts.get(i):
+            status = "RESUME"
+        elif i in resume_ckpts:
+            status = "RETRY"
+        else:
+            status = "PENDING"
+        print(f"[{i + 1}/{total_runs}] {run['name']} ({status})")
+        print(f"  {' '.join(build_cmd(run, resume_ckpts.get(i)))}")
+
+
+def run_queue(runs, queue_dir, state, args, *, lane_logs):
+    """Execute one queue to completion (or interrupt); returns the results list.
+
+    `state` is the queue_state.yaml dict (fresh or loaded by --resume); it is
+    saved at launch, after every lane change, and on exit."""
+    parallel = state["parallel"]
     state_path = queue_dir / "queue_state.yaml"
+    completed = state.get("completed", [])
     total_runs = len(runs)
     # Only successful entries are done. Failed/aborted entries go back into
     # pending: relaunched with --resume from their run's latest.pt when one
@@ -422,42 +576,22 @@ def main(argv=None):
 
     lane_desc = f", {parallel} parallel lanes" if parallel > 1 else ""
     print(f"\n=== Training Queue: {total_runs} runs{lane_desc} ===")
-    if parallel > 1 and not args.dry_run:
+    if lane_logs and not args.dry_run:
         print(f"  Lane output: {queue_dir}/logs/ (follow live: tail -f {queue_dir}/logs/*.log)")
-        if args.status_interval > 0:
+        if parallel > 1 and args.status_interval > 0:
             print(f"  Progress lines every {args.status_interval:.0f}s (--status-interval)")
-    print()
+    print(flush=True)
 
     if args.dry_run:
-        for i, run in enumerate(runs):
-            if i in done:
-                status = "DONE"
-            elif resume_ckpts.get(i):
-                status = "RESUME"
-            elif i in resume_ckpts:
-                status = "RETRY"
-            else:
-                status = "PENDING"
-            print(f"[{i + 1}/{total_runs}] {run['name']} ({status})")
-            print(f"  {' '.join(build_cmd(run, resume_ckpts.get(i)))}")
-        return
+        print_dry_run(runs, done, resume_ckpts)
+        return list(completed)
 
-    # Signal handling: 1st Ctrl+C drains (in-flight runs continue), 2nd aborts
-    # them gracefully (SIGINT -> train_ppo finalizes run.json), 3rd force-kills.
-    # The handler only counts + prints; all process actions live in the loop.
-    def handle_signal(sig, frame):
-        global _interrupt_count
-        _interrupt_count += 1
-        if _interrupt_count == 1:
-            print("\nInterrupted -- draining: no new runs will launch; "
-                  "in-flight runs continue. Ctrl+C again to abort them.")
-        elif _interrupt_count == 2:
-            print("\nAborting in-flight runs gracefully. Ctrl+C again to force kill.")
-        else:
-            print("\nForce killing in-flight runs.")
-
-    prev_handlers = {sig: signal.signal(sig, handle_signal)
-                     for sig in (signal.SIGINT, signal.SIGTERM)}
+    state["status"] = "running"
+    state["pid"] = os.getpid()
+    state["hostname"] = socket.gethostname()
+    state["lanes"] = []
+    state.pop("ended_at", None)
+    save_state(state_path, state)
 
     queue_start = time.time()
     results = list(completed)  # carry forward completed results
@@ -470,71 +604,81 @@ def main(argv=None):
         state["completed"] = results
         save_state(state_path, state)
 
+    def sync_lanes():
+        state["lanes"] = [lane_state_entry(l) for l in sorted(lanes, key=lambda l: l["index"])]
+        save_state(state_path, state)
+
     lanes = []
     last_launch = float("-inf")
     last_status = time.monotonic()
     signaled_stage = 0
 
-    try:
-        while lanes or (pending and _interrupt_count == 0):
-            # Reap finished lanes
-            for lane in list(lanes):
-                rc = lane["proc"].poll()
-                if rc is None:
-                    continue
-                record_result(complete_lane(lane, rc, queue_dir, parallel))
-                lanes.remove(lane)
+    while lanes or (pending and _interrupt_count == 0):
+        # Reap finished lanes
+        for lane in list(lanes):
+            rc = lane["proc"].poll()
+            if rc is None:
+                continue
+            lanes.remove(lane)
+            record_result(complete_lane(lane, rc, queue_dir, parallel))
+            sync_lanes()
 
-            # Interrupt escalation (act once per stage)
-            if _interrupt_count >= 2 and signaled_stage < 2:
-                for lane in lanes:
-                    _signal_lane(lane, signal.SIGINT)
-                signaled_stage = 2
-            if _interrupt_count >= 3 and signaled_stage < 3:
-                for lane in lanes:
-                    _signal_lane(lane, signal.SIGKILL)
-                signaled_stage = 3
+        # Interrupt escalation (act once per stage)
+        if _interrupt_count >= 2 and signaled_stage < 2:
+            for lane in lanes:
+                _signal_lane(lane, signal.SIGINT)
+            signaled_stage = 2
+        if _interrupt_count >= 3 and signaled_stage < 3:
+            for lane in lanes:
+                _signal_lane(lane, signal.SIGKILL)
+            signaled_stage = 3
 
-            # Launch next pending run (one per tick, enforcing the stagger)
-            if (pending and _interrupt_count == 0 and len(lanes) < parallel
-                    and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
-                i = pending.pop(0)
-                try:
-                    lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
-                                            parallel, resume_ckpts.get(i)))
-                    last_launch = time.monotonic()
-                except Exception as e:
-                    print(f"  Error launching {runs[i]['name']}: {e}")
-                    record_result({
-                        "index": i,
-                        "name": runs[i]["name"],
-                        "config": runs[i]["config"],
-                        "status": "failed",
-                        "exit_code": -1,
-                        "duration_seconds": 0.0,
-                        # keep the old run_dir so a later --resume can still
-                        # find this run's checkpoint
-                        "run_dir": by_index.get(i, {}).get("run_dir"),
-                        "stats": None,
-                    })
+        # Launch next pending run (one per tick, enforcing the stagger)
+        if (pending and _interrupt_count == 0 and len(lanes) < parallel
+                and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
+            i = pending.pop(0)
+            try:
+                lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
+                                        lane_logs, resume_ckpts.get(i)))
+                last_launch = time.monotonic()
+                sync_lanes()
+            except Exception as e:
+                print(f"  Error launching {runs[i]['name']}: {e}")
+                record_result({
+                    "index": i,
+                    "name": runs[i]["name"],
+                    "config": runs[i]["config"],
+                    "status": "failed",
+                    "exit_code": -1,
+                    "duration_seconds": 0.0,
+                    # keep the old run_dir so a later --resume can still
+                    # find this run's checkpoint
+                    "run_dir": by_index.get(i, {}).get("run_dir"),
+                    "stats": None,
+                })
 
-            # Periodic per-lane progress (K>1 only; K=1 inherits child stdio)
-            if (parallel > 1 and lanes and args.status_interval > 0
-                    and time.monotonic() - last_status >= args.status_interval):
-                print_lane_status(lanes)
-                last_status = time.monotonic()
+        # Periodic per-lane progress (K>1 only; K=1 inherits child stdio)
+        if (parallel > 1 and lanes and args.status_interval > 0
+                and time.monotonic() - last_status >= args.status_interval):
+            print_lane_status(lanes)
+            last_status = time.monotonic()
 
-            if lanes or (pending and _interrupt_count == 0):
-                time.sleep(POLL_SECONDS)
-    finally:
-        for sig, handler in prev_handlers.items():
-            signal.signal(sig, handler)
+        if lanes or (pending and _interrupt_count == 0):
+            time.sleep(POLL_SECONDS)
 
     if pending and _interrupt_count > 0:
         print(f"\nStopping queue ({len(pending)} run(s) skipped after interrupt).")
 
-    # Summary
-    total_time = time.time() - queue_start
+    state["status"] = "finished"
+    state["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    state["lanes"] = []
+    save_state(state_path, state)
+
+    print_summary(results, total_runs, time.time() - queue_start, state_path)
+    return results
+
+
+def print_summary(results, total_runs, total_time, state_path):
     results.sort(key=lambda r: r.get("index", 0))  # completion order -> queue order
     succeeded = sum(1 for r in results if r["status"] == "success")
     failed = sum(1 for r in results if r["status"] == "failed")
@@ -584,8 +728,217 @@ def main(argv=None):
         parts.append(f"{skipped} skipped")
     print(f"  {', '.join(parts)}")
     print(f"  Total wall time: {fmt_time(total_time)}")
-    print(f"  State: {state_path}")
+    print(f"  State: {state_path}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Detach
+# ---------------------------------------------------------------------------
+
+def _tail(path, n=20):
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(lines[-n:])
+
+
+def detach(args, argv):
+    """Re-launch this script in its own session with output to a log file.
+
+    Prints where to find the queue (dir, pid, log) and the status/stop
+    commands, waits DETACH_CONFIRM_SECONDS to catch an immediate failure
+    (bad config, missing file), then returns 0 — the queue keeps running."""
+    child_argv = [a for a in argv if a != "--detach"]
+    if args.inbox:
+        inbox = Path(args.inbox)
+        inbox.mkdir(parents=True, exist_ok=True)
+        log_path = inbox / "daemon.log"
+        what = f"inbox daemon on {inbox}"
+    elif args.resume:
+        queue_dir = Path(args.resume).parent
+        log_path = queue_dir / "queue.log"
+        what = f"queue {queue_dir} (resume)"
+    else:
+        runs = load_inputs(args.files)
+        queue_dir = new_queue_dir()
+        queue_file = write_queue_file(queue_dir, runs)
+        child_argv = [a for a in child_argv if a not in args.files]
+        child_argv = [str(queue_file)] + child_argv + ["--queue-dir", str(queue_dir)]
+        log_path = queue_dir / "queue.log"
+        what = f"queue {queue_dir} ({len(runs)} runs)"
+
+    cmd = [sys.executable, str(Path(__file__).resolve()), *child_argv]
+    log_file = open(log_path, "a")
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log_file,
+                            stderr=log_file, start_new_session=True, close_fds=True)
+    log_file.close()
+
+    deadline = time.monotonic() + DETACH_CONFIRM_SECONDS
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            print(f"Detached {what} exited immediately (code {proc.returncode}). "
+                  f"Log tail ({log_path}):")
+            print(_tail(log_path))
+            return 1
+        time.sleep(0.1)
+
+    target = str(inbox) if args.inbox else str(queue_dir)
+    print(f"Detached {what}: pid {proc.pid}")
+    print(f"  log:    {log_path}")
+    print(f"  status: poetry run python experiments.py status")
+    print(f"  wait:   poetry run python experiments.py wait {target}")
+    print(f"  stop:   poetry run python experiments.py stop {target}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Inbox daemon
+# ---------------------------------------------------------------------------
+
+def _daemon_state_path(inbox):
+    return Path(inbox) / run_records.DAEMON_STATE_NAME
+
+
+def inbox_loop(args):
+    """Process queue/config YAMLs dropped into the inbox, in filename order."""
+    inbox = Path(args.inbox)
+    for sub in ("active", "done", "failed"):
+        (inbox / sub).mkdir(parents=True, exist_ok=True)
+    parallel = args.parallel or 1
+    if parallel < 1:
+        print(f"Error: --parallel must be >= 1 (got {parallel})")
+        return 1
+
+    daemon = {
+        "pid": os.getpid(),
+        "hostname": socket.gethostname(),
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "parallel": parallel,
+        "status": "running",
+        "current": None,
+        "processed": [],
+    }
+    daemon_path = _daemon_state_path(inbox)
+    save_state(daemon_path, daemon)
+    print(f"=== Inbox daemon: {inbox} ({parallel} lane(s), pid {os.getpid()}) ===")
+    print(f"  Drop queue YAMLs or training configs into {inbox}/ — processed in "
+          f"filename order; results in {inbox}/done/ and {inbox}/failed/.", flush=True)
+
+    idle_announced = False
+    try:
+        while _interrupt_count == 0:
+            files = run_records.inbox_pending(inbox)
+            if not files:
+                if args.inbox_once:
+                    print("Inbox empty — exiting (--inbox-once).")
+                    break
+                if not idle_announced:
+                    print(f"  [{time.strftime('%H:%M:%S')}] inbox empty — waiting", flush=True)
+                    idle_announced = True
+                time.sleep(args.inbox_poll)
+                continue
+            idle_announced = False
+
+            src = files[0]
+            active = inbox / "active" / src.name
+            src.rename(active)
+            print(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] picked up {src.name}", flush=True)
+            try:
+                runs = load_inputs([str(active)])
+            except SystemExit:
+                dest = inbox / "failed" / f"{time.strftime('%Y%m%d_%H%M%S')}_{src.name}"
+                active.rename(dest)
+                print(f"  rejected -> {dest}", flush=True)
+                daemon["processed"].append({"file": src.name, "status": "rejected",
+                                            "moved_to": str(dest)})
+                save_state(daemon_path, daemon)
+                continue
+
+            queue_dir = new_queue_dir()
+            queue_file = write_queue_file(queue_dir, runs)
+            shutil.copy2(active, queue_dir / "inbox_source.yaml")
+            state = fresh_state(queue_file, parallel, inbox_file=src.name)
+            daemon["current"] = {"file": src.name, "queue_dir": str(queue_dir),
+                                 "started_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            save_state(daemon_path, daemon)
+
+            results = run_queue(runs, queue_dir, state, args, lane_logs=True)
+            ok = (len(results) == len(runs)
+                  and all(r["status"] == "success" for r in results))
+            bucket = "done" if ok else "failed"
+            dest = inbox / bucket / f"{queue_dir.name}_{src.name}"
+            active.rename(dest)
+            print(f"  {src.name} -> {bucket}/ ({queue_dir})", flush=True)
+            daemon["processed"].append({"file": src.name, "queue_dir": str(queue_dir),
+                                        "status": "success" if ok else "failed",
+                                        "moved_to": str(dest)})
+            daemon["current"] = None
+            save_state(daemon_path, daemon)
+    finally:
+        daemon["status"] = "finished"
+        daemon["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        daemon["current"] = None
+        save_state(daemon_path, daemon)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main(argv=None):
+    global _interrupt_count
+    _interrupt_count = 0
+    argv = sys.argv[1:] if argv is None else list(argv)
+    args = parse_args(argv)
+
+    if args.detach:
+        return detach(args, argv)
+
+    if args.inbox:
+        prev = install_signal_handlers()
+        try:
+            return inbox_loop(args)
+        finally:
+            restore_signal_handlers(prev)
+
+    detached = args.queue_dir is not None
+    if args.resume:
+        state = load_state(args.resume)
+        queue_dir = Path(args.resume).parent
+        runs = load_queue(state["queue_file"])
+        completed = state.get("completed", [])
+        parallel = args.parallel or state.get("parallel") or 1
+        state["parallel"] = parallel
+        succeeded_before = sum(1 for e in completed if e["status"] == "success")
+        print(f"Resuming queue from {args.resume} "
+              f"({succeeded_before}/{len(runs)} succeeded)")
+    else:
+        if not args.files:
+            print("Error: queue/config files are required (or use --resume / --inbox)")
+            sys.exit(1)
+        runs = load_inputs(args.files)
+        parallel = args.parallel or 1
+        if detached:
+            queue_dir = Path(args.queue_dir)
+            queue_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            queue_dir = new_queue_dir()
+        queue_file = write_queue_file(queue_dir, runs)
+        state = fresh_state(queue_file, parallel)
+
+    if parallel < 1:
+        print(f"Error: --parallel must be >= 1 (got {parallel})")
+        sys.exit(1)
+
+    prev = install_signal_handlers()
+    try:
+        run_queue(runs, queue_dir, state, args, lane_logs=(parallel > 1 or detached))
+    finally:
+        restore_signal_handlers(prev)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

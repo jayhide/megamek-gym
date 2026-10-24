@@ -40,6 +40,53 @@ poetry run python eval.py --checkpoint path/to/checkpoint.pt --deterministic  # 
 poetry run python eval.py --random --num-episodes 10
 ```
 
+## Launching and monitoring runs (detached)
+
+The workflow for starting training without holding a terminal, checking on it, and stopping it. Everything goes through `train_queue.py` (one run is a one-entry queue), and every state lives on disk (`run.json`, `queue_state.yaml`), so any shell — or Claude from the Bash tool — can see it.
+
+```bash
+# Launch in the background: configs and/or queue YAMLs, mixed freely
+poetry run python train_queue.py configs/a.yaml configs/b.yaml --parallel 2 --detach
+poetry run python train_queue.py configs/queue_x.yaml --parallel 2 --detach
+#   -> prints the queue dir (runs/queue__<ts>/), pid, log (queue.log) and the status/wait/stop commands;
+#      exits non-zero with the log tail if the queue dies within 3 s (bad config, missing file)
+
+# What is running now
+poetry run python experiments.py status            # machine load, live queues + lanes, running runs
+poetry run python experiments.py status --json     # same, machine-readable
+#   per running run: update N/M, %, ETA, SPS, games, rolling win%, heartbeat age (STALLED? when the
+#   heartbeat is older than max(10 min, 3x the run's own update interval)), lane log path
+#   plus runs that finished in the last 6 h (--recent H)
+
+# Block until finished (for a background shell / notify-on-finish)
+poetry run python experiments.py wait                          # everything currently running
+poetry run python experiments.py wait runs/queue__<ts>         # one queue
+poetry run python experiments.py wait <run> --timeout 7200 --report 600   # progress line every 10 min
+#   exit 0 = all completed/succeeded, 1 = something aborted/crashed/failed, 2 = timeout
+
+# Stop
+poetry run python experiments.py stop <run>                    # SIGINT -> envs closed, run.json 'aborted'
+poetry run python experiments.py stop runs/queue__<ts>         # abort in-flight lanes gracefully (2x SIGINT)
+poetry run python experiments.py stop runs/queue__<ts> --drain # let in-flight runs finish, launch nothing new
+poetry run python experiments.py stop <target> --force         # SIGKILL / force-kill lanes
+```
+
+**How it works.** `train_ppo.py` writes a heartbeat into `runs/<run>/run.json` after *every* PPO update (`progress.update/num_updates/pct/eta_seconds/sps/update_seconds/last_update_at` and the live game tallies), not only at checkpoints, so `status` needs no log parsing. The queue runner records its own pid, host and the in-flight lanes (name, pid, log file) in `queue_state.yaml`, sets `status: finished` on exit, and passes each lane's log path to the trainer (`MEGAMEK_QUEUE_LOG` → `run.json` `queue.log_file`). `--detach` re-executes the runner in its own session with stdout/stderr in `runs/queue__<ts>/queue.log`; per-lane logs are always written when detached (`logs/NN_<name>.log`). A detached queue survives the launching shell; stopping it is `experiments.py stop`, not Ctrl+C.
+
+**Inbox daemon** (the "queue that never drains" from [remote-compute.md](remote-compute.md)):
+
+```bash
+poetry run python train_queue.py --inbox --parallel 4 --detach      # runs/queue_inbox by default
+cp configs/queue_next.yaml runs/queue_inbox/20-next.yaml            # enqueue (filename order = priority)
+cp configs/one_run.yaml   runs/queue_inbox/10-urgent.yaml           # a plain config works too
+rm runs/queue_inbox/20-next.yaml                                    # cancel before it starts
+poetry run python experiments.py status                             # shows daemon, pending files, current queue
+poetry run python experiments.py stop inbox --drain                 # exit after the current queue
+poetry run python experiments.py stop inbox                         # abort the current queue and exit
+```
+
+Each inbox file becomes its own `runs/queue__<ts>/` (with `inbox_source.yaml` and `queue_state.yaml`), then moves to `<inbox>/done/` or `<inbox>/failed/` prefixed with the queue dir name; files that do not parse go to `failed/` with a timestamp. `<inbox>/daemon.yaml` holds the daemon's pid, the current job and the processed list; `daemon.log` its output. `--inbox-once` processes what is there and exits (for cron-style use). Not yet supported as inbox job types: `eval.py` and `search_oracle.py` runs (launch those by hand or via `wait` + a follow-up command).
+
 ## Behavior cloning from the search oracle
 
 The search oracle (`search_oracle.py`, `docs/benchmarking.md`) labels each decision of a live game with rollout-scored candidate hexes. `train_bc.py` clones the oracle's chosen hex into the spatial agent's destination head — the diagnostic that splits "PPO cannot learn it" from "the observation cannot express it" ([2026-09-05-behavior-clone-oracle.md](experiments/2026-09-05-behavior-clone-oracle.md)), and the direct route to the measured headroom.
@@ -109,6 +156,9 @@ poetry run python experiments.py compare 'cnn-1v2*' --tb   # add tb_summary's Te
 poetry run python experiments.py md --last 3 --eval     # paste-ready markdown table for the experiment log
 poetry run python experiments.py note <run> "diverged after 2M steps"
 poetry run python experiments.py tag <run> +good --rm stale
+poetry run python experiments.py status                 # live queues/lanes/runs with pct, ETA, stall flag
+poetry run python experiments.py stop <run|queue_dir|inbox> [--drain|--force]
+poetry run python experiments.py wait [targets...] [--timeout S] [--report S]
 ```
 
 Run names/globs/prefixes all resolve (`cnn-1v2-firing`, `'cnn-1v2*'`, a full `runs/...` path).
@@ -178,12 +228,20 @@ poetry run python train_queue.py sweep.yaml
 # Parallel lanes: up to 2 runs execute concurrently
 poetry run python train_queue.py sweep.yaml --parallel 2
 
+# Plain training configs (one run each) and queue files can be mixed
+poetry run python train_queue.py configs/a.yaml configs/b.yaml sweep.yaml --parallel 2
+
+# Background + monitoring: see "Launching and monitoring runs (detached)" above
+poetry run python train_queue.py sweep.yaml --parallel 2 --detach
+
 # Preview commands without running
 poetry run python train_queue.py sweep.yaml --dry-run
 
 # Resume an interrupted queue
 poetry run python train_queue.py --resume runs/queue__*/queue_state.yaml
 ```
+
+The resolved run list is always written to `runs/queue__<ts>/queue.yaml` (that copy is what `--resume` reads), so a queue assembled from loose configs resumes like any other.
 
 **Parallel lanes (`--parallel K`):** keeps up to K training subprocesses alive, launching the next queued run whenever a lane frees up. One training run only occupies a fraction of the machine (see Throughput Calibration above), so 2-3 lanes scale *sweep* throughput near-linearly — individual runs don't get faster. `--parallel` is a machine-specific knob and deliberately CLI-only (not a config or queue-YAML field); the chosen K is stored in `queue_state.yaml` and reused on `--resume` unless `--parallel` is passed again. With K>1 each run's output is redirected to `runs/queue__*/logs/{index}_{name}.log` (recorded as `log_file` in the state entry) and the queue console shows lifecycle lines plus a per-lane progress heartbeat every 30s (`--status-interval N` to change, `0` to disable) — the latest `[update N/M | % | ETA] SPS=X` line tailed from each lane's log. For full detail on a lane, `tail -f` its log (the queue prints the exact command at launch). Watch the `sys/` telemetry (RAM especially) when choosing K. Java-backend configs in a parallel queue must have pairwise disjoint port ranges `[rl_port, rl_port + num_envs)` — the queue validates this at launch and refuses overlaps rather than injecting port overrides (config YAML stays the source of truth); sim-backend configs need nothing.
 
@@ -201,4 +259,4 @@ runs:
 
 **Interrupt handling (three-stage):** Training subprocesses run in their own sessions, so Ctrl+C reaches only the queue. First Ctrl+C drains: no new runs launch, in-flight runs continue to completion. Second Ctrl+C aborts in-flight runs gracefully (SIGINT — `train_ppo.py` finalizes `run.json` as `aborted`). Third Ctrl+C force-kills them.
 
-**State persistence & resume:** Progress is saved atomically to `runs/queue__{timestamp}/queue_state.yaml` after each run completes. `--resume` picks up where an interrupted queue left off — index-based (out-of-order completions from parallel lanes resume correctly): successful entries are never rerun, never-started entries launch fresh, and failed/aborted entries are retried. A retried run whose run dir has a `checkpoints/latest.pt` (written periodically and on graceful abort) is relaunched with `train_ppo.py --resume` so training continues from that checkpoint in the original run dir (the state entry records `resumed_from`); one without a checkpoint restarts from scratch. The retried outcome replaces the old failed entry in `queue_state.yaml`. `--dry-run` on a resume labels each entry DONE / RESUME / RETRY / PENDING.
+**State persistence & resume:** `runs/queue__{timestamp}/queue_state.yaml` is written at launch (runner `pid`, `hostname`, `parallel`, `status: running`), after every lane change (`lanes`: in-flight name/pid/log, `completed`: finished entries) and on exit (`status: finished`, `ended_at`); `experiments.py status/stop/wait` read it. `--resume` picks up where an interrupted queue left off — index-based (out-of-order completions from parallel lanes resume correctly): successful entries are never rerun, never-started entries launch fresh, and failed/aborted entries are retried. A retried run whose run dir has a `checkpoints/latest.pt` (written periodically and on graceful abort) is relaunched with `train_ppo.py --resume` so training continues from that checkpoint in the original run dir (the state entry records `resumed_from`); one without a checkpoint restarts from scratch. The retried outcome replaces the old failed entry in `queue_state.yaml`. `--dry-run` on a resume labels each entry DONE / RESUME / RETRY / PENDING.

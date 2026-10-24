@@ -720,6 +720,29 @@ if __name__ == "__main__":
             updates_done = update - start_update + 1
             eta_seconds = elapsed / updates_done * (num_updates - update)
             pct = 100.0 * update / num_updates
+            # Heartbeat: live progress + tallies into run.json every update so
+            # `experiments.py status` can report pct / ETA / stalls without
+            # parsing logs. Checkpoint metadata is added at save time below.
+            run_records.update_record(
+                f"runs/{run_name}",
+                progress=run_records.live_progress(
+                    global_step=global_step, update=update, num_updates=num_updates,
+                    start_update=start_update, elapsed=elapsed, sps=sps,
+                    update_seconds=rollout_s + train_s),
+                metrics={
+                    "total_games": total_games,
+                    "total_wins": total_wins,
+                    "total_losses": total_losses,
+                    "total_draws": total_draws,
+                    "total_crashes": total_crashes,
+                    "total_early_terms": total_early_terms,
+                    "win_rate": round(total_wins / total_games * 100, 1) if total_games else None,
+                    "rolling_win_pct": (round(sum(rolling_outcomes) / len(rolling_outcomes) * 100, 1)
+                                        if len(rolling_outcomes) >= 10 else None),
+                    "sps": sps,
+                    "elapsed_seconds": round(elapsed, 1),
+                },
+            )
             print(
                 f"[update {update}/{num_updates} | {pct:.1f}% | ETA {fmt_time(eta_seconds)}]"
                 f" SPS={sps}"

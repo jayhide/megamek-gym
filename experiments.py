@@ -14,12 +14,18 @@ Usage:
     poetry run python experiments.py note <run> "promising; rerun with lower LR"
     poetry run python experiments.py tag <run> +good --rm stale
     poetry run python experiments.py backfill --dry-run     # one-time: record pre-tracking runs
+    poetry run python experiments.py status                 # what is running now: pct / ETA / stalls
+    poetry run python experiments.py stop <run|queue_dir>   # graceful abort (SIGINT); --force kills
+    poetry run python experiments.py wait [targets...]      # block until the runs/queues finish
 """
 
 import argparse
 import json
+import os
+import signal
 import sys
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -29,7 +35,8 @@ from megamek_gym.run_records import IMPORTANT_CONFIG_KEYS, config_diff
 
 RUNS_ROOT = "runs"
 
-COMMANDS = ("list", "show", "compare", "md", "note", "tag", "backfill")
+COMMANDS = ("list", "show", "compare", "md", "note", "tag", "backfill",
+            "status", "stop", "wait")
 
 
 # ---------------------------------------------------------------------------
@@ -641,6 +648,336 @@ def cmd_backfill(args):
 
 
 # ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+
+def fmt_age(seconds):
+    if seconds is None:
+        return "—"
+    if seconds < 90:
+        return f"{int(seconds)}s ago"
+    if seconds < 5400:
+        return f"{int(seconds // 60)}m ago"
+    return f"{seconds / 3600:.1f}h ago"
+
+
+def machine_summary():
+    """Load, RAM headroom and thread count — the lane-budget inputs."""
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        load1 = os.getloadavg()[0]
+        return {
+            "threads": os.cpu_count() or 0,
+            "load1": round(load1, 1),
+            "ram_total_gb": round(vm.total / 2**30, 1),
+            "ram_available_gb": round(vm.available / 2**30, 1),
+        }
+    except Exception:
+        return None
+
+
+def running_records(runs_root=RUNS_ROOT):
+    return sorted((r for r in load_all_records(runs_root)
+                   if effective_status(r) == "running"),
+                  key=record_sort_key)
+
+
+def recent_records(runs_root=RUNS_ROOT, hours=6.0):
+    """Runs that ended within the last `hours` (final statuses only)."""
+    cutoff = datetime.now().astimezone() - timedelta(hours=hours)
+    out = []
+    for r in load_all_records(runs_root):
+        if effective_status(r) in (None, "running", "untracked"):
+            continue
+        ended = r.get("ended_at") or r.get("updated_at")
+        if not ended:
+            continue
+        try:
+            if datetime.fromisoformat(ended) >= cutoff:
+                out.append(r)
+        except ValueError:
+            continue
+    return sorted(out, key=lambda r: r.get("ended_at") or "", reverse=True)
+
+
+def run_status_row(record):
+    p = record.get("progress") or {}
+    m = record.get("metrics") or {}
+    q = record.get("queue") or {}
+    stalled = run_records.is_stalled(record)
+    update = p.get("update")
+    num_updates = p.get("num_updates")
+    upd = f"{update}/{num_updates}" if update and num_updates else (f"{update}" if update else "—")
+    return {
+        "run": record["run_name"],
+        "update": upd,
+        "pct": fmt_pct(p.get("pct")),
+        "eta": fmt_hms(p.get("eta_seconds")),
+        "sps": m.get("sps") or p.get("sps") or "—",
+        "games": fmt_int(m.get("total_games")),
+        "roll50": fmt_pct(m.get("rolling_win_pct")),
+        "heartbeat": fmt_age(run_records.heartbeat_age_seconds(record))
+                     + (" STALLED?" if stalled else ""),
+        "log": q.get("log_file") or "—",
+        "stalled": stalled,
+    }
+
+
+def status_snapshot(runs_root=RUNS_ROOT, recent_hours=6.0, inbox=None):
+    inbox = inbox or run_records.DEFAULT_INBOX
+    return {
+        "machine": machine_summary(),
+        "daemon": run_records.load_daemon_state(inbox),
+        "queues": run_records.iter_live_queues(runs_root),
+        "running": running_records(runs_root),
+        "recent": recent_records(runs_root, recent_hours),
+    }
+
+
+def cmd_status(args):
+    snap = status_snapshot(args.runs_root, args.recent, args.inbox)
+    if args.json:
+        out = {
+            "machine": snap["machine"],
+            "daemon": snap["daemon"],
+            "queues": snap["queues"],
+            "running": [{**run_status_row(r), "run_dir": r["run_dir"],
+                         "progress": r.get("progress"), "metrics": r.get("metrics")}
+                        for r in snap["running"]],
+            "recent": [{"run": r["run_name"], "status": effective_status(r),
+                        "ended_at": r.get("ended_at"), "metrics": r.get("metrics")}
+                       for r in snap["recent"]],
+        }
+        print(json.dumps(out, indent=2, default=str))
+        return 0
+
+    mach = snap["machine"]
+    if mach:
+        print(f"Machine: {mach['threads']} threads, load {mach['load1']}, "
+              f"RAM {mach['ram_available_gb']}/{mach['ram_total_gb']} GB available")
+
+    daemon = snap["daemon"]
+    if daemon:
+        alive = run_records.queue_is_live(daemon)
+        cur = daemon.get("current") or {}
+        state = ("live" if alive else f"not running ({daemon.get('status', 'dead')})")
+        print(f"Inbox daemon: {daemon['inbox']} — {state}, pid {daemon.get('pid')}, "
+              f"{daemon.get('parallel')} lane(s); "
+              f"{len(daemon['pending'])} pending"
+              + (f", current {cur.get('queue_dir')} ({cur.get('file')})" if cur else ""))
+        for name in daemon["pending"]:
+            print(f"    pending: {name}")
+
+    queues = snap["queues"]
+    if queues:
+        print(f"Live queues ({len(queues)}):")
+        for q in queues:
+            completed = q.get("completed") or []
+            total = None
+            try:
+                with open(q["queue_file"]) as f:
+                    total = len((yaml.safe_load(f) or {}).get("runs") or [])
+            except Exception:
+                pass
+            ok = sum(1 for e in completed if e.get("status") == "success")
+            failed = sum(1 for e in completed if e.get("status") != "success")
+            lanes = q.get("lanes") or []
+            print(f"  {q['queue_dir']}: {ok}/{total if total is not None else '?'} done"
+                  + (f", {failed} failed" if failed else "")
+                  + f", {len(lanes)} lane(s) running, pid {q.get('pid')}, "
+                  f"{q.get('parallel')} parallel"
+                  + (f", log {q['queue_dir']}/queue.log"
+                     if Path(q["queue_dir"], "queue.log").exists() else ""))
+            for lane in lanes:
+                print(f"    lane {lane.get('index')}: {lane.get('name')} (pid {lane.get('pid')}"
+                      + (f", log {lane['log_file']}" if lane.get("log_file") else "") + ")")
+
+    running = snap["running"]
+    if running:
+        print(f"Running ({len(running)}):")
+        rows = [run_status_row(r) for r in running]
+        print_table(["RUN", "UPDATE", "PCT", "ETA", "SPS", "GAMES", "ROLL50", "HEARTBEAT", "LOG"],
+                    [[r["run"], r["update"], r["pct"], r["eta"], r["sps"], r["games"],
+                      r["roll50"], r["heartbeat"], r["log"]] for r in rows])
+    elif not queues:
+        print("Nothing running.")
+
+    recent = snap["recent"]
+    if recent:
+        print(f"Finished in the last {args.recent:g}h ({len(recent)}):")
+        rows = []
+        for r in recent:
+            m = r.get("metrics") or {}
+            rows.append([r["run_name"], effective_status(r), fmt_pct(m.get("win_rate")),
+                         fmt_pct(m.get("rolling_win_pct")), fmt_hms(m.get("elapsed_seconds")),
+                         (r.get("ended_at") or "—")[:19]])
+        print_table(["RUN", "STATUS", "WIN%", "ROLL50", "DUR", "ENDED"], rows)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# stop
+# ---------------------------------------------------------------------------
+
+def _send(pid, sig, label):
+    try:
+        os.kill(pid, sig)
+        print(f"sent {sig.name} to {label} (pid {pid})")
+        return True
+    except ProcessLookupError:
+        print(f"{label}: pid {pid} is not running")
+        return False
+    except PermissionError:
+        print(f"{label}: no permission to signal pid {pid}", file=sys.stderr)
+        return False
+
+
+def resolve_stop_target(target, runs_root=RUNS_ROOT, inbox=None):
+    """('daemon', state) | ('queue', state) | ('run', record) | (None, None)."""
+    inbox = inbox or run_records.DEFAULT_INBOX
+    if target in ("inbox", "daemon"):
+        return ("daemon", run_records.load_daemon_state(inbox))
+    p = Path(target)
+    if p.is_dir() and (p / run_records.DAEMON_STATE_NAME).exists():
+        return ("daemon", run_records.load_daemon_state(p))
+    for cand in (p, Path(runs_root) / target):
+        if cand.is_dir() and cand.name.startswith("queue__"):
+            return ("queue", run_records.load_queue_state(cand))
+    dirs = resolve_runs([target], runs_root)
+    if len(dirs) == 1:
+        return ("run", run_records.load_record(dirs[0]))
+    if len(dirs) > 1:
+        print(f"ERROR: '{target}' matches {len(dirs)} runs; be specific", file=sys.stderr)
+    return (None, None)
+
+
+def cmd_stop(args):
+    kind, obj = resolve_stop_target(args.target, args.runs_root, args.inbox)
+    if kind is None or obj is None:
+        print(f"ERROR: nothing found for '{args.target}'", file=sys.stderr)
+        return 1
+
+    if kind == "run":
+        if effective_status(obj) != "running":
+            print(f"{obj['run_name']} is not running ({effective_status(obj)})")
+            return 1
+        sig = signal.SIGKILL if args.force else signal.SIGINT
+        ok = _send(obj["pid"], sig, obj["run_name"])
+        if ok and not args.force:
+            print("  train_ppo.py will close its envs and finalize run.json as 'aborted'; "
+                  "a queue owning this lane records it as failed and continues.")
+        return 0 if ok else 1
+
+    label = "inbox daemon" if kind == "daemon" else f"queue {obj.get('queue_dir')}"
+    if not run_records.queue_is_live(obj):
+        print(f"{label} is not running")
+        return 1
+    pid = obj["pid"]
+    # The runner's escalation: 1 SIGINT = drain, 2 = abort lanes gracefully,
+    # 3 = force-kill lanes. --drain stops at one; default sends two; --force three.
+    n = 1 if args.drain else (3 if args.force else 2)
+    for i in range(n):
+        if not _send(pid, signal.SIGINT, label):
+            return 1
+        if i < n - 1:
+            time.sleep(0.5)
+    if args.drain:
+        print("  draining: in-flight runs finish, nothing new launches"
+              + ("; the daemon exits after the current queue" if kind == "daemon" else ""))
+    elif args.force:
+        print("  in-flight runs force-killed; their run.json stays 'running' until "
+              "`experiments.py list --fix-status`")
+    else:
+        print("  in-flight runs get SIGINT and finalize as 'aborted'; "
+              "`train_queue.py --resume <queue_state.yaml>` continues them from latest.pt")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# wait
+# ---------------------------------------------------------------------------
+
+def _wait_targets_pending(targets, runs_root, inbox):
+    """Names of the given targets that are still running."""
+    pending = []
+    for target in targets:
+        kind, obj = resolve_stop_target(target, runs_root, inbox)
+        if obj is None:
+            continue
+        if kind == "run":
+            if effective_status(obj) == "running":
+                pending.append(obj["run_name"])
+        elif run_records.queue_is_live(obj):
+            # a live daemon with nothing to do is idle, not busy
+            if kind == "daemon" and not obj.get("current") and not obj.get("pending"):
+                continue
+            pending.append(target)
+    return pending
+
+
+def cmd_wait(args):
+    """Block until the targets (or everything) finish. Exit 0 if every awaited
+    run ended 'completed' (queues: all entries success), 1 otherwise, 2 on
+    timeout. Meant for background shells: notify-on-finish without polling."""
+    deadline = time.monotonic() + args.timeout if args.timeout else None
+    started = time.monotonic()
+    last_report = 0.0
+    while True:
+        if args.targets:
+            pending = _wait_targets_pending(args.targets, args.runs_root, args.inbox)
+        else:
+            pending = [r["run_name"] for r in running_records(args.runs_root)]
+            pending += [q["queue_dir"] for q in run_records.iter_live_queues(args.runs_root)]
+        if not pending:
+            break
+        if deadline is not None and time.monotonic() >= deadline:
+            print(f"timeout after {fmt_hms(time.monotonic() - started)}; still running: "
+                  + ", ".join(pending))
+            return 2
+        if args.report and time.monotonic() - last_report >= args.report:
+            rows = [run_status_row(r) for r in running_records(args.runs_root)]
+            for r in rows:
+                print(f"  [{datetime.now().strftime('%H:%M:%S')}] {r['run']}: "
+                      f"{r['update']} {r['pct']} ETA {r['eta']} roll50 {r['roll50']}"
+                      + (" STALLED?" if r["stalled"] else ""), flush=True)
+            last_report = time.monotonic()
+        time.sleep(args.poll)
+
+    print(f"done after {fmt_hms(time.monotonic() - started)}")
+    rc = 0
+    if args.targets:
+        for target in args.targets:
+            kind, obj = resolve_stop_target(target, args.runs_root, args.inbox)
+            if obj is None:
+                continue
+            if kind == "run":
+                st = effective_status(obj)
+                m = obj.get("metrics") or {}
+                print(f"  {obj['run_name']}: {st}, win {fmt_pct(m.get('win_rate'))}, "
+                      f"roll50 {fmt_pct(m.get('rolling_win_pct'))}")
+                rc |= int(st != "completed")
+            elif kind == "daemon":
+                processed = obj.get("processed") or []
+                ok = sum(1 for e in processed if e.get("status") == "success")
+                print(f"  {target}: inbox idle, {ok}/{len(processed)} job(s) succeeded")
+                rc |= int(ok != len(processed))
+            else:
+                completed = obj.get("completed") or []
+                ok = sum(1 for e in completed if e.get("status") == "success")
+                print(f"  {target}: {ok}/{len(completed)} succeeded")
+                rc |= int(ok != len(completed) or not completed)
+    else:
+        for r in recent_records(args.runs_root, hours=max(1.0, (time.monotonic() - started) / 3600 + 0.1)):
+            st = effective_status(r)
+            m = r.get("metrics") or {}
+            print(f"  {r['run_name']}: {st}, win {fmt_pct(m.get('win_rate'))}, "
+                  f"roll50 {fmt_pct(m.get('rolling_win_pct'))}")
+            rc |= int(st != "completed")
+    return rc
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -702,6 +1039,34 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true", help="Print without writing")
     p.add_argument("--force", action="store_true", help="Rewrite existing records")
     p.set_defaults(func=cmd_backfill)
+
+    p = sub.add_parser("status", parents=[common],
+                       help="What is running now: queues, lanes, pct/ETA, stalls")
+    p.add_argument("--recent", type=float, default=6.0, metavar="HOURS",
+                   help="Also list runs that finished within the last HOURS (default 6)")
+    p.add_argument("--inbox", default=None, help=argparse.SUPPRESS)
+    p.add_argument("--json", action="store_true", help="Machine-readable snapshot")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("stop", parents=[common],
+                       help="Stop a run (SIGINT -> 'aborted'), a queue dir, or the inbox daemon")
+    p.add_argument("target", help="Run name/prefix, runs/queue__* dir, or 'inbox'")
+    p.add_argument("--drain", action="store_true",
+                   help="Queue/daemon only: let in-flight runs finish, launch nothing new")
+    p.add_argument("--force", action="store_true", help="SIGKILL instead of graceful abort")
+    p.add_argument("--inbox", default=None, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_stop)
+
+    p = sub.add_parser("wait", parents=[common],
+                       help="Block until runs/queues finish (exit 0 ok, 1 failed, 2 timeout)")
+    p.add_argument("targets", nargs="*",
+                   help="Runs, queue dirs, or 'inbox'; none = everything currently running")
+    p.add_argument("--timeout", type=float, default=None, metavar="SECONDS")
+    p.add_argument("--poll", type=float, default=30.0, metavar="SECONDS")
+    p.add_argument("--report", type=float, default=0.0, metavar="SECONDS",
+                   help="Print a progress line per running run every SECONDS (0 = silent)")
+    p.add_argument("--inbox", default=None, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_wait)
 
     return parser
 

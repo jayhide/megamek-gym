@@ -150,6 +150,7 @@ docs/
 ├── training.md          # Training commands, hyperparameters, evaluation, queue, experiment tracking
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── benchmarking.md      # Performance/memory benchmarking commands
+├── remote-compute.md    # Renting CPU servers for more concurrent experiments: workload profile, requirements, cost estimate
 ├── self-play-plan.md    # Implementation plan for self-play training
 └── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
     ├── README.md        # Index table of experiments
@@ -162,10 +163,10 @@ perf_test.py             # Multi-env startup timing and diagnostics
 mem_benchmark.py         # Measure memory usage across N parallel environments
 mem_growth.py            # Track JVM memory growth over many games (single JVM)
 train_ppo.py             # CleanRL-style PPO training script
-train_queue.py           # Training queue runner, sequential or parallel lanes (overnight sweeps)
+train_queue.py           # Training queue runner: configs/queue YAMLs, parallel lanes, --detach (background), --inbox daemon
 tune_envs.py             # Calibrate num_envs for max throughput (short real training runs per candidate)
 tb_summary.py            # TensorBoard run analyzer (text summaries, diagnostics, comparison)
-experiments.py           # Experiment tracking CLI: list/show/compare/md/note/tag over runs/*/run.json
+experiments.py           # Experiment tracking CLI: list/show/compare/md/note/tag + status/stop/wait over runs/*/run.json
 eval.py                  # Evaluation script for trained checkpoints (persists results to runs/<run>/evals/)
 clean_saves.py           # Delete training artifacts (saves, run dirs, logs, heap dumps)
 analyze_full_moves.py    # Compare current (longest-only) vs full (Pareto frontier) legal moves
@@ -196,9 +197,9 @@ tests/
 ├── test_reply.py             # Princess-reply channels: config validation, channel layout, reply hex vs the live Princess move, encode_game parity, checkpoint load
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
-├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill)
+├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
-├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs
+├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox
 ├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state
@@ -274,6 +275,8 @@ Quick reference:
 poetry run python train_ppo.py --megamek-dir ../megamek
 poetry run python eval.py --checkpoint path/to/checkpoint.pt --num-episodes 10
 ```
+
+**Launching and monitoring (Claude-operable):** launch training detached through the queue runner, never as a bare foreground `train_ppo.py` (its stdout would be lost): `poetry run python train_queue.py <configs and/or queue YAMLs> --parallel K --detach` prints the queue dir, pid and log and returns. Check progress with `poetry run python experiments.py status` (live queues/lanes, per-run update N/M, %, ETA, SPS, rolling win%, heartbeat age with a `STALLED?` flag, finished-recently list); block on completion with `experiments.py wait [targets] --timeout S` (run it in a background shell to be notified; exit 0 ok / 1 failed / 2 timeout); abort with `experiments.py stop <run|queue_dir|inbox> [--drain|--force]`. `train_queue.py --inbox --parallel K --detach` runs a daemon that processes every YAML dropped into `runs/queue_inbox/` in filename order. The trainer writes a progress heartbeat to `runs/<run>/run.json` after every update, so all of this works from the records alone. Details: `docs/training.md` "Launching and monitoring runs (detached)".
 
 **Experiment tracking**: every run writes `runs/<run>/run.json` (status, git hashes, final metrics); `eval.py` persists results to `runs/<run>/evals/`. Query with `poetry run python experiments.py` (`list` / `show` / `compare --last 5` / `md`). Conclusions from experiments belong in the curated log `docs/experiments/` — see `docs/training.md` for the workflow.
 

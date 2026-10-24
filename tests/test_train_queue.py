@@ -390,3 +390,211 @@ def test_save_state_atomic_and_build_cmd(tmp_path):
                                  "runs/x/checkpoints/latest.pt") == [
         "poetry", "run", "python", "train_ppo.py", "--config", "configs/x.yaml",
         "--resume", "runs/x/checkpoints/latest.pt"]
+
+
+# ---------------------------------------------------------------------------
+# Config inputs, state bookkeeping, --detach, --queue-dir, --inbox
+# ---------------------------------------------------------------------------
+
+def test_config_files_as_inputs_and_mixed(queue_env):
+    tmp = queue_env
+    a = make_run(tmp, "cfg_a")
+    b = make_run(tmp, "cfg_b")
+    sweep = make_queue_yaml(tmp, [make_run(tmp, "from_queue")])
+    # a plain config (no `runs:` key) is a one-run queue entry named after its stem
+    train_queue.main([a["config"], sweep, b["config"]])
+
+    state, state_path = read_state(tmp)
+    assert [e["name"] for e in sorted(state["completed"], key=lambda e: e["index"])] \
+        == ["cfg_a", "from_queue", "cfg_b"]
+    # the resolved list is materialised next to the state and is what --resume reads
+    generated = yaml.safe_load((state_path.parent / "queue.yaml").read_text())["runs"]
+    assert [r["config"] for r in generated] == [a["config"], "configs/from_queue.yaml", b["config"]]
+    assert state["queue_file"] == f"runs/{state_path.parent.name}/queue.yaml"
+
+
+def test_state_records_pid_and_finishes(queue_env):
+    import os
+    import socket
+    tmp = queue_env
+    train_queue.main([make_queue_yaml(tmp, [make_run(tmp, "one")])])
+    state, _ = read_state(tmp)
+    assert state["pid"] == os.getpid()
+    assert state["hostname"] == socket.gethostname()
+    assert state["status"] == "finished"
+    assert state["ended_at"]
+    assert state["lanes"] == []
+
+
+def test_lanes_tracked_while_running(queue_env, monkeypatch):
+    """The in-flight lane list (name, pid, log) is in queue_state.yaml while a
+    run executes — this is what `experiments.py status` shows for a queue."""
+    tmp = queue_env
+    seen = {}
+    real_launch = train_queue.launch_run
+
+    def spy_launch(*a, **kw):
+        lane = real_launch(*a, **kw)
+        seen["pid"] = lane["proc"].pid
+        return lane
+
+    monkeypatch.setattr(train_queue, "launch_run", spy_launch)
+    real_poll = train_queue.poll_lane_progress
+
+    def snapshot_state(lane):
+        states = list((tmp / "runs").glob("queue__*/queue_state.yaml"))
+        if states and "lanes" not in seen:
+            lanes = yaml.safe_load(states[0].read_text()).get("lanes")
+            if lanes:
+                seen["lanes"] = lanes
+        return real_poll(lane)
+
+    monkeypatch.setattr(train_queue, "poll_lane_progress", snapshot_state)
+    train_queue.main([make_queue_yaml(tmp, [make_run(tmp, "tracked", sleep=0.4)]),
+                      "--parallel", "2", "--status-interval", "0.05"])
+    assert seen["lanes"][0]["name"] == "tracked"
+    assert seen["lanes"][0]["pid"] == seen["pid"]
+    assert seen["lanes"][0]["log_file"].endswith("00_tracked.log")
+
+
+def test_lane_env_carries_log_path(queue_env):
+    """Lanes with a log file get MEGAMEK_QUEUE_LOG so run.json can record it."""
+    tmp = queue_env
+    stub = tmp / "stub.py"
+    stub.write_text(STUB.replace(
+        'print(f"stub {cfg[\'marker\']} running", flush=True)',
+        'import os; print("LOG=" + os.environ.get("MEGAMEK_QUEUE_LOG", ""), flush=True)'))
+    train_queue.main([make_queue_yaml(tmp, [make_run(tmp, "envlog")]), "--parallel", "2"])
+    _, state_path = read_state(tmp)
+    log = state_path.parent / "logs" / "00_envlog.log"
+    assert log.read_text().startswith(f"LOG=runs/{state_path.parent.name}/logs/00_envlog.log")
+
+
+class _FakeProc:
+    def __init__(self, cmd, **kw):
+        self.cmd, self.kw, self.pid = cmd, kw, 4242
+
+    def poll(self):
+        return None
+
+
+def test_detach_spawns_child_with_queue_dir(queue_env, monkeypatch, capsys):
+    tmp = queue_env
+    monkeypatch.setattr(train_queue, "DETACH_CONFIRM_SECONDS", 0.0)
+    spawned = {}
+
+    def fake_popen(cmd, **kw):
+        spawned["proc"] = _FakeProc(cmd, **kw)
+        return spawned["proc"]
+
+    monkeypatch.setattr(train_queue.subprocess, "Popen", fake_popen)
+    cfg = make_run(tmp, "bg")
+    assert train_queue.main([cfg["config"], "--parallel", "2", "--detach"]) == 0
+
+    cmd = spawned["proc"].cmd
+    queue_dirs = list((tmp / "runs").glob("queue__*"))
+    assert len(queue_dirs) == 1
+    qd = queue_dirs[0]
+    # child: same script, resolved queue.yaml instead of the raw inputs, --queue-dir, no --detach
+    assert cmd[0] == sys.executable and cmd[1].endswith("train_queue.py")
+    rel = f"runs/{qd.name}"
+    assert f"{rel}/queue.yaml" in cmd and "--queue-dir" in cmd and rel in cmd
+    assert "--detach" not in cmd and cfg["config"] not in cmd
+    assert "--parallel" in cmd and "2" in cmd
+    assert spawned["proc"].kw["start_new_session"] is True
+    assert (qd / "queue.log").exists()
+    out = capsys.readouterr().out
+    assert "pid 4242" in out and f"stop runs/{qd.name}" in out and "experiments.py status" in out
+
+
+def test_detach_reports_immediate_child_exit(queue_env, monkeypatch, capsys):
+    tmp = queue_env
+    monkeypatch.setattr(train_queue, "DETACH_CONFIRM_SECONDS", 0.2)
+
+    class Dead(_FakeProc):
+        returncode = 1
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setattr(train_queue.subprocess, "Popen", lambda cmd, **kw: Dead(cmd, **kw))
+    cfg = make_run(tmp, "dead")
+    assert train_queue.main([cfg["config"], "--detach"]) == 1
+    assert "exited immediately" in capsys.readouterr().out
+
+
+def test_queue_dir_arg_reuses_dir_and_writes_lane_logs(queue_env):
+    tmp = queue_env
+    qd = tmp / "runs" / "queue__announced"
+    qd.mkdir(parents=True)
+    train_queue.main([make_queue_yaml(tmp, [make_run(tmp, "solo")]), "--queue-dir", str(qd)])
+    state = yaml.safe_load((qd / "queue_state.yaml").read_text())
+    assert state["status"] == "finished"
+    # detached K=1 still gets per-lane logs (stdout is a file anyway)
+    assert (qd / "logs" / "00_solo.log").read_text().startswith("stub solo running")
+    assert state["completed"][0]["log_file"].endswith("00_solo.log")
+
+
+def test_inbox_once_processes_in_filename_order(queue_env):
+    import os
+    tmp = queue_env
+    inbox = tmp / "inbox"
+    inbox.mkdir()
+    second = make_run(tmp, "second")
+    first = make_run(tmp, "first")
+    # dropped out of order; filename prefix decides
+    (inbox / "20-later.yaml").write_text((tmp / second["config"]).read_text())
+    (inbox / "10-sooner.yaml").write_text(yaml.safe_dump({"runs": [first]}))
+    (inbox / "daemon.yaml").write_text("pid: 1\n")           # never a job
+    (inbox / ".editor-tmp.yaml").write_text("runs: []\n")    # never a job
+
+    assert train_queue.main(["--inbox", str(inbox), "--inbox-once"]) == 0
+
+    assert marker_time(tmp, "first") < marker_time(tmp, "second")
+    done = sorted(p.name for p in (inbox / "done").iterdir())
+    assert len(done) == 2
+    assert done[0].endswith("_10-sooner.yaml") and done[1].endswith("_20-later.yaml")
+    assert not (inbox / "20-later.yaml").exists() and not (inbox / "10-sooner.yaml").exists()
+    assert (inbox / ".editor-tmp.yaml").exists()
+    daemon = yaml.safe_load((inbox / "daemon.yaml").read_text())
+    assert daemon["status"] == "finished"
+    assert daemon["pid"] == os.getpid()
+    assert [(p["file"], p["status"]) for p in daemon["processed"]] \
+        == [("10-sooner.yaml", "success"), ("20-later.yaml", "success")]
+    # each job ran as its own queue with the source file kept alongside
+    queue_dirs = sorted((tmp / "runs").glob("queue__*"))
+    assert len(queue_dirs) == 2
+    assert all((qd / "inbox_source.yaml").exists() for qd in queue_dirs)
+    assert yaml.safe_load((queue_dirs[0] / "queue_state.yaml").read_text())["inbox_file"] \
+        == "10-sooner.yaml"
+
+
+def test_inbox_failed_and_rejected_files(queue_env):
+    tmp = queue_env
+    inbox = tmp / "inbox"
+    inbox.mkdir()
+    bad = make_run(tmp, "bad", exit_code=1)
+    (inbox / "10-bad.yaml").write_text(yaml.safe_dump({"runs": [bad]}))
+    (inbox / "20-broken.yaml").write_text(yaml.safe_dump({"runs": [{"config": "configs/nope.yaml"}]}))
+
+    train_queue.main(["--inbox", str(inbox), "--inbox-once"])
+
+    failed = {p.name.split("_", 1)[-1] if not p.name.startswith("queue__") else p.name
+              for p in (inbox / "failed").iterdir()}
+    assert len(failed) == 2
+    names = sorted(p.name for p in (inbox / "failed").iterdir())
+    bad = [n for n in names if n.endswith("_10-bad.yaml")]
+    broken = [n for n in names if n.endswith("_20-broken.yaml")]
+    # a failed queue keeps its queue dir name; a rejected (unparseable) file never got one
+    assert len(bad) == 1 and bad[0].startswith("queue__")
+    assert len(broken) == 1 and not broken[0].startswith("queue__")
+    daemon = yaml.safe_load((inbox / "daemon.yaml").read_text())
+    assert [p["status"] for p in daemon["processed"]] == ["failed", "rejected"]
+    assert not list((inbox / "done").iterdir())
+
+
+def test_inbox_rejects_files_and_resume(queue_env):
+    with pytest.raises(SystemExit):
+        train_queue.main(["--inbox", "x", "sweep.yaml"])
+    with pytest.raises(SystemExit):
+        train_queue.main(["--inbox-once"])

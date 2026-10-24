@@ -278,4 +278,83 @@ class TestHelpers:
         monkeypatch.setenv("MEGAMEK_QUEUE_NAME", "lr-high")
         monkeypatch.setenv("MEGAMEK_QUEUE_INDEX", "3")
         assert queue_info_from_env() == {
-            "queue_dir": "runs/queue__x", "name": "lr-high", "index": 3}
+            "queue_dir": "runs/queue__x", "name": "lr-high", "index": 3, "log_file": None}
+        monkeypatch.setenv("MEGAMEK_QUEUE_LOG", "runs/queue__x/logs/03_lr-high.log")
+        assert queue_info_from_env()["log_file"] == "runs/queue__x/logs/03_lr-high.log"
+
+
+class TestLiveProgress:
+    def test_num_updates_for(self):
+        class Cfg:
+            num_envs, num_steps, total_timesteps = 8, 256, 3_000_000
+        assert run_records.num_updates_for(Cfg()) == 3_000_000 // 2048
+        assert run_records.num_updates_for(object()) is None
+
+    def test_live_progress_eta_and_pct(self):
+        p = run_records.live_progress(global_step=2048 * 10, update=10, num_updates=40,
+                                      start_update=1, elapsed=100.0, sps=204,
+                                      update_seconds=10.0)
+        assert p["pct"] == 25.0
+        assert p["eta_seconds"] == 300.0  # 10 s/update x 30 remaining
+        assert p["update_seconds"] == 10.0
+        assert p["last_update_at"]
+        # resumed session: only the updates of this session count toward the rate
+        p = run_records.live_progress(global_step=0, update=30, num_updates=40,
+                                      start_update=21, elapsed=100.0, sps=0,
+                                      update_seconds=10.0)
+        assert p["eta_seconds"] == 100.0
+
+    def test_create_record_stores_num_updates(self, tmp_path):
+        cfg = make_cfg(num_envs=4, num_steps=64, total_timesteps=2560)
+        record = run_records.create_record(tmp_path, cfg)
+        assert record["progress"]["num_updates"] == 10
+
+    def test_heartbeat_age_and_stall(self, tmp_path):
+        record = {"progress": {"last_update_at": run_records.now_iso(), "update_seconds": 30.0}}
+        assert run_records.heartbeat_age_seconds(record) < 5
+        assert not run_records.is_stalled(record)
+        old = (datetime.now().astimezone() - timedelta(minutes=20)).isoformat(timespec="seconds")
+        record = {"progress": {"last_update_at": old, "update_seconds": 30.0}}
+        assert run_records.is_stalled(record)
+        # a slow run (10-minute updates) is not stalled after 20 minutes
+        record = {"progress": {"last_update_at": old, "update_seconds": 600.0}}
+        assert not run_records.is_stalled(record)
+        assert not run_records.is_stalled({"progress": {}})
+
+
+class TestQueueState:
+    def test_live_queue_discovery(self, tmp_path):
+        import os
+        import socket
+        import yaml
+        root = tmp_path / "runs"
+        live = root / "queue__live"
+        dead = root / "queue__dead"
+        done = root / "queue__done"
+        legacy = root / "queue__legacy"
+        for d in (live, dead, done, legacy):
+            d.mkdir(parents=True)
+        host = socket.gethostname()
+        (live / "queue_state.yaml").write_text(yaml.safe_dump(
+            {"status": "running", "pid": os.getpid(), "hostname": host}))
+        (dead / "queue_state.yaml").write_text(yaml.safe_dump(
+            {"status": "running", "pid": 2**30, "hostname": host}))
+        (done / "queue_state.yaml").write_text(yaml.safe_dump(
+            {"status": "finished", "pid": os.getpid(), "hostname": host}))
+        (legacy / "queue_state.yaml").write_text(yaml.safe_dump({"completed": []}))
+        assert [q["queue_dir"] for q in run_records.iter_live_queues(root)] == [str(live)]
+        assert run_records.load_queue_state(root / "missing") is None
+
+    def test_daemon_state_lists_pending(self, tmp_path):
+        import yaml
+        inbox = tmp_path / "inbox"
+        inbox.mkdir()
+        assert run_records.load_daemon_state(inbox) is None
+        (inbox / "daemon.yaml").write_text(yaml.safe_dump({"pid": 1, "status": "running"}))
+        (inbox / "20-b.yaml").write_text("runs: []")
+        (inbox / "10-a.yaml").write_text("runs: []")
+        (inbox / "active").mkdir()
+        (inbox / "active" / "x.yaml").write_text("runs: []")
+        state = run_records.load_daemon_state(inbox)
+        assert state["pending"] == ["10-a.yaml", "20-b.yaml"]
+        assert state["inbox"] == str(inbox)

@@ -74,6 +74,38 @@ def collect_git(megamek_dir=None):
     }
 
 
+def num_updates_for(cfg):
+    """PPO update count implied by a config (None if the fields are missing)."""
+    try:
+        batch = int(cfg.num_envs) * int(cfg.num_steps)
+        return int(cfg.total_timesteps) // batch if batch > 0 else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def live_progress(*, global_step, update, num_updates, start_update, elapsed,
+                  sps, update_seconds):
+    """Per-update progress block written by train_ppo.py as a heartbeat.
+
+    `experiments.py status` renders it (pct / ETA / SPS / stall detection),
+    so training progress is readable without tailing a log.
+    """
+    updates_done = max(update - start_update + 1, 1)
+    remaining = max(num_updates - update, 0)
+    eta = elapsed / updates_done * remaining if elapsed > 0 else None
+    return {
+        "global_step": global_step,
+        "update": update,
+        "num_updates": num_updates,
+        "pct": round(100.0 * update / num_updates, 2) if num_updates else None,
+        "eta_seconds": round(eta, 1) if eta is not None else None,
+        "sps": sps,
+        "update_seconds": round(update_seconds, 1),
+        "elapsed_seconds": round(elapsed, 1),
+        "last_update_at": now_iso(),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Record IO
 # ---------------------------------------------------------------------------
@@ -152,6 +184,7 @@ def create_record(run_dir, cfg, *, argv=None, cli_overrides=None, git=None,
                 "progress": {
                     "global_step": session["start_step"],
                     "update": None,
+                    "num_updates": num_updates_for(cfg),
                     "total_timesteps": getattr(cfg, "total_timesteps", None),
                     "last_checkpoint": None,
                     "last_checkpoint_at": None,
@@ -413,4 +446,114 @@ def queue_info_from_env():
     info = {"queue_dir": queue_dir, "name": os.environ.get("MEGAMEK_QUEUE_NAME")}
     index = os.environ.get("MEGAMEK_QUEUE_INDEX")
     info["index"] = int(index) if index is not None and index.isdigit() else None
+    info["log_file"] = os.environ.get("MEGAMEK_QUEUE_LOG") or None
     return info
+
+
+# ---------------------------------------------------------------------------
+# Queue state (runs/queue__*/queue_state.yaml, written by train_queue.py)
+# ---------------------------------------------------------------------------
+
+QUEUE_STATE_NAME = "queue_state.yaml"
+DAEMON_STATE_NAME = "daemon.yaml"
+DEFAULT_INBOX = "runs/queue_inbox"
+
+
+def iter_queue_dirs(runs_root="runs"):
+    root = Path(runs_root)
+    if not root.is_dir():
+        return []
+    return sorted(d for d in root.iterdir()
+                  if d.is_dir() and d.name.startswith("queue__"))
+
+
+def load_queue_state(queue_dir):
+    """Parsed queue_state.yaml with a 'queue_dir' key, or None if absent/corrupt."""
+    path = Path(queue_dir) / QUEUE_STATE_NAME
+    if not path.exists():
+        return None
+    try:
+        import yaml
+        with open(path) as f:
+            state = yaml.safe_load(f) or {}
+    except Exception as e:
+        _warn(f"failed to read {path}: {e}")
+        return None
+    state["queue_dir"] = str(queue_dir)
+    return state
+
+
+def queue_is_live(state):
+    """A queue runner is live when its recorded pid is alive on this host.
+
+    Pre-pid states (older queues) are never live.
+    """
+    if not state or state.get("status") == "finished":
+        return False
+    if state.get("hostname") not in (None, socket.gethostname()):
+        return False
+    return is_pid_alive(state.get("pid"))
+
+
+def inbox_pending(inbox):
+    """Job files waiting in an inbox, in processing (filename) order.
+
+    Only top-level *.yaml files count; the daemon's own state file and
+    dotfiles (editor temp files) are never jobs.
+    """
+    inbox = Path(inbox)
+    return sorted(p for p in inbox.glob("*.yaml")
+                  if p.is_file() and p.name != DAEMON_STATE_NAME
+                  and not p.name.startswith("."))
+
+
+def load_daemon_state(inbox=DEFAULT_INBOX):
+    """Parsed <inbox>/daemon.yaml with 'inbox' and 'pending' keys, or None."""
+    inbox = Path(inbox)
+    path = inbox / DAEMON_STATE_NAME
+    if not path.exists():
+        return None
+    try:
+        import yaml
+        with open(path) as f:
+            state = yaml.safe_load(f) or {}
+    except Exception as e:
+        _warn(f"failed to read {path}: {e}")
+        return None
+    state["inbox"] = str(inbox)
+    state["pending"] = [p.name for p in inbox_pending(inbox)]
+    return state
+
+
+def iter_live_queues(runs_root="runs"):
+    out = []
+    for d in iter_queue_dirs(runs_root):
+        state = load_queue_state(d)
+        if state is not None and queue_is_live(state):
+            out.append(state)
+    return out
+
+
+def heartbeat_age_seconds(record, now=None):
+    """Seconds since the record's last progress heartbeat (None if never)."""
+    p = record.get("progress") or {}
+    stamp = p.get("last_update_at") or record.get("updated_at") or record.get("created_at")
+    if not stamp:
+        return None
+    try:
+        then = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    now = now or datetime.now().astimezone()
+    return max((now - then).total_seconds(), 0.0)
+
+
+def is_stalled(record, *, min_seconds=600.0, factor=3.0):
+    """True when a running record's heartbeat is older than max(min_seconds,
+    factor x its own update interval) — a frozen env, a hung JVM, a deadlock."""
+    age = heartbeat_age_seconds(record)
+    if age is None:
+        return False
+    p = record.get("progress") or {}
+    interval = p.get("update_seconds") or 0.0
+    return age > max(min_seconds, factor * interval)

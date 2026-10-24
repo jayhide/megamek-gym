@@ -355,3 +355,232 @@ class TestBackfill:
         (queue_dir / "queue_state.yaml").write_text(yaml.dump(state))
         experiments.main(["backfill", "--runs-root", str(tmp_path / "runs")])
         assert run_records.load_record(run_dir)["status"] == "crashed"
+
+
+# ---------------------------------------------------------------------------
+# status / stop / wait
+# ---------------------------------------------------------------------------
+
+def _live_extra():
+    import os
+    import socket
+    return {"hostname": socket.gethostname(), "pid": os.getpid()}
+
+
+def make_live_run(tmp_path, name, **kw):
+    progress = {"update": 120, "num_updates": 366, "pct": 32.8, "eta_seconds": 4320.0,
+                "sps": 460, "update_seconds": 20.0,
+                "last_update_at": run_records.now_iso()}
+    progress.update(kw.pop("progress", {}))
+    extra = {**_live_extra(), **kw.pop("record_extra", {})}
+    return make_run(tmp_path, name, status="running", progress=progress,
+                    metrics=kw.pop("metrics", METRICS), record_extra=extra, **kw)
+
+
+def write_queue_state(tmp_path, name, **fields):
+    qd = tmp_path / "runs" / name
+    qd.mkdir(parents=True, exist_ok=True)
+    qf = qd / "queue.yaml"
+    qf.write_text(yaml.safe_dump({"runs": [{"name": "a", "config": "a.yaml"},
+                                           {"name": "b", "config": "b.yaml"}]}))
+    state = {"queue_file": str(qf), "parallel": 2, "status": "running",
+             **_live_extra(), "lanes": [], "completed": []}
+    state.update(fields)
+    (qd / "queue_state.yaml").write_text(yaml.safe_dump(state))
+    return qd
+
+
+class TestStatus:
+    def test_idle(self, tmp_path, capsys):
+        make_run(tmp_path, "old__1__20260801_120000", metrics=METRICS)
+        assert experiments.main(["status", "--runs-root", str(tmp_path / "runs"),
+                                 "--inbox", str(tmp_path / "inbox")]) == 0
+        out = capsys.readouterr().out
+        assert "Nothing running." in out
+        assert "Machine:" in out
+        assert "old__1" not in out  # ended long ago -> not "recent"
+
+    def test_running_run_row(self, tmp_path, capsys):
+        make_live_run(tmp_path, "live__1__20260801_120000",
+                      record_extra={"queue": {"queue_dir": "runs/queue__x", "name": "live",
+                                              "index": 0, "log_file": "runs/queue__x/logs/00_live.log"}})
+        experiments.main(["status", "--runs-root", str(tmp_path / "runs"),
+                          "--inbox", str(tmp_path / "inbox")])
+        out = capsys.readouterr().out
+        assert "Running (1):" in out
+        assert "120/366" in out and "32.8%" in out and "01:12:00" in out
+        assert "92.0%" in out  # roll50 from metrics
+        assert "runs/queue__x/logs/00_live.log" in out
+        assert "STALLED" not in out
+
+    def test_stalled_flag(self, tmp_path, capsys):
+        from datetime import datetime, timedelta
+        old = (datetime.now().astimezone() - timedelta(hours=1)).isoformat(timespec="seconds")
+        make_live_run(tmp_path, "stuck__1__20260801_120000",
+                      progress={"last_update_at": old, "update_seconds": 20.0})
+        experiments.main(["status", "--runs-root", str(tmp_path / "runs"),
+                          "--inbox", str(tmp_path / "inbox")])
+        assert "STALLED?" in capsys.readouterr().out
+
+    def test_recent_finished(self, tmp_path, capsys):
+        make_run(tmp_path, "fresh__1__20260801_120000", metrics=METRICS,
+                 record_extra={"ended_at": run_records.now_iso()})
+        experiments.main(["status", "--runs-root", str(tmp_path / "runs"),
+                          "--inbox", str(tmp_path / "inbox")])
+        out = capsys.readouterr().out
+        assert "Finished in the last 6h (1):" in out and "fresh__1" in out
+
+    def test_live_queue_and_daemon(self, tmp_path, capsys):
+        import os
+        qd = write_queue_state(
+            tmp_path, "queue__live",
+            lanes=[{"index": 1, "name": "b", "pid": 999, "log_file": "l.log"}],
+            completed=[{"index": 0, "name": "a", "status": "success"}])
+        write_queue_state(tmp_path, "queue__dead", pid=2**30)
+        inbox = tmp_path / "inbox"
+        inbox.mkdir()
+        (inbox / "daemon.yaml").write_text(yaml.safe_dump(
+            {"pid": os.getpid(), "status": "running", "parallel": 2,
+             **_live_extra(), "current": {"file": "10-x.yaml", "queue_dir": str(qd)}}))
+        (inbox / "20-next.yaml").write_text("runs: []")
+        experiments.main(["status", "--runs-root", str(tmp_path / "runs"),
+                          "--inbox", str(inbox)])
+        out = capsys.readouterr().out
+        assert "Inbox daemon" in out and "live" in out and "1 pending" in out
+        assert "pending: 20-next.yaml" in out
+        assert "Live queues (1):" in out
+        assert f"{qd}: 1/2 done, 1 lane(s) running" in out
+        assert "lane 1: b (pid 999, log l.log)" in out
+        assert "queue__dead" not in out
+
+    def test_json(self, tmp_path, capsys):
+        make_live_run(tmp_path, "live__1__20260801_120000")
+        experiments.main(["status", "--runs-root", str(tmp_path / "runs"),
+                          "--inbox", str(tmp_path / "inbox"), "--json"])
+        data = json.loads(capsys.readouterr().out)
+        assert data["running"][0]["run"] == "live__1__20260801_120000"
+        assert data["running"][0]["progress"]["eta_seconds"] == 4320.0
+        assert data["queues"] == [] and data["daemon"] is None
+
+
+class TestStop:
+    def test_stop_run_sends_sigint(self, tmp_path, monkeypatch, capsys):
+        import os
+        import signal
+        make_live_run(tmp_path, "live__1__20260801_120000")
+        sent = []
+        monkeypatch.setattr(os, "kill", lambda pid, sig: sig and sent.append((pid, sig)))
+        assert experiments.main(["stop", "live", "--runs-root", str(tmp_path / "runs")]) == 0
+        assert sent == [(os.getpid(), signal.SIGINT)]
+        assert "aborted" in capsys.readouterr().out
+
+    def test_stop_run_force_sends_sigkill(self, tmp_path, monkeypatch):
+        import os
+        import signal
+        make_live_run(tmp_path, "live__1__20260801_120000")
+        sent = []
+        monkeypatch.setattr(os, "kill", lambda pid, sig: sig and sent.append((pid, sig)))
+        experiments.main(["stop", "live", "--force", "--runs-root", str(tmp_path / "runs")])
+        assert sent == [(os.getpid(), signal.SIGKILL)]
+
+    def test_stop_not_running(self, tmp_path, capsys):
+        make_run(tmp_path, "done__1__20260801_120000")
+        assert experiments.main(["stop", "done", "--runs-root", str(tmp_path / "runs")]) == 1
+        assert "not running" in capsys.readouterr().out
+
+    def test_stop_unknown(self, tmp_path, capsys):
+        assert experiments.main(["stop", "nope", "--runs-root", str(tmp_path / "runs")]) == 1
+
+    def test_stop_queue_escalation(self, tmp_path, monkeypatch):
+        import os
+        import signal
+        qd = write_queue_state(tmp_path, "queue__live")
+        sent = []
+        monkeypatch.setattr(os, "kill", lambda pid, sig: sig and sent.append(sig))
+        monkeypatch.setattr(experiments.time, "sleep", lambda s: None)
+        root = ["--runs-root", str(tmp_path / "runs")]
+        assert experiments.main(["stop", str(qd), "--drain", *root]) == 0
+        assert sent == [signal.SIGINT]
+        sent.clear()
+        assert experiments.main(["stop", "queue__live", *root]) == 0   # bare name resolves too
+        assert sent == [signal.SIGINT] * 2
+        sent.clear()
+        assert experiments.main(["stop", str(qd), "--force", *root]) == 0
+        assert sent == [signal.SIGINT] * 3
+
+    def test_stop_finished_queue(self, tmp_path, capsys):
+        qd = write_queue_state(tmp_path, "queue__old", status="finished")
+        assert experiments.main(["stop", str(qd), "--runs-root", str(tmp_path / "runs")]) == 1
+        assert "not running" in capsys.readouterr().out
+
+    def test_stop_daemon_by_dir_and_keyword(self, tmp_path, monkeypatch):
+        import os
+        import signal
+        inbox = tmp_path / "inbox"
+        inbox.mkdir()
+        (inbox / "daemon.yaml").write_text(yaml.safe_dump(
+            {"status": "running", **_live_extra()}))
+        sent = []
+        monkeypatch.setattr(os, "kill", lambda pid, sig: sig and sent.append(sig))
+        monkeypatch.setattr(experiments.time, "sleep", lambda s: None)
+        root = ["--runs-root", str(tmp_path / "runs")]
+        assert experiments.main(["stop", str(inbox), "--drain", *root]) == 0
+        assert sent == [signal.SIGINT]
+        sent.clear()
+        assert experiments.main(["stop", "inbox", "--inbox", str(inbox), *root]) == 0
+        assert sent == [signal.SIGINT] * 2
+
+
+class TestWait:
+    def test_returns_immediately_when_idle(self, tmp_path, capsys):
+        make_run(tmp_path, "done__1__20260801_120000", metrics=METRICS)
+        assert experiments.main(["wait", "--runs-root", str(tmp_path / "runs"),
+                                 "--inbox", str(tmp_path / "inbox")]) == 0
+        assert "done after" in capsys.readouterr().out
+
+    def test_timeout_exit_code(self, tmp_path, capsys):
+        make_live_run(tmp_path, "live__1__20260801_120000")
+        rc = experiments.main(["wait", "--runs-root", str(tmp_path / "runs"),
+                               "--inbox", str(tmp_path / "inbox"),
+                               "--timeout", "0.3", "--poll", "0.05", "--report", "0.05"])
+        assert rc == 2
+        out = capsys.readouterr().out
+        assert "timeout" in out and "live__1__20260801_120000" in out
+        assert "120/366" in out  # --report progress line
+
+    def test_target_finishes_during_wait(self, tmp_path, monkeypatch):
+        run_dir = make_live_run(tmp_path, "live__1__20260801_120000")
+        polls = {"n": 0}
+        real_sleep = experiments.time.sleep
+
+        def finish_then_sleep(s):
+            polls["n"] += 1
+            if polls["n"] == 2:
+                run_records.finalize_record(run_dir, "completed")
+            real_sleep(0)
+
+        monkeypatch.setattr(experiments.time, "sleep", finish_then_sleep)
+        assert experiments.main(["wait", "live", "--runs-root", str(tmp_path / "runs"),
+                                 "--poll", "0.01"]) == 0
+
+    def test_failed_target_exit_code(self, tmp_path):
+        make_run(tmp_path, "crashed__1__20260801_120000", status="crashed", metrics=METRICS)
+        assert experiments.main(["wait", "crashed", "--runs-root", str(tmp_path / "runs")]) == 1
+
+    def test_queue_target_and_idle_daemon(self, tmp_path):
+        import os
+        qd = write_queue_state(tmp_path, "queue__done", status="finished",
+                               completed=[{"index": 0, "status": "success"},
+                                          {"index": 1, "status": "success"}])
+        root = ["--runs-root", str(tmp_path / "runs")]
+        assert experiments.main(["wait", str(qd), *root]) == 0
+        qd2 = write_queue_state(tmp_path, "queue__failed", status="finished",
+                                completed=[{"index": 0, "status": "failed"}])
+        assert experiments.main(["wait", str(qd2), *root]) == 1
+        # a live daemon with an empty inbox is idle: wait does not block on it
+        inbox = tmp_path / "inbox"
+        inbox.mkdir()
+        (inbox / "daemon.yaml").write_text(yaml.safe_dump(
+            {"status": "running", "pid": os.getpid(), **_live_extra(), "current": None}))
+        assert experiments.main(["wait", str(inbox), "--timeout", "0.2", "--poll", "0.05",
+                                 *root]) == 0
