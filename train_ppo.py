@@ -32,7 +32,7 @@ from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
 from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
-from megamek_gym import run_records
+from megamek_gym import resources, run_records
 from megamek_gym.telemetry import SystemTelemetry
 
 
@@ -186,9 +186,11 @@ if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() and cfg.cuda else "cpu")
 
     # Env vars above cap this process at 1 intra-op thread; give the main
-    # process a bit more (workers keep the 1-thread cap from the env vars).
-    # CPU-only training gets half the cores since torch does the heavy math.
-    torch.set_num_threads(2 if device.type == "cuda" else max(1, (os.cpu_count() or 2) // 2))
+    # process more (workers keep the 1-thread cap from the env vars). Solo
+    # CPU training gets half the cores; train_queue.py divides that among
+    # its lanes via MEGAMEK_TORCH_THREADS (megamek_gym/resources.py).
+    torch_threads = resources.torch_threads(device.type)
+    torch.set_num_threads(torch_threads)
 
     # Reuse original run directory when resuming
     if checkpoint is not None:
@@ -219,6 +221,11 @@ if __name__ == "__main__":
         git=run_records.collect_git(cfg.megamek_dir),
         resume_info=resume_info,
         queue_info=run_records.queue_info_from_env(),
+    )
+    run_records.update_record(
+        f"runs/{run_name}",
+        resources={"device": device.type, "torch_threads": torch_threads,
+                   "cpu_count": os.cpu_count()},
     )
 
     # Resolve classpath once in the main process before spawning workers.

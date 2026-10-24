@@ -59,7 +59,7 @@ from pathlib import Path
 
 import yaml
 
-from megamek_gym import run_records
+from megamek_gym import resources, run_records
 
 POLL_SECONDS = 1.0            # lane poll interval
 # Minimum gap between launches: train_ppo run dirs are named with 1-second
@@ -370,9 +370,19 @@ def validate_ports(runs, parallel):
 # Lanes
 # ---------------------------------------------------------------------------
 
-def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None):
+def lane_env_overrides(parallel, environ=None):
+    """Env vars every lane gets: the per-lane torch thread cap, unless the
+    operator pre-set MEGAMEK_TORCH_THREADS (compose.yaml, shell)."""
+    environ = os.environ if environ is None else environ
+    if environ.get(resources.ENV_VAR):
+        return {}
+    return {resources.ENV_VAR: str(resources.lane_torch_threads(parallel))}
+
+
+def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_env=None):
     """Launch one training subprocess; returns its lane dict."""
     env = {**os.environ,
+           **(extra_env or {}),
            "MEGAMEK_QUEUE_DIR": str(queue_dir),
            "MEGAMEK_QUEUE_NAME": run["name"],
            "MEGAMEK_QUEUE_INDEX": str(index)}
@@ -556,6 +566,7 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
     `state` is the queue_state.yaml dict (fresh or loaded by --resume); it is
     saved at launch, after every lane change, and on exit."""
     parallel = state["parallel"]
+    lane_env = lane_env_overrides(parallel)
     state_path = queue_dir / "queue_state.yaml"
     completed = state.get("completed", [])
     total_runs = len(runs)
@@ -639,7 +650,8 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
             i = pending.pop(0)
             try:
                 lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
-                                        lane_logs, resume_ckpts.get(i)))
+                                        lane_logs, resume_ckpts.get(i),
+                                        extra_env=lane_env))
                 last_launch = time.monotonic()
                 sync_lanes()
             except Exception as e:

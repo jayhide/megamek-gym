@@ -133,6 +133,7 @@ megamek_gym/
 ├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns
 ├── bc.py                # Behavior cloning from the oracle: obs-carrying datasets (_obs.npz), replay verifier, label rules (best_cand / confirmed-regret), candidate-renormalised CE loss + metrics
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options
+├── resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS; queue derives it from --parallel)
 ├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
 ├── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records
 └── telemetry.py         # SystemTelemetry: per-update CPU/RAM/GPU sampling → TensorBoard sys/ metrics + pressure warnings

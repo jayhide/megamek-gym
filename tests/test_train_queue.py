@@ -14,6 +14,7 @@ import yaml
 
 import train_queue
 
+from megamek_gym import resources
 
 STUB = """\
 import sys, time, yaml
@@ -468,6 +469,30 @@ def test_lane_env_carries_log_path(queue_env):
     _, state_path = read_state(tmp)
     log = state_path.parent / "logs" / "00_envlog.log"
     assert log.read_text().startswith(f"LOG=runs/{state_path.parent.name}/logs/00_envlog.log")
+
+
+def test_lane_env_carries_torch_thread_cap(queue_env, monkeypatch):
+    """Each lane gets MEGAMEK_TORCH_THREADS derived from --parallel, so K
+    lanes on one machine do not each take half the cores."""
+    tmp = queue_env
+    monkeypatch.delenv(resources.ENV_VAR, raising=False)
+    stub = tmp / "stub.py"
+    stub.write_text(STUB.replace(
+        'print(f"stub {cfg[\'marker\']} running", flush=True)',
+        'import os; print("THREADS=" + os.environ.get("MEGAMEK_TORCH_THREADS", ""), flush=True)'))
+    train_queue.main([make_queue_yaml(tmp, [make_run(tmp, "threads")]), "--parallel", "2"])
+    _, state_path = read_state(tmp)
+    log = state_path.parent / "logs" / "00_threads.log"
+    expected = resources.lane_torch_threads(2)
+    assert log.read_text().startswith(f"THREADS={expected}")
+
+
+def test_lane_env_overrides_respect_preset_cap(monkeypatch):
+    """An operator-set MEGAMEK_TORCH_THREADS (compose.yaml, shell) is left alone."""
+    monkeypatch.delenv(resources.ENV_VAR, raising=False)
+    derived = train_queue.lane_env_overrides(4, environ={})
+    assert derived == {resources.ENV_VAR: str(resources.lane_torch_threads(4))}
+    assert train_queue.lane_env_overrides(4, environ={resources.ENV_VAR: "3"}) == {}
 
 
 class _FakeProc:
