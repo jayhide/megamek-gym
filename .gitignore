@@ -37,3 +37,6 @@ test_*_saves_*/
 
 # Claude Code
 .claude/
+
+# Concrete details of the rented box (address, accounts, defenses): never committed
+docs/private/

@@ -63,3 +63,106 @@ class TestPrune:
 
     def test_missing_dir(self, tmp_path):
         assert checkpoints.prune_checkpoints(tmp_path / "nope", 3) == []
+
+
+# ---------------------------------------------------------------------------
+# load_checkpoint: weights_only=True for every .pt we open
+# ---------------------------------------------------------------------------
+
+class _Arbitrary:
+    """Stands in for any object a hostile checkpoint could carry; the
+    weights-only unpickler must refuse to rebuild it."""
+    def __reduce__(self):
+        return (_Arbitrary, ())
+
+
+class TestLoadCheckpoint:
+    def _trainer_checkpoint(self):
+        """The dict train_ppo.py saves (same keys/types), on a tiny agent."""
+        import dataclasses
+        import torch
+        from megamek_gym.agent import SpatialHierarchicalAgent
+        from megamek_gym.config import MegaMekConfig
+
+        agent = SpatialHierarchicalAgent(hidden_channels=2, hidden_size=8)
+        optimizer = torch.optim.Adam(agent.parameters(), lr=1e-3)
+        # one step so the optimizer state (exp_avg tensors, step counters) is populated
+        loss = sum(p.sum() for p in agent.parameters())
+        loss.backward()
+        optimizer.step()
+        cfg_dict = dataclasses.asdict(MegaMekConfig(rl_fixed_coords=(3, 4)))
+        cfg_dict["critic_obs_size"] = 121
+        return {
+            "model": agent.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "global_step": 4096,
+            "update": 2,
+            "config": cfg_dict,
+            "run_name": "unit__1__20261107_000000",
+            "total_games": 7, "total_wins": 3, "total_losses": 2, "total_draws": 2,
+            "total_crashes": 0, "total_early_terms": 1,
+            "total_moves_truncated_steps": 0, "total_moves_truncated_count": 0,
+            "rolling_outcomes": [1, 0, 1, 1, 0, 0, 1],
+        }
+
+    def test_trainer_checkpoint_round_trips(self, tmp_path):
+        import torch
+
+        saved = self._trainer_checkpoint()
+        path = tmp_path / "latest.pt"
+        torch.save(saved, path)
+
+        loaded = checkpoints.load_checkpoint(path)
+
+        assert set(loaded) == set(saved)
+        for key in ("global_step", "update", "run_name", "total_games", "total_wins",
+                    "total_losses", "total_draws", "total_crashes", "total_early_terms",
+                    "total_moves_truncated_steps", "total_moves_truncated_count",
+                    "rolling_outcomes"):
+            assert loaded[key] == saved[key]
+        assert loaded["config"] == saved["config"]           # dataclass dict incl. tuple coords
+        assert loaded["config"]["rl_fixed_coords"] == (3, 4)
+        assert set(loaded["model"]) == set(saved["model"])
+        for k, v in saved["model"].items():
+            assert torch.equal(loaded["model"][k], v)
+        assert set(loaded["optimizer"]) == {"state", "param_groups"}
+        assert loaded["optimizer"]["param_groups"][0]["lr"] == 1e-3
+        assert set(loaded["optimizer"]["state"]) == set(saved["optimizer"]["state"])
+
+    def test_bc_checkpoint_round_trips(self, tmp_path):
+        """train_bc.py adds a `bc` block of plain scalars/lists/dicts."""
+        import torch
+
+        saved = self._trainer_checkpoint()
+        saved["bc"] = {"source_checkpoint": "runs/x/checkpoints/latest.pt", "init": "fine_tune",
+                       "datasets": ["a.npz"], "best_val": {"acc": 0.5}, "label": None,
+                       "args": {"epochs": 3, "train": "dest", "ids": [1, 2]}}
+        path = tmp_path / "latest.pt"
+        torch.save(saved, path)
+        assert checkpoints.load_checkpoint(path)["bc"] == saved["bc"]
+
+    def test_refuses_arbitrary_objects(self, tmp_path):
+        import pickle
+        import torch
+
+        path = tmp_path / "evil.pt"
+        torch.save({"model": {}, "payload": _Arbitrary()}, path)
+        with pytest.raises(pickle.UnpicklingError):
+            checkpoints.load_checkpoint(path)
+
+    def test_refuses_pickled_callable(self, tmp_path):
+        import pickle
+        import torch
+
+        path = tmp_path / "evil.pt"
+        torch.save({"fn": checkpoints.keep_checkpoints}, path)   # any function by reference
+        with pytest.raises(pickle.UnpicklingError):
+            checkpoints.load_checkpoint(path)
+
+    def test_map_location_passes_through(self, tmp_path):
+        import torch
+
+        path = tmp_path / "latest.pt"
+        torch.save({"t": torch.zeros(2)}, path)
+        loaded = checkpoints.load_checkpoint(path, map_location=torch.device("cpu"))
+        assert loaded["t"].device.type == "cpu"

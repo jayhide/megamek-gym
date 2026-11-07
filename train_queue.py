@@ -31,7 +31,11 @@ names to prioritise), each as its own runs/queue__<ts>/ queue, then moved
 to DIR/done/ or DIR/failed/. The daemon keeps polling until interrupted
 (--inbox-once: exit when the inbox is empty). Delete a file from DIR to
 cancel it before it starts; `experiments.py stop <queue_dir>` aborts one in
-flight.
+flight. A file is kept in DIR/active/ while its queue runs; on (re)start the
+daemon first resumes any file still there (the runner died mid-queue: host
+reboot, container restart) exactly like --resume on its queue_state.yaml,
+then returns to new inbox files. An active file whose queue dir cannot be
+found goes to failed/.
 
 --resume launches runs that never started, and also retries failed/aborted
 ones: if a failed run's directory has a checkpoints/latest.pt (written on
@@ -275,11 +279,15 @@ def fresh_state(queue_file, parallel, **extra):
 
 
 def find_run_dir_by_record(queue_dir, index):
-    """Find the run dir whose run.json records this queue entry (deterministic)."""
-    queue_dir = str(queue_dir)
+    """Find the run dir whose run.json records this queue entry (deterministic).
+
+    Paths are compared resolved: the record holds the spelling the launching
+    runner used (usually relative), a --resume may name the dir absolutely."""
+    queue_dir = Path(queue_dir).resolve()
     for record in run_records.iter_records():
         q = record.get("queue")
-        if q and q.get("queue_dir") == queue_dir and q.get("index") == index:
+        if (q and q.get("queue_dir") and q.get("index") == index
+                and Path(q["queue_dir"]).resolve() == queue_dir):
             return record["run_dir"]
     return None
 
@@ -331,9 +339,9 @@ def load_run_stats(run_dir):
     if not ckpt_path.exists():
         return None
     try:
-        import torch  # deferred: keeps queue startup light on the common path
+        from megamek_gym.checkpoints import load_checkpoint  # imports torch lazily
 
-        ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
+        ckpt = load_checkpoint(ckpt_path)
         rolling = ckpt.get("rolling_outcomes", [])
         rolling_wr = sum(rolling) / len(rolling) * 100 if len(rolling) >= 10 else None
         return {
@@ -652,6 +660,57 @@ def print_dry_run(runs, done, resume_ckpts):
         print(f"  {' '.join(build_cmd(run, resume_ckpts.get(i)))}")
 
 
+def adopt_dead_lanes(state, queue_dir):
+    """Fold the in-flight `lanes` a killed runner left in queue_state.yaml into
+    failed `completed` entries, so run_queue retries them from their run's
+    checkpoint (resume_checkpoint) instead of from scratch.
+
+    A lane whose training process is still alive on this host (the runner
+    alone was killed) is not adopted; its index is returned so the caller
+    skips it rather than launch a second trainer into the same run dir."""
+    completed = state.setdefault("completed", [])
+    seen = {e["index"] for e in completed}
+    still_alive = set()
+    for lane in state.get("lanes") or []:
+        index = lane["index"]
+        if index in seen:
+            continue
+        if (state.get("hostname") in (None, socket.gethostname())
+                and run_records.is_pid_alive(lane.get("pid"))):
+            print(f"  [{index + 1}] {lane['name']}: pid {lane['pid']} still running "
+                  f"outside this queue -- not relaunched")
+            still_alive.add(index)
+            continue
+        if lane.get("kind", "train") != "train":
+            run_dir = str(checkpoint_run_dir(lane["checkpoint"]))
+        else:
+            run_dir = find_run_dir_by_record(queue_dir, index)
+        try:
+            started = time.mktime(time.strptime(lane["started_at"], "%Y-%m-%dT%H:%M:%S"))
+            duration = round(max(time.time() - started, 0.0), 1)
+        except (KeyError, ValueError, OverflowError):
+            duration = 0.0
+        entry = {
+            "index": index,
+            "name": lane["name"],
+            "config": lane.get("config"),
+            **{k: lane[k] for k in ("kind", "checkpoint") if k in lane},
+            "status": "failed",
+            "exit_code": -1,
+            "duration_seconds": duration,
+            "run_dir": run_dir,
+            "stats": None,
+            "interrupted": "runner died with the run in flight",
+        }
+        if lane.get("log_file"):
+            entry["log_file"] = lane["log_file"]
+        completed.append(entry)
+        print(f"  [{index + 1}] {lane['name']}: was in flight when the runner died"
+              + (f" (run dir {run_dir})" if run_dir else ""))
+    state["lanes"] = []
+    return still_alive
+
+
 def run_queue(runs, queue_dir, state, args, *, lane_logs):
     """Execute one queue to completion (or interrupt); returns the results list.
 
@@ -660,6 +719,7 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
     parallel = state["parallel"]
     lane_env = lane_env_overrides(parallel)
     state_path = queue_dir / "queue_state.yaml"
+    still_alive = adopt_dead_lanes(state, queue_dir)
     completed = state.get("completed", [])
     total_runs = len(runs)
     # Only successful entries are done. Failed/aborted entries go back into
@@ -669,7 +729,7 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
     done = {i for i, e in by_index.items() if e["status"] == "success"}
     resume_ckpts = {i: resume_checkpoint(e) for i, e in by_index.items()
                     if e["status"] != "success"}
-    pending = [i for i in range(total_runs) if i not in done]
+    pending = [i for i in range(total_runs) if i not in done and i not in still_alive]
     if resume_ckpts:
         resumable = sum(1 for c in resume_ckpts.values() if c)
         print(f"Retrying {len(resume_ckpts)} failed run(s) "
@@ -905,8 +965,97 @@ def _daemon_state_path(inbox):
     return Path(inbox) / run_records.DAEMON_STATE_NAME
 
 
+def inbox_active(inbox):
+    """Files a previous daemon left in <inbox>/active/ (filename order)."""
+    return sorted(p for p in (Path(inbox) / "active").glob("*.yaml")
+                  if p.is_file() and not p.name.startswith("."))
+
+
+def find_inbox_queue_dir(inbox_file, runs_root="runs"):
+    """(queue_dir, state) of the queue started for an inbox file, found via
+    the `inbox_file` that fresh_state() records in queue_state.yaml.
+
+    The same filename can be dropped more than once over time, so an
+    unfinished queue is preferred over finished ones and the newest wins."""
+    matches = []
+    for d in run_records.iter_queue_dirs(runs_root):
+        state = run_records.load_queue_state(d)
+        if state and state.get("inbox_file") == inbox_file:
+            matches.append((state.get("status") != "finished", d.name, d, state))
+    if not matches:
+        return None, None
+    _, _, queue_dir, state = max(matches, key=lambda m: m[:2])
+    state.pop("queue_dir", None)  # load_queue_state's annotation, not part of the file
+    return queue_dir, state
+
+
+def _inbox_discard(inbox, active, daemon, daemon_path, status, reason):
+    """Move an active file to failed/ with a timestamp (no queue dir to name it after)."""
+    dest = inbox / "failed" / f"{time.strftime('%Y%m%d_%H%M%S')}_{active.name}"
+    active.rename(dest)
+    print(f"  {status}: {reason} -> {dest}", flush=True)
+    daemon["processed"].append({"file": active.name, "status": status,
+                                "reason": reason, "moved_to": str(dest)})
+    save_state(daemon_path, daemon)
+
+
+def _inbox_run(inbox, active, runs, queue_dir, state, args, daemon, daemon_path,
+               *, resumed=False):
+    """Run (or resume) one inbox job's queue, then file it under done/ or failed/."""
+    daemon["current"] = {"file": active.name, "queue_dir": str(queue_dir),
+                         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                         "resumed": resumed}
+    save_state(daemon_path, daemon)
+
+    results = run_queue(runs, queue_dir, state, args, lane_logs=True)
+    ok = (len(results) == len(runs)
+          and all(r["status"] == "success" for r in results))
+    bucket = "done" if ok else "failed"
+    dest = inbox / bucket / f"{queue_dir.name}_{active.name}"
+    active.rename(dest)
+    print(f"  {active.name} -> {bucket}/ ({queue_dir})", flush=True)
+    daemon["processed"].append({"file": active.name, "queue_dir": str(queue_dir),
+                                "status": "success" if ok else "failed",
+                                "moved_to": str(dest), "resumed": resumed})
+    daemon["current"] = None
+    save_state(daemon_path, daemon)
+
+
+def resume_active(inbox, active, parallel, args, daemon, daemon_path):
+    """Pick up a file a previous daemon left in active/ (it died mid-queue).
+
+    Resumes its queue the way --resume does: successful entries stay done,
+    in-flight and failed ones relaunch from checkpoints/latest.pt when they
+    have one. Returns False when the queue belongs to a runner that is still
+    alive (left in place for it)."""
+    print(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] found {active.name} in active/ "
+          f"-- resuming", flush=True)
+    queue_dir, state = find_inbox_queue_dir(active.name)
+    if queue_dir is None:
+        _inbox_discard(inbox, active, daemon, daemon_path, "orphaned",
+                       "no runs/queue__*/queue_state.yaml records this inbox file")
+        return True
+    if state.get("pid") != os.getpid() and run_records.queue_is_live(state):
+        print(f"  {queue_dir} is still being run by pid {state.get('pid')} -- leaving it",
+              flush=True)
+        return False
+    try:
+        runs = load_queue(state["queue_file"])
+    except (SystemExit, KeyError, OSError) as e:
+        _inbox_discard(inbox, active, daemon, daemon_path, "orphaned",
+                       f"cannot reload {state.get('queue_file')} from {queue_dir}: {e}")
+        return True
+    state["parallel"] = parallel
+    succeeded_before = sum(1 for e in state.get("completed", []) if e["status"] == "success")
+    print(f"  Resuming queue {queue_dir} ({succeeded_before}/{len(runs)} succeeded)", flush=True)
+    _inbox_run(inbox, active, runs, queue_dir, state, args, daemon, daemon_path, resumed=True)
+    return True
+
+
 def inbox_loop(args):
-    """Process queue/config YAMLs dropped into the inbox, in filename order."""
+    """Process queue/config YAMLs dropped into the inbox, in filename order.
+
+    Files stranded in active/ by a previous daemon are resumed first."""
     inbox = Path(args.inbox)
     for sub in ("active", "done", "failed"):
         (inbox / sub).mkdir(parents=True, exist_ok=True)
@@ -931,8 +1080,16 @@ def inbox_loop(args):
           f"filename order; results in {inbox}/done/ and {inbox}/failed/.", flush=True)
 
     idle_announced = False
+    left_alone = set()  # active/ files owned by a runner that is still alive
     try:
         while _interrupt_count == 0:
+            stranded = [p for p in inbox_active(inbox) if p.name not in left_alone]
+            if stranded:
+                idle_announced = False
+                if not resume_active(inbox, stranded[0], parallel, args, daemon, daemon_path):
+                    left_alone.add(stranded[0].name)
+                continue
+
             files = run_records.inbox_pending(inbox)
             if not files:
                 if args.inbox_once:
@@ -952,34 +1109,20 @@ def inbox_loop(args):
             try:
                 runs = load_inputs([str(active)])
             except SystemExit:
-                dest = inbox / "failed" / f"{time.strftime('%Y%m%d_%H%M%S')}_{src.name}"
-                active.rename(dest)
-                print(f"  rejected -> {dest}", flush=True)
-                daemon["processed"].append({"file": src.name, "status": "rejected",
-                                            "moved_to": str(dest)})
-                save_state(daemon_path, daemon)
+                _inbox_discard(inbox, active, daemon, daemon_path, "rejected",
+                               "not a queue file or training config")
                 continue
 
             queue_dir = new_queue_dir()
             queue_file = write_queue_file(queue_dir, runs)
             shutil.copy2(active, queue_dir / "inbox_source.yaml")
+            # inbox_file lets a restarted daemon find this queue for the
+            # file it finds in active/ (resume_active).
             state = fresh_state(queue_file, parallel, inbox_file=src.name)
-            daemon["current"] = {"file": src.name, "queue_dir": str(queue_dir),
-                                 "started_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            save_state(daemon_path, daemon)
-
-            results = run_queue(runs, queue_dir, state, args, lane_logs=True)
-            ok = (len(results) == len(runs)
-                  and all(r["status"] == "success" for r in results))
-            bucket = "done" if ok else "failed"
-            dest = inbox / bucket / f"{queue_dir.name}_{src.name}"
-            active.rename(dest)
-            print(f"  {src.name} -> {bucket}/ ({queue_dir})", flush=True)
-            daemon["processed"].append({"file": src.name, "queue_dir": str(queue_dir),
-                                        "status": "success" if ok else "failed",
-                                        "moved_to": str(dest)})
-            daemon["current"] = None
-            save_state(daemon_path, daemon)
+            # state is saved by run_queue at launch; write it now too so an
+            # interruption before the first launch still leaves a resumable dir
+            save_state(queue_dir / "queue_state.yaml", state)
+            _inbox_run(inbox, active, runs, queue_dir, state, args, daemon, daemon_path)
     finally:
         daemon["status"] = "finished"
         daemon["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")

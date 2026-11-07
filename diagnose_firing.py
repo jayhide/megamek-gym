@@ -11,13 +11,14 @@ import numpy as np
 import torch
 
 from megamek_gym.agent import SpatialHierarchicalAgent, OUTCOME_MAP, BOARD_HEIGHT, BOARD_WIDTH, BOARD_CHANNELS
+from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.sim.env import MegaMekSimEnv
 
 
 def load_firing_agent(checkpoint_path, device):
     """Load a SpatialHierarchicalAgent from checkpoint, handling agent_firing."""
-    ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    ckpt = load_checkpoint(checkpoint_path, map_location=device)
     cfg = ckpt.get("config", {})
     hidden_size = cfg.get("hidden_size", 512)
     hidden_channels = cfg.get("hidden_channels", 32)

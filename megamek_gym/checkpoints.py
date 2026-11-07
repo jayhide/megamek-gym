@@ -1,4 +1,12 @@
-"""Checkpoint retention for a run's checkpoints/ directory.
+"""Checkpoint loading and retention for a run's checkpoints/ directory.
+
+Loading (`load_checkpoint`): every tool that opens a .pt file goes through
+this one function, which pins ``weights_only=True``. Checkpoints are rsynced
+back from a rented box (sync_runs.py), and an unrestricted ``torch.load`` is a
+pickle load -- arbitrary code execution from whatever that box produced. The
+trainer only stores plain Python containers/scalars and tensors (see
+train_ppo.py's save_checkpoint dict), which the weights-only unpickler accepts,
+so nothing needs ``add_safe_globals`` and ``weights_only=False`` is never used.
 
 train_ppo.py writes checkpoints/step_<global_step>.pt every save_interval
 updates plus checkpoints/latest.pt. A 3M-step run keeps ~25 of them (~225 MB)
@@ -21,6 +29,19 @@ from pathlib import Path
 
 ENV_VAR = "MEGAMEK_KEEP_CHECKPOINTS"
 STEP_RE = re.compile(r"^step_(\d+)\.pt$")
+
+
+def load_checkpoint(path, map_location="cpu"):
+    """Load a training/BC checkpoint dict with ``weights_only=True``.
+
+    Accepts tensors and plain Python types (dict/list/tuple/str/int/float/
+    bool/None) only; a checkpoint carrying arbitrary pickled objects raises
+    instead of executing them. torch is imported here so callers that only
+    need the retention helpers (train_queue.py) stay light.
+    """
+    import torch
+
+    return torch.load(path, map_location=map_location, weights_only=True)
 
 
 def keep_checkpoints(env=None):

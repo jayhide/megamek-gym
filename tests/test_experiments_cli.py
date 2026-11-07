@@ -584,3 +584,14 @@ class TestWait:
             {"status": "running", "pid": os.getpid(), **_live_extra(), "current": None}))
         assert experiments.main(["wait", str(inbox), "--timeout", "0.2", "--poll", "0.05",
                                  *root]) == 0
+
+
+def test_status_shows_box_alert(tmp_path, capsys):
+    """runs/BOX_ALERT.txt (from the box's mdadm hook) is surfaced by `status`."""
+    import experiments
+    (tmp_path / "BOX_ALERT.txt").write_text("2026-11-07T20:38:02+01:00 mdadm Fail /dev/md/2 /dev/nvme1n1p4\n")
+    assert experiments.box_alert(tmp_path) == [
+        "2026-11-07T20:38:02+01:00 mdadm Fail /dev/md/2 /dev/nvme1n1p4"]
+    assert experiments.box_alert(tmp_path / "missing") is None
+    snap = experiments.status_snapshot(tmp_path, inbox=tmp_path / "queue_inbox")
+    assert snap["box_alert"] and "Fail" in snap["box_alert"][0]

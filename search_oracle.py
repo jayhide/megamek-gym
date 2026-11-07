@@ -50,6 +50,7 @@ import numpy as np
 import torch
 
 from megamek_gym import bc, run_records
+from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.agent import load_config_from_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.oracle import OracleConfig, run_oracle
@@ -101,7 +102,7 @@ def resolve_config(checkpoint_path, config_path=None,
     The config comes from ``config_path`` when given, else from the
     checkpoint's stored config.  Shared with oracle_replay.py.
     """
-    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    checkpoint = load_checkpoint(checkpoint_path)
     if config_path:
         cfg = MegaMekConfig.load(config_path)
     else:

@@ -103,14 +103,67 @@ In order; each step is testable on the workstation before the box exists, and no
 
 1. **Docker image, locally** — **done 2026-10-24**, see "Docker usage" below. (guided walkthrough — the user writes it, Claude explains and reviews). Dockerfile from `python:3.10-slim` with Poetry and the CPU-only torch wheel; compose file with bind mounts for the repo, `../megamek/megamek/data/boards` and `runs/`. Done when the sim unit tests pass inside the container and a short `tune_envs.py` calibration inside it reports SPS comparable to the 685 SPS CPU-only baseline.
 2. **Thread cap** — **done 2026-10-24** (`MEGAMEK_TORCH_THREADS`, derived per lane by `train_queue.py` from `--parallel`; `megamek_gym/resources.py`). Measured in the container, two concurrent 38-env lanes on the 16-thread workstation: **463/501 SPS per lane at 4 threads vs 360/368 at the old default of 8** (~+30%), so the cap matters on the workstation too, not only on the box. Original item: a config/env-var cap on the main process's torch intra-op threads for CPU training (work item 3). Unit test + a two-lane local calibration to confirm no regression.
-3. **Inbox queue daemon** — **done 2026-10-24**: `train_queue.py --inbox` (filename order = priority; delete a file to cancel; `experiments.py stop` aborts in flight), `kind: eval` / `kind: oracle` queue entries (`docs/training.md` "Job kinds"). Original item: `train_queue.py` inbox mode (or a wrapper) that watches `queue_inbox/`, runs each queue YAML with `--parallel K`, moves it to `queue_done/`, resumes interrupted state on start; eval and oracle job types; cancel. Becomes the container entrypoint. Tested locally with a two-run queue of tiny configs.
+3. **Inbox queue daemon** — **done 2026-10-24**: `train_queue.py --inbox` (filename order = priority; delete a file to cancel; `experiments.py stop` aborts in flight); resume of queues left in `active/` after a daemon/host restart added 2026-11-07 (security review A5), `kind: eval` / `kind: oracle` queue entries (`docs/training.md` "Job kinds"). Original item: `train_queue.py` inbox mode (or a wrapper) that watches `queue_inbox/`, runs each queue YAML with `--parallel K`, moves it to `queue_done/`, resumes interrupted state on start; eval and oracle job types; cancel. Becomes the container entrypoint. Tested locally with a two-run queue of tiny configs.
 4. **Checkpoint pruning + sync-back** — **done 2026-10-24**: `MEGAMEK_KEEP_CHECKPOINTS` (set to 5 in `compose.yaml`; `megamek_gym/checkpoints.py`) and `sync_runs.py pull box:megamek-gym/runs` (`docs/training.md` "Run Directory Structure"). Original item: keep `latest.pt` plus milestones on the box; `rsync` script pulling `run.json`, `evals/`, events and `latest.pt` into the workstation's `runs/`. Confirm `experiments.py` and `tb_summary.py` read the synced copy unchanged.
-5. **Rent one Hetzner AX102**, install Docker, add the SSH alias, start the container with `restart: unless-stopped`, bind-mount the inbox. Smoke test: one short queue end to end — drop YAML, watch heartbeat over SSH, sync results home.
+5. **Rent one Hetzner AX102**, install Docker, add the SSH alias, start the container with `restart: unless-stopped`, bind-mount the inbox. Smoke test: one short queue end to end — drop YAML, watch heartbeat over SSH, sync results home. **In progress 2026-11-07**: box rented and hardened, SSH aliases, repo, boards and `.env` in place, independent security review done and its findings applied (see "The box" below); Docker install, image build, `up -d` and the smoke job are next (user's walkthrough).
 6. **First real queue** at `--parallel 4`; watch `sys/` RAM telemetry for the first hour to confirm the 4-lane sizing (~14 GB per lane of 128 GB).
 7. **Monitoring routine**: scheduled polling over SSH (heartbeats, `experiments.py list --fix-status`, telemetry warnings) with a reporting format for finished / crashed / idle. Then move the experiment backlog onto the box and keep the inbox non-empty.
 8. **Scale** by adding a second AX102 when the inbox is consistently backed up; one daemon per box.
 
 To make *single* runs faster the lever is code, not hardware: with lockstep `AsyncVectorEnv`, 38 env processes idle during every policy forward, which is why a lane keeps only ~9 threads busy. An async batching loop in the style of EnvPool / Sample Factory would raise per-lane SPS on any machine.
+
+## The box (as of 2026-11-07)
+
+One Hetzner AX102 (Ryzen 9 7950X3D, 16c/32t, 125 GB RAM, 2× NVMe in RAID1, Ubuntu 24.04) is rented and hardened. Its address, hostname, account names, key filenames and its defensive configuration live only in the gitignored `docs/private/box.md` and the workstation's `~/.ssh/config`; this section covers only what the tooling and the operating model depend on.
+
+Two SSH aliases on the workstation, both using a key dedicated to the box (not the GitHub key):
+
+| Alias | Role | Purpose |
+|---|---|---|
+| `box` | working user (the uid the container runs as) | everything routine: the repo, the inbox, `docker compose`, `git push box master`, rsync source. No sudo. |
+| `box-admin` | admin user | system changes only, passwordless sudo. |
+
+### Hardening
+
+Done per Hetzner's "Securing the server" checklist plus an independent security review on 2026-11-07; the configuration itself is recorded only in `docs/private/box.md`. Three things the tooling depends on:
+
+- Unattended security upgrades are on and never reboot on their own (see "Reboots" below).
+- RAID events from the box arrive as `runs/BOX_ALERT.txt`; `sync_runs.py` pulls that file and `experiments.py status` prints it.
+- Run records store the box hostname; set `BOX_HOSTNAME` in `.env` so the container reports the same.
+
+### Layout under the working user's home
+
+| Path | Contents |
+|---|---|
+| `megamek-gym/` | git clone of the repo (`master`), `.env` = `UID`, `GID`, `LANES=4`, `BOX_HOSTNAME`; `runs/queue_inbox/` created |
+| `megamek/megamek/data/boards/` | rsync of the workstation's `../megamek/megamek/data/boards` (121 MB), so `megamek_dir: ../megamek` in configs resolves unchanged |
+
+### Deploying code
+
+GitHub `origin/master` was far behind the workstation when the box was set up, so the workstation pushes straight to the box: the local repo has a git remote `box` (`box:megamek-gym`) and `git push box master` updates the box's checkout in place. The box refuses the push while `runs/queue_inbox/active/` is non-empty (operating-model item 7: never deploy under a running lane), so drain first with `experiments.py stop <queue> --drain`. `ssh box 'cd megamek-gym && git pull'` is the alternative once GitHub is current.
+
+### Container security posture (compose.yaml)
+
+The container is a packaging tool, not a sandbox: it runs as the host user that also owns the repo and talks to Docker. What limits a misbehaving or compromised lane:
+
+- `network_mode: none` — the sim backend opens no sockets and dependencies are baked, so the running container has no network at all.
+- Code mounted read-only (`.:/app:ro`, including `.git/`); only `runs/` is writable. `PYTHONDONTWRITEBYTECODE=1` keeps `__pycache__` out of the read-only tree.
+- `mem_limit` (default 110 GB of 125, override `MEM_LIMIT` in `.env`), `pids_limit: 8192`, `oom_score_adj: 500` — seatbelts so a runaway `num_envs` kills a lane rather than the host. No CPU quota by design.
+- Base image pinned by digest in the `Dockerfile`; `MEGAMEK_IMAGE` is recorded in each `run.json` (`image`).
+- Inbox YAML is parsed with `yaml.safe_load` and subprocesses take argv lists; writing to the inbox already requires the working-user login, so a queue file grants no new privilege.
+- Checkpoints pulled from the box are loaded on the workstation with `weights_only=True` everywhere (`megamek_gym/checkpoints.py`), so a `.pt` from the box is data, not code.
+
+### Results flow home automatically
+
+A systemd **user** timer on the workstation (`~/.config/systemd/user/megamek-sync.timer`, every 30 min while WSL is up, `Persistent=true`) runs `sync_runs.py pull box:megamek-gym/runs`. `sync_runs.py` never deletes locally. The workstation copy is the backup of `runs/`: RAID1 is not a backup and Hetzner has no snapshots, so periodic `step_*.pt` milestones only exist on the box (`--all-checkpoints` pulls them for a finished run that matters).
+
+### Reboots
+
+Unattended upgrades never reboot. When `/var/run/reboot-required` appears (the polling routine should check it): `experiments.py stop <queue> --drain`, wait for the lanes, `ssh box-admin sudo reboot`; the container comes back via `restart: unless-stopped` and the inbox daemon resumes any queue left in `active/` (see step 3).
+
+### Remaining for step 5
+
+Docker walkthrough, user-driven, run as `box-admin` for the install (the working user has no sudo): install Docker Engine + buildx + compose plugins from Docker's apt repo, add the working user to the `docker` group, then as `box`: `docker compose build`, unit tests in the container, `docker compose up -d`, submit `configs/docker_smoke.yaml` to the inbox, confirm the smoke run's `run.json` arrives on the workstation via the timer. First-run checks: the firewall is still active after dockerd adds its iptables chains; no new listening sockets; `docker compose run --rm queue python -c "import urllib.request;urllib.request.urlopen('https://pypi.org',timeout=5)"` fails (no network).
 
 ## Docker usage
 

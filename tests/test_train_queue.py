@@ -626,6 +626,242 @@ def test_inbox_rejects_files_and_resume(queue_env):
 
 
 # ---------------------------------------------------------------------------
+# Inbox: resuming files stranded in active/ after a daemon death
+# ---------------------------------------------------------------------------
+
+def _dead_pid():
+    """A pid that belonged to a process which has already exited."""
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def _write_run_record(tmp_path, run_dir, queue_dir, index):
+    """Minimal runs/<run>/run.json claiming a queue slot (what train_ppo.py
+    writes from MEGAMEK_QUEUE_DIR/INDEX), so find_run_dir_by_record finds it."""
+    import json
+    (tmp_path / run_dir).mkdir(parents=True, exist_ok=True)
+    (tmp_path / run_dir / "run.json").write_text(json.dumps(
+        {"status": "running", "queue": {"queue_dir": str(queue_dir), "index": index}}))
+
+
+def strand_inbox_job(tmp, inbox, runs, *, lanes, completed, filename="10-job.yaml",
+                     queue_name="queue__20261107_000000", pid=None, status="running"):
+    """Lay out what a daemon killed mid-queue leaves behind: the job file in
+    active/, its runs/queue__*/ dir with queue.yaml, inbox_source.yaml and a
+    queue_state.yaml still marked running."""
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "active").mkdir(exist_ok=True)
+    job = yaml.safe_dump({"runs": runs})
+    (inbox / "active" / filename).write_text(job)
+    queue_dir = Path("runs") / queue_name
+    (tmp / queue_dir).mkdir(parents=True)
+    (tmp / queue_dir / "queue.yaml").write_text(job)
+    (tmp / queue_dir / "inbox_source.yaml").write_text(job)
+    state = {
+        "queue_file": str(queue_dir / "queue.yaml"),
+        "started_at": "2026-11-07T00:00:00",
+        "parallel": 1,
+        "status": status,
+        "hostname": __import__("socket").gethostname(),
+        "lanes": lanes,
+        "completed": completed,
+        "inbox_file": filename,
+    }
+    if pid is not None:
+        state["pid"] = pid
+    (tmp / queue_dir / "queue_state.yaml").write_text(yaml.safe_dump(state))
+    return queue_dir
+
+
+def test_inbox_resumes_stranded_active_file(queue_env):
+    tmp = queue_env
+    inbox = tmp / "inbox"
+    finished = make_run(tmp, "finished")
+    inflight = make_run(tmp, "inflight")
+    pending = make_run(tmp, "pending")
+    queue_dir = strand_inbox_job(
+        tmp, inbox, [finished, inflight, pending],
+        completed=[make_entry(0, "finished")],
+        # the lane that was running when the runner died: no completed entry,
+        # dead pid, but a run dir with a checkpoint
+        lanes=[{"index": 1, "name": "inflight", "config": inflight["config"],
+                "pid": _dead_pid(), "started_at": "2026-11-07T00:01:00",
+                "log_file": "runs/queue__20261107_000000/logs/01_inflight.log"}],
+        pid=_dead_pid())
+    _write_run_record(tmp, "runs/inflight__1__20261107_000100", queue_dir, 1)
+    ckpt = make_checkpoint_dir(tmp, "runs/inflight__1__20261107_000100")
+
+    assert train_queue.main(["--inbox", str(inbox), "--inbox-once"]) == 0
+
+    # finished run untouched; in-flight run resumed from its checkpoint;
+    # never-started run launched from scratch
+    assert not (tmp / "markers" / "finished").exists()
+    assert stub_argv(tmp, "inflight") == ["--resume", ckpt]
+    assert stub_argv(tmp, "pending") == []
+
+    # the queue continued in its own dir (no new queue__ created) and finished
+    assert [d.name for d in (tmp / "runs").glob("queue__*")] == [queue_dir.name]
+    state = yaml.safe_load((tmp / queue_dir / "queue_state.yaml").read_text())
+    assert state["status"] == "finished" and state["lanes"] == []
+    by_index = {e["index"]: e for e in state["completed"]}
+    assert sorted(by_index) == [0, 1, 2]
+    assert all(e["status"] == "success" for e in by_index.values())
+    assert by_index[1]["resumed_from"] == ckpt
+    assert "resumed_from" not in by_index[2]
+
+    # the job file moved from active/ to done/, named after its queue dir
+    assert not list((inbox / "active").iterdir())
+    assert [p.name for p in (inbox / "done").iterdir()] == [f"{queue_dir.name}_10-job.yaml"]
+    daemon = yaml.safe_load((inbox / "daemon.yaml").read_text())
+    assert daemon["processed"] == [{
+        "file": "10-job.yaml", "queue_dir": str(queue_dir), "status": "success",
+        "moved_to": str(inbox / "done" / f"{queue_dir.name}_10-job.yaml"), "resumed": True}]
+
+
+def test_inbox_resumes_active_before_new_files(queue_env):
+    tmp = queue_env
+    inbox = tmp / "inbox"
+    old = make_run(tmp, "old")
+    new = make_run(tmp, "new")
+    strand_inbox_job(tmp, inbox, [old], completed=[], lanes=[], filename="90-old.yaml")
+    (inbox / "05-new.yaml").write_text(yaml.safe_dump({"runs": [new]}))
+
+    assert train_queue.main(["--inbox", str(inbox), "--inbox-once"]) == 0
+
+    # the stranded (older) work runs first despite the new file sorting earlier
+    assert marker_time(tmp, "old") < marker_time(tmp, "new")
+    done = sorted(p.name for p in (inbox / "done").iterdir())
+    assert len(done) == 2 and any(n.endswith("_90-old.yaml") for n in done) \
+        and any(n.endswith("_05-new.yaml") for n in done)
+
+
+def test_inbox_active_file_without_queue_dir_goes_to_failed(queue_env):
+    tmp = queue_env
+    inbox = tmp / "inbox"
+    (inbox / "active").mkdir(parents=True)
+    lost = make_run(tmp, "lost")
+    (inbox / "active" / "10-lost.yaml").write_text(yaml.safe_dump({"runs": [lost]}))
+    # a finished queue for a *different* inbox file must not be mistaken for it
+    other_qd = tmp / "runs" / "queue__20261106_000000"
+    other_qd.mkdir(parents=True)
+    (other_qd / "queue_state.yaml").write_text(yaml.safe_dump(
+        {"queue_file": "x", "status": "finished", "inbox_file": "20-other.yaml"}))
+
+    assert train_queue.main(["--inbox", str(inbox), "--inbox-once"]) == 0
+
+    assert not (tmp / "markers" / "lost").exists()
+    assert not list((inbox / "active").iterdir())
+    assert not list((inbox / "done").iterdir())
+    failed = [p.name for p in (inbox / "failed").iterdir()]
+    assert len(failed) == 1 and failed[0].endswith("_10-lost.yaml") \
+        and not failed[0].startswith("queue__")
+    daemon = yaml.safe_load((inbox / "daemon.yaml").read_text())
+    assert [(p["file"], p["status"]) for p in daemon["processed"]] == [("10-lost.yaml", "orphaned")]
+    assert "queue_state.yaml" in daemon["processed"][0]["reason"]
+
+
+def test_inbox_leaves_active_file_of_live_runner_alone(queue_env):
+    import subprocess
+    tmp = queue_env
+    inbox = tmp / "inbox"
+    busy = make_run(tmp, "busy")
+    new = make_run(tmp, "new")
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        strand_inbox_job(tmp, inbox, [busy], completed=[], lanes=[], pid=live.pid)
+        (inbox / "20-new.yaml").write_text(yaml.safe_dump({"runs": [new]}))
+
+        assert train_queue.main(["--inbox", str(inbox), "--inbox-once"]) == 0
+
+        # another runner owns that queue: not relaunched, file stays in active/,
+        # and the daemon still gets on with new work
+        assert not (tmp / "markers" / "busy").exists()
+        assert [p.name for p in (inbox / "active").iterdir()] == ["10-job.yaml"]
+        assert (tmp / "markers" / "new").exists()
+        assert len(list((inbox / "done").iterdir())) == 1
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_find_inbox_queue_dir_prefers_unfinished_then_newest(queue_env):
+    tmp = queue_env
+    runs_root = tmp / "runs"
+    for name, status, inbox_file in [
+        ("queue__20261101_000000", "finished", "a.yaml"),
+        ("queue__20261102_000000", "running", "a.yaml"),
+        ("queue__20261103_000000", "finished", "a.yaml"),
+        ("queue__20261104_000000", "running", "b.yaml"),
+    ]:
+        (runs_root / name).mkdir(parents=True)
+        (runs_root / name / "queue_state.yaml").write_text(yaml.safe_dump(
+            {"queue_file": "x", "status": status, "inbox_file": inbox_file}))
+
+    qd, state = train_queue.find_inbox_queue_dir("a.yaml")
+    assert qd.name == "queue__20261102_000000" and state["status"] == "running"
+    assert "queue_dir" not in state
+    # all finished -> the newest (the daemon died between finishing and filing it)
+    (runs_root / "queue__20261102_000000" / "queue_state.yaml").write_text(yaml.safe_dump(
+        {"queue_file": "x", "status": "finished", "inbox_file": "a.yaml"}))
+    assert train_queue.find_inbox_queue_dir("a.yaml")[0].name == "queue__20261103_000000"
+    assert train_queue.find_inbox_queue_dir("zzz.yaml") == (None, None)
+
+
+def test_resume_adopts_in_flight_lane_from_dead_runner(queue_env):
+    """--resume on a queue whose runner was killed: the lane that was running
+    (no completed entry yet) is retried from its checkpoint, not from scratch."""
+    tmp = queue_env
+    runs = [make_run(tmp, "ok"), make_run(tmp, "inflight")]
+    queue_yaml = make_queue_yaml(tmp, runs)
+    queue_dir = tmp / "runs" / "queue__prefab"
+    queue_dir.mkdir(parents=True)
+    _write_run_record(tmp, "runs/inflight__1__20261107_000100", Path("runs/queue__prefab"), 1)
+    ckpt = make_checkpoint_dir(tmp, "runs/inflight__1__20261107_000100")
+    state_path = queue_dir / "queue_state.yaml"
+    state_path.write_text(yaml.safe_dump({
+        "queue_file": queue_yaml,
+        "started_at": "2026-11-07T00:00:00",
+        "status": "running",
+        "completed": [make_entry(0, "ok")],
+        "lanes": [{"index": 1, "name": "inflight", "config": runs[1]["config"],
+                   "pid": _dead_pid(), "started_at": "2026-11-07T00:01:00"}],
+    }))
+
+    train_queue.main(["--resume", str(state_path)])
+
+    assert not (tmp / "markers" / "ok").exists()
+    assert stub_argv(tmp, "inflight") == ["--resume", ckpt]
+    final = yaml.safe_load(state_path.read_text())
+    by_index = {e["index"]: e for e in final["completed"]}
+    assert by_index[1]["status"] == "success" and by_index[1]["resumed_from"] == ckpt
+    assert final["lanes"] == []
+
+
+def test_adopt_dead_lanes_skips_live_training_process(queue_env):
+    import subprocess
+    tmp = queue_env
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        state = {"completed": [], "hostname": __import__("socket").gethostname(),
+                 "lanes": [{"index": 0, "name": "a", "config": "configs/a.yaml",
+                            "pid": live.pid, "started_at": "2026-11-07T00:00:00"},
+                           {"index": 1, "name": "b", "config": "configs/b.yaml",
+                            "pid": _dead_pid(), "started_at": "2026-11-07T00:00:00"}]}
+        still_alive = train_queue.adopt_dead_lanes(state, Path("runs/queue__x"))
+        assert still_alive == {0}
+        assert [e["index"] for e in state["completed"]] == [1]
+        entry = state["completed"][0]
+        assert entry["status"] == "failed" and entry["run_dir"] is None
+        assert entry["interrupted"]
+        assert state["lanes"] == []
+    finally:
+        live.kill()
+        live.wait()
+
+
+# ---------------------------------------------------------------------------
 # eval / oracle job kinds
 # ---------------------------------------------------------------------------
 

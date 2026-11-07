@@ -490,7 +490,7 @@ def _mtime_iso(path):
 
 def backfill_record(run_dir):
     """Build a run.json record for a pre-tracking run dir. Never reads TB events."""
-    import torch
+    from megamek_gym.checkpoints import load_checkpoint
 
     run_dir = Path(run_dir)
     name = run_dir.name
@@ -551,7 +551,7 @@ def backfill_record(run_dir):
     latest = run_dir / "checkpoints" / "latest.pt"
     if latest.exists():
         try:
-            ckpt = torch.load(latest, map_location="cpu", weights_only=False)
+            ckpt = load_checkpoint(latest)
         except Exception as e:
             print(f"WARNING: failed to load {latest}: {e}", file=sys.stderr)
             ckpt = None
@@ -732,7 +732,20 @@ def status_snapshot(runs_root=RUNS_ROOT, recent_hours=6.0, inbox=None):
         "queues": run_records.iter_live_queues(runs_root),
         "running": running_records(runs_root),
         "recent": recent_records(runs_root, recent_hours),
+        "box_alert": box_alert(runs_root),
     }
+
+
+def box_alert(runs_root=RUNS_ROOT):
+    """Lines of runs/BOX_ALERT.txt, written by the remote box's mdadm hook on
+    RAID events and pulled home by sync_runs.py (docs/remote-compute.md), or
+    None when there is no alert."""
+    path = Path(runs_root) / "BOX_ALERT.txt"
+    try:
+        lines = [ln for ln in path.read_text().splitlines() if ln.strip()]
+    except OSError:
+        return None
+    return lines or None
 
 
 def cmd_status(args):
@@ -748,9 +761,16 @@ def cmd_status(args):
             "recent": [{"run": r["run_name"], "status": effective_status(r),
                         "ended_at": r.get("ended_at"), "metrics": r.get("metrics")}
                        for r in snap["recent"]],
+            "box_alert": snap["box_alert"],
         }
         print(json.dumps(out, indent=2, default=str))
         return 0
+
+    if snap["box_alert"]:
+        print(f"!!! BOX ALERT ({len(snap['box_alert'])} RAID event(s) in runs/BOX_ALERT.txt; "
+              "check the box, then delete the file):")
+        for ln in snap["box_alert"][-5:]:
+            print(f"    {ln}")
 
     mach = snap["machine"]
     if mach:

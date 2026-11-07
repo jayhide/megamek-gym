@@ -1,4 +1,6 @@
-FROM python:3.10-slim
+# python:3.10-slim as of 2026-11-07, pinned by digest so a rebuild months later
+# gets the same base image (docs/remote-compute.md "Docker usage").
+FROM python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 ENV POETRY_VIRTUALENVS_CREATE=false PIP_NO_CACHE_DIR=1
 RUN pip install poetry==2.1.2 poetry-plugin-export

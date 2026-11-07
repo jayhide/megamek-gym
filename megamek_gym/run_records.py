@@ -146,6 +146,7 @@ def create_record(run_dir, cfg, *, argv=None, cli_overrides=None, git=None,
         "ended_at": None,
         "start_step": (resume_info or {}).get("at_global_step", 0) or 0,
         "pid": os.getpid(),
+        "image": os.environ.get("MEGAMEK_IMAGE"),  # Docker image tag when run in the container
         "exit": None,
     }
     try:
@@ -173,6 +174,7 @@ def create_record(run_dir, cfg, *, argv=None, cli_overrides=None, git=None,
                 "status": "running",
                 "error": None,
                 "hostname": socket.gethostname(),
+                "image": os.environ.get("MEGAMEK_IMAGE"),
                 "pid": os.getpid(),
                 "command": list(argv) if argv else None,
                 "cli_overrides": dict(cli_overrides) if cli_overrides else {},

@@ -25,6 +25,7 @@ RESULT_PATTERNS = [
     "checkpoints/latest.pt", "evals/**", "oracle/*.json",
     "queue.yaml", "queue_state.yaml", "queue.log", "inbox_source.yaml", "logs/*.log",
     "daemon.yaml", "daemon.log", "done/*.yaml", "failed/*.yaml",
+    "BOX_ALERT.txt",  # written by the box's mdadm hook on RAID events (docs/remote-compute.md)
 ]
 ALL_CHECKPOINTS_PATTERN = "checkpoints/*.pt"
 

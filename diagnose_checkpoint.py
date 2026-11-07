@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 
 from megamek_gym.agent import Agent, load_agent, OUTCOME_MAP
+from megamek_gym.checkpoints import load_checkpoint as _load_checkpoint_dict
 from megamek_gym.observation import (
     UNIT_FEATURES, GLOBAL_FEATURES, MOVE_FEATURES,
     compute_obs_size,
@@ -43,7 +44,7 @@ def parse_args():
 
 def load_checkpoint(path, device):
     """Load checkpoint dict and reconstruct agent."""
-    ckpt = torch.load(path, map_location=device, weights_only=False)
+    ckpt = _load_checkpoint_dict(path, map_location=device)
     args = ckpt.get("args", {})
 
     # Reconstruct obs/action sizes from checkpoint args
