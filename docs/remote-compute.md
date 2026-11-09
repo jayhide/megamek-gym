@@ -140,7 +140,7 @@ Done per Hetzner's "Securing the server" checklist plus an independent security 
 
 ### Deploying code
 
-GitHub `origin/master` was far behind the workstation when the box was set up, so the workstation pushes straight to the box: the local repo has a git remote `box` (`box:megamek-gym`) and `git push box master` updates the box's checkout in place. The box refuses the push while `runs/queue_inbox/active/` is non-empty (operating-model item 7: never deploy under a running lane), so drain first with `experiments.py stop <queue> --drain`. `ssh box 'cd megamek-gym && git pull'` is the alternative once GitHub is current.
+GitHub `origin/master` was far behind the workstation when the box was set up, so the workstation pushes straight to the box: the local repo has a git remote `box` (`box:megamek-gym`) and `git push box master` updates the box's checkout in place. The box refuses the push while `runs/queue_inbox/active/` is non-empty (operating-model item 7: never deploy under a running lane), so drain first with `experiments.py stop <queue> --drain`. `ssh box 'cd megamek-gym && git pull'` is the alternative once GitHub is current. After a push, restart the daemon: `ssh box 'cd megamek-gym && docker compose restart queue'`. The container bind-mounts the checkout, so training subprocesses always run the new code, but the daemon process itself (`train_queue.py --inbox`) keeps the module it imported at start — queue-file features added since (such as `evals:`) would be silently ignored by a stale daemon.
 
 ### Container security posture (compose.yaml)
 
@@ -180,7 +180,7 @@ The procedure that ran the Princess-reply experiment ([2026-10-22](experiments/2
    ```
    Each run's evals launch into a free lane the moment that run succeeds, ahead of any training entry still waiting, so the results of a run are complete minutes after it ends and the lanes stay full while the last long runs finish. One file per experiment: the daemon processes inbox files one at a time, so a second file only starts when the first has drained.
 3. Check it locally: `poetry run python train_queue.py <file> --parallel 4 --dry-run` prints every command (dependents show `<parent>/checkpoints/latest.pt` as their checkpoint) and creates nothing.
-4. Deploy code if the experiment needs it: `git push box master` (refused while a queue is active; `experiments.py stop <queue> --drain` first).
+4. Deploy code if the experiment needs it: `git push box master` (refused while a queue is active; `experiments.py stop <queue> --drain` first), then `ssh box 'cd megamek-gym && docker compose restart queue'` so the daemon runs the pushed `train_queue.py` (see "Deploying code").
 5. Drop the file atomically so the daemon never reads a half-written YAML: copy it under a dotted name, then rename in place:
    ```bash
    scp <file> box:megamek-gym/runs/queue_inbox/.20-feature.yaml
