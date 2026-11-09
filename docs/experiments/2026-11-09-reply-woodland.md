@@ -127,6 +127,11 @@ Progress log (box clock, UTC):
   October baseline (39.0 win / 51.2 draw); the mirror control is ~3 points
   under the 78.8 ± 0.7 baseline — one seed, check seed 2 before reading
   anything into it.
+- 18:38 — mirror off seed 2 eval 77.8 / 21.3 / 0.9 (8.0 rounds); pooled mirror off
+  control 76.8 vs the 78.8 ± 0.7 October baseline (~2 points under, ~2 SE of a
+  2,000-episode pool — borderline, no action; the Preta control reproduced exactly).
+  The two desert oracle probes took the freed lanes (18:38 UTC); 6 training lanes
+  running, Preta reply 79% (finish ~21:20), mirror reply 50% (~04:45).
 - Training curves at matched steps (sampled policy, 300k-step buckets, read
   from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
   45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
