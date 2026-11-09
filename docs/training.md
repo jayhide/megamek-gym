@@ -219,6 +219,16 @@ poetry run python tune_envs.py --config configs/default.yaml --env-counts 8,12,1
 
 Prints a table (SPS, CPU cores used, RSS, RAM headroom per candidate), saves a JSON report to `runs/calibration/`, and recommends the smallest candidate within `--tolerance` (default 5%) of the best SPS — candidates that triggered resource warnings (low RAM/swap/VRAM, via the `sys/` telemetry) are excluded. Calibration run dirs are deleted afterward (`--keep-runs` to inspect them). The tool never modifies configs; apply the recommendation by setting `num_envs` in your config YAML. Note that `num_envs` also changes the PPO batch size (`num_envs × num_steps`), so a throughput-motivated change is still a hyperparameter change. Re-run after hardware changes or major sim perf changes.
 
+`tune_lanes.py` sizes the *machine* rather than one lane: how many concurrent `train_queue.py` lanes, each with how many torch threads, give the highest **aggregate** SPS. Each arm of a `LANESxTHREADS` grid runs K identical short real training runs through `train_queue.py --parallel K` (so the thread cap, launch stagger and logs are exactly production's), sums the lanes' steady-state SPS from their logs, and samples system CPU meanwhile. Arms run back to back, so use an otherwise idle machine. The derived thread cap is `auto`:
+
+```bash
+poetry run python tune_lanes.py --config configs/default.yaml --grid 2x4,2x8,3x2,3xauto
+# On the box, inside the container, while the inbox daemon is idle:
+docker compose run --rm -d queue python tune_lanes.py --config configs/reply_desert_on_s1.yaml --grid 4x4,4x2,6x2,6x4,8x2,8x4
+```
+
+Prints a table (aggregate SPS, per-lane SPS range, cores and RSS per lane, system CPU %) and writes `runs/calibration/lanes_<ts>.json` (updated after every arm, so a sweep can be read while it runs). Apply the result as `--parallel K` (`LANES` in the box's `.env`) and, when the best thread count differs from the derived cap, `MEGAMEK_TORCH_THREADS=T` in the environment the queue runner starts with (compose.yaml or the shell). Each lane's `run.json` records the thread count it ran with; the tool fails an arm whose lanes did not get the requested cap. Note that the lanes of an arm finish within seconds of each other, so per-lane SPS is measured under full contention except for the last update or two.
+
 **Thread caps:** `train_ppo.py` sets `OMP_NUM_THREADS=1` (and MKL/OpenBLAS/numexpr equivalents) before importing numpy/torch; forked env workers inherit the cap, preventing `num_envs × n_cores` BLAS thread oversubscription during rollouts. The main process gets 2 torch intra-op threads on GPU and half the logical CPUs for solo CPU-only training. `train_queue.py` divides that CPU budget among its lanes by setting `MEGAMEK_TORCH_THREADS` per lane (16 CPUs / 2 lanes -> 4; 32 / 4 -> 4; 96 / 8 -> 6; `megamek_gym/resources.py`), unless the variable is already set in the environment (compose.yaml, shell), in which case that value is used as-is, on GPU too. The resolved value is recorded under `resources` in `run.json`. Measured 2026-10-24 (two concurrent CPU-only 38-env lanes, 16 threads): 463/501 SPS per lane at 4 threads vs 360/368 at 8. Pre-set the BLAS env vars yourself to override the worker caps.
 
 **Dependencies:** `torch`, `tensorboard` (added to pyproject.toml alongside gymnasium/numpy/pyyaml)

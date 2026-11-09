@@ -169,6 +169,7 @@ mem_growth.py            # Track JVM memory growth over many games (single JVM)
 train_ppo.py             # CleanRL-style PPO training script
 train_queue.py           # Training queue runner: configs/queue YAMLs, parallel lanes, --detach (background), --inbox daemon, eval/oracle entries incl. dependents (`evals:` / `after:`) that launch when their run succeeds
 tune_envs.py             # Calibrate num_envs for max throughput (short real training runs per candidate)
+tune_lanes.py            # Calibrate lane count x torch threads per lane for max aggregate throughput on one machine (K real lanes via train_queue.py per grid arm)
 sync_runs.py             # Pull results (run.json, events, latest.pt, evals/, oracle/*.json, queue state) from a remote box's runs/ via rsync
 box_status.py            # Remote box report: sync pull + host health (RAID, reboot, fail2ban, RAM/load/disk, container) + inbox/daemon log tail + experiments.py status; --brief adds "since last check" change detection and the next lane to finish (the monitoring-tick command)
 tb_summary.py            # TensorBoard run analyzer (text summaries, diagnostics, comparison)
@@ -207,6 +208,7 @@ tests/
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
 ├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox, eval/oracle job kinds, per-lane thread cap
 ├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS)
+├── test_tune_lanes.py        # tune_lanes.py: grid parsing, derived config, per-lane SPS aggregation, mini end-to-end grid
 ├── test_checkpoints.py       # Checkpoint retention rule (MEGAMEK_KEEP_CHECKPOINTS)
 ├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull
 ├── test_box_status.py        # box_status.py probe parsing and health flags

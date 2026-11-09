@@ -25,6 +25,7 @@ RESULT_PATTERNS = [
     "checkpoints/latest.pt", "evals/**", "oracle/*.json",
     "queue.yaml", "queue_state.yaml", "queue.log", "inbox_source.yaml", "logs/*.log",
     "daemon.yaml", "daemon.log", "done/*.yaml", "failed/*.yaml",
+    "calibration/*.json", "calibration/*.log",  # tune_envs.py / tune_lanes.py reports
     "BOX_ALERT.txt",  # written by the box's mdadm hook on RAID events (docs/remote-compute.md)
 ]
 ALL_CHECKPOINTS_PATTERN = "checkpoints/*.pt"
@@ -47,6 +48,10 @@ def build_rsync_cmd(source, dest, *, only=(), all_checkpoints=False, dry_run=Fal
         cmd.append(f"--include=/{name}/")
     if only:
         cmd.append("--exclude=/*/")
+    # Calibration reports are files directly under runs/calibration/; the
+    # tune_lanes.py work dirs beneath it hold derived configs and queue state
+    # that would otherwise match the per-file rules.
+    cmd.append("--exclude=/calibration/*/")
     cmd.append("--include=*/")
     patterns = list(RESULT_PATTERNS)
     if all_checkpoints:
