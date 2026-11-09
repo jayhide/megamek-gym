@@ -52,6 +52,18 @@ a similar amount and the on-policies stay well ahead.
 
 ## Runs
 
+Launch plan (runs when the 2026-11-09 Woodland queue has drained — the box
+refuses `git push box master` while an inbox file is active, and the probe
+needs the new config fields): `git push box master`, restart the daemon
+(`docker compose up -d --force-recreate queue`, [remote-compute.md](../remote-compute.md)),
+then copy `configs/queue_reply_robustness.yaml` to the inbox as
+`50-reply-robustness.yaml`. Close out with
+`experiments.py md 'cnn-preta-hb-*__*2026110*' 'cnn-mir-woodland-*__*2026110*' --eval`
+and the per-checkpoint deltas from the epsilon = 0 evals in the 2026-11-09
+entry.
+
+Progress log (box clock, UTC):
+
 ## Results
 
 ## Conclusion
