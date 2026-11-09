@@ -97,6 +97,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `allow_sprint` | `false` | Enable TacOps sprint (2× walk MP, +3 heat, no firing) |
 | `firing_mode` | `"heuristic"` | `"heuristic"` (closest enemy) or `"agent_target"` (agent picks) |
 | `jump_mode` | `"heuristic"` | `"heuristic"` (auto-pick walk/jump) or `"action"` (agent picks mode) |
+| `opponent_move_epsilon` / `opponent_move_top_k` | `0.0` / `0` | Robustness probe (eval configs): with probability epsilon per opponent move Princess picks uniformly among her top-k scored moves (`princess.rank_moves`; k = 0: all legal moves) instead of the best; drawn from the game RNG, so seeded evals stay reproducible. The reply channels still predict the deterministic reply. Never a training default |
 
 **Deployment:**
 
@@ -117,7 +118,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `max_destinations` | `100` | Cap on destinations in hierarchical action space |
 | `cnn_embed_dim` | `64` | CNN spatial embedding dimension |
 | `elevation_scale` | `"fixed"` | Elevation feature divisor: `"fixed"` (/10) or `"board_max"` (/board max elevation) |
-| `princess_reply_channels` | `false` | Add 4 CNN channels per reachable hex with the enemy's predicted position at firing time (see `reply.py`); CNN + 1v1 only, ~4× env step cost |
+| `princess_reply_channels` | `false` | Add 4 CNN channels per reachable hex with the enemy's predicted position at firing time (see `reply.py`); CNN + 1v1 only, ~2–4× env step cost. Opponent-specific oracle: diagnostic only, never a default (`CLAUDE.md` Project Goal) |
 
 **Reward:**
 

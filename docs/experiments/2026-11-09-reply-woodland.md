@@ -36,6 +36,25 @@ default everywhere:
 A null on both would mean the desert gain is board-specific (elevation / LOS
 geometry) and the default should stay per-board.
 
+**Framing revised mid-experiment (2026-11-09, after the training curves
+separated):** the reply channels are an oracle of *this opponent's* decision
+procedure. Princess is deterministic, so the sim can hand the agent her exact
+reply; a different opponent (another bot, a self-play copy, a human) has no
+such oracle, and a policy that leans on the channel would meet a feature that
+is simply wrong. The project's long-term goal is a generalized policy
+(`CLAUDE.md` "Project Goal"), so whatever this experiment finds, the channels
+stay **off by default**. What it measures is still valuable: the value of
+*perfect* reply knowledge — an upper bound on how much of the Preta plateau
+was an information gap about the opponent's response rather than a movement
+ceiling — which tells us whether opponent prediction is the skill worth
+learning by generalizable means (enemy reachable set, an auxiliary prediction
+head, a privileged critic; see the BACKLOG rows added with this revision).
+The default flip of 2026-11-08 (`princess_reply_channels: true` in
+`default.yaml` and the reference configs) was reverted the same day. The
+companion probe [2026-11-10-reply-robustness.md](2026-11-10-reply-robustness.md)
+evaluates these checkpoints against a randomized Princess to see how much of
+the gain is oracle-reading.
+
 ## Setup
 
 - Configs: `configs/reply_mirwood_on_s{1,2,3}.yaml` (seeds 9401–9403),
@@ -45,8 +64,7 @@ geometry) and the default should stay per-board.
   `configs/reply_preta_off_s1.yaml` (seed 1 of each) — a drift check against
   the 2026-10-07 checkpoints, which were trained at `4b063cb`.
 - Queue: `configs/queue_reply_woodland.yaml`, run on the remote box via the
-  inbox (4 lanes unless the lane calibration of the same night says
-  otherwise; see Runs). Each run carries two dependent evals
+  inbox (8 lanes, the result of the lane calibration of the same night; see Runs). Each run carries two dependent evals
   (`eval.py --deterministic --num-episodes 1000`, seeds 1 and 2).
 - Baselines: `cnn-mir-woodland__940{1,2,3}` and `cnn-preta-hb-woodland__950{1,2,3}`
   (2026-10-07). Their original evals (200 games) predate the eval seeding
@@ -89,6 +107,33 @@ for the reply arms at ~70 SPS per lane, the off controls earlier; evals and
 the two oracle probes fill lanes as runs finish.
 
 Progress log (box clock, UTC):
+
+- 10:43 — all 8 lanes running, no flags (RAM 22/125 GB, load 76/32). ETAs slower than
+  planned: off controls ~24% (finish ~17:00), Preta reply ~16% (~21:00), mirror reply
+  ~10% (~03:45 next day, ~19 h total vs the 11–12 h estimate; the mirror runs
+  step slower than the Preta runs on the same lane budget).
+- 12:43, 14:43, 16:43 — no change, no flags. Per-lane SPS at 8 lanes: off 97–100,
+  Preta reply 66, mirror reply 41–42 (the mirror reply run is ~2.4× its off
+  control, vs ~1.7× predicted from the desert calibration — the reply cost scales
+  with the *opponent's* candidate paths, and the Trebuchet (5/8) has far more
+  than the Hunchback (4/6)).
+- 17:02 — `cnn-preta-hb-off__9501` SUCCESS, 8 h 17, training win 24.3% (89,890 games).
+- 17:19 — `cnn-mir-woodland-off__9401` SUCCESS, 8 h 35, training win 65.3% (361,239 games).
+- 18:05–18:23 — off-control evals (greedy, 1,000 episodes, `latest.pt` = update
+  600 of 616 — the trainer only saves on `save_interval` boundaries, so every
+  run in this and the October comparison is evaluated at update 600): Preta
+  off seed 1 39.5 / 9.9 / 50.6 (34.3 rounds), seed 2 40.9 / 9.2 / 49.9 (33.6);
+  mirror off seed 1 75.7 / 23.7 / 0.6 (8.1 rounds). Preta reproduces the
+  October baseline (39.0 win / 51.2 draw); the mirror control is ~3 points
+  under the 78.8 ± 0.7 baseline — one seed, check seed 2 before reading
+  anything into it.
+- Training curves at matched steps (sampled policy, 300k-step buckets, read
+  from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
+  45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
+  gain comes out of the draw column, from ~300k steps on, 3/3 seeds above 4/4
+  controls. Mirror reply-on 68–71% at 1.2–1.5M vs 67–71% for the off runs: no
+  visible separation. Both fresh off controls track their October counterparts
+  bucket for bucket (no code drift).
 
 <!-- then: poetry run python experiments.py md 'runs/cnn-*-reply__*' --eval -->
 

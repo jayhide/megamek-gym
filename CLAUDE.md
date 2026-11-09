@@ -2,6 +2,14 @@
 
 Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech tabletop simulator). This is the Python side of a Java/Python bridge for training RL agents in 1v1 mech combat.
 
+## Project Goal
+
+**Long-term: a generalized BattleTech policy** — an agent that plays the tabletop rules well against *any* opponent (other bots, copies of itself in self-play, eventually humans), across units, boards and, over time, more of the decision space (movement first, then firing, melee, multi-unit).
+
+**Short-term: beat Princess at 1v1 movement in the sim.** MegaMek's built-in Princess AI is the only opponent available today, so it is the training opponent, the benchmark and the validation oracle. Beating it is the stepping stone, not the goal.
+
+**Design rule that follows:** the agent may only be given information and training signal that would exist against any opponent — the board, the units, the rules (e.g. where the enemy *can* move), and what actually happened in play. Anything that encodes *this particular opponent's* decision procedure is a diagnostic, not a feature: it improves results against Princess that will not carry over to a different opponent, and it is unavailable in self-play. Concretely, `princess_reply_channels` (the per-destination oracle of Princess's deterministic reply) stays **off by default** and is used for ceiling measurements and privileged-information experiments only; the generalizable versions of the same idea (enemy reachable set, a learned opponent-prediction head) are the ones to make default. When choosing between two experiments, prefer the one whose gain survives swapping the opponent. See `docs/experiments/2026-11-09-reply-woodland.md` for the measurement that motivated this rule and `docs/experiments/BACKLOG.md` for the generalizable follow-ups.
+
 ## Quick Start
 
 ```bash
@@ -83,7 +91,7 @@ Python (Gymnasium Env)  ←— JSON/TCP on port 9999 —→  Java (RLBotClient i
         └── Sends action index                                  └── Translates index → MovePath
 ```
 
-- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (31-channel board encoding + MultiDiscrete[n_hexes, 6] action space; 34 channels with `jump_mode="action"`). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, per-destination features, rubble, and fall risk. Jump channels (31-33) encode jump reachability, MP cost, and heat cost. `princess_reply_channels: true` (sim, 1v1) appends 4 channels with the enemy's predicted position at the firing phase per destination (Princess's deterministic reply; `megamek_gym/sim/reply.py`). Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
+- **Observation spaces**: 121 base features + spatial board encoding. The **spatial/CNN** mode is the default and recommended architecture (31-channel board encoding + MultiDiscrete[n_hexes, 6] action space; 34 channels with `jump_mode="action"`). Channels include elevation, woods, rough, water, bridge, building height, road, unit positions/facings, per-destination features, rubble, and fall risk. Jump channels (31-33) encode jump reachability, MP cost, and heat cost. `princess_reply_channels: true` (sim, 1v1) appends 4 channels with the enemy's predicted position at the firing phase per destination (Princess's deterministic reply; `megamek_gym/sim/reply.py`) — an opponent-specific oracle, off by default per the Project Goal design rule; use for ceiling measurements only. Legacy flat and hierarchical MLP modes are deprecated but still functional. See `docs/observations-and-rewards.md` for feature breakdowns.
 - **Jump movement**: Controlled by `jump_mode` config. `"heuristic"` (default): backend auto-picks ground movement, uses jump only for hexes unreachable by walk/run — no architecture changes. `"action"`: adds a mode dimension to the action space (`MultiDiscrete[n_hexes, 2, 6]`), 3 extra observation channels, and a `mode_head` in the agent — full agent control over walk vs jump.
 - **Reward**: Composable Python-side reward functions (DamageDelta, LocationDestruction, RangeAdvantage, Cover, PronePenalty, TimeCost, WinLoss). Selectable via `reward_mode` config; `time_cost`, `shaping_anneal_start`, `draw_penalty`, `win_loss_scale` and `potential_shaping` are ablation switches (see `megamek_gym/sim/CLAUDE.md` for the table). See `docs/observations-and-rewards.md` for component details.
 
@@ -202,6 +210,7 @@ tests/
 ├── test_oracle.py            # Game.clone isolation, greedy/top-k helpers, encode_game, rollouts, search_oracle CLI
 ├── test_bc.py                # Oracle obs datasets (--save-obs), replay verifier, aggregation/splits/labels, candidate CE loss, train_bc CLI
 ├── test_reply.py             # Princess-reply channels: config validation, channel layout, reply hex vs the live Princess move, encode_game parity, checkpoint load
+├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks, env passthrough
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)

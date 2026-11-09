@@ -108,6 +108,14 @@ class MegaMekConfig:
                                        # enemy's predicted position at firing time (Princess's reply to each
                                        # destination when the RL unit moves first) — distance, LOS, expected
                                        # damage both ways. See megamek_gym/sim/reply.py.
+    opponent_move_epsilon: float = 0.0  # sim only, robustness probe: probability per opponent move that Princess
+                                       # picks uniformly among her `opponent_move_top_k` best-scored moves (0 = all
+                                       # legal moves) instead of her best. Drawn from the game RNG (seeded evals stay
+                                       # reproducible). The reply channels keep predicting the deterministic reply,
+                                       # so with epsilon > 0 they are wrong whenever the random pick fires — a test
+                                       # of how much a policy leans on an opponent-specific oracle. Never a training
+                                       # default; see the Project Goal in CLAUDE.md.
+    opponent_move_top_k: int = 0
     normalize_obs: bool = False        # ablation only: re-add NormalizeObservation running whitening on top of
                                        # observation.py's fixed scaling. Checkpoints from such runs are not
                                        # resumable (obs_rms is no longer saved/restored).
@@ -251,6 +259,12 @@ class MegaMekConfig:
                 raise ValueError("princess_reply_channels requires backend='sim' and use_cnn=True")
             if self.num_opponents != 1:
                 raise ValueError("princess_reply_channels supports exactly one opponent (1v1)")
+        if not 0.0 <= self.opponent_move_epsilon <= 1.0:
+            raise ValueError(f"opponent_move_epsilon must be in [0, 1], got {self.opponent_move_epsilon}")
+        if not isinstance(self.opponent_move_top_k, int) or self.opponent_move_top_k < 0:
+            raise ValueError(f"opponent_move_top_k must be a non-negative int, got {self.opponent_move_top_k!r}")
+        if self.opponent_move_epsilon > 0 and self.backend != "sim":
+            raise ValueError("opponent_move_epsilon requires backend='sim'")
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height

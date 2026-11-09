@@ -406,6 +406,48 @@ if __name__ == "__main__":
         rollout_n_legal = []
         rollout_n_dest = []
 
+        def write_checkpoint(update, global_step, sps):
+            """Save step_<global_step>.pt + latest.pt, prune, and record progress in run.json."""
+            os.makedirs(f"runs/{run_name}/checkpoints", exist_ok=True)
+            cfg_dict = dataclasses.asdict(cfg)
+            cfg_dict["critic_obs_size"] = critic_obs_size
+            save_checkpoint = {
+                "model": agent.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "global_step": global_step,
+                "update": update,
+                "config": cfg_dict,
+                "run_name": run_name,
+                "total_games": total_games,
+                "total_wins": total_wins,
+                "total_losses": total_losses,
+                "total_draws": total_draws,
+                "total_crashes": total_crashes,
+                "total_early_terms": total_early_terms,
+                "total_moves_truncated_steps": total_moves_truncated_steps,
+                "total_moves_truncated_count": total_moves_truncated_count,
+                "rolling_outcomes": list(rolling_outcomes),
+            }
+            torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/step_{global_step}.pt")
+            torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/latest.pt")
+            checkpoints.prune_checkpoints(f"runs/{run_name}/checkpoints", keep_checkpoints)
+            run_records.update_record(
+                f"runs/{run_name}",
+                progress={
+                    "global_step": global_step,
+                    "update": update,
+                    "total_timesteps": cfg.total_timesteps,
+                    "last_checkpoint": f"checkpoints/step_{global_step}.pt",
+                    "last_checkpoint_at": run_records.now_iso(),
+                },
+                metrics={
+                    **run_records.metrics_from_checkpoint(save_checkpoint),
+                    "sps": sps,
+                    "elapsed_seconds": round(time.time() - start_time, 1),
+                },
+            )
+            return save_checkpoint
+
         for update in range(start_update, num_updates + 1):
 
             if cfg.anneal_lr:
@@ -765,46 +807,7 @@ if __name__ == "__main__":
 
             # Checkpointing
             if update % cfg.save_interval == 0:
-                os.makedirs(f"runs/{run_name}/checkpoints", exist_ok=True)
-                cfg_dict = dataclasses.asdict(cfg)
-                cfg_dict["critic_obs_size"] = critic_obs_size
-                save_checkpoint = {
-                    "model": agent.state_dict(),
-                    "optimizer": optimizer.state_dict(),
-                    "global_step": global_step,
-                    "update": update,
-                    "config": cfg_dict,
-                    "run_name": run_name,
-                    "total_games": total_games,
-                    "total_wins": total_wins,
-                    "total_losses": total_losses,
-                    "total_draws": total_draws,
-                    "total_crashes": total_crashes,
-                    "total_early_terms": total_early_terms,
-                    "total_moves_truncated_steps": total_moves_truncated_steps,
-                    "total_moves_truncated_count": total_moves_truncated_count,
-                    "rolling_outcomes": list(rolling_outcomes),
-                }
-                torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/step_{global_step}.pt")
-                torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/latest.pt")
-                checkpoints.prune_checkpoints(f"runs/{run_name}/checkpoints", keep_checkpoints)
-
-                elapsed = time.time() - start_time
-                run_records.update_record(
-                    f"runs/{run_name}",
-                    progress={
-                        "global_step": global_step,
-                        "update": update,
-                        "total_timesteps": cfg.total_timesteps,
-                        "last_checkpoint": f"checkpoints/step_{global_step}.pt",
-                        "last_checkpoint_at": run_records.now_iso(),
-                    },
-                    metrics={
-                        **run_records.metrics_from_checkpoint(save_checkpoint),
-                        "sps": sps,
-                        "elapsed_seconds": round(elapsed, 1),
-                    },
-                )
+                save_checkpoint = write_checkpoint(update, global_step, sps)
                 summary_start = max(start_update, update - cfg.save_interval + 1)
                 n_recent = len(recent_returns)
                 n_recent_w = len(recent_wins)
@@ -830,6 +833,11 @@ if __name__ == "__main__":
                 recent_draws.clear()
                 recent_rounds.clear()
                 recent_lengths.clear()
+
+        if num_updates >= start_update and num_updates % cfg.save_interval != 0:
+            # The loop only saves on save_interval boundaries; make sure latest.pt
+            # is the final policy, not the last boundary (e.g. update 600 of 616).
+            write_checkpoint(num_updates, global_step, sps)
 
         elapsed = time.time() - start_time
         session_steps = global_step - resume_step_offset

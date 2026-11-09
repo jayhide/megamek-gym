@@ -1,0 +1,67 @@
+# Randomized-opponent robustness probe for the Princess-reply channels
+# (docs/experiments/2026-11-10-reply-robustness.md).
+#
+# Question: did the reply-on Preta policy learn range control, or did it learn
+# to read an oracle of Princess's deterministic reply? Evaluate the Woodland
+# reply-on and reply-off checkpoints against a Princess that, with probability
+# epsilon per move, picks uniformly among her 5 best-scored moves instead of
+# the best (`opponent_move_epsilon` / `opponent_move_top_k`, eval-only probe
+# configs). The reply channels keep predicting the deterministic reply, so
+# they are wrong whenever the random pick fires. Compare the degradation of
+# on vs off policies from their epsilon = 0 evals (already recorded).
+#
+# All entries are 1,000 deterministic greedy episodes, seed 1 (the default
+# eval protocol), same seed as the epsilon = 0 evals they are compared with.
+# Preta evals ≈ 1 h per lane, mirror ≈ 15 min. Drop into runs/queue_inbox/
+# after `git push box master` + daemon restart (needs the new config fields).
+runs:
+- kind: eval
+  name: probe-preta-on-s1-e25
+  checkpoint: runs/cnn-preta-hb-reply__9501__20261109_084421/checkpoints/latest.pt
+  config: configs/probe_preta_on_e25.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.25 top5"}
+- kind: eval
+  name: probe-preta-on-s2-e25
+  checkpoint: runs/cnn-preta-hb-reply__9502__20261109_084424/checkpoints/latest.pt
+  config: configs/probe_preta_on_e25.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.25 top5"}
+- kind: eval
+  name: probe-preta-on-s3-e25
+  checkpoint: runs/cnn-preta-hb-reply__9503__20261109_084426/checkpoints/latest.pt
+  config: configs/probe_preta_on_e25.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.25 top5"}
+- kind: eval
+  name: probe-preta-off-s1-e25
+  checkpoint: runs/cnn-preta-hb-off__9501__20261109_084439/checkpoints/latest.pt
+  config: configs/probe_preta_off_e25.yaml
+  args: {seed: 1, label: "robustness probe: reply off, eps 0.25 top5"}
+- kind: eval
+  name: probe-preta-on-s1-e50
+  checkpoint: runs/cnn-preta-hb-reply__9501__20261109_084421/checkpoints/latest.pt
+  config: configs/probe_preta_on_e50.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.5 top5"}
+- kind: eval
+  name: probe-preta-on-s2-e50
+  checkpoint: runs/cnn-preta-hb-reply__9502__20261109_084424/checkpoints/latest.pt
+  config: configs/probe_preta_on_e50.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.5 top5"}
+- kind: eval
+  name: probe-preta-on-s3-e50
+  checkpoint: runs/cnn-preta-hb-reply__9503__20261109_084426/checkpoints/latest.pt
+  config: configs/probe_preta_on_e50.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.5 top5"}
+- kind: eval
+  name: probe-preta-off-s1-e50
+  checkpoint: runs/cnn-preta-hb-off__9501__20261109_084439/checkpoints/latest.pt
+  config: configs/probe_preta_off_e50.yaml
+  args: {seed: 1, label: "robustness probe: reply off, eps 0.5 top5"}
+- kind: eval
+  name: probe-mirwood-on-s1-e25
+  checkpoint: runs/cnn-mir-woodland-reply__9401__20261109_084430/checkpoints/latest.pt
+  config: configs/probe_mirwood_on_e25.yaml
+  args: {seed: 1, label: "robustness probe: reply on, eps 0.25 top5"}
+- kind: eval
+  name: probe-mirwood-off-s1-e25
+  checkpoint: runs/cnn-mir-woodland-off__9401__20261109_084442/checkpoints/latest.pt
+  config: configs/probe_mirwood_off_e25.yaml
+  args: {seed: 1, label: "robustness probe: reply off, eps 0.25 top5"}

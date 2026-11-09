@@ -1,4 +1,7 @@
 """Checkpoint retention (megamek_gym/checkpoints.py)."""
+import json
+from pathlib import Path
+
 import pytest
 
 from megamek_gym import checkpoints
@@ -183,3 +186,33 @@ def test_no_bare_torch_load_outside_the_loader():
             if re.search(r"\btorch\.load\(", line):
                 offenders.append(f"{path.relative_to(root)}:{n}")
     assert offenders == [], offenders
+
+
+def test_final_checkpoint_written_off_save_boundary(tmp_path):
+    """train_ppo.py saves latest.pt at the end of training even when the last
+    update is not a save_interval boundary (9 updates, save every 2)."""
+    import subprocess
+    import sys
+
+    import torch
+    import yaml
+
+    repo = Path(__file__).resolve().parent.parent
+    cfg = yaml.safe_load((repo / "configs" / "docker_smoke.yaml").read_text())
+    cfg["total_timesteps"] = cfg["num_envs"] * cfg["num_steps"] * 9
+    cfg["save_interval"] = 2
+    cfg["exp_name"] = "final-ckpt-test"
+    cfg["megamek_dir"] = str(repo.parent / "megamek")   # .board lookup is relative to megamek_dir, cwd is tmp
+    cfg_path = tmp_path / "cfg.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    proc = subprocess.run([sys.executable, str(repo / "train_ppo.py"), "--config", str(cfg_path)],
+                          cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
+    runs = list((tmp_path / "runs").glob("final-ckpt-test__*"))
+    assert len(runs) == 1
+    ckpt = torch.load(runs[0] / "checkpoints" / "latest.pt", map_location="cpu", weights_only=False)
+    assert ckpt["update"] == 9
+    assert ckpt["global_step"] == cfg["total_timesteps"]
+    assert (runs[0] / "checkpoints" / f"step_{cfg['total_timesteps']}.pt").exists()
+    record = json.loads((runs[0] / "run.json").read_text())
+    assert record["progress"]["update"] == 9

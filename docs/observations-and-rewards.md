@@ -77,7 +77,7 @@ Config: `use_cnn: true` (default)
 
 **Jump channels (`jump_mode: action`, 31-33):** jump-reachable mask, jump MP used / 20, jump heat cost / 20.
 
-**Princess-reply channels (`princess_reply_channels: true`, sim + CNN + 1v1; `megamek_gym/sim/reply.py`):** the enemy's position *at the firing phase* given the RL unit ends on that hex. When the RL unit moves first this is Princess's deterministic reply to that destination (the same `select_move` the game makes after the RL move, hex-exact against the live game in `tests/test_reply.py`); when it moves second she has already moved and it is her current hex.
+**Princess-reply channels (`princess_reply_channels: true`, sim + CNN + 1v1; `megamek_gym/sim/reply.py`; diagnostic, off by default — see the Project Goal in `CLAUDE.md`: this is an oracle of one specific opponent's decision procedure, so its gains do not transfer to other opponents or self-play):** the enemy's position *at the firing phase* given the RL unit ends on that hex. When the RL unit moves first this is Princess's deterministic reply to that destination (the same `select_move` the game makes after the RL move, hex-exact against the live game in `tests/test_reply.py`); when it moves second she has already moved and it is her current hex.
 | Channel | Content (reachable hexes only) |
 |---------|---------|
 | base+0 | enemy distance at firing time / 20 |

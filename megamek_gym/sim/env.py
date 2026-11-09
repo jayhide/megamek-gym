@@ -273,6 +273,8 @@ class MegaMekSimEnv(gymnasium.Env):
                 max_rounds=config.max_game_rounds,
                 board=board,
                 allow_sprint=config.allow_sprint,
+                opponent_move_epsilon=getattr(config, "opponent_move_epsilon", 0.0),
+                opponent_move_top_k=getattr(config, "opponent_move_top_k", 0),
             )
         else:
             # Backwards-compatible kwargs construction

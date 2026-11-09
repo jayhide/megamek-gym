@@ -40,12 +40,19 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         rng: random.Random | None = None,
         board: Board | None = None,
         allow_sprint: bool = False,
+        opponent_move_epsilon: float = 0.0,
+        opponent_move_top_k: int = 0,
     ) -> None:
         self._pristine_board: Board = board if board is not None else BOARD
         self.board: Board = self._pristine_board.snapshot()
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
         self.allow_sprint = allow_sprint
+        # Robustness probe (MegaMekConfig.opponent_move_epsilon): with this
+        # probability the opponent takes a uniform pick among its top-k scored
+        # moves (k = 0: all legal moves) instead of Princess's best.
+        self.opponent_move_epsilon = opponent_move_epsilon
+        self.opponent_move_top_k = opponent_move_top_k
 
         # LOS table: computed once for the pristine board, reused across
         # resets.  Recomputed on-demand if terrain changes (building collapse).

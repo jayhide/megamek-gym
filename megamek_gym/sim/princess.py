@@ -385,6 +385,20 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
     return -fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod
 
 
+def rank_moves(moves: list[dict], unit_obs: dict, enemy_obs: dict,
+               board: Board, board_hexes: list[dict],
+               los_table: LosTable,
+               enemy_has_moved: bool = True,
+               friends_coords: tuple[int, int] | None = ...,
+               enemy_reachable_hexes: set[tuple[int, int]] | None = None) -> list[int]:
+    """Move indices sorted best-first by Princess's score (stable: the first
+    of tied moves comes first, so ``rank_moves(...)[0] == select_move(...)``)."""
+    scores = [score_move(m, unit_obs, enemy_obs, board, board_hexes, los_table,
+                         enemy_has_moved, friends_coords, enemy_reachable_hexes)
+              for m in moves]
+    return sorted(range(len(moves)), key=lambda i: -scores[i])
+
+
 def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 board: Board, board_hexes: list[dict],
                 los_table: LosTable,

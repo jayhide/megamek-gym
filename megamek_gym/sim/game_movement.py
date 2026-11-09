@@ -11,7 +11,7 @@ from megamek_gym.sim.movement import (
     enumerate_moves, water_psr_modifier, terrain_psr_modifier,
     building_type_psr_modifier, building_distance_psr_modifier,
 )
-from megamek_gym.sim.princess import select_move
+from megamek_gym.sim.princess import rank_moves, select_move
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -537,6 +537,19 @@ class MovementPhaseMixin:
         # Matches Java's calcAllyCenter() which skips the moving entity.
         # Returns None when this is the only opponent (1v1) → herding=0.
         friends_coords = self._compute_opp_friends_coords(exclude=opp)
+
+        eps = getattr(self, "opponent_move_epsilon", 0.0)
+        if eps > 0 and self.rng.random() < eps:
+            ranked = rank_moves(
+                moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
+                self.board, self.board_hexes, self.los_table,
+                enemy_has_moved=rl_has_moved,
+                friends_coords=friends_coords,
+                enemy_reachable_hexes=enemy_reachable,
+            )
+            k = getattr(self, "opponent_move_top_k", 0)
+            pool = ranked[:k] if k > 0 else ranked
+            return self.rng.choice(pool)
 
         result = select_move(
             moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),

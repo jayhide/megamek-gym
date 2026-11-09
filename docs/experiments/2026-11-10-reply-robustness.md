@@ -1,0 +1,59 @@
+# Randomized-opponent robustness probe for the Princess-reply channels
+
+Date: 2026-11-10 · Status: planned (queue ready, launches when the Woodland reply queue drains)
+Git: megamek-gym `<fill at launch>`, megamek `840699c` (no Java changes)
+
+## Hypothesis
+
+The Woodland reply experiment ([2026-11-09](2026-11-09-reply-woodland.md))
+shows a large Preta-vs-Hunchback gain from the per-destination Princess-reply
+channels. Those channels are an oracle of *Princess's* deterministic reply, so
+the gain has two possible sources:
+
+- **Oracle reading.** The policy learned "trust the reply hex": stand where
+  the predicted enemy position is 10–13 hexes away. Against any opponent that
+  does not move exactly like Princess the channel is wrong and the policy
+  degrades toward (or below) the reply-off policy. The gain does not
+  transfer; it is a measurement of the information gap only.
+- **Range control made learnable.** The oracle lowered the variance of the
+  "commit vs dance" credit assignment early in training, and the policy ended
+  up with a genuinely better movement rule (kite outside 9, inside 13) that
+  it executes from the board state. Then the channel is a crutch that can be
+  removed or replaced by a learned prediction, and the policy should degrade
+  no faster than the off policy when the opponent is perturbed.
+
+Prediction if oracle reading: at `epsilon = 0.5` the on-policies lose most of
+their 12-point win advantage and their draw share climbs back toward 50%;
+the off policy is roughly flat (the perturbed Princess is slightly weaker, so
+its numbers may even improve). Prediction if range control: both degrade by
+a similar amount and the on-policies stay well ahead.
+
+## Setup
+
+- Perturbation: `opponent_move_epsilon` / `opponent_move_top_k`
+  (`megamek_gym/config.py`, sim only, eval-only here). With probability
+  epsilon per opponent move Princess picks uniformly among her 5 best-scored
+  moves (`princess.rank_moves`) instead of the best. Top-5 keeps the opponent
+  sensible (a uniform pick over all legal moves would make her trivially
+  weak, confounding the comparison); the draw comes from the game RNG, so
+  seeded evals stay reproducible. The reply channels keep predicting the
+  deterministic reply, so with epsilon > 0 they are wrong whenever the random
+  pick fires.
+- Arms (`configs/queue_reply_robustness.yaml`, `configs/probe_*.yaml` = the
+  training configs plus the two fields): Preta reply-on seeds 9501–9503 and
+  the fresh off control 9501 at epsilon 0.25 and 0.5; Woodland mirror reply-on
+  9401 and off 9401 at epsilon 0.25. 1,000 deterministic greedy episodes,
+  seed 1 — the same seed as the epsilon = 0 evals they are compared with.
+- Read-out: per checkpoint, the change in greedy win % and draw % from the
+  epsilon = 0 eval; the comparison is on-policy degradation vs off-policy
+  degradation at the same epsilon. Report W/L/D and average rounds.
+- Cost: ~8 Preta evals at ~1 h per lane plus 2 mirror evals at ~15 min; on
+  8 lanes about 2 h wall.
+
+## Runs
+
+## Results
+
+## Conclusion
+
+## Next steps
