@@ -134,6 +134,13 @@ Progress log (box clock, UTC):
   running, Preta reply 79% (finish ~21:20), mirror reply 50% (~04:45).
 - 20:43 — no change, no flags (RAM 23/125 GB, load 64/32). Preta reply 93% (finish
   ~21:35), mirror reply 58% (~05:15); both oracle probes still running.
+- 21:36 — `cnn-preta-hb-reply__950{1,2,3}` all SUCCESS, 12 h 52–53 each (64 SPS at 6
+  training lanes + 2 probes). Cumulative training win 37.5 / 37.4 / 37.4% over ~92k
+  games each (W/L/D ≈ 37 / 18 / 44) vs 24.3% (W/L/D 24 / 20 / 56) for the off control —
+  the reply arms lose at about the same rate and convert ~12 points of draws into
+  wins. Rolling win over the last window 42–44%. Evals seeds 1 and 2 started into the
+  freed lanes (3 running, 3 waiting on the probes). 22:43 tick: no flags, RAM 15/125 GB,
+  load 83/32; mirror reply 67% (finish ~05:20).
 - Training curves at matched steps (sampled policy, 300k-step buckets, read
   from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
   45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
