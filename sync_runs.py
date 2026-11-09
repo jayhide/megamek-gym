@@ -33,7 +33,9 @@ ALL_CHECKPOINTS_PATTERN = "checkpoints/*.pt"
 def build_rsync_cmd(source, dest, *, only=(), all_checkpoints=False, dry_run=False,
                     verbose=False):
     """rsync argv for pulling results from `source` into `dest`."""
-    cmd = ["rsync", "-az", "--partial", "--prune-empty-dirs", "--stats"]
+    # --safe-links: a symlink on the box that points outside the synced tree is
+    # skipped rather than reproduced here, where later appends would follow it.
+    cmd = ["rsync", "-az", "--safe-links", "--partial", "--prune-empty-dirs", "--stats"]
     if dry_run:
         cmd.append("--dry-run")
     if verbose or dry_run:

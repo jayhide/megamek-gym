@@ -105,9 +105,9 @@ In order; each step is testable on the workstation before the box exists, and no
 2. **Thread cap** — **done 2026-10-24** (`MEGAMEK_TORCH_THREADS`, derived per lane by `train_queue.py` from `--parallel`; `megamek_gym/resources.py`). Measured in the container, two concurrent 38-env lanes on the 16-thread workstation: **463/501 SPS per lane at 4 threads vs 360/368 at the old default of 8** (~+30%), so the cap matters on the workstation too, not only on the box. Original item: a config/env-var cap on the main process's torch intra-op threads for CPU training (work item 3). Unit test + a two-lane local calibration to confirm no regression.
 3. **Inbox queue daemon** — **done 2026-10-24**: `train_queue.py --inbox` (filename order = priority; delete a file to cancel; `experiments.py stop` aborts in flight); resume of queues left in `active/` after a daemon/host restart added 2026-11-07 (security review A5), `kind: eval` / `kind: oracle` queue entries (`docs/training.md` "Job kinds"). Original item: `train_queue.py` inbox mode (or a wrapper) that watches `queue_inbox/`, runs each queue YAML with `--parallel K`, moves it to `queue_done/`, resumes interrupted state on start; eval and oracle job types; cancel. Becomes the container entrypoint. Tested locally with a two-run queue of tiny configs.
 4. **Checkpoint pruning + sync-back** — **done 2026-10-24**: `MEGAMEK_KEEP_CHECKPOINTS` (set to 5 in `compose.yaml`; `megamek_gym/checkpoints.py`) and `sync_runs.py pull box:megamek-gym/runs` (`docs/training.md` "Run Directory Structure"). Original item: keep `latest.pt` plus milestones on the box; `rsync` script pulling `run.json`, `evals/`, events and `latest.pt` into the workstation's `runs/`. Confirm `experiments.py` and `tb_summary.py` read the synced copy unchanged.
-5. **Rent one Hetzner AX102**, install Docker, add the SSH alias, start the container with `restart: unless-stopped`, bind-mount the inbox. Smoke test: one short queue end to end — drop YAML, watch heartbeat over SSH, sync results home. **In progress 2026-11-07**: box rented and hardened, SSH aliases, repo, boards and `.env` in place, independent security review done and its findings applied (see "The box" below); Docker install, image build, `up -d` and the smoke job are next (user's walkthrough).
-6. **First real queue** at `--parallel 4`; watch `sys/` RAM telemetry for the first hour to confirm the 4-lane sizing (~14 GB per lane of 128 GB).
-7. **Monitoring routine**: scheduled polling over SSH (heartbeats, `experiments.py list --fix-status`, telemetry warnings) with a reporting format for finished / crashed / idle. Then move the experiment backlog onto the box and keep the inbox non-empty.
+5. **Rent one Hetzner AX102**, install Docker, add the SSH alias, start the container with `restart: unless-stopped`, bind-mount the inbox. Smoke test: one short queue end to end — drop YAML, watch heartbeat over SSH, sync results home. **Done 2026-11-07**: box rented and hardened, independent security review applied, Docker installed (user's walkthrough), inbox daemon container up with `restart: unless-stopped`, `configs/docker_smoke.yaml` ran end to end through the inbox and its results synced home (see "The box" below).
+6. **First real queue** at `--parallel 4`; watch `sys/` RAM telemetry for the first hour to confirm the 4-lane sizing (~14 GB per lane of 128 GB). **Started 2026-11-07**: `configs/queue_princess_reply.yaml` (8 runs) via the inbox. First 10 min at 4 lanes: 14 GB host RAM in use in total (container 10 GiB), so RAM is not the constraint; load ~40 on 32 threads with 4 × 38 env processes plus 4 × 8 torch threads, off arms ~215 SPS and reply arms ~110 SPS per lane. Follow-up to test between queues: a lower per-lane torch thread cap (the workstation measurement favoured 4 threads per lane).
+7. **Monitoring routine**: scheduled polling over SSH (heartbeats, `experiments.py list --fix-status`, telemetry warnings) with a reporting format for finished / crashed / idle. Then move the experiment backlog onto the box and keep the inbox non-empty. **Tooling 2026-11-07**: `box_status.py` (pull → host probes over the admin alias: RAID, reboot-required, fail2ban, RAM/load/disk, container state → inbox + daemon log tail over the working alias → `experiments.py status` on the synced records; exit 1 on any flag, 2 if unreachable). `experiments.py status` reports a synced remote daemon by state-file age instead of pid. Claude polls with it during a session; the 30-min sync timer keeps records current in between. **Done 2026-11-08**: the first full experiment (8 runs + 16 evals, ~12 h) was monitored this way end to end; the review of that loop produced dependent queue entries (`evals:` / `after:`, so evals no longer need a hand-written file per finished run), `box_status.py --brief` with change detection, synced remote queues in `experiments.py status`, and the runbook below.
 8. **Scale** by adding a second AX102 when the inbox is consistently backed up; one daemon per box.
 
 To make *single* runs faster the lever is code, not hardware: with lockstep `AsyncVectorEnv`, 38 env processes idle during every policy forward, which is why a lane keeps only ~9 threads busy. An async batching loop in the style of EnvPool / Sample Factory would raise per-lane SPS on any machine.
@@ -161,9 +161,73 @@ A systemd **user** timer on the workstation (`~/.config/systemd/user/megamek-syn
 
 Unattended upgrades never reboot. When `/var/run/reboot-required` appears (the polling routine should check it): `experiments.py stop <queue> --drain`, wait for the lanes, `ssh box-admin sudo reboot`; the container comes back via `restart: unless-stopped` and the inbox daemon resumes any queue left in `active/` (see step 3).
 
-### Remaining for step 5
+## Runbook: an experiment on the box
 
-Docker walkthrough, user-driven, run as `box-admin` for the install (the working user has no sudo): install Docker Engine + buildx + compose plugins from Docker's apt repo, add the working user to the `docker` group, then as `box`: `docker compose build`, unit tests in the container, `docker compose up -d`, submit `configs/docker_smoke.yaml` to the inbox, confirm the smoke run's `run.json` arrives on the workstation via the timer. First-run checks: the firewall is still active after dockerd adds its iptables chains; no new listening sockets; `docker compose run --rm queue python -c "import urllib.request;urllib.request.urlopen('https://pypi.org',timeout=5)"` fails (no network).
+The procedure that ran the Princess-reply experiment ([2026-10-22](experiments/2026-10-22-princess-reply-feature.md)) end to end, minus the two things that cost the most there: evals queued by hand after each run finished, and a self-paced loop that had to wake every hour because that was its longest allowed sleep. Everything below is driven from the workstation; nothing is edited on the box.
+
+### 1. Dispatch
+
+1. Write the experiment entry first (`docs/experiments/TEMPLATE.md`): hypothesis, arms, seeds, what decides it. The user approves the entry, not each launch.
+2. Write one queue YAML for the whole experiment, **longest runs first**, with the evals attached to their runs (`docs/training.md` "Job kinds" → dependent entries):
+   ```yaml
+   runs:
+     - name: feature-on-s1
+       config: configs/feature_on_s1.yaml
+       evals: {seeds: [1, 2], label: "feature on, final"}     # 2 × 1000 deterministic episodes
+     - name: feature-off-s1
+       config: configs/feature_off_s1.yaml
+       evals: {seeds: [1, 2], label: "feature off, final"}
+   ```
+   Each run's evals launch into a free lane the moment that run succeeds, ahead of any training entry still waiting, so the results of a run are complete minutes after it ends and the lanes stay full while the last long runs finish. One file per experiment: the daemon processes inbox files one at a time, so a second file only starts when the first has drained.
+3. Check it locally: `poetry run python train_queue.py <file> --parallel 4 --dry-run` prints every command (dependents show `<parent>/checkpoints/latest.pt` as their checkpoint) and creates nothing.
+4. Deploy code if the experiment needs it: `git push box master` (refused while a queue is active; `experiments.py stop <queue> --drain` first).
+5. Drop the file atomically so the daemon never reads a half-written YAML: copy it under a dotted name, then rename in place:
+   ```bash
+   scp <file> box:megamek-gym/runs/queue_inbox/.20-feature.yaml
+   ssh box 'cd megamek-gym/runs/queue_inbox && mv .20-feature.yaml 20-feature.yaml'
+   ```
+   Number the prefix (`20-`, `30-`, …): the inbox runs files in filename order.
+6. Confirm pickup within a minute: `poetry run python box_status.py --brief` shows the file under `active` and the first lanes starting. Record the launch time and queue dir in the entry's Runs section.
+
+### 2. Monitor
+
+One command per check, and the command tells you whether anything happened:
+
+```bash
+poetry run python box_status.py --brief
+```
+
+Six lines: a verdict (`OK` or `FLAGS: …`) with the pull result; host (RAID, reboot-required, container, RAM, load, disk); the lanes with per-run percent and ETA (eval/oracle lanes listed by name); the inbox; **what changed since the previous invocation** (runs finished with their status and wall time, inbox files that moved to `done/` or `failed/`, flags that appeared or cleared, from a fingerprint in `runs/.box_status_last.json`; `--no-mark` to peek without resetting it); and the lane closest to finishing. Exit code 0 healthy, 1 any flag, 2 box unreachable. Without `--brief` the same report ends with the full `experiments.py status` table.
+
+Run it on a fixed cadence from a `/loop` with an interval, not a self-paced loop: with the evals chained in the queue nothing needs a reaction between runs, and the self-paced mode's maximum sleep is one hour, which forced hourly wake-ups during the 5–6 h reply runs. Two hours fits runs of 3–6 h; the 30-minute sync timer keeps the records current in between, so a check never costs more than the one command. A prompt that has worked:
+
+> `/loop 2h` Run `poetry run python box_status.py --brief` for the <name> experiment on the box. If the first line says FLAGS or the exit code is non-zero, act on the flag per the runbook table in docs/remote-compute.md and tell me. For every "finished:" line under "Since last check", append a dated line to the Runs section of docs/experiments/<entry>.md. When the queue's inbox file has moved to done/ (or failed/), pull with `sync_runs.py`, fill in the Runs/Results tables, send a notification and stop the loop. Do not queue anything new.
+
+Only the `finished:` lines go into the experiment entry. Flag text and the `remote (<hostname>)` marker in the status table are for the conversation, not for committed docs (the box's identity stays in `docs/private/`).
+
+What each flag means and what to do:
+
+| Flag | Meaning | Action |
+|---|---|---|
+| `RAID degraded` / `runs/BOX_ALERT.txt` | a mirror member failed (mdadm hook) | tell the user immediately; let the queue finish; the disk swap is a Hetzner support ticket |
+| `reboot required` | a kernel/libc security update is staged (unattended upgrades never reboot) | between experiments: `experiments.py stop <queue> --drain`, wait for `Lanes: idle`, `ssh box-admin sudo reboot`; the container and any `active/` queue resume on their own |
+| `container not running` | the daemon container exited | `ssh box 'cd megamek-gym && docker compose logs --tail 50 && docker compose up -d'`; the inbox resumes the active queue from `latest.pt` |
+| `pull failed` / `box unreachable` | ssh or rsync failed | retry once; if it persists check the workstation's network, then Hetzner Robot's server status; the box keeps training without us |
+| `root filesystem N% full` | `runs/` grew (checkpoints) | `MEGAMEK_KEEP_CHECKPOINTS` is 5 in compose; remove finished runs' `step_*.pt` on the box after they are synced |
+| `RAM N/125 GB used` | lanes near the 110 GB limit | lower `LANES` in `.env` for the next queue; a lane killed by the limit shows as a failed entry and retries on resume |
+| a lane with `STALLED?` | no heartbeat for max(10 min, 3× its update interval) | read the lane's log (`runs/queue__<ts>/logs/NN_<name>.log`, synced); `experiments.py stop <run>` if hung, the queue continues |
+
+### 3. Close out
+
+When the inbox file is in `done/` (every entry succeeded) or `failed/` (something did not; `box_status.py` prints the `skipped:` reason for dependents whose parent failed):
+
+1. `poetry run python sync_runs.py pull box:megamek-gym/runs` (or wait for the timer), then `experiments.py show <run>` / `compare`; evals are in `runs/<run>/evals/eval_<ts>.json` (`summary.win_rate`, `avg_return`, lengths).
+2. Fill in the entry's Runs and Results tables, write the conclusion, update `docs/experiments/README.md` and `BACKLOG.md`. The dated progress lines written during the loop are the Runs log; keep them.
+3. Stop the loop. Nothing is deleted on the box; the next experiment's file can be dropped right away.
+
+### Step 5 result (2026-11-07)
+
+Docker Engine installed from Docker's apt repo (as `box-admin`), working user added to the `docker` group, image built on the box, unit suite passed in the container, `docker compose up -d` started the inbox daemon at 4 lanes. The smoke queue (`configs/docker_smoke.yaml`, 100 games) completed in 12 s; its `run.json` records the box hostname, `image: megamek-gym:dev` and the deployed commit (git works through the read-only mount), and `sync_runs.py pull` brought it into the workstation's `runs/` where `experiments.py list` shows it. First-run checks all held: firewall still active after dockerd added its iptables chains, no new listening sockets, dockerd reports `live-restore=true` and the json-file driver, the container has no network, a read-only code tree and the configured hostname. Idle host RAM use is ~1 GB; lane sizing (step 6) is still to be confirmed under a real queue.
 
 ## Docker usage
 

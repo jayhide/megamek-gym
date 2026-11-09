@@ -3,6 +3,7 @@ import torch
 import torch.nn as nn
 from torch.distributions import Categorical
 
+from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.observation import (
     BOARD_CHANNELS, BOARD_HEIGHT, BOARD_WIDTH, DEST_FEATURES, FACING_FEATURES,
     MAX_OPPONENTS, OBS_SIZE, board_channels_for_jump_mode,
@@ -546,7 +547,7 @@ def load_config_from_checkpoint(checkpoint_path, device=None):
     """Load the MegaMekConfig dict stored in a checkpoint."""
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
+    checkpoint = load_checkpoint(checkpoint_path, map_location=device)
     return checkpoint.get("config", {})
 
 
@@ -557,7 +558,7 @@ def load_agent(checkpoint_path, obs_size, action_size, device=None):
     """
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
+    checkpoint = load_checkpoint(checkpoint_path, map_location=device)
     cfg = checkpoint.get("config", checkpoint.get("args", {}))
     hidden_size = cfg.get("hidden_size", 512)
     # Old checkpoints lack critic_obs_size — fall back to full obs (no slicing)
@@ -575,7 +576,7 @@ def load_hierarchical_agent(checkpoint_path, obs_size, max_destinations, device=
     """
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
+    checkpoint = load_checkpoint(checkpoint_path, map_location=device)
     cfg = checkpoint.get("config", checkpoint.get("args", {}))
     hidden_size = cfg.get("hidden_size", 512)
     # Old checkpoints lack critic_obs_size — fall back to full obs (no slicing)
@@ -593,7 +594,7 @@ def load_spatial_agent(checkpoint_path, board_h=BOARD_HEIGHT, board_w=BOARD_WIDT
     """
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
+    checkpoint = load_checkpoint(checkpoint_path, map_location=device)
     cfg = checkpoint.get("config", checkpoint.get("args", {}))
     hidden_size = cfg.get("hidden_size", 512)
     hidden_channels = cfg.get("hidden_channels", 32)

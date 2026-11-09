@@ -29,6 +29,7 @@ import gymnasium as gym
 from torch.utils.tensorboard import SummaryWriter
 
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
+from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
@@ -152,7 +153,7 @@ if __name__ == "__main__":
     # Load checkpoint early if resuming (needed for config and run_name)
     checkpoint = None
     if args.resume:
-        checkpoint = torch.load(args.resume, map_location="cpu")
+        checkpoint = load_checkpoint(args.resume, map_location="cpu")
         # Legacy checkpoints were trained with a NormalizeObservation wrapper
         # (per-element running whitening) that has since been removed. Resuming
         # one would feed the network a different observation distribution than

@@ -27,6 +27,7 @@ import torch
 import gymnasium as gym
 
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
+from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import OBS_SIZE
 
@@ -137,7 +138,7 @@ def collect_rollout_data(cfg, checkpoint_path, num_steps, num_envs, gamma=0.99, 
                           hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size)
 
         if checkpoint_path:
-            ckpt = torch.load(checkpoint_path, map_location="cpu")
+            ckpt = load_checkpoint(checkpoint_path, map_location="cpu")
             agent.load_state_dict(ckpt["model"])
             print(f"Loaded checkpoint: {checkpoint_path}")
 
@@ -481,7 +482,7 @@ def main():
 
     # Load config
     if args.checkpoint and not args.config:
-        ckpt = torch.load(args.checkpoint, map_location="cpu")
+        ckpt = load_checkpoint(args.checkpoint, map_location="cpu")
         if "config" in ckpt:
             import dataclasses as dc
             valid_fields = {f.name for f in dc.fields(MegaMekConfig)}

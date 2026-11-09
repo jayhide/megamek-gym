@@ -166,3 +166,20 @@ class TestLoadCheckpoint:
         torch.save({"t": torch.zeros(2)}, path)
         loaded = checkpoints.load_checkpoint(path, map_location=torch.device("cpu"))
         assert loaded["t"].device.type == "cpu"
+
+
+def test_no_bare_torch_load_outside_the_loader():
+    """Every .pt read goes through checkpoints.load_checkpoint (weights_only=True):
+    checkpoints come back from the rented box, and a bare torch.load on an
+    older torch is a pickle load. Guards eval.py/agent.py/train_ppo.py too."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    offenders = []
+    for path in list(root.glob("*.py")) + list((root / "megamek_gym").rglob("*.py")):
+        if path.name == "checkpoints.py":
+            continue
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if re.search(r"\btorch\.load\(", line):
+                offenders.append(f"{path.relative_to(root)}:{n}")
+    assert offenders == [], offenders

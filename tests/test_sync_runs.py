@@ -10,7 +10,7 @@ class TestBuildCmd:
     def test_default_pull(self):
         cmd = sync_runs.build_rsync_cmd("box:megamek-gym/runs", "runs")
         assert cmd[0] == "rsync" and cmd[-2:] == ["box:megamek-gym/runs/", "runs/"]
-        assert "--prune-empty-dirs" in cmd and "--dry-run" not in cmd
+        assert "--prune-empty-dirs" in cmd and "--safe-links" in cmd and "--dry-run" not in cmd
         assert cmd.index("--include=*/") < cmd.index("--include=run.json") < cmd.index("--exclude=*")
         assert "--include=checkpoints/latest.pt" in cmd
         assert "--include=checkpoints/*.pt" not in cmd

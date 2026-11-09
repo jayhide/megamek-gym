@@ -1,6 +1,6 @@
 # Princess-reply per-destination channels: encode the first step of the search
 
-Date: 2026-10-22 · Status: **prepared, not launched** (precheck passed; queue ready)
+Date: 2026-10-22 → 2026-11-08 · Status: **done — confirmed** (desert mirror +13.4, vs Hunchback +8.2 greedy win points over 3 seeds; first experiment run end-to-end on the remote box)
 Git: megamek-gym `9f40831` + this commit (`princess_reply_channels`), megamek `—` (no Java changes)
 
 ## Hypothesis
@@ -120,21 +120,140 @@ zero them at eval time and watch the win rate.
 
 ## Runs
 
-_(fill in from `experiments.py list` when the queue finishes)_
+Launched 2026-11-07 on the remote box (`docs/remote-compute.md`): the queue
+file was dropped into the inbox as `20-princess-reply.yaml` and runs as
+`runs/queue__20261108_062052` (box clock, UTC) at 4 lanes — the first real
+queue on the box (remote-compute step 6). Seed-major order, so the first
+wave is `reply-desert-on-s1`, `reply-hb-on-s1`, `reply-desert-off-s3`,
+`reply-hb-off-s3`. Throughput after 10 min at 4 concurrent lanes: reply-on
+arms ~100–125 SPS (ETA 6.5–8 h each), off arms ~210–225 SPS (ETA ~3.7 h);
+the whole 8-run queue should take roughly 16–18 h wall. Evals (`kind: eval`,
+seeds 1 and 2, 1,000 deterministic episodes each) are queued per finished
+checkpoint as runs complete.
+
+Progress log (box clock, UTC):
+
+- 2026-11-08 09:31 / 09:38: the two off arms finished (`cnn-desert-vf025__9203`,
+  3h10, training win 58.1%; `cnn-hb-vf025__9203`, 3h17, training win 37.1%).
+  Their four evals (seeds 1 and 2, 1,000 deterministic episodes each) were
+  dropped into the box inbox as `30-reply-evals-off-s3.yaml`; the daemon runs
+  one inbox file at a time, so they start once the training queue drains. Lanes
+  5 and 6 (`reply-desert-on-s2`, `reply-hb-on-s2`) started at 09:31 / 09:38.
+  Early read: the s1 desert reply arm's rolling-50 win rate was 80–88% from the
+  halfway mark on; the s3 desert off arm sat at 62–66% over the same stretch.
+- 2026-11-08 11:33 / 11:53: the seed-1 reply arms finished (`cnn-desert-reply__9201`,
+  5h13, training win 73.0%; `cnn-hb-reply__9201`, 5h32, training win 42.9%) —
+  about 1.65× the off arms' wall time at 4 concurrent lanes. Their four evals
+  were queued as `31-reply-evals-on-s1.yaml`. Lanes 7 and 8 (`reply-desert-on-s3`,
+  `reply-hb-on-s3`) started at 11:33 / 11:53; the s2 arms were at ~42%.
+- 2026-11-08 14:43 / 15:19: the seed-2 reply arms finished (`cnn-desert-reply__9202`,
+  5h12, training win 72.8%; `cnn-hb-reply__9202`, 5h41, training win 43.1%).
+  Evals queued as `32-reply-evals-on-s2.yaml`. Only the two s3 reply arms remain
+  (60% / 65%, ETA ~2.5 h / ~2 h); the three eval files run after them.
+- 2026-11-08 17:03 / 17:28: the seed-3 reply arms finished (`cnn-hb-reply__9203`,
+  5h10, training win 42.6%; `cnn-desert-reply__9203`, 5h55, training win 65.5%).
+  Training queue `queue__20261108_062052` finished 17:28 with 8/8 success, 11h08
+  wall for 8 runs on 4 lanes (plan estimate was 16–18 h). Evals queued as
+  `33-reply-evals-on-s3.yaml`; the daemon started `30-reply-evals-off-s3.yaml`
+  (4 evals in parallel) at 17:28 — off-arm evals run ~1,000 episodes in ~6 min.
+- 2026-11-08 17:28 → 18:06: all 16 evals ran through the four inbox files
+  (`queue__20261108_172821` … `_175748`), 16/16 success, ~9 min per reply-arm
+  eval at 4 concurrent lanes (CPU, no GPU on the box).
+
+All eight runs: 616 updates / 2,918,400 steps, `latest.pt` at update 600,
+megamek-gym `deb62f5`, image `megamek-gym:dev`, 4 lanes on the box.
+
+| run | arm | seed | wall | train win% (sampled, final) | greedy eval, pooled 2,000 |
+|---|---|---|---|---|---|
+| `cnn-desert-vf025__9203__20261108_062059` | desert off | 9203 | 3h10 | 58.1 | 72.7 |
+| `cnn-hb-vf025__9203__20261108_062101` | hb off | 9203 | 3h17 | 37.1 | 53.4 |
+| `cnn-desert-reply__9201__20261108_062053` | desert on | 9201 | 5h13 | 73.0 | 90.7 |
+| `cnn-hb-reply__9201__20261108_062055` | hb on | 9201 | 5h32 | 42.9 | 58.9 |
+| `cnn-desert-reply__9202__20261108_093117` | desert on | 9202 | 5h12 | 72.8 | 90.3 |
+| `cnn-hb-reply__9202__20261108_093820` | hb on | 9202 | 5h41 | 43.1 | 61.0 |
+| `cnn-desert-reply__9203__20261108_113336` | desert on | 9203 | 5h55 | 65.5 | 81.6 |
+| `cnn-hb-reply__9203__20261108_115313` | hb on | 9203 | 5h10 | 42.6 | 63.7 |
+
+Reply-on runs cost 1.65× the off runs' wall time at 4 concurrent lanes (the
+box was thread-bound at load ~40 on 32 threads, so the single-run 3–4× env
+slowdown is partly hidden). Eval records: `runs/<run>/evals/eval_20261108_*.json`.
 
 ## Results
 
-_pending_
+Greedy win rate (`eval.py --deterministic`, seeds 1 and 2, 1,000 episodes
+each, pooled per run), three training seeds per arm:
+
+| matchup | arm | 9201 | 9202 | 9203 | mean ± sd | Δ on − off |
+|---|---|---|---|---|---|---|
+| desert mirror | off | 72.5 | 77.2 | 72.7 | 74.1 ± 2.6 | |
+| desert mirror | on | 90.7 | 90.3 | 81.6 | 87.5 ± 5.2 | **+13.4** (SE 3.4) |
+| vs Hunchback | off | 52.7 | 53.0 | 53.4 | 53.0 ± 0.4 | |
+| vs Hunchback | on | 58.9 | 61.0 | 63.7 | 61.2 ± 2.4 | **+8.2** (SE 1.4) |
+
+The pre-registered null (on-arms within the off-arms' training-seed spread)
+is rejected on both matchups: the worst reply-on seed beats the best off seed
+by 4.4 points on desert and 5.5 vs Hunchback, and the arm-mean differences
+are 4 and 6 standard errors. The effect is larger than the "few points"
+expected. On desert, two of three reply-on seeds (90.7, 90.3) reach the
+1-ply oracle's own drive win rate (84–87% in
+[2026-09-03-search-oracle.md](2026-09-03-search-oracle.md), 100-game
+measurements), i.e. the policy with the reply encoded does at least as well
+as searching one step at eval time.
+
+Secondary reads (both seeds pooled, per arm):
+
+| matchup | arm | draw % | episode length | mean return |
+|---|---|---|---|---|
+| desert | off | 1.3 | 10.7 | 3.1 |
+| desert | on | 2.5 | 14.3 | 5.5 |
+| vs Hunchback | off | 2.3 | 11.6 | 4.1 |
+| vs Hunchback | on | 8.8 | 14.2 | 4.9 |
+
+The reply-on policies play longer games (+3–4 rounds) at a higher return, and
+vs Hunchback convert some losses into draws (draws 2.3% → 8.8%, losses 44.1%
+→ 30.0%, wins 53.0% → 61.2%). That is consistent with the mechanism: with her
+reply visible the agent chooses hexes where the coming exchange is poor for
+her, which prolongs the fight rather than ending it; against the AC/20 that
+sometimes means not closing at all. Training-seed spread is wider on the
+on-arms (sd 5.2 / 2.4 vs 2.6 / 0.4): seed 9203 on desert (81.6) is the one
+reply-on run clearly below its siblings, and it also ended with the lowest
+sampled training win rate (65.5 vs ~73), so it is a training-seed outcome,
+not an eval artifact (both eval seeds agree within 1.3).
+
+Not run yet from the plan's secondary reads: the zeroed-channels ablation at
+eval time, and `search_oracle.py --drive agent` on a reply-on checkpoint (does
+the oracle still find headroom once the reply is encoded?).
 
 ## Conclusion
 
-_pending_
+Confirmed. Encoding Princess's deterministic reply per destination — the
+first step of the search oracle's rollout — is worth +13 greedy points on
+the desert mirror and +8 vs Hunchback at 3M steps, the largest single
+movement-side gain measured on these matchups (vf_coef: +2; obs-norm,
+gamma, shaping, BC: 0). The behavior-clone result
+([2026-09-05](2026-09-05-behavior-clone-oracle.md)) was an encoding gap
+after all, just not one the clone could close from labels: the network needs
+the reply as an input, not as a target. Cost is ~1.65× wall at 4 lanes on the
+box (3–4× env step cost single-lane). Operationally, this was the first
+experiment run end-to-end on the remote box: 8 runs + 16 evals in ~12 h
+wall, unattended, with results synced home by the timer. The review of
+that loop (evals queued by hand per finished run, hourly wake-ups, short
+arms listed first so two lanes idled for the last two hours) became the
+dependent queue entries, `box_status.py --brief` and the runbook in
+[remote-compute.md](../remote-compute.md#runbook-an-experiment-on-the-box).
 
 ## Next steps
 
-- If positive: make it the default for 1v1 sim training; profile
-  `princess.score_move` (the 0.9 ms per hex is a Python loop over ~270 of
-  her moves) to win back the ~4× env slowdown.
-- If flat: the oracle's headroom is not about the reply either; remaining
-  movement-side levers are exhausted on these matchups and firing control
-  is next.
+- Make `princess_reply_channels: true` the default for 1v1 sim training
+  configs (default.yaml, the desert / Woodland / Hunchback configs); the
+  on-arm checkpoints become the new reference baselines (desert 87.5,
+  vs Hunchback 61.2 greedy).
+- Profile `princess.score_move` (the 0.9 ms per hex is a Python loop over
+  ~270 of her moves) to win back the env slowdown, now that the feature pays.
+- Secondary reads: zero the 4 channels at eval time on a reply-on checkpoint
+  (does the network depend on them, or did they only shape training?);
+  re-run the oracle regret probe on a reply-on checkpoint to see how much
+  search-time headroom remains.
+- Re-examine the Preta vs Hunchback draw dance with the reply channels on:
+  the vs-Hunchback draw-rate rise here says the feature changes *how* the
+  agent closes, which is the open question on that matchup.

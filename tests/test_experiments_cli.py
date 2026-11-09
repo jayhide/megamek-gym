@@ -595,3 +595,28 @@ def test_status_shows_box_alert(tmp_path, capsys):
     assert experiments.box_alert(tmp_path / "missing") is None
     snap = experiments.status_snapshot(tmp_path, inbox=tmp_path / "queue_inbox")
     assert snap["box_alert"] and "Fail" in snap["box_alert"][0]
+
+
+def test_status_shows_synced_remote_queue_with_eval_lanes(tmp_path, capsys):
+    """A queue_state.yaml synced from the box (status running, foreign hostname)
+    is listed with its lanes -- eval lanes included -- and its state-file age,
+    where pid liveness would have hidden it."""
+    qd = write_queue_state(
+        tmp_path, "queue__remote", hostname="ax-remote", pid=1,
+        lanes=[{"index": 0, "name": "reply-hb-on-s3", "pid": 7, "log_file": "l0.log"},
+               {"index": 1, "name": "eval-reply-desert-on-s3-s1", "kind": "eval", "pid": 8,
+                "checkpoint": "runs/x/checkpoints/latest.pt"}],
+        completed=[{"index": 2, "name": "a", "status": "success"}])
+    write_queue_state(tmp_path, "queue__remote_done", hostname="ax-remote", pid=1, status="finished")
+    snap = experiments.status_snapshot(tmp_path / "runs", inbox=tmp_path / "inbox")
+    assert [q["queue_dir"] for q in snap["remote_queues"]] == [str(qd)] and snap["queues"] == []
+    experiments.main(["status", "--runs-root", str(tmp_path / "runs"), "--inbox", str(tmp_path / "inbox")])
+    out = capsys.readouterr().out
+    assert "Live queues (1):" in out
+    assert f"{qd}: 1/2 done, 2 lane(s) running, remote (ax-remote), state synced 0 min ago" in out
+    assert "lane 0: reply-hb-on-s3 (pid 7, log l0.log)" in out
+    assert "lane 1: eval-reply-desert-on-s3-s1 [eval] (pid 8)" in out
+    assert "Nothing running" not in out
+    experiments.main(["status", "--runs-root", str(tmp_path / "runs"), "--inbox", str(tmp_path / "inbox"), "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["remote_queues"][0]["lanes"][1]["kind"] == "eval"

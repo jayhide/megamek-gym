@@ -968,3 +968,174 @@ class TestJobKinds:
         saved = yaml.safe_load((state_path.parent / "queue.yaml").read_text())["runs"]
         assert saved[1]["kind"] == "eval" and saved[1]["args"] == {"seed": 3}
 
+
+
+# ---------------------------------------------------------------------------
+# dependent entries: `evals:` on a training entry, `after:` on eval/oracle
+# ---------------------------------------------------------------------------
+
+def _dep_build_cmd(stub):
+    """build_cmd stand-in that runs the stub and records the resolved checkpoint
+    in the stub's argv marker (so a test can see what a dependent launched with)."""
+    return lambda run, resume_from=None: (
+        [sys.executable, str(stub), run["config"] or "configs/ev.yaml",
+         "--checkpoint", str(run.get("checkpoint"))])
+
+
+class TestDependentEntries:
+    def test_evals_expand_after_parent_and_roundtrip(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        for n in ("a", "b", "x"):
+            (tmp_path / "configs" / f"{n}.yaml").write_text(f"exp_name: {n}")
+        runs = train_queue._normalize_runs(
+            [{"config": "configs/a.yaml", "evals": {"seeds": [1, 2], "label": "final"}},
+             {"config": "configs/b.yaml"},
+             {"kind": "oracle", "after": "b", "args": {"workers": 4}},
+             {"config": "configs/x.yaml", "evals": [{"seed": 5}, {"num_episodes": 10}]}], "q")
+        assert [r["name"] for r in runs] == ["a", "eval-a-s1", "eval-a-s2", "b", "oracle-b",
+                                             "x", "eval-x-s5", "eval-x-2"]
+        assert runs[1] == {"name": "eval-a-s1", "kind": "eval", "after": "a", "checkpoint": None,
+                           "config": None, "args": {"seed": 1, "label": "final"}}
+        assert "evals" not in runs[0]
+        cmd = train_queue.build_cmd(runs[1])
+        assert cmd[cmd.index("--checkpoint") + 1] == "<a>/checkpoints/latest.pt"
+        assert cmd[cmd.index("--seed") + 1] == "1" and "--deterministic" in cmd
+        assert train_queue.run_target(runs[4]) == "after b"
+        qdir = tmp_path / "queue"; qdir.mkdir()
+        reloaded = train_queue.load_queue(str(train_queue.write_queue_file(qdir, runs)))
+        assert [r["name"] for r in reloaded] == [r["name"] for r in runs]
+        assert reloaded[1]["after"] == "a" and reloaded[1]["checkpoint"] is None
+        assert reloaded[4]["kind"] == "oracle" and reloaded[4]["after"] == "b"
+
+    @pytest.mark.parametrize("entries,msg", [
+        ([{"kind": "eval", "after": "nope"}], "must name exactly one training entry"),
+        ([{"config": "configs/a.yaml"},
+          {"kind": "eval", "after": "a", "checkpoint": "CKPT"}], "both 'checkpoint' and 'after'"),
+        ([{"config": "configs/a.yaml", "after": "a"}], "'after' is only for eval/oracle"),
+        ([{"kind": "eval", "checkpoint": "CKPT", "evals": {"seeds": [1]}}],
+         "'evals' belongs on a training entry"),
+        ([{"config": "configs/a.yaml", "evals": "s1"}], "'evals' must be a mapping"),
+        ([{"config": "configs/a.yaml", "evals": {"seeds": []}}], "'evals.seeds' must be a non-empty"),
+        ([{"name": "a", "config": "configs/a.yaml"}, {"name": "a", "config": "configs/a.yaml"},
+          {"kind": "eval", "after": "a"}], "(found 2)"),
+    ])
+    def test_rejects_bad_dependencies(self, tmp_path, monkeypatch, capsys, entries, msg):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        (tmp_path / "configs" / "a.yaml").write_text("exp_name: a")
+        ckpt = _ckpt(tmp_path)
+        for e in entries:
+            if e.get("checkpoint") == "CKPT":
+                e["checkpoint"] = ckpt
+        with pytest.raises(SystemExit):
+            train_queue._normalize_runs(entries, "q.yaml")
+        assert msg in capsys.readouterr().out
+
+    def test_dependent_launches_when_parent_succeeds_before_later_entries(self, queue_env, monkeypatch):
+        """[tr + evals, tr2] at one lane: tr, then its eval (resolved to tr's
+        latest.pt), then tr2 -- the eval takes precedence over later training."""
+        tmp = queue_env
+        monkeypatch.setattr(train_queue, "build_cmd", _dep_build_cmd(tmp / "stub.py"))
+        make_run(tmp, "tr"); make_run(tmp, "tr2"); make_run(tmp, "ev")
+        queue_dir = Path("runs/queue__dep")
+        _write_run_record(tmp, "runs/tr__1__20261108_000000", queue_dir, 0)
+        _ckpt(tmp, "tr__1__20261108_000000")
+        qfile = make_queue_yaml(tmp, [
+            {"name": "tr", "config": "configs/tr.yaml", "evals": {"seeds": [1], "label": "final"}},
+            {"name": "tr2", "config": "configs/tr2.yaml"}])
+        assert train_queue.main([str(qfile), "--queue-dir", str(queue_dir)]) == 0
+        assert marker_time(tmp, "tr") < marker_time(tmp, "ev") < marker_time(tmp, "tr2")
+        argv = eval((tmp / "markers" / "ev.argv").read_text())
+        assert argv[argv.index("--checkpoint") + 1] == "runs/tr__1__20261108_000000/checkpoints/latest.pt"
+        state = yaml.safe_load((tmp / queue_dir / "queue_state.yaml").read_text())
+        ev = next(e for e in state["completed"] if e["name"] == "eval-tr-s1")
+        assert ev["status"] == "success" and ev["kind"] == "eval"
+        assert ev["checkpoint"] == "runs/tr__1__20261108_000000/checkpoints/latest.pt"
+        assert ev["run_dir"] == "runs/tr__1__20261108_000000"
+        saved = yaml.safe_load((tmp / queue_dir / "queue.yaml").read_text())["runs"]
+        assert saved[1]["after"] == "tr" and "checkpoint" not in saved[1]
+
+    def test_dependents_fail_when_parent_fails_or_has_no_run_dir(self, queue_env, monkeypatch, capsys):
+        tmp = queue_env
+        monkeypatch.setattr(train_queue, "build_cmd", _dep_build_cmd(tmp / "stub.py"))
+        make_run(tmp, "bad", exit_code=1); make_run(tmp, "norec"); make_run(tmp, "ev")
+        qfile = make_queue_yaml(tmp, [
+            {"name": "bad", "config": "configs/bad.yaml", "evals": {"seeds": [1, 2]}},
+            {"name": "norec", "config": "configs/norec.yaml"},   # succeeds, but no run.json
+            {"kind": "eval", "after": "norec", "args": {"seed": 1}}])
+        assert train_queue.main([str(qfile), "--parallel", "2"]) == 0
+        assert not (tmp / "markers" / "ev").exists()
+        state, _ = read_state(tmp)
+        by_name = {e["name"]: e for e in state["completed"]}
+        assert len(by_name) == 5
+        for n in ("eval-bad-s1", "eval-bad-s2"):
+            assert by_name[n]["status"] == "failed" and by_name[n]["skipped"] == "parent bad failed"
+            assert by_name[n]["kind"] == "eval" and by_name[n]["checkpoint"] is None
+        assert by_name["eval-norec-s1"]["skipped"] == "run dir of parent norec unknown"
+        out = capsys.readouterr().out
+        assert "eval-bad-s1: skipped -- parent bad failed" in out
+        assert "1/5 succeeded, 4 failed" in out
+        # a resume retries the parent and, with it, the dependents
+        state_path = next(tmp.glob("runs/queue__*/queue_state.yaml"))
+        train_queue.main(["--resume", str(state_path), "--dry-run"])
+        assert capsys.readouterr().out.count("(RETRY)") == 4
+
+    def test_dry_run_creates_no_queue_dir(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        (tmp_path / "configs" / "tr.yaml").write_text("exp_name: tr")
+        qfile = tmp_path / "q.yaml"
+        qfile.write_text(yaml.safe_dump({"runs": [
+            {"config": "configs/tr.yaml", "evals": {"seeds": [1]}}]}))
+        assert train_queue.main([str(qfile), "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "[2/2] eval-tr-s1 (PENDING)" in out and "<tr>/checkpoints/latest.pt" in out
+        assert not list(tmp_path.glob("runs/queue__*"))
+
+
+class TestDependencyHardening:
+    @pytest.mark.parametrize("entries,msg", [
+        ([{"name": "../x", "config": "configs/a.yaml"}], "must not contain path separators"),
+        ([{"name": "sub/x", "config": "configs/a.yaml"}], "must not contain path separators"),
+        ([{"kind": "eval", "checkpoint": "CKPT", "args": {"checkpoint": "other.pt"}}],
+         "set ['checkpoint'] as entry fields, not under 'args'"),
+        ([{"config": "configs/a.yaml"},
+          {"kind": "eval", "after": "a", "args": {"config": "x.yaml", "seed": 1}}],
+         "set ['config'] as entry fields"),
+    ])
+    def test_rejects_path_like_names_and_arg_overrides(self, tmp_path, monkeypatch, capsys, entries, msg):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        (tmp_path / "configs" / "a.yaml").write_text("exp_name: a")
+        ckpt = _ckpt(tmp_path)
+        for e in entries:
+            if e.get("checkpoint") == "CKPT":
+                e["checkpoint"] = ckpt
+        with pytest.raises(SystemExit):
+            train_queue._normalize_runs(entries, "q.yaml")
+        assert msg in capsys.readouterr().out
+
+    def test_run_dirs_outside_runs_are_refused(self, tmp_path, monkeypatch):
+        """A run_dir read back from a queue_state.yaml (possibly synced from
+        another machine) only yields a checkpoint if it lives under runs/."""
+        monkeypatch.chdir(tmp_path)
+        outside = tmp_path / "elsewhere" / "checkpoints"
+        outside.mkdir(parents=True)
+        (outside / "latest.pt").write_bytes(b"pt")
+        _ckpt(tmp_path, "ok__1__x")
+        assert train_queue.within_runs("runs/ok__1__x") is True
+        assert train_queue.within_runs("runs/../elsewhere") is False
+        assert train_queue.within_runs(str(tmp_path / "elsewhere")) is False
+        runs = [{"name": "tr", "kind": "train", "config": "c.yaml"},
+                {"name": "ev", "kind": "eval", "after": "tr", "checkpoint": None, "config": None}]
+        results = [{"index": 0, "status": "success", "run_dir": str(tmp_path / "elsewhere")}]
+        verdict, reason = train_queue.dependency_status(runs[1], runs, results, [], [])
+        assert verdict == "fail" and reason.startswith("run dir of parent tr is outside runs/")
+        results = [{"index": 0, "status": "success", "run_dir": "runs/ok__1__x"}]
+        assert train_queue.dependency_status(runs[1], runs, results, [], []) == (
+            "ready", "runs/ok__1__x/checkpoints/latest.pt")
+        assert train_queue.resume_checkpoint(
+            {"kind": "train", "run_dir": str(tmp_path / "elsewhere")}) is None
+        assert train_queue.resume_checkpoint(
+            {"kind": "train", "run_dir": "runs/ok__1__x"}) == "runs/ok__1__x/checkpoints/latest.pt"

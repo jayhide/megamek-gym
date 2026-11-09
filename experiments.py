@@ -22,6 +22,7 @@ Usage:
 import argparse
 import json
 import os
+import socket
 import signal
 import sys
 import time
@@ -730,10 +731,24 @@ def status_snapshot(runs_root=RUNS_ROOT, recent_hours=6.0, inbox=None):
         "machine": machine_summary(),
         "daemon": run_records.load_daemon_state(inbox),
         "queues": run_records.iter_live_queues(runs_root),
+        "remote_queues": run_records.iter_remote_queues(runs_root),
         "running": running_records(runs_root),
         "recent": recent_records(runs_root, recent_hours),
         "box_alert": box_alert(runs_root),
     }
+
+
+def daemon_state_age_minutes(inbox):
+    """Minutes since <inbox>/daemon.yaml was written (rsync keeps mtimes), or None."""
+    return state_file_age_minutes(inbox, run_records.DAEMON_STATE_NAME)
+
+
+def state_file_age_minutes(directory, name=run_records.QUEUE_STATE_NAME):
+    """Minutes since <directory>/<name> was written (rsync keeps mtimes), or None."""
+    try:
+        return (time.time() - (Path(directory) / name).stat().st_mtime) / 60.0
+    except OSError:
+        return None
 
 
 def box_alert(runs_root=RUNS_ROOT):
@@ -755,6 +770,7 @@ def cmd_status(args):
             "machine": snap["machine"],
             "daemon": snap["daemon"],
             "queues": snap["queues"],
+            "remote_queues": snap["remote_queues"],
             "running": [{**run_status_row(r), "run_dir": r["run_dir"],
                          "progress": r.get("progress"), "metrics": r.get("metrics")}
                         for r in snap["running"]],
@@ -779,9 +795,18 @@ def cmd_status(args):
 
     daemon = snap["daemon"]
     if daemon:
-        alive = run_records.queue_is_live(daemon)
         cur = daemon.get("current") or {}
-        state = ("live" if alive else f"not running ({daemon.get('status', 'dead')})")
+        remote = daemon.get("hostname") not in (None, socket.gethostname())
+        if remote:
+            # Synced from another machine: pids mean nothing here, so report
+            # the recorded status and how old the synced state file is.
+            age = daemon_state_age_minutes(args.inbox or run_records.DEFAULT_INBOX)
+            state = (f"remote ({daemon.get('hostname')}), status {daemon.get('status', '?')}, "
+                     f"state synced {age:.0f} min ago" if age is not None else
+                     f"remote ({daemon.get('hostname')}), status {daemon.get('status', '?')}")
+        else:
+            alive = run_records.queue_is_live(daemon)
+            state = ("live" if alive else f"not running ({daemon.get('status', 'dead')})")
         print(f"Inbox daemon: {daemon['inbox']} — {state}, pid {daemon.get('pid')}, "
               f"{daemon.get('parallel')} lane(s); "
               f"{len(daemon['pending'])} pending"
@@ -789,10 +814,17 @@ def cmd_status(args):
         for name in daemon["pending"]:
             print(f"    pending: {name}")
 
-    queues = snap["queues"]
+    queues = snap["queues"] + snap["remote_queues"]
     if queues:
         print(f"Live queues ({len(queues)}):")
         for q in queues:
+            remote = q in snap["remote_queues"]
+            if remote:
+                age = state_file_age_minutes(q["queue_dir"])
+                where = (f"remote ({q.get('hostname')}), state synced "
+                         + (f"{age:.0f} min ago" if age is not None else "?"))
+            else:
+                where = f"pid {q.get('pid')}"
             completed = q.get("completed") or []
             total = None
             try:
@@ -805,12 +837,13 @@ def cmd_status(args):
             lanes = q.get("lanes") or []
             print(f"  {q['queue_dir']}: {ok}/{total if total is not None else '?'} done"
                   + (f", {failed} failed" if failed else "")
-                  + f", {len(lanes)} lane(s) running, pid {q.get('pid')}, "
+                  + f", {len(lanes)} lane(s) running, {where}, "
                   f"{q.get('parallel')} parallel"
                   + (f", log {q['queue_dir']}/queue.log"
                      if Path(q["queue_dir"], "queue.log").exists() else ""))
             for lane in lanes:
-                print(f"    lane {lane.get('index')}: {lane.get('name')} (pid {lane.get('pid')}"
+                kind = f" [{lane['kind']}]" if lane.get("kind") else ""
+                print(f"    lane {lane.get('index')}: {lane.get('name')}{kind} (pid {lane.get('pid')}"
                       + (f", log {lane['log_file']}" if lane.get("log_file") else "") + ")")
 
     running = snap["running"]

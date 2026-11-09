@@ -85,7 +85,9 @@ poetry run python experiments.py stop inbox --drain                 # exit after
 poetry run python experiments.py stop inbox                         # abort the current queue and exit
 ```
 
-Each inbox file becomes its own `runs/queue__<ts>/` (with `inbox_source.yaml` and `queue_state.yaml`), then moves to `<inbox>/done/` or `<inbox>/failed/` prefixed with the queue dir name; files that do not parse go to `failed/` with a timestamp. `<inbox>/daemon.yaml` holds the daemon's pid, the current job and the processed list; `daemon.log` its output. `--inbox-once` processes what is there and exits (for cron-style use). A file sits in `<inbox>/active/` while its queue runs; if the daemon or the host dies mid-queue (a reboot, a container restart), the next daemon start finds it there, locates its `runs/queue__*/queue_state.yaml`, and resumes it before taking new files: finished runs stay finished, a run that was in flight continues from its `checkpoints/latest.pt` via `train_ppo.py --resume`, never-started runs launch from scratch. An `active/` file with no queue dir goes to `failed/` as `orphaned`. Eval and oracle entries (`kind: eval` / `kind: oracle`) are supported, see "Job kinds".
+Each inbox file becomes its own `runs/queue__<ts>/` (with `inbox_source.yaml` and `queue_state.yaml`), then moves to `<inbox>/done/` or `<inbox>/failed/` prefixed with the queue dir name; files that do not parse go to `failed/` with a timestamp. `<inbox>/daemon.yaml` holds the daemon's pid, the current job and the processed list; `daemon.log` its output. `--inbox-once` processes what is there and exits (for cron-style use). A file sits in `<inbox>/active/` while its queue runs; if the daemon or the host dies mid-queue (a reboot, a container restart), the next daemon start finds it there, locates its `runs/queue__*/queue_state.yaml`, and resumes it before taking new files: finished runs stay finished, a run that was in flight continues from its `checkpoints/latest.pt` via `train_ppo.py --resume`, never-started runs launch from scratch. An `active/` file with no queue dir goes to `failed/` as `orphaned`. Eval and oracle entries (`kind: eval` / `kind: oracle`) are supported, including evals that chain onto a training entry of the same file (`evals:` / `after:`), see "Job kinds". The daemon runs one inbox file at a time, so a sweep and its evals belong in the same file; a file dropped later waits for the current one to drain.
+
+For the remote box the same commands apply over SSH; the end-to-end procedure (dispatch, the monitoring loop with `box_status.py --brief`, closing out) is the runbook in [remote-compute.md](remote-compute.md#runbook-an-experiment-on-the-box).
 
 ## Behavior cloning from the search oracle
 
@@ -254,10 +256,13 @@ The resolved run list is always written to `runs/queue__<ts>/queue.yaml` (that c
 runs:
   - name: "lr-high"              # optional display label
     config: configs/lr_high.yaml
+    evals: {seeds: [1, 2]}       # optional: eval.py on the finished run, one entry per seed
   - name: "lr-low"
     config: configs/lr_low.yaml
   - config: configs/ent_sweep.yaml   # name defaults to config stem
 ```
+
+Put the longest runs first. Lanes launch in list order, so with runs of unequal length a longest-first queue keeps every lane busy to the end, while a short-first one leaves lanes idle during the last long run (the 2026-11-08 reply queue listed its 3 h off arms before its 5–6 h on arms and ran its last two hours on two of four lanes).
 
 **Job kinds (`kind:`)** -- entries default to `kind: train`. `kind: eval` and `kind: oracle` run `eval.py` / `search_oracle.py` on a `checkpoint:` instead, so evaluations and oracle probes queue like training runs (and fill lanes on the remote box). `args:` is a mapping of flag -> value (`num_episodes: 200` -> `--num-episodes 200`; `true` -> bare flag, `false`/`null` -> omitted; underscores become dashes), `extra_args:` is a list passed through verbatim, `config:` is optional. Eval entries default to `--num-episodes 1000 --deterministic` (the project's paired-comparison standard; override by setting the keys). Results land where the scripts always put them: `runs/<run>/evals/` and `runs/<run>/oracle/` of the checkpoint's run; the queue entry records `kind`, `checkpoint` and that run dir. Failed eval/oracle entries are retried from scratch on `--resume` (no checkpoint resume). Names default to `eval-<run>` / `oracle-<run>`.
 ```yaml
@@ -269,6 +274,17 @@ runs:
     checkpoint: runs/exp__1__20261101_120000/checkpoints/latest.pt
     args: {workers: 8, num_games: 40, rescore_rollouts: 128}
     extra_args: ["--save-obs"]
+```
+
+**Dependent entries (`evals:` / `after:`)** -- the evals and probes of a run that is *in the same queue* do not need a checkpoint path, because none exists yet. A training entry can carry `evals:`, either a mapping `{seeds: [1, 2], <flag>: <value>, ...}` (one eval per seed, the other keys shared) or a list of flag mappings (one eval each); it expands into `kind: eval` entries named `eval-<run>-s<seed>` placed *right after the parent*. Equivalently, any `kind: eval` / `kind: oracle` entry may say `after: <training entry name>` instead of `checkpoint:` (named `eval-<parent>[-s<seed>]` by default). A dependent launches as soon as its parent entry succeeds, into whatever lane is free, with `checkpoint:` resolved to the parent's `checkpoints/latest.pt` -- and because it sits right behind its parent in the list it takes precedence over training entries further down, so a finished run's evals never wait behind the rest of the sweep. If the parent fails, has no run record, or leaves no `latest.pt`, the dependents are recorded as `failed` with a `skipped: <reason>` and are retried together with the parent on `--resume`. `after:` must name exactly one training entry of the same queue; `evals:` on a non-training entry, or `after:` on a training entry, is rejected. Resolved commands are visible with `--dry-run` (`--checkpoint <parent>/checkpoints/latest.pt` until the parent has run).
+```yaml
+runs:
+  - name: reply-desert-on-s1
+    config: configs/reply_desert_on_s1.yaml
+    evals: {seeds: [1, 2], label: "princess-reply on arm, final"}   # eval-reply-desert-on-s1-s1, -s2
+  - kind: oracle
+    after: reply-desert-on-s1                                       # oracle-reply-desert-on-s1
+    args: {workers: 8, num_games: 40}
 ```
 
 **Error recovery:** If a run fails (nonzero exit), the queue logs the failure and continues to the next run. A summary table at the end shows which succeeded/failed.

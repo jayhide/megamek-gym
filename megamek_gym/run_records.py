@@ -536,6 +536,22 @@ def iter_live_queues(runs_root="runs"):
     return out
 
 
+def iter_remote_queues(runs_root="runs"):
+    """Synced queue states that another host still marks `running`.
+
+    Pids mean nothing here, so liveness is the recorded status; callers show
+    the state file's age (rsync keeps mtimes) so a box that died without
+    finishing its queue is visible as a stale one."""
+    out = []
+    here = socket.gethostname()
+    for d in iter_queue_dirs(runs_root):
+        state = load_queue_state(d)
+        if (state is not None and state.get("status") == "running"
+                and state.get("hostname") not in (None, here)):
+            out.append(state)
+    return out
+
+
 def heartbeat_age_seconds(record, now=None):
     """Seconds since the record's last progress heartbeat (None if never)."""
     p = record.get("progress") or {}

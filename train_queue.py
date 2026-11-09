@@ -48,7 +48,21 @@ Queue YAML format:
     runs:
       - name: "lr-high"              # optional display label
         config: configs/lr_high.yaml  # required: complete training config
+        evals: {seeds: [1, 2]}        # optional: eval.py on the finished run, one per seed
       - config: configs/lr_low.yaml   # name defaults to config stem
+      - kind: eval                    # eval/oracle of a run in this queue, by name
+        after: lr-low
+        args: {seed: 1}
+
+Dependent entries (`evals:` on a training entry, or `kind: eval` / `kind:
+oracle` with `after: <training entry name>` instead of `checkpoint:`) are
+scheduled as soon as their parent run succeeds, into whatever lane is free,
+with `checkpoint:` resolved to the parent's checkpoints/latest.pt. `evals:`
+entries are inserted right after their parent, so they take precedence over
+training entries further down the queue. If the parent fails they are
+recorded as failed (`skipped: <reason>`) and retried together with it on
+--resume. Put the longest runs first in a queue: lanes stay busy to the end
+and the short follow-ups fill in behind them.
 """
 
 import argparse
@@ -130,35 +144,88 @@ def parse_args(argv=None):
 JOB_KINDS = ("train", "eval", "oracle")
 JOB_SCRIPTS = {"eval": "eval.py", "oracle": "search_oracle.py"}
 EVAL_DEFAULT_ARGS = {"num-episodes": 1000, "deterministic": True}
-RUN_KEYS = ("name", "kind", "config", "checkpoint", "args", "extra_args")
+RUN_KEYS = ("name", "kind", "config", "checkpoint", "after", "args", "extra_args")
+
+
+def _fail(msg):
+    print(f"Error: {msg}")
+    sys.exit(1)
+
+
+def _expand_evals(run, i, source):
+    """Derived `kind: eval` entries for a training entry's `evals:` field.
+
+    `evals:` is either a mapping `{seeds: [..], <flag>: <value>, ...}` (one
+    eval per seed, the other keys shared) or a list of flag mappings (one eval
+    each). Each derived entry depends on the parent through `after`."""
+    spec = run.pop("evals")
+    if isinstance(spec, dict):
+        spec = dict(spec)
+        seeds = spec.pop("seeds", None)
+        if seeds is None:
+            items = [spec]
+        elif isinstance(seeds, list) and seeds:
+            items = [{**spec, "seed": seed} for seed in seeds]
+        else:
+            _fail(f"{source} run {i} 'evals.seeds' must be a non-empty list")
+    elif isinstance(spec, list) and spec and all(isinstance(a, dict) for a in spec):
+        items = spec
+    else:
+        _fail(f"{source} run {i} 'evals' must be a mapping (seeds: [...] plus flags) "
+              f"or a list of flag mappings")
+    parent = run["name"]
+    out = []
+    for k, args in enumerate(items):
+        if "seed" in args:
+            name = f"eval-{parent}-s{args['seed']}"
+        else:
+            name = f"eval-{parent}" + (f"-{k + 1}" if len(items) > 1 else "")
+        out.append({"name": name, "kind": "eval", "after": parent, "args": args})
+    return out
 
 
 def _normalize_runs(runs, source):
-    """Validate queue entries in place. `kind` is train (default: needs
-    `config`), eval or oracle (need `checkpoint`; optional `config`, `args`
-    dict -> --flags, `extra_args` list passed through verbatim)."""
+    """Validate queue entries and return the resolved list. `kind` is train
+    (default: needs `config`), eval or oracle (need `checkpoint`, or `after`
+    naming a training entry of the same queue whose latest.pt they run on;
+    optional `config`, `args` dict -> --flags, `extra_args` list passed through
+    verbatim). A training entry's `evals:` expands into eval entries placed
+    right after it (see _expand_evals)."""
     if not isinstance(runs, list) or len(runs) == 0:
-        print(f"Error: {source} 'runs' must be a non-empty list")
-        sys.exit(1)
+        _fail(f"{source} 'runs' must be a non-empty list")
+    expanded = []
     for i, run in enumerate(runs):
         if not isinstance(run, dict):
-            print(f"Error: {source} run {i} must be a mapping")
-            sys.exit(1)
+            _fail(f"{source} run {i} must be a mapping")
+        expanded.append(run)
+        if "evals" in run:
+            if run.get("kind", "train") != "train":
+                _fail(f"{source} run {i}: 'evals' belongs on a training entry")
+            if "config" not in run:
+                _fail(f"{source} run {i} missing 'config' field")
+            run.setdefault("name", Path(run["config"]).stem)
+            expanded.extend(_expand_evals(run, i, source))
+    runs = expanded
+    for i, run in enumerate(runs):
         kind = run.setdefault("kind", "train")
         if kind not in JOB_KINDS:
-            print(f"Error: {source} run {i} has unknown kind {kind!r} (one of {', '.join(JOB_KINDS)})")
-            sys.exit(1)
+            _fail(f"{source} run {i} has unknown kind {kind!r} (one of {', '.join(JOB_KINDS)})")
         if kind == "train":
             if "config" not in run:
-                print(f"Error: {source} run {i} missing 'config' field")
-                sys.exit(1)
+                _fail(f"{source} run {i} missing 'config' field")
+            if run.get("after") is not None:
+                _fail(f"{source} run {i}: 'after' is only for eval/oracle entries")
         else:
-            if "checkpoint" not in run:
-                print(f"Error: {source} run {i} ({kind}) missing 'checkpoint' field")
-                sys.exit(1)
-            if not os.path.exists(run["checkpoint"]):
-                print(f"Error: checkpoint not found: {run['checkpoint']}")
-                sys.exit(1)
+            if run.get("after") is not None:
+                if run.get("checkpoint") is not None:
+                    _fail(f"{source} run {i} ({kind}) has both 'checkpoint' and 'after'; use one")
+                run["checkpoint"] = None  # resolved from the parent's run dir at launch
+            else:
+                if "checkpoint" not in run:
+                    _fail(f"{source} run {i} ({kind}) missing 'checkpoint' field "
+                          f"(or 'after: <training entry>')")
+                if not os.path.exists(run["checkpoint"]):
+                    _fail(f"checkpoint not found: {run['checkpoint']}")
             run.setdefault("config", None)
             if run.get("args") is not None and not isinstance(run["args"], dict):
                 print(f"Error: {source} run {i} 'args' must be a mapping of flag -> value")
@@ -167,14 +234,81 @@ def _normalize_runs(runs, source):
                 print(f"Error: {source} run {i} 'extra_args' must be a list")
                 sys.exit(1)
         if run.get("config") is not None and not os.path.exists(run["config"]):
-            print(f"Error: config not found: {run['config']}")
-            sys.exit(1)
+            _fail(f"config not found: {run['config']}")
+        if kind != "train":
+            clash = sorted(k for k in (run.get("args") or {}) if k in ("checkpoint", "config"))
+            if clash:
+                _fail(f"{source} run {i} ({kind}): set {clash} as entry fields, not under 'args'")
         if "name" not in run:
             if kind == "train":
                 run["name"] = Path(run["config"]).stem
+            elif run.get("after"):
+                seed = (run.get("args") or {}).get("seed")
+                run["name"] = f"{kind}-{run['after']}" + (f"-s{seed}" if seed is not None else "")
             else:
                 run["name"] = f"{kind}-{checkpoint_run_dir(run['checkpoint']).name}"
+    train_names = {}
+    for i, run in enumerate(runs):
+        # Names become log file names and `after` keys: keep them to one path component.
+        if not _plain_name(run["name"]):
+            _fail(f"{source} run {i}: name {run['name']!r} must not contain path separators or '..'")
+        if run["kind"] == "train":
+            train_names[run["name"]] = train_names.get(run["name"], 0) + 1
+    for i, run in enumerate(runs):
+        after = run.get("after")
+        if after is not None and train_names.get(after, 0) != 1:
+            _fail(f"{source} run {i} ({run['name']}): 'after: {after}' must name exactly one "
+                  f"training entry of the same queue (found {train_names.get(after, 0)})")
     return runs
+
+
+def _plain_name(name):
+    name = str(name)
+    return bool(name) and "/" not in name and "\\" not in name and ".." not in name
+
+
+def within_runs(path, runs_root="runs"):
+    """True when `path` resolves to somewhere under runs/. Checkpoint paths
+    taken from queue state records (which --resume may read from a file
+    synced off another machine) must stay inside the runs tree."""
+    try:
+        Path(path).resolve().relative_to(Path(runs_root).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def parent_index(run, runs):
+    """Index of the training entry a dependent entry's `after` names."""
+    return next(i for i, r in enumerate(runs)
+                if r["kind"] == "train" and r["name"] == run["after"])
+
+
+def dependency_status(run, runs, results, lanes, pending):
+    """Can a queue entry launch now? Returns one of
+    ('ready', checkpoint) -- launch (checkpoint is the entry's own, or the
+                              parent's checkpoints/latest.pt for an `after` entry);
+    ('wait', None)        -- the parent is pending or in a lane;
+    ('fail', reason)      -- the parent failed, left no usable run dir /
+                              checkpoint, or is not run by this queue at all."""
+    if not run.get("after"):
+        return "ready", run.get("checkpoint")
+    parent = parent_index(run, runs)
+    if parent in pending or any(lane["index"] == parent for lane in lanes):
+        return "wait", None
+    entry = next((e for e in results if e.get("index") == parent), None)
+    if entry is None:
+        return "fail", f"parent {run['after']} is not run by this queue (running elsewhere?)"
+    if entry["status"] != "success":
+        return "fail", f"parent {run['after']} failed"
+    if not entry.get("run_dir"):
+        return "fail", f"run dir of parent {run['after']} unknown"
+    if not within_runs(entry["run_dir"]):
+        return "fail", f"run dir of parent {run['after']} is outside runs/: {entry['run_dir']}"
+    ckpt = Path(entry["run_dir"]) / "checkpoints" / "latest.pt"
+    if not ckpt.exists():
+        return "fail", f"{ckpt} not found"
+    return "ready", str(ckpt)
 
 
 def checkpoint_run_dir(checkpoint):
@@ -184,8 +318,10 @@ def checkpoint_run_dir(checkpoint):
 
 
 def run_target(run):
-    """What a queue entry operates on, for display: its config or checkpoint."""
-    return run.get("config") or run.get("checkpoint") or ""
+    """What a queue entry operates on, for display: its config or checkpoint
+    (or the parent it waits for)."""
+    return (run.get("config") or run.get("checkpoint")
+            or (f"after {run['after']}" if run.get("after") else ""))
 
 
 def load_queue(path):
@@ -397,7 +533,9 @@ def build_cmd(run, resume_from=None):
         if resume_from:
             cmd += ["--resume", str(resume_from)]
         return cmd
-    cmd = [sys.executable, JOB_SCRIPTS[kind], "--checkpoint", run["checkpoint"]]
+    # An unresolved dependent (dry-run) shows where its checkpoint will come from.
+    ckpt = run.get("checkpoint") or f"<{run.get('after')}>/checkpoints/latest.pt"
+    cmd = [sys.executable, JOB_SCRIPTS[kind], "--checkpoint", ckpt]
     if run.get("config"):
         cmd += ["--config", run["config"]]
     args = dict(EVAL_DEFAULT_ARGS) if kind == "eval" else {}
@@ -413,7 +551,7 @@ def resume_checkpoint(entry):
     train_ppo.py --resume restores full training state (model, optimizer,
     global_step, game tallies) and continues in the original run directory."""
     run_dir = entry.get("run_dir")
-    if not run_dir or entry.get("kind", "train") != "train":
+    if not run_dir or entry.get("kind", "train") != "train" or not within_runs(run_dir):
         return None
     ckpt = Path(run_dir) / "checkpoints" / "latest.pt"
     return str(ckpt) if ckpt.exists() else None
@@ -796,31 +934,35 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
                 _signal_lane(lane, signal.SIGKILL)
             signaled_stage = 3
 
-        # Launch next pending run (one per tick, enforcing the stagger)
-        if (pending and _interrupt_count == 0 and len(lanes) < parallel
-                and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
-            i = pending.pop(0)
-            try:
-                lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
-                                        lane_logs, resume_ckpts.get(i),
-                                        extra_env=lane_env))
-                last_launch = time.monotonic()
-                sync_lanes()
-            except Exception as e:
-                print(f"  Error launching {runs[i]['name']}: {e}")
-                record_result({
-                    "index": i,
-                    "name": runs[i]["name"],
-                    "config": runs[i]["config"],
-                    **job_fields(runs[i]),
-                    "status": "failed",
-                    "exit_code": -1,
-                    "duration_seconds": 0.0,
-                    # keep the old run_dir so a later --resume can still
-                    # find this run's checkpoint
-                    "run_dir": by_index.get(i, {}).get("run_dir"),
-                    "stats": None,
-                })
+        # Launch the first pending entry whose dependency (if any) is met --
+        # one per tick, enforcing the stagger. Dependents whose parent can no
+        # longer succeed in this queue are recorded as failed instead.
+        if pending and _interrupt_count == 0:
+            launchable = None
+            for i in list(pending):
+                verdict, detail = dependency_status(runs[i], runs, results, lanes, pending)
+                if verdict == "fail":
+                    pending.remove(i)
+                    print(f"[{i + 1}/{total_runs}] {runs[i]['name']}: skipped -- {detail}",
+                          flush=True)
+                    record_result(_failed_entry(i, runs[i], detail, by_index))
+                elif verdict == "ready" and launchable is None:
+                    launchable = (i, detail)
+            if (launchable is not None and len(lanes) < parallel
+                    and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
+                i, checkpoint = launchable
+                pending.remove(i)
+                if runs[i].get("after"):
+                    runs[i]["checkpoint"] = checkpoint
+                try:
+                    lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
+                                            lane_logs, resume_ckpts.get(i),
+                                            extra_env=lane_env))
+                    last_launch = time.monotonic()
+                    sync_lanes()
+                except Exception as e:
+                    print(f"  Error launching {runs[i]['name']}: {e}")
+                    record_result(_failed_entry(i, runs[i], f"launch error: {e}", by_index))
 
         # Periodic per-lane progress (K>1 only; K=1 inherits child stdio)
         if (parallel > 1 and lanes and args.status_interval > 0
@@ -841,6 +983,23 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
 
     print_summary(results, total_runs, time.time() - queue_start, state_path)
     return results
+
+
+def _failed_entry(index, run, reason, by_index):
+    """A failed queue_state entry for an entry that never launched. Keeps the
+    old run_dir (if any) so a later --resume still finds its checkpoint."""
+    return {
+        "index": index,
+        "name": run["name"],
+        "config": run["config"],
+        **job_fields(run),
+        "status": "failed",
+        "exit_code": -1,
+        "duration_seconds": 0.0,
+        "run_dir": by_index.get(index, {}).get("run_dir"),
+        "stats": None,
+        "skipped": reason,
+    }
 
 
 def print_summary(results, total_runs, total_time, state_path):
@@ -882,6 +1041,9 @@ def print_summary(results, total_runs, total_time, state_path):
             status = "SUCCESS" if r["status"] == "success" else "FAILED"
             dur = fmt_time(r["duration_seconds"])
             print(f"  {r['name']:<{name_width}}  {status:<9} {dur}  {run_target(r)}")
+    for r in results:
+        if r.get("skipped"):
+            print(f"  {r['name']}: {r['skipped']}")
 
     print()
     completed_count = len(results)
@@ -1171,9 +1333,12 @@ def main(argv=None):
         if detached:
             queue_dir = Path(args.queue_dir)
             queue_dir.mkdir(parents=True, exist_ok=True)
+        elif args.dry_run:
+            queue_dir = Path("runs") / "queue__dry-run"  # never created
         else:
             queue_dir = new_queue_dir()
-        queue_file = write_queue_file(queue_dir, runs)
+        queue_file = (queue_dir / "queue.yaml" if args.dry_run
+                      else write_queue_file(queue_dir, runs))
         state = fresh_state(queue_file, parallel)
 
     if parallel < 1:
