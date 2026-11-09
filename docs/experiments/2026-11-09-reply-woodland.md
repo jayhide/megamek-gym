@@ -132,6 +132,8 @@ Progress log (box clock, UTC):
   2,000-episode pool — borderline, no action; the Preta control reproduced exactly).
   The two desert oracle probes took the freed lanes (18:38 UTC); 6 training lanes
   running, Preta reply 79% (finish ~21:20), mirror reply 50% (~04:45).
+- 20:43 — no change, no flags (RAM 23/125 GB, load 64/32). Preta reply 93% (finish
+  ~21:35), mirror reply 58% (~05:15); both oracle probes still running.
 - Training curves at matched steps (sampled policy, 300k-step buckets, read
   from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
   45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
