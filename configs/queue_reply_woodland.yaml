@@ -1,0 +1,54 @@
+# Princess-reply channels on the Woodland matchups
+# (docs/experiments/2026-11-09-reply-woodland.md).
+#
+# The desert experiment (2026-10-22 → 11-08) confirmed the 4 per-destination
+# reply channels (+13.4 desert mirror, +8.2 vs Hunchback greedy). This queue
+# asks whether the gain carries to Woodland and to the Preta vs Hunchback
+# range-management testbed, whose policy draws ~50% by dancing at 4–9 hexes.
+#
+# Arms: reply on, 3 seeds each, Woodland mirror (9401–9403) and Preta vs
+# Hunchback (9501–9503), on the exact 2026-10-07 baseline recipe. Fresh off
+# controls (seed 1 of each) on the current code guard against sim drift since
+# the 2026-10-07 baselines (which are re-evaluated seeded on the workstation).
+# Every run gets 2 × 1,000 deterministic greedy episodes (seeds 1 and 2).
+# Two oracle probes on the desert reply-on seed-9201 checkpoint measure the
+# search-time headroom left with the channels on (agent-drive regret and
+# oracle-drive win rate, 100 games each); they fill lanes as the sweep drains.
+#
+# Longest runs first (Preta reply ≈ 1.6× a mirror reply run; off arms shortest).
+# Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- name: reply-preta-on-s1
+  config: configs/reply_preta_on_s1.yaml
+  evals: {seeds: [1, 2], label: "reply on, preta woodland, final"}
+- name: reply-preta-on-s2
+  config: configs/reply_preta_on_s2.yaml
+  evals: {seeds: [1, 2], label: "reply on, preta woodland, final"}
+- name: reply-preta-on-s3
+  config: configs/reply_preta_on_s3.yaml
+  evals: {seeds: [1, 2], label: "reply on, preta woodland, final"}
+- name: reply-mirwood-on-s1
+  config: configs/reply_mirwood_on_s1.yaml
+  evals: {seeds: [1, 2], label: "reply on, woodland mirror, final"}
+- name: reply-mirwood-on-s2
+  config: configs/reply_mirwood_on_s2.yaml
+  evals: {seeds: [1, 2], label: "reply on, woodland mirror, final"}
+- name: reply-mirwood-on-s3
+  config: configs/reply_mirwood_on_s3.yaml
+  evals: {seeds: [1, 2], label: "reply on, woodland mirror, final"}
+- name: reply-preta-off-s1
+  config: configs/reply_preta_off_s1.yaml
+  evals: {seeds: [1, 2], label: "reply off control, preta woodland, final"}
+- name: reply-mirwood-off-s1
+  config: configs/reply_mirwood_off_s1.yaml
+  evals: {seeds: [1, 2], label: "reply off control, woodland mirror, final"}
+- kind: oracle
+  name: oracle-desert-reply-9201-agent
+  checkpoint: runs/cnn-desert-reply__9201__20261108_062053/checkpoints/latest.pt
+  args: {drive: agent, num_games: 100, workers: 6, seed: 3, label: "reply-on desert, agent-drive regret"}
+  extra_args: ["--no-facing-alts"]
+- kind: oracle
+  name: oracle-desert-reply-9201-oracle
+  checkpoint: runs/cnn-desert-reply__9201__20261108_062053/checkpoints/latest.pt
+  args: {drive: oracle, num_games: 100, workers: 6, seed: 3, label: "reply-on desert, oracle-drive ceiling"}
+  extra_args: ["--no-facing-alts"]

@@ -20,3 +20,4 @@ ent_coef: 0.05
 gamma: 0.9
 learning_rate: 0.001
 save_interval: 25
+princess_reply_channels: true
