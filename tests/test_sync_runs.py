@@ -58,6 +58,8 @@ def _make_remote(root):
     (root / "calibration" / "calibration_1.json").write_text("{}")   # tune_envs/tune_lanes report: pulled
     (root / "calibration" / "lanes_1" / "arm_4x4").mkdir(parents=True)
     (root / "calibration" / "lanes_1" / "arm_4x4" / "config.yaml").write_text("x: 1")  # work dir: left behind
+    (root / "calibrate-lanes__9201__20261109_071131").mkdir()
+    (root / "calibrate-lanes__9201__20261109_071131" / "run.json").write_text("{}")  # calibration run: left behind
     return run
 
 
@@ -83,6 +85,7 @@ class TestPull:
         assert (dest / "queue_inbox" / "done" / "queue__x_job.yaml").exists()
         assert (dest / "calibration" / "calibration_1.json").exists()
         assert not (dest / "calibration" / "lanes_1").exists()
+        assert not (dest / "calibrate-lanes__9201__20261109_071131").exists()
         assert "transferred:" in capsys.readouterr().out
 
     def test_only_and_all_checkpoints(self, tmp_path):

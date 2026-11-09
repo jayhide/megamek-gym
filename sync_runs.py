@@ -52,6 +52,11 @@ def build_rsync_cmd(source, dest, *, only=(), all_checkpoints=False, dry_run=Fal
     # tune_lanes.py work dirs beneath it hold derived configs and queue state
     # that would otherwise match the per-file rules.
     cmd.append("--exclude=/calibration/*/")
+    # Calibration *runs* (tune_envs.py / tune_lanes.py) are deleted on the
+    # remote when their sweep ends; a copy pulled mid-sweep would linger here
+    # as a stalled run forever.
+    cmd.append("--exclude=/calibrate__*/")
+    cmd.append("--exclude=/calibrate-lanes__*/")
     cmd.append("--include=*/")
     patterns = list(RESULT_PATTERNS)
     if all_checkpoints:
