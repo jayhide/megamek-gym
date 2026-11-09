@@ -1,7 +1,7 @@
 # Princess-reply channels on the Woodland matchups (mirror + Preta vs Hunchback)
 
 Date: 2026-11-09 · Status: in-progress
-Git: megamek-gym `<launch commit>`, megamek `840699c` (no Java changes)
+Git: megamek-gym `bdbab8b`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -64,8 +64,33 @@ geometry) and the default should stay per-board.
 
 ## Runs
 
-<!-- launch time, queue dir, progress log; then:
-     poetry run python experiments.py md 'runs/cnn-*-reply__*' --eval -->
+Seeded re-evaluation of the 2026-10-07 off baselines (workstation, 2026-11-08,
+2 × 1,000 deterministic episodes, seeds 1 and 2; `runs/<run>/evals/eval_202611*.json`):
+
+| baseline | greedy win % | W / L / D | avg rounds |
+|---|---|---|---|
+| `cnn-mir-woodland__9401` | 78.2 | 78.2 / 20.8 / 1.0 | 8.2 |
+| `cnn-mir-woodland__9402` | 78.5 | 78.5 / 20.8 / 0.8 | 8.2 |
+| `cnn-mir-woodland__9403` | 79.6 | 79.6 / 19.8 / 0.6 | 8.1 |
+| `cnn-preta-hb-woodland__9501` | 41.8 | 41.8 / 9.7 / 48.5 | 33.8 |
+| `cnn-preta-hb-woodland__9502` | 39.4 | 39.4 / 9.8 / 50.8 | 34.1 |
+| `cnn-preta-hb-woodland__9503` | 35.7 | 35.7 / 10.0 / 54.3 | 34.5 |
+
+Mirror 78.8 ± 0.7 (matches the unseeded 200-game figure of 78.8 ± 1.9);
+Preta 39.0 ± 3.1 win, 51.2 draw (the 200-game figures were 41.0 / 8.8 / 50.2).
+These are the comparison targets; the fresh off controls in the queue check
+that the current code still reproduces them.
+
+Launched 2026-11-09 08:44 UTC on the box as inbox file `40-reply-woodland.yaml`,
+queue `runs/queue__20261109_0844*`, **8 lanes** (the first queue at the
+calibrated lane count, [remote-compute.md](../remote-compute.md) step 6): all
+eight training runs started together, so no wave structure. Expected ~11–12 h
+for the reply arms at ~70 SPS per lane, the off controls earlier; evals and
+the two oracle probes fill lanes as runs finish.
+
+Progress log (box clock, UTC):
+
+<!-- then: poetry run python experiments.py md 'runs/cnn-*-reply__*' --eval -->
 
 ## Results
 
