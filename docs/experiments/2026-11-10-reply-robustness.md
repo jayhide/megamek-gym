@@ -1,6 +1,6 @@
 # Randomized-opponent robustness probe for the Princess-reply channels
 
-Date: 2026-11-10 · Status: in-progress
+Date: 2026-11-10 · Status: concluded
 Git: megamek-gym `28396ad`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
@@ -70,9 +70,95 @@ clean (record deleted so it does not pollute the run's evals).
 Progress log (box clock, UTC):
 
 - 04:46 — file active, 10 evals queued on 8 lanes; expect ~2 h.
+- 05:51–06:14 — all 10 probe evals SUCCESS (Preta off 1 h 05, Preta on 1 h 25, mirror
+  15–22 min); file moved to done/. No flags at any tick. Box idle from 06:14.
+- 06:50 (workstation) — perturbation-strength check, 12 greedy games of the 9501 reply
+  checkpoint with `opponent_move_epsilon: 1.0`, top-5 (386 perturbed Hunchback moves):
+  the pick lands on the deterministic reply hex 26% of the time, 1 hex away at the
+  median (mean 1.15; ≥ 2 hexes 28%, ≥ 3 hexes 10%); Princess's top-5 cover only 3.3
+  distinct hexes on average. Range to the Preta changes by ≥ 1 hex in 49% of perturbed
+  moves and by ≥ 2 in 6.7%. So at epsilon 0.5 the reply channel is off by about one hex
+  on a quarter of the Hunchback's moves and by two or more on ~3%.
 
 ## Results
 
+Greedy win % / loss % / draw % and average rounds, 1,000 deterministic
+episodes, eval seed 1 at every epsilon (the epsilon = 0 column is the seed-1
+eval from [2026-11-09](2026-11-09-reply-woodland.md)). Princess picks
+uniformly among her 5 best-scored moves with probability epsilon per move.
+SE of a single 1,000-episode win rate ≈ 1.6 points.
+
+| checkpoint | eps 0 | eps 0.25 | eps 0.5 | Δ win at 0.25 / 0.5 |
+|---|---|---|---|---|
+| Preta reply 9501 | 55.2 / 8.7 / 36.1 (32.6) | 52.7 / 7.0 / 40.3 (32.8) | 52.6 / 7.9 / 39.5 (33.0) | −2.5 / −2.6 |
+| Preta reply 9502 | 54.4 / 6.9 / 38.7 (32.8) | 52.8 / 9.1 / 38.1 (33.0) | 52.6 / 8.5 / 38.9 (32.6) | −1.6 / −1.8 |
+| Preta reply 9503 | 53.6 / 9.3 / 37.1 (32.5) | 54.2 / 7.6 / 38.2 (32.7) | 53.8 / 8.4 / 37.8 (32.9) | +0.6 / +0.2 |
+| **Preta reply, mean** | **54.4** | **53.2** | **53.0** | **−1.2 / −1.4** |
+| Preta off 9501 | 39.5 / 9.9 / 50.6 (34.3) | 37.6 / 10.7 / 51.7 (34.2) | 40.4 / 8.4 / 51.2 (34.2) | −1.9 / +0.9 |
+| on − off (Preta) | 14.9 | 15.6 | 12.6 | |
+| mirror reply 9401 | 80.8 / 18.2 / 1.0 (7.9) | 81.7 / 17.1 / 1.2 (8.1) | — | +0.9 |
+| mirror off 9401 | 75.7 / 23.7 / 0.6 (8.1) | 76.4 / 23.2 / 0.4 (8.3) | — | +0.7 |
+
+**Nothing degrades.** The three reply-on Preta policies lose 1.2 points at
+epsilon 0.25 and 1.4 at 0.5 (within one SE of each eval, and two of the
+three per-seed deltas are inside noise), their draw share rises by one to two
+points, and their advantage over the off policy stays at 13–16 points. The
+off policy and both mirror checkpoints move by less than one SE in either
+direction; the perturbed Princess is not measurably weaker.
+
+**But the perturbation is weak.** The displacement check (progress log,
+06:50) shows why a top-5 pick is gentle: Princess's five best-scored moves
+are mostly the same two or three hexes with different facings, so the random
+pick typically moves her one hex and changes the range to the Preta by one
+hex half the time and by two or more only 7% of the time. At epsilon 0.5
+that is a one-hex error in the reply channel on about a quarter of the
+Hunchback's moves and a two-plus-hex error on ~3%. On a matchup whose
+decision is "outside 9, inside 13", a one-hex error rarely crosses a range
+bracket, so this probe tests robustness to *noise in the oracle*, not to
+*a different opponent*.
+
 ## Conclusion
 
+The oracle-reading prediction in its strong form is rejected: a policy that
+had learned "stand where the predicted hex is 10–13 away" and nothing else
+would lose ground as soon as the prediction is wrong a quarter of the time,
+and these policies do not (−1.2 at epsilon 0.25 with the draw share almost
+unchanged). The reply-on Preta policies are robust to hex-level noise in the
+reply, which says the movement rule they execute tolerates a hex or two of
+error in where the Hunchback ends up — consistent with range control that
+the channel taught and the board state can carry.
+
+What the probe does not settle is the question as posed, because top-5
+randomization barely changes what Princess does. A policy could still be
+reading the oracle at the level of *which bracket* the enemy lands in and be
+unaffected by one-hex jitter inside that bracket; against an opponent that
+closes aggressively, or retreats, the channel would be wrong by five hexes,
+and nothing here measures that. Two readings survive: (a) the gain is
+largely learned range control, in which case the generalizable replacements
+(reachable set, auxiliary head) should recover most of the 15 points; (b)
+the gain is bracket-level oracle reading, and the replacements will recover
+less. The probe moves the prior toward (a) but not far.
+
+Methodological note for the next probe: `opponent_move_top_k: 5` was chosen
+to keep Princess sensible, and it kept her too sensible. A displacement
+check like the one at 06:50 should be run *before* choosing epsilon / top-k,
+and the perturbation should be sized by its effect on range-to-enemy, not by
+epsilon alone.
+
 ## Next steps
+
+1. **Stronger perturbation, same checkpoints** (cheap, ~1 h on the box):
+   `opponent_move_top_k: 0` (uniform over all legal moves) at epsilon 0.25,
+   and/or top-k 5 at epsilon 1.0. Size it by the displacement check first:
+   aim for a range-to-enemy change of ≥ 2 hexes on ≥ 25% of opponent moves.
+   The off policy's numbers under the same perturbation calibrate how much
+   the weaker opponent inflates everything.
+2. **A genuinely different opponent** is the real test and is what the
+   long-term goal needs anyway: a scripted closer / kiter in the sim
+   (`_select_opponent_move` already takes a selection function) would make
+   the reply channel wrong by design rather than by noise. Also the first
+   step toward opponent diversity in training.
+3. Proceed with the generalizable replacements regardless — enemy
+   reachable-set channels first (BACKLOG), judged against 40.2 (off) and
+   54.8 (oracle) on Preta vs Hunchback. If they recover most of the gap, the
+   question this probe asked is answered the useful way.
