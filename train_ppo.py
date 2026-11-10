@@ -28,9 +28,10 @@ from torch.distributions import Categorical
 import gymnasium as gym
 from torch.utils.tensorboard import SummaryWriter
 
-from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
+from megamek_gym.agent import (Agent, HierarchicalAgent, SpatialHierarchicalAgent,
+                               aux_enemy_loss, spatial_agent_kwargs)
 from megamek_gym.checkpoints import load_checkpoint
-from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE, board_channels_for_jump_mode
+from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
 from megamek_gym import checkpoints, resources, run_records
@@ -71,6 +72,29 @@ def make_env(env_index, cfg):
         env = gym.wrappers.RecordEpisodeStatistics(env)
         return env
     return thunk
+
+
+def aux_targets_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarray]:
+    """(aux_target, aux_valid) arrays for the step just taken, from a vector
+    env's info dict.  Under SameStep autoreset a finished env's own step info
+    sits in ``final_info`` while the top-level keys hold its reset info, so
+    the finished envs are overlaid from there.  Envs without the fields (Java
+    backend) yield invalid targets."""
+    target = np.full(num_envs, -1, dtype=np.int64)
+    valid = np.zeros(num_envs, dtype=bool)
+
+    def _take(src, present):
+        if "aux_target" not in src:
+            return
+        t = np.asarray(src["aux_target"]); v = np.asarray(src["aux_valid"])
+        sel = present & np.asarray(src.get("_aux_target", np.ones(num_envs, dtype=bool)), dtype=bool)
+        target[sel] = t[sel]
+        valid[sel] = v[sel].astype(bool)
+
+    _take(info, np.ones(num_envs, dtype=bool))
+    if "final_info" in info and "_final_info" in info:
+        _take(info["final_info"], np.asarray(info["_final_info"], dtype=bool))
+    return target, valid
 
 
 # Mapping from CLI arg names to config field names.
@@ -263,18 +287,13 @@ if __name__ == "__main__":
         obs_size = envs.single_observation_space.shape[0]
 
         critic_obs_size = OBS_SIZE  # base features only for non-CNN critics
+        aux_enemy = cfg.use_cnn and cfg.aux_enemy_coef > 0
         if cfg.use_cnn:
             bw = cfg.resolved_board_width
             bh = cfg.resolved_board_height
-            cnn_ch = board_channels_for_jump_mode(cfg.jump_mode, cfg.princess_reply_channels,
-                                                 cfg.enemy_reach_channels)
-            agent = SpatialHierarchicalAgent(
-                board_h=bh, board_w=bw,
-                cnn_channels=cnn_ch,
-                hidden_size=cfg.hidden_size,
-                agent_firing=agent_firing,
-                jump_mode=cfg.jump_mode,
-            ).to(device)
+            agent_kwargs = spatial_agent_kwargs(dataclasses.asdict(cfg))
+            cnn_ch = agent_kwargs["cnn_channels"]
+            agent = SpatialHierarchicalAgent(board_h=bh, board_w=bw, **agent_kwargs).to(device)
             critic_obs_size = None  # spatial agent handles its own critic input
         elif hierarchical:
             agent = HierarchicalAgent(obs_size, cfg.max_destinations, hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size, agent_firing=agent_firing).to(device)
@@ -331,6 +350,11 @@ if __name__ == "__main__":
                 facing_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 6), dtype=torch.bool).to(device)
             if agent_firing:
                 target_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, n_fire_targets), dtype=torch.bool).to(device)
+            if aux_enemy:
+                # Enemy hex at the firing phase of each step (supervised target
+                # of the auxiliary head) and whether the step has one.
+                aux_target_buf = torch.full((cfg.num_steps, cfg.num_envs), -1, dtype=torch.long).to(device)
+                aux_valid_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.bool).to(device)
         else:
             actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs)).to(device)
             masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, envs.single_action_space.n), dtype=torch.bool).to(device)
@@ -502,6 +526,10 @@ if __name__ == "__main__":
                         next_mode_mask = torch.tensor(np.array(info["action_mask"]["mode_mask"])).to(device)
                     if agent_firing:
                         next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
+                    if aux_enemy:
+                        aux_t, aux_v = aux_targets_from_info(info, cfg.num_envs)
+                        aux_target_buf[step] = torch.as_tensor(aux_t).to(device)
+                        aux_valid_buf[step] = torch.as_tensor(aux_v).to(device)
                 else:
                     masks_buf[step] = next_mask
 
@@ -638,6 +666,9 @@ if __name__ == "__main__":
                     b_facing_masks = facing_masks_buf.reshape(-1, n_dest_slots, 6)
                 if agent_firing:
                     b_target_masks = target_masks_buf.reshape(-1, n_dest_slots, n_fire_targets)
+                if aux_enemy:
+                    b_aux_target = aux_target_buf.reshape(-1)
+                    b_aux_valid = aux_valid_buf.reshape(-1)
             else:
                 b_actions = actions_buf.reshape(-1)
                 b_masks = masks_buf.reshape((-1, envs.single_action_space.n))
@@ -648,12 +679,33 @@ if __name__ == "__main__":
             grad_norms = []
             policy_grad_norms = []
             value_grad_norms = []
+            aux_grad_norms = []
+            aux_losses, aux_accs, aux_uniform = [], [], []
+            aux_loss = torch.zeros(())
             for epoch in range(cfg.update_epochs):
                 np.random.shuffle(b_inds)
                 for start in range(0, batch_size, minibatch_size):
                     end = start + minibatch_size
                     mb_inds = b_inds[start:end]
-                    if hierarchical:
+                    if hierarchical and aux_enemy:
+                        _, newlogprob, entropy, newvalue, aux_logits = agent.get_action_and_value(
+                            b_obs[mb_inds], b_dest_masks[mb_inds], b_facing_masks[mb_inds],
+                            b_actions[mb_inds],
+                            target_mask=b_target_masks[mb_inds] if agent_firing else None,
+                            mode_mask=b_mode_masks[mb_inds] if jump_action else None,
+                            return_aux=True)
+                        aux_loss, aux_acc, aux_n = aux_enemy_loss(
+                            aux_logits, b_aux_target[mb_inds], b_aux_valid[mb_inds])
+                        if aux_n > 0:
+                            aux_losses.append(aux_loss.item())
+                            aux_accs.append(aux_acc.item())
+                            with torch.no_grad():
+                                # NLL of a uniform guess over the masked set: the
+                                # "knows nothing" reference for aux_loss.
+                                n_mask = (aux_logits > -1e7).sum(1).clamp(min=1).float()
+                                v = b_aux_valid[mb_inds]
+                                aux_uniform.append((torch.log(n_mask) * v).sum().item() / max(v.sum().item(), 1))
+                    elif hierarchical:
                         _, newlogprob, entropy, newvalue = agent.get_action_and_value(
                             b_obs[mb_inds], b_dest_masks[mb_inds], b_facing_masks[mb_inds],
                             b_actions[mb_inds],
@@ -697,15 +749,23 @@ if __name__ == "__main__":
 
                     # Combined Loss
                     loss = pg_loss - cfg.ent_coef * entropy_loss + v_loss * cfg.vf_coef
+                    if aux_enemy:
+                        # Auxiliary enemy-position prediction: shapes the shared
+                        # encoder; the head itself is unused when acting.
+                        loss = loss + cfg.aux_enemy_coef * aux_loss
 
                     optimizer.zero_grad()
                     loss.backward()
 
                     # Per-network gradient norms (before clipping)
-                    policy_grads = [p.grad for n, p in agent.named_parameters() if p.grad is not None and not n.startswith("critic")]
+                    policy_grads = [p.grad for n, p in agent.named_parameters()
+                                    if p.grad is not None and not n.startswith(("critic", "aux_head"))]
                     value_grads = [p.grad for n, p in agent.named_parameters() if p.grad is not None and n.startswith("critic")]
+                    aux_grads = [p.grad for n, p in agent.named_parameters() if p.grad is not None and n.startswith("aux_head")]
                     policy_grad_norms.append(torch.norm(torch.stack([torch.norm(g) for g in policy_grads])).item())
                     value_grad_norms.append(torch.norm(torch.stack([torch.norm(g) for g in value_grads])).item())
+                    if aux_grads:
+                        aux_grad_norms.append(torch.norm(torch.stack([torch.norm(g) for g in aux_grads])).item())
 
                     grad_norm = nn.utils.clip_grad_norm_(agent.parameters(), cfg.max_grad_norm)
                     grad_norms.append(grad_norm.item())
@@ -745,6 +805,14 @@ if __name__ == "__main__":
             writer.add_scalar("debug/grad_norm_total", mean_grad_norm, global_step)
             writer.add_scalar("debug/grad_norm_policy", np.mean(policy_grad_norms), global_step)
             writer.add_scalar("debug/grad_norm_value", np.mean(value_grad_norms), global_step)
+            if aux_enemy:
+                writer.add_scalar("charts/aux_valid_frac", aux_valid_buf.float().mean().item(), global_step)
+                if aux_losses:
+                    writer.add_scalar("losses/aux_loss", np.mean(aux_losses), global_step)
+                    writer.add_scalar("losses/aux_acc", np.mean(aux_accs), global_step)
+                    writer.add_scalar("losses/aux_uniform_nll", np.mean(aux_uniform), global_step)
+                if aux_grad_norms:
+                    writer.add_scalar("debug/grad_norm_aux", np.mean(aux_grad_norms), global_step)
 
             for sys_warning in telemetry.log(writer, global_step):
                 print(f"  WARNING: {sys_warning}")
@@ -801,6 +869,7 @@ if __name__ == "__main__":
                 f" | pg={pg_loss.item():.4f} vf={v_loss.item():.4f} ent={entropy_loss.item():.3f}"
                 f" | kl={approx_kl.item():.4f} clip={np.mean(clipfracs):.3f} gn={mean_grad_norm:.3f}"
                 f" | ev={explained_var:.4f}"
+                f"{f' | aux={np.mean(aux_losses):.3f} acc={np.mean(aux_accs):.3f}' if aux_losses else ''}"
                 f" | legal={legal_mean}/{legal_max}"
                 f"{f' dest={dest_mean}/{dest_max}' if hierarchical else ''}"
                 f" | rollout={rollout_s:.1f}s train={train_s:.1f}s episodes={episodes_this_rollout}"

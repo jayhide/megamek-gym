@@ -187,6 +187,7 @@ Run names/globs/prefixes all resolve (`cnn-1v2-firing`, `'cnn-1v2*'`, a full `ru
 - `--num-envs` (default 4) -- more envs = more data per update, but more JVM processes
 - `--num-steps` (default 128) -- rollout length; longer = better advantage estimates but more memory
 - `--learning-rate` (default 3e-4) -- with `--anneal-lr` enabled by default
+- `aux_enemy_coef` (config only, default 0) -- weight of the auxiliary enemy-position loss (`agent.EnemyHexHead`, sim + CNN + 1v1): the encoder is also trained to predict which hex the enemy occupies at the firing phase given the chosen destination, from what actually happened. Watch `losses/aux_loss` against `losses/aux_uniform_nll` and `debug/grad_norm_aux` against the policy/value norms (a large coefficient eats the 0.5 grad clip like `vf_coef: 1.0` did). See `docs/observations-and-rewards.md`.
 
 ## Recommended Fast-Training Args
 

@@ -6,7 +6,7 @@ from torch.distributions import Categorical
 from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.observation import (
     BOARD_CHANNELS, BOARD_HEIGHT, BOARD_WIDTH, DEST_FEATURES, FACING_FEATURES,
-    MAX_OPPONENTS, OBS_SIZE, board_channels_for_jump_mode,
+    MAX_OPPONENTS, OBS_SIZE, board_channels_for_jump_mode, reach_channel_base,
 )
 
 
@@ -252,6 +252,69 @@ class SpatialEncoder(nn.Module):
         return self.conv(board)
 
 
+class EnemyHexHead(nn.Module):
+    """Auxiliary enemy-position head (``aux_enemy_coef``).
+
+    Predicts which hex the enemy occupies at the firing phase, *given the
+    destination the agent chose*: a per-hex score over the board from the
+    encoder's features at that hex, the features at the chosen destination,
+    and the base features.  Mathematically a per-hex MLP on
+    ``[hex_j, hex_dest, base]``; implemented as a 1×1 conv on the map plus a
+    broadcast linear on the context so the concatenation is never
+    materialised.
+
+    Why conditioned on the destination: the reply-channel experiments
+    showed the decisive information is "where the enemy goes *if I stand
+    here*".  The destination head reads a 1×1 conv of the per-hex features,
+    so putting the enemy-reply prediction behind the features of the chosen
+    hex pushes every hex's feature vector to carry its own reply — which the
+    destination head can then read linearly.  The target is the hex the
+    opponent actually chose, so the head works unchanged against any
+    opponent (self-play included).
+    """
+
+    def __init__(self, hidden_channels: int, base_size: int = OBS_SIZE, width: int = 64):
+        super().__init__()
+        self.hex_proj = nn.Conv2d(hidden_channels, width, 1)
+        self.ctx_proj = nn.Linear(hidden_channels + base_size, width)
+        self.out = nn.Conv2d(width, 1, 1)
+
+    def forward(self, hex_features: torch.Tensor, dest_feats: torch.Tensor,
+                base: torch.Tensor) -> torch.Tensor:
+        """(batch, H*W) unmasked logits."""
+        ctx = self.ctx_proj(torch.cat([dest_feats, base], dim=-1))  # (batch, width)
+        h = torch.relu(self.hex_proj(hex_features) + ctx[:, :, None, None])
+        return self.out(h).flatten(1)
+
+
+def aux_enemy_loss(logits: torch.Tensor, target: torch.Tensor, valid: torch.Tensor
+                   ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Masked cross-entropy of the enemy-hex prediction.
+
+    Args:
+        logits: (batch, H*W), already masked (-1e8) outside the enemy's
+            reachable set.
+        target: (batch,) long flat hex index (any value where ``valid`` is 0).
+        valid: (batch,) bool/0-1 — samples with a target (RL moved first and
+            the enemy moved).  A target outside the masked set (e.g. the
+            enemy fell mid-path) is excluded here, so the loss is finite.
+
+    Returns:
+        (mean NLL over valid samples, argmax accuracy over them, n_valid) —
+        loss and accuracy are 0 when nothing is valid.
+    """
+    target = target.clamp(min=0)
+    valid = valid.bool() & (logits.gather(1, target[:, None]).squeeze(1) > -1e7)
+    logp = torch.log_softmax(logits, dim=1)
+    nll = -logp.gather(1, target[:, None]).squeeze(1)
+    n = valid.sum()
+    denom = n.clamp(min=1).to(nll.dtype)
+    loss = (nll * valid).sum() / denom
+    with torch.no_grad():
+        acc = ((logits.argmax(1) == target) & valid).sum() / denom
+    return loss, acc, n
+
+
 class SpatialHierarchicalAgent(nn.Module):
     """Spatial CNN agent: pick destination hex from the board grid, then pick facing.
 
@@ -259,13 +322,18 @@ class SpatialHierarchicalAgent(nn.Module):
     Facing selection uses features at the chosen hex + base scalar features.
     Optional mode selection (jump_mode="action") picks walk vs jump.
     Optional target selection picks a firing target.
+    Optional auxiliary head (``aux_enemy_head``) predicts the enemy's
+    firing-phase hex from the chosen destination (``EnemyHexHead``); its
+    softmax is restricted to the enemy's reachable set when the observation
+    carries the reach block (``enemy_mask_channel``), else the whole board.
     Critic uses global-avg-pooled CNN features + base features.
     """
 
     def __init__(self, board_h: int = BOARD_HEIGHT, board_w: int = BOARD_WIDTH,
                  cnn_channels: int = BOARD_CHANNELS, hidden_channels: int = 32,
                  hidden_size: int = 512, agent_firing: bool = False,
-                 jump_mode: str = "heuristic"):
+                 jump_mode: str = "heuristic", aux_enemy_head: bool = False,
+                 enemy_mask_channel: int | None = None):
         super().__init__()
         self.board_h = board_h
         self.board_w = board_w
@@ -276,6 +344,12 @@ class SpatialHierarchicalAgent(nn.Module):
         self.agent_firing = agent_firing
         self.jump_mode = jump_mode
         self.n_fire_targets = MAX_OPPONENTS + 1  # 0=no_fire, 1..N=opponents
+        self.enemy_mask_channel = enemy_mask_channel
+        if enemy_mask_channel is not None and not 0 <= enemy_mask_channel < cnn_channels:
+            raise ValueError(f"enemy_mask_channel {enemy_mask_channel} outside {cnn_channels} channels")
+
+        # Auxiliary enemy-position head (trained only; unused when acting)
+        self.aux_head = EnemyHexHead(hidden_channels, OBS_SIZE) if aux_enemy_head else None
 
         # Spatial encoder (preserves H×W resolution)
         self.spatial_encoder = SpatialEncoder(cnn_channels, hidden_channels)
@@ -336,6 +410,31 @@ class SpatialHierarchicalAgent(nn.Module):
         pooled = self.pool(hex_features).squeeze(-1).squeeze(-1)
         critic_input = torch.cat([pooled, base], dim=-1)
         return self.critic(critic_input)
+
+    def enemy_mask(self, obs: torch.Tensor) -> torch.Tensor:
+        """(batch, H*W) bool: hexes the enemy can occupy at the firing phase —
+        the reach block's mask channel when present, else every hex."""
+        if self.enemy_mask_channel is None:
+            return torch.ones(obs.shape[0], self.n_hexes, dtype=torch.bool, device=obs.device)
+        _, board = self._split_obs(obs)
+        return board[:, self.enemy_mask_channel].flatten(1) > 0
+
+    def _aux_logits(self, hex_features, dest_action, base, obs):
+        hex_y = dest_action // self.board_w
+        hex_x = dest_action % self.board_w
+        batch_idx = torch.arange(obs.shape[0], device=obs.device)
+        dest_feats = hex_features[batch_idx, :, hex_y, hex_x]
+        logits = self.aux_head(hex_features, dest_feats, base)
+        return logits.masked_fill(~self.enemy_mask(obs), -1e8)
+
+    def aux_enemy_logits(self, obs: torch.Tensor, dest_action: torch.Tensor) -> torch.Tensor:
+        """(batch, H*W) masked enemy-hex logits given the chosen destination
+        (standalone; recomputes the encoder — for evaluation / diagnostics)."""
+        if self.aux_head is None:
+            raise ValueError("agent has no auxiliary enemy head")
+        base, board = self._split_obs(obs)
+        hex_features = self.spatial_encoder(board)
+        return self._aux_logits(hex_features, dest_action, base, obs)
 
     def _complete_actions(self, base, hex_features, hexes, facing_mask,
                           mode_mask=None, target_mask=None):
@@ -409,7 +508,7 @@ class SpatialHierarchicalAgent(nn.Module):
         return actions[:, 0]
 
     def get_action_and_value(self, obs, dest_mask, facing_mask, action=None,
-                             target_mask=None, mode_mask=None):
+                             target_mask=None, mode_mask=None, return_aux=False):
         """Spatial action selection: pick hex, then [mode], then facing, then [target].
 
         Args:
@@ -419,10 +518,14 @@ class SpatialHierarchicalAgent(nn.Module):
             action: optional long tensor [hex, (mode), facing, (target)]
             target_mask: optional (batch, H*W, n_fire_targets) bool tensor
             mode_mask: optional (batch, H*W, 2) bool tensor (jump_mode="action" only)
+            return_aux: also return the auxiliary head's (batch, H*W) masked
+                enemy-hex logits for the chosen destination (requires the head)
 
         Returns:
-            action, log_prob, entropy, value
+            action, log_prob, entropy, value[, aux_logits]
         """
+        if return_aux and self.aux_head is None:
+            raise ValueError("return_aux requires an agent built with aux_enemy_head=True")
         base, board = self._split_obs(obs)
         hex_features = self.spatial_encoder(board)  # (batch, C, H, W)
 
@@ -540,7 +643,29 @@ class SpatialHierarchicalAgent(nn.Module):
         critic_input = torch.cat([pooled, base], dim=-1)
         value = self.critic(critic_input)
 
+        if return_aux:
+            aux_logits = self.aux_head(hex_features, selected_hex_feats, base)
+            aux_logits = aux_logits.masked_fill(~self.enemy_mask(obs), -1e8)
+            return combined_action, log_prob, entropy, value, aux_logits
         return combined_action, log_prob, entropy, value
+
+
+def spatial_agent_kwargs(cfg: dict) -> dict:
+    """Constructor kwargs for ``SpatialHierarchicalAgent`` from a config dict
+    (a ``MegaMekConfig`` as dict, or a checkpoint's ``config``): channel count,
+    heads and the enemy-mask channel, all derived from the same flags."""
+    jump_mode = cfg.get("jump_mode", "heuristic")
+    reply = cfg.get("princess_reply_channels", False)
+    reach = cfg.get("enemy_reach_channels", False)
+    return {
+        "cnn_channels": board_channels_for_jump_mode(jump_mode, reply, reach),
+        "hidden_channels": cfg.get("hidden_channels", 32),
+        "hidden_size": cfg.get("hidden_size", 512),
+        "agent_firing": cfg.get("firing_mode", "heuristic") == "agent_target",
+        "jump_mode": jump_mode,
+        "aux_enemy_head": cfg.get("aux_enemy_coef", 0.0) > 0,
+        "enemy_mask_channel": reach_channel_base(jump_mode, reply) if reach else None,
+    }
 
 
 def load_config_from_checkpoint(checkpoint_path, device=None):
@@ -596,18 +721,8 @@ def load_spatial_agent(checkpoint_path, board_h=BOARD_HEIGHT, board_w=BOARD_WIDT
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint = load_checkpoint(checkpoint_path, map_location=device)
     cfg = checkpoint.get("config", checkpoint.get("args", {}))
-    hidden_size = cfg.get("hidden_size", 512)
-    hidden_channels = cfg.get("hidden_channels", 32)
-    agent_firing = cfg.get("firing_mode", "heuristic") == "agent_target"
-    jump_mode = cfg.get("jump_mode", "heuristic")
-    cnn_channels = board_channels_for_jump_mode(jump_mode, cfg.get("princess_reply_channels", False),
-                                                cfg.get("enemy_reach_channels", False))
-    agent = SpatialHierarchicalAgent(
-        board_h=board_h, board_w=board_w,
-        cnn_channels=cnn_channels,
-        hidden_channels=hidden_channels, hidden_size=hidden_size,
-        agent_firing=agent_firing, jump_mode=jump_mode,
-    ).to(device)
+    agent = SpatialHierarchicalAgent(board_h=board_h, board_w=board_w,
+                                     **spatial_agent_kwargs(cfg)).to(device)
     agent.load_state_dict(checkpoint["model"])
     agent.eval()
     return agent, checkpoint, device

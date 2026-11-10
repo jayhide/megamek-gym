@@ -390,6 +390,11 @@ class MegaMekSimEnv(gymnasium.Env):
         # Spatial CNN state
         # heuristic: (x,y,facing)->move_idx; action: (x,y,facing,mode)->move_idx
         self._hex_move_lookup: dict[tuple, int] = {}
+        # Auxiliary enemy-position target for the step just taken (see
+        # _enemy_firing_hex): flat hex index of the enemy at the firing
+        # phase, and whether it is a valid prediction target.
+        self._aux_target: int = -1
+        self._aux_valid: int = 0
 
     # Class-level board cache: avoids re-parsing the same .board file
     # when multiple envs are created in one process.
@@ -456,6 +461,7 @@ class MegaMekSimEnv(gymnasium.Env):
 
         self._prev_obs = {}
         self._curr_obs = obs_dict
+        self._aux_target, self._aux_valid = -1, 0
 
         flat_obs = self._flatten(obs_dict)
         info = self._build_info(obs_dict)
@@ -482,9 +488,11 @@ class MegaMekSimEnv(gymnasium.Env):
 
         # Execute game step (uses game's cached legal moves internally)
         self._prev_obs = self._curr_obs
+        rl_moved_first = self._game.rl_moves_first
         obs_dict = self._game.step(move_idx, fire_target=fire_target)
         self._curr_obs = obs_dict
         self._last_raw_obs = obs_dict
+        self._aux_target, self._aux_valid = self._enemy_firing_hex(rl_moved_first)
 
         terminated = obs_dict.get("terminated", False)
         truncated = obs_dict.get("truncated", False)
@@ -497,6 +505,28 @@ class MegaMekSimEnv(gymnasium.Env):
         info = self._build_info(obs_dict)
 
         return flat_obs, reward, terminated, truncated, info
+
+    def _enemy_firing_hex(self, rl_moved_first: bool) -> tuple[int, int]:
+        """(flat hex index, valid) of the first enemy's position at the firing
+        phase of the step just executed — the supervised target of the
+        auxiliary enemy-position head (``aux_enemy_coef``).
+
+        Valid only when the RL unit moved first this round (otherwise the
+        enemy's hex was already in the observation) and the enemy got to
+        move (the game did not end during the RL unit's own movement). The
+        enemy's hex after ``Game.step`` is its post-movement hex: nothing
+        moves a unit after the movement phase. The target is whatever the
+        opponent actually did, so it is opponent-agnostic.
+        """
+        if not rl_moved_first:
+            return -1, 0
+        log = self._game.round_log
+        if not log or not log[-1].get("opp_movements"):
+            return -1, 0
+        opp = self._game.opp_unit
+        if opp.destroyed or not opp.deployed or opp.x < 0 or opp.y < 0:
+            return -1, 0
+        return opp.y * self.board_width + opp.x, 1
 
     def _resolve_action(self, dest_idx: int, facing_idx: int, *, mode_idx: int | None = None) -> int:
         """Map hierarchical (dest, facing) action to a flat move index."""
@@ -720,6 +750,10 @@ class MegaMekSimEnv(gymnasium.Env):
             "java_crash": 0,
             "early_termination": 0,
             "auto_wake_count": 0,
+            # Enemy hex at the firing phase of the step just taken (flat index,
+            # -1 when not a valid target) — see _enemy_firing_hex.
+            "aux_target": self._aux_target,
+            "aux_valid": self._aux_valid,
             # Per-component episodic return so far (weighted); at episode end
             # this is the full decomposition of the episodic return.
             "reward_components": dict(self._reward_fn.episode_totals),

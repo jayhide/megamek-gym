@@ -121,6 +121,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `elevation_scale` | `"fixed"` | Elevation feature divisor: `"fixed"` (/10) or `"board_max"` (/board max elevation) |
 | `princess_reply_channels` | `false` | Add 4 CNN channels per reachable hex with the enemy's predicted position at firing time (see `reply.py`); CNN + 1v1 only, ~2–4× env step cost. Opponent-specific oracle: diagnostic only, never a default (`CLAUDE.md` Project Goal) |
 | `enemy_reach_channels` | `false` | Add 5 CNN channels with the enemy's reachable set at firing time and per-destination min / max range, LOS fraction, min range with LOS (see `reach.py`); CNN + 1v1 only, ~1.15× env step cost. Generalizable (a rules fact), the candidate default replacement for the reply channels |
+| `aux_enemy_coef` | `0.0` | Weight of the auxiliary enemy-position loss (CNN + 1v1 only; 0 = off). The env reports the enemy's firing-phase hex for each step in `info["aux_target"]` / `info["aux_valid"]` (valid on RL-moves-first rounds where the enemy moved); `train_ppo.py` trains `agent.EnemyHexHead` on it to make the shared encoder predict the opponent's reply from experience. Opponent-agnostic |
 
 **Reward:**
 

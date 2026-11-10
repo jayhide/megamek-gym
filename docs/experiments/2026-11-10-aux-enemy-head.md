@@ -1,0 +1,118 @@
+# Auxiliary enemy-position prediction head on Preta vs Hunchback (Woodland)
+
+Date: 2026-11-10 · Status: in-progress
+Git: megamek-gym `f00ebd5`, megamek `840699c` (no Java changes)
+
+## Hypothesis
+
+The reply channels showed the Preta needs to know *which* hex the
+Hunchback will pick, not just which hexes it could pick: the reachable-set
+channels recover 23% of the oracle's +15.8 greedy points
+([2026-11-10](2026-11-10-enemy-reach-channels.md)), the reply oracle all of
+it ([2026-11-09](2026-11-09-reply-woodland.md)). A choice is what a general
+policy must learn rather than be told. This experiment keeps the
+observation general (reach channels on, no reply oracle) and adds a
+**supervised auxiliary head** that makes the shared encoder learn the
+opponent's choice from experience.
+
+**Design** (`megamek_gym/agent.py::EnemyHexHead`, `aux_enemy_coef` in
+`MegaMekConfig`, loss in `train_ppo.py`):
+
+- *Target.* The hex the enemy actually occupies at the firing phase of the
+  step just taken (`MegaMekSimEnv` info `aux_target`), valid only on rounds
+  where the RL unit moved first (`aux_valid`; when it moves second the
+  enemy's hex is already in the observation). The target is whatever the
+  opponent did, so the head trains unchanged against any opponent and in
+  self-play — nothing about Princess is encoded.
+- *Conditioning.* The reply's value is per destination ("where does she go
+  if I stand *here*"), and the training data gives one (destination, reply)
+  pair per step: the destination the agent chose. So the head predicts the
+  enemy hex **given the chosen destination**: per-hex logits over the board
+  from `[encoder features at hex j, encoder features at the chosen
+  destination, base features]` through a 64-wide ReLU MLP, implemented as a
+  1×1 conv on the feature map plus a broadcast linear on the context (the
+  concatenation is never materialised; ~16k parameters). The softmax is
+  restricted to the enemy's reachable set (the reach block's mask channel),
+  so the head predicts a choice *within* the legal set.
+- *Why this shapes the policy.* The destination head is a 1×1 conv over the
+  per-hex features, i.e. a linear read-out of each hex's feature vector.
+  Putting the reply prediction behind the chosen hex's features pushes every
+  hex's vector to carry its own reply (the conv is translation-equivariant
+  and the sampled policy visits many destinations), which the destination
+  head can then read linearly. The head itself is unused when acting.
+- *Loss.* Masked cross-entropy over valid samples (a target outside the mask
+  — the enemy fell mid-path — is excluded), weighted by `aux_enemy_coef` and
+  added to the PPO loss; gradients flow into the shared encoder and the
+  head only (the policy and value heads do not see it). Logged as
+  `losses/aux_loss`, `losses/aux_acc` (argmax hit rate), the uniform-guess
+  reference `losses/aux_uniform_nll` (log of the mask size), the share of
+  steps with a target `charts/aux_valid_frac` (~0.5: initiative), and
+  `debug/grad_norm_aux`.
+- *Weight.* The value loss sits at ~0.25 × 1.3 in the combined loss and the
+  uniform aux NLL is log(~25) ≈ 3.2, so `aux_enemy_coef` 0.1 puts the aux
+  term at the value term's scale (light regulariser) and 0.5 makes it the
+  largest term, near where the 0.5 grad clip starts squeezing the policy
+  gradient (the vf_coef lesson, [2026-09-02](2026-09-02-vf-coef.md)). Two
+  arms bracket the trade-off.
+
+Expectations, judged on 2,000 seeded greedy episodes per checkpoint
+(`eval.py --deterministic`, seeds 1 and 2):
+
+1. **Prediction learns.** `losses/aux_loss` falls well below
+   `losses/aux_uniform_nll` and `losses/aux_acc` rises far above 1/mask-size
+   (the smoke run already shows 3.36 → 2.98 vs 3.2–3.4 uniform within three
+   updates). If it does not, the encoder cannot represent the reply from
+   the current channels and nothing downstream can be expected.
+2. **Preta vs Hunchback greedy win rate** above the reach-on baseline
+   42.7 ± 1.2 (seeds 9501–9503, same recipe, same seeds) and toward the
+   reply-on ceiling 54.8 ± 1.2. The interesting number is again the
+   fraction of the oracle's remaining gap (54.8 − 42.7 = 12.1 points) a
+   *learned* opponent model recovers. The W/L/D signature should be the
+   oracle's (draws converted, 51 → toward 37; games shorter) if the
+   mechanism is the same.
+3. **Coefficient.** 0.1 vs 0.5: a null at 0.1 with a gain at 0.5 says the
+   encoder needs to be pushed hard; harm at 0.5 (policy grad squeezed,
+   entropy / KL off) says the term competes for the 32 hidden channels.
+4. **Cost.** The head adds one 1×1 conv pass per minibatch; expect ≤ 1.05×
+   the reach-on step rate (159–160 SPS at 6 lanes).
+
+A gain ≥ half the remaining gap (≥ +6, i.e. ≥ 48.8 greedy, every aux seed
+above every reach seed) makes the head a default candidate alongside the
+reach channels; a null (≤ 44) says the per-hex features at a 32-channel
+encoder cannot carry the reply and the next lever is the privileged critic
+or a wider encoder.
+
+## Setup
+
+- Configs: `configs/aux_preta_c01_s{1,2,3}.yaml` (`aux_enemy_coef: 0.1`,
+  seeds 9501–9503) and `configs/aux_preta_c05_s{1,2,3}.yaml` (0.5, same
+  seeds): the 2026-11-10 reach-on configs (`configs/reach_preta_on_s*.yaml`)
+  plus the coefficient. `enemy_reach_channels: true`, no reply channels.
+- Queue: `configs/queue_aux_head.yaml`, run on the box through the inbox
+  (8 lanes: 6 training runs + 2 lanes for the chained evals). Each run
+  carries two dependent evals (`eval.py --deterministic --num-episodes 1000`,
+  seeds 1 and 2).
+- Baselines (no new controls — the recipe is unchanged since 2026-11-10):
+  reach on = `cnn-preta-hb-reach__950{1,2,3}` (42.7 ± 1.2); off =
+  `cnn-preta-hb-woodland__950{1,2,3}` (39.0 ± 3.1) and
+  `cnn-preta-hb-off__9501` (40.2); ceiling = `cnn-preta-hb-reply__950{1,2,3}`
+  (54.8 ± 1.2). Those checkpoints are update 600 of 616; the aux runs are
+  evaluated at 616 (final checkpoint fix of 2026-11-09), a ~2.6%-of-training
+  difference to keep in mind.
+- Tests: `tests/test_aux_head.py` (config validation; env target valid iff
+  the RL unit moved first and the enemy moved, equals the enemy's
+  post-movement hex, inside the reach mask unless she fell; the trainer's
+  SameStep `final_info` overlay; head shapes, masking, gradient reaching the
+  encoder and not the policy heads; the fused head equals its
+  concatenated-MLP definition; masked loss finite with out-of-mask targets;
+  checkpoint round trip with and without the head).
+
+## Runs
+
+<!-- progress log (box clock, UTC) -->
+
+## Results
+
+## Conclusion
+
+## Next steps
