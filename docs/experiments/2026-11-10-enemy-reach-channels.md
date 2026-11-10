@@ -74,6 +74,9 @@ at 8 lanes on 2026-11-09).
 
 Progress log (box clock, UTC):
 
+- 11:11 — all 6 lanes running at ~31%, no flags (RAM 19/125 GB, load 40/32). ETAs ~06:45–06:55
+  UTC for all six, i.e. ~5 h 20 total — faster than the 8 h 17 / 8 h 35 off controls of 2026-11-09
+  because only 6 lanes share the box instead of 8.
 
 ## Results
 
