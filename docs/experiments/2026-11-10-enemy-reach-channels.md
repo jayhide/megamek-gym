@@ -1,7 +1,7 @@
 # Enemy reachable-set channels on Woodland (Preta vs Hunchback + mirror)
 
 Date: 2026-11-10 · Status: in-progress
-Git: megamek-gym `0c0c470`, megamek `840699c` (no Java changes)
+Git: megamek-gym `4eb1fb6`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -65,7 +65,15 @@ learned opponent-prediction head.
 
 ## Runs
 
-<!-- progress log (box clock, UTC) appended by the monitoring loop -->
+Launched 2026-11-10 09:31 UTC on the box as inbox file `50-reach-woodland.yaml`
+(queue `runs/queue__20261110_0931*`, 8 lanes): all six training runs started
+together (`cnn-preta-hb-reach__950{1,2,3}`, `cnn-mir-woodland-reach__940{1,2,3}`),
+two lanes free for the chained evals. Expected ~9–10 h for the Preta runs and
+~9 h for the mirror runs at ~1.15× the off controls' step cost (8 h 17 / 8 h 35
+at 8 lanes on 2026-11-09).
+
+Progress log (box clock, UTC):
+
 
 ## Results
 
