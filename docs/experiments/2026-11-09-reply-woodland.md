@@ -1,6 +1,6 @@
 # Princess-reply channels on the Woodland matchups (mirror + Preta vs Hunchback)
 
-Date: 2026-11-09 · Status: in-progress
+Date: 2026-11-09 → 11-10 · Status: concluded
 Git: megamek-gym `bdbab8b`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
@@ -159,6 +159,11 @@ Progress log (box clock, UTC):
   greedy play (90.7 eval, 94 here) already sits at the oracle's ceiling. The search-time
   headroom was the reply information, as the desert entry supposed. 02:43 tick: no
   flags, RAM 10/125 GB, load 40/32; 3 lanes busy, mirror reply 92–93% (finish ~04:10).
+- 04:13–04:17 (Nov 10) — `cnn-mir-woodland-reply__940{1,2,3}` all SUCCESS, 18 h 45–49
+  each (44 SPS throughout, 2.2× the off control's wall time). Cumulative training win
+  69.1 / 68.7 / 68.3% (~343k games each) vs 65.3% for the off control; rolling win over
+  the last window 80% vs 68%. Six evals ran in ~10 min each and the inbox file moved to
+  done/ at ~04:30. 04:43 tick: box idle, no flags. Results below.
 - Training curves at matched steps (sampled policy, 300k-step buckets, read
   from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
   45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
@@ -167,10 +172,121 @@ Progress log (box clock, UTC):
   visible separation. Both fresh off controls track their October counterparts
   bucket for bucket (no code drift).
 
-<!-- then: poetry run python experiments.py md 'runs/cnn-*-reply__*' --eval -->
-
 ## Results
+
+Greedy win rate (`eval.py --deterministic`, seeds 1 and 2, 1,000 episodes
+each, pooled per checkpoint; every checkpoint at update 600 of 616), three
+reply-on seeds per matchup against the three seeded October baselines and the
+one fresh off control per matchup:
+
+| matchup | arm | seed 1 | seed 2 | seed 3 | mean ± sd | pooled W / L / D | rounds | Δ on − off |
+|---|---|---|---|---|---|---|---|---|
+| mirror | off (Oct, `cnn-mir-woodland`) | 78.2 | 78.5 | 79.6 | 78.8 ± 0.7 | 78.8 / 20.5 / 0.8 | 8.2 | |
+| mirror | off (fresh control, 9401) | 76.8 | | | | 76.8 / 22.5 / 0.8 | 8.1 | −2.0 (drift check) |
+| mirror | **reply on** | 80.4 | 80.6 | 82.8 | 81.2 ± 1.3 | 81.2 / 17.9 / 0.9 | 8.0 | **+2.4** (SE 0.9) |
+| Preta vs Hunchback | off (Oct, `cnn-preta-hb-woodland`) | 41.8 | 39.4 | 35.7 | 39.0 ± 3.1 | 39.0 / 9.8 / 51.2 | 34.1 | |
+| Preta vs Hunchback | off (fresh control, 9501) | 40.2 | | | | 40.2 / 9.6 / 50.2 | 34.0 | +1.2 (drift check) |
+| Preta vs Hunchback | **reply on** | 55.7 | 55.2 | 53.5 | 54.8 ± 1.2 | 54.8 / 8.2 / 37.0 | 32.5 | **+15.8** (SE 1.9) |
+
+Training-time summary (cumulative sampled win over the run; wall time at 8
+lanes × 2 threads on the box):
+
+| run | SPS | wall | training win % | W / L / D |
+|---|---|---|---|---|
+| mirror off control | 96 | 8 h 35 | 65.3 | 65 / 34 / 1 |
+| mirror reply (3 seeds) | 44 | 18 h 47 | 68.3–69.1 | 69 / 31 / 1 |
+| Preta off control | 100 | 8 h 17 | 24.3 | 24 / 21 / 54 |
+| Preta reply (3 seeds) | 64 | 12 h 53 | 37.4–37.5 | 37 / 18 / 44 |
+
+**Mirror.** Confirmed, small: +2.4 greedy points over the seeded October
+baseline (~2.8 SE), and every reply seed (min 80.4) beats every off seed
+(max 79.6), though the margin is under a point. The gain is from the loss
+column (20.5 → 17.9); draws and game length are unchanged. The fresh off
+control came in 2 points under the October baseline (76.8, ~2 SE of a
+2,000-episode pool) — against it the gain reads +4.4. The training curves
+at matched steps showed no separation up to 1.5M steps; the separation is
+late (rolling win 80 vs 68 at the end), i.e. the channel refines an already
+good policy rather than speeding up learning. Cost: 2.2× wall time, the
+worst ratio measured so far, because the reply evaluation enumerates the
+*opponent's* legal moves and the Trebuchet (5/8) has far more than the
+Hunchback (4/6).
+
+**Preta vs Hunchback.** Confirmed, large: +15.8 greedy points (8 SE), every
+reply seed (min 53.5) far above every off seed (max 41.8). The whole gain is
+converted draws: 51.2 → 37.0, losses unchanged (9.8 → 8.2), games 1.5 rounds
+shorter. This is the W/L/D signature the hypothesis asked for — the policy
+with the reply in view closes and finishes fights that the reply-off policy
+dances out to the 40-round cap. The seed-to-seed spread also collapses
+(sd 3.1 → 1.2): the off seeds differ in how much of the reply they inferred
+on their own; given it directly, they converge. The effect was visible from
+~300k steps in the matched-step curves (3/3 reply seeds above 4/4 controls)
+and the curves' ordering survived to the final greedy eval unchanged.
+
+**Drift checks.** Both fresh controls track their October counterparts
+bucket for bucket during training; the Preta control reproduces the October
+greedy figure exactly (40.2 vs 39.0 ± 3.1), the mirror control sits 2 points
+under (76.8 vs 78.8 ± 0.7, borderline). No code drift between `4b063cb` and
+`bdbab8b` affects these matchups.
+
+**Desert oracle probes on a reply-on checkpoint** (`cnn-desert-reply__9201`,
+greedy eval 90.7; 100 games each, k 8, 4 random, 32 rollouts, rescored,
+`--no-facing-alts`, seed 3): agent-drive live 94 / 4 / 2 with mean rescored
+regret 0.0037 per decision (3.3% of decisions > 0.1); oracle-drive live
+91 / 6 / 3, regret 0.0028. Before the channels the same 1-ply search lifted
+the same recipe from 67 to 87 ([2026-09-03](2026-09-03-search-oracle.md));
+with the reply encoded, greedy play already sits at the search's ceiling and
+the oracle adds nothing. The search-time headroom *was* the reply
+information, as [2026-10-22](2026-10-22-princess-reply-feature.md) argued.
+At ~88 s per decision (6 workers) the probes cost 6 h 40 and 7 h 26.
 
 ## Conclusion
 
+Both pre-registered questions answer yes, and the second answers more than
+asked. The reply channels carry to Woodland (mirror +2.4, smaller than
+desert's +13.4 as expected where woods break LOS), and on Preta vs Hunchback
+they do exactly what three objective ablations
+([2026-10-20](2026-10-20-preta-objective.md)) could not: convert the ~50%
+draw plateau into wins, +15.8 greedy points, every seed, losses flat. The
+Preta plateau was therefore **an information gap about the opponent's
+response, not a conversion ceiling** — the 25-round oracle probe of
+2026-10-21 found no per-decision regret because the oracle, like the
+policy, was reading the same observation without the reply in it.
+
+What this experiment does *not* do is change the default. The channels are
+an oracle of Princess's deterministic decision procedure (see "Framing
+revised" above and `CLAUDE.md` "Project Goal"): the +15.8 is a **ceiling
+measurement** — the value of perfect knowledge of the opponent's reply on
+this matchup — and the number to beat for any generalizable replacement.
+Read as a ceiling it is very informative: opponent-reply prediction is
+worth ~16 points on the matchup where it matters and ~2 where positioning is
+already near-saturated, so it is the single most valuable skill the agent
+can learn by general means. The desert probes add that once the reply is
+known, 1-ply search has nothing left to find — so the remaining headroom on
+these matchups is all opponent prediction, not deeper search.
+
+Cost note: reply-on wall time is 1.55× (Preta) to 2.2× (mirror) at 8 lanes,
+scaling with the opponent's path count. Fine for ceiling measurements on the
+box; not something to carry into every run.
+
 ## Next steps
+
+1. **Robustness probe** ([2026-11-10-reply-robustness.md](2026-11-10-reply-robustness.md),
+   queued next on the box): evaluate these reply-on and off checkpoints
+   against Princess with `opponent_move_epsilon` 0.25 / 0.5 over her top-5
+   moves. If the reply-on Preta policies lose most of their +15.8 when the
+   reply is wrong a quarter of the time, the gain is oracle reading; if they
+   keep it, they learned range control that the oracle merely taught.
+2. **Enemy reachable-set channels** (BACKLOG): the rules-derived part of the
+   same information — where the Hunchback *can* be at firing time per
+   candidate hex. Implement sim-side, run on Preta vs Hunchback, judge
+   against 40.2 (off) and 54.8 (oracle ceiling).
+3. **Auxiliary enemy-position prediction head** (BACKLOG, ML design in a
+   walkthrough): predict the enemy's firing-phase hex from the general
+   observation with a supervised loss on what happened; works unchanged in
+   self-play. The 54.8 ceiling says how much there is to learn.
+4. **Privileged critic** (BACKLOG): reply channels for the value head only;
+   cheap, and a clean test of whether the gain is variance reduction or
+   actor information.
+5. Profile `princess.score_move` for the reply path (2.2× on the mirror is
+   mostly the opponent's candidate enumeration) before any further reply-on
+   training.
