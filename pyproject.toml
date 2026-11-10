@@ -1,8 +1,8 @@
 [tool.poetry]
 name = "megamek-gym"
 version = "0.1.0"
-description = "Gymnasium environment for MegaMek RL training"
-authors = []
+description = "Gymnasium environment, validated Python rules sim and PPO agent for BattleTech (MegaMek) 1v1 movement"
+authors = ["Jess Hyde"]
 packages = [{include = "megamek_gym"}]
 
 [tool.poetry.dependencies]

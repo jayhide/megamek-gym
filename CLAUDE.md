@@ -167,10 +167,13 @@ docs/
 ├── benchmarking.md      # Performance/memory benchmarking commands
 ├── remote-compute.md    # Remote CPU box plan: workload profile, cost estimate, Docker usage (Dockerfile + compose.yaml at repo root), operating model
 ├── self-play-plan.md    # Implementation plan for self-play training
+├── rl-python-side.md    # Original task spec for the Python environment
 └── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
     ├── README.md        # Index table of experiments
+    ├── SUMMARY.md       # One-page narrative of the experiment log (linked from the top-level README)
     └── TEMPLATE.md      # Per-experiment template: hypothesis, runs, results, conclusion
 
+README.md                # GitHub landing page: overview, results, quick start (figures in docs/img/, regenerate with docs/img/make_figures.py)
 Dockerfile, compose.yaml # CPU-only training image + inbox-daemon service for the rented box (docs/remote-compute.md "Docker usage")
 tools/                   # Supporting scripts, run from the repo root as `poetry run python tools/<group>/<script>.py`: analysis/ (probes, diagnostics), bench/ (perf, memory), debug/ (one-off investigations), validation/ (smoke tests, sim-vs-Java), viewer/ (hex map, game replay HTML)
 tools/validation/smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes

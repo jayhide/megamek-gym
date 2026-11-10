@@ -40,3 +40,6 @@ test_*_saves_*/
 
 # Concrete details of the rented box (address, accounts, defenses): never committed
 docs/private/
+
+# README figures are checked in
+!docs/img/*.png
