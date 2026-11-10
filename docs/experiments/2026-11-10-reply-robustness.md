@@ -1,7 +1,7 @@
 # Randomized-opponent robustness probe for the Princess-reply channels
 
-Date: 2026-11-10 · Status: planned (queue ready, launches when the Woodland reply queue drains)
-Git: megamek-gym `<fill at launch>`, megamek `840699c` (no Java changes)
+Date: 2026-11-10 · Status: in-progress
+Git: megamek-gym `28396ad`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -62,7 +62,14 @@ then copy `configs/queue_reply_robustness.yaml` to the inbox as
 and the per-checkpoint deltas from the epsilon = 0 evals in the 2026-11-09
 entry.
 
+Launched 2026-11-10 04:46 UTC: `git push box master` (bdbab8b → 28396ad), daemon
+restarted, inbox file `50-reply-robustness.yaml` active within a minute. Pre-check: a
+3-episode local run of `probe_preta_on_e25.yaml` on the 9501 reply checkpoint ran
+clean (record deleted so it does not pollute the run's evals).
+
 Progress log (box clock, UTC):
+
+- 04:46 — file active, 10 evals queued on 8 lanes; expect ~2 h.
 
 ## Results
 
