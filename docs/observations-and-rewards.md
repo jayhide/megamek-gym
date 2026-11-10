@@ -60,7 +60,7 @@ Config: `action_space_type: hierarchical`
 
 Config: `use_cnn: true` (default)
 
-`Box(shape=(121 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true` (order: base | jump | reply; `observation.board_channels_for_jump_mode(jump_mode, princess_reply)` and `reply_channel_base()` give the counts/offsets).
+`Box(shape=(121 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true`, plus 5 enemy reachable-set channels with `enemy_reach_channels: true` (order: base | jump | reply | reach; `observation.board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach)`, `reply_channel_base()` and `reach_channel_base()` give the counts/offsets).
 
 **Base channels (31):**
 | Channel | Content |
@@ -86,6 +86,17 @@ Config: `use_cnn: true` (default)
 | base+3 | expected damage RL -> enemy / 20 (RL facing toward the enemy) |
 
 Costs ~2 ms per reachable hex on moves-first rounds (~4x env step time). Motivation and precheck: `docs/experiments/2026-10-22-princess-reply-feature.md`.
+
+**Enemy reachable-set channels (`enemy_reach_channels: true`, sim + CNN + 1v1; `megamek_gym/sim/reach.py`; generalizable — a rules fact that holds against any opponent, so it may become a default):** where the enemy *can* be at the firing phase. When the RL unit moves first this is the destination set of the enemy's legal moves (enumerated once, no hex blocked); when it moves second, or the enemy is shut down, it is the enemy's current hex. Per candidate hex the statistics exclude the candidate hex itself (stacking).
+| Channel | Content |
+|---------|---------|
+| base+0 | enemy reachable mask (every hex): 1.0 where the enemy can end its move |
+| base+1 | per destination: min range the enemy could force / 20 |
+| base+2 | per destination: max range the enemy could leave / 20 |
+| base+3 | per destination: fraction of enemy-reachable hexes with LOS to this hex |
+| base+4 | per destination: min range among enemy hexes with LOS / 20 (0 when none has LOS) |
+
+Costs one enemy `enumerate_moves` per observation on moves-first rounds plus vectorised table lookups (~0.5–1 ms, ~1.15x env step time). Motivation: the reply-channel ceiling in `docs/experiments/2026-11-09-reply-woodland.md`; experiment: `docs/experiments/2026-11-10-enemy-reach-channels.md`.
 
 Per-destination channels are nonzero only at reachable hexes; walk moves are preferred over run for the same hex. Action space: `MultiDiscrete([H*W, 6])` (`[H*W, 2, 6]` with `jump_mode: action`) with spatial destination and facing masks.
 

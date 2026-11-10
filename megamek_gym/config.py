@@ -108,6 +108,10 @@ class MegaMekConfig:
                                        # enemy's predicted position at firing time (Princess's reply to each
                                        # destination when the RL unit moves first) — distance, LOS, expected
                                        # damage both ways. See megamek_gym/sim/reply.py.
+    enemy_reach_channels: bool = False  # sim + CNN + 1v1 only: add 5 channels with the enemy's reachable set
+                                       # at firing time (a rules fact, valid against any opponent): reachable
+                                       # mask + per destination min / max range, LOS fraction, min range with
+                                       # LOS. See megamek_gym/sim/reach.py.
     opponent_move_epsilon: float = 0.0  # sim only, robustness probe: probability per opponent move that Princess
                                        # picks uniformly among her `opponent_move_top_k` best-scored moves (0 = all
                                        # legal moves) instead of her best. Drawn from the game RNG (seeded evals stay
@@ -259,6 +263,11 @@ class MegaMekConfig:
                 raise ValueError("princess_reply_channels requires backend='sim' and use_cnn=True")
             if self.num_opponents != 1:
                 raise ValueError("princess_reply_channels supports exactly one opponent (1v1)")
+        if self.enemy_reach_channels:
+            if self.backend != "sim" or not self.use_cnn:
+                raise ValueError("enemy_reach_channels requires backend='sim' and use_cnn=True")
+            if self.num_opponents != 1:
+                raise ValueError("enemy_reach_channels supports exactly one opponent (1v1)")
         if not 0.0 <= self.opponent_move_epsilon <= 1.0:
             raise ValueError(f"opponent_move_epsilon must be in [0, 1], got {self.opponent_move_epsilon}")
         if not isinstance(self.opponent_move_top_k, int) or self.opponent_move_top_k < 0:

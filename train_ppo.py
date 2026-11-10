@@ -266,7 +266,8 @@ if __name__ == "__main__":
         if cfg.use_cnn:
             bw = cfg.resolved_board_width
             bh = cfg.resolved_board_height
-            cnn_ch = board_channels_for_jump_mode(cfg.jump_mode, cfg.princess_reply_channels)
+            cnn_ch = board_channels_for_jump_mode(cfg.jump_mode, cfg.princess_reply_channels,
+                                                 cfg.enemy_reach_channels)
             agent = SpatialHierarchicalAgent(
                 board_h=bh, board_w=bw,
                 cnn_channels=cnn_ch,

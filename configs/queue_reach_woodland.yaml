@@ -1,0 +1,38 @@
+# Enemy reachable-set channels on the Woodland matchups
+# (docs/experiments/2026-11-10-enemy-reach-channels.md).
+#
+# The Princess-reply channels (2026-11-09) put a ceiling on opponent-reply
+# information: +15.8 greedy on Preta vs Hunchback, +2.4 on the mirror. They
+# are an opponent-specific oracle and stay off. This queue trains the
+# generalizable replacement: 5 CNN channels with where the enemy *can* be at
+# firing time (its legal destinations — a rules fact valid against any
+# opponent) and, per candidate hex, the min / max range it could force, the
+# LOS fraction and the min range with LOS (megamek_gym/sim/reach.py).
+#
+# Arms: reach on, 3 seeds each, Preta vs Hunchback (9501–9503) and the
+# Woodland mirror (9401–9403), on the exact 2026-10-07 baseline recipe. Off
+# controls already exist on this recipe: the seeded October baselines plus
+# the fresh 2026-11-09 controls (reply-preta-off-s1, reply-mirwood-off-s1).
+# Every run gets 2 × 1,000 deterministic greedy episodes (seeds 1 and 2).
+#
+# Longest runs first (Preta runs ~1.1× the mirror at ~0.5–1 ms extra per
+# observation). Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- name: reach-preta-on-s1
+  config: configs/reach_preta_on_s1.yaml
+  evals: {seeds: [1, 2], label: "reach on, preta woodland, final"}
+- name: reach-preta-on-s2
+  config: configs/reach_preta_on_s2.yaml
+  evals: {seeds: [1, 2], label: "reach on, preta woodland, final"}
+- name: reach-preta-on-s3
+  config: configs/reach_preta_on_s3.yaml
+  evals: {seeds: [1, 2], label: "reach on, preta woodland, final"}
+- name: reach-mirwood-on-s1
+  config: configs/reach_mirwood_on_s1.yaml
+  evals: {seeds: [1, 2], label: "reach on, woodland mirror, final"}
+- name: reach-mirwood-on-s2
+  config: configs/reach_mirwood_on_s2.yaml
+  evals: {seeds: [1, 2], label: "reach on, woodland mirror, final"}
+- name: reach-mirwood-on-s3
+  config: configs/reach_mirwood_on_s3.yaml
+  evals: {seeds: [1, 2], label: "reach on, woodland mirror, final"}

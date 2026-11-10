@@ -338,6 +338,7 @@ class MegaMekSimEnv(gymnasium.Env):
         # Jump mode
         self._jump_mode = config.jump_mode if config is not None else "heuristic"
         self._princess_reply = bool(getattr(config, "princess_reply_channels", False)) if config is not None else False
+        self._enemy_reach = bool(getattr(config, "enemy_reach_channels", False)) if config is not None else False
 
         # Agent-controlled firing
         self._agent_firing = (
@@ -349,7 +350,7 @@ class MegaMekSimEnv(gymnasium.Env):
         if self._use_cnn:
             obs_size = compute_obs_size_spatial(
                 self.board_width, self.board_height, jump_mode=self._jump_mode,
-                princess_reply=self._princess_reply,
+                princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
             )
             n_hexes = self.board_height * self.board_width
             dims = [n_hexes]
@@ -575,6 +576,8 @@ class MegaMekSimEnv(gymnasium.Env):
             elev_scale=self._elev_scale,
             princess_reply=self._princess_reply,
             reply_features=self._reply_features(self._game, legal_moves),
+            enemy_reach=self._enemy_reach,
+            reach_features=self._reach_features(self._game, legal_moves),
         )
 
     def _reply_features(self, game: Game, legal_moves: list) -> dict | None:
@@ -583,6 +586,13 @@ class MegaMekSimEnv(gymnasium.Env):
             return None
         from megamek_gym.sim.reply import predict_replies
         return predict_replies(game, legal_moves)
+
+    def _reach_features(self, game: Game, legal_moves: list):
+        """Enemy reachable-set block (None unless enabled)."""
+        if not self._enemy_reach:
+            return None
+        from megamek_gym.sim.reach import compute_reach
+        return compute_reach(game, legal_moves)
 
     def action_masks(self) -> dict:
         """Return action masks for hierarchical/spatial action space."""
@@ -640,6 +650,8 @@ class MegaMekSimEnv(gymnasium.Env):
             elev_scale=self._elev_scale,
             princess_reply=self._princess_reply,
             reply_features=self._reply_features(game, legal_moves),
+            enemy_reach=self._enemy_reach,
+            reach_features=self._reach_features(game, legal_moves),
         )
         return EncodedState(obs=obs, masks=self._spatial_masks_for(lookup, game), lookup=lookup)
 

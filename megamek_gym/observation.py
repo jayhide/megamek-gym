@@ -56,6 +56,7 @@ OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + 
 BOARD_CHANNELS = 31
 JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
 REPLY_CHANNELS = 4  # Additional channels for princess_reply_channels=true (sim only)
+REACH_CHANNELS = 5  # Additional channels for enemy_reach_channels=true (sim only)
 
 # Named channel offsets for per-enemy groups (6 channels each)
 _ENEMY_CH_STRIDE = 6  # channels per enemy in CNN encoding
@@ -115,18 +116,23 @@ def compute_obs_size_hierarchical(
 
 
 def board_channels_for_jump_mode(jump_mode: str = "heuristic",
-                                 princess_reply: bool = False) -> int:
+                                 princess_reply: bool = False,
+                                 enemy_reach: bool = False) -> int:
     """Total board channel count for a config: base + jump (``jump_mode="action"``)
-    + Princess-reply channels (``princess_reply_channels: true``).
+    + Princess-reply channels (``princess_reply_channels: true``) + enemy
+    reachable-set channels (``enemy_reach_channels: true``).
 
-    Channel order is fixed: base | jump | reply, so the reply block starts at
-    ``reply_channel_base(jump_mode)``.
+    Channel order is fixed: base | jump | reply | reach, so the reply block
+    starts at ``reply_channel_base(jump_mode)`` and the reach block at
+    ``reach_channel_base(jump_mode, princess_reply)``.
     """
     n = BOARD_CHANNELS
     if jump_mode == "action":
         n += JUMP_CHANNELS
     if princess_reply:
         n += REPLY_CHANNELS
+    if enemy_reach:
+        n += REACH_CHANNELS
     return n
 
 
@@ -135,17 +141,23 @@ def reply_channel_base(jump_mode: str = "heuristic") -> int:
     return BOARD_CHANNELS + (JUMP_CHANNELS if jump_mode == "action" else 0)
 
 
+def reach_channel_base(jump_mode: str = "heuristic", princess_reply: bool = False) -> int:
+    """First channel index of the enemy reachable-set block."""
+    return reply_channel_base(jump_mode) + (REPLY_CHANNELS if princess_reply else 0)
+
+
 def compute_obs_size_spatial(
     board_width: int, board_height: int,
     jump_mode: str = "heuristic",
     princess_reply: bool = False,
+    enemy_reach: bool = False,
 ) -> int:
     """Compute observation vector size for spatial CNN agent.
 
     Layout: [base features (OBS_SIZE)] + [board channels * H * W]
     No per-dest/facing scalar blocks — those are encoded as board channels.
     """
-    n_channels = board_channels_for_jump_mode(jump_mode, princess_reply)
+    n_channels = board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach)
     return OBS_SIZE + n_channels * board_height * board_width
 
 
@@ -606,6 +618,8 @@ def flatten_observation_spatial(
     elev_scale: float = 10.0,
     princess_reply: bool = False,
     reply_features: dict | None = None,
+    enemy_reach: bool = False,
+    reach_features: np.ndarray | None = None,
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
@@ -613,13 +627,16 @@ def flatten_observation_spatial(
 
     ``princess_reply`` adds the REPLY_CHANNELS block after the jump block;
     ``reply_features`` is ``{(x, y): megamek_gym.sim.reply.Reply}`` for the
-    reachable hexes (zeros elsewhere / when None).
+    reachable hexes (zeros elsewhere / when None).  ``enemy_reach`` adds the
+    REACH_CHANNELS block after that; ``reach_features`` is the
+    ``(REACH_CHANNELS, H*W)`` array from ``megamek_gym.sim.reach.compute_reach``
+    (zeros when None).
     """
     if legal_moves is None:
         legal_moves = obs.get("legal_moves", [])
 
     obs_size = compute_obs_size_spatial(board_width, board_height, jump_mode=jump_mode,
-                                        princess_reply=princess_reply)
+                                        princess_reply=princess_reply, enemy_reach=enemy_reach)
     result = np.zeros(obs_size, dtype=np.float32)
 
     board = obs.get("board", {})
@@ -682,6 +699,10 @@ def flatten_observation_spatial(
     if princess_reply and reply_features:
         _encode_reply_channels(result, board_offset, board_width, board_height,
                                jump_mode, reply_features)
+    if enemy_reach and reach_features is not None:
+        hw = board_height * board_width
+        base = board_offset + reach_channel_base(jump_mode, princess_reply) * hw
+        result[base:base + REACH_CHANNELS * hw] = reach_features.reshape(-1)
 
     return result
 
