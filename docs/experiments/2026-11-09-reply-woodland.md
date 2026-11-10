@@ -271,7 +271,8 @@ box; not something to carry into every run.
 ## Next steps
 
 1. **Robustness probe** ([2026-11-10-reply-robustness.md](2026-11-10-reply-robustness.md),
-   queued next on the box): evaluate these reply-on and off checkpoints
+   done 2026-11-10 — no degradation at top-5 noise, but the perturbation moved
+   Princess only ~1 hex, so it is weak evidence; see that entry): evaluate these reply-on and off checkpoints
    against Princess with `opponent_move_epsilon` 0.25 / 0.5 over her top-5
    moves. If the reply-on Preta policies lose most of their +15.8 when the
    reply is wrong a quarter of the time, the gain is oracle reading; if they

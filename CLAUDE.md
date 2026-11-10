@@ -6,7 +6,11 @@ Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech 
 
 **Long-term: a generalized BattleTech policy** — an agent that plays the tabletop rules well against *any* opponent (other bots, copies of itself in self-play, eventually humans), across units, boards and, over time, more of the decision space (movement first, then firing, melee, multi-unit).
 
-**Short-term: beat Princess at 1v1 movement in the sim.** MegaMek's built-in Princess AI is the only opponent available today, so it is the training opponent, the benchmark and the validation oracle. Beating it is the stepping stone, not the goal.
+**Short-term: beat Princess at 1v1 movement in the sim.** MegaMek's built-in Princess AI is the only opponent available today, so it is the training opponent, the benchmark and the validation oracle. Beating it is the stepping stone, not the goal. **Sequencing (decided 2026-11-10):** saturate
+vs-Princess performance first — generalizable observation features, then firing control and
+the other Future Goals — before introducing other opponents (scripted bots, self-play). The
+design rule below constrains *what the agent sees* while Princess is the only opponent, so that
+the policy carries over when others arrive.
 
 **Design rule that follows:** the agent may only be given information and training signal that would exist against any opponent — the board, the units, the rules (e.g. where the enemy *can* move), and what actually happened in play. Anything that encodes *this particular opponent's* decision procedure is a diagnostic, not a feature: it improves results against Princess that will not carry over to a different opponent, and it is unavailable in self-play. Concretely, `princess_reply_channels` (the per-destination oracle of Princess's deterministic reply) stays **off by default** and is used for ceiling measurements and privileged-information experiments only; the generalizable versions of the same idea (enemy reachable set, a learned opponent-prediction head) are the ones to make default. When choosing between two experiments, prefer the one whose gain survives swapping the opponent. See `docs/experiments/2026-11-09-reply-woodland.md` for the measurement that motivated this rule and `docs/experiments/BACKLOG.md` for the generalizable follow-ups.
 
@@ -194,6 +198,7 @@ diagnose_features.py     # Test if critic features can predict returns (sklearn 
 search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/; --save-obs adds a BC dataset)
 oracle_replay.py         # Regenerate observations for recorded oracle games by deterministic replay (verified against the record) → oracle_<ts>_obs.npz
 train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh; use --label-rule confirmed); checkpoints load in eval.py + search_oracle.py
+opponent_displacement.py # Size an `opponent_move_epsilon` probe before running it: plays games with every Princess move perturbed and reports hex displacement / range change vs her deterministic reply
 princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
@@ -211,6 +216,7 @@ tests/
 ├── test_bc.py                # Oracle obs datasets (--save-obs), replay verifier, aggregation/splits/labels, candidate CE loss, train_bc CLI
 ├── test_reply.py             # Princess-reply channels: config validation, channel layout, reply hex vs the live Princess move, encode_game parity, checkpoint load
 ├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks, env passthrough
+├── test_opponent_displacement.py  # opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)

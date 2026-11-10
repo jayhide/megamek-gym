@@ -72,7 +72,7 @@ Progress log (box clock, UTC):
 - 04:46 — file active, 10 evals queued on 8 lanes; expect ~2 h.
 - 05:51–06:14 — all 10 probe evals SUCCESS (Preta off 1 h 05, Preta on 1 h 25, mirror
   15–22 min); file moved to done/. No flags at any tick. Box idle from 06:14.
-- 06:50 (workstation) — perturbation-strength check, 12 greedy games of the 9501 reply
+- 06:50 (workstation) — perturbation-strength check (`opponent_displacement.py`, checked in afterwards from the ad-hoc script), 12 greedy games of the 9501 reply
   checkpoint with `opponent_move_epsilon: 1.0`, top-5 (386 perturbed Hunchback moves):
   the pick lands on the deterministic reply hex 26% of the time, 1 hex away at the
   median (mean 1.15; ≥ 2 hexes 28%, ≥ 3 hexes 10%); Princess's top-5 cover only 3.3
@@ -149,15 +149,18 @@ epsilon alone.
 
 1. **Stronger perturbation, same checkpoints** (cheap, ~1 h on the box):
    `opponent_move_top_k: 0` (uniform over all legal moves) at epsilon 0.25,
-   and/or top-k 5 at epsilon 1.0. Size it by the displacement check first:
+   and/or top-k 5 at epsilon 1.0. Size it by the displacement check first (`poetry run python
+   opponent_displacement.py --config configs/probe_preta_on_e50.yaml --checkpoint
+   runs/<run>/checkpoints/latest.pt --top-k 0`):
    aim for a range-to-enemy change of ≥ 2 hexes on ≥ 25% of opponent moves.
    The off policy's numbers under the same perturbation calibrate how much
    the weaker opponent inflates everything.
-2. **A genuinely different opponent** is the real test and is what the
-   long-term goal needs anyway: a scripted closer / kiter in the sim
-   (`_select_opponent_move` already takes a selection function) would make
-   the reply channel wrong by design rather than by noise. Also the first
-   step toward opponent diversity in training.
+2. **A genuinely different opponent** (scripted closer / kiter in the sim) would
+   make the reply wrong by design rather than by noise and is the real test —
+   **deferred by decision 2026-11-10**: saturate vs-Princess performance first
+   (generalizable observation features, then firing control, the other items in
+   `CLAUDE.md` "Future Goals") before adding other opponents. The generalization
+   rule still governs what goes into the observation in the meantime.
 3. Proceed with the generalizable replacements regardless — enemy
    reachable-set channels first (BACKLOG), judged against 40.2 (off) and
    54.8 (oracle) on Preta vs Hunchback. If they recover most of the gap, the

@@ -97,7 +97,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `allow_sprint` | `false` | Enable TacOps sprint (2× walk MP, +3 heat, no firing) |
 | `firing_mode` | `"heuristic"` | `"heuristic"` (closest enemy) or `"agent_target"` (agent picks) |
 | `jump_mode` | `"heuristic"` | `"heuristic"` (auto-pick walk/jump) or `"action"` (agent picks mode) |
-| `opponent_move_epsilon` / `opponent_move_top_k` | `0.0` / `0` | Robustness probe (eval configs): with probability epsilon per opponent move Princess picks uniformly among her top-k scored moves (`princess.rank_moves`; k = 0: all legal moves) instead of the best; drawn from the game RNG, so seeded evals stay reproducible. The reply channels still predict the deterministic reply. Never a training default |
+| `opponent_move_epsilon` / `opponent_move_top_k` | `0.0` / `0` | Robustness probe (eval configs): with probability epsilon per opponent move Princess picks uniformly among her top-k scored moves (`princess.rank_moves`; k = 0: all legal moves) instead of the best; drawn from the game RNG, so seeded evals stay reproducible. The reply channels still predict the deterministic reply. Size the perturbation with `opponent_displacement.py` before choosing epsilon / top-k (top-5 moves the Hunchback only ~1 hex). Never a training default |
 
 **Deployment:**
 
