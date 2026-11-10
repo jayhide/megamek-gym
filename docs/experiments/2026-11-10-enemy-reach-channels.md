@@ -81,6 +81,17 @@ Progress log (box clock, UTC):
   (70%), 159–160 SPS, rolling sampled win 32 / 32 / 36% (seeds 9501 / 9502 / 9503); the 2026-11-09
   off control finished at 24% cumulative and the reply arms at 42–44% rolling. Mirror runs at 68%.
   ETAs ~14:45–14:55.
+- 14:42–14:44 — `cnn-preta-hb-reach__950{1,2,3}` all SUCCESS, 5 h 10–12 each (159–160 SPS, 6 lanes).
+  Cumulative training win 27.0 / 26.4 / 26.8% over ~90k games each (W/L/D ≈ 27 / 20 / 53) vs 24.3%
+  (24 / 21 / 54) for the off control and 37.4–37.5% (37 / 18 / 44) for the reply arms; rolling win over
+  the last window 40 / 42 / 36%. At training time the reach channels convert ~2.5 points of draws vs
+  the oracle's ~12. Evals seeds 1 and 2 started into the freed lanes.
+- 14:56–14:59 — `cnn-mir-woodland-reach__940{1,2,3}` all SUCCESS, 5 h 25–27 each (152–153 SPS).
+  Cumulative training win 68.8 / 68.9 / 69.0% (~347k games each) vs 65.3% for the off control and
+  68.3–69.1% for the reply arms — at training time the mirror reach runs match the oracle's curve.
+  Reach cost: 1.0× the off control's step rate at equal lane load (the 5 h vs 8 h wall difference
+  is 6 lanes vs 8). 15:11 tick: 8 eval lanes busy (6 Preta, 2 mirror seed 1), 4 mirror evals waiting;
+  no flags (RAM 3/125 GB, load 116/32).
 
 ## Results
 
