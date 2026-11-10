@@ -119,6 +119,19 @@ Progress log (box clock, UTC):
 
 - 18:28 — all 6 lanes running (first update), no flags (RAM 20/125 GB, load 68/32; ETAs not yet
   meaningful at 0.2%).
+- 20:37 — all 6 lanes at ~32% (update ~199/616), no flags (RAM 20/125 GB, load 31/32). ETAs
+  ~01:10 UTC for all six. **Cost is higher than expected:** 122–124 SPS vs 159–160 for the reach-on
+  runs at the same 6-lane load (1.3×); the rollout phase is unchanged (14 s) and the training phase
+  went 16–17 → 25–26 s per update — the per-hex head over 272 hexes × 16 minibatch passes.
+  **Expectation 1 (prediction learns) holds already:** `losses/aux_loss` 2.8 → 1.15–1.23 (coef 0.1)
+  / 1.09–1.16 (coef 0.5) against a uniform reference of 3.3 (log of a ~27-hex mask); argmax
+  accuracy 0.21 → 0.58–0.63 (uniform would be ~0.04). Grad norms at coef 0.5: aux 0.6–0.7 alongside
+  policy 1.0–1.1, total 1.2–1.3 (clip at 0.5, so every update clips — as with `vf_coef: 1.0`);
+  at coef 0.1: aux 0.10, policy 0.80–0.85, total 0.84–0.87, i.e. the reach-on runs' profile
+  (0.75–0.80 at this point). Entropy 2.4–2.7 and EV 0.47–0.50 match the reach-on runs.
+  Step-matched training outcome at ~963k steps (update 198): cumulative sampled win 17.9–18.0%
+  (coef 0.1) / 15.7–16.5% (coef 0.5) vs reach-on 17.5–18.5%, off 15.7%, reply-on 26.5–27.0% —
+  so far the policy tracks the reach arm, not the oracle; game length 34–36 rounds, unchanged.
 
 ## Results
 
