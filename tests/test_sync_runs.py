@@ -1,4 +1,6 @@
 """sync_runs.py: rsync argv construction and a real local-to-local pull."""
+import json
+from datetime import datetime
 import shutil
 
 import pytest
@@ -87,6 +89,9 @@ class TestPull:
         assert not (dest / "calibration" / "lanes_1").exists()
         assert not (dest / "calibrate-lanes__9201__20261109_071131").exists()
         assert "transferred:" in capsys.readouterr().out
+        marker = json.loads((dest / sync_runs.SYNC_MARKER).read_text())
+        assert (datetime.now().astimezone() - datetime.fromisoformat(marker["at"])).total_seconds() < 60
+        assert (dest / sync_runs.LOCK_NAME).exists()
 
     def test_only_and_all_checkpoints(self, tmp_path):
         remote = tmp_path / "remote"
@@ -97,6 +102,21 @@ class TestPull:
         assert (dest / "exp__1__20261101_120000" / "checkpoints" / "step_100.pt").exists()
         assert not (dest / "other__2__20261101_130000").exists()
         assert not (dest / "queue__20261101_120000").exists()
+        assert not (dest / sync_runs.SYNC_MARKER).exists()  # a partial pull is not "current"
+
+    def test_lock_is_bounded(self, tmp_path, capsys):
+        import fcntl
+        remote = tmp_path / "remote"
+        _make_remote(remote)
+        dest = tmp_path / "runs"
+        dest.mkdir()
+        with open(dest / sync_runs.LOCK_NAME, "w") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            rc = sync_runs.main(["pull", str(remote), "--dest", str(dest), "--lock-timeout", "0.1"])
+        assert rc == 3
+        assert "giving up" in capsys.readouterr().out
+        assert not (dest / sync_runs.SYNC_MARKER).exists()
+        assert sync_runs.main(["pull", str(remote), "--dest", str(dest)]) == 0  # released: proceeds
 
     def test_dry_run_transfers_nothing(self, tmp_path, capsys):
         remote = tmp_path / "remote"

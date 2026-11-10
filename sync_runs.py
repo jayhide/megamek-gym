@@ -13,10 +13,23 @@ inbox_source.yaml, logs/) and the inbox daemon state — so experiments.py,
 tb_summary.py and eval.py work on the local copy unchanged. Periodic
 step_*.pt checkpoints (~9 MB each, 25 per run) stay on the box unless
 --all-checkpoints is given. Nothing is ever deleted locally.
+
+A successful pull stamps <dest>/.sync_last.json (the time of the pull), which
+box_watch.py reads to tell a stale local copy from a stalled box. Pulls into the
+same --dest serialize on <dest>/.sync.lock, so the timer and a manual pull never
+write the same partial files at once.
 """
 import argparse
+import fcntl
+import json
 import subprocess
 import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+SYNC_MARKER = ".sync_last.json"
+LOCK_NAME = ".sync.lock"
 
 # Patterns are rsync filter rules without a leading slash: they match at any
 # depth, so one list covers run dirs, queue dirs and the inbox.
@@ -36,7 +49,11 @@ def build_rsync_cmd(source, dest, *, only=(), all_checkpoints=False, dry_run=Fal
     """rsync argv for pulling results from `source` into `dest`."""
     # --safe-links: a symlink on the box that points outside the synced tree is
     # skipped rather than reproduced here, where later appends would follow it.
-    cmd = ["rsync", "-az", "--safe-links", "--partial", "--prune-empty-dirs", "--stats"]
+    # --partial-dir keeps an interrupted transfer out of the way instead of
+    # leaving a truncated run.json in place; --timeout bounds a hung connection
+    # so the lock below is never held forever.
+    cmd = ["rsync", "-az", "--safe-links", "--partial-dir=.rsync-partial", "--timeout=300",
+           "--prune-empty-dirs", "--stats"]
     if dry_run:
         cmd.append("--dry-run")
     if verbose or dry_run:
@@ -67,13 +84,52 @@ def build_rsync_cmd(source, dest, *, only=(), all_checkpoints=False, dry_run=Fal
     return cmd
 
 
+def write_marker(dest, *, dry_run=False, partial=False):
+    """Stamp <dest>/.sync_last.json after a real, complete pull. A --dry-run or
+    an --only pull leaves it alone: the tree is not current after those."""
+    if dry_run or partial:
+        return None
+    path = Path(dest) / SYNC_MARKER
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"at": datetime.now().astimezone().isoformat(timespec="seconds")}))
+    tmp.replace(path)
+    return path
+
+
+def acquire_lock(lock, timeout=600.0, poll=2.0):
+    """Take an exclusive flock on `lock`, polling so a pull that hangs on the
+    network cannot block every later one forever. Returns the seconds waited,
+    or None when `timeout` passed without getting it."""
+    t0 = time.monotonic()
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return time.monotonic() - t0
+        except OSError:
+            if time.monotonic() - t0 >= timeout:
+                return None
+            time.sleep(poll)
+
+
 def pull(args):
     cmd = build_rsync_cmd(args.source, args.dest, only=args.only,
                           all_checkpoints=args.all_checkpoints, dry_run=args.dry_run,
                           verbose=args.verbose)
     if args.verbose or args.dry_run:
         print(" ".join(cmd), flush=True)
-    result = subprocess.run(cmd, text=True, capture_output=True)
+    if args.dry_run:  # writes nothing, so it needs no lock either
+        result = subprocess.run(cmd, text=True, capture_output=True)
+    else:
+        Path(args.dest).mkdir(parents=True, exist_ok=True)
+        with open(Path(args.dest) / LOCK_NAME, "w") as lock:
+            waited = acquire_lock(lock, timeout=args.lock_timeout)
+            if waited is None:
+                print(f"another pull into {args.dest}/ has held the lock for over "
+                      f"{args.lock_timeout:.0f}s; giving up")
+                return 3
+            if waited > 1:
+                print(f"waited {waited:.0f}s for another pull into {args.dest}/", flush=True)
+            result = subprocess.run(cmd, text=True, capture_output=True)
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
         print(f"rsync failed (exit {result.returncode})")
@@ -87,6 +143,7 @@ def pull(args):
             print("  " + l)
     label = "would transfer" if args.dry_run else "transferred"
     print(f"{label}: " + "; ".join(s.strip() for s in stats) + f"  -> {args.dest}/")
+    write_marker(args.dest, dry_run=args.dry_run, partial=bool(args.only))
     return 0
 
 
@@ -102,6 +159,8 @@ def main(argv=None):
     p.add_argument("--all-checkpoints", action="store_true",
                    help="also pull periodic checkpoints/step_*.pt (default: latest.pt only)")
     p.add_argument("--dry-run", action="store_true", help="list what would transfer")
+    p.add_argument("--lock-timeout", type=float, default=600.0,
+                   help="seconds to wait for another pull into --dest before giving up (exit 3)")
     p.add_argument("--verbose", "-v", action="store_true")
     p.set_defaults(func=pull)
     args = parser.parse_args(argv)

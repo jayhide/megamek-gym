@@ -554,16 +554,16 @@ def iter_remote_queues(runs_root="runs"):
 
 def heartbeat_age_seconds(record, now=None):
     """Seconds since the record's last progress heartbeat (None if never)."""
-    p = record.get("progress") or {}
+    p = record.get("progress") if isinstance(record.get("progress"), dict) else {}
     stamp = p.get("last_update_at") or record.get("updated_at") or record.get("created_at")
     if not stamp:
         return None
     try:
         then = datetime.fromisoformat(stamp)
-    except ValueError:
+        now = now or datetime.now().astimezone()
+        return max((now - then).total_seconds(), 0.0)
+    except (ValueError, TypeError):  # malformed, non-string or naive stamp
         return None
-    now = now or datetime.now().astimezone()
-    return max((now - then).total_seconds(), 0.0)
 
 
 def is_stalled(record, *, min_seconds=600.0, factor=3.0):
@@ -572,6 +572,8 @@ def is_stalled(record, *, min_seconds=600.0, factor=3.0):
     age = heartbeat_age_seconds(record)
     if age is None:
         return False
-    p = record.get("progress") or {}
-    interval = p.get("update_seconds") or 0.0
+    p = record.get("progress") if isinstance(record.get("progress"), dict) else {}
+    interval = p.get("update_seconds")
+    if not isinstance(interval, (int, float)) or isinstance(interval, bool):
+        interval = 0.0
     return age > max(min_seconds, factor * interval)
