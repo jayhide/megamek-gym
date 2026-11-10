@@ -1,7 +1,7 @@
 # Auxiliary enemy-position prediction head on Preta vs Hunchback (Woodland)
 
 Date: 2026-11-10 · Status: in-progress
-Git: megamek-gym `f00ebd5`, megamek `840699c` (no Java changes)
+Git: megamek-gym `c7b36cd`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -109,7 +109,13 @@ or a wider encoder.
 
 ## Runs
 
-<!-- progress log (box clock, UTC) -->
+Launched 2026-11-10 18:26 UTC on the box as inbox file `60-aux-head.yaml`
+(queue `runs/queue__20261110_182559`, 8 lanes): all six training runs started
+together (`cnn-preta-hb-auxc05__950{1,2,3}`, `cnn-preta-hb-auxc01__950{1,2,3}`),
+two lanes free for the chained evals. Expected ~5 h 10 per run at 6 lanes
+(the reach-on runs' pace) plus ~1 h for the evals, i.e. done around 00:30 UTC.
+
+Progress log (box clock, UTC):
 
 ## Results
 
