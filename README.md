@@ -113,7 +113,7 @@ Scope today is the movement phase, 1v1, one mech per side, six supported units. 
 
 ## How this was built
 
-Most of the code in this repository was written with AI assistance (Claude Code), under my direction and review. The exception is the portions of the core reinforcement-learning code that I wrote myself. The `CLAUDE.md` files are the working instructions for that collaboration and double as detailed architecture notes.
+Most of the code in this repository was written with AI assistance (Claude Code), under my direction and review. The main exception is the PPO training loop in `train_ppo.py`, most of which I wrote by hand. The `CLAUDE.md` files are the working instructions for that collaboration and double as detailed architecture notes.
 
 ## Acknowledgements
 
