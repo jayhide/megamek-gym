@@ -149,6 +149,16 @@ Progress log (box clock, UTC):
   control: +15 win points, every reply eval (min 53.3) above every off eval (max 41.8),
   losses unchanged, games ~1.5 rounds shorter. 00:43 tick: no flags, RAM 15/125 GB, load
   45/32; 5 lanes busy (mirror reply 77%, finish ~05:20; two oracle probes).
+- 01:03 / 02:05 (Nov 10) — both desert oracle probes on `cnn-desert-reply__9201`
+  SUCCESS (6 h 40 agent-drive, 7 h 26 oracle-drive; 100 games, k 8, 4 random, 32
+  rollouts, rescored, seed 3, ~88 s/decision at 6 workers). Agent-drive live 94 / 4 / 2
+  (16.1 rounds), mean rescored regret 0.0037, median 0, 3.3% of decisions > 0.1.
+  Oracle-drive live 91 / 6 / 3 (18.2 rounds), regret 0.0028. The 1-ply search no longer
+  adds anything on desert: before the channels it lifted the same recipe from 67 to 87
+  ([2026-09-03](2026-09-03-search-oracle.md)); with the reply encoded the policy's own
+  greedy play (90.7 eval, 94 here) already sits at the oracle's ceiling. The search-time
+  headroom was the reply information, as the desert entry supposed. 02:43 tick: no
+  flags, RAM 10/125 GB, load 40/32; 3 lanes busy, mirror reply 92–93% (finish ~04:10).
 - Training curves at matched steps (sampled policy, 300k-step buckets, read
   from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
   45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
