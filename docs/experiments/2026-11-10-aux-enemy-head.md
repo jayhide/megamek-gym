@@ -132,6 +132,13 @@ Progress log (box clock, UTC):
   Step-matched training outcome at ~963k steps (update 198): cumulative sampled win 17.9–18.0%
   (coef 0.1) / 15.7–16.5% (coef 0.5) vs reach-on 17.5–18.5%, off 15.7%, reply-on 26.5–27.0% —
   so far the policy tracks the reach arm, not the oracle; game length 34–36 rounds, unchanged.
+- 22:37 — all 6 lanes at ~62% (update ~380/616), no flags (RAM 20/125 GB, load 32/32), ETAs
+  ~01:12 UTC, SPS steady at 122–123. Step-matched at ~1.83M steps (update 378): `aux_loss`
+  1.01–1.14 (coef 0.1) / 0.91–0.95 (coef 0.5) vs uniform 3.31–3.35; `aux_acc` 0.61–0.66 / 0.68–0.70
+  — still improving slowly. Cumulative sampled win 22.3–23.1% (coef 0.1) / 19.9–20.8% (coef 0.5)
+  vs reach-on 22.3–22.7%, off 20.2%, reply-on 32.7–33.1%: coef 0.1 sits exactly on the reach arm,
+  coef 0.5 has slipped to the reach-off level (~2 pts below reach-on on all three seeds; grad norm
+  1.15–1.19, still clipping every update). EV 0.47–0.59 and entropy 2.0–2.4 within the reach band.
 
 ## Results
 
