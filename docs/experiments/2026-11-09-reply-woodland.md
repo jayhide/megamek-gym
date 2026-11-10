@@ -141,6 +141,14 @@ Progress log (box clock, UTC):
   wins. Rolling win over the last window 42–44%. Evals seeds 1 and 2 started into the
   freed lanes (3 running, 3 waiting on the probes). 22:43 tick: no flags, RAM 15/125 GB,
   load 83/32; mirror reply 67% (finish ~05:20).
+- 23:05–00:10 (Nov 10) — all six Preta reply evals SUCCESS (~1 h 27 each, greedy, 1,000
+  episodes, `latest.pt` = update 600). W / L / D and avg rounds: 9501 s1 55.2 / 8.7 / 36.1
+  (32.6), s2 56.1 / 6.9 / 37.0 (32.5); 9502 s1 54.4 / 6.9 / 38.7 (32.8), s2 56.0 / 8.7 / 35.3
+  (32.0); 9503 s1 53.6 / 9.3 / 37.1 (32.5), s2 53.3 / 8.6 / 38.1 (32.7). Pooled 54.8 win /
+  8.2 loss / 37.0 draw vs the 39.0 / 9.8 / 51.2 October baseline and 40.2 / 9.6 / 50.2 fresh
+  control: +15 win points, every reply eval (min 53.3) above every off eval (max 41.8),
+  losses unchanged, games ~1.5 rounds shorter. 00:43 tick: no flags, RAM 15/125 GB, load
+  45/32; 5 lanes busy (mirror reply 77%, finish ~05:20; two oracle probes).
 - Training curves at matched steps (sampled policy, 300k-step buckets, read
   from the synced event files at 16:50): Preta reply-on seeds 41–43% win /
   45–47% draw at 1.8–2.1M steps vs 29–30% / 56–58% for all four off runs — the
