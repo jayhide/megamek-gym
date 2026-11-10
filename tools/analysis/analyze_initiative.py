@@ -2,8 +2,8 @@
 """Analyze initiative (move-first) distribution across multiple games.
 
 Usage:
-    poetry run python analyze_initiative.py --megamek-dir ../megamek --games 5
-    poetry run python analyze_initiative.py --config configs/sanity_check.yaml --games 10
+    poetry run python tools/analysis/analyze_initiative.py --megamek-dir ../megamek --games 5
+    poetry run python tools/analysis/analyze_initiative.py --config configs/sanity_check.yaml --games 10
 """
 
 import argparse

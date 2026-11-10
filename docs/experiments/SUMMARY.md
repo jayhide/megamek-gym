@@ -1,0 +1,58 @@
+# The story so far
+
+A two-minute read of what the experiment log adds up to. Each section links to the entry with the runs, tables and caveats; the [index](README.md) lists every entry and the [backlog](BACKLOG.md) tracks ideas and their status.
+
+All win rates are greedy (argmax) play against MegaMek's Princess AI. Since 2026-10-22 they are measured on 2,000 seeded episodes per checkpoint and reported as mean ± SD over three training seeds.
+
+## 1. A working agent, and a plateau
+
+PPO with a CNN over the hex board learns to beat Princess in a Trebuchet mirror match: 78.8 ± 0.7% on the Woodland board ([baseline](2026-10-07-woodland-baseline-preta-testbed.md)) and about 74% on Desert Mountain. Then it stops improving. The first round of experiments asked whether the training recipe was the limit.
+
+- Removing running observation normalization had no net effect and was kept for train/eval consistency ([entry](2026-08-31-remove-obs-normalization.md), [follow-up](2026-09-01-desert-elevation-followup.md)).
+- The critic's low explained variance was traced to dice and opponent randomness, not to the value head's design ([entry](2026-09-01-critic-head-probe.md)).
+- Lowering the value-loss weight gave a small, mechanistically verified gain and became the default ([entry](2026-09-02-vf-coef.md)).
+- Reweighting the reward toward win/loss, potential-based shaping and a longer discount horizon all failed or hurt. The dense shaping terms turned out to be what keeps the agent engaged; without them it stalls for draws against a stronger opponent ([reward shaping](2026-09-02-reward-shaping.md), [gamma sweep](2026-09-04-gamma-sweep.md)).
+
+## 2. Is the plateau a ceiling?
+
+To separate "the dice cap the win rate" from "the policy is leaving wins on the table", a search oracle was built: at each decision it clones the game, tries candidate moves, and scores each with sampled-dice rollouts.
+
+Search on top of the trained policy won clearly more than the policy alone (about 79 to 87% against 67 to 74% on the desert mirror, depending on the measurement). So the plateau was not a ceiling. The regret was diffuse, a small loss on many choices between similar-looking hexes, with no single situation to fix ([entry](2026-09-03-search-oracle.md)).
+
+## 3. Behavior cloning, and a retraction
+
+If the policy can represent the oracle's choices, cloning them should close the gap. A cloning pipeline was built with deterministic replay to regenerate observations and three labelling rules.
+
+An early result showed +8 points. It did not survive: re-evaluation found that `eval.py` had never seeded the simulator, so earlier evals were noisier than believed. With seeding fixed and 2,000 episodes per arm, no clone beat its source (70.5 to 74.1 against 72.5). The +8 was retracted and the evaluation protocol changed for every later experiment ([entry](2026-09-05-behavior-clone-oracle.md)).
+
+## 4. The gap was missing information
+
+The oracle's good moves differed from the agent's on one thing the observation did not contain: what the opponent would do next. Princess is deterministic in the sim, so her reply to each candidate destination can be computed and drawn onto the board as four extra channels.
+
+That closed the gap. Desert mirror 74.1 → 87.5, Trebuchet vs Hunchback 53.0 → 61.2, with every reply-on seed above every reply-off seed and no oracle regret left ([entry](2026-10-22-princess-reply-feature.md)). On Preta vs Hunchback, a matchup that had drawn half its games under every objective tried ([entry](2026-10-20-preta-objective.md)), wins rose from 39.0 to 54.8 as draws converted to wins ([entry](2026-11-09-reply-woodland.md)).
+
+## 5. Rejecting the result as a default
+
+The reply channels encode one opponent's decision procedure. They would not exist against a different bot, a self-play copy or a human, and the project's goal is a policy that generalizes. So the feature was reclassified as a ceiling measurement and turned off by default, and a design rule was written down: the agent may only see what would exist against any opponent.
+
+A robustness probe (Princess picking randomly among her top moves) did not degrade the reply-on agents, but the perturbation turned out to move her only about one hex, so it could not settle whether the agents had learned range control or oracle reading ([entry](2026-11-10-reply-robustness.md)).
+
+## 6. Generalizable replacements
+
+The question now is how much of the ceiling can be recovered from information any opponent provides.
+
+- **Enemy reachable set** (where the enemy *can* move, a rules fact): recovers all of the oracle's gain on the mirror (81.2 against 81.2) and 23% on Preta vs Hunchback (42.7 against a 54.8 ceiling), at no throughput cost. The value of the oracle there is in which move the opponent picks, not which moves it has ([entry](2026-11-10-enemy-reach-channels.md)).
+- **Auxiliary opponent-prediction head** (learn to predict the enemy's position from what it actually did): running ([entry](2026-11-10-aux-enemy-head.md)).
+- **Privileged critic** (the value head sees the oracle during training, the actor never does): proposed.
+
+## Where this leaves the project
+
+| Question | Answer so far |
+|---|---|
+| Is the recipe the limit? | Mostly no. One small default change (`vf_coef`); the reward shaping is doing necessary work. |
+| Is the win rate at a dice ceiling? | No. Search finds 5 to 20 points depending on matchup. |
+| Can the policy learn the search's choices from labels? | No, not from the existing observation. |
+| What was missing? | The opponent's reply. Supplying it closes the gap. |
+| Can that be had without an opponent-specific oracle? | Fully on the mirror, 23% on the asymmetric matchup so far. Open. |
+
+After the opponent-prediction line, the next capability is firing control, the largest part of the decision space the agent does not yet control.

@@ -12,7 +12,7 @@ Tests:
   5. Cross-Validation   — Python tactical features match Java calculations
 
 Usage:
-    poetry run python smoke_test_all.py [--megamek-dir ../megamek] [--port 9999] [--verbose]
+    poetry run python tools/validation/smoke_test_all.py [--megamek-dir ../megamek] [--port 9999] [--verbose]
 
 Runs in ~2-3 minutes. Exit code 0 if all tests pass, 1 if any fail.
 """
@@ -57,7 +57,7 @@ signal.signal(signal.SIGALRM, _alarm_handler)
 # Helpers
 # ---------------------------------------------------------------------------
 
-DEFAULT_CONFIG_PATH = Path(__file__).parent / "configs" / "default.yaml"
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default.yaml"
 
 
 def base_config(megamek_dir, port, **overrides):

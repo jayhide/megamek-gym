@@ -93,7 +93,7 @@ question (below).
   not explained variance. Tracked in [BACKLOG.md](BACKLOG.md).
 - If a head swap is ever wanted anyway, attention pool is the cheapest and
   never scored below mean pool; avoid the flatten variants.
-- `diagnose_features.py` predates the current observation layout (14-channel
+- `tools/analysis/diagnose_features.py` predates the current observation layout (14-channel
   name list, γ default 0.99, random split that leaks across episodes); the
   probe script used here (scratch, not checked in) is the better base if a
   durable tool is wanted.

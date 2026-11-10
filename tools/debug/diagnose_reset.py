@@ -13,9 +13,9 @@ Test 3: Two envs with AsyncVectorEnv (reproduces the original bug)
   - Run 2 envs, step until one game ends and auto-resets.
 
 Usage:
-  poetry run python diagnose_reset.py --megamek-dir ../megamek --test 1
-  poetry run python diagnose_reset.py --megamek-dir ../megamek --test 2
-  poetry run python diagnose_reset.py --megamek-dir ../megamek --test 3
+  poetry run python tools/debug/diagnose_reset.py --megamek-dir ../megamek --test 1
+  poetry run python tools/debug/diagnose_reset.py --megamek-dir ../megamek --test 2
+  poetry run python tools/debug/diagnose_reset.py --megamek-dir ../megamek --test 3
 """
 
 import argparse

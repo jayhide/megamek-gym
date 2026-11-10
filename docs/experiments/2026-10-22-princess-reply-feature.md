@@ -24,7 +24,7 @@ off-arms at ≥ 1,000 seeded eval episodes per checkpoint.
 
 ## Precheck (2026-10-22): does the reply carry information the observation lacks?
 
-`princess_reply_probe.py` replays the two agent-drive oracle records
+`tools/analysis/princess_reply_probe.py` replays the two agent-drive oracle records
 (source 9201: 1,042 decisions / 15,291 scored candidates; phase-3 clone:
 2,130 / 25,528) and, for every scored candidate, applies the move on a
 clone and lets Princess reply. Three nested feature sets explain each

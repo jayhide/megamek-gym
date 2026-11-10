@@ -7,10 +7,10 @@ Runs tiered validation tests:
   Tier 3 (statistical): game length/win rate distributions
 
 Usage:
-    poetry run python validate_sim.py --megamek-dir ../megamek
-    poetry run python validate_sim.py --megamek-dir ../megamek --tier 1
-    poetry run python validate_sim.py --megamek-dir ../megamek --only legal_moves
-    poetry run python validate_sim.py --megamek-dir ../megamek --verbose
+    poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek
+    poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek --tier 1
+    poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek --only legal_moves
+    poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek --verbose
 """
 
 from __future__ import annotations

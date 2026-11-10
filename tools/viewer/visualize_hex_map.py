@@ -12,9 +12,9 @@ Controls (in browser):
     End         - last step
 
 Usage:
-    poetry run python visualize_hex_map.py --megamek-dir ../megamek
-    poetry run python visualize_hex_map.py --megamek-dir ../megamek --config configs/default.yaml
-    poetry run python visualize_hex_map.py --megamek-dir ../megamek --show-coords --show-elevation
+    poetry run python tools/viewer/visualize_hex_map.py --megamek-dir ../megamek
+    poetry run python tools/viewer/visualize_hex_map.py --megamek-dir ../megamek --config configs/default.yaml
+    poetry run python tools/viewer/visualize_hex_map.py --megamek-dir ../megamek --show-coords --show-elevation
 """
 
 import argparse

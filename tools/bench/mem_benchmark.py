@@ -1,7 +1,7 @@
 """Measure total memory usage across different numbers of parallel RL environments.
 
 Usage:
-    poetry run python mem_benchmark.py --megamek-dir ../megamek --env-counts 1,2,4,8
+    poetry run python tools/bench/mem_benchmark.py --megamek-dir ../megamek --env-counts 1,2,4,8
 """
 
 from __future__ import annotations

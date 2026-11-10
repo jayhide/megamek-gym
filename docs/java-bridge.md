@@ -77,15 +77,15 @@ Additionally, paths are filtered out if they would:
 
 The walk vs run distinction matters strategically: walking has no attack penalty but lower defensive modifier; running gives +1 TMM but +1 to-hit penalty on own attacks. The `mp_used/20` per-move feature already captures this distinction, so no Python-side observation changes were needed.
 
-### diagnose_reset.py
+### tools/debug/diagnose_reset.py
 
-Use `diagnose_reset.py` to reproduce multi-env issues in isolation:
+Use `tools/debug/diagnose_reset.py` to reproduce multi-env issues in isolation:
 - **Test 1**: Single-process game + reset (no multiprocessing)
 - **Test 2**: Same as test 1 but inside a child process
 - **Test 3**: Two envs with `AsyncVectorEnv`, continues stepping through multiple auto-resets (reproduces the train_ppo.py pattern)
 
 ```bash
-poetry run python diagnose_reset.py --megamek-dir ../megamek --test 3
+poetry run python tools/debug/diagnose_reset.py --megamek-dir ../megamek --test 3
 ```
 
 ## Debugging Java Errors

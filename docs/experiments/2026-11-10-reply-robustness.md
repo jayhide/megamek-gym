@@ -72,7 +72,7 @@ Progress log (box clock, UTC):
 - 04:46 — file active, 10 evals queued on 8 lanes; expect ~2 h.
 - 05:51–06:14 — all 10 probe evals SUCCESS (Preta off 1 h 05, Preta on 1 h 25, mirror
   15–22 min); file moved to done/. No flags at any tick. Box idle from 06:14.
-- 06:50 (workstation) — perturbation-strength check (`opponent_displacement.py`, checked in afterwards from the ad-hoc script), 12 greedy games of the 9501 reply
+- 06:50 (workstation) — perturbation-strength check (`tools/analysis/opponent_displacement.py`, checked in afterwards from the ad-hoc script), 12 greedy games of the 9501 reply
   checkpoint with `opponent_move_epsilon: 1.0`, top-5 (386 perturbed Hunchback moves):
   the pick lands on the deterministic reply hex 26% of the time, 1 hex away at the
   median (mean 1.15; ≥ 2 hexes 28%, ≥ 3 hexes 10%); Princess's top-5 cover only 3.3
@@ -150,7 +150,7 @@ epsilon alone.
 1. **Stronger perturbation, same checkpoints** (cheap, ~1 h on the box):
    `opponent_move_top_k: 0` (uniform over all legal moves) at epsilon 0.25,
    and/or top-k 5 at epsilon 1.0. Size it by the displacement check first (`poetry run python
-   opponent_displacement.py --config configs/probe_preta_on_e50.yaml --checkpoint
+   tools/analysis/opponent_displacement.py --config configs/probe_preta_on_e50.yaml --checkpoint
    runs/<run>/checkpoints/latest.pt --top-k 0`):
    aim for a range-to-enemy change of ≥ 2 hexes on ≥ 25% of opponent moves.
    The off policy's numbers under the same perturbation calibrate how much

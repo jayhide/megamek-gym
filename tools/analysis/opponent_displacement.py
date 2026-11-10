@@ -11,9 +11,9 @@ every opponent move is a perturbed pick, and reports for each perturbed move the
 hex displacement from the deterministic reply, the number of distinct hexes in
 the pool, and the change in range to the RL unit.
 
-    poetry run python opponent_displacement.py --config configs/probe_preta_on_e50.yaml \\
+    poetry run python tools/analysis/opponent_displacement.py --config configs/probe_preta_on_e50.yaml \\
         --checkpoint runs/<run>/checkpoints/latest.pt --num-games 12
-    poetry run python opponent_displacement.py --config configs/default.yaml --random --top-k 0
+    poetry run python tools/analysis/opponent_displacement.py --config configs/default.yaml --random --top-k 0
 """
 from __future__ import annotations
 

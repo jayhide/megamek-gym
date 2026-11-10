@@ -4,7 +4,7 @@ Compares hex_distance and firing arc calculations between Python (reward.py)
 and Java (ObservationBuilder.java) using live game observations.
 
 Requires a running MegaMek instance — skipped in normal pytest runs.
-Run via smoke_test_all.py (Test 5) or explicitly with:
+Run via tools/validation/smoke_test_all.py (Test 5) or explicitly with:
     poetry run pytest tests/test_cross_validation.py -m integration
 """
 

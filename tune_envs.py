@@ -2,7 +2,7 @@
 
 Runs short *real* train_ppo.py sessions at each candidate num_envs — same
 policy inference, wrappers, and backend as actual training, so the numbers
-are trustworthy (bench_sim.py's random-action SPS overestimates by 3-4x).
+are trustworthy (tools/bench/bench_sim.py's random-action SPS overestimates by 3-4x).
 Steady-state SPS is computed from per-update rollout/train timing with the
 first update discarded as warmup (env reset, CUDA init). Resource usage
 comes from the sys/ telemetry each run logs to TensorBoard.
