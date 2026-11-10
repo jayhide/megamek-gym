@@ -118,3 +118,7 @@ Most of the code in this repository was written with AI assistance (Claude Code)
 ## Acknowledgements
 
 Built on [MegaMek](https://megamek.org), whose rules engine and Princess AI are both the validation oracle and the opponent. BattleTech is a trademark of The Topps Company, Inc.; this is an unaffiliated fan and research project.
+
+## License
+
+GPL-3.0, the same license as MegaMek's code, since the simulator in `megamek_gym/sim/` is a port of its rules logic. See [LICENSE](LICENSE).

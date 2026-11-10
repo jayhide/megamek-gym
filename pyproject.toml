@@ -3,6 +3,7 @@ name = "megamek-gym"
 version = "0.1.0"
 description = "Gymnasium environment, validated Python rules sim and PPO agent for BattleTech (MegaMek) 1v1 movement"
 authors = ["Jess Hyde"]
+license = "GPL-3.0-only"
 packages = [{include = "megamek_gym"}]
 
 [tool.poetry.dependencies]
