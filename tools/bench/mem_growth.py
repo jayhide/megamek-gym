@@ -6,10 +6,10 @@ time-series showing how memory grows game-over-game.
 
 Usage:
     # Basic: 30 games
-    poetry run python mem_growth.py --megamek-dir ../megamek
+    poetry run python tools/bench/mem_growth.py --megamek-dir ../megamek
 
     # Quick test
-    poetry run python mem_growth.py --megamek-dir ../megamek --num-games 5 --verbose
+    poetry run python tools/bench/mem_growth.py --megamek-dir ../megamek --num-games 5 --verbose
 """
 
 from __future__ import annotations

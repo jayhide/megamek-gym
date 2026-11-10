@@ -208,7 +208,7 @@ poetry run python train_ppo.py --megamek-dir ../megamek --config configs/default
 
 ## Throughput Calibration
 
-`tune_envs.py` finds the best `num_envs` for this machine by running short **real** `train_ppo.py` sessions at each candidate count and measuring steady-state SPS (first update discarded as warmup; `bench_sim.py`'s random-action SPS overestimates real training by 3-4×, so don't tune from it):
+`tune_envs.py` finds the best `num_envs` for this machine by running short **real** `train_ppo.py` sessions at each candidate count and measuring steady-state SPS (first update discarded as warmup; `tools/bench/bench_sim.py`'s random-action SPS overestimates real training by 3-4×, so don't tune from it):
 
 ```bash
 # Default candidates derived from core count, config's num_steps

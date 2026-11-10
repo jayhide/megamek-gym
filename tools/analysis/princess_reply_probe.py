@@ -18,7 +18,7 @@ from the destination to the enemy's *current* hex).  The script then asks:
    on the reply features?
 
 Usage:
-    poetry run python princess_reply_probe.py runs/<run>/oracle/oracle_<ts>.json \\
+    poetry run python tools/analysis/princess_reply_probe.py runs/<run>/oracle/oracle_<ts>.json \\
         --workers 12 --out runs/<run>/oracle/reply_probe_<ts>.npz
 """
 

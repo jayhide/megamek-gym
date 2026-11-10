@@ -80,7 +80,7 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 - `validation` — **deterministic** sim cross-validation against Java MegaMek. Scripted waypoints, no combat RNG — results are identical across runs. Used for exact cross-validation of sim logic. Self-parallelized via ThreadPoolExecutor. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
 - `stochastic` — **non-deterministic** cross-validation with combat RNG (damage, crits, heat shutdown, PSR/falls, firing). Results vary between runs. A given `--rng-seed` produces identical results (Java `SeededRandom` controls all dice rolls including Princess AI decisions). Run parallel sweeps with different seeds to find rare bugs. Each sweep run uses its own `--port` range for isolation — see sweep commands above.
 
-The standalone scripts `smoke_test_all.py` and `validate_sim.py` are kept for manual debugging but the pytest wrappers (`tests/test_smoke.py`, `tests/test_val_*.py`) are the canonical way to run these tests.
+The standalone scripts `tools/validation/smoke_test_all.py` and `tools/validation/validate_sim.py` are kept for manual debugging but the pytest wrappers (`tests/test_smoke.py`, `tests/test_val_*.py`) are the canonical way to run these tests.
 
 ## Architecture
 
@@ -172,12 +172,13 @@ docs/
     └── TEMPLATE.md      # Per-experiment template: hypothesis, runs, results, conclusion
 
 Dockerfile, compose.yaml # CPU-only training image + inbox-daemon service for the rented box (docs/remote-compute.md "Docker usage")
-smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
-smoke_test.py            # Quick single-episode integration test with live Java process
-smoke_test_truncation.py # Tests max_game_rounds truncation (RL bot stands still)
-perf_test.py             # Multi-env startup timing and diagnostics
-mem_benchmark.py         # Measure memory usage across N parallel environments
-mem_growth.py            # Track JVM memory growth over many games (single JVM)
+tools/                   # Supporting scripts, run from the repo root as `poetry run python tools/<group>/<script>.py`: analysis/ (probes, diagnostics), bench/ (perf, memory), debug/ (one-off investigations), validation/ (smoke tests, sim-vs-Java), viewer/ (hex map, game replay HTML)
+tools/validation/smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes
+tools/validation/smoke_test.py            # Quick single-episode integration test with live Java process
+tools/validation/smoke_test_truncation.py # Tests max_game_rounds truncation (RL bot stands still)
+tools/bench/perf_test.py             # Multi-env startup timing and diagnostics
+tools/bench/mem_benchmark.py         # Measure memory usage across N parallel environments
+tools/bench/mem_growth.py            # Track JVM memory growth over many games (single JVM)
 train_ppo.py             # CleanRL-style PPO training script
 train_queue.py           # Training queue runner: configs/queue YAMLs, parallel lanes, --detach (background), --inbox daemon, eval/oracle entries incl. dependents (`evals:` / `after:`) that launch when their run succeeds
 tune_envs.py             # Calibrate num_envs for max throughput (short real training runs per candidate)
@@ -187,19 +188,19 @@ box_status.py            # Remote box report: sync pull + host health (RAID, reb
 tb_summary.py            # TensorBoard run analyzer (text summaries, diagnostics, comparison)
 experiments.py           # Experiment tracking CLI: list/show/compare/md/note/tag + status/stop/wait over runs/*/run.json
 eval.py                  # Evaluation script for trained checkpoints (persists results to runs/<run>/evals/)
-clean_saves.py           # Delete training artifacts (saves, run dirs, logs, heap dumps)
-analyze_full_moves.py    # Compare current (longest-only) vs full (Pareto frontier) legal moves
-analyze_move_distributions.py  # Multi-game legal move distribution analysis with matplotlib charts
-visualize_hex_map.py     # Interactive hex map viewer: board terrain, reachable hexes, unit positions
-game_viewer.py           # Combined hex map + transcript viewer (side-by-side HTML)
-bench_sim.py             # Profile sim latency (per-phase breakdown) and memory usage
-validate_sim.py          # Cross-validate Python sim against Java MegaMek (tiered tests)
-diagnose_features.py     # Test if critic features can predict returns (sklearn R² diagnostic)
+tools/clean_saves.py           # Delete training artifacts (saves, run dirs, logs, heap dumps)
+tools/analysis/analyze_full_moves.py    # Compare current (longest-only) vs full (Pareto frontier) legal moves
+tools/analysis/analyze_move_distributions.py  # Multi-game legal move distribution analysis with matplotlib charts
+tools/viewer/visualize_hex_map.py     # Interactive hex map viewer: board terrain, reachable hexes, unit positions
+tools/viewer/game_viewer.py           # Combined hex map + transcript viewer (side-by-side HTML)
+tools/bench/bench_sim.py             # Profile sim latency (per-phase breakdown) and memory usage
+tools/validation/validate_sim.py          # Cross-validate Python sim against Java MegaMek (tiered tests)
+tools/analysis/diagnose_features.py     # Test if critic features can predict returns (sklearn R² diagnostic)
 search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/; --save-obs adds a BC dataset)
 oracle_replay.py         # Regenerate observations for recorded oracle games by deterministic replay (verified against the record) → oracle_<ts>_obs.npz
 train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh; use --label-rule confirmed); checkpoints load in eval.py + search_oracle.py
-opponent_displacement.py # Size an `opponent_move_epsilon` probe before running it: plays games with every Princess move perturbed and reports hex displacement / range change vs her deterministic reply
-princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
+tools/analysis/opponent_displacement.py # Size an `opponent_move_epsilon` probe before running it: plays games with every Princess move perturbed and reports hex displacement / range change vs her deterministic reply
+tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
 ├── conftest.py               # Shared fixtures: megamek_dir, base_port, java_trace
@@ -218,7 +219,7 @@ tests/
 ├── test_reach.py             # Enemy reachable-set channels: config validation, channel layout, mask vs the enemy's live destinations, brute-force values, encode_game parity, checkpoint load
 ├── test_aux_head.py          # Auxiliary enemy-position head (aux_enemy_coef): config validation, env aux_target vs the live game, trainer final_info overlay, head shapes/masking/gradients, fused-vs-concat equivalence, masked loss, checkpoint round trip
 ├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks, env passthrough
-├── test_opponent_displacement.py  # opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
+├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
@@ -229,7 +230,7 @@ tests/
 ├── test_checkpoints.py       # Checkpoint retention rule (MEGAMEK_KEEP_CHECKPOINTS)
 ├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull
 ├── test_box_status.py        # box_status.py probe parsing and health flags
-├── test_smoke.py             # @integration: pytest wrappers for smoke_test_all.py (11 tests)
+├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template and initial state
 ├── test_val_los.py           # @validation: line of sight
@@ -287,7 +288,7 @@ cfg = MegaMekConfig(action_space_type="flat", use_cnn=False, backend="java")
 
 Board dimensions are auto-derived from the board name (e.g., `"16x17"` in `"Map Set 6/16x17 BattleForce 2"`). For boards without parseable dimensions, set `board_width` and `board_height` explicitly.
 
-The `smoke_test.py` accepts `--config path/to/config.yaml` with optional `--megamek-dir` and `--port` overrides.
+The `tools/validation/smoke_test.py` accepts `--config path/to/config.yaml` with optional `--megamek-dir` and `--port` overrides.
 
 **Sim backend units**: The canonical list is `SUPPORTED_UNITS` in `megamek_gym/sim/unit.py` (derived from `UNIT_TEMPLATES`): Trebuchet TBT-5S, Preta C-PRT-O Invictus, Hunchback HBK-4G, Locust LCT-1V, Jenner JR7-D, and UrbanMech UM-R60. Config validation warns if a sim-backend unit is not in the list. Component type constants (`SUPPORTED_WEAPON_TYPES`, `SUPPORTED_AMMO_TYPES`, `SUPPORTED_EQUIPMENT_TYPES`, `SUPPORTED_QUIRKS`) are also derived from templates — the sim has weapon-specific code paths, so unlisted types will silently malfunction. See `megamek_gym/sim/CLAUDE.md` for the full supported unit, board, and config reference.
 

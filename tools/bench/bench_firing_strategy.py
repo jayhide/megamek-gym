@@ -5,7 +5,7 @@ Runs several games with each firing strategy using Java-side perf logging,
 then parses the logs and reports a comparison.
 
 Usage:
-    poetry run python bench_firing_strategy.py --megamek-dir ../megamek --games 3
+    poetry run python tools/bench/bench_firing_strategy.py --megamek-dir ../megamek --games 3
 """
 
 import argparse

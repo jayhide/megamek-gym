@@ -6,13 +6,13 @@ much variance in returns the 111 critic features explain.
 
 Usage:
     # Collect data and analyze (random policy)
-    poetry run python diagnose_features.py --megamek-dir ../megamek --num-steps 512 --num-envs 2
+    poetry run python tools/analysis/diagnose_features.py --megamek-dir ../megamek --num-steps 512 --num-envs 2
 
     # With a trained checkpoint (better signal)
-    poetry run python diagnose_features.py --megamek-dir ../megamek --checkpoint runs/.../latest.pt
+    poetry run python tools/analysis/diagnose_features.py --megamek-dir ../megamek --checkpoint runs/.../latest.pt
 
     # Analyze previously saved data
-    poetry run python diagnose_features.py --load feature_data.npz
+    poetry run python tools/analysis/diagnose_features.py --load feature_data.npz
 """
 
 import argparse

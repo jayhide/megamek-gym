@@ -2,8 +2,8 @@
 """Generate human-readable transcripts from MegaMek save files.
 
 Usage:
-    poetry run python transcript.py inspected_games/game_001_DRAW/
-    poetry run python transcript.py inspected_games/game_001_LOSS/ --verbose
+    poetry run python tools/viewer/transcript.py inspected_games/game_001_DRAW/
+    poetry run python tools/viewer/transcript.py inspected_games/game_001_LOSS/ --verbose
 """
 
 import argparse

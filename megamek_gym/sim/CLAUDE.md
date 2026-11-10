@@ -98,7 +98,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `allow_sprint` | `false` | Enable TacOps sprint (2× walk MP, +3 heat, no firing) |
 | `firing_mode` | `"heuristic"` | `"heuristic"` (closest enemy) or `"agent_target"` (agent picks) |
 | `jump_mode` | `"heuristic"` | `"heuristic"` (auto-pick walk/jump) or `"action"` (agent picks mode) |
-| `opponent_move_epsilon` / `opponent_move_top_k` | `0.0` / `0` | Robustness probe (eval configs): with probability epsilon per opponent move Princess picks uniformly among her top-k scored moves (`princess.rank_moves`; k = 0: all legal moves) instead of the best; drawn from the game RNG, so seeded evals stay reproducible. The reply channels still predict the deterministic reply. Size the perturbation with `opponent_displacement.py` before choosing epsilon / top-k (top-5 moves the Hunchback only ~1 hex). Never a training default |
+| `opponent_move_epsilon` / `opponent_move_top_k` | `0.0` / `0` | Robustness probe (eval configs): with probability epsilon per opponent move Princess picks uniformly among her top-k scored moves (`princess.rank_moves`; k = 0: all legal moves) instead of the best; drawn from the game RNG, so seeded evals stay reproducible. The reply channels still predict the deterministic reply. Size the perturbation with `tools/analysis/opponent_displacement.py` before choosing epsilon / top-k (top-5 moves the Hunchback only ~1 hex). Never a training default |
 
 **Deployment:**
 
@@ -162,20 +162,20 @@ The purpose of sim validation testing is to identify **all** gaps between the Py
 
 **Avoid slow multi-game statistical tests.** Do not spin up numerous games to fish for a particular event or test statistical distributions. These make the test suite slow and flaky. If you need to test a rare event (e.g., ammo explosion from heat), use deterministic state injection: set the unit's heat to the threshold, mock the dice roll, and verify the outcome directly. Reserve statistical tests (Tier 3) only for properties that genuinely cannot be tested any other way, and keep them out of the default test run.
 
-Run `validate_sim.py` to compare the Python sim against a live Java MegaMek game:
+Run `tools/validation/validate_sim.py` to compare the Python sim against a live Java MegaMek game:
 
 ```bash
 # All tiers (requires Java MegaMek)
-poetry run python validate_sim.py --megamek-dir ../megamek
+poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek
 
 # Tier 1 only (deterministic: board, unit, LOS, legal moves, distances, to-hit)
-poetry run python validate_sim.py --megamek-dir ../megamek --tier 1 --verbose
+poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek --tier 1 --verbose
 
 # Tier 2 only (damage/heat consistency via armor deltas)
-poetry run python validate_sim.py --megamek-dir ../megamek --tier 2 --random-actions --max-rounds 15
+poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek --tier 2 --random-actions --max-rounds 15
 
 # Single test
-poetry run python validate_sim.py --megamek-dir ../megamek --only legal_moves --verbose
+poetry run python tools/validation/validate_sim.py --megamek-dir ../megamek --only legal_moves --verbose
 ```
 
 ### Per-phase snapshots (`Game.round_log`)

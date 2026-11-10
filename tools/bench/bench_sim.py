@@ -4,9 +4,9 @@ Monkey-patches sim internals with timing wrappers (zero sim code changes),
 runs N games, and reports per-phase latency breakdown + memory usage.
 
 Usage:
-    poetry run python bench_sim.py
-    poetry run python bench_sim.py --num-games 5 --verbose
-    poetry run python bench_sim.py --scaling --env-counts 1,2,4
+    poetry run python tools/bench/bench_sim.py
+    poetry run python tools/bench/bench_sim.py --num-games 5 --verbose
+    poetry run python tools/bench/bench_sim.py --scaling --env-counts 1,2,4
 """
 
 from __future__ import annotations

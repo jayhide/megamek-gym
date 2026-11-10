@@ -2,31 +2,31 @@
 
 ## Performance Testing
 
-Use `perf_test.py` to diagnose timeout issues when running multiple parallel environments:
+Use `tools/bench/perf_test.py` to diagnose timeout issues when running multiple parallel environments:
 
 ```bash
 # Baseline: single env, no contention
-poetry run python perf_test.py --megamek-dir ../megamek --num-envs 1 --mode sequential
+poetry run python tools/bench/perf_test.py --megamek-dir ../megamek --num-envs 1 --mode sequential
 
 # Reproduce parallel startup (mimics AsyncVectorEnv)
-poetry run python perf_test.py --megamek-dir ../megamek --num-envs 4 --mode parallel
+poetry run python tools/bench/perf_test.py --megamek-dir ../megamek --num-envs 4 --mode parallel
 
 # Test staggered startup to reduce contention
-poetry run python perf_test.py --megamek-dir ../megamek --num-envs 4 --mode staggered --stagger-delay 10
+poetry run python tools/bench/perf_test.py --megamek-dir ../megamek --num-envs 4 --mode staggered --stagger-delay 10
 ```
 
 Reports per-env timing breakdown (Java start, socket connect, first observation) and diagnoses bottlenecks. Connection timeout is configurable via `connection_retries` and `connection_retry_delay` in config.
 
 ## Memory Benchmarking
 
-Use `mem_benchmark.py` to measure actual memory consumption across different numbers of parallel environments:
+Use `tools/bench/mem_benchmark.py` to measure actual memory consumption across different numbers of parallel environments:
 
 ```bash
 # Test 1, 2, 4, and 8 envs (default)
-poetry run python mem_benchmark.py --megamek-dir ../megamek --env-counts 1,2,4,8
+poetry run python tools/bench/mem_benchmark.py --megamek-dir ../megamek --env-counts 1,2,4,8
 
 # Quick test with fewer episodes and shorter games
-poetry run python mem_benchmark.py --megamek-dir ../megamek --env-counts 1,2 --episodes-per-env 2 --max-game-rounds 5
+poetry run python tools/bench/mem_benchmark.py --megamek-dir ../megamek --env-counts 1,2 --episodes-per-env 2 --max-game-rounds 5
 ```
 
 For each env count, starts N environments, runs a few episodes to stabilize memory, then measures per-JVM RSS (actual resident memory from `/proc`), JVM heap usage (from `[rl-mem]` log lines), and Python process RSS. Reports a summary table.
@@ -35,65 +35,65 @@ The `mem_log` config field (default 0) controls Java-side memory logging verbosi
 
 ## Sim Profiling
 
-Use `bench_sim.py` to profile the pure-Python simulator's per-phase latency and memory usage:
+Use `tools/bench/bench_sim.py` to profile the pure-Python simulator's per-phase latency and memory usage:
 
 ```bash
 # Default: 20 games, full report with tracemalloc
-poetry run python bench_sim.py
+poetry run python tools/bench/bench_sim.py
 
 # Quick test with verbose per-game output
-poetry run python bench_sim.py --num-games 5 --verbose
+poetry run python tools/bench/bench_sim.py --num-games 5 --verbose
 
 # Scaling benchmark (1/2/4/8 in-process envs)
-poetry run python bench_sim.py --scaling --env-counts 1,2,4,8
+poetry run python tools/bench/bench_sim.py --scaling --env-counts 1,2,4,8
 ```
 
 Monkey-patches sim internals with timing wrappers (zero sim code changes) to break down per-step latency into phases: move enumeration (RL + opponent), Princess AI, firing, heat, observation flattening, and reward computation. Also reports RSS memory at checkpoints, key object sizes, and tracemalloc top allocations.
 
 ## Feature Predictiveness Diagnostic
 
-Use `diagnose_features.py` to test whether the critic's 121 base state features contain enough signal to predict GAE returns. Collects rollout data, fits sklearn models (LinearRegression + RandomForest), and reports R^2 scores with feature importance rankings.
+Use `tools/analysis/diagnose_features.py` to test whether the critic's 121 base state features contain enough signal to predict GAE returns. Collects rollout data, fits sklearn models (LinearRegression + RandomForest), and reports R^2 scores with feature importance rankings.
 
 ```bash
 # Random policy baseline (sim backend, fast)
-poetry run python diagnose_features.py --config configs/sanity_check_sim.yaml --num-steps 4096 --num-envs 30
+poetry run python tools/analysis/diagnose_features.py --config configs/sanity_check_sim.yaml --num-steps 4096 --num-envs 30
 
 # With a trained checkpoint
-poetry run python diagnose_features.py --config configs/sanity_check_sim.yaml --checkpoint runs/.../latest.pt --num-steps 4096 --num-envs 30
+poetry run python tools/analysis/diagnose_features.py --config configs/sanity_check_sim.yaml --checkpoint runs/.../latest.pt --num-steps 4096 --num-envs 30
 
 # Re-analyze saved data (no envs needed)
-poetry run python diagnose_features.py --load feature_data.npz
+poetry run python tools/analysis/diagnose_features.py --load feature_data.npz
 ```
 
 Saves collected data to `feature_data.npz` for reuse. Interpretation guide: RF CV R^2 < 30% means features are the bottleneck; 30-60% means both features and capacity matter; 60%+ means the neural net needs more capacity or training. Use `--num-envs 30` with the sim backend for fast collection (~120k samples in under a minute).
 
 ## Memory Growth Tracking
 
-Use `mem_growth.py` to track how JVM memory grows over many games within a single JVM:
+Use `tools/bench/mem_growth.py` to track how JVM memory grows over many games within a single JVM:
 
 ```bash
 # Track memory over 30 games
-poetry run python mem_growth.py --megamek-dir ../megamek
+poetry run python tools/bench/mem_growth.py --megamek-dir ../megamek
 
 # Quick test
-poetry run python mem_growth.py --megamek-dir ../megamek --num-games 5 --verbose
+poetry run python tools/bench/mem_growth.py --megamek-dir ../megamek --num-games 5 --verbose
 ```
 
 Runs a single JVM through N games via persistent reset, capturing per-game RSS (from `/proc`) and JVM heap usage (from `[rl-mem]` log lines). Reports a time-series table and summary of memory growth.
 
 ## Move Distribution Analysis
 
-Use `analyze_move_distributions.py` to measure legal move set sizes, reachable hex coverage, walk/run overlap, and facing coverage across multiple games:
+Use `tools/analysis/analyze_move_distributions.py` to measure legal move set sizes, reachable hex coverage, walk/run overlap, and facing coverage across multiple games:
 
 ```bash
 # Default: 10 games, saves move_distributions.png
-poetry run python analyze_move_distributions.py --megamek-dir ../megamek
+poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek
 
 # More games for robust statistics
-poetry run python analyze_move_distributions.py --megamek-dir ../megamek --games 20 --output moves.png
+poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --games 20 --output moves.png
 
 # Different unit (adjust --walk-mp to match unit's walk MP)
-poetry run python analyze_move_distributions.py --megamek-dir ../megamek --walk-mp 8 --config configs/locust.yaml
+poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --walk-mp 8 --config configs/locust.yaml
 ```
 
 Generates an 8-panel PNG visualization (move count histograms, box plots by round, reachable hex % over time, hex category stacked bars, facing coverage scatter, walk vs run scatter, summary stats) plus detailed text statistics to stdout. Separates mobile steps (>10 moves) from immobile steps (prone/fallen) for cleaner analysis.
@@ -118,7 +118,7 @@ poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt
 
 Reports the live win rate, mean/median regret, the fraction of decisions with regret > 0.1, and regret broken down by round, range band, approach (closes/holds/opens), facing relative to the enemy, initiative, whether the best candidate differs by hex or only by facing, and own HP. Results persist to `runs/<run>/oracle/oracle_<ts>.json` (summary) and `oracle_<ts>_decisions.jsonl` (one line per decision with every candidate's counts and situation features) unless `--no-save`; `--out DIR` writes under `DIR/oracle/` instead. `--save-obs` additionally writes `oracle_<ts>_obs.npz` — each decision's observation and movement masks, row-aligned with the jsonl — the behavior-cloning dataset consumed by `train_bc.py` (see `docs/training.md`, "Behavior cloning from the search oracle"). For records made without it, `oracle_replay.py <oracle_<ts>.json>` rebuilds the same file by replaying each game from its stored seed and verifying every decision against the record (~10 s per 100-game record with `--workers 10`).
 
-`princess_reply_probe.py <oracle_<ts>.json> --workers 12` replays a record, applies every scored candidate on a clone, lets Princess reply, and reports how much within-decision candidate-value variance the post-reply state explains beyond the current per-destination features (the precheck behind `princess_reply_channels`; ~1–2 min per 100 games).
+`tools/analysis/princess_reply_probe.py <oracle_<ts>.json> --workers 12` replays a record, applies every scored candidate on a clone, lets Princess reply, and reports how much within-decision candidate-value variance the post-reply state explains beyond the current per-destination features (the precheck behind `princess_reply_channels`; ~1–2 min per 100 games).
 
 Reading it: near-zero regret everywhere ⇒ ceiling; regret concentrated in a bucket ⇒ a specific learnable failure. Both the live agent and the rollouts act greedily, so compare the live win rate against `eval.py --deterministic` on the same checkpoint, not the stochastic training-time rate. Per-decision values have SE ≈ sqrt(p(1−p)/M) ≈ 0.09 at M=32 — interpret aggregates over ≥ ~1000 decisions, not single decisions. Draws and depth-capped rollouts score 0 (value = win fraction); all four counts are stored so other scorings can be recomputed from the JSONL.
 

@@ -1,10 +1,10 @@
-"""Compare eval.py and inspect_games.py random-agent behavior.
+"""Compare eval.py and tools/viewer/inspect_games.py random-agent behavior.
 
 Runs both approaches with identical configs to determine if there's a
 systematic difference, or if the user's 0/50 vs 1/1 result was just variance.
 
 Usage:
-    poetry run python test_eval_vs_inspect.py --megamek-dir ../megamek --num-games 20
+    poetry run python tools/debug/compare_eval_vs_inspect.py --megamek-dir ../megamek --num-games 20
 """
 
 import argparse
@@ -59,7 +59,7 @@ def main():
     default_cfg.rl_port = args.port
     default_cfg.env_index = 0
 
-    # Test with configs/default.yaml (what inspect_games.py likely uses)
+    # Test with configs/default.yaml (what tools/viewer/inspect_games.py likely uses)
     if args.config:
         yaml_cfg = MegaMekConfig.load(args.config)
     else:
@@ -79,7 +79,7 @@ def main():
 
     configs_to_test = [
         ("MegaMekConfig() defaults (eval.py style)", default_cfg),
-        ("default.yaml (inspect_games.py style)", yaml_cfg),
+        ("default.yaml (tools/viewer/inspect_games.py style)", yaml_cfg),
     ]
 
     for label, cfg in configs_to_test:

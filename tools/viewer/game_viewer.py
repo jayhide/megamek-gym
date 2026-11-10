@@ -6,14 +6,14 @@ hex map on the left and annotated transcript on the right.
 
 Usage:
     # Random actions
-    poetry run python game_viewer.py --megamek-dir ../megamek --config configs/default.yaml
+    poetry run python tools/viewer/game_viewer.py --megamek-dir ../megamek --config configs/default.yaml
 
     # Trained policy
-    poetry run python game_viewer.py --megamek-dir ../megamek --config configs/default.yaml \
+    poetry run python tools/viewer/game_viewer.py --megamek-dir ../megamek --config configs/default.yaml \
         --checkpoint runs/megamek-ppo__1__*/checkpoints/latest.pt --deterministic
 
     # With hex labels
-    poetry run python game_viewer.py --megamek-dir ../megamek --show-coords --show-elevation
+    poetry run python tools/viewer/game_viewer.py --megamek-dir ../megamek --show-coords --show-elevation
 """
 
 import argparse

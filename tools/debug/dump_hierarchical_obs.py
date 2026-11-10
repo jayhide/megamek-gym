@@ -2,8 +2,8 @@
 """Dump the exact observation vector the model receives, with labeled indices.
 
 Usage:
-    poetry run python test_hierarchical_obs.py --megamek-dir ../megamek --steps 3
-    poetry run python test_hierarchical_obs.py --megamek-dir ../megamek --steps 3 --flat
+    poetry run python tools/debug/dump_hierarchical_obs.py --megamek-dir ../megamek --steps 3
+    poetry run python tools/debug/dump_hierarchical_obs.py --megamek-dir ../megamek --steps 3 --flat
 """
 
 import argparse

@@ -11,7 +11,7 @@ getAllComputedPathsUnordered() alongside getLongestComputedPaths() and logs:
     [rl-moves] game_summary: turns=N avg_current=X avg_full=Y ...
 
 Usage:
-    poetry run python analyze_full_moves.py --megamek-dir ../megamek --games 5
+    poetry run python tools/analysis/analyze_full_moves.py --megamek-dir ../megamek --games 5
 """
 
 import argparse

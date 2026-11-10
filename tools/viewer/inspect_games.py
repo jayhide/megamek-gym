@@ -5,10 +5,10 @@ into per-game directories so you can load them in the MegaMek GUI.
 
 Usage:
     # Random actions
-    poetry run python inspect_games.py --config configs/default.yaml --num-games 3
+    poetry run python tools/viewer/inspect_games.py --config configs/default.yaml --num-games 3
 
     # Trained policy
-    poetry run python inspect_games.py --config configs/default.yaml --num-games 5 \
+    poetry run python tools/viewer/inspect_games.py --config configs/default.yaml --num-games 5 \
         --checkpoint runs/megamek-ppo__1__*/checkpoints/latest.pt --deterministic
 """
 

@@ -1,4 +1,4 @@
-"""Pytest wrappers for smoke_test_all.py integration tests.
+"""Pytest wrappers for tools/validation/smoke_test_all.py integration tests.
 
 Each test launches a JVM via the Gymnasium env, so these are slow (~10-20s each).
 All 11 tests run concurrently via a session-scoped fixture (ThreadPoolExecutor),
@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pytest
 
-from smoke_test_all import (
+from tools.validation.smoke_test_all import (
     base_config,
     run_episode,
     _random_action,

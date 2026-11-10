@@ -2,7 +2,7 @@
 """Smoke test: run random episodes through the MegaMekEnv.
 
 Usage:
-    python smoke_test.py [--episodes N] [--megamek-dir PATH] [--config PATH]
+    python tools/validation/smoke_test.py [--episodes N] [--megamek-dir PATH] [--config PATH]
 """
 
 import argparse

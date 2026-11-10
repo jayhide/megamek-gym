@@ -1,13 +1,13 @@
 """Diagnostic tool for inspecting trained PPO checkpoints.
 
 Static mode (no Java needed):
-    poetry run python diagnose_checkpoint.py --checkpoint runs/.../latest.pt
+    poetry run python tools/analysis/diagnose_checkpoint.py --checkpoint runs/.../latest.pt
 
 Live mode (runs 1 episode):
-    poetry run python diagnose_checkpoint.py --checkpoint runs/.../latest.pt --megamek-dir ../megamek --live
+    poetry run python tools/analysis/diagnose_checkpoint.py --checkpoint runs/.../latest.pt --megamek-dir ../megamek --live
 
 Compare checkpoints:
-    poetry run python diagnose_checkpoint.py --checkpoint runs/.../step_2048.pt runs/.../latest.pt
+    poetry run python tools/analysis/diagnose_checkpoint.py --checkpoint runs/.../step_2048.pt runs/.../latest.pt
 """
 
 import argparse

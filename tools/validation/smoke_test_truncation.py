@@ -5,7 +5,7 @@ The RL bot always picks action 0 (stand still). With a low max_game_rounds
 limit, the game should be truncated by Java before either unit is destroyed.
 
 Usage:
-    poetry run python smoke_test_truncation.py --megamek-dir ../megamek
+    poetry run python tools/validation/smoke_test_truncation.py --megamek-dir ../megamek
 """
 
 import argparse

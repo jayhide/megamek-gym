@@ -6,8 +6,8 @@ movement step. Computes comprehensive statistics and generates matplotlib
 visualizations.
 
 Usage:
-    poetry run python analyze_move_distributions.py --megamek-dir ../megamek --games 5
-    poetry run python analyze_move_distributions.py --megamek-dir ../megamek --games 10 --output moves.png
+    poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --games 5
+    poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --games 10 --output moves.png
 """
 
 import argparse

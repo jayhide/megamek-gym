@@ -1,10 +1,10 @@
-"""opponent_displacement.py: perturbation sizing for opponent_move_epsilon probes."""
+"""tools/analysis/opponent_displacement.py: perturbation sizing for opponent_move_epsilon probes."""
 import pytest
 
 from megamek_gym import MegaMekConfig
 from megamek_gym.sim import game_movement
 from megamek_gym.sim.game import Game
-from opponent_displacement import format_report, main, measure_displacement
+from tools.analysis.opponent_displacement import format_report, main, measure_displacement
 
 
 def _cfg():

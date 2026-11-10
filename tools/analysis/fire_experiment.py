@@ -5,7 +5,7 @@ Requires tacops_start_fire and woods_burn_down to be set to true in
 RLGameRunner.java (normally disabled for training).
 
 Usage:
-    poetry run python fire_experiment.py --megamek-dir ../megamek --games 20
+    poetry run python tools/analysis/fire_experiment.py --megamek-dir ../megamek --games 20
 """
 
 import argparse
