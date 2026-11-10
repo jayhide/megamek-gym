@@ -77,6 +77,10 @@ Progress log (box clock, UTC):
 - 11:11 — all 6 lanes running at ~31%, no flags (RAM 19/125 GB, load 40/32). ETAs ~14:40–14:50
   UTC for all six, i.e. ~5 h 20 total — faster than the 8 h 17 / 8 h 35 off controls of 2026-11-09
   because only 6 lanes share the box instead of 8.
+- 13:11 — no change, no flags (RAM 20/125 GB, load 39/32). Preta reach runs at update ~433/616
+  (70%), 159–160 SPS, rolling sampled win 32 / 32 / 36% (seeds 9501 / 9502 / 9503); the 2026-11-09
+  off control finished at 24% cumulative and the reply arms at 42–44% rolling. Mirror runs at 68%.
+  ETAs ~14:45–14:55.
 
 ## Results
 
