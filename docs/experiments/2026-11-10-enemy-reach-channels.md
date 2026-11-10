@@ -1,6 +1,6 @@
 # Enemy reachable-set channels on Woodland (Preta vs Hunchback + mirror)
 
-Date: 2026-11-10 · Status: in-progress
+Date: 2026-11-10 · Status: concluded
 Git: megamek-gym `4eb1fb6`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
@@ -92,9 +92,108 @@ Progress log (box clock, UTC):
   Reach cost: 1.0× the off control's step rate at equal lane load (the 5 h vs 8 h wall difference
   is 6 lanes vs 8). 15:11 tick: 8 eval lanes busy (6 Preta, 2 mirror seed 1), 4 mirror evals waiting;
   no flags (RAM 3/125 GB, load 116/32).
+- 15:18–15:56 — all six mirror evals SUCCESS (18–19 min each); 15:53–15:57 — all six Preta evals
+  SUCCESS (1 h 00–13 each). Inbox file moved to `done/` at ~15:58; box idle. 17:11 tick: no flags.
+  Per-eval greedy W / L / D (1,000 episodes, `latest.pt` = update 600) and avg rounds:
+  mirror 9401 s1 78.6 / 20.5 / 0.9 (8.0), s2 81.0 / 18.6 / 0.4 (8.0); 9402 s1 80.0 / 19.3 / 0.7 (7.8),
+  s2 80.8 / 18.7 / 0.5 (7.9); 9403 s1 83.5 / 15.6 / 0.9 (8.0), s2 83.4 / 16.3 / 0.3 (8.0).
+  Preta 9501 s1 42.2 / 8.0 / 49.8 (33.8), s2 44.5 / 7.9 / 47.6 (33.5); 9502 s1 40.7 / 10.0 / 49.3 (33.3),
+  s2 42.0 / 10.7 / 47.3 (33.6); 9503 s1 43.9 / 9.3 / 46.8 (33.7), s2 42.8 / 7.0 / 50.2 (34.2).
+  Total queue wall 6 h 27 (09:31 → 15:58).
 
 ## Results
 
+Greedy win rate (`eval.py --deterministic`, seeds 1 and 2, 1,000 episodes
+each, pooled per checkpoint; every checkpoint at update 600 of 616), three
+reach-on seeds per matchup against the off baselines and the reply-on
+ceiling of [2026-11-09](2026-11-09-reply-woodland.md):
+
+| matchup | arm | seed 1 | seed 2 | seed 3 | mean ± sd | pooled W / L / D | rounds | Δ vs Oct off | share of oracle gain |
+|---|---|---|---|---|---|---|---|---|---|
+| mirror | off (Oct, `cnn-mir-woodland`) | 78.2 | 78.5 | 79.6 | 78.8 ± 0.7 | 78.8 / 20.5 / 0.8 | 8.2 | | |
+| mirror | off (fresh control, 9401) | 76.8 | | | | 76.8 / 22.5 / 0.8 | 8.1 | −2.0 | |
+| mirror | reply on (oracle ceiling) | 80.4 | 80.6 | 82.8 | 81.2 ± 1.3 | 81.2 / 17.9 / 0.9 | 8.0 | +2.4 | 100% |
+| mirror | **reach on** | 79.8 | 80.4 | 83.5 | 81.2 ± 1.9 | 81.2 / 18.2 / 0.6 | 7.9 | **+2.4** (SE 1.1) | **100%** |
+| Preta vs Hunchback | off (Oct, `cnn-preta-hb-woodland`) | 41.8 | 39.4 | 35.7 | 39.0 ± 3.1 | 39.0 / 9.8 / 51.2 | 34.1 | | |
+| Preta vs Hunchback | off (fresh control, 9501) | 40.2 | | | | 40.2 / 9.6 / 50.2 | 34.0 | +1.2 | |
+| Preta vs Hunchback | reply on (oracle ceiling) | 55.7 | 55.2 | 53.5 | 54.8 ± 1.2 | 54.8 / 8.2 / 37.0 | 32.5 | +15.8 | 100% |
+| Preta vs Hunchback | **reach on** | 43.4 | 41.4 | 43.4 | 42.7 ± 1.2 | 42.7 / 8.8 / 48.5 | 33.7 | **+3.7** (SE 1.9) | **23%** |
+
+Training-time summary (cumulative sampled win over the run; wall time at
+6 training lanes × 2 threads on the box; the 2026-11-09 figures were at 8 lanes):
+
+| run | SPS | wall | training win % | W / L / D |
+|---|---|---|---|---|
+| mirror off control (2026-11-09) | 96 | 8 h 35 | 65.3 | 65 / 34 / 1 |
+| mirror reply (3 seeds, 2026-11-09) | 44 | 18 h 47 | 68.3–69.1 | 69 / 31 / 1 |
+| mirror reach (3 seeds) | 152–153 | 5 h 25–27 | 68.8–69.0 | 69 / 30 / 1 |
+| Preta off control (2026-11-09) | 100 | 8 h 17 | 24.3 | 24 / 21 / 54 |
+| Preta reply (3 seeds, 2026-11-09) | 64 | 12 h 53 | 37.4–37.5 | 37 / 18 / 44 |
+| Preta reach (3 seeds) | 159–160 | 5 h 10–12 | 26.4–27.0 | 27 / 20 / 53 |
+
+**Mirror.** The reach channels recover the oracle's whole gain: 81.2 ± 1.9
+vs the reply-on 81.2 ± 1.3, +2.4 over the seeded October baseline (~2 SE),
+every reach seed (min 79.8) above every off seed (max 79.6) by the same
+hair the reply arms managed. Same signature too — the gain is from the
+loss column (20.5 → 18.2 vs the oracle's 17.9), draws and game length
+unchanged — and the training curves of the two arms are indistinguishable
+(68.8–69.0 vs 68.3–69.1 cumulative). On a symmetric, short, positioning-
+dominated matchup, *where the enemy can be* carries everything *where she
+will be* carried.
+
+**Preta vs Hunchback.** A small gain, 42.7 ± 1.2 vs 39.0 ± 3.1 (+3.7, ~2 SE;
++2.5 vs the fresh control), 23% of the oracle's +15.8. Not every reach seed
+beats every off seed (41.4 vs 41.8), though the seed spread collapses as it
+did with the reply (sd 3.1 → 1.2). The W/L/D signature is *not* the
+oracle's: draws barely move (51.2 → 48.5 vs the oracle's 37.0), losses drop
+a point (9.8 → 8.8), games are as long (33.7 rounds vs 34.1; the oracle
+shortened them to 32.5). Training-time: the reach arms convert ~2.5 points
+of draws vs the oracle's ~12. The reach runs play the same 34-round dance
+slightly better; they do not close.
+
+**Cost.** 159–160 SPS vs ~160 for an off run at the same lane load (the
+5 h vs 8 h wall difference is 6 lanes vs 8): the channels are free, against
+1.55–2.2× for the reply oracle.
+
 ## Conclusion
 
+Expectation 1 is answered on the low side of the range: the rules-derived
+reachable set recovers **23%** of the reply oracle's Preta gain, below the
+pre-registered "≥ half → default" bar and only just above the "≤ 42 → null"
+bar. Expectation 2 is exceeded: on the mirror it recovers **all** of it.
+
+The asymmetry is the finding. On the mirror, both units have the same
+movement (5/8) and weapons; the decisive question each round is whether a
+hex can be punished at all, and the reachable set answers it. On Preta vs
+Hunchback the ~12 points of draws the oracle converted come from knowing
+*which* hex the Hunchback picks: the Preta needs to stand where the
+Hunchback's actual reply leaves it at 10–13 hexes (inside the Snub PPC,
+outside the AC/20), and "the Hunchback could end anywhere in these 29 hexes"
+does not say whether the specific reply does. The reply's value on this
+matchup is in the opponent's **choice**, not in its **options** — and a
+choice is exactly what a general policy must *learn* rather than be told.
+That makes the auxiliary enemy-position prediction head (BACKLOG) the
+right next experiment: a supervised target from what actually happened,
+opponent-agnostic, with the 54.8 ceiling and this 42.7 floor bracketing
+what it can earn.
+
+Default: the pre-registered rule says no. A case for flipping it anyway —
+free, general, the full mirror gain and +3.7 on the Preta — is noted for the
+user's decision; the configs stay opt-in until then.
+
 ## Next steps
+
+1. **Auxiliary enemy-position prediction head** (BACKLOG): predict the
+   enemy's firing-phase hex from the general observation (with the reach
+   channels as input, so the head predicts a choice *within* the legal
+   set), supervised on what happened; design the target and loss weight in
+   a walkthrough. Judged on Preta vs Hunchback against 42.7 (reach) and
+   54.8 (oracle).
+2. **Privileged critic** (BACKLOG): reply channels for the value head only,
+   on top of reach-on; a clean test of variance reduction vs actor
+   information.
+3. **Decide the default**: `enemy_reach_channels: true` in `default.yaml`
+   and the reference configs, or keep opt-in per the pre-registered rule.
+4. Reach + reply combined on the Preta (cheap) would confirm the channels are
+   complementary rather than overlapping — low priority, the oracle is a
+   ceiling only.
