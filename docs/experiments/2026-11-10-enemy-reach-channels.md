@@ -177,9 +177,13 @@ right next experiment: a supervised target from what actually happened,
 opponent-agnostic, with the 54.8 ceiling and this 42.7 floor bracketing
 what it can earn.
 
-Default: the pre-registered rule says no. A case for flipping it anyway —
-free, general, the full mirror gain and +3.7 on the Preta — is noted for the
-user's decision; the configs stay opt-in until then.
+Default: the pre-registered rule says no, and the user confirmed it
+(2026-11-10): `enemy_reach_channels` stays **opt-in**. The case for flipping
+(free, general, the full mirror gain, +3.7 on the Preta) was considered and
+set aside — a borderline result (two SE, fails the every-seed test) should
+not become a default by reinterpreting the criterion written before launch.
+Future experiments that want the channels turn them on explicitly and carry
+their own off controls.
 
 ## Next steps
 
@@ -192,8 +196,6 @@ user's decision; the configs stay opt-in until then.
 2. **Privileged critic** (BACKLOG): reply channels for the value head only,
    on top of reach-on; a clean test of variance reduction vs actor
    information.
-3. **Decide the default**: `enemy_reach_channels: true` in `default.yaml`
-   and the reference configs, or keep opt-in per the pre-registered rule.
-4. Reach + reply combined on the Preta (cheap) would confirm the channels are
+3. Reach + reply combined on the Preta (cheap) would confirm the channels are
    complementary rather than overlapping — low priority, the oracle is a
    ceiling only.
