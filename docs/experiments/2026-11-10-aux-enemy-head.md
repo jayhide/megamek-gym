@@ -117,6 +117,9 @@ two lanes free for the chained evals. Expected ~5 h 10 per run at 6 lanes
 
 Progress log (box clock, UTC):
 
+- 18:28 — all 6 lanes running (first update), no flags (RAM 20/125 GB, load 68/32; ETAs not yet
+  meaningful at 0.2%).
+
 ## Results
 
 ## Conclusion
