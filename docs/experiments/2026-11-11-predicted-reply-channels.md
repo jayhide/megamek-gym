@@ -141,6 +141,8 @@ Progress log (box clock, UTC):
   reply arm is at 95 % (ETA ~13:22 UTC), its evals ~2 h after that.
 - 13:10 — `eval:` sixth pred eval recorded (9502 seed 2: 50.9 %, 20 min once the evals had the box
   to themselves). Pred arm complete: 50.0 ± 1.2 over 6 evals (range 48.3–51.5).
+- 13:11 — `finished:` all three reach + reply runs completed (9 h 34 each, SPS 86; cumulative training
+  win rate 37.4–38.1 % vs the pred arm's 31.9–32.4 %); all six chained evals started at once.
 
 <!-- final table from
      poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
