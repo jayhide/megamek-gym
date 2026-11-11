@@ -42,7 +42,8 @@ A robustness probe (Princess picking randomly among her top moves) did not degra
 The question now is how much of the ceiling can be recovered from information any opponent provides.
 
 - **Enemy reachable set** (where the enemy *can* move, a rules fact): recovers all of the oracle's gain on the mirror (81.2 against 81.2) and 23% on Preta vs Hunchback (42.7 against a 54.8 ceiling), at no throughput cost. The value of the oracle there is in which move the opponent picks, not which moves it has ([entry](2026-11-10-enemy-reach-channels.md)).
-- **Auxiliary opponent-prediction head** (learn to predict the enemy's position from what it actually did): running ([entry](2026-11-10-aux-enemy-head.md)).
+- **Auxiliary opponent-prediction head** (learn to predict the enemy's position from what it actually did): rejected. The head predicts the Hunchback's exact hex 70% of the time, and the policy does not improve (42.2 against 42.7 at a light weight; 38.0 at a heavy one, which starves the policy gradient). Knowing where the opponent will stand is one step short of knowing what that does to each candidate move, and the policy could not take that step on its own ([entry](2026-11-10-aux-enemy-head.md)).
+- **Predicted-reply channels** (derive the oracle's consequence features from the learned prediction): proposed.
 - **Privileged critic** (the value head sees the oracle during training, the actor never does): proposed.
 
 ## Where this leaves the project

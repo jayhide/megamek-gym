@@ -1,6 +1,6 @@
 # Auxiliary enemy-position prediction head on Preta vs Hunchback (Woodland)
 
-Date: 2026-11-10 · Status: in-progress
+Date: 2026-11-10 → 11-11 · Status: concluded
 Git: megamek-gym `c7b36cd`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
@@ -152,9 +152,138 @@ Progress log (box clock, UTC):
   23,608/18,879/47,688 (26.2%). Wall 6h46–6h48 vs 5h10 for the reach-on runs (1.31×). Evals: the
   six coef-0.5 evals and coef-0.1 s1/seed 1 and s2/seed 1 finished (1h17–1h18 each); four coef-0.1
   evals still running, inbox file still active.
+- 03:04 — the four remaining coef-0.1 evals finished SUCCESS (0h29–0h31 each once the box
+  emptied); inbox file moved to `done/` at ~03:03, box idle, no flags. Total queue wall 8 h 37
+  (18:26 → 03:03). Per-eval greedy W / L / D (1,000 episodes, `latest.pt` = update 616) and avg rounds:
+  coef 0.1 9501 s1 42.3 / 9.9 / 47.8 (33.9), s2 42.9 / 9.7 / 47.4 (33.3); 9502 s1 42.0 / 9.3 / 48.7 (33.7),
+  s2 42.7 / 9.1 / 48.2 (33.9); 9503 s1 42.6 / 9.0 / 48.4 (34.0), s2 40.5 / 7.8 / 51.7 (34.2).
+  coef 0.5 9501 s1 38.4 / 10.4 / 51.2 (34.3), s2 36.1 / 11.2 / 52.7 (34.0); 9502 s1 37.8 / 9.1 / 53.1 (34.3),
+  s2 39.5 / 9.8 / 50.7 (34.0); 9503 s1 36.1 / 9.4 / 54.5 (34.4), s2 40.2 / 8.2 / 51.6 (34.3).
 
 ## Results
 
+Greedy win rate (`eval.py --deterministic`, seeds 1 and 2, 1,000 episodes
+each, pooled per checkpoint; aux checkpoints at update 616, baselines at
+600), three seeds per arm against the reach-on baseline, the off baselines
+and the reply-on ceiling of [2026-11-10](2026-11-10-enemy-reach-channels.md)
+/ [2026-11-09](2026-11-09-reply-woodland.md):
+
+| arm | seed 1 | seed 2 | seed 3 | mean ± sd | pooled W / L / D | rounds | Δ vs reach on | share of remaining gap (12.1) |
+|---|---|---|---|---|---|---|---|---|
+| off (Oct, `cnn-preta-hb-woodland`) | 41.8 | 39.4 | 35.7 | 39.0 ± 3.1 | 39.0 / 9.8 / 51.2 | 34.1 | −3.7 | |
+| off (fresh control, 9501) | 40.2 | | | | 40.2 / 9.6 / 50.2 | 34.0 | −2.5 | |
+| reach on (baseline) | 43.4 | 41.4 | 43.4 | 42.7 ± 1.2 | 42.7 / 8.8 / 48.5 | 33.7 | | 0% |
+| reply on (oracle ceiling) | 55.7 | 55.2 | 53.5 | 54.8 ± 1.2 | 54.8 / 8.2 / 37.0 | 32.5 | +12.1 | 100% |
+| **reach on + aux head, coef 0.1** | 42.6 | 42.4 | 41.5 | 42.2 ± 0.5 | 42.2 / 9.1 / 48.7 | 33.8 | **−0.5** (SE 0.8) | **−4%** |
+| **reach on + aux head, coef 0.5** | 37.2 | 38.6 | 38.1 | 38.0 ± 0.7 | 38.0 / 9.7 / 52.3 | 34.2 | **−4.7** (SE 0.8) | **−39%** |
+
+Auxiliary-head learning (final update, from the TensorBoard events;
+`losses/aux_uniform_nll` is the log of the reach-mask size, the loss of a
+uniform guess over the hexes the Hunchback could reach):
+
+| arm | `aux_loss` (final) | uniform NLL | `aux_acc` (final) | uniform acc | grad norm (total) |
+|---|---|---|---|---|---|
+| coef 0.1 | 0.87 / 0.90 / 0.87 | 3.30–3.31 | 0.70 / 0.69 / 0.70 | ~0.04 | 0.79–0.83 |
+| coef 0.5 | 0.83 / 0.82 / 0.78 | 3.30–3.34 | 0.71 / 0.72 / 0.74 | ~0.04 | 1.17–1.18 |
+
+The loss falls from 2.8 at the first update to ~1.1 by 1M steps and ~0.85
+at the end; accuracy climbs 0.21 → 0.60 → 0.70. The head learns the
+Hunchback's choice well — seven times in ten it names the exact hex she
+ends on, out of ~27 legal ones — and the stronger coefficient learns it a
+little better.
+
+Training-time summary (cumulative sampled win over the run; 6 training
+lanes × 2 threads on the box, the same load as the reach-on runs):
+
+| run | SPS | wall | training win % | W / L / D |
+|---|---|---|---|---|
+| Preta off control (2026-11-09, 8 lanes) | 100 | 8 h 17 | 24.3 | 24 / 21 / 54 |
+| Preta reply (3 seeds, 2026-11-09, 8 lanes) | 64 | 12 h 53 | 37.4–37.5 | 37 / 18 / 44 |
+| Preta reach (3 seeds, 2026-11-10) | 159–160 | 5 h 10–12 | 26.4–27.0 | 27 / 20 / 53 |
+| Preta reach + aux coef 0.1 (3 seeds) | 122 | 6 h 47–48 | 26.2–27.1 | 27 / 21 / 53 |
+| Preta reach + aux coef 0.5 (3 seeds) | 122–123 | 6 h 46–48 | 23.4–24.6 | 24 / 20 / 56 |
+
+**Coefficient 0.1: a null.** 42.2 ± 0.5 vs the reach-on 42.7 ± 1.2 — the
+same policy by every measure: W/L/D 42.2 / 9.1 / 48.7 vs 42.7 / 8.8 / 48.5,
+33.8 rounds vs 33.7, and the training curves lie on top of each other from
+the first tick to the last (step-matched cumulative win 18.0 vs 17.5–18.5
+at 1M steps, 25.4–26.2 vs 25.6–26.1 at 2.7M, 26.2–27.1 vs 26.4–27.0 at the
+end). Entropy, explained variance and the policy gradient norm match the
+reach arm's. The seed spread tightens further (sd 1.2 → 0.5), as it did
+with each added signal, but around the same mean.
+
+**Coefficient 0.5: harm.** 38.0 ± 0.7, 4.7 points below reach-on and at the
+reach-off level (39.0 / 40.2), every aux seed (max 38.6) below every reach
+seed (min 41.4). Draws go back up (48.5 → 52.3) and games lengthen (34.2
+rounds): the reach channels' small gain is undone. The mechanism is the
+`vf_coef: 1.0` one: the aux gradient (0.6–0.7) adds to the policy
+gradient (1.0–1.1) for a total of 1.15–1.2 against a clip of 0.5, so every
+update clips and the policy gradient is scaled down by ~2.3× relative to
+the coef-0.1 arm. Training-time the arm trails from 1M steps on
+(15.7–16.5 vs 17.5–18.5) and never catches up.
+
+**Cost.** 122–123 SPS vs 159–160 for reach-on at the same lane load:
+**1.30×** the step cost, against the ≤ 1.05× expected. The rollout phase is
+unchanged (14 s per update); the training phase went 16–17 → 25–26 s,
+because the fused per-hex head (64-channel 1×1 conv over all 272 hexes, then
+the broadcast context and the output conv) runs on every sample of every
+minibatch pass, though only ~half the samples carry a target. Restricting
+the head to the valid samples would recover most of it.
+
 ## Conclusion
 
+Expectation 1 holds and expectation 2 fails: the auxiliary head learns the
+Hunchback's reply (0.70 top-1 over ~27 hexes, loss 0.85 vs 3.3 uniform),
+and the policy does not get better for it. At coef 0.1 the head is
+invisible to the policy (−0.5 ± 0.8 vs reach-on, 0% of the remaining
+12.1-point gap); at coef 0.5 it costs 4.7 points by crowding the policy
+gradient out of the clip budget (expectation 3's "harm" branch). The W/L/D
+signature of the oracle — draws converted — appears in neither arm.
+**Rejected** as a default candidate; `aux_enemy_coef` stays 0.
+
+The informative part is *why* a well-learned prediction buys nothing. The
+reply channels hand the policy, per candidate destination, the *consequence*
+of the Hunchback's reply — distance, LOS, expected damage both ways at the
+firing phase — as four input planes the dest head reads directly. The aux
+head trains the encoder to carry *which hex* she picks, but that
+information sits in the 32 shared channels, entangled with everything else
+the encoder represents, and the dest head still has to turn "she will stand
+there" into "so this hex is worth X" by itself from the RL signal, which is
+exactly the credit assignment it was already failing at. Shaping the
+representation is not the same as supplying the feature: a predicted
+enemy hex is one step short of the reply channels' *consequence of the
+reply at my candidate hex*, and the step the policy cannot take on its own
+is that one. The result also narrows what the privileged critic (BACKLOG)
+can be expected to do — it, too, leaves the actor's inputs unchanged.
+
+Two follow-ups are worth more than another coefficient: (1) feed the head's
+*prediction* back as an input — compute the predicted enemy-hex
+distribution with the head and derive the reply channels' four consequence
+planes from it (distance, LOS, expected exchange at the predicted hex, or
+the expectation over the distribution), so the policy receives the same
+*kind* of feature the oracle supplied, from a learned, opponent-agnostic
+source; and (2) the privileged critic, which tests whether the 12 points
+are a variance problem rather than an actor-information problem. (1) is
+the direct descendant of this experiment and of the reply channels'
+success; it is the one to run first.
+
+Cost note for anything that keeps the head: 1.30× the step rate as
+implemented; computing it only on the ~50% of samples with a valid target
+is the obvious fix and should be done before the head is used again.
+
 ## Next steps
+
+1. **Predicted-reply channels** (new BACKLOG row): run `EnemyHexHead` at
+   observation time (or inside the agent forward pass) and derive the
+   reply channels' four planes from the predicted enemy hex (argmax or
+   expectation over the masked distribution) — the generalizable
+   reconstruction of the oracle's *consequence* features. Judged on Preta
+   vs Hunchback against 42.7 (reach) and 54.8 (oracle), with the head
+   pre-trained from a reach-on run's experience or trained jointly at
+   coef 0.1 (which does not hurt). Needs the valid-only cost fix first.
+2. **Privileged critic** (BACKLOG): reply channels for the value head
+   only, on top of reach-on; the remaining test of whether the gap is
+   variance rather than actor information.
+3. **Cost fix for the head**: evaluate the per-hex MLP on valid samples
+   only (gather by `aux_valid`) before any experiment that keeps it;
+   target ≤ 1.05× the reach-on step rate.
