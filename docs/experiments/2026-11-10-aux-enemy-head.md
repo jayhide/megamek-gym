@@ -139,6 +139,12 @@ Progress log (box clock, UTC):
   vs reach-on 22.3–22.7%, off 20.2%, reply-on 32.7–33.1%: coef 0.1 sits exactly on the reach arm,
   coef 0.5 has slipped to the reach-off level (~2 pts below reach-on on all three seeds; grad norm
   1.15–1.19, still clipping every update). EV 0.47–0.59 and entropy 2.0–2.4 within the reach band.
+- 00:37 — all 6 lanes at ~91% (update ~561/616), no flags (RAM 21/125 GB, load 26/32), ETAs
+  ~01:13 UTC; nothing finished yet. Step-matched at ~2.72M steps (update 559): `aux_loss`
+  0.85–0.99 (coef 0.1) / 0.83–0.87 (coef 0.5) vs uniform 3.31–3.33; `aux_acc` 0.66–0.71 / 0.70–0.72.
+  Cumulative sampled win 25.4–26.2% (coef 0.1) / 22.8–23.8% (coef 0.5) vs reach-on 25.6–26.1%,
+  off 23.5%, reply-on 36.5–36.7% — the picture from 22:37 holds: coef 0.1 is indistinguishable
+  from reach-on, coef 0.5 sits ~2.5 pts lower at the reach-off level, all three seeds each.
 
 ## Results
 
