@@ -112,7 +112,16 @@ Expectations, judged on 2,000 seeded greedy episodes per checkpoint
 
 ## Runs
 
-<!-- dated progress lines from the box watcher; final table from
+Launched 2026-11-11 03:37 UTC on the box as inbox file `70-pred-reply.yaml`
+(queue `runs/queue__20261111_033711`, 8 lanes): all six training runs started
+together (`cnn-preta-hb-reachreply__950{1,2,3}`, `cnn-preta-hb-pred__950{1,2,3}`),
+two lanes free for the chained evals. Expected ~8–9 h for the reply arm (the
+2026-11-09 reply runs took 12 h 53 at 8 lanes) and ~6 h for the pred arm
+(~1.4× the reach-on env step), plus ~1 h of evals.
+
+Progress log (box clock, UTC):
+
+<!-- final table from
      poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
 
 ## Results
