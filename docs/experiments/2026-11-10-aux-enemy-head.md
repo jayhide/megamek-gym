@@ -145,6 +145,13 @@ Progress log (box clock, UTC):
   Cumulative sampled win 25.4–26.2% (coef 0.1) / 22.8–23.8% (coef 0.5) vs reach-on 25.6–26.1%,
   off 23.5%, reply-on 36.5–36.7% — the picture from 22:37 holds: coef 0.1 is indistinguishable
   from reach-on, coef 0.5 sits ~2.5 pts lower at the reach-off level, all three seeds each.
+- 02:37 — all six training runs finished SUCCESS (no flags; RAM 2/125 GB, load 60/32 from the
+  evals): coef 0.5 s1 6h46 @122 SPS W/L/D 21,620/17,807/49,645 (24.3% cum win), s2 6h48 @122
+  20,956/18,724/49,703 (23.4%), s3 6h46 @123 21,956/17,912/49,246 (24.6%); coef 0.1 s1 6h48 @122
+  24,126/18,305/47,663 (26.8%), s2 6h47 @122 24,477/19,035/46,967 (27.1%), s3 6h48 @122
+  23,608/18,879/47,688 (26.2%). Wall 6h46–6h48 vs 5h10 for the reach-on runs (1.31×). Evals: the
+  six coef-0.5 evals and coef-0.1 s1/seed 1 and s2/seed 1 finished (1h17–1h18 each); four coef-0.1
+  evals still running, inbox file still active.
 
 ## Results
 
