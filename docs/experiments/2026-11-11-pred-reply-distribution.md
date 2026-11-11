@@ -116,6 +116,11 @@ Progress log (box clock, UTC):
   0.47–0.49 at the first update → 0.60–0.65 at update ~42 on every seed, the argmax arm's curve
   (0.46–0.47 → 0.62–0.64 at update ~48): the same predictor sees the same states so far. Entropy
   3.1–3.3, EV 0.35–0.39 (argmax arm at this point: 2.9–3.1, 0.42–0.44 — within the usual spread).
+- 21:36 — `expect` at 47.4–47.6 % (update 292–293), `conf` at 49.2–49.5 % (update 303–305); no flags
+  (RAM 26/125 GB, load 47/32). ETA `conf` ~01:12 UTC, `expect` ~01:30 UTC. `charts/pred_reply_acc`
+  (last 10 updates) 0.64–0.67 on all six seeds; entropy 2.3–2.6, EV 0.51–0.54, rolling training win
+  rate 25–26 % on every seed — the two arms are indistinguishable from each other and from the argmax
+  arm's trajectory so far (the stochastic training policy hid the greedy gap there too).
 
 ## Results
 
