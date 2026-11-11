@@ -107,6 +107,15 @@ Local smoke beforehand: 4-env runs of both modes through `train_queue.py` (4 upd
 
 Progress log (box clock, UTC):
 
+- 18:04–18:05 — all six lanes started within 16 s (`predexp` 18:04:30–36, `predconf` 18:04:39–46).
+- 18:35 — all 6 lanes at 6.7–7.0 % (update 41–43/616), no flags (RAM 25/125 GB, load 49/32). SPS:
+  `expect` 109 on all three seeds, `conf` 112–115 — against 115–117 for the argmax arm at the same
+  point, so the `expect` block costs only ~5 % more per step as deployed (the 1 % floor drops most
+  alternative hexes once the predictor is confident; the 1.45× local estimate was under a random
+  policy), not the 1.45× planned. Both arms ETA ~7 h (≈ 01:10–01:30 UTC). `charts/pred_reply_acc`
+  0.47–0.49 at the first update → 0.60–0.65 at update ~42 on every seed, the argmax arm's curve
+  (0.46–0.47 → 0.62–0.64 at update ~48): the same predictor sees the same states so far. Entropy
+  3.1–3.3, EV 0.35–0.39 (argmax arm at this point: 2.9–3.1, 0.42–0.44 — within the usual spread).
 
 ## Results
 
