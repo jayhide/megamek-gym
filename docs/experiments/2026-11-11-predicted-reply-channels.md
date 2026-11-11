@@ -128,6 +128,12 @@ Progress log (box clock, UTC):
   update → 0.62–0.64 at update ~48 on all three pred seeds (the aux policy's own accuracy was 0.74):
   the frozen predictor is already right on ~⅔ of the chosen destinations and climbing as the policy
   leaves random play. Entropy 2.9–3.1, EV 0.42–0.44 — in the reach-on band at this point.
+- 10:36–10:38 — `finished:` all three pred runs completed (6 h 58 – 7 h 00, SPS 118–119); the five
+  chained greedy evals started at once (the sixth waits for a free lane). Final `pred_reply_acc`
+  0.70–0.71 (last 20 updates; 0.47 at the start): the frozen predictor names the right enemy hex on
+  ~70 % of chosen destinations at the end of training. Cumulative training win rate 31.9–32.4 %
+  (reach-on runs were ~32–33 % at this point); entropy 1.87–1.96, EV 0.58–0.59. Host tick: no flags
+  (RAM 10/125 GB, load 100/32 with 3 trainers + 5 evals), reply arm at 79 % (ETA ~12:25 UTC).
 
 <!-- final table from
      poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
