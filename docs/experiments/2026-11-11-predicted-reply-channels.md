@@ -1,7 +1,7 @@
 # Predicted-reply channels on Preta vs Hunchback (Woodland)
 
-Date: 2026-11-11 · Status: in-progress
-Git: megamek-gym `<pending>`, megamek `840699c` (no Java changes)
+Date: 2026-11-11 · Status: done — **bar met: 54% of the oracle's gain from a learned, opponent-agnostic source**
+Git: megamek-gym `6e16073`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -143,12 +143,109 @@ Progress log (box clock, UTC):
   to themselves). Pred arm complete: 50.0 ± 1.2 over 6 evals (range 48.3–51.5).
 - 13:11 — `finished:` all three reach + reply runs completed (9 h 34 each, SPS 86; cumulative training
   win rate 37.4–38.1 % vs the pred arm's 31.9–32.4 %); all six chained evals started at once.
+- 14:00 — `eval:` all six reach + reply evals recorded (48–49 min each); `inbox: 70-pred-reply.yaml -> done/`.
+  Queue wall 10 h 23 (03:37 → 14:00 UTC). No host flags at any tick.
 
-<!-- final table from
-     poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
+| Run | Seed | Updates | Games | Train win % | Wall | SPS | Final entropy | Final EV |
+|---|---|---|---|---|---|---|---|---|
+| cnn-preta-hb-pred__9501 | 9501 | 616 | 90,830 | 32.4 | 6 h 58 | 119 | 1.87 | 0.59 |
+| cnn-preta-hb-pred__9502 | 9502 | 616 | 90,858 | 32.0 | 7 h 00 | 118 | 1.94 | 0.58 |
+| cnn-preta-hb-pred__9503 | 9503 | 616 | 90,734 | 31.9 | 6 h 58 | 119 | 1.96 | 0.58 |
+| cnn-preta-hb-reachreply__9501 | 9501 | 616 | 91,949 | 37.4 | 9 h 34 | 86 | 1.98 | 0.60 |
+| cnn-preta-hb-reachreply__9502 | 9502 | 616 | 92,304 | 37.7 | 9 h 34 | 86 | 2.10 | 0.58 |
+| cnn-preta-hb-reachreply__9503 | 9503 | 616 | 92,335 | 38.1 | 9 h 34 | 86 | 2.04 | 0.59 |
+
+Train win % is the cumulative training win rate (stochastic policy); entropy / EV are means over
+the last 20 updates. SPS at 6 training lanes of 8 on the box; the reach-on runs of 2026-11-10 ran 159–160 SPS under the same lane load, so the
+predictor costs ~1.35× per step as deployed and the oracle ~1.85×.
 
 ## Results
 
+Greedy evaluation, `latest.pt` (update 616), `eval.py --deterministic --num-episodes 1000`,
+seeds 1 and 2 per run (six evals per arm):
+
+| Arm | Channels | Win % (mean ± sd) | Per run (seed 1 / seed 2) | Draw % | Loss % | Rounds | Δ vs reach-on | Share of ceiling gain |
+|---|---|---|---|---|---|---|---|---|
+| off (2026-11-09/10) | 31 | 39.0 ± 3.1 / 40.2 | — | 51 | — | 34.0 | −3.7 | — |
+| reach on (2026-11-10) | 36 | **42.7 ± 1.4** | 42.2 / 44.5 · 42.0 / 40.7 · 42.8 / 43.9 | 48.5 | 8.8 | 33.7 | 0 | 0 % |
+| **pred** (reach + predicted reply) | 40 | **50.0 ± 1.2** | 50.5 / 48.8 · 51.5 / 50.9 · 50.3 / 48.3 | 41.5 | 8.5 | 33.1 | **+7.3** | **54 %** |
+| reach + oracle reply (ceiling) | 40 | **56.1 ± 1.2** | 55.0 / 54.7 · 55.7 / 57.9 · 56.8 / 56.3 | 37.0 | 7.0 | 32.6 | +13.4 | 100 % |
+| oracle reply, no reach (2026-11-09) | 35 | 53.9 ± 1.3 (12 evals; 54.8 at update 600) | — | 37.9 | 8.3 | 32.7 | +11.2 | — |
+
+(The reach-on row is recomputed from the same six eval records as the other arms — 42.7 ± 1.4,
+the entry quoted ± 1.2 with a different grouping; the per-seed range 40.7–44.5 is what the bar
+compares against.)
+
+**1. Pred arm vs reach-on — bar met.** 50.0 ± 1.2 vs 42.7 ± 1.4: +7.3 points, ~5 SE on the
+difference. Every pred eval (min 48.3) is above every reach-on eval (max 44.5), and the gain is
+54 % of the ceiling arm's +13.4 — above the pre-registered half mark (≥ 6.7). The training curves
+separate the same way: cumulative training win rate 32.0 vs ~32–33 for reach-on is *not* different
+(the stochastic policy at `ent_coef 0.05` hides it), but the greedy policy is 7 points better, the
+same pattern as the oracle (training 37.7, greedy 56.1).
+
+**2. Ceiling arm vs reply-on.** 56.1 ± 1.2 vs 53.9 ± 1.3 (the 2026-11-09 checkpoints re-counted
+over all twelve of their evals; 54.8 over the two per seed at update 600). Reach adds ~1–2 points on
+top of the oracle: the denominator for (1) is +13.4, not +12.1, and the 54 % share is against the
+stricter figure.
+
+**3. `charts/pred_reply_acc`** climbs 0.47 → 0.70–0.71 by the end of training on all three seeds,
+against 0.74 for the aux policy whose states the predictor was fitted on. The frozen state
+distribution is *not* the limiting factor (0.03 of drift); the predictor is simply right on ~70 % of
+chosen destinations and the planes are wrong on the other 30 %. The remaining 46 % of the oracle's
+gain is in those misses (and in the ghost's facing / movement-state guess, which the oracle gets
+from Princess's actual path), not in the mechanism.
+
+**4. W/L/D signature — same mechanism, partial.** The pred arm converts draws to wins exactly as the
+oracle does and leaves losses alone: draws 48.5 → 41.5 → 37.0 (reach → pred → ceiling), losses 8.8 →
+8.5 → 7.0, rounds 33.7 → 33.1 → 32.6. The pred policy sits a little over halfway between reach-on
+and the oracle on every one of these, consistent with a feature that is the oracle's on ~70 % of
+decisions and noise on the rest.
+
+**Cost.** Pred lanes ran 118–119 SPS against 159–160 for reach-on under the same load (~1.35× per
+step, 7 h 00 vs ~5 h 15 for 3M steps); the oracle arm ran 86 SPS (~1.85×, 9 h 34). The predictor
+is cheaper than the oracle it replaces and the cost is a fixed per-observation ~3.6 ms that a
+cheaper ghost / exchange path could halve.
+
 ## Conclusion
 
+**A learned, opponent-agnostic predictor, turned into the oracle's consequence features, recovers
+54 % of the reply oracle's gain on Preta vs Hunchback: 50.0 ± 1.2 greedy vs 42.7 ± 1.4 for the
+rules-derived reach channels and 56.1 ± 1.2 for the oracle on the same layout.** The
+pre-registered bar (≥ half the ceiling's gain, every pred seed above every reach seed) is met;
+`predicted_reply_channels` is the **default candidate** for the reach + predicted-reply recipe —
+whether it becomes the checked-in default is the user's call (the flag is a checkpoint path, so
+"default" means "the recommended recipe", and the predictor must be retrained for each opponent
+and unit pairing until it is trained jointly).
+
+This settles the reading of the last three experiments. The reach channels (where the enemy *can*
+be) were worth 23 % of the oracle; the aux head (learn where the enemy *will* be, use it to shape
+the encoder) was worth nothing; the same head's prediction *converted into what it does to each
+candidate hex* is worth 54 %. The value of the oracle was never the privileged information as such
+— a 70 %-accurate learned stand-in captures most of it — but the derivation from a hex to
+distance / LOS / expected exchange at the firing phase, which the policy cannot make from a
+predicted hex on its own and which this feature makes for it. Nothing in the pipeline is specific to
+Princess: the predictor is supervised on what the opponent actually did, so against a scripted bot
+or a self-play copy one retrains the checkpoint and the feature is the same.
+
+The gap to the ceiling (46 %) is attributable, from (3) and (4), to the ~30 % of decisions where the
+predicted hex is wrong and the planes with it, not to the predictor's frozen state distribution
+(accuracy under the trained policy is 0.70–0.71 against 0.74 at the source). That points at the
+predictor's *output* rather than its training regime: carrying the distribution (expected planes
+over the masked softmax, or a confidence plane next to the argmax planes) so a wrong guess is
+hedged instead of asserted; and a more accurate predictor (facing and movement state included,
+since the ghost's guess of both feeds the exchange planes).
+
 ## Next steps
+
+1. **Distribution-carrying planes.** Replace the argmax hex by the expectation of the four planes
+   over the head's masked softmax (top-k to bound the cost), or add a fifth plane with the
+   predictor's top-1 probability so the policy can discount uncertain predictions. Same recipe,
+   same ceiling arm; the question is how much of the remaining 46 % is hedging.
+2. **Self-consistent predictor.** The predictor was fitted on the aux policy's states; retrain it
+   on the *pred* policy's experience (one aux-coef run with the pred channels, then freeze) or
+   train it jointly at a harmless coefficient with a stop-gradient into the channels. Expected to
+   be worth ≤ 0.03 of accuracy from (3), so second to (1).
+3. **Keep the pre-registered reading.** Default status is the user's decision, as with the reach
+   channels; the entry records the recipe as the default candidate.
+4. **Privileged critic**, then **firing control** (the backlog order) — both now start from the
+   reach + predicted-reply recipe at 50.0.
