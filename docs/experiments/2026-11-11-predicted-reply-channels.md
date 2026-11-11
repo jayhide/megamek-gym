@@ -1,0 +1,122 @@
+# Predicted-reply channels on Preta vs Hunchback (Woodland)
+
+Date: 2026-11-11 · Status: in-progress
+Git: megamek-gym `<pending>`, megamek `840699c` (no Java changes)
+
+## Hypothesis
+
+The reply oracle is worth +15.8 greedy points on Preta vs Hunchback
+([2026-11-09](2026-11-09-reply-woodland.md)); the rules-derived reach
+channels recover 23% of it ([2026-11-10](2026-11-10-enemy-reach-channels.md));
+a supervised head that learns the Hunchback's reply well (top-1 0.70–0.74 over
+~27 legal hexes) recovers none of it when used only to shape the encoder
+([2026-11-10](2026-11-10-aux-enemy-head.md)). The reading of that last result:
+the oracle's value is the *consequence* of the reply at each candidate hex —
+distance, LOS, expected exchange at the firing phase, as four input planes the
+destination head reads linearly — and turning a predicted hex into that
+consequence is the step the policy cannot take from the RL signal alone.
+
+This experiment takes the step for it. **`predicted_reply_channels`**
+(`megamek_gym/sim/pred_reply.py`) computes the reply block's four planes at
+the enemy hex a *learned* predictor names per candidate destination:
+
+- *Predictor.* The frozen encoder + `EnemyHexHead` of the aux run
+  `cnn-preta-hb-auxc05__9503` (coef 0.5, seed 9503, the most accurate of the
+  six: final `aux_acc` 0.74, loss 0.78 vs 3.3 uniform). Its input is the
+  reach-on observation, which is exactly the new observation's prefix (the
+  predicted-reply block is appended last), so no second observation is built.
+  The predictor is a checkpoint path: against another opponent, or a
+  self-play copy, one retrains it and nothing else changes — the feature is
+  opponent-agnostic by construction, unlike the oracle.
+- *Per observation* (moves-first rounds): one encoder pass, one batched head
+  pass over every candidate destination (`predict_enemy_hex`), the
+  candidate's own hex masked out (stacking), argmax over the enemy's reach
+  mask. The enemy is ghosted at that hex (facing toward the candidate,
+  movement state of its cheapest legal move there) and the planes are
+  computed by the oracle's own `reply_from_ghosts`: distance / 20, LOS,
+  expected damage enemy → RL / 20, RL → enemy / 20. Moves-second rounds (the
+  enemy has moved) get the oracle's moves-second block, i.e. the known hex.
+- *Diagnostic.* The env reports whether the predicted hex for the
+  destination the agent then chose was the enemy's actual hex
+  (`info["pred_reply_hit"]` / `pred_reply_valid`), logged as
+  `charts/pred_reply_acc`: the predictor's accuracy under the *trained*
+  policy's state distribution, which drifts from the aux policy's it was
+  fitted on. The smoke run starts at 0.48–0.62 under a near-random policy.
+- *Cost.* ~1.2 ms predictor + ~2.4 ms ghosts / expected exchange per
+  moves-first observation, ~1.4× env step time (the oracle's reply block
+  costs ~2–4× — the `select_move` calls it skips). The aux head's valid-only
+  cost fix (`aux_valid` in `get_action_and_value`) is in the same commit but
+  unused here: the policy under test trains no head of its own
+  (`aux_enemy_coef: 0`).
+
+**Ceiling arm.** The reply-on ceiling (54.8) was measured *without* the
+reach channels. To judge the learned source against the oracle on the same
+40-channel layout, three `reach + princess_reply_channels` runs
+(`cnn-preta-hb-reachreply`) run in the same queue: identical inputs except
+that the four planes come from Princess's actual reply instead of the
+predictor. The difference between the two arms is then purely "oracle hex vs
+predicted hex (plus the ghost's facing / movement guess)".
+
+Expectations, judged on 2,000 seeded greedy episodes per checkpoint
+(`eval.py --deterministic`, seeds 1 and 2, `latest.pt` = update 616):
+
+1. **Pred arm vs reach-on (42.7 ± 1.2).** The question is what share of the
+   oracle's gain a learned consequence feature recovers. The predictor is
+   right ~70% of the time on the aux policy's states; when it is wrong the
+   planes are wrong in the way the robustness probe
+   ([2026-11-10](2026-11-10-reply-robustness.md)) found costly for an oracle
+   reader. Pre-registered bar: **≥ half of the ceiling arm's gain over
+   reach-on, every pred seed above every reach seed (min 41.4)** → the
+   feature becomes the default candidate (it is generalizable) and the next
+   step is training the predictor jointly / on-policy. A null (≤ 44) says a
+   70%-accurate argmax is not enough and the planes must carry the
+   distribution (expectation over the head's softmax, or a confidence plane).
+2. **Ceiling arm vs reply-on (54.8 ± 1.2).** Expected ≈ 54.8 (reach adds
+   little on top of the oracle); it fixes the denominator for (1).
+3. **`charts/pred_reply_acc`** over training: if it stays far below 0.74 the
+   predictor's frozen state distribution is the limiting factor and a
+   joint-training arm comes next regardless of (1).
+4. **W/L/D signature.** The oracle converts draws (51 → 37) and shortens
+   games (34 → 32.5 rounds); the same signature in the pred arm says the
+   mechanism is the same.
+
+## Setup
+
+- Configs: `configs/pred_preta_s{1,2,3}.yaml` (`enemy_reach_channels: true`,
+  `predicted_reply_channels: runs/cnn-preta-hb-auxc05__9503__20261110_182605/checkpoints/latest.pt`,
+  `aux_enemy_coef: 0`, seeds 9501–9503) and `configs/reachreply_preta_s{1,2,3}.yaml`
+  (`enemy_reach_channels: true`, `princess_reply_channels: true`, same seeds):
+  both are the 2026-11-10 reach-on configs plus the one flag. 616 updates
+  of 38 envs × 128 steps (3M steps), `gamma 0.9`, `vf_coef 0.25`,
+  `ent_coef 0.05`, expected-damage reward, 40-round cap.
+- Queue: `configs/queue_pred_reply.yaml`, run on the box through the inbox
+  (8 lanes: 6 training runs + 2 lanes for the chained evals; reply runs
+  listed first). Each run carries two dependent evals
+  (`eval.py --deterministic --num-episodes 1000`, seeds 1 and 2).
+- Baselines (no new controls): reach on = `cnn-preta-hb-reach__950{1,2,3}`
+  (42.7 ± 1.2, update 600); off = `cnn-preta-hb-woodland__950{1,2,3}`
+  (39.0 ± 3.1) and `cnn-preta-hb-off__9501` (40.2); reply on (no reach) =
+  `cnn-preta-hb-reply__950{1,2,3}` (54.8 ± 1.2, update 600); aux coef 0.1 =
+  42.2 ± 0.5, coef 0.5 = 38.0 ± 0.7 (update 616).
+- Tests: `tests/test_pred_reply.py` (config validation; layout; the
+  predictor's checkpoint checks; the block is nonzero exactly on reachable
+  hexes, its distance / LOS planes match the predicted hex, which lies in the
+  reach mask and never on the candidate; a perfect predictor reproduces the
+  oracle's distance / LOS planes; moves-second rounds reproduce the oracle's
+  moves-second block; the observation prefix equals the reach-on
+  observation of the same game; `pred_reply_hit` / `pred_reply_valid`
+  semantics; `encode_game` parity; batched head = per-row head; valid-only
+  aux path = full path on valid rows; trainer info helper; checkpoint load).
+  Smoke: 23-update local run, `charts/pred_reply_acc` 0.48 → 0.62, SPS
+  ramp normal.
+
+## Runs
+
+<!-- dated progress lines from the box watcher; final table from
+     poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
+
+## Results
+
+## Conclusion
+
+## Next steps

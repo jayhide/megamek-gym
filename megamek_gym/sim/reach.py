@@ -57,30 +57,36 @@ def _np_table(flat: list, n: int, dtype) -> np.ndarray:
     return arr
 
 
-def enemy_reachable_hexes(game) -> set[tuple[int, int]]:
-    """Hexes the enemy can occupy at the firing phase this round."""
+def enemy_reachable_hexes(game, enemy_moves: list[dict] | None = None) -> set[tuple[int, int]]:
+    """Hexes the enemy can occupy at the firing phase this round.  ``enemy_moves``
+    is the enemy's legal-move list when the caller already enumerated it
+    (``pred_reply.enemy_legal_moves``: empty when the enemy cannot move this
+    round); None enumerates here."""
     opp = game.opp_unit
     if opp.destroyed or not opp.deployed:
         return set()
-    if not game.rl_moves_first or opp.shutdown:
+    if enemy_moves is None:
+        if not game.rl_moves_first or opp.shutdown:
+            return {(opp.x, opp.y)}
+        enemy_moves = enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
+    if not enemy_moves:
         return {(opp.x, opp.y)}
-    moves = enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
-    if not moves:
-        return {(opp.x, opp.y)}
-    return {(m["dest_x"], m["dest_y"]) for m in moves}
+    return {(m["dest_x"], m["dest_y"]) for m in enemy_moves}
 
 
-def compute_reach(game, legal_moves: list[dict]) -> np.ndarray | None:
+def compute_reach(game, legal_moves: list[dict],
+                  enemy_moves: list[dict] | None = None) -> np.ndarray | None:
     """The reach block for the current observation, ``(REACH_CHANNELS, H*W)``
     float32, or None when there is no enemy to reason about.
 
     Reads the game only (no RNG, no unit mutation); safe between
     ``_build_observation`` and ``step`` on the live game or any clone.
+    ``enemy_moves`` as in ``enemy_reachable_hexes``.
     """
     board = game.board
     W, H = board.width, board.height
     n = W * H
-    enemy = enemy_reachable_hexes(game)
+    enemy = enemy_reachable_hexes(game, enemy_moves)
     if not enemy or not legal_moves:
         return None
     out = np.zeros((REACH_CHANNELS, n), dtype=np.float32)

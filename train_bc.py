@@ -104,7 +104,8 @@ def build_agent(args, mm_cfg: MegaMekConfig, checkpoint: dict, device) -> Spatia
     agent = SpatialHierarchicalAgent(
         board_h=board_h, board_w=board_w,
         cnn_channels=board_channels_for_jump_mode(mm_cfg.jump_mode, mm_cfg.princess_reply_channels,
-                                                  mm_cfg.enemy_reach_channels),
+                                                  mm_cfg.enemy_reach_channels,
+                                                  bool(getattr(mm_cfg, 'predicted_reply_channels', ''))),
         hidden_channels=ckpt_cfg.get("hidden_channels", 32),
         hidden_size=mm_cfg.hidden_size,
         agent_firing=mm_cfg.firing_mode == "agent_target",
@@ -223,7 +224,8 @@ def main(argv=None) -> int:
     mm_cfg, checkpoint = resolve_config(args.checkpoint, args.config, args.megamek_dir)
     ds = bc.load_datasets(args.data)
     expected_obs = OBS_SIZE + board_channels_for_jump_mode(mm_cfg.jump_mode, mm_cfg.princess_reply_channels,
-                                                           mm_cfg.enemy_reach_channels) * \
+                                                           mm_cfg.enemy_reach_channels,
+                                                           bool(getattr(mm_cfg, 'predicted_reply_channels', ''))) * \
         mm_cfg.resolved_board_height * mm_cfg.resolved_board_width
     if ds.obs.shape[1] != expected_obs:
         raise SystemExit(f"dataset obs width {ds.obs.shape[1]} != {expected_obs} expected by the "

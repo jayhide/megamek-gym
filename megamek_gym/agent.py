@@ -286,6 +286,17 @@ class EnemyHexHead(nn.Module):
         h = torch.relu(self.hex_proj(hex_features) + ctx[:, :, None, None])
         return self.out(h).flatten(1)
 
+    def forward_many(self, hex_features: torch.Tensor, dest_feats: torch.Tensor,
+                     base: torch.Tensor) -> torch.Tensor:
+        """One observation, many candidate destinations: ``hex_features``
+        (1, C, H, W) and ``base`` (1, OBS_SIZE) shared, ``dest_feats`` (k, C)
+        per candidate → (k, H*W) unmasked logits.  The hex projection runs
+        once; only the broadcast context differs per candidate."""
+        k = dest_feats.shape[0]
+        ctx = self.ctx_proj(torch.cat([dest_feats, base.expand(k, -1)], dim=-1))  # (k, width)
+        h = torch.relu(self.hex_proj(hex_features) + ctx[:, :, None, None])     # (k, width, H, W)
+        return self.out(h).flatten(1)
+
 
 def aux_enemy_loss(logits: torch.Tensor, target: torch.Tensor, valid: torch.Tensor
                    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -436,6 +447,22 @@ class SpatialHierarchicalAgent(nn.Module):
         hex_features = self.spatial_encoder(board)
         return self._aux_logits(hex_features, dest_action, base, obs)
 
+    def predict_enemy_hex(self, obs: torch.Tensor, dests: torch.Tensor) -> torch.Tensor:
+        """(k, H*W) masked enemy-hex logits for one observation ``obs``
+        (1, obs_size) and k candidate destinations ``dests`` (k,) flat hex
+        indices — the auxiliary head evaluated for every candidate at once
+        (one encoder pass).  Used by the predicted-reply channels
+        (``megamek_gym.sim.pred_reply``)."""
+        if self.aux_head is None:
+            raise ValueError("agent has no auxiliary enemy head")
+        if obs.shape[0] != 1:
+            raise ValueError("predict_enemy_hex takes a single observation")
+        base, board = self._split_obs(obs)
+        hex_features = self.spatial_encoder(board)                    # (1, C, H, W)
+        dest_feats = hex_features[0, :, dests // self.board_w, dests % self.board_w].T  # (k, C)
+        logits = self.aux_head.forward_many(hex_features, dest_feats, base)
+        return logits.masked_fill(~self.enemy_mask(obs), -1e8)
+
     def _complete_actions(self, base, hex_features, hexes, facing_mask,
                           mode_mask=None, target_mask=None):
         """Greedy completion of (batch, k) destination hexes into full actions.
@@ -508,7 +535,8 @@ class SpatialHierarchicalAgent(nn.Module):
         return actions[:, 0]
 
     def get_action_and_value(self, obs, dest_mask, facing_mask, action=None,
-                             target_mask=None, mode_mask=None, return_aux=False):
+                             target_mask=None, mode_mask=None, return_aux=False,
+                             aux_valid=None):
         """Spatial action selection: pick hex, then [mode], then facing, then [target].
 
         Args:
@@ -520,6 +548,10 @@ class SpatialHierarchicalAgent(nn.Module):
             mode_mask: optional (batch, H*W, 2) bool tensor (jump_mode="action" only)
             return_aux: also return the auxiliary head's (batch, H*W) masked
                 enemy-hex logits for the chosen destination (requires the head)
+            aux_valid: optional (batch,) bool — with ``return_aux``, evaluate the
+                head only on these rows (the ones with a target; ~half of a
+                rollout) and return zeros elsewhere, which the masked loss
+                ignores anyway.  Saves most of the head's cost.
 
         Returns:
             action, log_prob, entropy, value[, aux_logits]
@@ -644,8 +676,18 @@ class SpatialHierarchicalAgent(nn.Module):
         value = self.critic(critic_input)
 
         if return_aux:
-            aux_logits = self.aux_head(hex_features, selected_hex_feats, base)
-            aux_logits = aux_logits.masked_fill(~self.enemy_mask(obs), -1e8)
+            if aux_valid is None:
+                aux_logits = self.aux_head(hex_features, selected_hex_feats, base)
+                aux_logits = aux_logits.masked_fill(~self.enemy_mask(obs), -1e8)
+            else:
+                aux_valid = aux_valid.bool()
+                aux_logits = torch.zeros(batch_size, self.n_hexes, dtype=value.dtype,
+                                         device=obs.device)
+                if aux_valid.any():
+                    sub = self.aux_head(hex_features[aux_valid], selected_hex_feats[aux_valid],
+                                        base[aux_valid])
+                    sub = sub.masked_fill(~self.enemy_mask(obs[aux_valid]), -1e8)
+                    aux_logits = aux_logits.index_put((aux_valid.nonzero(as_tuple=True)[0],), sub)
             return combined_action, log_prob, entropy, value, aux_logits
         return combined_action, log_prob, entropy, value
 
@@ -657,8 +699,9 @@ def spatial_agent_kwargs(cfg: dict) -> dict:
     jump_mode = cfg.get("jump_mode", "heuristic")
     reply = cfg.get("princess_reply_channels", False)
     reach = cfg.get("enemy_reach_channels", False)
+    pred = bool(cfg.get("predicted_reply_channels", ""))
     return {
-        "cnn_channels": board_channels_for_jump_mode(jump_mode, reply, reach),
+        "cnn_channels": board_channels_for_jump_mode(jump_mode, reply, reach, pred),
         "hidden_channels": cfg.get("hidden_channels", 32),
         "hidden_size": cfg.get("hidden_size", 512),
         "agent_firing": cfg.get("firing_mode", "heuristic") == "agent_target",

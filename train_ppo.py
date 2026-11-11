@@ -74,27 +74,40 @@ def make_env(env_index, cfg):
     return thunk
 
 
-def aux_targets_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarray]:
-    """(aux_target, aux_valid) arrays for the step just taken, from a vector
-    env's info dict.  Under SameStep autoreset a finished env's own step info
-    sits in ``final_info`` while the top-level keys hold its reset info, so
-    the finished envs are overlaid from there.  Envs without the fields (Java
-    backend) yield invalid targets."""
-    target = np.full(num_envs, -1, dtype=np.int64)
+def step_fields_from_info(info: dict, num_envs: int, value_key: str, valid_key: str,
+                          fill: int = -1) -> tuple[np.ndarray, np.ndarray]:
+    """(value, valid) arrays of a per-step env info pair for the step just
+    taken, from a vector env's info dict.  Under SameStep autoreset a finished
+    env's own step info sits in ``final_info`` while the top-level keys hold
+    its reset info, so the finished envs are overlaid from there.  Envs
+    without the fields (Java backend) yield ``fill`` / invalid."""
+    value = np.full(num_envs, fill, dtype=np.int64)
     valid = np.zeros(num_envs, dtype=bool)
 
     def _take(src, present):
-        if "aux_target" not in src:
+        if value_key not in src:
             return
-        t = np.asarray(src["aux_target"]); v = np.asarray(src["aux_valid"])
-        sel = present & np.asarray(src.get("_aux_target", np.ones(num_envs, dtype=bool)), dtype=bool)
-        target[sel] = t[sel]
+        t = np.asarray(src[value_key]); v = np.asarray(src[valid_key])
+        sel = present & np.asarray(src.get("_" + value_key, np.ones(num_envs, dtype=bool)), dtype=bool)
+        value[sel] = t[sel]
         valid[sel] = v[sel].astype(bool)
 
     _take(info, np.ones(num_envs, dtype=bool))
     if "final_info" in info and "_final_info" in info:
         _take(info["final_info"], np.asarray(info["_final_info"], dtype=bool))
-    return target, valid
+    return value, valid
+
+
+def aux_targets_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarray]:
+    """(aux_target, aux_valid) for the step just taken (see ``step_fields_from_info``)."""
+    return step_fields_from_info(info, num_envs, "aux_target", "aux_valid")
+
+
+def pred_hits_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarray]:
+    """(pred_reply_hit, pred_reply_valid) for the step just taken — the
+    predicted-reply channels' online accuracy sample (see
+    ``megamek_gym/sim/pred_reply.py``)."""
+    return step_fields_from_info(info, num_envs, "pred_reply_hit", "pred_reply_valid", fill=0)
 
 
 # Mapping from CLI arg names to config field names.
@@ -288,6 +301,7 @@ if __name__ == "__main__":
 
         critic_obs_size = OBS_SIZE  # base features only for non-CNN critics
         aux_enemy = cfg.use_cnn and cfg.aux_enemy_coef > 0
+        pred_reply = cfg.use_cnn and bool(cfg.predicted_reply_channels)
         if cfg.use_cnn:
             bw = cfg.resolved_board_width
             bh = cfg.resolved_board_height
@@ -490,6 +504,8 @@ if __name__ == "__main__":
             t_rollout_start = time.time()
             episodes_this_rollout = 0
 
+            pred_hits = pred_valid = 0
+
             for step in range(0, cfg.num_steps):
                 if step % 16 == 0:
                     print(f"  rollout {update}: step {step}/{cfg.num_steps}", flush=True)
@@ -530,6 +546,10 @@ if __name__ == "__main__":
                         aux_t, aux_v = aux_targets_from_info(info, cfg.num_envs)
                         aux_target_buf[step] = torch.as_tensor(aux_t).to(device)
                         aux_valid_buf[step] = torch.as_tensor(aux_v).to(device)
+                    if pred_reply:
+                        p_hit, p_valid = pred_hits_from_info(info, cfg.num_envs)
+                        pred_hits += int((p_hit.astype(bool) & p_valid).sum())
+                        pred_valid += int(p_valid.sum())
                 else:
                     masks_buf[step] = next_mask
 
@@ -693,7 +713,7 @@ if __name__ == "__main__":
                             b_actions[mb_inds],
                             target_mask=b_target_masks[mb_inds] if agent_firing else None,
                             mode_mask=b_mode_masks[mb_inds] if jump_action else None,
-                            return_aux=True)
+                            return_aux=True, aux_valid=b_aux_valid[mb_inds])
                         aux_loss, aux_acc, aux_n = aux_enemy_loss(
                             aux_logits, b_aux_target[mb_inds], b_aux_valid[mb_inds])
                         if aux_n > 0:
@@ -805,6 +825,8 @@ if __name__ == "__main__":
             writer.add_scalar("debug/grad_norm_total", mean_grad_norm, global_step)
             writer.add_scalar("debug/grad_norm_policy", np.mean(policy_grad_norms), global_step)
             writer.add_scalar("debug/grad_norm_value", np.mean(value_grad_norms), global_step)
+            if pred_reply and pred_valid:
+                writer.add_scalar("charts/pred_reply_acc", pred_hits / pred_valid, global_step)
             if aux_enemy:
                 writer.add_scalar("charts/aux_valid_frac", aux_valid_buf.float().mean().item(), global_step)
                 if aux_losses:

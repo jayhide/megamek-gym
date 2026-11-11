@@ -1,0 +1,35 @@
+# Predicted-reply channels on Preta vs Hunchback (Woodland)
+# (docs/experiments/2026-11-11-predicted-reply-channels.md).
+#
+# The aux head learned the Hunchback's reply (top-1 0.74) but shaping the
+# encoder bought the policy nothing; the reply oracle's value is the
+# *consequence* of the reply at each candidate hex. This queue closes the
+# step: `predicted_reply_channels` derives the oracle's four planes (distance,
+# LOS, expected damage both ways at the firing phase) from the frozen aux
+# head's predicted enemy hex per destination (configs/pred_preta_s*.yaml,
+# reach on, 3 seeds 9501–9503) and runs the exact ceiling for that layout —
+# reach + the oracle reply channels (configs/reachreply_preta_s*.yaml) — in
+# the same queue. Baselines: reach-on 42.7 ± 1.2 (2026-11-10), reply-on
+# 54.8 ± 1.2 (2026-11-09). Every run gets 2 × 1,000 deterministic greedy
+# episodes (seeds 1 and 2). Longest (reply) runs first.
+#
+# Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- name: reachreply-preta-s1
+  config: configs/reachreply_preta_s1.yaml
+  evals: {seeds: [1, 2], label: "reach + oracle reply, preta woodland, final"}
+- name: reachreply-preta-s2
+  config: configs/reachreply_preta_s2.yaml
+  evals: {seeds: [1, 2], label: "reach + oracle reply, preta woodland, final"}
+- name: reachreply-preta-s3
+  config: configs/reachreply_preta_s3.yaml
+  evals: {seeds: [1, 2], label: "reach + oracle reply, preta woodland, final"}
+- name: pred-preta-s1
+  config: configs/pred_preta_s1.yaml
+  evals: {seeds: [1, 2], label: "predicted reply (frozen aux head), reach on, preta woodland, final"}
+- name: pred-preta-s2
+  config: configs/pred_preta_s2.yaml
+  evals: {seeds: [1, 2], label: "predicted reply (frozen aux head), reach on, preta woodland, final"}
+- name: pred-preta-s3
+  config: configs/pred_preta_s3.yaml
+  evals: {seeds: [1, 2], label: "predicted reply (frozen aux head), reach on, preta woodland, final"}

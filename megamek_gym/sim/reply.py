@@ -159,13 +159,21 @@ def predict_replies(game, legal_moves: list[dict]) -> dict[tuple[int, int], Repl
         else:
             opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
         rl_g = _ghost(rl, hx, hy, facing, move)
-        dist = board.hex_distance(hx, hy, opp_g.x, opp_g.y)
-        has_los = los.has_los(hx, hy, opp_g.x, opp_g.y)
-        if has_los:
-            exp_to_rl = expected_damage(opp_g, rl_g, board, los)
-            exp_to_opp = expected_damage(rl_g, opp_g, board, los)
-        else:
-            exp_to_rl = exp_to_opp = 0.0
-        out[(hx, hy)] = Reply(opp_g.x, opp_g.y, opp_g.facing, dist, has_los,
-                              exp_to_rl, exp_to_opp, predict)
+        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict)
     return out
+
+
+def reply_from_ghosts(board, los, rl_g, opp_g, predicted: bool) -> Reply:
+    """The ``Reply`` record for the RL ghost standing at its hex and the enemy
+    ghost at its own: distance, LOS and the expected exchange this firing
+    phase (zero without LOS).  Shared by the oracle (``predict_replies``) and
+    the learned predictor (``megamek_gym.sim.pred_reply``)."""
+    dist = board.hex_distance(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
+    has_los = los.has_los(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
+    if has_los:
+        exp_to_rl = expected_damage(opp_g, rl_g, board, los)
+        exp_to_opp = expected_damage(rl_g, opp_g, board, los)
+    else:
+        exp_to_rl = exp_to_opp = 0.0
+    return Reply(opp_g.x, opp_g.y, opp_g.facing, dist, has_los,
+                 exp_to_rl, exp_to_opp, predicted)

@@ -112,6 +112,13 @@ class MegaMekConfig:
                                        # at firing time (a rules fact, valid against any opponent): reachable
                                        # mask + per destination min / max range, LOS fraction, min range with
                                        # LOS. See megamek_gym/sim/reach.py.
+    predicted_reply_channels: str = ""  # sim + CNN + 1v1 only, needs enemy_reach_channels: path to a checkpoint
+                                       # trained with aux_enemy_coef > 0 (and the same reach-on layout). Adds
+                                       # 4 channels with the reply oracle's planes — distance, LOS, expected
+                                       # damage both ways at the firing phase — computed from that frozen
+                                       # head's predicted enemy hex per destination instead of Princess's
+                                       # actual reply. Opponent-agnostic (the predictor learned from play).
+                                       # See megamek_gym/sim/pred_reply.py. "" = off.
     aux_enemy_coef: float = 0.0        # sim + CNN + 1v1 only: weight of the auxiliary enemy-position loss.
                                        # > 0 adds a head (agent.EnemyHexHead) that predicts, from the per-hex
                                        # encoder features at the chosen destination, which hex the enemy
@@ -274,6 +281,18 @@ class MegaMekConfig:
                 raise ValueError("enemy_reach_channels requires backend='sim' and use_cnn=True")
             if self.num_opponents != 1:
                 raise ValueError("enemy_reach_channels supports exactly one opponent (1v1)")
+        if self.predicted_reply_channels:
+            if self.backend != "sim" or not self.use_cnn:
+                raise ValueError("predicted_reply_channels requires backend='sim' and use_cnn=True")
+            if self.num_opponents != 1:
+                raise ValueError("predicted_reply_channels supports exactly one opponent (1v1)")
+            if not self.enemy_reach_channels:
+                raise ValueError("predicted_reply_channels requires enemy_reach_channels=True "
+                                 "(the predictor reads the reach mask)")
+            if self.princess_reply_channels:
+                raise ValueError("predicted_reply_channels cannot be combined with "
+                                 "princess_reply_channels (the predictor's input layout is "
+                                 "base | jump | reach)")
         if self.aux_enemy_coef < 0:
             raise ValueError(f"aux_enemy_coef must be >= 0 (0 disables), got {self.aux_enemy_coef}")
         if self.aux_enemy_coef > 0:

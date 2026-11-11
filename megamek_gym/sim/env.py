@@ -26,6 +26,7 @@ from megamek_gym.observation import (
     compute_obs_size_spatial,
     compute_spatial_masks,
     identify_rl_owner,
+    write_pred_reply_block,
     _group_moves_by_destination,
 )
 from megamek_gym.reward import CompositeReward, build_composite_reward
@@ -339,6 +340,20 @@ class MegaMekSimEnv(gymnasium.Env):
         self._jump_mode = config.jump_mode if config is not None else "heuristic"
         self._princess_reply = bool(getattr(config, "princess_reply_channels", False)) if config is not None else False
         self._enemy_reach = bool(getattr(config, "enemy_reach_channels", False)) if config is not None else False
+        self._pred_reply_path = str(getattr(config, "predicted_reply_channels", "") or "") if config is not None else ""
+        self._predictor = None
+        if self._pred_reply_path:
+            from megamek_gym.sim.pred_reply import ReplyPredictor
+            self._predictor = ReplyPredictor(
+                self._pred_reply_path, self.board_height, self.board_width,
+                expected_channels=board_channels_for_jump_mode(
+                    self._jump_mode, self._princess_reply, self._enemy_reach),
+                jump_mode=self._jump_mode)
+        # Predicted enemy hex per destination of the last observation, and the
+        # prediction-vs-actual outcome of the last step (info pred_reply_*).
+        self._pred_hex_by_dest: dict = {}
+        self._pred_reply_hit: int = 0
+        self._pred_reply_valid: int = 0
 
         # Agent-controlled firing
         self._agent_firing = (
@@ -351,6 +366,7 @@ class MegaMekSimEnv(gymnasium.Env):
             obs_size = compute_obs_size_spatial(
                 self.board_width, self.board_height, jump_mode=self._jump_mode,
                 princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
+                predicted_reply=bool(self._predictor),
             )
             n_hexes = self.board_height * self.board_width
             dims = [n_hexes]
@@ -462,6 +478,7 @@ class MegaMekSimEnv(gymnasium.Env):
         self._prev_obs = {}
         self._curr_obs = obs_dict
         self._aux_target, self._aux_valid = -1, 0
+        self._pred_reply_hit, self._pred_reply_valid = 0, 0
 
         flat_obs = self._flatten(obs_dict)
         info = self._build_info(obs_dict)
@@ -485,6 +502,7 @@ class MegaMekSimEnv(gymnasium.Env):
         # Map hierarchical action to flat move index using the cached
         # legal moves from the observation the agent saw
         move_idx = self._resolve_action(dest_idx, facing_idx, mode_idx=mode_idx)
+        pred_hex = self._pred_hex_by_dest.get(divmod(int(dest_idx), self.board_width)[::-1])
 
         # Execute game step (uses game's cached legal moves internally)
         self._prev_obs = self._curr_obs
@@ -493,6 +511,10 @@ class MegaMekSimEnv(gymnasium.Env):
         self._curr_obs = obs_dict
         self._last_raw_obs = obs_dict
         self._aux_target, self._aux_valid = self._enemy_firing_hex(rl_moved_first)
+        # Predicted-reply diagnostic: did the predictor name the hex the enemy
+        # actually took in reply to the destination the agent chose?
+        self._pred_reply_valid = int(bool(self._aux_valid) and pred_hex is not None)
+        self._pred_reply_hit = int(self._pred_reply_valid and pred_hex == self._aux_target)
 
         terminated = obs_dict.get("terminated", False)
         truncated = obs_dict.get("truncated", False)
@@ -593,22 +615,44 @@ class MegaMekSimEnv(gymnasium.Env):
         """Flatten for spatial CNN mode."""
         self._hex_move_lookup = build_hex_move_lookup(
             legal_moves, self._game.rl_unit.walk_mp, self._jump_mode)
+        obs, self._pred_hex_by_dest = self._spatial_obs(self._game, obs_dict, legal_moves)
+        return obs
 
-        return flatten_observation_spatial(
+    def _spatial_obs(self, game: Game, obs_dict: dict, legal_moves: list
+                     ) -> tuple[np.ndarray, dict]:
+        """The spatial observation of ``game`` plus, with the predicted-reply
+        channels on, the predictor's enemy hex per destination (empty when the
+        enemy's hex was known).  Reads the game only."""
+        enemy_moves = None
+        if self._enemy_reach or self._predictor is not None:
+            from megamek_gym.sim.pred_reply import enemy_legal_moves
+            enemy_moves = enemy_legal_moves(game)
+        obs = flatten_observation_spatial(
             obs_dict,
             self._rl_owner,
             board_width=self.board_width,
             board_height=self.board_height,
             legal_moves=legal_moves,
             jump_mode=self._jump_mode,
-            board_obj=self._game.board,
-            max_game_rounds=self._game.max_rounds,
+            board_obj=game.board,
+            max_game_rounds=game.max_rounds,
             elev_scale=self._elev_scale,
             princess_reply=self._princess_reply,
-            reply_features=self._reply_features(self._game, legal_moves),
+            reply_features=self._reply_features(game, legal_moves),
             enemy_reach=self._enemy_reach,
-            reach_features=self._reach_features(self._game, legal_moves),
+            reach_features=self._reach_features(game, legal_moves, enemy_moves),
+            predicted_reply=self._predictor is not None,
         )
+        pred_hex: dict = {}
+        if self._predictor is not None:
+            # The block is last, so obs's prefix is the predictor's input layout.
+            from megamek_gym.sim.pred_reply import compute_pred_replies
+            feats, pred_hex = compute_pred_replies(game, legal_moves, self._predictor, obs,
+                                                  enemy_moves=enemy_moves)
+            if feats:
+                write_pred_reply_block(obs, self.board_width, self.board_height, self._jump_mode,
+                                       self._princess_reply, self._enemy_reach, feats)
+        return obs, pred_hex
 
     def _reply_features(self, game: Game, legal_moves: list) -> dict | None:
         """Princess-reply per-destination features (None unless enabled)."""
@@ -617,12 +661,12 @@ class MegaMekSimEnv(gymnasium.Env):
         from megamek_gym.sim.reply import predict_replies
         return predict_replies(game, legal_moves)
 
-    def _reach_features(self, game: Game, legal_moves: list):
+    def _reach_features(self, game: Game, legal_moves: list, enemy_moves: list | None = None):
         """Enemy reachable-set block (None unless enabled)."""
         if not self._enemy_reach:
             return None
         from megamek_gym.sim.reach import compute_reach
-        return compute_reach(game, legal_moves)
+        return compute_reach(game, legal_moves, enemy_moves=enemy_moves)
 
     def action_masks(self) -> dict:
         """Return action masks for hierarchical/spatial action space."""
@@ -668,21 +712,7 @@ class MegaMekSimEnv(gymnasium.Env):
             raise ValueError("encode_game requires use_cnn=True")
         legal_moves = obs_dict.get("legal_moves", [])
         lookup = build_hex_move_lookup(legal_moves, game.rl_unit.walk_mp, self._jump_mode)
-        obs = flatten_observation_spatial(
-            obs_dict,
-            game.rl_unit.owner,
-            board_width=self.board_width,
-            board_height=self.board_height,
-            legal_moves=legal_moves,
-            jump_mode=self._jump_mode,
-            board_obj=game.board,
-            max_game_rounds=game.max_rounds,
-            elev_scale=self._elev_scale,
-            princess_reply=self._princess_reply,
-            reply_features=self._reply_features(game, legal_moves),
-            enemy_reach=self._enemy_reach,
-            reach_features=self._reach_features(game, legal_moves),
-        )
+        obs, _ = self._spatial_obs(game, obs_dict, legal_moves)
         return EncodedState(obs=obs, masks=self._spatial_masks_for(lookup, game), lookup=lookup)
 
     def move_index_for(self, lookup: dict, action) -> tuple[int, int | None]:
@@ -754,6 +784,11 @@ class MegaMekSimEnv(gymnasium.Env):
             # -1 when not a valid target) — see _enemy_firing_hex.
             "aux_target": self._aux_target,
             "aux_valid": self._aux_valid,
+            # Predicted-reply channels: whether the predictor's enemy hex for the
+            # chosen destination matched the enemy's actual hex (valid on the
+            # same steps as aux_target) — see megamek_gym/sim/pred_reply.py.
+            "pred_reply_hit": self._pred_reply_hit,
+            "pred_reply_valid": self._pred_reply_valid,
             # Per-component episodic return so far (weighted); at episode end
             # this is the full decomposition of the episodic return.
             "reward_components": dict(self._reward_fn.episode_totals),
