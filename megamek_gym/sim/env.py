@@ -341,6 +341,9 @@ class MegaMekSimEnv(gymnasium.Env):
         self._princess_reply = bool(getattr(config, "princess_reply_channels", False)) if config is not None else False
         self._enemy_reach = bool(getattr(config, "enemy_reach_channels", False)) if config is not None else False
         self._pred_reply_path = str(getattr(config, "predicted_reply_channels", "") or "") if config is not None else ""
+        self._pred_mode = str(getattr(config, "predicted_reply_mode", "argmax")) if config is not None else "argmax"
+        self._pred_top_k = int(getattr(config, "predicted_reply_top_k", 5)) if config is not None else 5
+        self._pred_conf = bool(self._pred_reply_path) and self._pred_mode == "conf"
         self._predictor = None
         if self._pred_reply_path:
             from megamek_gym.sim.pred_reply import ReplyPredictor
@@ -366,7 +369,7 @@ class MegaMekSimEnv(gymnasium.Env):
             obs_size = compute_obs_size_spatial(
                 self.board_width, self.board_height, jump_mode=self._jump_mode,
                 princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
-                predicted_reply=bool(self._predictor),
+                predicted_reply=bool(self._predictor), pred_reply_conf=self._pred_conf,
             )
             n_hexes = self.board_height * self.board_width
             dims = [n_hexes]
@@ -642,13 +645,15 @@ class MegaMekSimEnv(gymnasium.Env):
             enemy_reach=self._enemy_reach,
             reach_features=self._reach_features(game, legal_moves, enemy_moves),
             predicted_reply=self._predictor is not None,
+            pred_reply_conf=self._pred_conf,
         )
         pred_hex: dict = {}
         if self._predictor is not None:
             # The block is last, so obs's prefix is the predictor's input layout.
             from megamek_gym.sim.pred_reply import compute_pred_replies
             feats, pred_hex = compute_pred_replies(game, legal_moves, self._predictor, obs,
-                                                  enemy_moves=enemy_moves)
+                                                  enemy_moves=enemy_moves, mode=self._pred_mode,
+                                                  top_k=self._pred_top_k)
             if feats:
                 write_pred_reply_block(obs, self.board_width, self.board_height, self._jump_mode,
                                        self._princess_reply, self._enemy_reach, feats)

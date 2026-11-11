@@ -1,0 +1,107 @@
+# Distribution-carrying predicted-reply planes on Preta vs Hunchback (Woodland)
+
+Date: 2026-11-11 · Status: in-progress
+Git: megamek-gym `<pending>`, megamek `840699c` (no Java changes)
+
+## Hypothesis
+
+The predicted-reply channels ([2026-11-11](2026-11-11-predicted-reply-channels.md))
+recover 54 % of the reply oracle's gain on Preta vs Hunchback: 50.0 ± 1.2 greedy
+vs reach-on 42.7 ± 1.4 vs the reach + oracle ceiling 56.1 ± 1.2. The entry's
+reading of the remaining 46 %: the frozen predictor names the right enemy hex on
+~70 % of chosen destinations (`charts/pred_reply_acc` 0.70–0.71, against 0.74 at
+its source, so state drift is not the limit), and on the other ~30 % the four
+planes are *confidently wrong* — the block asserts one hex's distance / LOS /
+expected exchange as if it were certain, which the robustness probe
+([2026-11-10](2026-11-10-reply-robustness.md)) showed an oracle reader pays for.
+
+This experiment carries the predictor's uncertainty into the block instead of
+discarding it, two ways (`predicted_reply_mode`, `megamek_gym/sim/pred_reply.py`;
+the argmax behaviour is unchanged as the default):
+
+- **`expect`** — the expectation of the four planes over the predictor's
+  masked softmax, restricted to its `predicted_reply_top_k: 5` most likely
+  hexes (weights below 1 % dropped, renormalised). A wrong top-1 guess is
+  hedged by the planes at the other likely hexes: the distance plane becomes
+  the expected distance, the LOS plane the probability of LOS, the exchange
+  planes the expected exchange under the predictor's belief. Same 40-channel
+  layout as the argmax arm. Measured on the frozen predictor under the trained
+  pred policy (20 greedy games, 19.6k candidate hexes): top-1 carries 0.66 of
+  the mass on average (0.73 at chosen destinations), top-3 0.91, top-5 0.965;
+  the 1 % floor keeps ~4.8 hexes per candidate on average, so the ghost /
+  exchange work is ~4× the argmax arm's (measured ~1.45× the argmax env step
+  under a random policy; fewer hexes survive the floor as the policy sharpens).
+- **`conf`** — the argmax planes plus a fifth plane with the top-1 probability
+  (1.0 on moves-second rounds, where the hex is known), so the policy can
+  discount an uncertain prediction itself. 41 channels; the predictor's cost
+  is unchanged.
+
+Both arms use the same frozen predictor as the argmax arm
+(`cnn-preta-hb-auxc05__9503`), the same reach-on recipe and seeds, so the
+only difference from the argmax arm is what the block carries of the
+predictor's distribution. The online-accuracy diagnostic (`pred_reply_acc`)
+still tracks the argmax hex in every mode.
+
+Expectations, judged on 2,000 seeded greedy episodes per checkpoint
+(`eval.py --deterministic`, seeds 1 and 2, `latest.pt` = update 616), against
+the argmax arm (50.0 ± 1.2, per-eval range 48.3–51.5) and the ceiling (56.1 ± 1.2):
+
+1. **`expect` vs argmax.** Pre-registered bar: **mean ≥ 52.0 over the six evals
+   (at least a third of the remaining 6.1-point gap to the ceiling) with every
+   eval above the argmax arm's mean (50.0)** → hedged planes become the
+   recommended form of the recipe. A null (≤ 51.0) says the loss on the 30 %
+   is not hedgeable by averaging — the planes at the wrong hexes are not
+   informative enough, or the policy already discounts them — and the next
+   lever is predictor accuracy (self-consistent / joint training, facing and
+   movement state in the prediction). In between: inconclusive, repeat with
+   more seeds only if the W/L/D signature moves.
+2. **`conf` vs argmax.** Same bar. It is the cheaper of the two and tests
+   whether a scalar confidence is enough for the policy to do the hedging
+   itself; if `expect` meets the bar and `conf` does not, the derivation
+   (planes at the alternative hexes) is what matters, not the uncertainty as
+   such.
+3. **`charts/pred_reply_acc`** should sit at 0.70–0.71 in both arms (same
+   predictor, similar state distribution); a visible departure means the
+   policy under the new block visits different states, which is itself a
+   result to note.
+4. **W/L/D signature.** The oracle converts draws (48.5 → 37.0 reach → ceiling);
+   the argmax arm sits halfway (41.5). A hedged block that works should move
+   draws further toward 37 with losses flat (8.5 → 7.0).
+5. **Cost.** `expect` ~1.45× the argmax step (≈ 10 h for 3M steps at 6 lanes),
+   `conf` ≈ the argmax arm (≈ 7 h).
+
+## Setup
+
+- Configs: `configs/predexp_preta_s{1,2,3}.yaml` (`predicted_reply_mode: expect`,
+  `predicted_reply_top_k: 5`) and `configs/predconf_preta_s{1,2,3}.yaml`
+  (`predicted_reply_mode: conf`): the 2026-11-11 pred configs
+  (`enemy_reach_channels: true`, `predicted_reply_channels:
+  runs/cnn-preta-hb-auxc05__9503__20261110_182605/checkpoints/latest.pt`,
+  `aux_enemy_coef: 0`, seeds 9501–9503, 616 updates of 38 envs × 128 steps,
+  `gamma 0.9`, `vf_coef 0.25`, `ent_coef 0.05`, expected-damage reward,
+  40-round cap) plus the one mode flag.
+- Queue: `configs/queue_pred_dist.yaml`, run on the box through the inbox
+  (8 lanes: 6 training runs + 2 lanes for the chained evals; `expect` runs
+  listed first). Each run carries two dependent evals
+  (`eval.py --deterministic --num-episodes 1000`, seeds 1 and 2).
+- Baselines (no new controls): argmax = `cnn-preta-hb-pred__950{1,2,3}`
+  (50.0 ± 1.2); ceiling = `cnn-preta-hb-reachreply__950{1,2,3}` (56.1 ± 1.2);
+  reach on = `cnn-preta-hb-reach__950{1,2,3}` (42.7 ± 1.4).
+- Tests: `tests/test_pred_reply.py::TestModes` (the `expect` block equals the
+  weighted mixture of the argmax path's per-hex planes over the predictor's
+  top-k with the 1 % floor, and the argmax block at top-k 1 / on moves-second
+  rounds; the `conf` block is the argmax block plus the top-1 softmax
+  probability, 1.0 when the hex is known; both keep the argmax hex as the
+  diagnostic; `encode_game` parity; a 41-channel policy loads from its
+  checkpoint config) plus config validation and layout. Smoke: 4-env local
+  runs of both modes through `train_queue.py` (see Runs).
+
+## Runs
+
+<!-- dated progress lines (box clock, UTC) -->
+
+## Results
+
+## Conclusion
+
+## Next steps

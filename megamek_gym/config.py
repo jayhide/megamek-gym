@@ -119,6 +119,15 @@ class MegaMekConfig:
                                        # head's predicted enemy hex per destination instead of Princess's
                                        # actual reply. Opponent-agnostic (the predictor learned from play).
                                        # See megamek_gym/sim/pred_reply.py. "" = off.
+    predicted_reply_mode: str = "argmax"  # how the predicted-reply block uses the predictor's distribution over
+                                       # enemy hexes: "argmax" = the four planes at its most likely hex;
+                                       # "expect" = the planes' expectation over its predicted_reply_top_k
+                                       # most likely hexes (weights below 1 % dropped, renormalised);
+                                       # "conf" = the argmax planes plus a fifth channel with the top-1
+                                       # probability (1.0 when the enemy's hex is known). Ignored unless
+                                       # predicted_reply_channels is set. See docs/experiments/
+                                       # 2026-11-11-pred-reply-distribution.md.
+    predicted_reply_top_k: int = 5     # predicted_reply_mode "expect": hexes the planes are averaged over
     aux_enemy_coef: float = 0.0        # sim + CNN + 1v1 only: weight of the auxiliary enemy-position loss.
                                        # > 0 adds a head (agent.EnemyHexHead) that predicts, from the per-hex
                                        # encoder features at the chosen destination, which hex the enemy
@@ -293,6 +302,11 @@ class MegaMekConfig:
                 raise ValueError("predicted_reply_channels cannot be combined with "
                                  "princess_reply_channels (the predictor's input layout is "
                                  "base | jump | reach)")
+        if self.predicted_reply_mode not in ("argmax", "expect", "conf"):
+            raise ValueError("predicted_reply_mode must be 'argmax', 'expect' or 'conf', "
+                             f"got {self.predicted_reply_mode!r}")
+        if self.predicted_reply_top_k < 1:
+            raise ValueError(f"predicted_reply_top_k must be >= 1, got {self.predicted_reply_top_k}")
         if self.aux_enemy_coef < 0:
             raise ValueError(f"aux_enemy_coef must be >= 0 (0 disables), got {self.aux_enemy_coef}")
         if self.aux_enemy_coef > 0:

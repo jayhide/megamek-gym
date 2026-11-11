@@ -109,6 +109,8 @@ Costs one enemy `enumerate_moves` per observation on moves-first rounds plus vec
 | base+2 | expected damage enemy → RL at the predicted hex / 20 (0 without LOS) |
 | base+3 | expected damage RL → enemy at the predicted hex / 20 (0 without LOS) |
 
+`predicted_reply_mode` chooses what the block carries of the predictor's distribution over enemy hexes: `argmax` (default, above); `expect`, the four planes' expectation over the predictor's `predicted_reply_top_k` (default 5) most likely hexes, masked softmax weights below 1% dropped and renormalised, so a wrong top-1 guess is hedged by the planes at the other likely hexes (distance becomes expected distance, LOS the probability of LOS; ~1.45x the argmax step cost); `conf`, the argmax planes plus a fifth channel (base+4) with the top-1 probability, 1.0 on moves-second rounds where the hex is known (41 channels on the reach-on layout; `spatial_agent_kwargs` sizes the encoder from the mode). The online-accuracy diagnostic tracks the argmax hex in every mode. Experiment: `docs/experiments/2026-11-11-pred-reply-distribution.md`.
+
 Costs ~1.2 ms for the predictor plus ~2.4 ms for the ghosts / expected exchange per moves-first observation (~1.4x env step time). Motivation: the aux-head result in `docs/experiments/2026-11-10-aux-enemy-head.md` (a learned reply predictor is accurate but shaping the encoder does not help the policy; the oracle's value is the *consequence* of the reply per candidate hex); experiment: `docs/experiments/2026-11-11-predicted-reply-channels.md`.
 
 Per-destination channels are nonzero only at reachable hexes; walk moves are preferred over run for the same hex. Action space: `MultiDiscrete([H*W, 6])` (`[H*W, 2, 6]` with `jump_mode: action`) with spatial destination and facing masks.

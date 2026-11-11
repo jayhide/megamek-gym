@@ -566,10 +566,12 @@ def heartbeat_age_seconds(record, now=None):
         return None
 
 
-def is_stalled(record, *, min_seconds=600.0, factor=3.0):
+def is_stalled(record, *, min_seconds=600.0, factor=3.0, now=None):
     """True when a running record's heartbeat is older than max(min_seconds,
-    factor x its own update interval) — a frozen env, a hung JVM, a deadlock."""
-    age = heartbeat_age_seconds(record)
+    factor x its own update interval) — a frozen env, a hung JVM, a deadlock.
+    ``now`` (an aware datetime) replaces the wall clock, as in
+    ``heartbeat_age_seconds``."""
+    age = heartbeat_age_seconds(record, now=now)
     if age is None:
         return False
     p = record.get("progress") if isinstance(record.get("progress"), dict) else {}

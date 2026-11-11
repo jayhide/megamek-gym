@@ -1,0 +1,36 @@
+# Distribution-carrying predicted-reply planes on Preta vs Hunchback (Woodland)
+# (docs/experiments/2026-11-11-pred-reply-distribution.md).
+#
+# The predicted-reply channels (argmax hex) recover 54 % of the reply
+# oracle's gain (50.0 vs reach-on 42.7 vs ceiling 56.1); the predictor is
+# wrong on ~30 % of decisions and the planes are then confidently wrong.
+# Two ways of carrying the predictor's uncertainty instead, same recipe
+# (reach on, frozen aux-run predictor, seeds 9501-9503), judged against the
+# argmax arm 50.0 ± 1.2 and the ceiling 56.1 ± 1.2:
+#   expect — the four planes' expectation over the predictor's top-5 hexes
+#            (configs/predexp_preta_s*.yaml, ~1.45x the argmax step cost);
+#   conf   — the argmax planes plus a fifth plane with the top-1 probability
+#            (configs/predconf_preta_s*.yaml, 41 channels, same cost).
+# Every run gets 2 x 1,000 deterministic greedy episodes (seeds 1 and 2).
+# Longest (expect) runs first; 6 training lanes + 2 for the chained evals.
+#
+# Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- name: predexp-preta-s1
+  config: configs/predexp_preta_s1.yaml
+  evals: {seeds: [1, 2], label: "predicted reply, expect over top-5, reach on, preta woodland, final"}
+- name: predexp-preta-s2
+  config: configs/predexp_preta_s2.yaml
+  evals: {seeds: [1, 2], label: "predicted reply, expect over top-5, reach on, preta woodland, final"}
+- name: predexp-preta-s3
+  config: configs/predexp_preta_s3.yaml
+  evals: {seeds: [1, 2], label: "predicted reply, expect over top-5, reach on, preta woodland, final"}
+- name: predconf-preta-s1
+  config: configs/predconf_preta_s1.yaml
+  evals: {seeds: [1, 2], label: "predicted reply, argmax + confidence plane, reach on, preta woodland, final"}
+- name: predconf-preta-s2
+  config: configs/predconf_preta_s2.yaml
+  evals: {seeds: [1, 2], label: "predicted reply, argmax + confidence plane, reach on, preta woodland, final"}
+- name: predconf-preta-s3
+  config: configs/predconf_preta_s3.yaml
+  evals: {seeds: [1, 2], label: "predicted reply, argmax + confidence plane, reach on, preta woodland, final"}

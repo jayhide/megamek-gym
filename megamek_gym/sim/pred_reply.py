@@ -29,6 +29,17 @@ When the RL unit moves second (or the enemy is shut down) the enemy's hex is
 known and the planes are the oracle's moves-second planes; the predictor is
 not consulted.
 
+``predicted_reply_mode`` chooses what the block carries of the predictor's
+distribution (``docs/experiments/2026-11-11-pred-reply-distribution.md``):
+
+* ``"argmax"`` — the four planes at the most likely hex (above);
+* ``"expect"`` — the expectation of the four planes over the
+  ``predicted_reply_top_k`` most likely hexes (masked softmax, weights below
+  1 % dropped, renormalised): a wrong guess is hedged instead of asserted;
+* ``"conf"`` — the argmax planes plus a fifth plane with the top-1
+  probability (1.0 when the enemy's hex is known), so the policy can
+  discount an uncertain prediction.
+
 Approximations beyond the oracle's: the enemy's facing and movement
 modifiers at the predicted hex are guessed (toward the candidate; cheapest
 move), where the oracle takes them from Princess's chosen path.  The env
@@ -42,6 +53,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -50,6 +62,24 @@ from megamek_gym.observation import OBS_SIZE
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import _hex_direction
 from megamek_gym.sim.reply import Reply, _ghost, reply_from_ghosts, representative_moves
+
+
+PRED_MODES = ("argmax", "expect", "conf")
+MIN_WEIGHT = 0.01  # "expect": predicted hexes below this probability are dropped
+
+
+@dataclass(frozen=True)
+class PredPlanes:
+    """Channel values of a predicted-reply entry that is not one hex's
+    ``Reply``: the expected planes over several predicted hexes
+    (``predicted_reply_mode: expect``) or the argmax planes plus the
+    predictor's confidence (``conf``).  Same ``channels()`` protocol as
+    ``Reply`` for the block writer."""
+    values: tuple[float, ...]
+    predicted: bool
+
+    def channels(self) -> tuple[float, ...]:
+        return self.values
 
 
 class ReplyPredictor:
@@ -92,15 +122,31 @@ class ReplyPredictor:
         self.input_size = OBS_SIZE + agent.board_channel_size
 
     @torch.no_grad()
-    def predict(self, obs_prefix: np.ndarray, cand_idx: np.ndarray) -> np.ndarray:
-        """(k,) predicted enemy flat hex per candidate destination (flat hex
-        indices ``cand_idx``), argmax over the enemy's reachable set with each
-        candidate's own hex excluded."""
+    def _logits(self, obs_prefix: np.ndarray, cand_idx: np.ndarray) -> torch.Tensor:
+        """(k, H*W) enemy-hex logits per candidate, masked to the enemy's
+        reachable set with each candidate's own hex excluded (stacking)."""
         obs_t = torch.as_tensor(obs_prefix[None, :self.input_size], dtype=torch.float32)
         dests = torch.as_tensor(cand_idx, dtype=torch.long)
         logits = self.agent.predict_enemy_hex(obs_t, dests)        # (k, H*W)
         logits[torch.arange(len(dests)), dests] = -1e8               # stacking
-        return logits.argmax(1).numpy()
+        return logits
+
+    def predict(self, obs_prefix: np.ndarray, cand_idx: np.ndarray) -> np.ndarray:
+        """(k,) predicted enemy flat hex per candidate destination (flat hex
+        indices ``cand_idx``), argmax over the enemy's reachable set with each
+        candidate's own hex excluded."""
+        return self._logits(obs_prefix, cand_idx).argmax(1).numpy()
+
+    def predict_dist(self, obs_prefix: np.ndarray, cand_idx: np.ndarray, top_k: int
+                     ) -> tuple[np.ndarray, np.ndarray]:
+        """``(hexes, probs)``, both ``(k, top_k)``: per candidate destination the
+        ``top_k`` most likely enemy flat hexes (descending) and their softmax
+        probabilities over the enemy's reachable set (the candidate's hex
+        excluded; masked hexes have probability 0; not renormalised over the
+        top-k).  Column 0 is ``predict``'s hex."""
+        probs = torch.softmax(self._logits(obs_prefix, cand_idx), 1)
+        p, i = probs.topk(min(top_k, probs.shape[1]), dim=1)
+        return i.numpy(), p.numpy()
 
 
 def enemy_legal_moves(game) -> list[dict]:
@@ -127,13 +173,19 @@ def cheapest_moves_by_hex(moves: list[dict]) -> dict[tuple[int, int], dict]:
 
 def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredictor,
                          obs_prefix: np.ndarray, enemy_moves: list[dict] | None = None,
-                         ) -> tuple[dict[tuple[int, int], Reply], dict[tuple[int, int], int]]:
+                         mode: str = "argmax", top_k: int = 5,
+                         ) -> tuple[dict[tuple[int, int], Reply | PredPlanes], dict[tuple[int, int], int]]:
     """Predicted-reply features for every destination hex in ``legal_moves``.
 
-    Returns ``({(x, y): Reply}, {(x, y): predicted enemy flat hex})``; the
-    second map is empty when the enemy's hex was known (RL moves second).
-    Reads the game only (no RNG, no unit mutation).
+    Returns ``({(x, y): Reply | PredPlanes}, {(x, y): predicted enemy flat hex})``;
+    the second map is empty when the enemy's hex was known (RL moves second)
+    and holds the most likely hex in every mode (the online-accuracy
+    diagnostic).  ``mode`` is ``predicted_reply_mode`` (module docstring);
+    ``top_k`` is read in ``"expect"`` mode only.  Reads the game only (no
+    RNG, no unit mutation).
     """
+    if mode not in PRED_MODES:
+        raise ValueError(f"predicted_reply_mode must be one of {PRED_MODES}, got {mode!r}")
     rl, opp = game.rl_unit, game.opp_unit
     board, los = game.board, game.los_table
     if not legal_moves or opp.destroyed or not opp.deployed:
@@ -142,29 +194,54 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
     reps = representative_moves(legal_moves, board, opp.x, opp.y)
     if enemy_moves is None:
         enemy_moves = enemy_legal_moves(game)
-    out: dict[tuple[int, int], Reply] = {}
+    out: dict[tuple[int, int], Reply | PredPlanes] = {}
     predicted: dict[tuple[int, int], int] = {}
     if not enemy_moves:
+        # The enemy's hex is known: the oracle's moves-second block, with a
+        # confidence of 1.0 in "conf" mode.
         opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
         for (hx, hy), move in reps.items():
             rl_g = _ghost(rl, hx, hy, move["facing"], move)
-            out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, False)
+            rep = reply_from_ghosts(board, los, rl_g, opp_g, False)
+            out[(hx, hy)] = PredPlanes(rep.channels() + (1.0,), False) if mode == "conf" else rep
         return out, predicted
 
     by_hex = cheapest_moves_by_hex(enemy_moves)
     keys = list(reps)
     cand_idx = np.fromiter((y * W + x for x, y in keys), dtype=np.int64, count=len(keys))
-    pred_idx = predictor.predict(obs_prefix, cand_idx)
-    for (hx, hy), move, e_flat in zip(keys, (reps[k] for k in keys), pred_idx):
-        ey, ex = divmod(int(e_flat), W)
-        em = by_hex.get((ex, ey))
-        if em is None:
-            # The predictor's mask is the reach block's mask channel (the same
-            # destination set); only a degenerate mask lands here.
-            ex, ey, em = opp.x, opp.y, None
-        facing = _hex_direction(ex, ey, hx, hy, board) if (ex, ey) != (hx, hy) else opp.facing
-        opp_g = _ghost(opp, ex, ey, facing, em)
+    if mode == "argmax":
+        top_idx = predictor.predict(obs_prefix, cand_idx)[:, None]
+        top_p = np.ones_like(top_idx, dtype=np.float64)
+    else:
+        top_idx, top_p = predictor.predict_dist(obs_prefix, cand_idx, top_k if mode == "expect" else 1)
+    for (hx, hy), hexes, probs in zip(keys, top_idx, top_p):
+        move = reps[(hx, hy)]
         rl_g = _ghost(rl, hx, hy, move["facing"], move)
-        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, True)
-        predicted[(hx, hy)] = ey * W + ex
+        replies: list[Reply] = []
+        weights: list[float] = []
+        for e_flat, p in zip(hexes, probs):
+            if replies and p < MIN_WEIGHT:
+                break  # probabilities descend; the most likely hex is always kept
+            ey, ex = divmod(int(e_flat), W)
+            em = by_hex.get((ex, ey))
+            if em is None:
+                # The predictor's mask is the reach block's mask channel (the same
+                # destination set); only a degenerate mask lands here.
+                if replies:
+                    continue
+                ex, ey, em = opp.x, opp.y, None
+            facing = _hex_direction(ex, ey, hx, hy, board) if (ex, ey) != (hx, hy) else opp.facing
+            opp_g = _ghost(opp, ex, ey, facing, em)
+            replies.append(reply_from_ghosts(board, los, rl_g, opp_g, True))
+            weights.append(float(p))
+        top = replies[0]
+        predicted[(hx, hy)] = top.y * W + top.x
+        if mode == "argmax":
+            out[(hx, hy)] = top
+        elif mode == "conf":
+            out[(hx, hy)] = PredPlanes(top.channels() + (weights[0],), True)
+        else:
+            w = np.asarray(weights) / sum(weights)
+            mix = np.asarray([r.channels() for r in replies]).T @ w
+            out[(hx, hy)] = PredPlanes(tuple(float(v) for v in mix), True)
     return out, predicted

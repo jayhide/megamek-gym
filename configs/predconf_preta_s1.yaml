@@ -1,0 +1,74 @@
+backend: sim
+megamek_dir: ../megamek
+rl_unit: Preta C-PRT-O Invictus
+opponent_unit:
+- Hunchback HBK-4G
+num_opponents: 1
+board: Map Set 6/16x17 Woodland
+rl_port: 9999
+env_index: 0
+java_timeout_minutes: 10
+connection_retries: 60
+connection_retry_delay: 1.0
+max_legal_moves: 400
+max_rotating_round_saves: 0
+paranoid_autosave: false
+save_budget_mb: 1000
+rl_starting_pos: 2
+opponent_starting_pos:
+- 6
+rl_deployment: false
+firing_strategy: princess
+step_timeout_seconds: 30
+max_game_rounds: 40
+perf_log: false
+opponent_type: princess
+force_gc: false
+mem_log: 0
+auto_wake_pilot: true
+force_unconscious_on_turn: 0
+opponent_fixed_coords:
+- null
+enable_game_reports: false
+validate_caches: false
+scripted_rolls_path: ''
+rng_seed: -1
+exp_name: cnn-preta-hb-predconf
+seed: 9501
+cuda: true
+num_envs: 38
+stagger_delay: 3.0
+total_timesteps: 3000000
+num_steps: 128
+num_minibatches: 4
+update_epochs: 4
+learning_rate: 0.001
+anneal_lr: true
+gamma: 0.9
+gae_lambda: 0.95
+clip_coef: 0.2
+clip_vloss: false
+ent_coef: 0.05
+vf_coef: 0.25
+max_grad_norm: 0.5
+target_kl: 0.03
+hidden_size: 512
+save_interval: 25
+action_space_type: hierarchical
+max_destinations: 100
+use_cnn: true
+cnn_embed_dim: 64
+randomize_start: true
+swap_start_sides: false
+deploy_axis: ns
+reward_mode: expected
+draw_penalty: 0.5
+allow_sprint: false
+firing_mode: heuristic
+jump_mode: heuristic
+normalize_obs: false
+elevation_scale: fixed
+enemy_reach_channels: true
+aux_enemy_coef: 0.0
+predicted_reply_channels: runs/cnn-preta-hb-auxc05__9503__20261110_182605/checkpoints/latest.pt
+predicted_reply_mode: conf

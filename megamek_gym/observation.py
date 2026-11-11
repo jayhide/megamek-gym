@@ -58,6 +58,7 @@ JUMP_CHANNELS = 3  # Additional channels for jump_mode="action"
 REPLY_CHANNELS = 4  # Additional channels for princess_reply_channels=true (sim only)
 REACH_CHANNELS = 5  # Additional channels for enemy_reach_channels=true (sim only)
 PRED_REPLY_CHANNELS = 4  # Additional channels for predicted_reply_channels (sim only)
+PRED_REPLY_CONF_CHANNELS = 1  # Extra confidence channel with predicted_reply_mode="conf" (sim only)
 
 # Named channel offsets for per-enemy groups (6 channels each)
 _ENEMY_CH_STRIDE = 6  # channels per enemy in CNN encoding
@@ -119,11 +120,13 @@ def compute_obs_size_hierarchical(
 def board_channels_for_jump_mode(jump_mode: str = "heuristic",
                                  princess_reply: bool = False,
                                  enemy_reach: bool = False,
-                                 predicted_reply: bool = False) -> int:
+                                 predicted_reply: bool = False,
+                                 pred_reply_conf: bool = False) -> int:
     """Total board channel count for a config: base + jump (``jump_mode="action"``)
     + Princess-reply channels (``princess_reply_channels: true``) + enemy
     reachable-set channels (``enemy_reach_channels: true``) + predicted-reply
-    channels (``predicted_reply_channels: <checkpoint>``).
+    channels (``predicted_reply_channels: <checkpoint>``; one more with
+    ``pred_reply_conf``, i.e. ``predicted_reply_mode: conf``).
 
     Channel order is fixed: base | jump | reply | reach | pred, so the reply
     block starts at ``reply_channel_base(jump_mode)``, the reach block at
@@ -138,8 +141,14 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
     if enemy_reach:
         n += REACH_CHANNELS
     if predicted_reply:
-        n += PRED_REPLY_CHANNELS
+        n += pred_reply_block_channels(pred_reply_conf)
     return n
+
+
+def pred_reply_block_channels(pred_reply_conf: bool = False) -> int:
+    """Width of the predicted-reply block: the four reply planes, plus the
+    confidence plane with ``predicted_reply_mode: conf``."""
+    return PRED_REPLY_CHANNELS + (PRED_REPLY_CONF_CHANNELS if pred_reply_conf else 0)
 
 
 def reply_channel_base(jump_mode: str = "heuristic") -> int:
@@ -164,6 +173,7 @@ def compute_obs_size_spatial(
     princess_reply: bool = False,
     enemy_reach: bool = False,
     predicted_reply: bool = False,
+    pred_reply_conf: bool = False,
 ) -> int:
     """Compute observation vector size for spatial CNN agent.
 
@@ -171,7 +181,7 @@ def compute_obs_size_spatial(
     No per-dest/facing scalar blocks — those are encoded as board channels.
     """
     n_channels = board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
-                                              predicted_reply)
+                                              predicted_reply, pred_reply_conf)
     return OBS_SIZE + n_channels * board_height * board_width
 
 
@@ -636,6 +646,7 @@ def flatten_observation_spatial(
     reach_features: np.ndarray | None = None,
     predicted_reply: bool = False,
     pred_reply_features: dict | None = None,
+    pred_reply_conf: bool = False,
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
@@ -650,14 +661,17 @@ def flatten_observation_spatial(
     last — the same four planes as the reply block, derived from a learned
     predictor's enemy hex (``megamek_gym.sim.pred_reply``); ``pred_reply_features``
     has the reply block's ``{(x, y): Reply}`` format (zeros when None, so the
-    caller can fill the block in afterwards with ``write_pred_reply_block``).
+    caller can fill the block in afterwards with ``write_pred_reply_block``);
+    ``pred_reply_conf`` widens the block by the confidence plane
+    (``predicted_reply_mode: conf``).
     """
     if legal_moves is None:
         legal_moves = obs.get("legal_moves", [])
 
     obs_size = compute_obs_size_spatial(board_width, board_height, jump_mode=jump_mode,
                                         princess_reply=princess_reply, enemy_reach=enemy_reach,
-                                        predicted_reply=predicted_reply)
+                                        predicted_reply=predicted_reply,
+                                        pred_reply_conf=pred_reply_conf)
     result = np.zeros(obs_size, dtype=np.float32)
 
     board = obs.get("board", {})
@@ -751,7 +765,9 @@ def _encode_reply_channels(buf: np.ndarray, offset: int, board_width: int,
       base+1: LOS to the enemy at firing time
       base+2: expected damage enemy → RL / 20
       base+3: expected damage RL → enemy / 20
-    Nonzero only at reachable hexes."""
+      (base+4: the predictor's confidence, predicted-reply block in "conf" mode)
+    Each entry writes ``len(rep.channels())`` planes.  Nonzero only at
+    reachable hexes."""
     hw = board_height * board_width
     for (x, y), rep in reply_features.items():
         if not (0 <= x < board_width and 0 <= y < board_height):

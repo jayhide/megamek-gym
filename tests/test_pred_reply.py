@@ -9,7 +9,12 @@ predictor the distance / LOS planes equal the oracle's; on moves-second
 rounds the block is the oracle's moves-second block), the online accuracy
 info fields, the oracle's ``encode_game`` path, the batched head against
 the per-row head, the valid-only auxiliary path, the trainer's info helper
-and checkpoint loading with the extra channels.
+and checkpoint loading with the extra channels.  ``predicted_reply_mode``
+(``TestModes``): the "expect" block is the weighted mixture of the argmax
+path's per-hex planes over the predictor's top-k (and the argmax block at
+top-k 1); the "conf" block is the argmax block plus the top-1 probability
+(1.0 on moves-second rounds); both keep the argmax hex as the diagnostic
+and encode / load with their own widths.
 """
 
 from __future__ import annotations
@@ -22,11 +27,12 @@ import torch
 
 from megamek_gym.agent import SpatialHierarchicalAgent, aux_enemy_loss, load_spatial_agent, spatial_agent_kwargs
 from megamek_gym.config import MegaMekConfig
-from megamek_gym.observation import (BOARD_CHANNELS, OBS_SIZE, PRED_REPLY_CHANNELS, REACH_CHANNELS,
-                                     REPLY_CHANNELS, board_channels_for_jump_mode,
-                                     pred_reply_channel_base, reach_channel_base)
+from megamek_gym.observation import (BOARD_CHANNELS, OBS_SIZE, PRED_REPLY_CHANNELS, PRED_REPLY_CONF_CHANNELS,
+                                     REACH_CHANNELS, REPLY_CHANNELS, board_channels_for_jump_mode,
+                                     pred_reply_block_channels, pred_reply_channel_base, reach_channel_base)
 from megamek_gym.sim.env import MegaMekSimEnv
-from megamek_gym.sim.pred_reply import ReplyPredictor, cheapest_moves_by_hex, compute_pred_replies, enemy_legal_moves
+from megamek_gym.sim.pred_reply import (MIN_WEIGHT, PredPlanes, ReplyPredictor, cheapest_moves_by_hex,
+                                        compute_pred_replies, enemy_legal_moves)
 from megamek_gym.sim.reach import compute_reach
 from megamek_gym.sim.reply import predict_replies
 from train_ppo import pred_hits_from_info
@@ -101,6 +107,19 @@ class TestConfig:
             MegaMekConfig(backend="sim", num_opponents=2, enemy_reach_channels=False,
                           opponent_unit=["Locust LCT-1V", "Locust LCT-1V"], predicted_reply_channels="x.pt")
 
+    def test_mode_and_top_k(self, tmp_path):
+        assert MegaMekConfig().predicted_reply_mode == "argmax"
+        assert MegaMekConfig().predicted_reply_top_k == 5
+        for mode in ("argmax", "expect", "conf"):
+            c = _cfg(pred="x.pt", predicted_reply_mode=mode, predicted_reply_top_k=3)
+            c.save(tmp_path / f"{mode}.yaml")
+            back = MegaMekConfig.load(tmp_path / f"{mode}.yaml")
+            assert back.predicted_reply_mode == mode and back.predicted_reply_top_k == 3
+        with pytest.raises(ValueError, match="predicted_reply_mode"):
+            _cfg(pred="x.pt", predicted_reply_mode="softmax")
+        with pytest.raises(ValueError, match="predicted_reply_top_k"):
+            _cfg(pred="x.pt", predicted_reply_mode="expect", predicted_reply_top_k=0)
+
 
 class TestLayout:
     def test_channel_counts(self):
@@ -116,6 +135,17 @@ class TestLayout:
         assert kw["cnn_channels"] == N_PRED
         assert kw["enemy_mask_channel"] == reach_channel_base("heuristic")  # reach block unchanged
         assert spatial_agent_kwargs({})["cnn_channels"] == BOARD_CHANNELS
+
+    def test_conf_layout(self):
+        assert pred_reply_block_channels() == PRED_REPLY_CHANNELS
+        assert pred_reply_block_channels(True) == PRED_REPLY_CHANNELS + PRED_REPLY_CONF_CHANNELS == 5
+        assert board_channels_for_jump_mode("heuristic", False, True, True, True) == N_PRED + 1
+        assert board_channels_for_jump_mode("heuristic", False, True, False, True) == BOARD_CHANNELS + REACH_CHANNELS
+        for mode, n in (("argmax", N_PRED), ("expect", N_PRED), ("conf", N_PRED + 1)):
+            kw = spatial_agent_kwargs(dataclasses.asdict(_cfg(pred="x.pt", predicted_reply_mode=mode)))
+            assert kw["cnn_channels"] == n and kw["enemy_mask_channel"] == reach_channel_base("heuristic")
+        # the mode is irrelevant without the predictor
+        assert spatial_agent_kwargs({"predicted_reply_mode": "conf"})["cnn_channels"] == BOARD_CHANNELS
 
 
 class TestPredictorChecks:
@@ -367,3 +397,159 @@ class TestTrainerHelper:
         np.testing.assert_array_equal(valid, [True, True, False])
         hit, valid = pred_hits_from_info({}, 2)
         assert not valid.any() and not hit.any()
+
+
+@pytest.fixture(scope="module")
+def expect_env(predictor_ckpt):
+    e = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, predicted_reply_mode="expect", predicted_reply_top_k=4))
+    yield e
+    e.close()
+
+
+@pytest.fixture(scope="module")
+def conf_env(predictor_ckpt):
+    e = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, predicted_reply_mode="conf"))
+    yield e
+    e.close()
+
+
+def _lockstep(envs, seed, rng, max_steps=40):
+    """Yield (obs per env, game) along one random trajectory played identically
+    in every env (same seed, same actions; the sim is deterministic given both)."""
+    obs = {k: e.reset(seed=seed)[0] for k, e in envs.items()}
+    ref = next(iter(envs.values()))
+    for _ in range(max_steps):
+        yield obs, ref._game
+        m = ref.action_masks()
+        a = np.array([rng.choice(np.flatnonzero(m["dest_mask"])), 0])
+        done = False
+        for k, e in envs.items():
+            obs[k], _, te, tr, _ = e.step(a)
+            done = done or te or tr
+        if done:
+            return
+
+
+class TestModes:
+    def test_obs_sizes(self, env, expect_env, conf_env):
+        H, W = env.board_height, env.board_width
+        assert expect_env.observation_space.shape[0] == env.observation_space.shape[0] == OBS_SIZE + N_PRED * H * W
+        assert conf_env.observation_space.shape[0] == OBS_SIZE + (N_PRED + 1) * H * W
+
+    def test_conf_block_is_argmax_block_plus_top1_probability(self, env, conf_env):
+        H, W = env.board_height, env.board_width
+        base = pred_reply_channel_base("heuristic", False, True)
+        rng = np.random.default_rng(11)
+        n_first = n_second = 0
+        for s in (70, 71, 72):
+            for obs, game in _lockstep({"a": env, "c": conf_env}, s, rng):
+                A = obs["a"][OBS_SIZE:].reshape(N_PRED, H, W)
+                C = obs["c"][OBS_SIZE:].reshape(N_PRED + 1, H, W)
+                np.testing.assert_array_equal(C[:base + 4], A)
+                reach = A[13] > 0
+                conf = C[base + 4]
+                assert np.all(conf[~reach] == 0.0)
+                if game.rl_moves_first and env._pred_hex_by_dest:
+                    n_first += 1
+                    assert conf_env._pred_hex_by_dest == env._pred_hex_by_dest
+                    keys = list(env._pred_hex_by_dest)
+                    cand = np.array([y * W + x for x, y in keys])
+                    hexes, probs = env._predictor.predict_dist(obs["a"], cand, 1)
+                    for (x, y), h, p in zip(keys, hexes[:, 0], probs[:, 0]):
+                        assert int(h) == env._pred_hex_by_dest[(x, y)]
+                        assert conf[y, x] == pytest.approx(float(p), rel=1e-5)
+                        assert 0.0 < conf[y, x] <= 1.0
+                elif reach.any():
+                    n_second += 1
+                    assert conf_env._pred_hex_by_dest == {}
+                    assert np.all(conf[reach] == 1.0)
+        assert n_first >= 10 and n_second >= 5
+
+    def test_expect_block_is_weighted_mixture_of_per_hex_planes(self, env, expect_env, monkeypatch):
+        """The "expect" planes equal the mixture, over the predictor's top-k
+        hexes (weights < MIN_WEIGHT dropped, renormalised), of the planes the
+        argmax path computes for each of those hexes."""
+        H, W = env.board_height, env.board_width
+        base = pred_reply_channel_base("heuristic", False, True)
+        rng = np.random.default_rng(12)
+        n_first = n_second = n_multi = 0
+        for s in (80, 81, 82):
+            for obs, game in _lockstep({"a": env, "e": expect_env}, s, rng):
+                A = obs["a"][OBS_SIZE:].reshape(N_PRED, H, W)
+                E = obs["e"][OBS_SIZE:].reshape(N_PRED, H, W)
+                np.testing.assert_array_equal(E[:base], A[:base])  # prefix unchanged
+                reach = A[13] > 0
+                assert np.all(E[base:][:, ~reach] == 0.0)
+                if not (game.rl_moves_first and env._pred_hex_by_dest):
+                    if reach.any():
+                        n_second += 1
+                        np.testing.assert_array_equal(E, A)  # known hex: the same block
+                    continue
+                n_first += 1
+                assert expect_env._pred_hex_by_dest == env._pred_hex_by_dest
+                legal = game._cached_rl_moves
+                keys = list(env._pred_hex_by_dest)
+                cand = np.array([y * W + x for x, y in keys])
+                hexes, probs = env._predictor.predict_dist(obs["a"], cand, expect_env._pred_top_k)
+                assert hexes.shape == probs.shape == (len(keys), expect_env._pred_top_k)
+                assert np.all(np.diff(probs, axis=1) <= 1e-7) and np.all(probs.sum(1) <= 1 + 1e-5)
+                per_col = []
+                for j in range(hexes.shape[1]):
+                    col = {k: int(h) for k, h in zip(keys, hexes[:, j])}
+                    monkeypatch.setattr(env._predictor, "predict",
+                                        lambda o, c, col=col: np.array([col[divmod(int(i), W)[::-1]] for i in c]))
+                    feats, _ = compute_pred_replies(game, legal, env._predictor, obs["a"], mode="argmax")
+                    per_col.append(feats)
+                monkeypatch.undo()
+                for r, (x, y) in enumerate(keys):
+                    planes, weights = [], []
+                    for j in range(hexes.shape[1]):
+                        if planes and probs[r, j] < MIN_WEIGHT:
+                            break
+                        planes.append(per_col[j][(x, y)].channels())
+                        weights.append(probs[r, j])
+                    n_multi += len(planes) > 1
+                    w = np.asarray(weights) / sum(weights)
+                    expected = np.asarray(planes).T @ w
+                    np.testing.assert_allclose(E[base:base + 4, y, x], expected, rtol=1e-5, atol=1e-7)
+        assert n_first >= 10 and n_second >= 5 and n_multi >= 20
+
+    def test_expect_top_k_one_is_argmax(self, env):
+        obs, _ = env.reset(seed=90)
+        for s in range(91, 110):
+            if env._game.rl_moves_first and env._pred_hex_by_dest:
+                break
+            obs, _ = env.reset(seed=s)
+        game = env._game
+        legal = game._cached_rl_moves
+        a, pa = compute_pred_replies(game, legal, env._predictor, obs, mode="argmax")
+        e, pe = compute_pred_replies(game, legal, env._predictor, obs, mode="expect", top_k=1)
+        c, pc = compute_pred_replies(game, legal, env._predictor, obs, mode="conf")
+        assert pa == pe == pc and set(a) == set(e) == set(c)
+        for k in a:
+            assert isinstance(e[k], PredPlanes) and e[k].predicted
+            np.testing.assert_allclose(e[k].channels(), a[k].channels(), rtol=1e-6)
+            assert c[k].channels()[:4] == a[k].channels() and 0 < c[k].channels()[4] <= 1
+        with pytest.raises(ValueError, match="predicted_reply_mode"):
+            compute_pred_replies(game, legal, env._predictor, obs, mode="softmax")
+
+    def test_encode_game_matches_env_obs(self, expect_env, conf_env):
+        for e, seed in ((expect_env, 13), (conf_env, 14)):
+            obs, _ = e.reset(seed=seed)
+            enc = e.encode_game(e._game, e._last_raw_obs)
+            np.testing.assert_array_equal(enc.obs, obs)
+
+    def test_conf_agent_builds_from_checkpoint_config(self, conf_env, tmp_path):
+        cfg = _cfg(pred=conf_env._pred_reply_path, predicted_reply_mode="conf")
+        path = tmp_path / "policy.pt"
+        _save_agent(path, cfg)
+        loaded, ckpt, _ = load_spatial_agent(path, board_h=17, board_w=16, device=torch.device("cpu"))
+        assert loaded.cnn_channels == N_PRED + 1
+        obs, _ = conf_env.reset(seed=15)
+        m = conf_env.action_masks()
+        with torch.no_grad():
+            act = loaded.greedy_action(torch.as_tensor(obs[None], dtype=torch.float32),
+                                       torch.as_tensor(m["dest_mask"][None]),
+                                       torch.as_tensor(m["facing_mask"][None]))
+        assert act.shape == (1, 2) and m["dest_mask"][int(act[0, 0])]
+        assert MegaMekConfig(**ckpt["config"]).predicted_reply_mode == "conf"

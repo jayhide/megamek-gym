@@ -150,7 +150,7 @@ def _run_entry(run_dir, record, now):
         "duration": duration,
         "error": _text(record.get("error")),
         "heartbeat_age": run_records.heartbeat_age_seconds(record, now=now),
-        "stalled": status == "running" and run_records.is_stalled(record),
+        "stalled": status == "running" and run_records.is_stalled(record, now=now),
         "evals": sorted(clean(x.name) for x in (run_dir / run_records.EVALS_DIRNAME).glob("eval_*.json")),
         "oracle": sorted(clean(x.name) for x in (run_dir / run_records.ORACLE_DIRNAME).glob("*.json")),
     }
