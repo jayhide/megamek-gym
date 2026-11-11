@@ -1,7 +1,7 @@
 # Distribution-carrying predicted-reply planes on Preta vs Hunchback (Woodland)
 
 Date: 2026-11-11 · Status: in-progress
-Git: megamek-gym `<pending>`, megamek `840699c` (no Java changes)
+Git: megamek-gym `d5d7ce2`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -98,7 +98,15 @@ the argmax arm (50.0 ± 1.2, per-eval range 48.3–51.5) and the ceiling (56.1 �
 
 ## Runs
 
-<!-- dated progress lines (box clock, UTC) -->
+Launched 2026-11-11 18:04 UTC on the box as inbox file `80-pred-dist.yaml` (8 lanes):
+the three `expect` runs started at once (`cnn-preta-hb-predexp__950{1,2,3}`, 18:04:30–36 UTC),
+the three `conf` runs behind them; two lanes free for the chained evals. Expected ~10 h for the
+`expect` arm (~1.45× the argmax arm's 7 h 00 at 6 lanes), ~7 h for the `conf` arm, plus ~1 h of evals.
+Local smoke beforehand: 4-env runs of both modes through `train_queue.py` (4 updates each,
+`charts/pred_reply_acc` 0.41–0.56 under a near-random policy, as the argmax arm's smoke).
+
+Progress log (box clock, UTC):
+
 
 ## Results
 
