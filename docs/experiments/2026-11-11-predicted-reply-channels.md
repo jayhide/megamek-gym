@@ -139,6 +139,8 @@ Progress log (box clock, UTC):
   is above every reach-on eval (reach-on 42.7 ± 1.2, best seed ≈ 44) and above the old reply-on
   ceiling's half-gain mark (42.7 + 6.05 = 48.8). The sixth eval (9502 seed 2) started 12:49; the
   reply arm is at 95 % (ETA ~13:22 UTC), its evals ~2 h after that.
+- 13:10 — `eval:` sixth pred eval recorded (9502 seed 2: 50.9 %, 20 min once the evals had the box
+  to themselves). Pred arm complete: 50.0 ± 1.2 over 6 evals (range 48.3–51.5).
 
 <!-- final table from
      poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
