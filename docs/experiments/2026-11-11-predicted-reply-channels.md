@@ -121,6 +121,14 @@ two lanes free for the chained evals. Expected ~8–9 h for the reply arm (the
 
 Progress log (box clock, UTC):
 
+- 03:41 — all 6 lanes running (first update), no flags (RAM 22/125 GB, load 73/32).
+- 04:11 — all 6 lanes at 6–8% (update 37–48/616), no flags (RAM 23/125 GB, load 46/32). SPS: pred
+  115–117 (ETA ~10:15 UTC; 0.73× the reach-on runs' 159–160 at the same lane load, i.e. ~1.37× step
+  cost), reach + reply 90–92 (ETA ~12:10 UTC). `charts/pred_reply_acc` 0.46–0.47 at the first
+  update → 0.62–0.64 at update ~48 on all three pred seeds (the aux policy's own accuracy was 0.74):
+  the frozen predictor is already right on ~⅔ of the chosen destinations and climbing as the policy
+  leaves random play. Entropy 2.9–3.1, EV 0.42–0.44 — in the reach-on band at this point.
+
 <!-- final table from
      poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
 
