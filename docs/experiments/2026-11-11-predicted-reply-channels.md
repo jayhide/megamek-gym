@@ -134,6 +134,11 @@ Progress log (box clock, UTC):
   ~70 % of chosen destinations at the end of training. Cumulative training win rate 31.9–32.4 %
   (reach-on runs were ~32–33 % at this point); entropy 1.87–1.96, EV 0.58–0.59. Host tick: no flags
   (RAM 10/125 GB, load 100/32 with 3 trainers + 5 evals), reply arm at 79 % (ETA ~12:25 UTC).
+- 12:49 — `eval:` five of the six pred evals recorded (1,000 greedy games each, 2 h 12 per eval
+  with the box fully loaded): 9501 50.5 / 48.8 %, 9502 51.5 %, 9503 48.3 / 50.3 % — every pred eval
+  is above every reach-on eval (reach-on 42.7 ± 1.2, best seed ≈ 44) and above the old reply-on
+  ceiling's half-gain mark (42.7 + 6.05 = 48.8). The sixth eval (9502 seed 2) started 12:49; the
+  reply arm is at 95 % (ETA ~13:22 UTC), its evals ~2 h after that.
 
 <!-- final table from
      poetry run python experiments.py md 'runs/cnn-preta-hb-pred*' 'runs/cnn-preta-hb-reachreply*' --eval -->
