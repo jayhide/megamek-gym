@@ -223,7 +223,7 @@ Every string in an event line (run and lane names, filenames, error text, the al
 
 A prompt that has worked:
 
-> Arm a Monitor on `poetry run python box_watch.py` (30-minute timeout, re-arm on expiry) for the <name> experiment on the box, and run `poetry run python box_status.py --brief` on a `/loop 4h` for host health. For every `finished:` / `crashed:` line, append a dated line to the Runs section of docs/experiments/<entry>.md. Act on `stalled:`, `sync:`, `ALERT:` lines and on any FLAGS from box_status.py per the runbook tables in docs/remote-compute.md and tell me. When the `inbox:` line says the queue file moved to done/ (or failed/), fill in the Runs/Results tables, send a notification and stop. Do not queue anything new.
+> Run `poetry run python box_watch.py --until-event` in a background shell (re-arm after each event) for the <name> experiment on the box, and run `poetry run python box_status.py --brief` on a `/loop 4h` for host health. For every `finished:` / `crashed:` line, append a dated line to the Runs section of docs/experiments/<entry>.md. Act on `stalled:`, `sync:`, `ALERT:` lines and on any FLAGS from box_status.py per the runbook tables in docs/remote-compute.md and tell me. When the `inbox:` line says the queue file moved to done/ (or failed/), fill in the Runs/Results tables, send a notification and stop. Do not queue anything new.
 
 Only the `finished:` lines go into the experiment entry. Flag text and the `remote (<hostname>)` marker in the status table are for the conversation, not for committed docs (the box's identity stays in `docs/private/`).
 
