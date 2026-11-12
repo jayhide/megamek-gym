@@ -1,6 +1,6 @@
 # Distribution-carrying predicted-reply planes on Preta vs Hunchback (Woodland)
 
-Date: 2026-11-11 · Status: in-progress
+Date: 2026-11-11 → 11-12 · Status: done — **rejected: neither form of the predictor's uncertainty beats the argmax planes (expect 50.4 ± 2.3, conf 49.4 ± 1.4 vs argmax 50.0 ± 1.2)**
 Git: megamek-gym `d5d7ce2`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
@@ -152,9 +152,90 @@ SPS (7 h 00) under the same load, the reach-on runs 159–160.
   9502 52.9 % — mean 51.9, every one above the argmax arm's mean (50.0) and above four of its six
   evals; losses 7.0–7.8 % against the argmax arm's 8.5 % (draws 39.5–41.3 %, 33.0 rounds). On the bar's
   edge (≥ 52.0); the remaining three `expect` evals (at episode ~150 at 04:07) decide it, ~05:15 UTC.
+- 04:59–05:01 — `eval:` the last four evals recorded (1 h 13 – 1 h 21 with four lanes): `expect` 9502
+  seed 2 46.3 %, 9503 49.1 / 51.0 %; `conf` 9502 seed 2 50.0 %. Both arms complete: `expect` 50.4 ± 2.3,
+  `conf` 49.4 ± 1.4. Queue wall 10 h 57 (18:04 → 05:01 UTC). No host flags at any tick.
 
 ## Results
 
+Greedy evaluation, `latest.pt` (update 616), `eval.py --deterministic --num-episodes 1000`,
+seeds 1 and 2 per run (six evals per arm; the baseline arms re-counted from the same kind of records):
+
+| Arm | Channels | Win % (mean ± sd) | Per run (seed 1 / seed 2) | Draw % | Loss % | Rounds | Δ vs argmax |
+|---|---|---|---|---|---|---|---|
+| reach on (2026-11-10) | 36 | 42.7 ± 1.4 | 42.2 / 44.5 · 40.7 / 42.0 · 43.9 / 42.8 | 48.5 | 8.8 | 33.7 | −7.3 |
+| **argmax** (2026-11-11, reach + predicted reply) | 40 | **50.0 ± 1.2** | 50.5 / 48.8 · 51.5 / 50.9 · 50.3 / 48.3 | 41.5 | 8.4 | 33.1 | 0 |
+| **expect** (planes' expectation over top-5) | 40 | **50.4 ± 2.3** | 51.7 / 51.2 · 52.9 / 46.3 · 49.1 / 51.0 | 41.9 | 7.8 | 33.2 | +0.4 |
+| **conf** (argmax planes + top-1 probability) | 41 | **49.4 ± 1.4** | 49.6 / 48.0 · 47.7 / 50.0 · 51.6 / 49.3 | 41.9 | 8.8 | 33.2 | −0.6 |
+| reach + oracle reply (ceiling, 2026-11-11) | 40 | 56.1 ± 1.2 | 55.0 / 54.7 · 55.7 / 57.9 · 56.8 / 56.3 | 37.0 | 7.0 | 32.6 | +6.1 |
+
+**1. `expect` vs argmax — null.** 50.4 ± 2.3 vs 50.0 ± 1.2: +0.4, well inside one SE of the
+difference (~1.0). The bar (mean ≥ 52.0, every eval above 50.0) fails on both counts: two of the six
+evals are below 50.0 (46.3, 49.1). The arm's spread is the widest of the five (sd 2.3): the 9502
+checkpoint scores 52.9 on eval seed 1 and 46.3 on seed 2, a 6.6-point gap between two 1,000-game
+greedy evals of the same policy where every other checkpoint in the table sits within 2.6 — that
+checkpoint's greedy play is unusually sensitive to the deployment / dice stream, not a property of
+the arm (its sibling seeds are 51.2–51.7 and 49.1–51.0). Losses are the only margin that moves
+(7.8 % vs 8.4 %, ~6 games per 1,000, ~1.3 SE): if the hedged planes do anything, it is to avoid a few
+exchanges the asserted planes walk into, and it is too small to count.
+
+**2. `conf` vs argmax — null.** 49.4 ± 1.4 vs 50.0 ± 1.2: −0.6, with the argmax arm's W/L/D to the
+decimal (draws 41.9 vs 41.5, losses 8.8 vs 8.4). A scalar confidence next to the asserted planes
+changes nothing: the policy either cannot use it to discount the planes or has nothing to gain by
+doing so.
+
+**3. `charts/pred_reply_acc`** ends at 0.69–0.71 in both arms, the argmax arm's 0.70–0.71 — the same
+predictor sees the same state distribution; the arms differ only in what the block carries.
+
+**4. W/L/D signature.** Draws 41.5 / 41.9 / 41.9 and rounds 33.1 / 33.2 / 33.2 across argmax /
+expect / conf: all three sit at the same point between reach-on (48.5) and the ceiling (37.0). Carrying
+the distribution did not move the policy toward the oracle's draw conversion at all.
+
+**Cost.** `expect` ran 110–111 SPS against 118–119 for argmax (7 h 30 vs 7 h 00): ~1.07× per step as
+deployed, far below the 1.45× measured under a random policy, because the 1 % floor drops most of the
+alternative hexes once the predictor is confident on the trained policy's states (top-1 mass 0.73 at
+chosen destinations). `conf` ran at the argmax arm's cost (116–117 SPS).
+
 ## Conclusion
 
+**Carrying the predictor's uncertainty into the predicted-reply block does not recover any of the
+remaining gap to the oracle: the planes' expectation over the top-5 hexes scores 50.4 ± 2.3 and the
+argmax planes plus a confidence plane 49.4 ± 1.4, against 50.0 ± 1.2 for the argmax planes and
+56.1 ± 1.2 for the oracle on the same layout.** Both pre-registered bars fail; `predicted_reply_mode`
+stays available as an ablation switch and `argmax` remains the recipe's form.
+
+This rejects the previous entry's reading of its own 46 % shortfall — that the planes are
+"confidently wrong" on the ~30 % of decisions where the predicted hex is wrong and that hedging them
+would help. Two forms of hedging, one that replaces the asserted planes by their expectation and one
+that lets the policy do the discounting, both land on the argmax arm's number with the argmax arm's
+W/L/D signature. So the loss on the mispredicted decisions is not of the kind an expectation fixes:
+either the predictor's alternatives are no better than its top guess on exactly those decisions (its
+errors are concentrated where the enemy's choice is genuinely close and the planes at the runner-up
+hexes say the same thing), or the oracle's remaining edge is not in the hex at all. The second reading
+has a concrete candidate: the oracle takes the enemy's *facing and movement state* from Princess's
+actual path, while the predicted-reply block guesses both (facing toward the candidate, cheapest
+move), and both feed the two exchange planes directly through the to-hit and arc computations. That
+guess is shared by every predicted-reply form and is the one part of the derivation this experiment
+did not touch.
+
+The same conclusion sets the order of the follow-ups. Before investing in predictor accuracy (a
+self-consistent or jointly trained head, the previous entry's next step), measure how much of the
+ceiling survives the ghost guess: an oracle arm whose planes are computed at Princess's actual hex but
+with the ghosted facing / movement state. If that arm drops from 56.1 toward 50, the gap is the
+facing / movement guess and the predictor should predict those too (or the block should carry an
+expectation over facings); if it stays at 56.1, the gap is the 30 % of wrong hexes after all, in a way
+only a better predictor fixes.
+
 ## Next steps
+
+1. **Oracle hex, ghosted facing / movement.** A `princess_reply_channels` variant that takes the hex
+   from Princess's reply but the facing and movement state from the predicted-reply block's ghost
+   rule. Same recipe; isolates how much of the +6.1 ceiling margin is the hex and how much the
+   exchange planes' facing / movement input. Cheap (the oracle path exists), decides between the
+   two readings above.
+2. **Self-consistent / joint predictor** (previous entry's step 2), only if (1) says the hex is what
+   matters; then also predict the enemy's facing (a second head over 6 classes) so the ghost's
+   facing comes from the data too.
+3. **`predicted_reply_mode` stays `argmax`**; `expect` and `conf` are ablation switches.
+4. **Privileged critic**, then **firing control** (the backlog order) — both from the reach +
+   predicted-reply recipe at 50.0.
