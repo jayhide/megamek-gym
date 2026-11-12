@@ -142,6 +142,12 @@ Progress log (box clock, UTC):
 Train win % is the cumulative training win rate (stochastic policy); accuracy / entropy / EV are
 means over the last 20 updates. SPS at 6 training lanes of 8 on the box; the argmax arm ran 118–119
 SPS (7 h 00) under the same load, the reach-on runs 159–160.
+- 03:40–03:48 — `eval:` five of the six `conf` evals recorded (1,000 greedy games each, 2 h 30 – 2 h 35
+  with eight evals sharing the box): 9501 49.6 / 48.0 %, 9502 47.7 %, 9503 51.6 / 49.3 % — mean 49.2 ± 1.6,
+  inside the argmax arm's 48.3–51.5 band and below its 50.0 mean; the `conf` arm is a null against the
+  bar (≥ 52.0, every eval above 50.0). W/L/D 49.2 / 9.0 / 41.7 and 33.1 rounds: the argmax arm's
+  signature (50.0 / 8.5 / 41.5, 33.1). The sixth `conf` eval and the six `expect` evals are running
+  (the `expect` evals were at episode ~730 at 03:37).
 
 ## Results
 
