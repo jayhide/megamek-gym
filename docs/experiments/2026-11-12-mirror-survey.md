@@ -92,6 +92,9 @@ Progress log (box clock, UTC):
   file, `91-mirror-survey-evals.yaml`, with the 16 evals as explicit-checkpoint `kind: eval` entries
   on the `_0522xx` run dirs; the daemon runs it as soon as the survey file drains. The 22 runs that
   never started before the reboot are unaffected.
+- 18:27 — `finished:` `cnn-mir-locust-desert-reach` (13 h 05, SPS 63; training win 60.0 %, rolling
+  82 %); its chained evals failed as predicted (recovered by `91-mirror-survey-evals.yaml`).
+  `mir-jenner-downtown` took the lane.
 
 ## Results
 
