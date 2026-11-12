@@ -95,6 +95,8 @@ Progress log (box clock, UTC):
 - 18:27 — `finished:` `cnn-mir-locust-desert-reach` (13 h 05, SPS 63; training win 60.0 %, rolling
   82 %); its chained evals failed as predicted (recovered by `91-mirror-survey-evals.yaml`).
   `mir-jenner-downtown` took the lane.
+- 18:56 — `finished:` `cnn-mir-jenner-desert-reach` (13 h 33, SPS 61; training win 51.9 %, rolling
+  64 %); chained evals failed as predicted (recovery file). `mir-preta-grass` took the lane.
 
 ## Results
 
