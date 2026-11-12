@@ -97,6 +97,8 @@ Progress log (box clock, UTC):
   `mir-jenner-downtown` took the lane.
 - 18:56 — `finished:` `cnn-mir-jenner-desert-reach` (13 h 33, SPS 61; training win 51.9 %, rolling
   64 %); chained evals failed as predicted (recovery file). `mir-preta-grass` took the lane.
+- 19:39 — `finished:` `cnn-mir-locust-bf2-reach` (14 h 17, SPS 58; training win 61.2 %, rolling
+  72 %); chained evals failed as predicted (recovery file). `mir-preta-woodland` took the lane.
 
 ## Results
 
