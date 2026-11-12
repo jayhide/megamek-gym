@@ -1,0 +1,104 @@
+# Recovery evals for the eight mirror-survey runs relaunched after the
+# 2026-11-12 reboot (docs/experiments/2026-11-12-mirror-survey.md): their
+# chained evals resolved the dead pre-reboot run dir and failed (runner bug,
+# fixed in train_queue.find_run_dir_by_record; the running daemon predates
+# the fix). Same evals as configs/queue_mirror_survey.yaml, with explicit
+# checkpoints on the retried run dirs. Dropped as 91-mirror-survey-evals.yaml:
+# the daemon runs it once 90-mirror-survey.yaml drains.
+runs:
+- name: eval-mir-jenner-desert-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-desert-reach__9401__20261112_052229/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Jenner JR7-D on 16x17 Desert Mountain 2, reach on, final
+- name: eval-mir-jenner-desert-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-desert-reach__9401__20261112_052229/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Jenner JR7-D on 16x17 Desert Mountain 2, reach on, final
+- name: eval-mir-jenner-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Jenner JR7-D on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-jenner-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Jenner JR7-D on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-jenner-woodland-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-woodland-reach__9401__20261112_052226/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Jenner JR7-D on 16x17 Woodland, reach on, final
+- name: eval-mir-jenner-woodland-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-woodland-reach__9401__20261112_052226/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Jenner JR7-D on 16x17 Woodland, reach on, final
+- name: eval-mir-locust-bf2-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-bf2-reach__9401__20261112_052216/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Locust LCT-1V on 16x17 BattleForce 2, reach on, final
+- name: eval-mir-locust-bf2-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-bf2-reach__9401__20261112_052216/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Locust LCT-1V on 16x17 BattleForce 2, reach on, final
+- name: eval-mir-locust-desert-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Locust LCT-1V on 16x17 Desert Mountain 2, reach on, final
+- name: eval-mir-locust-desert-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Locust LCT-1V on 16x17 Desert Mountain 2, reach on, final
+- name: eval-mir-locust-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Locust LCT-1V on 16x17 City (Downtown), reach on, final
+- name: eval-mir-locust-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Locust LCT-1V on 16x17 City (Downtown), reach on, final
+- name: eval-mir-locust-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Locust LCT-1V on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-locust-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Locust LCT-1V on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-locust-woodland-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-woodland-reach__9401__20261112_052210/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Locust LCT-1V on 16x17 Woodland, reach on, final
+- name: eval-mir-locust-woodland-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-woodland-reach__9401__20261112_052210/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Locust LCT-1V on 16x17 Woodland, reach on, final
