@@ -124,6 +124,24 @@ Progress log (box clock, UTC):
 - 01:09–01:11 — `finished:` all three `conf` runs completed (7 h 04 – 7 h 06, SPS 116–117; cumulative
   training win rate 31.9–32.3 % — the argmax arm's 31.9–32.4 %); four of their six chained greedy
   evals started at once, the other two wait for a lane. `expect` runs at 95 % (ETA ~01:30 UTC).
+- 01:31–01:35 — `finished:` all three `expect` runs completed (7 h 27 – 7 h 31, SPS 110–111: 1.07× the
+  argmax arm's wall, not the 1.45× planned; cumulative training win rate 32.1–32.9 %). Final
+  `pred_reply_acc` (last 20 updates) 0.69–0.71 in both arms — the argmax arm's 0.70–0.71, as expected
+  (3). All twelve chained greedy evals are queued; eight lanes run them (~2 h each with the box full,
+  as on 2026-11-11), the last four start as lanes free.
+
+| Run | Seed | Updates | Games | Train win % | Wall | SPS | Final pred_reply_acc | Final entropy | Final EV |
+|---|---|---|---|---|---|---|---|---|---|
+| cnn-preta-hb-predexp__9501 | 9501 | 616 | 90,986 | 32.9 | 7 h 30 | 110 | 0.71 | 1.81 | 0.60 |
+| cnn-preta-hb-predexp__9502 | 9502 | 616 | 90,951 | 32.4 | 7 h 28 | 111 | 0.70 | 1.83 | 0.57 |
+| cnn-preta-hb-predexp__9503 | 9503 | 616 | 90,876 | 32.1 | 7 h 31 | 110 | 0.69 | 1.89 | 0.58 |
+| cnn-preta-hb-predconf__9501 | 9501 | 616 | 91,056 | 32.3 | 7 h 04 | 117 | 0.69 | 1.93 | 0.58 |
+| cnn-preta-hb-predconf__9502 | 9502 | 616 | 90,995 | 31.9 | 7 h 07 | 116 | 0.71 | 1.98 | 0.57 |
+| cnn-preta-hb-predconf__9503 | 9503 | 616 | 91,438 | 32.2 | 7 h 07 | 117 | 0.70 | 1.92 | 0.58 |
+
+Train win % is the cumulative training win rate (stochastic policy); accuracy / entropy / EV are
+means over the last 20 updates. SPS at 6 training lanes of 8 on the box; the argmax arm ran 118–119
+SPS (7 h 00) under the same load, the reach-on runs 159–160.
 
 ## Results
 
