@@ -232,7 +232,7 @@ What each `box_status.py` flag means and what to do:
 | Flag | Meaning | Action |
 |---|---|---|
 | `RAID degraded` / `runs/BOX_ALERT.txt` | a mirror member failed (mdadm hook) | tell the user immediately; let the queue finish; the disk swap is a Hetzner support ticket |
-| `reboot required` | a kernel/libc security update is staged (unattended upgrades never reboot) | between experiments: `experiments.py stop <queue> --drain`, wait for `Lanes: idle`, `ssh box-admin sudo reboot`; the container and any `active/` queue resume on their own |
+| `reboot required` | a kernel/libc security update is staged (unattended upgrades never reboot) | between experiments: `experiments.py stop <queue> --drain`, wait for `Lanes: idle`, `ssh box-admin sudo reboot`; a container that was *running* at reboot comes back on its own and resumes any `active/` queue. If it was stopped by hand first (`docker compose stop queue`, the right move when a queue has just started and draining would take hours), it stays stopped after the reboot: `ssh box 'cd megamek-gym && docker compose up -d'` and it resumes the `active/` file from the lanes' `latest.pt` (2026-11-12) |
 | `container not running` | the daemon container exited | `ssh box 'cd megamek-gym && docker compose logs --tail 50 && docker compose up -d'`; the inbox resumes the active queue from `latest.pt` |
 | `pull failed` / `box unreachable` | ssh or rsync failed | retry once; if it persists check the workstation's network, then Hetzner Robot's server status; the box keeps training without us |
 | `root filesystem N% full` | `runs/` grew (checkpoints) | `MEGAMEK_KEEP_CHECKPOINTS` is 5 in compose; remove finished runs' `step_*.pt` on the box after they are synced |

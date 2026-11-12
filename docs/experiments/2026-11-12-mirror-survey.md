@@ -71,8 +71,12 @@ Launched 2026-11-12 05:16 UTC on the box as inbox file `90-mirror-survey.yaml` (
 Progress log (box clock, UTC):
 
 - 05:16 — host flag `reboot required` appeared with the first lane (a staged kernel / libc security
-  update; unattended upgrades never reboot). Left for the user to decide: reboot now (the active queue
-  resumes from `latest.pt`, losing at most 25 updates per lane) or after the survey.
+  update; unattended upgrades never reboot). Rebooted at once (the user ran the two commands: the
+  lanes were ~4 min in, nothing checkpointed).
+- 05:22 — box back, flag cleared; the daemon container had to be started by hand (`docker compose
+  up -d`: an explicitly stopped container does not restart after a reboot) and resumed
+  `90-mirror-survey.yaml` from `active/`, relaunching the eight Locust / Jenner lanes from scratch
+  (05:22:16–20 UTC). Net cost of the reboot: ~6 min.
 
 ## Results
 
