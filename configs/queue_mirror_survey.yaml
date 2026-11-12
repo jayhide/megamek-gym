@@ -1,0 +1,225 @@
+# Mirror-matchup survey: every sim unit against itself on every supported board
+# (docs/experiments/2026-11-12-mirror-survey.md).
+#
+# The reach-on recipe (configs/reach_mirwood_on_s1.yaml: 38 envs x 128 steps,
+# 3M steps, gamma 0.9, vf_coef 0.25, ent_coef 0.05, expected-damage reward,
+# 40-round cap, N/S zones with randomized deployment, enemy_reach_channels on)
+# with only the unit pair and the board changed: 6 units x 5 boards, seed
+# 9401, one run each (configs/mirror_survey/<unit>_<board>.yaml). Every run
+# gets 2 x 1,000 deterministic greedy episodes (seeds 1 and 2). Ordered
+# longest first: the Locust / Jenner move sets cost ~3.5x the Trebuchet's per
+# step (~15 h a run at 8 lanes vs ~5-6 h), Grasslands (32x17, 2x the
+# observation) first within each unit.
+#
+# Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- name: mir-locust-grass
+  config: configs/mirror_survey/locust_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Locust LCT-1V on 32x17 Grasslands C BattleMat, reach on, final
+- name: mir-locust-woodland
+  config: configs/mirror_survey/locust_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Locust LCT-1V on 16x17 Woodland, reach on, final
+- name: mir-locust-desert
+  config: configs/mirror_survey/locust_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Locust LCT-1V on 16x17 Desert Mountain 2, reach on, final
+- name: mir-locust-bf2
+  config: configs/mirror_survey/locust_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Locust LCT-1V on 16x17 BattleForce 2, reach on, final
+- name: mir-locust-downtown
+  config: configs/mirror_survey/locust_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Locust LCT-1V on 16x17 City (Downtown), reach on, final
+- name: mir-jenner-grass
+  config: configs/mirror_survey/jenner_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Jenner JR7-D on 32x17 Grasslands C BattleMat, reach on, final
+- name: mir-jenner-woodland
+  config: configs/mirror_survey/jenner_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Jenner JR7-D on 16x17 Woodland, reach on, final
+- name: mir-jenner-desert
+  config: configs/mirror_survey/jenner_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Jenner JR7-D on 16x17 Desert Mountain 2, reach on, final
+- name: mir-jenner-bf2
+  config: configs/mirror_survey/jenner_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Jenner JR7-D on 16x17 BattleForce 2, reach on, final
+- name: mir-jenner-downtown
+  config: configs/mirror_survey/jenner_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Jenner JR7-D on 16x17 City (Downtown), reach on, final
+- name: mir-preta-grass
+  config: configs/mirror_survey/preta_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on 32x17 Grasslands C BattleMat, reach on, final
+- name: mir-preta-woodland
+  config: configs/mirror_survey/preta_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on 16x17 Woodland, reach on, final
+- name: mir-preta-desert
+  config: configs/mirror_survey/preta_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on 16x17 Desert Mountain 2, reach on, final
+- name: mir-preta-bf2
+  config: configs/mirror_survey/preta_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on 16x17 BattleForce 2, reach on, final
+- name: mir-preta-downtown
+  config: configs/mirror_survey/preta_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on 16x17 City (Downtown), reach on, final
+- name: mir-treb-grass
+  config: configs/mirror_survey/treb_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Trebuchet TBT-5S on 32x17 Grasslands C BattleMat, reach on, final
+- name: mir-treb-woodland
+  config: configs/mirror_survey/treb_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Trebuchet TBT-5S on 16x17 Woodland, reach on, final
+- name: mir-treb-desert
+  config: configs/mirror_survey/treb_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Trebuchet TBT-5S on 16x17 Desert Mountain 2, reach on, final
+- name: mir-treb-bf2
+  config: configs/mirror_survey/treb_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Trebuchet TBT-5S on 16x17 BattleForce 2, reach on, final
+- name: mir-treb-downtown
+  config: configs/mirror_survey/treb_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Trebuchet TBT-5S on 16x17 City (Downtown), reach on, final
+- name: mir-hbk-grass
+  config: configs/mirror_survey/hbk_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Hunchback HBK-4G on 32x17 Grasslands C BattleMat, reach on, final
+- name: mir-hbk-woodland
+  config: configs/mirror_survey/hbk_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Hunchback HBK-4G on 16x17 Woodland, reach on, final
+- name: mir-hbk-desert
+  config: configs/mirror_survey/hbk_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Hunchback HBK-4G on 16x17 Desert Mountain 2, reach on, final
+- name: mir-hbk-bf2
+  config: configs/mirror_survey/hbk_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Hunchback HBK-4G on 16x17 BattleForce 2, reach on, final
+- name: mir-hbk-downtown
+  config: configs/mirror_survey/hbk_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Hunchback HBK-4G on 16x17 City (Downtown), reach on, final
+- name: mir-urbie-grass
+  config: configs/mirror_survey/urbie_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, UrbanMech UM-R60 on 32x17 Grasslands C BattleMat, reach on, final
+- name: mir-urbie-woodland
+  config: configs/mirror_survey/urbie_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, UrbanMech UM-R60 on 16x17 Woodland, reach on, final
+- name: mir-urbie-desert
+  config: configs/mirror_survey/urbie_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, UrbanMech UM-R60 on 16x17 Desert Mountain 2, reach on, final
+- name: mir-urbie-bf2
+  config: configs/mirror_survey/urbie_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, UrbanMech UM-R60 on 16x17 BattleForce 2, reach on, final
+- name: mir-urbie-downtown
+  config: configs/mirror_survey/urbie_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, UrbanMech UM-R60 on 16x17 City (Downtown), reach on, final

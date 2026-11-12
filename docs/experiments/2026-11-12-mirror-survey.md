@@ -1,0 +1,73 @@
+# Mirror-matchup survey: six units × five boards on the reach-on recipe
+
+Date: 2026-11-12 · Status: in-progress
+Git: megamek-gym `<pending>`, megamek `840699c` (no Java changes)
+
+## Hypothesis
+
+A survey, not a test of one idea. Every published mirror number so far is the Trebuchet: Woodland
+78.8 ± 1.9 off / 81.2 ± 1.9 reach-on ([2026-10-07](2026-10-07-woodland-baseline-preta-testbed.md),
+[2026-11-10](2026-11-10-enemy-reach-channels.md)) and the desert line (~67–74 greedy across the
+September sweeps, reach off). The other five sim units and three of the five supported boards have
+never been trained on with the current recipe. The question is simply **what the current recipe
+achieves against Princess in a fair fight, unit by unit and board by board** — the table the
+project's "beat Princess" short-term goal is measured against, and the baseline any later
+multi-unit / multi-board work (starting-location variety, firing control, self-play) will be
+compared to.
+
+What to look for, written before launch:
+
+1. **Replication.** `mir-treb-woodland` is byte-identical in config to
+   `cnn-mir-woodland-reach__9401` (seed 9401, 78.6 / 81.0 greedy on eval seeds 1 / 2). The two
+   trainers run on different thread counts, so the match is statistical, not bitwise: expect the same
+   number within the ~2-point seed spread. A larger gap would mean the recipe is less reproducible
+   than the three-seed experiments assume.
+2. **Unit profile.** The Trebuchet mirror is won at ~80 % because the recipe learns range control
+   with a 3× ML / 2× SRM-6 loadout against a greedy opponent. The expectation is that the units
+   Princess plays worst — the ones whose value is in staying out of her preferred bracket — win most:
+   the Preta (PPCs, 6/9) and the fast lights (Locust 8/12, Jenner 7/11/5) should be high; the
+   UrbanMech (2/3/2, AC/10) and Hunchback (4/6, AC/20) lowest, since neither side can control range
+   and the fight is closer to a coin flip on dice. A mirror that ends near 50 % with a high draw
+   share says the recipe found nothing to exploit in that matchup; a mirror near 50 % with few draws
+   says it is dice.
+3. **Board profile.** Downtown (buildings, LOS blocking, PSR on entry) and BattleForce 2 (water,
+   bridges that collapse under 50 t) should be the two that separate the units most; Grasslands
+   (32×17, twice the hexes) tests whether the recipe's horizon (40 rounds, `gamma 0.9`) still
+   reaches contact for the slow units — a high truncation share for the UrbanMech there is the
+   expected failure mode and is informative rather than a bug.
+4. **Cost.** The fast units' move sets cost ~3.5× the Trebuchet's per step (Locust 20.8 ms vs 6.0 ms
+   on Woodland under random play, 105 vs 50 legal destinations), so their runs are expected at
+   ~15 h against ~5–6 h; Grasslands doubles the observation (19,771 vs 9,979 floats) on top. The
+   queue is ordered longest first.
+
+No pre-registered bar: the deliverable is the 6 × 5 table of greedy win / draw / loss rates and
+average rounds, plus the replication check in (1).
+
+## Setup
+
+- Configs: `configs/mirror_survey/<unit>_<board>.yaml`, 30 files generated from
+  `configs/reach_mirwood_on_s1.yaml` with only `rl_unit` / `opponent_unit`, `board` and `exp_name`
+  changed (seed 9401 throughout): 38 envs × 128 steps, 616 updates (3M steps), `gamma 0.9`,
+  `vf_coef 0.25`, `ent_coef 0.05`, expected-damage reward, 40-round cap, N/S deployment zones with
+  `randomize_start`, `enemy_reach_channels: true`, `jump_mode: heuristic` (the Jenner and UrbanMech
+  jump when a hex is unreachable on the ground). Units: Trebuchet TBT-5S, Preta C-PRT-O Invictus,
+  Hunchback HBK-4G, Locust LCT-1V, Jenner JR7-D, UrbanMech UM-R60. Boards: Woodland, Desert
+  Mountain 2, BattleForce 2, City (Downtown), Grasslands C BattleMat (32×17).
+- Queue: `configs/queue_mirror_survey.yaml`, run on the box through the inbox (8 lanes), Locust and
+  Jenner runs first, Grasslands first within each unit; each run carries two dependent evals
+  (`eval.py --deterministic --num-episodes 1000`, seeds 1 and 2). Expected ~1.5 days of box time
+  (10 fast-unit runs at ~15 h, 20 at ~5–6 h, plus evals).
+- Reference: `cnn-mir-woodland-reach__940{1,2,3}` (81.2 ± 1.9; seed 9401 = 78.6 / 81.0).
+- Smoke: every pairing played two random episodes locally (all 30 construct, reset, step and
+  terminate; the Downtown Hunchback / UrbanMech random games run to the 40-round cap, as expected
+  for slow units that never meet under random play).
+
+## Runs
+
+Progress log (box clock, UTC):
+
+## Results
+
+## Conclusion
+
+## Next steps
