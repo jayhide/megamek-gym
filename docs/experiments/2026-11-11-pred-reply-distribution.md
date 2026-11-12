@@ -148,6 +148,10 @@ SPS (7 h 00) under the same load, the reach-on runs 159–160.
   bar (≥ 52.0, every eval above 50.0). W/L/D 49.2 / 9.0 / 41.7 and 33.1 rounds: the argmax arm's
   signature (50.0 / 8.5 / 41.5, 33.1). The sixth `conf` eval and the six `expect` evals are running
   (the `expect` evals were at episode ~730 at 03:37).
+- 04:13–04:15 — `eval:` the first three `expect` evals recorded (2 h 39 each): 9501 51.7 / 51.2 %,
+  9502 52.9 % — mean 51.9, every one above the argmax arm's mean (50.0) and above four of its six
+  evals; losses 7.0–7.8 % against the argmax arm's 8.5 % (draws 39.5–41.3 %, 33.0 rounds). On the bar's
+  edge (≥ 52.0); the remaining three `expect` evals (at episode ~150 at 04:07) decide it, ~05:15 UTC.
 
 ## Results
 
