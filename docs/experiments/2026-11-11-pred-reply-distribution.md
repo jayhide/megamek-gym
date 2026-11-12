@@ -121,6 +121,9 @@ Progress log (box clock, UTC):
   (last 10 updates) 0.64–0.67 on all six seeds; entropy 2.3–2.6, EV 0.51–0.54, rolling training win
   rate 25–26 % on every seed — the two arms are indistinguishable from each other and from the argmax
   arm's trajectory so far (the stochastic training policy hid the greedy gap there too).
+- 01:09–01:11 — `finished:` all three `conf` runs completed (7 h 04 – 7 h 06, SPS 116–117; cumulative
+  training win rate 31.9–32.3 % — the argmax arm's 31.9–32.4 %); four of their six chained greedy
+  evals started at once, the other two wait for a lane. `expect` runs at 95 % (ETA ~01:30 UTC).
 
 ## Results
 
