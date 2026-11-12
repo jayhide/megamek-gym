@@ -77,6 +77,10 @@ Progress log (box clock, UTC):
   up -d`: an explicitly stopped container does not restart after a reboot) and resumed
   `90-mirror-survey.yaml` from `active/`, relaunching the eight Locust / Jenner lanes from scratch
   (05:22:16–20 UTC). Net cost of the reboot: ~6 min.
+  The eight killed first attempts (`__20261112_0516xx` / `_0517xx` run dirs) keep `status: running`
+  in their records — they died with the container before writing a final status — so they show as
+  extra lanes in `experiments.py status` and each draws one `stalled:` line from the watcher; the
+  queue state lists them as FAILED and retried. Ignore those eight; the live runs are the `_0522xx` dirs.
 
 ## Results
 
