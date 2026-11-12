@@ -637,13 +637,42 @@ def _dead_pid():
     return proc.pid
 
 
-def _write_run_record(tmp_path, run_dir, queue_dir, index):
+def _write_run_record(tmp_path, run_dir, queue_dir, index, status="running", created_at=None):
     """Minimal runs/<run>/run.json claiming a queue slot (what train_ppo.py
     writes from MEGAMEK_QUEUE_DIR/INDEX), so find_run_dir_by_record finds it."""
     import json
     (tmp_path / run_dir).mkdir(parents=True, exist_ok=True)
-    (tmp_path / run_dir / "run.json").write_text(json.dumps(
-        {"status": "running", "queue": {"queue_dir": str(queue_dir), "index": index}}))
+    rec = {"status": status, "queue": {"queue_dir": str(queue_dir), "index": index}}
+    if created_at:
+        rec["created_at"] = created_at
+    (tmp_path / run_dir / "run.json").write_text(json.dumps(rec))
+
+
+def test_retried_entry_resolves_to_its_newest_run_dir(tmp_path, monkeypatch):
+    """A training entry killed before its first checkpoint is retried from
+    scratch into a new run dir while the dead attempt keeps a record claiming
+    the same queue slot: the lookup must return the retry (newest created_at),
+    and a dependent eval must take the retry's checkpoint, not "parent
+    failed" / "latest.pt not found" in the dead dir (2026-11-12 reboot)."""
+    monkeypatch.chdir(tmp_path)
+    qdir = Path("runs") / "queue__20261112_051640"
+    (tmp_path / qdir).mkdir(parents=True)
+    _write_run_record(tmp_path, "runs/a__1__20261112_051652", qdir, 4,
+                      status="running", created_at="2026-11-12T05:16:52")
+    _write_run_record(tmp_path, "runs/a__1__20261112_052219", qdir, 4,
+                      status="completed", created_at="2026-11-12T05:22:19")
+    assert train_queue.find_run_dir_by_record(qdir, 4) == "runs/a__1__20261112_052219"
+    # order of discovery must not matter: the older dir sorts after the newer one by name
+    _write_run_record(tmp_path, "runs/a__1__20261112_990000", qdir, 4,
+                      status="running", created_at="2026-11-12T05:16:00")
+    assert train_queue.find_run_dir_by_record(qdir, 4) == "runs/a__1__20261112_052219"
+    _ckpt(tmp_path, "a__1__20261112_052219")
+    runs = [{"name": "tr", "kind": "train", "config": "c.yaml"},
+            {"name": "ev", "kind": "eval", "after": "tr", "checkpoint": None, "config": None}]
+    results = [{"index": 0, "status": "failed", "run_dir": "runs/a__1__20261112_051652"},
+               {"index": 0, "status": "success", "run_dir": "runs/a__1__20261112_052219"}]
+    assert train_queue.dependency_status(runs[1], runs, results, [], []) == (
+        "ready", "runs/a__1__20261112_052219/checkpoints/latest.pt")
 
 
 def strand_inbox_job(tmp, inbox, runs, *, lanes, completed, filename="10-job.yaml",

@@ -296,7 +296,9 @@ def dependency_status(run, runs, results, lanes, pending):
     parent = parent_index(run, runs)
     if parent in pending or any(lane["index"] == parent for lane in lanes):
         return "wait", None
-    entry = next((e for e in results if e.get("index") == parent), None)
+    # The last entry for the index is the latest outcome: a resumed queue
+    # keeps the failed first attempt in front of its successful retry.
+    entry = next((e for e in reversed(results) if e.get("index") == parent), None)
     if entry is None:
         return "fail", f"parent {run['after']} is not run by this queue (running elsewhere?)"
     if entry["status"] != "success":
@@ -418,14 +420,23 @@ def find_run_dir_by_record(queue_dir, index):
     """Find the run dir whose run.json records this queue entry (deterministic).
 
     Paths are compared resolved: the record holds the spelling the launching
-    runner used (usually relative), a --resume may name the dir absolutely."""
+    runner used (usually relative), a --resume may name the dir absolutely.
+
+    Several run dirs can claim the same slot: an entry killed before its
+    first checkpoint is retried from scratch into a *new* run dir (the old
+    one keeps its stale record). The newest record (by created_at) is the
+    retry, so it wins; otherwise a finished retry's dependents would look
+    for latest.pt in the dead first attempt (2026-11-12)."""
     queue_dir = Path(queue_dir).resolve()
+    best = None
     for record in run_records.iter_records():
         q = record.get("queue")
         if (q and q.get("queue_dir") and q.get("index") == index
                 and Path(q["queue_dir"]).resolve() == queue_dir):
-            return record["run_dir"]
-    return None
+            key = str(record.get("created_at") or "")
+            if best is None or key >= best[0]:
+                best = (key, record["run_dir"])
+    return best[1] if best else None
 
 
 def find_run_dir(exp_name, start_time):

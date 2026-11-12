@@ -81,6 +81,17 @@ Progress log (box clock, UTC):
   in their records — they died with the container before writing a final status — so they show as
   extra lanes in `experiments.py status` and each draws one `stalled:` line from the watcher; the
   queue state lists them as FAILED and retried. Ignore those eight; the live runs are the `_0522xx` dirs.
+- 15:40 — `finished:` the first run, `cnn-mir-locust-downtown-reach` (10 h 18, SPS 80; cumulative
+  training win rate 59.5 %, rolling 76 %). Its two chained evals **failed at once**: the queue runner
+  resolved the finished lane's run dir by queue index and picked the dead pre-reboot dir
+  (`_051652`, no checkpoint) over the retry (`_052219`) — a runner bug exposed by the reboot
+  (`train_queue.find_run_dir_by_record` returned the first record claiming the slot). Fixed in code
+  (newest record wins; dependents read the latest outcome for their parent) with a regression test,
+  but the running daemon has the old code and `git push box` is refused while a queue is active, so
+  the same failure will hit the other seven relaunched runs' evals (14 more). Recovery: a second inbox
+  file, `91-mirror-survey-evals.yaml`, with the 16 evals as explicit-checkpoint `kind: eval` entries
+  on the `_0522xx` run dirs; the daemon runs it as soon as the survey file drains. The 22 runs that
+  never started before the reboot are unaffected.
 
 ## Results
 
