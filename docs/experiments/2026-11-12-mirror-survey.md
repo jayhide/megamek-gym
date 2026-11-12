@@ -1,7 +1,7 @@
 # Mirror-matchup survey: six units × five boards on the reach-on recipe
 
 Date: 2026-11-12 · Status: in-progress
-Git: megamek-gym `<pending>`, megamek `840699c` (no Java changes)
+Git: megamek-gym `cc0c0bd`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -64,7 +64,15 @@ average rounds, plus the replication check in (1).
 
 ## Runs
 
+Launched 2026-11-12 05:16 UTC on the box as inbox file `90-mirror-survey.yaml` (queue
+`runs/queue__20261112_051640`, 8 lanes): the Locust and Jenner runs fill the first eight lanes
+(Grasslands first), the remaining 22 runs and the chained evals follow as lanes free.
+
 Progress log (box clock, UTC):
+
+- 05:16 — host flag `reboot required` appeared with the first lane (a staged kernel / libc security
+  update; unattended upgrades never reboot). Left for the user to decide: reboot now (the active queue
+  resumes from `latest.pt`, losing at most 25 updates per lane) or after the survey.
 
 ## Results
 
