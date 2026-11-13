@@ -118,6 +118,8 @@ Progress log (box clock, UTC):
 - 03:19 — `eval:` `jenner-downtown` seed 1: 74.0 % (W/L/D 740/239/21, 11.5 rounds).
 - 03:26 — `finished:` `cnn-mir-preta-bf2-reach` (7 h 01, SPS 118; training win 50.3 %, rolling 66 %); its chained evals started.
 - 03:32 — `eval:` `jenner-downtown` seed 2: 76.0 % (W/L/D 760/220/20); pairing complete at 75.0 %.
+- 03:47 — `eval:` `preta-bf2` seed 1: 74.1 % (W/L/D 741/240/19, 19.3 rounds).
+- 03:49 — `finished:` `cnn-mir-preta-woodland-reach` (8 h 10, SPS 101; training win 43.2 %, rolling 58 %); its chained evals started. `mir-treb-desert` took a lane.
 
 ## Results
 
