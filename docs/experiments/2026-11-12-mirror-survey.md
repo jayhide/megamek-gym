@@ -414,6 +414,12 @@ opening distance 27–30 hexes (vs 13–15 under N/S) and UrbanMech games still 
 Dispatched 2026-11-13 20:42 UTC as inbox file `93-mirror-survey-grass-ew.yaml` (queue
 `runs/queue__20261113_204207`, six lanes; the Locust / Jenner runs ~19 h, the rest 6–12 h, by the N/S
 timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md).
+- 20:52 — the watcher flagged all six lanes `stalled: heartbeat 10m old`: a startup artefact, not a
+  stall. 235 processes (6 × 38 env workers + trainers) came up at once on the 32-thread box, so the first
+  update took ~10 min; by 20:52 every lane was at update 1–2 with 40–70 s per update, i.e. 70–120 SPS
+  (the record's `sps` of 8–16 divides by elapsed time including startup). The box had been rebooted by
+  the user at 17:52 UTC (between the survey's last eval and this dispatch), so the reboot flag is dealt
+  with; the daemon container came back on its own.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
