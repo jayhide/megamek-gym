@@ -125,6 +125,7 @@ Progress log (box clock, UTC):
 - 04:14 — `eval:` `jenner-bf2` seed 1: 72.3 % (W/L/D 723/263/14, 10.5 rounds).
 - 04:15 — `eval:` `preta-woodland` seed 1: 67.1 % (W/L/D 671/272/57, 22.2 rounds). `mir-treb-bf2` took a lane.
 - 04:18 — `eval:` `preta-woodland` seed 2: 67.1 % (W/L/D 671/264/65); pairing complete at 67.1 %. `mir-treb-downtown` took a lane.
+- 04:31 — `eval:` `jenner-bf2` seed 2: 74.3 % (W/L/D 743/245/12); pairing complete at 73.3 %. `mir-hbk-grass` took a lane (all Preta runs launched; Hunchbacks begin).
 
 ## Results
 
