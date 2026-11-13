@@ -194,6 +194,8 @@ Progress log (box clock, UTC):
   `failed/` as predicted (the 16 pre-fix chained evals + the 10 Grasslands evals). The daemon picked up
   file 91 at once: eight recovery evals running (`jenner-desert`, `jenner-woodland`, `locust-bf2`,
   `locust-desert`, seeds 1 / 2); `jenner-grass` seeds 1 / 2 failed (shape bug, expected).
+- 16:37 — `eval:` `jenner-desert` seeds 1 / 2: 70.7 / 69.5 % (W/L/D 707/283/10 and 695/297/8, 9.5 rounds;
+  21 min each with eight lanes busy); pairing complete at **70.1 %**. `locust-downtown` seeds 1 / 2 took the lanes.
 
 ## Results
 
