@@ -482,6 +482,32 @@ class TestEndToEnd:
         # a different seed changes the episode stream (returns/lengths differ somewhere)
         assert run(12) != a
 
+    def test_eval_py_uses_the_checkpoint_board(self, tmp_path):
+        """A checkpoint trained on a 32x17 board must evaluate on that board: the
+        conv heads load into a 16x17 agent without complaint and then disagree
+        with the env's destination mask at the first step (mirror survey,
+        Grasslands evals, 2026-11-13)."""
+        import subprocess, sys
+        from megamek_gym.agent import checkpoint_board_dims, load_spatial_agent
+        cfg = MegaMekConfig(backend="sim", max_game_rounds=2, use_cnn=True,
+                            board="Grasslands BattleMats/32x17 Grasslands C BattleMat")
+        torch.manual_seed(0)
+        agent = SpatialHierarchicalAgent(board_h=17, board_w=32)
+        path = tmp_path / "latest.pt"
+        torch.save({"model": agent.state_dict(), "config": dataclasses.asdict(cfg),
+                    "global_step": 0}, path)
+        assert checkpoint_board_dims(dataclasses.asdict(cfg)) == (17, 32)
+        assert checkpoint_board_dims({}) == (17, 16)
+        assert checkpoint_board_dims({"board": "custom", "board_width": 20, "board_height": 9}) == (9, 20)
+        loaded, _, _ = load_spatial_agent(path, device=torch.device("cpu"))
+        assert (loaded.board_h, loaded.board_w) == (17, 32)
+        out = subprocess.run(
+            [sys.executable, "eval.py", "--checkpoint", str(path), "--num-episodes", "1",
+             "--deterministic", "--cuda", "false", "--no-save", "--seed", "3"],
+            capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr[-2000:]
+        assert sum(l.startswith("Episode ") for l in out.stdout.splitlines()) == 1
+
     def test_cli_saves_records(self, tmp_checkpoint, tmp_path):
         import search_oracle
         rc = search_oracle.main([

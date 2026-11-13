@@ -756,15 +756,34 @@ def load_hierarchical_agent(checkpoint_path, obs_size, max_destinations, device=
     return agent, checkpoint, device
 
 
-def load_spatial_agent(checkpoint_path, board_h=BOARD_HEIGHT, board_w=BOARD_WIDTH, device=None):
+def checkpoint_board_dims(cfg: dict) -> tuple[int, int]:
+    """``(board_h, board_w)`` of the board a checkpoint's saved config trained
+    on: explicit ``board_height`` / ``board_width`` first, then the ``WxH`` in
+    the board name, then the 16x17 default (checkpoints saved without a
+    config)."""
+    from megamek_gym.config import parse_board_dimensions
+    dims = parse_board_dimensions(str(cfg.get("board") or ""))
+    w = cfg.get("board_width") or (dims[0] if dims else BOARD_WIDTH)
+    h = cfg.get("board_height") or (dims[1] if dims else BOARD_HEIGHT)
+    return int(h), int(w)
+
+
+def load_spatial_agent(checkpoint_path, board_h=None, board_w=None, device=None):
     """Load a trained SpatialHierarchicalAgent from a checkpoint file.
 
-    Returns (agent, checkpoint_dict, device).
+    ``board_h`` / ``board_w`` default to the board the checkpoint's saved
+    config trained on (``checkpoint_board_dims``): the conv heads are
+    board-size agnostic, so a 16x17 agent loads a 32x17 checkpoint's weights
+    without complaint and then disagrees with the env's destination mask at
+    the first step.  Returns (agent, checkpoint_dict, device).
     """
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint = load_checkpoint(checkpoint_path, map_location=device)
     cfg = checkpoint.get("config", checkpoint.get("args", {}))
+    ckpt_h, ckpt_w = checkpoint_board_dims(cfg)
+    board_h = ckpt_h if board_h is None else board_h
+    board_w = ckpt_w if board_w is None else board_w
     agent = SpatialHierarchicalAgent(board_h=board_h, board_w=board_w,
                                      **spatial_agent_kwargs(cfg)).to(device)
     agent.load_state_dict(checkpoint["model"])

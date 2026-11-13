@@ -135,7 +135,9 @@ if __name__ == "__main__":
         print(f"  num_episodes={args.num_episodes}")
     else:
         if spatial:
-            agent, checkpoint, device = load_spatial_agent(args.checkpoint, device=device)
+            agent, checkpoint, device = load_spatial_agent(
+                args.checkpoint, board_h=cfg.resolved_board_height,
+                board_w=cfg.resolved_board_width, device=device)
         elif hierarchical:
             agent, checkpoint, device = load_hierarchical_agent(
                 args.checkpoint, obs_size, cfg.max_destinations, device)

@@ -137,6 +137,16 @@ Progress log (box clock, UTC):
   40-round cap, not a stochastic-policy artefact. Seed 2 started.
 - 06:25 — `eval:` `preta-downtown` seed 2: 8.5 % (W/L/D 85/52/863, 37.5 rounds); pairing complete at
   9.6 % win / 84.8 % draw over 2,000 games. `mir-hbk-woodland` took the lane.
+- 06:33 — `finished:` `cnn-mir-preta-grass-reach` (11 h 36, SPS 71; training win 41.9 %, rolling
+  50 %). **Its seed-1 eval crashed in 54 s** with a tensor-shape error (`544` vs `272` destination
+  logits vs mask) — a real bug, not the checkpoint-path one: `eval.py` built the agent with the
+  default 16x17 board, and Grasslands (32x17) is the first non-16x17 board any eval has run on. The
+  conv heads are board-size agnostic, so the weights loaded silently. Fixed locally:
+  `load_spatial_agent` now defaults to the checkpoint config's board (`checkpoint_board_dims`) and
+  `eval.py` passes the env's resolved dims explicitly; regression test runs `eval.py` on a 32x17
+  checkpoint (`tests/test_oracle.py`). Not deployable mid-queue, so **every Grasslands eval in
+  files 90 and 91 will fail** (12 evals: six pairings × two seeds); they get a third recovery
+  file after the deploy at close-out. Seed 2 of `preta-grass` is running into the same crash.
 
 ## Results
 
