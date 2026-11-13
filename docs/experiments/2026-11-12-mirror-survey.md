@@ -153,7 +153,7 @@ Progress log (box clock, UTC):
 - 09:18 — `eval:` `treb-downtown` seed 1: greedy win 47.2 % (W/L/D 472/168/360, 19.8 rounds; 6 min with seven lanes busy). Seed 2 started.
 - 09:24 — `eval:` `treb-downtown` seed 2: 45.4 % (W/L/D 454/197/349); pairing complete at 46.3 %.
 - 09:26 — `finished:` `cnn-mir-treb-desert-reach` (5 h 38, SPS 147; training win 61.0 %, rolling 68 %;
-  294,408 training games, 1 % draws). Its chained evals started.
+  294,408 training games, 1 % draws). Its chained evals started. `mir-hbk-bf2` took the freed lane.
 
 ## Results
 
