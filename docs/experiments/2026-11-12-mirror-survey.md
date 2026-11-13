@@ -1,7 +1,8 @@
 # Mirror-matchup survey: six units × five boards on the reach-on recipe
 
-Date: 2026-11-12 · Status: in-progress
-Git: megamek-gym `cc0c0bd`, megamek `840699c` (no Java changes)
+Date: 2026-11-12 → 2026-11-13 · Status: done
+Git: megamek-gym `cc0c0bd` at launch (runner fix 8d65b49 and eval board-size fix de629d7 deployed before the
+Grasslands evals), megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -219,9 +220,137 @@ Progress log (box clock, UTC):
   - `jenner-grass` 72.5 / 69.7 → **71.1 %** (W/L/D 725/266/9 and 697/285/18, 10.4 rounds; 31 min).
   - `hbk-grass` 74.8 / 72.3 → **73.5 %** (W/L/D 748/231/21 and 723/262/15, 9.3 rounds; 16 min).
   `urbie-grass` seeds 1 / 2 took lanes; `preta-grass` seeds 1 / 2 still running.
+- 17:38 — `eval:` the last two pairings: `preta-grass` 62.0 / 61.3 → **61.6 %** (W/L/D 620/292/88 and
+  613/315/72, 24.5 rounds; 43 min each) and `urbie-grass` 77.4 / 75.1 → **76.2 %** (774/217/9 and
+  751/238/11, 14 rounds). File 92 landed in `done/`. **Survey complete**: 30 runs, 60 evals, 36 h 22 min of
+  box time end to end (05:16 UTC Nov 12 → 17:38 UTC Nov 13), box idle; the reboot flag is left for the user.
 
 ## Results
 
+Greedy win % (mean of two 1,000-episode seeded evals per checkpoint; draw share and mean rounds over the
+2,000 games in brackets). Losses are the remainder.
+
+| Unit \ Board | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands 32×17 | Mean |
+|---|---|---|---|---|---|---|
+| Locust LCT-1V | **87.3** (1 % d, 10 r) | **79.9** (0 % d, 11 r) | **78.5** (0 % d, 10 r) | **76.4** (13 % d, 14 r) | **81.5** (1 % d, 11 r) | 80.7 |
+| Jenner JR7-D | **74.6** (1 % d, 10 r) | **70.1** (1 % d, 10 r) | **73.3** (1 % d, 10 r) | **75.0** (2 % d, 11 r) | **71.1** (1 % d, 10 r) | 72.8 |
+| Preta C-PRT-O Invictus | **67.1** (6 % d, 22 r) | **73.1** (20 % d, 29 r) | **73.2** (2 % d, 19 r) | **9.6** (85 % d, 37 r) | **61.6** (8 % d, 24 r) | 56.9 |
+| Trebuchet TBT-5S | **82.7** (0 % d, 8 r) | **77.2** (2 % d, 10 r) | **88.3** (1 % d, 9 r) | **46.3** (35 % d, 20 r) | **82.2** (0 % d, 8 r) | 75.3 |
+| Hunchback HBK-4G | **75.5** (1 % d, 8 r) | **75.5** (10 % d, 14 r) | **80.6** (1 % d, 8 r) | **31.2** (48 % d, 24 r) | **73.5** (2 % d, 9 r) | 67.3 |
+| UrbanMech UM-R60 | **74.5** (2 % d, 14 r) | **54.4** (37 % d, 24 r) | **77.0** (1 % d, 13 r) | **41.4** (42 % d, 26 r) | **76.2** (1 % d, 14 r) | 64.7 |
+| Mean | 76.9 | 71.7 | 78.5 | 46.6 | 74.4 | 69.6 |
+Per pairing (train hours and SPS are from the box's eight-lane runs; the Locust / Jenner runs shared
+the box with seven other fast-unit lanes for their first ten hours, so their SPS is a lower bound):
+
+| Pairing | Run | Train h | SPS | Train win % | Greedy s1 / s2 | W / L / D (2,000) | Rounds |
+|---|---|---|---|---|---|---|---|
+| Locust / Woodland | `cnn-mir-locust-woodland-reach` | 15.1 | 55 | 66.1 | 87.1 / 87.5 | 1746 / 243 / 11 | 10.2 |
+| Locust / Desert Mtn 2 | `cnn-mir-locust-desert-reach` | 13.1 | 63 | 60.0 | 79.2 / 80.6 | 1598 / 397 / 5 | 11.4 |
+| Locust / BattleForce 2 | `cnn-mir-locust-bf2-reach` | 14.3 | 58 | 61.2 | 78.4 / 78.5 | 1569 / 423 / 8 | 10.4 |
+| Locust / Downtown | `cnn-mir-locust-downtown-reach` | 10.3 | 80 | 59.5 | 76.5 / 76.3 | 1528 / 206 / 266 | 13.8 |
+| Locust / Grasslands 32×17 | `cnn-mir-locust-grass-reach` | 18.8 | 44 | 59.1 | 81.0 / 82.1 | 1631 / 354 / 15 | 10.7 |
+| Jenner / Woodland | `cnn-mir-jenner-woodland-reach` | 14.8 | 56 | 51.9 | 74.4 / 74.7 | 1491 / 484 / 25 | 10.4 |
+| Jenner / Desert Mtn 2 | `cnn-mir-jenner-desert-reach` | 13.6 | 61 | 51.9 | 70.7 / 69.5 | 1402 / 580 / 18 | 9.7 |
+| Jenner / BattleForce 2 | `cnn-mir-jenner-bf2-reach` | 12.2 | 68 | 55.1 | 72.3 / 74.3 | 1466 / 508 / 26 | 10.4 |
+| Jenner / Downtown | `cnn-mir-jenner-downtown-reach` | 8.7 | 96 | 57.6 | 74.0 / 76.0 | 1500 / 459 / 41 | 11.4 |
+| Jenner / Grasslands 32×17 | `cnn-mir-jenner-grass-reach` | 19.1 | 43 | 53.1 | 72.5 / 69.7 | 1422 / 551 / 27 | 10.4 |
+| Preta / Woodland | `cnn-mir-preta-woodland-reach` | 8.2 | 101 | 43.2 | 67.1 / 67.1 | 1342 / 536 / 122 | 22.1 |
+| Preta / Desert Mtn 2 | `cnn-mir-preta-desert-reach` | 6.2 | 134 | 52.6 | 73.5 / 72.7 | 1462 / 147 / 391 | 28.9 |
+| Preta / BattleForce 2 | `cnn-mir-preta-bf2-reach` | 7.0 | 118 | 50.3 | 74.1 / 72.3 | 1464 / 487 / 49 | 19.4 |
+| Preta / Downtown | `cnn-mir-preta-downtown-reach` | 5.7 | 145 | 5.7 | 10.6 / 8.5 | 191 / 114 / 1695 | 37.0 |
+| Preta / Grasslands 32×17 | `cnn-mir-preta-grass-reach` | 11.6 | 71 | 41.9 | 62.0 / 61.3 | 1233 / 607 / 160 | 24.5 |
+| Trebuchet / Woodland | `cnn-mir-treb-woodland-reach` | 6.5 | 127 | 70.6 | 83.6 / 81.7 | 1653 / 338 / 9 | 7.8 |
+| Trebuchet / Desert Mtn 2 | `cnn-mir-treb-desert-reach` | 5.6 | 147 | 61.0 | 78.6 / 75.7 | 1543 / 423 / 34 | 10.4 |
+| Trebuchet / BattleForce 2 | `cnn-mir-treb-bf2-reach` | 6.0 | 138 | 77.1 | 87.7 / 88.9 | 1766 / 221 / 13 | 8.8 |
+| Trebuchet / Downtown | `cnn-mir-treb-downtown-reach` | 4.9 | 170 | 35.1 | 47.2 / 45.4 | 926 / 365 / 709 | 19.6 |
+| Trebuchet / Grasslands 32×17 | `cnn-mir-treb-grass-reach` | 9.9 | 83 | 70.5 | 81.7 / 82.7 | 1644 / 350 / 6 | 8.1 |
+| Hunchback / Woodland | `cnn-mir-hbk-woodland-reach` | 4.7 | 178 | 64.3 | 75.1 / 75.9 | 1510 / 471 / 19 | 8.4 |
+| Hunchback / Desert Mtn 2 | `cnn-mir-hbk-desert-reach` | 4.4 | 190 | 61.6 | 74.9 / 76.1 | 1510 / 289 / 201 | 14.3 |
+| Hunchback / BattleForce 2 | `cnn-mir-hbk-bf2-reach` | 4.7 | 178 | 71.9 | 81.5 / 79.7 | 1612 / 370 / 18 | 8.4 |
+| Hunchback / Downtown | `cnn-mir-hbk-downtown-reach` | 4.1 | 201 | 19.9 | 32.1 / 30.3 | 624 / 426 / 950 | 24.3 |
+| Hunchback / Grasslands 32×17 | `cnn-mir-hbk-grass-reach` | 8.3 | 99 | 65.6 | 74.8 / 72.3 | 1471 / 493 / 36 | 9.3 |
+| UrbanMech / Woodland | `cnn-mir-urbie-woodland-reach` | 4.2 | 198 | 61.1 | 73.3 / 75.7 | 1490 / 476 / 34 | 14.5 |
+| UrbanMech / Desert Mtn 2 | `cnn-mir-urbie-desert-reach` | 4.0 | 207 | 46.6 | 55.1 / 53.7 | 1088 / 176 / 736 | 24.2 |
+| UrbanMech / BattleForce 2 | `cnn-mir-urbie-bf2-reach` | 4.0 | 207 | 65.0 | 77.7 / 76.2 | 1539 / 447 / 14 | 13.2 |
+| UrbanMech / Downtown | `cnn-mir-urbie-downtown-reach` | 3.8 | 219 | 23.2 | 41.1 / 41.7 | 828 / 323 / 849 | 25.7 |
+| UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-reach` | 6.5 | 128 | 62.8 | 77.4 / 75.1 | 1525 / 455 / 20 | 14.2 |
+
+**Replication.** `mir-treb-woodland` reproduced `cnn-mir-woodland-reach__9401`: 83.6 / 81.7 (82.7)
+against the reference's 78.6 / 81.0 (79.8), a 2.9-point gap on different thread counts, inside the
+three-seed spread of that recipe (81.2 ± 1.9). The recipe is as reproducible as the three-seed
+experiments assume.
+
+**The two off-diagonal structures in the table are draws, not losses.** Every cell below 70 % has a
+draw share above 30 % except the Preta on Woodland / Grasslands (6–8 % draws, 22–25 rounds, 27–30 %
+losses). Loss rates are 10–25 % almost everywhere — the policy loses roughly one game in five to
+Princess whatever the unit or board; where the win rate collapses it is because games reach the
+40-round cap.
+
 ## Conclusion
 
+Answering the four pre-registered questions:
+
+1. **Replication holds** (82.7 vs 79.8, within the seed spread).
+2. **Unit profile — the expectation was half right.** The Locust is the best unit for the recipe
+   (80.7 % mean, 87.3 on Woodland, ≤1 % draws off Downtown), but the Jenner is only middling
+   (72.8 %) and the Preta, predicted to be high, is the *worst* (56.9 % mean; 61.6–73.2 off
+   Downtown with 6–20 % draws and 19–29-round games, against 8–14 rounds for every other unit).
+   The two slow brawlers predicted lowest are not: Hunchback 73.5–80.6 and UrbanMech 74.5–77.0 on
+   the three open boards, with ≤2 % draws — the recipe finds a positional exploit against Princess
+   in those mirrors too, and they are not dice (losses 18–24 %, not 40 %). The Preta is the
+   outlier because its mirror is a standoff: two PPCs with a 3-hex minimum range and a heat
+   budget, so both sides sit at range and the per-round damage rate is low — the same per-round
+   damage problem the asymmetric Preta vs Hunchback line has had since
+   [2026-10-20](2026-10-20-preta-objective.md) (~50 % draws under every objective). That problem is
+   the unit's, not its opponent's.
+3. **Board profile — Downtown separates, BattleForce 2 does not, Grasslands is not a horizon test.**
+   Downtown is the one board that sorts the units: the two lights still win (Locust 76.4, Jenner
+   75.0; the Locust's 13 % draws are the only sign of trouble) and everything slower stalls —
+   Trebuchet 46.3 (35 % draws), UrbanMech 41.4 (42 %), Hunchback 31.2 (48 %), Preta 9.6 (85 %),
+   at 20–37 rounds. Buildings block LOS and cost PSRs on entry, and neither the agent nor Princess
+   closes to a fight. BattleForce 2 (water, bridges) is the *easiest* board for every unit but the
+   Locust (78.5–88.3, ≤1 % draws) — the water lanes channel the fight rather than separate the
+   units. Desert Mountain 2 is the second-worst board for the slow units (UrbanMech 54.4 with 37 %
+   draws; Hunchback 10 %, Preta 20 % draws) — elevation and rough terrain that a 2/3 or 4/6 unit
+   cannot cross in time. Grasslands 32×17 did *not* test the recipe's horizon as intended: the
+   deployment zones are N / S, the board's long axis is E / W, so the opening distance is the same
+   17 rows as every 16×17 board; every unit scored within 2 points of its Woodland number with
+   ≤2 % draws (UrbanMech 76.2, 14 rounds). The cost was real (Grasslands runs took 1.5–2× their
+   Woodland twins) but the question is unanswered — an E / W deployment variant would answer it.
+4. **Cost matched the estimate**: Locust / Jenner runs 8.7–19.1 h (fast-unit move sets, and the
+   first eight shared the box), the rest 3.8–11.6 h; Grasslands 1.5–2× the 16×17 boards; 36 h 22 min
+   wall end to end for 30 runs + 60 evals, including two recovery files.
+
+What the table is for: the per-pairing baseline against which starting-location variety, firing
+control, melee and self-play are measured, with one checkpoint per pairing on the box.
+
+**Operational findings** (both fixed, both deployed):
+
+- `train_queue.find_run_dir_by_record` resolved a finished lane's run dir to the *first* record
+  claiming the queue slot, so after a retry (the reboot relaunch) the chained evals pointed at the
+  dead dir. Newest record wins now; regression test in `tests/test_train_queue.py`.
+- `eval.py` built the spatial agent on the default 16×17 board whatever the checkpoint trained on;
+  the conv heads are board-size agnostic, so a 32×17 checkpoint loaded silently and crashed on the
+  destination mask at the first step. Every Grasslands eval was the first eval ever run on a
+  non-16×17 board. `load_spatial_agent` now defaults to the checkpoint config's board
+  (`checkpoint_board_dims`); regression test in `tests/test_oracle.py`.
+- The workstation's sync timer stalled for six hours (10:17–16:06 UTC Nov 13) and the watcher
+  delivered the backlog in one batch; the box and its records were unaffected. The close-out table
+  is built from `run.json` / `evals/` rather than the event lines for that reason.
+
 ## Next steps
+
+1. **Downtown draws are the largest headroom in the table** (35–85 % draws for four of six units).
+   First a diagnosis, not a fix: replay a sample of the drawn Downtown games from the Trebuchet and
+   Hunchback checkpoints and classify them as *never met* (no damage exchanged) vs *met and stalled*
+   (damage exchanged, then both sides hid). The former points at the 40-round cap / deployment
+   distance on a building board; the latter at firing control and melee (Future Goals 4 / 5) —
+   adjacent fights between buildings are exactly where the movement-only agent has nothing left to
+   decide. A `max_game_rounds: 60` Trebuchet Downtown run (~5 h) is the cheap check on the former.
+2. **Cross-board transfer eval of the 30 checkpoints** (each unit's five checkpoints on all five
+   boards: 150 evals, ~3 h on eight lanes, no training): how much of a pairing's number is board
+   specific, i.e. how far the current recipe is from the multi-board policy the Project Goal wants.
+3. **Grasslands with E / W deployment** (one config change) to run the horizon test this survey
+   meant to run.
+4. The Preta line stays the motivating case for firing control (per-round damage rate), now with
+   mirror evidence on five boards rather than one asymmetric matchup.

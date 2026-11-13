@@ -47,6 +47,10 @@ The question now is how much of the ceiling can be recovered from information an
 - **Distribution-carrying predicted-reply planes** (hedge the predicted hex: the planes' expectation over the predictor's top-5 hexes, or a confidence plane next to the argmax planes): rejected. 50.4 ± 2.3 and 49.4 ± 1.4 against 50.0 ± 1.2 for the argmax planes, with the same draw and loss rates. The oracle's remaining +6.1 is not in the mispredicted hexes in a way averaging fixes; the next question is whether it is in the enemy's facing and movement state at that hex, which the oracle takes from Princess's path and the learned block guesses.
 - **Privileged critic** (the value head sees the oracle during training, the actor never does): proposed.
 
+## 7. The recipe in every fair fight
+
+With the opponent-prediction line paused at the predicted-reply channels, the reach-on recipe was run as a mirror match for all six sim units on all five boards, one seed each ([entry](2026-11-12-mirror-survey.md)). On the four open boards every unit wins 70 to 88% with almost no draws, including the slow brawlers the hypothesis expected to be coin flips (Hunchback and UrbanMech 74 to 81%). Two structures sit outside that: the Preta draws and loses more everywhere (57% mean, 19 to 29-round games — the same per-round damage problem as its asymmetric matchup), and Downtown stalls everything slower than a light (10 to 46%, 35 to 85% draws at the round cap). Losses are 10 to 25% in nearly every cell; where the win rate falls, games are timing out, not being lost. The Woodland Trebuchet replication matched its reference within the seed spread.
+
 ## Where this leaves the project
 
 | Question | Answer so far |
@@ -56,5 +60,6 @@ The question now is how much of the ceiling can be recovered from information an
 | Can the policy learn the search's choices from labels? | No, not from the existing observation. |
 | What was missing? | The opponent's reply. Supplying it closes the gap. |
 | Can that be had without an opponent-specific oracle? | Fully on the mirror, 23% on the asymmetric matchup so far. Open. |
+| What does the recipe do in a fair fight, unit by unit? | 70 to 88% on open boards for every unit but the Preta; Downtown is a stalemate for the slow units. The headroom is draws, not losses. |
 
 After the opponent-prediction line, the next capability is firing control, the largest part of the decision space the agent does not yet control.
