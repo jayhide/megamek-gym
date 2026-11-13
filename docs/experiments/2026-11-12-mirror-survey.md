@@ -155,6 +155,10 @@ Progress log (box clock, UTC):
 - 09:26 — `finished:` `cnn-mir-treb-desert-reach` (5 h 38, SPS 147; training win 61.0 %, rolling 68 %;
   294,408 training games, 1 % draws). Its chained evals started. `mir-hbk-bf2` took the freed lane.
 - 09:31 — `eval:` `treb-desert` seed 1: greedy win 78.6 % (W/L/D 786/194/20, 10.4 rounds; 4 min). Seed 2 started.
+- 09:37 — `eval:` `treb-desert` seed 2: 75.7 % (W/L/D 757/229/14); pairing complete at 77.2 %.
+- 09:38 — `finished:` `cnn-mir-treb-woodland-reach` — the seed-9401 replication of the reach-on recipe
+  (6 h 32, SPS 127; training win 70.6 %, rolling 82 %; 352,449 training games, 1 % draws).
+  Both chained evals started at once (two lanes free).
 
 ## Results
 
