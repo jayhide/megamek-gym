@@ -201,6 +201,11 @@ Progress log (box clock, UTC):
   - `locust-bf2` 78.4 / 78.5 → **78.5 %** (W/L/D 784/213/3 and 785/210/5, 10.6 rounds).
   - `locust-desert` 79.2 / 80.6 → **79.9 %** (W/L/D 792/204/4 and 806/193/1, 11.2 rounds).
   `locust-grass` seeds 1 / 2 failed (shape bug, expected). `locust-woodland` seeds 1 / 2 took lanes.
+- 16:50 — `eval:` the last two non-Grasslands pairings complete:
+  - `locust-downtown` 76.5 / 76.3 → **76.4 %** (W/L/D 765/101/134 and 763/105/132, 14.0 rounds).
+  - `locust-woodland` 87.1 / 87.5 → **87.3 %** (W/L/D 871/124/5 and 875/119/6, 10.1 rounds).
+  File 91 drained to `failed/` (its four Grasslands evals). **Queue idle**: 24 of 30 pairings have
+  both evals; the six Grasslands pairings wait for the deploy + file 92.
 
 ## Results
 
