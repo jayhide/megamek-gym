@@ -159,6 +159,15 @@ Progress log (box clock, UTC):
 - 09:38 — `finished:` `cnn-mir-treb-woodland-reach` — the seed-9401 replication of the reach-on recipe
   (6 h 32, SPS 127; training win 70.6 %, rolling 82 %; 352,449 training games, 1 % draws).
   Both chained evals started at once (two lanes free).
+- 09:42 — `eval:` `treb-woodland` (replication) seeds 1 / 2: 83.6 % / 81.7 % (W/L/D 836/158/6 and
+  817/180/3, 7.8 rounds); pairing complete at **82.7 %** vs the reference seed-9401 run's 78.6 / 81.0
+  (79.8) and the three-seed mean 81.2 ± 1.9 — the recipe reproduces (same box, same seed, a different
+  lane mix; the 3-point gap is within the seed spread). `mir-hbk-downtown` and `mir-urbie-grass` took
+  the two freed lanes (the UrbanMech on 32x17 Grasslands estimates ~28 h — the survey's longest run).
+  Health tick 09:47 UTC: RAID ok, RAM 29/125 GB, load 45, disk 2 %, container up 28 h; reboot flag
+  still pending; 8 lanes busy, inbox: file 90 active, file 91 pending.
+- 10:13 — `finished:` `cnn-mir-treb-bf2-reach` (6 h 00, SPS 138; training win 77.1 %, rolling 86 %;
+  324,780 training games, 1 % draws). Its chained evals wait for a lane.
 
 ## Results
 
