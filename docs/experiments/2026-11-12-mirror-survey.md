@@ -147,6 +147,7 @@ Progress log (box clock, UTC):
   checkpoint (`tests/test_oracle.py`). Not deployable mid-queue, so **every Grasslands eval in
   files 90 and 91 will fail** (12 evals: six pairings × two seeds); they get a third recovery
   file after the deploy at close-out. Seed 2 of `preta-grass` is running into the same crash.
+- 06:40 — `preta-grass` seed 2 failed as expected (same shape error). `mir-hbk-desert` took the lane.
 
 ## Results
 
