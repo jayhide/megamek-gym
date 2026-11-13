@@ -135,6 +135,8 @@ Progress log (box clock, UTC):
 - 06:09 — `eval:` `preta-downtown` seed 1: greedy win 10.6 % (W/L/D 106/62/832, 36.6 rounds) — the
   draws survive the greedy policy, so the Preta mirror on Downtown is a stalemate pairing under the
   40-round cap, not a stochastic-policy artefact. Seed 2 started.
+- 06:25 — `eval:` `preta-downtown` seed 2: 8.5 % (W/L/D 85/52/863, 37.5 rounds); pairing complete at
+  9.6 % win / 84.8 % draw over 2,000 games. `mir-hbk-woodland` took the lane.
 
 ## Results
 
