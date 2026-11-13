@@ -206,6 +206,11 @@ Progress log (box clock, UTC):
   - `locust-woodland` 87.1 / 87.5 → **87.3 %** (W/L/D 871/124/5 and 875/119/6, 10.1 rounds).
   File 91 drained to `failed/` (its four Grasslands evals). **Queue idle**: 24 of 30 pairings have
   both evals; the six Grasslands pairings wait for the deploy + file 92.
+- 16:54 — **Deployed** (`git push box master` cc0c0bd..67940c3: the runner's newest-record fix 8d65b49
+  and the eval board-size fix de629d7; `docker compose restart queue`) and dropped
+  `92-mirror-survey-grass-evals.yaml` (12 Grasslands evals). All eight lanes took evals at once; the
+  first (`locust-grass` seed 1) is past the step that crashed before — 32 episodes in its first minute,
+  no traceback. The reboot flag stays for after the evals (the box is otherwise idle then).
 
 ## Results
 
