@@ -189,6 +189,11 @@ Progress log (box clock, UTC):
     pending. One lane left: `urbie-grass` at 97 % (ETA ~10 min); 29 of 30 runs complete.
   - Wrote `configs/queue_mirror_survey_grass_evals.yaml` (the 12 Grasslands evals with explicit
     checkpoints) to drop as file 92 once the fixed image is deployed.
+- 16:14 — `finished:` `cnn-mir-urbie-grass-reach` (6 h 30, SPS 128; training win 62.8 %) — **all 30
+  training runs complete**; its two Grasslands evals failed (shape bug). File 90 drained and landed in
+  `failed/` as predicted (the 16 pre-fix chained evals + the 10 Grasslands evals). The daemon picked up
+  file 91 at once: eight recovery evals running (`jenner-desert`, `jenner-woodland`, `locust-bf2`,
+  `locust-desert`, seeds 1 / 2); `jenner-grass` seeds 1 / 2 failed (shape bug, expected).
 
 ## Results
 
