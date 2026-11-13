@@ -126,6 +126,12 @@ Progress log (box clock, UTC):
 - 04:15 — `eval:` `preta-woodland` seed 1: 67.1 % (W/L/D 671/272/57, 22.2 rounds). `mir-treb-bf2` took a lane.
 - 04:18 — `eval:` `preta-woodland` seed 2: 67.1 % (W/L/D 671/264/65); pairing complete at 67.1 %. `mir-treb-downtown` took a lane.
 - 04:31 — `eval:` `jenner-bf2` seed 2: 74.3 % (W/L/D 743/245/12); pairing complete at 73.3 %. `mir-hbk-grass` took a lane (all Preta runs launched; Hunchbacks begin).
+- 05:53 — `finished:` `cnn-mir-preta-downtown-reach` (5 h 43, SPS 145; training win 5.7 %, rolling
+  10 %; 82,224 training games were 81 % draws, 13 % losses) — the Preta mirror on Downtown barely
+  resolves inside the 40-round cap during training; the greedy eval decides whether that is the
+  stochastic policy or the pairing. Its chained evals started. Health tick 05:59 UTC: RAID ok, RAM
+  26/125 GB, disk 2 %, container up 25 h; **new flag: reboot required** (another kernel update) —
+  drain the queue first, so it joins the deploy step at close-out.
 
 ## Results
 
