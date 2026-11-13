@@ -196,6 +196,11 @@ Progress log (box clock, UTC):
   `locust-desert`, seeds 1 / 2); `jenner-grass` seeds 1 / 2 failed (shape bug, expected).
 - 16:37 — `eval:` `jenner-desert` seeds 1 / 2: 70.7 / 69.5 % (W/L/D 707/283/10 and 695/297/8, 9.5 rounds;
   21 min each with eight lanes busy); pairing complete at **70.1 %**. `locust-downtown` seeds 1 / 2 took the lanes.
+- 16:43 — `eval:` three pairings complete (27 min per eval, eight lanes busy):
+  - `jenner-woodland` 74.4 / 74.7 → **74.6 %** (W/L/D 744/247/9 and 747/237/16, 10.4 rounds).
+  - `locust-bf2` 78.4 / 78.5 → **78.5 %** (W/L/D 784/213/3 and 785/210/5, 10.6 rounds).
+  - `locust-desert` 79.2 / 80.6 → **79.9 %** (W/L/D 792/204/4 and 806/193/1, 11.2 rounds).
+  `locust-grass` seeds 1 / 2 failed (shape bug, expected). `locust-woodland` seeds 1 / 2 took lanes.
 
 ## Results
 
