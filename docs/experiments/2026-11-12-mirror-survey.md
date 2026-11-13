@@ -211,6 +211,9 @@ Progress log (box clock, UTC):
   `92-mirror-survey-grass-evals.yaml` (12 Grasslands evals). All eight lanes took evals at once; the
   first (`locust-grass` seed 1) is past the step that crashed before — 32 episodes in its first minute,
   no traceback. The reboot flag stays for after the evals (the box is otherwise idle then).
+- 17:11 — `eval:` the first Grasslands pairing: `treb-grass` 81.7 / 82.7 → **82.2 %** (W/L/D
+  817/180/3 and 827/170/3, 8.2 rounds; 17 min each on the 32x17 board). The board-size fix holds.
+  `hbk-grass` seeds 1 / 2 took the lanes.
 
 ## Results
 
