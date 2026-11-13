@@ -106,6 +106,10 @@ Progress log (box clock, UTC):
   eight relaunched runs done; the two Grasslands runs remain (ETA ~01:30 UTC).
 - 00:09 — `finished:` `cnn-mir-locust-grass-reach` (18 h 47, SPS 44; training win 59.1 %, rolling
   82 %); chained evals failed as predicted (recovery file). `mir-preta-downtown` took the lane.
+- 00:33 — `finished:` `cnn-mir-jenner-grass-reach` (19 h 07, SPS 43; training win 53.1 %, rolling
+  62 %); chained evals failed as predicted (recovery file). All eight relaunched runs are done (the
+  16 stale-dir eval failures are the complete set the recovery file covers); from here every chained
+  eval resolves normally. `mir-treb-grass` took the lane.
 
 ## Results
 
