@@ -110,6 +110,8 @@ Progress log (box clock, UTC):
   62 %); chained evals failed as predicted (recovery file). All eight relaunched runs are done (the
   16 stale-dir eval failures are the complete set the recovery file covers); from here every chained
   eval resolves normally. `mir-treb-grass` took the lane.
+- 02:25 — `finished:` `cnn-mir-preta-desert-reach` (6 h 12, SPS 134; training win 52.6 %, rolling
+  64 %) — the first run with working chained evals: `eval-mir-preta-desert-s1` started at once.
 
 ## Results
 
