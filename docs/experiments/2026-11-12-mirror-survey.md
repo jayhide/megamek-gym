@@ -112,6 +112,7 @@ Progress log (box clock, UTC):
   eval resolves normally. `mir-treb-grass` took the lane.
 - 02:25 — `finished:` `cnn-mir-preta-desert-reach` (6 h 12, SPS 134; training win 52.6 %, rolling
   64 %) — the first run with working chained evals: `eval-mir-preta-desert-s1` started at once.
+- 02:44 — `eval:` the first survey eval recorded (`preta-desert`, eval seed 1, 18 min with eight lanes busy): greedy win 73.5 %, W/L/D 735/67/198, 29.0 rounds.
 
 ## Results
 
