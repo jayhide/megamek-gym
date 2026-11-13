@@ -117,6 +117,7 @@ Progress log (box clock, UTC):
 - 03:08 — `finished:` `cnn-mir-jenner-downtown-reach` (8 h 40, SPS 96; training win 57.6 %, rolling 82 %); its chained evals started.
 - 03:19 — `eval:` `jenner-downtown` seed 1: 74.0 % (W/L/D 740/239/21, 11.5 rounds).
 - 03:26 — `finished:` `cnn-mir-preta-bf2-reach` (7 h 01, SPS 118; training win 50.3 %, rolling 66 %); its chained evals started.
+- 03:32 — `eval:` `jenner-downtown` seed 2: 76.0 % (W/L/D 760/220/20); pairing complete at 75.0 %.
 
 ## Results
 
