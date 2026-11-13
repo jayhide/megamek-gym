@@ -214,6 +214,11 @@ Progress log (box clock, UTC):
 - 17:11 — `eval:` the first Grasslands pairing: `treb-grass` 81.7 / 82.7 → **82.2 %** (W/L/D
   817/180/3 and 827/170/3, 8.2 rounds; 17 min each on the 32x17 board). The board-size fix holds.
   `hbk-grass` seeds 1 / 2 took the lanes.
+- 17:28 — `eval:` three more Grasslands pairings complete:
+  - `locust-grass` 81.0 / 82.1 → **81.5 %** (W/L/D 810/183/7 and 821/171/8, 10.8 rounds; 32 min).
+  - `jenner-grass` 72.5 / 69.7 → **71.1 %** (W/L/D 725/266/9 and 697/285/18, 10.4 rounds; 31 min).
+  - `hbk-grass` 74.8 / 72.3 → **73.5 %** (W/L/D 748/231/21 and 723/262/15, 9.3 rounds; 16 min).
+  `urbie-grass` seeds 1 / 2 took lanes; `preta-grass` seeds 1 / 2 still running.
 
 ## Results
 
