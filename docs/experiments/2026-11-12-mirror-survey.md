@@ -148,6 +148,8 @@ Progress log (box clock, UTC):
   files 90 and 91 will fail** (12 evals: six pairings × two seeds); they get a third recovery
   file after the deploy at close-out. Seed 2 of `preta-grass` is running into the same crash.
 - 06:40 — `preta-grass` seed 2 failed as expected (same shape error). `mir-hbk-desert` took the lane.
+- 09:11 — `finished:` `cnn-mir-treb-downtown-reach` (4 h 53, SPS 170; training win 35.1 %, rolling
+  46 %; 141,655 training games were 36 % draws, 29 % losses). Its chained evals started.
 
 ## Results
 
