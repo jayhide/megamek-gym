@@ -168,6 +168,27 @@ Progress log (box clock, UTC):
   still pending; 8 lanes busy, inbox: file 90 active, file 91 pending.
 - 10:13 — `finished:` `cnn-mir-treb-bf2-reach` (6 h 00, SPS 138; training win 77.1 %, rolling 86 %;
   324,780 training games, 1 % draws). Its chained evals wait for a lane.
+- 16:06 — the watcher delivered six hours of events in one batch (the workstation's sync timer had
+  stalled; the records are intact, so the batch below is read from `run.json` / `evals/`). In that
+  window 11 runs finished and 18 evals ran:
+  - `eval:` `treb-bf2` 87.7 / 88.9 → **88.3 %** (9.0 rounds) — the survey's best pairing so far.
+  - `finished:` `treb-grass` (9 h 55, SPS 83; training win 70.5 %); both Grasslands evals failed
+    (shape bug, as predicted).
+  - `finished:` `hbk-woodland` (4 h 39; 64.3 %) → greedy 75.1 / 75.9 = **75.5 %**, 8.4 rounds.
+  - `finished:` `hbk-desert` (4 h 21; 61.6 %, 14 % draws) → 74.9 / 76.1 = **75.5 %**, 14 rounds, ~10 % draws.
+  - `finished:` `hbk-grass` (8 h 21, SPS 99; 65.6 %); both Grasslands evals failed (shape bug).
+  - `finished:` `hbk-downtown` (4 h 07; 19.9 %, 59 % draws) → 32.1 / 30.3 = **31.2 %**, 47 % draws,
+    24 rounds — Downtown stalemates again, less severe than the Preta's.
+  - `finished:` `hbk-bf2` (4 h 39; 71.9 %) → 81.5 / 79.7 = **80.6 %**, 8.4 rounds.
+  - `finished:` `urbie-desert` (4 h 01, SPS 207; 46.6 %, 37 % draws) → 55.1 / 53.7 = **54.4 %**,
+    37 % draws, 24 rounds.
+  - `finished:` `urbie-woodland` (4 h 11; 61.1 %) → 73.3 / 75.7 = **74.5 %**, 14.5 rounds.
+  - `finished:` `urbie-downtown` (3 h 47; 23.2 %, 55 % draws) → 41.1 / 41.7 = **41.4 %**, 42 % draws.
+  - `finished:` `urbie-bf2` (4 h 00; 65.0 %) → 77.7 / 76.2 = **77.0 %**, 13 rounds.
+  - Health tick 16:07 UTC: RAID ok, RAM 5/125 GB, load 7, disk 2 %, container up 35 h; reboot flag
+    pending. One lane left: `urbie-grass` at 97 % (ETA ~10 min); 29 of 30 runs complete.
+  - Wrote `configs/queue_mirror_survey_grass_evals.yaml` (the 12 Grasslands evals with explicit
+    checkpoints) to drop as file 92 once the fixed image is deployed.
 
 ## Results
 

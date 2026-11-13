@@ -1,0 +1,81 @@
+# Recovery evals for the six Grasslands (32x17) mirror-survey runs
+# (docs/experiments/2026-11-12-mirror-survey.md): every Grasslands eval in
+# 90-mirror-survey.yaml and 91-mirror-survey-evals.yaml crashed at the first
+# step because eval.py built the agent on the default 16x17 board (fixed in
+# load_spatial_agent / eval.py, commit de629d7; the running daemon's image
+# predates the fix). Same evals as configs/queue_mirror_survey.yaml with
+# explicit checkpoints. Dropped as 92-mirror-survey-grass-evals.yaml after
+# the queue drains and the fixed image is deployed.
+runs:
+- name: eval-mir-locust-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Locust LCT-1V on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-locust-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Locust LCT-1V on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-jenner-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Jenner JR7-D on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-jenner-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Jenner JR7-D on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-preta-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-grass-reach__9401__20261112_185624/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Preta C-PRT-O Invictus on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-preta-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-grass-reach__9401__20261112_185624/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Preta C-PRT-O Invictus on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-treb-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-grass-reach__9401__20261113_002955/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Trebuchet TBT-5S on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-treb-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-grass-reach__9401__20261113_002955/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Trebuchet TBT-5S on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-hbk-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-grass-reach__9401__20261113_043135/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, Hunchback HBK-4G on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-hbk-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-grass-reach__9401__20261113_043135/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, Hunchback HBK-4G on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-urbie-grass-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-grass-reach__9401__20261113_094346/checkpoints/latest.pt
+  args:
+    seed: 1
+    label: mirror survey, UrbanMech UM-R60 on 32x17 Grasslands C BattleMat, reach on, final
+- name: eval-mir-urbie-grass-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-grass-reach__9401__20261113_094346/checkpoints/latest.pt
+  args:
+    seed: 2
+    label: mirror survey, UrbanMech UM-R60 on 32x17 Grasslands C BattleMat, reach on, final
