@@ -132,6 +132,9 @@ Progress log (box clock, UTC):
   stochastic policy or the pairing. Its chained evals started. Health tick 05:59 UTC: RAID ok, RAM
   26/125 GB, disk 2 %, container up 25 h; **new flag: reboot required** (another kernel update) —
   drain the queue first, so it joins the deploy step at close-out.
+- 06:09 — `eval:` `preta-downtown` seed 1: greedy win 10.6 % (W/L/D 106/62/832, 36.6 rounds) — the
+  draws survive the greedy policy, so the Preta mirror on Downtown is a stalemate pairing under the
+  40-round cap, not a stochastic-policy artefact. Seed 2 started.
 
 ## Results
 
