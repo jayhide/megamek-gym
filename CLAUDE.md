@@ -170,6 +170,7 @@ docs/
 ├── rl-python-side.md    # Original task spec for the Python environment
 └── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
     ├── README.md        # Index table of experiments
+    ├── BASELINES.md     # Standing scoreboard: greedy win % per unit × board mirror pairing under the current recipe; later recipes add a column (regenerate with tools/analysis/survey_table.py)
     ├── SUMMARY.md       # One-page narrative of the experiment log (linked from the top-level README)
     └── TEMPLATE.md      # Per-experiment template: hypothesis, runs, results, conclusion
 
@@ -204,6 +205,8 @@ search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates
 oracle_replay.py         # Regenerate observations for recorded oracle games by deterministic replay (verified against the record) → oracle_<ts>_obs.npz
 train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh; use --label-rule confirmed); checkpoints load in eval.py + search_oracle.py
 tools/analysis/opponent_displacement.py # Size an `opponent_move_epsilon` probe before running it: plays games with every Princess move perturbed and reports hex displacement / range change vs her deterministic reply
+tools/analysis/survey_table.py          # Rebuild the mirror-survey tables (docs/experiments/BASELINES.md) from runs/*/run.json + evals/
+tools/analysis/mirror_draw_diagnosis.py # Replay N greedy games from a checkpoint and classify how they end (never met / stalled / decided: damage, distance, LOS-less rounds, building rounds); seeds match game_viewer.py --seed
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
@@ -224,6 +227,7 @@ tests/
 ├── test_pred_reply.py        # Predicted-reply channels (predicted_reply_channels): config validation, layout, predictor checkpoint checks, block vs oracle geometry / perfect predictor / moves-second, info accuracy fields, encode_game parity, batched head, valid-only aux path, trainer helper, checkpoint load; `predicted_reply_mode` expect / conf blocks vs the argmax path
 ├── test_aux_head.py          # Auxiliary enemy-position head (aux_enemy_coef): config validation, env aux_target vs the live game, trainer final_info overlay, head shapes/masking/gradients, fused-vs-concat equivalence, masked loss, checkpoint round trip
 ├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks, env passthrough
+├── test_mirror_draw_diagnosis.py  # tools/analysis/mirror_draw_diagnosis.py: per-game classification on a random-agent checkpoint, summary shape, CLI + JSON output
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records

@@ -6,6 +6,8 @@ New here? Read [SUMMARY.md](SUMMARY.md) first: a one-page narrative of what the 
 
 Proposed ideas and their status live in [BACKLOG.md](BACKLOG.md).
 
+[BASELINES.md](BASELINES.md) is the standing scoreboard: the recipe's greedy win rate for every unit × board mirror pairing, measured the same way each time so later recipes can add a column.
+
 To start a new entry: copy [TEMPLATE.md](TEMPLATE.md) to `YYYY-MM-DD-<slug>.md`, fill in the hypothesis before launching, and add a row here when concluded.
 
 ## Index

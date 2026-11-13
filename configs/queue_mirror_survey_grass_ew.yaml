@@ -1,0 +1,49 @@
+# Grasslands 32x17 mirror pairings with east/west deployment zones (deploy_axis: ew):
+# the survey's Grasslands runs used N/S zones on a board whose long axis is E/W, so the
+# opening distance was the same 17 rows as the 16x17 boards and the horizon question
+# (does gamma 0.9 / 40 rounds reach contact across 32 hexes for a 2/3 unit?) was not
+# tested (docs/experiments/2026-11-12-mirror-survey.md, Next steps 3). Same recipe and
+# seed as configs/queue_mirror_survey.yaml; only deploy_axis and exp_name differ.
+runs:
+- name: mir-locust-grassew
+  config: configs/mirror_survey_ew/locust_grass_ew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Locust LCT-1V on 32x17 Grasslands C BattleMat (E/W deployment), reach on, final
+- name: mir-jenner-grassew
+  config: configs/mirror_survey_ew/jenner_grass_ew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Jenner JR7-D on 32x17 Grasslands C BattleMat (E/W deployment), reach on, final
+- name: mir-preta-grassew
+  config: configs/mirror_survey_ew/preta_grass_ew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on 32x17 Grasslands C BattleMat (E/W deployment), reach on, final
+- name: mir-treb-grassew
+  config: configs/mirror_survey_ew/treb_grass_ew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Trebuchet TBT-5S on 32x17 Grasslands C BattleMat (E/W deployment), reach on, final
+- name: mir-hbk-grassew
+  config: configs/mirror_survey_ew/hbk_grass_ew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Hunchback HBK-4G on 32x17 Grasslands C BattleMat (E/W deployment), reach on, final
+- name: mir-urbie-grassew
+  config: configs/mirror_survey_ew/urbie_grass_ew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, UrbanMech UM-R60 on 32x17 Grasslands C BattleMat (E/W deployment), reach on, final

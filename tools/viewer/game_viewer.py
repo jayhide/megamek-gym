@@ -124,7 +124,7 @@ def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_rand
         return action[0].cpu().numpy()
 
 
-def play_game(env, agent, device, deterministic, max_steps, hierarchical=False):
+def play_game(env, agent, device, deterministic, max_steps, hierarchical=False, seed=None):
     """Play one game, collecting step snapshots and step log simultaneously.
 
     Returns (snapshots, step_log, outcome, game_rounds).
@@ -132,7 +132,9 @@ def play_game(env, agent, device, deterministic, max_steps, hierarchical=False):
     snapshots = []
     step_log = []
 
-    obs, info = env.reset()
+    # Seed the env itself (deployment, initiative, dice): random/np seeds alone
+    # leave the sim's RNGs on OS entropy, so --seed would not reproduce a game.
+    obs, info = env.reset(seed=seed)
     n_legal = info.get("n_legal_moves", 0)
     raw_obs = env.unwrapped._last_raw_obs
     episode_return = 0.0
@@ -1025,8 +1027,7 @@ def main():
     t0 = time.monotonic()
     snapshots, step_log, outcome, game_rounds = play_game(
         env, agent, device, args.deterministic, args.max_steps,
-        hierarchical=hierarchical,
-    )
+        hierarchical=hierarchical, seed=args.seed)
     elapsed = time.monotonic() - t0
 
     save_dir = None

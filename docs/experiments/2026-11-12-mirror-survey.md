@@ -354,3 +354,63 @@ control, melee and self-play are measured, with one checkpoint per pairing on th
    meant to run.
 4. The Preta line stays the motivating case for firing control (per-round damage rate), now with
    mirror evidence on five boards rather than one asymmetric matchup.
+
+## Follow-up 2026-11-13: why the draws, and why the Preta
+
+Two questions from the close-out — are the Downtown draws mechs stuck in buildings, and what makes
+the Preta lag — answered by replaying games from the survey checkpoints with
+`tools/analysis/mirror_draw_diagnosis.py` (200 greedy games per checkpoint, one env seed per game so
+any game can be rendered with `tools/viewer/game_viewer.py --seed <n>`; the viewer now seeds the
+sim env, which it did not before — the same bug `eval.py` had).
+
+| Pairing | W / L / D (200) | Draws: never met / one-sided / stalled | Draw games: mean dist, rounds with no fire | Decided games: rounds, dmg dealt | Dmg dealt per round (all) | In a building (rounds) |
+|---|---|---|---|---|---|---|
+| treb-downtown | 101 / 33 / 66 | 63 / 0 / 3 | 8.2 hexes, 40 / 40 | 8.3, 99 | 3.6 | 0 % |
+| hbk-downtown | 63 / 36 / 101 | 97 / 0 / 4 | 7.4 hexes, 39 / 40 | 10.3, 85 | 1.8 | 0 % |
+| urbie-downtown | 88 / 25 / 87 | 69 / 1 / 17 | 7.6 hexes, 38 / 40 | 15.3, 54 | 1.3 | 1 % |
+| preta-downtown | 23 / 21 / 156 | 67 / 15 / 74 | 6.1 hexes, 36 / 40 | 20.0, 70 | 0.9 | 0 % |
+| locust-downtown | 149 / 23 / 28 | 27 / 0 / 1 | 8.1 hexes, 39 / 40 | 10.1, 43 | 2.6 | 20 % |
+| jenner-downtown | 150 / 46 / 4 | 0 / 0 / 4 | 4.5 hexes, 25 / 40 | 11.2, 53 | 4.5 | 2 % |
+| urbie-desert | 113 / 16 / 71 | 43 / 2 / 26 | 4.7 hexes, 38 / 40 | 14.8, 55 | 1.7 | 0 % |
+| hbk-desert | 155 / 25 / 20 | 11 / 3 / 6 | 7.2 hexes, 37 / 40 | 11.8, 100 | 6.4 | 0 % |
+| treb-desert | 151 / 47 / 2 | 0 / 0 / 2 | 8.9 hexes, 36 / 40 | 10.2, 108 | 10.2 | 0 % |
+| preta-desert | 146 / 15 / 39 | 0 / 0 / 39 | 3.0 hexes, 27 / 40 | 26.6, 109 | 3.6 | 0 % |
+| preta-woodland | 143 / 45 / 12 | 0 / 0 / 12 | 2.6 hexes, 2 / 40 | 20.9, 96 | 4.4 | 0 % |
+| preta-grass | 112 / 70 / 18 | 0 / 0 / 18 | 3.1 hexes, 3 / 40 | 24.2, 99 | 3.9 | 0 % |
+| preta-bf2 | 152 / 45 / 3 | 0 / 0 / 3 | 4.1 hexes, 1 / 40 | 18.7, 104 | 5.5 | 0 % |
+| treb-woodland | 166 / 34 / 0 | 0 / 0 / 0 | — | 7.7, 108 | 13.9 | 0 % |
+
+**Downtown draws are "never met", not "stuck".** Neither unit spends a round in a building hex
+(the Locust is the exception at 20 % — it uses the roofs); the drawn games are 40 rounds at 7–8
+hexes apart with no shot fired in 38–40 of them. The buildings block line of sight, both the agent
+and Princess hold position out of each other's sight, and nobody closes. The lights win because
+they can cross the open ground in one move (Jenner: jump) and get a shot before the reply; the
+Trebuchet / Hunchback / UrbanMech cannot, and the agent has learned that walking into the open
+against a hidden opponent is worse than waiting. The 15 % of Downtown draws that are "stalled"
+(both sides took damage, then hid) are the Preta's and the UrbanMech's. Viewer games:
+`runs/viewer/treb-downtown_seed1003_draw-never-met.html`, `hbk-downtown_seed1002_draw-never-met.html`,
+`preta-downtown_seed1000_draw.html`; `jenner-downtown_seed1000_win.html` for the contrast.
+
+**Desert draws for the slow units are the same shape** (UrbanMech: 43 of 71 draws never met, 38 of
+40 rounds without a shot at ~5 hexes — the ridges play the role of the buildings;
+`urbie-desert_seed1001_draw-never-met.html`).
+
+**The Preta is slow attrition, not a standoff.** On the open boards its draws are all "stalled":
+2–3 hexes apart, firing almost every round, ~100 damage dealt *and* taken over 40 rounds with both
+units still standing. The unit has two weapons (Snub-Nose PPC 10 heat, Light PPC 5 heat, min range
+3) on 11 heat sinks, so Princess's heat-limited fire control gets ~4 damage per round out of it
+against ~14 for the Trebuchet's 3 ML + 2 SRM-6 (`Dmg dealt per round` above); a kill takes ~20
+rounds and a share of games runs out of clock. The agent also fights it at 2–3 hexes, inside the
+Light PPC's minimum range, because the Snub-Nose does 10 at short range — the movement policy is
+doing what it can with the damage model it is given. Both facts point at firing control (which
+weapons, and whether to run hot) as the lever, not at movement. Viewer games:
+`preta-woodland_seed1000_win.html` (a 34-round win), `preta-woodland_seed1050_draw-stalled.html`;
+`treb-woodland_seed1001_win.html` (4 rounds) for the contrast.
+
+**Grasslands E/W.** The horizon test the survey meant to run is one config field
+(`deploy_axis: ew`, already supported): `configs/mirror_survey_ew/<unit>_grass_ew.yaml` and
+`configs/queue_mirror_survey_grass_ew.yaml` (six runs with chained evals). Random-play smoke:
+opening distance 27–30 hexes (vs 13–15 under N/S) and UrbanMech games still reach contact.
+
+The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
+later recipes add columns to.

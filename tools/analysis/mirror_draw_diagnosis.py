@@ -1,0 +1,175 @@
+"""Diagnose how a trained checkpoint's games end: never met, met and stalled, or decided.
+
+Plays N greedy games in the sim with one env seed per game (``--seed-base + i``, the
+same seeding ``tools/viewer/game_viewer.py --seed`` uses, so any game listed here can
+be rendered with the viewer) and reads the sim's ``round_log`` for each:
+
+* damage dealt / taken, the first round with any damage, rounds with no firing at all;
+* hex distance per round (min / mean / at game end), rounds either unit spent in a
+  building hex, prone, or shut down, peak heat;
+* for draws: ``never-met`` (no damage either way), ``one-sided`` (only one side ever hit),
+  ``stalled`` (both sides took damage and the game still reached the round cap).
+
+Usage:
+    poetry run python tools/analysis/mirror_draw_diagnosis.py --checkpoint runs/<run>/checkpoints/latest.pt \
+        --num-games 100 [--seed-base 1000] [--out summary.json]
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import statistics as st
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
+from megamek_gym.config import MegaMekConfig  # noqa: E402
+from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
+
+
+def _armor_total(state: dict) -> int:
+    return sum(a["armor"] + a["internal"] + a.get("rear_armor", 0) for a in state["armor"])
+
+
+def analyze_game(game, outcome: str) -> dict:
+    board = game.board
+    log = game.round_log
+    rl_dmg = opp_dmg = 0
+    first_dmg = None
+    no_fire_rounds = 0
+    dists, rl_bldg, opp_bldg, prone, shut, heat = [], 0, 0, 0, 0, 0
+    rl_shots = rl_hits = 0
+    tns = []
+    for e in log:
+        rf, ofs = e.get("rl_firing") or {}, e.get("opp_firings") or []
+        d_rl = rf.get("total_damage", 0) or 0
+        d_opp = sum((f or {}).get("total_damage", 0) or 0 for f in ofs)
+        rl_dmg += d_rl
+        opp_dmg += d_opp
+        if (d_rl or d_opp) and first_dmg is None:
+            first_dmg = e["round"]
+        if not rf.get("hits") and not any((f or {}).get("hits") for f in ofs):
+            no_fire_rounds += 1
+        for h in rf.get("hits") or []:
+            rl_shots += 1
+            rl_hits += bool(h.get("hit"))
+            if h.get("tn") is not None:
+                tns.append(h["tn"])
+        us = e.get("unit_states") or []
+        if len(us) >= 2:
+            a, b = us[0], us[1]
+            if a["x"] >= 0 and b["x"] >= 0:
+                dists.append(board.hex_distance(a["x"], a["y"], b["x"], b["y"]))
+                rl_bldg += board.has_building(a["x"], a["y"])
+                opp_bldg += board.has_building(b["x"], b["y"])
+            prone += a["prone"] or b["prone"]
+            shut += a.get("shutdown", False) or b.get("shutdown", False)
+            heat = max(heat, a["heat"], b["heat"])
+    n = max(len(log), 1)
+    kind = outcome
+    if outcome == "DRAW":
+        if rl_dmg == 0 and opp_dmg == 0:
+            kind = "DRAW never-met"
+        elif rl_dmg == 0 or opp_dmg == 0:
+            kind = "DRAW one-sided"
+        else:
+            kind = "DRAW stalled"
+    return dict(
+        outcome=outcome, kind=kind, rounds=len(log), rl_dmg=rl_dmg, opp_dmg=opp_dmg,
+        first_dmg=first_dmg, no_fire_rounds=no_fire_rounds,
+        dist_min=min(dists) if dists else None, dist_mean=float(np.mean(dists)) if dists else None,
+        dist_end=dists[-1] if dists else None, rl_bldg_frac=rl_bldg / n, opp_bldg_frac=opp_bldg / n,
+        prone_rounds=prone, shutdown_rounds=shut, peak_heat=heat,
+        rl_shots=rl_shots, rl_hit_rate=(rl_hits / rl_shots) if rl_shots else None,
+        rl_tn_mean=float(np.mean(tns)) if tns else None,
+    )
+
+
+def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None = None):
+    if config_path:
+        cfg = MegaMekConfig.load(config_path)
+    else:
+        raw = load_config_from_checkpoint(checkpoint)
+        valid = {f.name for f in dataclasses.fields(MegaMekConfig)}
+        cfg = MegaMekConfig(**{k: v for k, v in raw.items() if k in valid})
+    cfg.env_index = 0
+    env = MegaMekSimEnv(config=cfg)
+    device = torch.device("cpu")
+    agent, _, _ = load_spatial_agent(checkpoint, board_h=cfg.resolved_board_height,
+                                     board_w=cfg.resolved_board_width, device=device)
+    games = []
+    for i in range(num_games):
+        seed = seed_base + i
+        obs, info = env.reset(seed=seed)
+        done = False
+        while not done:
+            action = select_action_greedy(agent, obs, info["action_mask"], device)
+            obs, _, term, trunc, info = env.step(action)
+            done = term or trunc
+        outcome = OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW")
+        g = analyze_game(env._game, outcome)
+        g["seed"] = seed
+        games.append(g)
+    env.close()
+    return cfg, games
+
+
+def summarize(games: list[dict]) -> dict:
+    n = len(games)
+    kinds = {}
+    for g in games:
+        kinds[g["kind"]] = kinds.get(g["kind"], 0) + 1
+    def mean(key, subset=None):
+        vals = [g[key] for g in (subset or games) if g.get(key) is not None]
+        return float(np.mean(vals)) if vals else None
+    draws = [g for g in games if g["outcome"] == "DRAW"]
+    decided = [g for g in games if g["outcome"] != "DRAW"]
+    out = {"games": n, "kinds": kinds,
+           "all": {k: mean(k) for k in ("rounds", "rl_dmg", "opp_dmg", "first_dmg", "no_fire_rounds",
+                                        "dist_min", "dist_mean", "dist_end", "rl_bldg_frac", "opp_bldg_frac",
+                                        "prone_rounds", "shutdown_rounds", "peak_heat", "rl_shots",
+                                        "rl_hit_rate", "rl_tn_mean")}}
+    for lab, sub in (("draws", draws), ("decided", decided)):
+        out[lab] = {k: mean(k, sub) for k in ("rounds", "rl_dmg", "opp_dmg", "first_dmg", "no_fire_rounds",
+                                             "dist_min", "dist_mean", "dist_end", "rl_bldg_frac",
+                                             "opp_bldg_frac", "prone_rounds", "shutdown_rounds",
+                                             "peak_heat")} if sub else None
+    out["draw_seeds"] = [g["seed"] for g in draws][:10]
+    out["loss_seeds"] = [g["seed"] for g in games if g["outcome"] == "LOSS"][:5]
+    out["win_seeds"] = [g["seed"] for g in games if g["outcome"] == "WIN"][:5]
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--checkpoint", required=True)
+    ap.add_argument("--config", default=None, help="config YAML (default: the checkpoint's)")
+    ap.add_argument("--num-games", type=int, default=100)
+    ap.add_argument("--seed-base", type=int, default=1000)
+    ap.add_argument("--out", default=None, help="write the summary + per-game records as JSON")
+    args = ap.parse_args(argv)
+    cfg, games = run(args.checkpoint, args.num_games, args.seed_base, args.config)
+    s = summarize(games)
+    print(f"{cfg.rl_unit} vs {cfg.opponent_unit[0]} on {cfg.board}: {s['games']} games")
+    print("  outcomes:", ", ".join(f"{k} {v}" for k, v in sorted(s["kinds"].items())))
+    def fmt(d):
+        return "  ".join(f"{k}={v:.2f}" if isinstance(v, float) else f"{k}={v}" for k, v in d.items())
+    print("  all:    ", fmt(s["all"]))
+    if s["draws"]:
+        print("  draws:  ", fmt(s["draws"]))
+    if s["decided"]:
+        print("  decided:", fmt(s["decided"]))
+    print("  draw seeds:", s["draw_seeds"], " loss seeds:", s["loss_seeds"], " win seeds:", s["win_seeds"])
+    if args.out:
+        Path(args.out).write_text(json.dumps({"checkpoint": args.checkpoint, "summary": s, "games": games}, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
