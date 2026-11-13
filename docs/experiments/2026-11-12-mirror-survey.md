@@ -411,6 +411,9 @@ weapons, and whether to run hot) as the lever, not at movement. Viewer games:
 (`deploy_axis: ew`, already supported): `configs/mirror_survey_ew/<unit>_grass_ew.yaml` and
 `configs/queue_mirror_survey_grass_ew.yaml` (six runs with chained evals). Random-play smoke:
 opening distance 27–30 hexes (vs 13–15 under N/S) and UrbanMech games still reach contact.
+Dispatched 2026-11-13 20:42 UTC as inbox file `93-mirror-survey-grass-ew.yaml` (queue
+`runs/queue__20261113_204207`, six lanes; the Locust / Jenner runs ~19 h, the rest 6–12 h, by the N/S
+timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md).
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
