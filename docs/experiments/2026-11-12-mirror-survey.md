@@ -441,6 +441,11 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   61.3% under N/S (88 and 72 draws) — about +4 points and half the draws. Four of six in, all above N/S.
 - 07:41 — `mir-locust-grassew` finished (10h56, training win 59.2%, rolling 70.0%); evals started.
   Jenner is the last lane training.
+- 07:56 — the watcher flagged `mir-jenner-grassew` stalled (update 610/616) — a stale sync, not a trainer
+  stall: the box stopped answering between 07:46 and 07:54 UTC (no ICMP, no TCP on the ssh port, both
+  ssh aliases time out; the workstation's internet is fine), so no pull has landed since 07:46. The
+  Jenner run was ~6 min from finishing and the two Locust evals were running. If the host rebooted the
+  container resumes `active/` from `latest.pt`; waiting for the sync to recover.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
