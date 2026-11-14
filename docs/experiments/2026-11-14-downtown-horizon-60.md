@@ -43,13 +43,17 @@ longer cap on building boards instead.
   `runs/queue__20261114_190911`. Runs `cnn-mir-treb-downtown60-reach__9401__20261114_190912` and
   `cnn-mir-hbk-downtown60-reach__9401__20261114_190915` started with the four 60-round evals of the
   40-round checkpoints beside them.
+- 2026-11-14 19:57 UTC — arm (a), Trebuchet: the 40-round checkpoint under a 60-round cap draws
+  **709 / 2000 — the same 35 %** as at 40 rounds (709 / 2000 in the survey), greedy 43.2 / 45.5 vs
+  47.2 / 45.4; mean game length 26.5 vs 19.6 rounds because the drawn games now run to 60. The
+  standoff is positional: given 20 more rounds, neither side moves into sight.
 
 ## Results
 
 | Arm | Checkpoint | Rounds cap | Greedy per eval seed | W / L / D | Rounds |
 |---|---|---|---|---|---|
 | Trebuchet baseline (survey) | `cnn-mir-treb-downtown-reach__9401__20261113_041810` | 40 | 47.2 / 45.4 | 926 / 365 / 709 | 19.6 |
-| Trebuchet 40-round policy, 60-round eval | same | 60 | | | |
+| Trebuchet 40-round policy, 60-round eval | same | 60 | 43.2 / 45.5 | 887 / 404 / 709 | 26.5 |
 | Trebuchet trained at 60 | `cnn-mir-treb-downtown60-reach__9401__*` | 60 | | | |
 | Hunchback baseline (survey) | `cnn-mir-hbk-downtown-reach__9401__20261113_094223` | 40 | 32.1 / 30.3 | 624 / 426 / 950 | 24.3 |
 | Hunchback 40-round policy, 60-round eval | same | 60 | | | |
