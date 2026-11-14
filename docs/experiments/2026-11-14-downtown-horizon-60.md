@@ -47,6 +47,9 @@ longer cap on building boards instead.
   **709 / 2000 — the same 35 %** as at 40 rounds (709 / 2000 in the survey), greedy 43.2 / 45.5 vs
   47.2 / 45.4; mean game length 26.5 vs 19.6 rounds because the drawn games now run to 60. The
   standoff is positional: given 20 more rounds, neither side moves into sight.
+- 2026-11-14 20:05 UTC — arm (a), Hunchback: 963 / 2000 draws at 60 rounds vs 950 / 2000 at 40
+  (48 % both ways), greedy 30.3 / 30.4 vs 32.1 / 30.3, mean length 34.2 vs 24.3 rounds. Same answer
+  as the Trebuchet: the extra 20 rounds change nothing but the length of the drawn games.
 
 ## Results
 
@@ -56,7 +59,7 @@ longer cap on building boards instead.
 | Trebuchet 40-round policy, 60-round eval | same | 60 | 43.2 / 45.5 | 887 / 404 / 709 | 26.5 |
 | Trebuchet trained at 60 | `cnn-mir-treb-downtown60-reach__9401__*` | 60 | | | |
 | Hunchback baseline (survey) | `cnn-mir-hbk-downtown-reach__9401__20261113_094223` | 40 | 32.1 / 30.3 | 624 / 426 / 950 | 24.3 |
-| Hunchback 40-round policy, 60-round eval | same | 60 | | | |
+| Hunchback 40-round policy, 60-round eval | same | 60 | 30.3 / 30.4 | 607 / 430 / 963 | 34.2 |
 | Hunchback trained at 60 | `cnn-mir-hbk-downtown60-reach__9401__*` | 60 | | | |
 
 ## Conclusion
