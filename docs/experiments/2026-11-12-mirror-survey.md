@@ -424,6 +424,8 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   two evals started. Health tick: RAID ok, no reboot flag, container up 10 h, RAM 23/125 GB, load 66 on 32
   threads (five trainers + two evals), disk 2%. Remaining lanes: Hunchback 98% (minutes), Trebuchet 84%
   and Preta 80% (~1.5–2 h), Locust 60% and Jenner 59% (~5 h).
+- 04:16 — `mir-hbk-grassew` finished (7h33, training win 74.8%, rolling 88.0%); evals pending a free
+  lane behind the two UrbanMech evals.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
