@@ -37,7 +37,7 @@ location variety, extended to boards) comes before firing control in the recipe 
 <!-- dated progress lines from the watcher; table at close-out -->
 
 - 2026-11-14 19:09 UTC — dispatched as inbox file `94-transfer-downtown60.yaml`, queue
-  `runs/queue__20261114_190912` (8 lanes). The six eval lanes started on the four 60-round Downtown
+  `runs/queue__20261114_190911` (8 lanes). The six eval lanes started on the four 60-round Downtown
   evals and the Preta → Grasslands transfers; the two Downtown 60-round training runs hold the other
   two lanes for ~5 h, so the 120 transfer evals share six lanes until then (~14 min each on average
   in the survey; the Grasslands-target and light-unit evals run 30–45 min).
