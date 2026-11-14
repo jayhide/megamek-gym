@@ -437,6 +437,8 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   81.7% / 82.7% under N/S — about +3 points. Three of six in, all above N/S.
 - 05:46 — `mir-preta-grassew` finished (8h58, training win 44.0%, rolling 56.0%); evals started.
   Locust and Jenner still training.
+- 05:52 — Preta E/W evals: 65.6% / 65.0% greedy (40 and 35 draws, mean length 21 rounds) vs 62.0% /
+  61.3% under N/S (88 and 72 draws) — about +4 points and half the draws. Four of six in, all above N/S.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
