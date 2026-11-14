@@ -420,6 +420,10 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   (the record's `sps` of 8–16 divides by elapsed time including startup). The box had been rebooted by
   the user at 17:52 UTC (between the survey's last eval and this dispatch), so the reboot flag is dealt
   with; the daemon container came back on its own.
+- 2026-11-14 04:04 UTC — `mir-urbie-grassew` finished (7h20, training win 69.7%, rolling 70.0%); its
+  two evals started. Health tick: RAID ok, no reboot flag, container up 10 h, RAM 23/125 GB, load 66 on 32
+  threads (five trainers + two evals), disk 2%. Remaining lanes: Hunchback 98% (minutes), Trebuchet 84%
+  and Preta 80% (~1.5–2 h), Locust 60% and Jenner 59% (~5 h).
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
