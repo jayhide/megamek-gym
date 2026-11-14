@@ -435,6 +435,8 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
 - 05:22 — `mir-treb-grassew` finished (8h36, training win 72.1%, rolling 82.0%); evals started.
 - 05:29 — Trebuchet E/W evals: 85.6% / 85.1% greedy (7 and 5 draws, mean length 9 rounds) vs
   81.7% / 82.7% under N/S — about +3 points. Three of six in, all above N/S.
+- 05:46 — `mir-preta-grassew` finished (8h58, training win 44.0%, rolling 56.0%); evals started.
+  Locust and Jenner still training.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
