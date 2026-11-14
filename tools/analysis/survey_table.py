@@ -37,6 +37,8 @@ def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
         evs = []
         for f in sorted(glob.glob(f"{d}/evals/eval_*.json")):
             e = json.loads(Path(f).read_text())
+            if (e.get("args") or {}).get("config"):
+                continue  # evaluated under another config (cross-board transfer), not the pairing's own board
             s = e.get("summary", e)
             evs.append(((e.get("args") or {}).get("seed"), s["win_rate"], s["wins"], s["losses"], s["draws"], s["avg_length"]))
         evs.sort(key=lambda x: (x[0] is None, x[0]))

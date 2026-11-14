@@ -1,0 +1,889 @@
+# Two experiments in one inbox file (docs/experiments/2026-11-14-downtown-horizon-60.md,
+# docs/experiments/2026-11-14-cross-board-transfer.md): the 60-round Downtown runs first
+# (longest), then eval-only entries. Transfer evals run each survey checkpoint
+# (runs/cnn-mir-<unit>-<src>-reach__9401__*) on the other four boards via --config
+# configs/mirror_survey/<unit>_<dst>.yaml; records land in the source run's evals/ with
+# args.config set, which survey_table.py now excludes from the own-board scoreboard.
+runs:
+- name: mir-treb-downtown60
+  config: configs/downtown60/treb_downtown_r60.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: downtown horizon, Trebuchet TBT-5S trained and evaluated at 60 rounds, reach on, final
+- name: mir-hbk-downtown60
+  config: configs/downtown60/hbk_downtown_r60.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: downtown horizon, Hunchback HBK-4G trained and evaluated at 60 rounds, reach on, final
+- name: eval-mir-treb-downtown-r60-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  config: configs/downtown60/treb_downtown_r60.yaml
+  args:
+    seed: 1
+    label: downtown horizon, Trebuchet TBT-5S 40-round checkpoint evaluated at 60 rounds
+- name: eval-mir-treb-downtown-r60-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  config: configs/downtown60/treb_downtown_r60.yaml
+  args:
+    seed: 2
+    label: downtown horizon, Trebuchet TBT-5S 40-round checkpoint evaluated at 60 rounds
+- name: eval-mir-hbk-downtown-r60-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  config: configs/downtown60/hbk_downtown_r60.yaml
+  args:
+    seed: 1
+    label: downtown horizon, Hunchback HBK-4G 40-round checkpoint evaluated at 60 rounds
+- name: eval-mir-hbk-downtown-r60-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  config: configs/downtown60/hbk_downtown_r60.yaml
+  args:
+    seed: 2
+    label: downtown horizon, Hunchback HBK-4G 40-round checkpoint evaluated at 60 rounds
+- name: xfer-preta-woodland-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-woodland-reach__9401__20261112_193934/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Woodland evaluated on Grasslands 32x17
+- name: xfer-preta-desert-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-desert-reach__9401__20261112_201306/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Desert Mtn 2 evaluated on Grasslands 32x17
+- name: xfer-preta-bf2-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-bf2-reach__9401__20261112_202548/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on BattleForce 2 evaluated on Grasslands 32x17
+- name: xfer-preta-downtown-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9401__20261113_000944/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Downtown evaluated on Grasslands 32x17
+- name: xfer-locust-woodland-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-woodland-reach__9401__20261112_052210/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Woodland evaluated on Grasslands 32x17
+- name: xfer-locust-desert-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Desert Mtn 2 evaluated on Grasslands 32x17
+- name: xfer-locust-bf2-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-bf2-reach__9401__20261112_052216/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on BattleForce 2 evaluated on Grasslands 32x17
+- name: xfer-locust-downtown-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Downtown evaluated on Grasslands 32x17
+- name: xfer-jenner-woodland-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-woodland-reach__9401__20261112_052226/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Woodland evaluated on Grasslands 32x17
+- name: xfer-jenner-desert-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-desert-reach__9401__20261112_052229/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Desert Mtn 2 evaluated on Grasslands 32x17
+- name: xfer-jenner-bf2-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-bf2-reach__9401__20261112_154043/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on BattleForce 2 evaluated on Grasslands 32x17
+- name: xfer-jenner-downtown-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-downtown-reach__9401__20261112_182722/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Downtown evaluated on Grasslands 32x17
+- name: xfer-treb-woodland-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-woodland-reach__9401__20261113_030247/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Woodland evaluated on Grasslands 32x17
+- name: xfer-treb-desert-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-desert-reach__9401__20261113_034748/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Desert Mtn 2 evaluated on Grasslands 32x17
+- name: xfer-treb-bf2-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-bf2-reach__9401__20261113_041549/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on BattleForce 2 evaluated on Grasslands 32x17
+- name: xfer-treb-downtown-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Downtown evaluated on Grasslands 32x17
+- name: xfer-hbk-woodland-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-woodland-reach__9401__20261113_062550/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Woodland evaluated on Grasslands 32x17
+- name: xfer-hbk-desert-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-desert-reach__9401__20261113_063457/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Desert Mtn 2 evaluated on Grasslands 32x17
+- name: xfer-hbk-bf2-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-bf2-reach__9401__20261113_092458/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on BattleForce 2 evaluated on Grasslands 32x17
+- name: xfer-hbk-downtown-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Downtown evaluated on Grasslands 32x17
+- name: xfer-urbie-woodland-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-woodland-reach__9401__20261113_102430/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Woodland evaluated on Grasslands 32x17
+- name: xfer-urbie-desert-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-desert-reach__9401__20261113_102646/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Desert Mtn 2 evaluated on Grasslands 32x17
+- name: xfer-urbie-bf2-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-bf2-reach__9401__20261113_110030/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on BattleForce 2 evaluated on Grasslands 32x17
+- name: xfer-urbie-downtown-on-grass
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-downtown-reach__9401__20261113_110925/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_grass.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Downtown evaluated on Grasslands 32x17
+- name: xfer-preta-grass-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-grass-reach__9401__20261112_185624/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Grasslands 32x17 evaluated on Woodland
+- name: xfer-preta-desert-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-desert-reach__9401__20261112_201306/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Desert Mtn 2 evaluated on Woodland
+- name: xfer-preta-bf2-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-bf2-reach__9401__20261112_202548/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on BattleForce 2 evaluated on Woodland
+- name: xfer-preta-downtown-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9401__20261113_000944/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Downtown evaluated on Woodland
+- name: xfer-locust-grass-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Grasslands 32x17 evaluated on Woodland
+- name: xfer-locust-desert-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Desert Mtn 2 evaluated on Woodland
+- name: xfer-locust-bf2-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-bf2-reach__9401__20261112_052216/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on BattleForce 2 evaluated on Woodland
+- name: xfer-locust-downtown-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Downtown evaluated on Woodland
+- name: xfer-jenner-grass-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Grasslands 32x17 evaluated on Woodland
+- name: xfer-jenner-desert-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-desert-reach__9401__20261112_052229/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Desert Mtn 2 evaluated on Woodland
+- name: xfer-jenner-bf2-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-bf2-reach__9401__20261112_154043/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on BattleForce 2 evaluated on Woodland
+- name: xfer-jenner-downtown-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-downtown-reach__9401__20261112_182722/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Downtown evaluated on Woodland
+- name: xfer-treb-grass-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-grass-reach__9401__20261113_002955/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Grasslands 32x17 evaluated on Woodland
+- name: xfer-treb-desert-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-desert-reach__9401__20261113_034748/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Desert Mtn 2 evaluated on Woodland
+- name: xfer-treb-bf2-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-bf2-reach__9401__20261113_041549/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on BattleForce 2 evaluated on Woodland
+- name: xfer-treb-downtown-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Downtown evaluated on Woodland
+- name: xfer-hbk-grass-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-grass-reach__9401__20261113_043135/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Grasslands 32x17 evaluated on Woodland
+- name: xfer-hbk-desert-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-desert-reach__9401__20261113_063457/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Desert Mtn 2 evaluated on Woodland
+- name: xfer-hbk-bf2-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-bf2-reach__9401__20261113_092458/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on BattleForce 2 evaluated on Woodland
+- name: xfer-hbk-downtown-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Downtown evaluated on Woodland
+- name: xfer-urbie-grass-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-grass-reach__9401__20261113_094346/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Grasslands 32x17 evaluated on Woodland
+- name: xfer-urbie-desert-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-desert-reach__9401__20261113_102646/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Desert Mtn 2 evaluated on Woodland
+- name: xfer-urbie-bf2-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-bf2-reach__9401__20261113_110030/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on BattleForce 2 evaluated on Woodland
+- name: xfer-urbie-downtown-on-woodland
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-downtown-reach__9401__20261113_110925/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_woodland.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Downtown evaluated on Woodland
+- name: xfer-preta-grass-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-grass-reach__9401__20261112_185624/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Grasslands 32x17 evaluated on Desert Mtn 2
+- name: xfer-preta-woodland-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-woodland-reach__9401__20261112_193934/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Woodland evaluated on Desert Mtn 2
+- name: xfer-preta-bf2-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-bf2-reach__9401__20261112_202548/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on BattleForce 2 evaluated on Desert Mtn 2
+- name: xfer-preta-downtown-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9401__20261113_000944/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Downtown evaluated on Desert Mtn 2
+- name: xfer-locust-grass-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Grasslands 32x17 evaluated on Desert Mtn 2
+- name: xfer-locust-woodland-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-woodland-reach__9401__20261112_052210/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Woodland evaluated on Desert Mtn 2
+- name: xfer-locust-bf2-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-bf2-reach__9401__20261112_052216/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on BattleForce 2 evaluated on Desert Mtn 2
+- name: xfer-locust-downtown-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Downtown evaluated on Desert Mtn 2
+- name: xfer-jenner-grass-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Grasslands 32x17 evaluated on Desert Mtn 2
+- name: xfer-jenner-woodland-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-woodland-reach__9401__20261112_052226/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Woodland evaluated on Desert Mtn 2
+- name: xfer-jenner-bf2-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-bf2-reach__9401__20261112_154043/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on BattleForce 2 evaluated on Desert Mtn 2
+- name: xfer-jenner-downtown-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-downtown-reach__9401__20261112_182722/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Downtown evaluated on Desert Mtn 2
+- name: xfer-treb-grass-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-grass-reach__9401__20261113_002955/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Grasslands 32x17 evaluated on Desert Mtn 2
+- name: xfer-treb-woodland-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-woodland-reach__9401__20261113_030247/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Woodland evaluated on Desert Mtn 2
+- name: xfer-treb-bf2-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-bf2-reach__9401__20261113_041549/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on BattleForce 2 evaluated on Desert Mtn 2
+- name: xfer-treb-downtown-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Downtown evaluated on Desert Mtn 2
+- name: xfer-hbk-grass-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-grass-reach__9401__20261113_043135/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Grasslands 32x17 evaluated on Desert Mtn 2
+- name: xfer-hbk-woodland-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-woodland-reach__9401__20261113_062550/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Woodland evaluated on Desert Mtn 2
+- name: xfer-hbk-bf2-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-bf2-reach__9401__20261113_092458/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on BattleForce 2 evaluated on Desert Mtn 2
+- name: xfer-hbk-downtown-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Downtown evaluated on Desert Mtn 2
+- name: xfer-urbie-grass-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-grass-reach__9401__20261113_094346/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Grasslands 32x17 evaluated on Desert Mtn 2
+- name: xfer-urbie-woodland-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-woodland-reach__9401__20261113_102430/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Woodland evaluated on Desert Mtn 2
+- name: xfer-urbie-bf2-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-bf2-reach__9401__20261113_110030/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on BattleForce 2 evaluated on Desert Mtn 2
+- name: xfer-urbie-downtown-on-desert
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-downtown-reach__9401__20261113_110925/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_desert.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Downtown evaluated on Desert Mtn 2
+- name: xfer-preta-grass-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-grass-reach__9401__20261112_185624/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Grasslands 32x17 evaluated on BattleForce 2
+- name: xfer-preta-woodland-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-woodland-reach__9401__20261112_193934/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Woodland evaluated on BattleForce 2
+- name: xfer-preta-desert-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-desert-reach__9401__20261112_201306/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Desert Mtn 2 evaluated on BattleForce 2
+- name: xfer-preta-downtown-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9401__20261113_000944/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Downtown evaluated on BattleForce 2
+- name: xfer-locust-grass-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Grasslands 32x17 evaluated on BattleForce 2
+- name: xfer-locust-woodland-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-woodland-reach__9401__20261112_052210/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Woodland evaluated on BattleForce 2
+- name: xfer-locust-desert-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Desert Mtn 2 evaluated on BattleForce 2
+- name: xfer-locust-downtown-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Downtown evaluated on BattleForce 2
+- name: xfer-jenner-grass-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Grasslands 32x17 evaluated on BattleForce 2
+- name: xfer-jenner-woodland-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-woodland-reach__9401__20261112_052226/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Woodland evaluated on BattleForce 2
+- name: xfer-jenner-desert-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-desert-reach__9401__20261112_052229/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Desert Mtn 2 evaluated on BattleForce 2
+- name: xfer-jenner-downtown-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-downtown-reach__9401__20261112_182722/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Downtown evaluated on BattleForce 2
+- name: xfer-treb-grass-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-grass-reach__9401__20261113_002955/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Grasslands 32x17 evaluated on BattleForce 2
+- name: xfer-treb-woodland-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-woodland-reach__9401__20261113_030247/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Woodland evaluated on BattleForce 2
+- name: xfer-treb-desert-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-desert-reach__9401__20261113_034748/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Desert Mtn 2 evaluated on BattleForce 2
+- name: xfer-treb-downtown-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Downtown evaluated on BattleForce 2
+- name: xfer-hbk-grass-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-grass-reach__9401__20261113_043135/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Grasslands 32x17 evaluated on BattleForce 2
+- name: xfer-hbk-woodland-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-woodland-reach__9401__20261113_062550/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Woodland evaluated on BattleForce 2
+- name: xfer-hbk-desert-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-desert-reach__9401__20261113_063457/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Desert Mtn 2 evaluated on BattleForce 2
+- name: xfer-hbk-downtown-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Downtown evaluated on BattleForce 2
+- name: xfer-urbie-grass-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-grass-reach__9401__20261113_094346/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Grasslands 32x17 evaluated on BattleForce 2
+- name: xfer-urbie-woodland-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-woodland-reach__9401__20261113_102430/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Woodland evaluated on BattleForce 2
+- name: xfer-urbie-desert-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-desert-reach__9401__20261113_102646/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Desert Mtn 2 evaluated on BattleForce 2
+- name: xfer-urbie-downtown-on-bf2
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-downtown-reach__9401__20261113_110925/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_bf2.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Downtown evaluated on BattleForce 2
+- name: xfer-preta-grass-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-grass-reach__9401__20261112_185624/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Grasslands 32x17 evaluated on Downtown
+- name: xfer-preta-woodland-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-woodland-reach__9401__20261112_193934/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Woodland evaluated on Downtown
+- name: xfer-preta-desert-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-desert-reach__9401__20261112_201306/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on Desert Mtn 2 evaluated on Downtown
+- name: xfer-preta-bf2-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-bf2-reach__9401__20261112_202548/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Preta C-PRT-O Invictus trained on BattleForce 2 evaluated on Downtown
+- name: xfer-locust-grass-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-grass-reach__9401__20261112_052207/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Grasslands 32x17 evaluated on Downtown
+- name: xfer-locust-woodland-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-woodland-reach__9401__20261112_052210/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Woodland evaluated on Downtown
+- name: xfer-locust-desert-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on Desert Mtn 2 evaluated on Downtown
+- name: xfer-locust-bf2-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-bf2-reach__9401__20261112_052216/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Locust LCT-1V trained on BattleForce 2 evaluated on Downtown
+- name: xfer-jenner-grass-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-grass-reach__9401__20261112_052223/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Grasslands 32x17 evaluated on Downtown
+- name: xfer-jenner-woodland-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-woodland-reach__9401__20261112_052226/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Woodland evaluated on Downtown
+- name: xfer-jenner-desert-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-desert-reach__9401__20261112_052229/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on Desert Mtn 2 evaluated on Downtown
+- name: xfer-jenner-bf2-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-jenner-bf2-reach__9401__20261112_154043/checkpoints/latest.pt
+  config: configs/mirror_survey/jenner_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Jenner JR7-D trained on BattleForce 2 evaluated on Downtown
+- name: xfer-treb-grass-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-grass-reach__9401__20261113_002955/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Grasslands 32x17 evaluated on Downtown
+- name: xfer-treb-woodland-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-woodland-reach__9401__20261113_030247/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Woodland evaluated on Downtown
+- name: xfer-treb-desert-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-desert-reach__9401__20261113_034748/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on Desert Mtn 2 evaluated on Downtown
+- name: xfer-treb-bf2-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-bf2-reach__9401__20261113_041549/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Trebuchet TBT-5S trained on BattleForce 2 evaluated on Downtown
+- name: xfer-hbk-grass-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-grass-reach__9401__20261113_043135/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Grasslands 32x17 evaluated on Downtown
+- name: xfer-hbk-woodland-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-woodland-reach__9401__20261113_062550/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Woodland evaluated on Downtown
+- name: xfer-hbk-desert-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-desert-reach__9401__20261113_063457/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on Desert Mtn 2 evaluated on Downtown
+- name: xfer-hbk-bf2-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-bf2-reach__9401__20261113_092458/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, Hunchback HBK-4G trained on BattleForce 2 evaluated on Downtown
+- name: xfer-urbie-grass-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-grass-reach__9401__20261113_094346/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Grasslands 32x17 evaluated on Downtown
+- name: xfer-urbie-woodland-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-woodland-reach__9401__20261113_102430/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Woodland evaluated on Downtown
+- name: xfer-urbie-desert-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-desert-reach__9401__20261113_102646/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on Desert Mtn 2 evaluated on Downtown
+- name: xfer-urbie-bf2-on-downtown
+  kind: eval
+  checkpoint: runs/cnn-mir-urbie-bf2-reach__9401__20261113_110030/checkpoints/latest.pt
+  config: configs/mirror_survey/urbie_downtown.yaml
+  args:
+    seed: 1
+    label: cross-board transfer, UrbanMech UM-R60 trained on BattleForce 2 evaluated on Downtown
