@@ -39,6 +39,11 @@ longer cap on building boards instead.
 
 <!-- dated progress lines from the watcher; table at close-out -->
 
+- 2026-11-14 19:09 UTC — dispatched as inbox file `94-transfer-downtown60.yaml`, queue
+  `runs/queue__20261114_190912`. Runs `cnn-mir-treb-downtown60-reach__9401__20261114_190912` and
+  `cnn-mir-hbk-downtown60-reach__9401__20261114_190915` started with the four 60-round evals of the
+  40-round checkpoints beside them.
+
 ## Results
 
 | Arm | Checkpoint | Rounds cap | Greedy per eval seed | W / L / D | Rounds |
