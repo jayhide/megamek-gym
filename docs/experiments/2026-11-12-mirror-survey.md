@@ -429,6 +429,9 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
 - 04:16 — UrbanMech E/W evals: 79.0% / 79.9% greedy (seeds 1/2; 5 and 7 draws of 1000, mean length
   17 rounds) vs 77.4% / 75.1% under N/S. The 27–30-hex opening does not hurt the slowest unit; it
   still finds and finishes the fight. Hunchback evals started.
+- 04:28 — Hunchback E/W evals: 82.0% / 83.1% greedy (10 and 9 draws, mean length 11 rounds) vs
+  74.8% / 72.3% under N/S — about +9 points with the longer approach. Two of six pairings in; both
+  at or above their N/S scores.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
