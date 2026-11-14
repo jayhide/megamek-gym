@@ -433,6 +433,8 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   74.8% / 72.3% under N/S — about +9 points with the longer approach. Two of six pairings in; both
   at or above their N/S scores.
 - 05:22 — `mir-treb-grassew` finished (8h36, training win 72.1%, rolling 82.0%); evals started.
+- 05:29 — Trebuchet E/W evals: 85.6% / 85.1% greedy (7 and 5 draws, mean length 9 rounds) vs
+  81.7% / 82.7% under N/S — about +3 points. Three of six in, all above N/S.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
