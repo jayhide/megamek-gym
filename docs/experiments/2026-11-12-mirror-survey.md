@@ -432,6 +432,7 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
 - 04:28 — Hunchback E/W evals: 82.0% / 83.1% greedy (10 and 9 draws, mean length 11 rounds) vs
   74.8% / 72.3% under N/S — about +9 points with the longer approach. Two of six pairings in; both
   at or above their N/S scores.
+- 05:22 — `mir-treb-grassew` finished (8h36, training win 72.1%, rolling 82.0%); evals started.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
