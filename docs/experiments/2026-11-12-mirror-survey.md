@@ -458,7 +458,11 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   82.1% under N/S — the first pairing *below* N/S, by ~3.5 points. Five of six in.
 - Watcher nit: on the sync resuming, `box_watch.py` printed `stalled: … heartbeat 53h old` for eight
   *finished* survey runs (and `recovered:` for them when the sync went stale). Finished runs should be
-  exempt from the stall rule — fixed below.
+  exempt from the stall rule. Cause: eight orphan records from the survey's first dispatch (05:16 on
+  Nov 12, stopped before its first update and relaunched at 05:22) still say `running` with no
+  heartbeat, so they sit permanently in the watcher's stalled set; a stale→current sync cycle cleared
+  and re-raised the flag. Fix: `box_watch.py` now freezes each run's stall flag while the copy is
+  stale instead of clearing it (test added), and the orphan records were marked `aborted` on the box.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.

@@ -204,15 +204,19 @@ def sync_age_seconds(runs_root, now=None):
         return None
 
 
-def snapshot(runs_root="runs", inbox=None, now=None, sync_max_age=None):
+def snapshot(runs_root="runs", inbox=None, now=None, sync_max_age=None, prev=None):
     """The tree as plain dicts. With `sync_max_age` (seconds), a local copy
-    whose last pull is older than that reports no run as stalled: the
-    heartbeats are old because the copy is, and the `sync:` line says so."""
+    whose last pull is older than that evaluates no stall: the heartbeats are
+    old because the copy is, and the `sync:` line says so. Each run then keeps
+    the stall flag it had in `prev` (the previous snapshot; none means not
+    stalled), so a stale spell neither "recovers" runs that were stalled
+    before it nor re-reports them when the pull returns."""
     runs_root = Path(runs_root)
     inbox = Path(inbox) if inbox else runs_root / "queue_inbox"
     now = now or datetime.now().astimezone()
     sync_age = sync_age_seconds(runs_root, now)
     copy_stale = sync_max_age is not None and sync_age is not None and sync_age > sync_max_age
+    prev_runs = (prev or {}).get("runs") if isinstance((prev or {}).get("runs"), dict) else {}
     runs = {}
     for d in run_records.iter_run_dirs(runs_root):
         record = run_records.load_record(d)
@@ -220,7 +224,8 @@ def snapshot(runs_root="runs", inbox=None, now=None, sync_max_age=None):
             try:
                 entry = _run_entry(d, record, now)
                 if copy_stale:
-                    entry["stalled"] = False
+                    before = prev_runs.get(clean(d.name))
+                    entry["stalled"] = bool(before.get("stalled")) if isinstance(before, dict) else False
                 runs[clean(d.name)] = entry
             except Exception as e:  # one malformed record must not stop the watch
                 print(f"box_watch: skipping {clean(d.name)}: {clean(repr(e), 120)}", file=sys.stderr)
@@ -412,7 +417,7 @@ def watch(args, out=None):
     failed = []
     last_beat = time.monotonic()
     while True:
-        cur = snapshot(runs_root, inbox, sync_max_age=sync_max_age)
+        cur = snapshot(runs_root, inbox, sync_max_age=sync_max_age, prev=prev)
         events = diff_snapshots(prev, cur, sync_max_age=sync_max_age)
         for line in events:
             emit(line)

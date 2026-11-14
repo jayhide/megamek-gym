@@ -216,6 +216,35 @@ class TestSyncStaleness:
             "stalled: a__1__20261110_000000 heartbeat 40m old (update 100/616)",
             "sync: current again (0m ago)"]
 
+    def test_stale_copy_freezes_an_existing_stall_flag(self, tmp_path):
+        # A record already flagged stalled (here an orphan: `running`, heartbeat
+        # hours old) must not be "recovered" when the copy goes stale, nor
+        # re-reported as stalled when the pull returns and nothing changed.
+        live = datetime.now().astimezone()
+        write_run(tmp_path, "orphan__1__20261110_000000", heartbeat=live - timedelta(hours=30))
+        (tmp_path / box_watch.SYNC_MARKER).write_text(json.dumps({"at": iso(live)}))
+        before = box_watch.snapshot(tmp_path, sync_max_age=900)
+        assert before["runs"]["orphan__1__20261110_000000"]["stalled"]
+        (tmp_path / box_watch.SYNC_MARKER).write_text(json.dumps({"at": iso(live - timedelta(minutes=40))}))
+        cur = box_watch.snapshot(tmp_path, sync_max_age=900, prev=before)
+        assert cur["runs"]["orphan__1__20261110_000000"]["stalled"]  # frozen, not cleared
+        lines = box_watch.diff_snapshots(before, cur, sync_max_age=900)
+        assert len(lines) == 1 and lines[0].startswith("sync: last pull 40m ago")
+        (tmp_path / box_watch.SYNC_MARKER).write_text(json.dumps({"at": iso(live)}))
+        nxt = box_watch.snapshot(tmp_path, sync_max_age=900, prev=cur)
+        assert box_watch.diff_snapshots(cur, nxt, sync_max_age=900) == ["sync: current again (0m ago)"]
+        # a run that was healthy before the stale spell and is old when it ends is a real stall
+        write_run(tmp_path, "b__1__20261110_000000", heartbeat=live)
+        base = box_watch.snapshot(tmp_path, sync_max_age=900, prev=nxt)
+        (tmp_path / box_watch.SYNC_MARKER).write_text(json.dumps({"at": iso(live - timedelta(minutes=40))}))
+        write_run(tmp_path, "b__1__20261110_000000", heartbeat=live - timedelta(minutes=40))
+        stale = box_watch.snapshot(tmp_path, sync_max_age=900, prev=base)
+        assert not stale["runs"]["b__1__20261110_000000"]["stalled"]
+        (tmp_path / box_watch.SYNC_MARKER).write_text(json.dumps({"at": iso(live)}))
+        back = box_watch.snapshot(tmp_path, sync_max_age=900, prev=stale)
+        assert "stalled: b__1__20261110_000000 heartbeat 40m old (update 100/616)" in \
+            box_watch.diff_snapshots(stale, back, sync_max_age=900)
+
     def test_no_marker_means_local_tree(self, tmp_path):
         assert snap(tmp_path)["sync_age"] is None
         assert diff(tmp_path, snap(tmp_path), sync_max_age=60) == []
