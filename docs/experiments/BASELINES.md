@@ -8,7 +8,8 @@ a column — the point of this page is that the numbers never get lost in a date
 Measurement protocol (fixed; the numbers are only comparable if it stays fixed):
 
 - **Mirror match** (`rl_unit == opponent_unit`), 1v1, sim backend, Princess opponent, 40-round cap,
-  N/S deployment zones with `randomize_start: true`, seed 9401, 3M steps (38 envs × 128 steps × 616
+  N/S deployment zones (`deploy_axis: ns`; the E/W variant below is a separate measurement) with
+  `randomize_start: true`, seed 9401, 3M steps (38 envs × 128 steps × 616
   updates). Config per pairing: `configs/mirror_survey/<unit>_<board>.yaml`; queue
   `configs/queue_mirror_survey.yaml`.
 - **Greedy win %** = mean of two `eval.py --deterministic --num-episodes 1000` runs (eval seeds 1
@@ -70,6 +71,33 @@ Git `cc0c0bd` (megamek-gym) / `840699c` (megamek). Cells are greedy win % (draw 
 | UrbanMech / Downtown | `cnn-mir-urbie-downtown-reach__9401__20261113_110925` | 3.8 | 219 | 23.2 | 41.1 / 41.7 | 828 / 323 / 849 | 25.7 |
 | UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-reach__9401__20261113_094346` | 6.5 | 128 | 62.8 | 77.4 / 75.1 | 1525 / 455 / 20 | 14.2 |
 
+### Grasslands E/W deployment — the horizon test (2026-11-14)
+
+Same recipe, seed and board as the Grasslands column with `deploy_axis: ew` (zones on the board's
+32-hex axis; opening distance 27–30 hexes vs 13–15 under N/S). Configs
+`configs/mirror_survey_ew/<unit>_grass_ew.yaml`, queue `configs/queue_mirror_survey_grass_ew.yaml`.
+Kept out of the five-board means above (one board, a deployment variant); it answers one question —
+does the recipe reach contact across a 32-hex opening? — and the answer is yes for every unit.
+
+| Unit | Grasslands N/S | Grasslands E/W | Δ |
+|---|---|---|---|
+| Locust LCT-1V | **81.5** (1 % d, 11 r) | **78.0** (0 % d, 12 r) | −3.5 |
+| Jenner JR7-D | **71.1** (1 % d, 10 r) | **72.5** (1 % d, 11 r) | +1.4 |
+| Preta C-PRT-O Invictus | **61.6** (8 % d, 24 r) | **65.3** (4 % d, 21 r) | +3.7 |
+| Trebuchet TBT-5S | **82.2** (0 % d, 8 r) | **85.3** (1 % d, 9 r) | +3.1 |
+| Hunchback HBK-4G | **73.5** (2 % d, 9 r) | **82.5** (1 % d, 11 r) | +9.0 |
+| UrbanMech UM-R60 | **76.2** (1 % d, 14 r) | **79.5** (1 % d, 17 r) | +3.3 |
+| Mean | 74.4 | 77.2 | +2.8 |
+
+| Pairing | Run | Train h | SPS | Train win % | Greedy per eval seed | W / L / D | Rounds |
+|---|---|---|---|---|---|---|---|
+| Locust / Grasslands 32×17 E/W | `cnn-mir-locust-grassew-reach__9401__20261113_204208` | 10.9 | 76 | 59.2 | 78.0 / 78.1 | 1561 / 432 / 7 | 11.9 |
+| Jenner / Grasslands 32×17 E/W | `cnn-mir-jenner-grassew-reach__9401__20261113_204210` | 11.1 | 74 | 53.5 | 73.9 / 71.1 | 1450 / 530 / 20 | 11.2 |
+| Preta / Grasslands 32×17 E/W | `cnn-mir-preta-grassew-reach__9401__20261113_204213` | 9.0 | 92 | 44.0 | 65.6 / 65.0 | 1306 / 619 / 75 | 21.4 |
+| Trebuchet / Grasslands 32×17 E/W | `cnn-mir-treb-grassew-reach__9401__20261113_204216` | 8.6 | 96 | 72.1 | 85.6 / 85.1 | 1707 / 281 / 12 | 9.0 |
+| Hunchback / Grasslands 32×17 E/W | `cnn-mir-hbk-grassew-reach__9401__20261113_204220` | 7.6 | 110 | 74.8 | 82.0 / 83.1 | 1651 / 330 / 19 | 11.0 |
+| UrbanMech / Grasslands 32×17 E/W | `cnn-mir-urbie-grassew-reach__9401__20261113_204222` | 7.3 | 113 | 69.7 | 79.0 / 79.9 | 1589 / 399 / 12 | 17.1 |
+
 ### How to read it
 
 - **Open boards** (Woodland, Desert, BattleForce 2, Grasslands): 70–88 % for every unit but the
@@ -78,6 +106,9 @@ Git `cc0c0bd` (megamek-gym) / `840699c` (megamek). Cells are greedy win % (draw 
   which the two units never find line of sight (see the diagnosis in the survey entry).
 - **The Preta** is the slow-attrition unit: two PPCs on 11 heat sinks, ~4 damage per round against
   ~14 for the Trebuchet, so its games run 19–29 rounds and a share of them reach the cap.
+- **Horizon is not the constraint.** With the zones on Grasslands' long axis (27–30-hex opening)
+  every unit still closes and finishes, draws stay ≤1 % (Preta 4 %), and the mean rises 2.8 points.
+  What stalls Downtown is line of sight, not the 40-round cap or `gamma 0.9`.
 
 ## Adding a column
 
@@ -86,4 +117,6 @@ Git `cc0c0bd` (megamek-gym) / `840699c` (megamek). Cells are greedy win % (draw 
    dice streams).
 2. Chain the two evals in the queue file as `configs/queue_mirror_survey.yaml` does.
 3. `tools/analysis/survey_table.py --prefix <new stem> --suffix <new suffix>` prints the new tables;
-   paste them here under a dated heading with the git hashes, and link the experiment entry.
+   paste them here under a dated heading with the git hashes, and link the experiment entry. Pass
+   `--boards woodland,desert,bf2,downtown,grass` so the five-board means stay comparable, and
+   `--boards grassew` for the E/W block if the variant was rerun too.

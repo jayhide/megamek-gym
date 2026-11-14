@@ -1,6 +1,6 @@
 # Mirror-matchup survey: six units × five boards on the reach-on recipe
 
-Date: 2026-11-12 → 2026-11-13 · Status: done
+Date: 2026-11-12 → 2026-11-14 · Status: done (incl. the Grasslands E/W follow-up)
 Git: megamek-gym `cc0c0bd` at launch (runner fix 8d65b49 and eval board-size fix de629d7 deployed before the
 Grasslands evals), megamek `840699c` (no Java changes)
 
@@ -317,6 +317,7 @@ Answering the four pre-registered questions:
    17 rows as every 16×17 board; every unit scored within 2 points of its Woodland number with
    ≤2 % draws (UrbanMech 76.2, 14 rounds). The cost was real (Grasslands runs took 1.5–2× their
    Woodland twins) but the question is unanswered — an E / W deployment variant would answer it.
+   *Answered 2026-11-14 in the follow-up below: the horizon is not binding.*
 4. **Cost matched the estimate**: Locust / Jenner runs 8.7–19.1 h (fast-unit move sets, and the
    first eight shared the box), the rest 3.8–11.6 h; Grasslands 1.5–2× the 16×17 boards; 36 h 22 min
    wall end to end for 30 runs + 60 evals, including two recovery files.
@@ -351,7 +352,7 @@ control, melee and self-play are measured, with one checkpoint per pairing on th
    boards: 150 evals, ~3 h on eight lanes, no training): how much of a pairing's number is board
    specific, i.e. how far the current recipe is from the multi-board policy the Project Goal wants.
 3. **Grasslands with E / W deployment** (one config change) to run the horizon test this survey
-   meant to run.
+   meant to run. *Done 2026-11-14 (follow-up below): every unit still reaches contact; mean +2.8.*
 4. The Preta line stays the motivating case for firing control (per-round damage rate), now with
    mirror evidence on five boards rather than one asymmetric matchup.
 
@@ -466,3 +467,45 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
+
+## Follow-up 2026-11-14: Grasslands E/W — the horizon test
+
+The question item 3 of the Conclusion left open: does `gamma 0.9` with a 40-round cap reach contact
+for a 2/3 unit across the 32-hex axis? Same recipe, seed and board as the Grasslands column, one
+config field changed (`deploy_axis: ew`, zones on the long axis; opening distance 27–30 hexes vs
+13–15 under N/S). Configs `configs/mirror_survey_ew/<unit>_grass_ew.yaml`, queue
+`configs/queue_mirror_survey_grass_ew.yaml`; six runs + 12 evals, 2026-11-13 20:42 → 2026-11-14
+10:36 UTC (13 h 54 wall, including a 2 h 38 outage — the box lost power, see the log above).
+
+| Unit | N/S greedy (draws, rounds) | E/W greedy (draws, rounds) | Δ |
+|---|---|---|---|
+| Locust LCT-1V | 81.5 (1 %, 10.7) | 78.0 (0 %, 11.9) | −3.5 |
+| Jenner JR7-D | 71.1 (1 %, 10.4) | 72.5 (1 %, 11.2) | +1.4 |
+| Preta C-PRT-O Invictus | 61.6 (8 %, 24.5) | 65.3 (4 %, 21.4) | +3.7 |
+| Trebuchet TBT-5S | 82.2 (0 %, 8.1) | 85.3 (1 %, 9.0) | +3.1 |
+| Hunchback HBK-4G | 73.5 (2 %, 9.3) | 82.5 (1 %, 11.0) | +9.0 |
+| UrbanMech UM-R60 | 76.2 (1 %, 14.2) | 79.5 (1 %, 17.1) | +3.3 |
+| Mean | 74.4 | 77.2 | +2.8 |
+
+Greedy = mean of two 1000-episode evals (seeds 1 / 2) as everywhere else; per-seed numbers and the
+run ids are in the E/W block of [BASELINES.md](BASELINES.md).
+
+**Answer: the horizon is not binding.** Doubling the opening distance adds one to three rounds to
+the average game (the UrbanMech, 2/3 MP, now takes 17 rounds instead of 14) and nothing to the draw
+share — ≤1 % for five units, and the Preta's draws *halve* (8 → 4 %). Five of six units score higher
+than under N/S, the Hunchback by 9 points; the Locust's −3.5 is the only drop and sits at the edge of
+the ~3-point seed-plus-eval noise band. So the 40-round cap and `gamma 0.9` do reach contact across
+32 hexes for every unit in the pool, and the Downtown stalls are what the diagnosis above said they
+are — line of sight, not horizon. Why the longer approach *helps* the slow units is a hypothesis,
+not a result: both sides close at once, so contact is still only ~5 rounds away for 2/3 units, and
+the extra approach rounds let the agent choose the geometry of the first exchange (which the reach
+channels describe per destination) instead of inheriting it from the deployment draw. A deployment-
+distance sweep on one pairing would test that; it is not queued.
+
+Cost: 7.3–11.1 h per run with six lanes sharing the box (74–113 SPS), i.e. the Grasslands runs are
+no longer the 1.5–2× outliers they were in the survey, where the first eight runs shared eight lanes.
+
+Operational: the box lost power at 07:51 UTC (hardware; the Robot console showed it *shut off*; the
+user hardware-reset it; details in the log). The daemon came back on its own, marked the two evals
+killed mid-flight failed and relaunched them — the recovery path worked without a hand-written file.
+`box_watch.py` now freezes stall flags while the synced copy is stale (commit 2f3f998).
