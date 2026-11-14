@@ -446,6 +446,19 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   ssh aliases time out; the workstation's internet is fine), so no pull has landed since 07:46. The
   Jenner run was ~6 min from finishing and the two Locust evals were running. If the host rebooted the
   container resumes `active/` from `latest.pt`; waiting for the sync to recover.
+- 10:29 — box back after a hardware reset from the Robot console (the user found it reported *shut off*,
+  traffic graph at zero from ~07:50). The previous boot's journal simply stops at 07:51:12 UTC on
+  routine firewall-block lines: no panic, MCE, thermal or shutdown entry, i.e. an abrupt power loss
+  at the hardware level, not a software failure. Second unplanned outage event on the box (the first
+  was the planned reboot). If it recurs, open a Hetzner hardware ticket. Timeline: the Locust evals
+  finished 07:48; `mir-jenner-grassew` finished 07:50:39 (11h08, training win 53.5%), 30 s before the
+  power loss; its two evals had just launched and died with the box. On restart the daemon marked them
+  FAILED and relaunched both into fresh lanes (10:29) — nothing to re-queue by hand.
+- 10:29 — Locust E/W evals: 78.0% / 78.1% greedy (5 and 2 draws, mean length 12 rounds) vs 81.0% /
+  82.1% under N/S — the first pairing *below* N/S, by ~3.5 points. Five of six in.
+- Watcher nit: on the sync resuming, `box_watch.py` printed `stalled: … heartbeat 53h old` for eight
+  *finished* survey runs (and `recovered:` for them when the sync went stale). Finished runs should be
+  exempt from the stall rule — fixed below.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
