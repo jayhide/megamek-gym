@@ -426,6 +426,9 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   and Preta 80% (~1.5–2 h), Locust 60% and Jenner 59% (~5 h).
 - 04:16 — `mir-hbk-grassew` finished (7h33, training win 74.8%, rolling 88.0%); evals pending a free
   lane behind the two UrbanMech evals.
+- 04:16 — UrbanMech E/W evals: 79.0% / 79.9% greedy (seeds 1/2; 5 and 7 draws of 1000, mean length
+  17 rounds) vs 77.4% / 75.1% under N/S. The 27–30-hex opening does not hurt the slowest unit; it
+  still finds and finishes the fight. Hunchback evals started.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
