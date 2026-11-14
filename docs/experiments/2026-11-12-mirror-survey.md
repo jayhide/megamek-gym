@@ -439,6 +439,8 @@ timings). Results go in the Grasslands E/W column of [BASELINES.md](BASELINES.md
   Locust and Jenner still training.
 - 05:52 — Preta E/W evals: 65.6% / 65.0% greedy (40 and 35 draws, mean length 21 rounds) vs 62.0% /
   61.3% under N/S (88 and 72 draws) — about +4 points and half the draws. Four of six in, all above N/S.
+- 07:41 — `mir-locust-grassew` finished (10h56, training win 59.2%, rolling 70.0%); evals started.
+  Jenner is the last lane training.
 
 The results table now also lives in [BASELINES.md](BASELINES.md), the standing scoreboard that
 later recipes add columns to.
