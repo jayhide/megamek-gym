@@ -50,6 +50,9 @@ longer cap on building boards instead.
 - 2026-11-14 20:05 UTC — arm (a), Hunchback: 963 / 2000 draws at 60 rounds vs 950 / 2000 at 40
   (48 % both ways), greedy 30.3 / 30.4 vs 32.1 / 30.3, mean length 34.2 vs 24.3 rounds. Same answer
   as the Trebuchet: the extra 20 rounds change nothing but the length of the drawn games.
+- 2026-11-15 01:08 UTC — `cnn-mir-hbk-downtown60-reach__9401__20261114_190915` finished: 5h58,
+  139 SPS, sampled train win 18.9 % (rolling 22.0 %) vs 19.9 % for the 40-round survey run. Evals
+  (seeds 1 / 2, 60 rounds) chained.
 
 ## Results
 
