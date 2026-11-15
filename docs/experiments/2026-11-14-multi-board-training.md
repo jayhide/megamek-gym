@@ -213,14 +213,49 @@ is one seed per unit at 6M.
    for the Locust (Desert and BattleForce 2, the cells the pool policy beat). If the 6M specialists
    also gain ~7, the pool costs what it did at 3M and the comparison should be made at a matched
    per-board budget; if they do not, the pool itself is helping (shared experience across boards).
-2. **Downtown inside the pool** (new row, diagnostic first). Question: is the Hunchback's 8.4 the
-   same never-met standoff as the specialist's draws, only more of them? `mirror_draw_diagnosis.py`
-   on the pool Hunchback and Trebuchet checkpoints with the Downtown config — no training. If yes
-   (predicted), it stays with firing control / melee and a pool without Downtown is the fair
-   comparison for slow units until then.
+2. **Why training lands on waiting on Downtown** (BACKLOG row rewritten; see the follow-up below —
+   the units are not blocked in and a scripted walk-forward bot out-scores the trained Hunchback, so
+   the standoff is a learned policy, cause not yet established).
 3. **`board_pool` as the next BASELINES column** (user decision): all six units at the chosen budget
    over the four 16×17 boards, evaluated on five. Wait for step 1 so the budget is chosen on two
    seeds.
 4. Grasslands in the pool (padding, or per-episode sampling) is *not* urgent: the held-out board is
    already at specialist level for the Locust at 6M, so mixed sizes buy little until more boards
    exist.
+
+
+## Follow-up 2026-11-15: are the Downtown units blocked in?
+
+Asked after close-out: is the standoff pathing, units physically unable to reach each other, or a
+choice? Two ad-hoc checks on the sim (no training; scripts not checked in), Hunchback mirror on
+Downtown with the survey config, env seeds 1000+:
+
+- **Reachability.** 133 of Downtown's 272 hexes are buildings, and the Hunchback's legal moves never
+  end in one (the closure of its legal destinations over any number of turns is 136 hexes, the
+  streets plus 3). The streets are one connected component: the closure from every RL start hex is
+  the same 136 hexes and contains 19 of the 22 opponent start hexes, and the opponent's closure
+  contains every RL start hex. **Nobody is walled in.**
+- **Options vs choice in the pool Hunchback's games** (60 greedy games: 4 W / 3 L / 53 D, 51 draws
+  with no damage). In those 51 games the agent has ~13 legal destination hexes per decision, could
+  close from 7.5 to 5.9 hexes on an average turn, and stays in its hex on 82 % of decisions (91 %
+  after round 10); a destination with line of sight to the enemy exists on only 4 % of decisions.
+  Princess is static between 93 % of the agent's decisions. Both sides park out of sight.
+- **Counterfactual: a scripted unit that always moves to the legal destination nearest the enemy by
+  street distance** (200 games each, Princess opponent):
+
+| Pairing | Scripted walk-forward W / L / D | First damage (round) | Trained specialist (greedy) | Pool policy (greedy) |
+|---|---|---|---|---|
+| Hunchback / Downtown | 44.5 / 40.5 / 15.0 | 2.8 | 31.2 (48 % d) | 8.4 (85 % d) |
+| Trebuchet / Downtown | 46.0 / 52.0 / 2.0 | 2.6 | 46.3 (35 % d) | 40.5–42.4 (34 % d) |
+| Hunchback / Woodland (control) | 42.0 / 57.0 / 1.0 | 2.0 | 75.5 | 71.8 |
+
+Contact is reachable in under three rounds with the existing one-path-per-hex move enumeration, so
+this is **not pathing and not a blocked board**. Forcing contact is roughly a coin flip against
+Princess, which on Downtown is *better* than the trained Hunchback policies (44.5 vs 31.2 / 8.4)
+and equal to the trained Trebuchet with the draws gone. The standoff is therefore a learned policy
+that is worse than a trivial script, i.e. a training failure on this board rather than a limit of
+movement-only play. **Not established:** why training lands there (candidates: early in training
+contact mostly loses and a draw costs −0.5 against −1, and once the policy hides there is no signal
+out of line of sight; or the half-board of building hexes the unit cannot enter) and whether
+building demolition by weapons fire exists in the sim. The earlier attribution of the Downtown draws
+to "firing control + melee" (2026-11-14 horizon entry) is not supported by this check.
