@@ -51,6 +51,10 @@ The question now is how much of the ceiling can be recovered from information an
 
 With the opponent-prediction line paused at the predicted-reply channels, the reach-on recipe was run as a mirror match for all six sim units on all five boards, one seed each ([entry](2026-11-12-mirror-survey.md)). On the four open boards every unit wins 70 to 88% with almost no draws, including the slow brawlers the hypothesis expected to be coin flips (Hunchback and UrbanMech 74 to 81%). Two structures sit outside that: the Preta draws and loses more everywhere (57% mean, 19 to 29-round games — the same per-round damage problem as its asymmetric matchup), and Downtown stalls everything slower than a light (10 to 46%, 35 to 85% draws at the round cap). Losses are 10 to 25% in nearly every cell; where the win rate falls, games are timing out, not being lost. The Woodland Trebuchet replication matched its reference within the seed spread. A replay diagnosis showed the Downtown draws are games in which neither unit ever finds line of sight (nobody is in a building), and the Preta's long games are slow attrition from two heat-limited PPCs, about 4 damage a round against the Trebuchet's 14. Re-running Grasslands with the deployment zones on the board's long axis (a 27 to 30-hex opening instead of 13 to 15) changed nothing for the worse: every unit still closed and finished, draws stayed at or below 1% except the Preta's 4%, and the mean win rate rose 2.8 points, so the 40-round horizon is not what limits the recipe. The full table is kept as the standing scoreboard in [BASELINES.md](BASELINES.md).
 
+## 8. How much of that is the board?
+
+Each of the survey's 30 checkpoints was then evaluated on the other four boards ([entry](2026-11-14-cross-board-transfer.md)). The policies lose 22 points on average off their training board (69.6 against 47.3), every unit between 17 and 26. Downtown and Desert, the two boards with vertical structure, are nearly disjoint from the flat boards in both directions; among the flat boards the loss is 5 to 20 points; a change of board size costs nothing extra. The recipe learns the board it trains on. A multi-board recipe (the board sampled per episode, as the deployment already is) is the proposed next change to the training distribution. A side probe of the Downtown stalemates ([entry](2026-11-14-downtown-horizon-60.md)) confirmed they are positional, not a 40-round-cap artefact: the same policies draw exactly as often with 60 rounds, and a Hunchback trained with the longer clock waits more.
+
 ## Where this leaves the project
 
 | Question | Answer so far |
@@ -61,5 +65,6 @@ With the opponent-prediction line paused at the predicted-reply channels, the re
 | What was missing? | The opponent's reply. Supplying it closes the gap. |
 | Can that be had without an opponent-specific oracle? | Fully on the mirror, 23% on the asymmetric matchup so far. Open. |
 | What does the recipe do in a fair fight, unit by unit? | 70 to 88% on open boards for every unit but the Preta; Downtown is a stalemate for the slow units. The headroom is draws, not losses. |
+| Does a policy carry over to another board? | Partly: 22 points lost on average, Downtown and Desert nearly disjoint from the flat boards. Multi-board training is the proposed fix. |
 
-After the opponent-prediction line, the next capability is firing control, the largest part of the decision space the agent does not yet control.
+After the opponent-prediction line, the next changes are multi-board training (so the policy stops learning the board) and firing control, the largest part of the decision space the agent does not yet control.

@@ -20,6 +20,11 @@ Measurement protocol (fixed; the numbers are only comparable if it stays fixed):
   (reads `runs/cnn-mir-<unit>-<board>-reach__9401__*/`; the checkpoints live on the box and are
   synced home by `sync_runs.py`).
 
+How board-specific these numbers are: each checkpoint evaluated on the other four boards loses 22
+points on average (own-board mean 69.6 vs off-board 47.3; Downtown and Desert nearly disjoint from
+the flat boards) — [2026-11-14-cross-board-transfer.md](2026-11-14-cross-board-transfer.md), tables
+from `tools/analysis/transfer_table.py`. A multi-board recipe gets its own column here.
+
 ## Reach-on recipe, 2026-11-13 (`docs/experiments/2026-11-12-mirror-survey.md`)
 
 Recipe: `configs/reach_mirwood_on_s1.yaml` — CNN spatial agent, `enemy_reach_channels: true`,

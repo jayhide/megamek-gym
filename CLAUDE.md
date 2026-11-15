@@ -345,7 +345,7 @@ In approximate priority order. Sim rules-coverage subsets of these goals (pathin
 
 1. **Pathing decisions** — The current CNN architecture selects a (hex, facing) destination but only one path per hex is available. Multiple paths to the same hex can differ strategically (e.g., more hexes moved = higher TMM, different terrain traversed = different fall risk). Expose path choice to the agent, likely as a third action dimension in the hierarchical/spatial action space.
 
-2. **Starting location variety** — Training currently uses fixed or narrow deployment zones. Varying starting positions across episodes would improve generalization and prevent the agent from overfitting to a specific opening.
+2. **Starting location variety** — Training currently uses fixed or narrow deployment zones. Varying starting positions across episodes would improve generalization and prevent the agent from overfitting to a specific opening. The same applies to **boards**: the 2026-11-14 cross-board transfer eval showed the recipe learns the training board (own-board mean 69.6 vs 47.3 greedy on the other four boards, every unit −17 to −26), so sampling the board per episode / per env from a pool is the recipe change on the path to a general policy (`docs/experiments/2026-11-14-cross-board-transfer.md`).
 
 3. **Sprinting** — An additional movement mode (beyond walk/run) that is currently disabled. Sprinting trades all ability to fire for maximum movement speed.
 
