@@ -1,0 +1,517 @@
+# Multi-board training (docs/experiments/2026-11-14-multi-board-training.md): 7 runs with
+# board_pool = the four 16x17 survey boards (env i plays pool[i % 4]), each evaluated on all
+# five survey boards (Grasslands 32x17 held out) via --config configs/mirror_survey/<unit>_<board>.yaml,
+# 2 x 1000 deterministic episodes. 6M-step runs first (longest). Rider: Preta / Downtown second
+# training seed (BACKLOG row from the cross-board transfer entry).
+runs:
+- name: mb-treb-pool4-6m
+  config: configs/multiboard/treb_pool4_6m.yaml
+- name: eval-mb-treb-pool4-6m-woodland-s1
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-treb-pool4-6m-woodland-s2
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-treb-pool4-6m-desert-s1
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-treb-pool4-6m-desert-s2
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-treb-pool4-6m-bf2-s1
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-treb-pool4-6m-bf2-s2
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-treb-pool4-6m-downtown-s1
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-treb-pool4-6m-downtown-s2
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-treb-pool4-6m-grass-s1
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-treb-pool4-6m-grass-s2
+  kind: eval
+  after: mb-treb-pool4-6m
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: mb-locust-pool4-6m
+  config: configs/multiboard/locust_pool4_6m.yaml
+- name: eval-mb-locust-pool4-6m-woodland-s1
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-locust-pool4-6m-woodland-s2
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-locust-pool4-6m-desert-s1
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-locust-pool4-6m-desert-s2
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-locust-pool4-6m-bf2-s1
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-locust-pool4-6m-bf2-s2
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-locust-pool4-6m-downtown-s1
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-locust-pool4-6m-downtown-s2
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-locust-pool4-6m-grass-s1
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-locust-pool4-6m-grass-s2
+  kind: eval
+  after: mb-locust-pool4-6m
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 6M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: mb-treb-pool4-s9401
+  config: configs/multiboard/treb_pool4_s9401.yaml
+- name: eval-mb-treb-pool4-s9401-woodland-s1
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-treb-pool4-s9401-woodland-s2
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-treb-pool4-s9401-desert-s1
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-treb-pool4-s9401-desert-s2
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-treb-pool4-s9401-bf2-s1
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-treb-pool4-s9401-bf2-s2
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-treb-pool4-s9401-downtown-s1
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-treb-pool4-s9401-downtown-s2
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-treb-pool4-s9401-grass-s1
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-treb-pool4-s9401-grass-s2
+  kind: eval
+  after: mb-treb-pool4-s9401
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: mb-treb-pool4-s9402
+  config: configs/multiboard/treb_pool4_s9402.yaml
+- name: eval-mb-treb-pool4-s9402-woodland-s1
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Woodland
+- name: eval-mb-treb-pool4-s9402-woodland-s2
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Woodland
+- name: eval-mb-treb-pool4-s9402-desert-s1
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Desert Mtn 2
+- name: eval-mb-treb-pool4-s9402-desert-s2
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Desert Mtn 2
+- name: eval-mb-treb-pool4-s9402-bf2-s1
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on BattleForce 2
+- name: eval-mb-treb-pool4-s9402-bf2-s2
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on BattleForce 2
+- name: eval-mb-treb-pool4-s9402-downtown-s1
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Downtown
+- name: eval-mb-treb-pool4-s9402-downtown-s2
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Downtown
+- name: eval-mb-treb-pool4-s9402-grass-s1
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-treb-pool4-s9402-grass-s2
+  kind: eval
+  after: mb-treb-pool4-s9402
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, evaluated on Grasslands 32x17 (held out)
+- name: mb-locust-pool4-s9401
+  config: configs/multiboard/locust_pool4_s9401.yaml
+- name: eval-mb-locust-pool4-s9401-woodland-s1
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-locust-pool4-s9401-woodland-s2
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-locust-pool4-s9401-desert-s1
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-locust-pool4-s9401-desert-s2
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-locust-pool4-s9401-bf2-s1
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-locust-pool4-s9401-bf2-s2
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-locust-pool4-s9401-downtown-s1
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-locust-pool4-s9401-downtown-s2
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-locust-pool4-s9401-grass-s1
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-locust-pool4-s9401-grass-s2
+  kind: eval
+  after: mb-locust-pool4-s9401
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: mb-locust-pool4-s9402
+  config: configs/multiboard/locust_pool4_s9402.yaml
+- name: eval-mb-locust-pool4-s9402-woodland-s1
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Woodland
+- name: eval-mb-locust-pool4-s9402-woodland-s2
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Woodland
+- name: eval-mb-locust-pool4-s9402-desert-s1
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Desert Mtn 2
+- name: eval-mb-locust-pool4-s9402-desert-s2
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Desert Mtn 2
+- name: eval-mb-locust-pool4-s9402-bf2-s1
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on BattleForce 2
+- name: eval-mb-locust-pool4-s9402-bf2-s2
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on BattleForce 2
+- name: eval-mb-locust-pool4-s9402-downtown-s1
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Downtown
+- name: eval-mb-locust-pool4-s9402-downtown-s2
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Downtown
+- name: eval-mb-locust-pool4-s9402-grass-s1
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-locust-pool4-s9402-grass-s2
+  kind: eval
+  after: mb-locust-pool4-s9402
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Locust LCT-1V pool of 4 boards, 3M steps, seed 9402, evaluated on Grasslands 32x17 (held out)
+- name: mb-hbk-pool4-s9401
+  config: configs/multiboard/hbk_pool4_s9401.yaml
+- name: eval-mb-hbk-pool4-s9401-woodland-s1
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 1
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-hbk-pool4-s9401-woodland-s2
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 2
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Woodland
+- name: eval-mb-hbk-pool4-s9401-desert-s1
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 1
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-hbk-pool4-s9401-desert-s2
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 2
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Desert Mtn 2
+- name: eval-mb-hbk-pool4-s9401-bf2-s1
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 1
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-hbk-pool4-s9401-bf2-s2
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 2
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on BattleForce 2
+- name: eval-mb-hbk-pool4-s9401-downtown-s1
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-hbk-pool4-s9401-downtown-s2
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 2
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Downtown
+- name: eval-mb-hbk-pool4-s9401-grass-s1
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 1
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: eval-mb-hbk-pool4-s9401-grass-s2
+  kind: eval
+  after: mb-hbk-pool4-s9401
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 2
+    label: multi-board, Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, evaluated on Grasslands 32x17 (held out)
+- name: mir-preta-downtown-s9402
+  config: configs/multiboard/preta_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: mirror survey, Preta C-PRT-O Invictus on Downtown, second training seed 9402, reach on, final

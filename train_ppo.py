@@ -17,6 +17,7 @@ from pathlib import Path
 import signal
 import sys
 import time
+import re
 import traceback
 import random
 
@@ -45,6 +46,12 @@ def fmt_time(seconds):
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
+def board_tag(board: str) -> str:
+    """TensorBoard-safe short name of a board ("Map Set 6/16x17 City (Downtown)" -> "City_Downtown")."""
+    name = re.sub(r"^\d+x\d+\s+", "", board.rsplit("/", 1)[-1])
+    return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_")
+
+
 def make_env(env_index, cfg):
     # Resolve megamek_dir to absolute path before entering the subprocess,
     # since AsyncVectorEnv may change the working directory.
@@ -54,7 +61,10 @@ def make_env(env_index, cfg):
     def thunk():
         if backend == "sim":
             from megamek_gym.sim.env import MegaMekSimEnv
-            env_cfg = dataclasses.replace(cfg, env_index=env_index)
+            # board_pool: each env keeps one board of the pool for the whole run; the
+            # env itself sees an ordinary single-board config.
+            env_cfg = dataclasses.replace(cfg, env_index=env_index,
+                                          board=cfg.board_for_env(env_index), board_pool=None)
             env = MegaMekSimEnv(config=env_cfg)
         else:
             delay = env_index * stagger_delay
@@ -432,6 +442,7 @@ if __name__ == "__main__":
         recent_returns = []
         recent_wins, recent_losses, recent_draws, recent_rounds = [], [], [], []
         rolling_outcomes = deque(maxlen=50)  # 1=win, 0=loss/draw for rolling win%
+        board_outcomes: dict[str, deque] = {}  # board_pool only: per-board rolling outcomes (1/0/-1)
         # Per-component episodic return sums (from info["reward_components"]) for
         # the rolling win-loss share metric: |WinLoss| / sum(|component|).
         rolling_components = deque(maxlen=50)
@@ -641,6 +652,16 @@ if __name__ == "__main__":
                         writer.add_scalar("charts/game_rounds", rounds, global_step)
                         if not crashed:
                             rolling_outcomes.append(1 if outcome == 1 else 0)
+                            if cfg.board_pool:
+                                tag = board_tag(cfg.board_for_env(i))
+                                per_board = board_outcomes.setdefault(tag, deque(maxlen=100))
+                                per_board.append(outcome)
+                                if len(per_board) >= 10:
+                                    n = len(per_board)
+                                    writer.add_scalar(f"boards/{tag}/rolling_win_pct",
+                                                      sum(o == 1 for o in per_board) / n * 100, global_step)
+                                    writer.add_scalar(f"boards/{tag}/rolling_draw_pct",
+                                                      sum(o == 0 for o in per_board) / n * 100, global_step)
                         if len(rolling_outcomes) >= 10:
                             writer.add_scalar("charts/rolling_win_pct",
                                               sum(rolling_outcomes) / len(rolling_outcomes) * 100,

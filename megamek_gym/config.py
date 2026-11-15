@@ -33,6 +33,12 @@ class MegaMekConfig:
     board: str = "Map Set 6/16x17 BattleForce 2"
     board_width: int | None = None
     board_height: int | None = None
+    board_pool: list[str] | None = None  # sim training only: multi-board training. Env i of the vector env
+                                       # plays board_pool[i % len(board_pool)] for the whole run (per-env
+                                       # assignment; see board_for_env), so each rollout mixes the boards in
+                                       # equal step shares. Every board must have the dimensions of `board`
+                                       # (the envs share one observation shape). `board` stays the board that
+                                       # eval.py / tools use when no --config is given. None = single board.
     rl_port: int = 9999
     env_index: int = 0
     java_timeout_minutes: int = 10
@@ -323,6 +329,32 @@ class MegaMekConfig:
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height
+        if self.board_pool is not None:
+            if self.backend != "sim":
+                raise ValueError("board_pool requires backend='sim'")
+            if (not isinstance(self.board_pool, (list, tuple)) or not self.board_pool
+                    or not all(isinstance(b, str) and b for b in self.board_pool)):
+                raise ValueError(f"board_pool must be a non-empty list of board names, got {self.board_pool!r}")
+            self.board_pool = list(self.board_pool)
+            if len(set(self.board_pool)) != len(self.board_pool):
+                raise ValueError(f"board_pool has duplicate boards: {self.board_pool}")
+            want = (self.resolved_board_width, self.resolved_board_height)
+            from megamek_gym.sim.board import SUPPORTED_BOARDS
+            for b in self.board_pool:
+                dims = parse_board_dimensions(b)
+                if dims != want:
+                    raise ValueError(
+                        f"board_pool entry {b!r} is {dims}, but the envs share one observation shape "
+                        f"of {want[0]}x{want[1]} (from `board` / board_width / board_height)")
+                if b not in SUPPORTED_BOARDS:
+                    warnings.warn(f"board_pool entry {b!r} is not in SUPPORTED_BOARDS; "
+                                  f"sim backend may fail to load it.", UserWarning, stacklevel=2)
+
+    def board_for_env(self, env_index: int) -> str:
+        """Board that env `env_index` of a training vector env plays (`board` when no pool is set)."""
+        if not self.board_pool:
+            return self.board
+        return self.board_pool[env_index % len(self.board_pool)]
 
     def bv_summary(self) -> tuple[int, int, float] | None:
         """Battle Value of each side: (rl_bv, opponent_total_bv, ratio).
