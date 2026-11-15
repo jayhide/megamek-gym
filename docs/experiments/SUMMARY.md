@@ -55,6 +55,10 @@ With the opponent-prediction line paused at the predicted-reply channels, the re
 
 Each of the survey's 30 checkpoints was then evaluated on the other four boards ([entry](2026-11-14-cross-board-transfer.md)). The policies lose 22 points on average off their training board (69.6 against 47.3), every unit between 17 and 26. Downtown and Desert, the two boards with vertical structure, are nearly disjoint from the flat boards in both directions; among the flat boards the loss is 5 to 20 points; a change of board size costs nothing extra. The recipe learns the board it trains on. A multi-board recipe (the board sampled per episode, as the deployment already is) is the proposed next change to the training distribution. A side probe of the Downtown stalemates ([entry](2026-11-14-downtown-horizon-60.md)) confirmed they are positional, not a 40-round-cap artefact: the same policies draw exactly as often with 60 rounds, and a Hunchback trained with the longer clock waits more.
 
+## 9. One policy for several boards
+
+Training one policy over the four 16×17 boards at once (each environment keeps one board; [entry](2026-11-14-multi-board-training.md)) recovers a little under half of the gap between the best single-board policy and the per-board specialists at the usual 3M steps (Trebuchet 68.5 and 68.7 against specialists' 73.6; Locust 70.6 and 71.7 against 80.5), and on a held-out fifth board it does no better than the best single-board transfer. With 6M steps (one seed) the Trebuchet reaches 70.9 and the Locust 79.8, level with its specialists, and the Locust scores 82.8 on the board it never saw, above that board's specialist. Part of that is the Locust recipe not being converged at 3M. Downtown is the exception throughout: it is the weakest cell of every multi-board policy, and the Hunchback's stops fighting there (8.4% with 85% draws).
+
 ## Where this leaves the project
 
 | Question | Answer so far |
@@ -66,5 +70,6 @@ Each of the survey's 30 checkpoints was then evaluated on the other four boards 
 | Can that be had without an opponent-specific oracle? | Fully on the mirror, 23% on the asymmetric matchup so far. Open. |
 | What does the recipe do in a fair fight, unit by unit? | 70 to 88% on open boards for every unit but the Preta; Downtown is a stalemate for the slow units. The headroom is draws, not losses. |
 | Does a policy carry over to another board? | Partly: 22 points lost on average, Downtown and Desert nearly disjoint from the flat boards. Multi-board training is the proposed fix. |
+| Can one policy play several boards? | Yes at a cost: about half the gap at a matched 3M budget, close to the specialists at 6M (one seed), except on Downtown. |
 
-After the opponent-prediction line, the next changes are multi-board training (so the policy stops learning the board) and firing control, the largest part of the decision space the agent does not yet control.
+Next: replicate the 6M multi-board result and separate the pool from the extra steps, then decide the budget for a multi-board scoreboard column; and firing control, the largest part of the decision space the agent does not yet control and the lever for the Downtown standoffs.

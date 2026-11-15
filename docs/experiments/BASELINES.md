@@ -115,6 +115,26 @@ does the recipe reach contact across a 32-hex opening? — and the answer is yes
   every unit still closes and finishes, draws stay ≤1 % (Preta 4 %), and the mean rises 2.8 points.
   What stalls Downtown is line of sight, not the 40-round cap or `gamma 0.9`.
 
+## Multi-board recipe, first measurements (2026-11-15)
+
+Not a full column yet: `board_pool` over the four 16×17 boards (per-env assignment, Grasslands held
+out), same protocol otherwise, three units — [2026-11-14-multi-board-training.md](2026-11-14-multi-board-training.md).
+Each row is **one** policy evaluated on all five boards; compare with the unit's row of specialists
+above.
+
+| Unit, budget (training seed) | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands 32×17 (held out) | Mean of 5 | Specialists' mean of 5 |
+|---|---|---|---|---|---|---|---|
+| Trebuchet, 3M (9401) | 78.2 | 72.8 | 82.6 | 40.5 | 69.5 | 68.7 | 75.3 |
+| Trebuchet, 3M (9402) | 79.0 | 71.5 | 83.5 | 40.9 | 69.1 | 68.8 | 75.3 |
+| Trebuchet, 6M (9401) | 81.0 | 74.0 | 86.0 | 42.4 | 73.4 | 71.4 | 75.3 |
+| Locust, 3M (9401) | 78.4 | 76.9 | 77.7 | 49.6 | 69.6 | 70.4 | 80.7 |
+| Locust, 3M (9402) | 79.0 | 77.5 | 78.2 | 52.2 | 70.0 | 71.4 | 80.7 |
+| Locust, 6M (9401) | 85.2 | 86.4 | 85.6 | 62.0 | 82.8 | 80.4 | 80.7 |
+| Hunchback, 3M (9401) | 71.8 | 57.0 | 76.5 | 8.4 | 63.5 | 55.4 | 67.3 |
+
+Preta / Downtown with a second training seed (9402): 23.8 (63 % draws) against the table's 9.6
+(85 %) — that cell is seed-sensitive and draw-bound; read it as 10–24.
+
 ## Adding a column
 
 1. Train the same 30 pairings with the new recipe (copy `configs/mirror_survey/` with the changed
