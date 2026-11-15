@@ -53,6 +53,9 @@ longer cap on building boards instead.
 - 2026-11-15 01:08 UTC — `cnn-mir-hbk-downtown60-reach__9401__20261114_190915` finished: 5h58,
   139 SPS, sampled train win 18.9 % (rolling 22.0 %) vs 19.9 % for the 40-round survey run. Evals
   (seeds 1 / 2, 60 rounds) chained.
+- 2026-11-15 01:33 UTC — `cnn-mir-treb-downtown60-reach__9401__20261114_190912` finished: 6h25,
+  129 SPS, sampled train win 38.0 % (rolling 44.0 %) vs 35.1 % for the 40-round survey run. Evals
+  chained.
 
 ## Results
 
