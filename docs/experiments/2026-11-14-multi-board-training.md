@@ -1,6 +1,6 @@
 # Multi-board training (board pool, per-env assignment)
 
-Date: 2026-11-14 · Status: proposed — entry, code and queue ready; not dispatched (awaiting go-ahead)
+Date: 2026-11-14 · Status: in-progress (dispatched 2026-11-15 07:02 UTC)
 Git: megamek-gym `2ce0b48` (+ this entry's commit), megamek `984a23338e`
 
 ## Hypothesis
@@ -78,6 +78,10 @@ checkpoint's mean over the same four boards, and M = the multi-board policy's me
 ## Runs
 
 <!-- dated progress lines from the watcher; table at close-out -->
+
+- 2026-11-15 07:02 UTC — approved as written and dispatched as inbox file `95-multiboard.yaml`,
+  queue `runs/queue__20261115_070239` (8 lanes): the two 6M runs, the five 3M multi-board runs and
+  the Preta / Downtown rider all started together.
 
 ## Results
 
