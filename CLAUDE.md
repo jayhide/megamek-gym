@@ -166,6 +166,7 @@ docs/
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── benchmarking.md      # Performance/memory benchmarking commands
 ├── remote-compute.md    # Remote CPU box plan: workload profile, cost estimate, Docker usage (Dockerfile + compose.yaml at repo root), operating model
+├── hybrid-compute-plan.md  # Plan (not implemented): workstation as an opportunistic worker that claims entries from the box's active queue while idle
 ├── self-play-plan.md    # Implementation plan for self-play training
 ├── rl-python-side.md    # Original task spec for the Python environment
 └── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
