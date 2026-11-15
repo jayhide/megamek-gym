@@ -87,6 +87,7 @@ checkpoint's mean over the same four boards, and M = the multi-board policy's me
 - 2026-11-15 13:54–13:56 UTC — `cnn-mb-treb-pool4__9401` (6h51, 121 SPS, train win 59.6 %, rolling 72.0 %) and `cnn-mb-treb-pool4__9402` (6h53, 120 SPS, train win 60.3 %, rolling 72.0 %) finished.
 - 2026-11-15 17:02–17:08 UTC — `cnn-mb-locust-pool4__9401` (10h11, 81 SPS, train win 55.3 %, rolling 66.0 %) and `cnn-mb-locust-pool4__9402` (10h12, 81 SPS, train win 55.5 %, rolling 76.0 %) finished.
 - 2026-11-15 19:35 UTC — `cnn-mb-treb-pool4-6m__9401` finished (12h32, 132 SPS, train win 63.6 %, rolling 76.0 %).
+- 2026-11-15 23:00 UTC — `cnn-mb-locust-pool4-6m__9401` finished (15h57, 104 SPS, train win 64.6 %, rolling 68.0 %); last training run of the queue.
 
 ## Results
 
