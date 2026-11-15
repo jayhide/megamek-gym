@@ -83,6 +83,7 @@ checkpoint's mean over the same four boards, and M = the multi-board policy's me
   queue `runs/queue__20261115_070239` (8 lanes): the two 6M runs, the five 3M multi-board runs and
   the Preta / Downtown rider all started together.
 - 2026-11-15 12:29 UTC — `cnn-mb-hbk-pool4__9401` finished (5h26, 152 SPS, train win 57.4 %, rolling 70.0 %); its ten evals started.
+- 2026-11-15 13:06 UTC — rider `cnn-mir-preta-downtown-reach__9402` finished (6h03, 137 SPS, train win 13.2 %, rolling 22.0 %).
 
 ## Results
 
