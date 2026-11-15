@@ -1,6 +1,6 @@
 # Downtown horizon: does a 60-round cap change the never-met draws?
 
-Date: 2026-11-14 · Status: in-progress
+Date: 2026-11-14 · Status: concluded (2026-11-15)
 Git: megamek-gym `2f94c57` (+ this entry's configs), megamek `984a23338e`
 
 ## Hypothesis
@@ -56,6 +56,8 @@ longer cap on building boards instead.
 - 2026-11-15 01:33 UTC — `cnn-mir-treb-downtown60-reach__9401__20261114_190912` finished: 6h25,
   129 SPS, sampled train win 38.0 % (rolling 44.0 %) vs 35.1 % for the 40-round survey run. Evals
   chained.
+- 2026-11-15 02:35 UTC — all four arm (b) evals in (table below). Entry concluded; the transfer
+  evals in the same queue file continue.
 
 ## Results
 
@@ -63,11 +65,49 @@ longer cap on building boards instead.
 |---|---|---|---|---|---|
 | Trebuchet baseline (survey) | `cnn-mir-treb-downtown-reach__9401__20261113_041810` | 40 | 47.2 / 45.4 | 926 / 365 / 709 | 19.6 |
 | Trebuchet 40-round policy, 60-round eval | same | 60 | 43.2 / 45.5 | 887 / 404 / 709 | 26.5 |
-| Trebuchet trained at 60 | `cnn-mir-treb-downtown60-reach__9401__*` | 60 | | | |
+| Trebuchet trained at 60 | `cnn-mir-treb-downtown60-reach__9401__20261114_190912` | 60 | 47.2 / 46.7 | 939 / 386 / 675 | 25.4 |
 | Hunchback baseline (survey) | `cnn-mir-hbk-downtown-reach__9401__20261113_094223` | 40 | 32.1 / 30.3 | 624 / 426 / 950 | 24.3 |
 | Hunchback 40-round policy, 60-round eval | same | 60 | 30.3 / 30.4 | 607 / 430 / 963 | 34.2 |
-| Hunchback trained at 60 | `cnn-mir-hbk-downtown60-reach__9401__*` | 60 | | | |
+| Hunchback trained at 60 | `cnn-mir-hbk-downtown60-reach__9401__20261114_190915` | 60 | 24.3 / 25.8 | 501 / 248 / 1251 | 43.2 |
+
+Greedy = `eval.py --deterministic --num-episodes 1000`, eval seeds 1 / 2; W / L / D over the 2,000
+games; Rounds = mean game length. The 60-round rows are evaluated under the 60-round cap.
+
+- **Arm (a), same policy, longer clock:** the draw count does not move — Trebuchet 709 → 709,
+  Hunchback 950 → 963 of 2,000. Every game that was a draw at 40 rounds is still a standoff at 60;
+  the only change is that those games now last 60 rounds (mean length 19.6 → 26.5 and 24.3 → 34.2).
+- **Arm (b), trained at 60:** the Trebuchet reproduces its 40-round result (47.0 vs 46.3 greedy,
+  34 vs 35 % draws; training curve 38.0 vs 35.1 % sampled). The Hunchback gets *worse*: 25.1 vs
+  31.2 greedy with the draw share up from 48 to 63 % and losses down from 21 to 12 % — with more
+  clock to burn, the policy that waits out the opponent is rewarded more often (a draw at −0.5 beats
+  the exchange it expects to lose), so it waits more. Mean length 43 rounds: the drawn games fill
+  the cap, the decided ones are as short as before.
+- Train time 6.0–6.4 h at 129–139 SPS for the same 3M steps (vs 4.1–4.9 h at 170–201 SPS in the
+  survey) — the box was carrying eight lanes, and longer episodes mean fewer resets per step.
 
 ## Conclusion
 
+**The 40-round cap is not what makes Downtown draw.** Both predictions held: a 40-round policy given
+60 rounds draws exactly as often (arm a), and training with the longer cap buys nothing (Trebuchet)
+or makes the standoff *more* attractive (Hunchback, 48 → 63 % draws). The never-met games are a
+positional equilibrium — two units out of each other's line of sight, each having learned that
+stepping into the open against a hidden opponent is worse than the draw — and more rounds just give
+that equilibrium more time to sit. Together with the Grasslands E/W result (the horizon is not
+binding on the approach either) this closes the "deployment / horizon" branch of the Downtown
+diagnosis: the lever is what happens when the units *do* meet between buildings — firing control
+and melee (Future Goals 4 / 5) — and, on the movement side, a reason to take the first shot at bad
+odds that the current expected-damage shaping plus −0.5 draw penalty does not provide. The survey's
+40-round, N/S protocol stands; no BASELINES column changes.
+
 ## Next steps
+
+1. Do not revisit the cap or the deployment distance for Downtown; the remaining Downtown headroom
+   is firing control / melee, per the Project Goal sequencing.
+2. If a movement-only probe is wanted first: the draw penalty is the only knob that prices the
+   standoff. The 2026-10-20 Preta battery found `draw_penalty 1.0` and a per-round time cost did not
+   help *that* unit (its draws were slow attrition, not standoffs); on a never-met board the
+   mechanism is different, so a Trebuchet Downtown `draw_penalty: 1.0` arm (one run, ~5 h) would say
+   whether pricing the draw as a loss makes the agent close. Low priority — it would most likely
+   trade draws for losses, as raising the win/loss scale did in the reward-shaping battery.
+3. The Hunchback's response (waiting more when given more time) is a clean example of the
+   shaping-vs-outcome gap for the write-up of the firing-control motivation.
