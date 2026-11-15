@@ -4,12 +4,16 @@ Plan (2026-11-14, not implemented) for using the workstation's CPU while it is i
 
 ## Expected gain
 
-| | Lanes | Per 3M-step run | Availability |
-|---|---|---|---|
-| Box | 8 | 2–2.5 h | 24/7 |
-| Workstation | 2 (28 GB WSL RAM, ~14 GB per lane) | ~1.8 h | idle hours only |
+The box is CPU-saturated at 8 lanes, so the comparison is aggregate steps per second, not lane count: `tune_lanes.py` on the box measured 1,113 SPS at 4 lanes and 1,258 at 8 on the same config (`runs/calibration/lanes_20261109_080934.json`). Doubling the lanes bought 13 %.
 
-At 12–16 idle hours a day the workstation adds 1–1.3 lane-equivalents: roughly **+10–15 % throughput while an experiment has entries waiting**. It adds nothing when the box has free lanes, so it does not replace keeping the box's inbox fed.
+| | Cores | Aggregate SPS | Availability |
+|---|---|---|---|
+| Box (7950X3D) | 16c/32t | ~1,260 measured (reach-off config, 8 lanes) | 24/7 |
+| Workstation (9800X3D) | 8c/16t | ~650–700 estimated: half the cores, ~7 % faster each | idle hours only |
+
+So the workstation running flat out is worth about **half a box**, and at 12–16 idle hours a day roughly **+25–35 % throughput while an experiment has entries waiting**, before pause and restart losses. The workstation figure is an estimate from core counts; no local `tune_lanes.py` run exists on a current config, and that 15-minute calibration is the first thing to do (it also settles the lane count: lanes measured 7.4 GB RSS on the box, so three may fit in 28 GB).
+
+It adds nothing when the box has free lanes, so it does not replace keeping the box's inbox fed.
 
 ## Design
 
@@ -75,7 +79,7 @@ Polled every 5 s while lanes are running:
    - the gate probes run correctly from a systemd user service, not only from an interactive shell;
    - WSL stays up with no terminal open (the sync timer has the same dependency), and whether `.wslconfig` needs a memory-reclaim setting so freed lane memory returns to Windows;
    - a script launched with cwd in the pinned worktree imports the worktree's `megamek_gym`, not the editable install of the main checkout;
-   - two CPU-only lanes fit in 28 GB at the current `num_envs`.
+   - a local `tune_lanes.py` run on a current config: aggregate SPS (the gain estimate above) and how many CPU-only lanes fit in 28 GB.
 2. **Claims in `train_queue.py`**: claim-on-launch, `external` set, result / release / lease handling, dependents of external parents, resume. Unit tests in `tests/test_train_queue.py` with a second process playing the worker.
 3. **Visibility**: `experiments.py status` and `box_status.py` show external entries with their owner; `box_watch.py` emits `claimed`, `released`, `lease expired` and external-finish lines; `sync_runs.py` pulls `claims/**`.
 4. **`local_worker.py`**: gate, find / claim / run / report, yield ladder, hold commands, pinned worktree. The "remote" is an rsync-style location that may be a local directory, as in `tests/test_sync_runs.py`, so the whole loop is tested without ssh.
