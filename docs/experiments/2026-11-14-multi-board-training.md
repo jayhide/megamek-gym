@@ -82,6 +82,7 @@ checkpoint's mean over the same four boards, and M = the multi-board policy's me
 - 2026-11-15 07:02 UTC — approved as written and dispatched as inbox file `95-multiboard.yaml`,
   queue `runs/queue__20261115_070239` (8 lanes): the two 6M runs, the five 3M multi-board runs and
   the Preta / Downtown rider all started together.
+- 2026-11-15 12:29 UTC — `cnn-mb-hbk-pool4__9401` finished (5h26, 152 SPS, train win 57.4 %, rolling 70.0 %); its ten evals started.
 
 ## Results
 
