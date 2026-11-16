@@ -117,7 +117,10 @@ rises by ≥ 5 points over it.
 
 ## Runs
 
-<!-- filled in as the queue runs -->
+- 2026-11-16 23:38 UTC — dispatched as `96-downtown-fix.yaml` (box at `54e98cd`); six lanes started
+  together: `cnn-mir-hbk-downtown-coverlos__9401__20261116_233823`,
+  `cnn-mir-treb-downtown-coverlos__9401__20261116_233826` and the four control evals
+  (`ctl-{hbk,treb}-s{1,2}`).
 
 ## Results
 
