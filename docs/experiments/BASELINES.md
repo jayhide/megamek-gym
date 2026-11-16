@@ -107,6 +107,7 @@ does the recipe reach contact across a 32-hex opening? — and the answer is yes
 
 - **Open boards** (Woodland, Desert, BattleForce 2, Grasslands): 70–88 % for every unit but the
   Preta, ≤2 % draws almost everywhere. Losses are 10–25 % in nearly every cell.
+- **Downtown cells predate the 2026-11-16 deployment fix**: 3 of the opponent's 22 start hexes were sealed pockets for the Hunchback, Trebuchet, Preta and Locust (13.5 % forced draws), and the draws are a reward artifact rather than a limit of the pairing ([2026-11-16-downtown-draw-cause.md](2026-11-16-downtown-draw-cause.md)). Re-measure before comparing a new recipe on this column.
 - **Downtown** is the stalemate board for everything slower than a light: the draws are games in
   which the two units never find line of sight (see the diagnosis in the survey entry).
 - **The Preta** is the slow-attrition unit: two PPCs on 11 heat sinks, ~4 damage per round against

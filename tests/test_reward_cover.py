@@ -137,3 +137,36 @@ class TestCoverReward:
         r.set_rl_owner(0)
         obs = _make_cover_obs(include_board=False)
         assert r.compute({}, obs, False) == 0.0
+
+
+class TestCoverRequiresLos:
+    WOODS = "Level: 1  Features: Light Woods; "
+
+    def _reward(self):
+        r = CoverReward(requires_los=True)
+        r.reset()
+        r.set_rl_owner(0)
+        return r
+
+    def test_unseen_woods_pay_nothing(self):
+        obs = _make_cover_obs(rl_terrain=self.WOODS)
+        obs["has_los_current"] = False
+        assert self._reward().compute({}, obs, False) == 0.0
+
+    def test_missing_field_counts_as_unseen(self):
+        obs = _make_cover_obs(rl_terrain=self.WOODS)
+        assert self._reward().compute({}, obs, False) == 0.0
+
+    def test_seen_woods_pay(self):
+        obs = _make_cover_obs(rl_terrain=self.WOODS)
+        obs["has_los_current"] = True
+        assert self._reward().compute({}, obs, False) == pytest.approx(1.0)
+
+    def test_default_ignores_los(self):
+        obs = _make_cover_obs(rl_terrain=self.WOODS)
+        obs["has_los_current"] = False
+        r = CoverReward()
+        r.reset()
+        r.set_rl_owner(0)
+        assert r.compute({}, obs, False) == pytest.approx(1.0)
+

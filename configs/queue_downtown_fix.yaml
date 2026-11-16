@@ -1,0 +1,27 @@
+# Downtown draw cause (docs/experiments/2026-11-16-downtown-draw-cause.md): the survey's
+# Hunchback / Trebuchet Downtown configs with cover_requires_los: true, trained on the fixed
+# deployment zone (no sealed-pocket starts), 2 x 1000 deterministic episodes each. Controls
+# need no training: the survey checkpoints re-evaluated under the fixed deployment.
+runs:
+- name: dt-hbk-coverlos
+  config: configs/downtown_fix/hbk_downtown_coverlos.yaml
+  evals: {seeds: [1, 2], label: "Downtown fix: Hunchback, cover_requires_los, connected deployment"}
+- name: dt-treb-coverlos
+  config: configs/downtown_fix/treb_downtown_coverlos.yaml
+  evals: {seeds: [1, 2], label: "Downtown fix: Trebuchet, cover_requires_los, connected deployment"}
+- name: ctl-hbk-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  args: {seed: 1, label: "Downtown fix control: survey Hunchback checkpoint, connected deployment"}
+- name: ctl-hbk-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-hbk-downtown-reach__9401__20261113_094223/checkpoints/latest.pt
+  args: {seed: 2, label: "Downtown fix control: survey Hunchback checkpoint, connected deployment"}
+- name: ctl-treb-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  args: {seed: 1, label: "Downtown fix control: survey Trebuchet checkpoint, connected deployment"}
+- name: ctl-treb-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-downtown-reach__9401__20261113_041810/checkpoints/latest.pt
+  args: {seed: 2, label: "Downtown fix control: survey Trebuchet checkpoint, connected deployment"}

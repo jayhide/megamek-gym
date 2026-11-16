@@ -324,6 +324,15 @@ class MegaMekSimEnv(gymnasium.Env):
                     if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
                 ]
 
+            # Never deploy a unit where it is walled in for the whole game
+            # (City (Downtown): three south-edge hexes behind buildings too
+            # weak to enter).  A no-op, order included, on open boards.
+            from megamek_gym.sim.movement import connected_deploy_hexes
+            templates = {u.template.name: u.template
+                         for u in [self._game.rl_unit] + list(self._game.opp_units)}
+            self._zone_a, self._zone_b = connected_deploy_hexes(
+                list(templates.values()), board, self._zone_a, self._zone_b)
+
         # Elevation feature divisor: fixed 10, or the board's max elevation
         self._elev_scale = 10.0
         if config is not None and config.elevation_scale == "board_max":

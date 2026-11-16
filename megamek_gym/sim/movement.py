@@ -1092,3 +1092,69 @@ def _stand_still_moves(unit: Unit) -> list[dict]:
         {"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 0,
          "hexes_moved": 0, "success_probability": 1.0, "path": (), "index": 0}
     ]
+
+
+def reachable_closure(template, board: Board,
+                      start: tuple[int, int]) -> set[tuple[int, int]]:
+    """Every hex a pristine *template* unit can end a move on, over any number
+    of turns, starting from *start* on an otherwise empty *board*.
+
+    The closure of ``enumerate_moves`` destinations, so it honours everything
+    the move filter does (unenterable / collapsing buildings, elevation limits,
+    jump).  Used to keep deployment out of sealed pockets
+    (``MegaMekSimEnv`` deployment zones).
+    """
+    from megamek_gym.sim.unit import Unit as _Unit
+    probe = _Unit(template, 0, 0)
+    probe.facing = 0
+    seen = {start}
+    frontier = [start]
+    while frontier:
+        nxt = []
+        for hx, hy in frontier:
+            probe.x, probe.y = hx, hy
+            for m in enumerate_moves(probe, board):
+                d = (m["dest_x"], m["dest_y"])
+                if d not in seen:
+                    seen.add(d)
+                    nxt.append(d)
+        frontier = nxt
+    return seen
+
+
+def connected_deploy_hexes(templates, board: Board,
+                           zone_a: list[tuple[int, int]],
+                           zone_b: list[tuple[int, int]],
+                           ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Drop deployment hexes from which a unit could never reach the fight.
+
+    A hex stays in its zone only if, for every unit template in the game, the
+    unit's ``reachable_closure`` from it contains at least half of the other
+    zone's hexes.  On an open board this keeps everything (and the zone lists
+    keep their order, so seeded deployments are unchanged); on City (Downtown)
+    it removes the three south-edge hexes walled in by buildings too weak to
+    enter, where a 20 / 45 / 50-ton unit would sit for the whole game.
+
+    Closures are shared: a hex inside a closure already computed from another
+    start is assumed to have that same closure (exact when movement between
+    hexes is symmetric; the sealed-pocket case this exists for always is).
+    Falls back to the unfiltered zone if the filter would empty it.
+    """
+    keep_a, keep_b = set(zone_a), set(zone_b)
+    for template in templates:
+        closure_of: dict[tuple[int, int], set[tuple[int, int]]] = {}
+        for h in list(zone_a) + list(zone_b):
+            if h in closure_of:
+                continue
+            c = reachable_closure(template, board, h)
+            for member in c:
+                closure_of.setdefault(member, c)
+            closure_of[h] = c
+        keep_a &= {h for h in zone_a
+                   if 2 * len(closure_of[h].intersection(zone_b)) >= len(zone_b)}
+        keep_b &= {h for h in zone_b
+                   if 2 * len(closure_of[h].intersection(zone_a)) >= len(zone_a)}
+    out_a = [h for h in zone_a if h in keep_a] or list(zone_a)
+    out_b = [h for h in zone_b if h in keep_b] or list(zone_b)
+    return out_a, out_b
+

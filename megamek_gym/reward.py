@@ -553,14 +553,23 @@ class CoverReward(RewardFunction):
     control where the enemy stands, so enemy cover is not subtracted.
     """
 
-    def __init__(self, scale: float = 1.0):
+    def __init__(self, scale: float = 1.0, requires_los: bool = False):
         self.scale = scale
+        # requires_los: pay only while an enemy has line of sight to the RL
+        # unit (``has_los_current`` in the observation).  Without it the
+        # reward is collectable every round from a woods hex nobody can see,
+        # which out-earns the draw penalty on boards where the opponent can
+        # be avoided (docs/experiments/2026-11-16-downtown-draw-cause.md).
+        self.requires_los = requires_los
         self._rl_owner: int = -1
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
                 board=None) -> float:
         units = curr_obs.get("units", [])
         if not units:
+            return 0.0
+
+        if self.requires_los and not curr_obs.get("has_los_current", False):
             return 0.0
 
         rl_unit = None
@@ -960,6 +969,7 @@ def build_composite_reward(config) -> CompositeReward:
 
     # Flat per-round cost; omitted entirely at 0 so the reward/ log keys of
     # existing runs are unchanged.
+    cover_los = bool(getattr(config, "cover_requires_los", False))
     time_cost = getattr(config, "time_cost", 0.0)
     tail: list[tuple[RewardFunction, float]] = []
     if time_cost > 0:
@@ -972,7 +982,7 @@ def build_composite_reward(config) -> CompositeReward:
         return CompositeReward([
             (ExpectedDamageReward(normalizer=20.0), 1.0),
             (LocationDestructionReward(), 1.0),
-            (_pos(CoverReward()), 0.05),
+            (_pos(CoverReward(requires_los=cover_los)), 0.05),
             (PronePenaltyReward(), 0.5),
         ] + tail)
 
@@ -980,7 +990,7 @@ def build_composite_reward(config) -> CompositeReward:
         (DamageDeltaReward(normalizer=20.0), 1.0),
         (LocationDestructionReward(), 1.0),
         (_pos(RangeAdvantageReward()), 0.5),
-        (_pos(CoverReward()), 0.05),
+        (_pos(CoverReward(requires_los=cover_los)), 0.05),
         (PronePenaltyReward(), 0.5),
     ] + tail)
 

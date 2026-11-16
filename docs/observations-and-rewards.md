@@ -154,7 +154,7 @@ Uses `prev_round_enemy_x/y/facing` fields from the observation (captured by Java
 
 ### Cover
 
-Rewards the RL unit for positioning in terrain with to-hit modifiers: Light Woods=1.0, Heavy Woods=2.0. Only RL cover is scored since the agent can't control enemy positioning.
+Rewards the RL unit for positioning in terrain with to-hit modifiers: Light Woods=1.0, Heavy Woods=2.0. Only RL cover is scored since the agent can't control enemy positioning. By default it is paid every round, seen or not, which makes it collectable in a standoff (on City (Downtown) +1.64 per drawn game against a −0.5 draw penalty; [2026-11-16-downtown-draw-cause.md](experiments/2026-11-16-downtown-draw-cause.md)). `cover_requires_los: true` (sim) pays it only while an enemy has line of sight to the RL unit (`has_los_current`).
 
 ### PronePenalty
 

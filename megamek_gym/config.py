@@ -102,6 +102,9 @@ class MegaMekConfig:
                                        # raise to make the terminal outcome outvote dense shaping
     potential_shaping: bool = False    # convert positional holding rewards (RangeAdvantage, Cover)
                                        # to potential-based shaping gamma*phi(s')-phi(s) (Ng et al. 1999)
+    cover_requires_los: bool = False   # CoverReward pays only while an enemy has line of sight to the RL
+                                       # unit; off = paid every round in woods, seen or not (farmable in
+                                       # a standoff: 2026-11-16 Downtown draw-cause entry)
     time_cost: float = 0.0             # per-decision (= per game round) cost subtracted from the reward on
                                        # every step (0 = off); removes the per-step incentive to prolong games
     shaping_anneal_start: float = 1.0  # fraction of total_timesteps at which every non-WinLoss reward weight
@@ -168,6 +171,10 @@ class MegaMekConfig:
             raise ValueError(
                 f"win_loss_scale must be positive, got {self.win_loss_scale}"
             )
+
+        if self.cover_requires_los and self.backend != "sim":
+            raise ValueError("cover_requires_los requires backend='sim' "
+                             "(the Java observation has no has_los_current)")
 
         if self.time_cost < 0:
             raise ValueError(f"time_cost must be >= 0 (0 disables), got {self.time_cost}")
