@@ -969,7 +969,10 @@ def build_composite_reward(config) -> CompositeReward:
 
     # Flat per-round cost; omitted entirely at 0 so the reward/ log keys of
     # existing runs are unchanged.
-    cover_los = bool(getattr(config, "cover_requires_los", False))
+    # Sim only: the Java observation carries no has_los_current, so there the
+    # reward keeps paying every round whatever the flag says.
+    cover_los = (bool(getattr(config, "cover_requires_los", False))
+                 and getattr(config, "backend", "sim") == "sim")
     time_cost = getattr(config, "time_cost", 0.0)
     tail: list[tuple[RewardFunction, float]] = []
     if time_cost > 0:

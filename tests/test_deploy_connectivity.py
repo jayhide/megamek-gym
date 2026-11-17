@@ -78,8 +78,8 @@ class TestZones:
 
 
 class TestCoverRequiresLosInSim:
-    """A unit standing in the Downtown woods patch: paid every round by default,
-    only on rounds an enemy can see it with the switch."""
+    """A unit standing in the Downtown woods patch: paid only on rounds an enemy
+    can see it (the default), every round with the switch off."""
 
     @pytest.mark.parametrize("flag", [False, True])
     def test_woods_rounds(self, flag):

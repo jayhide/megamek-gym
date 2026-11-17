@@ -84,7 +84,8 @@ a longer game is more cover rounds, and the Hunchback waited more (draws 48 → 
    on every other survey board (same hexes, same order, so seeded deployments there are identical).
    Downtown numbers measured before this commit include the 13.5 % floor and use a different
    seed → start mapping.
-2. **`cover_requires_los: true`** (config switch, default off so the standing recipe is unchanged):
+2. **`cover_requires_los: true`** (config switch; off by default during this experiment, default
+   on since 2026-11-17, see Next steps):
    `CoverReward` pays only while an enemy has line of sight to the RL unit (`has_los_current`).
 
 Not changed: Princess (her dead-end walk is the Java scoring formula), `gamma`, the draw penalty,
@@ -196,9 +197,10 @@ Hunchback.**
 
 ## Next steps
 
-1. **Decision for the user: make `cover_requires_los` the default?** It removes a reward for
-   something no opponent can see, costs nothing on the Hunchback and is worth +21 on the Trebuchet.
-   It changes the standing recipe, so BASELINES would need a new column.
+1. **`cover_requires_los` is the default (decided 2026-11-17).** `MegaMekConfig.cover_requires_los`
+   now defaults to `true` in the sim (ignored on the Java backend). Every run before this date,
+   including the whole BASELINES table, trained with it off; set `cover_requires_los: false` to
+   reproduce them. Old checkpoints evaluate to the same win rates (only the reported return changes).
 2. **Hunchback: price the draw.** `time_cost` (per-round) or `gamma` closer to 1 with the same
    draw penalty, on the Hunchback Downtown config with `cover_requires_los`. Expected ceiling: the
    85 %-draw starts become ≈ 50 % fights, i.e. about +15 wins. Size it first with a scripted policy

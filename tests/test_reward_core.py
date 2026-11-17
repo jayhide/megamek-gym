@@ -584,18 +584,20 @@ class TestBuildCompositeReward:
 
     def test_cover_requires_los_switch(self):
         for mode in ("actual", "expected"):
-            off = self._components_by_name(build_composite_reward(MegaMekConfig(reward_mode=mode)))
-            on = self._components_by_name(build_composite_reward(
-                MegaMekConfig(reward_mode=mode, cover_requires_los=True)))
+            default = self._components_by_name(build_composite_reward(MegaMekConfig(reward_mode=mode)))
+            off = self._components_by_name(build_composite_reward(
+                MegaMekConfig(reward_mode=mode, cover_requires_los=False)))
+            assert default["CoverReward"][0].requires_los is True
             assert off["CoverReward"][0].requires_los is False
-            assert on["CoverReward"][0].requires_los is True
         wrapped = self._components_by_name(build_composite_reward(
             MegaMekConfig(cover_requires_los=True, potential_shaping=True)))
         assert wrapped["PotentialCoverReward"][0].inner.requires_los is True
 
-    def test_cover_requires_los_is_sim_only(self):
-        with pytest.raises(ValueError, match="cover_requires_los"):
-            MegaMekConfig(backend="java", cover_requires_los=True)
+    def test_cover_requires_los_ignored_on_java(self):
+        # The Java observation has no has_los_current: the default-on flag
+        # must not zero the cover reward there.
+        java = self._components_by_name(build_composite_reward(MegaMekConfig(backend="java")))
+        assert java["CoverReward"][0].requires_los is False
 
     def test_shaping_anneal_start_range(self):
         MegaMekConfig(shaping_anneal_start=0.0)

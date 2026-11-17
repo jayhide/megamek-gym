@@ -134,7 +134,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `draw_penalty` | `0.5` | WinLoss penalty for draws/truncation (0.0-1.0), as a fraction of `win_loss_scale` |
 | `win_loss_scale` | `1.0` | WinLoss terminal reward scale (win=+s, loss=-s, draw=-`draw_penalty`×s) |
 | `potential_shaping` | `false` | Convert RangeAdvantage/Cover to potential-based shaping γΦ(s')−Φ(s) |
-| `cover_requires_los` | `false` | CoverReward pays only while an enemy has line of sight to the RL unit (off: paid every round in woods, seen or not — farmable in a standoff, `docs/experiments/2026-11-16-downtown-draw-cause.md`) |
+| `cover_requires_los` | `true` | CoverReward pays only while an enemy has line of sight to the RL unit (default since 2026-11-17; `false`: paid every round in woods, seen or not — farmable in a standoff, `docs/experiments/2026-11-16-downtown-draw-cause.md`; runs before that date trained with `false`). Ignored on the Java backend |
 | `time_cost` | `0.0` | Flat per-round cost (−`time_cost` every step); 0 omits the component |
 | `shaping_anneal_start` | `1.0` | Fraction of training after which all non-WinLoss weights decay linearly to 0 (1.0 = off); driven by `train_ppo.py` via `env.set_shaping_scale()` |
 
