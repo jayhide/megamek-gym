@@ -59,6 +59,8 @@ Each of the survey's 30 checkpoints was then evaluated on the other four boards 
 
 Training one policy over the four 16×17 boards at once (each environment keeps one board; [entry](2026-11-14-multi-board-training.md)) recovers a little under half of the gap between the best single-board policy and the per-board specialists at the usual 3M steps (Trebuchet 68.5 and 68.7 against specialists' 73.6; Locust 70.6 and 71.7 against 80.5), and on a held-out fifth board it does no better than the best single-board transfer. With 6M steps (one seed) the Trebuchet reaches 70.9 and the Locust 79.8, level with its specialists, and the Locust scores 82.8 on the board it never saw, above that board's specialist. Part of that is the Locust recipe not being converged at 3M. Downtown is the exception throughout: it is the weakest cell of every multi-board policy, and the Hunchback's stops fighting there (8.4% with 85% draws).
 
+The Downtown standoff was then traced to the game set-up rather than the units ([entry](2026-11-16-downtown-draw-cause.md)). Three of the opponent's 22 start hexes were sealed pockets no unit could leave or enter (13.5% forced draws; fixed in the deployment code). Princess walks into dead ends on this board and stops, so contact is optional for the agent. And the cover reward paid for standing in woods that nothing could see, more per drawn game than the draw penalty cost. With cover paid only under enemy line of sight, a retrained Trebuchet wins 74.0% with 1.1% draws, level with its open-board results. The Hunchback still draws 36%: from six start hexes Princess parks in a cul-de-sac, attacking her there is an even fight, and at the recipe's discount an even fight and a draw are both worth about zero.
+
 ## Where this leaves the project
 
 | Question | Answer so far |
@@ -71,5 +73,6 @@ Training one policy over the four 16×17 boards at once (each environment keeps 
 | What does the recipe do in a fair fight, unit by unit? | 70 to 88% on open boards for every unit but the Preta; Downtown is a stalemate for the slow units. The headroom is draws, not losses. |
 | Does a policy carry over to another board? | Partly: 22 points lost on average, Downtown and Desert nearly disjoint from the flat boards. Multi-board training is the proposed fix. |
 | Can one policy play several boards? | Yes at a cost: about half the gap at a matched 3M budget, close to the specialists at 6M (one seed), except on Downtown. |
+| Why do units stand off on Downtown? | Sealed start hexes (fixed), an opponent that parks in dead ends, and a cover reward that paid for hiding. Paying cover only when seen takes the Trebuchet to 74% with 1% draws; the Hunchback still declines an even fight. |
 
-Next: replicate the 6M multi-board result and separate the pool from the extra steps, then decide the budget for a multi-board scoreboard column; and firing control, the largest part of the decision space the agent does not yet control and the lever for the Downtown standoffs.
+Next: replicate the 6M multi-board result and separate the pool from the extra steps, then decide the budget for a multi-board scoreboard column; and firing control, the largest part of the decision space the agent does not yet control. The Downtown standoffs are a reward question (cover paid out of sight, an unpriced draw), not a firing-control one.

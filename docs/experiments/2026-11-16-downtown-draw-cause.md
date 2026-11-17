@@ -1,6 +1,6 @@
 # Why the units stand off on Downtown: sealed starts, a stuck opponent and a farmable reward
 
-Date: 2026-11-16 · Status: in-progress (diagnosis concluded; fix arms dispatched)
+Date: 2026-11-16 · Status: concluded
 Git: megamek-gym `e21d7d7` (diagnosis), megamek `984a23338e`
 
 Follows the BACKLOG row "Why training lands on waiting on Downtown" (multi-board entry follow-up,
@@ -126,8 +126,85 @@ rises by ≥ 5 points over it.
   Trebuchet 1052 / 418 / 530 = **52.6 % wins, 26.5 % draws** (was 46.3 % / 35 %). These are the
   bars: draws ≤ 19.8 % and wins ≥ 40.5 % (Hunchback), draws ≤ 13.3 % and wins ≥ 57.6 % (Trebuchet).
 
+- 2026-11-17 02:07 UTC — `cnn-mir-hbk-downtown-coverlos__9401__20261116_233823` completed (2h29,
+  training win 25.3 %, rolling 30.0 %); evals seeds 1 / 2: 386 / 245 / 369 and 429 / 214 / 357.
+- 2026-11-17 02:23 UTC — `cnn-mir-treb-downtown-coverlos__9401__20261116_233826` completed (2h45,
+  training win 54.0 %, rolling 64.0 %); evals seeds 1 / 2: 732 / 256 / 12 and 748 / 243 / 9. Queue
+  file moved to `done/`; box idle.
+
 ## Results
+
+Greedy, 2 × 1000 episodes, all on the fixed deployment (19 opponent start hexes).
+
+| Unit | Checkpoint | W / L / D | Win % | Draw % | Bar (win ≥ / draw ≤) | Verdict |
+|---|---|---|---|---|---|---|
+| Hunchback | survey (control) | 711 / 496 / 793 | 35.5 | 39.6 | | |
+| Hunchback | `cover_requires_los` | 815 / 459 / 726 | **40.8** | **36.3** | 40.5 / 19.8 | rejected (draws −3.3, inside the 5-point band) |
+| Trebuchet | survey (control) | 1052 / 418 / 530 | 52.6 | 26.5 | | |
+| Trebuchet | `cover_requires_los` | 1480 / 499 / 21 | **74.0** | **1.1** | 57.6 / 13.3 | confirmed |
+
+Before the deployment fix the survey cells were 31.2 % (48 % draws) and 46.3 % (35 % draws), so the
+fix alone is worth +4.3 / +6.3 wins and −8 / −9 draws with no retraining.
+
+**Trebuchet.** The standoff is gone: 1.1 % draws, games last 9.7 rounds (the open-board length), and
+74.0 % is level with its open-board specialists (73.6 mean). In 400 replayed games it wins from
+every opponent start hex, including the six where Princess parks in the cul-de-sac below
+(110 W / 31 L / 1 D there, 182 / 71 / 5 elsewhere).
+
+**Hunchback.** The woods-sitting is gone (Cover 0.00 in every outcome; drawn rounds are 51 % road,
+49 % clear) but the draws are not. 400 replayed games of the new checkpoint (166 W / 74 L / 160 D):
+
+| Opponent start | Games | W / L / D | Draw % |
+|---|---|---|---|
+| (9,15) (10,15) (11,16) (12,15) (12,16) (13,16) | 142 | 15 / 6 / 121 | 85 |
+| the other 13 hexes | 258 | 151 / 68 / 39 | 15 |
+
+- From those six hexes Princess's straight-line walk ends in a two-hex cul-de-sac, (9,12) / (10,12),
+  walled by buildings on every side but the south: she is there at the end of 130 of the 160 draws.
+  Only 6–7 street hexes have line of sight into it, all south of her.
+- The agent then waits at (4,2) or (6,0) (130 of 160 draws). In drawn games an enemy has LOS on 1 %
+  of rounds, Princess is static on 92 %, and a street-closer destination is available on 99 %.
+- A drawn game returns −0.43 undiscounted and **+0.03 discounted** from round 1.
+- Going in is a coin flip: the scripted walk-forward Hunchback scores 68 W / 71 L / 3 D from those
+  six starts (116 / 137 / 5 from the others). When Princess comes to it instead, the trained agent
+  wins 69 % of its decided games (151 / 219).
+
+So with the cover reward removed the Hunchback's choice is a ≈ 50 % fight several rounds away
+(worth ≈ 0 at `gamma 0.9`) against a draw worth ≈ 0, and it stays put. This is the "(4,4)-style
+hiding" branch of the decision rule.
+
+Scratch replays: 100–400 greedy sim games per checkpoint, env seeds 1000+, same harness as the
+diagnosis (not checked in).
 
 ## Conclusion
 
+Per unit, as the decision rule requires: **confirmed for the Trebuchet, rejected for the
+Hunchback.**
+
+- The sealed-pocket deployment was a bug and is fixed for every run from `54e98cd` on.
+- For the Trebuchet, the Downtown stalemate was the farmable cover reward (and the sealed starts):
+  with `cover_requires_los` it plays Downtown like an open board. One training seed, but the change
+  (+21 wins, −25 draws against the control) is three times the seed band.
+- For the Hunchback, the cover reward only decided *where* it waited. What remains is one
+  opponent behaviour (Princess parking in the (9,12) cul-de-sac from 6 of 19 starts) against which
+  attacking is an even fight, and a reward under which an even fight and a draw are both worth zero.
+- Not separated: the two training runs differ from the survey runs in both the deployment they
+  trained on and the cover flag. The Hunchback result shows the flag is not sufficient; the
+  Trebuchet result does not show which of the two it needed.
+- The earlier readings of this board ("line of sight", "needs firing control / melee", "horizon")
+  are superseded: the standoff is start hexes, an opponent that parks, and reward arithmetic.
+
 ## Next steps
+
+1. **Decision for the user: make `cover_requires_los` the default?** It removes a reward for
+   something no opponent can see, costs nothing on the Hunchback and is worth +21 on the Trebuchet.
+   It changes the standing recipe, so BASELINES would need a new column.
+2. **Hunchback: price the draw.** `time_cost` (per-round) or `gamma` closer to 1 with the same
+   draw penalty, on the Hunchback Downtown config with `cover_requires_los`. Expected ceiling: the
+   85 %-draw starts become ≈ 50 % fights, i.e. about +15 wins. Size it first with a scripted policy
+   (wait for Princess unless she is static for N rounds, then walk round to the south side) — no
+   training needed to know what going in is worth.
+3. **Re-measure the Downtown column** (Preta, UrbanMech, Locust; Jenner unaffected by the
+   deployment fix) with `cover_requires_los` before any new recipe is compared on it.
+4. **Is the cul-de-sac Princess's behaviour in Java too?** The sim's Princess is cross-validated on
+   move selection, but not on this start set; one `validation` game from (11,16) would settle it.
