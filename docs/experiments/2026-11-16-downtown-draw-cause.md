@@ -121,6 +121,10 @@ rises by ≥ 5 points over it.
   together: `cnn-mir-hbk-downtown-coverlos__9401__20261116_233823`,
   `cnn-mir-treb-downtown-coverlos__9401__20261116_233826` and the four control evals
   (`ctl-{hbk,treb}-s{1,2}`).
+- 2026-11-16 23:59 UTC — control evals finished (survey checkpoints, fixed deployment, 2 × 1000
+  greedy episodes): Hunchback 711 / 496 / 793 = **35.5 % wins, 39.6 % draws** (was 31.2 % / 48 %);
+  Trebuchet 1052 / 418 / 530 = **52.6 % wins, 26.5 % draws** (was 46.3 % / 35 %). These are the
+  bars: draws ≤ 19.8 % and wins ≥ 40.5 % (Hunchback), draws ≤ 13.3 % and wins ≥ 57.6 % (Trebuchet).
 
 ## Results
 
