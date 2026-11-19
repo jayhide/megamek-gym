@@ -114,6 +114,9 @@ A–C; they replace scoreboard cells.
 
 <!-- dated progress lines from the watcher; table at close-out -->
 
+- 2026-11-19 07:48 UTC — box deployed at `3f418d2`, dispatched as inbox file `97-pool-budget.yaml`,
+  queue `runs/queue__20261119_074845` (8 lanes); the four 6M runs started first.
+
 ## Results
 
 ## Conclusion
