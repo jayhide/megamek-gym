@@ -117,6 +117,7 @@ A–C; they replace scoreboard cells.
 - 2026-11-19 07:48 UTC — box deployed at `3f418d2`, dispatched as inbox file `97-pool-budget.yaml`,
   queue `runs/queue__20261119_074845` (8 lanes); the four 6M runs started first.
 - 2026-11-19 13:18 UTC — `cnn-mb-hbk-pool4-coverlos__9401__20261119_074903` finished (5h29, 151 SPS, train win 57.5 %, rolling 66.0 %); its ten evals started.
+- 2026-11-19 13:48 UTC — rider `cnn-mir-preta-downtown-coverlos__9401__20261119_074906` finished (5h59, 138 SPS, train win 33.8 %, rolling 54.0 %).
 
 ## Results
 
