@@ -118,6 +118,7 @@ A–C; they replace scoreboard cells.
   queue `runs/queue__20261119_074845` (8 lanes); the four 6M runs started first.
 - 2026-11-19 13:18 UTC — `cnn-mb-hbk-pool4-coverlos__9401__20261119_074903` finished (5h29, 151 SPS, train win 57.5 %, rolling 66.0 %); its ten evals started.
 - 2026-11-19 13:48 UTC — rider `cnn-mir-preta-downtown-coverlos__9401__20261119_074906` finished (5h59, 138 SPS, train win 33.8 %, rolling 54.0 %).
+- 2026-11-19 14:45–14:47 UTC — `cnn-mb-treb-pool4-coverlos__9401__20261119_074857` (6h58, 119 SPS, train win 60.0 %, rolling 62.0 %) and `cnn-mb-treb-pool4-coverlos__9402__20261119_074858` (6h56, 119 SPS, train win 60.1 %, rolling 58.0 %) finished.
 
 ## Results
 
