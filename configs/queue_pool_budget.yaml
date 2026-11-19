@@ -1,0 +1,564 @@
+# Pool vs budget (docs/experiments/2026-11-18-pool-vs-budget.md).
+# 1. 6M arms under the 2026-11-15 recipe (cover_requires_los: false): Locust Desert / BattleForce 2
+#    specialists and a second 6M pool seed (9402) for Locust and Trebuchet.
+# 2. 3M pool under the current default (cover_requires_los: true): Trebuchet x 2 seeds, Hunchback.
+# 3. Riders: Preta / UrbanMech Downtown specialists under the current default.
+# 4. Controls (eval only): existing checkpoints on Downtown under the connected deployment.
+# Pool checkpoints are evaluated on all five survey boards (--config), 2 x 1000 episodes.
+runs:
+- name: pb-locust-desert-6m
+  config: configs/pool_budget/locust_desert_6m.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'pool budget: Locust LCT-1V Desert Mtn 2 specialist, 6M steps, seed 9401, cover_requires_los off'
+- name: pb-locust-bf2-6m
+  config: configs/pool_budget/locust_bf2_6m.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'pool budget: Locust LCT-1V BattleForce 2 specialist, 6M steps, seed 9401, cover_requires_los off'
+- name: pb-locust-pool4-6m-s9402
+  config: configs/pool_budget/locust_pool4_6m_s9402.yaml
+- name: eval-pb-locust-pool4-6m-s9402-woodland-s1
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Woodland'
+- name: eval-pb-locust-pool4-6m-s9402-woodland-s2
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_woodland.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Woodland'
+- name: eval-pb-locust-pool4-6m-s9402-desert-s1
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Desert Mtn 2'
+- name: eval-pb-locust-pool4-6m-s9402-desert-s2
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_desert.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Desert Mtn 2'
+- name: eval-pb-locust-pool4-6m-s9402-bf2-s1
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on BattleForce 2'
+- name: eval-pb-locust-pool4-6m-s9402-bf2-s2
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_bf2.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on BattleForce 2'
+- name: eval-pb-locust-pool4-6m-s9402-downtown-s1
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Downtown'
+- name: eval-pb-locust-pool4-6m-s9402-downtown-s2
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Downtown'
+- name: eval-pb-locust-pool4-6m-s9402-grass-s1
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Grasslands (held out)'
+- name: eval-pb-locust-pool4-6m-s9402-grass-s2
+  kind: eval
+  after: pb-locust-pool4-6m-s9402
+  config: configs/mirror_survey/locust_grass.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Locust LCT-1V pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Grasslands (held out)'
+- name: pb-treb-pool4-6m-s9402
+  config: configs/pool_budget/treb_pool4_6m_s9402.yaml
+- name: eval-pb-treb-pool4-6m-s9402-woodland-s1
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Woodland'
+- name: eval-pb-treb-pool4-6m-s9402-woodland-s2
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Woodland'
+- name: eval-pb-treb-pool4-6m-s9402-desert-s1
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Desert Mtn 2'
+- name: eval-pb-treb-pool4-6m-s9402-desert-s2
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Desert Mtn 2'
+- name: eval-pb-treb-pool4-6m-s9402-bf2-s1
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on BattleForce 2'
+- name: eval-pb-treb-pool4-6m-s9402-bf2-s2
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on BattleForce 2'
+- name: eval-pb-treb-pool4-6m-s9402-downtown-s1
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Downtown'
+- name: eval-pb-treb-pool4-6m-s9402-downtown-s2
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Downtown'
+- name: eval-pb-treb-pool4-6m-s9402-grass-s1
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Grasslands (held out)'
+- name: eval-pb-treb-pool4-6m-s9402-grass-s2
+  kind: eval
+  after: pb-treb-pool4-6m-s9402
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 6M steps, seed 9402, cover_requires_los off, evaluated on Grasslands (held out)'
+- name: pb-treb-pool4-coverlos-s9401
+  config: configs/pool_budget/treb_pool4_coverlos_s9401.yaml
+- name: eval-pb-treb-pool4-coverlos-s9401-woodland-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Woodland'
+- name: eval-pb-treb-pool4-coverlos-s9401-woodland-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Woodland'
+- name: eval-pb-treb-pool4-coverlos-s9401-desert-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Desert Mtn 2'
+- name: eval-pb-treb-pool4-coverlos-s9401-desert-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Desert Mtn 2'
+- name: eval-pb-treb-pool4-coverlos-s9401-bf2-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on BattleForce 2'
+- name: eval-pb-treb-pool4-coverlos-s9401-bf2-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on BattleForce 2'
+- name: eval-pb-treb-pool4-coverlos-s9401-downtown-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Downtown'
+- name: eval-pb-treb-pool4-coverlos-s9401-downtown-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Downtown'
+- name: eval-pb-treb-pool4-coverlos-s9401-grass-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Grasslands (held out)'
+- name: eval-pb-treb-pool4-coverlos-s9401-grass-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9401
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Grasslands (held out)'
+- name: pb-treb-pool4-coverlos-s9402
+  config: configs/pool_budget/treb_pool4_coverlos_s9402.yaml
+- name: eval-pb-treb-pool4-coverlos-s9402-woodland-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Woodland'
+- name: eval-pb-treb-pool4-coverlos-s9402-woodland-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_woodland.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Woodland'
+- name: eval-pb-treb-pool4-coverlos-s9402-desert-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Desert Mtn 2'
+- name: eval-pb-treb-pool4-coverlos-s9402-desert-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_desert.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Desert Mtn 2'
+- name: eval-pb-treb-pool4-coverlos-s9402-bf2-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on BattleForce 2'
+- name: eval-pb-treb-pool4-coverlos-s9402-bf2-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_bf2.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on BattleForce 2'
+- name: eval-pb-treb-pool4-coverlos-s9402-downtown-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Downtown'
+- name: eval-pb-treb-pool4-coverlos-s9402-downtown-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Downtown'
+- name: eval-pb-treb-pool4-coverlos-s9402-grass-s1
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Grasslands (held out)'
+- name: eval-pb-treb-pool4-coverlos-s9402-grass-s2
+  kind: eval
+  after: pb-treb-pool4-coverlos-s9402
+  config: configs/mirror_survey/treb_grass.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Trebuchet TBT-5S pool of 4 boards, 3M steps, seed 9402, cover_requires_los on, evaluated on Grasslands (held out)'
+- name: pb-hbk-pool4-coverlos-s9401
+  config: configs/pool_budget/hbk_pool4_coverlos_s9401.yaml
+- name: eval-pb-hbk-pool4-coverlos-s9401-woodland-s1
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Woodland'
+- name: eval-pb-hbk-pool4-coverlos-s9401-woodland-s2
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_woodland.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Woodland'
+- name: eval-pb-hbk-pool4-coverlos-s9401-desert-s1
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Desert Mtn 2'
+- name: eval-pb-hbk-pool4-coverlos-s9401-desert-s2
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_desert.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Desert Mtn 2'
+- name: eval-pb-hbk-pool4-coverlos-s9401-bf2-s1
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on BattleForce 2'
+- name: eval-pb-hbk-pool4-coverlos-s9401-bf2-s2
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_bf2.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on BattleForce 2'
+- name: eval-pb-hbk-pool4-coverlos-s9401-downtown-s1
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Downtown'
+- name: eval-pb-hbk-pool4-coverlos-s9401-downtown-s2
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Downtown'
+- name: eval-pb-hbk-pool4-coverlos-s9401-grass-s1
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 1
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Grasslands (held out)'
+- name: eval-pb-hbk-pool4-coverlos-s9401-grass-s2
+  kind: eval
+  after: pb-hbk-pool4-coverlos-s9401
+  config: configs/mirror_survey/hbk_grass.yaml
+  args:
+    seed: 2
+    label: 'pool budget: Hunchback HBK-4G pool of 4 boards, 3M steps, seed 9401, cover_requires_los on, evaluated on Grasslands (held out)'
+- name: pb-preta-downtown-coverlos
+  config: configs/pool_budget/preta_downtown_coverlos.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'pool budget rider: Preta C-PRT-O Invictus Downtown, cover_requires_los on, connected deployment'
+- name: pb-urbie-downtown-coverlos
+  config: configs/pool_budget/urbie_downtown_coverlos.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'pool budget rider: UrbanMech UM-R60 Downtown, cover_requires_los on, connected deployment'
+- name: ctl-treb-pool4-6m-s9401-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-treb-pool4-6m__9401__20261115_070240/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: treb-pool4-6m-s9401 on Downtown, connected deployment'
+- name: ctl-treb-pool4-6m-s9401-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-treb-pool4-6m__9401__20261115_070240/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: treb-pool4-6m-s9401 on Downtown, connected deployment'
+- name: ctl-treb-pool4-3m-s9401-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-treb-pool4__9401__20261115_070245/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: treb-pool4-3m-s9401 on Downtown, connected deployment'
+- name: ctl-treb-pool4-3m-s9401-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-treb-pool4__9401__20261115_070245/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: treb-pool4-3m-s9401 on Downtown, connected deployment'
+- name: ctl-treb-pool4-3m-s9402-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-treb-pool4__9402__20261115_070247/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: treb-pool4-3m-s9402 on Downtown, connected deployment'
+- name: ctl-treb-pool4-3m-s9402-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-treb-pool4__9402__20261115_070247/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: treb-pool4-3m-s9402 on Downtown, connected deployment'
+- name: ctl-locust-pool4-6m-s9401-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-locust-pool4-6m__9401__20261115_070243/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: locust-pool4-6m-s9401 on Downtown, connected deployment'
+- name: ctl-locust-pool4-6m-s9401-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-locust-pool4-6m__9401__20261115_070243/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: locust-pool4-6m-s9401 on Downtown, connected deployment'
+- name: ctl-locust-pool4-3m-s9401-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-locust-pool4__9401__20261115_070251/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: locust-pool4-3m-s9401 on Downtown, connected deployment'
+- name: ctl-locust-pool4-3m-s9401-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-locust-pool4__9401__20261115_070251/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: locust-pool4-3m-s9401 on Downtown, connected deployment'
+- name: ctl-locust-pool4-3m-s9402-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-locust-pool4__9402__20261115_070256/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: locust-pool4-3m-s9402 on Downtown, connected deployment'
+- name: ctl-locust-pool4-3m-s9402-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-locust-pool4__9402__20261115_070256/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: locust-pool4-3m-s9402 on Downtown, connected deployment'
+- name: ctl-hbk-pool4-3m-s9401-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mb-hbk-pool4__9401__20261115_070259/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: hbk-pool4-3m-s9401 on Downtown, connected deployment'
+- name: ctl-hbk-pool4-3m-s9401-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mb-hbk-pool4__9401__20261115_070259/checkpoints/latest.pt
+  config: configs/mirror_survey/hbk_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: hbk-pool4-3m-s9401 on Downtown, connected deployment'
+- name: ctl-treb-desert-specialist-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-desert-reach__9401__20261113_034748/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: treb-desert-specialist on Downtown, connected deployment'
+- name: ctl-treb-desert-specialist-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-treb-desert-reach__9401__20261113_034748/checkpoints/latest.pt
+  config: configs/mirror_survey/treb_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: treb-desert-specialist on Downtown, connected deployment'
+- name: ctl-locust-desert-specialist-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: locust-desert-specialist on Downtown, connected deployment'
+- name: ctl-locust-desert-specialist-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-desert-reach__9401__20261112_052212/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: locust-desert-specialist on Downtown, connected deployment'
+- name: ctl-locust-downtown-specialist-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: locust-downtown-specialist on Downtown, connected deployment'
+- name: ctl-locust-downtown-specialist-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-locust-downtown-reach__9401__20261112_052219/checkpoints/latest.pt
+  config: configs/mirror_survey/locust_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: locust-downtown-specialist on Downtown, connected deployment'
+- name: ctl-preta-downtown-s9401-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9401__20261113_000944/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: preta-downtown-s9401 on Downtown, connected deployment'
+- name: ctl-preta-downtown-s9401-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9401__20261113_000944/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: preta-downtown-s9401 on Downtown, connected deployment'
+- name: ctl-preta-downtown-s9402-downtown-s1
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9402__20261115_070301/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 1
+    label: 'pool budget control: preta-downtown-s9402 on Downtown, connected deployment'
+- name: ctl-preta-downtown-s9402-downtown-s2
+  kind: eval
+  checkpoint: runs/cnn-mir-preta-downtown-reach__9402__20261115_070301/checkpoints/latest.pt
+  config: configs/mirror_survey/preta_downtown.yaml
+  args:
+    seed: 2
+    label: 'pool budget control: preta-downtown-s9402 on Downtown, connected deployment'
