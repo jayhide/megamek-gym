@@ -148,6 +148,13 @@ class MegaMekConfig:
                                        # perfect predictor; facing / movement still guessed). Opponent-specific
                                        # oracle, never a training default. Needs predicted_reply_channels and
                                        # predicted_reply_mode "argmax".
+    predicted_reply_correct_prob: float = 0.0  # diagnostic (eval configs): per decision, with this probability the
+                                       # predicted-reply block is the oracle-hex block (as
+                                       # predicted_reply_oracle_hex) instead of the predictor's — a dose of
+                                       # predictor accuracy between the predictor (0) and a perfect one (1).
+                                       # Drawn from its own RNG (seeded at reset), not the game's. Same
+                                       # requirements; never a training default. See docs/experiments/
+                                       # 2026-11-20-predictor-accuracy.md.
     aux_enemy_coef: float = 0.0        # sim + CNN + 1v1 only: weight of the auxiliary enemy-position loss.
                                        # > 0 adds a head (agent.EnemyHexHead) that predicts, from the per-hex
                                        # encoder features at the chosen destination, which hex the enemy
@@ -330,6 +337,13 @@ class MegaMekConfig:
         if self.predicted_reply_oracle_hex and (not self.predicted_reply_channels
                                                 or self.predicted_reply_mode != "argmax"):
             raise ValueError("predicted_reply_oracle_hex requires predicted_reply_channels and "
+                             "predicted_reply_mode 'argmax'")
+        if not 0.0 <= self.predicted_reply_correct_prob <= 1.0:
+            raise ValueError("predicted_reply_correct_prob must be in [0, 1], "
+                             f"got {self.predicted_reply_correct_prob}")
+        if self.predicted_reply_correct_prob > 0 and (not self.predicted_reply_channels
+                                                      or self.predicted_reply_mode != "argmax"):
+            raise ValueError("predicted_reply_correct_prob requires predicted_reply_channels and "
                              "predicted_reply_mode 'argmax'")
         if self.predicted_reply_top_k < 1:
             raise ValueError(f"predicted_reply_top_k must be >= 1, got {self.predicted_reply_top_k}")

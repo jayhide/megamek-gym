@@ -1,0 +1,85 @@
+# Predictor-accuracy dose-response, eval-only (Preta vs Hunchback, Woodland)
+# (docs/experiments/2026-11-20-predictor-accuracy.md).
+#
+# The three reach + predicted-reply checkpoints (50.0 greedy; 53.0 with
+# Princess's hex on every decision) evaluated with the predictor's block
+# replaced by the oracle-hex block on a fraction p of decisions
+# (predicted_reply_correct_prob 0.33 / 0.67: effective accuracy ~0.80 / ~0.90),
+# 2 x 1,000 deterministic greedy episodes each (seeds 1 and 2). Plus one
+# control per checkpoint (no --config) that must reproduce its 2026-11-11
+# record and records the predictor's accuracy under greedy play.
+#
+# Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- kind: eval
+  name: eval-correct033-pred-9501-s1
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct033_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex on 0.33 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct033-pred-9501-s2
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct033_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex on 0.33 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct033-pred-9502-s1
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct033_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex on 0.33 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct033-pred-9502-s2
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct033_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex on 0.33 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct033-pred-9503-s1
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct033_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex on 0.33 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct033-pred-9503-s2
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct033_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex on 0.33 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct067-pred-9501-s1
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct067_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex on 0.67 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct067-pred-9501-s2
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct067_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex on 0.67 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct067-pred-9502-s1
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct067_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex on 0.67 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct067-pred-9502-s2
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct067_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex on 0.67 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct067-pred-9503-s1
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct067_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex on 0.67 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-correct067-pred-9503-s2
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_correct067_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex on 0.67 of decisions (predicted_reply_correct_prob), eval-only"}
+- kind: eval
+  name: eval-control-pred-9501-s1
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  args: {seed: 1, label: "control: reach + predicted reply, current code (records pred_reply_acc)"}
+- kind: eval
+  name: eval-control-pred-9502-s1
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  args: {seed: 1, label: "control: reach + predicted reply, current code (records pred_reply_acc)"}
+- kind: eval
+  name: eval-control-pred-9503-s1
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  args: {seed: 1, label: "control: reach + predicted reply, current code (records pred_reply_acc)"}

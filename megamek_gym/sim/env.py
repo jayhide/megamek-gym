@@ -355,6 +355,11 @@ class MegaMekSimEnv(gymnasium.Env):
         self._pred_top_k = int(getattr(config, "predicted_reply_top_k", 5)) if config is not None else 5
         self._pred_conf = bool(self._pred_reply_path) and self._pred_mode == "conf"
         self._pred_oracle_hex = bool(getattr(config, "predicted_reply_oracle_hex", False)) if config is not None else False
+        # Dose of predictor accuracy (predicted_reply_correct_prob): per decision,
+        # the oracle-hex block with this probability.  Own RNG so the game's dice
+        # stream is not consumed.
+        self._pred_correct_prob = float(getattr(config, "predicted_reply_correct_prob", 0.0)) if config is not None else 0.0
+        self._pred_correct_rng = _random.Random(0)
         self._predictor = None
         if self._pred_reply_path:
             from megamek_gym.sim.pred_reply import ReplyPredictor
@@ -467,6 +472,7 @@ class MegaMekSimEnv(gymnasium.Env):
         if seed is not None:
             self._game.rng.seed(seed)
             self._deploy_rng.seed(seed)
+            self._pred_correct_rng.seed(seed + 7919)
 
         # Pick random deployment positions if enabled
         rl_start = None
@@ -661,7 +667,8 @@ class MegaMekSimEnv(gymnasium.Env):
         pred_hex: dict = {}
         if self._predictor is not None:
             # The block is last, so obs's prefix is the predictor's input layout.
-            if self._pred_oracle_hex:
+            if self._pred_oracle_hex or (self._pred_correct_prob > 0
+                                         and self._pred_correct_rng.random() < self._pred_correct_prob):
                 # Diagnostic: a perfect predictor (Princess's reply hex, ghosted
                 # facing / movement) — the block compute_pred_replies would write
                 # if the head named her hex for every destination.

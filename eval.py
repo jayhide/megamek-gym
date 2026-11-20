@@ -156,6 +156,7 @@ if __name__ == "__main__":
     returns = []
     lengths = []
     results = []
+    pred_hits = pred_valid = 0  # predicted-reply channels: predictor hex vs the enemy's actual hex
 
     for ep in range(1, args.num_episodes + 1):
         # Seed the env on the first reset so the episode sequence (deployment,
@@ -196,6 +197,8 @@ if __name__ == "__main__":
             obs, reward, terminated, truncated, info = env.step(action)
             episode_return += reward
             episode_length += 1
+            pred_hits += int(info.get("pred_reply_hit", 0))
+            pred_valid += int(info.get("pred_reply_valid", 0))
             done = terminated or truncated
 
             if args.verbose:
@@ -221,6 +224,8 @@ if __name__ == "__main__":
     print(f"Win rate:       {100 * wins / n:.1f}% ({wins}W / {losses}L / {draws}D)")
     print(f"Avg return:     {np.mean(returns):.2f} +/- {np.std(returns):.2f}")
     print(f"Avg length:     {np.mean(lengths):.1f} +/- {np.std(lengths):.1f}")
+    if pred_valid:
+        print(f"Pred-reply acc: {pred_hits / pred_valid:.3f} ({pred_valid} moves-first decisions)")
 
     # Persist eval record next to the run that produced the checkpoint
     if args.checkpoint and not args.no_save:
@@ -259,6 +264,8 @@ if __name__ == "__main__":
                     "std_return": round(float(np.std(returns)), 4),
                     "avg_length": round(float(np.mean(lengths)), 1),
                     "std_length": round(float(np.std(lengths)), 1),
+                    **({"pred_reply_acc": round(pred_hits / pred_valid, 4),
+                        "pred_reply_valid": pred_valid} if pred_valid else {}),
                 },
             }
             path = run_records.append_eval_record(run_dir, record)

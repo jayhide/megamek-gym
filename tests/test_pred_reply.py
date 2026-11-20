@@ -602,3 +602,58 @@ class TestOracleHex:
         e.close()
         assert n_first >= 10 and n_valid >= 10
         assert n_hit / n_valid > 0.9  # misses only when a unit fell / was redirected
+
+
+class TestCorrectProb:
+    """``predicted_reply_correct_prob``: per decision, the oracle-hex block
+    with probability p (a dose of predictor accuracy)."""
+
+    def test_config(self):
+        assert MegaMekConfig().predicted_reply_correct_prob == 0.0
+        with pytest.raises(ValueError, match="predicted_reply_correct_prob"):
+            _cfg(predicted_reply_correct_prob=0.5)
+        with pytest.raises(ValueError, match="predicted_reply_correct_prob"):
+            _cfg(pred="x.pt", predicted_reply_correct_prob=1.5)
+        with pytest.raises(ValueError, match="predicted_reply_correct_prob"):
+            _cfg(pred="x.pt", predicted_reply_mode="expect", predicted_reply_correct_prob=0.5)
+
+    def _play(self, cfg, seeds=range(41, 45)):
+        """Same random action stream per config; (obs list, hits, valid)."""
+        e = MegaMekSimEnv(config=cfg)
+        rng = np.random.default_rng(4)
+        out, hit, valid = [], 0, 0
+        for s in seeds:
+            obs, _ = e.reset(seed=s)
+            done = False
+            while not done:
+                out.append(obs.copy())
+                (obs, _, te, tr, info), _ = _random_step(e, rng)
+                done = te or tr
+                hit += info["pred_reply_hit"]
+                valid += info["pred_reply_valid"]
+        e.close()
+        return out, hit, valid
+
+    def test_endpoints_and_dose(self, predictor_ckpt):
+        """p = 1 is the oracle-hex env observation for observation; p = 0.5
+        lands between the (random-weight) predictor and the perfect one, is
+        reproducible, and leaves the game's dice stream alone."""
+        oracle, o_hit, o_valid = self._play(_cfg(pred=predictor_ckpt, predicted_reply_oracle_hex=True))
+        one, hit1, valid1 = self._play(_cfg(pred=predictor_ckpt, predicted_reply_correct_prob=1.0))
+        assert len(one) == len(oracle) and (hit1, valid1) == (o_hit, o_valid)
+        for a, b in zip(one, oracle):
+            np.testing.assert_array_equal(a, b)
+        base, hit0, valid0 = self._play(_cfg(pred=predictor_ckpt))
+        half, hit5, valid5 = self._play(_cfg(pred=predictor_ckpt, predicted_reply_correct_prob=0.5))
+        half2, hit5b, _ = self._play(_cfg(pred=predictor_ckpt, predicted_reply_correct_prob=0.5))
+        # Random actions do not read the block, so every config plays the same games.
+        assert valid0 == valid5 == o_valid and valid0 >= 20
+        assert hit5 == hit5b
+        for a, b in zip(half, half2):
+            np.testing.assert_array_equal(a, b)
+        acc0, acc5, acc1 = hit0 / valid0, hit5 / valid5, o_hit / o_valid
+        assert acc0 < 0.5 < acc1
+        assert acc0 + 0.2 * (acc1 - acc0) < acc5 < acc0 + 0.8 * (acc1 - acc0)
+        # The base features (game state) are identical across doses.
+        for a, b in zip(base, half):
+            np.testing.assert_array_equal(a[:OBS_SIZE], b[:OBS_SIZE])
