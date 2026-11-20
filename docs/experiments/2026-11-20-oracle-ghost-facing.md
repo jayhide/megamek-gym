@@ -1,7 +1,7 @@
 # Oracle hex with ghosted facing / movement, eval-only (Preta vs Hunchback, Woodland)
 
 Date: 2026-11-20 · Status: in-progress
-Git: megamek-gym `HASH`, megamek `840699c` (no Java changes)
+Git: megamek-gym `6a483b2`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
