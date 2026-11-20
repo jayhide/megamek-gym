@@ -273,9 +273,10 @@ each; in greedy play on the connected deployment seed 9401 still draws 26 %).
   (it is not for the 3M pool, the Hunchback or the UrbanMech).
 
 By the entry's own table (A replicated + B budget): `board_pool` is proposed as the next BASELINES
-column, with the budget as the user's decision. The evidence for 6M: both units' 6M pool policies
-are above the 3M specialists' four-board mean (Trebuchet 77.9 on the better seed / 72.5 vs 75.2;
-Locust 81.5 / 83.6 vs 82.9), and Downtown is the cell that still varies by seed.
+column, with the budget as the user's decision. The evidence for 6M: the 6M pool policies
+straddle the 3M specialists' four-board mean — one seed above and one below for each unit
+(Trebuchet 72.5 / 77.9 vs 75.2; Locust 81.5 / 83.6 vs 82.9) — and the whole spread between seeds
+is the Downtown cell.
 
 ## Next steps
 
