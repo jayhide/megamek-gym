@@ -1,7 +1,7 @@
 # Predictor accuracy: what it is worth and how much is available (Preta vs Hunchback, Woodland)
 
 Date: 2026-11-20 · Status: in-progress
-Git: megamek-gym `<hash>`, megamek `840699c` (no Java changes)
+Git: megamek-gym `86a8442`, megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
