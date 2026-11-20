@@ -122,6 +122,7 @@ A–C; they replace scoreboard cells.
 - 2026-11-19 ~21:57 UTC — `cnn-mb-treb-pool4-6m__9402__20261119_074855` finished (14h10, 117 SPS, train win 64.7 %, rolling 62.0 %) and rider `cnn-mir-urbie-downtown-coverlos__9401__20261119_163923` finished (5h17, 157 SPS, train win 29.2 %, rolling 42.0 %; it started at 16:39 once a lane was free of evals).
 - 2026-11-20 02:04 UTC — `cnn-mir-locust-desert-reach-6m__9401__20261119_074846` finished (18h15, 91 SPS, train win 69.8 %, rolling 82.0 %).
 - 2026-11-20 02:49 UTC — `cnn-mb-locust-pool4-6m__9402__20261119_074851` finished (19h00, 87 SPS, train win 65.8 %, rolling 84.0 %).
+- 2026-11-20 03:04 UTC — `cnn-mir-locust-bf2-reach-6m__9401__20261119_074849` finished (19h15, 86 SPS, train win 72.0 %, rolling 80.0 %); last training run of the queue.
 
 ## Results
 
