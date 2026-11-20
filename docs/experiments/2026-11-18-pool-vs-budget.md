@@ -186,6 +186,20 @@ With these cells the multi-board rule's quantities become: Trebuchet S = 75.2 (s
   the connected zone. This experiment cannot separate the two. The Locust moves the same way by
   less (68.8 → 74.0, both ≈ 1 % draws).
 
+Downtown envs' sampled training curves (`boards/.../rolling_win_pct` / `rolling_draw_pct`, read
+after close-out; rolling windows, noisy):
+
+| Run | Draw % at 0.6M / 1.5M / 3M / 4.5M / 6M | Win % at the same points |
+|---|---|---|
+| Trebuchet 6M, seed 9401 (sealed starts in training) | 22 / 27 / 38 / 20 / 26 | 36 / 29 / 32 / 49 / 44 |
+| Trebuchet 6M, seed 9402 (connected deployment) | 11 / 9 / 18 / 10 / 8 | 46 / 45 / 47 / 57 / 54 |
+
+Seed 9402 draws about 11–13 points less from the first tenth of training on, which is the size of
+the sealed-start floor (3 / 22 = 13.5 %), and never passes 18 %; seed 9401 climbs to 38–40 % around
+3–3.6M. So the runs differ from the start by what the deployment fix removes, which points at the
+training deployment rather than a late seed bifurcation — suggestive only (sampled play, one run
+each; in greedy play on the connected deployment seed 9401 still draws 26 %).
+
 ### B. 6M Locust specialists (seed 9401, `cover_requires_los: false`)
 
 | Board | 3M specialist | 6M specialist | Gain | 6M pool, seeds 9401 / 9402 |
