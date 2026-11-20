@@ -225,8 +225,10 @@ def evaluate(model: Probe, data: dict, mask: np.ndarray | None, device, batch: i
 
 def fit_variant(predictor_ckpt: str, variant: str, data: dict, splits: dict, greedy: dict | None,
                 device, epochs: int, lr: float, batch: int, seed: int,
-                train_mask: np.ndarray | None = None) -> dict:
+                train_mask: np.ndarray | None = None, save: str = "") -> dict:
     model = make_probe(predictor_ckpt, variant, device, seed)
+    if save and model.face is not None:
+        raise ValueError("--save writes a predictor checkpoint; '+facing' variants are not loadable as one")
     tr = np.flatnonzero(splits["train"] if train_mask is None else train_mask)
     res = {"variant": variant, "train_samples": int(len(tr)), "curve": []}
     if variant == "frozen":
@@ -260,8 +262,20 @@ def fit_variant(predictor_ckpt: str, variant: str, data: dict, splits: dict, gre
         if best is None or val["acc"] > best["val"]["acc"]:
             best = {"epoch": ep, "val": val, "test": evaluate(model, data, splits["test"], device),
                     "greedy": evaluate(model, greedy, None, device) if greedy else None}
+            if save:
+                best_state = {k: v.detach().cpu().clone() for k, v in model.agent.state_dict().items()}
         print(f"  {variant:18s} ep {ep:2d}  val {val['acc']:.4f}  nll {val['nll']:.3f}", flush=True)
     res.update(best)
+    if save:
+        # A predictor checkpoint ReplyPredictor loads (predicted_reply_channels: <save>).
+        src = torch.load(predictor_ckpt, map_location="cpu", weights_only=False)
+        Path(save).parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"model": best_state, "config": src.get("config", {}), "global_step": src.get("global_step"),
+                    "update": src.get("update"),
+                    "enemy_head_ceiling": {"source": predictor_ckpt, "variant": variant, "epoch": best["epoch"],
+                                           "val": best["val"], "test": best["test"], "greedy": best["greedy"]}},
+                   save)
+        res["saved"] = save
     res["train"] = evaluate(model, data, np.isin(np.arange(len(data["target"])), tr[:5000]), device)
     return res
 
@@ -282,7 +296,8 @@ def fit(args) -> dict:
     }
     print(f"samples {out['splits']}  online acc {out['online_acc']}  greedy {out['greedy_online_acc']}")
     for v in args.variants:
-        r = fit_variant(predictor, v, data, splits, greedy, device, args.epochs, args.lr, args.batch, args.seed)
+        r = fit_variant(predictor, v, data, splits, greedy, device, args.epochs, args.lr, args.batch, args.seed,
+                        save=args.save if v == args.save_variant else "")
         out["variants"].append(r)
         print(f"{v:18s} epoch {r['epoch']:2d}  val {r['val']['acc']:.4f}  test {r['test']['acc']:.4f}"
               + (f"  greedy {r['greedy']['acc']:.4f}" if r.get("greedy") else ""), flush=True)
@@ -328,6 +343,9 @@ def main(argv=None):
     f.add_argument("--lr", type=float, default=1e-3)
     f.add_argument("--batch", type=int, default=256)
     f.add_argument("--seed", type=int, default=0)
+    f.add_argument("--save", default="", help="write --save-variant's best-epoch weights as a predictor "
+                   "checkpoint (usable as predicted_reply_channels)")
+    f.add_argument("--save-variant", default="finetune")
     f.add_argument("--cpu", action="store_true")
     f.add_argument("--out", default="")
     args = p.parse_args(argv)

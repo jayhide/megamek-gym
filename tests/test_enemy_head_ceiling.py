@@ -92,7 +92,14 @@ def test_fit_cli(dataset, tmp_path):
     out = tmp_path / "fit.json"
     ehc.main(["fit", "--data", str(d / "data"), "--greedy", str(d / "data"), "--epochs", "2",
               "--batch", "8", "--variants", "frozen", "finetune+facing", "scratch", "--fractions", "0.5",
-              "--cpu", "--out", str(out)])
+              "--cpu", "--out", str(out), "--save", str(tmp_path / "ft" / "latest.pt"),
+              "--save-variant", "scratch"])
+    # The saved weights load as a predictor and differ from the source's.
+    from megamek_gym.sim.pred_reply import ReplyPredictor
+    rp = ReplyPredictor(str(tmp_path / "ft" / "latest.pt"), 17, 16,
+                        expected_channels=BOARD_CHANNELS + REACH_CHANNELS, jump_mode="heuristic")
+    src = torch.load(d / "predictor.pt", weights_only=False)["model"]
+    assert any(not torch.equal(v, src[k]) for k, v in rp.agent.state_dict().items())
     res = json.loads(out.read_text())
     assert [v["variant"] for v in res["variants"]] == ["frozen", "finetune+facing", "scratch"]
     for v in res["variants"]:

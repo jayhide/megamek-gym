@@ -71,6 +71,10 @@ sizes is the opponent-agnostic predictor.
 - Baselines: argmax `cnn-preta-hb-pred__950{1,2,3}` 50.0 ± 1.2 (50.5 / 48.8 · 51.5 / 50.9 ·
   50.3 / 48.3); oracle hex on the same checkpoints 53.0 ± 2.2 (53.7 / 56.6 · 51.2 / 53.6 ·
   50.4 / 52.2); ceiling 56.1 ± 1.2.
+- Arm (b) tool: `tools/analysis/enemy_head_ceiling.py` (`collect` / `fit`, `--save` writes the
+  fitted predictor as a checkpoint), tests `tests/test_enemy_head_ceiling.py`; data and fits under
+  `runs/analysis/enemy_head_ceiling/` (not checked in; regenerate with the commands in the tool's
+  docstring, seed bases 100000 / 200000 sampled, 500000 greedy).
 - Local smoke: 30 episodes of p = 0.67 on the seed-9501 checkpoint ran clean (15 / 2 / 13,
   measured accuracy 0.937 over 475 moves-first decisions).
 
@@ -81,6 +85,58 @@ Launched 2026-11-20 20:25 UTC on the box as inbox file `99-predictor-accuracy.ya
 evals of seed 9501 started at once).
 
 ## Results
+
+### (b) Offline accuracy ceiling (workstation, 2026-11-20)
+
+`tools/analysis/enemy_head_ceiling.py`: sampled play of the three pred checkpoints (the training
+distribution), one sample per RL-moves-first decision the env could score, split 70 / 15 / 15 by
+game; epoch chosen on val, reported on test and on a separate greedy-play set (900 games, 14,569
+decisions). 20 epochs, Adam 1e-3 with warm-up and cosine decay. The frozen probe reproduces the
+env's online diagnostic exactly (0.7025 vs 0.7027 on test, 0.7331 vs 0.7332 greedy).
+
+First pass, 3,600 games / 60,085 decisions (42,115 train):
+
+| Variant | Test top-1 (sampled) | Greedy set top-1 |
+|---|---|---|
+| frozen predictor (`auxc05__9503`) | 0.701 | 0.733 |
+| fine-tuned on these states | 0.726 | 0.768 |
+| fine-tuned + chosen facing | 0.724 | 0.767 |
+| from scratch | 0.627 | 0.654 |
+| from scratch + chosen facing | 0.631 | 0.666 |
+
+The facing input adds nothing in either form. The learning curve was still rising (0.693 / 0.704 /
+0.726 at 25 / 50 / 100 % of the training games, train accuracy 0.777), so the gate was not applied
+to this pass and the collection was tripled (10,800 fresh games, 180,159 decisions, 126,027 train):
+
+| Fine-tune, training decisions | Test top-1 (sampled) | Greedy set top-1 |
+|---|---|---|
+| 0 (frozen) | 0.703 | 0.733 |
+| 13,718 | 0.706 | 0.735 |
+| 41,384 | 0.730 | 0.764 |
+| 84,176 | 0.751 | 0.791 |
+| 126,027 | **0.769** | **0.807** |
+
+About +0.02 per 42k decisions with no sign of flattening (train 0.803 at the largest size). For
+scale, a 3M-step training run sees roughly ten times that many valid decisions. **Gate: 0.769 on
+sampled play / 0.807 on greedy play against a 0.77 bar — met, and a lower bound on what is
+available** (the prediction was 0.76 ± 0.03, facing as the contributor; the number is right and
+the mechanism wrong: it is data on the policy's own states, not the facing).
+
+### (c) Added arm: the fine-tuned predictor under the frozen policies (box, eval-only)
+
+Added 2026-11-20 after (b), before any of its results: the fine-tuned predictor was saved as a
+checkpoint (`runs/analysis/enemy_head_ceiling/predictor_ft/latest.pt`, 0.769 / 0.807) and is
+swapped in as `predicted_reply_channels` under the three frozen pred policies — the opponent-agnostic
+block with a better predictor, no oracle. `configs/queue_predictor_ft.yaml`, 6 evals. Local smoke
+(60 greedy episodes each): online accuracy 0.804 (seed 9501) and 0.786 (seed 9503) against 0.733,
+so the offline number holds under the policies it is fed back to.
+
+Prediction, on the linear reading of (a): +7 accuracy points of the 27 between the predictor and
+the oracle hex ≈ +0.8 win points, i.e. 50.8 — inside the noise of a 6,000-game mean (SE ≈ 0.65).
+So this arm is a confirmation unless (a) is concave. Rule: **≥ 51.5 with at least two checkpoints
+above their baseline** → a frozen policy already cashes a realistic predictor gain, the
+self-consistent predictor row is worth its training; **< 51.5** → consistent with linear; the row
+is decided by rule 2 on the (a) curve at accuracy 0.81.
 
 ## Conclusion
 

@@ -1,0 +1,42 @@
+# Fine-tuned predictor under the frozen predicted-reply policies, eval-only
+# (docs/experiments/2026-11-20-predictor-accuracy.md, arm c).
+#
+# The three reach + predicted-reply checkpoints (50.0 greedy with the frozen
+# predictor, accuracy 0.73 under greedy play) evaluated with the predictor
+# fine-tuned offline on their own decisions (tools/analysis/enemy_head_ceiling.py,
+# 0.81 on held-out greedy decisions), 2 x 1,000 deterministic greedy episodes.
+# No oracle anywhere: this is the opponent-agnostic block with a better predictor.
+#
+# Needs runs/analysis/enemy_head_ceiling/predictor_ft/latest.pt on the box
+# (copied by hand; it is produced on the workstation).
+runs:
+- kind: eval
+  name: eval-ftpred-pred-9501-s1
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_ftpred_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, predictor fine-tuned offline on the pred policies' states, eval-only"}
+- kind: eval
+  name: eval-ftpred-pred-9501-s2
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_ftpred_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, predictor fine-tuned offline on the pred policies' states, eval-only"}
+- kind: eval
+  name: eval-ftpred-pred-9502-s1
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_ftpred_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, predictor fine-tuned offline on the pred policies' states, eval-only"}
+- kind: eval
+  name: eval-ftpred-pred-9502-s2
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_ftpred_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, predictor fine-tuned offline on the pred policies' states, eval-only"}
+- kind: eval
+  name: eval-ftpred-pred-9503-s1
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_ftpred_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, predictor fine-tuned offline on the pred policies' states, eval-only"}
+- kind: eval
+  name: eval-ftpred-pred-9503-s2
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/predictor_accuracy/pred_ftpred_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, predictor fine-tuned offline on the pred policies' states, eval-only"}
