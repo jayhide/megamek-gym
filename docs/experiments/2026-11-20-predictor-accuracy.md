@@ -76,6 +76,10 @@ sizes is the opponent-agnostic predictor.
 
 ## Runs
 
+Launched 2026-11-20 20:25 UTC on the box as inbox file `99-predictor-accuracy.yaml`
+(queue `queue__20261120_202535`, 8 lanes, 15 evals; the six p = 0.33 evals and the two p = 0.67
+evals of seed 9501 started at once).
+
 ## Results
 
 ## Conclusion
