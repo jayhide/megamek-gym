@@ -1,6 +1,6 @@
 # Pool vs budget: 6M multi-board replication, 6M specialists, and the pool under `cover_requires_los`
 
-Date: 2026-11-18 · Status: in-progress
+Date: 2026-11-18 · Status: concluded (2026-11-20)
 Git: megamek-gym `a81b71c` (+ this entry's commit), megamek `984a23338e`
 
 Follows the BACKLOG row "6M multi-board replication + 6M specialists (pool vs budget)" from the
@@ -123,9 +123,162 @@ A–C; they replace scoreboard cells.
 - 2026-11-20 02:04 UTC — `cnn-mir-locust-desert-reach-6m__9401__20261119_074846` finished (18h15, 91 SPS, train win 69.8 %, rolling 82.0 %).
 - 2026-11-20 02:49 UTC — `cnn-mb-locust-pool4-6m__9402__20261119_074851` finished (19h00, 87 SPS, train win 65.8 %, rolling 84.0 %).
 - 2026-11-20 03:04 UTC — `cnn-mir-locust-bf2-reach-6m__9401__20261119_074849` finished (19h15, 86 SPS, train win 72.0 %, rolling 80.0 %); last training run of the queue.
+- 2026-11-20 03:25 UTC — inbox file moved to `done/`: all 91 entries succeeded (9 training runs,
+  82 evals). Box idle.
+
+| Run | Steps | Train h | SPS | Train win % | Rolling % |
+|---|---|---|---|---|---|
+| `cnn-mb-treb-pool4-6m__9402__20261119_074855` | 6M | 14.2 | 117 | 64.7 | 62.0 |
+| `cnn-mb-locust-pool4-6m__9402__20261119_074851` | 6M | 19.0 | 87 | 65.8 | 84.0 |
+| `cnn-mir-locust-desert-reach-6m__9401__20261119_074846` | 6M | 18.3 | 91 | 69.8 | 82.0 |
+| `cnn-mir-locust-bf2-reach-6m__9401__20261119_074849` | 6M | 19.3 | 86 | 72.0 | 80.0 |
+| `cnn-mb-treb-pool4-coverlos__9401__20261119_074857` | 3M | 7.0 | 119 | 60.0 | 62.0 |
+| `cnn-mb-treb-pool4-coverlos__9402__20261119_074858` | 3M | 6.9 | 119 | 60.1 | 58.0 |
+| `cnn-mb-hbk-pool4-coverlos__9401__20261119_074903` | 3M | 5.5 | 151 | 57.5 | 66.0 |
+| `cnn-mir-preta-downtown-coverlos__9401__20261119_074906` (rider) | 3M | 6.0 | 138 | 33.8 | 54.0 |
+| `cnn-mir-urbie-downtown-coverlos__9401__20261119_163923` (rider) | 3M | 5.3 | 157 | 29.2 | 42.0 |
+
+The queue ran 19.6 h end to end.
 
 ## Results
 
+Greedy win %, 2 × 1000 deterministic episodes (the two eval seeds in brackets where a cell decides
+something). Every Downtown cell below is on the connected deployment (19 opponent start hexes),
+including the re-evaluated old checkpoints, so Downtown numbers differ from the multi-board entry's.
+
+### Controls: Downtown under the connected deployment (no training)
+
+| Checkpoint | Before (22 start hexes) | Connected deployment | Draws |
+|---|---|---|---|
+| Trebuchet pool 3M, seeds 9401 / 9402 | 40.5 / 40.9 | 44.5 / 44.9 | 25.2 / 26.9 % |
+| Trebuchet pool 6M, seed 9401 | 42.4 | 48.9 (46.9 / 50.8) | 26.3 % |
+| Locust pool 3M, seeds 9401 / 9402 | 49.6 / 52.2 | 58.1 / 60.1 | 10.1 / 9.2 % |
+| Locust pool 6M, seed 9401 | 62.0 | 68.8 (70.7 / 66.9) | 0.8 % |
+| Hunchback pool 3M, seed 9401 | 8.4 | 8.5 | 83.4 % |
+| Trebuchet Desert specialist (best single, B) | 47.2 | 50.5 | 1.4 % |
+| Locust Desert specialist (best single, B) | 20.7 | 25.4 | 1.2 % |
+| Locust Downtown specialist | 76.4 | **86.0** (85.9 / 86.1) | 0.7 % |
+| Preta Downtown specialist, seeds 9401 / 9402 | 9.6 / 23.8 | 11.4 / 28.2 | 81.9 / 57.6 % |
+
+With these cells the multi-board rule's quantities become: Trebuchet S = 75.2 (specialists
+82.7 / 77.2 / 88.3 / 52.6), B = 65.0, half-gap bar 70.1; Locust S = 82.9 (87.3 / 79.9 / 78.5 /
+86.0), B = 64.6, bar 73.8.
+
+### A. 6M pool, second seed (recipe of 2026-11-15, `cover_requires_los: false`)
+
+| Policy | Woodland | Desert Mtn 2 | BattleForce 2 | Open-board mean | Downtown (draws) | Pool mean | Grasslands (held out) |
+|---|---|---|---|---|---|---|---|
+| Trebuchet 6M, seed 9401 | 81.0 | 74.0 | 86.0 | 80.3 | 48.9 (26.3 %) | 72.5 | 73.4 |
+| Trebuchet 6M, seed 9402 | 80.4 | 75.2 | 86.8 | **80.8** | **69.2** (1.3 %) | **77.9** | 69.8 |
+| Locust 6M, seed 9401 | 85.2 | 86.4 | 85.6 | 85.7 | 68.8 (0.8 %) | 81.5 | 82.8 |
+| Locust 6M, seed 9402 | 87.8 | 85.3 | 87.1 | **86.7** | **74.0** (1.1 %) | **83.6** | 81.8 |
+
+- **Replicated for both units**: the seed-9402 open-board mean is +0.5 (Trebuchet) and +1.0
+  (Locust) from seed 9401, inside the 2.0 band; all four 6M policies are above the recomputed
+  half-gap bar (70.1 / 73.8). The prediction (within 1.5) held.
+- **Held-out Grasslands** is less stable than the pool boards: Trebuchet 69.8 vs 73.4, Locust
+  81.8 vs 82.8. The Locust's "above the Grasslands specialist (81.5)" holds on both seeds by
+  0.3–1.3, i.e. level with it; the Trebuchet stays 9–12 below its specialist (82.2).
+- **Not predicted: the Trebuchet's seed 9402 plays Downtown without a standoff** (69.2 with 1.3 %
+  draws and 9.5-round games, against seed 9401's 48.9 with 26.3 % draws) — under the *old* cover
+  reward. The two runs differ in seed and in the deployment they trained on: seed 9401 trained
+  before `54e98cd` with the three sealed opponent start hexes in its Downtown envs, seed 9402 on
+  the connected zone. This experiment cannot separate the two. The Locust moves the same way by
+  less (68.8 → 74.0, both ≈ 1 % draws).
+
+### B. 6M Locust specialists (seed 9401, `cover_requires_los: false`)
+
+| Board | 3M specialist | 6M specialist | Gain | 6M pool, seeds 9401 / 9402 |
+|---|---|---|---|---|
+| Desert Mtn 2 | 79.9 | **87.1** (87.7 / 86.5) | +7.2 | 86.4 / 85.3 |
+| BattleForce 2 | 78.5 | **89.2** (89.6 / 88.8) | +10.7 | 85.6 / 87.1 |
+
+- **Budget**, by the rule (gain ≥ 5 on both boards; predicted 5–7, observed 7–11). The Locust
+  recipe is not converged at 3M, and the pool's 3M → 6M gain is mostly the steps.
+- At a matched *total* budget of 6M the pool policy is 0.7–1.8 (Desert) and 2.1–3.6
+  (BattleForce 2) below the specialist on the specialist's own board, while playing four boards
+  with a quarter of the per-board steps. The 3M "9–10 below the specialists" gap of the
+  multi-board entry is therefore mostly a 3M effect too: at 6M the cost of the pool is 1–4 points
+  on these two boards.
+
+### C. 3M pool with `cover_requires_los: true`
+
+| Policy | Woodland | Desert Mtn 2 | BattleForce 2 | Open-board mean | Downtown (draws) | vs control | Grasslands |
+|---|---|---|---|---|---|---|---|
+| Trebuchet, seed 9401, flag off (control) | 78.2 | 72.8 | 82.6 | 77.9 | 44.5 (25.2 %) | | 69.5 |
+| Trebuchet, seed 9401, flag on | 78.2 | 71.4 | 82.7 | 77.4 | 45.4 (25.9 %) | +0.9 — rejected | 70.8 |
+| Trebuchet, seed 9402, flag off (control) | 79.0 | 71.5 | 83.5 | 78.0 | 44.9 (26.9 %) | | 69.1 |
+| Trebuchet, seed 9402, flag on | 75.8 | 69.8 | 82.8 | 76.1 | 54.1 (17.3 %) | +9.2 — partial | 72.2 |
+| Hunchback, seed 9401, flag off (control) | 71.8 | 57.0 (25 % d) | 76.5 | 68.4 | 8.5 (83.4 %) | | 63.5 |
+| Hunchback, seed 9401, flag on | 72.2 | 55.9 (30.8 % d) | 77.3 | 68.5 | 7.8 (86.0 %) | −0.7 — rejected | 61.5 |
+
+- **Not confirmed on any run; the prediction (Trebuchet Downtown ≥ 65 with ≤ 5 % draws) was
+  wrong.** One Trebuchet seed is unchanged, the other gains 9 points with 17 % draws still, and
+  neither is near the flag-on specialist's 74.0 / 1.1 %. The open boards are unchanged, as
+  predicted (−0.5 and −1.9, inside the band).
+- The Hunchback pool policy is unchanged everywhere, including its Desert draws (30.8 % vs 25 %),
+  which were predicted to fall.
+- So removing the farmable cover reward is enough for a Trebuchet that spends 3M steps on
+  Downtown and not for one that spends 0.75M there — and the old-recipe 6M pool seed 9402 (1.5M
+  Downtown steps, flag off, connected deployment) has no standoff at all. Across this entry and
+  the draw-cause entry, what tracks the Trebuchet's Downtown standoff is the Downtown step count
+  and the training deployment, not the cover flag alone.
+
+### Riders: Downtown specialists with `cover_requires_los: true` (seed 9401)
+
+| Unit | Control (old checkpoint, connected deployment) | Flag on | Draws | Predicted |
+|---|---|---|---|---|
+| Preta | 11.4 / 28.2 (seeds 9401 / 9402; 81.9 / 57.6 % draws) | **66.2** (67.9 / 64.5) | 13.7 % | ≥ 35, ≤ 30 % draws — exceeded |
+| UrbanMech | 41.4 (42 % draws; start zone unchanged by the fix) | 44.0 (42.7 / 45.3) | 41.6 % | ≥ 55, ≤ 15 % draws — **wrong**, unchanged |
+| Locust | — | not retrained; control 86.0 | 0.7 % | draws were the sealed-start floor — held |
+
+- The Preta's Downtown cell goes from the scoreboard's worst (9.6) to above its own open-board
+  mean (57): its standoff was the cover reward. One training seed, on a cell that was
+  seed-sensitive before (11–28), but the change is +38 over the better old seed.
+- The UrbanMech's standoff is not the cover reward: identical win and draw rates with the flag.
+  It is the one unit that can enter Downtown's CF-40 buildings, so its draws need their own
+  replay diagnosis.
+
 ## Conclusion
 
+- **A — replicated.** The 6M `board_pool` result holds on a second seed for both units
+  (open-board means within 1.0 of the first seed; every 6M policy above the half-gap bar). The
+  held-out-board claim is weaker than first stated: the Locust is level with the Grasslands
+  specialist, not above it, and the Trebuchet's Grasslands cell moves 3.6 points between seeds.
+- **B — budget.** The Locust's 3M → 6M gain is steps, not the pool: its 6M specialists gain
+  +7.2 and +10.7. The 3M specialists were an unconverged bar. Measured against 6M specialists the
+  6M pool costs 1–4 points per board for one policy over four boards.
+- **C — rejected at 3M.** `cover_requires_los` does not make the 3M pool learn Downtown
+  (Trebuchet +0.9 / +9.2, Hunchback −0.7). It does fix the Preta's Downtown specialist (66.2,
+  13.7 % draws) and does nothing for the UrbanMech's (44.0, 41.6 % draws).
+- **Unplanned observation, one seed:** the old-recipe 6M Trebuchet pool policy trained on the
+  connected deployment plays Downtown at 69.2 with 1.3 % draws. Whether that is the seed, the
+  training deployment or the Downtown step count is not established here.
+- What this rules out: "the pool needs the specialists' 3M budget per board" (it is within 1–4
+  points at a quarter of it), and "the cover flag is the Downtown fix for every unit and recipe"
+  (it is not for the 3M pool, the Hunchback or the UrbanMech).
+
+By the entry's own table (A replicated + B budget): `board_pool` is proposed as the next BASELINES
+column, with the budget as the user's decision. The evidence for 6M: both units' 6M pool policies
+are above the 3M specialists' four-board mean (Trebuchet 77.9 on the better seed / 72.5 vs 75.2;
+Locust 81.5 / 83.6 vs 82.9), and Downtown is the cell that still varies by seed.
+
 ## Next steps
+
+1. **`board_pool` as the BASELINES column (user decision: budget and default).** Six units over the
+   four 16×17 boards under the current default recipe, evaluated on five. At 6M the Locust units
+   cost ~19 h per lane; a 6M column is ~6 lanes × 14–19 h.
+2. **What decides the pool's Downtown standoff: seed, training deployment or Downtown steps?**
+   Cheapest first, no training: `tools/analysis/mirror_draw_diagnosis.py` on the two 6M Trebuchet
+   pool checkpoints on Downtown (where do seed 9401's draws happen — the cul-de-sac starts?), and
+   the per-board training curves (`boards/<Downtown>/rolling_draw_pct`) of the 3M and 6M runs to
+   see when seed 9402 stopped drawing. Only then a training arm: a 6M Trebuchet pool seed 9401
+   rerun on the current code separates seed from deployment (prediction to write down first).
+3. **UrbanMech Downtown draws** (41.6 % with the cover reward gone): replay diagnosis with
+   `mirror_draw_diagnosis.py` — building rounds, LOS-less rounds, where both units end. No
+   training until the mechanism is known.
+4. **Hunchback: price the draw** (existing next step of the draw-cause entry; the pool Hunchback's
+   86 % Downtown and 31 % Desert draws are the same question on two boards). Scripted go-round
+   sizing first.
+5. Re-measured Downtown column so far: Trebuchet 74.0, Hunchback 40.8, Preta 66.2, UrbanMech 44.0
+   (flag on, retrained), Locust 86.0 (old checkpoint, connected deployment); Jenner unchanged.

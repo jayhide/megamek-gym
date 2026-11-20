@@ -136,6 +136,35 @@ above.
 Preta / Downtown with a second training seed (9402): 23.8 (63 % draws) against the table's 9.6
 (85 %) — that cell is seed-sensitive and draw-bound; read it as 10–24.
 
+### Pool vs budget (2026-11-20)
+
+From [2026-11-18-pool-vs-budget.md](2026-11-18-pool-vs-budget.md). **Downtown cells in this block
+are on the connected deployment** (19 opponent start hexes), unlike the rows above.
+
+| Unit, budget (training seed), cover flag | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown (draws) | Grasslands 32×17 (held out) |
+|---|---|---|---|---|---|
+| Trebuchet, 6M (9401), off | 81.0 | 74.0 | 86.0 | 48.9 (26.3 %) | 73.4 |
+| Trebuchet, 6M (9402), off | 80.4 | 75.2 | 86.8 | 69.2 (1.3 %) | 69.8 |
+| Locust, 6M (9401), off | 85.2 | 86.4 | 85.6 | 68.8 (0.8 %) | 82.8 |
+| Locust, 6M (9402), off | 87.8 | 85.3 | 87.1 | 74.0 (1.1 %) | 81.8 |
+| Trebuchet, 3M (9401), on | 78.2 | 71.4 | 82.7 | 45.4 (25.9 %) | 70.8 |
+| Trebuchet, 3M (9402), on | 75.8 | 69.8 | 82.8 | 54.1 (17.3 %) | 72.2 |
+| Hunchback, 3M (9401), on | 72.2 | 55.9 | 77.3 | 7.8 (86.0 %) | 61.5 |
+
+6M Locust specialists (seed 9401, flag off): Desert Mtn 2 87.1 (3M: 79.9), BattleForce 2 89.2
+(3M: 78.5) — the 3M Locust cells of the main table are not converged.
+
+Downtown specialists re-measured on the connected deployment (greedy win %, draws):
+
+| Unit | Old checkpoint (flag off) | Retrained with `cover_requires_los: true` |
+|---|---|---|
+| Trebuchet | 52.6 (26.5 %) | 74.0 (1.1 %) |
+| Hunchback | 35.5 (39.6 %) | 40.8 (36.3 %) |
+| Preta | 11.4 (81.9 %); seed 9402: 28.2 (57.6 %) | 66.2 (13.7 %) |
+| UrbanMech | 41.4 (42 %; zone unchanged by the fix) | 44.0 (41.6 %) |
+| Locust | 86.0 (0.7 %) | not retrained |
+| Jenner | 75.0 (2 %; zone unchanged) | not retrained |
+
 ## Adding a column
 
 1. Train the same 30 pairings with the new recipe (copy `configs/mirror_survey/` with the changed
