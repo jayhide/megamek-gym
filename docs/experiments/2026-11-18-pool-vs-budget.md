@@ -120,6 +120,7 @@ A–C; they replace scoreboard cells.
 - 2026-11-19 13:48 UTC — rider `cnn-mir-preta-downtown-coverlos__9401__20261119_074906` finished (5h59, 138 SPS, train win 33.8 %, rolling 54.0 %).
 - 2026-11-19 14:45–14:47 UTC — `cnn-mb-treb-pool4-coverlos__9401__20261119_074857` (6h58, 119 SPS, train win 60.0 %, rolling 62.0 %) and `cnn-mb-treb-pool4-coverlos__9402__20261119_074858` (6h56, 119 SPS, train win 60.1 %, rolling 58.0 %) finished.
 - 2026-11-19 ~21:57 UTC — `cnn-mb-treb-pool4-6m__9402__20261119_074855` finished (14h10, 117 SPS, train win 64.7 %, rolling 62.0 %) and rider `cnn-mir-urbie-downtown-coverlos__9401__20261119_163923` finished (5h17, 157 SPS, train win 29.2 %, rolling 42.0 %; it started at 16:39 once a lane was free of evals).
+- 2026-11-20 02:04 UTC — `cnn-mir-locust-desert-reach-6m__9401__20261119_074846` finished (18h15, 91 SPS, train win 69.8 %, rolling 82.0 %).
 
 ## Results
 
