@@ -205,3 +205,72 @@ class TestIntegration:
             out = loaded.get_value(torch.as_tensor(obs[None], dtype=torch.float32)) \
                 if hasattr(loaded, "get_value") else None
         assert out is None or out.shape[0] == 1
+
+
+class TestGhostVariant:
+    """``princess_reply_ghost``: Princess's reply hex, the predicted-reply
+    block's facing / movement guess at it."""
+
+    def test_config(self):
+        assert MegaMekConfig().princess_reply_ghost is False
+        assert _cfg(princess_reply_ghost=True).princess_reply_ghost is True
+        with pytest.raises(ValueError, match="princess_reply_ghost"):
+            _cfg(on=False, princess_reply_ghost=True)
+
+    def test_same_hex_ghosted_facing(self, env):
+        from megamek_gym.sim.movement import enumerate_moves
+        from megamek_gym.sim.princess import _hex_direction
+        from megamek_gym.sim.reply import _ghost, cheapest_moves_by_hex, reply_from_ghosts
+        rng = np.random.default_rng(5)
+        n = n_face_diff = n_plane_diff = 0
+        for s in range(70, 76):
+            obs, _ = env.reset(seed=s)
+            done = False
+            while not done:
+                game = env._game
+                legal = game._cached_rl_moves
+                rep = predict_replies(game, legal)
+                gho = predict_replies(game, legal, ghost=True)
+                assert set(rep) == set(gho)
+                opp, rl, board = game.opp_unit, game.rl_unit, game.board
+                reps = representative_moves(legal, board, opp.x, opp.y)
+                by_hex = None
+                for k, r in rep.items():
+                    g = gho[k]
+                    assert (g.x, g.y, g.dist, g.los, g.predicted) == (r.x, r.y, r.dist, r.los, r.predicted)
+                    if not r.predicted:
+                        assert g == r  # enemy hex known: nothing is guessed
+                        continue
+                    if by_hex is None:
+                        by_hex = cheapest_moves_by_hex(
+                            enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint))
+                    toward = _hex_direction(g.x, g.y, k[0], k[1], board)
+                    assert g.facing == toward
+                    want = reply_from_ghosts(
+                        board, game.los_table, _ghost(rl, k[0], k[1], reps[k]["facing"], reps[k]),
+                        _ghost(opp, g.x, g.y, toward, by_hex[(g.x, g.y)]), True)
+                    assert g == want
+                    n += 1
+                    n_face_diff += g.facing != r.facing
+                    n_plane_diff += g.channels() != r.channels()
+                m = env.action_masks()
+                idx = rng.choice(np.flatnonzero(m["dest_mask"]))
+                obs, _, te, tr, _ = env.step(np.array([idx, 0]))
+                done = te or tr
+        assert n >= 200
+        assert n_face_diff > 0 and n_plane_diff > 0  # the variant is not the oracle
+
+    def test_env_block_uses_ghost(self):
+        e = MegaMekSimEnv(config=_cfg(princess_reply_ghost=True))
+        H, W = e.board_height, e.board_width
+        base = reply_channel_base("heuristic")
+        for s in range(11, 20):
+            obs, _ = e.reset(seed=s)
+            if e._game.rl_moves_first:
+                break
+        game = e._game
+        assert game.rl_moves_first
+        board = obs[OBS_SIZE:].reshape(BOARD_CHANNELS + REPLY_CHANNELS, H, W)
+        for (x, y), r in predict_replies(game, game._cached_rl_moves, ghost=True).items():
+            np.testing.assert_allclose(board[base:base + 4, y, x], r.channels(), rtol=1e-6)
+        e.close()

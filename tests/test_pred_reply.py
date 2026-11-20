@@ -553,3 +553,52 @@ class TestModes:
                                        torch.as_tensor(m["facing_mask"][None]))
         assert act.shape == (1, 2) and m["dest_mask"][int(act[0, 0])]
         assert MegaMekConfig(**ckpt["config"]).predicted_reply_mode == "conf"
+
+
+class TestOracleHex:
+    """``predicted_reply_oracle_hex``: the block a perfect predictor would
+    produce (Princess's reply hex, ghosted facing / movement)."""
+
+    def test_config(self):
+        assert MegaMekConfig().predicted_reply_oracle_hex is False
+        with pytest.raises(ValueError, match="predicted_reply_oracle_hex"):
+            _cfg(predicted_reply_oracle_hex=True)
+        with pytest.raises(ValueError, match="predicted_reply_oracle_hex"):
+            _cfg(pred="x.pt", predicted_reply_mode="conf", predicted_reply_oracle_hex=True)
+
+    def test_block_is_perfect_predictor_block(self, env, predictor_ckpt, monkeypatch):
+        """Same layout as the predicted-reply env; the block equals what
+        compute_pred_replies writes when the predictor names Princess's hex,
+        and the accuracy diagnostic reads 1.0."""
+        e = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, predicted_reply_oracle_hex=True))
+        H, W = e.board_height, e.board_width
+        base = pred_reply_channel_base("heuristic", False, True)
+        assert e.observation_space.shape == env.observation_space.shape
+        rng = np.random.default_rng(4)
+        n_first = n_valid = n_hit = 0
+        for s in range(41, 47):
+            obs, _ = e.reset(seed=s)
+            done = False
+            while not done:
+                game = e._game
+                legal = game._cached_rl_moves
+                rep = predict_replies(game, legal)
+                if game.rl_moves_first and any(r.predicted for r in rep.values()):
+                    oracle_flat = {k: r.y * W + r.x for k, r in rep.items()}
+                    monkeypatch.setattr(
+                        e._predictor, "predict",
+                        lambda obs_prefix, cand_idx, o=oracle_flat: np.array(
+                            [o[divmod(int(c), W)[::-1]] for c in cand_idx]))
+                    feats, pred_hex = compute_pred_replies(game, legal, e._predictor, obs)
+                    assert pred_hex == oracle_flat == e._pred_hex_by_dest
+                    board = obs[OBS_SIZE:].reshape(N_PRED, H, W)
+                    for (x, y), f in feats.items():
+                        np.testing.assert_allclose(board[base:base + 4, y, x], f.channels(), rtol=1e-6)
+                    n_first += 1
+                (obs, _, te, tr, info), _ = _random_step(e, rng)
+                done = te or tr
+                n_valid += info["pred_reply_valid"]
+                n_hit += info["pred_reply_hit"]
+        e.close()
+        assert n_first >= 10 and n_valid >= 10
+        assert n_hit / n_valid > 0.9  # misses only when a unit fell / was redirected

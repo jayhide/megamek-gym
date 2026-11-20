@@ -61,7 +61,8 @@ import torch
 from megamek_gym.observation import OBS_SIZE
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import _hex_direction
-from megamek_gym.sim.reply import Reply, _ghost, reply_from_ghosts, representative_moves
+from megamek_gym.sim.reply import (Reply, _ghost, cheapest_moves_by_hex,  # noqa: F401 (re-export)
+                                    reply_from_ghosts, representative_moves)
 
 
 PRED_MODES = ("argmax", "expect", "conf")
@@ -157,18 +158,6 @@ def enemy_legal_moves(game) -> list[dict]:
     if opp.destroyed or not opp.deployed or not game.rl_moves_first or opp.shutdown:
         return []
     return enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
-
-
-def cheapest_moves_by_hex(moves: list[dict]) -> dict[tuple[int, int], dict]:
-    """One move per destination hex: ground over jump, then lowest MP."""
-    best: dict[tuple[int, int], dict] = {}
-    for m in moves:
-        key = (m["dest_x"], m["dest_y"])
-        rank = (1 if (m.get("is_jump") or m.get("jumping")) else 0, m.get("mp_used", 0))
-        cur = best.get(key)
-        if cur is None or rank < cur[0]:
-            best[key] = (rank, m)
-    return {k: v[1] for k, v in best.items()}
 
 
 def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredictor,

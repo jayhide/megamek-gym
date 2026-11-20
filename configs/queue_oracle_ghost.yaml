@@ -1,0 +1,82 @@
+# Oracle hex with ghosted facing / movement, eval-only (Preta vs Hunchback, Woodland)
+# (docs/experiments/2026-11-20-oracle-ghost-facing.md).
+#
+# Two eval-only arms on existing checkpoints, 2 x 1,000 deterministic greedy
+# episodes each (seeds 1 and 2, paired with the 2026-11-11 records):
+#   ghost     - the reach + oracle-reply checkpoints (56.1) read planes with
+#               Princess's hex but the predicted-reply block's facing /
+#               movement guess (princess_reply_ghost);
+#   oraclehex - the reach + predicted-reply checkpoints (50.0) get Princess's
+#               hex in place of the predictor's (predicted_reply_oracle_hex).
+# Plus two controls (no --config) that must reproduce the 2026-11-11 records.
+#
+# Launch (box): copy to runs/queue_inbox/ (docs/remote-compute.md runbook).
+runs:
+- kind: eval
+  name: eval-ghost-reachreply-9501-s1
+  checkpoint: runs/cnn-preta-hb-reachreply__9501__20261111_033712/checkpoints/latest.pt
+  config: configs/oracle_ghost/reachreply_ghost_eval.yaml
+  args: {seed: 1, label: "oracle hex, ghosted facing / movement (princess_reply_ghost), eval-only"}
+- kind: eval
+  name: eval-ghost-reachreply-9501-s2
+  checkpoint: runs/cnn-preta-hb-reachreply__9501__20261111_033712/checkpoints/latest.pt
+  config: configs/oracle_ghost/reachreply_ghost_eval.yaml
+  args: {seed: 2, label: "oracle hex, ghosted facing / movement (princess_reply_ghost), eval-only"}
+- kind: eval
+  name: eval-ghost-reachreply-9502-s1
+  checkpoint: runs/cnn-preta-hb-reachreply__9502__20261111_033715/checkpoints/latest.pt
+  config: configs/oracle_ghost/reachreply_ghost_eval.yaml
+  args: {seed: 1, label: "oracle hex, ghosted facing / movement (princess_reply_ghost), eval-only"}
+- kind: eval
+  name: eval-ghost-reachreply-9502-s2
+  checkpoint: runs/cnn-preta-hb-reachreply__9502__20261111_033715/checkpoints/latest.pt
+  config: configs/oracle_ghost/reachreply_ghost_eval.yaml
+  args: {seed: 2, label: "oracle hex, ghosted facing / movement (princess_reply_ghost), eval-only"}
+- kind: eval
+  name: eval-ghost-reachreply-9503-s1
+  checkpoint: runs/cnn-preta-hb-reachreply__9503__20261111_033717/checkpoints/latest.pt
+  config: configs/oracle_ghost/reachreply_ghost_eval.yaml
+  args: {seed: 1, label: "oracle hex, ghosted facing / movement (princess_reply_ghost), eval-only"}
+- kind: eval
+  name: eval-ghost-reachreply-9503-s2
+  checkpoint: runs/cnn-preta-hb-reachreply__9503__20261111_033717/checkpoints/latest.pt
+  config: configs/oracle_ghost/reachreply_ghost_eval.yaml
+  args: {seed: 2, label: "oracle hex, ghosted facing / movement (princess_reply_ghost), eval-only"}
+- kind: eval
+  name: eval-oraclehex-pred-9501-s1
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/oracle_ghost/pred_oraclehex_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex (predicted_reply_oracle_hex), eval-only"}
+- kind: eval
+  name: eval-oraclehex-pred-9501-s2
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  config: configs/oracle_ghost/pred_oraclehex_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex (predicted_reply_oracle_hex), eval-only"}
+- kind: eval
+  name: eval-oraclehex-pred-9502-s1
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/oracle_ghost/pred_oraclehex_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex (predicted_reply_oracle_hex), eval-only"}
+- kind: eval
+  name: eval-oraclehex-pred-9502-s2
+  checkpoint: runs/cnn-preta-hb-pred__9502__20261111_033724/checkpoints/latest.pt
+  config: configs/oracle_ghost/pred_oraclehex_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex (predicted_reply_oracle_hex), eval-only"}
+- kind: eval
+  name: eval-oraclehex-pred-9503-s1
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/oracle_ghost/pred_oraclehex_eval.yaml
+  args: {seed: 1, label: "predicted-reply policy, oracle hex (predicted_reply_oracle_hex), eval-only"}
+- kind: eval
+  name: eval-oraclehex-pred-9503-s2
+  checkpoint: runs/cnn-preta-hb-pred__9503__20261111_033727/checkpoints/latest.pt
+  config: configs/oracle_ghost/pred_oraclehex_eval.yaml
+  args: {seed: 2, label: "predicted-reply policy, oracle hex (predicted_reply_oracle_hex), eval-only"}
+- kind: eval
+  name: eval-control-reachreply-9501-s1
+  checkpoint: runs/cnn-preta-hb-reachreply__9501__20261111_033712/checkpoints/latest.pt
+  args: {seed: 1, label: "control: reach + oracle reply, current code"}
+- kind: eval
+  name: eval-control-pred-9501-s1
+  checkpoint: runs/cnn-preta-hb-pred__9501__20261111_033721/checkpoints/latest.pt
+  args: {seed: 1, label: "control: reach + predicted reply, current code"}

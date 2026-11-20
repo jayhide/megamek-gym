@@ -28,6 +28,14 @@ Approximations (documented, measured in ``tests/test_reply.py``):
 * PSR falls during her reply are ignored (her move is applied as chosen).
 * 1v1 only: the config validator rejects ``princess_reply_channels`` with
   more than one opponent.
+
+``princess_reply_ghost`` (``predict_replies(..., ghost=True)``) is a
+diagnostic variant: the enemy's *hex* is still Princess's reply, but its
+facing and movement state there follow the predicted-reply block's guess
+(``pred_reply.py``: facing toward the candidate, the cheapest legal move to
+that hex) instead of her chosen path.  It isolates how much of the oracle's
+value is the hex and how much the facing / movement input of the exchange
+planes (``docs/experiments/2026-11-20-oracle-ghost-facing.md``).
 """
 
 from __future__ import annotations
@@ -120,8 +128,31 @@ def representative_moves(legal_moves: list[dict], board, ex: int, ey: int) -> di
     return {k: v[1] for k, v in best.items()}
 
 
-def predict_replies(game, legal_moves: list[dict]) -> dict[tuple[int, int], Reply]:
+def cheapest_moves_by_hex(moves: list[dict]) -> dict[tuple[int, int], dict]:
+    """One move per destination hex: ground over jump, then lowest MP."""
+    best: dict[tuple[int, int], tuple[tuple, dict]] = {}
+    for m in moves:
+        key = (m["dest_x"], m["dest_y"])
+        rank = (1 if (m.get("is_jump") or m.get("jumping")) else 0, m.get("mp_used", 0))
+        cur = best.get(key)
+        if cur is None or rank < cur[0]:
+            best[key] = (rank, m)
+    return {k: v[1] for k, v in best.items()}
+
+
+def ghost_at(opp, ex: int, ey: int, hx: int, hy: int, by_hex: dict, board):
+    """The enemy ghosted at (ex, ey) the way the predicted-reply block guesses
+    it: facing toward the candidate (hx, hy), movement state of its cheapest
+    legal move to that hex (``by_hex`` from ``cheapest_moves_by_hex``)."""
+    facing = _hex_direction(ex, ey, hx, hy, board) if (ex, ey) != (hx, hy) else opp.facing
+    return _ghost(opp, ex, ey, facing, by_hex.get((ex, ey)))
+
+
+def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[tuple[int, int], Reply]:
     """Reply features for every destination hex in ``legal_moves``.
+
+    ``ghost=True`` (``princess_reply_ghost``): Princess's reply hex, but the
+    predicted-reply block's facing / movement guess at it (module docstring).
 
     Reads the game only (no RNG, no unit mutation); safe to call between
     ``_build_observation`` and ``step`` on the live game or any clone.
@@ -142,6 +173,7 @@ def predict_replies(game, legal_moves: list[dict]) -> dict[tuple[int, int], Repl
         else:
             opp_obs = opp.to_obs_dict()
             rl_obs = rl.to_obs_dict()
+    by_hex = cheapest_moves_by_hex(opp_moves) if (ghost and predict) else {}
 
     out: dict[tuple[int, int], Reply] = {}
     for (hx, hy), move in reps.items():
@@ -155,7 +187,10 @@ def predict_replies(game, legal_moves: list[dict]) -> dict[tuple[int, int], Repl
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=None,
                                    enemy_reachable_hexes=set())]
-            opp_g = _ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om)
+            if ghost:
+                opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
+            else:
+                opp_g = _ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om)
         else:
             opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
         rl_g = _ghost(rl, hx, hy, facing, move)

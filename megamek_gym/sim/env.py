@@ -348,11 +348,13 @@ class MegaMekSimEnv(gymnasium.Env):
         # Jump mode
         self._jump_mode = config.jump_mode if config is not None else "heuristic"
         self._princess_reply = bool(getattr(config, "princess_reply_channels", False)) if config is not None else False
+        self._reply_ghost = bool(getattr(config, "princess_reply_ghost", False)) if config is not None else False
         self._enemy_reach = bool(getattr(config, "enemy_reach_channels", False)) if config is not None else False
         self._pred_reply_path = str(getattr(config, "predicted_reply_channels", "") or "") if config is not None else ""
         self._pred_mode = str(getattr(config, "predicted_reply_mode", "argmax")) if config is not None else "argmax"
         self._pred_top_k = int(getattr(config, "predicted_reply_top_k", 5)) if config is not None else 5
         self._pred_conf = bool(self._pred_reply_path) and self._pred_mode == "conf"
+        self._pred_oracle_hex = bool(getattr(config, "predicted_reply_oracle_hex", False)) if config is not None else False
         self._predictor = None
         if self._pred_reply_path:
             from megamek_gym.sim.pred_reply import ReplyPredictor
@@ -659,10 +661,18 @@ class MegaMekSimEnv(gymnasium.Env):
         pred_hex: dict = {}
         if self._predictor is not None:
             # The block is last, so obs's prefix is the predictor's input layout.
-            from megamek_gym.sim.pred_reply import compute_pred_replies
-            feats, pred_hex = compute_pred_replies(game, legal_moves, self._predictor, obs,
-                                                  enemy_moves=enemy_moves, mode=self._pred_mode,
-                                                  top_k=self._pred_top_k)
+            if self._pred_oracle_hex:
+                # Diagnostic: a perfect predictor (Princess's reply hex, ghosted
+                # facing / movement) — the block compute_pred_replies would write
+                # if the head named her hex for every destination.
+                from megamek_gym.sim.reply import predict_replies
+                feats = predict_replies(game, legal_moves, ghost=True)
+                pred_hex = {k: r.y * self.board_width + r.x for k, r in feats.items() if r.predicted}
+            else:
+                from megamek_gym.sim.pred_reply import compute_pred_replies
+                feats, pred_hex = compute_pred_replies(game, legal_moves, self._predictor, obs,
+                                                      enemy_moves=enemy_moves, mode=self._pred_mode,
+                                                      top_k=self._pred_top_k)
             if feats:
                 write_pred_reply_block(obs, self.board_width, self.board_height, self._jump_mode,
                                        self._princess_reply, self._enemy_reach, feats)
@@ -673,7 +683,7 @@ class MegaMekSimEnv(gymnasium.Env):
         if not self._princess_reply:
             return None
         from megamek_gym.sim.reply import predict_replies
-        return predict_replies(game, legal_moves)
+        return predict_replies(game, legal_moves, ghost=self._reply_ghost)
 
     def _reach_features(self, game: Game, legal_moves: list, enemy_moves: list | None = None):
         """Enemy reachable-set block (None unless enabled)."""

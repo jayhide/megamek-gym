@@ -119,6 +119,10 @@ class MegaMekConfig:
                                        # enemy's predicted position at firing time (Princess's reply to each
                                        # destination when the RL unit moves first) — distance, LOS, expected
                                        # damage both ways. See megamek_gym/sim/reply.py.
+    princess_reply_ghost: bool = False  # diagnostic variant of princess_reply_channels: Princess's reply hex,
+                                       # but the enemy's facing / movement state there guessed the way the
+                                       # predicted-reply block does (toward the candidate, cheapest move)
+                                       # instead of taken from her path. Needs princess_reply_channels.
     enemy_reach_channels: bool = False  # sim + CNN + 1v1 only: add 5 channels with the enemy's reachable set
                                        # at firing time (a rules fact, valid against any opponent): reachable
                                        # mask + per destination min / max range, LOS fraction, min range with
@@ -139,6 +143,11 @@ class MegaMekConfig:
                                        # predicted_reply_channels is set. See docs/experiments/
                                        # 2026-11-11-pred-reply-distribution.md.
     predicted_reply_top_k: int = 5     # predicted_reply_mode "expect": hexes the planes are averaged over
+    predicted_reply_oracle_hex: bool = False  # diagnostic (eval configs): the predicted-reply block takes the
+                                       # enemy hex from Princess's actual reply instead of the predictor (a
+                                       # perfect predictor; facing / movement still guessed). Opponent-specific
+                                       # oracle, never a training default. Needs predicted_reply_channels and
+                                       # predicted_reply_mode "argmax".
     aux_enemy_coef: float = 0.0        # sim + CNN + 1v1 only: weight of the auxiliary enemy-position loss.
                                        # > 0 adds a head (agent.EnemyHexHead) that predicts, from the per-hex
                                        # encoder features at the chosen destination, which hex the enemy
@@ -296,6 +305,8 @@ class MegaMekConfig:
                 raise ValueError("princess_reply_channels requires backend='sim' and use_cnn=True")
             if self.num_opponents != 1:
                 raise ValueError("princess_reply_channels supports exactly one opponent (1v1)")
+        if self.princess_reply_ghost and not self.princess_reply_channels:
+            raise ValueError("princess_reply_ghost requires princess_reply_channels=True")
         if self.enemy_reach_channels:
             if self.backend != "sim" or not self.use_cnn:
                 raise ValueError("enemy_reach_channels requires backend='sim' and use_cnn=True")
@@ -316,6 +327,10 @@ class MegaMekConfig:
         if self.predicted_reply_mode not in ("argmax", "expect", "conf"):
             raise ValueError("predicted_reply_mode must be 'argmax', 'expect' or 'conf', "
                              f"got {self.predicted_reply_mode!r}")
+        if self.predicted_reply_oracle_hex and (not self.predicted_reply_channels
+                                                or self.predicted_reply_mode != "argmax"):
+            raise ValueError("predicted_reply_oracle_hex requires predicted_reply_channels and "
+                             "predicted_reply_mode 'argmax'")
         if self.predicted_reply_top_k < 1:
             raise ValueError(f"predicted_reply_top_k must be >= 1, got {self.predicted_reply_top_k}")
         if self.aux_enemy_coef < 0:
