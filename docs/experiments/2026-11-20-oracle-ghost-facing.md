@@ -94,6 +94,10 @@ defaults; what they decide is the order of the opponent-agnostic predictor follo
 
 ## Runs
 
+Launched 2026-11-20 06:40 UTC on the box as inbox file `98-oracle-ghost.yaml`
+(queue `queue__20261120_064031`, 8 lanes, 14 evals; the six ghost evals and the first two
+oraclehex evals started at once).
+
 ## Results
 
 ## Conclusion
