@@ -280,10 +280,11 @@ is the Downtown cell.
 
 ## Next steps
 
-1. **`board_pool` as the BASELINES column (user decision: budget and default).** Six units over the
-   four 16×17 boards under the current default recipe, evaluated on five. At 6M the Locust units
-   cost ~19 h per lane; a 6M column is ~6 lanes × 14–19 h.
-2. **What decides the pool's Downtown standoff: seed, training deployment or Downtown steps?**
+1. **`board_pool` as the BASELINES column — deferred (user decision, 2026-11-20).** `board_pool`
+   stays opt-in and no pooled column is run now. Sequencing: close the remaining win margin with
+   specialist policies first, firing control included; generalizing across boards comes after
+   that. The 6M result above is the starting point when the question reopens.
+2. *(deferred with item 1 — a pool question)* **What decides the pool's Downtown standoff: seed, training deployment or Downtown steps?**
    Cheapest first, no training: `tools/analysis/mirror_draw_diagnosis.py` on the two 6M Trebuchet
    pool checkpoints on Downtown (where do seed 9401's draws happen — the cul-de-sac starts?), and
    the per-board training curves (`boards/<Downtown>/rolling_draw_pct`) of the 3M and 6M runs to

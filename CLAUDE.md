@@ -8,7 +8,10 @@ Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech 
 
 **Short-term: beat Princess at 1v1 movement in the sim.** MegaMek's built-in Princess AI is the only opponent available today, so it is the training opponent, the benchmark and the validation oracle. Beating it is the stepping stone, not the goal. **Sequencing (decided 2026-11-10):** saturate
 vs-Princess performance first — generalizable observation features, then firing control and
-the other Future Goals — before introducing other opponents (scripted bots, self-play). The
+the other Future Goals — before introducing other opponents (scripted bots, self-play). The same
+ordering applies to boards (decided 2026-11-20): close the remaining win margin with single-board
+specialists, firing control included, before multi-board / generalist training; `board_pool` stays
+opt-in and no pooled BASELINES column is run until then. The
 design rule below constrains *what the agent sees* while Princess is the only opponent, so that
 the policy carries over when others arrive.
 
@@ -350,7 +353,7 @@ In approximate priority order. Sim rules-coverage subsets of these goals (pathin
 
 1. **Pathing decisions** — The current CNN architecture selects a (hex, facing) destination but only one path per hex is available. Multiple paths to the same hex can differ strategically (e.g., more hexes moved = higher TMM, different terrain traversed = different fall risk). Expose path choice to the agent, likely as a third action dimension in the hierarchical/spatial action space.
 
-2. **Starting location variety** — Training currently uses fixed or narrow deployment zones. Varying starting positions across episodes would improve generalization and prevent the agent from overfitting to a specific opening. The same applies to **boards**: the 2026-11-14 cross-board transfer eval showed the recipe learns the training board (own-board mean 69.6 vs 47.3 greedy on the other four boards, every unit −17 to −26), so sampling the board per episode / per env from a pool is the recipe change on the path to a general policy (`docs/experiments/2026-11-14-cross-board-transfer.md`). `board_pool` (per-env board assignment) is the first implementation; its 6M result is replicated (2026-11-20) and a pooled BASELINES column is the open decision in BACKLOG.
+2. **Starting location variety** — Training currently uses fixed or narrow deployment zones. Varying starting positions across episodes would improve generalization and prevent the agent from overfitting to a specific opening. The same applies to **boards**: the 2026-11-14 cross-board transfer eval showed the recipe learns the training board (own-board mean 69.6 vs 47.3 greedy on the other four boards, every unit −17 to −26), so sampling the board per episode / per env from a pool is the recipe change on the path to a general policy (`docs/experiments/2026-11-14-cross-board-transfer.md`). `board_pool` (per-env board assignment) is the first implementation; its 6M result is replicated (2026-11-20); a pooled BASELINES column is deferred until specialist performance is saturated, firing control included (user decision 2026-11-20).
 
 3. **Sprinting** — An additional movement mode (beyond walk/run) that is currently disabled. Sprinting trades all ability to fire for maximum movement speed.
 
