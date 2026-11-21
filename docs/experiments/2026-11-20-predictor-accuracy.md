@@ -84,6 +84,14 @@ Launched 2026-11-20 20:25 UTC on the box as inbox file `99-predictor-accuracy.ya
 (queue `queue__20261120_202535`, 8 lanes, 15 evals; the six p = 0.33 evals and the two p = 0.67
 evals of seed 9501 started at once).
 
+- 2026-11-20 22:18–22:35 UTC: the six p = 0.33 evals and seed 9501's two p = 0.67 evals finished
+  (about 2 h 07 each with 8 lanes busy).
+- 2026-11-21 00:00–00:13 UTC: the remaining four p = 0.67 evals and the three controls finished
+  (about 1 h 38 each). Queue done, 15 / 15 succeeded, inbox file moved to `done/`.
+- 2026-11-21 00:19 UTC: code `e5bae97` pushed to the box, queue container restarted, arm (c)
+  dispatched as `99b-predictor-ft.yaml` (queue `queue__20261121_001951`, 6 evals, all six lanes
+  started at once).
+
 ## Results
 
 ### (b) Offline accuracy ceiling (workstation, 2026-11-20)
@@ -121,6 +129,28 @@ scale, a 3M-step training run sees roughly ten times that many valid decisions. 
 sampled play / 0.807 on greedy play against a 0.77 bar — met, and a lower bound on what is
 available** (the prediction was 0.76 ± 0.03, facing as the contributor; the number is right and
 the mechanism wrong: it is data on the policy's own states, not the facing).
+
+### (a) Dose-response (box, 2026-11-20 / 21)
+
+Greedy win %, 1,000 episodes per cell, eval seed 1 / seed 2; accuracy is the measured
+`summary.pred_reply_acc` (about 16,300 scored decisions per eval).
+
+| Dose p | Seed 9501 | Seed 9502 | Seed 9503 | Mean | Measured accuracy |
+|---|---|---|---|---|---|
+| 0 (predictor; 2026-11-11 record) | 50.5 / 48.8 | 51.5 / 50.9 | 50.3 / 48.3 | 50.0 | 0.727 (controls) |
+| 0.33 | 52.0 / 51.9 | 48.5 / 51.0 | 49.4 / 51.9 | **50.8** | 0.822 |
+| 0.67 | 51.0 / 52.1 | 48.8 / 56.2 | 51.0 / 54.0 | **52.2** | 0.913 |
+| 1 (oracle hex; 2026-11-20 record) | 53.7 / 56.6 | 51.2 / 53.6 | 50.4 / 52.2 | 53.0 | 1.0 |
+
+- **Controls (rule 4):** 50.5 / 51.5 / 50.3 at eval seed 1 — each checkpoint reproduces its
+  2026-11-11 record exactly. Accuracy under greedy play 0.730 / 0.732 / 0.719.
+- **Shape (rule 3): linear.** The chord predicts 51.0 and 52.0; measured 50.8 and 52.2, both
+  within 0.2 (bar 1.0). About 1.1 win points per 10 accuracy points across the whole range; no
+  sign that the gain is concentrated at either end. Single cells spread 48.5 to 56.2 at a fixed
+  dose (seed 9502 at p = 0.67 is 48.8 on one eval seed and 56.2 on the other), so only the
+  6,000-game means carry the shape.
+- **Rule 2:** at the fine-tuned predictor's greedy accuracy (0.807) the curve reads 50.7, i.e.
+  **+0.7 against a +1.5 bar** — not met. +1.5 needs accuracy of about 0.87 under greedy play.
 
 ### (c) Added arm: the fine-tuned predictor under the frozen policies (box, eval-only)
 
