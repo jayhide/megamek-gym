@@ -1,7 +1,7 @@
 # Predictor accuracy: what it is worth and how much is available (Preta vs Hunchback, Woodland)
 
-Date: 2026-11-20 · Status: in-progress
-Git: megamek-gym `86a8442`, megamek `840699c` (no Java changes)
+Date: 2026-11-20 · Status: concluded (2026-11-21)
+Git: megamek-gym `86a8442` (arm a), `e5bae97` (arm c), megamek `840699c` (no Java changes)
 
 ## Hypothesis
 
@@ -91,6 +91,8 @@ evals of seed 9501 started at once).
 - 2026-11-21 00:19 UTC: code `e5bae97` pushed to the box, queue container restarted, arm (c)
   dispatched as `99b-predictor-ft.yaml` (queue `queue__20261121_001951`, 6 evals, all six lanes
   started at once).
+- 2026-11-21 02:09 UTC: the six arm (c) evals finished (1 h 49 each). Queue done, 6 / 6 succeeded,
+  inbox file moved to `done/`. Box idle.
 
 ## Results
 
@@ -168,6 +170,65 @@ above their baseline** → a frozen policy already cashes a realistic predictor 
 self-consistent predictor row is worth its training; **< 51.5** → consistent with linear; the row
 is decided by rule 2 on the (a) curve at accuracy 0.81.
 
+Result (2026-11-21), greedy win %, eval seed 1 / seed 2, against the same checkpoint with the
+original predictor:
+
+| Checkpoint | Original predictor (acc 0.727) | Fine-tuned predictor | Online accuracy |
+|---|---|---|---|
+| seed 9501 | 50.5 / 48.8 | 48.6 / 50.7 | 0.804 |
+| seed 9502 | 51.5 / 50.9 | 49.6 / 51.1 | 0.802 |
+| seed 9503 | 50.3 / 48.3 | 46.8 / 49.5 | 0.800 |
+| mean | 50.0 | **49.4** | 0.802 |
+
+The predictor is 7.5 accuracy points better under all three policies, as measured offline, and
+the win rate does not move: 49.4 against 50.0 (−0.6), no checkpoint above its baseline (0.0 /
+−0.9 / −1.2). All three eval-seed-1 cells are down and all three seed-2 cells up, which is the
+size of the eval-seed noise, not an effect. Rule: < 51.5, so the row is decided by rule 2. The
+linear reading predicted 50.7; 49.4 is 1.3 below it, about 1.5 SE of a difference of two
+6,000-game means — not distinguishable from the prediction, and not distinguishable from zero.
+
 ## Conclusion
 
+**The predictor line ends at the predicted-reply channels as they are (50.0); the self-consistent
+predictor row is closed without training.**
+
+- **Worth (a): linear, confirmed as predicted.** 50.0 / 50.8 / 52.2 / 53.0 at measured accuracy
+  0.73 / 0.82 / 0.91 / 1.0: about 1.1 win points per 10 accuracy points for a frozen policy, no
+  concentration at either end. Controls reproduce their records exactly.
+- **Availability (b): better than predicted in mechanism, as predicted in size.** Fine-tuning on
+  the policies' own decisions reaches 0.769 held-out (0.807 under greedy play) from 0.70 / 0.73 and
+  is still data-limited. The chosen facing adds nothing; from scratch is worse (0.63). The gate
+  (≥ 0.77) is met.
+- **Rule 2: not met.** The realistic gain, +7.5 accuracy points, reads +0.7 win points on the
+  curve against a +1.5 bar. +1.5 needs about 0.87 under greedy play, a further 6 points beyond a
+  fit that gained 2 points per 42k decisions at its last step.
+- **Arm (c) agrees.** The better predictor actually swapped in gives 49.4, no gain on any
+  checkpoint.
+
+What this rules out: that a few badly mispredicted decisions per game carry the oracle-hex gain
+(they would have made the curve concave), and that the predictor's 0.03 state drift was costing
+the pred policies anything measurable. What it does not measure: a policy *retrained* on the better
+predictor. The frozen numbers are lower bounds; scaling the retrained ceiling the same way
+(oracle 56.1 against pred 50.0, 7.5 of 27 accuracy points) gives at most about +1.7, before the
+≤ 2.1 the ghosted facing costs. That is a 3-seed, ~6 h training experiment whose predicted result
+is inside the seed spread (± 1.2), so it is not queued.
+
+`predicted_reply_correct_prob` stays an eval-only diagnostic (it reads Princess's reply).
+`tools/analysis/enemy_head_ceiling.py` stays as the offline way to size or refit a predictor.
+
 ## Next steps
+
+1. **Privileged critic** (existing backlog row; now first on the Preta line). The actor keeps the
+   opponent-agnostic observation, the value head also sees `princess_reply_channels` during
+   training and is discarded afterwards. Question: is part of the 50.0 → 56.1 gap a value-estimation
+   problem rather than an actor-information problem? Cheapest decisive arm: 3 seeds on the pred
+   recipe against 50.0 ± 1.2, bar +2.5. Needs a split observation path in `agent.py`. It is a
+   training experiment with an open prediction (the BC and critic-probe entries argue against, the
+   oracle's value-loss drop argues for), so it is a real experiment rather than a confirmation.
+2. **Firing control** (Future Goal 4). The Preta matchup still draws ~40 % of greedy games under
+   every observation tried, including the oracle; the remaining headroom is damage rate. Largest
+   item, user-scoped.
+3. **Predictor data scaling (offline, low priority).** Does the fine-tune reach 0.87 greedy with
+   3–4× the data (≈ 500k decisions, workstation, no training of a policy)? Predicted: no, about
+   0.83–0.84 on a flattening curve. Only worth running if a later result makes +1.5 on this
+   matchup worth chasing; recorded so the number that would reopen the row is known.
