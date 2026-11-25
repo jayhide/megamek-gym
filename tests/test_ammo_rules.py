@@ -243,7 +243,22 @@ class TestEmptyBinCritSlot:
         rng = self._PickAmmo()
         _apply_critical(u, Location.RT, rng)
         assert u.ammo_remaining == [0] and u.ammo_slot_hit == [True]
-        assert u.destroyed or u.loc_destroyed[Location.RT]    # 100 points of AC/10 ammo
+        assert u.destroyed and u.loc_destroyed[Location.RT]   # 100 points of AC/10 ammo
+
+    def test_explosion_removes_the_unit_whatever_the_damage(self):
+        """One AC/10 round (10 damage, RT internal 7) still takes the unit out:
+        the pilot auto-ejects on any ammo explosion (Java TWDamageManager;
+        Hunchback traces in docs/experiments/2026-11-25-unit-template-crossval.md)."""
+        u = _unit(URBIE, 1, 8, 8, 0)
+        u.ammo_remaining[0] = 1
+        _apply_critical(u, Location.RT, self._PickAmmo())
+        assert u.ammo_remaining == [0] and u.destroyed
+
+    def test_dry_bin_crit_does_not_remove_the_unit(self):
+        u = _unit(URBIE, 1, 8, 8, 0)
+        u.ammo_remaining[0] = 0
+        _apply_critical(u, Location.RT, self._PickAmmo())
+        assert u.ammo_slot_hit == [True] and not u.destroyed
 
 
 class TestForcedWithdrawalGap:

@@ -807,6 +807,15 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 _destroy_location(target, loc)
                 if loc in (Location.CT, Location.HD):
                     target.destroyed = True
+            # An ammo explosion takes the unit out of the game whatever the
+            # damage: the pilot auto-ejects (Java TWDamageManager: ammoExplosion
+            # && mek.isAutoEject() -> ejectEntity; auto-eject is on by default
+            # and RLGameRunner leaves conditional ejection off). Java traces
+            # 2026-11-25: a Hunchback with one AC/20 round in an exposed LT
+            # leaves the game on the crit that explodes it (20 damage, which
+            # cannot destroy it); a crit on the dry bin beside it does not.
+            # Until 2026-11-25 the sim only destroyed the location.
+            target.destroyed = True
     elif crit_type == "system":
         if crit_idx == "engine":
             target.engine_hits += 1
