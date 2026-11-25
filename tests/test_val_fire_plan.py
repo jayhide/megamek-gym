@@ -119,3 +119,44 @@ class TestToHitNumbers:
             assert not res.tn_errors, f"{name}:\n" + "\n".join(res.tn_errors[:6])
             assert los.terrain_modifier(*low, *high) == expected_uphill[name], name
 
+    def test_line_along_the_board_edge(self, edge_line_traces, megamek_dir):
+        """Two Desert Mountain hex pairs on the north edge, where one hex of
+        every split pair is off the board: partial cover from the hill beside
+        the line (Java's to-hit numbers carry the +1) and a line of sight the
+        taller hill blocks (Java reports none for either unit). The sim dropped
+        the off-board hexes until 2026-11-25 and read the pair's other hex as
+        the centre of the line or not at all: no cover, clear line."""
+        from megamek_gym.sim.los import LosTable
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.fire_plan import (
+            EDGE_LINE_PAIRS, trace_unit_names, validate_fire_plan_trace,
+        )
+        from tests.sim_validation.test_los import validate_los
+
+        board = los = None
+        for name, (a, b) in EDGE_LINE_PAIRS.items():
+            trace = edge_line_traces[name]
+            if board is None:
+                board = load_board_for_trace(trace, megamek_dir)
+                los = LosTable(board)
+            checks, mismatches, java_los = 0, [], set()
+            for step in trace.steps:
+                obs = step.raw_obs
+                if obs.get("terminated") or obs.get("truncated") or not obs.get("legal_moves"):
+                    continue
+                owner = trace.entity_owners.get(obs.get("active_entity_id", -1), -1)
+                r = validate_los(obs, los, owner)
+                checks += r.total_checks
+                mismatches += r.mismatches
+                java_los |= {m["has_los"] for m in obs["legal_moves"]
+                             if (m["dest_x"], m["dest_y"]) in (a, b) and "has_los" in m}
+            assert checks >= 100 and not mismatches, f"{name}: {mismatches[:6]}"
+            res = validate_fire_plan_trace(trace.steps, trace_unit_names(trace.steps), board, los)
+            assert not res.tn_errors, f"{name}:\n" + "\n".join(res.tn_errors[:6])
+            if name == "edge_line_cover":
+                assert java_los == {True} and res.tn_compared >= 8, (java_los, res.tn_compared)
+                assert los.has_partial_cover(*a, *b) and los.has_partial_cover(*b, *a)
+            else:
+                assert java_los == {False}, java_los
+                assert not los.has_los(*a, *b) and not los.has_los(*b, *a)
+

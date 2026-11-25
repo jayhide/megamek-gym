@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 
 from megamek_gym.sim import firing, game_combat
 from megamek_gym.sim.game import Game
+from megamek_gym.sim.los import _degree
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import _apply_fire_state, trace_unit_names
 from tests.sim_validation.reconstruct import reconstruct_unit
@@ -48,6 +49,7 @@ from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_
 
 HBK, PRETA, TBT, JR7D = ("Hunchback HBK-4G", "Preta C-PRT-O Invictus",
                          "Trebuchet TBT-5S", "Jenner JR7-D")
+LCT = "Locust LCT-1V"
 
 _ALL = ("HD", "CT", "LT", "RT", "LA", "RA", "LL", "RL")
 # No armor anywhere and little structure in the torsos: every hit goes
@@ -101,6 +103,66 @@ def collect_fire_exchange_trace(megamek_dir: str, port: int, rl: str, opp: str,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 8 + dist),
         firing_strategy="princess", action_fn=make_hold_action(), rng_seed=seed,
         initial_state={"entities": ents} if ents else None,
+    )
+
+
+
+# Hit-table boundaries (Java ``Entity.sideTable``): the attack comes in exactly
+# 90 / 150 / 210 / 270 degrees off the target's facing, which is always a line
+# that runs between two hexes, and the defender's side of that line
+# (``LosEffects.dividedLeftBetter``) picks the table. name -> (attacker hex,
+# target hex) on Woodland; the comment gives what is on the line and the side
+# the sim calls better (1 left, 0 right, 2 neither). The target turns through
+# the four facings that put the attacker on a boundary, one per round.
+BOUNDARY_FIXTURES = {
+    # woods on one side of the line only
+    "boundary_woods_left": ((0, 9), (1, 10)),      # 1
+    "boundary_woods_right": ((0, 5), (2, 5)),      # 0
+    # a hex one level above the target on one side (the target's partial
+    # cover: it blocks the line as sideTable draws it, to the hex floor)
+    "boundary_hill_left": ((1, 7), (3, 7)),        # 1
+    "boundary_hill_right": ((3, 7), (1, 7)),       # 0
+    # along the board's north edge: one hex of every pair is off the board
+    # (Java keeps it in the line and scores it empty), woods in the other
+    "boundary_edge_right": ((8, 0), (10, 0)),      # 0
+    "boundary_edge_left": ((10, 0), (8, 0)),       # 1
+    # open ground both sides
+    "boundary_open": ((0, 1), (2, 1)),             # 2
+}
+BOUNDARY_ANGLES = (90, 150, 210, 270)
+
+
+def boundary_facings(attacker: tuple[int, int], target: tuple[int, int]) -> list[int]:
+    """Target facings that put the attacker 90 / 150 / 210 / 270 degrees off it."""
+    from megamek_gym.sim.los import _degree
+    deg = _degree(*target, *attacker)
+    assert deg % 60 == 30, (attacker, target, deg)
+    return [((deg - fa) // 60) % 6 for fa in BOUNDARY_ANGLES]
+
+
+def collect_boundary_trace(megamek_dir: str, port: int, attacker: tuple[int, int],
+                           target: tuple[int, int], seed: int = 1, rounds: int = 16):
+    """A Locust (owner 0: a laser and two machine guns, many small hits) holds
+    and fires at a Hunchback (owner 1, every weapon mount destroyed, so the
+    Locust lives) that turns in place through the boundary facings, one per
+    round."""
+    from tests.sim_validation.dual_collector import (
+        collect_dual_game_trace, make_hold_action,
+    )
+    cycle = boundary_facings(attacker, target)
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    unarmed = list(range(len(UNIT_TEMPLATES[HBK].weapons)))
+    holds = [make_hold_action({1: f}) for f in cycle]
+
+    def action(obs: dict, owner: int, legal_moves: list[dict]) -> int:
+        return holds[obs.get("round", 0) % len(holds)](obs, owner, legal_moves)
+
+    return collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=port, max_rounds=rounds,
+        rl_unit=LCT, opponent_unit=HBK,
+        rl_fixed_coords=attacker, opponent_fixed_coords=target,
+        firing_strategy="princess", action_fn=action, rng_seed=seed,
+        initial_state={"entities": [{"owner": 1, "weapons_destroyed": unarmed}]},
     )
 
 
@@ -405,6 +467,8 @@ class ExchangeResult:
     nested_rolls: int = 0           # Java rolls inside an ammunition explosion's own damage
     cover_leg_hits: int = 0         # hits on a leg that struck partial cover
     sides: dict = field(default_factory=dict)   # hit table -> hits located on it
+    # (degrees off the target's facing, hit table) -> hits, attacks on a boundary
+    boundary: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -430,6 +494,29 @@ def _movement_state(unit, move: dict, walk_mp: int) -> None:
         unit.movement_type = "none"
     else:
         unit.movement_type = "walk" if unit.mp_used <= walk_mp else "run"
+
+
+def _sync_spent_slots(unit, java_unit: dict) -> None:
+    """Slots of a multi-slot item an earlier phase destroyed stay hittable in
+    Java (a critical hit on one does nothing); the observation carries the
+    item as destroyed and the slots as hittable, and ``reconstruct_unit`` only
+    reads the former. Give the rebuilt unit the difference as spent slots
+    (``Unit.spent_slots``), per location and item. The pools themselves are
+    compared slot by slot in ``tests/test_val_crit_state.py``."""
+    from collections import Counter
+    slots = (java_unit.get("crit_state") or {}).get("crit_slots") or {}
+    names = {w["name"] for w in java_unit["weapons"]}
+    for loc in Location:
+        if unit.loc_destroyed[loc]:
+            continue
+        java = Counter(_java_slot_label(sl, names) for sl in slots.get(LOC_NAMES[loc], [])
+                       if sl.get("hittable"))
+        sim = Counter(_sim_slot_label(e, unit.template)
+                      for e in firing.critical_pool(unit, loc))
+        for label, n in java.items():
+            if (label.startswith(("weapon:", "equipment:")) or label == "heat_sink") \
+                    and n > sim[label]:
+                unit.spent_slots.setdefault(loc, []).extend([label] * (n - sim[label]))
 
 
 def _java_after(obs: dict) -> dict[int, dict]:
@@ -478,6 +565,8 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         if len(pre_units) != 2:
             continue
         units = {o: reconstruct_unit(u, names[o]) for o, u in pre_units.items()}
+        for o, u in pre_units.items():
+            _sync_spent_slots(units[o], u)
         reports = {}
         for s in nxt:
             fr = s.raw_obs.get("firing_report")
@@ -551,6 +640,14 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
             res.cover_leg_hits += sum(1 for h in r.get("hits", []) if h.get("cover"))
         for h in roll_log.get("hit_locations", []):
             res.sides[h["side"]] = res.sides.get(h["side"], 0) + 1
+        for o, tgt in units.items():
+            atk = units[1 - o]
+            fa = (_degree(tgt.x, tgt.y, atk.x, atk.y) + (6 - tgt.facing) * 60) % 360
+            if fa % 30 or tgt.entity_id in psr_units:
+                continue
+            for h in roll_log.get("hit_locations", []):
+                if h["entity_id"] == tgt.entity_id and h["table"] in ("normal", "partial_cover"):
+                    res.boundary[(fa, h["side"])] = res.boundary.get((fa, h["side"]), 0) + 1
 
         # --- every record used, none invented ---
         for tid, q in hit_locs.items():

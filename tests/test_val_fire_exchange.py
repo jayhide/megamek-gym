@@ -19,7 +19,10 @@ What this pins (all found or fixed 2026-11-25):
 * SRMs land missile by missile;
 * a limb is blown off on a critical roll of 12;
 * leg hits on a unit behind partial cover strike the cover;
-* the hit table follows Java's attack-direction arcs;
+* the hit table follows Java's attack-direction arcs, and exactly between two
+  tables the defender's side of the line (``TestHitTableBoundary``: seven more
+  duels, a Locust firing at a Hunchback that turns through the four boundary
+  facings; woods on one side, a hill on one side, the board edge, open ground);
 * nothing transfers out of a destroyed head.
 
 Usage:
@@ -28,7 +31,7 @@ Usage:
 
 import pytest
 
-from tests.sim_validation.fire_exchange import FIRE_EXCHANGE_FIXTURES
+from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES, FIRE_EXCHANGE_FIXTURES
 
 pytestmark = pytest.mark.validation
 
@@ -74,3 +77,56 @@ class TestFireExchange:
             for k, v in r.sides.items():
                 sides[k] = sides.get(k, 0) + v
         assert sides.get("front", 0) >= 100 and sides.get("left", 0) >= 3, sides
+
+
+# Java's hit table per fixture at 90 / 150 / 210 / 270 degrees off the target's
+# facing (the validator has already compared the table of every hit with the
+# sim's; these say which rule each fixture exercised).
+_LEFT_BETTER = {90: "right", 150: "rear", 210: "left", 270: "front"}
+_RIGHT_BETTER = {90: "front", 150: "right", 210: "rear", 270: "left"}
+_NEITHER = {90: "front", 150: "right", 210: "left", 270: "front"}
+BOUNDARY_TABLES = {
+    "boundary_woods_left": _LEFT_BETTER,
+    "boundary_woods_right": _RIGHT_BETTER,
+    "boundary_hill_left": _LEFT_BETTER,
+    "boundary_hill_right": _RIGHT_BETTER,
+    "boundary_edge_right": _RIGHT_BETTER,
+    "boundary_edge_left": _LEFT_BETTER,
+    "boundary_open": _NEITHER,
+}
+
+
+@pytest.fixture(scope="module")
+def boundary_results(boundary_traces):
+    from megamek_gym.sim.board import BOARD
+    from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+    out = {}
+    for name, trace in boundary_traces.items():
+        out[name] = validate_fire_exchange_trace(trace, BOARD)
+        print(f"\n{name}: {out[name].summary()} boundary {dict(sorted(out[name].boundary.items()))}")
+    return out
+
+
+class TestHitTableBoundary:
+    """An attack arriving exactly on the line between two hit tables (90 / 150
+    / 210 / 270 degrees off the target's facing, always a line of sight that
+    runs between two hexes): Java's ``Entity.sideTable`` lets the defender's
+    side of the divided line (``LosEffects.dividedLeftBetter``) pick the table.
+    Hit table, to-hit number and partial cover of every hit against Java's, on
+    Java's dice; the two ``boundary_edge_*`` lines run along the board edge,
+    where one hex of each pair is off the board."""
+
+    @pytest.mark.parametrize("name", list(BOUNDARY_FIXTURES))
+    def test_table_of_every_hit_is_javas(self, boundary_results, name):
+        res = boundary_results[name]
+        assert res.phases >= 12, f"only {res.phases} firing phases replayed ({res.skipped})"
+        assert not res.errors, f"{len(res.errors)} differences:\n" + "\n".join(res.errors[:12])
+
+    @pytest.mark.parametrize("name", list(BOUNDARY_FIXTURES))
+    def test_every_boundary_is_hit(self, boundary_results, name):
+        """Each of the four angles has hits, all on the table Java's rule gives
+        for this line (pinned seed)."""
+        seen = boundary_results[name].boundary
+        for fa, table in BOUNDARY_TABLES[name].items():
+            at = {side: n for (a, side), n in seen.items() if a == fa}
+            assert at.get(table, 0) >= 5 and set(at) == {table}, (name, fa, at)

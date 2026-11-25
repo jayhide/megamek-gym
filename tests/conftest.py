@@ -842,6 +842,14 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             collect_fire_exchange_trace, megamek_dir, base_port + 70 + k,
             spec["rl"], spec["opp"], seed, spec["dist"], spec["rounds"], spec["state"])
 
+    # 90-96. boundary_* — a Locust firing at a Hunchback that turns through the
+    # four facings that put the attacker exactly between two hit tables
+    # (tests/test_val_fire_exchange.py::TestHitTableBoundary). Pinned seed.
+    from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES, collect_boundary_trace
+    for k, (name, (attacker, target)) in enumerate(BOUNDARY_FIXTURES.items()):
+        tasks[name] = partial(collect_boundary_trace, megamek_dir, base_port + 90 + k,
+                              attacker, target)
+
     # 80-82. uphill_woods_* — Trebuchets holding on hex pairs whose line runs
     # between hexes, through woods, to a higher target (Woodland): the to-hit
     # numbers of both directions (tests/test_val_fire_plan.py::TestToHitNumbers).
@@ -851,6 +859,17 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             collect_dual_game_trace, megamek_dir=megamek_dir, port=base_port + 80 + k,
             max_rounds=3, rl_unit=TBT, opponent_unit=TBT,
             rl_fixed_coords=low, opponent_fixed_coords=high,
+            firing_strategy="princess", action_fn=make_hold_action(), rng_seed=1)
+
+    # 97-98. edge_line_* — Trebuchets holding on hex pairs whose line runs along
+    # the board edge (Desert Mountain 2): partial cover and line of sight
+    # (tests/test_val_fire_plan.py::TestToHitNumbers).
+    from tests.sim_validation.fire_plan import EDGE_LINE_BOARD, EDGE_LINE_PAIRS
+    for k, (name, (a, b)) in enumerate(EDGE_LINE_PAIRS.items()):
+        tasks[name] = partial(
+            collect_dual_game_trace, megamek_dir=megamek_dir, port=base_port + 97 + k,
+            max_rounds=3, rl_unit=TBT, opponent_unit=TBT, board=EDGE_LINE_BOARD,
+            rl_fixed_coords=a, opponent_fixed_coords=b,
             firing_strategy="princess", action_fn=make_hold_action(), rng_seed=1)
 
     return tasks
@@ -985,6 +1004,10 @@ def _all_traces(request):
             needed.update(k for k in tasks if k.startswith("fire_plan_"))
         if "fire_exchange_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("exchange_"))
+        if "edge_line_traces" in item.fixturenames:
+            needed.update(k for k in tasks if k.startswith("edge_line_"))
+        if "boundary_traces" in item.fixturenames:
+            needed.update(k for k in tasks if k.startswith("boundary_"))
         if "uphill_woods_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("uphill_woods_"))
     tasks = {k: v for k, v in tasks.items() if k in needed}
@@ -1316,6 +1339,20 @@ def fire_exchange_traces(_all_traces):
     """name -> trace for every exchange fixture (tests/sim_validation/fire_exchange.py)."""
     from tests.sim_validation.fire_exchange import FIRE_EXCHANGE_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in FIRE_EXCHANGE_FIXTURES}
+
+
+@pytest.fixture(scope="session")
+def edge_line_traces(_all_traces):
+    """name -> trace for the board-edge hex pairs (tests/sim_validation/fire_plan.py)."""
+    from tests.sim_validation.fire_plan import EDGE_LINE_PAIRS
+    return {name: _get_trace(_all_traces, name) for name in EDGE_LINE_PAIRS}
+
+
+@pytest.fixture(scope="session")
+def boundary_traces(_all_traces):
+    """name -> trace for every hit-table boundary duel (tests/sim_validation/fire_exchange.py)."""
+    from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES
+    return {name: _get_trace(_all_traces, name) for name in BOUNDARY_FIXTURES}
 
 
 @pytest.fixture(scope="session")

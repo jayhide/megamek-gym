@@ -219,35 +219,87 @@ class TestHitTable:
     def test_same_hex_is_front(self):
         assert self._side(0, 8, 8) == "front"
 
-    def test_boundary_line_takes_the_defenders_side(self):
+    # What Java did on these Woodland hex pairs (attacker hex, target hex) with
+    # the attack 90 / 150 / 210 / 270 degrees off the target's facing: the hit
+    # table of every hit in the seven ``boundary_*`` duels of
+    # tests/test_val_fire_exchange.py::TestHitTableBoundary (2026-11-25, 15
+    # firing phases each). Left of the line better for the defender: the tables
+    # shift one way (right, rear, left, front), right better: the other (front,
+    # right, rear, left), neither: Java's defaults.
+    JAVA_BOUNDARY_SIDES = {
+        "boundary_woods_left": ("right", "rear", "left", "front"),
+        "boundary_woods_right": ("front", "right", "rear", "left"),
+        "boundary_hill_left": ("right", "rear", "left", "front"),
+        "boundary_hill_right": ("front", "right", "rear", "left"),
+        "boundary_edge_right": ("front", "right", "rear", "left"),
+        "boundary_edge_left": ("right", "rear", "left", "front"),
+        "boundary_open": ("front", "right", "left", "front"),
+    }
+
+    @pytest.mark.parametrize("name", list(JAVA_BOUNDARY_SIDES))
+    def test_boundary_line_takes_the_defenders_side(self, name):
         """Exactly between two tables (a line along hex edges) the side the
-        line is drawn on decides: woods on one side of it make that side
-        "better" for the defender. Open ground both sides: Java's defaults
-        (150 right, 210 left, 90 and 270 front)."""
-        found = {}
-        for ax in range(BOARD.width):
-            for ay in range(BOARD.height):
-                for tx in range(BOARD.width):
-                    for ty in range(BOARD.height):
-                        if not 2 <= BOARD.hex_distance(ax, ay, tx, ty) <= 4:
-                            continue
-                        from megamek_gym.sim.los import _degree
-                        if _degree(tx, ty, ax, ay) != 150:
-                            continue
-                        lb = divided_left_better(BOARD, ax, ay, tx, ty)
-                        found.setdefault(lb, (ax, ay, tx, ty))
-        assert 2 in found
-        ax, ay, tx, ty = found[2]
-        assert self._side(0, ax, ay, tx, ty) == "right"        # fa 150, neither side better
-        assert self._side(4, ax, ay, tx, ty) == "front"        # fa 270
-        assert self._side(5, ax, ay, tx, ty) == "left"         # fa 210
-        assert self._side(1, ax, ay, tx, ty) == "front"        # fa 90
-        if 1 in found:
-            ax, ay, tx, ty = found[1]
-            assert self._side(0, ax, ay, tx, ty) == "rear"     # fa 150, left better
-            assert self._side(1, ax, ay, tx, ty) == "right"    # fa 90, left better
-        if 0 in found:
-            ax, ay, tx, ty = found[0]
-            assert self._side(5, ax, ay, tx, ty) == "rear"     # fa 210, right better
-            assert self._side(4, ax, ay, tx, ty) == "left"     # fa 270, right better
-        assert len(found) >= 2, "no divided line with woods on one side on this board"
+        line is drawn on decides: woods, or a hex above the target's floor, on
+        one side of it make that side "better" for the defender. Expected
+        values are Java's (see ``JAVA_BOUNDARY_SIDES``), not the sim's."""
+        from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES, boundary_facings
+        (ax, ay), (tx, ty) = BOUNDARY_FIXTURES[name]
+        sides = tuple(self._side(f, ax, ay, tx, ty) for f in boundary_facings((ax, ay), (tx, ty)))
+        assert sides == self.JAVA_BOUNDARY_SIDES[name]
+
+
+class TestDividedLineGeometry:
+    """Lines that run between two hexes: Java's ``Coords.intervening(split)``
+    keeps the hexes that are off the board, so the list is always source, then
+    (left, right, centre) per step."""
+
+    def test_line_along_the_board_edge_keeps_off_board_hexes(self):
+        from megamek_gym.sim.los import _intervening_split
+        assert _intervening_split(0, 0, 2, 0) == [(0, 0), (1, -1), (1, 0), (2, 0)]
+        line = _intervening_split(0, 0, 4, 0)
+        assert line == [(0, 0), (1, -1), (1, 0), (2, 0), (3, -1), (3, 0), (4, 0)]
+        # South edge, odd columns: the off-board hex is the other one of the pair.
+        line = _intervening_split(1, 16, 3, 16)
+        assert len(line) == 4 and (2, 17) in line and (2, 16) in line
+
+    def test_every_divided_line_is_whole_triplets(self):
+        from megamek_gym.sim.los import _degree, _intervening_split
+        for x1 in range(BOARD.width):
+            for y1 in range(BOARD.height):
+                for x2 in range(BOARD.width):
+                    for y2 in (0, 1, 8, 15, 16):
+                        if (x1, y1) != (x2, y2) and _degree(x1, y1, x2, y2) % 60 == 30:
+                            line = _intervening_split(x1, y1, x2, y2)
+                            assert len(line) % 3 == 1 and line[-1] == (x2, y2), (x1, y1, x2, y2)
+
+    def test_woods_beside_an_edge_line_count(self, los):
+        """(8,0) <-> (10,0) on Woodland: light woods at (9,0), the other hex of
+        the pair is off the board. Java: +1 to hit both ways, and the woods'
+        side is the defender's (``boundary_edge_*`` duels). With off-board
+        hexes dropped the sim took the woods for the centre hex of a pair that
+        was never scored: +0, neither side better."""
+        assert los.terrain_modifier(8, 0, 10, 0) == 1
+        assert los.terrain_modifier(10, 0, 8, 0) == 1
+        assert divided_left_better(BOARD, 8, 0, 10, 0) == 0
+        assert divided_left_better(BOARD, 10, 0, 8, 0) == 1
+        assert divided_left_better(BOARD, 0, 0, 2, 0) == 2      # open ground, was not evaluated
+
+    def test_target_height_is_floor_plus_elevation(self):
+        """``Entity.sideTable`` draws the line to ``curHex.floor() +
+        getElevation()``: a mek standing in depth-1 water is at the hex level
+        minus 2 (floor = level - 1, elevation = -1), so a hex one below the
+        surface beside the line blocks that side. No such pair with line of
+        sight exists on the five supported boards within 3 hexes (roofs: only
+        on buildings no supported mek can stand on), hence a synthetic board."""
+        from megamek_gym.sim.board import Board, HexData, Terrain
+        from megamek_gym.sim.los import _intervening_split
+        _, left, right, _ = _intervening_split(2, 2, 4, 2)
+        hexes = {(x, y): HexData(0, Terrain.CLEAR) for x in range(7) for y in range(6)}
+        hexes[(4, 2)] = HexData(0, Terrain.WATER, 1)
+        hexes[left] = HexData(-1, Terrain.CLEAR)
+        hexes[right] = HexData(-2, Terrain.CLEAR)
+        board = Board(7, 6, hexes)
+        assert divided_left_better(board, 2, 2, 4, 2) == 1
+        # The same hexes around a target on dry ground at level 0: neither blocks.
+        hexes[(4, 2)] = HexData(0, Terrain.CLEAR)
+        assert divided_left_better(Board(7, 6, hexes), 2, 2, 4, 2) == 2

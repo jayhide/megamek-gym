@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 
-from megamek_gym.sim.board import Board, Terrain
+from megamek_gym.sim.board import Board, Terrain, _EVEN_COL_DIRS, _ODD_COL_DIRS
 
 
 # -- Geometric hex primitives (ported from IdealHex.java / Coords.java) ------
@@ -179,8 +179,15 @@ def _intervening(x1: int, y1: int, x2: int, y2: int,
 intervening_hexes = _intervening
 
 
+def _translated(x: int, y: int, d: int) -> tuple[int, int]:
+    """The hex next to (x, y) in direction d, on the board or not
+    (Java ``Coords.translated``)."""
+    dx, dy = (_ODD_COL_DIRS if x & 1 else _EVEN_COL_DIRS)[d]
+    return x + dx, y + dy
+
+
 def _intervening_split(x1: int, y1: int, x2: int, y2: int,
-                       nb_table: list) -> list[tuple[int, int]]:
+                       nb_table: list | None = None) -> list[tuple[int, int]]:
     """Trace hex line in split mode for divided lines.
 
     Port of Coords.intervening(src, dest, true). Identical walk to
@@ -189,6 +196,13 @@ def _intervening_split(x1: int, y1: int, x2: int, y2: int,
     center, side1, side2, center, ...] emerges naturally from the geometry:
     when the line passes between two hexes, both are intersected and get
     visited consecutively before the algorithm advances to the center hex.
+
+    Like Java's, the list keeps hexes that are **not on the board** (a line
+    along the board edge has one side of every pair off it), so the triplet
+    stride holds everywhere; consumers score an off-board hex as empty
+    (Java ``LosEffects.losForCoords``: "ignore hexes not on board"). Until
+    2026-11-25 the walk used the board's neighbour table and dropped them,
+    which shifted the stride on edge lines. ``nb_table`` is unused.
     """
     if x1 == x2 and y1 == y2:
         return [(x1, y1)]
@@ -200,11 +214,11 @@ def _intervening_split(x1: int, y1: int, x2: int, y2: int,
     rad = _radian(x1, y1, x2, y2)
     center_dir = int(round(rad + 0.0001 / _HEX_SIDE)) % 6
 
-    dirs = [
+    dirs = (
         (center_dir + 1) % 6,  # side 1
         (center_dir + 5) % 6,  # side 2
         center_dir,             # center last
-    ]
+    )
 
     result = [(x1, y1)]
     cx, cy = x1, y1
@@ -212,23 +226,14 @@ def _intervening_split(x1: int, y1: int, x2: int, y2: int,
     for _ in range(max_iter):
         if cx == x2 and cy == y2:
             break
-        found = False
         for d in dirs:
-            nx, ny = nb_table[cx][cy][d]
-            if nx < 0:
-                continue
+            nx, ny = _translated(cx, cy, d)
             if _is_intersected_by(nx, ny, src_cx, src_cy, dst_cx, dst_cy):
-                result.append((nx, ny))
-                cx, cy = nx, ny
-                found = True
                 break
-        if not found:
-            nx, ny = nb_table[cx][cy][center_dir]
-            if nx >= 0:
-                result.append((nx, ny))
-                cx, cy = nx, ny
-            else:
-                break
+        else:
+            raise RuntimeError("Couldn't find the next hex!")  # as Java's nextHex
+        result.append((nx, ny))
+        cx, cy = nx, ny
 
     return result
 
@@ -647,6 +652,17 @@ def compute_terrain_modifier(board: Board, x1: int, y1: int,
 _IMPOSSIBLE = 1 << 30
 
 
+def _mek_elevation(board: Board, x: int, y: int) -> int:
+    """Elevation of a mek standing in hex (x, y) relative to the hex surface
+    (Java ``Entity.getElevation``): the bridge deck or the roof (climb mode is
+    always on), the bottom in water, 0 on open ground."""
+    if board.has_bridge(x, y):
+        return board.bridge_elev(x, y)
+    if board.has_building(x, y):
+        return board.building_elev(x, y)
+    return -board.water_depth(x, y)
+
+
 def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int) -> int:
     """Which side of a divided line is worse for the attacker at (ax, ay)
     shooting at (tx, ty): 1 left, 0 right, 2 neither.
@@ -656,12 +672,17 @@ def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int) -> int
     tables: the defender picks the side the line is drawn on, and that side
     decides the table. The heights are the ones that call builds its attack
     info with (attacker: hex floor + 1; target: hex floor + its elevation above
-    the hex, 0 for a mek on the ground), and neither end is a mek to it, so no
+    the hex surface: 0 on the ground, minus the depth in water, the roof or
+    the bridge deck -- ``Entity.sideTable``: ``srcHex.floor()`` with height 1,
+    ``curHex.floor()`` with ``getElevation()``; so a mek standing in depth-1
+    water counts two below the surface), and neither end is a mek to it, so no
     cover enters: a side's value is its woods modifier, or impossible when a
-    hex blocks the line or the woods add up to more than 2.
+    hex blocks the line or the woods add up to more than 2. Hexes of the line
+    that are off the board count as empty.
     """
     src_abs = board.elevation(ax, ay) - board.water_depth(ax, ay) + 1
-    tgt_abs = board.elevation(tx, ty) - board.water_depth(tx, ty)
+    tgt_abs = (board.elevation(tx, ty) - board.water_depth(tx, ty)
+               + _mek_elevation(board, tx, ty))
     max_h = max(src_abs, tgt_abs)
     triplets = _intervening_split(ax, ay, tx, ty, board.neighbor_table)
 

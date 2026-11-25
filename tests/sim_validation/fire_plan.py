@@ -77,6 +77,21 @@ UPHILL_WOODS_PAIRS = {
 }
 
 
+# Hex pairs on Desert Mountain 2 whose line runs along the north board edge:
+# one hex of every split pair is off the board. Java keeps it in the line
+# (``Coords.intervening``) and scores it empty (``LosEffects.losForCoords``);
+# the sim dropped it until 2026-11-25, which shifted the (left, right, centre)
+# stride of the rest of the line, so the on-board hex of the pair was read as
+# a centre hex or not at all.
+EDGE_LINE_PAIRS = {
+    # (7,0) is one level up beside the line: partial cover both ways (sim: none)
+    "edge_line_cover": ((6, 0), (8, 0)),
+    # (5,0) is a level-4 hill beside the line: no line of sight (sim: clear)
+    "edge_line_blocked": ((4, 0), (6, 0)),
+}
+EDGE_LINE_BOARD = "Map Set 3/16x17 Desert Mountain 2"
+
+
 def unit_name(java_unit: dict) -> str:
     """Sim template name of a Java observation unit (chassis + model)."""
     return f"{java_unit['chassis']} {java_unit['model']}".strip()
