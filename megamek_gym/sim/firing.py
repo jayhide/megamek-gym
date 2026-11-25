@@ -269,7 +269,9 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
 
     Returns list of weapon indices to fire.
     """
-    # Heat tolerance = effective_sinks - current_heat + ground_buffer
+    # Heat tolerance = heat capacity - current_heat + ground_buffer
+    # (Java FireControl.calcHeatTolerance: entity.getHeatCapacity(), so a
+    # double heat sink counts 2)
     # Note: at firing time, movement heat hasn't been applied yet (apply_heat
     # runs after firing in game.py), so we must account for pending movement heat.
     pending_movement_heat = 0
@@ -283,7 +285,7 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
         pending_movement_heat = 1
     pending_movement_heat += 5 * attacker.engine_hits
 
-    tolerance = (attacker.effective_heat_sinks
+    tolerance = (attacker.heat_capacity
                  - attacker.heat
                  - pending_movement_heat
                  + _GROUND_HEAT_BUFFER)

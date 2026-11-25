@@ -66,7 +66,7 @@ Single source of truth for the Python sim's rules coverage vs Java MegaMek. Scop
 | Feature | Status | Validation | Notes |
 |---------|--------|------------|-------|
 | Heat generation | Implemented | `test_val_heat.py`, `test_heat_mp.py` | Walk +1, run +2, sprint +3, jump max(3, distance), per-weapon heat, +5 per engine hit per turn. |
-| Dissipation + water cooling | Implemented | `test_val_heat.py` | Dissipate = min(heat, sinks + water bonus). Depth 2+ or prone in water: min(6, effective sinks); standing in depth 1: min(6, leg heat sinks). |
+| Dissipation + water cooling | Implemented | `test_val_heat.py` (`TestDoubleHeatSinkCapacity`: Preta trace, exact), `test_heat_capacity.py` (every template's sink count and type against its MTF) | Dissipate = min(heat, capacity + water bonus), capacity = working sinks × `heat_sink_capacity` (1 single, 2 double; Java `Mek.getHeatCapacity()`; a destroyed double sink removes 2). The same capacity feeds Princess's heat budget in `firing.select_weapons_under_heat`. Depth 2+ or prone in water: min(6, capacity); standing in depth 1: min(6, leg sinks × per-sink capacity). Fixed 2026-11-24: capacity was the sink *count*, so the Preta (11 double) sank 11 instead of 22 ([entry](experiments/2026-11-24-preta-double-heat-sinks.md)). Simplified: the depth-1 bonus counts the template's leg sinks whether or not they are destroyed (Java skips destroyed ones). Not cross-validated: capacity after a sink crit or with a sink-bearing location destroyed (the sim keeps a blown-off location's sinks). |
 | Shutdown / startup | Implemented | `test_val_heat.py` | TNs match Java's `HeatResolver`: 14→4, 18→6, 22→8, 26→10, 30→12. |
 | Ammo cook-off (heat 19+) | Implemented | `test_val_heat.py` (`TestAmmoExplosionTN`), `sim_validation/test_princess_heat.py` | Java's `roll < tn` convention with TNs 19→4, 23→6, 28→8; boundary and statistical cross-validation. |
 
@@ -132,7 +132,7 @@ Six mechs are defined in `unit.py::UNIT_TEMPLATES`. All have gunnery 4 / pilotin
 | Unit | Tons | BV | Walk/Run/Jump | HS | Weapons | Notes |
 |------|------|----|---------------|-----|---------|-------|
 | Trebuchet TBT-5S | 50 | 984 | 5/8/— | 18 | 3× ML, 2× SRM-6 | Default training unit |
-| Preta C-PRT-O Invictus | 45 | 1067 | 6/9/— | 11 (DHS) | Snub-Nose PPC, Light PPC | Small cockpit (+1 piloting), AMS, no RA lower arm |
+| Preta C-PRT-O Invictus | 45 | 1067 | 6/9/— | 11 double (capacity 22) | Snub-Nose PPC, Light PPC | Small cockpit (+1 piloting), AMS, no RA lower arm |
 | Hunchback HBK-4G | 50 | 1041 | 4/6/— | 13 | AC/20, 2× ML, SL | 4 leg heat sinks |
 | Locust LCT-1V | 20 | 432 | 8/12/— | 10 | ML, 2× MG | No arms quirk |
 | Jenner JR7-D | 35 | 875 | 7/11/5 | 10 | 4× ML, SRM-4 | Jump-capable, no arms quirk |

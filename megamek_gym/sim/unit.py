@@ -117,6 +117,9 @@ class UnitTemplate(NamedTuple):
     heat_sink_slots: dict[Location, int] = {}
     # Crit slots per extra heat sink (1=single, 3=IS double)
     dhs_slots: int = 1
+    # Heat sunk per working sink (1=single, 2=double). `heat_sinks` is a count;
+    # capacity is count x this (Java Mek.getHeatCapacity: +2 per F_DOUBLE_HEAT_SINK).
+    heat_sink_capacity: int = 1
     # Jump jet crit slots per location (from MTF data)
     jump_jet_locations: dict[Location, int] = {}
     # Quirk names present on this unit (for SUPPORTED_QUIRKS derivation)
@@ -177,7 +180,7 @@ PRETA_INVICTUS = UnitTemplate(
     walk_mp=6,
     run_mp=9,
     jump_mp=0,
-    heat_sinks=11,  # 10 base + 1 omnipod DHS
+    heat_sinks=11,  # 10 base + 1 omnipod, all double (capacity 22)
     gunnery=4,
     piloting=5,
     armor={
@@ -215,6 +218,7 @@ PRETA_INVICTUS = UnitTemplate(
     has_hand=(False, True),
     heat_sink_slots={Location.RT: 3},
     dhs_slots=3,
+    heat_sink_capacity=2,  # MTF: "Heat Sinks:11 Double" -> 22 heat per turn
 )
 
 # Hunchback HBK-4G template
@@ -737,7 +741,17 @@ class Unit:
 
     @property
     def effective_heat_sinks(self) -> int:
+        """Working heat sinks (a count; see ``heat_capacity`` for what they sink)."""
         return max(0, self.template.heat_sinks - self.heat_sinks_destroyed)
+
+    @property
+    def heat_capacity(self) -> int:
+        """Heat sunk per turn out of water: working sinks x heat per sink.
+
+        Matches Java ``Mek.getHeatCapacity()`` (1 per single sink, 2 per double;
+        a destroyed double sink removes 2).
+        """
+        return self.effective_heat_sinks * self.template.heat_sink_capacity
 
     @property
     def gunnery_modifier(self) -> int:

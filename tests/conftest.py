@@ -339,6 +339,24 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         initial_state={"entities": [{"owner": 0, "heat": 15}]},
     )
 
+    # 16b. preta_heated_trace — dual-bot Preta (11 double heat sinks) with
+    # injected heat + naive firing: both PPCs + movement make more heat per
+    # round than the sink *count*, so the trace separates capacity 22 from 11.
+    # Pinned RNG seed (unless --rng-seed is given) so the firing rounds repeat.
+    PRETA = "Preta C-PRT-O Invictus"
+    tasks["preta_heated_trace"] = lambda: _collect_with_validation(
+        woodland_board, PRETA, PRETA,
+        megamek_dir=megamek_dir, port=base_port + 31,
+        max_rounds=12, movement_mode="walk",
+        rl_unit=PRETA,
+        opponent_unit=PRETA,
+        waypoints_a=FIRING_WAYPOINTS_A,
+        waypoints_b=FIRING_WAYPOINTS_B,
+        firing_strategy="naive",
+        rng_seed=rng_seed if rng_seed >= 0 else 1,
+        initial_state={"entities": [{"owner": 0, "heat": 15}]},
+    )
+
     # 17. jr7d_jump_patrol_trace — Jenner jumps every turn
     tasks["jr7d_jump_patrol_trace"] = lambda: _validated(
         woodland_board, JR7D, TBT,
@@ -824,6 +842,11 @@ def jr7d_walk_patrol_trace(_all_traces):
 @pytest.fixture(scope="session")
 def jr7d_heated_trace(_all_traces):
     return _get_trace(_all_traces, "jr7d_heated_trace")
+
+
+@pytest.fixture(scope="session")
+def preta_heated_trace(_all_traces):
+    return _get_trace(_all_traces, "preta_heated_trace")
 
 
 @pytest.fixture(scope="session")

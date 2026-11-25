@@ -146,6 +146,47 @@ class TestHeatGeneration:
 
 
 @pytest.mark.validation
+class TestDoubleHeatSinkCapacity:
+    """Heat arithmetic for a unit with double heat sinks (Preta, 11 double).
+
+    Java sinks ``Mek.getHeatCapacity()`` = 2 per double sink (22), not the
+    sink count (11). The sim used the count until 2026-11-24
+    (docs/experiments/2026-11-24-preta-double-heat-sinks.md). Naive firing
+    makes weapon heat independent of the dice (every weapon fires whenever it
+    can), and the trace pins its RNG seed, so this runs with the
+    deterministic suite. The comparison is exact.
+    """
+
+    def test_preta_heat_generation(self, preta_heated_trace):
+        from tests.sim_validation.test_heat import validate_heat_generation
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+
+        tmpl = UNIT_TEMPLATES["Preta C-PRT-O Invictus"]
+        result = validate_heat_generation(
+            preta_heated_trace.steps,
+            preta_heated_trace.rl_owner_id,
+            heat_sinks=tmpl.heat_sinks,
+            sink_capacity=tmpl.heat_sink_capacity,
+        )
+        print(f"\nPreta heat generation: {result.rounds_validated} rounds, "
+              f"{result.rounds_matched} matched, max heat to sink "
+              f"{result.max_heat_to_sink}")
+        for m in result.mismatches[:5]:
+            print(f"  MISMATCH: {m}")
+
+        assert result.rounds_validated > 0, "No rounds validated"
+        # The trace must contain a round that tells capacity from count.
+        assert result.max_heat_to_sink > tmpl.heat_sinks, (
+            f"no round made more heat than the sink count ({tmpl.heat_sinks}); "
+            f"the trace cannot separate single from double sinks"
+        )
+        assert not result.mismatches, (
+            f"{len(result.mismatches)} heat generation mismatches for the "
+            f"Preta. First: {result.mismatches[0]}"
+        )
+
+
+@pytest.mark.validation
 class TestShutdownConsistency:
     """Validate shutdown mechanics consistency in Java traces.
 

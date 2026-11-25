@@ -33,22 +33,27 @@ def apply_heat(unit: Unit, heat_generated: int) -> None:
 def compute_water_heat_bonus(unit: Unit, water_depth: int) -> int:
     """Compute extra heat dissipation from standing in water.
 
-    Matches Java Mek.sinksUnderwater() + getHeatCapacity():
-    - Depth 2+ or prone in depth 1+: all sinks underwater, bonus = min(6, sinks)
-    - Standing in depth 1: only leg-mounted sinks, bonus = min(6, leg_sinks)
+    Matches Java Mek.sinksUnderwater() + getHeatCapacityWithWater():
+    - Depth 2+ or prone in depth 1+: all sinks underwater, bonus = min(6, capacity)
+    - Standing in depth 1: only leg-mounted sinks, bonus = min(6, leg capacity)
+      (a double sink in a leg counts 2)
     - Otherwise: 0
     """
     if water_depth <= 0:
         return 0
     if water_depth >= 2 or unit.prone:
-        return min(6, unit.effective_heat_sinks)
+        return min(6, unit.heat_capacity)
     # Standing in depth 1: only leg-mounted heat sinks count
-    return min(6, unit.template.leg_heat_sinks)
+    return min(6, unit.template.leg_heat_sinks * unit.template.heat_sink_capacity)
 
 
 def dissipate_heat(unit: Unit, water_heat_bonus: int = 0) -> None:
-    """Remove heat via heat sinks (end of turn)."""
-    sinks = unit.effective_heat_sinks + water_heat_bonus
+    """Remove heat via heat sinks (end of turn).
+
+    Capacity, not sink count: a double heat sink sinks 2 (Java
+    ``HeatResolver``: ``toSink = entity.getHeatCapacityWithWater()``).
+    """
+    sinks = unit.heat_capacity + water_heat_bonus
     unit.heat = max(0, unit.heat - sinks)
 
 
