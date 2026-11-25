@@ -644,6 +644,54 @@ def compute_terrain_modifier(board: Board, x1: int, y1: int,
                                            tgt_abs_height, x1, y1, x2, y2)
 
 
+_IMPOSSIBLE = 1 << 30
+
+
+def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int) -> int:
+    """Which side of a divided line is worse for the attacker at (ax, ay)
+    shooting at (tx, ty): 1 left, 0 right, 2 neither.
+
+    Port of ``LosEffects.dividedLeftBetter`` as ``Entity.sideTable`` calls it
+    when the attack comes in exactly along the boundary between two hit
+    tables: the defender picks the side the line is drawn on, and that side
+    decides the table. The heights are the ones that call builds its attack
+    info with (attacker: hex floor + 1; target: hex floor + its elevation above
+    the hex, 0 for a mek on the ground), and neither end is a mek to it, so no
+    cover enters: a side's value is its woods modifier, or impossible when a
+    hex blocks the line or the woods add up to more than 2.
+    """
+    src_abs = board.elevation(ax, ay) - board.water_depth(ax, ay) + 1
+    tgt_abs = board.elevation(tx, ty) - board.water_depth(tx, ty)
+    max_h = max(src_abs, tgt_abs)
+    triplets = _intervening_split(ax, ay, tx, ty, board.neighbor_table)
+
+    def value(blocked: bool, light: int, heavy: int) -> int:
+        if blocked or light + 2 * heavy > 2:
+            return _IMPOSSIBLE
+        return light + 2 * heavy
+
+    def score(hx: int, hy: int) -> tuple[bool, int, int]:
+        if (hx, hy) in ((ax, ay), (tx, ty)):
+            return False, 0, 0
+        return _los_hex_score(board, hx, hy, src_abs, tgt_abs, max_h, ax, ay, tx, ty)
+
+    left_total = [False, 0, 0]
+    right_total = [False, 0, 0]
+    for i in range(1, len(triplets) - 2, 3):
+        left, right = score(*triplets[i]), score(*triplets[i + 1])
+        total, side = ((left_total, left) if value(*left) > value(*right)
+                       else (right_total, right))
+        total[0] = total[0] or side[0]
+        total[1] += side[1]
+        total[2] += side[2]
+    lval, rval = value(*left_total), value(*right_total)
+    if lval > rval:
+        return 1
+    if lval < rval:
+        return 0
+    return 2
+
+
 def _has_partial_cover_straight(board: Board, line: list[tuple[int, int]],
                                  x1: int, y1: int,
                                  x2: int, y2: int) -> bool:

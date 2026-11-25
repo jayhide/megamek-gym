@@ -57,3 +57,23 @@ on the bin (it explodes in the sim, not in Java).
   unit, not part of the rule (leg-loss end, pilot damage and withdrawal are still different).
 - Java check of the rule itself: firing phases of pinned Java duels replayed through
   `Game._resolve_firing()` on Java's dice, final state exact (`tests/test_val_fire_exchange.py`).
+
+## Branch `weapon-damage-resolution`: what the Java dice replay found behind the firing phase
+
+Replaying Java's dice through `Game._resolve_firing()` (`tests/sim_validation/fire_exchange.py`)
+needs the damage of each attack to come out as Java's, and it did not. Six rules of weapon-damage
+resolution differed; each was read in the Java source and is fixed on this branch (not on master:
+outside the assignment, parked for a decision):
+
+| rule | Java | sim before |
+|---|---|---|
+| Through-armor critical (location roll 2) | one more roll on the critical table, made although the armor holds; lost if the location was destroyed earlier in the phase (`TWDamageManager`: `crits = 1`, `criticalEntity`) | a guaranteed critical, only when the hit reached the structure |
+| SRM salvos | each missile rolls its own location (`SRMHandler.calculateNumCluster` = 1) | groups of 5 missiles on one location (10-point hits) |
+| Critical roll of 12 on an arm or leg | the limb is blown off | three critical hits |
+| Hit table | rear = 60° behind the unit, sides = 60° each next to it, front = the other 180°; on a boundary the defender's side of the divided line (`Entity.sideTable`) | front ±60°, sides 60°–120°, rear 120°–240° |
+| Leg hit on a target behind partial cover | strikes the cover (`Mek.removePartialCoverHits`) | damages the leg |
+| Hit on a destroyed head | nothing transfers (`Mek.getTransferLocation`) | transferred to the center torso |
+
+With them, 56 Java duels (122 firing phases, 620 hits, 576 critical rolls, 79 hits landed by a unit
+destroyed earlier in the phase, 19 mutual kills, 48 AMS phases, resolution order checked in 103
+phases) replay without a difference; eight are pinned as `tests/test_val_fire_exchange.py`.
