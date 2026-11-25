@@ -135,6 +135,15 @@ class TestSim:
         assert any("leg_prone" in r["end"].values() for r in on)
         assert not any("leg_prone" in r["end"].values() for r in off)
 
+    def test_simultaneous_fire_switch(self):
+        base = [op.play_sim_game(dict(CELL, arm="dual"), s) for s in range(40)]
+        simul = [op.play_sim_game(dict(CELL, arm="dual", sim_fire="simultaneous"), s) for s in range(40)]
+        # installing the wrapper leaves unflagged games exactly as they were
+        again = [op.play_sim_game(dict(CELL, arm="dual"), s) for s in range(40)]
+        assert again == base
+        assert simul != base
+        assert all(r["outcome"] in ("WIN", "LOSS", "DRAW") for r in simul)
+
     def test_java_order_only_changes_rounds_the_opponent_moves_first(self):
         # the observation the sim hands out is stale in most of those rounds
         recs = [op.play_sim_game(CELL, s) for s in range(20)]
