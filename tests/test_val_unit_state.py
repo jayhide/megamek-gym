@@ -81,6 +81,34 @@ class TestUnitTemplate:
 
 
 @pytest.mark.validation
+class TestHeatSinkCapacity:
+    """Every sim unit's heat-sink count and heat capacity against Java.
+
+    Capacity is the number the heat phase and Princess's heat budget use; it is
+    twice the count for double heat sinks (the Preta). Exact comparison.
+    """
+
+    def test_every_sim_unit(self, heat_sink_units):
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        from tests.sim_validation.test_unit_template import validate_heat_sinks
+
+        assert set(heat_sink_units) == set(UNIT_TEMPLATES), (
+            f"Java units collected: {sorted(heat_sink_units)}"
+        )
+        mismatches = []
+        for name in sorted(UNIT_TEMPLATES):
+            result = validate_heat_sinks(heat_sink_units[name], name)
+            mismatches += [f"{name}: {m}" for m in result.mismatches]
+        assert not mismatches, "; ".join(mismatches)
+
+    def test_preta_capacity_is_twice_its_count(self, heat_sink_units):
+        """The case a count comparison cannot see: 11 double sinks sink 22."""
+        crit = heat_sink_units["Preta C-PRT-O Invictus"]["crit_state"]
+        assert crit["heat_sinks_total"] == 11
+        assert crit["heat_capacity"] == 22
+
+
+@pytest.mark.validation
 class TestInitialFacing:
     def test_initial_facing(self, java_trace):
         from tests.sim_validation.test_unit_template import validate_initial_facing

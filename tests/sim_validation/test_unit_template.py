@@ -203,3 +203,33 @@ def validate_unit_template(java_unit_dict: dict,
                 )
 
     return result
+
+
+def validate_heat_sinks(java_unit_dict: dict, template_name: str) -> UnitTemplateResult:
+    """Compare the sim template's heat sinks with Java's for a pristine unit.
+
+    Two numbers, both exact: the sink *count* (``Mek.heatSinks()``) and the heat
+    *capacity* (``Mek.getHeatCapacity()``, 2 per double sink). The sim used the
+    count as capacity until 2026-11-24, which a count comparison cannot see
+    (docs/experiments/2026-11-24-preta-double-heat-sinks.md).
+    """
+    result = UnitTemplateResult(unit_name=template_name)
+    tmpl = UNIT_TEMPLATES.get(template_name)
+    if tmpl is None:
+        result.mismatches.append(f"Template '{template_name}' not found in sim")
+        return result
+    crit = java_unit_dict.get("crit_state") or {}
+    java_count = crit.get("heat_sinks_total")
+    java_capacity = crit.get("heat_capacity")
+    if java_count is None:
+        result.mismatches.append("heat_sinks_total missing from Java obs")
+    elif java_count != tmpl.heat_sinks:
+        result.mismatches.append(f"heat sink count: sim={tmpl.heat_sinks} java={java_count}")
+    sim_capacity = tmpl.heat_sinks * tmpl.heat_sink_capacity
+    if java_capacity is None:
+        result.mismatches.append(
+            "heat_capacity missing from Java obs (recompile ../megamek: "
+            "./gradlew :megamek:compileJava -q)")
+    elif java_capacity != sim_capacity:
+        result.mismatches.append(f"heat capacity: sim={sim_capacity} java={java_capacity}")
+    return result

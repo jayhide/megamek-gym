@@ -357,6 +357,27 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         initial_state={"entities": [{"owner": 0, "heat": 15}]},
     )
 
+    # 16c. heat_sink_units — the pristine Java unit dict of every sim unit
+    # (three two-round dual games, two units each, no firing) for the heat-sink count /
+    # capacity comparison. Returns {unit name: Java unit dict}.
+    def _heat_sink_units():
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        names = sorted(UNIT_TEMPLATES)
+        units = {}
+        for i in range(0, len(names), 2):
+            a, b = names[i], names[min(i + 1, len(names) - 1)]
+            trace = collect_dual_game_trace(
+                megamek_dir=megamek_dir, port=base_port + 32 + i // 2,
+                max_rounds=2, movement_mode="walk",
+                rl_unit=a, opponent_unit=b, firing_strategy="none",
+            )
+            first = next(st.raw_obs for st in trace.steps if st.raw_obs.get("units"))
+            for u in first["units"]:
+                units[f"{u.get('chassis')} {u.get('model')}"] = u
+        return units
+
+    tasks["heat_sink_units"] = _heat_sink_units
+
     # 17. jr7d_jump_patrol_trace — Jenner jumps every turn
     tasks["jr7d_jump_patrol_trace"] = lambda: _validated(
         woodland_board, JR7D, TBT,
@@ -906,6 +927,11 @@ def jr7d_heated_trace(_all_traces):
 @pytest.fixture(scope="session")
 def preta_heated_trace(_all_traces):
     return _get_trace(_all_traces, "preta_heated_trace")
+
+
+@pytest.fixture(scope="session")
+def heat_sink_units(_all_traces):
+    return _get_trace(_all_traces, "heat_sink_units")
 
 
 @pytest.fixture(scope="session")
