@@ -107,7 +107,7 @@ class TestDissipation:
 
 
 class TestPretaHeatBudget:
-    """Princess's budget is capacity - heat - movement heat + 5 (Java
+    """Princess's budget is capacity - heat + 5 (Java
     FireControl.calcHeatTolerance uses getHeatCapacity())."""
 
     @pytest.fixture(scope="class")
@@ -135,7 +135,8 @@ class TestPretaHeatBudget:
         assert attacker.heat == 0
 
     def test_hot_drops_light_ppc(self, los_table):
-        """Heat 11: budget 22 - 11 - 2 + 5 = 14 -> Snub-Nose only (15 > 14 and
-        5 damage does not beat the overheat disutility 5 x 1)."""
-        attacker, target = self._pair(heat=11)
+        """Heat 13: budget 22 - 13 + 5 = 14 -> Snub-Nose only (15 > 14 and
+        5 damage does not beat the overheat disutility 5 x 1). Movement heat is
+        not part of the budget (Java trace 2026-11-25)."""
+        attacker, target = self._pair(heat=13)
         assert select_weapons_under_heat(attacker, target, BOARD, los_table) == [0]

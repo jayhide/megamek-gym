@@ -46,16 +46,16 @@ def _make_target():
 class TestSelectWeaponsUnderHeat:
 
     def test_cold_walk_all_mls(self, los_table):
-        """Heat=0, walk: tolerance=14. 4 MLs (12 heat) fit. SRM rejected.
-
-        SRM would bring total to 15, overheat=1, damage=2 < 5.0*1 → rejected.
+        """Heat=0, walk: tolerance = 10 - 0 + 5 = 15 (pending movement heat is
+        not part of it: Java trace 2026-11-25, a cold Jenner fires 15 heat
+        after walking). 4 MLs + SRM 4 = 15 fit exactly.
         """
         attacker = _make_jenner()
         attacker.heat = 0
         target = _make_target()
 
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
-        assert set(result) == {0, 1, 2, 3}
+        assert set(result) == {0, 1, 2, 3, 4}
 
     def test_hot_one_ml(self, los_table):
         """Heat=10, walk: tolerance=4. Only 1 ML (3 heat) fits.
@@ -83,12 +83,8 @@ class TestSelectWeaponsUnderHeat:
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
         assert result == []
 
-    def test_jump_reduces_tolerance(self, los_table):
-        """Heat=0, jump(5 MP): tolerance=10. 3 MLs (9 heat) fit.
-
-        Jump heat = max(3, mp_used) = 5. Tolerance = 10 - 0 - 5 + 5 = 10.
-        4th ML: total=12 > 10, overheat=2, damage=5 < 10 → rejected.
-        """
+    def test_jump_heat_is_not_in_the_budget(self, los_table):
+        """Heat=0, jump (5 MP): tolerance stays 10 - 0 + 5 = 15; all five fire."""
         attacker = _make_jenner()
         attacker.heat = 0
         attacker.movement_type = "jump"
@@ -96,9 +92,9 @@ class TestSelectWeaponsUnderHeat:
         target = _make_target()
 
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
-        # 3 MLs, no SRM (SRM has lower efficiency and also fails overheat)
-        assert len(result) == 3
-        assert all(i in {0, 1, 2, 3} for i in result)
+        # Java does not count the jump's heat against the budget (trace
+        # 2026-11-25: a cold Jenner fires all 15 heat after jumping).
+        assert set(result) == {0, 1, 2, 3, 4}
 
     def test_destroyed_weapon_excluded(self, los_table):
         """Destroyed weapon[0] excluded from selection."""
@@ -176,20 +172,18 @@ class TestSelectWeaponsUnderHeat:
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
         assert names.index("AC/10") not in result
 
-    def test_engine_damage_increases_movement_heat(self, los_table):
-        """Engine hit adds +5 to pending movement heat, reducing tolerance.
-
-        engine_hits=1: pending = 1 (walk) + 5 = 6. Tolerance = 10-0-6+5 = 9.
-        3 MLs = 9 heat, fits exactly. 4th ML: 12>9, overheat=3, 5<15 → rejected.
-        """
+    def test_engine_crit_heat_is_not_in_the_budget(self, los_table):
+        """One engine hit (+5 heat a turn, added in the heat phase): tolerance
+        stays 15; all five fire."""
         attacker = _make_jenner()
         attacker.heat = 0
         attacker.engine_hits = 1
         target = _make_target()
 
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
-        assert len(result) == 3
-        assert all(i in {0, 1, 2, 3} for i in result)
+        # Engine-crit heat is added in the heat phase (heatBuildup); Java's
+        # calcHeatTolerance reads getHeat() only, so the budget is unchanged.
+        assert set(result) == {0, 1, 2, 3, 4}
 
     def test_sprint_no_fire(self, los_table):
         """Sprint movement prevents all firing (compute_to_hit returns None)."""

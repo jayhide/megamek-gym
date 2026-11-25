@@ -161,3 +161,37 @@ class TestAmmoExplosionRemovesTheUnit:
         assert not unit.destroyed and unit.ammo_slot_hit == [False, True]
         _apply_critical_choice(unit, Location.LT, "ammo", 0)      # one round: 20 damage
         assert unit.destroyed
+
+
+@pytest.mark.validation
+class TestFireControlHeatBudget:
+    """Princess's heat budget does not count the heat of this round's movement."""
+
+    def test_cold_jenner_fires_everything_after_a_jump_and_after_a_walk(
+            self, jenner_fire_after_move_trace):
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.firing import select_weapons_under_heat
+        from megamek_gym.sim.los import LosTable
+
+        steps = [st.raw_obs for st in jenner_fire_after_move_trace.steps
+                 if st.raw_obs.get("round") == 2 and st.raw_obs.get("firing_report")]
+        los = LosTable(BOARD)
+        seen = {}
+        for obs in steps:
+            report = obs["firing_report"]
+            me = report["rl_entity"]
+            seen[me["moved"]] = report["weapons_fired_heat"]
+            java_me = _java_unit(obs, me["owner"])
+            # heat after the round: weapons + movement - 10 sinks
+            move_heat = {"MOVE_JUMP": 3, "MOVE_WALK": 1}[me["moved"]]
+            assert java_me["heat"] == report["weapons_fired_heat"] + move_heat - 10
+        assert seen == {"MOVE_JUMP": 15, "MOVE_WALK": 15}       # 4 x 3 + SRM 4's 3
+
+        for movement_type, mp_used in (("jump", 1), ("walk", 1)):
+            attacker = Unit(UNIT_TEMPLATES["Jenner JR7-D"], entity_id=0, owner=0)
+            target = Unit(UNIT_TEMPLATES["Jenner JR7-D"], entity_id=1, owner=1)
+            attacker.deploy(9, 10, 0)
+            target.deploy(8, 8, 3)
+            attacker.movement_type, attacker.mp_used = movement_type, mp_used
+            chosen = select_weapons_under_heat(attacker, target, BOARD, los)
+            assert sum(attacker.template.weapons[i].heat for i in chosen) == 15

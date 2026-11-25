@@ -309,25 +309,16 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
 
     Returns list of weapon indices to fire.
     """
-    # Heat tolerance = heat capacity - current_heat + ground_buffer
-    # (Java FireControl.calcHeatTolerance: entity.getHeatCapacity(), so a
-    # double heat sink counts 2)
-    # Note: at firing time, movement heat hasn't been applied yet (apply_heat
-    # runs after firing in game.py), so we must account for pending movement heat.
-    pending_movement_heat = 0
-    if attacker.movement_type == "jump":
-        pending_movement_heat = max(3, attacker.mp_used)
-    elif attacker.movement_type == "sprint":
-        pending_movement_heat = 3
-    elif attacker.movement_type == "run":
-        pending_movement_heat = 2
-    elif attacker.movement_type == "walk":
-        pending_movement_heat = 1
-    pending_movement_heat += 5 * attacker.engine_hits
-
+    # Heat tolerance = heat capacity - current heat + ground buffer
+    # (Java FireControl.calcHeatTolerance: getHeatCapacity() - getHeat() + 5; a
+    # double heat sink counts 2). Nothing else: getHeat() is the heat left by
+    # the last heat phase, and this round's movement, stand-up and engine-crit
+    # heat sit in heatBuildup until the next one, so Princess does not see them.
+    # Java trace 2026-11-25: a cold Jenner (capacity 10, 15 heat of weapons)
+    # fires everything after a jump and after a walk. Until then the sim
+    # subtracted the pending movement and engine heat and fired one weapon fewer.
     tolerance = (attacker.heat_capacity
                  - attacker.heat
-                 - pending_movement_heat
                  + _GROUND_HEAT_BUFFER)
 
     # Find all fireable weapons

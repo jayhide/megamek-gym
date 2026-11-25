@@ -774,6 +774,39 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         base_port + 55, HBK, 1, {"heat": 46}, rounds=3, firing="none",
         attacker_state={"heat": 0})
 
+    # 56. jenner_fire_after_move_trace — Princess's fire control after moving:
+    # two cold Jenners (capacity 10, 15 heat of weapons) 3 hexes apart; owner 1
+    # jumps to a hex 2-3 away facing the enemy, owner 0 turns in place (a walk).
+    def _jump_or_hold():
+        from megamek_gym.sim.princess import _hex_direction
+        hold = make_hold_action()
+
+        def action(obs, owner, legal_moves):
+            if owner != 1:
+                return hold(obs, owner, legal_moves)
+            me = next(u for u in obs["units"] if u["owner"] == 1)
+            enemy = next(u for u in obs["units"] if u["owner"] == 0)
+            best = None
+            for m in legal_moves:
+                if (not m.get("jumping") or not m.get("has_los", True)
+                        or m.get("java_dist_to_enemy") not in (2, 3)
+                        or (m["dest_x"], m["dest_y"]) == (me["x"], me["y"])
+                        or m["facing"] != _hex_direction(
+                            m["dest_x"], m["dest_y"], enemy["x"], enemy["y"])):
+                    continue
+                key = (m["mp_used"], m["index"])
+                if best is None or key < best[0]:
+                    best = (key, m)
+            return best[1]["index"] if best else hold(obs, owner, legal_moves)
+        return action
+
+    tasks["jenner_fire_after_move_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 56, max_rounds=3,
+        rl_unit=JR7D, opponent_unit=JR7D,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+        firing_strategy="princess", action_fn=_jump_or_hold(), rng_seed=1,
+    )
+
     return tasks
 
 
@@ -1207,3 +1240,8 @@ def preta_cookoff_trace(_all_traces):
 @pytest.fixture(scope="session")
 def hunchback_cookoff_trace(_all_traces):
     return _get_trace(_all_traces, "hunchback_cookoff_trace")
+
+
+@pytest.fixture(scope="session")
+def jenner_fire_after_move_trace(_all_traces):
+    return _get_trace(_all_traces, "jenner_fire_after_move_trace")
