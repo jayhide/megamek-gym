@@ -33,6 +33,8 @@ Git `cc0c0bd` (megamek-gym) / `840699c` (megamek). Cells are greedy win % (draw 
 
 **UrbanMech cells are superseded (2026-11-24):** they were trained and measured while the sim never spent autocannon ammo; replayed with the 10-round AC/10 bin the same policies score 49.5 / 69.5 / 30.0 on Woodland / BattleForce 2 / Downtown (200 games each). Retrain pending ([entry](2026-11-24-urbanmech-downtown-draws.md)). The Hunchback's Downtown cell is unaffected; its other cells were not rechecked. **Second caveat (2026-11-24, [cross-validation](2026-11-24-empty-bin-crossval.md)):** every UrbanMech number here, and the finite-ammo retrain of 2026-11-25, comes from a sim that added +1 to hit an UrbanMech (not a MegaMek rule) and had no ammo conservation; Java's Princess also withdraws once her AC/10 is dry, which the sim does not model for any unit. The cells are replaced only by a retrain on the corrected sim.
 
+**Preta cells are superseded (2026-11-25):** they were trained and measured while the sim gave the Preta 11 heat capacity instead of 22 (double heat sinks), which made it fire one PPC per round. The same policies replayed on the corrected sim (500 games each, not retrained) score 74.6 / 68.0 / 79.0 / 17.2 / 72.2 on Woodland / Desert Mtn 2 / BattleForce 2 / Downtown / Grasslands, with draws at 2 / 21 / 1 / 76 / 2 %. Every other table on this page that has a Preta row carries the same caveat. Retrain prepared, not dispatched ([entry](2026-11-24-preta-double-heat-sinks.md)). In the same replays the Hunchback's Desert Mtn 2 cell falls about 10 points under the current ammo rules (74.7 → 64.7, 300 games); its Woodland, BattleForce 2 and Grasslands cells do not move.
+
 | Unit \ Board | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands 32×17 | Mean |
 |---|---|---|---|---|---|---|
 | Locust LCT-1V | **87.3** (1 % d, 10 r) | **79.9** (0 % d, 11 r) | **78.5** (0 % d, 10 r) | **76.4** (13 % d, 14 r) | **81.5** (1 % d, 11 r) | 80.7 |
@@ -114,6 +116,9 @@ does the recipe reach contact across a 32-hex opening? — and the answer is yes
   which the two units never find line of sight (see the diagnosis in the survey entry).
 - **The Preta** is the slow-attrition unit: two PPCs on 11 heat sinks, ~4 damage per round against
   ~14 for the Trebuchet, so its games run 19–29 rounds and a share of them reach the cap.
+  *(2026-11-25: this was the sim, not the unit. Its 11 sinks are double; with the 22 capacity
+  MegaMek gives it the same policies deal 5.7–8 damage per round on the flat boards and finish in
+  14–19 rounds. See the note above the table.)*
 - **Horizon is not the constraint.** With the zones on Grasslands' long axis (27–30-hex opening)
   every unit still closes and finishes, draws stay ≤1 % (Preta 4 %), and the mean rises 2.8 points.
   What stalls Downtown is line of sight, not the 40-round cap or `gamma 0.9`.
