@@ -231,6 +231,40 @@ water falls, the heat-phase order, the hip rule.)
   retrained policy scores. **Every BASELINES cell is "sim before `054ebdd`"**; the four mirrors
   that moved more than ±5 (Jenner, Trebuchet, Preta) would be re-measured first.
 
+### G. Also changed by `054ebdd`, found by the independent review (not listed above)
+
+The review of `054ebdd` / `e860de8d54` (14 fresh Java games, seeds 7101–7114, 210 phases: 0 plan
+and 0 firing-order mismatches; the three rule fixes and the three test edits hold against Java;
+default-layout step cost up about 3–4 %) also found consequences this entry had not listed:
+
+1. **The reply blocks' expected-damage planes changed value.** `reply.expected_damage`
+   (`megamek_gym/sim/reply.py:72-85`) calls the selector and `compute_to_hit`, so two of the four
+   planes of `princess_reply_channels` and `predicted_reply_channels` (expected damage each way)
+   are different numbers for the same state. Every checkpoint trained with either block — the
+   frozen `EnemyHexHead` pipelines included, and the Preta vs Hunchback predicted-reply recipe
+   through the Light PPC minimum-range fix — gets shifted inputs on top of the shifted dynamics.
+   Those layouts are also slower, because the plan search now runs per candidate hex (reviewer,
+   single 250-step runs: `princess_reply_channels` Trebuchet 16.4 → 13.0 steps/s, Jenner 3.8 →
+   3.3). BACKLOG row for the cost.
+2. **`compute_to_hit` without a committed twist** (the "what could the unit do" mode,
+   `firing.py:102-110`) now accepts an arm weapon's rear shot for a unit that can flip its arms.
+   That changes the firing report's `to_hit_value` / `impossible` for the Jenner, Locust and
+   UrbanMech, which `reward_mode: expected` reads.
+3. **The remaining simultaneity asymmetry.** The opponent's plan is made before the RL unit's
+   volley and is resolved as planned, so it now fires a weapon the RL unit destroyed earlier in
+   the same phase (as Java does); an opponent that the volley destroyed or left without sensors
+   still does not fire at all (`firing.py:690-737`, `game_combat.py:267`), where Java resolves
+   every declared attack.
+4. The 2-rack cluster column changed with the 4-rack one (rolls 6 and 7); no sim unit carries a
+   2-rack launcher, so it is inert.
+5. **The to-hit residual is a rule gap, not noise.** Reviewer: 6 of 668 shootable weapons in 3 of
+   210 phases, always sim = Java + 1, always a woods line to a *higher* target, and
+   direction-dependent in the sim: (7,9)→(5,6), elevation 0→1: sim 1 / Java 0 (the reverse
+   gives 0 in the sim); (11,5)→(7,11), 0→2: sim 3 / Java 2; (2,12)→(6,12), 0→2: sim 3 / Java 2.
+   The terrain modifier in `megamek_gym/sim/los.py` gets the height of woods against the line
+   of sight wrong for uphill shots, which occur in every game. This supersedes the "5 of 895
+   plans" description in D; BACKLOG row updated.
+
 ## Conclusion
 
 **Confirmed for five units, one phase short for the sixth, on the pre-registered rule; the
