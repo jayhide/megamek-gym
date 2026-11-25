@@ -868,19 +868,16 @@ class Unit:
     def has_ammo_for(self, weapon_idx: int) -> bool:
         """Check if there's ammo available for the given weapon."""
         w = self.template.weapons[weapon_idx]
-        if not w.is_cluster:
-            return True  # Energy weapons don't need ammo
-        # Find ammo bins for this weapon type
-        for i, ab in enumerate(self.template.ammo):
-            if ab.weapon_name == w.name and self.ammo_remaining[i] > 0:
-                return True
-        return False
+        # Ammo-fed weapons are the ones the template carries a bin for (missiles,
+        # autocannon, machine guns); energy weapons have none and always fire.
+        bins = [i for i, ab in enumerate(self.template.ammo) if ab.weapon_name == w.name]
+        if not bins:
+            return True
+        return any(self.ammo_remaining[i] > 0 for i in bins)
 
     def consume_ammo(self, weapon_idx: int) -> None:
         """Consume one shot of ammo for the given weapon."""
         w = self.template.weapons[weapon_idx]
-        if not w.is_cluster:
-            return
         for i, ab in enumerate(self.template.ammo):
             if ab.weapon_name == w.name and self.ammo_remaining[i] > 0:
                 self.ammo_remaining[i] -= 1

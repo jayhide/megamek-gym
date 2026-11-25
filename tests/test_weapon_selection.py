@@ -141,6 +141,41 @@ class TestSelectWeaponsUnderHeat:
         assert 4 not in result
         assert set(result) == {0, 1, 2, 3}
 
+    @pytest.mark.parametrize("unit_name, weapon, shots", [
+        ("UrbanMech UM-R60", "AC/10", 10),
+        ("Hunchback HBK-4G", "AC/20", 10),
+        ("Jenner JR7-D", "SRM 4", 25),
+    ])
+    def test_ammo_fed_weapons_run_dry(self, unit_name, weapon, shots):
+        """Every weapon with an ammo bin (autocannon as well as missiles) spends one
+        shot per firing and stops being fireable when its bins are empty; energy
+        weapons are unaffected."""
+        u = _make_unit(unit_name, entity_id=1)
+        names = [w.name for w in u.template.weapons]
+        wi = names.index(weapon)
+        assert sum(u.ammo_remaining[i] for i, ab in enumerate(u.template.ammo)
+                   if ab.weapon_name == weapon) == shots
+        for fired in range(shots):
+            assert u.has_ammo_for(wi), f"dry after {fired} shots"
+            u.consume_ammo(wi)
+        assert not u.has_ammo_for(wi)
+        u.consume_ammo(wi)  # firing an empty weapon is a no-op, never negative
+        assert all(a >= 0 for a in u.ammo_remaining)
+        energy = [i for i, w in enumerate(u.template.weapons)
+                  if all(ab.weapon_name != w.name for ab in u.template.ammo)]
+        assert energy and all(u.has_ammo_for(i) for i in energy)
+
+    def test_out_of_ammo_excludes_autocannon(self, los_table):
+        """An UrbanMech with an empty AC/10 bin fires only its Small Laser."""
+        attacker = _make_unit("UrbanMech UM-R60", entity_id=1)
+        attacker.movement_type = "walk"
+        attacker.heat = 0
+        attacker.ammo_remaining = [0] * len(attacker.ammo_remaining)
+        target = _make_target()
+        names = [w.name for w in attacker.template.weapons]
+        result = select_weapons_under_heat(attacker, target, BOARD, los_table)
+        assert names.index("AC/10") not in result
+
     def test_engine_damage_increases_movement_heat(self, los_table):
         """Engine hit adds +5 to pending movement heat, reducing tolerance.
 

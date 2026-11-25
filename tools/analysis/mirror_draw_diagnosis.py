@@ -7,6 +7,9 @@ be rendered with the viewer) and reads the sim's ``round_log`` for each:
 * damage dealt / taken, the first round with any damage, rounds with no firing at all;
 * hex distance per round (min / mean / at game end), rounds either unit spent in a
   building hex, prone, or shut down, peak heat;
+* line-of-sight rounds, rounds each unit ended in the hex it started the round in, both
+  units' end hexes and remaining ammo, and (from ``run``) both start hexes, so draws can be
+  grouped by where the opponent deployed;
 * for draws: ``never-met`` (no damage either way), ``one-sided`` (only one side ever hit),
   ``stalled`` (both sides took damage and the game still reached the round cap).
 
@@ -46,6 +49,8 @@ def analyze_game(game, outcome: str) -> dict:
     dists, rl_bldg, opp_bldg, prone, shut, heat = [], 0, 0, 0, 0, 0
     rl_shots = rl_hits = 0
     tns = []
+    los_rounds = rl_static = opp_static = 0
+    prev = None
     for e in log:
         rf, ofs = e.get("rl_firing") or {}, e.get("opp_firings") or []
         d_rl = rf.get("total_damage", 0) or 0
@@ -68,6 +73,12 @@ def analyze_game(game, outcome: str) -> dict:
                 dists.append(board.hex_distance(a["x"], a["y"], b["x"], b["y"]))
                 rl_bldg += board.has_building(a["x"], a["y"])
                 opp_bldg += board.has_building(b["x"], b["y"])
+                los_rounds += bool(game.los_table.has_los(a["x"], a["y"], b["x"], b["y"]))
+                pos = ((a["x"], a["y"]), (b["x"], b["y"]))
+                if prev is not None:
+                    rl_static += pos[0] == prev[0]
+                    opp_static += pos[1] == prev[1]
+                prev = pos
             prone += a["prone"] or b["prone"]
             shut += a.get("shutdown", False) or b.get("shutdown", False)
             heat = max(heat, a["heat"], b["heat"])
@@ -88,6 +99,11 @@ def analyze_game(game, outcome: str) -> dict:
         prone_rounds=prone, shutdown_rounds=shut, peak_heat=heat,
         rl_shots=rl_shots, rl_hit_rate=(rl_hits / rl_shots) if rl_shots else None,
         rl_tn_mean=float(np.mean(tns)) if tns else None,
+        los_frac=los_rounds / n, rl_static_frac=rl_static / max(n - 1, 1),
+        opp_static_frac=opp_static / max(n - 1, 1),
+        rl_end=list(prev[0]) if prev else None, opp_end=list(prev[1]) if prev else None,
+        rl_ammo_left=int(sum(game.rl_unit.ammo_remaining)),
+        opp_ammo_left=int(sum(game.opp_units[0].ammo_remaining)),
     )
 
 
@@ -107,6 +123,8 @@ def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None
     for i in range(num_games):
         seed = seed_base + i
         obs, info = env.reset(seed=seed)
+        starts = ([env._game.rl_unit.x, env._game.rl_unit.y],
+                  [env._game.opp_units[0].x, env._game.opp_units[0].y])
         done = False
         while not done:
             action = select_action_greedy(agent, obs, info["action_mask"], device)
@@ -115,6 +133,7 @@ def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None
         outcome = OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW")
         g = analyze_game(env._game, outcome)
         g["seed"] = seed
+        g["rl_start"], g["opp_start"] = starts
         games.append(g)
     env.close()
     return cfg, games
@@ -139,7 +158,16 @@ def summarize(games: list[dict]) -> dict:
         out[lab] = {k: mean(k, sub) for k in ("rounds", "rl_dmg", "opp_dmg", "first_dmg", "no_fire_rounds",
                                              "dist_min", "dist_mean", "dist_end", "rl_bldg_frac",
                                              "opp_bldg_frac", "prone_rounds", "shutdown_rounds",
-                                             "peak_heat")} if sub else None
+                                             "peak_heat", "los_frac", "rl_static_frac",
+                                             "opp_static_frac", "rl_ammo_left", "opp_ammo_left")} if sub else None
+    # Draws grouped by the opponent's start hex: "x,y" -> [draws, games], most draws first
+    by_start: dict[str, list[int]] = {}
+    for g in games:
+        if g.get("opp_start") is not None:
+            cell = by_start.setdefault("{},{}".format(*g["opp_start"]), [0, 0])
+            cell[0] += g["outcome"] == "DRAW"
+            cell[1] += 1
+    out["draws_by_opp_start"] = dict(sorted(by_start.items(), key=lambda kv: -kv[1][0]))
     out["draw_seeds"] = [g["seed"] for g in draws][:10]
     out["loss_seeds"] = [g["seed"] for g in games if g["outcome"] == "LOSS"][:5]
     out["win_seeds"] = [g["seed"] for g in games if g["outcome"] == "WIN"][:5]
@@ -165,6 +193,8 @@ def main(argv=None):
         print("  draws:  ", fmt(s["draws"]))
     if s["decided"]:
         print("  decided:", fmt(s["decided"]))
+    if s["draws_by_opp_start"]:
+        print("  draws by opp start:", "  ".join(f"({k}) {d}/{n}" for k, (d, n) in s["draws_by_opp_start"].items()))
     print("  draw seeds:", s["draw_seeds"], " loss seeds:", s["loss_seeds"], " win seeds:", s["win_seeds"])
     if args.out:
         Path(args.out).write_text(json.dumps({"checkpoint": args.checkpoint, "summary": s, "games": games}, indent=1))

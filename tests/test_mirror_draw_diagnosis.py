@@ -37,6 +37,10 @@ def test_games_are_classified_and_reproducible(ckpt):
         assert g["kind"] in KINDS and g["outcome"] in {"WIN", "LOSS", "DRAW"}
         assert 1 <= g["rounds"] <= 3 and g["rl_dmg"] >= 0 and g["opp_dmg"] >= 0
         assert 0 <= g["rl_bldg_frac"] <= 1 and g["dist_min"] is not None and g["dist_min"] >= 0
+        assert 0 <= g["los_frac"] <= 1 and 0 <= g["rl_static_frac"] <= 1 and 0 <= g["opp_static_frac"] <= 1
+        assert len(g["rl_start"]) == 2 and len(g["opp_start"]) == 2 and g["rl_start"] != g["opp_start"]
+        assert len(g["rl_end"]) == 2 and len(g["opp_end"]) == 2
+        assert g["rl_ammo_left"] >= 0 and g["opp_ammo_left"] >= 0
         if g["outcome"] == "DRAW":
             assert g["kind"].startswith("DRAW ")
             if g["rl_dmg"] == 0 and g["opp_dmg"] == 0:
@@ -51,6 +55,9 @@ def test_summary_and_cli(ckpt, tmp_path, capsys):
     s = mdd.summarize(games)
     assert s["games"] == 2 and sum(s["kinds"].values()) == 2
     assert set(s) >= {"all", "draws", "decided", "draw_seeds", "loss_seeds", "win_seeds"}
+    by_start = s["draws_by_opp_start"]
+    assert sum(n for _, n in by_start.values()) == 2
+    assert sum(d for d, _ in by_start.values()) == sum(g["outcome"] == "DRAW" for g in games)
     out = tmp_path / "d.json"
     assert mdd.main(["--checkpoint", str(ckpt), "--num-games", "2", "--seed-base", "1", "--out", str(out)]) == 0
     text = capsys.readouterr().out

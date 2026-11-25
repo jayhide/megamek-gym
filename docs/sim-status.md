@@ -57,6 +57,7 @@ Single source of truth for the Python sim's rules coverage vs Java MegaMek. Scop
 | Head crits (cockpit / sensors / life support) | Implemented | `test_val_damage.py` | Cockpit crit kills pilot. |
 | Heat sink / jump jet crits | Implemented | `test_val_damage.py` | HS crits in any location with extra sinks; each destroyed JJ = −1 jump MP. |
 | Engine & sensor crit effects | Implemented | `test_engine_sensor_damage.py` | Engine hit = +5 heat/turn each; sensor hits add to-hit / block fire (see Combat). |
+| Ammo consumption | Implemented | `test_weapon_selection.py` (`test_ammo_fed_weapons_run_dry`, `test_out_of_ammo_excludes_autocannon`) | One shot per firing for every weapon with an ammo bin; a weapon with empty bins is not fireable. Until 2026-11-24 only missile (cluster) weapons were counted, so the AC/10, AC/20 and machine guns never ran dry (`docs/experiments/2026-11-24-urbanmech-downtown-draws.md`). Not yet cross-validated against a Java game that empties a bin; damage estimates (Princess, reply / expected-damage features) do not discount empty weapons. |
 | Ammo explosion from crits | Simplified | — | Full bin explodes at once. Explosion damage uses actual per-round weapon damage (not hard-coded). |
 | Fall damage hit location | Simplified | — | Applied to a single random front location; Java can spread across multiple locations. |
 

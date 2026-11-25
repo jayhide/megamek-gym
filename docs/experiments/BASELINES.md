@@ -31,6 +31,8 @@ Recipe: `configs/reach_mirwood_on_s1.yaml` — CNN spatial agent, `enemy_reach_c
 `jump_mode: heuristic`, expected-damage reward, `gamma 0.9`, `vf_coef 0.25`, `ent_coef 0.05`.
 Git `cc0c0bd` (megamek-gym) / `840699c` (megamek). Cells are greedy win % (draw share, mean rounds).
 
+**UrbanMech cells are superseded (2026-11-24):** they were trained and measured while the sim never spent autocannon ammo; replayed with the 10-round AC/10 bin the same policies score 49.5 / 69.5 / 30.0 on Woodland / BattleForce 2 / Downtown (200 games each). Retrain pending ([entry](2026-11-24-urbanmech-downtown-draws.md)). The Hunchback's Downtown cell is unaffected; its other cells were not rechecked.
+
 | Unit \ Board | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands 32×17 | Mean |
 |---|---|---|---|---|---|---|
 | Locust LCT-1V | **87.3** (1 % d, 10 r) | **79.9** (0 % d, 11 r) | **78.5** (0 % d, 10 r) | **76.4** (13 % d, 14 r) | **81.5** (1 % d, 11 r) | 80.7 |
