@@ -665,7 +665,9 @@ def _welch_z(a, b):
     if not na or not nb:
         return None
     se = math.sqrt(sa * sa / na + sb * sb / nb)
-    return (ma - mb) / se if se > 0 else 0.0
+    if abs(ma - mb) <= 1e-9 * max(1.0, abs(ma), abs(mb)):
+        return 0.0
+    return (ma - mb) / max(se, 1e-9)
 
 
 def end_label(r: dict) -> str:
