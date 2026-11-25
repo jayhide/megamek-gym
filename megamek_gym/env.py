@@ -254,6 +254,7 @@ class MegaMekEnv(gymnasium.Env):
             enable_game_reports=cfg.enable_game_reports,
             validate_caches=cfg.validate_caches,
             scripted_rolls_path=cfg.scripted_rolls_path,
+            forced_withdrawal=cfg.forced_withdrawal,
         )
         self._java.start()
 

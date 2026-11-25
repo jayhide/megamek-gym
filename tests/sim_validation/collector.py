@@ -94,6 +94,7 @@ def collect_game_trace(
     initial_state: dict | None = None,
     scripted_rolls_path: str = "",
     rng_seed: int = -1,
+    forced_withdrawal: bool = False,
 ) -> GameTrace:
     """Play a Java game and return all raw observations.
 
@@ -114,6 +115,8 @@ def collect_game_trace(
             "internal" fields. Entity IDs are resolved from the first observation.
         scripted_rolls_path: Path to JSON file with predetermined rolls for
             deterministic RNG. Empty string (default) uses normal RNG.
+        forced_withdrawal: Princess follows MegaMek's Forced Withdrawal rule
+            (harness default off, as the sim; upstream Princess default on).
 
     Returns:
         GameTrace with all step observations.
@@ -140,6 +143,7 @@ def collect_game_trace(
         action_space_type="flat",
         scripted_rolls_path=scripted_rolls_path,
         rng_seed=rng_seed,
+        forced_withdrawal=forced_withdrawal,
     )
 
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)

@@ -495,6 +495,7 @@ class JavaLane:
             opponent_type="rl" if c["arm"] == "dual" else "princess",
             auto_wake_pilot=True, force_gc=True,
             rl_fixed_coords=tuple(c["rl_start"]), opponent_fixed_coords=tuple(c["opp_start"]),
+            forced_withdrawal=bool(c.get("java_forced_withdrawal", False)),
         )
         self.java.start()
         deadline = time.time() + 90
@@ -930,6 +931,7 @@ def build_cells(args) -> list[dict]:
                 "standoff": args.standoff,
                 "sim_order": args.sim_order, "sim_leg_end": args.sim_leg_end,
                 "java_fresh_jvm": bool(args.java_fresh_jvm),
+                "java_forced_withdrawal": bool(args.java_forced_withdrawal),
             })
     return cells
 
@@ -1085,6 +1087,10 @@ def main(argv=None) -> int:
                         "(one Princess object played every game of a reused JVM and carried her memory of "
                         "crippled enemies across; docs/experiments/2026-11-25-princess-reused-jvm.md). Kept as "
                         "the reference arm for checking the persistent reset")
+    r.add_argument("--java-forced-withdrawal", action="store_true",
+                   help="Java's Princess follows the Forced Withdrawal rule (upstream default). Off by default "
+                        "in the harness since 2026-11-25, as in the sim; Java records collected before that "
+                        "(reading-clean / reading-cold) had it on")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")
     p.add_argument("out")

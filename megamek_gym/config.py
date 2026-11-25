@@ -66,6 +66,11 @@ class MegaMekConfig:
     validate_caches: bool = False
     scripted_rolls_path: str = ""
     rng_seed: int = -1
+    # Java backend only: the Princess opponent follows MegaMek's Forced Withdrawal rule
+    # (a crippled unit holds fire, walks off the board and concedes; she also holds fire
+    # against a crippled enemy until it attacks her). Upstream default is on; off here
+    # because the sim's Princess never withdraws (docs/sim-status.md "Forced withdrawal").
+    forced_withdrawal: bool = False
     # Training hyperparameters (used by train_ppo.py)
     exp_name: str = "megamek-ppo"
     seed: int | None = None

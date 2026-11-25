@@ -638,8 +638,23 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # 35. princess_dry_bin_trace — single-bot vs the real Princess, whose AC/10 bin
     # is emptied at the start. The RL unit stands still and does not fire, so there
     # are no combat rolls: what Princess does with a dry bin is the whole game.
+    # Forced withdrawal is switched ON here (upstream Princess's default; the harness
+    # default is off since 2026-11-25): this fixture pins the real withdrawal.
     tasks["princess_dry_bin_trace"] = lambda: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 35,
+        max_rounds=12, rl_unit=URBIE, opponent_unit=URBIE,
+        rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
+        firing_strategy="none",
+        initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
+        rng_seed=rng_seed,
+        forced_withdrawal=True,
+    )
+
+    # 36. princess_dry_bin_fights_trace — the same game under the harness default
+    # (forced withdrawal off): the crippled Princess closes and attacks, as the
+    # sim's does.
+    tasks["princess_dry_bin_fights_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 36,
         max_rounds=12, rl_unit=URBIE, opponent_unit=URBIE,
         rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
         firing_strategy="none",
@@ -1261,6 +1276,11 @@ def urbie_arc_trace(_all_traces):
 @pytest.fixture(scope="session")
 def princess_dry_bin_trace(_all_traces):
     return _get_trace(_all_traces, "princess_dry_bin_trace")
+
+
+@pytest.fixture(scope="session")
+def princess_dry_bin_fights_trace(_all_traces):
+    return _get_trace(_all_traces, "princess_dry_bin_fights_trace")
 
 
 @pytest.fixture(scope="session")

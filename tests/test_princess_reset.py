@@ -16,6 +16,12 @@ never attacking: a new Princess shoots it from the first round; the one that rem
 game 1 never fired a weapon at it (checked against megamek `adf8f69edb`: 0 hits in
 5 rounds at range 1).
 
+Both games run with forced withdrawal switched ON (``forced_withdrawal=True``): the
+honor rule and its memory exist only under that switch (``Princess.checkForBrokenEnemies``
+returns at once without it), and the harness default has been off since 2026-11-25.
+``TestHonorOffByDefault`` pins the other side: under the default she shoots a crippled
+unit that never attacked her.
+
 Usage:
     poetry run pytest -m integration --megamek-dir ../megamek -k princess_reset -v
 """
@@ -75,7 +81,12 @@ def two_games(megamek_dir, base_port):
         megamek_dir=str(megamek_dir), rl_unit=TBT, opponent_unit=TBT, board=WOODLAND, port=port,
         timeout_minutes=5, max_rotating_round_saves=0, firing_strategy="none",
         max_game_rounds=ROUNDS + 4, rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 9),
+        forced_withdrawal=True,
     )
+    return _run_games(java, port, [True, False])
+
+
+def _run_games(java, port, cripple_flags):
     java.start()
     sock = None
     try:
@@ -89,10 +100,14 @@ def two_games(megamek_dir, base_port):
             raise ConnectionError(f"Could not connect to Java bridge on port {port}")
         sock.settimeout(60)
         reader = sock.makefile("r", encoding="utf-8")
-        first = _play(sock, reader, cripple_rl=True, rounds=ROUNDS)
-        sock.sendall(b'{"type": "reset"}\n')
-        second = _play(sock, reader, cripple_rl=False, rounds=ROUNDS)
-        return {"first": first, "second": second}
+        games = []
+        for k, cripple in enumerate(cripple_flags):
+            if k:
+                sock.sendall(b'{"type": "reset"}\n')
+            games.append(_play(sock, reader, cripple_rl=cripple, rounds=ROUNDS))
+        if len(games) == 2:
+            return {"first": games[0], "second": games[1]}
+        return games
     finally:
         if sock is not None:
             try:
@@ -100,6 +115,23 @@ def two_games(megamek_dir, base_port):
             except OSError:
                 pass
         java.stop()
+
+
+@pytest.fixture(scope="module")
+def default_game(megamek_dir, base_port):
+    """One game under the harness default (forced withdrawal off) against a crippled
+    RL unit that never attacks."""
+    if not megamek_dir:
+        pytest.skip("--megamek-dir not provided")
+    from megamek_gym.java_process import JavaProcess
+
+    port = base_port + 61
+    java = JavaProcess(
+        megamek_dir=str(megamek_dir), rl_unit=TBT, opponent_unit=TBT, board=WOODLAND, port=port,
+        timeout_minutes=5, max_rotating_round_saves=0, firing_strategy="none",
+        max_game_rounds=ROUNDS + 4, rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 9),
+    )
+    return _run_games(java, port, [True])[0]
 
 
 @pytest.mark.integration
@@ -125,3 +157,16 @@ class TestPrincessAfterReset:
         assert g["weapon_hits"] > 0, (
             f"no weapon hit by Princess in {g['rounds']} rounds next to a pristine enemy "
             "that stands still after a reset: she is carrying the previous game's memory")
+
+
+@pytest.mark.integration
+class TestHonorOffByDefault:
+    def test_princess_shoots_a_crippled_unit(self, default_game):
+        """With forced withdrawal off (the harness default) there is no honor rule: the
+        crippled, passive Trebuchet that the upstream Princess spares
+        (``test_first_game_princess_spares_the_crippled_unit``) is shot from the start."""
+        g = default_game
+        assert g["crippled_at_start"], "all weapons destroyed should cripple the Trebuchet"
+        assert g["weapon_hits"] > 0, (
+            f"Princess held her weapon fire for {g['rounds']} rounds against a crippled enemy "
+            "with forced withdrawal off")

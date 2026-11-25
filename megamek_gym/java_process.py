@@ -74,6 +74,7 @@ class JavaProcess:
         validate_caches: bool = False,
         scripted_rolls_path: str = "",
         rng_seed: int = -1,
+        forced_withdrawal: bool = False,
     ):
         self.megamek_dir = Path(megamek_dir).resolve()
         self.rl_unit = rl_unit
@@ -100,6 +101,9 @@ class JavaProcess:
         self.validate_caches = validate_caches
         self.scripted_rolls_path = scripted_rolls_path
         self.rng_seed = rng_seed
+        # Princess opponent follows MegaMek's Forced Withdrawal rule (upstream default
+        # on). Off here by default: the sim's Princess never withdraws.
+        self.forced_withdrawal = forced_withdrawal
         self._process: subprocess.Popen | None = None
         self._stderr_file = None
 
@@ -213,6 +217,7 @@ class JavaProcess:
             str(self.validate_caches).lower(),
             self.scripted_rolls_path,
             str(self.rng_seed),
+            str(self.forced_withdrawal).lower(),
         ]
         cmd = [
             "java",

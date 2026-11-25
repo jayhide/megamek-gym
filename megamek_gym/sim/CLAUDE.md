@@ -371,7 +371,7 @@ for step in trace.steps:
 
 **`weapon_attacks` records hits only.** The `WeaponHandler` hook sits after the early return taken on an ordinary miss, so a missed shot leaves no record (the `roll >= tn ⇔ hit` check is vacuous for misses). To count shots, use the ammo bins (`units[].ammo[].shots_remaining` deltas, as `tests/sim_validation/test_ammo.py` does).
 
-**Ammo bins and crippled status**: `inject_state` accepts `"ammo": [shots per bin]` (also for a Princess-owned unit, through a server-side hook; every other injected field is dropped for a unit the RL client does not own), and each unit carries `crippled` (`Entity.isCrippled()`). Fixtures: `ammo_empty_trace`, `ammo_conserve_trace`, `urbie_arc_trace` (dual-bot duels holding position via `make_hold_action`, `firing_strategy="princess"`), `princess_dry_bin_trace` (real Princess with a dry AC/10: she withdraws, which the sim does not model).
+**Ammo bins and crippled status**: `inject_state` accepts `"ammo": [shots per bin]` (also for a Princess-owned unit, through a server-side hook; every other injected field is dropped for a unit the RL client does not own), and each unit carries `crippled` (`Entity.isCrippled()`). Fixtures: `ammo_empty_trace`, `ammo_conserve_trace`, `urbie_arc_trace` (dual-bot duels holding position via `make_hold_action`, `firing_strategy="princess"`), `princess_dry_bin_trace` (real Princess with a dry AC/10 and `forced_withdrawal=True`: she withdraws, which the sim does not model) and `princess_dry_bin_fights_trace` (the same game under the harness default, forced withdrawal off: she closes and attacks, as the sim's does).
 
 **Seeds**: `--rng-seed` reproduces dual-bot traces exactly; single-bot traces (real Princess) differ run to run even at a fixed seed.
 

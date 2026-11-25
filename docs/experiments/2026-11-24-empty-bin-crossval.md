@@ -218,3 +218,45 @@ around it were not.**
 4. Not proposed as experiments, reported to the director as codebase work: record misses in the
    roll log; make `inject_state` reach Princess-owned units (generalise the server-side hook) and
    fix `melee_trace`; the reply / expected-damage observation features still count dry weapons.
+
+## Addendum 2026-11-25: forced withdrawal switched off in the Java harness (user decision)
+
+Decision: forced withdrawal stays out of the sim for the time being, and Java comparisons run
+with it off. Implemented as `RLGameRunner` arg 26 `forcedWithdrawal` (default `false`; Princess
+plays a copy of `DEFAULT_BEHAVIOR` with `setForcedWithdrawal(false)`), carried through
+`JavaProcess`, `MegaMekConfig.forced_withdrawal`, `collect_game_trace` and
+`outcome_parity.py --java-forced-withdrawal`.
+
+What the switch changes in Princess (source reading, megamek `98da86c89a` + the runner commit):
+
+| Behaviour | Where | With the switch off |
+|---|---|---|
+| A crippled unit holds its weapon fire and physical attacks unless attacked | `Princess.java:1012`, `2244` | fires and kicks |
+| A crippled unit walks to the retreat edge and leaves the board | `UnitBehavior.calculateUnitBehavior`, `wantsToFallBack`, `isFallingBack`, `mustFleeBoard`, `getHomeEdge` | stays and fights |
+| Honor: a crippled enemy is "broken" and is not shot at or positioned against until it attacks | `checkForBrokenEnemies`, `updateEntityState` → `HonorUtil.checkEnemyBroken` (adds only when the flag is set); read in `FireControl.java:2727`, `BasicPathRanker.java:879`, `PhysicalCalculator` | the set stays empty: no honor |
+| Dishonored-enemy and attacked-while-fleeing memory | `checkForDishonoredEnemies`, `refreshCrippledUnits` (both return at once) | never set |
+| A crippled unit is not redeployed; automatic morale break | `calculateDeployment`, `MoraleUtil.calcDamageMod` | not applicable in a 1v1 game (the morale set has no reader) |
+
+So the honor rule the reused-JVM entry met (all weapon fire held against a crippled enemy until
+it attacks) is **tied to forced withdrawal, not independent of it**. One thing is independent
+of the switch: `PathEnumerator` (long-range paths, used when no enemy is within reach of a
+normal move) leaves crippled enemies out of its destinations.
+
+Measured (Java, UrbanMech mirror, Princess's AC/10 bin emptied, RL unit passive at 6 hexes;
+`princess_dry_bin_trace` / `princess_dry_bin_fights_trace`):
+
+| forced withdrawal | Princess's distance per round | RL hit points | end |
+|---|---|---|---|
+| on (1 game) | 4, 6, 8, 8 | 147 throughout | WIN in round 5 (she left) |
+| off (3 games) | 4, 4, 1, 1, 1, 1 / 4, 1, 1, … / 6, 4, 1 | 147 → 111 / 102 / 135 | LOSS in rounds 6 / 9 / 3 (the Java env's own prone-with-a-leg-gone end) |
+
+And against a Trebuchet with every weapon destroyed that never attacks, adjacent, 4 rounds
+(`tests/test_princess_reset.py`): 0 weapon hits with the switch on, > 0 with it off.
+
+Tests: `test_val_ammo.py::TestPrincessDryBin` (three tests), `test_princess_reset.py`
+(`TestHonorOffByDefault`), and the strict xfail `TestForcedWithdrawalGap` is replaced by
+`test_ammo_rules.py::TestCrippledPrincessFightsOn` (the sim's crippled Princess closes; passes).
+
+Not re-collected here: every Java record with Princess taken before this commit had forced
+withdrawal on (outcome-parity `reading-clean` / `reading-cold` Princess cells); the both-sides-
+scripted cells have no Princess and are the same configuration as before.

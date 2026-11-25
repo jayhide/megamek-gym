@@ -263,19 +263,20 @@ class TestEmptyBinCritSlot:
         assert u.ammo_slot_hit == [True] and not u.destroyed
 
 
-class TestForcedWithdrawalGap:
-    """Known divergence, NOT implemented in the sim (docs/sim-status.md "Forced withdrawal").
+class TestCrippledPrincessFightsOn:
+    """Forced withdrawal is not in the sim, and since 2026-11-25 it is off in the Java
+    harness too (``RLGameRunner`` arg ``forcedWithdrawal``, default false; user
+    decision, docs/sim-status.md "Forced withdrawal").
 
-    Java's Princess runs with forced withdrawal on: a crippled unit (here: an
-    UrbanMech whose AC/10 bin is dry) stops attacking and walks off the board, and
-    the game is a WIN for the other side — tests/test_val_ammo.py
-    ``TestPrincessDryBin.test_java_princess_withdraws`` pins that on a Java game with
-    the same start hexes. The sim's Princess keeps fighting with the Small Laser.
+    A crippled Princess (here: an UrbanMech whose AC/10 bin is dry) keeps closing and
+    fights with the Small Laser and her kicks. tests/test_val_ammo.py
+    ``TestPrincessDryBin.test_java_princess_fights_on_by_default`` pins the same on a
+    Java game with the same start hexes; ``test_java_princess_withdraws`` pins
+    upstream's withdrawal with the switch on. Until 2026-11-25 this was a strict
+    xfail asserting the withdrawal the sim does not have.
     """
 
-    @pytest.mark.xfail(strict=True, reason="sim Princess has no forced withdrawal "
-                                           "(docs/sim-status.md); Java's retreats and leaves")
-    def test_sim_princess_withdraws_with_a_dry_bin(self):
+    def test_sim_princess_closes_with_a_dry_bin(self):
         game = Game(rl_unit_name=URBIE, opponent_unit_names=URBIE,
                     rl_start=(8, 6), opp_starts=(8, 12), max_rounds=12,
                     rng=random.Random(7))
@@ -293,4 +294,4 @@ class TestForcedWithdrawalGap:
                     and m.get("mp_used", 0) == 0]
             game.step(stay[0] if stay else 0)
         end = hex_distance(game.rl_unit.x, game.rl_unit.y, opp.x, opp.y)
-        assert end > start, f"sim Princess closed from {start} to {end} hexes with a dry bin"
+        assert end < start, f"sim Princess went from {start} to {end} hexes with a dry bin"

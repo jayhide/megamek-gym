@@ -130,7 +130,9 @@ class TestUrbanMechArcs:
 
 @pytest.mark.validation
 class TestPrincessDryBin:
-    """The real Princess with an empty AC/10 bin (forced withdrawal)."""
+    """The real Princess with an empty AC/10 bin: with forced withdrawal switched on
+    (upstream's default, ``forced_withdrawal=True``) and under the harness default
+    (off since 2026-11-25, as the sim plays)."""
 
     def test_crippled_status_matches_java(self, princess_dry_bin_trace):
         from tests.sim_validation.test_ammo import validate_crippled_trace
@@ -140,11 +142,10 @@ class TestPrincessDryBin:
         assert result.crippled_true >= 2
 
     def test_java_princess_withdraws(self, princess_dry_bin_trace):
-        """Java ground truth the sim does NOT reproduce (docs/sim-status.md, "Forced
-        withdrawal"): Princess's UrbanMech is crippled once its AC/10 is dry, she
-        stops closing, walks off the board without attacking, and the game ends as a
-        WIN for the other side. ``test_ammo_rules.py`` carries the matching strict
-        xfail for the sim's Princess.
+        """Upstream Princess (forced withdrawal ON; not the harness default, and not
+        modelled in the sim: docs/sim-status.md, "Forced withdrawal"): her UrbanMech is
+        crippled once its AC/10 is dry, she stops closing, walks off the board without
+        attacking, and the game ends as a WIN for the other side.
         """
         from megamek_gym.reward import hex_distance
         trace = princess_dry_bin_trace
@@ -172,6 +173,36 @@ class TestPrincessDryBin:
         assert len(set(rl_hp)) == 1, f"Princess attacked while withdrawing: {rl_hp}"
         assert final.get("terminated") and not final.get("truncated")
         assert final.get("game_outcome") == "WIN"
+
+    def test_java_princess_fights_on_by_default(self, princess_dry_bin_fights_trace):
+        """The harness default (forced withdrawal off in ``RLGameRunner``): the same
+        crippled UrbanMech closes on the RL unit and attacks it, as the sim's Princess
+        does (``test_ammo_rules.py::TestCrippledPrincessFightsOn``). The switch also
+        carries her honor rule; ``tests/test_princess_reset.py`` covers that side.
+        """
+        from megamek_gym.reward import hex_distance
+        trace = princess_dry_bin_fights_trace
+        rl_owner = trace.rl_owner_id
+        dists, rl_hp = [], []
+        for step in trace.steps:
+            units = {u["owner"]: u for u in step.raw_obs.get("units", [])}
+            rl = units.get(rl_owner)
+            opp = next((u for o, u in units.items() if o != rl_owner), None)
+            if rl is not None:
+                rl_hp.append(sum(a.get("armor", 0) + a.get("internal", 0) + a.get("rear_armor", 0)
+                                 for a in rl["armor"]))
+            if rl is None or opp is None:
+                continue
+            assert opp["crippled"], f"step {step.step_idx}: dry bin but not crippled"
+            dists.append(hex_distance(rl["x"], rl["y"], opp["x"], opp["y"]))
+        final = trace.steps[-1].raw_obs
+        print(f"\nPrincess distance to the RL unit while crippled: {dists}; RL hit points: {rl_hp}; "
+              f"rounds played: {final.get('round')}; outcome: {final.get('game_outcome')}")
+        assert len(dists) >= 2
+        assert all(b <= a for a, b in zip(dists, dists[1:])), f"Princess backed off: {dists}"
+        assert dists[-1] < dists[0], f"Princess did not close: {dists}"
+        assert rl_hp[-1] < rl_hp[0], f"Princess did not attack: {rl_hp}"
+        assert final.get("game_outcome") != "WIN", "a crippled Princess left the board"
 
 
 @pytest.mark.validation
