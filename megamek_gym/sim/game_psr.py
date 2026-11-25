@@ -89,6 +89,7 @@ class PsrMixin:
         the surface damage plus round(t / 10) x (depth + 1) // 2 for the water
         (Java applies the two parts in turn; here they are one total).
         """
+        unit.fell = True  # Java Entity.setFallen(true), cleared at the next round
         offset = self.rng.randint(0, 5)
         unit.facing = (unit.facing + offset) % 6
         side = ("front", "right", "right", "rear", "left", "left")[offset]

@@ -818,6 +818,18 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
                                     {"owner": 1, "prone": True, "x": 2, "y": 4}]},
     )
 
+    # 58-65. fire_plan_* — Princess's fire control, phase by phase (see
+    # tests/sim_validation/fire_plan.py): seeded random walks at 1-9 hexes with
+    # line of sight, both units held at a heat level by re-injection every round.
+    # Seeds are pinned unless --rng-seed is given, then derived from it.
+    from tests.sim_validation.fire_plan import FIRE_PLAN_FIXTURES, collect_fire_plan_trace
+    for k, (name, spec) in enumerate(FIRE_PLAN_FIXTURES.items()):
+        seed = spec["seed"] if rng_seed == -1 else rng_seed * 100 + k
+        tasks[name] = partial(
+            collect_fire_plan_trace, megamek_dir, base_port + 58 + k,
+            spec["rl"], spec["opp"], seed, spec["facing"], spec["heat"],
+            spec["damage"], spec.get("rounds", 8))
+
     return tasks
 
 
@@ -946,6 +958,8 @@ def _all_traces(request):
     needed = set()
     for item in request.session.items:
         needed.update(set(item.fixturenames) & tasks.keys())
+        if "fire_plan_traces" in item.fixturenames:
+            needed.update(k for k in tasks if k.startswith("fire_plan_"))
     tasks = {k: v for k, v in tasks.items() if k in needed}
 
     if not tasks:
@@ -1261,3 +1275,10 @@ def jenner_fire_after_move_trace(_all_traces):
 @pytest.fixture(scope="session")
 def water_fall_trace(_all_traces):
     return _get_trace(_all_traces, "water_fall_trace")
+
+
+@pytest.fixture(scope="session")
+def fire_plan_traces(_all_traces):
+    """name -> trace for every fire-plan fixture (tests/sim_validation/fire_plan.py)."""
+    from tests.sim_validation.fire_plan import FIRE_PLAN_FIXTURES
+    return {name: _get_trace(_all_traces, name) for name in FIRE_PLAN_FIXTURES}

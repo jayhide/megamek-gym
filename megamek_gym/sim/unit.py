@@ -131,14 +131,30 @@ class UnitTemplate(NamedTuple):
     # Design quirks are listed in `quirks` for reference, but they are inert: the
     # Java game the sim reproduces (RLGameRunner) leaves the StratOps quirks option
     # off, so `Entity.hasQuirk()` is false for every quirk.
-    # Max torso twist in hex-sides (1=standard). The sim has no arm flipping
-    # (Java Entity.canFlipArms: neither arm has a lower-arm or hand actuator); for a
-    # unit whose weapons are all arm-mounted, 2 gives the same all-round coverage
-    # as Java's flip + ±1 twist, and that is the only use of 2 (UrbanMech).
+    # Max torso twist in hex-sides. 1 for every unit: the extended-twist quirk is
+    # inert (quirks option off). Until 2026-11-25 the UrbanMech had 2 as a
+    # stand-in for arm flipping, which is now modeled (`can_flip_arms`).
     max_torso_twist: int = 1
     # +1 attacker to-hit TN. Not a MegaMek rule at all: Java's low_profile quirk
     # turns near-miss hits into glancing blows and adds no to-hit modifier.
     low_profile: bool = False
+    # Weapon indices in the order of Java's Entity.getWeaponList(), where it
+    # differs from the order of `weapons` (empty: same order). Princess's fire
+    # control walks the weapons in that order and keeps the first of two equally
+    # good plans, so the order decides which of two identical lasers fires.
+    # Cross-validated against the bridge's firing_report (test_val_fire_plan.py).
+    fire_order: tuple[int, ...] = ()
+
+    @property
+    def weapon_fire_order(self) -> tuple[int, ...]:
+        return self.fire_order or tuple(range(len(self.weapons)))
+
+    @property
+    def can_flip_arms(self) -> bool:
+        """Neither arm has a lower-arm or hand actuator (Java
+        MekWithArms.canFlipArms, which also requires the unit not to be prone):
+        the Jenner, the Locust and the UrbanMech."""
+        return not any(self.has_lower_arm) and not any(self.has_hand)
 
 
 # Trebuchet TBT-5S template
@@ -165,6 +181,7 @@ TBT_5S = UnitTemplate(
         Location.RL: (15, 0, 12),
         Location.LL: (15, 0, 12),
     },
+    fire_order=(3, 2, 0, 1, 4),
     weapons=[
         WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
         WeaponData("Medium Laser", Location.RA, 5, 3, 0, 3, 6, 9, False, 0),
@@ -264,6 +281,7 @@ HBK_4G = UnitTemplate(
         Location.RL: (20, 0, 12),
         Location.LL: (20, 0, 12),
     },
+    fire_order=(1, 2, 0, 3),
     weapons=[
         WeaponData("AC/20", Location.RT, 20, 7, 0, 3, 6, 9, False, 0, slots=10),
         WeaponData("Medium Laser", Location.LA, 5, 3, 0, 3, 6, 9, False, 0),
@@ -303,6 +321,7 @@ LCT_1V = UnitTemplate(
         Location.RL: (8, 0, 4),
         Location.LL: (8, 0, 4),
     },
+    fire_order=(1, 2, 0),
     weapons=[
         WeaponData("Medium Laser", Location.CT, 5, 3, 0, 3, 6, 9, False, 0),
         WeaponData("Machine Gun", Location.LA, 2, 0, 0, 1, 2, 3, False, 0),
@@ -360,8 +379,9 @@ JR7_D = UnitTemplate(
 # 30-ton IS light mech, extremely slow urban garrison ambusher
 # Listed quirks: ext_twist, low_profile, no_arms. Inert (quirks option off in the
 # Java game): until 2026-11-24 the sim gave it +1 to be hit for low_profile, which
-# Java never applies. max_torso_twist=2 stays, as the stand-in for arm flipping
-# (both weapons are arm-mounted and neither arm has a lower-arm / hand actuator).
+# Java never applies. Both weapons are arm-mounted and neither arm has a lower-arm
+# / hand actuator: it covers its rear by flipping the arms (`can_flip_arms`), and
+# twists one hex-side like every other mek.
 UM_R60 = UnitTemplate(
     name="UrbanMech UM-R60",
     chassis="UrbanMech",
@@ -385,6 +405,7 @@ UM_R60 = UnitTemplate(
         Location.RL: (12, 0, 7),
         Location.LL: (12, 0, 7),
     },
+    fire_order=(1, 0),
     weapons=[
         WeaponData("AC/10", Location.RA, 10, 3, 0, 5, 10, 15, False, 0, slots=7),
         WeaponData("Small Laser", Location.LA, 3, 1, 0, 1, 2, 3, False, 0),
@@ -400,7 +421,6 @@ UM_R60 = UnitTemplate(
                      Location.RL: 2, Location.LL: 2},
     jump_jet_locations={Location.CT: 2},
     quirks=("ext_twist", "low_profile", "no_arms"),
-    max_torso_twist=2,
 )
 
 UNIT_TEMPLATES = {
@@ -438,13 +458,16 @@ SUPPORTED_QUIRKS: frozenset[str] = frozenset(
 # Cluster hit table (2d6 roll → hits for given rack size)
 # Index 0 = roll of 2, index 10 = roll of 12
 # Only SRM-6 (rack size 6) needed for TBT-5S
+# Java Compute.clusterHitsTable (rack size -> hits for rolls 2..12), transposed.
+# Until 2026-11-25 the 4-rack column had 1 at roll 3 and 2 at roll 7 (Java: 2 and
+# 3) and the 2-rack column 2 at rolls 6 and 7 (Java: 1).
 CLUSTER_HITS = {
     2: {2: 1, 4: 1, 5: 1, 6: 2, 10: 3, 15: 5, 20: 6},
-    3: {2: 1, 4: 1, 5: 2, 6: 2, 10: 3, 15: 5, 20: 6},
+    3: {2: 1, 4: 2, 5: 2, 6: 2, 10: 3, 15: 5, 20: 6},
     4: {2: 1, 4: 2, 5: 2, 6: 3, 10: 4, 15: 6, 20: 9},
     5: {2: 1, 4: 2, 5: 3, 6: 3, 10: 6, 15: 9, 20: 12},
-    6: {2: 2, 4: 2, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
-    7: {2: 2, 4: 2, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
+    6: {2: 1, 4: 2, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
+    7: {2: 1, 4: 3, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
     8: {2: 2, 4: 3, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
     9: {2: 2, 4: 3, 5: 4, 6: 5, 10: 8, 15: 12, 20: 16},
     10: {2: 2, 4: 3, 5: 4, 6: 5, 10: 8, 15: 12, 20: 16},
@@ -597,6 +620,9 @@ class Unit:
     # Stand-up attempts this turn: 1 heat each (Java MovePathHandler:
     # heatBuildup += 1 whenever a get-up roll is required, pass or fail).
     standup_attempts: int = 0
+    # Fell at any point this round, standing again or not (Java Entity.hasFallen,
+    # cleared by newRound). Princess does not torso-twist a mek that has.
+    fell: bool = False
 
     # Engine/gyro critical tracking
     engine_hits: int = 0
@@ -674,6 +700,7 @@ class Unit:
         self.movement_type = "none"
         self.mp_used = 0
         self.standup_attempts = 0
+        self.fell = False
         self.engine_hits = 0
         self.gyro_hits = 0
         self.hip_hits = [False, False]
@@ -798,18 +825,9 @@ class Unit:
 
     @property
     def gunnery_modifier(self) -> int:
-        """Heat-based gunnery penalty (Total Warfare p.153)."""
-        if self.heat >= 25:
-            return 5
-        elif self.heat >= 21:
-            return 4
-        elif self.heat >= 17:
-            return 3
-        elif self.heat >= 13:
-            return 2
-        elif self.heat >= 8:
-            return 1
-        return 0
+        """Heat-based gunnery penalty (Java Entity.getHeatFiringModifier): +1 at
+        heat 8, 13, 17 and 24; nothing beyond +4 without the TacOps heat option."""
+        return sum(self.heat >= h for h in (8, 13, 17, 24))
 
     def arm_actuator_modifier(self, loc: Location) -> int:
         """To-hit modifier from arm actuator damage for weapons in the given location."""
@@ -838,6 +856,7 @@ class Unit:
         self.movement_type = "none"
         self.mp_used = 0
         self.standup_attempts = 0
+        self.fell = False
         self.damage_this_phase = 0
         self.pending_psrs = []
 

@@ -295,6 +295,7 @@ def collect_dual_game_trace(
     rng_seed: int = -1,
     on_observation: Callable[[socket.socket, BufferedReader, dict, int], None] | None = None,
     action_fn: Callable[[dict, int, list], int] | None = None,
+    state_fn: Callable[[dict, int], dict | None] | None = None,
 ) -> DualGameTrace:
     """Play a dual-bot Java game with scripted waypoint movement.
 
@@ -324,6 +325,11 @@ def collect_dual_game_trace(
         action_fn: Optional callable(obs, owner, legal_moves) -> move index that
             replaces the waypoint controllers for both units (e.g.
             ``hold_and_face_enemy`` for a stationary firing duel).
+        state_fn: Optional callable(obs, owner) -> state fields (no "owner" key) or
+            None, called on every movement observation after the first injection:
+            the fields are injected into the active unit before it moves (e.g. to
+            hold a unit at a heat level round after round), and the recorded
+            observation is the one Java sends back after the injection.
     """
     prefer_run = movement_mode == "run"
     prefer_jump = movement_mode == "jump"
@@ -432,6 +438,12 @@ def collect_dual_game_trace(
 
             active_id = obs.get("active_entity_id", -1)
             owner = _find_entity_owner(obs, active_id)
+            if state_fn is not None and owner >= 0:
+                fields = state_fn(obs, owner)
+                if fields:
+                    obs = _send_inject_state(
+                        sock, reader, obs, {"entities": [dict(fields, owner=owner)]})
+                    just_injected = True
             legal_moves = obs.get("legal_moves", [])
 
             # Record entity owners

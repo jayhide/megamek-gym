@@ -50,14 +50,17 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     # weapon list can hold entries the sim template keeps elsewhere (the Preta's
     # Anti-Missile System sits between its two PPCs), which shifts the indices.
     java_weapons = java_unit_dict.get("weapons", [])
-    java_by_name: dict[str, list[dict]] = {}
+    # ... and by location: two weapons of one name in different locations can be
+    # listed in a different order (Trebuchet: Java LA laser first, sim RA first).
+    java_by_name: dict[tuple, list[dict]] = {}
     for jw in java_weapons:
-        java_by_name.setdefault(jw.get("name"), []).append(jw)
-    seen: dict[str, int] = {}
+        java_by_name.setdefault((jw.get("name"), jw.get("location")), []).append(jw)
+    seen: dict[tuple, int] = {}
     for i, w in enumerate(tmpl.weapons):
-        k = seen.get(w.name, 0)
-        seen[w.name] = k + 1
-        same_name = java_by_name.get(w.name, [])
+        key = (w.name, int(w.location))
+        k = seen.get(key, 0)
+        seen[key] = k + 1
+        same_name = java_by_name.get(key, [])
         if k < len(same_name):
             unit.weapon_destroyed[i] = same_name[k].get("destroyed", False)
         elif i < len(java_weapons):
@@ -92,8 +95,11 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     java_ammo = java_unit_dict.get("ammo", [])
     for i, ja in enumerate(java_ammo):
         if i < len(unit.ammo_remaining):
-            unit.ammo_remaining[i] = ja.get("shots_remaining", 0)
             unit.ammo_slot_hit[i] = ja.get("destroyed", False)
+            # A destroyed bin (crit, or its location gone) feeds nothing, whatever
+            # count Java still shows for it.
+            unit.ammo_remaining[i] = (0 if unit.ammo_slot_hit[i]
+                                      else ja.get("shots_remaining", 0))
 
     # Override walk MP from Java's reported value (accounts for heat/damage
     # effects that the sim may not model identically)

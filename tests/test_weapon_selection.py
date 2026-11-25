@@ -1,7 +1,7 @@
 """Deterministic unit tests for select_weapons_under_heat().
 
-Tests the Princess AI's heat-constrained weapon selection logic:
-greedy selection by damage/heat efficiency with overheat disutility.
+Hand-built cases for the weapon set of ``firing.best_firing_plan`` (the port of
+Java's fire control; the comparison with Java is tests/test_val_fire_plan.py).
 """
 
 import pytest
@@ -57,19 +57,21 @@ class TestSelectWeaponsUnderHeat:
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
         assert set(result) == {0, 1, 2, 3, 4}
 
-    def test_hot_one_ml(self, los_table):
-        """Heat=10, walk: tolerance=4. Only 1 ML (3 heat) fits.
-
-        2nd ML would be 6 > 4, overheat=2, damage=5 < 5.0*2=10 → rejected.
+    def test_hot_srm_alone(self, los_table):
+        """Heat=10, walk: tolerance=5. The full plan (15 heat) is 10 over, which
+        costs more than it is worth, so the arms-flipped plan (the SRM alone,
+        arms pointing away) is the base of the heat-limited plan, as in Java
+        (FireControl.getBestFiringPlan): the Jenner fires its SRM 4 and no laser.
+        Until 2026-11-25 the sim fired one laser here.
         """
+        from megamek_gym.sim.firing import best_firing_plan
         attacker = _make_jenner()
         attacker.heat = 10
         target = _make_target()
 
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
-        assert len(result) == 1
-        # Must be one of the MLs (indices 0-3), not the SRM
-        assert result[0] in {0, 1, 2, 3}
+        assert result == [4]
+        assert best_firing_plan(attacker, target, BOARD, los_table).flip_arms
 
     def test_very_hot_nothing(self, los_table):
         """Heat=15, walk: tolerance=-1. No weapon fits.

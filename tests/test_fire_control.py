@@ -1,0 +1,225 @@
+"""Unit tests for the fire-control port (``firing.best_firing_plan``).
+
+The sim-vs-Java comparison is ``tests/test_val_fire_plan.py``; these pin the
+individual rules on hand-built states, without a JVM. Every expected plan below
+is one Java fired in a trace of 2026-11-25
+(docs/experiments/2026-11-25-fire-plan-parity.md).
+"""
+
+import pytest
+
+from megamek_gym.sim.board import BOARD
+from megamek_gym.sim.firing import (
+    best_firing_plan,
+    can_flip_arms,
+    compute_to_hit,
+    heat_tolerance,
+    java_hex_direction,
+    max_torso_twist,
+    resolve_firing,
+    to_hit_probability,
+)
+from megamek_gym.sim.los import LosTable
+from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit, cluster_hits
+
+JR7D, LCT, URBIE = "Jenner JR7-D", "Locust LCT-1V", "UrbanMech UM-R60"
+HBK, PRETA, TBT = "Hunchback HBK-4G", "Preta C-PRT-O Invictus", "Trebuchet TBT-5S"
+
+
+@pytest.fixture(scope="module")
+def los():
+    return LosTable(BOARD)
+
+
+def _unit(name, eid, x, y, facing, heat=0):
+    u = Unit(template=UNIT_TEMPLATES[name], entity_id=eid, owner=eid)
+    u.x, u.y, u.facing, u.heat = x, y, facing, heat
+    return u
+
+
+def _names(unit, plan):
+    return sorted((unit.template.weapons[wi].name, unit.template.weapons[wi].location.name)
+                  for wi in plan.weapons)
+
+
+class TestToHitRules:
+
+    def test_minimum_range_counts_from_the_minimum(self, los):
+        """Java: (min range - distance) + 1 at or inside the minimum range. The
+        Light PPC (minimum 3): +1 at 3 hexes, +3 adjacent (Java trace)."""
+        lppc = UNIT_TEMPLATES[PRETA].weapons[1]
+        assert lppc.name == "Light PPC" and lppc.min_range == 3
+        base = {}
+        for dist in (4, 3, 1):
+            a = _unit(PRETA, 1, 8, 8, 0)
+            t = _unit(PRETA, 2, 8, 8 - dist, 3)
+            base[dist] = compute_to_hit(a, t, lppc, BOARD, los)
+        terrain = {d: los.terrain_modifier(8, 8, 8, 8 - d) for d in base}
+        assert base[4] - terrain[4] == 4
+        assert base[3] - terrain[3] == 5
+        assert base[1] - terrain[1] == 7
+
+    @pytest.mark.parametrize("heat,mod", [(7, 0), (8, 1), (13, 2), (17, 3), (23, 3),
+                                          (24, 4), (29, 4)])
+    def test_heat_modifier(self, heat, mod):
+        """Java Entity.getHeatFiringModifier: +1 at 8, 13, 17 and 24."""
+        assert _unit(HBK, 1, 0, 0, 0, heat=heat).gunnery_modifier == mod
+
+    def test_cluster_table_matches_java(self):
+        """Java Compute.clusterHitsTable, racks 2-6, rolls 2..12."""
+        java = {2: [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
+                4: [1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4],
+                5: [1, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5],
+                6: [2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6]}
+        for rack, row in java.items():
+            assert [cluster_hits(r, rack) for r in range(2, 13)] == row, rack
+
+    def test_odds_are_javas_table(self):
+        assert [to_hit_probability(tn) for tn in (2, 7, 8, 11, 12, 13)] == pytest.approx(
+            [1.0, 0.583, 0.416, 0.083, 0.0278, 0.0], abs=1e-12)
+
+    def test_java_direction_between_two_hexsides(self):
+        """Two hexes away and one column over is exactly between two directions;
+        Java rounds (8,9)->(7,10) to 4 (debug log: the left-side table is used)."""
+        assert java_hex_direction(8, 9, 7, 10) == 4
+        assert java_hex_direction(7, 7, 7, 10) == 3
+        assert java_hex_direction(7, 10, 7, 7) == 0
+
+
+class TestArmFlip:
+
+    def test_which_units_can_flip(self):
+        flip = {n for n, t in UNIT_TEMPLATES.items() if t.can_flip_arms}
+        assert flip == {JR7D, LCT, URBIE}
+        prone = _unit(JR7D, 1, 8, 8, 0)
+        prone.prone = True
+        assert not can_flip_arms(prone)
+
+    def test_every_unit_twists_one_hexside(self):
+        assert {t.max_torso_twist for t in UNIT_TEMPLATES.values()} == {1}
+        assert max_torso_twist(_unit(URBIE, 1, 8, 8, 0)) == 1
+
+    def test_jenner_fires_its_arms_backwards(self, los):
+        """Enemy due south of a Jenner facing north: arms flipped, the four arm
+        lasers fire, the center-torso SRM cannot."""
+        a = _unit(JR7D, 1, 8, 5, 0)
+        t = _unit(TBT, 2, 8, 8, 0)
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert plan.flip_arms and plan.twist == 0
+        assert _names(a, plan) == [("Medium Laser", "LA")] * 2 + [("Medium Laser", "RA")] * 2
+
+    def test_trebuchet_cannot(self, los):
+        """Same geometry: a twist brings the right arm's arc onto the rear
+        hex-line (120 degrees, inclusive) and nothing else."""
+        a = _unit(TBT, 1, 8, 5, 0)
+        t = _unit(TBT, 2, 8, 8, 0)
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert not plan.flip_arms and plan.twist == 1
+        assert _names(a, plan) == [("Medium Laser", "RA")] * 2
+
+    def test_flipped_arms_use_the_rear_arc_only(self, los):
+        a = _unit(JR7D, 1, 8, 8, 0)
+        front, back = _unit(TBT, 2, 8, 5, 3), _unit(TBT, 3, 8, 11, 0)
+        laser = a.template.weapons[0]
+        assert compute_to_hit(a, front, laser, BOARD, los, twisted_facing=0,
+                              arms_flipped=True) is None
+        assert compute_to_hit(a, back, laser, BOARD, los, twisted_facing=0,
+                              arms_flipped=True) is not None
+        assert compute_to_hit(a, back, laser, BOARD, los, twisted_facing=0) is None
+        # what the unit could do (no committed twist): either way round
+        assert compute_to_hit(a, back, laser, BOARD, los) is not None
+        srm = a.template.weapons[4]
+        assert compute_to_hit(a, back, srm, BOARD, los) is None
+
+    def test_hot_jenner_with_poor_shots_fires_the_srm_alone(self, los):
+        """The mechanism behind the over-firing Jenner. Full plan: 15 heat, 7
+        over the tolerance, worth less than the 35 that costs when the shots are
+        poor (ran, medium range, moving target: 10+ to hit). The arms-flipped
+        plan (the arms point away, the SRM alone) then has the higher utility
+        and becomes the base of the heat-limited plan: the unit fires its SRM
+        with the arms flipped, where the sim used to fire two lasers."""
+        a = _unit(JR7D, 1, 8, 8, 0, heat=7)
+        a.movement_type = "run"
+        t = _unit(JR7D, 2, 8, 3, 3)
+        t.moved_hexes, t.movement_type = 5, "run"
+        assert heat_tolerance(a) == 8
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert _names(a, plan) == [("SRM 4", "CT")]
+        assert plan.flip_arms and plan.twist == 0 and plan.heat == 3
+
+    def test_hot_jenner_with_good_shots_fires_over_the_tolerance(self, los):
+        """Standing 3 hexes from a standing target the full plan is worth more
+        than the overheat penalty and all five weapons fire."""
+        a = _unit(JR7D, 1, 8, 8, 0, heat=7)
+        t = _unit(JR7D, 2, 8, 5, 3)
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert len(plan.weapons) >= 4 and not plan.flip_arms
+
+    def test_flipped_arms_cannot_punch(self, los):
+        import random
+        a = _unit(JR7D, 1, 8, 5, 0)
+        t = _unit(TBT, 2, 8, 8, 0)
+        plan = best_firing_plan(a, t, BOARD, los)
+        res = resolve_firing(a, t, BOARD, los, random.Random(1),
+                             weapon_indices=list(plan.weapons), twist=plan.twist,
+                             flip_arms=plan.flip_arms)
+        assert res["arms_fired"] == {0, 1} and res["flip_arms"]
+        assert len(res["hits"]) == 4
+
+
+class TestPlanUnderHeat:
+
+    def test_cold_unit_fires_everything(self, los):
+        a = _unit(HBK, 1, 8, 8, 0)
+        t = _unit(HBK, 2, 8, 6, 3)
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert len(plan.weapons) == 4 and plan.heat == 14 and plan.twist == 0
+
+    def test_hot_hunchback_keeps_the_ac20(self, los):
+        """Tolerance 4 (heat 14): the AC/20 alone is 3 over and still the best
+        plan; the lasers are not worth 5 a point."""
+        a = _unit(HBK, 1, 8, 8, 0, heat=14)
+        t = _unit(HBK, 2, 8, 6, 3)
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert heat_tolerance(a) == 4
+        assert _names(a, plan)[0] == ("AC/20", "RT")
+        assert plan.heat in (7, 8)
+
+    def test_firing_order_is_by_weapon_damage(self, los):
+        """FiringPlan.sortPlan: highest weapon damage first, stable."""
+        a = _unit(HBK, 1, 8, 8, 0)
+        t = _unit(HBK, 2, 8, 6, 3)
+        plan = best_firing_plan(a, t, BOARD, los)
+        names = [a.template.weapons[wi].name for wi in plan.weapons]
+        assert names == ["AC/20", "Medium Laser", "Medium Laser", "Small Laser"]
+        # Java lists the left-arm laser first
+        assert a.template.weapons[plan.weapons[1]].location == Location.LA
+
+    def test_twist_only_when_strictly_better(self, los):
+        """Enemy straight ahead: no twist. Enemy in the right-arm arc only: the
+        untwisted plan has one arm, a twist to the right brings everything."""
+        a = _unit(HBK, 1, 8, 8, 0)
+        assert best_firing_plan(a, _unit(HBK, 2, 8, 6, 3), BOARD, los).twist == 0
+        side = _unit(HBK, 2, 11, 8, 4)
+        plan = best_firing_plan(a, side, BOARD, los)
+        assert plan.twist == 1 and len(plan.weapons) >= 3
+
+    def test_shut_down_unit_does_not_fire(self, los):
+        a = _unit(HBK, 1, 8, 8, 0)
+        a.shutdown = True
+        assert best_firing_plan(a, _unit(HBK, 2, 8, 6, 3), BOARD, los).weapons == ()
+
+    def test_plans_are_made_before_anything_is_resolved(self):
+        """Both units' plans come from the state before the firing phase: the
+        opponent's plan does not change when the RL unit's fire hits first."""
+        from megamek_gym.sim.game import Game
+        import random
+        game = Game(rl_unit_name=HBK, opponent_unit_names=HBK, rng=random.Random(3))
+        game.reset()
+        rl, opp = game.rl_unit, game.opp_units[0]
+        rl.x, rl.y, rl.facing = 8, 8, 0
+        opp.x, opp.y, opp.facing = 8, 6, 3
+        expected = best_firing_plan(opp, rl, game.board, game.los_table)
+        _, opp_results = game._resolve_firing()
+        fired = [h["weapon"] for h in opp_results[0]["hits"]]
+        assert fired == [opp.template.weapons[wi].name for wi in expected.weapons]

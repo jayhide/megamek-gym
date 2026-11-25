@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
@@ -54,7 +54,8 @@ def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
 
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                    board: Board, los_table: LosTable,
-                   twisted_facing: int | None = None) -> int | None:
+                   twisted_facing: int | None = None,
+                   arms_flipped: bool = False) -> int | None:
     """Compute the to-hit target number (2d6 >=).
 
     Returns None if the shot is impossible.
@@ -63,7 +64,11 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         twisted_facing: If provided, use this as the committed torso twist
             facing (with max_twist=0) for upper-body weapons. Leg weapons
             always use attacker.facing. If None, each weapon independently
-            tries all possible twists (backward-compatible default).
+            tries all possible twists, and flipped arms when the unit can flip
+            them (what the unit could do, not what a plan commits to).
+        arms_flipped: With ``twisted_facing``: the arms are flipped, so arm
+            weapons fire into the rear arc of the torso facing instead of their
+            own arc (Java Mek.getWeaponArc with getArmsFlipped()).
     """
     if attacker.destroyed or target.destroyed:
         return None
@@ -85,19 +90,24 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if not los_table.has_los(attacker.x, attacker.y, target.x, target.y):
         return None
 
-    # Firing arc check (with torso twist)
+    # Firing arc check (with torso twist and arm flip)
     bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
     if twisted_facing is not None:
         # Committed twist: leg weapons use primary facing, others use twist
         arc_facing = (attacker.facing if weapon.location in (Location.RL, Location.LL)
                       else twisted_facing)
-        if not in_firing_arc_with_twist(arc_facing, int(weapon.location), bearing,
-                                         max_twist=0):
+        if not _in_weapon_arc(arc_facing, weapon.location, bearing, arms_flipped):
             return None
     else:
         if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing,
                                          max_twist=max_torso_twist(attacker)):
-            return None
+            if not (weapon.location in (Location.RA, Location.LA)
+                    and can_flip_arms(attacker)
+                    and any(_in_weapon_arc((attacker.facing + tw) % 6, weapon.location,
+                                           bearing, True)
+                            for tw in range(-max_torso_twist(attacker),
+                                            max_torso_twist(attacker) + 1))):
+                return None
 
     # Base to-hit
     tn = attacker.template.gunnery  # Base gunnery (4)
@@ -110,9 +120,11 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     elif dist <= weapon.long_range:
         tn += 4
 
-    # Min range penalty
-    if weapon.min_range > 0 and dist < weapon.min_range:
-        tn += weapon.min_range - dist
+    # Min range penalty: (min range - distance) + 1 at or inside the minimum range
+    # (Java Compute.getRangeMods: "distance <= minRange"), so +1 at exactly the
+    # minimum range.
+    if weapon.min_range > 0 and dist <= weapon.min_range:
+        tn += weapon.min_range - dist + 1
 
     # Attacker movement modifier (sprint cannot fire — caught above)
     if attacker.movement_type == "jump":
@@ -222,6 +234,15 @@ def roll_hit_location(side: str, rng: random.Random | None = None) -> tuple[Loca
     return loc, is_tac
 
 
+def _in_weapon_arc(facing: int, location: Location, bearing: float,
+                   arms_flipped: bool) -> bool:
+    """Arc test for one committed facing. Flipped arms cover the rear arc
+    (Java FacingArc.ARC_REAR: strictly between 120 and 240 degrees off the facing)."""
+    if arms_flipped and location in (Location.RA, Location.LA):
+        return 120 < (round(bearing) - facing * 60) % 360 < 240
+    return in_firing_arc_with_twist(facing, int(location), bearing, max_twist=0)
+
+
 def max_torso_twist(attacker: Unit) -> int:
     """Hex-sides the unit can torso-twist this firing phase.
 
@@ -237,13 +258,22 @@ _AGGRESSION_INDEX = 5
 _NON_AMMO_TO_HIT_THRESHOLD = 0.01  # "just require a 12 or lower TN"
 
 
+# Java Compute.oddsAbove: P(2d6 >= n) in percent, as the table Java carries
+# (truncated to a decimal, e.g. 8.3 for 3/36 and 41.6 for 15/36).
+_ODDS_ABOVE = (100.0, 100.0, 100.0, 97.2, 91.6, 83.3, 72.2, 58.3, 41.6, 27.7, 16.6, 8.3, 2.78)
+
+
 def to_hit_probability(tn: int) -> float:
-    """P(2d6 >= tn): Java ``Compute.oddsAbove(tn) / 100``."""
+    """P(2d6 >= tn) as Princess computes it: Java ``Compute.oddsAbove(tn) / 100``.
+
+    Not the exact fraction: Java's table is truncated (58.3 %, 8.3 %, ...), and
+    plan utilities are compared on these values.
+    """
     if tn <= 2:
         return 1.0
     if tn > 12:
         return 0.0
-    return sum(1 for a in range(1, 7) for b in range(1, 7) if a + b >= tn) / 36.0
+    return _ODDS_ABOVE[tn] / 100
 
 
 def ammo_conservation_threshold(shots_left: int | None) -> float:
@@ -292,101 +322,355 @@ def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int],
 
 
 # ---------------------------------------------------------------------------
-# Heat-constrained weapon selection (Princess AI)
+# Fire control (Princess AI): port of Java FireControl.getBestFiringPlan
 # ---------------------------------------------------------------------------
 
 _OVERHEAT_DISUTILITY = 5.0  # Java's FireControl.OVERHEAT_DISUTILITY
 _GROUND_HEAT_BUFFER = 5     # Java's calcHeatTolerance() ground unit buffer
+_DAMAGE_UTILITY = 1.0
+_CRITICAL_UTILITY = 10.0
+_KILL_UTILITY = 50.0
+_TARGET_HP_FRACTION_DEALT_UTILITY = -30.0
+_COMMANDER_UTILITY = 0.5
+# BehaviorSettings.SELF_PRESERVATION_VALUES: default index 5 (15), highest 30.
+_PRESERVATION_SCALING = 30.0 / 15.0
+_ROLL_TWO = 0.028                    # WeaponFireInfo: "always the chance of rolling a 2"
+_EXPECTED_CRITICAL_HIT_COUNT = 0.611  # ProbabilityCalculator
+# ProbabilityCalculator hit-location odds by Location index (HD, CT, RT, LT, RA,
+# LA, RL, LL). The front table also serves attacks from the rear.
+_HIT_PROB_FRONT = (1 / 36, 7 / 36, 5 / 36, 5 / 36, 5 / 36, 5 / 36, 4 / 36, 4 / 36)
+_HIT_PROB_RIGHT = (1 / 36, 5 / 36, 7 / 36, 4 / 36, 7 / 36, 3 / 36, 7 / 36, 3 / 36)
+_HIT_PROB_LEFT = (1 / 36, 5 / 36, 4 / 36, 7 / 36, 3 / 36, 7 / 36, 3 / 36, 7 / 36)
+# Torso twists in the order Java tries them (FireControl.getValidFacingChanges);
+# a twist replaces the untwisted plan only when its utility is strictly higher.
+_TWIST_ORDER = (1, -1, 2, -2)
+
+
+class _Shot(NamedTuple):
+    """One weapon of a plan (Java WeaponFireInfo)."""
+    weapon: int        # index into template.weapons
+    heat: int
+    prob: float        # probability to hit
+    damage: float      # damage on a hit, as Princess estimates it
+    criticals: float   # expected criticals
+    kill: float        # probability of destroying the head or center torso
+
+
+class FirePlan(NamedTuple):
+    """What a unit fires in one firing phase (Java FiringPlan)."""
+    weapons: tuple[int, ...] = ()   # weapon indices in firing order
+    twist: int = 0                  # torso twist in hex-sides, signed
+    flip_arms: bool = False         # arms flipped to the rear arc
+    utility: float = 0.0
+    heat: int = 0
+    expected_damage: float = 0.0
+
+
+def can_flip_arms(attacker: Unit) -> bool:
+    """Java ``MekWithArms.canFlipArms``: no lower-arm or hand actuator in either
+    arm, and not prone. Both arms flip together and then fire into the rear arc."""
+    return attacker.template.can_flip_arms and not attacker.prone
+
+
+def heat_tolerance(attacker: Unit) -> int:
+    """Heat a plan may build before the overheat penalty applies.
+
+    Java FireControl.calcHeatTolerance: getHeatCapacity() - getHeat() + 5 (a
+    double heat sink counts 2). Nothing else: getHeat() is the heat left by the
+    last heat phase, and this round's movement, stand-up and engine-crit heat sit
+    in heatBuildup until the next one, so Princess does not see them. Java trace
+    2026-11-25: a cold Jenner (capacity 10, 15 heat of weapons) fires everything
+    after a jump and after a walk.
+    """
+    return attacker.heat_capacity - attacker.heat + _GROUND_HEAT_BUFFER
+
+
+def _target_potential_damage_multiplier(target: Unit) -> float:
+    """Java FireControl.calcTargetPotentialDamageMultiplier.
+
+    The target's "max damage at range 1" (FireControl.getMaxDamageAtRange): the
+    sum over its working weapons with ammo of the weapon type's damage — rack
+    size for a cluster weapon, nothing for a variable-damage weapon (its type
+    damage is the negative DAMAGE_VARIABLE marker), 2 for a loaded AMS.
+    """
+    dmg = 0.0
+    tmpl = target.template
+    for i, w in enumerate(tmpl.weapons):
+        if (target.weapon_destroyed[i] or target.loc_destroyed[w.location]
+                or not target.has_ammo_for(i)):
+            continue
+        if w.damage_short > 0:
+            continue
+        dmg += w.cluster_size if w.is_cluster else w.damage
+    if (tmpl.has_ams and not target.ams_destroyed
+            and not target.loc_destroyed[tmpl.ams_location] and target.has_ams_ammo()):
+        dmg += 2
+    if dmg == 0.0:
+        return 1.0
+    return math.log10(_PRESERVATION_SCALING * dmg + 10)
+
+
+def _damage_direction(attacker: Unit, target: Unit, board: Board) -> int:
+    """Direction the damage comes from, as Princess's exact plan sees it.
+
+    Java WeaponFireInfo.calcDamageDirection is (direction from the target to the
+    shooter - target facing), but the target state of an exact plan is built by
+    ``new EntityState(Targetable)``, whose facing is always 0. So this is the
+    absolute hex direction from the target to the shooter (0 north ... 3 south):
+    the rear armor is consulted when the shooter is due south of the target,
+    whichever way the target faces. Reproduced as is (Java debug log 2026-11-25:
+    two Hunchbacks facing each other north-south, the northern one's plan counts
+    the southern one's torsos by their rear armor).
+    """
+    return java_hex_direction(target.x, target.y, attacker.x, attacker.y)
+
+
+_X_CONST = math.tan(math.pi / 6.0)   # Java IdealHex.X_CONST
+_HEX_SIDE = math.pi / 3.0            # Java Coords.HEX_SIDE
+
+
+def java_hex_direction(x1: int, y1: int, x2: int, y2: int) -> int:
+    """Java ``Coords.direction``: hex direction (0-5) from (x1, y1) to (x2, y2).
+
+    Same floating-point steps as Java (IdealHex centers, ``Coords.radian``,
+    ``Math.round``), because the targets that matter sit exactly between two
+    directions (e.g. two hexes away, one column over: 210 degrees) and the
+    result there is decided by the last bit of the arctangent.
+    """
+    cx1 = x1 * _X_CONST * 3 + _X_CONST * 2
+    cy1 = y1 * 2 + (1 if x1 % 2 else 0) + 1
+    cx2 = x2 * _X_CONST * 3 + _X_CONST * 2
+    cy2 = y2 * 2 + (1 if x2 % 2 else 0) + 1
+    if cy1 == cy2:
+        r = math.pi / 2 if cx1 < cx2 else math.pi * 1.5
+    else:
+        r = math.atan((cx2 - cx1) / (cy1 - cy2))
+        if cy1 < cy2:
+            r = math.fmod(r + math.pi, math.pi * 2)
+        if r < 0:
+            r += math.pi * 2
+    return math.floor(r / _HEX_SIDE + 0.5) % 6
+
+
+_INNER_LOCATION = {
+    Location.RA: Location.RT, Location.LA: Location.LT,
+    Location.RL: Location.RT, Location.LL: Location.LT,
+    Location.RT: Location.CT, Location.LT: Location.CT,
+}
+
+
+def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
+               los_table: LosTable, facing: int, flipped: bool,
+               dist: int, direction: int) -> _Shot | None:
+    """Java WeaponFireInfo.initDamage for one weapon, or None when the shot is
+    not added to the full plan (FireControl.getFullFiringPlan)."""
+    w = attacker.template.weapons[wi]
+    tn = compute_to_hit(attacker, target, w, board, los_table,
+                        twisted_facing=facing, arms_flipped=flipped)
+    if tn is None:
+        return None
+    prob = to_hit_probability(tn)
+    # Ammo conservation (and "needs a 12 or lower" for energy weapons): only a
+    # shot whose hit probability is above the weapon's threshold is added.
+    if prob <= ammo_conservation_threshold(attacker.shots_left_for(wi)):
+        return None
+    # Damage on a hit: a cluster weapon counts the missiles of the 7 row of the
+    # cluster table (4 of an SRM 6, 3 of an SRM 4), one point each.
+    if w.is_cluster:
+        damage = float(cluster_hits(7, w.cluster_size))
+    else:
+        damage = float(weapon_damage_at_range(w, dist))
+    expected = prob * damage
+    if expected <= 0.0:
+        return None
+
+    criticals = _ROLL_TWO * _EXPECTED_CRITICAL_HIT_COUNT * prob
+    kill = 0.0
+    table = (_HIT_PROB_RIGHT if direction == 2
+             else _HIT_PROB_LEFT if direction == 4 else _HIT_PROB_FRONT)
+    rear = direction == 3
+    headless_odds = 0.0
+    for i in range(8):
+        loc = Location(i)
+        while target.loc_destroyed[loc] and loc != Location.CT:
+            if loc == Location.HD:
+                headless_odds = table[Location.HD]
+                break
+            loc = _INNER_LOCATION[loc]
+        p_loc = table[loc]
+        p_loc += p_loc * headless_odds
+        front_a, rear_a, internal = target.armor[loc]
+        has_rear = target.template.armor[loc][1] > 0
+        armor = max(0, rear_a if (rear and has_rear) else front_a)
+        internal = max(0, internal)
+        if expected > armor + internal:
+            criticals += p_loc * prob
+            if loc in (Location.CT, Location.HD):
+                kill += p_loc * prob
+        elif expected > armor:
+            criticals += p_loc * prob * _EXPECTED_CRITICAL_HIT_COUNT
+    return _Shot(wi, w.heat, prob, damage, criticals, kill)
+
+
+def _plan_utility(shots: list[_Shot], tolerance: int, potential_mult: float,
+                  target_hp: int) -> float:
+    """Java FireControl.calculateUtility for a 1v1 enemy mek.
+
+    The single enemy is the "commander" (highest initiative bonus among the
+    enemies: FireControl.isCommander), so the modifier is 1.5. No damage has been
+    assigned to the target by other units.
+    """
+    heat = sum(s.heat for s in shots)
+    overheat = max(0, heat - tolerance)
+    expected = sum(s.damage * s.prob for s in shots)
+    criticals = sum(s.criticals for s in shots)
+    survive = 1.0
+    for s in shots:
+        survive *= 1 - s.kill
+    utility = (_DAMAGE_UTILITY * expected + _CRITICAL_UTILITY * criticals
+               + _KILL_UTILITY * (1 - survive))
+    utility *= potential_mult
+    fraction = expected / target_hp if target_hp > 0 else math.inf
+    if fraction >= 0.5:
+        utility += _TARGET_HP_FRACTION_DEALT_UTILITY * fraction
+    utility *= 1 + _COMMANDER_UTILITY
+    utility -= _OVERHEAT_DISUTILITY * overheat
+    return utility
+
+
+def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
+                          los_table: LosTable, facing: int, tolerance: int,
+                          potential_mult: float, target_hp: int, dist: int,
+                          direction: int) -> tuple[list[_Shot], bool, float]:
+    """Java FireControl.getBestFiringPlan for one torso facing.
+
+    Returns (shots in plan order, flip_arms, utility).
+    """
+    def util(shots):
+        return _plan_utility(shots, tolerance, potential_mult, target_hp)
+
+    def full_plan(flipped: bool) -> list[_Shot]:
+        shots = []
+        for wi in attacker.template.weapon_fire_order:
+            w = attacker.template.weapons[wi]
+            if (attacker.weapon_destroyed[wi] or attacker.loc_destroyed[w.location]
+                    or not attacker.has_ammo_for(wi)):
+                continue
+            shot = _make_shot(attacker, target, wi, board, los_table, facing,
+                              flipped, dist, direction)
+            if shot is not None:
+                shots.append(shot)
+        return shots
+
+    # Alpha strike, or the arms-flipped "beta strike" when its utility is higher.
+    alpha, flip = full_plan(False), False
+    if can_flip_arms(attacker):
+        beta = full_plan(True)
+        if util(beta) > util(alpha):
+            alpha, flip = beta, True
+
+    # calcFiringPlansUnderHeat: the best plan for every heat level up to the
+    # alpha strike's. Each entry is (shots, weapon set, flip flag, utility); a
+    # level that only carries the level below forward is a fresh plan and drops
+    # the flip flag, as in Java.
+    max_heat = max(0, sum(s.heat for s in alpha))
+    zero = [s for s in alpha if s.heat == 0]
+    best = [(zero, frozenset(s.weapon for s in zero), flip, util(zero))]
+    nonzero = [s for s in alpha if s.heat != 0]
+    for level in range(1, max_heat + 1):
+        cur, cur_set, _, cur_util = best[level - 1]
+        cur_flip = False
+        for shot in nonzero:
+            left = level - shot.heat
+            if left < 0 or shot.weapon in best[left][1]:
+                continue
+            test = best[left][0] + [shot]
+            test_util = util(test)
+            if test_util > cur_util:
+                cur, cur_set, cur_flip, cur_util = (
+                    test, best[left][1] | {shot.weapon}, flip, test_util)
+        best.append((cur, cur_set, cur_flip, cur_util))
+
+    # getBestFiringPlanUnderHeat: the first heat level with the highest utility,
+    # and it has to beat the empty plan.
+    chosen, chosen_flip, chosen_util = [], False, util([])
+    for shots, _, plan_flip, u in best:
+        if chosen_util < u:
+            chosen, chosen_flip, chosen_util = shots, plan_flip, u
+    return chosen, chosen_flip, chosen_util
+
+
+def best_firing_plan(attacker: Unit, target: Unit,
+                     board: Board, los_table: LosTable) -> FirePlan:
+    """The plan Princess's fire control picks against one target.
+
+    Port of Java ``FireControl.determineBestFiringPlan`` (exact calculation):
+    for the untwisted torso and each legal twist, the best plan under heat
+    (``_best_plan_for_facing``); a twist is taken only when its plan's utility is
+    strictly higher. Used for the RL unit and the sim Princess alike. An empty
+    plan (no weapons) means the unit does not fire.
+    """
+    if (attacker.destroyed or target.destroyed or attacker.shutdown
+            or attacker.sensor_hits >= 2 or attacker.movement_type == "sprint"):
+        return FirePlan()
+    tolerance = heat_tolerance(attacker)
+    potential_mult = _target_potential_damage_multiplier(target)
+    target_hp = sum(max(0, a[0]) + max(0, a[1]) + max(0, a[2]) for a in target.armor)
+    dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
+    direction = _damage_direction(attacker, target, board)
+
+    def plan_for(twist: int):
+        return _best_plan_for_facing(
+            attacker, target, board, los_table, (attacker.facing + twist) % 6,
+            tolerance, potential_mult, target_hp, dist, direction)
+
+    shots, flip, utility = plan_for(0)
+    twist = 0
+    # No twist for a mek that fell this round, even if it is standing again
+    # (FireControl.getValidFacingChanges: "!shooter.hasFallen()").
+    max_tw = 0 if attacker.fell else max_torso_twist(attacker)
+    for tw in _TWIST_ORDER:
+        if abs(tw) > max_tw:
+            continue
+        t_shots, t_flip, t_utility = plan_for(tw)
+        if t_utility > utility:
+            shots, flip, utility, twist = t_shots, t_flip, t_utility, tw
+
+    expected = sum(s.damage * s.prob for s in shots)
+    if not shots or expected <= 0:
+        return FirePlan()
+    # FiringPlan.sortPlan: stable, by the weapon type's damage, highest first
+    # (per-missile damage for a cluster weapon, the negative "variable" marker
+    # for a variable-damage weapon).
+    def sort_damage(s: _Shot) -> float:
+        w = attacker.template.weapons[s.weapon]
+        return -3.0 if w.damage_short > 0 else float(w.damage)
+    ordered = sorted(shots, key=lambda s: -sort_damage(s))
+    return FirePlan(
+        weapons=tuple(s.weapon for s in ordered), twist=twist, flip_arms=flip,
+        utility=utility, heat=sum(s.heat for s in shots), expected_damage=expected,
+    )
 
 
 def select_weapons_under_heat(attacker: Unit, target: Unit,
                               board: Board, los_table: LosTable) -> list[int]:
-    """Select weapons to fire under heat constraints (Princess AI).
-
-    Simplified port of Java's FireControl.calcFiringPlansUnderHeat().
-    Computes a heat budget, then greedily selects weapons by damage/heat
-    efficiency until the budget is exhausted.
-
-    Returns list of weapon indices to fire.
-    """
-    # Heat tolerance = heat capacity - current heat + ground buffer
-    # (Java FireControl.calcHeatTolerance: getHeatCapacity() - getHeat() + 5; a
-    # double heat sink counts 2). Nothing else: getHeat() is the heat left by
-    # the last heat phase, and this round's movement, stand-up and engine-crit
-    # heat sit in heatBuildup until the next one, so Princess does not see them.
-    # Java trace 2026-11-25: a cold Jenner (capacity 10, 15 heat of weapons)
-    # fires everything after a jump and after a walk. Until then the sim
-    # subtracted the pending movement and engine heat and fired one weapon fewer.
-    tolerance = (attacker.heat_capacity
-                 - attacker.heat
-                 + _GROUND_HEAT_BUFFER)
-
-    # Find all fireable weapons
-    fireable = []
-    for i, w in enumerate(attacker.template.weapons):
-        if attacker.weapon_destroyed[i]:
-            continue
-        if attacker.loc_destroyed[w.location]:
-            continue
-        if not attacker.has_ammo_for(i):
-            continue
-        fireable.append(i)
-
-    if not fireable:
-        return []
-
-    # Check which weapons can actually hit the target
-    # Use a temporary twist to check to-hit (we don't commit yet)
-    dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
-    candidates = []  # (weapon_index, heat, damage)
-    zero_heat = []   # Zero-heat weapons always fire
-
-    for wi in fireable:
-        w = attacker.template.weapons[wi]
-        tn = compute_to_hit(attacker, target, w, board, los_table)
-        if tn is None:
-            continue
-        # Ammo conservation (and "needs a 12 or lower" for energy weapons): Java's
-        # getFullFiringPlan only adds a shot whose hit probability is above the
-        # weapon's threshold.
-        if to_hit_probability(tn) <= ammo_conservation_threshold(attacker.shots_left_for(wi)):
-            continue
-
-        damage = weapon_damage_at_range(w, dist)
-        if w.heat == 0:
-            zero_heat.append(wi)
-        else:
-            candidates.append((wi, w.heat, damage))
-
-    # Sort by damage/heat ratio descending (best efficiency first)
-    candidates.sort(key=lambda c: c[2] / c[1] if c[1] > 0 else float('inf'),
-                    reverse=True)
-
-    selected = list(zero_heat)  # Always include zero-heat weapons
-    total_heat = 0
-
-    for wi, heat, damage in candidates:
-        if total_heat + heat <= tolerance:
-            # Within budget — add weapon
-            selected.append(wi)
-            total_heat += heat
-        else:
-            # Over budget — apply overheat disutility check
-            overheat = (total_heat + heat) - tolerance
-            if damage > _OVERHEAT_DISUTILITY * overheat:
-                selected.append(wi)
-                total_heat += heat
-
-    return selected
+    """Weapon indices of ``best_firing_plan`` (kept for callers that only need
+    the set of weapons)."""
+    return list(best_firing_plan(attacker, target, board, los_table).weapons)
 
 
 def resolve_firing(attacker: Unit, target: Unit, board: Board,
                    los_table: LosTable,
                    rng: random.Random | None = None,
-                   weapon_indices: list[int] | None = None) -> dict:
+                   weapon_indices: list[int] | None = None,
+                   twist: int | None = None,
+                   flip_arms: bool = False) -> dict:
     """Resolve all weapon fire from attacker to target.
 
-    Fires all weapons that can fire. Returns a summary dict.
+    Fires ``weapon_indices`` in the given order (default: every weapon that can
+    fire) with the torso twisted by ``twist`` hex-sides and the arms flipped or
+    not, i.e. a ``FirePlan``. With ``twist=None`` the twist that puts the most
+    of the weapons in arc is chosen here. Returns a summary dict.
     The returned dict includes 'defender_ams_heat' — heat generated on the
     *target* by its AMS firing defensively against incoming cluster weapons.
     """
@@ -434,8 +718,12 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
             fireable.append(i)
 
     # Commit to a single torso twist for the entire firing phase
-    twist = _find_best_twist(attacker, target, fireable, board)
+    if twist is None:
+        twist = _find_best_twist(attacker, target, fireable, board)
     committed_facing = (attacker.facing + twist) % 6
+    # Flipped arms cannot punch this round (Java PunchAttackAction: "arms are flipped")
+    if flip_arms:
+        arms_fired.update((0, 1))
 
     # Prone arm restriction: biped can only fire arm weapons from one arm
     prone_arm_fired: Location | None = None
@@ -444,7 +732,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
         w = attacker.template.weapons[wi]
 
         tn = compute_to_hit(attacker, target, w, board, los_table,
-                            twisted_facing=committed_facing)
+                            twisted_facing=committed_facing, arms_flipped=flip_arms)
         if tn is None:
             continue
 
@@ -534,6 +822,8 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
         "hits": hits,
         "defender_ams_heat": defender_ams_heat,
         "arms_fired": arms_fired,
+        "twist": twist,
+        "flip_arms": flip_arms,
     }
 
 

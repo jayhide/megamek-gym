@@ -46,11 +46,13 @@ class TestAmmoConservation:
     """Port of Princess.calcAmmoConservation (default aggression index 5)."""
 
     def test_to_hit_probability(self):
+        """Java's Compute.oddsAbove table (truncated percentages), not the exact
+        fractions: plan utilities are compared on these values."""
         assert to_hit_probability(2) == 1.0
-        assert to_hit_probability(7) == pytest.approx(21 / 36)
-        assert to_hit_probability(10) == pytest.approx(6 / 36)
-        assert to_hit_probability(11) == pytest.approx(3 / 36)
-        assert to_hit_probability(12) == pytest.approx(1 / 36)
+        assert to_hit_probability(7) == pytest.approx(0.583)
+        assert to_hit_probability(10) == pytest.approx(0.166)
+        assert to_hit_probability(11) == pytest.approx(0.083)
+        assert to_hit_probability(12) == pytest.approx(0.0278)
         assert to_hit_probability(13) == 0.0
 
     @pytest.mark.parametrize("shots, worst_tn_fired", [

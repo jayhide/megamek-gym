@@ -217,6 +217,7 @@ tools/analysis/engage_value.py         # What engaging a parked opponent is wort
 tools/analysis/enemy_head_ceiling.py   # Offline accuracy ceiling of the predicted-reply predictor: collect the pred policies' own decisions (obs, destination, facing, enemy's actual hex), fit EnemyHexHead variants supervised (frozen / fine-tune / scratch / +facing), held-out top-1 by game
 tools/analysis/privileged_critic_probe.py # Offline precheck for a privileged critic: collect the pred policies' decisions with the Princess-reply planes for the same states, fit fresh critics with / without them (+ own-reward control), held-out R² of the return by game (rejected the row without training, docs/experiments/2026-11-24-privileged-critic-probe.md)
 tools/analysis/heat_capacity_effect.py # Replay a checkpoint's seeded greedy games under the pre-2026-11-24 rules (1 heat per sink, autocannon ammo never spent) and the current ones: W / L / D, weapons per firing round, damage per round per arm (`trained` / `ammo` / `heat` / `fixed`); sized the Preta double-heat-sink fix (docs/experiments/2026-11-24-preta-double-heat-sinks.md)
+tools/validation/outcome_parity.py      # Top-down sim-vs-Java instrument: whole games on both backends under one scripted policy (vs Princess, and both sides scripted), compared by outcome, ending class, length and a per-game panel; sim-side attribution switches (--sim-order / --sim-leg-end / --sim-fire, tool-level patches); Java records kept per seed, so a sim-only rerun after a rule change takes seconds per cell (docs/experiments/2026-11-25-outcome-parity.md)
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
@@ -262,6 +263,7 @@ tests/
 ├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull
 ├── test_box_status.py        # box_status.py probe parsing and health flags
 ├── test_box_watch.py         # box_watch.py snapshots/diff event lines, stall once + recovered, sync staleness, idle/failure exits, saved baseline
+├── test_outcome_parity.py    # tools/validation/outcome_parity.py: scripted policy (order-independent), ending taxonomy, sim runner and switches (default path unchanged), comparison flags, CLI; @integration: a live Java lane per arm through the persistent reset
 ├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template (every sim unit: BV, MP, armor, weapons incl. heat / slots, ammo, tonnage, hittable crit-slot tables, leg heat sinks) and initial state
@@ -276,6 +278,8 @@ tests/
 ├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion
 ├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
 ├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
+├── test_val_fire_plan.py     # @validation: Princess's fire control per firing phase (target, torso twist, arm flip, weapon set, firing order) vs `firing.best_firing_plan`, all six units, hot (fixtures in tests/sim_validation/fire_plan.py; needs -n0 when run alone)
+├── test_fire_control.py      # Fire-control port without a JVM: to-hit rules found with it (minimum range, heat modifier, cluster table, Java's odds table / hex direction), arm flip, plans under heat, firing order, twist rule
 ├── test_val_ammo.py          # @stochastic / @validation: ammo bins running low and dry in UrbanMech duels (counter, fireability, Princess's fire / hold choice, crippled status, prone no-twist, arm-flip coverage, no low-profile modifier) + the real Princess withdrawing with a dry bin; `Unit.is_crippled()` vs Java on the damaged fixtures and on a Preta left with only its AMS
 ├── test_val_deployment.py    # @validation: RL-chosen deployment (rl_deployment=True) on a hill hex: options and the deployed unit sit on the hex surface
 └── sim_validation/           # Sim-vs-Java cross-validation suite

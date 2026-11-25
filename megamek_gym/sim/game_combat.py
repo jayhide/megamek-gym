@@ -5,8 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import (
-    apply_damage, compute_to_hit, resolve_firing,
-    select_weapons_under_heat,
+    FirePlan, apply_damage, best_firing_plan, compute_to_hit, resolve_firing,
 )
 from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
@@ -161,6 +160,8 @@ class CombatPhaseMixin:
                 continue
             # Determine which arms will fire (can't punch with those)
             arms_fired = _arms_that_will_fire(report["opp_weapons"][i])
+            if self._fire_plan(opp, self.rl_unit).flip_arms:
+                arms_fired = {0, 1}  # flipped arms cannot punch
             attack = select_best_physical(
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
                 board=self.board,
@@ -177,13 +178,24 @@ class CombatPhaseMixin:
     def _apply_heat_filter(self, weapons_telemetry: list[dict],
                           attacker: Unit, target: Unit) -> list[dict]:
         """Mark weapons excluded by heat constraints as can_fire=False."""
-        selected = set(select_weapons_under_heat(
-            attacker, target, self.board, self.los_table
-        ))
+        selected = set(self._fire_plan(attacker, target).weapons)
         for entry in weapons_telemetry:
             if entry.get("can_fire") and entry["weapon_index"] not in selected:
                 entry["can_fire"] = False
         return weapons_telemetry
+
+    def _fire_plan(self, attacker: Unit, target: Unit) -> FirePlan:
+        """Fire-control plan of ``attacker`` against ``target`` for this firing
+        phase, computed once from the state before anything is resolved (fire is
+        declared before it is resolved, as in Java) and shared by the firing
+        report and the resolution."""
+        plans = self.__dict__.setdefault("_fire_plans", {})
+        key = (attacker.entity_id, target.entity_id)
+        plan = plans.get(key)
+        if plan is None:
+            plan = plans[key] = best_firing_plan(
+                attacker, target, self.board, self.los_table)
+        return plan
 
     def _build_no_fire_telemetry(self, unit) -> list[dict]:
         """Build weapon telemetry with all weapons marked as unable to fire."""
@@ -207,6 +219,7 @@ class CombatPhaseMixin:
             return {}, [{} for _ in self.opp_units]
 
         # Build firing report before firing resolves (movement state still available)
+        self._fire_plans = {}
         self._last_firing_report = self._build_firing_report()
 
         # Reset damage tracking for this phase
@@ -233,13 +246,16 @@ class CombatPhaseMixin:
         else:
             # Heuristic: closest enemy with LOS
             rl_target = self._find_closest_enemy_with_los()
-        if rl_target is not None and not self.rl_unit.destroyed:
-            selected = select_weapons_under_heat(
-                self.rl_unit, rl_target, self.board, self.los_table
-            )
+        # Every plan is made before any shot is resolved.
+        rl_plan = (self._fire_plan(self.rl_unit, rl_target)
+                   if rl_target is not None and not self.rl_unit.destroyed else None)
+        opp_plans = [None if opp.destroyed else self._fire_plan(opp, self.rl_unit)
+                     for opp in self.opp_units]
+        if rl_plan is not None:
             rl_result = resolve_firing(
                 self.rl_unit, rl_target, self.board, self.los_table, self.rng,
-                weapon_indices=selected,
+                weapon_indices=list(rl_plan.weapons), twist=rl_plan.twist,
+                flip_arms=rl_plan.flip_arms,
             )
         else:
             rl_result = {}
@@ -247,17 +263,15 @@ class CombatPhaseMixin:
         # Each opponent fires at RL
         opp_results = []
         rl_ams_heat_total = 0
-        for opp in self.opp_units:
-            if opp.destroyed or self.rl_unit.destroyed:
+        for opp, plan in zip(self.opp_units, opp_plans):
+            if opp.destroyed or self.rl_unit.destroyed or plan is None:
                 opp_results.append({})
                 continue
-            # Princess AI: select weapons under heat constraints
-            selected = select_weapons_under_heat(
-                opp, self.rl_unit, self.board, self.los_table
-            )
+            # Princess AI: her fire-control plan
             opp_result = resolve_firing(
                 opp, self.rl_unit, self.board, self.los_table, self.rng,
-                weapon_indices=selected,
+                weapon_indices=list(plan.weapons), twist=plan.twist,
+                flip_arms=plan.flip_arms,
             )
             # AMS heat: RL's AMS fires against each opponent's missiles
             rl_ams_heat_total += opp_result.get("defender_ams_heat", 0)

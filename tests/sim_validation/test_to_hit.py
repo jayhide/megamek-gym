@@ -68,14 +68,16 @@ def validate_to_hit_components() -> ToHitValidationResult:
             )
 
     # Heat gunnery modifier (Total Warfare p.153)
-    # Heat 0-7: +0, 8-12: +1, 13-16: +2, 17-20: +3, 21-24: +4, 25+: +5
+    # Java Entity.getHeatFiringModifier: +1 at heat 8, 13, 17 and 24, nothing
+    # beyond +4 without the TacOps heat option (corrected 2026-11-25; the table
+    # here used to carry +4 at 21 and +5 at 25, hand-written like the sim's).
     heat_expected = {
         0: 0, 7: 0,
         8: 1, 12: 1,
         13: 2, 16: 2,
         17: 3, 20: 3,
-        21: 4, 24: 4,
-        25: 5, 30: 5,
+        21: 3, 23: 3, 24: 4,
+        25: 4, 30: 4,
     }
     from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
     tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
