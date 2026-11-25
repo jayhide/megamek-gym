@@ -123,6 +123,7 @@ def check_overheat(unit: Unit, rng: random.Random | None = None) -> dict:
                 # Explode all remaining ammo
                 for i in range(len(unit.ammo_remaining)):
                     unit.ammo_remaining[i] = 0
+                    unit.ammo_slot_hit[i] = True
                 unit.destroyed = True
                 return effects
 

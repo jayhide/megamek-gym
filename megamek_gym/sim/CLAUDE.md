@@ -369,6 +369,12 @@ for step in trace.steps:
         ...
 ```
 
+**`weapon_attacks` records hits only.** The `WeaponHandler` hook sits after the early return taken on an ordinary miss, so a missed shot leaves no record (the `roll >= tn ⇔ hit` check is vacuous for misses). To count shots, use the ammo bins (`units[].ammo[].shots_remaining` deltas, as `tests/sim_validation/test_ammo.py` does).
+
+**Ammo bins and crippled status**: `inject_state` accepts `"ammo": [shots per bin]` (also for a Princess-owned unit, through a server-side hook; every other injected field is dropped for a unit the RL client does not own), and each unit carries `crippled` (`Entity.isCrippled()`). Fixtures: `ammo_empty_trace`, `ammo_conserve_trace`, `urbie_arc_trace` (dual-bot duels holding position via `make_hold_action`, `firing_strategy="princess"`), `princess_dry_bin_trace` (real Princess with a dry AC/10: she withdraws, which the sim does not model).
+
+**Seeds**: `--rng-seed` reproduces dual-bot traces exactly; single-bot traces (real Princess) differ run to run even at a fixed seed.
+
 **Important:** The `roll_log` only contains data when the corresponding events occur. Traces using `firing_strategy="none"` (the dual_collector default) will have empty `weapon_attacks` arrays. Fixture guidance per roll type:
 - **Weapon attacks / hit locations / crits**: `roll_log_trace` (single-bot vs Princess, naive firing, zero torso/arm armor with full internals) — Princess reliably closes to weapon range at any seed, unlike scripted dual-bot patrols which can end quietly. Dual traces like `damaged_patrol_trace` also work at seeds where shots land.
 - **Physical attacks (+ missed-kick PSRs, kick/punch hit locations)**: `melee_trace` — adjacent start, Princess's weapons destroyed via `inject_state`, so kicking is her only offense.

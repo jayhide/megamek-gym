@@ -1,7 +1,7 @@
 # Emptied ammo bin: sim vs Java cross-validation
 
-Date: 2026-11-24 · Status: in-progress
-Git: megamek-gym `1031758`, megamek `06515dd384`
+Date: 2026-11-24 · Status: concluded (2026-11-24)
+Git: megamek-gym `1031758` (entry) → this commit, megamek `06515dd384` → `169423d08f`
 
 ## Hypothesis
 
@@ -48,8 +48,142 @@ emptied a bin):
 
 ## Runs
 
+No training and no box time. Workstation, Java bridge on ports 12100–12640, sim.
+
+- 2026-11-24, exploratory (scratch scripts, not kept): two organic UrbanMech games to see what the
+  bridge reports; a Princess game with her bin emptied; dual-bot duels with small bins. These
+  found the bridge problems listed under Results before any comparison could be trusted.
+- 2026-11-24, the four fixtures the tests now collect (`tests/conftest.py`), all UrbanMech UM-R60
+  mirrors on Woodland with bins set by `inject_state` `"ammo"`:
+
+| Fixture | Mode | Setup | What it exercises |
+|---|---|---|---|
+| `ammo_empty_trace` | dual-bot, Princess fire control, both hold | (8,8) vs (8,12), bins 3 / 1 | last round, the shot after it, dry for 3–5 phases |
+| `ammo_conserve_trace` | same | (3,2) vs (8,12), to-hit 11 / 12, bins 2 / 4 | holding the last rounds |
+| `urbie_arc_trace` | same | (7,7) prone facing 2 vs (9,5) facing 0 | prone without a twist; rear wedge by arm flip |
+| `princess_dry_bin_trace` | single-bot vs the real Princess, RL passive | (8,6) vs (8,12), her bin 0 | what Princess does with a dry bin |
+
+- 2026-11-24, sizing in the sim: `mirror_draw_diagnosis.py --num-games 200` (seeds 1000–1199) on
+  five existing checkpoints, with the tool extended to record the round each unit becomes
+  crippled by Java's rule.
+
 ## Results
+
+### The five checks
+
+| # | Check | Predicted | Found |
+|---|---|---|---|
+| 1 | Counter and fireability | match | **Match.** 26 AC/10 weapon-phases across the three duels, 9 shots, 6 phases with a dry bin: one round per shot, Java reports the dry weapon unfireable ("Weapon out of ammo."), `has_ammo_for` agrees every time, to-hit numbers equal wherever both can fire. |
+| 2 | Princess's firing choice as the bin drains | mismatch, rare | **Mismatch confirmed, then closed.** Java held 8 legal shots in `ammo_conserve_trace` exactly where `calcAmmoConservation` says (TN 12 with 2 or 3 rounds, TN 11 with 1; fired TN 12 with 4 and TN 11 with 2). The sim fired all of them. Ported (`firing.ammo_conservation_threshold`); fire / hold now agrees in every phase of all three duels. |
+| 3 | Unit state with the bin empty | mismatch, outcome-changing | **Confirmed, not closed.** Java marks the UrbanMech crippled the moment the AC/10 is dry (`Unit.is_crippled()`, added here, agrees on 73 of 73 unit-steps, 20 of them crippled). The real Princess then never attacks, backs off 4 → 6 → 6 → 10 hexes, leaves the south edge in round 5, and the game ends as a WIN for the RL side with the RL unit untouched. The sim's Princess closes and fights with the Small Laser and kicks. |
+| 4 | Critical hit on the empty bin's slot | mismatch, small | Not observed in a game (no crit landed on a dry bin); ported from the source (`ammo_slot_hit`), unit-tested. |
+| 5 | Heat, cook-off | match | Nothing found. Heat stayed 0 in every phase of the duels; not separately instrumented. |
+
+By the decision rule: check 1 passes, check 3 is confirmed in a Java game → **the counter fix is
+right, and UrbanMech games that reach an empty bin still end differently in Java.**
+
+### What the first emptied-bin trace also turned up (not predicted)
+
+Each of these made the first comparison fail and had to be run down before check 1 could be read.
+
+| Finding | Java | Sim before | Now |
+|---|---|---|---|
+| To-hit against an UrbanMech | "4 (gunnery skill)" for a standing shot in the open: no modifier. Quirks are off in the RL game, and `low_profile` is a glancing-blow rule in MegaMek, never a to-hit modifier | +1 for `low_profile`, on every shot at an UrbanMech since the unit was added | removed; pinned by `test_no_low_profile_modifier` |
+| Prone torso twist | a prone mek cannot twist (`Mek.canChangeSecondaryFacing`): the prone unit in `urbie_arc_trace` never gets a shot | twisted while prone (all units). The Java telemetry the sim was validated against forced a ±1 twist too, which is why this agreed until now | fixed in the sim and in the telemetry |
+| Arm flipping | a mek with no lower-arm / hand actuator in either arm flips both arms to fire rearward (`canFlipArms`); Princess uses it (the standing unit in `urbie_arc_trace` fires every round into a wedge no ±1 twist reaches) | no flip. The UrbanMech's `max_torso_twist=2` (meant as `ext_twist`, which is inert) gives the same all-round coverage by accident | UrbanMech kept and cross-validated; **the Jenner and Locust can flip in Java and cannot in the sim** (open) |
+| Princess's damage estimate | `getMaxDamageAtRange` skips dry weapons | counted them | fixed (source reading, unit test; her path scores are not exact-validated) |
+
+Bridge problems, fixed in megamek `169423d08f`: in dual-bot games with `firing_strategy="princess"`
+only one of the two bots ever fired (one shared fire proxy); RL bots deployed on a hex whose
+level is not 0 stood that many levels below the surface until they first moved (spurious partial
+cover); the firing telemetry forced a torso twist and inherited a stale arm-flip state. Not fixed,
+reported: `roll_log.weapon_attacks` records hits only (0 misses in 46 records while 43 AC/10
+rounds were spent); `inject_state` for a Princess-owned unit is silently dropped except the new
+`ammo` path, so `melee_trace`'s "Princess weapons destroyed" does nothing (her weapons read
+intact and she fires); single-bot traces are not reproducible under `--rng-seed` (two seed-42
+runs differ from the first observation; dual-bot traces are identical).
+
+### How much the corrections move the existing UrbanMech policies
+
+Same checkpoints and seeds (1000–1199) as the finite-ammo table in the
+[draws entry](2026-11-24-urbanmech-downtown-draws.md), policies not retrained in either column:
+
+| UrbanMech checkpoint | Finite ammo only (`e7f94fe`), W / L / D | + this entry's sim fixes, W / L / D |
+|---|---|---|
+| Woodland | 99 / 76 / 25 (49.5 %) | 137 / 53 / 10 (68.5 %) |
+| BattleForce 2 | 139 / 44 / 17 (69.5 %) | 139 / 53 / 8 (69.5 %) |
+| Downtown `coverlos` | 60 / 37 / 103 (30.0 %) | 63 / 33 / 104 (31.5 %) |
+
+Most of the Woodland "−25 points from finite ammo" was the +1 to-hit making the 10-round bin
+bind: with it gone the same policy draws 5 % instead of 12.5 %. Not decomposed by fix (the
+low-profile modifier is the only one that acts on every shot).
+
+### How many games forced withdrawal touches
+
+Games in which the sim's Princess was crippled by Java's rule at least one round before the sim
+game ended (in Java she would have been withdrawing from then on), 200 greedy games each, under
+the corrected sim:
+
+| Checkpoint | Sim W / L / D | Princess crippled before the end | of those, sim result not a win | crippled for want of a weapon |
+|---|---|---|---|---|
+| UrbanMech Woodland | 137 / 53 / 10 | 150 (75 %) | 48 (24 % of all games) | 86 |
+| UrbanMech BattleForce 2 | 139 / 53 / 8 | 143 (71.5 %) | 43 (21.5 %) | 80 |
+| UrbanMech Downtown | 63 / 33 / 104 | 68 (34 %) | 25 (12.5 %) | 39 |
+| Trebuchet Woodland | 170 / 30 / 0 | 143 (71.5 %) | 8 (4 %) | 14 |
+| Hunchback Woodland | 148 / 49 / 3 | 105 (52.5 %) | 7 (3.5 %) | 14 |
+
+- For the Trebuchet and Hunchback a crippled Princess almost always goes on to lose in the sim
+  anyway: forced withdrawal changes how those games end and how long they take, and 3.5–4 % of
+  results.
+- For the UrbanMech it is 12.5–24 % of all games, because a dry AC/10 alone cripples it: in more
+  than half of the affected games her armor was not the reason. Those are the sim's "stalled"
+  and late-loss games; under Java's rules most would be wins by withdrawal. This is an upper
+  bound read off sim games (in Java the RL unit can still be killed while she leaves, and she
+  returns fire once fired on), not a Java measurement.
+- The reverse case is not sized: a crippled RL unit is ignored by Java's Princess until it
+  attacks her (`HonorUtil`), which the automatic firing does on the next shot it gets.
+
+Caveats: three duels and one Princess game, one unit, one board; the crit-slot and
+damage-estimate ports rest on reading the Java source; the sizing uses policies trained under
+the old rules.
 
 ## Conclusion
 
+**Check 1 confirmed, check 3 confirmed as a divergence: the ammo counter is right, the rules
+around it were not.**
+
+- The sim spends, runs out of and stops firing an AC/10 exactly as Java does, and (after the
+  port) holds its last rounds for the same shots Princess does.
+- Three more sim-vs-Java differences sat on the same unit and are fixed: +1 to hit an UrbanMech
+  (never a Java rule), torso twists while prone (every unit), dry weapons in Princess's damage
+  estimate. On the existing Woodland policy they are worth 19 win points.
+- One difference is not fixed and decides games: Java's Princess withdraws when crippled, and an
+  UrbanMech with an empty bin is crippled. The sim has no forced withdrawal for any unit; it
+  matters for 3.5–4 % of Trebuchet / Hunchback results and 12.5–24 % of UrbanMech results.
+- So the eight UrbanMech runs now training
+  ([urbie finite ammo](2026-11-24-urbie-finite-ammo.md)) are learning a ruleset that is wrong
+  in the direction of dry-bin stalls on three counts (the +1, no ammo conservation, no
+  withdrawal). Their numbers describe the sim at `1031758`, not MegaMek; they should not replace
+  BASELINES cells as final.
+- Ruled out: an error in the counter or in fireability after the last round; any heat or
+  cook-off effect of an empty bin.
+
 ## Next steps
+
+1. **Decide forced withdrawal** (user; new BACKLOG row). Either model it in the sim (Princess
+   retreats to the nearest edge when `is_crippled()`, holds fire unless fired on, leaving the
+   board is a win for the other side, plus the honor rule), or turn it off for the Princess
+   opponent in `RLGameRunner` so Java fights to the death as the sim does. The second is one line
+   of Java, keeps every existing sim result valid, and is the opponent a self-play copy would be;
+   the first is what stock MegaMek does. Recommendation: turn it off, and validate with
+   `princess_dry_bin_trace` flipped (she closes and fights; the strict xfail in
+   `tests/test_ammo_rules.py` then passes and is un-marked).
+2. **Retrain the UrbanMech column once more** after item 1, on the corrected sim (needs
+   `git push box master` + container restart). The runs in flight are the "finite ammo, old
+   to-hit" column; keep them as that, not as the scoreboard.
+3. **Arm flipping for the Jenner and Locust** (new BACKLOG row): size it first (share of
+   firing phases with the enemy in the rear wedge in replays of the existing policies), then
+   port flip + twist and cross-validate with a Jenner version of `urbie_arc_trace`.
+4. Not proposed as experiments, reported to the director as codebase work: record misses in the
+   roll log; make `inject_state` reach Princess-owned units (generalise the server-side hook) and
+   fix `melee_trace`; the reply / expected-damage observation features still count dry weapons.

@@ -110,7 +110,7 @@ This project requires a sibling checkout of the [megamek](https://github.com/Meg
 
 The Java side lives at:
 
-**`megamek/src/megamek/client/bot/rl/`**
+**`megamek/src/megamek/client/bot/rl/`** inside the `megamek` Gradle module — from this repo: `../megamek/megamek/src/megamek/client/bot/rl/`
 
 | File | Purpose |
 |------|---------|
@@ -212,7 +212,7 @@ train_bc.py              # Behavior-clone the oracle's hex choice into the dest 
 tools/analysis/opponent_displacement.py # Size an `opponent_move_epsilon` probe before running it: plays games with every Princess move perturbed and reports hex displacement / range change vs her deterministic reply
 tools/analysis/survey_table.py          # Rebuild the mirror-survey tables (docs/experiments/BASELINES.md) from runs/*/run.json + own-board evals/ (skips --config evals)
 tools/analysis/transfer_table.py        # Cross-board transfer tables: per unit, trained-on × evaluated-on greedy win % from the survey runs' --config eval records (docs/experiments/2026-11-14-cross-board-transfer.md)
-tools/analysis/mirror_draw_diagnosis.py # Replay N greedy games from a checkpoint and classify how they end (never met / stalled / decided: weapon damage, kick / punch damage and hit points lost per side, distance, LOS-less rounds, building rounds); seeds match game_viewer.py --seed
+tools/analysis/mirror_draw_diagnosis.py # Replay N greedy games from a checkpoint and classify how they end (never met / stalled / decided: weapon damage, kick / punch damage and hit points lost per side, distance, LOS-less rounds, building rounds); seeds match game_viewer.py --seed; also counts games in which the opponent was crippled by Java's rule before the end (Java's Princess would have withdrawn)
 tools/analysis/engage_value.py         # What engaging a parked opponent is worth: scripted go-round arms (walk[:R] / hybrid / latch) vs a checkpoint on the same seeds and opponent start hexes (Downtown cul-de-sac presets), W / L / D, paired differences, returns under the training reward and break-even `time_cost` / `draw_penalty`, per-arm standoff reading (games reaching a standoff, street distance at it → nearest reached) (docs/experiments/2026-11-24-engage-value.md)
 tools/analysis/enemy_head_ceiling.py   # Offline accuracy ceiling of the predicted-reply predictor: collect the pred policies' own decisions (obs, destination, facing, enemy's actual hex), fit EnemyHexHead variants supervised (frozen / fine-tune / scratch / +facing), held-out top-1 by game
 tools/analysis/privileged_critic_probe.py # Offline precheck for a privileged critic: collect the pred policies' decisions with the Princess-reply planes for the same states, fit fresh critics with / without them (+ own-reward control), held-out R² of the return by game (rejected the row without training, docs/experiments/2026-11-24-privileged-critic-probe.md)
@@ -229,6 +229,7 @@ tests/
 ├── test_reward_cover.py      # Cover value and CoverReward tests
 ├── test_reward_prone.py      # Prone status and PronePenaltyReward tests
 ├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
+├── test_ammo_rules.py        # Sim rules pinned by test_val_ammo.py: ammo conservation thresholds, prone no-twist, Unit.is_crippled, dry weapons in Princess's estimate, empty-bin crit slot; strict xfail marking the forced-withdrawal gap
 ├── test_oracle.py            # Game.clone isolation, greedy/top-k helpers, encode_game, rollouts, search_oracle CLI
 ├── test_bc.py                # Oracle obs datasets (--save-obs), replay verifier, aggregation/splits/labels, candidate CE loss, train_bc CLI
 ├── test_reply.py             # Princess-reply channels: config validation, channel layout, reply hex vs the live Princess move, encode_game parity, checkpoint load
@@ -267,6 +268,7 @@ tests/
 ├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion
 ├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
 ├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
+├── test_val_ammo.py          # @stochastic / @validation: ammo bins running low and dry in UrbanMech duels (counter, fireability, Princess's fire / hold choice, crippled status, prone no-twist, arm-flip coverage, no low-profile modifier) + the real Princess withdrawing with a dry bin
 └── sim_validation/           # Sim-vs-Java cross-validation suite
     ├── collector.py          # Run Java game, collect per-step observation traces
     ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints
@@ -282,6 +284,7 @@ tests/
     ├── test_crits.py         # Crit state consistency (monotonicity, side effects, MP)
     ├── test_heat.py          # Heat consistency
     ├── test_psr_falls.py     # PSR/fall mechanics (prone transitions, triggers, stand-up, gyro/hip)
+    ├── test_ammo.py          # Per firing phase: bin counters, fireability / TN, Java fired vs sim selected; crippled flag vs Unit.is_crippled
     ├── test_roll_log.py      # Roll log validation (weapon attack roll consistency)
     └── test_statistical.py   # Game distribution comparison
 ```
@@ -349,6 +352,7 @@ See `docs/java-bridge.md` for communication protocol, persistent JVM reset, know
 - **Reward shaping** is done in Python (not Java) so you can iterate without recompiling
 - Parallel training uses per-environment port offsets: `port = rl_port + env_index`
 - The opponent is MegaMek's built-in Princess AI
+- **Forced withdrawal is a known sim-vs-Java gap**: Java's Princess leaves the board (a WIN for the RL side) once her unit is crippled — TW crippling damage, or no viable weapon left, such as an UrbanMech with a dry AC/10; the sim's Princess fights to the death. `Unit.is_crippled()` reports the status and nothing acts on it. Open decision in `docs/experiments/2026-11-24-empty-bin-crossval.md`; row in `docs/sim-status.md`.
 - **Sim status tracking**: `docs/sim-status.md` is the single source of truth for sim-harness feature status. When you implement, simplify, descope, or plan a sim feature — or add/extend its validation coverage — update the relevant row in `docs/sim-status.md` in the same commit. Do not add feature-status inventories to CLAUDE.md files; link to the tracker instead. The Validation column references test files, not match percentages.
 
 ## Benchmarking & Diagnostics

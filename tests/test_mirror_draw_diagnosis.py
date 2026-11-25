@@ -41,6 +41,10 @@ def test_games_are_classified_and_reproducible(ckpt):
         assert len(g["rl_start"]) == 2 and len(g["opp_start"]) == 2 and g["rl_start"] != g["opp_start"]
         assert len(g["rl_end"]) == 2 and len(g["opp_end"]) == 2
         assert g["rl_ammo_left"] >= 0 and g["opp_ammo_left"] >= 0
+        for side in ("rl", "opp"):
+            r = g[f"{side}_crippled_round"]
+            assert r is None or 1 <= r <= g["rounds"]
+            assert isinstance(g[f"{side}_crippled_no_weapon"], bool)
         assert g["rl_phys_dmg"] >= 0 and g["opp_phys_dmg"] >= 0
         # weapon + physical damage dealt is damage the other unit lost (falls etc. come on top)
         assert g["rl_hp_lost"] >= g["opp_dmg"] + g["opp_phys_dmg"]
@@ -59,6 +63,9 @@ def test_summary_and_cli(ckpt, tmp_path, capsys):
     s = mdd.summarize(games)
     assert s["games"] == 2 and sum(s["kinds"].values()) == 2
     assert set(s) >= {"all", "draws", "decided", "draw_seeds", "loss_seeds", "win_seeds"}
+    for lead in ("1", "3"):
+        w = s["opp_crippled_before_end"][lead]
+        assert sum(w["sim_outcomes"]) == w["games"] <= 2 and w["no_weapon"] <= w["games"]
     by_start = s["draws_by_opp_start"]
     assert sum(n for _, n in by_start.values()) == 2
     assert sum(d for d, _ in by_start.values()) == sum(g["outcome"] == "DRAW" for g in games)

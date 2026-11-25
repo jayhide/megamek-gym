@@ -124,9 +124,16 @@ class UnitTemplate(NamedTuple):
     jump_jet_locations: dict[Location, int] = {}
     # Quirk names present on this unit (for SUPPORTED_QUIRKS derivation)
     quirks: tuple[str, ...] = ()
-    # Max torso twist in hex-sides (1=standard, 2=ext_twist quirk)
+    # Design quirks are listed in `quirks` for reference, but they are inert: the
+    # Java game the sim reproduces (RLGameRunner) leaves the StratOps quirks option
+    # off, so `Entity.hasQuirk()` is false for every quirk.
+    # Max torso twist in hex-sides (1=standard). The sim has no arm flipping
+    # (Java Entity.canFlipArms: neither arm has a lower-arm or hand actuator); for a
+    # unit whose weapons are all arm-mounted, 2 gives the same all-round coverage
+    # as Java's flip + ±1 twist, and that is the only use of 2 (UrbanMech).
     max_torso_twist: int = 1
-    # Low profile quirk: +1 attacker to-hit TN (harder to hit)
+    # +1 attacker to-hit TN. Not a MegaMek rule at all: Java's low_profile quirk
+    # turns near-miss hits into glancing blows and adds no to-hit modifier.
     low_profile: bool = False
 
 
@@ -340,7 +347,10 @@ JR7_D = UnitTemplate(
 
 # UrbanMech UM-R60 template
 # 30-ton IS light mech, extremely slow urban garrison ambusher
-# Quirks: ext_twist (±2 torso twist), low_profile (+1 attacker TN), no_arms
+# Listed quirks: ext_twist, low_profile, no_arms. Inert (quirks option off in the
+# Java game): until 2026-11-24 the sim gave it +1 to be hit for low_profile, which
+# Java never applies. max_torso_twist=2 stays, as the stand-in for arm flipping
+# (both weapons are arm-mounted and neither arm has a lower-arm / hand actuator).
 UM_R60 = UnitTemplate(
     name="UrbanMech UM-R60",
     chassis="UrbanMech",
@@ -378,7 +388,6 @@ UM_R60 = UnitTemplate(
     jump_jet_locations={Location.CT: 2},
     quirks=("ext_twist", "low_profile", "no_arms"),
     max_torso_twist=2,
-    low_profile=True,
 )
 
 UNIT_TEMPLATES = {
@@ -554,6 +563,9 @@ class Unit:
 
     # Ammo remaining (parallel to template.ammo)
     ammo_remaining: list[int] = field(default_factory=list)
+    # Bin's critical slot already hit (parallel to template.ammo). A bin that was
+    # fired dry still occupies a hittable slot until a crit lands on it.
+    ammo_slot_hit: list[bool] = field(default_factory=list)
 
     # Heat
     heat: int = 0
@@ -624,6 +636,7 @@ class Unit:
         self.loc_destroyed = [False] * 8
         self.weapon_destroyed = [False] * len(t.weapons)
         self.ammo_remaining = [a.shots for a in t.ammo]
+        self.ammo_slot_hit = [False] * len(t.ammo)
         self.heat = 0
         self.heat_sinks_destroyed = 0
         self.prone = False
@@ -844,6 +857,10 @@ class Unit:
                 "medium_range": w.medium_range,
                 "long_range": w.long_range,
                 "destroyed": self.weapon_destroyed[i],
+                # Dry ammo-fed weapon: Princess leaves it out of her damage
+                # estimates (Java FireControl.getMaxDamageAtRange skips
+                # weapon.isCrippled()).
+                "out_of_ammo": not self.has_ammo_for(i),
             }
             if w.damage_short > 0:
                 wdict["damage_short"] = w.damage_short
@@ -888,6 +905,78 @@ class Unit:
         if not bins:
             return True
         return any(self.ammo_remaining[i] > 0 for i in bins)
+
+    def shots_left_for(self, weapon_idx: int) -> int | None:
+        """Rounds left across every bin that feeds the weapon; None for energy weapons."""
+        w = self.template.weapons[weapon_idx]
+        bins = [i for i, ab in enumerate(self.template.ammo) if ab.weapon_name == w.name]
+        if not bins:
+            return None
+        return sum(self.ammo_remaining[i] for i in bins)
+
+    def weapon_inoperable(self, weapon_idx: int) -> bool:
+        """Java ``Mounted.isCrippled()`` for a weapon: destroyed, its location gone,
+        or ammo-fed with no round left in any bin of its type."""
+        w = self.template.weapons[weapon_idx]
+        return (self.weapon_destroyed[weapon_idx] or self.loc_destroyed[w.location]
+                or not self.has_ammo_for(weapon_idx))
+
+    def has_viable_weapons(self) -> bool:
+        """Java ``Entity.hasViableWeapons()``: the operable weapons add up to at least
+        5 points of damage, or one of them reaches 6+ hexes.
+
+        Damage is ``Compute.computeTotalDamage``: the weapon's listed damage, or the
+        rack size for cluster (SRM / LRM) and variable-damage weapons.
+        """
+        total = 0
+        for i, w in enumerate(self.template.weapons):
+            if self.weapon_inoperable(i):
+                continue
+            if w.long_range >= 6:
+                return True
+            if w.is_cluster:
+                total += w.cluster_size
+            elif w.damage_short > 0:
+                total += w.damage_short
+            else:
+                total += w.damage
+        return total >= 5
+
+    def is_crippled(self, pilot_hits: int = 0) -> bool:
+        """Java ``Mek.isCrippled()``: the Forced Withdrawal trigger (TW p.258).
+
+        True when 3+ limbs or 2+ torsos have taken internal damage (a torso counts
+        once its front armor is gone), a side torso is destroyed, the engine has 2
+        hits or 1 with a gyro hit, both sensor slots are hit, the pilot has taken
+        4+ hits, or no viable weapon is left (``has_viable_weapons``) — which is how
+        an UrbanMech whose AC/10 bin runs dry becomes crippled with full armor.
+
+        Status only: the sim does not act on it (its Princess never withdraws; see
+        docs/sim-status.md "Forced withdrawal"). The sim does not track pilot
+        damage either, so ``pilot_hits`` is supplied by cross-validation callers.
+        The AMS (an ammo weapon in Java's list, equipment here) is not counted; it
+        never decides the result for a supported unit.
+        """
+        t = self.template
+        def internal_damaged(loc: Location) -> bool:
+            return self.armor[loc][2] < t.armor[loc][2]
+        limbs = sum(internal_damaged(loc) for loc in
+                    (Location.RL, Location.LL, Location.LA, Location.RA))
+        if limbs >= 3:
+            return True
+        torsos = sum(internal_damaged(loc) and self.armor[loc][0] < 1 for loc in
+                     (Location.CT, Location.LT, Location.RT))
+        if torsos >= 2:
+            return True
+        if self.loc_destroyed[Location.LT] or self.loc_destroyed[Location.RT]:
+            return True
+        if self.engine_hits >= 2 or (self.engine_hits == 1 and self.gyro_hits == 1):
+            return True
+        if self.sensor_hits > 1:
+            return True
+        if pilot_hits >= 4:
+            return True
+        return not self.has_viable_weapons()
 
     def consume_ammo(self, weapon_idx: int) -> None:
         """Consume one shot of ammo for the given weapon."""

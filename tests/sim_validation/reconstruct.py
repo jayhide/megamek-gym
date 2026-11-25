@@ -81,6 +81,7 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     for i, ja in enumerate(java_ammo):
         if i < len(unit.ammo_remaining):
             unit.ammo_remaining[i] = ja.get("shots_remaining", 0)
+            unit.ammo_slot_hit[i] = ja.get("destroyed", False)
 
     # Override walk MP from Java's reported value (accounts for heat/damage
     # effects that the sim may not model identically)

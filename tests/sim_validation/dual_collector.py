@@ -154,6 +154,46 @@ DOWNTOWN_JUMP_WAYPOINTS_B = [
 ]
 
 
+def make_hold_action(facings: dict[int, int] | None = None,
+                     stay_prone: tuple[int, ...] = ()) -> Callable[[dict, int, list], int]:
+    """Build an ``action_fn`` for ``collect_dual_game_trace``: both units stay in their hex.
+
+    Each unit turns in place to its target facing when it is not already there and
+    otherwise stands still (move 0, no MP), so the firing geometry is fixed and both
+    fire as non-moving attackers at a non-moving target.
+
+    Args:
+        facings: owner -> absolute facing (0-5) to hold. Owners not listed face the
+            (single) enemy.
+        stay_prone: owners that never spend MP while prone (move 0 keeps a prone
+            unit down), for prone-firing geometry.
+    """
+    facings = facings or {}
+
+    def action(obs: dict, owner: int, legal_moves: list[dict]) -> int:
+        me = next((u for u in obs.get("units", []) if u.get("owner") == owner), None)
+        enemy = next((u for u in obs.get("units", []) if u.get("owner") != owner), None)
+        if me is None or enemy is None or not legal_moves:
+            return 0
+        if owner in facings:
+            want = facings[owner]
+        else:
+            from megamek_gym.sim.princess import _hex_direction
+            want = _hex_direction(me["x"], me["y"], enemy["x"], enemy["y"])
+        end_prone = bool(me.get("prone")) and owner in stay_prone
+        if me["facing"] == want and bool(me.get("prone")) == end_prone:
+            return 0
+        turns = [(m["mp_used"], i) for i, m in enumerate(legal_moves)
+                 if (m["dest_x"], m["dest_y"]) == (me["x"], me["y"]) and m["facing"] == want
+                 and not m.get("jumping", False) and bool(m.get("prone", False)) == end_prone]
+        return min(turns)[1] if turns else 0
+
+    return action
+
+
+hold_and_face_enemy = make_hold_action()
+
+
 def _find_walk_mp(obs: dict, entity_id: int) -> int:
     """Extract walk_mp for the given entity from the observation."""
     for unit in obs.get("units", []):
@@ -254,6 +294,7 @@ def collect_dual_game_trace(
     firing_strategy: str = "none",
     rng_seed: int = -1,
     on_observation: Callable[[socket.socket, BufferedReader, dict, int], None] | None = None,
+    action_fn: Callable[[dict, int, list], int] | None = None,
 ) -> DualGameTrace:
     """Play a dual-bot Java game with scripted waypoint movement.
 
@@ -280,6 +321,9 @@ def collect_dual_game_trace(
         on_observation: Optional callback invoked after receiving each observation
             and before sending the action. Receives (sock, reader, obs, step_idx).
             Can send additional protocol messages (e.g. validate_moves) inline.
+        action_fn: Optional callable(obs, owner, legal_moves) -> move index that
+            replaces the waypoint controllers for both units (e.g.
+            ``hold_and_face_enemy`` for a stationary firing duel).
     """
     prefer_run = movement_mode == "run"
     prefer_jump = movement_mode == "jump"
@@ -403,7 +447,9 @@ def collect_dual_game_trace(
                     controllers[owner] = WaypointController(wp_b, prefer_run, prefer_jump)
 
             # Select action
-            if legal_moves and owner in controllers:
+            if action_fn is not None:
+                action = action_fn(obs, owner, legal_moves) if legal_moves else 0
+            elif legal_moves and owner in controllers:
                 walk_mp = _find_walk_mp(obs, active_id)
                 action = controllers[owner].select_move(legal_moves, walk_mp)
             else:

@@ -14,6 +14,10 @@ be rendered with the viewer) and reads the sim's ``round_log`` for each:
 * line-of-sight rounds, rounds each unit ended in the hex it started the round in, both
   units' end hexes and remaining ammo, and (from ``run``) both start hexes, so draws can be
   grouped by where the opponent deployed;
+* the first round after which each unit is crippled by Java's rule (``Unit.is_crippled``:
+  TW crippling damage, or no viable weapon left such as an UrbanMech with a dry AC/10) —
+  Java's Princess withdraws from then on and the sim's does not, so the summary counts the
+  games where that happened before the end, by sim outcome;
 * for draws: ``never-met`` (no weapon or physical damage either way), ``one-sided`` (only one side ever hit),
   ``stalled`` (both sides took damage and the game still reached the round cap).
 
@@ -144,14 +148,27 @@ def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None
         starts = ([env._game.rl_unit.x, env._game.rl_unit.y],
                   [env._game.opp_units[0].x, env._game.opp_units[0].y])
         done = False
+        # First round after which each unit is crippled by Java's Mek.isCrippled()
+        # (Unit.is_crippled), and whether it then had no viable weapon left (a dry
+        # bin, or the weapons shot off) rather than crippling damage. Java's Princess withdraws from that round on (forced withdrawal); the
+        # sim's fights on, so these games are the ones that diverge from Java.
+        crippled = {"rl": None, "opp": None}
+        dry = {"rl": False, "opp": False}
         while not done:
             action = select_action_greedy(agent, obs, info["action_mask"], device)
             obs, _, term, trunc, info = env.step(action)
             done = term or trunc
+            for side, u in (("rl", env._game.rl_unit), ("opp", env._game.opp_units[0])):
+                if crippled[side] is None and not u.destroyed and u.is_crippled():
+                    crippled[side] = len(env._game.round_log)
+                    dry[side] = not u.has_viable_weapons()
         outcome = OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW")
         g = analyze_game(env._game, outcome)
         g["seed"] = seed
         g["rl_start"], g["opp_start"] = starts
+        for side in ("rl", "opp"):
+            g[f"{side}_crippled_round"] = crippled[side]
+            g[f"{side}_crippled_no_weapon"] = dry[side]
         games.append(g)
     env.close()
     return cfg, games
@@ -188,6 +205,19 @@ def summarize(games: list[dict]) -> dict:
             cell[0] += g["outcome"] == "DRAW"
             cell[1] += 1
     out["draws_by_opp_start"] = dict(sorted(by_start.items(), key=lambda kv: -kv[1][0]))
+    # Games in which the opponent was crippled (Java: Princess withdraws) with at
+    # least `lead` rounds still to play, by the sim's outcome: [WIN, LOSS, DRAW].
+    # `no_weapon` counts those crippled for want of a viable weapon (dry bin, weapons lost).
+    def withdrawal(lead: int) -> dict:
+        sub = [g for g in games if g.get("opp_crippled_round") is not None
+               and g["rounds"] - g["opp_crippled_round"] >= lead]
+        return {"games": len(sub),
+                "no_weapon": sum(bool(g.get("opp_crippled_no_weapon")) for g in sub),
+                "sim_outcomes": [sum(g["outcome"] == o for g in sub) for o in ("WIN", "LOSS", "DRAW")],
+                "no_weapon_sim_outcomes": [sum(g["outcome"] == o for g in sub if g.get("opp_crippled_no_weapon"))
+                                     for o in ("WIN", "LOSS", "DRAW")]}
+    out["opp_crippled_before_end"] = {str(lead): withdrawal(lead) for lead in (1, 3)}
+    out["rl_crippled_games"] = sum(g.get("rl_crippled_round") is not None for g in games)
     out["draw_seeds"] = [g["seed"] for g in draws][:10]
     out["loss_seeds"] = [g["seed"] for g in games if g["outcome"] == "LOSS"][:5]
     out["win_seeds"] = [g["seed"] for g in games if g["outcome"] == "WIN"][:5]
@@ -213,6 +243,10 @@ def main(argv=None):
         print("  draws:  ", fmt(s["draws"]))
     if s["decided"]:
         print("  decided:", fmt(s["decided"]))
+    for lead, w in s["opp_crippled_before_end"].items():
+        print(f"  opponent crippled >= {lead} round(s) before the end (Java: Princess withdraws): "
+              f"{w['games']} games, sim W/L/D {'/'.join(map(str, w['sim_outcomes']))}; "
+              f"for want of a viable weapon {w['no_weapon']}, sim W/L/D {'/'.join(map(str, w['no_weapon_sim_outcomes']))}")
     if s["draws_by_opp_start"]:
         print("  draws by opp start:", "  ".join(f"({k}) {d}/{n}" for k, (d, n) in s["draws_by_opp_start"].items()))
     print("  draw seeds:", s["draw_seeds"], " loss seeds:", s["loss_seeds"], " win seeds:", s["win_seeds"])

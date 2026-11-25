@@ -564,6 +564,65 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=rng_seed,
     )
 
+    # --- Ammo bins running low / dry (UrbanMech UM-R60: one AC/10 bin) ---
+    #
+    # Bins are set with inject_state "ammo" (shots per bin, Entity.getAmmo() order)
+    # so a bin empties in the first rounds instead of after ten firing phases. The
+    # three duels are dual-bot games in which both units hold their hex
+    # (make_hold_action) and fire with Princess's fire control
+    # (firing_strategy="princess"), the firing code training games use.
+    from tests.sim_validation.dual_collector import make_hold_action
+    URBIE = "UrbanMech UM-R60"
+
+    # 32. ammo_empty_trace — 4 hexes apart in the open. Owner 1 has one round: it
+    # fires it in round 1 and its AC/10 is dry (and the unit crippled) from round 2
+    # on; owner 0 has three and runs dry two rounds later.
+    tasks["ammo_empty_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 32,
+        max_rounds=7, rl_unit=URBIE, opponent_unit=URBIE,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
+        firing_strategy="princess", action_fn=make_hold_action(),
+        initial_state={"entities": [{"owner": 0, "ammo": [3]}, {"owner": 1, "ammo": [1]}]},
+    )
+
+    # 33. ammo_conserve_trace — 11 hexes apart through woods: to-hit 11 for owner 0
+    # and 12 for owner 1 once both stand still (12 / 13 in round 1 for a unit that
+    # turned). Owner 0 has two rounds, owner 1 four: Princess's ammo conservation
+    # lets each fire once and then hold the rest (no TN-11 shot with 1 round left,
+    # no TN-12 shot with 3 or fewer).
+    tasks["ammo_conserve_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 33,
+        max_rounds=6, rl_unit=URBIE, opponent_unit=URBIE,
+        rl_fixed_coords=(3, 2), opponent_fixed_coords=(8, 12),
+        firing_strategy="princess", action_fn=make_hold_action(),
+        initial_state={"entities": [{"owner": 0, "ammo": [2]}, {"owner": 1, "ammo": [4]}]},
+    )
+
+    # 34. urbie_arc_trace — firing arcs of the all-arm-mounted UrbanMech. Owner 0
+    # lies prone facing 2 with the enemy outside its arm arcs unless it could torso
+    # twist (a prone mek cannot); owner 1 stands facing 0 with the enemy in the
+    # rear-left wedge no +-1 torso twist covers, reachable only by flipping the arms.
+    tasks["urbie_arc_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 34,
+        max_rounds=5, rl_unit=URBIE, opponent_unit=URBIE,
+        rl_fixed_coords=(7, 7), opponent_fixed_coords=(9, 5),
+        firing_strategy="princess",
+        action_fn=make_hold_action(facings={0: 2, 1: 0}, stay_prone=(0,)),
+        initial_state={"entities": [{"owner": 0, "prone": True}]},
+    )
+
+    # 35. princess_dry_bin_trace — single-bot vs the real Princess, whose AC/10 bin
+    # is emptied at the start. The RL unit stands still and does not fire, so there
+    # are no combat rolls: what Princess does with a dry bin is the whole game.
+    tasks["princess_dry_bin_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 35,
+        max_rounds=12, rl_unit=URBIE, opponent_unit=URBIE,
+        rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
+        firing_strategy="none",
+        initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
+        rng_seed=rng_seed,
+    )
+
     return tasks
 
 
@@ -919,3 +978,21 @@ def roll_log_trace(_all_traces):
     return _get_trace(_all_traces, "roll_log_trace")
 
 
+@pytest.fixture(scope="session")
+def ammo_empty_trace(_all_traces):
+    return _get_trace(_all_traces, "ammo_empty_trace")
+
+
+@pytest.fixture(scope="session")
+def ammo_conserve_trace(_all_traces):
+    return _get_trace(_all_traces, "ammo_conserve_trace")
+
+
+@pytest.fixture(scope="session")
+def urbie_arc_trace(_all_traces):
+    return _get_trace(_all_traces, "urbie_arc_trace")
+
+
+@pytest.fixture(scope="session")
+def princess_dry_bin_trace(_all_traces):
+    return _get_trace(_all_traces, "princess_dry_bin_trace")

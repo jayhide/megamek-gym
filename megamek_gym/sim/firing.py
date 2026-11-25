@@ -96,7 +96,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
             return None
     else:
         if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing,
-                                         max_twist=attacker.template.max_torso_twist):
+                                         max_twist=max_torso_twist(attacker)):
             return None
 
     # Base to-hit
@@ -166,7 +166,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if getattr(target, 'immobile', False) or target.shutdown:
         tn -= 4
 
-    # Low profile quirk: +1 to-hit for attackers (target is harder to hit)
+    # Inert for every supported unit (see UnitTemplate.low_profile)
     if target.template.low_profile:
         tn += 1
 
@@ -222,6 +222,46 @@ def roll_hit_location(side: str, rng: random.Random | None = None) -> tuple[Loca
     return loc, is_tac
 
 
+def max_torso_twist(attacker: Unit) -> int:
+    """Hex-sides the unit can torso-twist this firing phase.
+
+    A prone mek cannot twist (Java ``Mek.canChangeSecondaryFacing()``), so its
+    upper-body weapons fire along the leg facing only.
+    """
+    return 0 if attacker.prone else attacker.template.max_torso_twist
+
+
+# Princess ammo conservation (Java Princess.calcAmmoConservation), default
+# behavior settings: hyper-aggression index 5.
+_AGGRESSION_INDEX = 5
+_NON_AMMO_TO_HIT_THRESHOLD = 0.01  # "just require a 12 or lower TN"
+
+
+def to_hit_probability(tn: int) -> float:
+    """P(2d6 >= tn): Java ``Compute.oddsAbove(tn) / 100``."""
+    if tn <= 2:
+        return 1.0
+    if tn > 12:
+        return 0.0
+    return sum(1 for a in range(1, 7) for b in range(1, 7) if a + b >= tn) / 36.0
+
+
+def ammo_conservation_threshold(shots_left: int | None) -> float:
+    """Minimum to-hit probability at which Princess fires a weapon.
+
+    ``shots_left`` is the pooled round count of every bin that feeds the weapon
+    (None for energy weapons). Port of ``Princess.calcAmmoConservation``: the
+    floor rises as the bins drain, so with normal aggression she will not spend
+    one of her last 3 rounds on a TN-12 shot or her last round on a TN-11 shot.
+    A shot is fired only when its probability is strictly above the threshold.
+    """
+    if shots_left is None:
+        return _NON_AMMO_TO_HIT_THRESHOLD
+    a = _AGGRESSION_INDEX
+    return max(0.01, 0.6 / ((8 * a) + 4)
+               + 4.0 / (4 * (shots_left * shots_left) * (a + 2) + (4 / (a + 1))))
+
+
 def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int],
                      board: Board) -> int:
     """Find the best torso twist facing to maximize weapons in arc.
@@ -231,7 +271,7 @@ def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int],
     bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
     best_twist = 0
     best_count = 0
-    max_tw = attacker.template.max_torso_twist
+    max_tw = max_torso_twist(attacker)
 
     for twist in range(-max_tw, max_tw + 1):
         twisted_facing = (attacker.facing + twist) % 6
@@ -314,6 +354,11 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
         w = attacker.template.weapons[wi]
         tn = compute_to_hit(attacker, target, w, board, los_table)
         if tn is None:
+            continue
+        # Ammo conservation (and "needs a 12 or lower" for energy weapons): Java's
+        # getFullFiringPlan only adds a shot whose hit probability is above the
+        # weapon's threshold.
+        if to_hit_probability(tn) <= ammo_conservation_threshold(attacker.shots_left_for(wi)):
             continue
 
         damage = weapon_damage_at_range(w, dist)
@@ -651,8 +696,11 @@ def _apply_critical(target: Unit, loc: Location,
             pool += [("weapon", i)] * w.slots
 
     # --- Ammo bins: 1 slot each ---
+    # The slot stays hittable when the bin has been fired dry (Java
+    # CriticalSlot.isHittable() ignores the shot count); it stops being hittable
+    # once a crit has landed on it.
     for i, a in enumerate(target.template.ammo):
-        if a.location == loc and target.ammo_remaining[i] > 0:
+        if a.location == loc and not target.ammo_slot_hit[i]:
             pool.append(("ammo", i))
 
     # --- System crits: weighted by slot count from Java's slot table ---
@@ -729,6 +777,7 @@ def _apply_critical(target: Unit, loc: Location,
         # Ammo explosion!
         ammo_remaining = target.ammo_remaining[crit_idx]
         target.ammo_remaining[crit_idx] = 0
+        target.ammo_slot_hit[crit_idx] = True
         if ammo_remaining > 0:
             per_round = _ammo_explosion_damage(target, crit_idx)
             explosion_damage = ammo_remaining * per_round
@@ -820,6 +869,7 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     for i, a in enumerate(target.template.ammo):
         if a.location == loc:
             target.ammo_remaining[i] = 0
+            target.ammo_slot_hit[i] = True
 
     # Destroy all equipment in this location
     for i, eq in enumerate(target.template.equipment):

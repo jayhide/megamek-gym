@@ -113,6 +113,9 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
     for w in unit_obs.get("weapons", []):
         if w.get("destroyed", False):
             continue
+        # Out of ammo: Java skips weapon.isCrippled() (destroyed or dry)
+        if w.get("out_of_ammo", False):
+            continue
         damage = w.get("damage", 0)
         if damage <= 0:
             continue
