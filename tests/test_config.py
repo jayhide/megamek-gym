@@ -235,3 +235,17 @@ class TestMegaMekConfig:
     def test_cnn_requires_hierarchical(self):
         with pytest.raises(ValueError, match="use_cnn.*hierarchical"):
             MegaMekConfig(action_space_type="flat", use_cnn=True, backend="java")
+
+
+class TestStrToBool:
+    def test_accepted_spellings(self):
+        from megamek_gym.argutil import strtobool
+        for text in ("true", "True", "1", "yes", "on", "t", "y"):
+            assert strtobool(text) is True
+        for text in ("false", "False", "0", "no", "off", "f", "n"):
+            assert strtobool(text) is False
+
+    def test_rejects_anything_else(self):
+        from megamek_gym.argutil import strtobool
+        with pytest.raises(ValueError):
+            strtobool("maybe")

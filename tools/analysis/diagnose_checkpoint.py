@@ -11,7 +11,7 @@ Compare checkpoints:
 """
 
 import argparse
-from distutils.util import strtobool
+from megamek_gym.argutil import strtobool
 import os
 
 import numpy as np

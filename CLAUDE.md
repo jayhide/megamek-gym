@@ -140,6 +140,7 @@ Launches `RLGameRunner.main()` with pipe-delimited arguments. All args are optio
 ```
 megamek_gym/
 ├── __init__.py          # Gymnasium env registration (MegaMekGym/MegaMek-v0)
+├── argutil.py           # argparse helpers: strtobool (distutils' was removed in Python 3.12)
 ├── agent.py             # Agent/HierarchicalAgent/SpatialHierarchicalAgent nn.Modules, EnemyHexHead auxiliary enemy-position head (aux_enemy_coef) + its masked loss, checkpoint loading
 ├── config.py            # MegaMekConfig dataclass with YAML save/load
 ├── env.py               # MegaMekEnv — full Gymnasium.Env implementation

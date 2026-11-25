@@ -23,7 +23,7 @@ import json
 import re
 import random
 import time
-from distutils.util import strtobool
+from megamek_gym.argutil import strtobool
 from pathlib import Path
 
 import gymnasium

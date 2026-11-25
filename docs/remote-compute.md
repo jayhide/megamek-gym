@@ -63,7 +63,7 @@ Package the remote environment as a Docker image. For a single dedicated box thi
 
 Design:
 
-- **Image**: `python:3.10-slim` + Poetry + the CPU-only torch wheel + the project's lockfile. Dependencies only — the repo is bind-mounted so `git pull` on the host suffices and no rebuild is needed per code change. Tag images with the git commit for provenance (run records already capture both repos' commits).
+- **Image**: `python:3.12-slim` (3.10 until 2026-11-24) + Poetry + the CPU-only torch wheel + the project's lockfile. Dependencies only — the repo is bind-mounted so `git pull` on the host suffices and no rebuild is needed per code change. Tag images with the git commit for provenance (run records already capture both repos' commits).
 - **Mounts**: the repo checkout, `../megamek/megamek/data/boards` (121 MB, at the path `megamek_dir` expects) and `runs/` as bind mounts on the host, so checkpoints survive the container and rsync-home finds them.
 - **Running**: one long-lived container (`docker compose up -d`, restart policy `unless-stopped`) whose entrypoint is the inbox queue daemon from the operating-model section, resuming any interrupted queue state on start. Jobs are added by dropping queue YAMLs into the bind-mounted inbox, not by starting containers.
 - **Checks on first run**: no CPU quota on the container; confirm `AsyncVectorEnv` forked workers behave (it uses pipes, so the default 64 MB `/dev/shm` is probably fine, but verify); thread cap from work item 3 is set inside the container.
@@ -253,7 +253,7 @@ Docker Engine installed from Docker's apt repo (as `box-admin`), working user ad
 
 ## Docker usage
 
-Files: `Dockerfile` (python:3.10-slim + git + Poetry, dependencies installed from the lockfile via `poetry export` with torch swapped for the CPU-only wheel, editable install of `megamek_gym` for its entry points), `.dockerignore`, `compose.yaml` (one service, `queue`), and a machine-specific, gitignored `.env`.
+Files: `Dockerfile` (python:3.12-slim + git + Poetry, dependencies installed from the lockfile via `poetry export` with torch swapped for the CPU-only wheel, editable install of `megamek_gym` for its entry points), `.dockerignore`, `compose.yaml` (one service, `queue`), and a machine-specific, gitignored `.env`.
 
 Design points (each was a failure first):
 
@@ -276,6 +276,8 @@ poetry run python sync_runs.py pull box:megamek-gym/runs   # from the workstatio
 ```
 
 `compose.yaml` also sets `MEGAMEK_KEEP_CHECKPOINTS=5`, so a run on the box keeps `latest.pt` plus ~5 milestone checkpoints (~55 MB) instead of 25 (~225 MB); `sync_runs.py` pulls only `latest.pt` by default.
+
+**Python 3.12 (2026-11-24).** The base image moved from `python:3.10-slim` to `python:3.12-slim`: the sim is pure Python and 3.12 runs it ~1.35× faster (6.45 → 4.78 ms per env step, random policy, Trebuchet Woodland with reach channels, same numpy / torch; 3.13 measures the same as 3.12 and is outside the `pyproject.toml` range). Checked before the switch: unit suite in the 3.12 image, and unit + integration + validation suites in a 3.12 environment on the workstation, with results identical to 3.10. The one code change it needed was replacing `distutils.util.strtobool` (removed from the standard library in 3.12) with `megamek_gym.argutil.strtobool`. After pulling a commit that changes the Dockerfile, rebuild on the box between queues: `docker compose build && docker compose up -d`.
 
 Measured 2026-10-24 inside the container (same calibration as the CPU-only host baseline): 649 SPS vs 685 on the host, **peak RSS 7.3 GB per lane vs 13.4 GB** — the CPU-only torch build does not map the CUDA libraries. On a 128 GB box RAM therefore stops being the binding constraint; threads decide the lane count.
 

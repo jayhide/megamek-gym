@@ -1,6 +1,6 @@
 import argparse
 import dataclasses
-from distutils.util import strtobool
+from megamek_gym.argutil import strtobool
 import random
 
 import numpy as np

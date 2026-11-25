@@ -11,7 +11,7 @@ for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
 import argparse
 from collections import deque
 import dataclasses
-from distutils.util import strtobool
+from megamek_gym.argutil import strtobool
 import logging
 from pathlib import Path
 import signal
