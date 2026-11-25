@@ -102,11 +102,12 @@ def _play_and_compare(board, seeds, rng_seed=0):
     (hex agreements, facing agreements, comparisons) between the predicted
     reply and the opponent's actual post-movement state on RL-moves-first
     rounds, plus the count of moves-second rounds whose reply is the current
-    enemy hex."""
+    enemy hex, plus every hex miss as (seed, round, predicted hex, actual hex)."""
     e = MegaMekSimEnv(config=_cfg(board))
     W = e.board_width
     rng = np.random.default_rng(rng_seed)
     hex_ok = face_ok = n = second_ok = second_n = 0
+    misses = []
     for s in seeds:
         obs, info = e.reset(seed=s)
         done = False
@@ -135,9 +136,12 @@ def _play_and_compare(board, seeds, rng_seed=0):
                     continue  # RL fell / was redirected, or Princess fell on her reply
                 n += 1
                 hex_ok += (o["x"], o["y"]) == (pred.x, pred.y)
+                if (o["x"], o["y"]) != (pred.x, pred.y):
+                    misses.append((s, e._game.round_log[-1].get("round", len(e._game.round_log)),
+                                   (pred.x, pred.y), (o["x"], o["y"])))
                 face_ok += (o["x"], o["y"], o["facing"]) == (pred.x, pred.y, pred.facing)
     e.close()
-    return hex_ok, face_ok, n, second_ok, second_n
+    return hex_ok, face_ok, n, second_ok, second_n, misses
 
 
 class TestPrediction:
@@ -148,17 +152,33 @@ class TestPrediction:
         Her facing can differ on a few percent of rounds because her legal
         moves are enumerated once and filtered per destination rather than
         re-enumerated with the RL destination blocked (see reply.py). The same
-        approximation can miss the hex: a destination she reaches only through
-        the RL unit's hex in the unblocked enumeration is dropped, though the
-        real pathfinder goes round (seed 103, round 3 on Desert Mountain since
-        the 2026-11-25 firing rules changed the games: predicted (11,6), she
-        moves to (11,5)). One round in 22 here; none before.
+        approximation can miss the hex (``test_known_hex_miss``); none of
+        these seeds has such a round.
         """
-        hex_ok, face_ok, n, second_ok, second_n = _play_and_compare(board, seeds=range(100, 106))
+        hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
+            board, seeds=range(100, 106))
         assert n >= 15, "too few RL-moves-first rounds to compare"
-        assert hex_ok >= n - 1, f"reply hex mismatched on {n - hex_ok}/{n} rounds"
+        assert misses == [] and hex_ok == n, f"reply hex mismatched: {misses}"
         assert face_ok >= 0.9 * n
         assert second_n > 0 and second_ok == second_n
+
+    @pytest.mark.parametrize("board, seed, miss", [
+        (DESERT, 35, (35, 4, (11, 1), (10, 2))),
+        (WOODLAND, 97, (97, 3, (3, 4), (4, 5))),
+    ])
+    def test_known_hex_miss(self, board, seed, miss):
+        """The documented exception, pinned: (seed, round, predicted hex, the
+        hex Princess moved to). A destination she reaches only through the RL
+        unit's hex in the unblocked enumeration is dropped by the filter,
+        though the real pathfinder goes round, so the predicted best move is
+        another hex. About 1.5 % of compared rounds (2026-11-25, 120 seeds per
+        board: 8 of 443 and 6 of 381; 6 of 497 and 7 of 426 before the firing
+        rules of that day changed the games, so not an effect of them).
+        BACKLOG "Reply predictor drops destinations reached only through the
+        RL hex". If this fails because the list is empty, the approximation was
+        fixed (or the seeded game changed: find another seed)."""
+        *_, misses = _play_and_compare(board, seeds=[seed])
+        assert misses == [miss]
 
     def test_moves_second_uses_current_enemy_hex(self, env):
         """When the enemy has already moved, every destination's reply is her current hex."""

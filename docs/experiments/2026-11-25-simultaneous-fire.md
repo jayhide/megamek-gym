@@ -131,9 +131,13 @@ per cell; the branch moves cells by up to 7 more, in both directions.
 - `resolve_firing()` (one volley) returns `twist` / `flip_arms` also for a unit that cannot fire.
 - `outcome_parity.py`: `--sim-fire` removed; with `--sim-leg-end off` a prone unit a leg short
   that survives the game is `alive`, not `leg_prone`.
-- `test_reply` / `test_pred_reply`: seeded coverage assertions adjusted to the new trajectories;
-  the reply predictor's path-filter approximation misses one reply hex in 22 on Desert Mountain
-  (documented approximation, first counter-example).
+- `test_reply` / `test_pred_reply`: seeded coverage assertions adjusted to the new trajectories.
+  *Corrected 2026-11-25 (merge review):* the reply predictor's path-filter approximation missing a
+  reply hex is not new with `2d11cf6`. On 120 seeds per board the miss rate was 6 of 497 and 7 of
+  426 compared rounds before that commit and 5 of 447 and 6 of 402 after it (about 1.3 % either
+  way); the six seeds the test plays simply had none before and one after (Desert Mountain seed
+  103, round 3). The test no longer allows "one miss": it compares the list of misses with the
+  pinned one (see "Merged" below).
 
 Not changed: building absorption still uses the running CF (Java: CF at phase start).
 
@@ -141,8 +145,8 @@ Not changed: building absorption still uses the running CF (Java: CF at phase st
 
 Replaying Java's dice through `Game._resolve_firing()` (`tests/sim_validation/fire_exchange.py`)
 needs the damage of each attack to come out as Java's, and it did not. Six rules of weapon-damage
-resolution differed; each was read in the Java source and is fixed on this branch (not on master:
-outside the assignment, parked for a decision):
+resolution differed; each was read in the Java source and fixed on the branch (`8525c46`; merged
+into master 2026-11-25 as `63d7ed5` after an independent review, see "Merged" below):
 
 | rule | Java | sim before |
 |---|---|---|
@@ -156,3 +160,84 @@ outside the assignment, parked for a decision):
 With them, 56 Java duels (122 firing phases, 620 hits, 576 critical rolls, 79 hits landed by a unit
 destroyed earlier in the phase, 19 mutual kills, 48 AMS phases, resolution order checked in 103
 phases) replay without a difference; eight are pinned as `tests/test_val_fire_exchange.py`.
+
+### What the six rules also change (not in the table above)
+
+- **Kicks, punches and falls go through the same code and are not covered by the Java replay.**
+  `melee.resolve_physical_attack` takes its hit table from `determine_hit_side` (`melee.py:400`),
+  and fall damage and physical damage are applied by `apply_damage` (`game_psr.py:117`): they now
+  use the new side arcs, a limb is blown off on a critical roll of 12, nothing transfers out of a
+  destroyed head, and a fall group located on a roll of 2 makes the through-armor critical roll.
+  The replay (`test_val_fire_exchange.py`) skips every phase with a physical attack and compares
+  units that fell on `destroyed` only, so these paths rest on the Java source reading and the
+  older `test_val_psr_falls.py` / `test_val_get_up.py` / `melee_trace` checks.
+- **A blown-off limb zeroes its armor and structure at once.** The damage-based reward terms
+  (DamageDelta, LocationDestruction, terminal armor) see the whole remaining limb as lost in one
+  step, on either side, where three critical hits cost no hit points before.
+- **Leg hits on partial cover deal 0.** A located hit that deals nothing is new: on a covered
+  target the legs' share of the table (front table: rolls 5 and 9, 8 of 36) no longer counts for
+  damage, the 20-point piloting-roll threshold or the reward.
+- **SRMs in buildings are absorbed per missile.** Building absorption is per located hit; with one
+  location per missile a 2-point SRM hit is absorbed whole more often than a 10-point group was
+  (Downtown).
+- **The woods fix (`7b2f8c1`) moves every to-hit consumer**, not only the attack rolls: both
+  units' fire plans (`best_firing_plan` ranks plans by to-hit odds), whatever else reads
+  `LosTable.terrain_modifier` / `compute_to_hit`, and the expected-damage planes of both reply
+  blocks (`princess_reply_channels`, `predicted_reply_channels`; `reply.py::expected_damage`) —
+  checkpoints trained with either block see shifted inputs on the changed hex pairs. The
+  board-edge fix below does the same on its (fewer) pairs.
+
+### Merged (2026-11-25): three fixes from the review, each pinned on Java
+
+1. **Lines along the board edge.** `los._intervening_split` walked the board's neighbour table and
+   dropped hexes that are off the board, so on a line along the edge (one hex of every split pair
+   is off it) the (left, right, centre) stride of the list was shifted: the on-board hex of a pair
+   was read as a centre hex, or the pair was not scored at all. Java keeps off-board coordinates
+   in the line (`Coords.intervening`, `Coords.java:585-611`) and scores them as empty
+   (`LosEffects.losForCoords`, `LosEffects.java:1238`). The walk now does the same. This was not
+   only the new `divided_left_better`: **all three older consumers were wrong on those lines**
+   (divided-line LOS, terrain modifier, partial cover), a Java discrepancy that predates the
+   branch. Changed hex pairs (LOS / terrain modifier / partial cover): Woodland 0 / 3 / 0, Desert
+   Mountain 2 6 / 0 / 7, BattleForce 2 none, City (Downtown) 14 / 0 / 4, Grasslands 2 / 22 / 5.
+   Java: woods beside the edge line (8,0)–(10,0) on Woodland are +1 to hit and the defender's
+   side (`boundary_edge_*` duels: to-hit numbers 6 / 8 where the sim had 5 / 7, rear table where
+   the sim had right); the hill beside (6,0)–(8,0) on Desert Mountain gives partial cover, the
+   level-4 hill beside (4,0)–(6,0) blocks the line (`test_val_fire_plan.py::
+   test_line_along_the_board_edge`; the sim had no cover and a clear line).
+2. **Target height on a boundary line.** `divided_left_better` drew the line to the target hex's
+   floor; Java to `curHex.floor() + getElevation()` (`Entity.java:12101-12107`,
+   `LosEffects.buildAttackInfo`, `LosEffects.java:1677-1678`): a mek in depth-1 water is two below
+   the surface, a mek on a roof or bridge deck is up by the roof / deck. Fixed
+   (`los._mek_elevation`). On the five supported boards no hex pair within 3 hexes and with line of
+   sight changes with a target in water or on a bridge; 17 change on Downtown with the target on a
+   roof, all on roofs no supported mek can stand on (CF 15) or reach (9 levels). So no game moves;
+   pinned on a synthetic board (`test_damage_resolution.py::TestDividedLineGeometry`), no Java
+   fixture.
+3. **The boundary rule itself, on Java.** The unit test of the "defender's side of the line" rule
+   asserted the sim against its own function. Seven Java duels now pin it
+   (`test_val_fire_exchange.py::TestHitTableBoundary`): a Locust fires at a disarmed Hunchback that
+   turns through the four facings putting the attacker 90 / 150 / 210 / 270° off it, on lines with
+   woods on one side (each side), a hill one level above the target on one side (each side), the
+   board edge (each side) and open ground; 15 firing phases each, 201 located hits, the table of
+   every hit equal to Java's, with to-hit number and partial cover. The unit test now asserts the
+   tables Java gave on those hex pairs.
+
+Also in the merge:
+
+- The replay validator rebuilt a unit without the unhit slots of a multi-slot item destroyed in an
+  earlier phase (`Unit.spent_slots`), and reported a Java critical on such a slot as "no such slot"
+  (found on a 14-phase hold duel: second critical on an AC/20). `fire_exchange._sync_spent_slots`
+  takes them from Java's slot table. Test harness only.
+- `test_reply`: `hex_ok >= n - 1` replaced by an exact list of misses. On the merged sim the six
+  seeds have none on either board (the seed-103 miss belonged to the `2d11cf6` trajectories), and
+  the approximation is pinned as the documented exception on one known round per board
+  (`test_known_hex_miss`: Desert Mountain seed 35 round 4, BattleForce 2 seed 97 round 3). Merged
+  sim, seeds 0–119: 8 of 443 and 6 of 381 compared rounds.
+
+Still not ported in the firing phase (sim-status "Weapon-fire simultaneity"): with several
+opponents Java resolves attacks in the order the units' firing turns were played, interleaved per
+unit turn (`TWGameManager.resolveOnlyWeaponAttacks`, ~line 10766; the sim: RL unit, then
+opponents, or the reverse); a defender's AMS arc uses the torso twist it declared this phase;
+building absorption from the CF at phase start; a critical hit on a location with no hittable
+slot left moves inward (`Entity.canTransferCriticalSlots`; seen in Java on a Hunchback whose left
+torso held two spent ammunition slots).
