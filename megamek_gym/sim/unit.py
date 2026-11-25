@@ -952,6 +952,11 @@ class Unit:
             "mp_sprint": self.sprint_mp,
             "mp_jump": self.jump_mp,
             "heat": self.heat,
+            # This round's movement so far (Java Entity.mpUsed / delta_distance):
+            # zero until the unit has moved, so in the observation of a round
+            # the RL unit moves second they are the enemy's finished move.
+            "mp_used": self.mp_used,
+            "delta_distance": self.moved_hexes,
             "prone": self.prone,
             "destroyed": self.destroyed,
             "deployed": self.deployed,

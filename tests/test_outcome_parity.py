@@ -145,14 +145,15 @@ class TestSim:
         # 300 games: a 13-point role advantage is 3+ standard errors of the difference
         assert abs(win - loss) <= 3 * (win + loss) ** 0.5, (win, loss)
 
-    def test_java_order_only_changes_rounds_the_opponent_moves_first(self):
-        # the observation the sim hands out is stale in most of those rounds
+    def test_the_observation_is_never_stale(self):
+        """In rounds the RL unit moves second the enemy is where the
+        observation showed it (the sim asks after the opponent's move, as
+        Java; until 2026-11-25 it asked before, and the enemy had left the
+        observed hex in 78-89 % of those rounds)."""
         recs = [op.play_sim_game(CELL, s) for s in range(20)]
         stale = sum(r["stale_obs"][0] for r in recs)
         total = sum(r["stale_obs"][1] for r in recs)
-        assert total > 20 and stale / total > 0.5
-        r = op.play_sim_game(dict(CELL, sim_order="java"), 0)
-        assert r["outcome"] in ("WIN", "LOSS", "DRAW")
+        assert total > 20 and stale == 0
 
 
 def _rec(outcome, rl="alive", opp="alive", rounds=8, truncated=False, **side):
@@ -203,7 +204,7 @@ class TestCli:
         out = tmp_path / "op"
         assert op.main(["run", "--out", str(out), "--backends", "sim", "--arms", "princess",
                         "--units", "Locust", "--sim-games", "30", "--sim-workers", "2"]) == 0
-        simfile = out / "princess__locust_v_locust__woodland__sim__order-sim_leg-on.jsonl"
+        simfile = out / "princess__locust_v_locust__woodland__sim__leg-on.jsonl"
         recs = op.load_jsonl(simfile)
         assert len(recs) == 30 and not any("error" in r for r in recs)
         # a stand-in Java file (the sim's own games) compares clean

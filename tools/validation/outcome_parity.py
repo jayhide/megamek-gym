@@ -18,23 +18,22 @@ Arms
               No Princess movement, no forced withdrawal, no melee: what is
               left is the rules and the shared fire control.
 
-Sim-side switches (attribution; tool-level patches on the ``Game`` instance,
+Sim-side switch (attribution; a tool-level patch on the ``Game`` instance,
 nothing in ``megamek_gym/sim`` changes):
 
-``--sim-order sim|java``  ``sim``: the policy decides from the observation the
-              sim hands out, which is built before the opponent moves even in
-              rounds where the opponent moves first. ``java``: in those rounds
-              the policy decides again after the opponent's move, as it does
-              against Java, where the bridge asks for the move on the RL
-              unit's turn.
-              (A third switch, ``--sim-fire simultaneous``, measured what
-              resolving weapon fire on the pre-phase state is worth while the
-              sim resolved the RL unit's volley first. The sim itself does that
-              since 2026-11-25, so the switch is gone; records of that variant
-              carry ``_fire-simul`` in their file name.)
 ``--sim-leg-end on|off``  ``off`` removes the sim's "prone with a destroyed
               leg, or both legs gone, ends the game" rule (Java plays on).
 
+              (Two switches are gone because the sim itself now does what
+              they patched in, both since 2026-11-25. ``--sim-order java`` let
+              the policy decide after the opponent's move in rounds the
+              opponent moves first, while the sim built that observation
+              before the move; records made with the switch carry ``order-sim``
+              / ``order-java`` in their file name, and ``order-java`` is the
+              one to compare a current record with.
+              ``--sim-fire simultaneous`` resolved weapon fire on the pre-phase
+              state while the sim resolved the RL unit's volley first; its
+              records carry ``_fire-simul``.)
 Usage
 -----
     # collect (sim + Java) for the six mirrors, then print the report
@@ -377,11 +376,8 @@ def _unit_view(unit) -> dict:
 def play_sim_game(cell: dict, seed: int) -> dict:
     """One sim game of ``cell``; returns its record."""
     from megamek_gym.sim.game import Game
-    from megamek_gym.sim.movement import enumerate_moves
-
     _instrument_sim()
     arm = cell["arm"]
-    java_order = cell.get("sim_order", "sim") == "java"
     leg_end = cell.get("sim_leg_end", "on") == "on"
     game = Game(
         rl_unit_name=cell["rl_unit"], opponent_unit_names=cell["opp_unit"],
@@ -400,18 +396,6 @@ def play_sim_game(cell: dict, seed: int) -> dict:
             return policy_move(_unit_view(o), _unit_view(rl), moves, opp_st)
         game._select_opponent_move = _opp_select
         game._resolve_physical = lambda opp_firing_results: []
-    if java_order:
-        orig_move_rl = game._move_rl
-
-        def _move_rl(rl_moves, action):
-            if not game.rl_moves_first and rl_moves and action >= 0:
-                fresh = enumerate_moves(rl, game.board, game.opp_units,
-                                        allow_sprint=game.allow_sprint)
-                if fresh:
-                    rl_moves = fresh
-                    action = policy_move(_unit_view(rl), _unit_view(opp), fresh, rl_st)
-            return orig_move_rl(rl_moves, action)
-        game._move_rl = _move_rl
 
     log = GameLog()
     rolls = Counter()
@@ -422,20 +406,20 @@ def play_sim_game(cell: dict, seed: int) -> dict:
         seen = (opp.x, opp.y)
         moved_first = bool(game.rl_moves_first)
         moves = obs["legal_moves"]
-        if java_order and not game.rl_moves_first:
-            action = 0      # decided inside _move_rl, after the opponent's move
-        else:
-            action = policy_move(_unit_view(rl), _unit_view(opp), moves, rl_st)
+        action = policy_move(_unit_view(rl), _unit_view(opp), moves, rl_st)
         obs = game.step(action)
-        if game.round_log and game.round_log[-1]["round"] == rnd:
-            for pr in game.round_log[-1].get("physical_results", []) or []:
+        # The round just played: the last entry, or the one before it when the
+        # opponent's opening move of the next round ended the game.
+        entry = next((e for e in reversed(game.round_log[-2:]) if e["round"] == rnd), None)
+        if entry is not None:
+            for pr in entry.get("physical_results", []) or []:
                 rolls["physical"] += 1
                 rolls["physical_hit"] += int(bool(pr.get("hit")))
-            snap = game.round_log[-1].get("phase_snapshots", {}).get("post_movement")
+            snap = entry.get("phase_snapshots", {}).get("post_movement")
             if snap:
                 log.fire_range[rnd] = hex_distance(snap[0]["x"], snap[0]["y"],
                                                    snap[1]["x"], snap[1]["y"])
-                if not java_order and not moved_first:
+                if not moved_first:
                     log.stale_obs[1] += 1
                     log.stale_obs[0] += int((snap[1]["x"], snap[1]["y"]) != seen)
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp),
@@ -853,7 +837,7 @@ def cell_key(cell: dict) -> str:
 
 
 def sim_variant(cell: dict) -> str:
-    name = f"order-{cell.get('sim_order', 'sim')}_leg-{cell.get('sim_leg_end', 'on')}"
+    name = f"leg-{cell.get('sim_leg_end', 'on')}"
     return name
 
 
@@ -929,7 +913,7 @@ def build_cells(args) -> list[dict]:
                 "rl_start": list(args.rl_start), "opp_start": list(args.opp_start),
                 "max_rounds": args.max_rounds, "epsilon": args.epsilon,
                 "standoff": args.standoff,
-                "sim_order": args.sim_order, "sim_leg_end": args.sim_leg_end,
+                "sim_leg_end": args.sim_leg_end,
                 "java_fresh_jvm": bool(args.java_fresh_jvm),
                 "java_forced_withdrawal": bool(args.java_forced_withdrawal),
             })
@@ -1080,7 +1064,6 @@ def main(argv=None) -> int:
     r.add_argument("--sim-workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     r.add_argument("--lanes", type=int, default=12)
     r.add_argument("--seed0", type=int, default=0)
-    r.add_argument("--sim-order", choices=["sim", "java"], default="sim")
     r.add_argument("--sim-leg-end", choices=["on", "off"], default="on")
     r.add_argument("--java-fresh-jvm", action="store_true",
                    help="a new JVM for every Java game. Was needed against Princess before megamek 98da86c89a "

@@ -495,8 +495,10 @@ class MegaMekSimEnv(gymnasium.Env):
         self._reward_fn.reset()
         self._reward_fn.set_rl_owner(self._rl_owner)
 
+        # Rewards compare end-of-round states (_reward_view).  The first step's
+        # "previous" state is the deployment, before any opponent move.
         self._prev_obs = {}
-        self._curr_obs = obs_dict
+        self._curr_obs = self._reward_view(obs_dict)
         self._aux_target, self._aux_valid = -1, 0
         self._pred_reply_hit, self._pred_reply_valid = 0, 0
 
@@ -527,10 +529,12 @@ class MegaMekSimEnv(gymnasium.Env):
         # Execute game step (uses game's cached legal moves internally)
         self._prev_obs = self._curr_obs
         rl_moved_first = self._game.rl_moves_first
+        played_round = self._game.round
         obs_dict = self._game.step(move_idx, fire_target=fire_target)
-        self._curr_obs = obs_dict
+        reward_obs = self._reward_view(obs_dict)
+        self._curr_obs = reward_obs
         self._last_raw_obs = obs_dict
-        self._aux_target, self._aux_valid = self._enemy_firing_hex(rl_moved_first)
+        self._aux_target, self._aux_valid = self._enemy_firing_hex(rl_moved_first, played_round)
         # Predicted-reply diagnostic: did the predictor name the hex the enemy
         # actually took in reply to the destination the agent chose?
         self._pred_reply_valid = int(bool(self._aux_valid) and pred_hex is not None)
@@ -540,7 +544,7 @@ class MegaMekSimEnv(gymnasium.Env):
         truncated = obs_dict.get("truncated", False)
 
         # Compute reward
-        reward = self._reward_fn.compute(self._prev_obs, obs_dict, terminated,
+        reward = self._reward_fn.compute(self._prev_obs, reward_obs, terminated,
                                          board=self._game.board)
 
         flat_obs = self._flatten(obs_dict)
@@ -548,27 +552,57 @@ class MegaMekSimEnv(gymnasium.Env):
 
         return flat_obs, reward, terminated, truncated, info
 
-    def _enemy_firing_hex(self, rl_moved_first: bool) -> tuple[int, int]:
+    @staticmethod
+    def _reward_view(obs_dict: dict) -> dict:
+        """The observation as the reward functions should see it: the state at
+        the end of the round just played.
+
+        When the opponents move first in the next round they have already
+        moved in the observation ``Game.step`` returns (``Game._open_round``);
+        its ``round_end`` holds the units and ``has_los_current`` from before
+        that move.  Paying a step for consecutive end-of-round states keeps
+        every reward component on the round the action was taken in: cover /
+        LOS against the enemy the RL unit was actually exposed to, and damage
+        a unit takes while moving (a fall) in the step of its own round.  A
+        terminal observation has no ``round_end`` and is its own view.
+        """
+        round_end = obs_dict.get("round_end")
+        if round_end is None:
+            return obs_dict
+        return {**obs_dict, **round_end}
+
+    def _enemy_firing_hex(self, rl_moved_first: bool, played_round: int) -> tuple[int, int]:
         """(flat hex index, valid) of the first enemy's position at the firing
         phase of the step just executed — the supervised target of the
         auxiliary enemy-position head (``aux_enemy_coef``).
 
         Valid only when the RL unit moved first this round (otherwise the
-        enemy's hex was already in the observation) and the enemy got to
-        move (the game did not end during the RL unit's own movement). The
-        enemy's hex after ``Game.step`` is its post-movement hex: nothing
-        moves a unit after the movement phase. The target is whatever the
+        enemy had already moved and its hex was in the observation) and the
+        enemy got to move (the game did not end during the RL unit's own
+        movement).  The hex is where its move of ``played_round`` ended, read
+        from the round log: after ``Game.step`` the unit itself may already
+        have moved again, for the next round.  The target is whatever the
         opponent actually did, so it is opponent-agnostic.
         """
         if not rl_moved_first:
             return -1, 0
-        log = self._game.round_log
-        if not log or not log[-1].get("opp_movements"):
+        entry = next((e for e in reversed(self._game.round_log[-2:])
+                      if e["round"] == played_round), None)
+        if entry is None or not entry.get("opp_movements"):
             return -1, 0
         opp = self._game.opp_unit
         if opp.destroyed or not opp.deployed or opp.x < 0 or opp.y < 0:
             return -1, 0
-        return opp.y * self.board_width + opp.x, 1
+        move = entry["opp_movements"][0]
+        if move is None:
+            # The enemy had no movement turn (shut down): it stayed where the
+            # round's post-movement snapshot has it.
+            x, y = self._game.prev_round_enemy_x[0], self._game.prev_round_enemy_y[0]
+        else:
+            x, y = move["to_pos"]
+        if x < 0 or y < 0:
+            return -1, 0
+        return y * self.board_width + x, 1
 
     def _resolve_action(self, dest_idx: int, facing_idx: int, *, mode_idx: int | None = None) -> int:
         """Map hierarchical (dest, facing) action to a flat move index."""

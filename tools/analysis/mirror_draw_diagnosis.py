@@ -145,8 +145,7 @@ def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None
     for i in range(num_games):
         seed = seed_base + i
         obs, info = env.reset(seed=seed)
-        starts = ([env._game.rl_unit.x, env._game.rl_unit.y],
-                  [env._game.opp_units[0].x, env._game.opp_units[0].y])
+        starts = tuple(list(h) for h in env._game.deploy_hexes[:2])
         done = False
         # First round after which each unit is crippled by Java's Mek.isCrippled()
         # (Unit.is_crippled), and whether it then had no viable weapon left (a dry

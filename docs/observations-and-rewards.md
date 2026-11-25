@@ -20,6 +20,8 @@
 
 **Global feature (1):** `rl_moves_first` (1.0 if RL moves before opponent, 0.0 if after)
 
+**When the observation is taken (sim, since 2026-11-25):** on the RL unit's own movement turn, as in Java. With `rl_moves_first` 0 the opponents have already moved this round: the enemy unit features, the per-destination features (range, LOS, cover, arcs) and the legal moves are those of the state the RL unit moves in, and the enemy fires from the hex shown. With `rl_moves_first` 1 the enemy is still where the last round left it. (Before that date the sim built every observation before the opponent's move; checkpoints trained earlier saw the enemy's old hex in moves-second rounds.) Rewards are unaffected by the order: each step is paid on the state at the end of its own round (`MegaMekSimEnv._reward_view`), not on an enemy that has already moved for the next one.
+
 **Tactical features (6):**
 - `hex_distance_to_enemy / (W+H)`
 - `rl_range_quality` from current position (arc-aware, `_norm_rq`)

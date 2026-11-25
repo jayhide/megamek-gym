@@ -110,7 +110,7 @@ def test_restrict_opp_start_pins_the_opponent_only(env):
     rl_starts = set()
     for seed in range(5):
         e.reset(seed=seed)
-        assert (e._game.opp_units[0].x, e._game.opp_units[0].y) == (10, 15)
+        assert e._game.deploy_hexes[1] == (10, 15)
         rl_starts.add((e._game.rl_unit.x, e._game.rl_unit.y))
     assert len(rl_starts) > 1
     # the RL unit starts where it would in the unpinned game of the same seed

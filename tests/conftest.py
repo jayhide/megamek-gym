@@ -888,6 +888,18 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             rl_fixed_coords=a, opponent_fixed_coords=b,
             firing_strategy="princess", action_fn=make_hold_action(), rng_seed=1)
 
+    # 105. one_v_two_trace — single-bot Hunchback holding still against two
+    # Princess Locusts: when the RL unit is asked to move in a round it won
+    # initiative, both opponents have already moved
+    # (tests/test_val_decision_state.py).
+    tasks["one_v_two_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 105, max_rounds=12,
+        rl_unit="Hunchback HBK-4G",
+        opponent_unit=["Locust LCT-1V", "Locust LCT-1V"],
+        opponent_fixed_coords=[(1, 15), (5, 15)],
+        rng_seed=rng_seed,
+    )
+
     return tasks
 
 
@@ -1101,6 +1113,11 @@ def _get_trace(_all_traces, name):
 @pytest.fixture(scope="session")
 def java_trace(_all_traces):
     return _get_trace(_all_traces, "java_trace")
+
+
+@pytest.fixture(scope="session")
+def one_v_two_trace(_all_traces):
+    return _get_trace(_all_traces, "one_v_two_trace")
 
 
 @pytest.fixture(scope="session")

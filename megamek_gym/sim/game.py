@@ -106,6 +106,15 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self.round_log: list[dict] = []
         self._last_initiative: dict = {}
 
+        # Opponents that lost initiative move before the RL unit is asked
+        # (_open_round); step() then only moves the RL unit.
+        self._opp_moved: bool = False
+        self._pending_opp_move_infos: list[dict | None] = []
+
+        # Deployment hexes of the current game, RL unit first.  After reset()
+        # an opponent that moves first in round 1 is no longer on its hex.
+        self.deploy_hexes: list[tuple[int, int]] = []
+
     @property
     def opp_unit(self) -> Unit:
         """Backward compat: first opponent unit."""
@@ -168,12 +177,14 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         first_opp_pos = opp_positions[0] if opp_positions else rl_pos
         rl_facing = round(self.board.hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
+        self.deploy_hexes = [(rl_pos[0], rl_pos[1])]
 
         # Deploy each opponent facing the RL unit
         for i, opp in enumerate(self.opp_units):
             opp_pos = opp_positions[i] if i < len(opp_positions) else opp_positions[-1]
             opp_facing = round(self.board.hex_bearing(*opp_pos, *rl_pos) / 60) % 6
             opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
+            self.deploy_hexes.append((opp_pos[0], opp_pos[1]))
 
         self.round = 1
         self.terminated = False
@@ -189,7 +200,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self._last_initiative = {}
 
         self._roll_initiative()
-        return self._build_observation()
+        return self._open_round()
 
     def clone(self, seed: int) -> "Game":
         """Independent copy of the current game state for search rollouts.
@@ -202,9 +213,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         ``random.Random(seed)`` so rollouts never touch the live game's RNG
         stream, and an empty ``round_log``.
 
-        Call between ``_build_observation()`` and ``step()`` so the clone's
-        cached legal moves are the list the agent saw; a move index chosen
-        for the live game is then valid on the clone.
+        Call between an observation and ``step()`` so the clone's cached
+        legal moves are the list the agent saw; a move index chosen for the
+        live game is then valid on the clone.  In a round the opponents move
+        first they have already moved at that point (``_open_round``), and the
+        clone carries their move records for its round log.
 
         A building collapse inside a clone bumps the clone's terrain
         generation and triggers a per-clone LOS rebuild (~2-4 s); the live
@@ -228,6 +241,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c.prev_round_enemy_y = list(self.prev_round_enemy_y)
         c.prev_round_enemy_facing = list(self.prev_round_enemy_facing)
         c._last_initiative = dict(self._last_initiative)
+        c._pending_opp_move_infos = list(self._pending_opp_move_infos)
         c._fire_target = None
         return c
 
@@ -257,6 +271,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         position before choosing theirs).  For 1vN with all opponents on
         one team, the Java proportional turn algorithm reduces to:
         loser-side moves all units, then winner-side moves all units.
+
+        When the opponents lost initiative they have already moved: the
+        observation this action answers was built after their move
+        (``_open_round``), as Java asks the RL bot on its own turn.  The
+        step then moves the RL unit only.
         """
         self._fire_target = fire_target
         if self.terminated or self.truncated:
@@ -271,7 +290,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             action = max(0, min(action, len(rl_moves) - 1))
 
         # --- Movement phase (order depends on initiative) ---
-        if self.rl_moves_first:
+        if self._opp_moved:
+            # Opponents lost initiative and moved before the observation
+            # (_open_round); the RL unit answers their move.
+            opp_move_infos = self._pending_opp_move_infos
+            rl_move_info, action = self._move_rl(rl_moves, action)
+        elif self.rl_moves_first:
             # RL lost initiative → moves first (disadvantaged)
             rl_move_info, action = self._move_rl(rl_moves, action)
             if self._check_game_end():
@@ -282,12 +306,16 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
                 self._append_round_log(rl_move_info, opp_move_infos, {}, [])
                 return self._build_terminal_observation()
         else:
-            # Opponents lost initiative → move first
+            # Only when a caller set ``rl_moves_first = False`` by hand after
+            # the observation was built (tests, tools): the opponents move
+            # now, and the RL action is from the list enumerated before.
             opp_move_infos = self._move_all_opponents(rl_has_moved=False)
             if self._check_game_end():
                 self._append_round_log(None, opp_move_infos, {}, [])
                 return self._build_terminal_observation()
             rl_move_info, action = self._move_rl(rl_moves, action)
+        self._opp_moved = False
+        self._pending_opp_move_infos = []
 
         # Check if fall damage killed anyone during movement
         if self._check_game_end():
@@ -350,7 +378,59 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             return self._build_terminal_observation()
 
         self._roll_initiative()
-        return self._build_observation()
+        return self._open_round()
+
+    def _open_round(self) -> dict:
+        """Play the round up to the RL unit's movement turn; return what the
+        RL side is asked to decide from.
+
+        Java asks the RL bot for its move on its own turn
+        (``RLBotClient.calculateMoveTurn``): when the opponents lost
+        initiative they have moved by then, and the observation shows their
+        new hex, facing and prone state, and legal moves enumerated around
+        it.  So the opponents move here, before the observation is built.
+        Their move records wait in ``_pending_opp_move_infos`` for the round
+        log entry ``step()`` writes.
+
+        The observation of such a round carries ``round_end``: the units and
+        ``has_los_current`` as they were before the opponents moved, i.e. the
+        state the previous round ended in.  Rewards are differences between
+        consecutive end-of-round states (``MegaMekSimEnv._reward_view``), so
+        a step is paid for its own round and nothing of the next.
+
+        If the opponents' move ends the game (a fall), the terminal
+        observation is returned instead and the round is logged with no RL
+        movement.
+        """
+        self._opp_moved = False
+        self._pending_opp_move_infos = []
+        if self.rl_moves_first:
+            return self._build_observation()
+        round_end = {
+            "units": self._snapshot_all_units(),
+            **dict(zip(("has_los_current", "has_los_current_per_enemy"),
+                       self._los_from_rl())),
+        }
+        self._pending_opp_move_infos = self._move_all_opponents(rl_has_moved=False)
+        self._opp_moved = True
+        if self._check_game_end():
+            self._append_round_log(None, self._pending_opp_move_infos, {}, [])
+            self._opp_moved = False
+            self._pending_opp_move_infos = []
+            return self._build_terminal_observation()
+        obs = self._build_observation()
+        obs["round_end"] = round_end
+        return obs
+
+    def _los_from_rl(self) -> tuple[bool, list[bool]]:
+        """(any, per enemy) line of sight from the RL unit's hex to each live enemy."""
+        rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
+        per_enemy = [False] * len(self.opp_units)
+        if rl_x >= 0 and rl_y >= 0:
+            for i, o in enumerate(self.opp_units):
+                if not o.destroyed and o.deployed:
+                    per_enemy[i] = self.los_table.has_los(rl_x, rl_y, o.x, o.y)
+        return any(per_enemy), per_enemy
 
     # ------------------------------------------------------------------
     # Logging and initiative
@@ -474,16 +554,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             ]
 
         # LOS from current position (per-enemy and OR'd)
-        rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
-        has_los_current = False
-        has_los_current_per_enemy = [False] * len(self.opp_units)
-        if rl_x >= 0 and rl_y >= 0:
-            for i, o in enumerate(self.opp_units):
-                if not o.destroyed and o.deployed:
-                    has_los_current_per_enemy[i] = self.los_table.has_los(
-                        rl_x, rl_y, o.x, o.y
-                    )
-            has_los_current = any(has_los_current_per_enemy)
+        has_los_current, has_los_current_per_enemy = self._los_from_rl()
 
         # Cache for step()
         self._cached_rl_moves = rl_moves

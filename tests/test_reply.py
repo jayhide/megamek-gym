@@ -102,7 +102,9 @@ def _play_and_compare(board, seeds, rng_seed=0):
     (hex agreements, facing agreements, comparisons) between the predicted
     reply and the opponent's actual post-movement state on RL-moves-first
     rounds, plus the count of moves-second rounds whose reply is the current
-    enemy hex, plus every hex miss as (seed, round, predicted hex, actual hex)."""
+    enemy hex and is where the enemy fires from in that round (it had moved
+    before the observation), plus every hex miss as (seed, round, predicted
+    hex, actual hex)."""
     e = MegaMekSimEnv(config=_cfg(board))
     W = e.board_width
     rng = np.random.default_rng(rng_seed)
@@ -122,13 +124,20 @@ def _play_and_compare(board, seeds, rng_seed=0):
             m = reps[(hx, hy)]
             pred = rep[(hx, hy)]
             first = game.rl_moves_first
-            if not first:
-                second_n += 1
-                second_ok += (pred.x, pred.y, pred.facing) == (opp.x, opp.y, opp.facing) and not pred.predicted
+            played = game.round
+            seen = (opp.x, opp.y, opp.facing)
             obs, _, term, trunc, info = e.step(np.array([hy * W + hx, m["facing"]]))
             done = term or trunc
-            if first and pred.predicted and e._game.round_log:
-                snaps = e._game.round_log[-1].get("phase_snapshots", {})
+            entry = next((r for r in e._game.round_log[-2:] if r["round"] == played), {})
+            snaps = entry.get("phase_snapshots", {})
+            if not first:
+                second_n += 1
+                ok = (pred.x, pred.y, pred.facing) == seen and not pred.predicted
+                if "post_movement" in snaps:
+                    o = snaps["post_movement"][1]
+                    ok = ok and (o["x"], o["y"], o["facing"]) == seen
+                second_ok += ok
+            if first and pred.predicted and entry:
                 if "post_movement" not in snaps:
                     continue
                 rl_s, o = snaps["post_movement"][0], snaps["post_movement"][1]
@@ -137,8 +146,7 @@ def _play_and_compare(board, seeds, rng_seed=0):
                 n += 1
                 hex_ok += (o["x"], o["y"]) == (pred.x, pred.y)
                 if (o["x"], o["y"]) != (pred.x, pred.y):
-                    misses.append((s, e._game.round_log[-1].get("round", len(e._game.round_log)),
-                                   (pred.x, pred.y), (o["x"], o["y"])))
+                    misses.append((s, played, (pred.x, pred.y), (o["x"], o["y"])))
                 face_ok += (o["x"], o["y"], o["facing"]) == (pred.x, pred.y, pred.facing)
     e.close()
     return hex_ok, face_ok, n, second_ok, second_n, misses
@@ -156,7 +164,7 @@ class TestPrediction:
         these seeds has such a round.
         """
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
-            board, seeds=range(100, 106))
+            board, seeds=range(120, 126))
         assert n >= 15, "too few RL-moves-first rounds to compare"
         assert misses == [] and hex_ok == n, f"reply hex mismatched: {misses}"
         assert face_ok >= 0.9 * n

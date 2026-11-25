@@ -217,7 +217,7 @@ tools/analysis/engage_value.py         # What engaging a parked opponent is wort
 tools/analysis/enemy_head_ceiling.py   # Offline accuracy ceiling of the predicted-reply predictor: collect the pred policies' own decisions (obs, destination, facing, enemy's actual hex), fit EnemyHexHead variants supervised (frozen / fine-tune / scratch / +facing), held-out top-1 by game
 tools/analysis/privileged_critic_probe.py # Offline precheck for a privileged critic: collect the pred policies' decisions with the Princess-reply planes for the same states, fit fresh critics with / without them (+ own-reward control), held-out R² of the return by game (rejected the row without training, docs/experiments/2026-11-24-privileged-critic-probe.md)
 tools/analysis/heat_capacity_effect.py # Replay a checkpoint's seeded greedy games under the pre-2026-11-24 rules (1 heat per sink, autocannon ammo never spent) and the current ones: W / L / D, weapons per firing round, damage per round per arm (`trained` / `ammo` / `heat` / `fixed`); sized the Preta double-heat-sink fix (docs/experiments/2026-11-24-preta-double-heat-sinks.md)
-tools/validation/outcome_parity.py      # Top-down sim-vs-Java instrument: whole games on both backends under one scripted policy (vs Princess, and both sides scripted), compared by outcome, ending class, length and a per-game panel; sim-side attribution switches (--sim-order / --sim-leg-end / --sim-fire, tool-level patches); Java records kept per seed, so a sim-only rerun after a rule change takes seconds per cell (docs/experiments/2026-11-25-outcome-parity.md)
+tools/validation/outcome_parity.py      # Top-down sim-vs-Java instrument: whole games on both backends under one scripted policy (vs Princess, and both sides scripted), compared by outcome, ending class, length and a per-game panel; sim-side attribution switch (--sim-leg-end, a tool-level patch; --sim-order and --sim-fire are gone, the sim does both natively since 2026-11-25); Java records kept per seed, so a sim-only rerun after a rule change takes seconds per cell (docs/experiments/2026-11-25-outcome-parity.md)
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
@@ -263,7 +263,9 @@ tests/
 ├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull
 ├── test_box_status.py        # box_status.py probe parsing and health flags
 ├── test_box_watch.py         # box_watch.py snapshots/diff event lines, stall once + recovered, sync staleness, idle/failure exits, saved baseline
-├── test_outcome_parity.py    # tools/validation/outcome_parity.py: scripted policy (order-independent), ending taxonomy, sim runner and switches (default path unchanged), comparison flags, CLI; @integration: a live Java lane per arm through the persistent reset
+├── test_observation_order.py # Observation order (no JVM): the moves-second observation is the enemy's finished move (state, legal moves, per-move LOS), round log, `round_end` / reward view (a step is paid for its own round), game ended by the opponents' opening move (step / reset / env reward), `Game.clone`, two opponents, reach / reply blocks
+├── test_val_decision_state.py # @validation: decision-time state vs Java: dual-bot games replayed move for move through `Game.reset` / `step` (each unit as the RL side), every observation's units / order / legal moves exact; Java asks after every opponent has moved (real Princess, one and two opponents)
+├── test_outcome_parity.py    # tools/validation/outcome_parity.py: scripted policy (order-independent), ending taxonomy, sim runner and switch (default path unchanged; the observation is never stale), comparison flags, CLI; @integration: a live Java lane per arm through the persistent reset
 ├── test_princess_reset.py    # @integration: Princess after a persistent reset plays like a new one (fixed entity ids; shoots a pristine unit in the game after one in which she saw a crippled one); fails on megamek before `98da86c89a`
 ├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
@@ -304,6 +306,7 @@ tests/
     ├── test_psr_falls.py     # PSR/fall mechanics (prone transitions, triggers, stand-up, gyro/hip)
     ├── test_ammo.py          # Per firing phase: bin counters, fireability / TN, Java fired vs sim selected; crippled flag vs Unit.is_crippled
     ├── fire_exchange.py      # Firing-phase replay: hold-duel fixtures (`FIRE_EXCHANGE_FIXTURES`, `BOUNDARY_FIXTURES`), Java's dice routed into `Game._resolve_firing()`; to-hit numbers, hit tables, locations, crit slots and final unit state compared
+    ├── decision_state.py     # Decision-time validator: replays a Java dual-bot game through the sim's round loop (Java's initiative order and moves) and compares every observation the sim hands out with Java's
     └── test_roll_log.py      # Roll log validation (weapon attack roll consistency)
 ```
 

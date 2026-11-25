@@ -92,7 +92,7 @@ class TestEnvTarget:
         reach mask the agent saw before acting."""
         W = env.board_width
         rng = np.random.default_rng(0)
-        n_first = n_second = n_inside = n_fell = 0
+        n_first = n_second = n_inside = n_fell = n_moved_again = 0
         for s in range(200, 212):
             obs, _ = env.reset(seed=s)
             done = False
@@ -102,9 +102,11 @@ class TestEnvTarget:
                 mask_before = obs[OBS_SIZE:].reshape(-1, env.board_height, W)[reach_channel_base("heuristic")] > 0
                 m = env.action_masks()
                 idx = rng.choice(np.flatnonzero(m["dest_mask"]))
-                obs, _, term, trunc, info = env.step(np.array([idx, 0]))
-                done = term or trunc
-                entry = env._game.round_log[-1]
+                played = game.round
+                step = env.step(np.array([idx, 0]))
+                done = step[2] or step[3]
+                obs, _, term, trunc, info = step
+                entry = next(e for e in env._game.round_log[-2:] if e["round"] == played)
                 opp_moved = bool(entry.get("opp_movements"))
                 opp = env._game.opp_unit
                 expect_valid = first and opp_moved and not opp.destroyed
@@ -118,14 +120,19 @@ class TestEnvTarget:
                 if "post_movement" in snaps:
                     o = snaps["post_movement"][1]
                     assert info["aux_target"] == o["y"] * W + o["x"]
-                assert info["aux_target"] == opp.y * W + opp.x
+                # not the unit's hex after the step: when the enemy also moves
+                # first in the next round, it has moved again by now
+                tx, ty = entry["opp_movements"][0]["to_pos"]
+                assert info["aux_target"] == ty * W + tx
+                n_moved_again += (opp.x, opp.y) != (tx, ty) and not done
                 ty, tx = divmod(info["aux_target"], W)
                 if mask_before[ty, tx]:
                     n_inside += 1
                 else:
                     n_fell += 1
-                    assert opp.prone, "target outside the reach mask without a fall"
-        assert n_first >= 15 and n_second >= 15
+                    assert entry["opp_movements"][0]["prone"], \
+                        "target outside the reach mask without a fall"
+        assert n_first >= 15 and n_second >= 15 and n_moved_again >= 5
         assert n_inside >= 0.9 * n_first
 
 
