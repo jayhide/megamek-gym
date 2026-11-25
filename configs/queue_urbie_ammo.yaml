@@ -1,0 +1,70 @@
+# UrbanMech column under finite ammo (docs/experiments/2026-11-24-urbie-finite-ammo.md).
+# Six mirror specialists retrained on the sim with the ammo fix (e7f94fe), current defaults
+# (cover_requires_los: true), seed 9401, 3M steps; two cover_requires_los: false controls
+# (Woodland, BattleForce 2) separate the cover flag from the ammo rule against the old cells.
+# Longest first (Grasslands 32x17). Evals: 2 x 1000 deterministic episodes each.
+runs:
+- name: ua-urbie-grass
+  config: configs/urbie_ammo/urbie_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 Grasslands 32x17 N/S, finite AC/10 ammo,
+      cover_requires_los on'
+- name: ua-urbie-grassew
+  config: configs/urbie_ammo/urbie_grassew.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 Grasslands 32x17 E/W, finite AC/10 ammo,
+      cover_requires_los on'
+- name: ua-urbie-desert
+  config: configs/urbie_ammo/urbie_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 Desert Mtn 2, finite AC/10 ammo, cover_requires_los
+      on'
+- name: ua-urbie-downtown
+  config: configs/urbie_ammo/urbie_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 Downtown, finite AC/10 ammo, cover_requires_los
+      on'
+- name: ua-urbie-woodland
+  config: configs/urbie_ammo/urbie_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 Woodland, finite AC/10 ammo, cover_requires_los
+      on'
+- name: ua-urbie-bf2
+  config: configs/urbie_ammo/urbie_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 BattleForce 2, finite AC/10 ammo, cover_requires_los
+      on'
+- name: ua-urbie-woodland-coveroff
+  config: configs/urbie_ammo/urbie_woodland_coveroff.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 Woodland, finite AC/10 ammo, cover_requires_los
+      off'
+- name: ua-urbie-bf2-coveroff
+  config: configs/urbie_ammo/urbie_bf2_coveroff.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'urbie ammo: UrbanMech UM-R60 BattleForce 2, finite AC/10 ammo, cover_requires_los
+      off'
