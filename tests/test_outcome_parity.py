@@ -146,12 +146,12 @@ class TestSim:
 
 
 def _rec(outcome, rl="alive", opp="alive", rounds=8, truncated=False, **side):
-    base = dict(dmg_taken=50, hp_max=200, falls=0, prone_rounds=0, shutdown_rounds=0, heat_mean=2.0,
+    base = dict(dmg_taken=50, dmg_pre_final=40, hp_max=200, falls=0, prone_rounds=0, shutdown_rounds=0, heat_mean=2.0,
                 heat_max=5, hot_rounds=0, first_dmg_round=2, leg_round=None, crippled_round=None,
                 engine_hits=0, gyro_hits=0, sensor_hits=0, pilot_hits=0, legs_gone=0,
                 weapons_destroyed=0, ammo_used=5, final_heat=0)
     return dict(outcome=outcome, rounds=rounds, truncated=truncated, end=dict(rl=rl, opp=opp),
-                sides=dict(rl=dict(base, **side), opp=dict(base)), fire_range_mean=4.0,
+                sides=dict(rl=dict(base, **side), opp=dict(base)), fire_range_mean=4.0, n_snapshots=rounds,
                 stale_obs=[0, 0])
 
 

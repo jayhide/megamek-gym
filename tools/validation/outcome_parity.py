@@ -291,6 +291,10 @@ class GameLog:
             mid = states[:-1] or states
             sides[s] = {
                 "dmg_taken": first["hp_max"] - states[-1]["hp"],
+                # up to the start of the last round: the last round's damage
+                # includes the kill itself (in Java an ammo explosion guts
+                # every location on its way to the center torso)
+                "dmg_pre_final": first["hp_max"] - mid[-1]["hp"],
                 "hp_max": first["hp_max"],
                 "falls": falls,
                 "prone_rounds": sum(1 for x in mid if x["prone"]),
@@ -313,7 +317,19 @@ class GameLog:
                 "final_heat": states[-1]["heat"],
             }
         ranges = list(self.fire_range.values())
+        # per-round rows (state at the mover's turn; the last row is the final
+        # state) so that further quantities can be derived without replaying
+        trace = []
+        for r, row in zip(rounds + [final_round + 1], seq):
+            a, b = row["rl"], row["opp"]
+            trace.append([r, a["hp"], b["hp"], a["heat"], b["heat"], int(a["prone"]), int(b["prone"]),
+                          int(a["shutdown"]), int(b["shutdown"]), a["x"], a["y"], b["x"], b["y"],
+                          a["ammo"], b["ammo"], int(a["crippled"]), int(b["crippled"]),
+                          a["legs_gone"], b["legs_gone"], a["pilot_hits"], b["pilot_hits"],
+                          self.fire_range.get(r)])
         return {
+            "n_snapshots": len(rounds),
+            "trace": trace,
             "outcome": outcome_from(causes["rl"], causes["opp"]),
             "rounds": final_round,
             "truncated": bool(truncated),
@@ -667,10 +683,12 @@ def end_label(r: dict) -> str:
 SCALARS = [
     ("rounds", lambda r: r["rounds"]),
     ("fire range (mean)", lambda r: r.get("fire_range_mean")),
-    ("rl dmg taken", lambda r: r["sides"]["rl"]["dmg_taken"]),
-    ("opp dmg taken", lambda r: r["sides"]["opp"]["dmg_taken"]),
-    ("rl dmg/round", lambda r: r["sides"]["rl"]["dmg_taken"] / max(1, r["rounds"])),
-    ("opp dmg/round", lambda r: r["sides"]["opp"]["dmg_taken"] / max(1, r["rounds"])),
+    ("rl dmg before last round", lambda r: r["sides"]["rl"]["dmg_pre_final"]),
+    ("opp dmg before last round", lambda r: r["sides"]["opp"]["dmg_pre_final"]),
+    ("rl dmg/round (before last)", lambda r: r["sides"]["rl"]["dmg_pre_final"] / (r["n_snapshots"] - 1)
+     if r["n_snapshots"] > 1 else None),
+    ("opp dmg/round (before last)", lambda r: r["sides"]["opp"]["dmg_pre_final"] / (r["n_snapshots"] - 1)
+     if r["n_snapshots"] > 1 else None),
     ("first dmg round (rl)", lambda r: r["sides"]["rl"]["first_dmg_round"]),
     ("rl falls", lambda r: r["sides"]["rl"]["falls"]),
     ("opp falls", lambda r: r["sides"]["opp"]["falls"]),
@@ -969,13 +987,25 @@ def cmd_report(args) -> int:
         print("no cell with both a sim and a java file in", out)
         return 1
     n_flags = 0
+    brief = ["| cell | sim variant | n sim / java | WIN sim / java (gap) | LOSS sim / java (gap) "
+             "| DRAW sim / java (gap) | flags |", "|---|---|---|---|---|---|---|"]
     for name, variants in res.items():
         for variant, s in variants.items():
             if args.variant and variant != args.variant:
                 continue
-            print(format_cell(name, variant, s, verbose=args.verbose))
-            print()
+            if not args.brief:
+                print(format_cell(name, variant, s, verbose=args.verbose))
+                print()
             n_flags += len(s["flags"])
+            if s["outcome"]:
+                o = s["outcome"]
+                brief.append(
+                    f"| {name} | {variant} | {s['n_sim']} / {s['n_java']} | "
+                    + " | ".join(f"{o[k]['sim']:.1f} / {o[k]['java']:.1f} ({o[k]['gap']:+.1f})"
+                                 for k in ("WIN", "LOSS", "DRAW"))
+                    + f" | {len(s['flags'])} |")
+    if args.brief:
+        print("\n".join(brief))
     if args.json:
         Path(args.json).write_text(json.dumps(res, indent=1))
     print(f"total flags: {n_flags}")
@@ -1012,6 +1042,7 @@ def main(argv=None) -> int:
     p.add_argument("--variant", default=None)
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--json", default=None)
+    p.add_argument("--brief", action="store_true", help="one markdown table row per cell and variant")
     p.add_argument("--strict", action="store_true", help="exit 2 when any cell is flagged")
     p.set_defaults(fn=cmd_report)
     args = ap.parse_args(argv)
