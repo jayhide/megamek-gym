@@ -1,7 +1,7 @@
 # Privileged critic: offline precheck (Preta vs Hunchback, Woodland)
 
-Date: 2026-11-24 · Status: in-progress
-Git: megamek-gym `f1765d4` + the probe tool, megamek `06515dd384` (no Java changes)
+Date: 2026-11-24 · Status: concluded (2026-11-24)
+Git: megamek-gym `17f0a9c`, megamek `06515dd384` (no Java changes)
 
 ## Hypothesis
 
@@ -60,8 +60,74 @@ target; a Δ cuts the advantage's variance by about Δ / (1 − R²)):
 
 ## Runs
 
+No training and no box time. Workstation, 2026-11-24:
+
+- `collect`: 1,500 sampled games (500 per checkpoint), 50,373 decisions, 43.4 % sampled win rate,
+  3 minutes on 12 workers. RL moves first on 50.5 % of decisions; the reply planes are non-empty
+  on every one.
+- `fit`: 12 epochs, batch 512, Adam 1e-3 cosine, 2 seeds per cell; split 35,328 / 7,344 / 7,701
+  decisions (1,050 / 225 / 225 games). Record: `runs/analysis/privileged_critic/fit.json`.
+
 ## Results
+
+Held-out R² of the return (test games, mean of two fit seeds; individual seeds in brackets):
+
+| Target | Head | actor obs | + reply planes | + own reward (control) |
+|---|---|---|---|---|
+| GAE (trainer's) | mean pool | 0.533 [0.535, 0.531] | 0.533 [0.532, 0.534] | 0.605 [0.600, 0.610] |
+| GAE (trainer's) | mean + max | 0.541 [0.539, 0.543] | 0.535 [0.535, 0.536] | 0.609 [0.611, 0.607] |
+| Monte Carlo | mean pool | 0.448 [0.450, 0.446] | 0.447 [0.447, 0.447] | 0.516 [0.511, 0.521] |
+| Monte Carlo | mean + max | 0.452 [0.444, 0.461] | 0.447 [0.439, 0.454] | 0.517 [0.518, 0.516] |
+
+| Target | Δ reply planes (best head − best head) | Δ control |
+|---|---|---|
+| GAE | **−0.006** | +0.068 |
+| Monte Carlo | **−0.005** | +0.065 |
+
+- The reply planes add nothing: Δ is −0.005 / −0.006, inside the fit-seed spread (≤ 0.017 between
+  seeds of one cell) and on the wrong side of zero in three of four cells. Train R² is unchanged
+  too (0.617 vs 0.617, 0.626 vs 0.624 on GAE), so the planes are not even fitted as noise.
+- Restricting to the decisions where the planes hold a prediction (RL moves first) changes
+  nothing: GAE mean pool 0.547 → 0.548, mean + max 0.552 → 0.545.
+- The control is seen clearly: the step's own reward is worth +0.065 to +0.068 on both targets
+  and both heads, every seed, so the probe is sensitive at this data size (rule: ≥ 0.03).
+- The probe critics, fitted on 35k decisions, sit below the checkpoints' own critics on the same
+  test games (0.587 GAE / 0.508 Monte Carlo after 3M steps each). The comparison is between
+  probes at equal data, so this does not bias Δ, but the absolute level is data-limited.
+- Agrees with the free reading from the training logs (oracle-reply runs' critics at explained
+  variance 0.587 vs 0.576 for the predicted-reply runs).
 
 ## Conclusion
 
+**Rejected without training** (rule: Δ < 0.02 on both targets; measured −0.006 and −0.005, control
++0.07). The Princess-reply planes do not explain return variance that the predicted-reply
+observation leaves unexplained, so a critic that sees them has no better baseline to offer and a
+privileged-critic training arm has nothing to transmit to the actor. Three 7-hour runs and the
+split observation path in `agent.py` were not needed.
+
+What this rules out: the 50.0 → 56.1 gap between the predicted-reply and oracle policies is not a
+value-estimation gap. The oracle helps the *actor* rank candidate destinations; it tells V(s)
+nothing, because the planes describe each candidate's consequence and the state's value averages
+over what the policy will pick — which the actor's own 40 channels already determine as well as
+the oracle does. The critic's unexplained variance is the round's dice (one round of hindsight is
+worth 7 R² points) and no observation-side input can supply that.
+
+With the predictor line closed on 2026-11-21 and this, the opponent-information line on Preta vs
+Hunchback ends at the predicted-reply channels (50.0, 54 % of the oracle's gain). The matchup's
+remaining headroom is per-round damage, i.e. firing control.
+
 ## Next steps
+
+1. **Firing control** (Future Goal 4; user-scoped). Now the only open lever on Preta vs Hunchback
+   and the largest part of the decision space the agent does not control. Question for the first
+   step: what is the cheapest sim-side action dimension (target / torso twist / weapon subset)
+   whose value an oracle-style precheck can size before any training? Needs a design pass with
+   the user, not a queue file.
+2. **UrbanMech Downtown draw diagnosis** (existing row, replays only, no training). Why does the
+   one unit that can enter the CF-40 buildings still draw 42 %? `mirror_draw_diagnosis.py` on the
+   retrained specialist. The cheapest open item on the specialists' margin; next cycle's pick.
+3. **Price the draw for the Hunchback on Downtown** (open item of the 2026-11-16 entry): size a
+   `time_cost` with a scripted go-round policy before any training arm.
+4. Not proposed: an action-conditioned (Q-style) privileged critic. The planes are per-candidate,
+   so Q(s, a) could use them, but PPO's baseline must not depend on the action, and the actor-side
+   use of the same information is already measured (the oracle channels themselves).

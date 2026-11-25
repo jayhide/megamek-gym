@@ -214,6 +214,7 @@ tools/analysis/survey_table.py          # Rebuild the mirror-survey tables (docs
 tools/analysis/transfer_table.py        # Cross-board transfer tables: per unit, trained-on × evaluated-on greedy win % from the survey runs' --config eval records (docs/experiments/2026-11-14-cross-board-transfer.md)
 tools/analysis/mirror_draw_diagnosis.py # Replay N greedy games from a checkpoint and classify how they end (never met / stalled / decided: damage, distance, LOS-less rounds, building rounds); seeds match game_viewer.py --seed
 tools/analysis/enemy_head_ceiling.py   # Offline accuracy ceiling of the predicted-reply predictor: collect the pred policies' own decisions (obs, destination, facing, enemy's actual hex), fit EnemyHexHead variants supervised (frozen / fine-tune / scratch / +facing), held-out top-1 by game
+tools/analysis/privileged_critic_probe.py # Offline precheck for a privileged critic: collect the pred policies' decisions with the Princess-reply planes for the same states, fit fresh critics with / without them (+ own-reward control), held-out R² of the return by game (rejected the row without training, docs/experiments/2026-11-24-privileged-critic-probe.md)
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
@@ -234,6 +235,7 @@ tests/
 ├── test_pred_reply.py        # Predicted-reply channels (predicted_reply_channels): config validation, layout, predictor checkpoint checks, block vs oracle geometry / perfect predictor / moves-second, info accuracy fields, encode_game parity, batched head, valid-only aux path, trainer helper, checkpoint load; `predicted_reply_mode` expect / conf blocks vs the argmax path
 ├── test_aux_head.py          # Auxiliary enemy-position head (aux_enemy_coef): config validation, env aux_target vs the live game, trainer final_info overlay, head shapes/masking/gradients, fused-vs-concat equivalence, masked loss, checkpoint round trip
 ├── test_enemy_head_ceiling.py  # tools/analysis/enemy_head_ceiling.py: collect on random-weight checkpoints, by-game split, frozen probe == env predictor, mini fit CLI
+├── test_privileged_critic_probe.py  # tools/analysis/privileged_critic_probe.py: collect on a random-weight checkpoint, reply planes == the oracle env's block, return targets, by-game split, mini fit CLI
 ├── test_board_pool.py        # board_pool (multi-board training): config validation, per-env board assignment in train_ppo.make_env, shared obs shape, board_tag
 ├── test_deploy_connectivity.py  # Deployment zones drop hexes a unit can never leave (Downtown sealed pocket): reachable_closure, per-unit zones, open boards unchanged; cover_requires_los in the sim
 ├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks, env passthrough
