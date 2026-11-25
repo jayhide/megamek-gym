@@ -298,31 +298,10 @@ class MegaMekSimEnv(gymnasium.Env):
         self._deploy_axis = config.deploy_axis if config is not None else "ns"
         self._deploy_rng = _random.Random()
         if self._randomize_start:
-            from megamek_gym.sim.board import Terrain
+            from megamek_gym.sim.deploy import base_zones, drop_passive_starts
             board = self._game.board
-            if self._deploy_axis == "ew":
-                zone_depth = max(2, self.board_width // 6)
-                self._zone_a = [
-                    (x, y) for x in range(zone_depth)
-                    for y in range(self.board_height)
-                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
-                ]
-                self._zone_b = [
-                    (x, y) for x in range(self.board_width - zone_depth, self.board_width)
-                    for y in range(self.board_height)
-                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
-                ]
-            else:
-                zone_depth = max(2, self.board_height // 6)
-                self._zone_a = [
-                    (x, y) for x in range(self.board_width) for y in range(zone_depth)
-                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
-                ]
-                self._zone_b = [
-                    (x, y) for x in range(self.board_width)
-                    for y in range(self.board_height - zone_depth, self.board_height)
-                    if board.get(x, y).terrain not in (Terrain.WATER, Terrain.BUILDING)
-                ]
+            self._zone_a, self._zone_b = base_zones(
+                board, self.board_width, self.board_height, self._deploy_axis)
 
             # Never deploy a unit where it is walled in for the whole game
             # (City (Downtown): three south-edge hexes behind buildings too
@@ -332,6 +311,17 @@ class MegaMekSimEnv(gymnasium.Env):
                          for u in [self._game.rl_unit] + list(self._game.opp_units)}
             self._zone_a, self._zone_b = connected_deploy_hexes(
                 list(templates.values()), board, self._zone_a, self._zone_b)
+
+            # The opponent's zones: the same lists minus the start hexes from
+            # which the sim's Princess never comes to the fight (measured per
+            # board and unit, sim/deploy.py; a no-op where nothing is listed).
+            # The RL unit still deploys anywhere in _zone_a / _zone_b.
+            self._opp_zone_a, self._opp_zone_b = self._zone_a, self._zone_b
+            if config is None or config.exclude_passive_opponent_starts:
+                board_name = config.board if config is not None else ""
+                opp_names = [o.template.name for o in self._game.opp_units]
+                self._opp_zone_a = drop_passive_starts(self._zone_a, board_name, opp_names)
+                self._opp_zone_b = drop_passive_starts(self._zone_b, board_name, opp_names)
 
         # Elevation feature divisor: fixed 10, or the board's max elevation
         self._elev_scale = 10.0
@@ -478,9 +468,9 @@ class MegaMekSimEnv(gymnasium.Env):
         rl_start = None
         opp_start = None
         if self._randomize_start:
-            zone_rl, zone_opp = self._zone_a, self._zone_b
+            zone_rl, zone_opp = self._zone_a, self._opp_zone_b
             if self._swap_start_sides and self._deploy_rng.random() < 0.5:
-                zone_rl, zone_opp = zone_opp, zone_rl
+                zone_rl, zone_opp = self._zone_b, self._opp_zone_a
             rl_start = self._deploy_rng.choice(zone_rl)
             # Pick distinct positions for each opponent
             n_opp = len(self._game.opp_units)

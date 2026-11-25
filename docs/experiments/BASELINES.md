@@ -20,6 +20,8 @@ Measurement protocol (fixed; the numbers are only comparable if it stays fixed):
   (reads `runs/cnn-mir-<unit>-<board>-reach__9401__*/`; the checkpoints live on the box and are
   synced home by `sync_runs.py`).
 
+**Opponent start zones changed 2026-11-25** (`exclude_passive_opponent_starts`, default true): the opponent no longer deploys on the hexes from which the sim's Princess never comes to the fight. Every cell on this page was trained and measured on the old zones. The start distribution changes for the six Downtown cells (opponent zone 19–22 hexes → Hunchback 13, Trebuchet 14, Preta 15, Locust 17, Jenner 20, UrbanMech 9) and for the Hunchback and UrbanMech Desert Mountain 2 cells (32 → 31 / 30); all other N/S cells deploy as before, seed for seed. Evaluate with `exclude_passive_opponent_starts: false` to reproduce a number here ([entry](2026-11-25-passive-opponent-starts.md)).
+
 How board-specific these numbers are: each checkpoint evaluated on the other four boards loses 22
 points on average (own-board mean 69.6 vs off-board 47.3; Downtown and Desert nearly disjoint from
 the flat boards) — [2026-11-14-cross-board-transfer.md](2026-11-14-cross-board-transfer.md), tables

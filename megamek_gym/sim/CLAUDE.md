@@ -109,6 +109,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 | `opponent_fixed_coords` | `null` | Fixed deploy hex(es) for opponent(s) |
 | `randomize_start` | `false` | Randomize deploy hex within zone each game. Zone = non-water, non-building hexes of the edge rows / columns, minus hexes from which a unit of the game can never reach the other zone (`movement.connected_deploy_hexes`; on City (Downtown) three walled-in south-edge hexes for the Hunchback, Trebuchet, Preta and Locust) |
 | `swap_start_sides` | `false` | Randomly swap RL/opponent deployment zones |
+| `exclude_passive_opponent_starts` | `true` | With `randomize_start`: the opponent's zone leaves out the start hexes from which the sim's Princess never comes to the fight (`sim/deploy.py`, data in `sim/passive_opponent_starts.json`, measured by `tools/analysis/princess_start_hexes.py`: no line of sight in 40 rounds against a unit standing still, in at least half the cases). Changes Downtown for all six units (the cul-de-sac starts; the UrbanMech keeps 9 of 22 south hexes) and one or two Desert Mountain 2 hexes for the Hunchback and UrbanMech; nothing on Woodland, BattleForce 2 south, Grasslands. The RL unit's zone is unchanged. Default since 2026-11-25; `false` restores the zones earlier runs trained and were evaluated on (`docs/experiments/2026-11-25-passive-opponent-starts.md`) |
 | `deploy_axis` | `"ns"` | `"ns"` (north/south) or `"ew"` (east/west) deployment |
 
 **Observation/action:**

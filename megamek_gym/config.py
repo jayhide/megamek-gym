@@ -100,6 +100,11 @@ class MegaMekConfig:
     randomize_start: bool = False      # randomize deployment hex within starting zone each game
     swap_start_sides: bool = False     # randomly swap which side RL and opponent start on
     deploy_axis: str = "ns"             # "ns" (north/south) or "ew" (east/west) deployment zones
+    # Sim, with randomize_start: leave out of the opponent's deployment zone the start
+    # hexes from which the sim's Princess never comes to the fight (measured per board and
+    # unit, megamek_gym/sim/passive_opponent_starts.json; megamek_gym/sim/deploy.py).
+    # Default since 2026-11-25; false restores the zones every earlier run trained on.
+    exclude_passive_opponent_starts: bool = True
     reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
     draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty),
                                        # as a fraction of win_loss_scale

@@ -264,7 +264,9 @@ def restrict_opp_start(env: MegaMekSimEnv, start: tuple[int, int]) -> None:
         raise ValueError("--opp-starts needs a config with randomize_start and without swap_start_sides")
     if tuple(start) not in set(env._zone_b):
         raise ValueError(f"{tuple(start)} is not in the opponent's deployment zone for this pairing")
-    env._zone_b = [tuple(start)]
+    # the opponent's list (MegaMekSimEnv keeps one per side since 2026-11-25); pinning
+    # overrides the passive-start exclusion, which is what this tool studies
+    env._opp_zone_b = [tuple(start)]
 
 
 def play_game(env: MegaMekSimEnv, agent, arm: Arm, seed: int, stall_rounds: int = 3,

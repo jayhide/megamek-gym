@@ -1,6 +1,6 @@
 # Opponent start hexes Princess never fights from: measured and cut out of the deployment zones
 
-Date: 2026-11-25 · Status: in-progress
+Date: 2026-11-25 · Status: concluded 2026-11-25 — **the two known Downtown groups are reproduced by the measurement and cut out; the criterion also flags Princess stalling against a stationary unit from other strips and for slow units, so the prediction of a clean per-hex split was wrong outside Downtown. Default on, switch `exclude_passive_opponent_starts`. Java's Princess parks in the cul-de-sac too, but leaves the south-west pocket the sim's never leaves**
 Git: megamek-gym `f23e4a7` (pinned worktree for the measurement), megamek `d395ccd52c`
 
 ## Hypothesis
@@ -41,3 +41,104 @@ zone is not changed.
 - Tool: `tools/analysis/princess_start_hexes.py` (`measure`, then `build --write`); zone rule in
   `megamek_gym/sim/deploy.py`.
 - Six sim units × five survey boards, sim only, workstation, minutes.
+
+## Runs
+
+Sim only, pinned worktree at `f23e4a7`, 6 workers. `measure -k 100` (= every hex of the opposite strip
+as the stationary hex, 15–66 games per start hex), 40 rounds; 28 of 30 cells (the Jenner and Locust on Grasslands were stopped after 40 minutes: fast units on a 32-wide board enumerate many times the moves; both have no passive hex on any 16×17 open board, and an unmeasured cell gets no exclusion).
+Raw cell files: session scratchpad `starts/` (not kept; regenerate with the tool, ~1 min per 16×17 cell,
+~15–30 min per Grasslands cell). Rerun of the Hunchback and UrbanMech Downtown cells on `f6983d3`
+(Java's observation order): contact / no-contact identical in all 2,610 games.
+
+## Results
+
+**Game level: contact is early or never, as predicted.** When the units ever see each other it is by
+round 3–15 (median 1–6 per cell); otherwise never in 40 rounds.
+
+**Hex level: not a clean split outside Downtown (prediction wrong).** Share of a start hex's games with
+no contact, in tenths (0.0–0.1, …, 0.9–1.0), over all four strips:
+
+| Board / unit | hexes per decile | passive (≥ half) |
+|---|---|---|
+| Woodland, all six units | all 116 at 0 | none |
+| Grasslands: Hunchback, Trebuchet, UrbanMech, Preta | 255–258 at 0, three hexes ≤ 0.4 | none |
+| BattleForce 2: Jenner, UrbanMech, Locust, Preta | all below 0.5 | none |
+| BattleForce 2: Hunchback | 72, 2, 7, 3, 12, 2, 6, 3, 0, 0 | 11, all in the north / west strips: she does not leave (1,5)–(1,8), (5,1), (6,1) |
+| BattleForce 2: Trebuchet | 79, 4, 5, 2, 11, 5, 1, 0, 0, 0 | 6, north / west |
+| Desert Mountain 2: Jenner, Locust, Preta, Trebuchet | all below 0.4 | none |
+| Desert Mountain 2: Hunchback | 52, 15, 16, 24, 4, 3, 1, 1, 0, 0 | 5 (south strip: (10,16)) |
+| Desert Mountain 2: UrbanMech | 31, 28, 16, 17, 10, 6, 4, 0, 4, 0 | 14 (south strip: (6,16), (7,15)) |
+| Downtown: Hunchback | 22, 17, 7, 5, 1, 0, 0, 4, 5, 3 | 12 |
+| Downtown: Trebuchet | 44, 6, 3, 1, 0, 1, 1, 5, 0, 3 | 10 |
+| Downtown: Preta | 51, 4, 2, 1, 1, 0, 1, 3, 1, 0 | 5 |
+| Downtown: Jenner / Locust | 64, 1, 0, 0, 0, 0, 0, 2, 0, 0 / 62, 0, …, 2, 0, 0 | 2 each |
+| Downtown: UrbanMech | 2, 2, 7, 6, 11, 9, 9, 1, 7, 13 | 39 of 67 |
+
+On Downtown the split is clean for five units (a group at 0.67–1.0, the rest at ≤ 0.5) and the high group
+is two parking places: from the south starts she walks to (9,12) / (10,12), from the north-west ones to
+(4,4) / (5,3) — the mirror image nobody had looked at because the opponent deploys south in the survey.
+The slow units on the hilly and water boards show a continuum instead: against a unit that does not come,
+the sim's Princess often stops short of line of sight, and how often depends on where the other unit stands
+as much as on where she started. The half-of-games threshold was fixed in advance and is kept; it is a
+threshold on a continuum there, not a gap. At two thirds instead of one half the south-strip lists would be:
+Downtown unchanged for Hunchback / Trebuchet / Preta / Jenner / Locust, UrbanMech 7 instead of 13; Desert none.
+
+**Excluded opponent start hexes in the survey configuration** (N/S axis, opponent south; everything else
+in `megamek_gym/sim/passive_opponent_starts.json`, which also holds the north, west and east strips for
+`swap_start_sides` / `deploy_axis: ew`):
+
+| Board | Unit | Opponent zone | Excluded |
+|---|---|---|---|
+| Downtown | Hunchback | 19 → 13 | (9,15) (10,15) (11,16) (12,15) (12,16) (13,16) — the six of the draw-cause entry |
+| Downtown | Trebuchet | 19 → 14 | (10,15) (11,16) (12,15) (12,16) (13,16) |
+| Downtown | Preta | 19 → 15 | (11,16) (12,15) (12,16) (13,16) |
+| Downtown | Jenner | 22 → 20 | (11,16) (13,16) |
+| Downtown | Locust | 19 → 17 | (11,16) (13,16) |
+| Downtown | UrbanMech | 22 → 9 | (0,16) (1,15) (1,16) (the south-west pocket) (8,16) (9,15) (9,16) (10,15) (11,16) (12,15) (12,16) (13,16) (15,15) (15,16) |
+| Desert Mountain 2 | Hunchback | 32 → 31 | (10,16) |
+| Desert Mountain 2 | UrbanMech | 32 → 30 | (6,16) (7,15) |
+| Woodland, BattleForce 2, Grasslands | all measured | unchanged | none |
+
+**BASELINES cells whose start distribution changes:** the six Downtown cells and the Hunchback and
+UrbanMech Desert Mountain 2 cells. Every other N/S cell deploys exactly as before, seed for seed (the RL
+unit's draw comes first and is the same everywhere). E/W: only the UrbanMech (Downtown east 21 → 12,
+Desert east 34 → 33). An old run's saved config has no `exclude_passive_opponent_starts` key and so loads
+with the new default: evaluating an old Downtown checkpoint "under its own config" now uses the new zone.
+Pass a config with `exclude_passive_opponent_starts: false` to reproduce a recorded number.
+
+**Java spot check** (megamek `d395ccd52c`, forced withdrawal off, the other unit standing still at (8,0)
+and not firing, 40 rounds, one game per case):
+
+| Unit, Princess's start | Java's Princess |
+|---|---|
+| Hunchback (12,16) | (10,13) → (9,12), stays in (9,12) / (10,12) / (10,13) for 40 rounds, no damage: draw |
+| Hunchback (10,15) | (10,12) / (10,13) for 40 rounds, no damage: draw |
+| Hunchback (3,16) (not passive) | comes north, first damage in round 7, wins |
+| UrbanMech (1,15) (south-west pocket) | **leaves** — (3,16), (4,15), (6,15), (7,13) … (7,2) — first damage round 11, wins in 16 |
+
+So the cul-de-sac is Princess's behaviour, not a sim artefact. The south-west pocket is a sim-vs-Java
+difference: the sim's UrbanMech Princess stays in (1,15) (0.85 of games no-contact), Java's walks out.
+Excluded all the same (it is what the sim's opponent does); BACKLOG row for the difference.
+
+## Conclusion
+
+1. **Done as decided**: opponent start hexes from which the sim's Princess does not come to a stationary
+   unit in at least half the cases are out of her zone by default (`exclude_passive_opponent_starts`,
+   `false` restores the old zones). The lists are a measurement that reruns for a new board or unit.
+2. The measurement reproduces both hand-found groups (the cul-de-sac six for the Hunchback; the pocket
+   for the UrbanMech) and adds the same six-or-fewer for the other units, the north-west mirror group
+   and, for the UrbanMech on Downtown, most of the zone (13 of 22 south hexes).
+3. **Prediction check.** Right: game-level bimodality; no passive hex on Woodland / Grasslands; the
+   cul-de-sac and the pocket. Wrong: BattleForce 2 has passive hexes (north / west, Hunchback and
+   Trebuchet); outside Downtown the per-hex shares are a continuum for the slow units, so "passive start
+   hex" is partly "Princess stalls against a unit that will not come", which is a property of her play
+   more than of the hex; the UrbanMech on Downtown loses more than half its zone.
+4. Not measured: what the trained policies score on the new zones (frozen-policy evals of the eight
+   changed cells), and the Jenner and Locust Grasslands cells (stopped unfinished; no exclusion applies to them).
+
+## Next steps
+
+BACKLOG rows: eval-only pass of the eight changed BASELINES cells under the new zones; the sim's
+UrbanMech Princess never leaving the Downtown south-west pocket where Java's does; why the sim's
+Princess stalls short of line of sight against a stationary unit (and whether Java's does on the open
+boards: `PathEnumerator` long-range paths are not in the sim).
