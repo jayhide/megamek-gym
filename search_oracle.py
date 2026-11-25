@@ -107,8 +107,7 @@ def resolve_config(checkpoint_path, config_path=None,
         cfg = MegaMekConfig.load(config_path)
     else:
         ckpt_config = load_config_from_checkpoint(checkpoint_path, device=torch.device("cpu"))
-        valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
-        cfg = MegaMekConfig(**{k: v for k, v in ckpt_config.items() if k in valid_fields})
+        cfg = MegaMekConfig.from_saved(ckpt_config)
     cfg.megamek_dir = megamek_dir
     cfg.env_index = 0
     if cfg.backend != "sim":

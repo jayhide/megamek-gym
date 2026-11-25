@@ -1,5 +1,4 @@
 import argparse
-import dataclasses
 from megamek_gym.argutil import strtobool
 import random
 
@@ -110,9 +109,7 @@ if __name__ == "__main__":
     elif args.checkpoint and not args.random:
         # Reconstruct config from checkpoint so env matches the trained agent
         ckpt_config = load_config_from_checkpoint(args.checkpoint)
-        valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
-        ckpt_config = {k: v for k, v in ckpt_config.items() if k in valid_fields}
-        cfg = MegaMekConfig(**ckpt_config)
+        cfg = MegaMekConfig.from_saved(ckpt_config)
     else:
         cfg = MegaMekConfig()
     cfg.megamek_dir = args.megamek_dir
@@ -162,7 +159,10 @@ if __name__ == "__main__":
         # Seed the env on the first reset so the episode sequence (deployment,
         # initiative, dice) is a deterministic function of --seed; later resets
         # continue that stream.  Without this the sim env's RNGs come from OS
-        # entropy and two "same-seed" evals are independent samples.
+        # entropy and two "same-seed" evals are independent samples.  The
+        # deployment draws share one stream (_deploy_rng), so on a pairing whose
+        # opponent zone changed (exclude_passive_opponent_starts) every episode
+        # after the first starts differently, the RL unit's hex included.
         obs, info = env.reset(seed=args.seed if ep == 1 else None)
         done = False
         episode_return = 0.0
@@ -250,6 +250,10 @@ if __name__ == "__main__":
                     "label": args.label,
                 },
                 "git": run_records.collect_git(args.megamek_dir),
+                # flag, strip sizes, cut hexes and hash of the deployment zones
+                # (old-zone and new-zone numbers must not be mixed)
+                "deploy_zones": (env.deploy_zone_summary()
+                                 if hasattr(env, "deploy_zone_summary") else None),
                 "episodes": [
                     {"return": round(float(r), 4), "length": int(l), "result": res}
                     for r, l, res in zip(returns, lengths, results)

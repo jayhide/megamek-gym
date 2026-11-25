@@ -484,9 +484,7 @@ def main():
     if args.checkpoint and not args.config:
         ckpt = load_checkpoint(args.checkpoint, map_location="cpu")
         if "config" in ckpt:
-            import dataclasses as dc
-            valid_fields = {f.name for f in dc.fields(MegaMekConfig)}
-            cfg = MegaMekConfig(**{k: v for k, v in ckpt["config"].items() if k in valid_fields})
+            cfg = MegaMekConfig.from_saved(ckpt["config"])
         else:
             cfg = MegaMekConfig()
     elif args.config:

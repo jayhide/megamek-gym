@@ -28,7 +28,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import statistics as st
 import sys
@@ -134,8 +133,7 @@ def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None
         cfg = MegaMekConfig.load(config_path)
     else:
         raw = load_config_from_checkpoint(checkpoint)
-        valid = {f.name for f in dataclasses.fields(MegaMekConfig)}
-        cfg = MegaMekConfig(**{k: v for k, v in raw.items() if k in valid})
+        cfg = MegaMekConfig.from_saved(raw)
     cfg.env_index = 0
     env = MegaMekSimEnv(config=cfg)
     device = torch.device("cpu")

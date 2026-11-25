@@ -18,6 +18,13 @@ def parse_board_dimensions(board_name: str) -> tuple[int, int] | None:
     return None
 
 
+# Fields whose default changed the behaviour of runs saved before the field existed:
+# the value a saved config without the key (MegaMekConfig.from_saved) gets.
+LEGACY_DEFAULTS: dict = {
+    "exclude_passive_opponent_starts": False,   # added 2026-11-25 (default on)
+}
+
+
 @dataclasses.dataclass
 class MegaMekConfig:
     """Configuration for a MegaMek RL environment instance."""
@@ -104,6 +111,8 @@ class MegaMekConfig:
     # hexes from which the sim's Princess never comes to the fight (measured per board and
     # unit, megamek_gym/sim/passive_opponent_starts.json; megamek_gym/sim/deploy.py).
     # Default since 2026-11-25; false restores the zones every earlier run trained on.
+    # A config saved before the key existed (an old checkpoint's) loads with false
+    # (from_saved / LEGACY_DEFAULTS), so it is evaluated on the zones it trained on.
     exclude_passive_opponent_starts: bool = True
     reward_mode: str = "actual"        # "actual" (HP deltas) or "expected" (P(hit)*damage)
     draw_penalty: float = 0.5          # WinLossReward penalty for draws/truncation (0.0 = no penalty),
@@ -449,6 +458,22 @@ class MegaMekConfig:
         # Omit None board dimensions (they auto-derive)
         d = {k: v for k, v in d.items() if v is not None}
         Path(path).write_text(yaml.safe_dump(d, sort_keys=False))
+
+    @classmethod
+    def from_saved(cls, data: dict) -> MegaMekConfig:
+        """A config stored with a run (a checkpoint's ``config`` dict).
+
+        Keys that are not fields (e.g. ``critic_obs_size``) are dropped, and a
+        field in ``LEGACY_DEFAULTS`` that the dict does not have gets its legacy
+        value instead of the current default: the dict was saved before the
+        field existed, so the run trained without it.  YAML configs written by
+        hand (``load``) get the current defaults.
+        """
+        valid = {f.name for f in dataclasses.fields(cls)}
+        kwargs = {k: v for k, v in data.items() if k in valid}
+        for key, legacy in LEGACY_DEFAULTS.items():
+            kwargs.setdefault(key, legacy)
+        return cls(**kwargs)
 
     @classmethod
     def load(cls, path: str | Path) -> MegaMekConfig:

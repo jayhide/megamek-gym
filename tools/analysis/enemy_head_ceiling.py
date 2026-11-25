@@ -34,7 +34,6 @@ best variant on subsets of the training games (is the fit data-limited?).
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import multiprocessing as mp
 import sys
@@ -63,8 +62,7 @@ def _play(job: tuple) -> dict:
     torch.set_num_threads(1)
     from megamek_gym.sim.env import MegaMekSimEnv
     raw = load_config_from_checkpoint(ckpt)
-    fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
-    cfg = MegaMekConfig(**{k: v for k, v in raw.items() if k in fields})
+    cfg = MegaMekConfig.from_saved(raw)
     cfg.megamek_dir = megamek_dir
     if not cfg.predicted_reply_channels:
         raise ValueError(f"{ckpt} was not trained with predicted_reply_channels")

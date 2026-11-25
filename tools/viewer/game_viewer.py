@@ -18,7 +18,6 @@ Usage:
 
 import argparse
 import copy
-import dataclasses
 import json
 import re
 import random
@@ -958,9 +957,7 @@ def main():
         cfg = MegaMekConfig.load(args.config)
     elif args.checkpoint:
         ckpt_config = load_config_from_checkpoint(args.checkpoint)
-        valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
-        ckpt_config = {k: v for k, v in ckpt_config.items() if k in valid_fields}
-        cfg = MegaMekConfig(**ckpt_config)
+        cfg = MegaMekConfig.from_saved(ckpt_config)
     else:
         cfg = MegaMekConfig()
         cfg.rl_unit = "Trebuchet TBT-5S" if args.sim else "Commando COM-2D"

@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -121,8 +120,7 @@ def load_cfg(checkpoint: str, config_path: str | None = None) -> MegaMekConfig:
         cfg = MegaMekConfig.load(config_path)
     else:
         raw = load_config_from_checkpoint(checkpoint)
-        valid = {f.name for f in dataclasses.fields(MegaMekConfig)}
-        cfg = MegaMekConfig(**{k: v for k, v in raw.items() if k in valid})
+        cfg = MegaMekConfig.from_saved(raw)
     cfg.env_index = 0
     return cfg
 

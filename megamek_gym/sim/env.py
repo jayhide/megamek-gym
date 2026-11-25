@@ -298,30 +298,21 @@ class MegaMekSimEnv(gymnasium.Env):
         self._deploy_axis = config.deploy_axis if config is not None else "ns"
         self._deploy_rng = _random.Random()
         if self._randomize_start:
-            from megamek_gym.sim.deploy import base_zones, drop_passive_starts
-            board = self._game.board
-            self._zone_a, self._zone_b = base_zones(
-                board, self.board_width, self.board_height, self._deploy_axis)
-
-            # Never deploy a unit where it is walled in for the whole game
-            # (City (Downtown): three south-edge hexes behind buildings too
-            # weak to enter).  A no-op, order included, on open boards.
-            from megamek_gym.sim.movement import connected_deploy_hexes
+            from megamek_gym.sim.deploy import deployment_zones
             templates = {u.template.name: u.template
                          for u in [self._game.rl_unit] + list(self._game.opp_units)}
-            self._zone_a, self._zone_b = connected_deploy_hexes(
-                list(templates.values()), board, self._zone_a, self._zone_b)
-
-            # The opponent's zones: the same lists minus the start hexes from
-            # which the sim's Princess never comes to the fight (measured per
-            # board and unit, sim/deploy.py; a no-op where nothing is listed).
-            # The RL unit still deploys anywhere in _zone_a / _zone_b.
-            self._opp_zone_a, self._opp_zone_b = self._zone_a, self._zone_b
-            if config is None or config.exclude_passive_opponent_starts:
-                board_name = config.board if config is not None else ""
-                opp_names = [o.template.name for o in self._game.opp_units]
-                self._opp_zone_a = drop_passive_starts(self._zone_a, board_name, opp_names)
-                self._opp_zone_b = drop_passive_starts(self._zone_b, board_name, opp_names)
+            # The opponent's zones are the RL unit's minus, per strip, the start
+            # hexes from which the sim's Princess never comes to the fight
+            # (measured per board and opponent unit, sim/deploy.py; a no-op
+            # where nothing is listed).  The RL unit deploys anywhere in
+            # _zone_a / _zone_b.
+            self._exclude_passive = bool(config is None or config.exclude_passive_opponent_starts)
+            zones = deployment_zones(
+                self._game.board, self.board_width, self.board_height, self._deploy_axis,
+                templates.values(), config.board if config is not None else "",
+                [o.template.name for o in self._game.opp_units], self._exclude_passive)
+            self._zone_a, self._zone_b = zones["rl"]
+            self._opp_zone_a, self._opp_zone_b = zones["opp"]
 
         # Elevation feature divisor: fixed 10, or the board's max elevation
         self._elev_scale = 10.0
@@ -452,6 +443,37 @@ class MegaMekSimEnv(gymnasium.Env):
     @property
     def reward_fn(self) -> CompositeReward:
         return self._reward_fn
+
+    def deploy_zone_summary(self) -> dict | None:
+        """The deployment zones this env draws from, for run / eval records
+        (``deploy.zone_summary``); None without ``randomize_start``."""
+        if not self._randomize_start:
+            return None
+        from megamek_gym.sim.deploy import zone_summary
+        return zone_summary({"rl": (self._zone_a, self._zone_b),
+                             "opp": (self._opp_zone_a, self._opp_zone_b)},
+                            self._deploy_axis, self._exclude_passive)
+
+    @classmethod
+    def zone_summary_for_config(cls, config: MegaMekConfig) -> dict | None:
+        """``deploy_zone_summary`` of the env *config* would build, without building it
+        (run records; ``board_pool`` gives one summary per board)."""
+        import dataclasses
+        from megamek_gym.sim.deploy import deployment_zones, zone_summary
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        if config.backend != "sim" or not config.randomize_start:
+            return None
+        names = [config.rl_unit] + list(config.opponent_unit)
+        templates = {n: UNIT_TEMPLATES[n] for n in names}
+        out = {}
+        for board_name in (config.board_pool or [config.board]):
+            cfg = dataclasses.replace(config, board=board_name, board_pool=None)
+            zones = deployment_zones(
+                cls._load_board(cfg), cfg.resolved_board_width, cfg.resolved_board_height,
+                cfg.deploy_axis, templates.values(), board_name, list(cfg.opponent_unit),
+                bool(cfg.exclude_passive_opponent_starts))
+            out[board_name] = zone_summary(zones, cfg.deploy_axis, cfg.exclude_passive_opponent_starts)
+        return out
 
     def set_shaping_scale(self, scale: float) -> None:
         """Scale every non-WinLoss reward weight (trainer-driven shaping anneal)."""

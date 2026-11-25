@@ -347,8 +347,7 @@ if __name__ == "__main__":
         # Use checkpoint config as base if no --config was explicitly provided
         if not args.config:
             # Filter out keys not in MegaMekConfig (e.g. critic_obs_size)
-            valid_fields = {f.name for f in dataclasses.fields(MegaMekConfig)}
-            cfg = MegaMekConfig(**{k: v for k, v in checkpoint["config"].items() if k in valid_fields})
+            cfg = MegaMekConfig.from_saved(checkpoint["config"])
             # Re-apply CLI overrides on top of checkpoint config
             for config_key, cli_val in cli_overrides.items():
                 if hasattr(cfg, config_key):
@@ -413,6 +412,12 @@ if __name__ == "__main__":
                    "update_chunk": update_chunk,
                    "cpu_count": os.cpu_count(), "keep_checkpoints": keep_checkpoints},
     )
+    if cfg.backend == "sim":
+        # which deployment zones the run trains on (exclude_passive_opponent_starts
+        # changed them on some pairings, 2026-11-25), per board
+        from megamek_gym.sim.env import MegaMekSimEnv
+        run_records.update_record(f"runs/{run_name}",
+                                  deploy_zones=MegaMekSimEnv.zone_summary_for_config(cfg))
 
     # Resolve classpath once in the main process before spawning workers.
     # Workers read from the cached file, avoiding concurrent Gradle races.

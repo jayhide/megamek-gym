@@ -21,7 +21,7 @@ sample, not K dice streams.
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
 hex is cut out of the opponent's zone for that strip only when all three hold:
 
-1. its no-contact share is at least ``--threshold`` (0.75);
+1. its no-contact share is at least ``--threshold`` (0.5, the entry's original threshold);
 2. the strip separates sharply: the lowest share among the hexes passing (1)
    exceeds the highest share of every other hex of the strip by at least
    ``--margin`` (0.3) -- otherwise nothing on the strip is cut;
@@ -176,7 +176,7 @@ def _cell_path(out: Path, board: str, unit: str) -> Path:
 JAVA_PARKING: dict[str, list[tuple[int, int]]] = {
     "Map Set 6/16x17 City (Downtown)": [(9, 12), (10, 12), (10, 13)],
 }
-THRESHOLD = 0.75
+THRESHOLD = 0.5
 MARGIN = 0.3
 
 

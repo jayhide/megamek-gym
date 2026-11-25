@@ -1,6 +1,6 @@
 # Opponent start hexes Princess never fights from: measured and cut out of the deployment zones
 
-Date: 2026-11-25 · Status: concluded 2026-11-25 — **the two known Downtown groups are reproduced by the measurement and cut out; the criterion also flags Princess stalling against a stationary unit from other strips and for slow units, so the prediction of a clean per-hex split was wrong outside Downtown. Default on, switch `exclude_passive_opponent_starts`. Java's Princess parks in the cul-de-sac too, but leaves the south-west pocket the sim's never leaves**
+Date: 2026-11-25 · Status: concluded 2026-11-25; **corrected the same day after review (addendum): measured and applied per strip, and cut by default only where the strip separates sharply and Princess parks where Java's was seen to — the Downtown south cul-de-sac starts of five units (not the UrbanMech), nothing elsewhere; the tables below the addendum supersede the earlier ones.** Original status: **the two known Downtown groups are reproduced by the measurement and cut out; the criterion also flags Princess stalling against a stationary unit from other strips and for slow units, so the prediction of a clean per-hex split was wrong outside Downtown. Default on, switch `exclude_passive_opponent_starts`. Java's Princess parks in the cul-de-sac too, but leaves the south-west pocket the sim's never leaves**
 Git: megamek-gym `f23e4a7` (pinned worktree for the measurement), megamek `d395ccd52c`
 
 ## Hypothesis
@@ -169,3 +169,50 @@ the rule stay in the data file as measured shares (`measured`) and are not cut. 
 cul-de-sac starts on Downtown are cut, for at most five units (not the UrbanMech, whose south strip is a
 continuum); nothing outside Downtown; the north-west mirror group (parking at (4,4) / (5,3), not
 checked in Java) is not cut.
+
+### Per-strip results (re-measured at `c5b8ccd`, pinned worktree; supersede the tables above)
+
+Same games as before (`-k 100`, 40 rounds, 28 cells; Jenner / Locust Grasslands not run, as before), now
+kept per strip: `megamek_gym/sim/passive_opponent_starts.json` `measured` holds, per board, unit, strip
+and hex, [no-contact games, games, no-contact games ending in a Java parking hex]. The reviewer's
+independent rerun of five cells is reproduced hex for hex.
+
+**The pre-stated 0.75 threshold was wrong and was changed after the re-measurement (not blind).**
+Under the rule as stated above (share ≥ 0.75, margin 0.3, Java parking) only the Hunchback's six and
+the Jenner's two south hexes are cut: the 0.75 line runs through the cul-de-sac groups of the
+Trebuchet (0.67–0.78), Preta (0.67–0.78) and Locust (0.72), whose separation from the rest of their
+strip is sharp (margin 0.34 / 0.39 / 0.72). The threshold is set back to the entry's original
+one half; the margin and the Java-parking rule, which do the selecting, are unchanged. With it the cut
+is the cul-de-sac group of every unit whose strip separates, and nothing else anywhere:
+
+| Board | Opponent unit | Strip | Cut by default | Opponent zone (survey config, N/S, opponent south) |
+|---|---|---|---|---|
+| Downtown | Hunchback | south | (9,15) (10,15) (11,16) (12,15) (12,16) (13,16) | 19 → 13 |
+| Downtown | Trebuchet | south | (10,15) (11,16) (12,15) (12,16) (13,16) | 19 → 14 |
+| Downtown | Preta | south | (11,16) (12,15) (12,16) (13,16) | 19 → 15 |
+| Downtown | Jenner | south | (11,16) (13,16) | 22 → 20 |
+| Downtown | Locust | south | (11,16) (13,16) | 19 → 17 |
+| Downtown | UrbanMech | — | none: south strip is a continuum (≥ half: 11 hexes, the lowest at 0.50, the next at 0.44), the pocket is sim-only and does not park in the cul-de-sac | 22 → 22 |
+| every other board / unit / strip | | | none (no Java parking hex outside Downtown) | unchanged |
+
+Not cut although sharply separated in the sim: the Downtown north-west group (Hunchback (1,0) (1,1)
+(3,1) (4,1) (5,0) at 0.89–1.0, next 0.37; Trebuchet four at 0.95–1.0; Preta (4,1) at 0.84; she parks
+at (4,4) / (5,3)) — never checked in Java (BACKLOG). With `deploy_axis: ew` nothing is cut (the
+east / west strips have no cul-de-sac group); with `swap_start_sides` the north list is empty.
+
+What the old pooled lists got wrong in the survey configuration: the UrbanMech's Downtown cut
+(13 south hexes incl. (15,15) / (15,16) at 0.22 / 0.44 on their own strip) and Desert Mountain 2's
+Hunchback (10,16) and UrbanMech (6,16) / (7,15) cuts are gone; the four cul-de-sac lists of the other
+units are unchanged in the south strip. Any eval made between `44d9392` and this fix on those cells
+used the pooled lists.
+
+**Telling old and new zones apart.** Eval records (`eval.py`, field `deploy_zones`) and `run.json`
+(`deploy_zones`, per board) now carry the flag, the strip sizes, the cut hexes per strip and a hash of
+every list. `tools/analysis/survey_table.py` tags each eval (`old` / `cut<N>-<hash>` / `44d9392` for
+the unrecorded window) and marks a cell † (changed zones), ‡ (zones mixed across its evals) or §
+(made with the pooled lists). A config saved before the key existed — an old checkpoint's config,
+read through `MegaMekConfig.from_saved` (eval.py, search_oracle.py, train_ppo resume, the analysis
+tools) — loads with the switch **off**, so an old checkpoint is evaluated on the zones it trained on;
+configs written from now on carry the key, and hand-written YAMLs get the default (on). On a changed
+cell, `eval.py` seeds only episode 1, and the deployment draws share one stream, so every later
+episode's starts differ from an off-zone eval, the RL unit's hex included (not restructured).
