@@ -89,6 +89,7 @@ Each of these made the first comparison fail and had to be run down before check
 | Finding | Java | Sim before | Now |
 |---|---|---|---|
 | To-hit against an UrbanMech | "4 (gunnery skill)" for a standing shot in the open: no modifier. Quirks are off in the RL game, and `low_profile` is a glancing-blow rule in MegaMek, never a to-hit modifier | +1 for `low_profile`, on every shot at an UrbanMech since the unit was added | removed; pinned by `test_no_low_profile_modifier` |
+| Shots at to-hit 13 or worse (**every unit, both sides; left out of this entry's first write-up, added after review 2026-11-25**) | never fired: Princess's fire control only adds a shot whose hit probability is above the weapon's threshold, and 0.01 is the floor for every weapon (`FireControl.java:2158`, `Princess.java:1287-1289`) | fired any shot `compute_to_hit` did not reject, including TN 13+, which cannot hit: ammo and heat spent for nothing | withheld, by the same line that implements ammo conservation (`to_hit_probability(tn) <= threshold` in `select_weapons_under_heat`) |
 | Prone torso twist | a prone mek cannot twist (`Mek.canChangeSecondaryFacing`): the prone unit in `urbie_arc_trace` never gets a shot | twisted while prone (all units). The Java telemetry the sim was validated against forced a ±1 twist too, which is why this agreed until now | fixed in the sim and in the telemetry |
 | Arm flipping | a mek with no lower-arm / hand actuator in either arm flips both arms to fire rearward (`canFlipArms`); Princess uses it (the standing unit in `urbie_arc_trace` fires every round into a wedge no ±1 twist reaches) | no flip. The UrbanMech's `max_torso_twist=2` (meant as `ext_twist`, which is inert) gives the same all-round coverage by accident | UrbanMech kept and cross-validated; **the Jenner and Locust can flip in Java and cannot in the sim** (open) |
 | Princess's damage estimate | `getMaxDamageAtRange` skips dry weapons | counted them | fixed (source reading, unit test; her path scores are not exact-validated) |
@@ -115,8 +116,36 @@ Same checkpoints and seeds (1000–1199) as the finite-ammo table in the
 | Downtown `coverlos` | 60 / 37 / 103 (30.0 %) | 63 / 33 / 104 (31.5 %) |
 
 Most of the Woodland "−25 points from finite ammo" was the +1 to-hit making the 10-round bin
-bind: with it gone the same policy draws 5 % instead of 12.5 %. Not decomposed by fix (the
-low-profile modifier is the only one that acts on every shot).
+bind: with it gone the same policy draws 5 % instead of 12.5 %.
+
+**Decomposition and reach beyond the UrbanMech (independent review, 2026-11-25).** The first
+version of this entry said the move was not decomposed and that the low-profile modifier was the
+only fix acting on every shot. Both were wrong: the TN-13 hold acts on every unit. The reviewer
+re-ran the 200 games (same seeds) with one fix reverted at a time; the numbers below are the
+reviewer's, raw per-game files in the session scratchpad `blast/` directory (their W / L / D
+re-read here and found as stated):
+
+| UrbanMech Woodland, 200 games | W / L / D |
+|---|---|
+| before (`e7f94fe`) | 99 / 76 / 25 |
+| all fixes (`270ee95`) | 137 / 53 / 10 |
+| all fixes, low-profile +1 restored | 106 / 67 / 27 |
+| all fixes, TN-13 hold reverted | 126 / 57 / 17 |
+| all fixes, ammo conservation reverted | 139 / 52 / 9 |
+| all fixes, prone twist reverted | 137 / 53 / 10 |
+
+So: the low-profile modifier first, the TN-13 hold second, ammo conservation about nil (it
+withheld 0 shots in 400 Trebuchet / Hunchback games), the prone twist nil on these games.
+
+| Other units, Woodland, 200 games | before | after | games whose outcome changes | legal weapon-shots at TN 13+ |
+|---|---|---|---|---|
+| Trebuchet | 166 / 34 / 0 (83.0 %) | 170 / 30 / 0 (85.0 %) | 22 | 6.9 % |
+| Hunchback | 144 / 53 / 3 (72.0 %) | 148 / 49 / 3 (74.0 %) | 46 | 5.2 % |
+
+Reverting only the TN-13 line reproduces the "before" column exactly for both. **Every sim
+number measured before `270ee95`, for every unit, was under "fires at TN 13+"**: about +2 points
+on the two cells measured, within the noise of 200 games, with a tenth to a quarter of
+individual games ending differently.
 
 ### How many games forced withdrawal touches
 
@@ -154,9 +183,11 @@ around it were not.**
 
 - The sim spends, runs out of and stops firing an AC/10 exactly as Java does, and (after the
   port) holds its last rounds for the same shots Princess does.
-- Three more sim-vs-Java differences sat on the same unit and are fixed: +1 to hit an UrbanMech
-  (never a Java rule), torso twists while prone (every unit), dry weapons in Princess's damage
-  estimate. On the existing Woodland policy they are worth 19 win points.
+- Four more sim-vs-Java differences are fixed: +1 to hit an UrbanMech (never a Java rule),
+  shots fired at to-hit 13 or worse (every unit, both sides), torso twists while prone (every
+  unit), dry weapons in Princess's damage estimate. On the existing UrbanMech Woodland policy
+  they are worth 19 win points, the first two carrying it; on the Trebuchet and Hunchback
+  Woodland policies the TN-13 hold alone is about +2 (reviewer's measurement).
 - One difference is not fixed and decides games: Java's Princess withdraws when crippled, and an
   UrbanMech with an empty bin is crippled. The sim has no forced withdrawal for any unit; it
   matters for 3.5–4 % of Trebuchet / Hunchback results and 12.5–24 % of UrbanMech results.

@@ -107,18 +107,25 @@ class TestUrbanMechArcs:
 
     def test_no_low_profile_modifier(self, urbie_arc_trace, ammo_empty_trace):
         """Java adds nothing to the to-hit number for shooting at an UrbanMech: quirks
-        are off in the RL game (and low_profile is not a to-hit modifier in MegaMek)."""
-        descs = []
+        are off in the RL game (and low_profile is not a to-hit modifier in MegaMek).
+
+        Every modifier Java applies is itemised in the to-hit description, so the
+        number must be the sum of the listed terms, and a shot whose only term is
+        gunnery must be a 4 in both engines (the sim used to make it a 5).
+        """
+        import re
+        rounds = []
         for trace in (urbie_arc_trace, ammo_empty_trace):
             result = _validate(trace)
             assert not result.errors, "\n".join(result.errors)
-            descs += [r.java_desc for r in result.rounds if r.java_fireable]
-        assert descs
-        assert not any("profile" in d.lower() for d in descs), descs
-        # A plain shot at a standing UrbanMech from a standing attacker is gunnery 4.
-        plain = [r for r in _validate(ammo_empty_trace).rounds
-                 if r.java_fireable and r.java_desc == "4 (gunnery skill)"]
-        assert plain and all(r.java_tn == 4 and r.sim_tn == 4 for r in plain)
+            rounds += [r for r in result.rounds if r.java_fireable]
+        assert rounds
+        for r in rounds:
+            terms = [int(m) for m in re.findall(r"(-?\d+) \(", r.java_desc)]
+            assert terms and sum(terms) == r.java_tn == r.sim_tn, (r.java_desc, r.java_tn, r.sim_tn)
+        plain = [r for r in rounds if r.java_desc == "4 (gunnery skill)"]
+        assert plain, "no unmodified shot at an UrbanMech in the traces"
+        assert all(r.sim_tn == 4 for r in plain)
 
 
 @pytest.mark.validation
@@ -165,3 +172,64 @@ class TestPrincessDryBin:
         assert len(set(rl_hp)) == 1, f"Princess attacked while withdrawing: {rl_hp}"
         assert final.get("terminated") and not final.get("truncated")
         assert final.get("game_outcome") == "WIN"
+
+
+@pytest.mark.validation
+class TestCrippledPreta:
+    def test_ams_alone_is_not_a_viable_weapon(self, preta_weapons_gone_trace):
+        """Java's weapon list for the Preta includes the Anti-Missile System (2 damage,
+        range 1), which the sim keeps as equipment. With both PPCs destroyed Java
+        reports the unit crippled, and so does Unit.is_crippled(); the undamaged
+        Preta on the other side is not."""
+        from tests.sim_validation.test_ammo import validate_crippled_trace
+        trace = preta_weapons_gone_trace
+        result = validate_crippled_trace(trace.steps, "Preta C-PRT-O Invictus")
+        print(f"\n{result.summary()}")
+        assert not result.errors, "\n".join(result.errors)
+        seen = {True: 0, False: 0}
+        for step in trace.steps:
+            for u in step.raw_obs.get("units", []):
+                gone = [w["destroyed"] for w in u["weapons"] if "PPC" in w["name"]]
+                ams = [w["destroyed"] for w in u["weapons"] if "Anti-Missile" in w["name"]]
+                if gone and all(gone):
+                    assert ams == [False] and u["crippled"]
+                    seen[True] += 1
+                elif gone and not any(gone):
+                    assert not u["crippled"]
+                    seen[False] += 1
+        assert seen[True] >= 1 and seen[False] >= 1, seen
+
+
+@pytest.mark.stochastic
+class TestCrippledDamage:
+    """The damage branches of Unit.is_crippled() (limbs / torsos with internal damage,
+    lost side torso, engine / gyro / sensor hits, pilot hits, weapons shot off)
+    against Java's ``crippled`` flag on the fixtures that take damage."""
+
+    def test_crippled_matches_java_on_damaged_traces(
+            self, damaged_patrol_trace, mountain_damaged_patrol_trace, downtown_damaged_trace,
+            gyro_destroyed_trace, hip_damaged_trace, weapons_damaged_patrol_trace,
+            roll_log_trace, melee_trace):
+        from tests.sim_validation.test_ammo import validate_crippled_trace
+        traces = {
+            "damaged_patrol": damaged_patrol_trace,
+            "mountain_damaged_patrol": mountain_damaged_patrol_trace,
+            "downtown_damaged": downtown_damaged_trace,
+            "gyro_destroyed": gyro_destroyed_trace,
+            "hip_damaged": hip_damaged_trace,
+            "weapons_damaged_patrol": weapons_damaged_patrol_trace,
+            "roll_log": roll_log_trace,
+            "melee": melee_trace,
+        }
+        errors, checks, crippled = [], 0, 0
+        for name, trace in traces.items():
+            result = validate_crippled_trace(trace.steps, "Trebuchet TBT-5S")
+            print(f"\n{name}: {result.crippled_checks} unit-steps, {result.crippled_true} crippled, "
+                  f"{len(result.errors)} mismatches")
+            errors += [f"{name}: {e}" for e in result.errors]
+            checks += result.crippled_checks
+            crippled += result.crippled_true
+        assert not errors, "\n".join(errors[:20])
+        # The damaged patrols start with both side torsos at internal 1 and no armor,
+        # which is crippled from the first observation after the injection.
+        assert checks >= 100 and crippled >= 20, (checks, crippled)

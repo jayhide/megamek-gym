@@ -46,10 +46,22 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
             unit.loc_destroyed[loc_idx] = True
 
     # Weapon destroyed flags
+    # Matched by name (n-th weapon of that name), not by list position: Java's
+    # weapon list can hold entries the sim template keeps elsewhere (the Preta's
+    # Anti-Missile System sits between its two PPCs), which shifts the indices.
     java_weapons = java_unit_dict.get("weapons", [])
-    for i, jw in enumerate(java_weapons):
-        if i < len(unit.weapon_destroyed):
-            unit.weapon_destroyed[i] = jw.get("destroyed", False)
+    java_by_name: dict[str, list[dict]] = {}
+    for jw in java_weapons:
+        java_by_name.setdefault(jw.get("name"), []).append(jw)
+    seen: dict[str, int] = {}
+    for i, w in enumerate(tmpl.weapons):
+        k = seen.get(w.name, 0)
+        seen[w.name] = k + 1
+        same_name = java_by_name.get(w.name, [])
+        if k < len(same_name):
+            unit.weapon_destroyed[i] = same_name[k].get("destroyed", False)
+        elif i < len(java_weapons):
+            unit.weapon_destroyed[i] = java_weapons[i].get("destroyed", False)
 
     # Crit state (from writeCritState in ObservationBuilder)
     crit = java_unit_dict.get("crit_state")

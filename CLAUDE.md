@@ -271,7 +271,8 @@ tests/
 ├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion
 ├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
 ├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
-├── test_val_ammo.py          # @stochastic / @validation: ammo bins running low and dry in UrbanMech duels (counter, fireability, Princess's fire / hold choice, crippled status, prone no-twist, arm-flip coverage, no low-profile modifier) + the real Princess withdrawing with a dry bin
+├── test_val_ammo.py          # @stochastic / @validation: ammo bins running low and dry in UrbanMech duels (counter, fireability, Princess's fire / hold choice, crippled status, prone no-twist, arm-flip coverage, no low-profile modifier) + the real Princess withdrawing with a dry bin; `Unit.is_crippled()` vs Java on the damaged fixtures and on a Preta left with only its AMS
+├── test_val_deployment.py    # @validation: RL-chosen deployment (rl_deployment=True) on a hill hex: options and the deployed unit sit on the hex surface
 └── sim_validation/           # Sim-vs-Java cross-validation suite
     ├── collector.py          # Run Java game, collect per-step observation traces
     ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints

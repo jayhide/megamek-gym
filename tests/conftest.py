@@ -604,6 +604,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
         firing_strategy="princess", action_fn=make_hold_action(),
         initial_state={"entities": [{"owner": 0, "ammo": [3]}, {"owner": 1, "ammo": [1]}]},
+        rng_seed=rng_seed,
     )
 
     # 33. ammo_conserve_trace — 11 hexes apart through woods: to-hit 11 for owner 0
@@ -617,6 +618,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_fixed_coords=(3, 2), opponent_fixed_coords=(8, 12),
         firing_strategy="princess", action_fn=make_hold_action(),
         initial_state={"entities": [{"owner": 0, "ammo": [2]}, {"owner": 1, "ammo": [4]}]},
+        rng_seed=rng_seed,
     )
 
     # 34. urbie_arc_trace — firing arcs of the all-arm-mounted UrbanMech. Owner 0
@@ -630,6 +632,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         firing_strategy="princess",
         action_fn=make_hold_action(facings={0: 2, 1: 0}, stay_prone=(0,)),
         initial_state={"entities": [{"owner": 0, "prone": True}]},
+        rng_seed=rng_seed,
     )
 
     # 35. princess_dry_bin_trace — single-bot vs the real Princess, whose AC/10 bin
@@ -641,6 +644,20 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
         firing_strategy="none",
         initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
+        rng_seed=rng_seed,
+    )
+
+    # 44. preta_weapons_gone_trace — dual-bot Preta mirror, nobody fires. Owner 0
+    # loses both PPCs (Java weapon indices 0 and 2; index 1 is the Anti-Missile
+    # System, which stays): crippled in Java, since the AMS alone is 2 damage at
+    # range 1. Pins Unit.is_crippled() for the one unit whose Java weapon list holds
+    # a weapon the sim template keeps as equipment.
+    tasks["preta_weapons_gone_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 44,
+        max_rounds=3, rl_unit="Preta C-PRT-O Invictus", opponent_unit="Preta C-PRT-O Invictus",
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
+        firing_strategy="none", action_fn=make_hold_action(),
+        initial_state={"entities": [{"owner": 0, "weapons_destroyed": [0, 2]}]},
         rng_seed=rng_seed,
     )
 
@@ -1022,3 +1039,9 @@ def urbie_arc_trace(_all_traces):
 @pytest.fixture(scope="session")
 def princess_dry_bin_trace(_all_traces):
     return _get_trace(_all_traces, "princess_dry_bin_trace")
+
+
+@pytest.fixture(scope="session")
+def preta_weapons_gone_trace(_all_traces):
+    return _get_trace(_all_traces, "preta_weapons_gone_trace")
+
