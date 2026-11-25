@@ -277,6 +277,21 @@ poetry run python sync_runs.py pull box:megamek-gym/runs   # from the workstatio
 
 `compose.yaml` also sets `MEGAMEK_KEEP_CHECKPOINTS=5`, so a run on the box keeps `latest.pt` plus ~5 milestone checkpoints (~55 MB) instead of 25 (~225 MB); `sync_runs.py` pulls only `latest.pt` by default.
 
+**Calibration after the chunked update and Python 3.12 (2026-11-24/25).** `tune_lanes.py` on the idle box, Trebuchet Woodland mirror with reach channels (`configs/mirror_survey/treb_woodland.yaml`), 12 updates per lane, 38 envs, aggregate = sum of per-lane steady-state SPS (`runs/calibration/chunk_off.json`, `chunk_on.json`, `chunk_on_py312.json`):
+
+| Image | Update | Lanes × threads | Aggregate SPS | Per lane | System CPU |
+|---|---|---|---|---|---|
+| 3.10 | whole minibatch | 8 × 2 | 1,030 | 128–130 | 77 % |
+| 3.10 | chunk 64 | 8 × 2 | 1,358 | 166–175 | 90 % |
+| 3.10 | chunk 64 | 8 × 4 | 1,205 | 149–153 | 95 % |
+| 3.10 | chunk 64 | 6 × 4 | 1,280 | 210–217 | 91 % |
+| 3.10 | chunk 64 | 10 × 2 | 1,366 | 133–141 | 94 % |
+| 3.10 | chunk 64 | 12 × 2 | 1,351 | 110–116 | 97 % |
+| 3.12 | chunk 64 | 8 × 2 | 1,495 | 183–191 | 85 % |
+| 3.12 | chunk 64 | 10 × 2 | 1,517 | 148–155 | 91 % |
+
+The two changes together are +45 % at the production setting (1,030 → 1,495). `LANES=8` stays: 10 lanes is within 1.5 % on aggregate and each run takes ~25 % longer. The lanes of a calibration arm start together and stay in phase, so all of them update at once; in that regime the chunked update still takes 11–13 s per lane against 3 s solo, about 45 % of a lane's cycle. Production lanes drift out of phase, so this is the pessimistic case for the update.
+
 **Python 3.12 (2026-11-24).** The base image moved from `python:3.10-slim` to `python:3.12-slim`: the sim is pure Python and 3.12 runs it ~1.35× faster (6.45 → 4.78 ms per env step, random policy, Trebuchet Woodland with reach channels, same numpy / torch; 3.13 measures the same as 3.12 and is outside the `pyproject.toml` range). Checked before the switch: unit suite in the 3.12 image, and unit + integration + validation suites in a 3.12 environment on the workstation, with results identical to 3.10. The one code change it needed was replacing `distutils.util.strtobool` (removed from the standard library in 3.12) with `megamek_gym.argutil.strtobool`. After pulling a commit that changes the Dockerfile, rebuild on the box between queues: `docker compose build && docker compose up -d`.
 
 Measured 2026-10-24 inside the container (same calibration as the CPU-only host baseline): 649 SPS vs 685 on the host, **peak RSS 7.3 GB per lane vs 13.4 GB** — the CPU-only torch build does not map the CUDA libraries. On a 128 GB box RAM therefore stops being the binding constraint; threads decide the lane count.
