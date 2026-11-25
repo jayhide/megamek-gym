@@ -267,7 +267,7 @@ tests/
 ├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
 └── sim_validation/           # Sim-vs-Java cross-validation suite
     ├── collector.py          # Run Java game, collect per-step observation traces
-    ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints
+    ├── dual_collector.py     # Dual-bot collector: both units RL-controlled with scripted waypoints; `movement_mode` "walk" picks walk-speed ground moves only, "run" / "jump" prefer that class
     ├── reconstruct.py        # Build sim.Unit from Java observation dict + per-phase snapshot helpers
     ├── test_board.py         # Board terrain/elevation comparison
     ├── test_unit_template.py # Unit armor, weapons, MP comparison

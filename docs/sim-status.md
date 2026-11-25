@@ -56,7 +56,7 @@ Single source of truth for the Python sim's rules coverage vs Java MegaMek. Scop
 | TW crit roll table + TAC | Implemented | `test_val_damage.py` | 8-9 = 1 crit, 10-11 = 2, 12 = 3 or head blown off. Through-armor crit on hit-location roll of 2 grants 1 guaranteed crit. |
 | Head crits (cockpit / sensors / life support) | Implemented | `test_val_damage.py` | Cockpit crit kills pilot. |
 | Heat sink / jump jet crits | Implemented | `test_val_damage.py` | HS crits in any location with extra sinks; each destroyed JJ = −1 jump MP. |
-| Engine & sensor crit effects | Implemented | `test_engine_sensor_damage.py` | Engine hit = +5 heat/turn each; sensor hits add to-hit / block fire (see Combat). |
+| Engine & sensor crit effects | Implemented | `test_engine_sensor_damage.py` | Engine hit = +5 heat/turn each (not while shut down); sensor hits add to-hit / block fire (see Combat). |
 | Ammo explosion from crits | Simplified | — | Full bin explodes at once. Explosion damage uses actual per-round weapon damage (not hard-coded). |
 | Fall damage hit location | Simplified | — | Applied to a single random front location; Java can spread across multiple locations. |
 
@@ -64,7 +64,7 @@ Single source of truth for the Python sim's rules coverage vs Java MegaMek. Scop
 
 | Feature | Status | Validation | Notes |
 |---------|--------|------------|-------|
-| Heat generation | Implemented | `test_val_heat.py`, `test_heat_mp.py` | Walk +1, run +2, sprint +3, jump max(3, distance), per-weapon heat, +5 per engine hit per turn. |
+| Heat generation | Implemented | `test_val_heat.py`, `test_heat_mp.py` | Walk +1, run +2, sprint +3, jump max(3, distance), +1 per attempt to stand (passed or failed; Java `MovePathHandler` `checkGetUp`), per-weapon heat, +5 per engine hit per turn while the engine is running (0 while shut down, `Mek.getEngineCritHeat()`). The Java heat arithmetic in `sim_validation/test_heat.py` models both. |
 | Dissipation + water cooling | Implemented | `test_val_heat.py` | Dissipate = min(heat, sinks + water bonus). Depth 2+ or prone in water: min(6, effective sinks); standing in depth 1: min(6, leg heat sinks). |
 | Shutdown / startup | Implemented | `test_val_heat.py` | TNs match Java's `HeatResolver`: 14→4, 18→6, 22→8, 26→10, 30→12. |
 | Ammo cook-off (heat 19+) | Implemented | `test_val_heat.py` (`TestAmmoExplosionTN`), `sim_validation/test_princess_heat.py` | Java's `roll < tn` convention with TNs 19→4, 23→6, 28→8; boundary and statistical cross-validation. |

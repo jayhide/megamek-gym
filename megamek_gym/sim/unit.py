@@ -629,6 +629,7 @@ class Unit:
         self.moved_hexes = 0
         self.movement_type = "none"
         self.mp_used = 0
+        self.stand_attempts = 0  # attempts to stand this round (+1 heat each)
         self.engine_hits = 0
         self.gyro_hits = 0
         self.hip_hits = [False, False]
@@ -780,6 +781,7 @@ class Unit:
         self.moved_hexes = 0
         self.movement_type = "none"
         self.mp_used = 0
+        self.stand_attempts = 0  # attempts to stand this round (+1 heat each)
         self.damage_this_phase = 0
         self.pending_psrs = []
 

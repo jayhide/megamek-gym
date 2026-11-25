@@ -296,6 +296,8 @@ class TestRecoveryAfterFall:
             assert result is not None
             assert result.get("stood_up") is True
             assert unit.prone is False
+            # The recovery attempt builds 1 heat (Java checkGetUp)
+            assert unit.stand_attempts == 1
         finally:
             game.board._depth[nx][ny] = orig_depth
 

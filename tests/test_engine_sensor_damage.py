@@ -63,6 +63,67 @@ class TestEngineHeat:
         apply_heat(u, 0)  # 0 weapon + 2 run + 5 engine = 7
         assert u.heat == 7
 
+    def test_no_engine_heat_while_shut_down(self):
+        """Java Mek.getEngineCritHeat(): 0 for a shut-down mech (engine off)."""
+        u = _make_unit()
+        u.engine_hits = 2
+        u.shutdown = True
+        u.heat = 20
+        apply_heat(u, 0)
+        assert u.heat == 20
+
+
+class TestStandUpHeat:
+    """Each attempt to stand builds 1 heat (Java MovePathHandler checkGetUp)."""
+
+    def test_stand_attempts_add_heat(self):
+        u = _make_unit()
+        u.stand_attempts = 2
+        u.movement_type = "walk"
+        u.heat = 0
+        apply_heat(u, 3)  # 3 weapon + 1 walk + 2 attempts
+        assert u.heat == 6
+
+    def test_cleared_each_round(self):
+        u = _make_unit()
+        u.stand_attempts = 1
+        u.clear_turn_state()
+        assert u.stand_attempts == 0
+
+    def test_prone_unit_standing_counts_one_attempt(self):
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.movement import enumerate_moves
+
+        game = Game(rl_unit_name="Trebuchet TBT-5S",
+                    opponent_unit_names="Trebuchet TBT-5S",
+                    rng=random.Random(0))
+        game.reset()
+        unit = game.rl_unit
+        unit.prone = True
+        moves = enumerate_moves(unit, game.board)
+        idx = next(i for i, m in enumerate(moves) if m["mp_used"] > 0)
+
+        game._execute_move(unit, moves, idx)
+
+        assert unit.prone is False
+        assert unit.stand_attempts == 1
+
+    def test_standing_unit_moving_counts_none(self):
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.movement import enumerate_moves
+
+        game = Game(rl_unit_name="Trebuchet TBT-5S",
+                    opponent_unit_names="Trebuchet TBT-5S",
+                    rng=random.Random(0))
+        game.reset()
+        unit = game.rl_unit
+        moves = enumerate_moves(unit, game.board)
+        idx = next(i for i, m in enumerate(moves) if m["mp_used"] > 0)
+
+        game._execute_move(unit, moves, idx)
+
+        assert unit.stand_attempts == 0
+
 
 class TestSensorToHit:
     """Sensor damage adds +2 per hit to to-hit rolls."""

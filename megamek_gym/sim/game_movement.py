@@ -146,7 +146,8 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = 0
                     return fall_info
 
-                # Roll stand-up PSR
+                # Roll stand-up PSR (each attempt builds 1 heat, see apply_heat)
+                unit.stand_attempts += 1
                 standup_passed, _, _ = self._roll_psr(unit)
                 if not standup_passed:
                     fall_info["stood_up"] = False
@@ -362,6 +363,7 @@ class MovementPhaseMixin:
 
         if unit.prone and unit.mp_used > 0:
             unit.prone = False
+            unit.stand_attempts += 1  # +1 heat (see apply_heat)
 
         return {
             "entity_id": unit.entity_id,
