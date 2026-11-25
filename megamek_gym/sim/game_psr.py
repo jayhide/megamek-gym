@@ -99,14 +99,17 @@ class PsrMixin:
 
     def piloting_target(self, unit: Unit, modifier: int = 0) -> int:
         """Java ``getBasePilotingRoll`` for a biped mek, plus *modifier*:
-        piloting skill, small cockpit, +3 per gyro hit, +2 per hip hit,
-        +1 per other leg-actuator hit."""
+        piloting skill, small cockpit, +3 per gyro hit and per leg either +2
+        for a hip hit or +1 per other actuator hit: a leg with a hip hit adds
+        the hip's +2 only (BipedMek.java:324-335 `continue`s past the upper /
+        lower leg and foot unless TacOps leg damage is on; source only)."""
         target = (unit.template.piloting + unit.template.cockpit_modifier
                   + unit.gyro_hits * 3 + modifier)
         for i in range(2):
             if unit.hip_hits[i]:
                 target += 2
-            target += unit.leg_actuator_hits[i]
+            else:
+                target += unit.leg_actuator_hits[i]
         return target
 
     def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,

@@ -211,13 +211,7 @@ class MovementPhaseMixin:
         if not has_damage:
             return None
 
-        psr_target = (unit.template.piloting
-                      + unit.template.cockpit_modifier
-                      + unit.gyro_hits * 3)
-        for i in range(2):
-            if unit.hip_hits[i]:
-                psr_target += 2
-            psr_target += unit.leg_actuator_hits[i]
+        psr_target = self.piloting_target(unit)
         # Terrain modifier at landing hex (Java's addPilotingModifierForTerrain)
         psr_target += terrain_psr_modifier(self.board, unit.x, unit.y)
 
@@ -247,14 +241,7 @@ class MovementPhaseMixin:
         piloting roll (including gyro/hip/leg damage modifiers) plus the
         depth-dependent water modifier.
         """
-        target = (unit.template.piloting
-                  + unit.template.cockpit_modifier
-                  + unit.gyro_hits * 3
-                  + water_psr_modifier(depth))
-        for i in range(2):
-            if unit.hip_hits[i]:
-                target += 2
-            target += unit.leg_actuator_hits[i]
+        target = self.piloting_target(unit, water_psr_modifier(depth))
 
         roll = d6(2, self.rng)
         if roll >= target:

@@ -104,6 +104,10 @@ class TestGetUpRoll:
         unit.hip_hits[0] = True
         unit.leg_actuator_hits[1] = 2
         assert game.piloting_target(unit) == 5 + 3 + 2 + 2
+        # a hip hit hides the other actuator hits of the same leg
+        # (BipedMek.java:324-335)
+        unit.leg_actuator_hits[0] = 2
+        assert game.piloting_target(unit) == 5 + 3 + 2 + 2
         assert game.piloting_target(_game("Preta C-PRT-O Invictus").rl_unit) == 6
 
     def test_heat_counts_every_attempt(self):
