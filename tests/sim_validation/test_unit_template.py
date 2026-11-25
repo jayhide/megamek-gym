@@ -259,6 +259,8 @@ def _sim_slot_label(entry: tuple, tmpl) -> str:
         return "ammo"
     if kind == "equipment":
         return f"equipment:{tmpl.equipment[idx].name}"
+    if kind == "spent":
+        return idx
     return str(idx)
 
 
@@ -288,6 +290,12 @@ def _validate_pristine_details(java: dict, tmpl) -> list[str]:
     weight = need(java, "weight", "weight")
     if weight is not None and weight != tmpl.tonnage:
         out.append(f"tonnage: sim={tmpl.tonnage} java={weight}")
+    auto_eject = need(java, "auto_eject", "auto_eject")
+    if auto_eject is not None and auto_eject != tmpl.auto_eject:
+        out.append(f"auto_eject: sim={tmpl.auto_eject} java={auto_eject}")
+    sim_case = any(e.name == "CASE" for e in tmpl.equipment)
+    if java.get("has_case") != sim_case:
+        out.append(f"has_case: sim={sim_case} java={java.get('has_case')}")
     for skill in ("gunnery", "piloting"):
         if java.get(skill) != getattr(tmpl, skill):
             out.append(f"{skill}: sim={getattr(tmpl, skill)} java={java.get(skill)}")

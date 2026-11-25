@@ -738,13 +738,16 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
         # Standard gyro: 4 slots; each hit marks one slot unhittable
         gyro_remaining = max(0, 4 - target.gyro_hits)
         pool += [("system", "gyro")] * gyro_remaining
-        # Standard engine in CT: 6 slots
+        # Standard engine in CT: 6 slots, each hittable once
         if target.engine_hits < 3:
-            pool += [("system", "engine")] * 6
+            pool += [("system", "engine")] * max(
+                0, 6 - target.engine_slot_hits.get(loc, 0))
     elif loc in (Location.RT, Location.LT):
         # Side torso engine slots (0 for standard, 2 for light, 3 for XL)
         if target.template.engine_side_slots > 0 and target.engine_hits < 3:
-            pool += [("system", "engine")] * target.template.engine_side_slots
+            pool += [("system", "engine")] * max(
+                0, target.template.engine_side_slots
+                - target.engine_slot_hits.get(loc, 0))
     elif loc in (Location.RL, Location.LL):
         leg_idx = 0 if loc == Location.RL else 1
         # Each leg actuator is a separate 1-slot entry
@@ -783,14 +786,23 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
         if eq.location == loc and not target.equipment_destroyed[i]:
             pool += [("equipment", i)] * eq.slots
 
+    # --- Unhit slots of items a crit already destroyed: hittable, no effect ---
+    pool += [("spent", label) for label in target.spent_slots.get(loc, [])]
+
     return pool
 
 
 def _apply_critical_choice(target: Unit, loc: Location,
                            crit_type: str, crit_idx: object) -> None:
     """Apply the effect of a critical hit on one slot of ``critical_pool``."""
-    if crit_type == "weapon":
+    if crit_type == "spent":
+        target.spent_slots[loc].remove(crit_idx)
+    elif crit_type == "weapon":
         target.weapon_destroyed[crit_idx] = True
+        w = target.template.weapons[crit_idx]
+        if w.slots > 1:
+            target.spent_slots.setdefault(loc, []).extend(
+                [f"weapon:{w.name}"] * (w.slots - 1))
     elif crit_type == "ammo":
         # Ammo explosion!
         ammo_remaining = target.ammo_remaining[crit_idx]
@@ -807,17 +819,20 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 _destroy_location(target, loc)
                 if loc in (Location.CT, Location.HD):
                     target.destroyed = True
-            # An ammo explosion takes the unit out of the game whatever the
-            # damage: the pilot auto-ejects (Java TWDamageManager: ammoExplosion
-            # && mek.isAutoEject() -> ejectEntity; auto-eject is on by default
-            # and RLGameRunner leaves conditional ejection off). Java traces
-            # 2026-11-25: a Hunchback with one AC/20 round in an exposed LT
-            # leaves the game on the crit that explodes it (20 damage, which
-            # cannot destroy it); a crit on the dry bin beside it does not.
-            # Until 2026-11-25 the sim only destroyed the location.
-            target.destroyed = True
+            # An ammo explosion takes a unit without CASE out of the game
+            # whatever the damage: the pilot auto-ejects (Java TWDamageManager:
+            # ammoExplosion && mek.isAutoEject() -> ejectEntity). Game.addEntity
+            # turns auto-eject off for a unit with CASE anywhere (the Preta): it
+            # loses the location (and what goes with it) and plays on, the rest
+            # of the damage vented. Java traces 2026-11-25: a Hunchback whose
+            # one AC/20 round explodes is removed with its center torso
+            # standing; a Preta whose AMS bin explodes loses the left torso and
+            # arm, takes 2 engine hits and fights on.
+            if target.template.auto_eject:
+                target.destroyed = True
     elif crit_type == "system":
         if crit_idx == "engine":
+            target.engine_slot_hits[loc] = target.engine_slot_hits.get(loc, 0) + 1
             target.engine_hits += 1
             if target.engine_hits >= 3:
                 target.destroyed = True
@@ -875,12 +890,19 @@ def _apply_critical_choice(target: Unit, loc: Location,
             target.heat_sink_slots_remaining[loc] = max(
                 0, target.heat_sink_slots_remaining.get(loc, 0) - dhs)
             target.heat_sinks_destroyed += 1
+            if dhs > 1:
+                target.spent_slots.setdefault(loc, []).extend(
+                    ["heat_sink"] * (dhs - 1))
         elif crit_idx == "jump_jet":
             target.jump_jets_remaining[loc] = max(
                 0, target.jump_jets_remaining.get(loc, 0) - 1)
     elif crit_type == "equipment":
         target.equipment_destroyed[crit_idx] = True
-        eq_name = target.template.equipment[crit_idx].name
+        eq = target.template.equipment[crit_idx]
+        if eq.slots > 1:
+            target.spent_slots.setdefault(loc, []).extend(
+                [f"equipment:{eq.name}"] * (eq.slots - 1))
+        eq_name = eq.name
         if eq_name == "AMS":
             target.ams_destroyed = True
 
@@ -904,6 +926,26 @@ def _destroy_location(target: Unit, loc: Location) -> None:
             target.equipment_destroyed[i] = True
             if eq.name == "AMS":
                 target.ams_destroyed = True
+
+    # Heat sinks and jump jets mounted in the location go with it (Java trace
+    # 2026-11-25: a Trebuchet losing a leg loses its two sinks, capacity 18 ->
+    # 16; a Jenner losing its right torso jumps 3 instead of 5).
+    dhs = target.template.dhs_slots
+    target.heat_sinks_destroyed += target.heat_sink_slots_remaining.get(loc, 0) // dhs
+    target.heat_sink_slots_remaining[loc] = 0
+    target.jump_jets_remaining[loc] = 0
+    target.spent_slots[loc] = []
+
+    # A side torso takes its engine slots with it: each unhit one is an engine
+    # hit (Java trace 2026-11-25: the Preta's light engine goes 0 -> 2 hits when
+    # the left torso is destroyed; a third hit destroys the unit).
+    if loc in (Location.RT, Location.LT) and target.template.engine_side_slots:
+        lost = target.template.engine_side_slots - target.engine_slot_hits.get(loc, 0)
+        if lost > 0:
+            target.engine_slot_hits[loc] = target.template.engine_side_slots
+            target.engine_hits += lost
+            if target.engine_hits >= 3:
+                target.destroyed = True
 
     # Leg destruction causes automatic fall
     if loc in (Location.RL, Location.LL):

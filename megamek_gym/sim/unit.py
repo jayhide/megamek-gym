@@ -122,6 +122,10 @@ class UnitTemplate(NamedTuple):
     heat_sink_capacity: int = 1
     # Jump jet crit slots per location (from MTF data)
     jump_jet_locations: dict[Location, int] = {}
+    # Whether the pilot ejects on an ammo explosion, taking the unit out of the
+    # game. Java Game.addEntity: off for a unit with CASE / CASE II anywhere
+    # (the Preta); cross-validated against the bridge's `auto_eject`.
+    auto_eject: bool = True
     # Quirk names present on this unit (for SUPPORTED_QUIRKS derivation)
     quirks: tuple[str, ...] = ()
     # Design quirks are listed in `quirks` for reference, but they are inert: the
@@ -232,6 +236,7 @@ PRETA_INVICTUS = UnitTemplate(
     heat_sink_slots={Location.RT: 3},
     dhs_slots=3,
     heat_sink_capacity=2,  # MTF: "Heat Sinks:11 Double" -> 22 heat per turn
+    auto_eject=False,      # CASE in the left torso: no ejection on an ammo explosion
 )
 
 # Hunchback HBK-4G template
@@ -633,6 +638,17 @@ class Unit:
     # Per-location jump jet crit slots remaining (initialized from template)
     jump_jets_remaining: dict = field(default_factory=dict)
 
+    # Engine critical slots hit, per location (CT has 6, a side torso
+    # `engine_side_slots`); `engine_hits` is their sum plus the slots lost with
+    # a destroyed side torso.
+    engine_slot_hits: dict = field(default_factory=dict)
+
+    # Critical slots that are still hittable but belong to an item a crit has
+    # already destroyed (the other slots of a multi-slot weapon, equipment or
+    # double heat sink), per location, as pool labels. Java marks only the slot
+    # hit (`cs.setHit(true)`), so later crits can land on these and do nothing.
+    spent_slots: dict = field(default_factory=dict)
+
     def __post_init__(self) -> None:
         if not self.armor:
             self.reset_state()
@@ -677,6 +693,8 @@ class Unit:
         self.equipment_destroyed = [False] * len(t.equipment)
         self.heat_sink_slots_remaining = dict(t.heat_sink_slots)
         self.jump_jets_remaining = dict(t.jump_jet_locations)
+        self.engine_slot_hits = {}
+        self.spent_slots = {}
 
     def deploy(self, x: int, y: int, facing: int) -> None:
         self.x = x

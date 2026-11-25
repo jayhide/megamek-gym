@@ -617,7 +617,7 @@ class TestCorrectProb:
         with pytest.raises(ValueError, match="predicted_reply_correct_prob"):
             _cfg(pred="x.pt", predicted_reply_mode="expect", predicted_reply_correct_prob=0.5)
 
-    def _play(self, cfg, seeds=range(41, 45)):
+    def _play(self, cfg, seeds=range(41, 47)):
         """Same random action stream per config; (obs list, hits, valid)."""
         e = MegaMekSimEnv(config=cfg)
         rng = np.random.default_rng(4)

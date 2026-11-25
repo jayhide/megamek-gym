@@ -170,3 +170,105 @@ class TestPrincessStaysDown:
         moves = enumerate_moves(opp, game.board, game.rl_unit)
         stay = next(i for i, m in enumerate(moves) if m["mp_used"] == 0)
         assert game._select_opponent_move(opp, moves, rl_has_moved=True) == stay
+
+
+class TestAmmoExplosionWithCase:
+    """Java: a unit with CASE never auto-ejects (Game.addEntity); traces 2026-11-25."""
+
+    def _preta(self):
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        return Unit(UNIT_TEMPLATES["Preta C-PRT-O Invictus"], entity_id=0, owner=0)
+
+    def test_preta_loses_the_torso_and_fights_on(self):
+        from megamek_gym.sim.firing import _apply_critical_choice
+        unit = self._preta()
+        ct = list(unit.armor[Location.CT])
+        _apply_critical_choice(unit, Location.LT, "ammo", 0)   # 12 AMS rounds: 24 points
+        assert not unit.destroyed
+        assert unit.loc_destroyed[Location.LT] and unit.loc_destroyed[Location.LA]
+        assert unit.armor[Location.CT] == ct                   # vented, nothing transfers
+        assert unit.engine_hits == 2                           # the torso's two engine slots
+        assert unit.ams_destroyed and unit.ammo_remaining == [0]
+
+    def test_third_engine_hit_after_the_torso_is_fatal(self):
+        from megamek_gym.sim.firing import _apply_critical_choice
+        unit = self._preta()
+        _apply_critical_choice(unit, Location.LT, "ammo", 0)
+        _apply_critical_choice(unit, Location.CT, "system", "engine")
+        assert unit.engine_hits == 3 and unit.destroyed
+
+    def test_engine_slots_already_hit_are_not_counted_twice(self):
+        from megamek_gym.sim.firing import _apply_critical_choice, critical_pool
+        unit = self._preta()
+        _apply_critical_choice(unit, Location.LT, "system", "engine")
+        assert critical_pool(unit, Location.LT).count(("system", "engine")) == 1
+        _apply_critical_choice(unit, Location.LT, "ammo", 0)
+        assert unit.engine_hits == 2 and not unit.destroyed
+
+    def test_cook_off_does_not_remove_the_preta(self):
+        from megamek_gym.sim.heat import check_overheat
+        unit = self._preta()
+        unit.heat = 33
+        effects = check_overheat(unit, ReplayRng([2, 2]))      # 4 < 8: explodes
+        assert effects["ammo_explosion"] and not unit.destroyed
+        assert unit.loc_destroyed[Location.LT] and unit.engine_hits == 2
+
+    def test_cook_off_removes_a_unit_without_case(self):
+        from megamek_gym.sim.heat import check_overheat
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        unit = Unit(UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=0, owner=0)
+        unit.heat = 33
+        effects = check_overheat(unit, ReplayRng([2, 2]))
+        assert effects["ammo_explosion"] and unit.destroyed
+
+
+class TestLocationDestruction:
+    def test_sinks_and_jump_jets_go_with_the_location(self):
+        from megamek_gym.sim.firing import _destroy_location
+        from megamek_gym.sim.heat import compute_water_heat_bonus
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
+        treb.loc_destroyed[Location.RL] = True
+        _destroy_location(treb, Location.RL)
+        assert treb.heat_sinks_destroyed == 2 and treb.heat_capacity == 16   # Java: 18 -> 16
+        assert compute_water_heat_bonus(treb, 1) == 2
+        jenner = Unit(UNIT_TEMPLATES["Jenner JR7-D"], entity_id=0, owner=0)
+        jenner.loc_destroyed[Location.RT] = True
+        _destroy_location(jenner, Location.RT)
+        assert jenner.jump_mp == 3                                           # Java: 5 -> 3
+
+    def test_standard_engine_has_no_side_torso_slots(self):
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        assert {n: t.engine_side_slots for n, t in UNIT_TEMPLATES.items()} == {
+            "Trebuchet TBT-5S": 0, "Preta C-PRT-O Invictus": 2, "Hunchback HBK-4G": 0,
+            "Locust LCT-1V": 0, "Jenner JR7-D": 0, "UrbanMech UM-R60": 0}
+
+
+class TestSpentSlots:
+    """A crit marks one slot; the item's other slots stay in the pool and do nothing."""
+
+    def test_multi_slot_weapon(self):
+        from megamek_gym.sim.firing import _apply_critical_choice, critical_pool
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        unit = Unit(UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=0, owner=0)
+        assert len(critical_pool(unit, Location.RT)) == 10
+        _apply_critical_choice(unit, Location.RT, "weapon", 0)
+        pool = critical_pool(unit, Location.RT)
+        assert pool == [("spent", "weapon:AC/20")] * 9 and unit.weapon_destroyed[0]
+        _apply_critical_choice(unit, Location.RT, *pool[0])
+        assert len(critical_pool(unit, Location.RT)) == 8
+
+    def test_double_heat_sink_and_blade(self):
+        from megamek_gym.sim.firing import _apply_critical_choice, critical_pool
+        unit = TestAmmoExplosionWithCase()._preta()
+        _apply_critical_choice(unit, Location.RT, "system", "heat_sink")
+        pool = critical_pool(unit, Location.RT)
+        assert unit.heat_sinks_destroyed == 1 and unit.heat_capacity == 20
+        assert pool.count(("spent", "heat_sink")) == 2 and len(pool) == 4   # + 2 engine
+        _apply_critical_choice(unit, Location.RT, "spent", "heat_sink")
+        assert unit.heat_sinks_destroyed == 1
+        blade = next(i for i, e in enumerate(unit.template.equipment)
+                     if e.name == "Retractable Blade")
+        _apply_critical_choice(unit, Location.LA, "equipment", blade)
+        assert critical_pool(unit, Location.LA).count(
+            ("spent", "equipment:Retractable Blade")) == 3

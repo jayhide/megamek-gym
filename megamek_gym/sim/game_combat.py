@@ -393,7 +393,6 @@ class CombatPhaseMixin:
             if not started_up and unit.heat >= 14:
                 effects = check_overheat(unit, self.rng)
                 if effects.get("ammo_explosion"):
-                    unit.destroyed = True
                     events.append({
                         "entity_id": unit.entity_id,
                         "name": f"{unit.template.chassis} {unit.template.model}",

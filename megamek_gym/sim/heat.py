@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from typing import TYPE_CHECKING
 
-from megamek_gym.sim.firing import d6
+from megamek_gym.sim.firing import _ammo_explosion_damage, _apply_critical_choice, d6
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -49,7 +49,12 @@ def compute_water_heat_bonus(unit: Unit, water_depth: int) -> int:
     if water_depth >= 2 or unit.prone:
         return min(6, unit.heat_capacity)
     # Standing in depth 1: only leg-mounted heat sinks count
-    return min(6, unit.template.leg_heat_sinks * unit.template.heat_sink_capacity)
+    # (working ones: a sink lost to a crit or with its leg no longer counts,
+    # Java Mek.sinksUnderwater)
+    from megamek_gym.sim.unit import Location
+    leg_sinks = sum(unit.heat_sink_slots_remaining.get(loc, 0)
+                    for loc in (Location.RL, Location.LL)) // unit.template.dhs_slots
+    return min(6, leg_sinks * unit.template.heat_sink_capacity)
 
 
 def dissipate_heat(unit: Unit, water_heat_bonus: int = 0) -> None:
@@ -125,11 +130,16 @@ def check_overheat(unit: Unit, rng: random.Random | None = None) -> dict:
             roll = d6(2, r)
             if roll < tn:
                 effects["ammo_explosion"] = True
-                # Explode all remaining ammo
-                for i in range(len(unit.ammo_remaining)):
-                    unit.ammo_remaining[i] = 0
-                    unit.ammo_slot_hit[i] = True
-                unit.destroyed = True
+                # The most destructive bin explodes (Java HeatResolver /
+                # explodeAmmoFromHeat), with the consequences of a crit on it:
+                # a unit without CASE is out of the game (the pilot ejects), a
+                # unit with CASE (the Preta) loses the location and plays on
+                # (Java traces 2026-11-25).
+                bins = [i for i, n in enumerate(unit.ammo_remaining) if n > 0]
+                worst = max(bins, key=lambda i: (
+                    unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
+                _apply_critical_choice(
+                    unit, unit.template.ammo[worst].location, "ammo", worst)
                 return effects
 
     # Shutdown check (heat >= 14)

@@ -1,0 +1,160 @@
+"""Critical-slot state of a damaged unit against Java, step by step.
+
+Java's own critical hits (roll log ``crits_applied``) are applied to a sim unit
+through ``firing.critical_pool`` / ``_apply_critical_choice``; after every
+observation the sim's hittable slots of every surviving location must equal
+Java's (``crit_state.crit_slots``), and with them the engine hits, destroyed
+heat sinks, heat capacity and jump MP. Armor, ammo counts and which locations
+are gone are taken from Java (damage resolution is validated elsewhere), so
+what is compared is the bookkeeping of critical hits and location loss.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+
+from megamek_gym.sim.firing import (
+    _apply_critical_choice, _destroy_location, critical_pool,
+)
+from megamek_gym.sim.unit import LOC_NAMES, UNIT_TEMPLATES, Location, Unit
+from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
+
+
+@dataclass
+class CritStateResult:
+    steps_compared: int = 0
+    crits_applied: int = 0
+    locations_lost: int = 0
+    repeat_hits: int = 0          # crits on a slot of an already-destroyed item
+    mismatches: list[str] = field(default_factory=list)
+
+
+def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStateResult:
+    result = CritStateResult()
+    tmpl = UNIT_TEMPLATES[template_name]
+    unit = Unit(tmpl, entity_id=0, owner=owner)
+    first = True
+
+    for st in trace.steps:
+        obs = st.raw_obs
+        units = obs.get("units") or obs.get("final_units") or []
+        java = next((u for u in units if u["owner"] == owner), None)
+        if java is None:
+            continue
+        where = f"step {st.step_idx} round {obs.get('round')}"
+        if first:
+            unit.ammo_remaining = [a["shots_remaining"] for a in java["ammo"]]
+            first = False
+
+        weapon_names = {w["name"] for w in java["weapons"]}
+        for crit in (obs.get("roll_log") or {}).get("crits", []):
+            if crit["entity_id"] != java["id"]:
+                continue
+            loc = Location(LOC_NAMES.index(crit["location"]))
+            for name in crit["crits_applied"]:
+                if name.endswith("_blown_off"):
+                    continue                      # handled as a lost location below
+                label = _java_slot_label({"type": _slot_type(name), "name": name},
+                                         weapon_names)
+                pool = critical_pool(unit, loc)
+                matches = [e for e in pool if _sim_slot_label(e, tmpl) == label]
+                if label == "ammo" and len(matches) > 1:
+                    # several bins in the location: the one Java now reports hit
+                    matches = [e for e in matches if java["ammo"][e[1]]["destroyed"]
+                               and java["ammo"][e[1]]["shots_remaining"] == 0] or matches
+                match = matches[0] if matches else None
+                if match is None:
+                    result.mismatches.append(
+                        f"{where}: Java crit on {crit['location']} {name!r} "
+                        f"({label}) but the sim pool has no such slot: "
+                        f"{sorted(Counter(_sim_slot_label(e, tmpl) for e in pool).items())}")
+                    continue
+                if match[0] == "spent":
+                    result.repeat_hits += 1
+                was_destroyed = unit.destroyed
+                _apply_critical_choice(unit, loc, *match)
+                unit.destroyed = was_destroyed    # game end is not what is compared
+                result.crits_applied += 1
+
+        # Weapons Java reports destroyed without a crit (state injection)
+        _sync_injected_weapons(unit, java)
+        # Java's armor, ammo and lost locations
+        unit.ammo_remaining = [a["shots_remaining"] for a in java["ammo"]]
+        java_armor = {a["location"]: a for a in java["armor"]}
+        for loc in Location:
+            a = java_armor[LOC_NAMES[loc]]
+            unit.armor[loc] = [max(0, a["armor"]), max(0, a.get("rear_armor", 0)),
+                               max(0, a["internal"])]
+        for loc in Location:
+            if java_armor[LOC_NAMES[loc]]["internal"] <= 0 and not unit.loc_destroyed[loc]:
+                unit.loc_destroyed[loc] = True
+                was_destroyed = unit.destroyed
+                _destroy_location(unit, loc)
+                unit.destroyed = was_destroyed
+                result.locations_lost += 1
+        unit.pending_psrs = []
+
+        if java.get("destroyed"):
+            continue                              # out of the game: nothing left to hit
+        crit_state = java["crit_state"]
+        slots = crit_state.get("crit_slots")
+        if slots is None:
+            result.mismatches.append(f"{where}: crit_slots missing from Java obs")
+            return result
+        result.steps_compared += 1
+        for loc in Location:
+            if unit.loc_destroyed[loc]:
+                continue
+            java_pool = Counter(_java_slot_label(s, weapon_names)
+                                for s in slots.get(LOC_NAMES[loc], []) if s["hittable"])
+            sim_pool = Counter(_sim_slot_label(e, tmpl) for e in critical_pool(unit, loc))
+            if unit.engine_hits >= 3:
+                java_pool.pop("engine", None)
+                sim_pool.pop("engine", None)
+            if java_pool != sim_pool:
+                result.mismatches.append(
+                    f"{where}: {LOC_NAMES[loc]} hittable slots "
+                    f"sim-only={sorted((sim_pool - java_pool).elements())} "
+                    f"java-only={sorted((java_pool - sim_pool).elements())}")
+        ct_gone = unit.loc_destroyed[Location.CT]
+        for what, sim_val, java_val in (
+                ("engine_hits", unit.engine_hits, crit_state["engine_hits"]),
+                ("heat_sinks_destroyed", unit.heat_sinks_destroyed,
+                 crit_state["heat_sinks_destroyed"]),
+                ("heat_capacity", unit.heat_capacity, crit_state["heat_capacity"]),
+                ("jump MP", unit.jump_mp, java["mp_jump"])):
+            if ct_gone and what == "engine_hits":
+                continue                          # Java counts all six slots of a lost CT
+            if sim_val != java_val:
+                result.mismatches.append(f"{where}: {what} sim={sim_val} java={java_val}")
+    return result
+
+
+_SYSTEM_NAMES = {"Life Support", "Sensors", "Engine", "Hip", "Upper Leg", "Lower Leg",
+                 "Foot", "Shoulder", "Upper Arm", "Lower Arm", "Hand"}
+
+
+def _slot_type(name: str) -> str:
+    if name in _SYSTEM_NAMES or name.endswith("Cockpit") or name.endswith("Gyro"):
+        return "system"
+    return "equipment"
+
+
+def _sync_injected_weapons(unit: Unit, java: dict) -> None:
+    by_key: dict[tuple, list[int]] = {}
+    for i, w in enumerate(unit.template.weapons):
+        by_key.setdefault((w.name, int(w.location)), []).append(i)
+    for jw in java["weapons"]:
+        idxs = by_key.get((jw["name"], jw["location"]))
+        if not idxs:
+            continue
+        i = idxs.pop(0)
+        w = unit.template.weapons[i]
+        if (jw["destroyed"] and not unit.weapon_destroyed[i]
+                and not unit.loc_destroyed[w.location]):
+            # The injection destroys the mount, not its slots: they stay
+            # hittable and a crit on them does nothing.
+            unit.weapon_destroyed[i] = True
+            unit.spent_slots.setdefault(w.location, []).extend(
+                [f"weapon:{w.name}"] * w.slots)

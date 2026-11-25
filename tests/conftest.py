@@ -733,6 +733,47 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         ]},
     )
 
+    # 51-55. Duels behind the 2026-11-25 critical-hit / location-loss rules
+    # (docs/experiments/2026-11-25-get-up-roll.md). A Hunchback without its AC/20
+    # (owner 0) shoots a disarmed victim (owner 1) that holds still; pinned seeds.
+    def _victim_duel(port, victim, seed, victim_state, rounds=15, firing="naive",
+                     attacker_state=None):
+        return collect_dual_game_trace(
+            megamek_dir=megamek_dir, port=port, max_rounds=rounds,
+            rl_unit=HBK, opponent_unit=victim,
+            rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+            firing_strategy=firing, action_fn=make_hold_action(), rng_seed=seed,
+            initial_state={"entities": [
+                dict(owner=0, **(attacker_state or {"weapons_destroyed": [2]})),
+                dict(owner=1, **victim_state)]},
+        )
+
+    PRETA_NAME = "Preta C-PRT-O Invictus"
+    # Preta with an armorless left torso: crits on the AMS and its ammo bin (CASE:
+    # no ejection), the torso and arm go, 2 engine hits, a third ends it.
+    tasks["preta_case_trace"] = lambda: _victim_duel(
+        base_port + 51, PRETA_NAME, 4,
+        {"armor": {"LT": 0}, "weapons_destroyed": [0, 2]})
+    # Trebuchet whose side torsos have 1 internal left and dry bins: heat-sink and
+    # SRM crits (a second hit on the SRM), both torsos and arms lost with their sinks.
+    tasks["trebuchet_torso_trace"] = lambda: _victim_duel(
+        base_port + 52, TBT, 2,
+        {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
+         "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0, 0]})
+    # Jenner, same setup: the right torso takes two jump jets with it.
+    tasks["jenner_torso_trace"] = lambda: _victim_duel(
+        base_port + 53, JR7D, 2,
+        {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
+         "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0]})
+    # Heat cook-off: nobody fires; the victim starts hot enough to roll for an
+    # ammo explosion at heat 33 (explodes on 7-, which the pinned seed rolls).
+    tasks["preta_cookoff_trace"] = lambda: _victim_duel(
+        base_port + 54, PRETA_NAME, 1, {"heat": 55}, rounds=3, firing="none",
+        attacker_state={"heat": 0})
+    tasks["hunchback_cookoff_trace"] = lambda: _victim_duel(
+        base_port + 55, HBK, 1, {"heat": 46}, rounds=3, firing="none",
+        attacker_state={"heat": 0})
+
     return tasks
 
 
@@ -1141,3 +1182,28 @@ def get_up_trace(_all_traces):
 @pytest.fixture(scope="session")
 def ammo_ejection_trace(_all_traces):
     return _get_trace(_all_traces, "ammo_ejection_trace")
+
+
+@pytest.fixture(scope="session")
+def preta_case_trace(_all_traces):
+    return _get_trace(_all_traces, "preta_case_trace")
+
+
+@pytest.fixture(scope="session")
+def trebuchet_torso_trace(_all_traces):
+    return _get_trace(_all_traces, "trebuchet_torso_trace")
+
+
+@pytest.fixture(scope="session")
+def jenner_torso_trace(_all_traces):
+    return _get_trace(_all_traces, "jenner_torso_trace")
+
+
+@pytest.fixture(scope="session")
+def preta_cookoff_trace(_all_traces):
+    return _get_trace(_all_traces, "preta_cookoff_trace")
+
+
+@pytest.fixture(scope="session")
+def hunchback_cookoff_trace(_all_traces):
+    return _get_trace(_all_traces, "hunchback_cookoff_trace")
