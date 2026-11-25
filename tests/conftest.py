@@ -706,6 +706,33 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         ]},
     )
 
+    # 49. get_up_trace — two prone Trebuchets that stand up in place (pinned
+    # seed: owner 0 falls twice and is up on its third attempt of round 1, owner 1
+    # is up on its first). docs/experiments/2026-11-25-get-up-roll.md
+    tasks["get_up_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 49,
+        max_rounds=3, rl_unit=TBT, opponent_unit=TBT,
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=3,
+        initial_state={"entities": [{"owner": 0, "prone": True},
+                                    {"owner": 1, "prone": True}]},
+    )
+
+    # 50. ammo_ejection_trace — ammo_explosion_trace at another pinned seed: the
+    # loaded bin explodes while the left torso still has structure, so the
+    # center torso survives the 20 points and the unit is lost to the ejection
+    # alone.
+    tasks["ammo_ejection_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 50,
+        max_rounds=15, rl_unit=HBK, opponent_unit=HBK,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+        firing_strategy="naive", action_fn=make_hold_action(), rng_seed=2,
+        initial_state={"entities": [
+            {"owner": 0, "weapons_destroyed": [2]},
+            {"owner": 1, "armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3],
+             "ammo": [1, 0]},
+        ]},
+    )
+
     return tasks
 
 
@@ -1104,3 +1131,13 @@ def water_heat_trace(_all_traces):
 @pytest.fixture(scope="session")
 def ammo_explosion_trace(_all_traces):
     return _get_trace(_all_traces, "ammo_explosion_trace")
+
+
+@pytest.fixture(scope="session")
+def get_up_trace(_all_traces):
+    return _get_trace(_all_traces, "get_up_trace")
+
+
+@pytest.fixture(scope="session")
+def ammo_ejection_trace(_all_traces):
+    return _get_trace(_all_traces, "ammo_ejection_trace")

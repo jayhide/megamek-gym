@@ -65,6 +65,50 @@ class PsrMixin:
 
         return falls
 
+    def _fall_facing_and_damage(self, unit: Unit, fall_height: int) -> tuple[int, str]:
+        """Turn a falling unit and return (damage, hit-table side).
+
+        Java ``TWGameManager.doEntityFall``: one d6 gives the direction of the
+        fall relative to the current facing (new facing = facing + d6 - 1) and
+        with it the side the damage lands on (0 front, 1-2 right, 3 rear,
+        4-5 left); damage = round(tonnage / 10) x (levels fallen + 1), half
+        rounding up (a 45-ton Preta takes 5, a 35-ton Jenner 4).
+        """
+        offset = self.rng.randint(0, 5)
+        unit.facing = (unit.facing + offset) % 6
+        side = ("front", "right", "right", "rear", "left", "left")[offset]
+        damage = int(unit.template.tonnage / 10.0 + 0.5) * (fall_height + 1)
+        return damage, side
+
+    def _apply_fall_damage(self, unit: Unit, damage: int, side: str) -> Location:
+        """Apply fall damage in 5-point groups, each on its own location roll
+        of the *side* table (rear armor for a fall onto the back).
+
+        Returns the location of the first group.
+        """
+        first = None
+        while damage > 0:
+            group = min(5, damage)
+            damage -= group
+            hit_loc, is_tac = roll_hit_location(side, self.rng)
+            if first is None:
+                first = hit_loc
+            apply_damage(unit, hit_loc, group, rear=(side == "rear"),
+                         rng=self.rng, is_tac=is_tac)
+        return first
+
+    def piloting_target(self, unit: Unit, modifier: int = 0) -> int:
+        """Java ``getBasePilotingRoll`` for a biped mek, plus *modifier*:
+        piloting skill, small cockpit, +3 per gyro hit, +2 per hip hit,
+        +1 per other leg-actuator hit."""
+        target = (unit.template.piloting + unit.template.cockpit_modifier
+                  + unit.gyro_hits * 3 + modifier)
+        for i in range(2):
+            if unit.hip_hits[i]:
+                target += 2
+            target += unit.leg_actuator_hits[i]
+        return target
+
     def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,
                     elev_from: int, elev_to: int) -> dict:
         """Apply fall consequences: prone, random facing, damage.
@@ -74,15 +118,10 @@ class PsrMixin:
         unit.x = fall_x
         unit.y = fall_y
         unit.prone = True
-        unit.facing = self.rng.randint(0, 5)
-
-        # Fall height: elevation difference if going downhill, else 0
+        damage, side = self._fall_facing_and_damage(
+            unit, max(0, elev_from - elev_to))
         fall_height = max(0, elev_from - elev_to)
-        damage = (unit.template.tonnage // 10) * (fall_height + 1)
-
-        # Apply damage to a random front hit location
-        hit_loc, is_tac = roll_hit_location("front", self.rng)
-        apply_damage(unit, hit_loc, damage, rng=self.rng, is_tac=is_tac)
+        hit_loc = self._apply_fall_damage(unit, damage, side)
 
         return {
             "fall_hex": (fall_x, fall_y),
@@ -90,6 +129,7 @@ class PsrMixin:
             "fall_height": fall_height,
             "fall_damage": damage,
             "fall_hit_loc": hit_loc.name,
+            "fall_side": side,
         }
 
     def _greedy_walk_toward(self, unit: Unit, dest_x: int, dest_y: int,

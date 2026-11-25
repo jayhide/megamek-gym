@@ -82,5 +82,7 @@ def test_execute_move_counts_the_stand_up():
     stay = next(i for i, m in enumerate(moves) if m["mp_used"] == 0)
     game._execute_move(unit, moves, stay, (1, 15))
     assert unit.standup_attempts == 0 and unit.prone
+    from megamek_gym.sim.replay_rng import ReplayRng
+    game.rng = ReplayRng([3, 4])            # the get-up roll passes
     game._execute_move(unit, moves, stand, (1, 15))
     assert unit.standup_attempts == 1 and not unit.prone

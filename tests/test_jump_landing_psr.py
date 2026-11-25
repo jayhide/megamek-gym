@@ -76,14 +76,14 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        # Water PSR: 1+2=3 (fail, TN=4), facing=3, hit loc: 3+4=7
-        game.rng = ReplayRng([1, 2, 3, 3, 4])
+        # Water PSR: 1+2=3 (fail, TN=4), fall direction 0 (front table), hit loc: 3+4=7
+        game.rng = ReplayRng([1, 2, 0, 3, 4])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
         assert unit.prone is True
-        # Fall damage = 35 // 10 = 3
-        assert result["fall_damage"] == 3
+        # Fall damage = round(35 / 10) = 4 (Java Math.round: half up)
+        assert result["fall_damage"] == 4
         assert result["psr_reason"] == "water_landing"
 
     def test_jump_water_psr_pass(self):

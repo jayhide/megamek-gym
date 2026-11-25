@@ -27,6 +27,18 @@ def _find_stand_still(moves: list[dict], unit: Unit) -> int:
     return 0
 
 
+def _can_stand(unit: Unit) -> bool:
+    """Java ``Entity.checkGetUp``: impossible with a destroyed leg and both
+    arms gone (``movement._apply_move_legality_filter`` applies the same rule
+    to the legal moves)."""
+    from megamek_gym.sim.unit import Location
+    if unit.gyro_hits >= 2:
+        return False
+    leg_gone = (unit.loc_destroyed[Location.RL] or unit.loc_destroyed[Location.LL])
+    arms_gone = (unit.loc_destroyed[Location.RA] and unit.loc_destroyed[Location.LA])
+    return not (leg_gone and arms_gone)
+
+
 class MovementPhaseMixin:
     """Movement execution, opponent movement ordering, and stacking."""
 
@@ -215,11 +227,8 @@ class MovementPhaseMixin:
 
         # Failed — unit falls at landing hex
         unit.prone = True
-        new_facing = self.rng.randint(0, 5)
-        unit.facing = new_facing
-        fall_damage = unit.template.tonnage // 10
-        loc, is_tac = roll_hit_location("front", self.rng)
-        apply_damage(unit, loc, fall_damage, rng=self.rng, is_tac=is_tac)
+        fall_damage, side = self._fall_facing_and_damage(unit, 0)
+        loc = self._apply_fall_damage(unit, fall_damage, side)
 
         return {
             "fall_hex": (unit.x, unit.y),
@@ -253,10 +262,8 @@ class MovementPhaseMixin:
 
         # Failed — unit falls at landing hex (flat fall, no elevation change)
         unit.prone = True
-        unit.facing = self.rng.randint(0, 5)
-        fall_damage = unit.template.tonnage // 10
-        loc, is_tac = roll_hit_location("front", self.rng)
-        apply_damage(unit, loc, fall_damage, rng=self.rng, is_tac=is_tac)
+        fall_damage, side = self._fall_facing_and_damage(unit, 0)
+        loc = self._apply_fall_damage(unit, fall_damage, side)
 
         return {
             "fall_hex": (unit.x, unit.y),
@@ -269,6 +276,73 @@ class MovementPhaseMixin:
             "psr_reason": "water_landing",
         }
 
+    def _stand_up(self, unit: Unit, move: dict,
+                  enemy_xy: tuple[int, int] | None) -> dict | None:
+        """Roll the "getting up" piloting roll(s) of a prone unit's move.
+
+        Java (``MovePathHandler`` / ``Entity.checkGetUp``; traces 2026-11-25):
+        the GET_UP step costs 2 MP and 1 heat and rolls piloting. A failure is
+        a fall in place (``_apply_fall``: new facing, damage, still prone) that
+        ends the move; while the MP used are below the run MP the unit gets
+        another movement turn, in which it may try again.
+
+        Returns None when the first attempt succeeds: the caller then executes
+        the chosen move as enumerated. Otherwise the move is resolved here and
+        a fall-info dict is returned. Simplification: Java hands the second
+        turn back to the player; the sim has one decision per round, so after a
+        failed attempt the unit keeps trying to stand while it has the MP
+        (what both bots do in the traces) and, once up, turns to the chosen
+        facing if it meant to stay in its hex or walks toward the chosen
+        destination with the MP left (as after a mid-move fall).
+        """
+        stand_cost = 1 if unit.run_mp == 1 else 2
+        elev = self.board.elevation(unit.x, unit.y)
+        mp_spent = 0
+        falls: list[dict] = []
+        while True:
+            unit.standup_attempts += 1
+            mp_spent += stand_cost
+            target = (self.piloting_target(unit)
+                      + terrain_psr_modifier(self.board, unit.x, unit.y))
+            roll = d6(2, self.rng)
+            if roll >= target:
+                break
+            fall = self._apply_fall(unit, unit.x, unit.y, elev, elev)
+            fall["psr_reason"] = "getting up"
+            fall["psr_target"] = target
+            fall["psr_roll"] = roll
+            falls.append(fall)
+            # Damage from the fall can add piloting rolls (leg / gyro crits);
+            # the unit is already down.
+            unit.pending_psrs = []
+            if (unit.destroyed or mp_spent + stand_cost > unit.run_mp
+                    or not _can_stand(unit)):
+                unit.mp_used = mp_spent
+                unit.moved_hexes = 0
+                unit.movement_type = "walk" if mp_spent <= unit.walk_mp else "run"
+                return {**falls[-1], "standup_falls": falls, "stood_up": False,
+                        "mp_spent": mp_spent, "hexes_moved": 0}
+        if not falls:
+            return None
+
+        # Up after at least one failed attempt.
+        unit.prone = False
+        hexes_moved = 0
+        dest = (move["dest_x"], move["dest_y"])
+        remaining = unit.run_mp - mp_spent
+        if dest == (unit.x, unit.y):
+            unit.facing = move["facing"]
+        elif remaining > 0:
+            fx, fy, ff, walk_mp, hexes_moved = self._greedy_walk_toward(
+                unit, dest[0], dest[1], remaining, unit.facing, enemy_xy)
+            unit.x, unit.y, unit.facing = fx, fy, ff
+            mp_spent += walk_mp
+        unit.mp_used = mp_spent
+        unit.moved_hexes = hexes_moved
+        unit.movement_type = "walk" if mp_spent <= unit.walk_mp else "run"
+        return {**falls[-1], "standup_falls": falls, "stood_up": True,
+                "mp_spent": mp_spent, "hexes_moved": hexes_moved}
+
     def _execute_move(self, unit: Unit, moves: list[dict], action: int,
                       enemy_xy: tuple[int, int] | None = None) -> dict | None:
         if not moves or action < 0:
@@ -279,8 +353,22 @@ class MovementPhaseMixin:
         was_prone = unit.prone
         is_jump = move.get("is_jump", False)
         if was_prone and not is_jump and move["mp_used"] > 0:
-            # A prone unit that spends MP stands up first: 1 heat for the attempt.
-            unit.standup_attempts += 1
+            # A prone unit that spends MP stands up first, on a piloting roll.
+            stand_info = self._stand_up(unit, move, enemy_xy)
+            if stand_info is not None:
+                return {
+                    "entity_id": unit.entity_id,
+                    "owner": unit.owner,
+                    "name": f"{unit.template.chassis} {unit.template.model}",
+                    "from_pos": (old_x, old_y),
+                    "to_pos": (unit.x, unit.y),
+                    "facing": unit.facing,
+                    "movement_type": unit.movement_type,
+                    "prone": unit.prone,
+                    "was_prone": was_prone,
+                    "fell": True,
+                    **stand_info,
+                }
 
         if is_jump:
             # Jump moves: no mid-movement PSR (unit flies over terrain).
@@ -493,6 +581,14 @@ class MovementPhaseMixin:
                               rl_has_moved: bool = False) -> int:
         if not moves:
             return 0
+
+        # Java Princess.isImmobilized: a prone mek whose get-up roll is 10+
+        # (fall-shame index 5) does not try to stand; it stays down this turn.
+        if opp.prone and (self.piloting_target(opp) + terrain_psr_modifier(
+                self.board, opp.x, opp.y)) >= 10:
+            for i, m in enumerate(moves):
+                if m["mp_used"] == 0:
+                    return i
 
         if not rl_has_moved:
             # RL hasn't moved yet — pre-compute reachable hexes for estimation

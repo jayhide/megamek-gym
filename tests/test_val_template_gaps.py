@@ -103,40 +103,56 @@ class TestWaterCooling:
 class TestAmmoExplosionRemovesTheUnit:
     """An ammo explosion takes a mek out of the game (the pilot auto-ejects)."""
 
-    def test_trace(self, ammo_explosion_trace):
+    @staticmethod
+    def _final(trace):
+        last = trace.steps[-1].raw_obs
+        assert last.get("phase") == "VICTORY" and last.get("game_outcome") == "WIN"
+        victim = next(u for u in last["final_units"] if u["owner"] == 1)
+        winner = next(u for u in last["final_units"] if u["owner"] == 0)
+        crits = [c for c in last["roll_log"]["crits"]
+                 if c["entity_id"] == victim["id"] and "AC/20 Ammo" in c["crits_applied"]]
+        return last, victim, winner, crits
+
+    def test_dry_bin_crit_then_explosion(self, ammo_explosion_trace):
         trace = ammo_explosion_trace
         victim_id = _java_unit(trace.steps[0].raw_obs, 1)["id"]
 
         # Round 1: a crit lands on an AC/20 ammo slot, nothing explodes (the dry
         # bin) and the game goes on.
-        dry_hits = []
-        for st in trace.steps:
-            obs = st.raw_obs
-            for c in (obs.get("roll_log") or {}).get("crits", []):
-                if c["entity_id"] == victim_id and "AC/20 Ammo" in c["crits_applied"]:
-                    dry_hits.append(obs)
+        dry_hits = [st.raw_obs for st in trace.steps[:-1]
+                    for c in (st.raw_obs.get("roll_log") or {}).get("crits", [])
+                    if c["entity_id"] == victim_id and "AC/20 Ammo" in c["crits_applied"]]
         assert dry_hits, "no ammo-slot crit observed"
         after = _java_unit(dry_hits[0], 1)
         assert [a["shots_remaining"] for a in after["ammo"]] == [1, 0]
         assert [a["destroyed"] for a in after["ammo"]] == [False, True]
         assert not after["destroyed"]
 
-        # The game ends with the attacker's side winning...
-        last = trace.steps[-1].raw_obs
-        assert last.get("phase") == "VICTORY" and last.get("game_outcome") == "WIN"
-        # ...in a round that began with the victim out of reach of 13 points of
-        # laser damage and of a 20-point explosion's damage: pristine center
-        # torso, legs and head, a loaded bin as the only hittable slot of its
-        # left torso.
-        before = _java_unit(trace.steps[-2].raw_obs, 1)
-        by_loc = {a["location"]: a for a in before["armor"]}
-        assert not before["destroyed"]
-        assert (by_loc["CT"]["armor"], by_loc["CT"]["internal"]) == (26, 16)
-        assert (by_loc["HD"]["armor"], by_loc["HD"]["internal"]) == (9, 3)
-        assert by_loc["LT"]["internal"] == 7
+        # Last round: the left torso is shot away, then a crit on the loaded bin.
+        # All 20 points go inward to a center torso of 16: destroyed outright.
+        # The pilot ejected as well.
+        _, victim, winner, crits = self._final(trace)
+        assert len(crits) == 1
+        assert victim["destroyed"] and victim["crew_ejected"]
+        assert victim["removal_condition"] == 0x400            # REMOVE_DEVASTATED
+        assert not winner["destroyed"] and winner["removal_condition"] == 0
+
+    def test_ejection_alone_removes_the_unit(self, ammo_ejection_trace):
+        """The explosion leaves the center torso standing (3 internal) and the
+        head untouched; the unit is out of the game all the same: the pilot
+        auto-ejected and the mek is removed as salvage."""
+        last, victim, winner, crits = self._final(ammo_ejection_trace)
+        assert len(crits) == 1 and crits[0]["location"] == "LT"
+        by_loc = {a["location"]: a for a in victim["armor"]}
+        assert by_loc["CT"]["internal"] == 3 and by_loc["CT"]["armor"] == 16
+        assert by_loc["HD"]["internal"] == 3
         assert by_loc["RL"]["internal"] == 12 and by_loc["LL"]["internal"] == 12
-        assert before["crit_state"]["engine_hits"] == 0
-        assert [a["shots_remaining"] for a in before["ammo"]] == [1, 0]
+        assert victim["crit_state"]["engine_hits"] == 2        # three would destroy it
+        assert victim["crew_ejected"] and not victim["crew_dead"]
+        assert victim["destroyed"]
+        assert victim["removal_condition"] == 0x200            # REMOVE_SALVAGEABLE
+        assert [a["shots_remaining"] for a in victim["ammo"]] == [0, 0]
+        assert not winner["destroyed"] and winner["removal_condition"] == 0
 
     def test_sim_rule(self):
         unit = Unit(UNIT_TEMPLATES[HBK], entity_id=0, owner=0)
