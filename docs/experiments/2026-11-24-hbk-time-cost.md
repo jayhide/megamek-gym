@@ -1,6 +1,6 @@
 # Hunchback Downtown with a time cost: does the policy learn to go round?
 
-Date: 2026-11-24 · Status: prepared, not dispatched
+Date: 2026-11-24 · Status: running on the box since 2026-11-25 10:47 UTC (in-progress)
 Git: megamek-gym — this entry's commit (configs, queue file); megamek unchanged
 
 BACKLOG row "Hunchback Downtown with a time cost", follow-up 1 of
@@ -193,7 +193,7 @@ in every game). Draw classification and `first_dmg` now count physical damage as
 
 ## Runs
 
-Not dispatched.
+Launched 2026-11-25 10:47 UTC on the box: queue dir `runs/queue__20261125_104712` (inbox file `99d-preta-hbk-timecost.yaml`, `configs/queue_box_20261125.yaml`), 8 lanes. Deployed commit megamek-gym `56d3c70`; its sim is `367da2a` (`git diff 367da2a..56d3c70 -- megamek_gym/` is empty), i.e. `c8b120e` plus the five third-review fixes ([get-up roll entry](2026-11-25-get-up-roll.md), section F). Eight runs (the seven above plus the seed-9401 control of the amendment); they start as the Preta runs free lanes, from about 5 h in.
 
 ## Results
 

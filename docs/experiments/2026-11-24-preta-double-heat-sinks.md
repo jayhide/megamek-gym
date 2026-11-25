@@ -1,6 +1,6 @@
 # Preta heat capacity: single sinks in the sim, double sinks in Java
 
-Date: 2026-11-24 · Status: concluded (2026-11-25) — **real; the sim's Preta fought with one PPC. The same policies on the corrected sim: Preta vs Hunchback 42 → 73 (reach), 49 → 82 (predicted reply), 55 → 87 (oracle); draws 51 → 24 %. Retrain prepared, not dispatched**
+Date: 2026-11-24 · Status: sim fix and replays concluded (2026-11-25); **wave A retrain running on the box since 2026-11-25 10:47 UTC** — **real; the sim's Preta fought with one PPC. The same policies on the corrected sim: Preta vs Hunchback 42 → 73 (reach), 49 → 82 (predicted reply), 55 → 87 (oracle); draws 51 → 24 %. Retrain prepared, not dispatched**
 Git: megamek-gym `cba54b0` at the entry, fix `ac6731a`, validation `c18e59f`; megamek `06515dd384` → `2d7238c7be` (`crit_state.heat_capacity`)
 
 ## Hypothesis
@@ -369,6 +369,10 @@ Hunchback Downtown time-cost experiment ([entry](2026-11-24-hbk-time-cost.md)): 
 8 lanes, Preta runs first. `configs/queue_preta_dhs.yaml` is kept as the wave-A-only file and is
 not the one to copy. Estimated wall ~12 h (Grasslands is the tail; the Preta's games are a quarter
 to a third shorter than on the old sim, which shortens nothing per step). Dry run read 2026-11-25.
+
+## Wave A runs (2026-11-25)
+
+Launched 2026-11-25 10:47 UTC on the box: queue dir `runs/queue__20261125_104712` (inbox file `99d-preta-hbk-timecost.yaml`, `configs/queue_box_20261125.yaml`), 8 lanes. Deployed commit megamek-gym `56d3c70`; its sim is `367da2a` (`git diff 367da2a..56d3c70 -- megamek_gym/` is empty), i.e. `c8b120e` plus the five third-review fixes ([get-up roll entry](2026-11-25-get-up-roll.md), section F). The frozen reach anchor re-measured on `367da2a` by the director's review: 74.6 / 5.4 / 20.0 (seeds 74.8 / 75.6 / 73.4, 500 games each) against 75.1 / 5.7 / 19.2 on `c8b120e`; unchanged, so the amendment's predictions and gate stand as written.
 
 ## Next steps
 
