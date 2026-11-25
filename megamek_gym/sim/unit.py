@@ -876,6 +876,14 @@ class Unit:
     def start_damage_phase(self) -> None:
         """Reset what is tracked per phase of damage (firing, physical)."""
         self.damage_this_phase = 0
+        self.apply_damage_marks()
+
+    def apply_damage_marks(self) -> None:
+        """Java ``Entity.applyDamage``: slots hit so far become destroyed and
+        locations lost so far stop being "destroyed this phase".  Called at the
+        start of every damage phase and before each continued movement turn
+        after a fall (``MovePathHandler``).  ``damage_this_phase`` is not reset
+        here (Java resets ``damageThisPhase`` only between phases)."""
         self.locs_lost_this_phase = set()
         self.crit_locs_this_phase = set()
 

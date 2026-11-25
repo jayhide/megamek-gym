@@ -311,6 +311,11 @@ class MovementPhaseMixin:
                 unit.movement_type = "walk" if mp_spent <= unit.walk_mp else "run"
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
+            # Java applies the damage (hit slots -> destroyed) before the unit's
+            # continued turn after a fall (MovePathHandler: entity.applyDamage()
+            # ahead of the new SpecificEntityTurn), so a later fall's critical
+            # hits transfer out of a location the earlier fall emptied.
+            unit.apply_damage_marks()
         if not falls:
             return None
 

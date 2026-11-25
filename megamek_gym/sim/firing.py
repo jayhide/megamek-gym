@@ -1164,7 +1164,6 @@ def critical_transfer_location(target: Unit, loc: Location) -> Location:
     while True:
         inward = TRANSFER_TABLE.get(loc)
         if (inward is None or loc in target.crit_locs_this_phase
-                or loc in target.locs_lost_this_phase
                 or critical_pool(target, loc)):
             return loc
         loc = inward
@@ -1417,6 +1416,13 @@ def _apply_critical_choice(target: Unit, loc: Location,
 def _destroy_location(target: Unit, loc: Location) -> None:
     """Handle effects of a location being destroyed."""
     target.locs_lost_this_phase.add(loc)
+    # Java Entity.destroyLocation marks every slot of the location *hit* (not
+    # destroyed; that comes when the phase is over).  A slot that was still
+    # hittable is now hit this phase, so the location stops critical transfer
+    # (canTransferCriticalSlots) until the phase ends; one whose slots were all
+    # destroyed in earlier phases passes hits on as before.
+    if critical_pool(target, loc):
+        target.crit_locs_this_phase.add(loc)
     # Destroy all weapons in this location
     for i, w in enumerate(target.template.weapons):
         if w.location == loc:

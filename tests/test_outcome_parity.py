@@ -231,3 +231,32 @@ def test_java_lane_plays_and_resets(megamek_dir, base_port, arm):
         assert r["sides"]["rl"]["hp_max"] == r["sides"]["opp"]["hp_max"] == 203
         if arm == "princess":
             assert r["outcome"] == r["reported_outcome"] or r["truncated"]
+
+
+class TestAmmoEndingInstrument:
+    """An ammo explosion counts as the ending only while the unit is still in
+    the game (Java removes a unit on its first destruction)."""
+
+    def _hbk(self):
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        return Unit(UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=1, owner=1)
+
+    def test_explosion_on_a_live_unit_is_the_ending(self):
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.unit import Location
+        op._instrument_sim()
+        u = self._hbk()
+        firing._apply_critical_choice(u, Location.LT, "ammo", 0)
+        assert u.destroyed and u.op_ammo_exploded
+        assert op.end_cause(op.norm_sim(u), "sim") == "ammo"
+
+    def test_explosion_after_the_unit_was_destroyed_is_not(self):
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.unit import Location
+        op._instrument_sim()
+        u = self._hbk()
+        u.engine_hits = 3                       # destroyed earlier in the roll
+        u.destroyed = True
+        firing._apply_critical_choice(u, Location.LT, "ammo", 0)
+        assert not getattr(u, "op_ammo_exploded", False)
+        assert op.end_cause(op.norm_sim(u), "sim") == "engine"

@@ -247,8 +247,10 @@ class TestCriticalTransfer:
         assert critical_transfer_location(u, Location.LL) == Location.LL    # leg: slots left
 
     def test_side_torso_destroyed_earlier_passes_hits_on(self):
-        """A location destroyed in an earlier phase has only destroyed slots;
-        one destroyed in this phase has hit slots and keeps (loses) the hits."""
+        """A location destroyed in an earlier phase has only destroyed slots and
+        passes the hits on; one destroyed in this phase that still had a slot
+        not already destroyed has that slot *hit* (Entity.destroyLocation sets
+        hit, not destroyed) and keeps (loses) the hits."""
         u = _unit(HBK)
         _empty(u, Location.RL)
         u.loc_destroyed[Location.RT] = True
@@ -262,6 +264,27 @@ class TestCriticalTransfer:
         assert rng.remaining == 0 and u.engine_hits == 0 and u.gyro_hits == 0
         u.start_damage_phase()
         assert critical_transfer_location(u, Location.RL) == Location.CT
+
+    def test_torso_destroyed_this_phase_without_a_slot_left_passes_hits_on(self):
+        """Java canTransferCriticalSlots looks only at slots: a side torso
+        destroyed this phase whose every ever-hittable slot was already
+        destroyed (the Locust's have none at all) transfers like one lost
+        earlier.  Locust leg with all slots hit in earlier rounds, side torso
+        destroyed earlier this phase: the leg's hits go to the center torso."""
+        u = _unit("Locust LCT-1V")
+        assert critical_pool(u, Location.LT) == []
+        _empty(u, Location.LL)
+        u.start_damage_phase()
+        assert critical_transfer_location(u, Location.LL) == Location.CT    # intact, slotless torso
+        u.loc_destroyed[Location.LT] = True
+        u.armor[Location.LT] = [0, 0, 0]
+        _destroy_location(u, Location.LT)
+        assert Location.LT in u.locs_lost_this_phase
+        assert Location.LT not in u.crit_locs_this_phase
+        assert critical_transfer_location(u, Location.LL) == Location.CT
+        rng = ReplayRng([4, 4, _slot(u, Location.CT, "system", "gyro")])
+        _check_critical(u, Location.LL, rng)
+        assert u.gyro_hits == 1 and rng.remaining == 0
 
     def test_head_and_center_torso_keep_their_hits(self):
         """Mek.getTransferLocation: LOC_DESTROYED for both."""

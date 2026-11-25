@@ -91,6 +91,33 @@ class TestGetUpRoll:
         assert unit.standup_attempts == 3 and unit.mp_used == 6
         assert unit.movement_type == "run"
 
+    def test_damage_is_applied_before_each_continued_turn(self):
+        """Java MovePathHandler calls entity.applyDamage() before the continued
+        turn after a fall: slots the first fall's criticals hit are destroyed
+        for the second, so a later roll on that location transfers inward."""
+        from megamek_gym.sim.firing import (
+            _apply_critical_choice, critical_pool, critical_transfer_location)
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        seen = []
+
+        def fall(u, *args):
+            if not seen:                                  # first fall: empties the left arm
+                while critical_pool(u, Location.LA):
+                    _apply_critical_choice(u, Location.LA, *critical_pool(u, Location.LA)[0])
+                assert critical_transfer_location(u, Location.LA) == Location.LA
+            seen.append((set(u.crit_locs_this_phase), critical_transfer_location(u, Location.LA)))
+            u.prone = True
+            return {"fall_hex": (u.x, u.y), "fall_damage": 0, "fall_location": 0}
+
+        game._apply_fall = fall
+        game.rng = ReplayRng([1, 1, 1, 1, 3, 3])          # fail, fail, up
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert info["stood_up"] and len(info["standup_falls"]) == 2
+        assert seen[0] == ({Location.LA}, Location.LA)
+        assert seen[1] == (set(), Location.LT)            # hit -> destroyed: the arm transfers
+
     def test_out_of_mp_stays_down(self):
         """Run MP 8: four attempts (0, 2, 4, 6 MP used), then the turn is over."""
         game = _game()

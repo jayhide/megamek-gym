@@ -200,8 +200,8 @@ _SIM_INSTRUMENTED = False
 
 
 def _instrument_sim() -> None:
-    """Note ammo explosions on the unit (``op_ammo_exploded``) so a game ended by
-    one can be told from a cockpit hit. Wraps the sim's crit application in this
+    """Note ammo explosions on a unit not yet destroyed (``op_ammo_exploded``) so
+    a game ended by one can be told from a cockpit hit. Wraps the sim's crit application in this
     process; behaviour is unchanged."""
     global _SIM_INSTRUMENTED
     if _SIM_INSTRUMENTED:
@@ -210,7 +210,11 @@ def _instrument_sim() -> None:
     orig = firing._apply_critical_choice
 
     def wrapped(target, loc, crit_type, crit_idx, *a, **k):
-        if crit_type == "ammo" and target.ammo_remaining[crit_idx] > 0:
+        # Only an explosion on a unit still in the game: Java removes a unit on
+        # its first destruction, so one already destroyed (a third engine hit
+        # earlier in the same roll, a cockpit hit) keeps that ending class.
+        if (crit_type == "ammo" and target.ammo_remaining[crit_idx] > 0
+                and not target.destroyed):
             target.op_ammo_exploded = True
         return orig(target, loc, crit_type, crit_idx, *a, **k)
 
