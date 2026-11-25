@@ -66,6 +66,11 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         elif i < len(java_weapons):
             unit.weapon_destroyed[i] = java_weapons[i].get("destroyed", False)
 
+    # The AMS is a weapon in Java's list and equipment in the sim template
+    for jw in java_weapons:
+        if jw.get("name") == "Anti-Missile System" and jw.get("destroyed", False):
+            unit.ams_destroyed = True
+
     # Crit state (from writeCritState in ObservationBuilder)
     crit = java_unit_dict.get("crit_state")
     if crit:
