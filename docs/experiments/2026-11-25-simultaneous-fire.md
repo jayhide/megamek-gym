@@ -238,6 +238,80 @@ Still not ported in the firing phase (sim-status "Weapon-fire simultaneity"): wi
 opponents Java resolves attacks in the order the units' firing turns were played, interleaved per
 unit turn (`TWGameManager.resolveOnlyWeaponAttacks`, ~line 10766; the sim: RL unit, then
 opponents, or the reverse); a defender's AMS arc uses the torso twist it declared this phase;
-building absorption from the CF at phase start; a critical hit on a location with no hittable
-slot left moves inward (`Entity.canTransferCriticalSlots`; seen in Java on a Hunchback whose left
-torso held two spent ammunition slots).
+building absorption from the CF at phase start. (The inward transfer of critical hits, listed here
+until `9681c36`, is ported: next section.)
+
+## Addendum 2026-11-25: critical hits move inward (`9681c36`)
+
+**Java** (`TWGameManager.criticalEntity`, megamek `98da86c89a`, lines 23103–23112): after the
+roll has given a number of hits, `while (en.canTransferCriticalSlots(loc) && transfer location
+exists) loc = en.getTransferLocation(loc)`, then all the hits are rolled in that location.
+`Entity.canTransferCriticalSlots` (5546): every slot of the location is null, never hittable, or
+**destroyed**. A critical hit marks a slot *hit*; `Entity.applyDamage` (7402–7410) turns hit into
+destroyed when the phase is over. `Mek.getTransferLocation` (2454): arm / leg → side torso →
+center torso, nothing out of the head or the center torso. So:
+
+- a location whose slots were all hit in earlier phases, or that never had one, passes every hit
+  of the roll inward, through a side torso destroyed in an earlier phase as well;
+- a slot hit in this phase blocks the transfer: a second roll on the location in the same phase
+  stays there and is lost (report 6340);
+- the transfer is decided once, before the first hit: the rest of a roll that uses up its own
+  location is lost, not moved;
+- the roll's table comes first: a 12 on a limb blows it off whatever its slots, a 12 on an empty
+  side torso is three hits in the center torso.
+
+The sim dropped all of these. Now `firing.critical_transfer_location`, called once per roll in
+`_check_critical`; `Unit.crit_locs_this_phase` holds the locations with a slot hit since the
+phase's damage started (reset with `locs_lost_this_phase`).
+
+**What the row did not expect**: the Locust LCT-1V has no critical slot in either side torso (the
+five other units have at least two in every location), so in Java every critical hit rolled on a
+Locust side torso — location results 6 and 8 on the front table — goes to the center torso's
+engine, gyro, laser or machine-gun ammunition from the first round. That is the Locust's share of
+"engine and gyro critical hits two to three times as frequent in Java"
+([outcome parity](2026-11-25-outcome-parity.md) §5).
+
+**Pinned on Java's dice** (`tests/test_val_fire_exchange.py::TestCriticalTransfer`, three more
+hold duels; the replay takes each critical record's location from Java and fails when the sim
+applies the hits elsewhere; without the rule the three fixtures give 11, 2 and 10 differences):
+
+| Fixture | What Java did |
+|---|---|
+| `exchange_crit_transfer_locust` (Locust at a disarmed Hunchback, AC/20 bins dry, left side bare) | round 2: roll 11 on LT takes both ammunition slots; rounds 3–5: rolls 11, 10, 10 on LT are applied in CT (gyro + engine, heat sink + engine, engine + gyro) |
+| `exchange_crit_transfer_jenner` (Jenner at the same Hunchback) | round 1: roll 12 on LT, three hits, two slots, the third lost; a later roll of 8 on LT in the same phase stays in LT and is lost; round 3: roll 10 on LT applied in CT (gyro, engine) |
+| `exchange_crit_transfer_bare_locusts` (two Locusts, no side-torso armor) | four rolls on RT / LT in rounds 1, 3 (two) and 5, all applied in CT (engine ×4, medium laser, gyro) |
+
+Not Java-checked: the transfer on fall and physical damage (same code, phases the replay skips),
+the arm → side torso → center torso chain and the pass through a side torso destroyed in an
+earlier phase (source reading, `tests/test_damage_resolution.py::TestCriticalTransfer`).
+
+**Sizing** (asked for with the fix; not a scoreboard re-measurement). Both sides scripted
+(`outcome_parity.py --arms dual --sim-order java --sim-leg-end off`, Woodland mirrors), 2,000 sim
+games per cell from clean worktrees at `97db09a` (before) and `9681c36` (after), against Java's
+400 games per cell in `runs/outcome_parity/reading-clean/`; records in
+`runs/outcome_parity/crit-transfer-{97db09a,9681c36}/`. Share of games in which a unit goes out
+that way; hits per unit and game.
+
+| Mirror | | engine kill % | ammo explosion % | center torso % | engine hits | gyro hits | W / L / D |
+|---|---|---|---|---|---|---|---|
+| Locust | sim before | 1.2 | 14.2 | 54.0 | 0.21 | 0.15 | 34.0 / 37.5 / 28.5 |
+| | sim after | **9.9** | **28.0** | **36.0** | **0.42** | **0.29** | 34.6 / 41.1 / 24.3 |
+| | Java | 8.8 | 22.5 | 40.0 | 0.45 | 0.33 | 36.0 / 38.8 / 25.2 |
+| Jenner | sim before | 5.3 | 44.8 | 40.6 | 0.28 | 0.20 | 48.6 / 46.5 / 4.9 |
+| | sim after | 6.1 | 44.4 | 39.9 | 0.29 | 0.22 | 48.9 / 46.2 / 4.9 |
+| | Java | 7.0 | 44.5 | 40.2 | 0.28 | 0.24 | 46.5 / 47.8 / 5.8 |
+| Trebuchet | sim before | 12.2 | 67.5 | 12.4 | 0.29 | 0.24 | 47.8 / 44.0 / 8.2 |
+| | sim after | 12.6 | 67.6 | 12.1 | 0.29 | 0.24 | 47.9 / 44.0 / 8.2 |
+| | Java | 10.2 | 69.5 | 10.8 | 0.26 | 0.23 | 46.5 / 45.0 / 8.5 |
+
+- **Locust: the gap closes.** Engine kills 1.2 → 9.9 % against Java's 8.8, engine hits 0.21 →
+  0.42 (0.45), gyro hits 0.15 → 0.29 (0.33), draws 28.5 → 24.3 (25.2), game length 27.1 → 25.2
+  rounds (25.6). Ammunition explosions go from too few to slightly too many (28.0 against 22.5,
+  z ≈ 2.4 on Java's 400 games; center torso 36.0 against 40.0): BACKLOG row. The Locust's loss
+  share in the RL role (41.1 against 34.6 wins) is the start-hex asymmetry already in the BACKLOG.
+- **Jenner, Trebuchet: no gap left to close and the rule does not move them** (every figure
+  within Java's noise before and after). The two-to-three-fold difference the parity entry measured
+  at sim `367da2a` was closed for these two by the weapon-damage merge (through-armor critical as
+  a roll); they reach an empty location only after several critical hits.
+- Not measured: the Princess arm, the other three mirrors, frozen policies. The Hunchback
+  (left torso: two slots) and the UrbanMech after dry bins are where else the rule acts.
