@@ -24,6 +24,11 @@ def apply_heat(unit: Unit, heat_generated: int) -> None:
     elif unit.movement_type == "walk":
         heat_generated += 1
 
+    # Standing up: +1 per attempt, on top of the movement heat (Java trace
+    # 2026-11-25: a prone Trebuchet at heat 19 that stands in place ends the
+    # round at 3 = 19 + 1 walk + 1 stand-up - 18).
+    heat_generated += unit.standup_attempts
+
     # Engine damage: +5 heat per damaged engine slot (fusion only)
     heat_generated += 5 * unit.engine_hits
 

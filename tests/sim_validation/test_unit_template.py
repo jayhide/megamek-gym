@@ -142,7 +142,10 @@ def validate_unit_template(java_unit_dict: dict,
             )
 
     # Weapons
-    java_weapons = java_unit_dict.get("weapons", [])
+    # (Java lists an Anti-Missile System as a weapon; the sim models it as
+    # has_ams / ams_location, compared in _validate_pristine_details.)
+    java_weapons = [w for w in java_unit_dict.get("weapons", [])
+                    if w.get("name") != _JAVA_AMS_WEAPON]
     sim_weapons = tmpl.weapons
 
     # Java may list weapons in a different order, so match by name+location
@@ -202,7 +205,156 @@ def validate_unit_template(java_unit_dict: dict,
                     f"weapon '{sw.name}' min_range: sim={sw.min_range} java={java_min}"
                 )
 
+    result.mismatches += _validate_pristine_details(java_unit_dict, tmpl)
     return result
+
+
+# Java ammo type (AmmoType internal name) -> the sim weapon it feeds.
+_JAVA_AMMO_WEAPON = {
+    "IS Ammo AC/20": "AC/20",
+    "IS Ammo AC/10": "AC/10",
+    "IS Ammo SRM-4": "SRM 4",
+    "IS Ammo SRM-6": "SRM 6",
+    "IS Ammo MG - Full": "Machine Gun",
+    "ISAMS Ammo": "AMS",
+}
+
+# Java critical-slot names -> the label of the sim's critical_pool entry.
+_JAVA_SYSTEM_SLOT = {
+    "Life Support": "life_support", "Sensors": "sensors", "Engine": "engine",
+    "Hip": "hip", "Upper Leg": "upper_leg", "Lower Leg": "lower_leg", "Foot": "foot",
+    "Shoulder": "shoulder", "Upper Arm": "upper_arm", "Lower Arm": "lower_arm",
+    "Hand": "hand",
+}
+_JAVA_EQUIPMENT_SLOT = {
+    "Heat Sink": "heat_sink", "Double Heat Sink": "heat_sink", "Jump Jet": "jump_jet",
+    "Anti-Missile System": "equipment:AMS",
+    "Improved C3 Computer (C3I)": "equipment:C3i",
+}
+_JAVA_AMS_WEAPON = "Anti-Missile System"
+
+
+def _java_slot_label(slot: dict, weapon_names: set[str]) -> str:
+    name = slot["name"]
+    if slot["type"] == "system":
+        if name.endswith("Cockpit"):
+            return "cockpit"
+        if name.endswith("Gyro"):
+            return "gyro"
+        return _JAVA_SYSTEM_SLOT.get(name, f"system:{name}")
+    if name in _JAVA_EQUIPMENT_SLOT:
+        return _JAVA_EQUIPMENT_SLOT[name]
+    if "Ammo" in name:
+        return "ammo"
+    if name in weapon_names:
+        return f"weapon:{name}"
+    return f"equipment:{name}"
+
+
+def _sim_slot_label(entry: tuple, tmpl) -> str:
+    kind, idx = entry
+    if kind == "weapon":
+        return f"weapon:{tmpl.weapons[idx].name}"
+    if kind == "ammo":
+        return "ammo"
+    if kind == "equipment":
+        return f"equipment:{tmpl.equipment[idx].name}"
+    return str(idx)
+
+
+def _validate_pristine_details(java: dict, tmpl) -> list[str]:
+    """Everything else the bridge reports for a pristine unit, exact.
+
+    Tonnage, pilot skills, weapon heat and critical-slot count, the AMS, ammo
+    bins (weapon fed, location, shots, explosion damage) and the per-location
+    table of *hittable* critical slots against the sim's ``critical_pool``.
+    Added 2026-11-25 (docs/experiments/2026-11-25-unit-template-crossval.md):
+    the comparison above ran on one unit and saw none of these.
+    """
+    from collections import Counter
+
+    from megamek_gym.sim.firing import _ammo_explosion_damage, critical_pool
+    from megamek_gym.sim.unit import Location, Unit
+
+    out: list[str] = []
+
+    def need(d: dict, key: str, what: str):
+        if key not in d:
+            out.append(f"{what} missing from Java obs (recompile ../megamek: "
+                       "./gradlew :megamek:compileJava -q)")
+            return None
+        return d[key]
+
+    weight = need(java, "weight", "weight")
+    if weight is not None and weight != tmpl.tonnage:
+        out.append(f"tonnage: sim={tmpl.tonnage} java={weight}")
+    for skill in ("gunnery", "piloting"):
+        if java.get(skill) != getattr(tmpl, skill):
+            out.append(f"{skill}: sim={getattr(tmpl, skill)} java={java.get(skill)}")
+
+    # Weapon heat / slots, by (name, location); Java lists the AMS as a weapon,
+    # the sim carries it as has_ams / ams_location.
+    java_weapons = java.get("weapons", [])
+    java_ams = [w for w in java_weapons if w.get("name") == _JAVA_AMS_WEAPON]
+    if bool(java_ams) != tmpl.has_ams:
+        out.append(f"has_ams: sim={tmpl.has_ams} java={bool(java_ams)}")
+    elif java_ams and java_ams[0].get("location") != int(tmpl.ams_location):
+        out.append(f"ams_location: sim={int(tmpl.ams_location)} "
+                   f"java={java_ams[0].get('location')}")
+    java_hs = Counter()
+    for w in java_weapons:
+        if w.get("name") == _JAVA_AMS_WEAPON:
+            continue
+        if need(w, "heat", "weapon heat") is None or need(w, "slots", "weapon slots") is None:
+            return out
+        java_hs[(w["name"], w["location"], w["heat"], w["slots"])] += 1
+    sim_hs = Counter((w.name, int(w.location), w.heat, w.slots) for w in tmpl.weapons)
+    if java_hs != sim_hs:
+        out.append("weapons (name, location, heat, slots): "
+                   f"sim-only={sorted((sim_hs - java_hs).elements())} "
+                   f"java-only={sorted((java_hs - sim_hs).elements())}")
+
+    # Ammo bins
+    unit = Unit(tmpl, entity_id=0, owner=0)
+    java_bins = Counter()
+    for a in java.get("ammo", []):
+        if need(a, "explosion_damage", "ammo explosion_damage") is None:
+            return out
+        java_bins[(_JAVA_AMMO_WEAPON.get(a["type"], a["type"]), a["location"],
+                   a["shots_remaining"], a["explosion_damage"])] += 1
+    sim_bins = Counter(
+        (a.weapon_name, int(a.location), a.shots,
+         a.shots * _ammo_explosion_damage(unit, i))
+        for i, a in enumerate(tmpl.ammo))
+    if java_bins != sim_bins:
+        out.append("ammo (weapon, location, shots, explosion damage): "
+                   f"sim-only={sorted((sim_bins - java_bins).elements())} "
+                   f"java-only={sorted((java_bins - sim_bins).elements())}")
+
+    # Hittable critical slots per location
+    crit_slots = need(java.get("crit_state") or {}, "crit_slots", "crit_slots")
+    if crit_slots is None:
+        return out
+    weapon_names = {w.get("name") for w in java_weapons}
+    leg_sink_slots = 0
+    for loc in Location:
+        loc_name = LOC_NAMES[loc]
+        java_pool = Counter(
+            _java_slot_label(s, weapon_names)
+            for s in crit_slots.get(loc_name, []) if s["hittable"])
+        sim_pool = Counter(_sim_slot_label(e, tmpl) for e in critical_pool(unit, loc))
+        if java_pool != sim_pool:
+            out.append(f"{loc_name} hittable crit slots: "
+                       f"sim-only={sorted((sim_pool - java_pool).elements())} "
+                       f"java-only={sorted((java_pool - sim_pool).elements())}")
+        if loc in (Location.RL, Location.LL):
+            leg_sink_slots += java_pool["heat_sink"]
+
+    # Leg-mounted sinks (depth-1 water cooling, Mek.sinksUnderwater)
+    java_leg_sinks = leg_sink_slots // tmpl.dhs_slots
+    if java_leg_sinks != tmpl.leg_heat_sinks:
+        out.append(f"leg_heat_sinks: sim={tmpl.leg_heat_sinks} java={java_leg_sinks}")
+    return out
 
 
 def validate_heat_sinks(java_unit_dict: dict, template_name: str) -> UnitTemplateResult:

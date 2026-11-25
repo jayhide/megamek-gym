@@ -367,7 +367,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         for i in range(0, len(names), 2):
             a, b = names[i], names[min(i + 1, len(names) - 1)]
             trace = collect_dual_game_trace(
-                megamek_dir=megamek_dir, port=base_port + 32 + i // 2,
+                megamek_dir=megamek_dir, port=base_port + 46 + i // 2,
                 max_rounds=2, movement_mode="walk",
                 rl_unit=a, opponent_unit=b, firing_strategy="none",
             )
@@ -659,6 +659,51 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         firing_strategy="none", action_fn=make_hold_action(),
         initial_state={"entities": [{"owner": 0, "weapons_destroyed": [0, 2]}]},
         rng_seed=rng_seed,
+    )
+
+    # --- 2026-11-25 template / heat / ammo-explosion gaps
+    # (docs/experiments/2026-11-25-unit-template-crossval.md) ---
+    LCT = "Locust LCT-1V"
+    HBK = "Hunchback HBK-4G"
+
+    # 36. standup_heat_trace — two prone Trebuchets at heat 19 (walk MP 5 - 3 = 2,
+    # just enough to stand) that stand up in place in round 1.
+    tasks["standup_heat_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 40,
+        max_rounds=3, rl_unit=TBT, opponent_unit=TBT,
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=1,
+        initial_state={"entities": [{"owner": 0, "prone": True, "heat": 19},
+                                    {"owner": 1, "prone": True, "heat": 19}]},
+    )
+
+    # 37. water_heat_trace — BattleForce 2: a Trebuchet (two sinks per leg) at
+    # heat 28 standing in the depth-1 water hex (2,5), a Locust (same) at heat 19
+    # on the bridge deck over the depth-1 hex (2,6). Nobody moves or fires.
+    tasks["water_heat_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 41,
+        max_rounds=3, rl_unit=TBT, opponent_unit=LCT, board=BF2_BOARD,
+        firing_strategy="none", action_fn=make_hold_action(),
+        initial_state={"entities": [{"owner": 0, "heat": 28, "x": 2, "y": 5},
+                                    {"owner": 1, "heat": 19, "x": 2, "y": 6}]},
+    )
+
+    # 38. ammo_explosion_trace — Hunchbacks 3 hexes apart, holding. Owner 0 has
+    # lost its AC/20 (2 medium lasers + 1 small laser: 13 damage a round at
+    # most); owner 1 has no weapons, no left-torso armor and its two AC/20 bins
+    # at 1 and 0 rounds, so an explosion is 20 damage: enough for the left torso
+    # (12), never for the unit (8 left over against a center torso of 16).
+    # Pinned seed: a crit lands on the dry bin in round 1 and the game goes on;
+    # the game ends in round 4.
+    tasks["ammo_explosion_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 42,
+        max_rounds=15, rl_unit=HBK, opponent_unit=HBK,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+        firing_strategy="naive", action_fn=make_hold_action(), rng_seed=4,
+        initial_state={"entities": [
+            {"owner": 0, "weapons_destroyed": [2]},
+            {"owner": 1, "armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3],
+             "ammo": [1, 0]},
+        ]},
     )
 
     return tasks
@@ -1045,3 +1090,17 @@ def princess_dry_bin_trace(_all_traces):
 def preta_weapons_gone_trace(_all_traces):
     return _get_trace(_all_traces, "preta_weapons_gone_trace")
 
+
+@pytest.fixture(scope="session")
+def standup_heat_trace(_all_traces):
+    return _get_trace(_all_traces, "standup_heat_trace")
+
+
+@pytest.fixture(scope="session")
+def water_heat_trace(_all_traces):
+    return _get_trace(_all_traces, "water_heat_trace")
+
+
+@pytest.fixture(scope="session")
+def ammo_explosion_trace(_all_traces):
+    return _get_trace(_all_traces, "ammo_explosion_trace")

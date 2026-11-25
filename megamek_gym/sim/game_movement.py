@@ -146,7 +146,8 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = 0
                     return fall_info
 
-                # Roll stand-up PSR
+                # Roll stand-up PSR (the attempt builds 1 heat, pass or fail)
+                unit.standup_attempts += 1
                 standup_passed, _, _ = self._roll_psr(unit)
                 if not standup_passed:
                     fall_info["stood_up"] = False
@@ -277,6 +278,9 @@ class MovementPhaseMixin:
         old_x, old_y = unit.x, unit.y
         was_prone = unit.prone
         is_jump = move.get("is_jump", False)
+        if was_prone and not is_jump and move["mp_used"] > 0:
+            # A prone unit that spends MP stands up first: 1 heat for the attempt.
+            unit.standup_attempts += 1
 
         if is_jump:
             # Jump moves: no mid-movement PSR (unit flies over terrain).

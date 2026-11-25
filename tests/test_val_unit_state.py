@@ -81,6 +81,57 @@ class TestUnitTemplate:
 
 
 @pytest.mark.validation
+class TestEveryUnitTemplate:
+    """Every sim unit template against its pristine Java unit, exact.
+
+    BV, MP, armor / internals, weapons (damage, ranges, heat, slots), the AMS,
+    ammo bins (shots, explosion damage), tonnage, pilot skills, the hittable
+    critical-slot table of every location and the leg-mounted heat sinks. Until
+    2026-11-25 the template comparison ran on the Trebuchet only
+    (docs/experiments/2026-11-25-unit-template-crossval.md).
+    """
+
+    def test_every_sim_unit(self, heat_sink_units):
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        from tests.sim_validation.test_unit_template import validate_unit_template
+
+        assert set(heat_sink_units) == set(UNIT_TEMPLATES), (
+            f"Java units collected: {sorted(heat_sink_units)}"
+        )
+        mismatches = []
+        for name in sorted(UNIT_TEMPLATES):
+            result = validate_unit_template(heat_sink_units[name], name)
+            mismatches += [f"{name}: {m}" for m in result.mismatches]
+        assert not mismatches, "; ".join(mismatches)
+
+    def test_validator_sees_the_2026_11_25_errors(self, heat_sink_units, monkeypatch):
+        """The three template errors fixed on 2026-11-25 each fail the comparison."""
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, EquipmentData, Location
+        from tests.sim_validation import test_unit_template as tut
+
+        tbt = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        urbie = UNIT_TEMPLATES["UrbanMech UM-R60"]
+        preta = UNIT_TEMPLATES["Preta C-PRT-O Invictus"]
+        old = dict(UNIT_TEMPLATES)
+        old[tbt.name] = tbt._replace(leg_heat_sinks=0)
+        old[urbie.name] = urbie._replace(heat_sink_slots={
+            loc: n for loc, n in urbie.heat_sink_slots.items() if loc != Location.HD})
+        old[preta.name] = preta._replace(equipment=[
+            EquipmentData("CASE", e.location, 1) if e.name == "CASE" else e
+            for e in preta.equipment])
+        monkeypatch.setattr(tut, "UNIT_TEMPLATES", old)
+
+        def mismatches(name):
+            return tut.validate_unit_template(heat_sink_units[name], name).mismatches
+
+        assert mismatches(tbt.name) == ["leg_heat_sinks: sim=0 java=4"]
+        assert mismatches(urbie.name) == [
+            "HD hittable crit slots: sim-only=[] java-only=['heat_sink']"]
+        assert mismatches(preta.name) == [
+            "LT hittable crit slots: sim-only=['equipment:CASE'] java-only=[]"]
+
+
+@pytest.mark.validation
 class TestHeatSinkCapacity:
     """Every sim unit's heat-sink count and heat capacity against Java.
 

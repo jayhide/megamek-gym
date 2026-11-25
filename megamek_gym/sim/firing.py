@@ -684,9 +684,27 @@ def _apply_critical(target: Unit, loc: Location,
                     rng: random.Random) -> None:
     """Apply a critical hit to a random piece of equipment in the location.
 
-    Builds a weighted pool matching Java's numbered critical slot table.
-    Each item appears once per crit slot it occupies, so multi-slot equipment
-    (e.g. AC/20 = 10 slots) is proportionally more likely to be hit.
+    Draws uniformly from ``critical_pool`` (Java rerolls until it lands on a
+    hittable slot, which is the same distribution).
+    """
+    pool = critical_pool(target, loc)
+
+    if not pool:
+        return
+
+    choice = rng.choice(pool)
+    crit_type, crit_idx = choice
+    _apply_critical_choice(target, loc, crit_type, crit_idx)
+
+
+def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
+    """The hittable critical slots of a location, one entry per slot.
+
+    Matches Java's numbered critical slot table restricted to
+    ``CriticalSlot.isHittable()``: each item appears once per slot it occupies,
+    so multi-slot equipment (e.g. AC/20 = 10 slots) is proportionally more
+    likely to be hit. Cross-validated for every pristine unit against the
+    bridge's ``crit_state.crit_slots`` (``validate_unit_template``).
     """
     pool: list[tuple[str, object]] = []
 
@@ -765,12 +783,12 @@ def _apply_critical(target: Unit, loc: Location,
         if eq.location == loc and not target.equipment_destroyed[i]:
             pool += [("equipment", i)] * eq.slots
 
-    if not pool:
-        return
+    return pool
 
-    choice = rng.choice(pool)
-    crit_type, crit_idx = choice
 
+def _apply_critical_choice(target: Unit, loc: Location,
+                           crit_type: str, crit_idx: object) -> None:
+    """Apply the effect of a critical hit on one slot of ``critical_pool``."""
     if crit_type == "weapon":
         target.weapon_destroyed[crit_idx] = True
     elif crit_type == "ammo":

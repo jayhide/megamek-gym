@@ -371,7 +371,12 @@ class CombatPhaseMixin:
     def _resolve_heat(self) -> list[dict]:
         events = []
         for unit in [self.rl_unit, *self.opp_units]:
-            water_depth = self.board.water_depth(unit.x, unit.y)
+            # A unit on a bridge deck is above the water, not in it (Java
+            # Mek.sinksUnderwater: elevation >= 0 -> 0; trace 2026-11-25: a
+            # Locust at heat 19 on the BattleForce 2 bridge ends at 9, its
+            # neighbour standing in the depth-1 hex beside it at 5).
+            water_depth = (0 if self.board.on_bridge_deck(unit.x, unit.y)
+                           else self.board.water_depth(unit.x, unit.y))
             water_bonus = compute_water_heat_bonus(unit, water_depth)
             dissipate_heat(unit, water_bonus)
 

@@ -173,6 +173,9 @@ TBT_5S = UnitTemplate(
         AmmoBin("SRM 6", Location.RT, 15),
     ],
     has_hand=(False, True),
+    # Two sinks per leg: standing in depth-1 water sinks min(6, 4) more (Java
+    # trace 2026-11-25: heat 28 -> 6 with 18 sinks). 0 until 2026-11-25.
+    leg_heat_sinks=4,
     heat_sink_slots={Location.RT: 2, Location.LT: 2, Location.RL: 2, Location.LL: 2},
 )
 
@@ -218,7 +221,10 @@ PRETA_INVICTUS = UnitTemplate(
     equipment=[
         EquipmentData("Retractable Blade", Location.LA, 4),
         EquipmentData("AMS", Location.LT, 1),
-        EquipmentData("CASE", Location.LT, 1),
+        # CASE occupies a slot a critical hit can never land on (Java
+        # MiscType CASE: hittable = false), so it takes none in the crit pool.
+        # 1 until 2026-11-25, which made every other LT slot 4/5 as likely.
+        EquipmentData("CASE", Location.LT, 0),
         EquipmentData("C3i", Location.CT, 2),
     ],
     engine_side_slots=2,
@@ -384,7 +390,9 @@ UM_R60 = UnitTemplate(
     has_lower_arm=(False, False),  # no_arms quirk
     has_hand=(False, False),
     leg_heat_sinks=4,
-    heat_sink_slots={Location.LT: 2, Location.RT: 2, Location.RL: 2, Location.LL: 2},
+    # Head sink included (MTF head slot 4); missing until 2026-11-25.
+    heat_sink_slots={Location.HD: 1, Location.LT: 2, Location.RT: 2,
+                     Location.RL: 2, Location.LL: 2},
     jump_jet_locations={Location.CT: 2},
     quirks=("ext_twist", "low_profile", "no_arms"),
     max_torso_twist=2,
@@ -581,6 +589,9 @@ class Unit:
     moved_hexes: int = 0
     movement_type: str = "none"  # "none", "walk", "run", "sprint"
     mp_used: int = 0
+    # Stand-up attempts this turn: 1 heat each (Java MovePathHandler:
+    # heatBuildup += 1 whenever a get-up roll is required, pass or fail).
+    standup_attempts: int = 0
 
     # Engine/gyro critical tracking
     engine_hits: int = 0
@@ -646,6 +657,7 @@ class Unit:
         self.moved_hexes = 0
         self.movement_type = "none"
         self.mp_used = 0
+        self.standup_attempts = 0
         self.engine_hits = 0
         self.gyro_hits = 0
         self.hip_hits = [False, False]
@@ -807,6 +819,7 @@ class Unit:
         self.moved_hexes = 0
         self.movement_type = "none"
         self.mp_used = 0
+        self.standup_attempts = 0
         self.damage_this_phase = 0
         self.pending_psrs = []
 

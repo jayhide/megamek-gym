@@ -214,12 +214,28 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
     prev_heat: int | None = None
     prev_round: int | None = None
 
+    # "getting up" rolls of our entity since its last validated round: 1 heat
+    # each (Java MovePathHandler: heatBuildup += 1 per get-up attempt). Counted
+    # over every observation, the other bot's included (roll logs are cleared
+    # per observation).
+    standups = 0
+    our_entity_id = None
+
     for step in trace_steps:
         obs = step.raw_obs
         if obs.get("terminated") or obs.get("truncated"):
             prev_heat = None
             prev_round = None
+            standups = 0
             continue
+
+        if our_entity_id is None:
+            _u = extract_unit_state(obs, rl_owner_id)
+            our_entity_id = _u.get("id") if _u else None
+        for psr in (obs.get("roll_log") or {}).get("psrs", []):
+            if (psr.get("entity_id") == our_entity_id
+                    and psr.get("trigger") == "getting up"):
+                standups += 1
 
         firing_report = obs.get("firing_report")
 
@@ -254,6 +270,8 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                     f"step {step.step_idx}: unit destroyed, skipping"
                 )
                 prev_heat = curr_heat
+                if prev_round is None or curr_round > prev_round:
+                    standups = 0
                 prev_round = curr_round
                 continue
 
@@ -264,10 +282,12 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                     f"firing_report, skipping"
                 )
                 prev_heat = curr_heat
+                if prev_round is None or curr_round > prev_round:
+                    standups = 0
                 prev_round = curr_round
                 continue
 
-            move_heat = _movement_heat(firing_report, "rl_entity")
+            move_heat = _movement_heat(firing_report, "rl_entity") + standups
 
             crit = extract_crit_state(obs, rl_owner_id)
             engine_hits = crit.get("engine_hits", 0) if crit else 0
@@ -298,6 +318,8 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                 )
 
         prev_heat = curr_heat
+        if prev_round is None or curr_round > prev_round:
+            standups = 0
         prev_round = curr_round
 
     return result
