@@ -5,11 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
-import math
 
 from megamek_gym.sim.movement import (
     enumerate_moves, water_psr_modifier, terrain_psr_modifier,
-    building_type_psr_modifier, building_distance_psr_modifier,
 )
 from megamek_gym.sim.princess import rank_moves, select_move
 
@@ -43,13 +41,9 @@ class MovementPhaseMixin:
             return None  # No hexes traversed, no PSR possible
 
         # Check if any PSR is needed (quick exit for safe paths)
-        # But still walk path if any hex has a bridge or building (structural checks)
+        # But still walk the path if any hex has a bridge (collapse check)
         if move.get("success_probability", 1.0) >= 1.0:
-            has_structure_on_path = any(
-                self.board.has_bridge(hx, hy) or self.board.has_building(hx, hy)
-                for hx, hy in path
-            )
-            if not has_structure_on_path:
+            if not any(self.board.has_bridge(hx, hy) for hx, hy in path):
                 return None
 
         start_x, start_y = unit.x, unit.y
@@ -110,22 +104,11 @@ class MovementPhaseMixin:
             if dest_depth > 0 and not self.board.on_bridge_deck(hx, hy):
                 psr_needed = True
 
-            # Building entry PSR (Entity.rollMovementInBuilding)
-            in_building = (self.board._bldg_cf[hx][hy] > 0
-                           and self.board._bldg_type[hx][hy] > 0)
-            if in_building:
-                psr_needed = True
-                psr_modifier = building_type_psr_modifier(
-                    self.board._bldg_type[hx][hy])
-                psr_modifier += building_distance_psr_modifier(hexes_moved)
-
-            # Building always takes damage on entry (TWGameManager.passBuildingWall)
-            # regardless of PSR outcome
-            if in_building:
-                bldg_dmg = math.ceil(unit.template.tonnage / 10.0)
-                collapsed = self.board.damage_building(hx, hy, bldg_dmg)
-                if collapsed:
-                    self._board_hexes = None
+            # Buildings: with climb mode ON every building step ends on the
+            # roof.  Java resolves a roof step with no PSR, no wall damage and
+            # no collision (Entity.checkMovementInBuilding returns 4;
+            # MovePathHandler calls passBuildingWall only for steps that end
+            # inside a building), so nothing happens here.
 
             psr_passed, psr_target, psr_roll = True, None, None
             if psr_needed:
@@ -133,33 +116,15 @@ class MovementPhaseMixin:
                     unit, psr_modifier)
 
             if psr_needed and not psr_passed:
-                # Record PSR trigger reason
-                psr_reason = "building_entry" if in_building else "water_entry"
-
-                # PSR failed — apply building collision damage before fall
-                collision_dmg = 0
-                collision_loc = None
-                if in_building and self.board._bldg_cf[hx][hy] > 0:
-                    collision_dmg = math.ceil(
-                        self.board._bldg_cf[hx][hy] / 10.0)
-                    if collision_dmg > 0:
-                        loc, is_tac = roll_hit_location("front", self.rng)
-                        apply_damage(unit, loc, collision_dmg,
-                                     rng=self.rng, is_tac=is_tac)
-                        collision_loc = loc.name
-
                 # Fall at this hex
                 elev_from = self.board.elevation(prev_x, prev_y)
                 elev_to = self.board.elevation(hx, hy)
                 fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
                 fall_info["mp_at_fall"] = mp_spent
-                fall_info["psr_reason"] = psr_reason
+                fall_info["psr_reason"] = "water_entry"
                 fall_info["psr_modifier"] = psr_modifier
                 fall_info["psr_target"] = psr_target
                 fall_info["psr_roll"] = psr_roll
-                if collision_dmg > 0:
-                    fall_info["collision_dmg"] = collision_dmg
-                    fall_info["collision_loc"] = collision_loc
 
                 if unit.destroyed:
                     fall_info["stood_up"] = False

@@ -21,9 +21,11 @@ import pytest
 class TestDowntownTrebuchetPositions:
     """Legal move validation at all Downtown hexes with Trebuchet (50t).
 
-    The Trebuchet cannot enter any downtown buildings (50t > max CF=40).
-    Building hexes are still probed (inject_state places the mech on
-    the roof) but legal moves from those positions will be limited.
+    From the ground the Trebuchet cannot get onto any downtown building
+    (light / medium collapse under 50t + 10t margin, heavy / hardened roofs
+    are more than 2 levels up).  Building hexes are still probed:
+    inject_state places the mech on that hex's roof, and on the heavy
+    (CF 90) and hardened (CF 120) blocks it walks roof to roof with no PSR.
     """
 
     def test_all_positions(self, downtown_trebuchet_probes, megamek_dir):
@@ -186,8 +188,9 @@ class TestDowntownDamagedPatrol:
 class TestDowntownJennerPositions:
     """Legal move validation at all Downtown hexes with Jenner (35t, jump 5).
 
-    The Jenner can enter short buildings (bldg_elev <= 2, 35t <= CF).
-    inject_state places the mech on the building roof (climb mode ON).
+    The Jenner can jump onto building roofs that carry it (35t + 10t
+    margin <= CF) and walk roof to roof from there with no PSR.
+    inject_state places the mech on the probed hex's roof (climb mode ON).
     """
 
     def test_all_positions(self, downtown_jenner_probes, megamek_dir):

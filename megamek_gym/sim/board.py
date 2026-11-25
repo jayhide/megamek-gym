@@ -35,7 +35,7 @@ class Terrain(IntEnum):
     HEAVY_WOODS = 2
     WATER = 3       # Passable with depth-dependent MP cost
     ROUGH = 4       # +1 MP to enter
-    BUILDING = 5    # Enterable with type-dependent MP cost and PSR
+    BUILDING = 5    # Roof walkable where reachable (climb mode ON); no entry PSR
     ROAD = 6        # Clear terrain for bipedal mechs (CNN awareness only)
     RUBBLE = 7      # +1 MP to enter; created when buildings collapse
 

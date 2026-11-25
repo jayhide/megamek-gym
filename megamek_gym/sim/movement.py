@@ -79,31 +79,6 @@ def water_psr_modifier(depth: int) -> int:
         return 1
 
 
-def building_type_psr_modifier(bldg_type: int) -> int:
-    """PSR modifier for building type (Entity.java:8784-8828).
-
-    Light=+0, Medium=+1, Heavy=+2, Hardened=+5.
-    """
-    return {1: 0, 2: 1, 3: 2, 4: 5}.get(bldg_type, 0)
-
-
-def building_distance_psr_modifier(hexes_moved: int) -> int:
-    """Cumulative distance modifier for building entry PSR (Entity.java:8835-8847)."""
-    if hexes_moved >= 25:
-        return 6
-    if hexes_moved >= 18:
-        return 5
-    if hexes_moved >= 10:
-        return 4
-    if hexes_moved >= 7:
-        return 3
-    if hexes_moved >= 5:
-        return 2
-    if hexes_moved >= 3:
-        return 1
-    return 0
-
-
 def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
     """PSR modifier for terrain at (x, y), matching Java Terrain.applyPilotingModifier().
 
@@ -579,14 +554,12 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         if dest_depth > 0 and not on_bridge:
                             water_tn = piloting + water_psr_modifier(dest_depth)
                             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
-                        # Building entry PSR (Entity.rollMovementInBuilding)
-                        if (board._bldg_cf[nx][ny] > 0
-                                and board._bldg_type[nx][ny] > 0):
-                            bldg_mod = building_type_psr_modifier(
-                                board._bldg_type[nx][ny])
-                            bldg_mod += building_distance_psr_modifier(hm + 1)
-                            bldg_tn = piloting + bldg_mod
-                            new_psr *= _PSR_PROBS.get(bldg_tn, 0.0)
+                        # No building PSR: with climb mode ON every building
+                        # step ends on the roof, and Java rolls
+                        # rollMovementInBuilding only for steps that end
+                        # INSIDE a building (Entity.checkMovementInBuilding
+                        # returns 4 for a roof step; SharedUtility.doPSRCheck
+                        # needs bit 2).
                         new_path = path + ((nx, ny),)
                         seq += 1
                         heapq.heappush(heap, (
