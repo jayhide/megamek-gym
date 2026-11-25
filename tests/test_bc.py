@@ -235,6 +235,16 @@ class TestDataset:
         with pytest.raises(FileNotFoundError):
             bc.load_datasets([str(tmp_path / "nope_*.npz")])
 
+    def test_pre_decision_time_datasets_refused(self, tmp_path, monkeypatch):
+        """Datasets written before f6983d3 (schema 1) observed the enemy before its
+        move in moves-second rounds; train_bc must not mix them in."""
+        monkeypatch.setattr(bc, "SCHEMA_VERSION", 1)
+        path = _synthetic(tmp_path, "old", 1, 1, 3)
+        monkeypatch.undo()
+        assert bc.SCHEMA_VERSION == 2
+        with pytest.raises(ValueError, match="f6983d3"):
+            bc.load_obs_dataset(path)
+
     def test_incompatible_datasets_rejected(self, tmp_path):
         _synthetic(tmp_path, "a", 1, 1, 3)
         _synthetic(tmp_path, "b", 1, 1, 3, obs_size=21)

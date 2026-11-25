@@ -22,9 +22,15 @@ Two things are deliberately not compared with Java's value here:
   accepted only when it is exactly that: the sim value is the displacement and
   Java's is the ``hexes_moved`` of the move Java made; such decisions are
   counted in ``path_longer``.
-* Java's per-move ``has_los``: line of sight itself is ``test_val_los``'s
-  subject.  What is checked is that the sim's per-move ``has_los`` is its LOS
-  table read against the enemy hex Java shows at that decision.
+* Java's per-move ``has_los`` where it is true, the sim's ``LosTable`` false
+  and the line is divided (bearing an odd multiple of 30 degrees, the hex line
+  runs between two hexes): Woodland (8,7) / (14,7) and (2,15) / (4,12) are
+  the two pairs seen (BACKLOG "LOS pair Woodland (8,7) → (14,7)").  Which
+  pairs a trace reaches depends on its initiative rolls (the collectors run
+  unseeded), so the exception is the class, not a list; every accepted pair
+  is recorded in ``known_los_pairs``.  Every other per-move ``has_los`` must
+  equal Java's, and the sim's is also checked to be its LOS table read
+  against the enemy hex Java shows.
 """
 
 from __future__ import annotations
@@ -32,6 +38,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from megamek_gym.sim.game import Game
+
+# The two pairs seen so far of the accepted class (module docstring)
+SEEN_LOS_PAIRS = {("Map Set 6/16x17 Woodland", frozenset({(8, 7), (14, 7)})),
+                  ("Map Set 6/16x17 Woodland", frozenset({(2, 15), (4, 12)}))}
+
+
+def _divided(x1: int, y1: int, x2: int, y2: int) -> bool:
+    from megamek_gym.sim.los import _degree
+    return _degree(x1, y1, x2, y2) % 60 == 30
 
 UNIT_FIELDS = ("x", "y", "facing", "prone", "heat", "mp_walk", "mp_run", "mp_jump",
                "mp_used", "delta_distance", "destroyed")
@@ -44,13 +59,17 @@ class DecisionResult:
     second_enemy_moved: int = 0     # ... in which the enemy had left its hex of the round before
     moves_compared: int = 0
     los_compared: int = 0
+    java_los_compared: int = 0      # per-move has_los compared with Java's
+    known_los_pairs: set = field(default_factory=set)   # accepted divided-line pairs (board, {dest, enemy})
     path_longer: int = 0            # enemy moves whose path is longer than the displacement
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         return (f"{self.decisions} decisions, {self.second} as second mover "
                 f"({self.second_enemy_moved} with the enemy moved), "
-                f"{self.moves_compared} legal moves, {self.los_compared} per-hex LOS values, "
+                f"{self.moves_compared} legal moves, {self.los_compared} per-hex LOS values "
+                f"({self.java_los_compared} against Java's, {len(self.known_los_pairs)} divided-line pairs "
+                f"accepted), "
                 f"{self.path_longer} enemy paths longer than the displacement, "
                 f"{len(self.errors)} errors")
 
@@ -87,11 +106,14 @@ def java_rounds(trace) -> dict[int, list]:
     return rounds
 
 
-def replay_decisions(trace, board, rl_owner: int | None = None) -> DecisionResult:
+def replay_decisions(trace, board, rl_owner: int | None = None,
+                     board_name: str | None = None) -> DecisionResult:
     """Replay ``trace`` through the sim's round loop with ``rl_owner`` as the RL
     side (default: the unit on the config's RL start hex) and compare every
     decision-time observation with Java's."""
     res = DecisionResult()
+    if board_name is None:
+        board_name = getattr(getattr(trace, "config", None), "board", None)
     rounds = java_rounds(trace)
     first_obs = rounds[min(rounds)][0][1]
     if rl_owner is None:
@@ -194,6 +216,21 @@ def replay_decisions(trace, board, rl_owner: int | None = None) -> DecisionResul
         if bad:
             res.errors.append(f"{where}: per-move has_los is not LOS to Java's enemy hex "
                               f"({je['x']},{je['y']}) at {bad[:6]} ({len(bad)} hexes)")
+        j_los = {(m["dest_x"], m["dest_y"]): m["has_los"] for m in java_moves if "has_los" in m}
+        los_diff = []
+        for h, jv in j_los.items():
+            if h not in s_los:
+                continue
+            res.java_los_compared += 1
+            if bool(jv) == bool(s_los[h]):
+                continue
+            if jv and _divided(h[0], h[1], je["x"], je["y"]):
+                res.known_los_pairs.add((board_name, frozenset({h, (je["x"], je["y"])})))
+                continue
+            los_diff.append((h, s_los[h], jv))
+        if los_diff:
+            res.errors.append(f"{where}: per-move has_los (dest, sim, java) differs from Java's with "
+                              f"the enemy at ({je['x']},{je['y']}): {los_diff[:6]} ({len(los_diff)} hexes)")
 
         idx = _pick(sim_moves, jmove)
         if idx is None:

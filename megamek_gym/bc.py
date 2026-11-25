@@ -31,7 +31,10 @@ import torch.nn.functional as F
 from megamek_gym.oracle import derive_seed, obs_row, state_features
 from megamek_gym.sim.env import EncodedState, MegaMekSimEnv
 
-SCHEMA_VERSION = 1
+# 2: observations built on the RL unit's own movement turn (f6983d3: in rounds it
+# moves second the enemy has already moved); version-1 datasets observed the
+# enemy's pre-move state and are refused.
+SCHEMA_VERSION = 2
 OBS_SUFFIX = "_obs.npz"
 SOURCE_CODES = {"agent": 0, "topk": 1, "facing_alt": 2, "random": 3}
 OUTCOME_CODES = {"WIN": 1, "LOSS": -1, "DRAW": 0}
@@ -338,7 +341,10 @@ def load_obs_dataset(path) -> BCDataset:
     with np.load(path, allow_pickle=False) as z:
         meta = json.loads(str(z["meta"]))
         if meta.get("schema_version") != SCHEMA_VERSION:
-            raise ValueError(f"{path}: schema_version {meta.get('schema_version')} != {SCHEMA_VERSION}")
+            hint = (" (made before f6983d3: observations from before the enemy's move in "
+                    "moves-second rounds; regenerate with oracle_replay.py)"
+                    if meta.get("schema_version") == 1 else "")
+            raise ValueError(f"{path}: schema_version {meta.get('schema_version')} != {SCHEMA_VERSION}{hint}")
         meta["path"] = str(path)
         kw = {key: z[key] for key in _ROW_KEYS if key in z.files}
     kw.setdefault("mode_mask", None)

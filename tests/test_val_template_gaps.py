@@ -91,7 +91,8 @@ class TestWaterCooling:
                                 / "Map Set 6" / "16x17 BattleForce 2.board")
         game = Game(rl_unit_name=LCT, opponent_unit_names=LCT, board=board,
                     rl_start=(2, 6), opp_starts=(2, 5))
-        game.reset()
+        game.reset(seed=2)            # the RL side moves first: the opponent is still in (2,5)
+        assert game.rl_moves_first and (game.opp_unit.x, game.opp_unit.y) == (2, 5)
         game.rl_unit.heat = 19
         game.opp_unit.heat = 19
         game._resolve_heat()

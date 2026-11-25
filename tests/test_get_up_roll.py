@@ -14,10 +14,17 @@ from megamek_gym.sim.unit import Location
 TBT = "Trebuchet TBT-5S"
 
 
+# A reset seed whose round-1 initiative the RL side loses (it moves first), so the
+# opponent is still on its deployment hex and has not moved (f6983d3: an opponent
+# that wins initiative moves before the first observation).
+RL_FIRST_SEED = 2
+
+
 def _game(unit=TBT):
     game = Game(rl_unit_name=unit, opponent_unit_names=unit,
                 rl_start=(14, 1), opp_starts=(1, 15))
-    game.reset()
+    game.reset(seed=RL_FIRST_SEED)
+    assert game.rl_moves_first
     game.rl_unit.prone = True
     return game
 

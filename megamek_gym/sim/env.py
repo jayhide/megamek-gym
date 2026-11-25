@@ -580,15 +580,24 @@ class MegaMekSimEnv(gymnasium.Env):
                       if e["round"] == played_round), None)
         if entry is None or not entry.get("opp_movements"):
             return -1, 0
-        opp = self._game.opp_unit
-        if opp.destroyed or not opp.deployed or opp.x < 0 or opp.y < 0:
-            return -1, 0
-        move = entry["opp_movements"][0]
-        if move is None:
-            # The enemy had no movement turn (shut down): it stayed where the
-            # round's post-movement snapshot has it.
-            x, y = self._game.prev_round_enemy_x[0], self._game.prev_round_enemy_y[0]
+        # Everything from the round-log entry of the played round: the unit's
+        # current state may already belong to the next round (an opening move
+        # that kills it does not invalidate where it stood at this firing phase).
+        post = (entry.get("phase_snapshots") or {}).get("post_movement")
+        if post is not None and len(post) > 1:
+            o = post[1]
+            if o.get("destroyed") or not o.get("deployed", True):
+                return -1, 0
+            x, y = o["x"], o["y"]
         else:
+            # The game ended during movement (no firing phase in the log): the
+            # enemy's move record, if it moved and survived its own move.
+            move = entry["opp_movements"][0]
+            if move is None:
+                return -1, 0
+            end = (entry.get("unit_states") or [None, None])[1]
+            if end is not None and end.get("destroyed"):
+                return -1, 0
             x, y = move["to_pos"]
         if x < 0 or y < 0:
             return -1, 0

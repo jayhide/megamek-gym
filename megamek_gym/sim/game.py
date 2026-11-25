@@ -111,9 +111,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self._opp_moved: bool = False
         self._pending_opp_move_infos: list[dict | None] = []
 
-        # Deployment hexes of the current game, RL unit first.  After reset()
-        # an opponent that moves first in round 1 is no longer on its hex.
+        # Deployment hexes and facings of the current game, RL unit first.
+        # After reset() an opponent that moves first in round 1 is no longer
+        # on its hex nor facing its deployment facing.
         self.deploy_hexes: list[tuple[int, int]] = []
+        self.deploy_facings: list[int] = []
 
     @property
     def opp_unit(self) -> Unit:
@@ -178,6 +180,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         rl_facing = round(self.board.hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
         self.deploy_hexes = [(rl_pos[0], rl_pos[1])]
+        self.deploy_facings = [rl_facing]
 
         # Deploy each opponent facing the RL unit
         for i, opp in enumerate(self.opp_units):
@@ -185,6 +188,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             opp_facing = round(self.board.hex_bearing(*opp_pos, *rl_pos) / 60) % 6
             opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
             self.deploy_hexes.append((opp_pos[0], opp_pos[1]))
+            self.deploy_facings.append(opp_facing)
 
         self.round = 1
         self.terminated = False

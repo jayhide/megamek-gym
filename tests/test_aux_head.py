@@ -109,7 +109,9 @@ class TestEnvTarget:
                 entry = next(e for e in env._game.round_log[-2:] if e["round"] == played)
                 opp_moved = bool(entry.get("opp_movements"))
                 opp = env._game.opp_unit
-                expect_valid = first and opp_moved and not opp.destroyed
+                post = (entry.get("phase_snapshots") or {}).get("post_movement")
+                alive = (not post[1]["destroyed"]) if post else not opp.destroyed
+                expect_valid = first and opp_moved and alive
                 assert bool(info["aux_valid"]) == expect_valid, (s, entry["round"])
                 if not expect_valid:
                     assert info["aux_target"] == -1
@@ -134,6 +136,28 @@ class TestEnvTarget:
                         "target outside the reach mask without a fall"
         assert n_first >= 15 and n_second >= 15 and n_moved_again >= 5
         assert n_inside >= 0.9 * n_first
+
+    def test_target_comes_from_the_round_log_not_the_current_unit(self, env):
+        """An opening move of the next round that kills the enemy (a fall) must
+        not invalidate where it stood at this round's firing phase."""
+        W = env.board_width
+        for s in range(300, 340):
+            env.reset(seed=s)
+            if env._game.rl_moves_first:
+                break
+        else:
+            pytest.skip("no seed with the RL unit first")
+        played = env._game.round
+        _, _, term, trunc, info = env.step(np.array([np.flatnonzero(env.action_masks()["dest_mask"])[0], 0]))
+        assert not (term or trunc) and info["aux_valid"] == 1
+        target = info["aux_target"]
+        opp = env._game.opp_unit
+        opp.destroyed = True                     # as if it died in its next opening move
+        opp.x, opp.y = (opp.x + 1) % W, opp.y    # and is no longer on that hex
+        assert env._enemy_firing_hex(True, played) == (target, 1)
+        entry = next(e for e in env._game.round_log if e["round"] == played)
+        entry["phase_snapshots"]["post_movement"][1]["destroyed"] = True
+        assert env._enemy_firing_hex(True, played) == (-1, 0)
 
 
 class TestTrainerOverlay:

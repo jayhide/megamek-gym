@@ -60,7 +60,10 @@ def validate_initial_facing(
     )
     game.reset()
 
-    # Compare against deployment-time facings (pre-movement)
+    # Compare against deployment-time facings (pre-movement).  The sim's
+    # opponent may already have moved in round 1 (it moves before the RL
+    # unit's first observation when it loses initiative), so the sim side is
+    # the recorded deployment facing, not the unit's current one.
     for u in deployment:
         owner = u.get("owner")
         java_facing = u.get("facing")
@@ -68,10 +71,10 @@ def validate_initial_facing(
             continue
 
         if owner == rl_owner_id:
-            sim_facing = game.rl_unit.facing
+            sim_facing = game.deploy_facings[0]
             label = "rl_unit"
         else:
-            sim_facing = game.opp_unit.facing
+            sim_facing = game.deploy_facings[1]
             label = "opp_unit"
 
         if sim_facing != java_facing:
