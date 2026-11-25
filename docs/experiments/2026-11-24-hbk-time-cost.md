@@ -1,6 +1,6 @@
 # Hunchback Downtown with a time cost: does the policy learn to go round?
 
-Date: 2026-11-24 · Status: running on the box since 2026-11-25 10:47 UTC (in-progress)
+Date: 2026-11-24 · Status: concluded (2026-11-25) — **confirmed on sim `367da2a` (records of that sim, not BASELINES cells): every `time_cost` value (0.2 / 0.3 / 0.5) learned the go-round on both seeds, draws 32 → 1 %, wins 52 → 74 %, above the scripted override**
 Git: megamek-gym — this entry's commit (configs, queue file); megamek unchanged
 
 BACKLOG row "Hunchback Downtown with a time cost", follow-up 1 of
@@ -197,6 +197,105 @@ Launched 2026-11-25 10:47 UTC on the box: queue dir `runs/queue__20261125_104712
 
 ## Results
 
+Queue finished 2026-11-25 20:28 UTC; all eight runs and their sixteen evals succeeded (2.0–3.2 h
+per run). **These are records of the sim at `367da2a`, not BASELINES cells**: master has since
+changed fire-plan selection (`054ebdd`), weapon fire to simultaneous, six damage-resolution rules,
+edge-line LOS, critical transfer (`9681c36`) and the observation order (`f6983d3`); leg-loss rules
+and opponent start zones are in progress.
+
+### Scoreboard evals (2 × 1000 deterministic episodes per checkpoint)
+
+| Run (`cnn-hbk-downtown-…`) | `time_cost` | Seed | W / L / D % | Rounds | Per-value verdict |
+|---|---|---|---|---|---|
+| `tc00__9401__20261125_165340` | 0 | 9401 | 50.4 / 17.2 / 32.4 | 20.7 | control |
+| `tc00__9402__20261125_182658` | 0 | 9402 | 54.1 / 14.5 / 31.4 | 20.7 | control |
+| `tc02__9401__20261125_164949` | 0.2 | 9401 | 76.4 / 22.6 / 1.0 | 7.1 | **learned the go-round** |
+| `tc02__9402__20261125_170347` | 0.2 | 9402 | 75.1 / 24.4 / 0.6 | 7.1 | (both seeds) |
+| `tc03__9401__20261125_150700` | 0.3 | 9401 | 72.7 / 26.2 / 1.1 | 6.5 | **learned the go-round** |
+| `tc03__9402__20261125_165737` | 0.3 | 9402 | 75.7 / 23.5 / 0.8 | 6.7 | (both seeds) |
+| `tc05__9401__20261125_162411` | 0.5 | 9401 | 71.7 / 27.2 / 1.1 | 6.3 | **learned the go-round** |
+| `tc05__9402__20261125_165743` | 0.5 | 9402 | 73.7 / 25.2 / 1.1 | 6.3 | (both seeds) |
+
+Against the predictions:
+
+- Controls: the standoff reproduces on both seeds on the current sim (31–32 % draws; predicted
+  30–42). Wins 50–54 are above the predicted 38–46. Not "a seed".
+- `tc03`: draws ≤ 10 ✓ (1 %). Wins 73–76 against a predicted 52–58: **too low by ~18 points.**
+  Rounds 6.6 against a predicted 12–14.
+- `tc02`: predicted "part of the standoff goes; the seeds may disagree" (42–50, 20–32 % draws).
+  Wrong: the standoff is gone on both seeds and it has the highest wins (75.8).
+- `tc05`: draws ≤ 5 ✓; "wins below `tc03`" holds only as 72.7 against 74.2, inside the seed spread;
+  the predicted reckless regime (48–54) did not appear.
+- Dose: 75.8 / 74.2 / 72.7 for 0.2 / 0.3 / 0.5 — flat to slightly falling. Games last 6–7 rounds
+  at every value, a third of the controls' 21.
+
+### Against the scripted floors (re-measured on the deployed commit)
+
+`tools/analysis/engage_value.py` from a clean worktree at `56d3c70`, env seeds 1000+, as
+pre-registered. Floors from the old specialist on this sim: whole cell `hybrid` 60.2, specialist
+42.8, `walk` 53.2 (old sim: 60.6 / 43.4 / 50.1); six starts `walk:2` 55.4 / decided 56.0, `hybrid`
+54.4 / 55.4, specialist 11.6; `hybrid` − `policy` +17.4 ± 1.4; other 13 starts 59.2.
+
+| Checkpoint | Whole cell W % | Six starts W % / decided % | Own `hybrid` − `policy` | Other 13 starts W % | Standoff games of 1,200; street distance at it → nearest |
+|---|---|---|---|---|---|
+| `tc00` 9401 | 49.7 | 12.3 / 74.0 | +10.5 ± 1.5 | 68.8 | 1,027; 23.0 → 18.7 |
+| `tc00` 9402 | 53.1 | 13.6 / 83.6 | +13.9 ± 1.1 | 73.6 | 1,010; 22.1 → 18.7 |
+| `tc02` 9401 | 78.1 | 74.9 / 75.3 | −1.5 ± 0.5 | 76.0 | 205; 8.8 → 1.7 |
+| `tc02` 9402 | 76.4 | 73.9 / 74.1 | −1.3 ± 0.4 | 74.2 | 207; 9.0 → 1.6 |
+| `tc03` 9401 | 75.2 | 73.4 / 74.0 | −0.6 ± 0.4 | 73.9 | 233; 7.1 → 1.3 |
+| `tc03` 9402 | 77.3 | 76.5 / 77.1 | −0.5 ± 0.4 | 76.2 | 217; 8.2 → 1.7 |
+| `tc05` 9401 | 72.4 | 71.3 / 72.4 | +0.1 ± 0.4 | 71.7 | 192; 8.2 → 1.5 |
+| `tc05` 9402 | 75.7 | 75.8 / 76.3 | −1.0 ± 0.4 | 74.8 | 248; 6.6 → 1.3 |
+
+- **Whole cell: every time-cost checkpoint beats the override** (72–78 against the ≥ 65 line; the
+  override on the old specialist is 60.2). The learned walk comes with a better fight than the
+  script's.
+- **Six cul-de-sac starts**: 71–77 % wins against the 55.4 floor, decided-game share 72–77 against
+  the ≥ 62 line.
+- **Nothing left for the override**: its paired gain is ≤ +0.1 on every time-cost checkpoint
+  (bar ≤ +3) and slightly negative on five of six. On the controls it is still worth +10 to +14.
+- **Other 13 starts**: 72–76 against the two controls' 68.8 / 73.6. The go-round was not bought
+  with worse play elsewhere (the "lower by > 5" reading does not fire).
+- **Pre-registered null reading**: no time-cost checkpoint is a null, so it applies only to the
+  controls, where it reads as before: a thousand standoff games in 1,200, nearest approach 18.7
+  street hexes (≥ 15: it never tries). With a time cost a standoff forms in a sixth of the games,
+  at 7–9 hexes, and is walked down to 1–2.
+
 ## Conclusion
 
+**Confirmed on sim `367da2a`: `tc03` learned the go-round on both seeds, and so did 0.2 and 0.5.**
+The Downtown standoff of the Hunchback specialist is a reward optimum, not an exploration or
+credit-assignment failure: a per-round cost of 0.2 is enough for PPO to find the walk from
+scratch, the draws go from 32 % to 1 %, and wins rise 22 points over the same-sim controls
+(74 against 52). The policy that learns it out-fights the scripted override by 15 points, so the
+entry's fear that the fight was only worth 55 : 45 was a property of the script.
+
+Where the predictions were wrong: the win level (by ~18 points), the game length (6–7 rounds, not
+12–14), `tc02` being a partial, and `tc05` being reckless. The break-even window computed from
+the old specialist's games (0.22–0.32) described that policy's fight, not the one a time-cost
+policy learns.
+
+What is not shown: that a time cost is safe as a default (no open-board cell was run), and
+whether 0.1 would do.
+
+**Expected to survive the later sim changes?**
+
+| Conclusion | Expectation |
+|---|---|
+| The standoff is a reward optimum; a per-round cost removes it | Yes. It is a statement about the reward and PPO, and none of the rule fixes touches either. The exception is the opponent start zones in progress: if the cul-de-sac starts are removed or Princess no longer parks, the standoff this prices largely disappears and the effect shrinks with it |
+| The size: +22 wins, 74 % | No, not as a number. A Hunchback mirror at close range is where fire-plan selection, simultaneous fire, crit transfer and the leg-loss rule (17 + 24 of 200 mirror games on the old count) act most. The sign should hold |
+| 0.2 ≥ 0.3 ≥ 0.5 | Weak: differences are inside the seed spread |
+| The trained policy beats the scripted override | Likely, re-measure with the floors |
+
+Caveats as in the amendment (leg-loss game end, piloting-roll target numbers, no pilot damage).
+
 ## Next steps
+
+Proposed BACKLOG rows, all for the corrected sim:
+
+1. Eval-only replay of the eight checkpoints and the floors on the commit deployed next
+   (`engage_value.py`, clean worktree): does the go-round, and the margin over the override, hold.
+2. `time_cost` as a recipe value: 0.2 on an open-board Hunchback cell and on one fast unit (does
+   it cost wins where there is no standoff?), plus 0.1 on Downtown for the lower end. Only after
+   the start-zone decision, which may remove the standoff another way.
+3. UrbanMech Downtown with `time_cost 0.2`, after its sizing row.
