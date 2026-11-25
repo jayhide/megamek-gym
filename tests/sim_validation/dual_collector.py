@@ -74,7 +74,15 @@ class WaypointController:
     def select_move(self, legal_moves: list[dict], walk_mp: int) -> int:
         """Pick the legal move index closest to the current waypoint target.
 
-        If prefer_run is True, prefer run-speed moves (mp_used > walk_mp).
+        The movement mode restricts which moves are eligible:
+
+        - walk (default): only walk-speed ground moves (``mp_used <= walk_mp``,
+          not a jump).  Standing still is a walk move, so one always exists.
+        - ``prefer_run``: run-speed ground moves (``mp_used > walk_mp``).
+        - ``prefer_jump``: jump moves.
+
+        If no move of the mode's speed class is legal (e.g. a run patrol
+        that cannot run this turn), the closest move of any class is used.
         Advances to the next waypoint when within 1 hex.
         """
         if not legal_moves:
@@ -95,7 +103,7 @@ class WaypointController:
             elif self.prefer_run:
                 is_preferred = is_run
             else:
-                is_preferred = True
+                is_preferred = not is_run and not is_jump
 
             # Prefer moves of the right speed class, then closest to target
             if is_preferred and not best_is_preferred:
@@ -195,11 +203,11 @@ hold_and_face_enemy = make_hold_action()
 
 
 def _find_walk_mp(obs: dict, entity_id: int) -> int:
-    """Extract walk_mp for the given entity from the observation."""
+    """Extract the entity's current walk MP (``mp_walk``) from the observation."""
     for unit in obs.get("units", []):
         if unit.get("id") == entity_id:
-            return unit.get("walk_mp", 5)
-    return 5  # fallback
+            return unit["mp_walk"]
+    raise KeyError(f"entity {entity_id} not in observation units")
 
 
 def _find_entity_owner(obs: dict, entity_id: int) -> int:
@@ -306,7 +314,8 @@ def collect_dual_game_trace(
         megamek_dir: Path to MegaMek checkout.
         port: TCP port for the Java bridge.
         max_rounds: Max game rounds before truncation.
-        movement_mode: "walk", "run", or "jump" — controls waypoint controller preference.
+        movement_mode: "walk" (walk-speed ground moves only), "run" or "jump"
+            (run / jump moves when one is legal) — see WaypointController.select_move.
         rl_unit: RL player's mech.
         opponent_unit: Opponent mech.
         board: Board name.

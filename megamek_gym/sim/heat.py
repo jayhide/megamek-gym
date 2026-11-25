@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def apply_heat(unit: Unit, heat_generated: int) -> None:
-    """Add heat from weapons fire and movement."""
+    """Add heat from weapons fire, movement, stand-up attempts and engine damage."""
     # Movement heat: walking = +1, running = +2, sprinting = +3 (TW p.153 / TacOps)
     # Jump heat: max(3, distance_jumped) — Java Engine.getJumpHeat(movedMP)
     if unit.movement_type == "jump":
@@ -29,8 +29,13 @@ def apply_heat(unit: Unit, heat_generated: int) -> None:
     # round at 3 = 19 + 1 walk + 1 stand-up - 18).
     heat_generated += unit.standup_attempts
 
-    # Engine damage: +5 heat per damaged engine slot (fusion only)
-    heat_generated += 5 * unit.engine_hits
+    # Engine damage: +5 heat per damaged engine slot (fusion only), but only
+    # while the engine is running: Java Mek.getEngineCritHeat() returns 0 for a
+    # shut-down mek.  unit.shutdown here is the state the unit entered the round
+    # in (HeatResolver adds the engine heat before its startup / shutdown rolls,
+    # as check_overheat / attempt_startup run after this).
+    if not unit.shutdown:
+        heat_generated += 5 * unit.engine_hits
 
     unit.heat += heat_generated
 

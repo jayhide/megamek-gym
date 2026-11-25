@@ -55,6 +55,15 @@ class TestEngineHeat:
         apply_heat(u, 3)  # 3 weapon heat + 5 engine = 8
         assert u.heat == 8
 
+    def test_no_engine_heat_while_shut_down(self):
+        """Java Mek.getEngineCritHeat(): 0 for a shut-down mek (engine off)."""
+        u = _make_unit()
+        u.engine_hits = 2
+        u.shutdown = True
+        u.heat = 20
+        apply_heat(u, 0)
+        assert u.heat == 20
+
     def test_engine_heat_stacks_with_running(self):
         u = _make_unit()
         u.engine_hits = 1

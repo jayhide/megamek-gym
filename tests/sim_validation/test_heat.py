@@ -189,8 +189,11 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
 
     For each round transition where a firing_report is present, computes:
         expected = max(0, prev_heat + weapon_heat + movement_heat
-                       + 5*engine_hits - effective_sinks)
-    and compares with the observed post-dissipation heat. ``effective_sinks``
+                       + engine_heat - effective_sinks)
+    and compares with the observed post-dissipation heat. ``engine_heat`` is 5
+    per engine hit while the engine is running: ``Mek.getEngineCritHeat()``
+    returns 0 for a shut-down mek, so a unit that entered the round shut down
+    builds no engine heat that round. ``effective_sinks``
     is a capacity: (``heat_sinks`` - destroyed) x ``sink_capacity`` (2 for a
     unit with double heat sinks; pass the template's ``heat_sink_capacity``).
 
@@ -213,6 +216,7 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
     result = HeatGenerationResult()
     prev_heat: int | None = None
     prev_round: int | None = None
+    prev_shutdown = False   # shut down at our previous observation (= entering the round)
 
     # "getting up" rolls of our entity since its last validated round: 1 heat
     # each (Java MovePathHandler: heatBuildup += 1 per get-up attempt). Counted
@@ -226,6 +230,7 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
         if obs.get("terminated") or obs.get("truncated"):
             prev_heat = None
             prev_round = None
+            prev_shutdown = False
             standups = 0
             continue
 
@@ -273,6 +278,7 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                 if prev_round is None or curr_round > prev_round:
                     standups = 0
                 prev_round = curr_round
+                prev_shutdown = bool(unit.get("shutdown", False))
                 continue
 
             weapon_heat = _get_weapon_heat(firing_report)
@@ -285,6 +291,7 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                 if prev_round is None or curr_round > prev_round:
                     standups = 0
                 prev_round = curr_round
+                prev_shutdown = bool(unit.get("shutdown", False))
                 continue
 
             move_heat = _movement_heat(firing_report, "rl_entity") + standups
@@ -295,7 +302,7 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                                if crit else 0)
             effective_sinks = max(0, heat_sinks - sinks_destroyed) * sink_capacity
 
-            engine_heat = 5 * engine_hits
+            engine_heat = 0 if prev_shutdown else 5 * engine_hits
             expected = max(0, prev_heat + weapon_heat + move_heat
                           + engine_heat - effective_sinks)
 
@@ -321,6 +328,7 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
         if prev_round is None or curr_round > prev_round:
             standups = 0
         prev_round = curr_round
+        prev_shutdown = bool(unit.get("shutdown", False))
 
     return result
 
