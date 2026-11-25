@@ -1,0 +1,38 @@
+# Preta baselines on the corrected sim (docs/experiments/2026-11-24-preta-double-heat-sinks.md).
+# PREPARED, NOT DISPATCHED: the director decides whether and when this goes to the box.
+# Needs the sim fix deployed first (commit ac6731a or later: `git push box master`, restart the
+# queue container).
+#
+# Until 2026-11-24 the sim gave the Preta 11 heat capacity instead of 22 (double heat sinks) and
+# never spent autocannon ammo. Every Preta checkpoint was trained with one PPC per round, and
+# every Preta-vs-Hunchback one against an AC/20 that never ran dry. This queue retrains the
+# reference cells under both fixes and the current defaults (cover_requires_los: true):
+#   - the five Preta mirror cells of BASELINES.md (seed 9401), and
+#   - the reach-on reference arm of Preta vs Hunchback on Woodland (seeds 9501-9503).
+# 8 runs = one fill of the box's 8 lanes. Longest first (Grasslands 32x17).
+# Evals: 2 x 1000 deterministic episodes each.
+runs:
+- name: dhs-preta-grass
+  config: configs/preta_dhs/preta_grass.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta mirror Grasslands 32x17 N/S, double heat sinks + finite ammo, cover_requires_los on"}
+- name: dhs-preta-woodland
+  config: configs/preta_dhs/preta_woodland.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta mirror Woodland, double heat sinks + finite ammo, cover_requires_los on"}
+- name: dhs-preta-bf2
+  config: configs/preta_dhs/preta_bf2.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta mirror BattleForce 2, double heat sinks + finite ammo, cover_requires_los on"}
+- name: dhs-preta-desert
+  config: configs/preta_dhs/preta_desert.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta mirror Desert Mtn 2, double heat sinks + finite ammo, cover_requires_los on"}
+- name: dhs-preta-downtown
+  config: configs/preta_dhs/preta_downtown.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta mirror Downtown, double heat sinks + finite ammo, cover_requires_los on"}
+- name: dhs-hb-reach-s1
+  config: configs/preta_dhs/hb_reach_s1.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach on, double heat sinks + finite ammo"}
+- name: dhs-hb-reach-s2
+  config: configs/preta_dhs/hb_reach_s2.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach on, double heat sinks + finite ammo"}
+- name: dhs-hb-reach-s3
+  config: configs/preta_dhs/hb_reach_s3.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach on, double heat sinks + finite ammo"}

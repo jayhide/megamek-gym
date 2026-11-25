@@ -1,0 +1,30 @@
+# Preta vs Hunchback opponent-information arms on the corrected sim
+# (docs/experiments/2026-11-24-preta-double-heat-sinks.md). PREPARED, NOT DISPATCHED, and only
+# worth running after configs/queue_preta_dhs.yaml: see the entry's decision rule (it is an
+# experiment only if the retrained reach arm leaves headroom for the reply information).
+#
+# Same recipe as the reach arm of queue_preta_dhs.yaml plus, per arm:
+#   - reachreply: reach + the Princess-reply oracle planes (the ceiling), seeds 9501-9503;
+#   - pred: reach + predicted-reply planes from the frozen aux-head predictor
+#     runs/cnn-preta-hb-auxc05__9503__20261110_182605 (trained on the old sim; it predicts the
+#     Hunchback's move, and `charts/pred_reply_acc` reports its accuracy on the new states).
+# Longest (oracle) runs first. Evals: 2 x 1000 deterministic episodes each.
+runs:
+- name: dhs-hb-reachreply-s1
+  config: configs/preta_dhs/hb_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo"}
+- name: dhs-hb-reachreply-s2
+  config: configs/preta_dhs/hb_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo"}
+- name: dhs-hb-reachreply-s3
+  config: configs/preta_dhs/hb_reachreply_s3.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo"}
+- name: dhs-hb-pred-s1
+  config: configs/preta_dhs/hb_pred_s1.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo"}
+- name: dhs-hb-pred-s2
+  config: configs/preta_dhs/hb_pred_s2.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo"}
+- name: dhs-hb-pred-s3
+  config: configs/preta_dhs/hb_pred_s3.yaml
+  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo"}
