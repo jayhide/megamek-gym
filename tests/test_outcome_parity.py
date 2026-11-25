@@ -1,0 +1,222 @@
+"""tools/validation/outcome_parity.py: the scripted policy, the ending taxonomy,
+the sim runner and its switches, the comparison and its flags, the CLI (sim
+side), and one live Java game per arm (integration)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
+import outcome_parity as op  # noqa: E402
+
+CELL = dict(arm="princess", rl_unit="Trebuchet TBT-5S", opp_unit="Trebuchet TBT-5S",
+            board=op.DEFAULT_BOARD, rl_start=[8, 1], opp_start=[8, 16], max_rounds=40)
+
+
+def _moves(specs):
+    return [dict(dest_x=x, dest_y=y, facing=f, mp_used=mp, **extra) for x, y, f, mp, extra in specs]
+
+
+class TestPolicy:
+    def test_holds_range_and_faces_enemy(self):
+        me, enemy = dict(x=5, y=1, facing=3, prone=False), dict(x=5, y=10)
+        moves = _moves([(5, 1, 3, 0, {}), (5, 3, 3, 2, {}), (5, 6, 0, 5, {}), (5, 6, 3, 5, {}),
+                        (5, 6, 3, 5, {"jumping": True}), (5, 9, 3, 8, {})])
+        st = op.PolicyState(0, standoff=4, epsilon=0.0)
+        assert op.policy_move(me, enemy, moves, st) == 3       # range 4, facing south, on foot
+        st = op.PolicyState(0, standoff=1, epsilon=0.0)
+        assert op.policy_move(me, enemy, moves, st) == 5
+
+    def test_same_move_whatever_the_enumeration_order(self):
+        me, enemy = dict(x=5, y=1, facing=3, prone=False), dict(x=9, y=9)
+        base = _moves([(x, y, f, x + y + f, {}) for x in range(3, 8) for y in range(1, 6)
+                       for f in range(6)])
+        shuffled = list(reversed(base)) + [dict(base[7], is_jump=True, mp_used=9)]
+        for seed in range(20):
+            a = op.policy_move(me, enemy, base, op.PolicyState(seed))
+            b = op.policy_move(me, enemy, shuffled, op.PolicyState(seed))
+            pick = lambda mv, i: (mv[i]["dest_x"], mv[i]["dest_y"], mv[i]["facing"], mv[i]["mp_used"])
+            assert pick(base, a) == pick(shuffled, b)
+
+    def test_epsilon_goes_to_a_random_reachable_hex(self):
+        me, enemy = dict(x=5, y=1, facing=3, prone=False), dict(x=5, y=10)
+        moves = _moves([(5, y, 3, y, {}) for y in range(1, 9)])
+        st = op.PolicyState(3, standoff=1, epsilon=1.0)
+        picks = {op.policy_move(me, enemy, moves, st) for _ in range(60)}
+        assert len(picks) > 4
+
+    def test_prone_unit_spends_mp_and_prefers_standing(self):
+        me, enemy = dict(x=5, y=1, facing=3, prone=True), dict(x=5, y=2)
+        moves = _moves([(5, 1, 3, 0, {"prone": True}), (5, 1, 3, 1, {"prone": True}),
+                        (5, 1, 3, 2, {"prone": False})])
+        assert op.policy_move(me, enemy, moves, op.PolicyState(0, standoff=1, epsilon=0.0)) == 2
+        sim_like = _moves([(5, 1, 3, 0, {}), (5, 1, 3, 2, {})])
+        assert op.policy_move(me, enemy, sim_like, op.PolicyState(0, standoff=1, epsilon=0.0)) == 1
+
+
+def _unit(**over):
+    armor = [dict(location=loc, armor=5, armor_max=5, internal=5, internal_max=5)
+             for loc in ("HD", "CT", "RT", "LT", "RA", "LA", "RL", "LL")]
+    for loc, val in over.pop("internal", {}).items():
+        next(a for a in armor if a["location"] == loc)["internal"] = val
+    u = dict(x=1, y=1, facing=0, heat=0, prone=False, destroyed=False, armor=armor,
+             weapons=[], ammo=[], crit_state={})
+    u.update(over)
+    return u
+
+
+class TestEndCause:
+    def test_java_classes(self):
+        n = op.norm_java
+        assert op.end_cause(n(_unit()), "java") == "alive"
+        assert op.end_cause(n(_unit(retreated=True, removal_condition=0x100)), "java") == "retreat"
+        assert op.end_cause(n(_unit(destroyed=True, internal={"CT": -2}, removal_condition=0x200,
+                                    crew_ejected=True)), "java") == "ct"
+        assert op.end_cause(n(_unit(destroyed=True, ejected=True, removal_condition=0x210)),
+                            "java") == "ammo"
+        assert op.end_cause(n(_unit(destroyed=True, removal_condition=0x400, crew_ejected=True,
+                                    internal={"CT": -2})), "java") == "ammo"
+        assert op.end_cause(n(_unit(destroyed=True, crew_dead=True, removal_condition=0x200)),
+                            "java") == "pilot"
+        assert op.end_cause(n(_unit(destroyed=True, crew_dead=True, removal_condition=0x200,
+                                    crit_state={"cockpit_hits": 1})), "java") == "cockpit"
+        assert op.end_cause(n(_unit(destroyed=True, internal={"HD": 0}, crew_dead=True)), "java") == "head"
+        assert op.end_cause(n(_unit(destroyed=True, crit_state={"engine_hits": 3},
+                                    removal_condition=0x200)), "java") == "engine"
+        # Java plays on without legs
+        assert op.end_cause(n(_unit(prone=True, internal={"RL": -3, "LL": -3})), "java") == "alive"
+
+    def test_negative_sentinels_do_not_count_as_hit_points(self):
+        n = op.norm_java(_unit(internal={"RA": -3}))
+        assert n["hp"] == 8 * 10 - 5
+
+    def test_sim_leg_classes(self):
+        n = op.norm_java(_unit(prone=True, internal={"RL": 0}))
+        assert op.end_cause(n, "sim") == "leg_prone"
+        n = op.norm_java(_unit(destroyed=True, internal={"RL": 0, "LL": 0}))
+        assert op.end_cause(n, "sim") == "both_legs"
+
+    def test_outcome(self):
+        assert op.outcome_from("alive", "ct") == "WIN"
+        assert op.outcome_from("leg_prone", "alive") == "LOSS"
+        assert op.outcome_from("ct", "ct") == "DRAW"
+        assert op.outcome_from("alive", "alive") == "DRAW"
+
+
+class TestSim:
+    def test_reproducible_and_consistent_with_the_game(self):
+        a = op.play_sim_game(CELL, 5)
+        b = op.play_sim_game(CELL, 5)
+        assert a == b
+        # the tool's outcome (from final unit states) is the sim's own
+        for seed in range(12):
+            r = op.play_sim_game(CELL, seed)
+            assert r["outcome"] == r["reported_outcome"], r
+            assert r["sides"]["rl"]["dmg_taken"] >= 0 and r["rounds"] >= 1
+
+    def test_dual_arm_has_no_kicks_and_uses_the_policy(self, monkeypatch):
+        from megamek_gym.sim import game_combat
+        calls = []
+        monkeypatch.setattr(game_combat, "resolve_physical_attack",
+                            lambda *a, **k: calls.append(1))
+        from megamek_gym.sim import game_movement
+        monkeypatch.setattr(game_movement, "select_move",
+                            lambda *a, **k: (_ for _ in ()).throw(AssertionError("Princess moved")))
+        r = op.play_sim_game(dict(CELL, arm="dual"), 3)
+        assert not calls and r["standoff_opp"] in op.STANDOFFS
+
+    def test_leg_end_off_plays_on(self):
+        on = [op.play_sim_game(CELL, s) for s in range(60)]
+        off = [op.play_sim_game(dict(CELL, sim_leg_end="off"), s) for s in range(60)]
+        assert any("leg_prone" in r["end"].values() for r in on)
+        assert not any("leg_prone" in r["end"].values() for r in off)
+
+    def test_java_order_only_changes_rounds_the_opponent_moves_first(self):
+        # the observation the sim hands out is stale in most of those rounds
+        recs = [op.play_sim_game(CELL, s) for s in range(20)]
+        stale = sum(r["stale_obs"][0] for r in recs)
+        total = sum(r["stale_obs"][1] for r in recs)
+        assert total > 20 and stale / total > 0.5
+        r = op.play_sim_game(dict(CELL, sim_order="java"), 0)
+        assert r["outcome"] in ("WIN", "LOSS", "DRAW")
+
+
+def _rec(outcome, rl="alive", opp="alive", rounds=8, truncated=False, **side):
+    base = dict(dmg_taken=50, hp_max=200, falls=0, prone_rounds=0, shutdown_rounds=0, heat_mean=2.0,
+                heat_max=5, hot_rounds=0, first_dmg_round=2, leg_round=None, crippled_round=None,
+                engine_hits=0, gyro_hits=0, sensor_hits=0, pilot_hits=0, legs_gone=0,
+                weapons_destroyed=0, ammo_used=5, final_heat=0)
+    return dict(outcome=outcome, rounds=rounds, truncated=truncated, end=dict(rl=rl, opp=opp),
+                sides=dict(rl=dict(base, **side), opp=dict(base)), fire_range_mean=4.0,
+                stale_obs=[0, 0])
+
+
+class TestCompare:
+    def test_identical_samples_raise_no_flag(self):
+        recs = [_rec("WIN", opp="ct")] * 50 + [_rec("LOSS", rl="ct")] * 50
+        s = op.summarize_cell(recs * 5, recs)
+        assert s["flags"] == []
+        assert s["outcome"]["WIN"]["gap"] == 0
+
+    def test_one_sided_ending_class_is_flagged_and_sized(self):
+        sim = [_rec("WIN", opp="ct")] * 500 + [_rec("LOSS", rl="leg_prone")] * 500
+        java = [_rec("WIN", opp="ct")] * 100 + [_rec("LOSS", rl="ct")] * 80 + [_rec("WIN", opp="retreat")] * 20
+        s = op.summarize_cell(sim, java)
+        assert s["endings"]["LOSS:leg_prone"]["gap"] == pytest.approx(50.0)
+        assert s["endings"]["WIN:retreat"]["java"] == pytest.approx(10.0)
+        assert any("leg_prone" in f for f in s["flags"])
+        assert s["java_only"]["retreat_endings"] == pytest.approx(10.0)
+        assert s["java_no_retreat"]["n"] == 180
+
+    def test_scalar_shift_is_flagged(self):
+        sim = [_rec("WIN", opp="ct", heat_mean=9.0)] * 300
+        java = [_rec("WIN", opp="ct", heat_mean=h) for h in (2.0, 3.0) * 60]
+        s = op.summarize_cell(sim, java)
+        assert any(f.startswith("rl heat mean") for f in s["flags"])
+
+    def test_leg_rule_relabel(self):
+        r = _rec("WIN", opp="ct", leg_round=4)
+        assert op.relabel_java_leg_rule(r) == "LOSS"
+        r["sides"]["opp"]["leg_round"] = 3
+        assert op.relabel_java_leg_rule(r) == "WIN"
+        r["sides"]["opp"]["leg_round"] = 4
+        assert op.relabel_java_leg_rule(r) == "DRAW"
+        assert op.relabel_java_leg_rule(_rec("DRAW", truncated=True)) == "DRAW"
+
+
+class TestCli:
+    def test_run_sim_then_report(self, tmp_path, capsys):
+        out = tmp_path / "op"
+        assert op.main(["run", "--out", str(out), "--backends", "sim", "--arms", "princess",
+                        "--units", "Locust", "--sim-games", "30", "--sim-workers", "2"]) == 0
+        simfile = out / "princess__locust_v_locust__woodland__sim__order-sim_leg-on.jsonl"
+        recs = op.load_jsonl(simfile)
+        assert len(recs) == 30 and not any("error" in r for r in recs)
+        # a stand-in Java file (the sim's own games) compares clean
+        op.write_jsonl(out / "princess__locust_v_locust__woodland__java.jsonl", recs)
+        assert op.main(["report", str(out), "--strict", "--json", str(out / "r.json")]) == 0
+        text = capsys.readouterr().out
+        assert "total flags: 0" in text
+        assert json.loads((out / "r.json").read_text())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("arm", ["princess", "dual"])
+def test_java_lane_plays_and_resets(megamek_dir, base_port, arm):
+    """Two games on one JVM (the second through the persistent reset)."""
+    cell = dict(CELL, arm=arm, max_rounds=6)
+    lane = op.JavaLane(cell, str(megamek_dir), base_port + (40 if arm == "dual" else 41))
+    try:
+        recs = [lane.play(s) for s in range(2)]
+    finally:
+        lane.close()
+    for r in recs:
+        assert r["backend"] == "java" and r["outcome"] in ("WIN", "LOSS", "DRAW")
+        assert 1 <= r["rounds"] <= 7
+        assert r["sides"]["rl"]["hp_max"] == r["sides"]["opp"]["hp_max"] == 203
+        if arm == "princess":
+            assert r["outcome"] == r["reported_outcome"] or r["truncated"]
