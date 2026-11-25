@@ -582,13 +582,11 @@ class MovementPhaseMixin:
         if not moves:
             return 0
 
-        # Java Princess.isImmobilized: a prone mek whose get-up roll is 10+
-        # (fall-shame index 5) does not try to stand; it stays down this turn.
-        if opp.prone and (self.piloting_target(opp) + terrain_psr_modifier(
-                self.board, opp.x, opp.y)) >= 10:
-            for i, m in enumerate(moves):
-                if m["mp_used"] == 0:
-                    return i
+        # No special case for a prone unit with a hard get-up roll: Java's
+        # Princess ranks its paths as usual (PathRanker.java:393 skips the
+        # get-up roll in getMovePathSuccessProbability) and tries to stand at
+        # any target number. Princess.isImmobilized (Princess.java:2526) only
+        # orders her moves (2176) and decides ejection while falling back (2624).
 
         if not rl_has_moved:
             # RL hasn't moved yet — pre-compute reachable hexes for estimation

@@ -157,19 +157,27 @@ class TestFallRules:
         assert before[Location.RL][0] - unit.armor[Location.RL][0] == 5
 
 
-class TestPrincessStaysDown:
-    def test_roll_of_ten_or_more_is_not_attempted(self):
+class TestPrincessTriesToStand:
+    def test_hard_roll_is_still_attempted(self):
+        """Java's Princess does not weigh the get-up roll (PathRanker.java:393)
+        and isImmobilized (Princess.java:2526) only orders moves / gates
+        ejection: at TN 10 she still picks a move that stands."""
         game = _game()
         opp = game.opp_unit
         opp.prone = True
-        moves = enumerate_moves(opp, game.board, game.rl_unit)
-        stay = next(i for i, m in enumerate(moves) if m["mp_used"] == 0)
-        assert game._select_opponent_move(opp, moves, rl_has_moved=True) != stay
         opp.gyro_hits = 1
         opp.hip_hits[0] = True                              # 5 + 3 + 2 = 10
+        assert game.piloting_target(opp) == 10
         moves = enumerate_moves(opp, game.board, game.rl_unit)
         stay = next(i for i, m in enumerate(moves) if m["mp_used"] == 0)
-        assert game._select_opponent_move(opp, moves, rl_has_moved=True) == stay
+        plain = _game()
+        plain.opp_unit.prone = True
+        plain.opp_unit.hip_hits[0] = True                   # same MP, TN 7
+        plain_moves = enumerate_moves(plain.opp_unit, plain.board, plain.rl_unit)
+        chosen = game._select_opponent_move(opp, moves, rl_has_moved=True)
+        assert chosen != stay
+        assert chosen == plain._select_opponent_move(
+            plain.opp_unit, plain_moves, rl_has_moved=True)
 
 
 class TestAmmoExplosionWithCase:
