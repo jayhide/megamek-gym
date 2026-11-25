@@ -1,0 +1,128 @@
+# Combined box queue, 2026-11-25: 16 training runs + chained evals, 8 lanes. NOT DISPATCHED until
+# the director's "go"; needs the sim at c8b120e or later on the box (git push box master +
+# queue-container restart once queue__20261125_055608 has finished).
+#
+#   1. Preta baselines on the corrected sim, wave A
+#      (docs/experiments/2026-11-24-preta-double-heat-sinks.md, amendment of 2026-11-25):
+#      five Preta mirror cells (seed 9401) + the reach arm of Preta vs Hunchback (9501-9503).
+#   2. Hunchback Downtown with a time cost (docs/experiments/2026-11-24-hbk-time-cost.md):
+#      time_cost 0.2 / 0.3 / 0.5 x seeds 9401, 9402, and time_cost 0 controls on both seeds
+#      (the seed-9401 control was added 2026-11-25: the old one predates the sim fixes).
+#
+# Longest runs first: the eight Preta runs (old-sim times 11.6 / 8.2 / 7.0 / 6.2 / 5.7 h and
+# 3 x 5.2 h) fill the lanes; the eight Hunchback runs (~2.5 h each) start as lanes free from
+# ~5.2 h, one seed of every time_cost value first. Estimated wall: ~12 h (Grasslands is the tail).
+# Evals: 2 x 1000 deterministic episodes per run, launched into a free lane when the run succeeds.
+runs:
+- name: dhs-preta-grass
+  config: configs/preta_dhs/preta_grass.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta mirror Grasslands 32x17 N/S, double heat sinks + finite ammo, cover_requires_los on'
+- name: dhs-preta-woodland
+  config: configs/preta_dhs/preta_woodland.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta mirror Woodland, double heat sinks + finite ammo, cover_requires_los on'
+- name: dhs-preta-bf2
+  config: configs/preta_dhs/preta_bf2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta mirror BattleForce 2, double heat sinks + finite ammo, cover_requires_los on'
+- name: dhs-preta-desert
+  config: configs/preta_dhs/preta_desert.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta mirror Desert Mtn 2, double heat sinks + finite ammo, cover_requires_los on'
+- name: dhs-preta-downtown
+  config: configs/preta_dhs/preta_downtown.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta mirror Downtown, double heat sinks + finite ammo, cover_requires_los on'
+- name: dhs-hb-reach-s1
+  config: configs/preta_dhs/hb_reach_s1.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach on, double heat sinks + finite ammo'
+- name: dhs-hb-reach-s2
+  config: configs/preta_dhs/hb_reach_s2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach on, double heat sinks + finite ammo'
+- name: dhs-hb-reach-s3
+  config: configs/preta_dhs/hb_reach_s3.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach on, double heat sinks + finite ammo'
+- name: tc-hbk-tc03-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc03_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.3, seed 9401'
+- name: tc-hbk-tc05-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc05_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.5, seed 9401'
+- name: tc-hbk-tc02-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc02_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.2, seed 9401'
+- name: tc-hbk-tc00-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc00_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost control: Hunchback Downtown, time_cost 0, seed 9401, current sim'
+- name: tc-hbk-tc03-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc03_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.3, seed 9402'
+- name: tc-hbk-tc05-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc05_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.5, seed 9402'
+- name: tc-hbk-tc02-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc02_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.2, seed 9402'
+- name: tc-hbk-tc00-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc00_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost control: Hunchback Downtown, time_cost 0, seed 9402, current sim'

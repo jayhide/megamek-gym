@@ -120,6 +120,35 @@ The training curves are the second half of the reading: the rolling draw rate ag
 (TensorBoard / `tb_summary.py`) — a null whose draw rate dipped mid-run and came back is "found it and unlearned
 it", which is a reward verdict, not an exploration one.
 
+## Amendment 2026-11-25 (before launch; arms and decision rule otherwise unchanged)
+
+Added by the session that dispatches this queue, on the director's instruction.
+
+- **One run added: `tc00`, seed 9401, on the current sim**
+  (`configs/hbk_time_cost/hbk_downtown_tc00_s9401.yaml`, entry `tc-hbk-tc00-s9401`). The seed-9401
+  control named above, `cnn-mir-hbk-downtown-coverlos__9401__20261116_233823`, was trained before
+  the sim's ammo, to-hit, ejection, get-up and fall fixes and is no longer a like-for-like control
+  for runs trained after them. Eight runs instead of seven. Wherever the tables above say "seed
+  9401 at 40.8 % wins / 36.3 % draws", read the new run; the rule's reference to "the `tc00` s9402
+  control" is unchanged and the s9401 control is reported beside it. No arm, threshold or reading
+  is changed.
+- **The standoff is still there on the candidate sim.** The old specialist replayed on `c8b120e`
+  (500 seeded greedy games, `tools/analysis/heat_capacity_effect.py`, arm `fixed`): 39.0 % wins /
+  21.0 % losses / 40.0 % draws, 21.9 rounds — the cell this experiment is about has not been
+  moved by the rule fixes. The break-even window above (0.22–0.32) was computed from games on the
+  older sim and is not recomputed; the scripted floors are re-measured at close-out on the
+  deployed commit, as already stated.
+- **Queue.** Dispatched inside `configs/queue_box_20261125.yaml` with the Preta retrain
+  ([entry](2026-11-24-preta-double-heat-sinks.md)): 8 lanes, the eight Preta runs first (5–12 h),
+  the eight Hunchback runs as lanes free from ~5 h, one seed of every `time_cost` value (0.3, 0.5,
+  0.2, 0) before the second seed. "Two waves on 4 lanes" above no longer describes the schedule.
+  `configs/queue_hbk_time_cost.yaml` is kept and is not the file to copy.
+- **Caveats that travel with these numbers** (open rule gaps): the sim has no forced withdrawal;
+  it ends a game when a unit is prone with a destroyed leg and Java does not (17 + 24 of 200
+  Hunchback mirror games on a frozen Woodland policy); piloting-roll target numbers for damaged
+  units are not cross-validated; no pilot damage. They bear on what the fight is worth once the
+  walk is taken (and so on where the break-even sits), not on whether the walk is learned.
+
 ## Setup
 
 - Configs: `configs/hbk_time_cost/hbk_downtown_tc{02,03,05}_s{9401,9402}.yaml`,

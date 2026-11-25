@@ -292,6 +292,84 @@ within 3 of the reach arm closes the line on this pairing.
 `tools/analysis/survey_table.py` reads `cnn-mir-<unit>-<board>-reach__9401__*`; the new runs are
 `-dhs`, so the close-out needs the same handling the UrbanMech `-ammo` runs get.
 
+## Amendment 2026-11-25: wave A restated for the final sim (written before launch)
+
+The predictions and the wave-B gate above were written for the sim at `c18e59f`. Since then the sim
+gained the TN-13 hold and ammo conservation ([empty-bin](2026-11-24-empty-bin-crossval.md)), the
+template fixes and ejection on an ammo explosion ([templates](2026-11-25-unit-template-crossval.md)),
+and the get-up piloting roll, Java's fall rules, the CASE exception, engine hits from a lost side
+torso, per-slot crits and a heat budget that no longer subtracts this round's movement heat
+([get-up roll](2026-11-25-get-up-roll.md)). The candidate for the box is `c8b120e`. Yesterday's
+text stands as written; this section replaces it for the launch.
+
+**Anchor: the frozen policies on `c8b120e`** (clean worktree, 500 seeded greedy games per
+checkpoint, same instrument and seeds as above; W / L / D %):
+
+| Preta vs Hunchback | `c18e59f` | **`c8b120e`** | W per seed, `c8b120e` |
+|---|---|---|---|
+| reach | 73.3 / 2.6 / 24.1 | **75.1 / 5.7 / 19.2** | 76.6 / 73.4 / 75.2 |
+| predicted reply | 82.0 / 3.7 / 14.3 | **81.5 / 6.1 / 12.4** | 82.2 / 81.2 / 81.0 |
+| oracle reply | 86.5 / 3.7 / 9.8 | **85.2 / 5.3 / 9.5** | 83.8 / 85.2 / 86.6 |
+
+| Preta mirror | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands |
+|---|---|---|---|---|---|
+| `c8b120e`, W (draws) | 75.4 (1) | 71.8 (15) | 77.8 (1) | 14.4 (78) | 71.0 (2) |
+
+Arm order and seed separation hold on the final sim (reach ≤ 76.6 < predicted 81.0–82.2 <
+oracle 83.8–86.6). Two things changed in kind: losses doubled to 5–6 % in every arm (the Preta
+that loses its left torso now carries two engine hits; falls land on rear armor), and the oracle
+policies' whole advantage over reach is draws (19.2 → 9.5), losses flat — as it was on the old sim.
+
+**Predictions, wave A on `c8b120e`** (2 × 1000 deterministic evals per run):
+
+| Cell | Wins % | Draws % | Note |
+|---|---|---|---|
+| Preta vs Hunchback, reach (3 seeds) | 80–88, every seed above the frozen 75.1 | 8–14 | losses 4–8; central guess 84 / 6 / 10 |
+| Mirror Woodland | 76–84 | ≤ 3 | |
+| Mirror BattleForce 2 | 78–86 | ≤ 3 | |
+| Mirror Grasslands | 72–82 | ≤ 4 | |
+| Mirror Desert Mtn 2 | 70–80 | ≤ 15 | |
+| Mirror Downtown | 50–72 | ≤ 30 | `cover_requires_los` on; the old-sim rider scored 66.2 |
+
+**Decision rule (replaces "reach ≥ 90 closes the line" and "reach ≤ 85 or draws ≥ 10 %").** The
+gate is now on the retrained reach arm's **draw share** D (three-seed mean), not on its wins:
+
+- Why draws: on both sims the oracle's gain is converted draws and nothing else; it converts about
+  half of them (frozen: 19.2 → 9.5). Losses are now 5–6 % whatever the arm, so wins top out near
+  94 and a wins threshold would mix the two.
+- Expected oracle gain ≈ D / 2. With three seeds per arm and a seed spread of ~1.5 points, a gain
+  under ~3 points cannot be separated from seeds.
+- **D ≥ 10 %** → wave B (both arms): expected gain ≥ 5.
+- **D ≤ 6 %** → the pairing is closed for the opponent-information line (expected gain ≤ 3); pick
+  the line's next testbed from cells that still draw.
+- **6 % < D < 10 %** → wave B's oracle arm only (3 runs), to size the ceiling first.
+- The new cells replace the Preta row of BASELINES whatever they are, with the caveats below.
+- Firing control: if D ≤ 10 % the pairing stays withdrawn as its motivating case. If the retrained
+  reach arm still draws more than the frozen 19 %, that is reported and diagnosed by replay, not
+  read as a ceiling.
+- If the sim commit moves before launch in a way that changes play, the frozen reach arm is
+  replayed on the new commit first and this table is re-anchored; a doc- or test-only move changes
+  nothing.
+
+**Caveats that travel with every number from this wave** (open rule gaps, each waiting on a user
+decision or a Java test hook):
+
+- No forced withdrawal in the sim (Java's Princess walks a crippled unit off the board).
+- The sim ends a game when a unit is prone with a destroyed leg; Java does not. On the frozen
+  policies that rule ends 2 + 28 of 200 Preta-vs-Hunchback games (Preta out / Hunchback out) and
+  13 + 27 of 198 decided Preta mirror games. Up to 14 points of the Preta-vs-Hunchback win share
+  therefore rest on a rule that stands in for the withdrawal; if the rule is changed these cells
+  need an eval-only replay at least.
+- Piloting-roll target numbers for damaged units are not cross-validated (the sim adds +1 per gyro
+  hit and nothing for leg actuators; Java's source says +3 / +1 each / +5).
+- No pilot damage. The second movement decision after a failed get-up is fixed, not the policy's.
+
+**Queue.** Wave A is dispatched inside `configs/queue_box_20261125.yaml`, combined with the
+Hunchback Downtown time-cost experiment ([entry](2026-11-24-hbk-time-cost.md)): 16 training runs,
+8 lanes, Preta runs first. `configs/queue_preta_dhs.yaml` is kept as the wave-A-only file and is
+not the one to copy. Estimated wall ~12 h (Grasslands is the tail; the Preta's games are a quarter
+to a third shorter than on the old sim, which shortens nothing per step). Dry run read 2026-11-25.
+
 ## Next steps
 
 1. Wave A when the box frees (director's call). It also settles whether firing control still has
