@@ -62,6 +62,9 @@ replacements whose direction is predicted.
 
 ## Runs
 
+- 2026-11-25 05:56 UTC: queue `queue__20261125_055608` picked up on the box (code `563699d`); all
+  eight training lanes started together.
+
 ## Results
 
 ## Conclusion
