@@ -27,10 +27,11 @@ nothing in ``megamek_gym/sim`` changes):
               the policy decides again after the opponent's move, as it does
               against Java, where the bridge asks for the move on the RL
               unit's turn.
-``--sim-fire sequential|simultaneous``  ``simultaneous`` resolves both units'
-              weapon fire on the state from before the phase (Java); the sim
-              resolves the RL unit's volley first, so an opponent it destroys
-              or disarms does not fire back that round.
+              (A third switch, ``--sim-fire simultaneous``, measured what
+              resolving weapon fire on the pre-phase state is worth while the
+              sim resolved the RL unit's volley first. The sim itself does that
+              since 2026-11-25, so the switch is gone; records of that variant
+              carry ``_fire-simul`` in their file name.)
 ``--sim-leg-end on|off``  ``off`` removes the sim's "prone with a destroyed
               leg, or both legs gone, ends the game" rule (Java plays on).
 
@@ -219,48 +220,7 @@ def _instrument_sim() -> None:
     _SIM_INSTRUMENTED = True
 
 
-_SIM_SIMUL = False
-
-
-def _instrument_simultaneous_fire() -> None:
-    """Switch for ``--sim-fire simultaneous``: units flagged ``op_simul`` fire
-    at each other's state from before the phase, as Java resolves weapon fire.
-
-    The sim resolves the RL unit's volley first and the opponent's second, on
-    whatever the first left standing (``game_combat._resolve_firing``): an
-    opponent destroyed by that volley does not return fire and one that lost a
-    weapon to it fires without. Here the RL unit's volley is held back until
-    the opponent has fired, then resolved from a copy of the RL unit taken
-    before it was hit. Unflagged units go straight through."""
-    global _SIM_SIMUL
-    if _SIM_SIMUL:
-        return
-    import copy
-
-    from megamek_gym.sim import game_combat
-    orig = game_combat.resolve_firing
-    pending: dict = {}
-
-    def wrapped(attacker, target, *a, **k):
-        if not (getattr(attacker, "op_simul", False) and getattr(target, "op_simul", False)):
-            return orig(attacker, target, *a, **k)
-        if attacker.owner == 0:
-            res: dict = {}
-            pending["rl"] = (copy.deepcopy(attacker), attacker, target, a, k, res)
-            return res
-        out = orig(attacker, target, *a, **k)
-        held = pending.pop("rl", None)
-        if held is not None and held[2] is attacker:
-            ghost, real, tgt, a2, k2, res = held
-            res.update(orig(ghost, tgt, *a2, **k2))
-            real.ammo_remaining = [min(x, y) for x, y in zip(real.ammo_remaining, ghost.ammo_remaining)]
-        return out
-
-    game_combat.resolve_firing = wrapped
-    _SIM_SIMUL = True
-
-
-def end_cause(n: dict, backend: str) -> str:
+def end_cause(n: dict, backend: str, leg_end: bool = True) -> str:
     """How a unit left the game, from its final state. Same taxonomy on both
     backends; ``retreat`` / ``pilot`` (pilot damage) only occur in Java,
     ``leg_prone`` / ``both_legs`` (as a game end) only in the sim."""
@@ -288,7 +248,7 @@ def end_cause(n: dict, backend: str) -> str:
         return "ammo"
     if n["destroyed"] or n["removal"] not in (0,):
         return "destroyed_other"
-    if backend == "sim" and n["prone"] and n["legs_gone"] >= 1:
+    if backend == "sim" and leg_end and n["prone"] and n["legs_gone"] >= 1:
         return "leg_prone"
     return "alive"
 
@@ -324,8 +284,11 @@ class GameLog:
         self.rows[rnd] = {"rl": rl, "opp": opp}
 
     def finish(self, backend: str, final_round: int, truncated: bool,
-               rl: dict, opp: dict) -> dict:
-        causes = {"rl": end_cause(rl, backend), "opp": end_cause(opp, backend)}
+               rl: dict, opp: dict, leg_end: bool = True) -> dict:
+        # leg_end=False (--sim-leg-end off): a unit that is prone and a leg
+        # short when the game ends for another reason is still in the game
+        causes = {"rl": end_cause(rl, backend, leg_end),
+                  "opp": end_cause(opp, backend, leg_end)}
         rounds = sorted(self.rows)
         seq = [self.rows[r] for r in rounds] + [{"rl": rl, "opp": opp}]
         sides = {}
@@ -428,10 +391,6 @@ def play_sim_game(cell: dict, seed: int) -> dict:
     rl_st = PolicyState(seed * 2 + 1, cell.get("standoff"), cell.get("epsilon", EPSILON))
     opp_st = PolicyState(seed * 2 + 2, cell.get("standoff"), cell.get("epsilon", EPSILON))
     rl, opp = game.rl_unit, game.opp_unit
-    if cell.get("sim_fire", "sequential") == "simultaneous":
-        _instrument_simultaneous_fire()
-        rl.op_simul = opp.op_simul = True
-
     if not leg_end:
         # Java plays on with a unit that is prone and one leg short. (Both legs
         # gone still sets Unit.destroyed inside the sim's damage code.)
@@ -479,7 +438,8 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                 if not java_order and not moved_first:
                     log.stale_obs[1] += 1
                     log.stale_obs[0] += int((snap[1]["x"], snap[1]["y"]) != seen)
-    rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
+    rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp),
+                     leg_end=leg_end)
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,
                reported_outcome=game.game_outcome, rolls=dict(rolls))
@@ -893,8 +853,6 @@ def cell_key(cell: dict) -> str:
 
 def sim_variant(cell: dict) -> str:
     name = f"order-{cell.get('sim_order', 'sim')}_leg-{cell.get('sim_leg_end', 'on')}"
-    if cell.get("sim_fire", "sequential") == "simultaneous":
-        name += "_fire-simul"
     return name
 
 
@@ -971,7 +929,7 @@ def build_cells(args) -> list[dict]:
                 "max_rounds": args.max_rounds, "epsilon": args.epsilon,
                 "standoff": args.standoff,
                 "sim_order": args.sim_order, "sim_leg_end": args.sim_leg_end,
-                "sim_fire": args.sim_fire, "java_fresh_jvm": bool(args.java_fresh_jvm),
+                "java_fresh_jvm": bool(args.java_fresh_jvm),
             })
     return cells
 
@@ -1127,7 +1085,6 @@ def main(argv=None) -> int:
                         "(one Princess object played every game of a reused JVM and carried her memory of "
                         "crippled enemies across; docs/experiments/2026-11-25-princess-reused-jvm.md). Kept as "
                         "the reference arm for checking the persistent reset")
-    r.add_argument("--sim-fire", choices=["sequential", "simultaneous"], default="sequential")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")
     p.add_argument("out")

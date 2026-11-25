@@ -135,14 +135,15 @@ class TestSim:
         assert any("leg_prone" in r["end"].values() for r in on)
         assert not any("leg_prone" in r["end"].values() for r in off)
 
-    def test_simultaneous_fire_switch(self):
-        base = [op.play_sim_game(dict(CELL, arm="dual"), s) for s in range(40)]
-        simul = [op.play_sim_game(dict(CELL, arm="dual", sim_fire="simultaneous"), s) for s in range(40)]
-        # installing the wrapper leaves unflagged games exactly as they were
-        again = [op.play_sim_game(dict(CELL, arm="dual"), s) for s in range(40)]
-        assert again == base
-        assert simul != base
-        assert all(r["outcome"] in ("WIN", "LOSS", "DRAW") for r in simul)
+    def test_mirror_is_role_symmetric(self):
+        """One policy on both sides of a mirror: neither role is favoured (the
+        sim resolved the RL unit's volley first until 2026-11-25, worth 54.0 /
+        40.5 to the RL role in this arm)."""
+        recs = [op.play_sim_game(dict(CELL, arm="dual"), s) for s in range(300)]
+        win = sum(r["outcome"] == "WIN" for r in recs)
+        loss = sum(r["outcome"] == "LOSS" for r in recs)
+        # 300 games: a 13-point role advantage is 3+ standard errors of the difference
+        assert abs(win - loss) <= 3 * (win + loss) ** 0.5, (win, loss)
 
     def test_java_order_only_changes_rounds_the_opponent_moves_first(self):
         # the observation the sim hands out is stale in most of those rounds

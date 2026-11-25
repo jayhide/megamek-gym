@@ -441,7 +441,7 @@ class TestModes:
         base = pred_reply_channel_base("heuristic", False, True)
         rng = np.random.default_rng(11)
         n_first = n_second = 0
-        for s in (70, 71, 72):
+        for s in (70, 71, 72, 73, 74):
             for obs, game in _lockstep({"a": env, "c": conf_env}, s, rng):
                 A = obs["a"][OBS_SIZE:].reshape(N_PRED, H, W)
                 C = obs["c"][OBS_SIZE:].reshape(N_PRED + 1, H, W)

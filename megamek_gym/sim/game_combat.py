@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import (
-    FirePlan, apply_damage, best_firing_plan, compute_to_hit, resolve_firing,
+    FirePlan, apply_damage, assign_ams, best_firing_plan, compute_to_hit,
+    declare_fire, resolve_volley,
 )
 from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
@@ -246,36 +247,47 @@ class CombatPhaseMixin:
         else:
             # Heuristic: closest enemy with LOS
             rl_target = self._find_closest_enemy_with_los()
-        # Every plan is made before any shot is resolved.
+        # Weapon fire is simultaneous (Java TWPhaseEndManager, FIRING:
+        # resolveOnlyWeaponAttacks -> assignAMS -> handleAttacks). Every plan is
+        # made, every to-hit number computed, every to-hit roll made and every
+        # round of ammunition spent on the state the phase starts with; only
+        # then is damage applied, attack by attack. A unit that is destroyed,
+        # or loses a weapon, an arm or its sensors, during the phase still
+        # delivers everything it declared.
         rl_plan = (self._fire_plan(self.rl_unit, rl_target)
                    if rl_target is not None and not self.rl_unit.destroyed else None)
         opp_plans = [None if opp.destroyed else self._fire_plan(opp, self.rl_unit)
                      for opp in self.opp_units]
-        if rl_plan is not None:
-            rl_result = resolve_firing(
-                self.rl_unit, rl_target, self.board, self.los_table, self.rng,
-                weapon_indices=list(rl_plan.weapons), twist=rl_plan.twist,
-                flip_arms=rl_plan.flip_arms,
-            )
-        else:
-            rl_result = {}
 
-        # Each opponent fires at RL
-        opp_results = []
-        rl_ams_heat_total = 0
-        for opp, plan in zip(self.opp_units, opp_plans):
-            if opp.destroyed or self.rl_unit.destroyed or plan is None:
-                opp_results.append({})
-                continue
-            # Princess AI: her fire-control plan
-            opp_result = resolve_firing(
-                opp, self.rl_unit, self.board, self.los_table, self.rng,
+        def declare(attacker, target, plan):
+            return declare_fire(
+                attacker, target, self.board, self.los_table, self.rng,
                 weapon_indices=list(plan.weapons), twist=plan.twist,
-                flip_arms=plan.flip_arms,
-            )
-            # AMS heat: RL's AMS fires against each opponent's missiles
-            rl_ams_heat_total += opp_result.get("defender_ams_heat", 0)
-            opp_results.append(opp_result)
+                flip_arms=plan.flip_arms)
+
+        # Attacks are declared, and later resolved, in the order of the firing
+        # phase's turns: the side that lost initiative first (Java resolves the
+        # attack vector in the order the attacks were received).
+        rl_volley = None
+        opp_volleys: list = [None] * len(self.opp_units)
+        for side in (("rl", "opp") if self.rl_moves_first else ("opp", "rl")):
+            if side == "rl":
+                if rl_plan is not None:
+                    rl_volley = declare(self.rl_unit, rl_target, rl_plan)
+            else:
+                for i, (opp, plan) in enumerate(zip(self.opp_units, opp_plans)):
+                    if plan is not None and not self.rl_unit.destroyed:
+                        opp_volleys[i] = declare(opp, self.rl_unit, plan)
+        live_opp = [v for v in opp_volleys if v is not None]
+        rl_part = [rl_volley] if rl_volley is not None else []
+        ordered = rl_part + live_opp if self.rl_moves_first else live_opp + rl_part
+        assign_ams(ordered, self.board)
+        results = {id(v): resolve_volley(v, self.board, self.rng) for v in ordered}
+
+        rl_result = results[id(rl_volley)] if rl_volley is not None else {}
+        opp_results = [results[id(v)] if v is not None else {} for v in opp_volleys]
+        # AMS heat: RL's AMS fires against an opponent's missiles
+        rl_ams_heat_total = sum(r.get("defender_ams_heat", 0) for r in opp_results)
 
         # Apply heat
         # RL gets heat from its own firing + AMS defense against all opponents

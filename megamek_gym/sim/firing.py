@@ -659,49 +659,69 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
     return list(best_firing_plan(attacker, target, board, los_table).weapons)
 
 
-def resolve_firing(attacker: Unit, target: Unit, board: Board,
-                   los_table: LosTable,
-                   rng: random.Random | None = None,
-                   weapon_indices: list[int] | None = None,
-                   twist: int | None = None,
-                   flip_arms: bool = False) -> dict:
-    """Resolve all weapon fire from attacker to target.
+class DeclaredShot(NamedTuple):
+    """One declared weapon attack: to-hit number and roll fixed at declaration."""
+    weapon_index: int
+    tn: int
+    roll: int
 
-    Fires ``weapon_indices`` in the given order (default: every weapon that can
+
+class Volley:
+    """Every weapon attack one unit declared against one target this phase.
+
+    Java builds a ``WeaponHandler`` per declared attack before any of them is
+    resolved (``TWGameManager.resolveOnlyWeaponAttacks``): the to-hit number is
+    computed, the to-hit dice are rolled and the round of ammunition is spent in
+    the handler's constructor, on the state the phase started with. Damage is
+    applied afterwards, handler by handler (``handleAttacks``). A ``Volley`` is
+    the sim's record of those handlers for one attacker.
+    """
+
+    __slots__ = ("attacker", "target", "twist", "flip_arms", "shots", "heat",
+                 "arms_fired", "dist", "side", "ams_shot")
+
+    def __init__(self, attacker: Unit, target: Unit, twist: int, flip_arms: bool,
+                 dist: int, side: str) -> None:
+        self.attacker = attacker
+        self.target = target
+        self.twist = twist
+        self.flip_arms = flip_arms
+        self.shots: list[DeclaredShot] = []
+        self.heat = 0
+        self.arms_fired: set[int] = set()   # 0=RA, 1=LA — arms that fire, can't punch
+        self.dist = dist
+        self.side = side
+        # Index into ``shots`` of the attack the target's AMS engages (or None)
+        self.ams_shot: int | None = None
+
+
+def declare_fire(attacker: Unit, target: Unit, board: Board,
+                 los_table: LosTable,
+                 rng: random.Random | None = None,
+                 weapon_indices: list[int] | None = None,
+                 twist: int | None = None,
+                 flip_arms: bool = False) -> Volley:
+    """Declare ``attacker``'s weapon fire at ``target``: nothing is damaged.
+
+    For ``weapon_indices`` in the given order (default: every weapon that can
     fire) with the torso twisted by ``twist`` hex-sides and the arms flipped or
-    not, i.e. a ``FirePlan``. With ``twist=None`` the twist that puts the most
-    of the weapons in arc is chosen here. Returns a summary dict.
-    The returned dict includes 'defender_ams_heat' — heat generated on the
-    *target* by its AMS firing defensively against incoming cluster weapons.
+    not (a ``FirePlan``; with ``twist=None`` the twist that puts the most of the
+    weapons in arc is chosen here): the to-hit number on the current state, the
+    to-hit roll, the ammunition spent and the heat. Call it for every unit
+    before the first ``resolve_volley`` — weapon fire is simultaneous.
     """
     r = rng or random
-    total_damage = 0
-    total_heat = 0
-    defender_ams_heat = 0
-    hits: list[dict] = []
-
-    arms_fired: set[int] = set()  # 0=RA, 1=LA — arms that fire, can't punch
-
-    empty_result = {"attacker": attacker.entity_id, "target": target.entity_id,
-                    "heat_generated": 0, "total_damage": 0, "hits": [],
-                    "defender_ams_heat": 0, "arms_fired": set()}
-
-    # Shutdown: cannot fire at all
-    if attacker.shutdown:
-        return empty_result
-
-    # Sensors destroyed: cannot fire at all
-    if attacker.sensor_hits >= 2:
-        return empty_result
-
-    # Sprint: cannot fire (TacOps)
-    if attacker.movement_type == "sprint":
-        return empty_result
-
-    # Compute distance once for variable-damage weapons and AMS
     dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
 
-    # Find weapons to fire
+    # Shutdown / sensors destroyed / sprinted (TacOps): cannot fire at all
+    if (attacker.shutdown or attacker.sensor_hits >= 2
+            or attacker.movement_type == "sprint"):
+        return Volley(attacker, target, 0, False, dist, "front")
+    # Destroyed or undeployed units, either end: nothing to declare
+    if (attacker.destroyed or target.destroyed
+            or not attacker.deployed or not target.deployed):
+        return Volley(attacker, target, 0, False, dist, "front")
+
     if weapon_indices is not None:
         # Pre-selected subset (e.g., heat-constrained Princess firing)
         fireable = list(weapon_indices)
@@ -721,9 +741,11 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
     if twist is None:
         twist = _find_best_twist(attacker, target, fireable, board)
     committed_facing = (attacker.facing + twist) % 6
+    volley = Volley(attacker, target, twist, flip_arms, dist,
+                    determine_hit_side(attacker, target, board))
     # Flipped arms cannot punch this round (Java PunchAttackAction: "arms are flipped")
     if flip_arms:
-        arms_fired.update((0, 1))
+        volley.arms_fired.update((0, 1))
 
     # Prone arm restriction: biped can only fire arm weapons from one arm
     prone_arm_fired: Location | None = None
@@ -748,36 +770,110 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
 
         # Track arm usage for punch restriction
         if w.location == Location.RA:
-            arms_fired.add(0)
+            volley.arms_fired.add(0)
         elif w.location == Location.LA:
-            arms_fired.add(1)
+            volley.arms_fired.add(1)
 
-        # Fire weapon — accumulate heat
-        total_heat += w.heat
+        # Fire weapon — heat, ammunition and the to-hit roll belong to the
+        # declaration (Java WeaponHandler constructor: roll, useAmmo)
+        volley.heat += w.heat
         attacker.consume_ammo(wi)
+        volley.shots.append(DeclaredShot(wi, tn, d6(2, r)))
 
-        # Roll to hit
-        roll = d6(2, r)
+    return volley
+
+
+# Java Compute.expectedHitsByRackSize (average missiles hitting per rack size)
+_EXPECTED_HITS_BY_RACK = (0.0, 1.0, 1.58, 2.0, 2.63, 3.17, 4.0, 4.49, 4.98, 5.47,
+                          6.31, 7.23, 8.14, 8.59, 9.04, 9.5, 10.1, 10.8, 11.42,
+                          12.1, 12.7)
+
+
+def ams_active(unit: Unit) -> bool:
+    """The unit's anti-missile system can engage (Java Entity.getActiveAMS)."""
+    return (unit.template.has_ams
+            and not unit.loc_destroyed[unit.template.ams_location]
+            and not unit.ams_destroyed
+            and unit.has_ams_ammo()
+            and not unit.shutdown)
+
+
+def assign_ams(volleys: list[Volley], board: Board,
+               twists: dict[int, int] | None = None) -> None:
+    """Assign each defender's AMS to one incoming missile attack.
+
+    Java ``TWGameManager.assignAMS`` / ``Entity.assignAMS``, called after every
+    to-hit roll and before any damage: a (non-bay) AMS engages one attack per
+    phase — among the missile attacks that hit and whose attacker is in the
+    AMS's firing arc (torso twist of the phase applied), the one with the
+    highest expected damage (``Compute.getHighestExpectedDamage`` with
+    ``assumeHit``: expected hits of the rack × damage per missile), the first
+    of equals in attack order. Sets ``Volley.ams_shot``.
+
+    Args:
+        volleys: every volley of the phase, in resolution order.
+        twists: ``entity_id -> torso twist`` of the defenders this phase
+            (default: the twist of the defender's own volley in ``volleys``).
+    """
+    if twists is None:
+        twists = {v.attacker.entity_id: v.twist for v in volleys}
+    best: dict[int, tuple[float, Volley, int]] = {}
+    for v in volleys:
+        v.ams_shot = None
+        tgt = v.target
+        if not ams_active(tgt):
+            continue
+        bearing = board.hex_bearing(tgt.x, tgt.y, v.attacker.x, v.attacker.y)
+        facing = (tgt.facing + (0 if tgt.prone else twists.get(tgt.entity_id, 0))) % 6
+        if not _in_weapon_arc(facing, tgt.template.ams_location, bearing, False):
+            continue
+        for si, shot in enumerate(v.shots):
+            w = v.attacker.template.weapons[shot.weapon_index]
+            if not w.is_cluster or shot.roll < shot.tn:
+                continue
+            rack = min(w.cluster_size, len(_EXPECTED_HITS_BY_RACK) - 1)
+            expected = _EXPECTED_HITS_BY_RACK[rack] * w.damage
+            cur = best.get(id(tgt))
+            if cur is None or expected > cur[0]:
+                best[id(tgt)] = (expected, v, si)
+    for _, v, si in best.values():
+        v.ams_shot = si
+
+
+def resolve_volley(volley: Volley, board: Board,
+                   rng: random.Random | None = None) -> dict:
+    """Apply a declared volley to its target, shot by shot. Returns a summary
+    dict (see ``resolve_firing``).
+
+    Nothing about the attacker is looked at: a weapon, arm or whole unit
+    destroyed earlier in the phase still delivers what it declared (Java
+    ``WeaponHandler.handle`` has no such check; equipment hit in a phase is
+    marked destroyed only when the phase ends, ``Entity.applyDamage``). The
+    target takes damage as it stands when the shot is resolved, and keeps
+    taking it once destroyed.
+    """
+    r = rng or random
+    attacker, target = volley.attacker, volley.target
+    total_damage = 0
+    defender_ams_heat = 0
+    hits: list[dict] = []
+    use_rear = (volley.side == "rear")
+
+    for si, shot in enumerate(volley.shots):
+        w = attacker.template.weapons[shot.weapon_index]
+        tn, roll = shot.tn, shot.roll
 
         if roll < tn:
             hits.append({"weapon": w.name, "roll": roll, "tn": tn, "hit": False})
             continue
 
-        # Determine hit side
-        side = determine_hit_side(attacker, target, board)
-        use_rear = (side == "rear")
-
         if w.is_cluster:
             # Cluster weapon: determine how many missiles hit
             cluster_roll = d6(2, r)
 
-            # AMS: apply -4 modifier to cluster roll if target has active AMS
+            # AMS: -4 to the cluster roll of the one attack it was assigned to
             ams_mod = 0
-            if (target.template.has_ams
-                    and not target.loc_destroyed[target.template.ams_location]
-                    and not target.ams_destroyed
-                    and target.has_ams_ammo()
-                    and not target.shutdown):
+            if volley.ams_shot == si:
                 target.consume_ams_ammo()
                 ams_mod = -4
                 defender_ams_heat += 1
@@ -790,7 +886,7 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
                 group_damage = min(remaining, 5) * w.damage
                 remaining -= min(remaining, 5)
 
-                loc, is_tac = roll_hit_location(side, r)
+                loc, is_tac = roll_hit_location(volley.side, r)
                 dmg_dealt = apply_damage(target, loc, group_damage, use_rear, r,
                                          is_tac=is_tac, board=board)
                 total_damage += dmg_dealt
@@ -802,9 +898,9 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
             })
         else:
             # Direct fire weapon — use range-dependent damage
-            actual_damage = weapon_damage_at_range(w, dist)
+            actual_damage = weapon_damage_at_range(w, volley.dist)
 
-            loc, is_tac = roll_hit_location(side, r)
+            loc, is_tac = roll_hit_location(volley.side, r)
             dmg_dealt = apply_damage(target, loc, actual_damage, use_rear, r,
                                      is_tac=is_tac, board=board)
             total_damage += dmg_dealt
@@ -817,14 +913,36 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
     return {
         "attacker": attacker.entity_id,
         "target": target.entity_id,
-        "heat_generated": total_heat,
+        "heat_generated": volley.heat,
         "total_damage": total_damage,
         "hits": hits,
         "defender_ams_heat": defender_ams_heat,
-        "arms_fired": arms_fired,
-        "twist": twist,
-        "flip_arms": flip_arms,
+        "arms_fired": volley.arms_fired,
+        "twist": volley.twist,
+        "flip_arms": volley.flip_arms,
     }
+
+
+def resolve_firing(attacker: Unit, target: Unit, board: Board,
+                   los_table: LosTable,
+                   rng: random.Random | None = None,
+                   weapon_indices: list[int] | None = None,
+                   twist: int | None = None,
+                   flip_arms: bool = False) -> dict:
+    """Declare and resolve one unit's weapon fire at one target.
+
+    A single volley on its own (tests, tools). A firing phase with several
+    shooters goes through ``declare_fire`` for every unit, ``assign_ams`` and
+    then ``resolve_volley`` (``Game._resolve_firing``), because weapon fire is
+    simultaneous. Returns a summary dict; 'defender_ams_heat' is the heat
+    generated on the *target* by its AMS firing against an incoming missile
+    attack.
+    """
+    volley = declare_fire(attacker, target, board, los_table, rng,
+                          weapon_indices=weapon_indices, twist=twist,
+                          flip_arms=flip_arms)
+    assign_ams([volley], board, twists={})
+    return resolve_volley(volley, board, rng)
 
 
 def apply_damage(target: Unit, loc: Location, damage: int,
