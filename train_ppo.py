@@ -120,6 +120,139 @@ def pred_hits_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarr
     return step_fields_from_info(info, num_envs, "pred_reply_hit", "pred_reply_valid", fill=0)
 
 
+def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *, hierarchical=True,
+                           aux_enemy=False, agent_firing=False, jump_action=False):
+    """Accumulate one PPO minibatch's loss gradient into the agent's ``.grad``.
+
+    The minibatch goes through the network ``chunk`` samples at a time
+    (``chunk <= 0``: all at once). Every loss term is a per-sample sum divided
+    by the size of the whole minibatch, and each chunk's ``backward()`` adds
+    into ``.grad``, so the accumulated gradient is the gradient of the
+    minibatch-mean loss whatever the chunk size; only the memory in use
+    differs (megamek_gym/resources.py ``update_chunk``). The caller zeroes the
+    gradients before and clips / steps the optimizer after.
+
+    ``batch`` maps names to the flattened rollout tensors: ``obs``,
+    ``logprobs``, ``advantages``, ``returns``, ``values``, ``actions``, and
+    ``dest_masks`` / ``facing_masks`` (+ ``target_masks``, ``mode_masks``) for
+    hierarchical agents or ``masks`` for the flat one, plus ``aux_target`` /
+    ``aux_valid`` with ``aux_enemy``.
+
+    Returns a dict of minibatch means (detached 0-d tensors): ``pg_loss``,
+    ``v_loss``, ``entropy_loss``, ``approx_kl``, ``clipfrac``; and ``aux``:
+    ``None``, or ``{"loss", "acc", "uniform_nll", "n"}`` when the auxiliary
+    head had at least one valid sample.
+    """
+    n_mb = len(mb_inds)
+    if chunk <= 0:
+        chunk = n_mb
+    # Advantage normalisation is over the whole minibatch, so it happens
+    # before any chunk is cut (it needs no forward pass).
+    mb_adv_all = batch["advantages"][mb_inds]
+    mb_adv_all = (mb_adv_all - mb_adv_all.mean()) / (mb_adv_all.std() + 1e-8)
+
+    n_aux = 0
+    if aux_enemy:
+        # The auxiliary loss is a mean over the samples that have a target
+        # inside the enemy's reachable set. That count is needed before the
+        # first chunk; it depends only on stored data, not on the weights.
+        with torch.no_grad():
+            tgt = batch["aux_target"][mb_inds].clamp(min=0)
+            in_mask = agent.enemy_mask(batch["obs"][mb_inds]).gather(1, tgt[:, None]).squeeze(1)
+            n_aux = int((batch["aux_valid"][mb_inds].bool() & in_mask).sum())
+
+    pg_sum = v_sum = ent_sum = kl_sum = clip_sum = 0.0
+    aux_sum = acc_sum = uniform_num = uniform_den = 0.0
+    aux_seen = 0
+
+    for cs in range(0, n_mb, chunk):
+        idx = mb_inds[cs:(cs + chunk)]
+        mb_advantages = mb_adv_all[cs:(cs + chunk)]
+        aux_c, n_c = None, 0
+
+        if hierarchical and aux_enemy:
+            _, newlogprob, entropy, newvalue, aux_logits = agent.get_action_and_value(
+                batch["obs"][idx], batch["dest_masks"][idx], batch["facing_masks"][idx],
+                batch["actions"][idx],
+                target_mask=batch["target_masks"][idx] if agent_firing else None,
+                mode_mask=batch["mode_masks"][idx] if jump_action else None,
+                return_aux=True, aux_valid=batch["aux_valid"][idx])
+            aux_c, acc_c, n_c = aux_enemy_loss(
+                aux_logits, batch["aux_target"][idx], batch["aux_valid"][idx])
+            n_c = int(n_c)
+            with torch.no_grad():
+                aux_sum = aux_sum + aux_c * n_c
+                acc_sum = acc_sum + acc_c * n_c
+                aux_seen += n_c
+                # NLL of a uniform guess over the masked set: the
+                # "knows nothing" reference for aux_loss.
+                n_mask = (aux_logits > -1e7).sum(1).clamp(min=1).float()
+                v = batch["aux_valid"][idx]
+                uniform_num = uniform_num + (torch.log(n_mask) * v).sum()
+                uniform_den = uniform_den + v.sum()
+        elif hierarchical:
+            _, newlogprob, entropy, newvalue = agent.get_action_and_value(
+                batch["obs"][idx], batch["dest_masks"][idx], batch["facing_masks"][idx],
+                batch["actions"][idx],
+                target_mask=batch["target_masks"][idx] if agent_firing else None,
+                mode_mask=batch["mode_masks"][idx] if jump_action else None)
+        else:
+            _, newlogprob, entropy, newvalue = agent.get_action_and_value(
+                batch["obs"][idx], batch["masks"][idx], batch["actions"][idx].long())
+        logratio = newlogprob - batch["logprobs"][idx]
+        ratio = logratio.exp()
+
+        with torch.no_grad():
+            kl_sum = kl_sum + ((ratio - 1) - logratio).sum()
+            clip_sum = clip_sum + ((ratio - 1.0).abs() > cfg.clip_coef).float().sum()
+
+        # Policy Loss
+        pg_loss1 = -mb_advantages * ratio
+        pg_loss2 = -mb_advantages * torch.clamp(ratio, 1 - cfg.clip_coef, 1 + cfg.clip_coef)
+        pg_c = torch.max(pg_loss1, pg_loss2).sum()
+
+        # Value Loss
+        newvalue = newvalue.view(-1)
+        if cfg.clip_vloss:
+            v_loss_unclipped = (newvalue - batch["returns"][idx]) ** 2
+            v_clipped = batch["values"][idx] + torch.clamp(
+                newvalue - batch["values"][idx],
+                -cfg.clip_coef,
+                cfg.clip_coef,
+            )
+            v_loss_clipped = (v_clipped - batch["returns"][idx]) ** 2
+            v_c = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).sum()
+        else:
+            v_c = 0.5 * ((newvalue - batch["returns"][idx]) ** 2).sum()
+
+        # Entropy Bonus
+        ent_c = entropy.sum()
+
+        # Combined Loss: sums over the chunk, divided by the whole minibatch
+        loss = (pg_c - cfg.ent_coef * ent_c + cfg.vf_coef * v_c) / n_mb
+        if n_c > 0:
+            # Auxiliary enemy-position prediction: shapes the shared encoder;
+            # the head itself is unused when acting. aux_c is this chunk's
+            # mean over its n_c valid samples; n_c / n_aux turns it into the
+            # chunk's share of the minibatch mean.
+            loss = loss + cfg.aux_enemy_coef * aux_c * (n_c / n_aux)
+        loss.backward()
+
+        pg_sum = pg_sum + pg_c.detach()
+        v_sum = v_sum + v_c.detach()
+        ent_sum = ent_sum + ent_c.detach()
+
+    if aux_seen != n_aux:
+        raise RuntimeError(f"auxiliary head: {aux_seen} valid samples in the chunks, "
+                           f"{n_aux} counted up front")
+    aux_stats = None
+    if n_aux > 0:
+        aux_stats = {"loss": float(aux_sum) / n_aux, "acc": float(acc_sum) / n_aux,
+                     "uniform_nll": float(uniform_num) / max(float(uniform_den), 1), "n": n_aux}
+    return {"pg_loss": pg_sum / n_mb, "v_loss": v_sum / n_mb, "entropy_loss": ent_sum / n_mb,
+            "approx_kl": kl_sum / n_mb, "clipfrac": clip_sum / n_mb, "aux": aux_stats}
+
+
 # Mapping from CLI arg names to config field names.
 # Only entries where the names differ need to be listed;
 # matching names are handled automatically.
@@ -239,6 +372,9 @@ if __name__ == "__main__":
     # its lanes via MEGAMEK_TORCH_THREADS (megamek_gym/resources.py).
     torch_threads = resources.torch_threads(device.type)
     torch.set_num_threads(torch_threads)
+    # Samples per forward/backward pass inside a PPO minibatch (0 = the whole
+    # minibatch); a machine knob like the thread cap (megamek_gym/resources.py).
+    update_chunk = resources.update_chunk(device.type)
     keep_checkpoints = checkpoints.keep_checkpoints()  # 0 = keep all (megamek_gym/checkpoints.py)
 
     # Reuse original run directory when resuming
@@ -274,6 +410,7 @@ if __name__ == "__main__":
     run_records.update_record(
         f"runs/{run_name}",
         resources={"device": device.type, "torch_threads": torch_threads,
+                   "update_chunk": update_chunk,
                    "cpu_count": os.cpu_count(), "keep_checkpoints": keep_checkpoints},
     )
 
@@ -427,7 +564,8 @@ if __name__ == "__main__":
         else:
             print(f"  Obs: {obs_size} (critic: {critic_obs_size}) | Actions: {envs.single_action_space.n} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
         print(f"  Timesteps: {cfg.total_timesteps:,} | Updates: {num_updates}")
-        print(f"  Batch: {batch_size} | Minibatch: {minibatch_size}")
+        print(f"  Batch: {batch_size} | Minibatch: {minibatch_size}"
+              f" | Update chunk: {update_chunk if update_chunk > 0 else 'whole minibatch'}")
         print(f"  LR: {cfg.learning_rate} | Ent: {cfg.ent_coef} | Gamma: {cfg.gamma}")
         print(f"  Config: runs/{run_name}/config.yaml")
         if cfg.backend == "sim":
@@ -722,81 +860,35 @@ if __name__ == "__main__":
             value_grad_norms = []
             aux_grad_norms = []
             aux_losses, aux_accs, aux_uniform = [], [], []
-            aux_loss = torch.zeros(())
+            batch = {"obs": b_obs, "logprobs": b_logprobs, "advantages": b_advantages,
+                     "returns": b_returns, "values": b_values, "actions": b_actions}
+            if hierarchical:
+                batch.update(dest_masks=b_dest_masks, facing_masks=b_facing_masks)
+                if jump_action:
+                    batch["mode_masks"] = b_mode_masks
+                if agent_firing:
+                    batch["target_masks"] = b_target_masks
+                if aux_enemy:
+                    batch.update(aux_target=b_aux_target, aux_valid=b_aux_valid)
+            else:
+                batch["masks"] = b_masks
             for epoch in range(cfg.update_epochs):
                 np.random.shuffle(b_inds)
                 for start in range(0, batch_size, minibatch_size):
                     end = start + minibatch_size
                     mb_inds = b_inds[start:end]
-                    if hierarchical and aux_enemy:
-                        _, newlogprob, entropy, newvalue, aux_logits = agent.get_action_and_value(
-                            b_obs[mb_inds], b_dest_masks[mb_inds], b_facing_masks[mb_inds],
-                            b_actions[mb_inds],
-                            target_mask=b_target_masks[mb_inds] if agent_firing else None,
-                            mode_mask=b_mode_masks[mb_inds] if jump_action else None,
-                            return_aux=True, aux_valid=b_aux_valid[mb_inds])
-                        aux_loss, aux_acc, aux_n = aux_enemy_loss(
-                            aux_logits, b_aux_target[mb_inds], b_aux_valid[mb_inds])
-                        if aux_n > 0:
-                            aux_losses.append(aux_loss.item())
-                            aux_accs.append(aux_acc.item())
-                            with torch.no_grad():
-                                # NLL of a uniform guess over the masked set: the
-                                # "knows nothing" reference for aux_loss.
-                                n_mask = (aux_logits > -1e7).sum(1).clamp(min=1).float()
-                                v = b_aux_valid[mb_inds]
-                                aux_uniform.append((torch.log(n_mask) * v).sum().item() / max(v.sum().item(), 1))
-                    elif hierarchical:
-                        _, newlogprob, entropy, newvalue = agent.get_action_and_value(
-                            b_obs[mb_inds], b_dest_masks[mb_inds], b_facing_masks[mb_inds],
-                            b_actions[mb_inds],
-                            target_mask=b_target_masks[mb_inds] if agent_firing else None,
-                            mode_mask=b_mode_masks[mb_inds] if jump_action else None)
-                    else:
-                        _, newlogprob, entropy, newvalue = agent.get_action_and_value(b_obs[mb_inds], b_masks[mb_inds], b_actions.long()[mb_inds])
-                    logratio = newlogprob - b_logprobs[mb_inds]
-                    ratio = logratio.exp()
-
-                    with torch.no_grad():
-                        old_approx_kl = (-logratio).mean()
-                        approx_kl = ((ratio - 1) - logratio).mean()
-                        clipfracs += [((ratio - 1.0).abs() > cfg.clip_coef).float().mean().item()]
-
-                    mb_advantages = b_advantages[mb_inds]
-                    mb_advantages = (mb_advantages - mb_advantages.mean()) / (mb_advantages.std() + 1e-8)
-
-                    # Policy Loss
-                    pg_loss1 = -mb_advantages * ratio
-                    pg_loss2 = -mb_advantages * torch.clamp(ratio, 1 - cfg.clip_coef, 1 + cfg.clip_coef)
-                    pg_loss = torch.max(pg_loss1, pg_loss2).mean()
-
-                    # Value Loss
-                    newvalue = newvalue.view(-1)
-                    if cfg.clip_vloss:
-                        v_loss_unclipped = (newvalue - b_returns[mb_inds]) ** 2
-                        v_clipped = b_values[mb_inds] + torch.clamp(
-                            newvalue - b_values[mb_inds],
-                            -cfg.clip_coef,
-                            cfg.clip_coef,
-                        )
-                        v_loss_clipped = (v_clipped - b_returns[mb_inds]) ** 2
-                        v_loss_max = torch.max(v_loss_unclipped, v_loss_clipped)
-                        v_loss = 0.5 * v_loss_max.mean()
-                    else:
-                        v_loss = 0.5 * ((newvalue - b_returns[mb_inds]) ** 2).mean()
-
-                    # Entropy Bonus
-                    entropy_loss = entropy.mean()
-
-                    # Combined Loss
-                    loss = pg_loss - cfg.ent_coef * entropy_loss + v_loss * cfg.vf_coef
-                    if aux_enemy:
-                        # Auxiliary enemy-position prediction: shapes the shared
-                        # encoder; the head itself is unused when acting.
-                        loss = loss + cfg.aux_enemy_coef * aux_loss
-
                     optimizer.zero_grad()
-                    loss.backward()
+                    stats = ppo_minibatch_backward(
+                        agent, cfg, batch, mb_inds, update_chunk, hierarchical=hierarchical,
+                        aux_enemy=aux_enemy, agent_firing=agent_firing,
+                        jump_action=hierarchical and jump_action)
+                    pg_loss, v_loss, entropy_loss = stats["pg_loss"], stats["v_loss"], stats["entropy_loss"]
+                    approx_kl = stats["approx_kl"]
+                    clipfracs += [stats["clipfrac"].item()]
+                    if stats["aux"]:
+                        aux_losses.append(stats["aux"]["loss"])
+                        aux_accs.append(stats["aux"]["acc"])
+                        aux_uniform.append(stats["aux"]["uniform_nll"])
 
                     # Per-network gradient norms (before clipping)
                     policy_grads = [p.grad for n, p in agent.named_parameters()

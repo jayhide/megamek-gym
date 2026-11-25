@@ -1,4 +1,4 @@
-"""Per-lane torch thread sizing (megamek_gym/resources.py)."""
+"""Per-lane torch thread sizing and the PPO update chunk size (megamek_gym/resources.py)."""
 import pytest
 
 from megamek_gym import resources
@@ -38,3 +38,23 @@ class TestTorchThreads:
         env = {resources.ENV_VAR: raw}
         assert resources.torch_threads("cpu", cpu_count=16, env=env) == 8
         assert resources.torch_threads("cuda", cpu_count=16, env=env) == 2
+
+
+class TestUpdateChunk:
+    def test_defaults(self):
+        assert resources.update_chunk("cpu", env={}) == 64
+        assert resources.update_chunk("cuda", env={}) == 0
+
+    def test_env_var_wins_on_cpu_and_gpu(self):
+        env = {resources.CHUNK_ENV_VAR: "128"}
+        assert resources.update_chunk("cpu", env=env) == 128
+        assert resources.update_chunk("cuda", env=env) == 128
+
+    def test_zero_turns_chunking_off(self):
+        assert resources.update_chunk("cpu", env={resources.CHUNK_ENV_VAR: "0"}) == 0
+
+    @pytest.mark.parametrize("raw", ["", "-1", "big"])
+    def test_unusable_env_var_is_ignored(self, raw):
+        env = {resources.CHUNK_ENV_VAR: raw}
+        assert resources.update_chunk("cpu", env=env) == 64
+        assert resources.update_chunk("cuda", env=env) == 0

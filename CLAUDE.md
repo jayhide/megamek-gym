@@ -149,7 +149,7 @@ megamek_gym/
 ├── checkpoints.py       # Checkpoint retention: MEGAMEK_KEEP_CHECKPOINTS prunes step_*.pt to newest + milestones (latest.pt untouched)
 ├── bc.py                # Behavior cloning from the oracle: obs-carrying datasets (_obs.npz), replay verifier, label rules (best_cand / confirmed-regret), candidate-renormalised CE loss + metrics
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options
-├── resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS; queue derives it from --parallel)
+├── resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS; queue derives it from --parallel) and the PPO update chunk size (MEGAMEK_UPDATE_CHUNK; default 64 on CPU)
 ├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
 ├── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records
 └── telemetry.py         # SystemTelemetry: per-update CPU/RAM/GPU sampling → TensorBoard sys/ metrics + pressure warnings
@@ -187,7 +187,7 @@ tools/validation/smoke_test_truncation.py # Tests max_game_rounds truncation (RL
 tools/bench/perf_test.py             # Multi-env startup timing and diagnostics
 tools/bench/mem_benchmark.py         # Measure memory usage across N parallel environments
 tools/bench/mem_growth.py            # Track JVM memory growth over many games (single JVM)
-train_ppo.py             # CleanRL-style PPO training script
+train_ppo.py             # CleanRL-style PPO training script (update runs each minibatch in cache-sized chunks with accumulated gradients; docs/training.md "Update chunk")
 train_queue.py           # Training queue runner: configs/queue YAMLs, parallel lanes, --detach (background), --inbox daemon, eval/oracle entries incl. dependents (`evals:` / `after:`) that launch when their run succeeds
 tune_envs.py             # Calibrate num_envs for max throughput (short real training runs per candidate)
 tune_lanes.py            # Calibrate lane count x torch threads per lane for max aggregate throughput on one machine (K real lanes via train_queue.py per grid arm)
@@ -244,7 +244,8 @@ tests/
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
 ├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox, eval/oracle job kinds, per-lane thread cap
-├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS)
+├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS) and update chunk size (MEGAMEK_UPDATE_CHUNK)
+├── test_update_chunk.py      # Chunked PPO update (train_ppo.ppo_minibatch_backward): gradient and logged stats independent of chunk size and equal to the mean-loss formulation; clip_vloss, auxiliary head, flat agent
 ├── test_tune_lanes.py        # tune_lanes.py: grid parsing, derived config, per-lane SPS aggregation, mini end-to-end grid
 ├── test_checkpoints.py       # Checkpoint retention rule (MEGAMEK_KEEP_CHECKPOINTS)
 ├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull

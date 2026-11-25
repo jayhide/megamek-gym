@@ -135,7 +135,7 @@ Done per Hetzner's "Securing the server" checklist plus an independent security 
 
 | Path | Contents |
 |---|---|
-| `megamek-gym/` | git clone of the repo (`master`), `.env` = `UID`, `GID`, `LANES=8` (calibrated, see step 6), `BOX_HOSTNAME`; optional `LANE_TORCH_THREADS` overrides the derived per-lane torch cap; `runs/queue_inbox/` created |
+| `megamek-gym/` | git clone of the repo (`master`), `.env` = `UID`, `GID`, `LANES=8` (calibrated, see step 6), `BOX_HOSTNAME`; optional `LANE_TORCH_THREADS` overrides the derived per-lane torch cap; optional `UPDATE_CHUNK` overrides the PPO update chunk size (default 64 on CPU; `docs/training.md` "Update chunk"); `runs/queue_inbox/` created |
 | `megamek/megamek/data/boards/` | rsync of the workstation's `../megamek/megamek/data/boards` (121 MB), so `megamek_dir: ../megamek` in configs resolves unchanged |
 
 ### Deploying code

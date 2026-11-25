@@ -25,6 +25,8 @@ services:
       # Per-lane torch thread cap; empty = derived from LANES (megamek_gym/resources.py).
       # Set LANE_TORCH_THREADS in .env when tune_lanes.py finds a better cap.
       MEGAMEK_TORCH_THREADS: "${LANE_TORCH_THREADS:-}"
+      # PPO update chunk size; empty = default (64 on CPU), 0 = whole minibatch.
+      MEGAMEK_UPDATE_CHUNK: "${UPDATE_CHUNK:-}"
       MEGAMEK_IMAGE: "megamek-gym:dev"   # recorded in run.json for provenance
     # Seatbelts, not quotas: no CPU limit by design (docs/remote-compute.md),
     # but a runaway lane must not take the host (and sshd) down with it.
