@@ -22,6 +22,11 @@ Every arm plays the same env seeds from the same opponent start hexes (``--opp-s
 preset or ``x,y`` pairs; the RL unit's start stays random per seed), so differences are paired.
 ``--opp-starts all`` plays the config's normal random deployment instead.
 
+Standoff reading (every arm): how many games reach a standoff, on what share of standoff
+decisions the unit's destination is nearer the enemy by street distance, and the nearest it ever
+stood (against where it was when the standoff began).  For a retrained policy this says whether it never tries the walk, starts it and stops,
+or arrives.
+
 Sizing: per arm the mean return at ``gamma`` (the config's, 0.99 and 1) and, against the
 baseline arm, the smallest ``time_cost`` and the smallest ``draw_penalty`` at which the arm's
 mean return from round 1 is at least the baseline's (``-`` when no value does it).
@@ -184,6 +189,13 @@ class Driver:
         self.latched = False
         self.script_steps = 0
         self.first_script_round = None
+        # Standoff bookkeeping, whoever plays the decision: how often the chosen destination is
+        # nearer the enemy by street distance, and the nearest the unit ever stood to it
+        self.standoff_decisions = 0
+        self.standoff_closing = 0
+        self.first_standoff_round = None
+        self.street_min = None
+        self.street_at_standoff = None  # street distance to the enemy at the first standoff decision
 
     def standoff(self) -> bool:
         g = self.env._game
@@ -196,16 +208,39 @@ class Driver:
         self.static = self.static + 1 if pos == self._last_opp else 0
         self._last_opp = pos
         kind = self.arm.kind
+        standoff = self.standoff()
         scripted = kind == "walk" or self.latched
-        if not scripted and kind in ("hybrid", "latch") and self.standoff():
+        if not scripted and kind in ("hybrid", "latch") and standoff:
             scripted = True
             self.latched = kind == "latch"
         if scripted:
             self.script_steps += 1
             if self.first_script_round is None:
                 self.first_script_round = int(info.get("round", 0))
-            return walk_action(self.env, self.street, self.arm.min_range)
-        return select_action_greedy(self.agent, obs, info["action_mask"], torch.device("cpu"))
+            action = walk_action(self.env, self.street, self.arm.min_range)
+        else:
+            action = select_action_greedy(self.agent, obs, info["action_mask"], torch.device("cpu"))
+        self._note(action, standoff, pos, info)
+        return action
+
+    def _note(self, action, standoff: bool, enemy_hex, info) -> None:
+        if self.street is None:
+            return
+        rl = self.env._game.rl_unit
+        dist = self.street.distances_to(enemy_hex)
+        here = dist.get((rl.x, rl.y))
+        if here is not None:
+            self.street_min = here if self.street_min is None else min(self.street_min, here)
+        if not standoff:
+            return
+        self.standoff_decisions += 1
+        if self.first_standoff_round is None:
+            self.first_standoff_round = int(info.get("round", 0))
+            self.street_at_standoff = here
+        w = self.env.board_width
+        there = dist.get((int(action[0]) % w, int(action[0]) // w))
+        if here is not None and there is not None and there < here:
+            self.standoff_closing += 1
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +285,9 @@ def play_game(env: MegaMekSimEnv, agent, arm: Arm, seed: int, stall_rounds: int 
     g = analyze_game(game, outcome)
     g.update(seed=seed, arm=arm.name, rl_start=starts[0], opp_start=starts[1], rewards=rewards,
              script_steps=driver.script_steps, first_script_round=driver.first_script_round,
+             standoff_decisions=driver.standoff_decisions, standoff_closing=driver.standoff_closing,
+             first_standoff_round=driver.first_standoff_round, street_min=driver.street_min,
+             street_at_standoff=driver.street_at_standoff,
              components={k: round(float(v), 4) for k, v in info.get("reward_components", {}).items()})
     return g
 
@@ -357,6 +395,17 @@ def summarize_arm(games: list[dict], gammas: list[float]) -> dict:
         first_script_round=mean(g["first_script_round"] for g in games),
         returns={}, terms={},
     )
+    so = [g for g in games if g.get("standoff_decisions")]
+    n_dec = sum(g["standoff_decisions"] for g in so)
+    out["standoff"] = dict(
+        games=len(so), decisions=n_dec,
+        closing_rate=(sum(g["standoff_closing"] for g in so) / n_dec) if n_dec else None,
+        first_round=mean(g["first_standoff_round"] for g in so),
+        street_min=mean(g["street_min"] for g in so),
+        street_at_standoff=mean(g["street_at_standoff"] for g in so),
+        wins=sum(g["outcome"] == "WIN" for g in so), losses=sum(g["outcome"] == "LOSS" for g in so),
+        draws=sum(g["outcome"] == "DRAW" for g in so),
+    )
     for gamma in gammas:
         terms = [game_terms(g, gamma) for g in games]
         out["terms"][str(gamma)] = [float(np.mean([t[i] for t in terms])) for i in range(3)]
@@ -433,6 +482,14 @@ def format_summary(s: dict) -> str:
                      f"{r['win_pct']:6.1f} {r['draw_pct']:6.1f} {r['margin_pct']:+6.1f} "
                      f"{f(r['decided_win_pct'], '{:.1f}'):>8s} {f(r['rounds'], '{:.1f}'):>6s} "
                      f"{f(r['first_dmg'], '{:.1f}'):>7s} {r['scripted_games']:8d}")
+    lines.append("")
+    lines.append("standoffs (no line of sight, enemy parked): games reaching one, share of standoff "
+                 "decisions that step nearer the enemy by street distance, street distance at the first "
+                 "standoff -> nearest ever reached in those games, their W / L / D")
+    for a, r in s["arms"].items():
+        so = r["standoff"]
+        lines.append(f"  {a:10s} {so['games']:5d} games  closing {f(so['closing_rate'], '{:.0%}'):>4s}  "
+                     f"street {f(so['street_at_standoff'], '{:.1f}'):>5s} -> {f(so['street_min'], '{:.1f}'):>5s}  {so['wins']}/{so['losses']}/{so['draws']}")
     lines.append("")
     lines.append(f"vs {s['baseline']} (paired on start + seed):")
     for a, r in s["arms"].items():

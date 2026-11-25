@@ -41,6 +41,10 @@ def test_games_are_classified_and_reproducible(ckpt):
         assert len(g["rl_start"]) == 2 and len(g["opp_start"]) == 2 and g["rl_start"] != g["opp_start"]
         assert len(g["rl_end"]) == 2 and len(g["opp_end"]) == 2
         assert g["rl_ammo_left"] >= 0 and g["opp_ammo_left"] >= 0
+        assert g["rl_phys_dmg"] >= 0 and g["opp_phys_dmg"] >= 0
+        # weapon + physical damage dealt is damage the other unit lost (falls etc. come on top)
+        assert g["rl_hp_lost"] >= g["opp_dmg"] + g["opp_phys_dmg"]
+        assert g["opp_hp_lost"] >= g["rl_dmg"] + g["rl_phys_dmg"]
         if g["outcome"] == "DRAW":
             assert g["kind"].startswith("DRAW ")
             if g["rl_dmg"] == 0 and g["opp_dmg"] == 0:
@@ -64,3 +68,37 @@ def test_summary_and_cli(ckpt, tmp_path, capsys):
     assert "2 games" in text and "outcomes:" in text
     rec = json.loads(out.read_text())
     assert rec["summary"]["games"] == 2 and len(rec["games"]) == 2 and rec["games"][0]["seed"] == 1
+
+
+def test_physical_damage_is_counted_apart_from_weapon_fire(ckpt):
+    """rl_dmg / opp_dmg are the firing phase only; kicks and punches have their own fields
+    and count toward "did the units meet"."""
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=2, use_cnn=True, randomize_start=True,
+                        rl_unit="Hunchback HBK-4G", opponent_unit=["Hunchback HBK-4G"],
+                        board="Map Set 6/16x17 City (Downtown)")
+    env = mdd.MegaMekSimEnv(config=cfg)
+    obs, info = env.reset(seed=3)
+    done = False
+    while not done:  # stand still: across Downtown nobody sees anybody in two rounds
+        rl = env._game.rl_unit
+        obs, _, term, trunc, info = env.step([rl.y * env.board_width + rl.x, rl.facing])
+        done = term or trunc
+    game = env._game
+    base = mdd.analyze_game(game, "DRAW")
+    assert base["kind"] == "DRAW never-met" and base["first_dmg"] is None
+    assert base["rl_dmg"] == base["opp_dmg"] == base["rl_phys_dmg"] == base["opp_phys_dmg"] == 0
+    assert base["rl_hp_lost"] == base["opp_hp_lost"] == 0
+    rl_id, opp_id = game.rl_unit.entity_id, game.opp_units[0].entity_id
+    game.round_log[1]["physical_results"] = [
+        {"attacker": opp_id, "target": rl_id, "attack_type": "kick", "hit": True, "damage": 10},
+        {"attacker": opp_id, "target": rl_id, "attack_type": "kick", "hit": False, "damage": 0}]
+    g = mdd.analyze_game(game, "DRAW")
+    assert g["opp_phys_dmg"] == 10 and g["rl_phys_dmg"] == 0 and g["opp_dmg"] == 0
+    assert g["kind"] == "DRAW one-sided" and g["first_dmg"] == game.round_log[1]["round"]
+    game.round_log[0]["physical_results"] = [
+        {"attacker": rl_id, "target": opp_id, "attack_type": "double_punch", "damage": 7, "punches": []}]
+    g = mdd.analyze_game(game, "DRAW")
+    assert g["rl_phys_dmg"] == 7 and g["kind"] == "DRAW stalled" and g["first_dmg"] == game.round_log[0]["round"]
+    s = mdd.summarize([dict(base, seed=0), dict(g, seed=1)])
+    assert s["all"]["opp_phys_dmg"] == 5.0 and s["draws"]["rl_phys_dmg"] == 3.5
+    env.close()

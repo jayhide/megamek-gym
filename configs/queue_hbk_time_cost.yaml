@@ -1,0 +1,58 @@
+# Hunchback Downtown with a time cost (docs/experiments/2026-11-24-hbk-time-cost.md).
+# The cover_requires_los Hunchback Downtown mirror config (configs/downtown_fix/) with
+# time_cost 0.2 / 0.3 / 0.5, seeds 9401 and 9402, plus a time_cost 0 control on seed 9402
+# (the seed-9401 control is cnn-mir-hbk-downtown-coverlos__9401__20261116_233823).
+# 7 runs x ~2.5 h: two waves on 4 lanes. Order: one seed of every value first, 0.3 (the
+# decisive value) before the others. Evals: 2 x 1000 deterministic episodes each.
+# Self-contained: entry names (tc-hbk-*), exp_names (cnn-hbk-downtown-tc*) and config paths
+# are unique to this experiment, so the `runs:` entries can be appended to another queue file.
+runs:
+- name: tc-hbk-tc03-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc03_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.3, seed 9401'
+- name: tc-hbk-tc05-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc05_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.5, seed 9401'
+- name: tc-hbk-tc02-s9401
+  config: configs/hbk_time_cost/hbk_downtown_tc02_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.2, seed 9401'
+- name: tc-hbk-tc03-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc03_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.3, seed 9402'
+- name: tc-hbk-tc05-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc05_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.5, seed 9402'
+- name: tc-hbk-tc02-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc02_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost: Hunchback Downtown, time_cost 0.2, seed 9402'
+- name: tc-hbk-tc00-s9402
+  config: configs/hbk_time_cost/hbk_downtown_tc00_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'hbk time cost control: Hunchback Downtown, time_cost 0, seed 9402, current sim'

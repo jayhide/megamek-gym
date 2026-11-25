@@ -4,13 +4,17 @@ Plays N greedy games in the sim with one env seed per game (``--seed-base + i``,
 same seeding ``tools/viewer/game_viewer.py --seed`` uses, so any game listed here can
 be rendered with the viewer) and reads the sim's ``round_log`` for each:
 
-* damage dealt / taken, the first round with any damage, rounds with no firing at all;
+* weapon-fire damage dealt by each side (``rl_dmg`` / ``opp_dmg``: the firing phase only),
+  kick / punch damage dealt (``rl_phys_dmg`` / ``opp_phys_dmg``; today only Princess makes
+  physical attacks) and the armor + internal each unit actually lost by game end, from every
+  cause incl. falls and ammo explosions (``rl_hp_lost`` / ``opp_hp_lost``); the first round
+  with any weapon or physical damage, rounds with no firing at all;
 * hex distance per round (min / mean / at game end), rounds either unit spent in a
   building hex, prone, or shut down, peak heat;
 * line-of-sight rounds, rounds each unit ended in the hex it started the round in, both
   units' end hexes and remaining ammo, and (from ``run``) both start hexes, so draws can be
   grouped by where the opponent deployed;
-* for draws: ``never-met`` (no damage either way), ``one-sided`` (only one side ever hit),
+* for draws: ``never-met`` (no weapon or physical damage either way), ``one-sided`` (only one side ever hit),
   ``stalled`` (both sides took damage and the game still reached the round cap).
 
 Usage:
@@ -36,14 +40,18 @@ from megamek_gym.config import MegaMekConfig  # noqa: E402
 from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
 
 
-def _armor_total(state: dict) -> int:
-    return sum(a["armor"] + a["internal"] + a.get("rear_armor", 0) for a in state["armor"])
+def _hp_lost(unit) -> int:
+    """Armor + internal structure the unit has lost, from every cause."""
+    pristine = sum(f + r + i for (f, r, i) in unit.template.armor.values())
+    return int(pristine - sum(sum(loc) for loc in unit.armor))
 
 
 def analyze_game(game, outcome: str) -> dict:
     board = game.board
     log = game.round_log
-    rl_dmg = opp_dmg = 0
+    rl_dmg = opp_dmg = 0          # weapon fire
+    rl_phys = opp_phys = 0        # kicks / punches
+    rl_id = game.rl_unit.entity_id
     first_dmg = None
     no_fire_rounds = 0
     dists, rl_bldg, opp_bldg, prone, shut, heat = [], 0, 0, 0, 0, 0
@@ -57,7 +65,15 @@ def analyze_game(game, outcome: str) -> dict:
         d_opp = sum((f or {}).get("total_damage", 0) or 0 for f in ofs)
         rl_dmg += d_rl
         opp_dmg += d_opp
-        if (d_rl or d_opp) and first_dmg is None:
+        p_rl = p_opp = 0
+        for p in e.get("physical_results") or []:
+            if p.get("attacker") == rl_id:
+                p_rl += p.get("damage", 0) or 0
+            else:
+                p_opp += p.get("damage", 0) or 0
+        rl_phys += p_rl
+        opp_phys += p_opp
+        if (d_rl or d_opp or p_rl or p_opp) and first_dmg is None:
             first_dmg = e["round"]
         if not rf.get("hits") and not any((f or {}).get("hits") for f in ofs):
             no_fire_rounds += 1
@@ -85,14 +101,16 @@ def analyze_game(game, outcome: str) -> dict:
     n = max(len(log), 1)
     kind = outcome
     if outcome == "DRAW":
-        if rl_dmg == 0 and opp_dmg == 0:
+        if rl_dmg + rl_phys == 0 and opp_dmg + opp_phys == 0:
             kind = "DRAW never-met"
-        elif rl_dmg == 0 or opp_dmg == 0:
+        elif rl_dmg + rl_phys == 0 or opp_dmg + opp_phys == 0:
             kind = "DRAW one-sided"
         else:
             kind = "DRAW stalled"
     return dict(
         outcome=outcome, kind=kind, rounds=len(log), rl_dmg=rl_dmg, opp_dmg=opp_dmg,
+        rl_phys_dmg=rl_phys, opp_phys_dmg=opp_phys,
+        rl_hp_lost=_hp_lost(game.rl_unit), opp_hp_lost=_hp_lost(game.opp_units[0]),
         first_dmg=first_dmg, no_fire_rounds=no_fire_rounds,
         dist_min=min(dists) if dists else None, dist_mean=float(np.mean(dists)) if dists else None,
         dist_end=dists[-1] if dists else None, rl_bldg_frac=rl_bldg / n, opp_bldg_frac=opp_bldg / n,
@@ -150,12 +168,14 @@ def summarize(games: list[dict]) -> dict:
     draws = [g for g in games if g["outcome"] == "DRAW"]
     decided = [g for g in games if g["outcome"] != "DRAW"]
     out = {"games": n, "kinds": kinds,
-           "all": {k: mean(k) for k in ("rounds", "rl_dmg", "opp_dmg", "first_dmg", "no_fire_rounds",
+           "all": {k: mean(k) for k in ("rounds", "rl_dmg", "opp_dmg", "rl_phys_dmg", "opp_phys_dmg", "rl_hp_lost", "opp_hp_lost",
+                                        "first_dmg", "no_fire_rounds",
                                         "dist_min", "dist_mean", "dist_end", "rl_bldg_frac", "opp_bldg_frac",
                                         "prone_rounds", "shutdown_rounds", "peak_heat", "rl_shots",
                                         "rl_hit_rate", "rl_tn_mean")}}
     for lab, sub in (("draws", draws), ("decided", decided)):
-        out[lab] = {k: mean(k, sub) for k in ("rounds", "rl_dmg", "opp_dmg", "first_dmg", "no_fire_rounds",
+        out[lab] = {k: mean(k, sub) for k in ("rounds", "rl_dmg", "opp_dmg", "rl_phys_dmg", "opp_phys_dmg", "rl_hp_lost", "opp_hp_lost",
+                                        "first_dmg", "no_fire_rounds",
                                              "dist_min", "dist_mean", "dist_end", "rl_bldg_frac",
                                              "opp_bldg_frac", "prone_rounds", "shutdown_rounds",
                                              "peak_heat", "los_frac", "rl_static_frac",

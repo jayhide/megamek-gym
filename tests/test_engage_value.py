@@ -152,6 +152,7 @@ def test_driver_hands_decisions_to_the_script_only_in_a_standoff(monkeypatch):
     d.env._game.opp_units[0].x = 6  # the enemy moved: no standoff
     assert d.act(None, info) == "policy"
     assert d.script_steps == 3 and d.first_script_round == 1
+    assert d.standoff_decisions == 0  # no street map in this stub: nothing is recorded
 
     los = [False]
     d = _driver("latch", monkeypatch, los)
@@ -218,6 +219,19 @@ def test_run_pairs_arms_on_seeds_and_is_reproducible(ckpt):
     assert all(g["script_steps"] == 0 for g in by_arm["policy"])
     assert all(g["script_steps"] == g["rounds"] and g["first_script_round"] == 1 for g in by_arm["walk"])
     assert all(g["script_steps"] <= g["rounds"] for g in by_arm["hybrid"])
+    for g in games:
+        assert 0 <= g["standoff_closing"] <= g["standoff_decisions"] <= g["rounds"]
+        assert g["street_min"] is not None and g["street_min"] >= 1
+        assert (g["first_standoff_round"] is None) == (g["standoff_decisions"] == 0)
+        if g["standoff_decisions"]:
+            assert g["street_at_standoff"] >= g["street_min"]
+    # stall_rounds=1 and a cul-de-sac start: the walker is out of sight of a parked enemy at
+    # some decision, and every one of its standoff decisions steps nearer
+    walk_so = [g for g in by_arm["walk"] if g["standoff_decisions"]]
+    assert walk_so and all(g["standoff_closing"] == g["standoff_decisions"] for g in walk_so)
+    # until its first standoff the hybrid's game is the policy's: both reach it in the same round
+    assert [g["first_standoff_round"] for g in by_arm["hybrid"]] == [
+        g["first_standoff_round"] for g in by_arm["policy"]]
     _, again = ev.run(str(ckpt), arms, [(10, 15), (12, 16)], games_per_start=2, seed_base=1000,
                       stall_rounds=1, workers=2)
     assert again == games  # worker processes change nothing
@@ -229,10 +243,13 @@ def test_run_pairs_arms_on_seeds_and_is_reproducible(ckpt):
         assert r["games"] == 4 and r["wins"] + r["losses"] + r["draws"] == 4
         assert sum(sum(c) for c in r["by_opp_start"].values()) == 4
         assert r["returns"]["1.0"]["mean"] == pytest.approx(np.mean([sum(g["rewards"]) for g in by_arm[a]]))
+    so = s["arms"]["walk"]["standoff"]
+    assert so["games"] == len(walk_so) and so["closing_rate"] == 1.0
+    assert so["wins"] + so["losses"] + so["draws"] == so["games"]
     assert "vs_baseline" not in s["arms"]["policy"] and s["arms"]["walk"]["vs_baseline"]["pairs"] == 4
     assert set(s["arms"]["walk"]["break_even"]) == {"0.9", "0.99", "1.0"}
     text = ev.format_summary(s)
-    assert "vs policy" in text and "time_cost*" in text
+    assert "vs policy" in text and "time_cost*" in text and "standoffs (" in text
 
 
 def test_walk_only_needs_no_checkpoint_and_cli(ckpt, tmp_path, capsys):
