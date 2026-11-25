@@ -3,6 +3,14 @@
 Date: 2026-11-25 · Status: concluded 2026-11-25
 Git: megamek-gym `e1be5e9` → `01542f5`, megamek `2d7238c7be` → `17b785f961`
 
+> **Correction, 2026-11-25 (later the same day, [get-up roll entry](2026-11-25-get-up-roll.md)):** the
+> ammo-explosion rule below is right for five units and wrong for the Preta. A unit with CASE does
+> not auto-eject (`Game.addEntity`), so the Preta loses its left torso and plays on; `01542f5` removed
+> it. Fixed in `1226469`. The trace argument in section 3 ("a 20-point explosion cannot destroy it")
+> was also wrong for the pinned seed-4 game, where the explosion did destroy the center torso; the
+> ejection is now asserted directly from the terminal observation. The replay column `01542f5` is
+> kept as measured.
+
 ## Hypothesis
 
 Two targeted Java comparisons on 2026-11-24 each found an outcome-changing sim rule error

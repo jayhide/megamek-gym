@@ -249,6 +249,7 @@ tests/
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_unit_templates.py    # Sim template facts fixed 2026-11-25 (no JVM): Trebuchet leg sinks, UrbanMech head sink slot, Preta CASE not hittable, stand-up heat
+├── test_get_up_roll.py       # Get-up roll with retries, Java fall rules (direction / table side / rounding / 5-point groups), Princess stays down at 10+, CASE ammo explosion, location destruction, spent crit slots (no JVM)
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
@@ -264,7 +265,9 @@ tests/
 ├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template (every sim unit: BV, MP, armor, weapons incl. heat / slots, ammo, tonnage, hittable crit-slot tables, leg heat sinks) and initial state
-├── test_val_template_gaps.py # @validation: Java traces behind the 2026-11-25 rule fixes (stand-up heat, leg sinks in depth-1 water, no water cooling on a bridge deck, ammo explosion removes the unit)
+├── test_val_template_gaps.py # @validation: Java traces behind the 2026-11-25 rule fixes (stand-up heat, leg sinks in depth-1 water, no water cooling on a bridge deck, ammo explosion: dry-bin crit, damage, ejection from the terminal observation; Princess's heat budget after moving)
+├── test_val_get_up.py        # @validation: "getting up" piloting roll: Java's dice replayed through the sim's move execution, every fall and the final state exact
+├── test_val_crit_state.py    # @validation: critical-slot state of a damaged unit step by step against Java (hittable slots, engine hits, sinks, jump MP), CASE unit does not eject (crit and cook-off), location loss
 ├── test_val_los.py           # @validation: line of sight
 ├── test_val_legal_moves.py   # @validation: legal move enumeration
 ├── test_val_features.py      # @validation: observation/move feature vectors
@@ -288,6 +291,7 @@ tests/
     ├── test_princess_behavior.py  # Princess movement selection comparison
     ├── test_damage.py        # Damage consistency via armor deltas
     ├── test_crits.py         # Crit state consistency (monotonicity, side effects, MP)
+    ├── test_crit_state.py    # Step-by-step crit-state validator: Java's crits applied through critical_pool, pools / engine hits / sinks / jump MP compared after every observation
     ├── test_heat.py          # Heat consistency
     ├── test_psr_falls.py     # PSR/fall mechanics (prone transitions, triggers, stand-up, gyro/hip)
     ├── test_ammo.py          # Per firing phase: bin counters, fireability / TN, Java fired vs sim selected; crippled flag vs Unit.is_crippled

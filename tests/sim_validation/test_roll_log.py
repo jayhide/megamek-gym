@@ -86,7 +86,7 @@ def validate_roll_log_step(raw_obs: dict, step_idx: int) -> list[str]:
         return errors  # No roll_log this step (e.g., first round)
 
     # Get valid entity IDs from the observation
-    entity_ids = {u["id"] for u in raw_obs.get("units", [])}
+    entity_ids = {u["id"] for u in (raw_obs.get("units") or raw_obs.get("final_units") or [])}
 
     weapon_attacks = roll_log.get("weapon_attacks", [])
     for i, wa in enumerate(weapon_attacks):
@@ -210,7 +210,7 @@ def validate_hit_locations_trace(steps) -> Phase2ValidationResult:
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
-        entity_ids = {u["id"] for u in obs.get("units", [])}
+        entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
         crit_entities = {c["entity_id"] for c in roll_log.get("crits", [])}
         for i, hl in enumerate(roll_log.get("hit_locations", [])):
             result.total += 1
@@ -274,7 +274,7 @@ def validate_crits_trace(steps) -> Phase2ValidationResult:
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
-        entity_ids = {u["id"] for u in obs.get("units", [])}
+        entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
         for i, cr in enumerate(roll_log.get("crits", [])):
             result.total += 1
             where = f"Step {step_idx} crit {i}"
@@ -327,7 +327,7 @@ def validate_psrs_trace(steps) -> Phase2ValidationResult:
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
-        entity_ids = {u["id"] for u in obs.get("units", [])}
+        entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
         for i, psr in enumerate(roll_log.get("psrs", [])):
             result.total += 1
             where = f"Step {step_idx} psr {i}"
@@ -372,7 +372,7 @@ def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
-        entity_ids = {u["id"] for u in obs.get("units", [])}
+        entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
         for i, hc in enumerate(roll_log.get("heat_checks", [])):
             result.total += 1
             where = f"Step {step_idx} heat_check {i}"
@@ -487,7 +487,7 @@ def validate_physical_attacks_trace(steps) -> Phase2ValidationResult:
     full kick floor(t/5) / punch ceil(t/10) damage, and the missed-kick PSR."""
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
-        entity_ids = {u["id"] for u in obs.get("units", [])}
+        entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
         tonnage = _tonnage_by_entity_id(obs)
         psr_entities = {
             p["entity_id"] for p in roll_log.get("psrs", [])
