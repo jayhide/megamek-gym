@@ -1,0 +1,682 @@
+"""Weapon-fire resolution of a whole firing phase against Java, dice replayed.
+
+Java side: dual-bot duels in which both units hold their hex and fire with
+Princess's fire control (``firing_strategy="princess"``), pinned seeds. The
+observation after a firing phase carries that phase's roll log: every attack
+that hit (to-hit number and roll, missiles), every hit-location roll and every
+critical-hit roll with the slots it destroyed.
+
+Sim side: both units are rebuilt as they stood when the phase began, put into
+a ``Game`` and ``Game._resolve_firing()`` runs on Java's own dice — to-hit
+rolls by weapon, hit locations in order per target, critical rolls per target
+and location, critical slots by name. What must then be equal, exactly:
+
+* the to-hit number of every attack Java reports,
+* the location of every hit and the number of missiles of every salvo,
+* armor and internal structure of every location of both units, the shots
+  left in every ammunition bin and the destroyed weapons,
+* which unit is destroyed,
+* that every recorded roll was used and no roll was made that Java did not
+  make,
+* the order in which the two units' attacks are resolved (the unit that moved
+  first: firing turns follow initiative).
+
+That is the simultaneity rule end to end: a unit destroyed by the volley that
+resolves first, or stripped of a weapon by it, still lands everything it
+declared, and its last round is already out of the bin when the bin is hit.
+
+Not compared (and why): a unit Java reports with an ammunition explosion in the
+phase (the sim removes the unit or the location without transferring the
+blast), or with a fall or an ammunition cook-off before the next observation
+(damage outside weapon fire), is compared on ``destroyed`` only. Units that
+moved while prone are not rebuilt in the final round (no firing report tells
+whether they stood).
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from megamek_gym.sim import firing, game_combat
+from megamek_gym.sim.game import Game
+from megamek_gym.sim.unit import LOC_NAMES, Location
+from tests.sim_validation.fire_plan import _apply_fire_state, trace_unit_names
+from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
+
+HBK, PRETA, TBT, JR7D = ("Hunchback HBK-4G", "Preta C-PRT-O Invictus",
+                         "Trebuchet TBT-5S", "Jenner JR7-D")
+
+_ALL = ("HD", "CT", "LT", "RT", "LA", "RA", "LL", "RL")
+# No armor anywhere and little structure in the torsos: every hit goes
+# internal, most rounds end with a unit destroyed.
+GLASS = {"armor": {k: 0 for k in _ALL}, "internal": {"CT": 3, "LT": 2, "RT": 2}}
+# Two points of armor everywhere: several rounds of critical hits, lost
+# weapons and locations before a unit goes.
+THIN = {"armor": {k: 2 for k in _ALL}}
+
+# name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
+# 2026-11-25 from 56 games, all of which replay without a difference).
+FIRE_EXCHANGE_FIXTURES = {
+    # Round 1, both Hunchbacks destroyed: the one hit first lands 3 attacks
+    # afterwards, 2 of them with weapons the first volley destroyed.
+    "exchange_glass_hunchback": dict(rl=HBK, opp=HBK, seed=1, dist=3, rounds=6,
+                                     state=(GLASS, GLASS)),
+    # Mutual kill with SRM salvos, a through-armor critical, a leg blown off.
+    "exchange_glass_trebuchet": dict(rl=TBT, opp=TBT, seed=1, dist=3, rounds=6,
+                                     state=(GLASS, GLASS)),
+    # Both AC/20 bins of a Hunchback go off, one inside the other's blast.
+    "exchange_thin_hunchback": dict(rl=HBK, opp=HBK, seed=2, dist=3, rounds=10,
+                                    state=(THIN, THIN)),
+    # Three rounds: weapons lost to critical hits still firing that phase.
+    "exchange_thin_trebuchet": dict(rl=TBT, opp=TBT, seed=7, dist=3, rounds=10,
+                                    state=(THIN, THIN)),
+    # SRM 6 salvos into an anti-missile system, 10 rounds, partial cover
+    # (leg hits on the cover), through-armor criticals.
+    "exchange_preta_trebuchet": dict(rl=PRETA, opp=TBT, seed=1, dist=5, rounds=12,
+                                     state=({}, {})),
+    # ... and rounds in which both salvos hit: the AMS takes one.
+    "exchange_preta_trebuchet_b": dict(rl=PRETA, opp=TBT, seed=3, dist=5, rounds=12,
+                                       state=({}, {})),
+    "exchange_thin_preta_jenner": dict(rl=PRETA, opp=JR7D, seed=2, dist=3, rounds=10,
+                                       state=(THIN, THIN)),
+    # A Jenner knocked down and turned: hits from its left side.
+    "exchange_jenner_trebuchet": dict(rl=JR7D, opp=TBT, seed=1, dist=3, rounds=12,
+                                      state=({}, {})),
+}
+
+
+def collect_fire_exchange_trace(megamek_dir: str, port: int, rl: str, opp: str,
+                                seed: int, dist: int, rounds: int, state: tuple):
+    """One dual-bot hold duel for the exchange replay (see module docstring)."""
+    from tests.sim_validation.dual_collector import (
+        collect_dual_game_trace, make_hold_action,
+    )
+    ents = [dict(owner=o, **s) for o, s in enumerate(state) if s]
+    return collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=port, max_rounds=rounds,
+        rl_unit=rl, opponent_unit=opp,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 8 + dist),
+        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=seed,
+        initial_state={"entities": ents} if ents else None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Java's dice
+# ---------------------------------------------------------------------------
+
+class _Dice:
+    """Stand-in for ``Game.rng`` that only ever returns dice queued for it."""
+
+    def __init__(self, errors: list[str], where: str) -> None:
+        self.q: deque[int] = deque()
+        self.errors = errors
+        self.where = where
+        # Until the declarations are over the to-hit rolls are placeholders
+        # (Java's are put in their place before anything is resolved).
+        self.declaring = True
+        # Inside a volley, outside a hit-location / critical roll: the cluster
+        # roll of a salvo (Java reports the missiles that hit, not the roll;
+        # ``cluster_hits`` is answered from the record).
+        self.cluster_roll = False
+
+    def push2d6(self, total: int) -> None:
+        total = max(2, min(12, total))
+        a = min(6, total - 1)
+        self.q.extend((a, total - a))
+
+    def randint(self, a: int, b: int) -> int:
+        assert (a, b) == (1, 6), (a, b)
+        if self.declaring:
+            return 1
+        if not self.q:
+            if self.cluster_roll:
+                return 3
+            self.errors.append(f"{self.where}: the sim rolled a die Java has no record of")
+            return 1
+        return self.q.popleft()
+
+    def choice(self, seq):
+        self.errors.append(f"{self.where}: unexpected rng.choice({len(seq)} items)")
+        return seq[0]
+
+    def random(self) -> float:
+        self.errors.append(f"{self.where}: unexpected rng.random()")
+        return 0.0
+
+
+@dataclass
+class _Phase:
+    """Java's records of one firing phase, as queues the replay consumes."""
+    attacks: dict[int, list[dict]]                    # attacker id -> hits, in order
+    hit_locs: dict[int, deque]                        # target id -> records
+    crits: dict[int, list]                            # target id -> records, Java's order
+    weapon_names: dict[int, set[str]]                 # entity id -> Java weapon names
+    java_units: dict[int, dict]                       # entity id -> Java unit (after)
+    target_id: int | None = None                      # target of the volley being resolved
+    cover: bool = False                               # ... and whether it has partial cover
+    crit_rec: dict | None = None                      # crit record being applied
+    crit_names: deque = field(default_factory=deque)
+    blown_off: set = field(default_factory=set)       # (entity id, location)
+    exploded: set = field(default_factory=set)        # entity ids with an ammo explosion
+    nested_rolls: int = 0                             # Java rolls inside an explosion's transfer
+    cluster: deque = field(default_factory=deque)     # missiles per hitting salvo, current volley
+
+
+@contextmanager
+def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
+    """Route the sim's hit-location, critical and missile rolls to Java's records."""
+    orig_loc, orig_check, orig_apply = (firing.roll_hit_location, firing._check_critical,
+                                        firing._apply_critical)
+    orig_resolve, orig_ams = game_combat.resolve_volley, game_combat.assign_ams
+    orig_cluster = firing.cluster_hits
+
+    def roll_hit_location(side, rng=None):
+        q = phase.hit_locs.get(phase.target_id)
+        if not q:
+            errors.append(f"{where}: the sim rolls a hit location on unit "
+                          f"{phase.target_id} Java has no record of")
+            dice.push2d6(7)
+            return orig_loc(side, dice)
+        rec = q.popleft()
+        dice.push2d6(rec["roll"])
+        dice.cluster_roll = False
+        loc, is_tac = orig_loc(side, dice)
+        dice.cluster_roll = True
+        if rec["table"] not in ("normal", "partial_cover"):
+            errors.append(f"{where}: Java hit table {rec['table']!r} in a weapon attack")
+        elif (rec["table"] == "partial_cover") != phase.cover:
+            errors.append(f"{where}: partial cover on unit {phase.target_id}: "
+                          f"sim {phase.cover}, Java table {rec['table']}")
+        if LOC_NAMES[loc] != rec["location"] or rec["side"] != side:
+            errors.append(f"{where}: hit location roll {rec['roll']} on the {side} table "
+                          f"gives {LOC_NAMES[loc]} in the sim, Java {rec['location']} "
+                          f"({rec['side']} / {rec['table']})")
+        return loc, is_tac
+
+    def check_critical(target, loc, rng):
+        rec = (None if target.entity_id in phase.exploded
+               else _next_crit_record(phase, target, loc))
+        if rec is None and target.entity_id in phase.exploded:
+            # The unit is out of the game. Java went on to transfer the blast
+            # (locations the sim still shows standing are gone there), so later
+            # hits on it are no longer comparable roll by roll.
+            dice.push2d6(2)
+            dice.cluster_roll = False
+            orig_check(target, loc, dice)
+            dice.cluster_roll = True
+            return
+        if rec is None:
+            errors.append(f"{where}: the sim rolls for a critical hit on unit "
+                          f"{target.entity_id} {LOC_NAMES[loc]} where Java's next record is "
+                          f"{[(c['location'], c['roll']) for c in phase.crits.get(target.entity_id, [])[:2]]}")
+            dice.push2d6(2)
+            dice.cluster_roll = False
+            orig_check(target, loc, dice)
+            dice.cluster_roll = True
+            return
+        phase.crit_rec = rec
+        phase.crit_names = deque(rec["crits_applied"])
+        if any(n.endswith("_blown_off") for n in rec["crits_applied"]):
+            phase.blown_off.add((target.entity_id, LOC_NAMES[loc]))
+        dice.push2d6(rec["roll"])
+        dice.cluster_roll = False
+        orig_check(target, loc, dice)
+        dice.cluster_roll = True
+        if phase.crit_names and not phase.crit_names[0].endswith("_blown_off"):
+            errors.append(f"{where}: Java applied {list(phase.crit_names)} on unit "
+                          f"{target.entity_id} {LOC_NAMES[loc]} (roll {rec['roll']}) "
+                          f"that the sim did not")
+        phase.crit_rec = None
+
+    def apply_critical(target, loc, rng):
+        if not phase.crit_names:
+            return          # Java ran out of slots, or stopped: the unit is gone
+        name = phase.crit_names.popleft()
+        names = phase.weapon_names[target.entity_id]
+        kind = ("system" if name in _SYSTEM_NAMES or name.endswith("Gyro")
+                or name.endswith("Cockpit") else "equipment")
+        label = _java_slot_label({"type": kind, "name": name}, names)
+        pool = firing.critical_pool(target, loc)
+        matches = [e for e in pool if _sim_slot_label(e, target.template) == label]
+        if label == "ammo":
+            if len(matches) > 1:
+                java_ammo = phase.java_units[target.entity_id]["ammo"]
+                matches = [e for e in matches if java_ammo[e[1]]["destroyed"]] or matches
+            if matches and target.ammo_remaining[matches[0][1]] > 0:
+                phase.exploded.add(target.entity_id)
+        if not matches:
+            errors.append(f"{where}: Java critical on unit {target.entity_id} "
+                          f"{LOC_NAMES[loc]} {name!r} ({label}): no such slot in the sim's pool")
+            return
+        firing._apply_critical_choice(target, loc, *matches[0])
+
+    def assign_ams(volleys, board, twists=None):
+        # Every to-hit roll has been made: put Java's in their place.
+        dice.declaring = False
+        for v in volleys:
+            _set_java_rolls(v, phase, errors, where)
+        return orig_ams(volleys, board, twists)
+
+    def cluster_hits(roll, rack_size):
+        # Java's roll log carries the missiles that hit, not the cluster roll
+        return phase.cluster.popleft() if phase.cluster else orig_cluster(roll, rack_size)
+
+    def resolve_volley(volley, board, rng=None):
+        phase.target_id = volley.target.entity_id
+        phase.cover = volley.cover
+        recs = iter(phase.attacks.get(volley.attacker.entity_id, []))
+        phase.cluster = deque()
+        ams_before = list(volley.target.ammo_remaining)
+        for shot in volley.shots:
+            w = volley.attacker.template.weapons[shot.weapon_index]
+            if shot.roll >= shot.tn:
+                rec = next(recs)
+                if w.is_cluster:
+                    phase.cluster.append(rec["cluster_hits"])
+        dice.cluster_roll = True
+        res = orig_resolve(volley, board, dice)
+        dice.cluster_roll = False
+        res["_ams_shots"] = sum(ams_before) - sum(volley.target.ammo_remaining)
+        return res
+
+    firing.roll_hit_location, firing._check_critical = roll_hit_location, check_critical
+    firing._apply_critical, firing.cluster_hits = apply_critical, cluster_hits
+    game_combat.resolve_volley, game_combat.assign_ams = resolve_volley, assign_ams
+    try:
+        yield
+    finally:
+        firing.roll_hit_location, firing._check_critical = orig_loc, orig_check
+        firing._apply_critical, firing.cluster_hits = orig_apply, orig_cluster
+        game_combat.resolve_volley, game_combat.assign_ams = orig_resolve, orig_ams
+
+
+_SYSTEM_NAMES = {"Life Support", "Sensors", "Engine", "Hip", "Upper Leg", "Lower Leg",
+                 "Foot", "Shoulder", "Upper Arm", "Lower Arm", "Hand"}
+
+_INWARD = {"RA": "RT", "LA": "LT", "RL": "RT", "LL": "LT", "RT": "CT", "LT": "CT"}
+
+
+def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
+    """Java's record for the critical roll the sim is about to make.
+
+    The roll log is written when a roll's critical hits have all been applied.
+    A critical on a loaded ammunition bin explodes it on the spot, and the
+    explosion's own damage (the bin's location, then inward) makes its critical
+    rolls before the roll that hit the bin is written: those nested records
+    come first in the log. The sim does not resolve the transfer of an
+    explosion (the unit is removed, or with CASE the location), so the nested
+    records are dropped and the record that hit the bin is returned.
+    """
+    log = phase.crits.get(target.entity_id, [])
+    name = LOC_NAMES[loc]
+    if not log:
+        return None
+    loaded = any(b.location == loc and target.ammo_remaining[i] > 0
+                 and not target.ammo_slot_hit[i]
+                 for i, b in enumerate(target.template.ammo))
+    if loaded:
+        # Locations an explosion here rolls on: this one, then inward
+        inside, cur = {name}, name
+        while cur in _INWARD:
+            cur = _INWARD[cur]
+            inside.add(cur)
+        outer = None
+        for k, rec in enumerate(log):
+            if rec["location"] not in inside:
+                break
+            if k and rec["location"] == name and any("Ammo" in n for n in rec["crits_applied"]):
+                outer = k       # a second bin going off nests one level deeper
+        if outer is not None:
+            rec = log[outer]
+            phase.nested_rolls += outer
+            del log[:outer + 1]
+            return rec
+    if log[0]["location"] != name:
+        return None
+    return log.pop(0)
+
+
+def _set_java_rolls(volley, phase: _Phase, errors: list[str], where: str) -> None:
+    """Replace the to-hit rolls of a declared volley with Java's.
+
+    Java's roll log lists the attacks that hit, in firing order. They are
+    matched to the sim's declared shots in order by weapon name (and to-hit
+    number, which must be equal); a declared shot without a record missed.
+    """
+    recs = list(phase.attacks.get(volley.attacker.entity_id, []))
+    tmpl = volley.attacker.template
+    shots = list(volley.shots)
+    taken: dict[int, dict] = {}
+    nxt = 0                     # records are in firing order: so are their shots
+    for rec in recs:
+        tn = max(2, rec["to_hit_tn"])
+        same_name = [i for i in range(nxt, len(shots))
+                     if tmpl.weapons[shots[i].weapon_index].name == rec["weapon_name"]]
+        exact = [i for i in same_name if shots[i].tn == tn]
+        if not same_name:
+            errors.append(f"{where}: unit {volley.attacker.entity_id}: Java hit with "
+                          f"{rec['weapon_name']} (TN {tn}) has no declared shot in the sim "
+                          f"(declared {[(tmpl.weapons[s.weapon_index].name, s.tn) for s in shots]})")
+            continue
+        i = (exact or same_name)[0]
+        if not exact:
+            errors.append(f"{where}: {rec['weapon_name']} of unit {volley.attacker.entity_id}: "
+                          f"to-hit {shots[i].tn} in the sim, Java {rec['to_hit_tn']}")
+        taken[i] = rec
+        nxt = i + 1
+    out = []
+    for i, shot in enumerate(shots):
+        rec = taken.get(i)
+        if rec is not None:
+            out.append(shot._replace(roll=max(rec["to_hit_roll"], shot.tn)))
+        else:
+            if shot.tn <= 2:
+                errors.append(f"{where}: {tmpl.weapons[shot.weapon_index].name} of unit "
+                              f"{volley.attacker.entity_id} cannot miss in the sim "
+                              f"(TN {shot.tn}), Java records no hit")
+            out.append(shot._replace(roll=min(2, shot.tn - 1)))
+    volley.shots[:] = out
+
+
+# ---------------------------------------------------------------------------
+# Comparison
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ExchangeResult:
+    phases: int = 0                 # firing phases replayed
+    attacks: int = 0                # Java hits replayed
+    crit_rolls: int = 0
+    units_compared: int = 0         # unit states compared in full
+    units_destroyed_only: int = 0   # compared on ``destroyed`` only (see module docstring)
+    skipped: list[str] = field(default_factory=list)
+    dead_unit_hits: int = 0         # hits landed by a unit destroyed earlier in the phase
+    lost_weapon_hits: int = 0       # hits by a weapon destroyed earlier in the phase
+    mutual_kills: int = 0
+    tac_rolls: int = 0              # critical rolls from a location roll of 2
+    ams_phases: int = 0             # phases with a missile hit on an AMS unit
+    multi_salvo_ams: int = 0        # ... with two or more salvos hitting it
+    blown_off: int = 0
+    order_checked: int = 0          # phases where both units hit: resolution order compared
+    nested_rolls: int = 0           # Java rolls inside an ammunition explosion's own damage
+    cover_leg_hits: int = 0         # hits on a leg that struck partial cover
+    sides: dict = field(default_factory=dict)   # hit table -> hits located on it
+    errors: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        return (f"{self.phases} phases, {self.attacks} hits, {self.crit_rolls} crit rolls "
+                f"({self.tac_rolls} through-armor), {self.units_compared} unit states exact, "
+                f"{self.units_destroyed_only} destroyed-only, {len(self.skipped)} skipped; "
+                f"hits by a dead unit {self.dead_unit_hits}, by a lost weapon "
+                f"{self.lost_weapon_hits}, mutual kills {self.mutual_kills}, AMS phases "
+                f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
+                f"{self.blown_off}, order checked {self.order_checked}, cover leg hits "
+                f"{self.cover_leg_hits}, tables {dict(sorted(self.sides.items()))}; "
+                f"{len(self.errors)} errors")
+
+
+def _movement_state(unit, move: dict, walk_mp: int) -> None:
+    unit.x, unit.y, unit.facing = move["dest_x"], move["dest_y"], move["facing"]
+    unit.moved_hexes = move.get("hexes_moved", 0)
+    unit.mp_used = move.get("mp_used", 0)
+    unit.prone = bool(move.get("prone", False))
+    if move.get("jumping"):
+        unit.movement_type = "jump"
+    elif unit.mp_used == 0:
+        unit.movement_type = "none"
+    else:
+        unit.movement_type = "walk" if unit.mp_used <= walk_mp else "run"
+
+
+def _java_after(obs: dict) -> dict[int, dict]:
+    return {u["id"]: u for u in (obs.get("units") or obs.get("final_units") or [])}
+
+
+def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
+    """Replay every firing phase of a hold duel through the sim (module docstring)."""
+    res = ExchangeResult()
+    steps = trace.steps
+    names = trace_unit_names(steps)
+    by_round: dict[int, list] = {}
+    for s in steps:
+        by_round.setdefault(s.raw_obs.get("round", -1), []).append(s)
+    terminal = next((s for s in steps if s.raw_obs.get("terminated")
+                     or s.raw_obs.get("truncated")), None)
+
+    for rnd in sorted(by_round):
+        moves = [s for s in by_round[rnd] if s.raw_obs.get("units")
+                 and not s.raw_obs.get("terminated") and not s.raw_obs.get("truncated")]
+        if len(moves) != 2:
+            continue
+        where = f"round {rnd}"
+        nxt = [s for s in by_round.get(rnd + 1, []) if s.raw_obs.get("units")
+               and not s.raw_obs.get("terminated")]
+        if nxt:
+            after_obs = nxt[0].raw_obs
+        elif terminal is not None and terminal.raw_obs.get("round") in (rnd, rnd + 1):
+            after_obs = terminal.raw_obs
+        else:
+            continue
+        roll_log = after_obs.get("roll_log") or {}
+        if roll_log.get("physical_attacks"):
+            res.skipped.append(f"{where}: physical attacks")
+            continue
+        if any("getting up" in p.get("trigger", "") and p.get("fall_facing", -1) != -1
+               for p in roll_log.get("psrs", [])):
+            # A fall in the movement phase: its hit locations and critical rolls
+            # are in the same roll log, ahead of the weapon fire's.
+            res.skipped.append(f"{where}: a unit fell trying to stand before the firing phase")
+            continue
+
+        # --- both units as the firing phase found them ---
+        pre = moves[-1].raw_obs
+        pre_units = {u["owner"]: u for u in pre["units"]}
+        if len(pre_units) != 2:
+            continue
+        units = {o: reconstruct_unit(u, names[o]) for o, u in pre_units.items()}
+        reports = {}
+        for s in nxt:
+            fr = s.raw_obs.get("firing_report")
+            if fr and "rl_entity" in fr:
+                reports.setdefault(fr["rl_entity"]["owner"], fr)
+        if len(reports) == 2:
+            for o, fr in reports.items():
+                _apply_fire_state(units[o], fr["rl_entity"])
+        else:
+            if any(pre_units[o].get("prone") for o in units) or any(
+                    next(u for u in s.raw_obs["units"]
+                         if u["id"] == s.active_entity_id).get("prone") for s in moves):
+                res.skipped.append(f"{where}: a prone unit moved and no firing report "
+                                   f"tells whether it stood")
+                continue
+            for s in moves:
+                me = next(u for u in s.raw_obs["units"] if u["id"] == s.active_entity_id)
+                lm = s.raw_obs.get("legal_moves") or []
+                if s.action_taken < len(lm):
+                    _movement_state(units[me["owner"]], lm[s.action_taken], me["mp_walk"])
+
+        first_owner = next(u for u in moves[0].raw_obs["units"]
+                           if u["id"] == moves[0].active_entity_id)["owner"]
+
+        # --- Java's records of the phase ---
+        java_after = _java_after(after_obs)
+        attacks: dict[int, list[dict]] = {}
+        for w in roll_log.get("weapon_attacks", []):
+            if w["hit"]:
+                attacks.setdefault(w["attacker_id"], []).append(w)
+        psr_units = {p["entity_id"] for p in roll_log.get("psrs", [])
+                     if p.get("fall_facing", -1) != -1}
+        cooked = {h["entity_id"] for h in roll_log.get("heat_checks", [])
+                  if h.get("ammo_exploded")}
+        hit_locs: dict[int, deque] = {}
+        for h in roll_log.get("hit_locations", []):
+            hit_locs.setdefault(h["entity_id"], deque()).append(h)
+        crits: dict[int, list] = {}
+        for c in roll_log.get("crits", []):
+            crits.setdefault(c["entity_id"], []).append(c)
+        id_of = {o: u.entity_id for o, u in units.items()}
+        phase = _Phase(
+            attacks=attacks, hit_locs=hit_locs, crits=crits,
+            weapon_names={u["id"]: {w["name"] for w in u["weapons"]}
+                          for u in pre["units"]},
+            java_units=java_after)
+        n_hits = sum(len(v) for v in attacks.values())
+        if not n_hits:
+            continue
+
+        # --- the sim's firing phase on those dice ---
+        game = Game(rl_unit_name=names[0], opponent_unit_names=[names[1]],
+                    rl_start=(units[0].x, units[0].y), opp_starts=[(units[1].x, units[1].y)],
+                    board=board)
+        game.rl_unit, game.opp_units = units[0], [units[1]]
+        game.rl_moves_first = first_owner == 0
+        dice = _Dice(res.errors, where)
+        game.rng = dice
+        game._resolve_pending_psrs = lambda unit: []       # falls: not weapon fire
+        before = {o: (list(u.weapon_destroyed), u.destroyed) for o, u in units.items()}
+        n_err = len(res.errors)
+        with _java_dice(phase, dice, res.errors, where):
+            rl_result, opp_results = game._resolve_firing()
+        results = {0: rl_result, 1: opp_results[0]}
+        res.phases += 1
+        res.attacks += n_hits
+        res.crit_rolls += len(roll_log.get("crits", []))
+        res.blown_off += len(phase.blown_off)
+        res.nested_rolls += phase.nested_rolls
+        for r in (rl_result, opp_results[0]):
+            res.cover_leg_hits += sum(1 for h in r.get("hits", []) if h.get("cover"))
+        for h in roll_log.get("hit_locations", []):
+            res.sides[h["side"]] = res.sides.get(h["side"], 0) + 1
+
+        # --- every record used, none invented ---
+        for tid, q in hit_locs.items():
+            falls = tid in psr_units
+            if q and not falls:
+                res.errors.append(f"{where}: {len(q)} Java hit locations on unit {tid} "
+                                  f"not used by the sim: {[h['location'] for h in q]}")
+        for tid, q in crits.items():
+            # Rolls made by a fall or after an ammunition explosion are outside
+            # what the sim resolves here.
+            if q and tid not in phase.exploded and tid not in psr_units:
+                res.errors.append(f"{where}: {len(q)} Java critical rolls on unit {tid} "
+                                  f"not made by the sim: "
+                                  f"{[(c['location'], c['roll']) for c in q]}")
+        if dice.q:
+            res.errors.append(f"{where}: {len(dice.q)} queued dice left over")
+
+        # --- missiles per salvo, AMS ---
+        for o, r in results.items():
+            java_salvos = [w["cluster_hits"] for w in attacks.get(id_of[o], [])
+                           if w.get("cluster_hits", -1) != -1]
+            sim_salvos = [h["missiles"] for h in r.get("hits", []) if "missiles" in h]
+            if java_salvos != sim_salvos:
+                res.errors.append(f"{where}: missiles per salvo of unit {id_of[o]}: "
+                                  f"sim {sim_salvos} java {java_salvos}")
+            target = units[1 - o]
+            if target.template.has_ams and java_salvos:
+                res.ams_phases += 1
+                res.multi_salvo_ams += len(java_salvos) > 1
+                engaged = sum(1 for h in r.get("hits", []) if h.get("ams_engaged"))
+                ja = java_after[target.entity_id]["ammo"]
+                jb = pre_units[1 - o]["ammo"]
+                java_spent = sum(b["shots_remaining"] - a["shots_remaining"]
+                                 for a, b, bin_ in zip(ja, jb, target.template.ammo)
+                                 if bin_.weapon_name == "AMS" and not a["destroyed"])
+                ams_bin_hit = (any(a["destroyed"] for a, bin_ in zip(ja, target.template.ammo)
+                                   if bin_.weapon_name == "AMS")
+                               or target.loc_destroyed[target.template.ams_location]
+                               or any(hit for hit, bin_ in zip(target.ammo_slot_hit,
+                                                               target.template.ammo)
+                                      if bin_.weapon_name == "AMS"))
+                if not ams_bin_hit and engaged != java_spent:
+                    res.errors.append(f"{where}: AMS of unit {target.entity_id} engaged "
+                                      f"{engaged} salvo(s) in the sim, Java spent {java_spent} "
+                                      f"shot(s)")
+
+        # --- simultaneity bookkeeping (what the fixtures are for) ---
+        order = [o for o in ((0, 1) if game.rl_moves_first else (1, 0))]
+        java_order = []
+        for w in roll_log.get("weapon_attacks", []):
+            o = next(o for o, i in id_of.items() if i == w["attacker_id"])
+            if o not in java_order:
+                java_order.append(o)
+        if len(java_order) == 2:
+            res.order_checked += 1
+            if java_order != order:
+                res.errors.append(f"{where}: Java resolves owner {java_order[0]} first, the "
+                                  f"sim owner {order[0]} (first mover {first_owner})")
+        second = order[1]
+        second_hits = len(attacks.get(id_of[second], []))
+        if units[second].destroyed and not before[second][1] and second_hits:
+            res.dead_unit_hits += second_hits
+        if all(u.destroyed for u in units.values()):
+            res.mutual_kills += 1
+        lost_now = {i for i, (was, now) in enumerate(zip(before[second][0],
+                                                         units[second].weapon_destroyed))
+                    if now and not was}
+        fired = [h["weapon"] for h in results[second].get("hits", []) if h["hit"]]
+        lost_names = [units[second].template.weapons[i].name for i in lost_now]
+        res.lost_weapon_hits += sum(1 for n in fired if n in lost_names)
+        res.tac_rolls += sum(1 for h in roll_log.get("hit_locations", []) if h["roll"] == 2)
+
+        # --- the state after the phase ---
+        for o, unit in units.items():
+            ju = java_after.get(unit.entity_id)
+            if ju is None:
+                res.errors.append(f"{where}: unit {unit.entity_id} missing from Java's "
+                                  f"next observation")
+                continue
+            tag = f"{where} unit {unit.entity_id} ({names[o]})"
+            both_legs = unit.loc_destroyed[Location.RL] and unit.loc_destroyed[Location.LL]
+            java_dead = bool(ju.get("destroyed"))
+            pilot = bool(ju.get("crew_dead")) and not unit.destroyed
+            fell = unit.entity_id in psr_units or unit.entity_id in cooked
+            if unit.destroyed != java_dead and not both_legs and not pilot and not fell:
+                res.errors.append(f"{tag}: destroyed sim={unit.destroyed} java={java_dead}")
+            if (unit.entity_id in phase.exploded or unit.entity_id in psr_units
+                    or unit.entity_id in cooked):
+                res.units_destroyed_only += 1
+                continue
+            res.units_compared += 1
+            jarmor = {a["location"]: a for a in ju["armor"]}
+            for loc in Location:
+                a = jarmor[LOC_NAMES[loc]]
+                java_vals = [max(0, a["armor"]), max(0, a.get("rear_armor") or 0),
+                             max(0, a["internal"])]
+                sim_vals = [max(0, v) for v in unit.armor[loc]]
+                if unit.loc_destroyed[loc]:
+                    sim_vals = [0, 0, 0]
+                if a["internal"] <= 0:
+                    java_vals = [0, 0, 0]
+                if sim_vals != java_vals:
+                    res.errors.append(f"{tag}: {LOC_NAMES[loc]} armor/rear/internal "
+                                      f"sim={sim_vals} java={java_vals}")
+            java_unit = reconstruct_unit(ju, names[o])
+            is_final = terminal is not None and after_obs is terminal.raw_obs
+            # In the final observation Java has not yet turned this phase's hits
+            # into destroyed equipment (Entity.applyDamage runs at phase end):
+            # bins and weapons of lost locations are compared in the other rounds.
+            live = [i for i, b in enumerate(unit.template.ammo)
+                    if not is_final or not (unit.loc_destroyed[b.location]
+                                            or unit.ammo_slot_hit[i])]
+            if ([unit.ammo_remaining[i] for i in live]
+                    != [java_unit.ammo_remaining[i] for i in live]):
+                res.errors.append(f"{tag}: ammunition sim={unit.ammo_remaining} "
+                                  f"java={java_unit.ammo_remaining}")
+            def lost(u):
+                # Two weapons of one name in one location are one slot label to
+                # the roll log; weapons of a lost location are gone either way.
+                return sorted((w.name, int(w.location))
+                              for i, w in enumerate(u.template.weapons)
+                              if u.weapon_destroyed[i] and not unit.loc_destroyed[w.location])
+            if not is_final and lost(unit) != lost(java_unit):
+                res.errors.append(f"{tag}: destroyed weapons sim={unit.weapon_destroyed} "
+                                  f"java={java_unit.weapon_destroyed}")
+        if len(res.errors) > n_err:
+            res.errors.append(f"{where}: ^ plans rl={rl_result.get('hits')} "
+                              f"opp={opp_results[0].get('hits')}")
+    return res

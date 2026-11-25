@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
-from megamek_gym.sim.los import LosTable
+from megamek_gym.sim.los import LosTable, _degree, divided_left_better
 from megamek_gym.sim.unit import (
     TRANSFER_TABLE,
     Location,
@@ -197,19 +197,37 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
 
 
 def determine_hit_side(attacker: Unit, target: Unit, board: Board) -> str:
-    """Determine which hit table to use based on relative facing."""
-    bearing = board.hex_bearing(target.x, target.y, attacker.x, attacker.y)
-    facing_angle = target.facing * 60
-    relative = (round(bearing) - facing_angle) % 360
+    """Which hit table an attack from ``attacker`` uses on ``target``.
 
-    if relative >= 300 or relative <= 60:
+    Port of Java ``Entity.sideTable`` for a mek: with ``fa`` the direction the
+    attack comes from, in degrees off the target's facing, the rear table is
+    the 60 degrees behind it (150 < fa < 210), the right and left tables the 60
+    degrees either side of that ((90, 150] and [210, 270)) and the front table
+    the remaining 180. Exactly on a boundary (always a line that runs between
+    two hexes) the defender chooses the side the line is drawn on
+    (``los.divided_left_better``).
+    """
+    if (attacker.x, attacker.y) == (target.x, target.y):
         return "front"
-    elif 60 < relative <= 120:
+    fa = (_degree(target.x, target.y, attacker.x, attacker.y)
+          + (6 - target.facing) * 60) % 360
+    left_better = 2
+    if fa % 30 == 0:
+        left_better = divided_left_better(board, attacker.x, attacker.y,
+                                          target.x, target.y)
+    if fa == 90 and left_better == 1:
         return "right"
-    elif 120 < relative <= 240:
+    if (fa == 150 and left_better == 1) or (fa == 210 and left_better == 0):
         return "rear"
-    else:
+    if fa == 270 and left_better == 0:
         return "left"
+    if 90 < fa <= 150:
+        return "right"
+    if 150 < fa < 210:
+        return "rear"
+    if 210 <= fa < 270:
+        return "left"
+    return "front"
 
 
 def roll_hit_location(side: str, rng: random.Random | None = None) -> tuple[Location, bool]:
@@ -678,10 +696,10 @@ class Volley:
     """
 
     __slots__ = ("attacker", "target", "twist", "flip_arms", "shots", "heat",
-                 "arms_fired", "dist", "side", "ams_shot")
+                 "arms_fired", "dist", "side", "cover", "ams_shot")
 
     def __init__(self, attacker: Unit, target: Unit, twist: int, flip_arms: bool,
-                 dist: int, side: str) -> None:
+                 dist: int, side: str, cover: bool = False) -> None:
         self.attacker = attacker
         self.target = target
         self.twist = twist
@@ -691,8 +709,22 @@ class Volley:
         self.arms_fired: set[int] = set()   # 0=RA, 1=LA — arms that fire, can't punch
         self.dist = dist
         self.side = side
+        # The target has partial cover from this attacker: hits on its legs
+        # strike the cover instead
+        self.cover = cover
         # Index into ``shots`` of the attack the target's AMS engages (or None)
         self.ams_shot: int | None = None
+
+
+def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
+                             los_table: LosTable) -> bool:
+    """The target stands behind partial cover as seen from the attacker
+    (intervening terrain, or depth 1+ water it stands in): the cases in which
+    ``compute_to_hit`` adds the partial-cover modifier."""
+    if target.prone:
+        return False
+    return (los_table.has_partial_cover(attacker.x, attacker.y, target.x, target.y)
+            or board.water_depth(target.x, target.y) >= 1)
 
 
 def declare_fire(attacker: Unit, target: Unit, board: Board,
@@ -742,7 +774,8 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
         twist = _find_best_twist(attacker, target, fireable, board)
     committed_facing = (attacker.facing + twist) % 6
     volley = Volley(attacker, target, twist, flip_arms, dist,
-                    determine_hit_side(attacker, target, board))
+                    determine_hit_side(attacker, target, board),
+                    cover=target_has_partial_cover(attacker, target, board, los_table))
     # Flipped arms cannot punch this round (Java PunchAttackAction: "arms are flipped")
     if flip_arms:
         volley.arms_fired.update((0, 1))
@@ -840,6 +873,14 @@ def assign_ams(volleys: list[Volley], board: Board,
         v.ams_shot = si
 
 
+_LEGS = (Location.RL, Location.LL)
+
+
+def cluster_group_size(weapon: WeaponData) -> int:
+    """Missiles of a cluster weapon that hit one location together."""
+    return 5 if weapon.name.startswith("LRM") else 1
+
+
 def resolve_volley(volley: Volley, board: Board,
                    rng: random.Random | None = None) -> dict:
     """Apply a declared volley to its target, shot by shot. Returns a summary
@@ -880,13 +921,18 @@ def resolve_volley(volley: Volley, board: Board,
 
             n_hits = cluster_hits(cluster_roll + ams_mod, w.cluster_size)
 
-            # Apply damage in 5-point groups, each to a separate location
+            # LRMs land in groups of 5 missiles, SRMs missile by missile, each
+            # group on its own location (Java MissileWeaponHandler /
+            # SRMHandler.calculateNumCluster: 5 / 1)
+            group = cluster_group_size(w)
             remaining = n_hits
             while remaining > 0:
-                group_damage = min(remaining, 5) * w.damage
-                remaining -= min(remaining, 5)
+                group_damage = min(remaining, group) * w.damage
+                remaining -= min(remaining, group)
 
                 loc, is_tac = roll_hit_location(volley.side, r)
+                if volley.cover and loc in _LEGS:
+                    continue        # strikes the partial cover
                 dmg_dealt = apply_damage(target, loc, group_damage, use_rear, r,
                                          is_tac=is_tac, board=board)
                 total_damage += dmg_dealt
@@ -901,6 +947,15 @@ def resolve_volley(volley: Volley, board: Board,
             actual_damage = weapon_damage_at_range(w, volley.dist)
 
             loc, is_tac = roll_hit_location(volley.side, r)
+            if volley.cover and loc in _LEGS:
+                # Java WeaponHandler.handleEntityDamage: with horizontal partial
+                # cover a hit located on a leg strikes the cover
+                # (Mek.removePartialCoverHits) and does nothing to the unit.
+                hits.append({
+                    "weapon": w.name, "roll": roll, "tn": tn, "hit": True,
+                    "location": loc.name, "damage": 0, "cover": True,
+                })
+                continue
             dmg_dealt = apply_damage(target, loc, actual_damage, use_rear, r,
                                      is_tac=is_tac, board=board)
             total_damage += dmg_dealt
@@ -950,8 +1005,9 @@ def apply_damage(target: Unit, loc: Location, damage: int,
                  is_tac: bool = False, board: Board | None = None) -> int:
     """Apply damage to a specific location, with transfer.
 
-    If is_tac is True, a through-armor critical is guaranteed on the first
-    location that takes internal structure damage.
+    If is_tac is True (location roll of 2) the hit carries a through-armor
+    critical chance: one critical-hit roll on the location hit, even when the
+    armor absorbs all of the damage.
 
     If *board* is provided and the target is inside a building, the building
     absorbs ceil(CF/10) of the incoming damage (reducing building CF) before
@@ -976,11 +1032,20 @@ def apply_damage(target: Unit, loc: Location, damage: int,
     total_applied = 0
     remaining = damage
     current_loc = loc
-    tac_pending = is_tac  # TAC only applies to initial location
+    # Critical-hit rolls owed to the location being damaged. A through-armor
+    # critical (location roll of 2) is one roll, made whether or not the armor
+    # holds; internal damage adds another (Java TWDamageManager: crits = 1 on
+    # HitData.EFFECT_CRITICAL, crits++ on internal damage, one
+    # criticalEntity roll each).
+    crits = 1 if is_tac else 0
 
     while remaining > 0 and current_loc is not None:
         if target.loc_destroyed[current_loc]:
-            # Location already destroyed — transfer
+            # Location already destroyed — transfer. The through-armor chance
+            # goes inward with the damage unless the location was lost earlier
+            # in this same phase ("cannot transfer a through armor crit if so").
+            if current_loc in target.locs_lost_this_phase:
+                crits = 0
             current_loc = TRANSFER_TABLE.get(current_loc)
             continue
 
@@ -997,25 +1062,25 @@ def apply_damage(target: Unit, loc: Location, damage: int,
             remaining -= absorbed
             total_applied += absorbed
 
-        if remaining <= 0:
-            break
-
         # Remaining damage goes to internal structure
-        internal = target.armor[current_loc][2]
-        if internal > 0:
+        if remaining > 0:
+            internal = target.armor[current_loc][2]
             absorbed = min(internal, remaining)
             target.armor[current_loc][2] -= absorbed
             remaining -= absorbed
             total_applied += absorbed
+            crits += 1
 
-            # Critical hit check when internals are damaged
-            _check_critical(target, current_loc, r, is_tac=tac_pending)
-            tac_pending = False  # TAC consumed on first internal damage
+        # Critical hit checks, before the location is marked destroyed
+        for _ in range(crits):
+            _check_critical(target, current_loc, r)
+        crits = 0
 
         # Check if location is destroyed
         if target.armor[current_loc][2] <= 0:
-            target.loc_destroyed[current_loc] = True
-            _destroy_location(target, current_loc)
+            if not target.loc_destroyed[current_loc]:
+                target.loc_destroyed[current_loc] = True
+                _destroy_location(target, current_loc)
 
             # Check for unit destruction
             if current_loc in (Location.CT, Location.HD):
@@ -1032,16 +1097,13 @@ def apply_damage(target: Unit, loc: Location, damage: int,
 
 
 def _check_critical(target: Unit, loc: Location,
-                    rng: random.Random, is_tac: bool = False) -> None:
-    """Roll for and apply critical hits when internal structure takes damage.
+                    rng: random.Random) -> None:
+    """Roll for and apply critical hits on a location: once per internal-damage
+    event and once for a through-armor critical chance.
 
-    Matches Java TW crit table: 8-9=1 crit, 10-11=2, 12=3 (head: blown off).
-    Through-armor crits (is_tac=True) guarantee 1 crit without rolling.
+    Java ``TWGameManager.criticalEntity`` (TW table): 8-9 = 1 crit, 10-11 = 2,
+    12 = 3 on a torso, the limb or head blown off otherwise.
     """
-    if is_tac:
-        _apply_critical(target, loc, rng)
-        return
-
     roll = d6(2, rng)
     if roll <= 7:
         return
@@ -1050,12 +1112,20 @@ def _check_critical(target: Unit, loc: Location,
     elif roll <= 11:
         num_crits = 2
     else:
-        # Roll of 12: head blown off, otherwise 3 crits
+        # Roll of 12: head or limb blown off, 3 crits on a torso
         if loc == Location.HD:
             target.armor[loc][2] = 0
             target.loc_destroyed[loc] = True
             _destroy_location(target, loc)
             target.destroyed = True
+            return
+        if loc in (Location.RA, Location.LA, Location.RL, Location.LL):
+            # Java Entity.destroyLocation(loc, blownOff=true): the limb is gone
+            # with whatever armor and structure it had left; nothing transfers
+            # but what the hit itself still carries.
+            target.armor[loc] = [0, 0, 0]
+            target.loc_destroyed[loc] = True
+            _destroy_location(target, loc)
             return
         num_crits = 3
 
@@ -1308,6 +1378,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
 
 def _destroy_location(target: Unit, loc: Location) -> None:
     """Handle effects of a location being destroyed."""
+    target.locs_lost_this_phase.add(loc)
     # Destroy all weapons in this location
     for i, w in enumerate(target.template.weapons):
         if w.location == loc:

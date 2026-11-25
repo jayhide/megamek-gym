@@ -830,6 +830,18 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             spec["rl"], spec["opp"], seed, spec["facing"], spec["heat"],
             spec["damage"], spec.get("rounds", 8))
 
+    # 70-77. exchange_* — hold duels whose firing phases are replayed through
+    # the sim on Java's dice (tests/sim_validation/fire_exchange.py). Pinned
+    # seeds; --rng-seed plays other games.
+    from tests.sim_validation.fire_exchange import (
+        FIRE_EXCHANGE_FIXTURES, collect_fire_exchange_trace,
+    )
+    for k, (name, spec) in enumerate(FIRE_EXCHANGE_FIXTURES.items()):
+        seed = spec["seed"] if rng_seed == -1 else rng_seed * 100 + k
+        tasks[name] = partial(
+            collect_fire_exchange_trace, megamek_dir, base_port + 70 + k,
+            spec["rl"], spec["opp"], seed, spec["dist"], spec["rounds"], spec["state"])
+
     # 80-82. uphill_woods_* — Trebuchets holding on hex pairs whose line runs
     # between hexes, through woods, to a higher target (Woodland): the to-hit
     # numbers of both directions (tests/test_val_fire_plan.py::TestToHitNumbers).
@@ -971,6 +983,8 @@ def _all_traces(request):
         needed.update(set(item.fixturenames) & tasks.keys())
         if "fire_plan_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("fire_plan_"))
+        if "fire_exchange_traces" in item.fixturenames:
+            needed.update(k for k in tasks if k.startswith("exchange_"))
         if "uphill_woods_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("uphill_woods_"))
     tasks = {k: v for k, v in tasks.items() if k in needed}
@@ -1295,6 +1309,13 @@ def fire_plan_traces(_all_traces):
     """name -> trace for every fire-plan fixture (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import FIRE_PLAN_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in FIRE_PLAN_FIXTURES}
+
+
+@pytest.fixture(scope="session")
+def fire_exchange_traces(_all_traces):
+    """name -> trace for every exchange fixture (tests/sim_validation/fire_exchange.py)."""
+    from tests.sim_validation.fire_exchange import FIRE_EXCHANGE_FIXTURES
+    return {name: _get_trace(_all_traces, name) for name in FIRE_EXCHANGE_FIXTURES}
 
 
 @pytest.fixture(scope="session")

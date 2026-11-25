@@ -29,7 +29,7 @@ TRANSFER_TABLE = {
     Location.LL: Location.LT,
     Location.RT: Location.CT,
     Location.LT: Location.CT,
-    Location.HD: Location.CT,
+    Location.HD: None,  # nothing transfers out of a destroyed head (Java Mek.getTransferLocation)
     Location.CT: None,  # CT destruction = mech kill
 }
 
@@ -639,6 +639,11 @@ class Unit:
     # Damage-induced fall tracking
     damage_this_phase: int = 0
     pending_psrs: list = field(default_factory=list)
+    # Locations destroyed since the current phase's damage started (Java
+    # IArmorState.ARMOR_DOOMED: "destroyed earlier this phase"). A hit on one
+    # transfers inward like any destroyed location but loses its through-armor
+    # critical chance.
+    locs_lost_this_phase: set = field(default_factory=set)
 
     # Arm actuator damage (index 0=RA, 1=LA)
     shoulder_destroyed: list = field(default_factory=lambda: [False, False])
@@ -709,6 +714,7 @@ class Unit:
         self.lower_leg_destroyed = [False, False]
         self.foot_destroyed = [False, False]
         self.damage_this_phase = 0
+        self.locs_lost_this_phase = set()
         self.pending_psrs = []
         self.shoulder_destroyed = [False, False]
         self.upper_arm_destroyed = [False, False]
@@ -857,8 +863,13 @@ class Unit:
         self.mp_used = 0
         self.standup_attempts = 0
         self.fell = False
-        self.damage_this_phase = 0
+        self.start_damage_phase()
         self.pending_psrs = []
+
+    def start_damage_phase(self) -> None:
+        """Reset what is tracked per phase of damage (firing, physical)."""
+        self.damage_this_phase = 0
+        self.locs_lost_this_phase = set()
 
     def front_armor(self, loc: Location) -> int:
         return self.armor[loc][0]

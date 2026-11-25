@@ -224,9 +224,9 @@ class CombatPhaseMixin:
         self._last_firing_report = self._build_firing_report()
 
         # Reset damage tracking for this phase
-        self.rl_unit.damage_this_phase = 0
+        self.rl_unit.start_damage_phase()
         for opp in self.opp_units:
-            opp.damage_this_phase = 0
+            opp.start_damage_phase()
 
         # RL target selection
         fire_target = getattr(self, "_fire_target", None)
@@ -345,9 +345,9 @@ class CombatPhaseMixin:
             return results
 
         # Reset damage tracking for the physical phase (separate from firing)
-        self.rl_unit.damage_this_phase = 0
+        self.rl_unit.start_damage_phase()
         for opp in self.opp_units:
-            opp.damage_this_phase = 0
+            opp.start_damage_phase()
 
         # Each opponent tries to melee the RL unit
         for i, opp in enumerate(self.opp_units):
