@@ -67,6 +67,8 @@ The 6M result was then replicated and taken apart ([entry](2026-11-18-pool-vs-bu
 
 The UrbanMech's Downtown draws turned out to be the same standoff ([entry](2026-11-24-urbanmech-downtown-draws.md), replays only): three quarters of them are games in which the units never meet, nearly all from nine of the opponent's 22 start hexes, and neither unit uses the buildings it alone can enter. The replays also showed that the simulator had never spent autocannon ammunition. With the rule fixed, the Hunchback's Downtown numbers do not move (no game reaches an eleventh shot), but the UrbanMech's existing policies lose 7 to 25 points when replayed with a ten-round bin, so its scoreboard cells stand until retrained.
 
+What going in is worth was then measured with scripts instead of training ([entry](2026-11-24-engage-value.md)). From the six start hexes where Princess parks, the Hunchback specialist draws 85% of its games; a unit that simply walks round to her wins 51 to 55% with almost no draws, and the specialist with one added rule (walk toward an enemy that has been out of sight and stationary for three rounds) scores 60.6% on Downtown against 43.4% on the same games. The fight is 55:45, and the trained policy fights it no better than the script. Under the training reward waiting is still the better-paid choice: at the short discount horizon no draw penalty changes that, and a per-round cost has to be about 0.2 before it does.
+
 ## Where this leaves the project
 
 | Question | Answer so far |
@@ -79,6 +81,6 @@ The UrbanMech's Downtown draws turned out to be the same standoff ([entry](2026-
 | What does the recipe do in a fair fight, unit by unit? | 70 to 88% on open boards for every unit but the Preta; Downtown is a stalemate for the slow units. The headroom is draws, not losses. |
 | Does a policy carry over to another board? | Partly: 22 points lost on average, Downtown and Desert nearly disjoint from the flat boards. Multi-board training is the proposed fix. |
 | Can one policy play several boards? | Yes at a cost: about half the gap at a matched 3M budget; at 6M (two seeds) within 1 to 4 points of 6M specialists on the open boards. Downtown varies by seed. |
-| Why do units stand off on Downtown? | Sealed start hexes (fixed), an opponent that parks in dead ends, and a cover reward that paid for hiding. Paying cover only when seen takes the Trebuchet to 74% with 1% draws; the Hunchback still declines an even fight. |
+| Why do units stand off on Downtown? | Sealed start hexes (fixed), an opponent that parks in dead ends, and a cover reward that paid for hiding. Paying cover only when seen takes the Trebuchet to 74% with 1% draws; the Hunchback still declines an even fight. that a script shows is worth +17 wins on the cell. |
 
 Next: multi-board training is parked as an opt-in (decided 2026-11-20: saturate specialist policies first, firing control included, before generalizing across boards). So the next work is the specialists' remaining margin — the Hunchback's and UrbanMech's Downtown draws — and firing control, the largest part of the decision space the agent does not yet control. The Downtown standoffs are a reward question (cover paid out of sight, an unpriced draw), not a firing-control one. First, though, the UrbanMech column is retrained under the corrected ammunition rule.

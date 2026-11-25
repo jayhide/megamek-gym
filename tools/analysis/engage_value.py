@@ -36,6 +36,8 @@ import argparse
 import dataclasses
 import json
 import math
+import multiprocessing
+import os
 import sys
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
@@ -266,6 +268,8 @@ def _street_for(env: MegaMekSimEnv, start: tuple[int, int], avoid_buildings: boo
 def run_task(task: dict) -> list[dict]:
     """One worker task: an env (optionally pinned to one opponent start), every arm, a seed list."""
     torch.set_num_threads(1)
+    if task.get("worker"):
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""  # CPU workers: never initialise CUDA in a pool process
     cfg = load_config(task["checkpoint"], task["config"])
     env = MegaMekSimEnv(config=cfg)
     if task["opp_start"] is not None:
@@ -303,8 +307,10 @@ def run(checkpoint: str | None, arms: list[str], opp_starts: list[tuple[int, int
     if workers <= 1 or len(tasks) == 1:
         results = [run_task(t) for t in tasks]
     else:
-        with ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
-            results = list(pool.map(run_task, tasks))
+        # spawn: the parent may have initialised CUDA reading the checkpoint's config
+        with ProcessPoolExecutor(max_workers=min(workers, len(tasks)),
+                                 mp_context=multiprocessing.get_context("spawn")) as pool:
+            results = list(pool.map(run_task, [dict(t, worker=True) for t in tasks]))
     games = [g for res in results for g in res]
     order = {a: i for i, a in enumerate(arms)}
     games.sort(key=lambda g: (order[g["arm"]], tuple(g["opp_start"]), g["seed"]))

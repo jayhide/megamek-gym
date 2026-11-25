@@ -213,6 +213,7 @@ tools/analysis/opponent_displacement.py # Size an `opponent_move_epsilon` probe 
 tools/analysis/survey_table.py          # Rebuild the mirror-survey tables (docs/experiments/BASELINES.md) from runs/*/run.json + own-board evals/ (skips --config evals)
 tools/analysis/transfer_table.py        # Cross-board transfer tables: per unit, trained-on × evaluated-on greedy win % from the survey runs' --config eval records (docs/experiments/2026-11-14-cross-board-transfer.md)
 tools/analysis/mirror_draw_diagnosis.py # Replay N greedy games from a checkpoint and classify how they end (never met / stalled / decided: damage, distance, LOS-less rounds, building rounds); seeds match game_viewer.py --seed
+tools/analysis/engage_value.py         # What engaging a parked opponent is worth: scripted go-round arms (walk[:R] / hybrid / latch) vs a checkpoint on the same seeds and opponent start hexes (Downtown cul-de-sac presets), W / L / D, paired differences, returns under the training reward and break-even `time_cost` / `draw_penalty` (docs/experiments/2026-11-24-engage-value.md)
 tools/analysis/enemy_head_ceiling.py   # Offline accuracy ceiling of the predicted-reply predictor: collect the pred policies' own decisions (obs, destination, facing, enemy's actual hex), fit EnemyHexHead variants supervised (frozen / fine-tune / scratch / +facing), held-out top-1 by game
 tools/analysis/privileged_critic_probe.py # Offline precheck for a privileged critic: collect the pred policies' decisions with the Princess-reply planes for the same states, fit fresh critics with / without them (+ own-reward control), held-out R² of the return by game (rejected the row without training, docs/experiments/2026-11-24-privileged-critic-probe.md)
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
@@ -240,6 +241,7 @@ tests/
 ├── test_deploy_connectivity.py  # Deployment zones drop hexes a unit can never leave (Downtown sealed pocket): reachable_closure, per-unit zones, open boards unchanged; cover_requires_los in the sim
 ├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks, env passthrough
 ├── test_mirror_draw_diagnosis.py  # tools/analysis/mirror_draw_diagnosis.py: per-game classification on a random-agent checkpoint, summary shape, CLI + JSON output
+├── test_engage_value.py      # tools/analysis/engage_value.py: street-distance map, scripted walker legality, standoff driver (hybrid / latch), pinned opponent start, return terms + break-even vs the env's time_cost, paired arms, CLI
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
