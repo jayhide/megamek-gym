@@ -3,6 +3,8 @@
 Date: 2026-11-11 → 11-12 · Status: done — **rejected: neither form of the predictor's uncertainty beats the argmax planes (expect 50.4 ± 2.3, conf 49.4 ± 1.4 vs argmax 50.0 ± 1.2)**
 Git: megamek-gym `d5d7ce2`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — numbers superseded, not re-measured:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The argmax predicted-reply and oracle arms this is measured against replay at 82.0 and 86.5 % on the corrected sim (50.0 and 56.1 here); the `expect` / `conf` checkpoints were not replayed. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The predicted-reply channels ([2026-11-11](2026-11-11-predicted-reply-channels.md))

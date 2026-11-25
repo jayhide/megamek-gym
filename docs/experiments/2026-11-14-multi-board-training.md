@@ -3,6 +3,8 @@
 Date: 2026-11-14 · Status: concluded (2026-11-15)
 Git: megamek-gym `2ce0b48` (+ this entry's commit), megamek `984a23338e`
 
+**Note (2026-11-25) — Preta rider measured on the old sim:** the Preta had half its heat capacity (one PPC per round). The Preta / Downtown cell barely moves when the first seed is replayed on the corrected sim (15.6 → 17.2 %, draws 79 → 76 %), so the rider's reading is not reopened; the number is superseded. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The cross-board transfer eval ([2026-11-14](2026-11-14-cross-board-transfer.md)) showed the reach-on

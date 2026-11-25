@@ -3,6 +3,8 @@
 Date: 2026-11-20 · Status: concluded (2026-11-21)
 Git: megamek-gym `86a8442` (arm a), `e5bae97` (arm c), megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — numbers superseded, not re-measured:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The predicted-reply policies dosed here win 82.0 % on the corrected sim (50.0 here) and sit 4.5 below the oracle policies; the accuracy dose was not repeated there. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The predicted-reply channels sit at 50.0 ± 1.2 greedy; given Princess's true hex on every decision

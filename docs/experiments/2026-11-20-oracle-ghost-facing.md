@@ -3,6 +3,8 @@
 Date: 2026-11-20 · Status: concluded 2026-11-20 — **the hex is the larger part: true hex under a frozen predicted-reply policy +3.0 (≥ half the 6.1 gap), ghosted facing under a frozen oracle policy −2.1 (at most a third); inconclusive by the letter of both bars, no training arm**
 Git: megamek-gym `6a483b2`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — numbers superseded, not re-measured:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The gap this entry splits (6.1 between the predicted-reply and oracle policies) is 4.5 on the corrected sim with the same frozen policies, at 82.0 and 86.5 % wins; the ghost arms were not replayed. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The predicted-reply channels sit at 50.0 ± 1.2 greedy against a reach + oracle-reply ceiling of

@@ -3,6 +3,8 @@
 Date: 2026-11-10 · Status: concluded
 Git: megamek-gym `4eb1fb6`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — Preta numbers superseded, direction stands:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. Replayed on the corrected sim without retraining, the reach policies win 73.3 % (draws 24 %) against 86.5 for the oracle-reply policies, so reach still falls well short of the ceiling; the 23 % share was not re-measured (no reach-off checkpoint was replayed). Mirror numbers are unaffected. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The Princess-reply channels put a ceiling on opponent-reply information

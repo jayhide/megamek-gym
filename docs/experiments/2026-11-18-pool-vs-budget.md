@@ -3,6 +3,8 @@
 Date: 2026-11-18 · Status: concluded (2026-11-20)
 Git: megamek-gym `a81b71c` (+ this entry's commit), megamek `984a23338e`
 
+**Note (2026-11-25) — Preta rider measured on the old sim:** the Preta had half its heat capacity (one PPC per round). The Preta / Downtown 66.2 was not replayed; the old-recipe Downtown checkpoint barely moves on the corrected sim (15.6 → 17.2 %), so the rider's reading (`cover_requires_los` is what lifts the cell) is not reopened. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 Follows the BACKLOG row "6M multi-board replication + 6M specialists (pool vs budget)" from the
 multi-board entry ([2026-11-14](2026-11-14-multi-board-training.md)), and Next step 3 of the
 Downtown draw-cause entry ([2026-11-16](2026-11-16-downtown-draw-cause.md)). Everything here is

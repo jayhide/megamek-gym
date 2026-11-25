@@ -3,6 +3,8 @@
 Date: 2026-11-11 · Status: done — **bar met: 54% of the oracle's gain from a learned, opponent-agnostic source**
 Git: megamek-gym `6e16073`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — numbers superseded, direction stands:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. Replayed on the corrected sim without retraining: reach 73.3, predicted reply 82.0, oracle reply 86.5 % wins (draws 24 / 14 / 10 %), every predicted-reply seed above every reach seed and every oracle seed above every predicted-reply seed. The steps are +8.7 and +4.5 against +7.3 and +6.1 here (66 % of the frozen gap against 54 %). The policies have to be retrained before these are baselines. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The reply oracle is worth +15.8 greedy points on Preta vs Hunchback

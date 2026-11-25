@@ -3,6 +3,8 @@
 Date: 2026-10-20 · Status: concluded
 Git: megamek-gym `7367813` (code + configs), megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — numbers superseded, conclusion in doubt:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. All four objective arms were tested on a Preta that could not finish a Hunchback inside the round cap; the same pairing's later policies draw 10–24 % once the second PPC fires. "Policy invariant to the objective" and "a conversion ceiling, so firing control" are not established on the corrected sim, and this pairing no longer motivates firing control. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The [2026-10-07 testbed entry](2026-10-07-woodland-baseline-preta-testbed.md)

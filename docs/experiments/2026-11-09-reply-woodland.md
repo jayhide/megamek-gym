@@ -3,6 +3,8 @@
 Date: 2026-11-09 → 11-10 · Status: concluded
 Git: megamek-gym `bdbab8b`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — Preta numbers superseded, direction stands:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. Replayed on the corrected sim without retraining, the reach + oracle-reply policies win 86.5 % against 73.3 for reach alone (every oracle seed above every reach seed), so the oracle's gain keeps its sign and roughly its size; the 39.0 / 54.8 levels and the "information gap behind a draw plateau" reading do not carry over (draws are 10–24 % there). Mirror numbers are unaffected. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The [desert experiment](2026-10-22-princess-reply-feature.md) confirmed the

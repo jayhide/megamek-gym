@@ -3,6 +3,8 @@
 Date: 2026-11-14 · Status: concluded (2026-11-15)
 Git: megamek-gym `2f94c57` (+ this entry's configs), megamek `984a23338e`
 
+**Note (2026-11-25) — Preta row superseded:** the sim these evals used gave the Preta half its heat capacity (one PPC per round). Its own-board cells replay 6–16 points higher on the flat boards on the corrected sim; the off-board cells were not replayed. The entry's conclusion (the recipe learns the board) does not rest on the Preta. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The reach-on recipe trains one policy per unit × board pairing

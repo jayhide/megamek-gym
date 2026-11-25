@@ -3,6 +3,8 @@
 Date: 2026-11-10 · Status: concluded
 Git: megamek-gym `28396ad`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — Preta numbers superseded, not re-measured:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The Preta checkpoints probed here play a different game on the corrected sim (wins 73–87 %, draws 10–24 %); the probe was not repeated there. Mirror numbers are unaffected. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The Woodland reply experiment ([2026-11-09](2026-11-09-reply-woodland.md))

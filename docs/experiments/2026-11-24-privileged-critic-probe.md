@@ -3,6 +3,8 @@
 Date: 2026-11-24 · Status: concluded (2026-11-24)
 Git: megamek-gym `17f0a9c`, megamek `06515dd384` (no Java changes)
 
+**Note (2026-11-25) — measured on the old sim:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The probe's decisions and returns were collected before the fix; the predicted-reply policies it studies win 82.0 % on the corrected sim (50.0 here). Not repeated. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 Backlog row "Privileged critic (reply channels for the value head only)": the actor keeps the

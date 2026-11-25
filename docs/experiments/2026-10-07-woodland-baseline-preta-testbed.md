@@ -3,6 +3,8 @@
 Date: 2026-10-07 · Status: concluded
 Git: megamek-gym `4b063cb` (configs added in the concluding commit), megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — Preta numbers superseded, Preta conclusion in doubt:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The ~50 % draw plateau found here is that rule error: the later checkpoints of this pairing, replayed on the corrected sim without retraining, draw 24 % (reach), 14 % (predicted reply) and 10 % (oracle reply) and win 73 / 82 / 87 %. The Woodland mirror (Trebuchet) half of this entry is unaffected. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 Two things in one overnight queue:

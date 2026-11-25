@@ -3,6 +3,8 @@
 Date: 2026-11-10 → 11-11 · Status: concluded
 Git: megamek-gym `c7b36cd`, megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — numbers superseded, not re-measured:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek, so it fired one PPC per round instead of two) and never spent the Hunchback's AC/20 ammunition. The reach baseline this is compared with replays at 73.3 % on the corrected sim (42.7 here); the auxiliary-head checkpoints were not replayed, so the null stands as measured on the old sim only. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 The reply channels showed the Preta needs to know *which* hex the

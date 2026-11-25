@@ -4,6 +4,8 @@ Date: 2026-11-12 → 2026-11-14 · Status: done (incl. the Grasslands E/W follow
 Git: megamek-gym `cc0c0bd` at launch (runner fix 8d65b49 and eval board-size fix de629d7 deployed before the
 Grasslands evals), megamek `840699c` (no Java changes)
 
+**Note (2026-11-25) — Preta row superseded, "every unit but the Preta" in doubt:** the sim these runs used gave the Preta half its heat capacity (11 instead of the 22 its double heat sinks have in MegaMek), so both Pretas fired one PPC per round. The same checkpoints replayed on the corrected sim, not retrained, score 74.6 / 68.0 / 79.0 / 17.2 / 72.2 on Woodland / Desert / BattleForce 2 / Downtown / Grasslands (67.1 / 73.1 / 73.2 / 9.6 / 61.6 here) with about 2 % draws on the three flat boards: the slow-attrition reading of the Preta was the sim. Downtown is unchanged. In the same replays the Hunchback's Desert cell falls about 10 points under the current ammunition rules; the other units' cells were not replayed. See [the heat-capacity entry](2026-11-24-preta-double-heat-sinks.md); results below are left as measured.
+
 ## Hypothesis
 
 A survey, not a test of one idea. Every published mirror number so far is the Trebuchet: Woodland
