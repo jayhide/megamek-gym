@@ -280,3 +280,26 @@ class TestSpentSlots:
         _apply_critical_choice(unit, Location.LA, "equipment", blade)
         assert critical_pool(unit, Location.LA).count(
             ("spent", "equipment:Retractable Blade")) == 3
+
+
+class TestDestroyedGyroTurnsLyingDown:
+    """Review finding 2 on 1319558: a prone unit with a destroyed gyro only has
+    in-hex turns; they are not get-up attempts (MoveStep.java:2219-2249)."""
+
+    def test_every_legal_move_is_a_turn_without_a_roll(self):
+        game = _game()
+        unit = game.rl_unit
+        unit.gyro_hits = 2
+        moves = enumerate_moves(unit, game.board, game.opp_unit)
+        assert moves and all((m["dest_x"], m["dest_y"]) == (unit.x, unit.y) for m in moves)
+        assert any(m["mp_used"] > 0 for m in moves)
+        before = _total(unit)
+        for i, m in enumerate(moves):
+            unit.facing = 4
+            unit.prone = True
+            unit.clear_turn_state()
+            game.rng = ReplayRng([])                   # any die roll would raise
+            game._execute_move(unit, moves, i, (1, 15))
+            assert unit.prone and unit.standup_attempts == 0
+            assert unit.facing == m["facing"]
+        assert _total(unit) == before

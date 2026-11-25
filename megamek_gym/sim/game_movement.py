@@ -352,7 +352,11 @@ class MovementPhaseMixin:
         old_x, old_y = unit.x, unit.y
         was_prone = unit.prone
         is_jump = move.get("is_jump", False)
-        if was_prone and not is_jump and move["mp_used"] > 0:
+        # With a destroyed gyro a prone unit cannot stand: its only legal moves
+        # are turns in place, lying down (movement._apply_move_legality_filter,
+        # MoveStep.java:2219-2249). No get-up step, no roll, no fall.
+        stays_down = was_prone and unit.gyro_hits >= 2
+        if was_prone and not is_jump and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
             stand_info = self._stand_up(unit, move, enemy_xy)
             if stand_info is not None:
@@ -452,7 +456,7 @@ class MovementPhaseMixin:
         else:
             unit.movement_type = "run"
 
-        if unit.prone and unit.mp_used > 0:
+        if unit.prone and unit.mp_used > 0 and not stays_down:
             unit.prone = False
 
         return {
