@@ -830,6 +830,17 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             spec["rl"], spec["opp"], seed, spec["facing"], spec["heat"],
             spec["damage"], spec.get("rounds", 8))
 
+    # 80-82. uphill_woods_* — Trebuchets holding on hex pairs whose line runs
+    # between hexes, through woods, to a higher target (Woodland): the to-hit
+    # numbers of both directions (tests/test_val_fire_plan.py::TestToHitNumbers).
+    from tests.sim_validation.fire_plan import UPHILL_WOODS_PAIRS
+    for k, (name, (low, high)) in enumerate(UPHILL_WOODS_PAIRS.items()):
+        tasks[name] = partial(
+            collect_dual_game_trace, megamek_dir=megamek_dir, port=base_port + 80 + k,
+            max_rounds=3, rl_unit=TBT, opponent_unit=TBT,
+            rl_fixed_coords=low, opponent_fixed_coords=high,
+            firing_strategy="princess", action_fn=make_hold_action(), rng_seed=1)
+
     return tasks
 
 
@@ -960,6 +971,8 @@ def _all_traces(request):
         needed.update(set(item.fixturenames) & tasks.keys())
         if "fire_plan_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("fire_plan_"))
+        if "uphill_woods_traces" in item.fixturenames:
+            needed.update(k for k in tasks if k.startswith("uphill_woods_"))
     tasks = {k: v for k, v in tasks.items() if k in needed}
 
     if not tasks:
@@ -1282,3 +1295,10 @@ def fire_plan_traces(_all_traces):
     """name -> trace for every fire-plan fixture (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import FIRE_PLAN_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in FIRE_PLAN_FIXTURES}
+
+
+@pytest.fixture(scope="session")
+def uphill_woods_traces(_all_traces):
+    """name -> trace for the uphill-woods hex pairs (tests/sim_validation/fire_plan.py)."""
+    from tests.sim_validation.fire_plan import UPHILL_WOODS_PAIRS
+    return {name: _get_trace(_all_traces, name) for name in UPHILL_WOODS_PAIRS}

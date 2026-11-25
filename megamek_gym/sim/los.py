@@ -524,8 +524,8 @@ def _terrain_modifier_for_line(board: Board, line: list[tuple[int, int]],
 
         if terrain in (Terrain.LIGHT_WOODS, Terrain.HEAVY_WOODS):
             terrain_el = hex_elev + 2
-            is_adjacent_to_src = (step_idx == 1)
-            is_adjacent_to_tgt = (step_idx == total_distance - 1)
+            is_adjacent_to_src = board.hex_distance(x1, y1, hx, hy) == 1
+            is_adjacent_to_tgt = board.hex_distance(x2, y2, hx, hy) == 1
             is_target = (step_idx == total_distance)
             affects = (terrain_el > max_unit_height or
                        is_target or
@@ -565,9 +565,14 @@ def _terrain_modifier_divided(board: Board, triplets: list[tuple[int, int]],
         if terrain in (Terrain.LIGHT_WOODS, Terrain.HEAVY_WOODS):
             terrain_el = hex_elev + 2
             is_target = ((hx, hy) == (x2, y2))
-            step_in_path = group_idx + 1
-            is_adj_src = (step_in_path == 1)
-            is_adj_tgt = (step_in_path == total_steps)
+            # Adjacency is hex distance 1 (Java LosEffects.losForCoords:
+            # attackPos.distance(coords) == 1). The hex after the first split
+            # pair is two hexes from the attacker: counting it as adjacent
+            # (as this did until 2026-11-25, by its position in the list) added
+            # +1 for woods no taller than the higher of the two units on a
+            # line to a higher target.
+            is_adj_src = board.hex_distance(x1, y1, hx, hy) == 1
+            is_adj_tgt = board.hex_distance(x2, y2, hx, hy) == 1
             affects = (terrain_el > max_unit_height or
                        is_target or
                        (is_adj_src and terrain_el > src_abs_height) or
@@ -584,16 +589,14 @@ def _terrain_modifier_divided(board: Board, triplets: list[tuple[int, int]],
         if right_idx >= n:
             break
 
-        step_in_path = group_idx + 1
-        is_adj_src = (step_in_path == 1)
-        is_adj_tgt = (step_in_path == total_steps)
-
         for side_idx, side_mod_ref in [(left_idx, 'left'), (right_idx, 'right')]:
             hx, hy = triplets[side_idx]
             if (hx, hy) == (x1, y1):
                 continue
             if not board.in_bounds(hx, hy):
                 continue
+            is_adj_src = board.hex_distance(x1, y1, hx, hy) == 1
+            is_adj_tgt = board.hex_distance(x2, y2, hx, hy) == 1
             hex_elev = board.elevation(hx, hy)
             terrain = board.terrain(hx, hy)
             if terrain in (Terrain.LIGHT_WOODS, Terrain.HEAVY_WOODS):

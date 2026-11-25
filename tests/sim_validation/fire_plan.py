@@ -64,6 +64,19 @@ FIRE_PLAN_FIXTURES = {
 }
 
 
+# Hex pairs on Woodland (low hex, high hex) whose line of sight runs along
+# hex boundaries through woods no taller than the higher unit. The sim added
+# +1 to the uphill shot until 2026-11-25 (``los._terrain_modifier_divided``
+# took the hex behind the first split pair for one adjacent to the attacker):
+# found in review of the fire-control port on fresh Java games
+# (docs/experiments/2026-11-25-fire-plan-parity.md).
+UPHILL_WOODS_PAIRS = {
+    "uphill_woods_a": ((7, 9), (5, 6)),       # 0 -> 1: Java +0, the sim had +1
+    "uphill_woods_b": ((11, 5), (7, 11)),     # 0 -> 2: Java +2, the sim had +3
+    "uphill_woods_c": ((2, 12), (6, 12)),     # 0 -> 2: Java +2, the sim had +3
+}
+
+
 def unit_name(java_unit: dict) -> str:
     """Sim template name of a Java observation unit (chassis + model)."""
     return f"{java_unit['chassis']} {java_unit['model']}".strip()
@@ -188,6 +201,10 @@ class PlanRecord:
 class PlanResult:
     records: list[PlanRecord] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Per-weapon to-hit numbers (Java ``firing_report.rl_weapons``) that differ
+    # from ``firing.compute_to_hit`` on the same state, and how many were compared
+    tn_errors: list[str] = field(default_factory=list)
+    tn_compared: int = 0
 
     @property
     def mismatches(self) -> list[PlanRecord]:
@@ -235,6 +252,30 @@ def _apply_fire_state(unit, state: dict) -> None:
             unit.armor[loc] = [max(0, front[loc]), max(0, rear[loc]), max(0, internal[loc])]
             if internal[loc] <= 0:
                 unit.loc_destroyed[loc] = True
+
+
+def _compare_to_hit(result: PlanResult, where: str, fr: dict, me, en, board, los_table) -> None:
+    """Every weapon Java could shoot with (``can_fire``, not ``impossible``):
+    its to-hit number against the sim's, exact. Java's report is made before the
+    torso twist, so a weapon it calls impossible may be in arc for the sim after
+    a twist: only numbers both sides have are compared."""
+    java = [w for w in fr.get("rl_weapons", []) if w["weapon_name"] != "Anti-Missile System"]
+    order = me.template.weapon_fire_order
+    if len(java) != len(order):
+        return
+    for jw, wi in zip(java, order):
+        if not jw.get("can_fire") or jw.get("impossible"):
+            continue
+        w = me.template.weapons[wi]
+        sim_tn = firing.compute_to_hit(me, en, w, board, los_table)
+        if sim_tn is None:
+            continue
+        result.tn_compared += 1
+        if sim_tn != max(2, jw["to_hit_value"]):
+            result.tn_errors.append(
+                f"{where}: {w.name} ({me.x},{me.y})->({en.x},{en.y}) to-hit sim {sim_tn} "
+                f"java {jw['to_hit_value']} [{jw.get('to_hit_desc', '')}]"
+                f"{' target prone' if en.prone else ''}{' attacker prone' if me.prone else ''}")
 
 
 def trace_unit_names(steps) -> dict[int, str]:
@@ -312,6 +353,7 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
                      firing.max_torso_twist(me) > 0)):
                 if java_val is not None and java_val != sim_val:
                     result.errors.append(f"{where}: {key} java={java_val} sim={sim_val}")
+            _compare_to_hit(result, where, fr, me, en, board, los_table)
             sp, sorder = plan_fn(me, en, board, los_table)
             tol = me.heat_capacity - me.heat + 5
             full_heat, frontal = 0, False

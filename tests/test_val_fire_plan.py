@@ -82,3 +82,40 @@ class TestFirePlanParity:
         assert any(r.java[1] == 1 for r in recs) and any(r.java[1] == -1 for r in recs)
         assert any(r.rear and r.java[3] for r in recs), "no shot at an enemy behind the unit"
         assert any(not r.java[3] for r in recs), "no phase without fire"
+
+
+class TestToHitNumbers:
+    """Per-weapon to-hit numbers of every reported firing phase, exact.
+
+    Java's ``firing_report.rl_weapons`` carries the to-hit number of each weapon
+    it could shoot with; the random-walk games reach hex pairs (and woods /
+    elevation combinations) the scripted to-hit fixtures of
+    ``test_val_combat.py`` do not.
+    """
+
+    @pytest.mark.parametrize("name", list(FIRE_PLAN_FIXTURES))
+    def test_to_hit_matches_java(self, results, name):
+        res = results[name]
+        assert res.tn_compared >= 10, f"only {res.tn_compared} to-hit numbers compared"
+        assert not res.tn_errors, (f"{len(res.tn_errors)} of {res.tn_compared} differ:\n"
+                                   + "\n".join(res.tn_errors[:8]))
+
+    def test_woods_on_a_line_to_a_higher_target(self, uphill_woods_traces):
+        """Three Woodland hex pairs whose line runs along hex boundaries through
+        woods to a higher target: both directions equal Java's. The sim counted
+        the hex behind the first split pair as adjacent to the attacker and gave
+        the uphill shot +1 too many until 2026-11-25."""
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.los import LosTable
+        from tests.sim_validation.fire_plan import (
+            UPHILL_WOODS_PAIRS, trace_unit_names, validate_fire_plan_trace,
+        )
+        los = LosTable(BOARD)
+        expected_uphill = {"uphill_woods_a": 0, "uphill_woods_b": 2, "uphill_woods_c": 2}
+        for name, (low, high) in UPHILL_WOODS_PAIRS.items():
+            trace = uphill_woods_traces[name]
+            res = validate_fire_plan_trace(trace.steps, trace_unit_names(trace.steps), BOARD, los)
+            assert res.tn_compared >= 8, f"{name}: only {res.tn_compared} to-hit numbers compared"
+            assert not res.tn_errors, f"{name}:\n" + "\n".join(res.tn_errors[:6])
+            assert los.terrain_modifier(*low, *high) == expected_uphill[name], name
+
