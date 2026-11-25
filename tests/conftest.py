@@ -830,7 +830,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             spec["rl"], spec["opp"], seed, spec["facing"], spec["heat"],
             spec["damage"], spec.get("rounds", 8))
 
-    # 70-77. exchange_* — hold duels whose firing phases are replayed through
+    # 70-79, 83. exchange_* — hold duels whose firing phases are replayed through
     # the sim on Java's dice (tests/sim_validation/fire_exchange.py). Pinned
     # seeds; --rng-seed plays other games.
     from tests.sim_validation.fire_exchange import (
@@ -839,8 +839,9 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     for k, (name, spec) in enumerate(FIRE_EXCHANGE_FIXTURES.items()):
         seed = spec["seed"] if rng_seed == -1 else rng_seed * 100 + k
         tasks[name] = partial(
-            collect_fire_exchange_trace, megamek_dir, base_port + 70 + k,
-            spec["rl"], spec["opp"], seed, spec["dist"], spec["rounds"], spec["state"])
+            collect_fire_exchange_trace, megamek_dir, base_port + spec.get("port", 70 + k),
+            spec["rl"], spec["opp"], seed, spec["dist"], spec["rounds"], spec["state"],
+            spec.get("facings"))
 
     # 90-96. boundary_* — a Locust firing at a Hunchback that turns through the
     # four facings that put the attacker exactly between two hit tables

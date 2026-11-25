@@ -9,10 +9,13 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import (
+    _apply_critical_choice,
     _check_critical,
+    _destroy_location,
     apply_damage,
     cluster_group_size,
     critical_pool,
+    critical_transfer_location,
     declare_fire,
     determine_hit_side,
     resolve_volley,
@@ -23,6 +26,7 @@ from megamek_gym.sim.unit import TRANSFER_TABLE, UNIT_TEMPLATES, Location, Unit
 
 HBK, PRETA, TBT, JR7D = ("Hunchback HBK-4G", "Preta C-PRT-O Invictus",
                          "Trebuchet TBT-5S", "Jenner JR7-D")
+LCT = "Locust LCT-1V"
 
 
 @pytest.fixture(scope="module")
@@ -124,6 +128,169 @@ class TestMissileGroups:
     def test_lrm_groups_of_five(self):
         w = UNIT_TEMPLATES[TBT].weapons[0]._replace(name="LRM 15")
         assert cluster_group_size(w) == 5
+
+
+def _empty(unit, loc):
+    """Hit every critical slot of a location (no reroll: straight from the pool)."""
+    while True:
+        pool = critical_pool(unit, loc)
+        if not pool:
+            return
+        _apply_critical_choice(unit, loc, *pool[0])
+
+
+def _dry_hunchback():
+    """A Hunchback whose AC/20 bins (the only two slots of its left torso) are dry."""
+    u = _unit(HBK)
+    u.ammo_remaining = [0] * len(u.ammo_remaining)
+    return u
+
+
+class TestCriticalTransfer:
+    """Java ``TWGameManager.criticalEntity``: when every critical slot of the
+    location is destroyed (``Entity.canTransferCriticalSlots``) the hits of the
+    roll are applied in the location its damage transfers to
+    (``Mek.getTransferLocation``). "Destroyed" is a slot hit in an earlier
+    phase: ``Entity.applyDamage`` runs when a phase is over. Java comparison:
+    ``tests/test_val_fire_exchange.py::TestCriticalTransfer``."""
+
+    def test_pristine_units(self):
+        """Only the Locust has a location without a critical slot: both side
+        torsos. Every critical hit rolled on one is the center torso's (Java
+        duel ``exchange_crit_transfer_bare_locusts``)."""
+        for name in UNIT_TEMPLATES:
+            u = _unit(name)
+            moved = {loc: critical_transfer_location(u, loc) for loc in Location
+                     if critical_transfer_location(u, loc) != loc}
+            want = ({Location.RT: Location.CT, Location.LT: Location.CT}
+                    if name == LCT else {})
+            assert moved == want, name
+
+    def test_locust_side_torso_roll_hits_the_engine(self):
+        u = _unit(LCT)
+        u.armor[Location.RT][0] = 0
+        rng = ReplayRng([4, 5, _slot(u, Location.CT, "system", "engine")])
+        apply_damage(u, Location.RT, 2, rng=rng)
+        assert u.engine_hits == 1 and rng.remaining == 0
+        assert u.crit_locs_this_phase == {Location.CT}
+
+    def test_empty_side_torso_passes_the_hits_to_the_center_torso(self):
+        u = _dry_hunchback()
+        _empty(u, Location.LT)
+        assert not u.destroyed and not u.loc_destroyed[Location.LT]     # dry bins: no explosion
+        u.start_damage_phase()
+        assert critical_transfer_location(u, Location.LT) == Location.CT
+        rng = ReplayRng([4, 4, _slot(u, Location.CT, "system", "engine")])
+        _check_critical(u, Location.LT, rng)
+        assert u.engine_hits == 1 and rng.remaining == 0
+
+    def test_the_number_of_hits_goes_with_the_roll(self):
+        """12 on a torso is three hits, all three in the center torso."""
+        u = _dry_hunchback()
+        _empty(u, Location.LT)
+        u.start_damage_phase()
+        gyro = _slot(u, Location.CT, "system", "gyro")
+        rng = ReplayRng([6, 6, gyro, gyro, gyro])
+        _check_critical(u, Location.LT, rng)
+        assert u.gyro_hits == 3 and rng.remaining == 0
+
+    def test_through_a_hit_that_reaches_the_structure(self):
+        """apply_damage: the roll for internal damage on the emptied torso."""
+        u = _dry_hunchback()
+        _empty(u, Location.LT)
+        u.start_damage_phase()
+        u.armor[Location.LT][0] = 0
+        rng = ReplayRng([4, 5, _slot(u, Location.CT, "system", "gyro")])
+        apply_damage(u, Location.LT, 5, rng=rng)
+        assert u.gyro_hits == 1 and rng.remaining == 0
+        assert u.armor[Location.CT] == list(u.template.armor[Location.CT])
+
+    def test_slots_hit_this_phase_do_not_transfer(self):
+        """Hit is not destroyed: a second roll in the phase stays in the
+        location, finds no slot and is lost (Java trace: roll 8 on LT after a
+        12 took both bins, ``exchange_crit_transfer_jenner`` round 1)."""
+        u = _dry_hunchback()
+        rng = ReplayRng([6, 6, 0, 0])            # 12: three hits, two slots
+        _check_critical(u, Location.LT, rng)
+        assert critical_pool(u, Location.LT) == [] and rng.remaining == 0
+        assert critical_transfer_location(u, Location.LT) == Location.LT
+        rng = ReplayRng([4, 4])
+        _check_critical(u, Location.LT, rng)
+        assert rng.remaining == 0
+        assert u.engine_hits == 0 and u.gyro_hits == 0
+        u.start_damage_phase()                    # next phase: destroyed
+        assert critical_transfer_location(u, Location.LT) == Location.CT
+
+    def test_transfer_is_decided_before_the_first_hit(self):
+        """One slot left and two hits: the second is lost, not moved inward."""
+        u = _dry_hunchback()
+        _apply_critical_choice(u, Location.LT, "ammo", 0)
+        u.start_damage_phase()
+        rng = ReplayRng([5, 5, 0])
+        _check_critical(u, Location.LT, rng)
+        assert u.ammo_slot_hit == [True, True] and rng.remaining == 0
+        assert u.engine_hits == 0 and u.gyro_hits == 0
+
+    def test_limb_to_side_torso_and_on(self):
+        u = _dry_hunchback()
+        _empty(u, Location.LA)
+        u.start_damage_phase()
+        assert critical_transfer_location(u, Location.LA) == Location.LT
+        rng = ReplayRng([4, 4, 0])
+        _check_critical(u, Location.LA, rng)
+        assert u.ammo_slot_hit.count(True) == 1 and rng.remaining == 0
+        _empty(u, Location.LT)
+        # the torso's slots went this phase: the arm's hits stop there
+        assert critical_transfer_location(u, Location.LA) == Location.LT
+        u.start_damage_phase()
+        assert critical_transfer_location(u, Location.LA) == Location.CT
+        assert critical_transfer_location(u, Location.LL) == Location.LL    # leg: slots left
+
+    def test_side_torso_destroyed_earlier_passes_hits_on(self):
+        """A location destroyed in an earlier phase has only destroyed slots;
+        one destroyed in this phase has hit slots and keeps (loses) the hits."""
+        u = _unit(HBK)
+        _empty(u, Location.RL)
+        u.loc_destroyed[Location.RT] = True
+        u.armor[Location.RT] = [0, 0, 0]
+        _destroy_location(u, Location.RT)
+        assert critical_transfer_location(u, Location.RL) == Location.RL    # leg hit this phase
+        u.crit_locs_this_phase.discard(Location.RL)
+        assert critical_transfer_location(u, Location.RL) == Location.RT    # torso lost this phase
+        rng = ReplayRng([4, 4])
+        _check_critical(u, Location.RL, rng)
+        assert rng.remaining == 0 and u.engine_hits == 0 and u.gyro_hits == 0
+        u.start_damage_phase()
+        assert critical_transfer_location(u, Location.RL) == Location.CT
+
+    def test_head_and_center_torso_keep_their_hits(self):
+        """Mek.getTransferLocation: LOC_DESTROYED for both."""
+        u = _unit(HBK)
+        _empty(u, Location.HD)
+        _empty(u, Location.CT)
+        u.start_damage_phase()
+        assert critical_transfer_location(u, Location.HD) == Location.HD
+        assert critical_transfer_location(u, Location.CT) == Location.CT
+
+    def test_twelve_on_an_emptied_limb_still_blows_it_off(self):
+        """The limb goes before the transfer is looked at."""
+        u = _dry_hunchback()
+        _empty(u, Location.LA)
+        u.start_damage_phase()
+        rng = ReplayRng([6, 6])
+        _check_critical(u, Location.LA, rng)
+        assert u.loc_destroyed[Location.LA] and rng.remaining == 0
+        assert u.ammo_slot_hit == [False, False]
+
+    def test_phase_tracking(self):
+        u = _unit(HBK)
+        _apply_critical_choice(u, Location.CT, "system", "gyro")
+        assert u.crit_locs_this_phase == {Location.CT}
+        u.start_damage_phase()
+        assert u.crit_locs_this_phase == set()
+        _apply_critical_choice(u, Location.RA, "weapon", 2)
+        u.clear_turn_state()
+        assert u.crit_locs_this_phase == set()
 
 
 class TestBlownOff:

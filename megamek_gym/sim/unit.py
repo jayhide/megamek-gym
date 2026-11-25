@@ -644,6 +644,12 @@ class Unit:
     # transfers inward like any destroyed location but loses its through-armor
     # critical chance.
     locs_lost_this_phase: set = field(default_factory=set)
+    # Locations in which a critical slot was hit since the current phase's
+    # damage started. Java marks such a slot "hit" and only "destroyed" when
+    # the phase is over (Entity.applyDamage), and critical hits move inward
+    # from a location only when every slot in it is destroyed
+    # (Entity.canTransferCriticalSlots; firing.critical_transfer_location).
+    crit_locs_this_phase: set = field(default_factory=set)
 
     # Arm actuator damage (index 0=RA, 1=LA)
     shoulder_destroyed: list = field(default_factory=lambda: [False, False])
@@ -715,6 +721,7 @@ class Unit:
         self.foot_destroyed = [False, False]
         self.damage_this_phase = 0
         self.locs_lost_this_phase = set()
+        self.crit_locs_this_phase = set()
         self.pending_psrs = []
         self.shoulder_destroyed = [False, False]
         self.upper_arm_destroyed = [False, False]
@@ -870,6 +877,7 @@ class Unit:
         """Reset what is tracked per phase of damage (firing, physical)."""
         self.damage_this_phase = 0
         self.locs_lost_this_phase = set()
+        self.crit_locs_this_phase = set()
 
     def front_armor(self, loc: Location) -> int:
         return self.armor[loc][0]

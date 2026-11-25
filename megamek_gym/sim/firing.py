@@ -1102,7 +1102,9 @@ def _check_critical(target: Unit, loc: Location,
     event and once for a through-armor critical chance.
 
     Java ``TWGameManager.criticalEntity`` (TW table): 8-9 = 1 crit, 10-11 = 2,
-    12 = 3 on a torso, the limb or head blown off otherwise.
+    12 = 3 on a torso, the limb or head blown off otherwise. The hits land in
+    ``critical_transfer_location(target, loc)``: inward when ``loc`` has no
+    slot left.
     """
     roll = d6(2, rng)
     if roll <= 7:
@@ -1129,8 +1131,43 @@ def _check_critical(target: Unit, loc: Location,
             return
         num_crits = 3
 
+    # The hits go to the next location inward when this one has nothing left
+    # to hit; decided once per roll, after the roll (a 12 on a limb with no
+    # slot left still blows the limb off, above).
+    loc = critical_transfer_location(target, loc)
     for _ in range(num_crits):
         _apply_critical(target, loc, rng)
+
+
+def critical_transfer_location(target: Unit, loc: Location) -> Location:
+    """The location that takes the critical hits of a roll made on ``loc``.
+
+    Java ``TWGameManager.criticalEntity`` ("transfer criticalSlots, if
+    needed"): while ``Entity.canTransferCriticalSlots(loc)`` and the location
+    has a transfer location (``Mek.getTransferLocation``: arm / leg -> side
+    torso -> center torso; none for the head and the center torso), the hits
+    move inward, all of them, with the number the roll gave. A location
+    transfers when every critical slot in it that was ever hittable is
+    *destroyed*: hit in an earlier phase (``Entity.applyDamage`` turns "hit"
+    into "destroyed" when a phase is over), or part of a location destroyed in
+    an earlier phase. A slot hit in the current phase is hit, not destroyed:
+    the location keeps the roll's hits, and those with no slot left to land on
+    are lost (as are the rest of a roll's hits once its own location runs
+    out: the transfer is decided before the first one is applied). The chain
+    passes through a side torso destroyed in an earlier phase to the center
+    torso and stops at one destroyed in this phase.
+
+    (A limb that was blown off has "missing" slots, which never count as
+    destroyed; no critical roll starts on a destroyed location and the chain
+    only moves into torsos, so the case does not arise.)
+    """
+    while True:
+        inward = TRANSFER_TABLE.get(loc)
+        if (inward is None or loc in target.crit_locs_this_phase
+                or loc in target.locs_lost_this_phase
+                or critical_pool(target, loc)):
+            return loc
+        loc = inward
 
 
 def _ammo_explosion_damage(target: Unit, ammo_idx: int) -> int:
@@ -1264,6 +1301,7 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
 def _apply_critical_choice(target: Unit, loc: Location,
                            crit_type: str, crit_idx: object) -> None:
     """Apply the effect of a critical hit on one slot of ``critical_pool``."""
+    target.crit_locs_this_phase.add(loc)
     if crit_type == "spent":
         target.spent_slots[loc].remove(crit_idx)
     elif crit_type == "weapon":

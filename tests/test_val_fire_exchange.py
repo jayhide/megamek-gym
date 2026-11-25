@@ -1,6 +1,6 @@
 """Weapon-fire resolution of whole firing phases against Java, on Java's dice.
 
-Eight pinned dual-bot duels (both units hold their hex and fire with Princess's
+Eleven pinned dual-bot duels (both units hold their hex and fire with Princess's
 fire control). Every firing phase is rebuilt in the sim and
 ``Game._resolve_firing()`` runs on the dice Java rolled; to-hit numbers, hit
 locations, missiles per salvo, armor / structure / ammunition / lost weapons of
@@ -23,7 +23,11 @@ What this pins (all found or fixed 2026-11-25):
   tables the defender's side of the line (``TestHitTableBoundary``: seven more
   duels, a Locust firing at a Hunchback that turns through the four boundary
   facings; woods on one side, a hill on one side, the board edge, open ground);
-* nothing transfers out of a destroyed head.
+* nothing transfers out of a destroyed head;
+* critical hits rolled on a location whose slots were all destroyed in earlier
+  phases, or that never had one, land in the next location inward
+  (``TestCriticalTransfer``: two duels against a Hunchback with dry bins in
+  its left torso, one between Locusts, whose side torsos are empty).
 
 Usage:
     poetry run pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_fire_exchange.py -v
@@ -77,6 +81,49 @@ class TestFireExchange:
             for k, v in r.sides.items():
                 sides[k] = sides.get(k, 0) + v
         assert sides.get("front", 0) >= 100 and sides.get("left", 0) >= 3, sides
+
+
+class TestCriticalTransfer:
+    """Java ``TWGameManager.criticalEntity`` / ``Entity.canTransferCriticalSlots``:
+    once every critical slot of a location is destroyed, the hits of a roll
+    made on it are applied in the location its damage transfers to. A slot hit
+    in the current phase is not yet destroyed: a second roll in that phase
+    stays and is lost. ``test_phase_resolves_as_in_java`` has replayed the
+    three duels exactly (the validator takes every record's location from Java);
+    these say that the rule was exercised (pinned seeds)."""
+
+    def test_hits_move_to_the_center_torso(self, results):
+        res = results["exchange_crit_transfer_locust"]
+        moved = [(frm, to, roll, slots) for _, frm, to, roll, slots in res.crit_transfers]
+        assert moved == [
+            ("LT", "CT", 11, ["Standard Gyro", "Engine"]),
+            ("LT", "CT", 10, ["Heat Sink", "Engine"]),
+            ("LT", "CT", 10, ["Engine", "Standard Gyro"]),
+        ]
+        assert len({where for where, *_ in res.crit_transfers}) == 3     # three phases
+
+    def test_location_that_never_had_a_slot(self, results):
+        """The Locust's side torsos are empty: transfer from round 1."""
+        res = results["exchange_crit_transfer_bare_locusts"]
+        assert res.crit_transfers == [
+            ("round 1", "RT", "CT", 9, ["Engine"]),
+            ("round 3", "LT", "CT", 11, ["Engine", "Engine"]),
+            ("round 3", "LT", "CT", 8, ["Engine"]),
+            ("round 5", "LT", "CT", 10, ["Medium Laser", "Standard Gyro"]),
+        ]
+
+    def test_no_transfer_in_the_phase_the_slots_were_hit(self, results):
+        res = results["exchange_crit_transfer_jenner"]
+        # Round 1: a roll of 12 (three hits) takes both ammunition slots and
+        # loses the third hit; a later roll of 8 on the same location finds
+        # no slot and is not moved inward ...
+        assert res.crit_lost == [
+            ("round 1", "LT", 12, 3, ["AC/20 Ammo", "AC/20 Ammo"]),
+            ("round 1", "LT", 8, 1, []),
+        ]
+        # ... a later round's roll is.
+        assert res.crit_transfers == [
+            ("round 3", "LT", "CT", 10, ["Standard Gyro", "Engine"])]
 
 
 # Java's hit table per fixture at 90 / 150 / 210 / 270 degrees off the target's

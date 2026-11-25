@@ -58,6 +58,11 @@ GLASS = {"armor": {k: 0 for k in _ALL}, "internal": {"CT": 3, "LT": 2, "RT": 2}}
 # Two points of armor everywhere: several rounds of critical hits, lost
 # weapons and locations before a unit goes.
 THIN = {"armor": {k: 2 for k in _ALL}}
+# A Hunchback that cannot shoot back, both AC/20 bins dry, no armor on its left
+# side (the critical-transfer fixtures).
+BARE_SIDES = {"armor": {"LT": 0, "RT": 0}}
+DRY_LEFT = {"ammo": [0, 0], "weapons_destroyed": [0, 1, 2, 3],
+            "armor": {"LT": 0, "LA": 0, "LL": 0}}
 
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
@@ -87,12 +92,35 @@ FIRE_EXCHANGE_FIXTURES = {
     # A Jenner knocked down and turned: hits from its left side.
     "exchange_jenner_trebuchet": dict(rl=JR7D, opp=TBT, seed=1, dist=3, rounds=12,
                                       state=({}, {})),
+    # Critical hits that move inward (Java Entity.canTransferCriticalSlots).
+    # The Hunchback's left torso holds two ammunition slots and nothing else;
+    # the bins are dry, so a critical hit on one destroys the slot and no more.
+    # It stands with its left side to the attacker, no armor on that side.
+    # Locust: both slots go in round 2 (roll 11), then three rolls on the left
+    # torso in rounds 3-5 land in the center torso (gyro and engine, heat sink
+    # and engine, engine and gyro).
+    "exchange_crit_transfer_locust": dict(rl=LCT, opp=HBK, seed=1, dist=2, rounds=14,
+                                          state=({}, DRY_LEFT), facings={1: 2}),
+    # Jenner: round 1, a roll of 12 on the left torso (3 hits) has two slots to
+    # hit and loses the third; a later roll of 8 on it *in the same phase* is
+    # lost as well (the slots are hit, not yet destroyed: no transfer). In
+    # round 3 a roll of 10 on it lands in the center torso (gyro, engine).
+    "exchange_crit_transfer_jenner": dict(rl=JR7D, opp=HBK, seed=43, dist=2, rounds=12,
+                                          state=({}, DRY_LEFT), facings={1: 2}),
+    # A Locust has no critical slot in either side torso: every critical hit
+    # rolled there is the center torso's from the first round on. Two Locusts
+    # without side-torso armor: four such rolls in three rounds, two of them
+    # in one phase (engine, engine, medium laser, gyro).
+    "exchange_crit_transfer_bare_locusts": dict(rl=LCT, opp=LCT, seed=11, dist=2, rounds=10,
+                                                state=(BARE_SIDES, BARE_SIDES), port=83),
 }
 
 
 def collect_fire_exchange_trace(megamek_dir: str, port: int, rl: str, opp: str,
-                                seed: int, dist: int, rounds: int, state: tuple):
-    """One dual-bot hold duel for the exchange replay (see module docstring)."""
+                                seed: int, dist: int, rounds: int, state: tuple,
+                                facings: dict[int, int] | None = None):
+    """One dual-bot hold duel for the exchange replay (see module docstring).
+    ``facings``: owner -> facing held instead of facing the enemy."""
     from tests.sim_validation.dual_collector import (
         collect_dual_game_trace, make_hold_action,
     )
@@ -101,7 +129,7 @@ def collect_fire_exchange_trace(megamek_dir: str, port: int, rl: str, opp: str,
         megamek_dir=megamek_dir, port=port, max_rounds=rounds,
         rl_unit=rl, opponent_unit=opp,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 8 + dist),
-        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=seed,
+        firing_strategy="princess", action_fn=make_hold_action(facings), rng_seed=seed,
         initial_state={"entities": ents} if ents else None,
     )
 
@@ -223,6 +251,10 @@ class _Phase:
     crit_rec: dict | None = None                      # crit record being applied
     crit_names: deque = field(default_factory=deque)
     blown_off: set = field(default_factory=set)       # (entity id, location)
+    # (location rolled on, location hit, roll, slots): rolls whose hits moved inward
+    crit_transfers: list = field(default_factory=list)
+    # (location, roll, hits, slots): rolls that stayed and ran out of slots
+    crit_lost: list = field(default_factory=list)
     exploded: set = field(default_factory=set)        # entity ids with an ammo explosion
     nested_rolls: int = 0                             # Java rolls inside an explosion's transfer
     cluster: deque = field(default_factory=deque)     # missiles per hitting salvo, current volley
@@ -282,12 +314,19 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
             return
         phase.crit_rec = rec
         phase.crit_names = deque(rec["crits_applied"])
+        if rec["location"] != LOC_NAMES[loc]:
+            phase.crit_transfers.append((LOC_NAMES[loc], rec["location"], rec["roll"],
+                                         list(rec["crits_applied"])))
         if any(n.endswith("_blown_off") for n in rec["crits_applied"]):
             phase.blown_off.add((target.entity_id, LOC_NAMES[loc]))
         dice.push2d6(rec["roll"])
         dice.cluster_roll = False
         orig_check(target, loc, dice)
         dice.cluster_roll = True
+        if (rec["roll"] > 7 and rec["location"] == LOC_NAMES[loc]
+                and rec["num_crits"] > len(rec["crits_applied"])):
+            phase.crit_lost.append((LOC_NAMES[loc], rec["roll"], rec["num_crits"],
+                                    list(rec["crits_applied"])))
         if phase.crit_names and not phase.crit_names[0].endswith("_blown_off"):
             errors.append(f"{where}: Java applied {list(phase.crit_names)} on unit "
                           f"{target.entity_id} {LOC_NAMES[loc]} (roll {rec['roll']}) "
@@ -298,6 +337,10 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         if not phase.crit_names:
             return          # Java ran out of slots, or stopped: the unit is gone
         name = phase.crit_names.popleft()
+        if phase.crit_rec is not None and LOC_NAMES[loc] != phase.crit_rec["location"]:
+            errors.append(f"{where}: critical roll {phase.crit_rec['roll']} on unit "
+                          f"{target.entity_id}: the sim applies the hits in {LOC_NAMES[loc]}, "
+                          f"Java in {phase.crit_rec['location']}")
         names = phase.weapon_names[target.entity_id]
         kind = ("system" if name in _SYSTEM_NAMES or name.endswith("Gyro")
                 or name.endswith("Cockpit") else "equipment")
@@ -372,11 +415,27 @@ def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
     come first in the log. The sim does not resolve the transfer of an
     explosion (the unit is removed, or with CASE the location), so the nested
     records are dropped and the record that hit the bin is returned.
+
+    A record carries the location the hits were applied in: the location
+    rolled on, or, when that one had no slot left, the one the hits moved
+    inward to (``firing.critical_transfer_location``). A roll without effect
+    (7 or less) and a limb blown off are written before the transfer, under
+    the location rolled on.
     """
     log = phase.crits.get(target.entity_id, [])
-    name = LOC_NAMES[loc]
     if not log:
         return None
+    inward = firing.critical_transfer_location(target, loc)
+    if inward != loc:
+        first = log[0]
+        if first["location"] == LOC_NAMES[loc] and (
+                first["roll"] <= 7 or any(n.endswith("_blown_off")
+                                          for n in first["crits_applied"])):
+            return log.pop(0)
+        # The hits are in ``inward``: its record, behind the nested ones if a
+        # loaded bin went off there.
+        loc = inward
+    name = LOC_NAMES[loc]
     loaded = any(b.location == loc and target.ammo_remaining[i] > 0
                  and not target.ammo_slot_hit[i]
                  for i, b in enumerate(target.template.ammo))
@@ -463,6 +522,11 @@ class ExchangeResult:
     ams_phases: int = 0             # phases with a missile hit on an AMS unit
     multi_salvo_ams: int = 0        # ... with two or more salvos hitting it
     blown_off: int = 0
+    # critical rolls whose hits moved inward: (location rolled on, location
+    # hit, roll, slots Java destroyed)
+    crit_transfers: list = field(default_factory=list)
+    # critical rolls that stayed in their location with fewer slots than hits
+    crit_lost: list = field(default_factory=list)
     order_checked: int = 0          # phases where both units hit: resolution order compared
     nested_rolls: int = 0           # Java rolls inside an ammunition explosion's own damage
     cover_leg_hits: int = 0         # hits on a leg that struck partial cover
@@ -478,7 +542,7 @@ class ExchangeResult:
                 f"hits by a dead unit {self.dead_unit_hits}, by a lost weapon "
                 f"{self.lost_weapon_hits}, mutual kills {self.mutual_kills}, AMS phases "
                 f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
-                f"{self.blown_off}, order checked {self.order_checked}, cover leg hits "
+                f"{self.blown_off}, critical transfers {len(self.crit_transfers)}, order checked {self.order_checked}, cover leg hits "
                 f"{self.cover_leg_hits}, tables {dict(sorted(self.sides.items()))}; "
                 f"{len(self.errors)} errors")
 
@@ -635,6 +699,8 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         res.attacks += n_hits
         res.crit_rolls += len(roll_log.get("crits", []))
         res.blown_off += len(phase.blown_off)
+        res.crit_transfers += [(where, *t) for t in phase.crit_transfers]
+        res.crit_lost += [(where, *t) for t in phase.crit_lost]
         res.nested_rolls += phase.nested_rolls
         for r in (rl_result, opp_results[0]):
             res.cover_leg_hits += sum(1 for h in r.get("hits", []) if h.get("cover"))
