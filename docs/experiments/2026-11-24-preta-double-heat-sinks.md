@@ -208,7 +208,11 @@ only the difference within the replay should be read.
   2. The UrbanMech's MTF has a heat sink in the head; the template's `heat_sink_slots` has none
      there, so the head's critical-slot table is one entry short.
   3. The depth-1 bonus counts the template's leg sinks whether or not they have been destroyed.
-  4. Java's naive firing strategy reports 16 weapon heat for the Preta (15 + 1 for the AMS). The
+  4. Java adds 1 heat for a stand-up attempt (`MovePathHandler`: `heatBuildup += 1`); the sim's
+     `apply_heat` and the heat validator do not. `-m stochastic --rng-seed 7` fails
+     `test_jenner_heat_generation` by exactly 1 on one round, identically at the commit before
+     this entry's changes (whether that Jenner had just stood up was not traced).
+  5. Java's naive firing strategy reports 16 weapon heat for the Preta (15 + 1 for the AMS). The
      validators take weapon heat from Java, so nothing mismatches; whether the sim's AMS heat
      accounting agrees in a game with missiles was not checked.
 
@@ -292,9 +296,9 @@ within 3 of the reach arm closes the line on this pairing.
 
 1. Wave A when the box frees (director's call). It also settles whether firing control still has
    a motivating case in the sim.
-2. The Trebuchet's leg sinks and the UrbanMech's head sink (above): one Java trace each
-   (a heated Trebuchet standing in depth-1 water; a head critical-slot table), then the template
-   lines. Workstation, about an hour.
+2. The Trebuchet's leg sinks, the UrbanMech's head sink and stand-up heat (above): one Java trace
+   each (a heated Trebuchet standing in depth-1 water; a head critical-slot table; a prone unit
+   standing up), then the template / heat lines. Workstation, an hour or two.
 3. Generalise `validate_unit_template` to every sim unit. It runs on the Trebuchet only, which is
    how a wrong sink type and two wrong slot tables went unseen; the bridge already reports
    everything it compares.
