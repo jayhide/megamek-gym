@@ -235,6 +235,12 @@ def end_cause(n: dict, backend: str) -> str:
         return "engine"
     if backend == "sim" and n["destroyed"]:
         return "both_legs" if n["legs_gone"] >= 2 else "cockpit"
+    if backend == "java" and n["destroyed"]:
+        # Destroyed with the center torso, head, engine and pilot intact: an
+        # ammo explosion the center torso survived. The pilot auto-ejects and
+        # the unit is removed as SALVAGEABLE (final states captured 2026-11-25:
+        # an AC/20 Ammo crit in the last roll log, crew_ejected, CT internal 3).
+        return "ammo"
     if n["destroyed"] or n["removal"] not in (0,):
         return "destroyed_other"
     if backend == "sim" and n["prone"] and n["legs_gone"] >= 1:
@@ -401,6 +407,7 @@ def play_sim_game(cell: dict, seed: int) -> dict:
         game._move_rl = _move_rl
 
     log = GameLog()
+    rolls = Counter()
     obs = game.reset(seed=seed)
     while not (obs.get("terminated") or obs.get("truncated")):
         rnd = game.round
@@ -414,6 +421,9 @@ def play_sim_game(cell: dict, seed: int) -> dict:
             action = policy_move(_unit_view(rl), _unit_view(opp), moves, rl_st)
         obs = game.step(action)
         if game.round_log and game.round_log[-1]["round"] == rnd:
+            for pr in game.round_log[-1].get("physical_results", []) or []:
+                rolls["physical"] += 1
+                rolls["physical_hit"] += int(bool(pr.get("hit")))
             snap = game.round_log[-1].get("phase_snapshots", {}).get("post_movement")
             if snap:
                 log.fire_range[rnd] = hex_distance(snap[0]["x"], snap[0]["y"],
@@ -424,7 +434,7 @@ def play_sim_game(cell: dict, seed: int) -> dict:
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,
-               reported_outcome=game.game_outcome)
+               reported_outcome=game.game_outcome, rolls=dict(rolls))
     return rec
 
 
@@ -672,6 +682,8 @@ def _welch_z(a, b):
 
 def end_label(r: dict) -> str:
     """One label per game: outcome plus how the loser(s) left."""
+    if r.get("backend") == "java":      # records written before the rule above
+        r["end"] = {k: ("ammo" if v == "destroyed_other" else v) for k, v in r["end"].items()}
     if r["truncated"]:
         return "DRAW:round_cap"
     o = r["outcome"]
@@ -787,6 +799,10 @@ def summarize_cell(sim: list[dict], java: list[dict]) -> dict:
         "pilot_hits_opp": sum(r["sides"]["opp"]["pilot_hits"] for r in java) / nj,
         "stale_obs": _stale(java),
     }
+    def per_game(recs, key):
+        return sum(r.get("rolls", {}).get(key, 0) for r in recs) / len(recs)
+    out["physical"] = {b: {"attacks": per_game(rs, "physical"), "hits": per_game(rs, "physical_hit")}
+                       for b, rs in (("sim", sim), ("java", java))}
     out["sim_only"] = {
         "leg_endings": 100 * sum(1 for r in sim if {"leg_prone", "both_legs"} & set(r["end"].values())) / len(sim),
         "opp_crippled_ever": 100 * sum(1 for r in sim if r["sides"]["opp"]["crippled_round"] is not None) / len(sim),
@@ -860,6 +876,10 @@ def format_cell(name: str, variant: str, s: dict, verbose: bool = False) -> str:
     if j.get("stale_obs") is not None or si.get("stale_obs") is not None:
         lines.append(f"  enemy moved after the RL observation: sim {si.get('stale_obs') or 0:.1f} % of rounds, "
                      f"java {j.get('stale_obs') or 0:.1f} %")
+    ph = s.get("physical")
+    if ph:
+        lines.append(f"  physical attacks per game (the sim counts a double punch once): sim {ph['sim']['attacks']:.2f} "
+                     f"({ph['sim']['hits']:.2f} hit), java {ph['java']['attacks']:.2f} ({ph['java']['hits']:.2f} hit)")
     lr, nr = s["java_leg_rule"], s["java_no_retreat"]
     lines.append(f"  java under the sim's leg rule: WIN {lr['WIN']:.1f} LOSS {lr['LOSS']:.1f} DRAW {lr['DRAW']:.1f}"
                  f"   | java games not ended by retreat (n={nr['n']}): WIN {nr['WIN']:.1f} LOSS {nr['LOSS']:.1f} DRAW {nr['DRAW']:.1f}")
