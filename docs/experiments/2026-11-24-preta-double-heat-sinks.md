@@ -1,6 +1,6 @@
 # Preta heat capacity: single sinks in the sim, double sinks in Java
 
-Date: 2026-11-24 · Status: sim fix and replays concluded (2026-11-25); **wave A retrain running on the box since 2026-11-25 10:47 UTC** — **real; the sim's Preta fought with one PPC. The same policies on the corrected sim: Preta vs Hunchback 42 → 73 (reach), 49 → 82 (predicted reply), 55 → 87 (oracle); draws 51 → 24 %. Retrain prepared, not dispatched**
+Date: 2026-11-24 · Status: concluded (2026-11-25) — sim fix, replays and the wave A retrain (on sim `367da2a`; **records of that sim, not BASELINES cells**: mirror cells 70–80 %, reach arm 75.7 / 11.5 / 12.8, wave-B gate fired, wave B prepared and not dispatched) — **real; the sim's Preta fought with one PPC. The same policies on the corrected sim: Preta vs Hunchback 42 → 73 (reach), 49 → 82 (predicted reply), 55 → 87 (oracle); draws 51 → 24 %. Retrain prepared, not dispatched**
 Git: megamek-gym `cba54b0` at the entry, fix `ac6731a`, validation `c18e59f`; megamek `06515dd384` → `2d7238c7be` (`crit_state.heat_capacity`)
 
 ## Hypothesis
@@ -374,10 +374,82 @@ to a third shorter than on the old sim, which shortens nothing per step). Dry ru
 
 Launched 2026-11-25 10:47 UTC on the box: queue dir `runs/queue__20261125_104712` (inbox file `99d-preta-hbk-timecost.yaml`, `configs/queue_box_20261125.yaml`), 8 lanes. Deployed commit megamek-gym `56d3c70`; its sim is `367da2a` (`git diff 367da2a..56d3c70 -- megamek_gym/` is empty), i.e. `c8b120e` plus the five third-review fixes ([get-up roll entry](2026-11-25-get-up-roll.md), section F). The frozen reach anchor re-measured on `367da2a` by the director's review: 74.6 / 5.4 / 20.0 (seeds 74.8 / 75.6 / 73.4, 500 games each) against 75.1 / 5.7 / 19.2 on `c8b120e`; unchanged, so the amendment's predictions and gate stand as written.
 
+## Wave A results (2026-11-25, closed out the same day)
+
+Queue finished 20:28 UTC, 48 / 48 entries succeeded, 9 h 41 wall (Grasslands 7.4 h, the reach arm
+4.9 h each, the other mirror cells 3.9–5.8 h; every lane faster than on the old sim). 2 × 1000
+deterministic evals per run.
+
+**These are records of the sim at `367da2a`, not BASELINES cells.** Since the launch, master has
+changed against Java in ways that change play for both units here: fire-plan selection (`054ebdd`),
+simultaneous weapon fire, six damage-resolution rules, edge-line LOS, critical transfer inward
+(`9681c36`), the observation order (`f6983d3`), with the leg-loss rules and opponent start zones
+still in progress. BASELINES.md is not regenerated from these runs.
+
+| Run (`…-dhs__<seed>__20261125_1047*`) | W / L / D % | Rounds | Predicted W | Predicted D | |
+|---|---|---|---|---|---|
+| `cnn-mir-preta-woodland` 9401 | 80.1 / 19.2 / 0.7 | 14.2 | 76–84 | ≤ 3 | in range |
+| `cnn-mir-preta-bf2` 9401 | 78.8 / 20.9 / 0.3 | 13.8 | 78–86 | ≤ 3 | in range |
+| `cnn-mir-preta-grass` 9401 | 73.7 / 25.2 / 1.1 | 14.7 | 72–82 | ≤ 4 | in range |
+| `cnn-mir-preta-desert` 9401 | 71.5 / 24.4 / 4.2 | 16.7 | 70–80 | ≤ 15 | in range |
+| `cnn-mir-preta-downtown` 9401 | 70.1 / 23.8 / 6.2 | 19.9 | 50–72 | ≤ 30 | in range |
+| `cnn-preta-hb-reach` 9501 | 74.5 / 12.8 / 12.7 | 23.1 | 80–88 | 8–14 | **wins low** |
+| `cnn-preta-hb-reach` 9502 | 76.8 / 10.0 / 13.2 | 23.7 | | | **wins low** |
+| `cnn-preta-hb-reach` 9503 | 75.8 / 11.7 / 12.5 | 22.8 | | | **wins low** |
+| reach, three-seed mean | **75.7 / 11.5 / 12.8** | 23.2 | 80–88 (central 84 / 6 / 10) | 8–14 | losses 11.5 against 4–8 predicted |
+
+- **Mirror cells: all five inside their predicted ranges.** On the three flat boards the Preta
+  wins 74–80 % with about 1 % draws; Desert loses its draws (15 → 4 %) for losses; Downtown is 70 %
+  with 6 % draws where the frozen old policy scored 14–17 % with 76–78 % draws.
+- **Reach arm: the wins prediction was wrong.** Retraining did not raise the win share over the
+  frozen old policies on the same sim (74.6 / 5.4 / 20.0 at `367da2a`, the director's re-measure;
+  75.4 / 5.7 / 18.9 in the replay below): it moved about 7 points of draws into 6 points of losses.
+  Replayed from a clean worktree at the deployed commit (500 seeded games per checkpoint, same
+  seeds): the retrained policies deal 4.8–5.2 damage per round against the frozen policies'
+  4.2–4.4 and take 1.2–1.3 against 0.6–0.7, in games four rounds shorter (23–24 against 27–28).
+  They close and trade where the old ones kept their distance. Seed 9501 is below the frozen
+  anchor, against "every seed above 75.1".
+- **Wave-B gate: fired.** The draw share is 12.8 % ≥ 10 %, the branch "wave B, both arms"; by the
+  rule's own arithmetic the oracle's expected gain is about 6 points. Wave B is **prepared and not
+  dispatched** (`configs/queue_preta_dhs_reply.yaml`, dry-run read). Because the sim has moved,
+  wave A's reach runs cannot be its reference: the file now carries the reach arm again (9 runs:
+  oracle × 3, predicted reply × 3, reach × 3), to be trained together on whatever commit is
+  deployed. The reply layouts' expected-damage planes changed with `054ebdd` and step slower, so
+  the old lane-hour estimate (~50) does not hold; time the first updates.
+
+**What survives the later sim changes, as an expectation:**
+
+| Conclusion | Expected to survive? |
+|---|---|
+| The Preta is not the outlier unit: flat-board mirror cells in the other units' band, ~1 % draws | Yes in kind. It follows from two PPCs per round on both sides, which none of the later fixes touches; the levels will move a few points (fire-plan selection and simultaneous fire apply to both Pretas) |
+| Preta / Downtown is winnable under `cover_requires_los` (70 %, 6 % draws) | Probably. Same sign as the old-sim rider (66.2); it rests on the reward flag and line of sight. Opponent start zones, in progress, bear directly on Downtown cells and could move it most |
+| Retrained reach arm ≈ frozen in wins; draws 13 %, losses 12 % | **No, not as numbers.** The losses are the part most exposed: the Hunchback's fire plan, simultaneous fire, crit transfer and the leg-loss rule all act on a close-range trade. Whether retraining still trades draws for losses has to be re-measured |
+| The wave-B gate (draws ≥ 10 %) | Marginal. 12.8 against a 10 % line on a superseded sim is not a standing decision; re-anchor on the corrected sim with a frozen replay before spending ~9 lanes |
+| reach < predicted reply < oracle | Untested since `c8b120e` on frozen policies, and the reply planes themselves changed (`054ebdd`); open |
+
+**Firing control.** The half-drawn matchup that motivated Future Goal 4 is gone under retraining
+as it was under replay: the retrained Preta draws 13 % and loses 12 %, and it already fires both
+PPCs in about 70 % of its firing rounds. What is left of the non-wins is split between games that
+time out and a close-range trade it loses, neither of which this measurement attributes to weapon
+selection. The pairing does not supply the motivation; see the BACKLOG row "Re-derive the
+motivation for firing control" (added `54d39b5`), which this result feeds rather than settles.
+
+Caveats as listed in the amendment (leg-loss game end, piloting-roll target numbers, no pilot
+damage); forced withdrawal has since been decided (off in the Java runner, out of the sim).
+
 ## Next steps
 
+For the corrected sim, each a proposed BACKLOG row:
+
+- Eval-only pass of the eight wave A checkpoints on the corrected sim once the rule fixes are
+  deployed (which cells hold, which need a retrain), with a frozen replay of the reach arm to
+  re-anchor the wave-B gate.
+- Wave B (9 runs, prepared) only if that replay still shows ≥ 10 % draws.
+
+Earlier list, kept:
+
 1. Wave A when the box frees (director's call). It also settles whether firing control still has
-   a motivating case in the sim.
+   a motivating case in the sim. *(Done 2026-11-25, above.)*
 2. The Trebuchet's leg sinks, the UrbanMech's head sink and stand-up heat (above): one Java trace
    each (a heated Trebuchet standing in depth-1 water; a head critical-slot table; a prone unit
    standing up), then the template / heat lines. Workstation, an hour or two.

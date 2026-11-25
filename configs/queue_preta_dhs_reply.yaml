@@ -1,30 +1,78 @@
-# Preta vs Hunchback opponent-information arms on the corrected sim
-# (docs/experiments/2026-11-24-preta-double-heat-sinks.md). PREPARED, NOT DISPATCHED, and only
-# worth running after configs/queue_preta_dhs.yaml: see the entry's decision rule (it is an
-# experiment only if the retrained reach arm leaves headroom for the reply information).
+# Preta vs Hunchback opponent-information arms, wave B
+# (docs/experiments/2026-11-24-preta-double-heat-sinks.md, "Wave A results"). PREPARED, NOT DISPATCHED.
 #
-# Same recipe as the reach arm of queue_preta_dhs.yaml plus, per arm:
+# Wave A's gate fired: the retrained reach arm draws 12.8 % (>= 10 %), so both reply arms are an
+# experiment. The sim has moved since wave A was trained (367da2a -> fire-control port, simultaneous
+# fire, crit transfer, movement-turn order), so wave A's reach runs are NOT the reference for these:
+# the reach arm is rerun here on whatever commit is deployed. 9 runs, ~9 lanes of work on 8 lanes:
 #   - reachreply: reach + the Princess-reply oracle planes (the ceiling), seeds 9501-9503;
 #   - pred: reach + predicted-reply planes from the frozen aux-head predictor
-#     runs/cnn-preta-hb-auxc05__9503__20261110_182605 (trained on the old sim; it predicts the
-#     Hunchback's move, and `charts/pred_reply_acc` reports its accuracy on the new states).
-# Longest (oracle) runs first. Evals: 2 x 1000 deterministic episodes each.
+#     runs/cnn-preta-hb-auxc05__9503__20261110_182605 (trained on the old sim; charts/pred_reply_acc
+#     reports its accuracy on the new states; the planes' expected-damage numbers changed with 054ebdd);
+#   - reach: the reference arm, seeds 9501-9503.
+# Longest (oracle) runs first; both reply layouts step slower since 054ebdd (plan search per candidate
+# hex), so time them on the first updates before trusting an ETA. Evals: 2 x 1000 deterministic each.
 runs:
 - name: dhs-hb-reachreply-s1
   config: configs/preta_dhs/hb_reachreply_s1.yaml
-  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo"}
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo'
 - name: dhs-hb-reachreply-s2
   config: configs/preta_dhs/hb_reachreply_s2.yaml
-  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo"}
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo'
 - name: dhs-hb-reachreply-s3
   config: configs/preta_dhs/hb_reachreply_s3.yaml
-  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo"}
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach + oracle reply, double heat sinks + finite ammo'
 - name: dhs-hb-pred-s1
   config: configs/preta_dhs/hb_pred_s1.yaml
-  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo"}
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo'
 - name: dhs-hb-pred-s2
   config: configs/preta_dhs/hb_pred_s2.yaml
-  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo"}
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo'
 - name: dhs-hb-pred-s3
   config: configs/preta_dhs/hb_pred_s3.yaml
-  evals: {seeds: [1, 2], label: "preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo"}
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs: Preta vs Hunchback Woodland, reach + predicted reply (frozen aux head), double heat sinks + finite ammo'
+- name: dhs-hb-reach-b-s1
+  config: configs/preta_dhs/hb_reach_s1.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs wave B: Preta vs Hunchback Woodland, reach on (same-sim reference arm)'
+- name: dhs-hb-reach-b-s2
+  config: configs/preta_dhs/hb_reach_s2.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs wave B: Preta vs Hunchback Woodland, reach on (same-sim reference arm)'
+- name: dhs-hb-reach-b-s3
+  config: configs/preta_dhs/hb_reach_s3.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: 'preta dhs wave B: Preta vs Hunchback Woodland, reach on (same-sim reference arm)'
