@@ -1,7 +1,7 @@
 # The "getting up" piloting roll, the last round of a Java game, and five review findings
 
 Date: 2026-11-25 · Status: concluded 2026-11-25
-Git: megamek-gym `a61cbcb` → `c8b120e` (sim), megamek `17b785f961` → `adf8f69edb`
+Git: megamek-gym `a61cbcb` → `c8b120e` → `367da2a` (sim, after the third review), megamek `17b785f961` → `adf8f69edb`
 
 ## Hypothesis
 
@@ -177,6 +177,34 @@ Greedy win % (wins / losses / draws of 200; mean rounds).
   that loses its left torso now carries 2 engine hits.
 - Get-up attempts on the final sim: a quarter to a third of a damaged unit's stand-ups include at
   least one fall (Hunchback mirror: 28 of 87 for the RL unit, 31 of 129 for the opponent).
+
+### F. Third review (of `1319558` / `1226469` / `c8b120e`), same day
+
+The review confirmed the heat budget, get-up mechanics, fall tables, CASE, location loss and
+per-slot crits against Java, and found the following. Fixed in the order given, one commit each:
+
+| # | Finding | Evidence | Commit |
+|---|---|---|---|
+| 1 | "Princess stays down at 10+" is not Java: `isImmobilized` only orders her moves (`Princess.java:2176`) and gates ejection while falling back (`:2624`); she tries to stand at any target number | source only (state injection cannot make a Princess-owned unit prone) | `2c5ce88` |
+| 2 | Regression of `1319558`: a prone unit with a destroyed gyro, whose only legal moves are turns in place, rolled a get-up for each (and fell on TN 11) | source (`MoveStep.java:2219-2249`); sim test | `5890107` |
+| 3 | Fall damage is halved in water | **Java trace**: Jenners and Trebuchets failing to stand in depth-1 water take 2 per fall; `water_fall_trace` replays exactly | `367da2a` |
+| 4 | A hip hit hides the same leg's other actuator hits in the piloting target | source only (`BipedMek.java:324-335`) | `15c5e59` |
+| 5 | Heat phase: shutdown is rolled before the ammo explosion and a surviving Preta keeps the result; the exploding bin is the one with the highest one-shot damage, ties to most total | source only (`HeatResolver.java:658` / `:797`, `TWGameManager.java:24322-24336`); the automatic shutdown at heat 30+ fixed with it is in the cook-off traces | `3de4675` |
+
+Corrections to this entry from the same review:
+
+- **The Jenner's −8 in section E is mostly the heat budget (`c8b120e`) alone**, not the get-up
+  rolls and rear-armor falls named there: in the reviewer's harness the Jenner mirror goes
+  143 / 57 / 0 → 120 / 75 / 5 across that single commit. With the budget no longer counting
+  movement heat the sim Jenner fires all five weapons and runs hot (RL rounds at heat ≥ 10: 3 →
+  184 of ~1750; shutdowns 0 → 5, cook-offs 0 → 3 in 200 games), where Java's fire control would
+  fall back to an arms-flipped plan (`FireControl.java:2362-2371`). The budget is right; the plan
+  selection around it is not a port of Java's. **No Jenner training on this sim** until that is
+  closed (BACKLOG).
+- Not listed in section C: since `1226469` each of the six center-torso engine slots is hittable
+  once (`firing.py`, `engine_slot_hits`); before, all six stayed in the pool until the third hit.
+- The crit-state validator checks the bookkeeping of Java's crits, not the sim's own choice or
+  number of crits; the cook-off and location-loss validation classes assert Java-side facts.
 
 ## Conclusion
 
