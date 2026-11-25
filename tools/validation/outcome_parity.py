@@ -1123,8 +1123,10 @@ def main(argv=None) -> int:
     r.add_argument("--sim-order", choices=["sim", "java"], default="sim")
     r.add_argument("--sim-leg-end", choices=["on", "off"], default="on")
     r.add_argument("--java-fresh-jvm", action="store_true",
-                   help="a new JVM for every Java game. Needed against Princess: in a JVM reused through the "
-                        "persistent reset her physical attacks switch off for runs of consecutive games")
+                   help="a new JVM for every Java game. Was needed against Princess before megamek 98da86c89a "
+                        "(one Princess object played every game of a reused JVM and carried her memory of "
+                        "crippled enemies across; docs/experiments/2026-11-25-princess-reused-jvm.md). Kept as "
+                        "the reference arm for checking the persistent reset")
     r.add_argument("--sim-fire", choices=["sequential", "simultaneous"], default="sequential")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")

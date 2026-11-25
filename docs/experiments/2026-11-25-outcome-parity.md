@@ -241,7 +241,7 @@ game Princess makes 1.31 physical attacks a Trebuchet game (0.66 per adjacent ro
 (0.36–0.39) in reused JVMs, and the Preta mirror reads 30 % wins for the RL side instead of 34–48 %.
 `Princess.calculatePhysicalTurn` (`Princess.java:2236-2261`) returns no attack on any exception
 (`catch (Exception ignored)`), so a failure in state that outlives the game would look like this; the
-cause was not traced. Every Java measurement of Princess taken through the persistent reset is
+cause was not traced here (traced and fixed since: [2026-11-25-princess-reused-jvm.md](2026-11-25-princess-reused-jvm.md), megamek `98da86c89a`; no exception is involved). Every Java measurement of Princess taken through the persistent reset is
 affected (validation traces that count kicks, any Java-backend training or evaluation). An earlier
 draft of this entry read the suppressed kicks as "the sim's Princess kicks twice as often as
 Java's"; against fresh JVMs the sim kicks slightly *less* (per game 1.07 / 1.03 / 4.34 / 1.83 / 3.47 /

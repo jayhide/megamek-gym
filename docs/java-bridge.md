@@ -23,6 +23,17 @@ By default, the JVM stays alive between games. When `reset()` is called after a 
 
 **Performance:** Reset drops from ~3.3s (cold JVM restart) to ~0.5s (persistent), roughly doubling training SPS.
 
+**What is kept and what is new per game (since 2026-11-25):** the JVM, the server, the RL client(s) and the agent socket are kept; the **Princess opponent is a new object every game** (`RLGameRunner.replacePrincess()`: the old client disconnects in the lounge, a new `RLPrincess` connects), and the RL side's Princess fire-control proxy is rebuilt per game (`FiringStrategy.reset()`). Units are added one at a time, so the RL unit is always entity id 1 and the opponent's units 2, 3, ….
+
+Before that fix one Princess object played every game of a JVM that ended in VICTORY, which upstream MegaMek never does (a bot client dies on VICTORY). What she remembered was keyed by entity ids that restart at 1 each game, and it changed her play in later games (`docs/experiments/2026-11-25-princess-reused-jvm.md`):
+
+- **No physical attacks.** `HonorUtil.brokenEnemies` kept the id of every enemy unit she had seen crippled, and `PhysicalCalculator.getBestPhysical` tests the *attacker's* id against that set. Entity ids were assigned by a race between the two clients' add-unit packets; once her own unit carried an id a crippled RL unit had had (ids swapped in one game), she made no kick or punch for the rest of that Princess object's life (until a truncated game or a cold restart replaced it). No exception was involved.
+- **A pristine enemy treated as broken.** The RL unit's usual id entered the set the first time it was crippled, so in the next game her fire control and path ranker ignored the RL unit until it attacked her; that marked the RL player dishonored, also for good, after which she never again held fire on a crippled enemy.
+
+Affected: any Java measurement of Princess over more than one game per JVM before megamek `98da86c89a` (Java-backend training / evaluation through `MegaMekEnv.reset()`, `outcome_parity.py` without `--java-fresh-jvm`). Not affected: the pytest validation and stochastic fixtures (`collector.py`, `dual_collector.py`, `fire_plan.py` start one JVM per game) and dual-bot games (no Princess mover).
+
+**Rule for new harness code:** anything that lives across the reset and remembers a game (ids, positions, damage, per-unit flags) must be rebuilt or cleared in `runSingleGame`'s per-game path. Compare a reused JVM against `--java-fresh-jvm` when in doubt.
+
 ## Known Pitfalls
 
 ### Java edits are not compiled automatically

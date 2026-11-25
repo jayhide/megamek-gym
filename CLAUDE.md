@@ -264,6 +264,7 @@ tests/
 ├── test_box_status.py        # box_status.py probe parsing and health flags
 ├── test_box_watch.py         # box_watch.py snapshots/diff event lines, stall once + recovered, sync staleness, idle/failure exits, saved baseline
 ├── test_outcome_parity.py    # tools/validation/outcome_parity.py: scripted policy (order-independent), ending taxonomy, sim runner and switches (default path unchanged), comparison flags, CLI; @integration: a live Java lane per arm through the persistent reset
+├── test_princess_reset.py    # @integration: Princess after a persistent reset plays like a new one (fixed entity ids; shoots a pristine unit in the game after one in which she saw a crippled one); fails on megamek before `98da86c89a`
 ├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template (every sim unit: BV, MP, armor, weapons incl. heat / slots, ammo, tonnage, hittable crit-slot tables, leg heat sinks) and initial state
@@ -299,8 +300,7 @@ tests/
     ├── test_heat.py          # Heat consistency
     ├── test_psr_falls.py     # PSR/fall mechanics (prone transitions, triggers, stand-up, gyro/hip)
     ├── test_ammo.py          # Per firing phase: bin counters, fireability / TN, Java fired vs sim selected; crippled flag vs Unit.is_crippled
-    ├── test_roll_log.py      # Roll log validation (weapon attack roll consistency)
-    └── test_statistical.py   # Game distribution comparison
+    └── test_roll_log.py      # Roll log validation (weapon attack roll consistency)
 ```
 
 ## Configuration
