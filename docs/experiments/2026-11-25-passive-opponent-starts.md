@@ -142,3 +142,30 @@ BACKLOG rows: eval-only pass of the eight changed BASELINES cells under the new 
 UrbanMech Princess never leaving the Downtown south-west pocket where Java's does; why the sim's
 Princess stalls short of line of sight against a stationary unit (and whether Java's does on the open
 boards: `PathEnumerator` long-range paths are not in the sim).
+
+## Addendum (2026-11-25, review fix): per strip, and a stricter default
+
+**Bug found in review.** The measurement pooled a corner hex's games across the two strips it
+belongs to (north + west, ...), and `passive_opponent_starts.json` held one list per board and unit,
+applied to whichever strip the opponent was drawn on. A corner hex's south-strip games (the ones the
+survey configuration draws it for) could be outvoted by its west- or east-strip games: Downtown
+UrbanMech (15,15) / (15,16) were excluded with south-strip no-contact shares 0.22 / 0.44, Desert
+Mountain 2 Hunchback (1,15) / (1,16) were kept at 0.59. Every list in the Results and the excluded-hex
+table above is affected; the corrected tables are below and supersede them.
+
+**Fix.** Measured, stored and applied per strip (north / south / west / east): a hex's games are against
+the opposite strip of the strip it is drawn in, and each opponent zone is filtered with its own strip's
+list, keyed by the opponent's unit.
+
+**Stricter default, stated before the per-strip re-measurement** (thresholds chosen after reading the
+reviewer's per-strip rerun of five cells, so not blind to them). Outside Downtown the one-half threshold
+sits on a continuum, and the south-west pocket is a sim-only behaviour (Java's Princess walks out). A hex
+is cut out of the opponent's zone by default only when (1) its no-contact share on that strip is at
+least 0.75, (2) the strip separates sharply: the lowest share passing (1) is at least 0.3 above every
+other hex of the strip, else nothing on that strip is cut, and (3) at least half of its no-contact games
+end with Princess in a hex where Java's Princess was seen parking in the same situation — only Downtown
+has such hexes, the (9,12) / (10,12) / (10,13) cul-de-sac of the Java spot check above. Hexes failing
+the rule stay in the data file as measured shares (`measured`) and are not cut. Predicted: only south
+cul-de-sac starts on Downtown are cut, for at most five units (not the UrbanMech, whose south strip is a
+continuum); nothing outside Downtown; the north-west mirror group (parking at (4,4) / (5,3), not
+checked in Java) is not cut.

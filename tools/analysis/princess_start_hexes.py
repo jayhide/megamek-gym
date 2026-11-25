@@ -10,15 +10,30 @@ the connectivity filter) is tried as Princess's start.  Against each she plays K
 games in which the other unit *stands still* on one of K hexes spread evenly over
 the opposite strip; nobody is controlled by a policy.  A game is "no contact" when
 the two units never have line of sight to each other at a firing phase in
-``--max-rounds`` rounds.  A start hex is **passive** when at least ``--share`` of
-its K games are no-contact (default one half).
+``--max-rounds`` rounds.  A corner hex belongs to two strips (north and west, ...)
+and is measured, stored and judged once per strip: against the opposite strip of
+each, which is what the env draws it against.
 
 Princess's movement is deterministic and nothing is rolled before contact, so a
 no-contact game does not depend on the seed: the K stationary hexes are the
 sample, not K dice streams.
 
-    poetry run python tools/analysis/princess_start_hexes.py measure --out runs/princess_starts
-    poetry run python tools/analysis/princess_start_hexes.py build runs/princess_starts
+**Default exclusion** (``build``; per board, opponent unit and strip).  A start
+hex is cut out of the opponent's zone for that strip only when all three hold:
+
+1. its no-contact share is at least ``--threshold`` (0.75);
+2. the strip separates sharply: the lowest share among the hexes passing (1)
+   exceeds the highest share of every other hex of the strip by at least
+   ``--margin`` (0.3) -- otherwise nothing on the strip is cut;
+3. at least half of its no-contact games end with Princess in a parking hex
+   where Java's Princess was seen to park in the same situation
+   (``JAVA_PARKING``; only City (Downtown) has one: the (9,12) / (10,12) /
+   (10,13) cul-de-sac, docs/experiments/2026-11-25-passive-opponent-starts.md).
+
+Every measured share stays in the data file (``measured``), cut or not.
+
+    poetry run python tools/analysis/princess_start_hexes.py measure --out runs/princess_starts -k 100
+    poetry run python tools/analysis/princess_start_hexes.py build runs/princess_starts --write --commit <sha>
 """
 
 from __future__ import annotations
@@ -110,22 +125,23 @@ def play(board, unit: str, opp_start, rl_start, max_rounds: int, seed: int) -> d
             "opp_hexes_visited": len(set(opp_hexes))}
 
 
+def measure_hex(board, unit: str, hx, other: list, k: int, max_rounds: int) -> list[dict]:
+    """Princess from *hx* against a unit standing still on each of K hexes of *other*."""
+    return [play(board, unit, hx, t, max_rounds, seed=1000 + i)
+            for i, t in enumerate(spread(other, k)) if tuple(t) != tuple(hx)]
+
+
 def measure_cell(args) -> dict:
     board_name, unit, k, max_rounds, megamek_dir = args
     t0 = time.time()
     board, w, h = load_board(board_name, megamek_dir)
-    hexes: dict[str, dict] = {}
+    strips: dict[str, dict] = {}
     for label, zone, other in zone_pairs(board, w, h, unit):
-        targets = spread(other, k)
-        for hx in zone:
-            key = f"{hx[0]},{hx[1]}"
-            games = [play(board, unit, hx, t, max_rounds, seed=1000 + i)
-                     for i, t in enumerate(targets) if tuple(t) != tuple(hx)]
-            rec = hexes.setdefault(key, {"hex": list(hx), "strips": [], "games": []})
-            rec["strips"].append(label)
-            rec["games"].extend(games)
+        strips[label] = {f"{hx[0]},{hx[1]}": {"hex": list(hx),
+                                              "games": measure_hex(board, unit, hx, other, k, max_rounds)}
+                         for hx in zone}
     return {"board": board_name, "unit": unit, "k": k, "max_rounds": max_rounds,
-            "seconds": round(time.time() - t0, 1), "hexes": hexes}
+            "seconds": round(time.time() - t0, 1), "strips": strips}
 
 
 def cmd_measure(args) -> int:
@@ -142,8 +158,9 @@ def cmd_measure(args) -> int:
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         for rec in pool.map(measure_cell, todo):
             _cell_path(out, rec["board"], rec["unit"]).write_text(json.dumps(rec))
-            n_games = sum(len(h["games"]) for h in rec["hexes"].values())
-            print(f"  {rec['board']} / {rec['unit']}: {len(rec['hexes'])} hexes, "
+            n_games = sum(len(h["games"]) for st in rec["strips"].values() for h in st.values())
+            n_hexes = sum(len(st) for st in rec["strips"].values())
+            print(f"  {rec['board']} / {rec['unit']}: {n_hexes} strip hexes, "
                   f"{n_games} games, {rec['seconds']} s", flush=True)
     return 0
 
@@ -153,28 +170,61 @@ def _cell_path(out: Path, board: str, unit: str) -> Path:
     return out / f"{slug}.json"
 
 
-def no_contact_share(rec: dict) -> float:
+# Parking hexes where Java's Princess was seen to stay out of sight of a stationary
+# unit for 40 rounds (megamek d395ccd52c, Hunchback from (12,16) and (10,15);
+# docs/experiments/2026-11-25-passive-opponent-starts.md "Java spot check").
+JAVA_PARKING: dict[str, list[tuple[int, int]]] = {
+    "Map Set 6/16x17 City (Downtown)": [(9, 12), (10, 12), (10, 13)],
+}
+THRESHOLD = 0.75
+MARGIN = 0.3
+
+
+def hex_stats(rec: dict, parking=()) -> list[int]:
+    """[no-contact games, games, no-contact games ending in a *parking* hex]."""
     games = rec["games"]
-    return sum(g["first_los"] is None for g in games) / max(len(games), 1)
+    quiet = [g for g in games if g["first_los"] is None]
+    parking = {tuple(p) for p in parking}
+    return [len(quiet), len(games), sum(tuple(g["opp_end"]) in parking for g in quiet)]
 
 
-def summarize(out: Path, share: float) -> dict:
-    """{board: {unit: {"passive": [...], "hexes": n, "histogram": {...}}}} from the cell files."""
+def share(stats: list[int]) -> float:
+    return stats[0] / max(stats[1], 1)
+
+
+def default_exclusion(strip_stats: dict[str, list[int]], threshold: float = THRESHOLD,
+                      margin: float = MARGIN) -> list[list[int]]:
+    """The hexes of one strip cut out by default (module docstring, rules 1-3).
+
+    *strip_stats* maps "x,y" to ``hex_stats`` (with the board's Java parking hexes).
+    """
+    high = {k: v for k, v in strip_stats.items() if share(v) >= threshold}
+    if not high:
+        return []
+    rest = [share(v) for k, v in strip_stats.items() if k not in high]
+    if rest and min(share(v) for v in high.values()) - max(rest) < margin - 1e-9:
+        return []
+    cut = [k for k, v in high.items() if 2 * v[2] >= v[0]]
+    return sorted([int(c) for c in k.split(",")] for k in cut)
+
+
+def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -> dict:
+    """{board: {unit: {"measured": {strip: {hex: stats}}, "excluded": {strip: [...]}, ...}}}."""
     table: dict = {}
     for path in sorted(out.glob("*.json")):
         cell = json.loads(path.read_text())
-        if "hexes" not in cell:
+        if "strips" not in cell:
             continue
-        shares = {k: no_contact_share(v) for k, v in cell["hexes"].items()}
-        passive = sorted(tuple(cell["hexes"][k]["hex"]) for k, s in shares.items() if s >= share)
-        hist: dict[str, int] = {}
-        for s in shares.values():
-            lab = "0" if s == 0 else "1" if s == 1 else "<half" if s < 0.5 else ">=half"
-            hist[lab] = hist.get(lab, 0) + 1
-        first = [g["first_los"] for v in cell["hexes"].values() for g in v["games"]
-                 if g["first_los"] is not None]
+        parking = JAVA_PARKING.get(cell["board"], [])
+        measured = {s: {k: hex_stats(v, parking) for k, v in hexes.items()}
+                    for s, hexes in cell["strips"].items()}
+        first = [g["first_los"] for hexes in cell["strips"].values() for v in hexes.values()
+                 for g in v["games"] if g["first_los"] is not None]
         table.setdefault(cell["board"], {})[cell["unit"]] = {
-            "passive": [list(h) for h in passive], "hexes": len(shares), "histogram": hist,
+            "measured": measured,
+            "excluded": {s: default_exclusion(m, threshold, margin) for s, m in measured.items()},
+            "at_half": {s: sorted([int(c) for c in k.split(",")] for k, v in m.items() if share(v) >= 0.5)
+                        for s, m in measured.items()},
             "contact_round_median": sorted(first)[len(first) // 2] if first else None,
             "contact_round_max": max(first) if first else None,
             "k": cell["k"], "max_rounds": cell["max_rounds"],
@@ -183,31 +233,65 @@ def summarize(out: Path, share: float) -> dict:
 
 
 def cmd_build(args) -> int:
-    table = summarize(Path(args.out), args.share)
+    table = summarize(Path(args.out), args.threshold, args.margin)
     for board, units in table.items():
         print(board)
         for unit, s in units.items():
-            print(f"  {unit:26s} hexes {s['hexes']:3d}  no-contact share {s['histogram']}  "
-                  f"contact round median {s['contact_round_median']} max {s['contact_round_max']}  "
-                  f"passive: {[tuple(h) for h in s['passive']]}")
+            print(f"  {unit}  (contact round median {s['contact_round_median']} max {s['contact_round_max']})")
+            for strip, m in s["measured"].items():
+                top = sorted(((share(v), k) for k, v in m.items()), reverse=True)
+                top = [f"{k}:{v:.2f}" for v, k in top if v > 0][:12]
+                print(f"    {strip:5s} {len(m):3d} hexes  excluded {[tuple(h) for h in s['excluded'][strip]]}"
+                      f"  >=half {len(s['at_half'][strip])}  top {top}")
     if args.write:
         from megamek_gym.sim.deploy import PASSIVE_STARTS_FILE
         data = {
             "criterion": (
-                f"Princess (sim) plays the unit from the hex against a copy standing still on each of "
-                f"K hexes spread over the opposite deployment strip; passive = no line of sight between "
-                f"the units at any firing phase in at least {args.share:g} of those games"),
+                "Princess (sim) plays the unit from the hex against a copy standing still on each of "
+                "K hexes spread over the opposite deployment strip of the hex's own strip; measured per "
+                "board, unit, strip and hex as [no-contact games (no line of sight at any firing phase), "
+                "games, no-contact games ending in a Java parking hex]"),
+            "default_rule": (
+                f"excluded = share >= {args.threshold:g}, the strip's lowest such share at least "
+                f"{args.margin:g} above every other share of the strip, and at least half of the hex's "
+                f"no-contact games ending in a java_parking hex of the board"),
             "tool": "tools/analysis/princess_start_hexes.py",
             "sim_commit": args.commit,
             "k": sorted({s["k"] for u in table.values() for s in u.values()}),
             "max_rounds": sorted({s["max_rounds"] for u in table.values() for s in u.values()}),
-            "boards": {b: {u: s["passive"] for u, s in units.items()} for b, units in table.items()},
+            "java_parking": {b: [list(h) for h in hs] for b, hs in JAVA_PARKING.items()},
+            "excluded": {b: {u: s["excluded"] for u, s in units.items()} for b, units in table.items()},
+            "measured": {b: {u: s["measured"] for u, s in units.items()} for b, units in table.items()},
         }
-        PASSIVE_STARTS_FILE.write_text(json.dumps(data, indent=1) + "\n")
+        PASSIVE_STARTS_FILE.write_text(_dump(data) + "\n")
         print(f"wrote {PASSIVE_STARTS_FILE}")
     if args.json:
         Path(args.json).write_text(json.dumps(table, indent=1))
     return 0
+
+
+def _dump(data: dict) -> str:
+    """JSON with one line per unit and strip (the file stays reviewable as a diff)."""
+    lines = ["{"]
+    head = [k for k in data if k not in ("excluded", "measured")]
+    for k in head:
+        lines.append(f" {json.dumps(k)}: {json.dumps(data[k])},")
+    for i, sec in enumerate(("excluded", "measured")):
+        lines.append(f" {json.dumps(sec)}: {{")
+        boards = list(data[sec].items())
+        for bi, (b, units) in enumerate(boards):
+            lines.append(f"  {json.dumps(b)}: {{")
+            ulist = list(units.items())
+            for ui, (u, strips) in enumerate(ulist):
+                lines.append(f"   {json.dumps(u)}: {{")
+                slist = list(strips.items())
+                for si, (st, v) in enumerate(slist):
+                    lines.append(f"    {json.dumps(st)}: {json.dumps(v)}" + ("," if si < len(slist) - 1 else ""))
+                lines.append("   }" + ("," if ui < len(ulist) - 1 else ""))
+            lines.append("  }" + ("," if bi < len(boards) - 1 else ""))
+        lines.append(" }" + ("," if i == 0 else ""))
+    lines.append("}")
+    return "\n".join(lines)
 
 
 def main(argv=None) -> int:
@@ -225,7 +309,8 @@ def main(argv=None) -> int:
     m.set_defaults(fn=cmd_measure)
     b = sub.add_parser("build")
     b.add_argument("out")
-    b.add_argument("--share", type=float, default=0.5)
+    b.add_argument("--threshold", type=float, default=THRESHOLD)
+    b.add_argument("--margin", type=float, default=MARGIN)
     b.add_argument("--write", action="store_true", help="write megamek_gym/sim/passive_opponent_starts.json")
     b.add_argument("--commit", default="", help="sim commit the measurement ran on (recorded in the file)")
     b.add_argument("--json")
