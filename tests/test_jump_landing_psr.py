@@ -82,8 +82,9 @@ class TestJumpWaterPsrExecution:
 
         assert result["fell"] is True
         assert unit.prone is True
-        # Fall damage = round(35 / 10) = 4 (Java Math.round: half up)
-        assert result["fall_damage"] == 4
+        # Fall damage = round(35 / 10) = 4, halved in water: 2 (Java trace
+        # 2026-11-25: a Jenner falling in depth-1 water takes 2)
+        assert result["fall_damage"] == 2
         assert result["psr_reason"] == "water_landing"
 
     def test_jump_water_psr_pass(self):

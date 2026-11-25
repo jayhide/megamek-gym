@@ -807,6 +807,17 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         firing_strategy="princess", action_fn=_jump_or_hold(), rng_seed=1,
     )
 
+    # 57. water_fall_trace — get_up_trace in depth-1 water: two prone Jenners on
+    # the BattleForce 2 water hexes (2,5) and (2,4); pinned seed: owner 0 falls
+    # twice trying to stand (2 damage each: fall damage is halved in water).
+    tasks["water_fall_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 57,
+        max_rounds=4, rl_unit=JR7D, opponent_unit=JR7D, board=BF2_BOARD,
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=1,
+        initial_state={"entities": [{"owner": 0, "prone": True, "x": 2, "y": 5},
+                                    {"owner": 1, "prone": True, "x": 2, "y": 4}]},
+    )
+
     return tasks
 
 
@@ -1245,3 +1256,8 @@ def hunchback_cookoff_trace(_all_traces):
 @pytest.fixture(scope="session")
 def jenner_fire_after_move_trace(_all_traces):
     return _get_trace(_all_traces, "jenner_fire_after_move_trace")
+
+
+@pytest.fixture(scope="session")
+def water_fall_trace(_all_traces):
+    return _get_trace(_all_traces, "water_fall_trace")

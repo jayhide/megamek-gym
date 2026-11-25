@@ -40,8 +40,11 @@ class TestCritStateStepByStep:
         ("ammo_ejection_trace", HBK, 3, 0, 0),
         ("preta_cookoff_trace", PRETA, 0, 1, 0),
     ])
-    def test_trace(self, request, fixture, unit, min_crits, min_lost, min_repeat):
-        result = validate_crit_state_trace(request.getfixturevalue(fixture), 1, unit)
+    def test_trace(self, preta_case_trace, trebuchet_torso_trace, jenner_torso_trace,
+                   ammo_explosion_trace, ammo_ejection_trace, preta_cookoff_trace,
+                   fixture, unit, min_crits, min_lost, min_repeat):
+        # (named as arguments so the session collects them when this test runs alone)
+        result = validate_crit_state_trace(locals()[fixture], 1, unit)
         assert not result.mismatches, (
             f"{len(result.mismatches)} mismatches. First: {result.mismatches[0]}")
         assert result.steps_compared >= 2

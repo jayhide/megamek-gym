@@ -56,10 +56,17 @@ def _collect(trace, owner):
 
 @pytest.mark.validation
 class TestGetUpRoll:
-    @pytest.mark.parametrize("owner,expected_falls", [(0, 2), (1, 0)])
-    def test_sim_replays_java(self, get_up_trace, owner, expected_falls):
+    @pytest.mark.parametrize("fixture,unit_name,owner,expected_falls,fall_damage", [
+        ("get_up_trace", TBT, 0, 2, 5),
+        ("get_up_trace", TBT, 1, 0, 5),
+        # depth-1 water: round(35 / 10) = 4, halved
+        ("water_fall_trace", "Jenner JR7-D", 0, 2, 2),
+    ])
+    def test_sim_replays_java(self, get_up_trace, water_fall_trace, megamek_dir,
+                              fixture, unit_name, owner, expected_falls, fall_damage):
+        trace = {"get_up_trace": get_up_trace, "water_fall_trace": water_fall_trace}[fixture]
         entity_id, start, before, attempts, hits, turns, (final_obs, after) = _collect(
-            get_up_trace, owner)
+            trace, owner)
         falls = [a for a in attempts if not a["passed"]]
         assert len(falls) == expected_falls and len(hits) == len(falls)
         assert len(turns) == len(falls)            # one more movement turn per failure
@@ -75,7 +82,7 @@ class TestGetUpRoll:
             assert hit["table"] == "normal" and hit["side"] == side_of[offset]
             assert me["facing"] == fall["fall_facing"] and me["prone"]
             assert me["mp_used"] == 2 * n          # 2 MP per attempt
-            total -= 5                             # round(50 / 10), one location
+            total -= fall_damage                   # one location
             assert sum(sum(v) for v in _armor(me).values()) == total
             # it may try again: the turn offers moves that stand
             assert any(not m["prone"] for m in turn["legal_moves"])
@@ -84,7 +91,15 @@ class TestGetUpRoll:
             assert after["mp_used"] == 2 * len(attempts)
 
         # --- the sim on the same dice ---
-        game = Game(rl_unit_name=TBT, opponent_unit_names=TBT,
+        board = None
+        if fixture == "water_fall_trace":
+            from pathlib import Path
+            from megamek_gym.sim.board import Board
+            board = Board.from_file(Path(megamek_dir) / "megamek" / "data" / "boards"
+                                    / "Map Set 6" / "16x17 BattleForce 2.board")
+            assert board.water_depth(before["x"], before["y"]) == 1
+            assert before["elevation"] == -1
+        game = Game(rl_unit_name=unit_name, opponent_unit_names=unit_name, board=board,
                     rl_start=(before["x"], before["y"]), opp_starts=(8, 8))
         game.reset()
         unit = game.rl_unit

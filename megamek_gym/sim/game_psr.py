@@ -65,7 +65,15 @@ class PsrMixin:
 
         return falls
 
-    def _fall_facing_and_damage(self, unit: Unit, fall_height: int) -> tuple[int, str]:
+    def _fall_water_depth(self, x: int, y: int) -> int:
+        """Depth of the water a unit falling in hex (x, y) lands in (0 on a
+        bridge deck: Java doEntityFall zeroes waterDepth for a fall onto it)."""
+        if self.board.on_bridge_deck(x, y):
+            return 0
+        return self.board.water_depth(x, y)
+
+    def _fall_facing_and_damage(self, unit: Unit, fall_height: int,
+                                water_depth: int = 0) -> tuple[int, str]:
         """Turn a falling unit and return (damage, hit-table side).
 
         Java ``TWGameManager.doEntityFall``: one d6 gives the direction of the
@@ -73,11 +81,23 @@ class PsrMixin:
         with it the side the damage lands on (0 front, 1-2 right, 3 rear,
         4-5 left); damage = round(tonnage / 10) x (levels fallen + 1), half
         rounding up (a 45-ton Preta takes 5, a 35-ton Jenner 4).
+
+        In water the damage is halved (TWGameManager.java:24572-24589; Java
+        trace 2026-11-25: a Trebuchet and a Jenner failing to stand in depth-1
+        water take 2 each). Water at least as deep as the fall: the unit falls
+        underwater and takes round(t / 10) x (levels + 1) // 2. Shallower: half
+        the surface damage plus round(t / 10) x (depth + 1) // 2 for the water
+        (Java applies the two parts in turn; here they are one total).
         """
         offset = self.rng.randint(0, 5)
         unit.facing = (unit.facing + offset) % 6
         side = ("front", "right", "right", "rear", "left", "left")[offset]
-        damage = int(unit.template.tonnage / 10.0 + 0.5) * (fall_height + 1)
+        per_level = int(unit.template.tonnage / 10.0 + 0.5)
+        damage = per_level * (fall_height + 1)
+        if water_depth > 0:
+            damage //= 2
+            if water_depth < fall_height:
+                damage += per_level * (water_depth + 1) // 2
         return damage, side
 
     def _apply_fall_damage(self, unit: Unit, damage: int, side: str) -> Location:
@@ -122,7 +142,8 @@ class PsrMixin:
         unit.y = fall_y
         unit.prone = True
         damage, side = self._fall_facing_and_damage(
-            unit, max(0, elev_from - elev_to))
+            unit, max(0, elev_from - elev_to),
+            self._fall_water_depth(fall_x, fall_y))
         fall_height = max(0, elev_from - elev_to)
         hit_loc = self._apply_fall_damage(unit, damage, side)
 

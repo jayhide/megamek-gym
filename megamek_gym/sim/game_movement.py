@@ -221,7 +221,8 @@ class MovementPhaseMixin:
 
         # Failed — unit falls at landing hex
         unit.prone = True
-        fall_damage, side = self._fall_facing_and_damage(unit, 0)
+        fall_damage, side = self._fall_facing_and_damage(
+            unit, 0, self._fall_water_depth(unit.x, unit.y))
         loc = self._apply_fall_damage(unit, fall_damage, side)
 
         return {
@@ -249,7 +250,8 @@ class MovementPhaseMixin:
 
         # Failed — unit falls at landing hex (flat fall, no elevation change)
         unit.prone = True
-        fall_damage, side = self._fall_facing_and_damage(unit, 0)
+        fall_damage, side = self._fall_facing_and_damage(
+            unit, 0, self._fall_water_depth(unit.x, unit.y))
         loc = self._apply_fall_damage(unit, fall_damage, side)
 
         return {
