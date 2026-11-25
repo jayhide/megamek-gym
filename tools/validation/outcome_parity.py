@@ -676,6 +676,8 @@ def _java_lane_worker(cell: dict, megamek_dir: str, port: int, seeds: list[int],
             for attempt in range(4):
                 try:
                     out.append(lane.play(s))
+                    if cell.get("java_fresh_jvm"):
+                        lane.close()
                     break
                 except Exception as e:  # BindException at startup, bridge drop, timeout
                     progress.append(("retry", port, s, f"{type(e).__name__}: {e}"))
@@ -959,7 +961,7 @@ def build_cells(args) -> list[dict]:
                 "max_rounds": args.max_rounds, "epsilon": args.epsilon,
                 "standoff": args.standoff,
                 "sim_order": args.sim_order, "sim_leg_end": args.sim_leg_end,
-                "sim_fire": args.sim_fire,
+                "sim_fire": args.sim_fire, "java_fresh_jvm": bool(args.java_fresh_jvm),
             })
     return cells
 
@@ -1110,6 +1112,9 @@ def main(argv=None) -> int:
     r.add_argument("--seed0", type=int, default=0)
     r.add_argument("--sim-order", choices=["sim", "java"], default="sim")
     r.add_argument("--sim-leg-end", choices=["on", "off"], default="on")
+    r.add_argument("--java-fresh-jvm", action="store_true",
+                   help="a new JVM for every Java game. Needed against Princess: in a JVM reused through the "
+                        "persistent reset her physical attacks switch off for runs of consecutive games")
     r.add_argument("--sim-fire", choices=["sequential", "simultaneous"], default="sequential")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")
