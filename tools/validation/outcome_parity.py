@@ -744,6 +744,18 @@ def end_label(r: dict) -> str:
     return f"DRAW:{r['end']['rl']}+{r['end']['opp']}"
 
 
+def _ammo_firing_share(r: dict, col: int) -> float | None:
+    """Share of rounds in which the unit's ammunition count dropped by 1-5: it
+    fired an ammo weapon. Larger drops are a bin lost to an explosion or with
+    its location, which the sim zeroes at once and Java's observation does not,
+    so total "ammo used" is not comparable between the backends."""
+    t = r.get("trace") or []
+    steps = [a[col] - b[col] for a, b in zip(t, t[1:-1])]
+    if not steps:
+        return None
+    return sum(1 for d in steps if 0 < d <= 5) / len(steps)
+
+
 SCALARS = [
     ("rounds", lambda r: r["rounds"]),
     ("fire range (mean)", lambda r: r.get("fire_range_mean")),
@@ -764,10 +776,8 @@ SCALARS = [
     ("opp hot rounds (14+)", lambda r: r["sides"]["opp"]["hot_rounds"]),
     ("rl shutdown rounds", lambda r: r["sides"]["rl"]["shutdown_rounds"]),
     ("opp shutdown rounds", lambda r: r["sides"]["opp"]["shutdown_rounds"]),
-    ("rl ammo used", lambda r: r["sides"]["rl"]["ammo_used"]),
-    ("opp ammo used", lambda r: r["sides"]["opp"]["ammo_used"]),
-    ("rl ammo/round", lambda r: r["sides"]["rl"]["ammo_used"] / max(1, r["rounds"])),
-    ("opp ammo/round", lambda r: r["sides"]["opp"]["ammo_used"] / max(1, r["rounds"])),
+    ("rl rounds firing ammo (share)", lambda r: _ammo_firing_share(r, 13)),
+    ("opp rounds firing ammo (share)", lambda r: _ammo_firing_share(r, 14)),
     ("rl engine hits", lambda r: r["sides"]["rl"]["engine_hits"]),
     ("opp engine hits", lambda r: r["sides"]["opp"]["engine_hits"]),
     ("rl gyro hits", lambda r: r["sides"]["rl"]["gyro_hits"]),
@@ -778,7 +788,7 @@ SCALARS = [
 
 # Pre-registered thresholds (docs/experiments/2026-11-25-outcome-parity.md)
 Z_OUTCOME = 2.58        # 99 %: win / loss / draw share and each ending class
-Z_METRIC = 3.29         # 99.9 %: the scalar panel (27 rows per cell)
+Z_METRIC = 3.29         # 99.9 %: the scalar panel (25 rows per cell)
 MIN_GAP = 3.0           # points: a significant gap smaller than this is reported, not flagged
 
 
