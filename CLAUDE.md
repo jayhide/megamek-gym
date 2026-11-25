@@ -280,6 +280,7 @@ tests/
 ├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
 ├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
 ├── test_val_fire_plan.py     # @validation: Princess's fire control per firing phase (target, torso twist, arm flip, weapon set, firing order) vs `firing.best_firing_plan`, all six units, hot (fixtures in tests/sim_validation/fire_plan.py; needs -n0 when run alone)
+├── test_simultaneous_fire.py # Weapon fire is simultaneous (no JVM): mutual kill is a draw, roles symmetric on one dice stream, attacks fixed at declaration (to-hit, ammunition), resolution order = firing turns, one AMS engagement per phase / in arc / assigned before damage
 ├── test_fire_control.py      # Fire-control port without a JVM: to-hit rules found with it (minimum range, heat modifier, cluster table, Java's odds table / hex direction), arm flip, plans under heat, firing order, twist rule
 ├── test_val_ammo.py          # @stochastic / @validation: ammo bins running low and dry in UrbanMech duels (counter, fireability, Princess's fire / hold choice, crippled status, prone no-twist, arm-flip coverage, no low-profile modifier) + the real Princess withdrawing with a dry bin; `Unit.is_crippled()` vs Java on the damaged fixtures and on a Preta left with only its AMS
 ├── test_val_deployment.py    # @validation: RL-chosen deployment (rl_deployment=True) on a hill hex: options and the deployed unit sit on the hex surface
