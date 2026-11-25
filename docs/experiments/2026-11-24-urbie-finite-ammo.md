@@ -64,6 +64,9 @@ replacements whose direction is predicted.
 
 - 2026-11-25 05:56 UTC: queue `queue__20261125_055608` picked up on the box (code `563699d`); all
   eight training lanes started together.
+- 2026-11-25 ~08:25 UTC: finished `cnn-mir-urbie-desert-ammo__9401__20261125_055614` in 2h30 (sps 331, train win 29.4 %, rolling 38.0 %).
+- 2026-11-25 ~08:25 UTC: finished `cnn-mir-urbie-downtown-ammo__9401__20261125_055618` in 2h27 (sps 338, train win 16.5 %, rolling 30.0 %).
+- 2026-11-25 ~08:25 UTC: finished `cnn-mir-urbie-woodland-ammo__9401__20261125_055620` in 2h25 (sps 343, train win 16.3 %, rolling 26.0 %).
 
 ## Results
 
