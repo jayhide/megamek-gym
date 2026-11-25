@@ -82,7 +82,10 @@ def test_physical_damage_is_counted_apart_from_weapon_fire(ckpt):
     and count toward "did the units meet"."""
     cfg = MegaMekConfig(backend="sim", max_game_rounds=2, use_cnn=True, randomize_start=True,
                         rl_unit="Hunchback HBK-4G", opponent_unit=["Hunchback HBK-4G"],
-                        board="Map Set 6/16x17 City (Downtown)")
+                        board="Map Set 6/16x17 City (Downtown)",
+                        # seed 3 deploys the opponent on a cul-de-sac start, which the
+                        # default zone no longer contains (2026-11-25)
+                        exclude_passive_opponent_starts=False)
     env = mdd.MegaMekSimEnv(config=cfg)
     obs, info = env.reset(seed=3)
     done = False
