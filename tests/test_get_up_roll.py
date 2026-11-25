@@ -307,3 +307,41 @@ class TestDestroyedGyroTurnsLyingDown:
             assert unit.prone and unit.standup_attempts == 0
             assert unit.facing == m["facing"]
         assert _total(unit) == before
+
+
+class TestCookOffOrderAndBin:
+    """Review finding 5 on 1226469 (HeatResolver.java:658 / :797,
+    TWGameManager.java:24322-24336)."""
+
+    def test_surviving_preta_still_takes_the_shutdown_roll(self):
+        from megamek_gym.sim.heat import check_overheat
+        unit = TestAmmoExplosionWithCase()._preta()
+        unit.heat = 28
+        # shutdown roll first: 3 < TN 10 -> shut down; then ammo: 4 < 8 -> explodes
+        effects = check_overheat(unit, ReplayRng([1, 2, 2, 2]))
+        assert effects == {"shutdown": True, "ammo_explosion": True}
+        assert unit.shutdown and not unit.destroyed and unit.loc_destroyed[Location.LT]
+
+    def test_shutdown_is_automatic_at_30(self):
+        from megamek_gym.sim.heat import check_overheat
+        unit = TestAmmoExplosionWithCase()._preta()
+        unit.heat = 33
+        unit.ammo_remaining = [0]
+        effects = check_overheat(unit, ReplayRng([]))          # no roll at all
+        assert effects == {"shutdown": True, "ammo_explosion": False}
+
+    def test_equal_racks_tie_to_the_fuller_bin_and_hit_slots_are_skipped(self):
+        from megamek_gym.sim.heat import check_overheat
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
+        treb.heat = 28
+        treb.ammo_remaining = [5, 15]
+        check_overheat(treb, ReplayRng([6, 6, 2, 2]))          # no shutdown, explodes
+        assert treb.ammo_slot_hit == [False, True]
+        assert treb.loc_destroyed[treb.template.ammo[1].location]
+        treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
+        treb.heat = 28
+        treb.ammo_remaining = [5, 15]
+        treb.ammo_slot_hit[1] = True                           # a crit already hit that slot
+        check_overheat(treb, ReplayRng([6, 6, 2, 2]))
+        assert treb.loc_destroyed[treb.template.ammo[0].location]

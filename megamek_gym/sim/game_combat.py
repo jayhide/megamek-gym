@@ -399,7 +399,7 @@ class CombatPhaseMixin:
                         "type": "ammo_explosion",
                         "heat": unit.heat,
                     })
-                elif effects.get("shutdown"):
+                if effects.get("shutdown") and not unit.destroyed:
                     events.append({
                         "entity_id": unit.entity_id,
                         "name": f"{unit.template.chassis} {unit.template.model}",

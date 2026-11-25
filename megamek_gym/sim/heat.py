@@ -114,54 +114,48 @@ def check_overheat(unit: Unit, rng: random.Random | None = None) -> dict:
     if unit.heat < 14:
         return effects
 
-    # Ammo explosion check (heat >= 19)
-    # BattleTech TW p.153: roll 2d6, low rolls trigger explosion.
-    # Java's HeatResolver uses roll < tn convention.
-    if unit.heat >= 19:
-        # Find ammo bins with remaining ammo
-        has_ammo = any(a > 0 for a in unit.ammo_remaining)
-        if has_ammo:
-            if unit.heat >= 28:
-                tn = 8   # avoid on 8+, explode on 7- → P = 58.3%
-            elif unit.heat >= 23:
-                tn = 6   # avoid on 6+, explode on 5- → P = 27.8%
-            else:  # 19-22
-                tn = 4   # avoid on 4+, explode on 3- → P = 8.3%
-            roll = d6(2, r)
-            if roll < tn:
-                effects["ammo_explosion"] = True
-                # The most destructive bin explodes (Java HeatResolver /
-                # explodeAmmoFromHeat), with the consequences of a crit on it:
-                # a unit without CASE is out of the game (the pilot ejects), a
-                # unit with CASE (the Preta) loses the location and plays on
-                # (Java traces 2026-11-25).
-                bins = [i for i, n in enumerate(unit.ammo_remaining) if n > 0]
-                worst = max(bins, key=lambda i: (
-                    unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
-                _apply_critical_choice(
-                    unit, unit.template.ammo[worst].location, "ammo", worst)
-                return effects
-
-    # Shutdown check (heat >= 14)
-    # TNs match Java's HeatResolver: tn = 4 + (((heat - 14) / 4) * 2)
-    # Roll >= tn avoids shutdown, so roll < tn triggers it.
-    if unit.heat >= 14:
-        if unit.heat >= 30:
-            tn = 12  # Nearly automatic shutdown
-        elif unit.heat >= 26:
-            tn = 10
-        elif unit.heat >= 22:
-            tn = 8
-        elif unit.heat >= 18:
-            tn = 6
-        elif unit.heat >= 14:
-            tn = 4  # Very unlikely shutdown
-        else:
-            return effects
-
+    # Shutdown first, then the ammo roll (Java HeatResolver.java:658 and :797),
+    # and both happen in the same phase: a unit that survives its ammo
+    # explosion (CASE) still shut down or not on the roll before it.
+    # TNs: 4 + ((heat - 14) // 4) * 2; roll >= tn avoids. At 30+ the shutdown
+    # is automatic, no roll (Java trace 2026-11-25: heat 33, shutdown_tn -1).
+    if unit.heat >= 30:
+        unit.shutdown = True
+        effects["shutdown"] = True
+    else:
+        tn = 4 + ((unit.heat - 14) // 4) * 2
         roll = d6(2, r)
         if roll < tn:
             unit.shutdown = True
             effects["shutdown"] = True
+
+    # Ammo explosion check (heat >= 19): roll 2d6, explode on a roll below
+    # the TN (19 -> 4, 23 -> 6, 28 -> 8).
+    if unit.heat >= 19:
+        # Bins that can still explode: shots left and the slot not already hit
+        # (TWGameManager.java:24316-24333: getHittableShotsLeft() > 0, !isHit()).
+        bins = [i for i, n in enumerate(unit.ammo_remaining)
+                if n > 0 and not unit.ammo_slot_hit[i]]
+        if bins:
+            if unit.heat >= 28:
+                tn = 8
+            elif unit.heat >= 23:
+                tn = 6
+            else:
+                tn = 4
+            roll = d6(2, r)
+            if roll < tn:
+                effects["ammo_explosion"] = True
+                # The bin with the most damaging single shot explodes, ties to
+                # the most total damage (TWGameManager.java:24322-24336, TW
+                # p.160), with the consequences of a crit on it: a unit without
+                # CASE is out of the game (the pilot ejects), a unit with CASE
+                # (the Preta) loses the location and plays on (Java traces
+                # 2026-11-25).
+                worst = max(bins, key=lambda i: (
+                    _ammo_explosion_damage(unit, i),
+                    unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
+                _apply_critical_choice(
+                    unit, unit.template.ammo[worst].location, "ammo", worst)
 
     return effects
