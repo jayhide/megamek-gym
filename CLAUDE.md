@@ -248,6 +248,7 @@ tests/
 ├── test_engage_value.py      # tools/analysis/engage_value.py: street-distance map, scripted walker legality, standoff driver (hybrid / latch), pinned opponent start, return terms + break-even vs the env's time_cost, paired arms, CLI
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
+├── test_unit_templates.py    # Sim template facts fixed 2026-11-25 (no JVM): Trebuchet leg sinks, UrbanMech head sink slot, Preta CASE not hittable, stand-up heat
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
@@ -262,7 +263,8 @@ tests/
 ├── test_box_watch.py         # box_watch.py snapshots/diff event lines, stall once + recovered, sync staleness, idle/failure exits, saved baseline
 ├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
-├── test_val_unit_state.py    # @validation: unit template and initial state
+├── test_val_unit_state.py    # @validation: unit template (every sim unit: BV, MP, armor, weapons incl. heat / slots, ammo, tonnage, hittable crit-slot tables, leg heat sinks) and initial state
+├── test_val_template_gaps.py # @validation: Java traces behind the 2026-11-25 rule fixes (stand-up heat, leg sinks in depth-1 water, no water cooling on a bridge deck, ammo explosion removes the unit)
 ├── test_val_los.py           # @validation: line of sight
 ├── test_val_legal_moves.py   # @validation: legal move enumeration
 ├── test_val_features.py      # @validation: observation/move feature vectors
