@@ -1,7 +1,7 @@
 # Princess's candidate paths: Java's own enumeration, not the RL move list
 
 Date: 2026-11-26 · Status: concluded 2026-11-26 — **ported and pinned on open boards; not the cause of the overshoot.** Her candidate set (enumeration + `validatePaths`) explains 5–10 % of the same-state hexes-moved gap and 40 % of the Jenner's run share; whole games move by a quarter of the Jenner run-share gap and a sixth of the Preta hexes gap. With identical candidates the rest is her score: the herding anchor closes the moved-enemy gap entirely, the unmoved-enemy estimate and `MoveToContact` (not ported) hold the rest.
-Git: megamek-gym branch `princess-candidates` `72bbcb2` (base `c16c798`; **not merged**; whole games and timing at `e8cbd8d`, the head but for one test's seed range), megamek `f7057d5b41` (the `rl.debug.paths` dump)
+Git: megamek-gym branch `princess-candidates` `72bbcb2` (base `c16c798`; whole games and timing at `e8cbd8d`, the head but for one test's seed range), review fixes `b869ead`..`a74034b`, **merged to master `8a7b629` (2026-11-26, not deployed)**; megamek `f7057d5b41` (the `rl.debug.paths` dump). Addendum at the end: the review fixes and the readings on the merged tree.
 
 ## Question
 
@@ -172,8 +172,8 @@ among its best keys).
 | | Woodland | Desert Mountain 2 | BattleForce 2 | City (Downtown) |
 |---|---|---|---|---|
 | decisions / compared | 385 / 376 | 219 / 208 | 43 / 39 | 80 / 80 |
-| candidate set = Java's legal list | **376 / 376** | **203 / 208** | 20 / 39 | 41 / 80 |
-| ranked set = Java's (her enumerator's list ranked) | **335 / 335** | **198 / 203** | 18 / 35 | 78 / 78 |
+| candidate set = Java's legal list | **376 / 376** | **203 / 208** | 20 / 39 (30 / 39 after the ultra-rough fix, addendum) | 41 / 80 |
+| ranked set = Java's (her enumerator's list ranked) | **335 / 335** | **198 / 203** | 18 / 35 (26 / 35 after) | 78 / 78 |
 | her pick first under the sim's keys, rankers agreeing on the tie | 172 / 172 | 91 / 91 | 9 / 9 | 12 / 12 |
 
 Not compared (24): 11 second movement turns of a round (her MP partly spent), 6 lists from an
@@ -182,7 +182,8 @@ damage). Exception set on the open boards: `SIM_ONLY_JUMPS`, five Desert Mountai
 the sim holds jump paths Java does not and nothing else differs (the RL list's jump enumeration
 offers every facing of every hex in range; Java's `ShortestPathFinder` keeps one path per hex and
 facing and misses some where height closes the straight lines). Three decisions hold a Java path
-onto the RL unit's hex (kept list, facing 5): the sim leaves it out. On the full collections the
+onto the RL unit's hex (kept list, facing 5): the sim leaves it out. (Addendum: Java ranked it in all
+three and chose it in one.) On the full collections the
 Woodland count is 1,509 / 1,512 (the three: item B4's found-again cases) and Desert Mountain 360 /
 367 (the jump class).
 
@@ -195,7 +196,8 @@ that fixture cannot rebuild. On the fixture that stores both, the same check has
 decisions and every Java path's hexes moved is the sim's.
 
 The reply oracle (`sim/reply.py`) ranks the live game's lists: her hex **and facing** in 241 of 241
-and 237 of 237 compared rounds (Desert Mountain 2 / BattleForce 2, seeds 0–59; before: ~1.5 % hex
+and 237 of 237 compared rounds (Desert Mountain 2 / BattleForce 2, seeds 0–59; re-measured in the
+addendum: 237 / 241, a filter fixed; this compares the oracle with the sim's own Princess, not with Java; before: ~1.5 % hex
 misses, facing ≥ 90 %). BACKLOG "Reply predictor drops destinations reached only through the RL
 hex" is done by this.
 
@@ -277,7 +279,8 @@ decisions, 0.06 of the Preta's hexes). No cell ends beyond 5 points.
 ### F. Step speed
 
 `tools/bench/bench_sim.py --num-games 300` (default config, env level, twice each, alternating):
-125.2 / 128.3 steps/s before, 125.2 / 125.8 after (−1 %, inside the run-to-run spread; "Princess
+125.2 / 128.3 steps/s before, 125.2 / 125.8 after (−1 %, inside the run-to-run spread; the reply
+oracle is slower, addendum; "Princess
 select" 1.97 → 1.52 ms a step, the candidate search more). `Game.step` alone, seeded random RL
 moves, Woodland mirrors, CPU time, median of three alternating runs:
 
@@ -349,3 +352,95 @@ representatives, her friendly heat map.
 4. Running with a damaged gyro / hip: the roll itself, both sides.
 5. Water / bridge / building boards: Java's collapse rule and bridge paths, the ultra-rough hex.
 6. Jump destinations as Java's `ShortestPathFinder` keeps them (RL list and Princess).
+
+## Addendum (2026-11-26): review fixes, merge, readings on the merged tree
+
+An independent review found the port sound (no RL-side change: `enumerate_moves` byte-identical on
+2,908 lists; closer to Java than master on all four fixture boards) with fixes. Done on the branch
+(`b869ead` … `a74034b`), merged `--no-ff` as `8a7b629`. Not deployed (the box retrains on `1d3cb02`).
+
+**A. Ultra-rough terrain (`b869ead`; a rule error that was on master too, RL list included).** Java
+`Terrain.movementCost` (Terrain.java:556-564): rough costs a mek 1 MP extra at level 1, 2 at level 2;
+the sim charged 1 for both. BattleForce 2 (10,11) (`rough:2`) is the one such hex on the five boards.
+The level has no other reader for a mek (`Terrain.applyPilotingModifier` has no rough case; Mek.java's
+level reads are for tracked / wheeled units; `ServerHelper` / `MovePathHandler` read presence only).
+Every levelled terrain on the boards was listed: woods 1/2, water 1/2 (kept as depth), building types
+1–4 and elevations (kept), bridge type 2 (dropped; Java reads it only for the rubble type of a
+collapse, Board.java:1493), road 1 only (paved): nothing else flattened. The level is
+`HexData.rough_level`; the terrain enum and the observation's rough channel stay binary (Java's
+observation string is "Rough" for both, `Hex.toString`), so no observation change. Java pin:
+`test_val_bf2.py::TestUltraRough`, new probes of the Trebuchet, Locust and Jenner on every hex within
+two of (10,11), facings 0 and 3 — legal end states and least MP exact, 38 / 38 each (4, 1 and 2
+before the fix; the all-hex probes accept sim-only destinations, which is how the cheaper hex
+passed). The board check cannot compare the level: the observation does not carry it.
+
+**B. Paths onto the RL unit's hex.** Java ranked such a kept-list path in all 3 fixture decisions that
+hold one and chose it in 1 (Woodland Trebuchet seed 4 round 4); the server then ends the move at the
+last step before the occupied hex (the end step is `MOVE_ILLEGAL` by the stacking violation;
+`processMovement` breaks at MovePathHandler.java:1512 before the position update; movement type and
+MP are the earlier steps'). Porting needs the step list with turns (the sim's paths hold hexes) and a
+trace of a chosen case: more than the two-hour bar. Pinned exactly (`ON_ENEMY_HEX`,
+`ON_ENEMY_HEX_CHOSEN`); BACKLOG row "Princess's enemy-hex paths (kept lists)" (there was no such row
+before).
+
+**C. `opponent_move_epsilon` (`89b5538`).** With top-k 0 the uniform pick draws from the opponent's
+whole RL-bridge legal-move list again (as before the port); top-k > 0 among her validated
+candidates. Same RNG stream as before: seeded games hash-identical to `b869ead` at epsilon 0 and at
+epsilon 0.3 / top-k 3 (100 games × Trebuchet and Jenner), different at top-k 0 by design. Scripting
+tools set `game.opponent_move_source = "legal"` (a shallow `Game.clone` had kept the bound method of
+the original game).
+
+**D. Pins (`db407ee`).** `max_weapon_range` equals Java's in all 703 compared decisions (asserted, no
+longer fed in). BattleForce 2 after A: candidate sets 30 / 39, all 9 others at the bridge hex (2,6)
+(Java jumps onto it, the sim walks over it; one also lacks Java's walk path to the water hex (2,5)
+beside it); ranked sets 26 / 35 — the bridge and the **skid roll** (Java's success probability holds
+it for running and turning on the paved road, so the Jenner's run paths there fall under 0.75; the
+sim has no skid rule). Downtown: Java's 39 extra-candidate decisions are paths onto CF-15 light
+buildings the UrbanMech would collapse, pinned by hex. MoveToContact: Java's pick is among the sim's
+ranked paths in 41 of 52 such decisions; the RL list held it in 47. Tie fixture: 698 decisions have
+Java's move, the 12 without named. A legged Princess plays on (seed 131).
+
+**E. Corrections to this entry.** The collapse rule is the RL list's rule too (`RLBotClient` ports
+`PathRanker.willBuildingCollapse`; the sim's version lacks the mass-in-building term and the start-hex
+turn check, both lists). Not ported, now listed in sim-status: skid, collapse mass, cache seeding
+order (Java seeds from the paths that reach the fall check), bridge paths, the all-invalid fallback
+(Java: long-range paths; the sim: all candidates), MoveToContact, enemy-hex paths. The reply check's
+boards were Desert Mountain 2 and BattleForce 2 as written (the test's `WOODLAND` constant pointed at
+BattleForce 2; renamed); its filter missed rounds in which the RL unit fell standing up (one
+BattleForce 2 "miss"); re-measured on seeds 0–59: 237 / 237 and 241 / 241. It checks the oracle
+against the sim's own Princess, not Java.
+
+**Step speed, the reply oracle.** `predict_replies` CPU per call, 20 seeded games per unit (random RL
+side), median of two runs, `c16c798` → branch: Trebuchet 78 → 79 ms, Jenner 285 → 290 ms, Locust
+356 → 577 ms (means +14 %, +9 %, +74 %; p90 Locust 730 → 1,470 ms): one pathfinder run per RL
+destination inside her reach. The game states differ between the trees (her moves changed), so this
+is a distribution, not a paired measurement. Only configs with `princess_reply_channels` or the
+predicted-reply block pay it; the env-level −1 % and `Game.step` −2 to −13 % above stand. F (one
+`RoundPaths` shared between the oracle and her move) was skipped: it saves at most two pathfinder runs
+per step against a 80–600 ms oracle call.
+
+**Suites.** Branch `a74034b`: unit 1,548 passed; integration 17 passed; validation 152 passed (both
+real-Princess coverage floors passed this time). Merged `8a7b629`: unit 1,548 passed.
+
+**Whole games on the merged tree** (`outcome_parity.py`, 1,000 sim games per cell, seeds 0–999,
+scripted RL side vs Princess). Woodland, against the pooled Java reference of section E:
+
+| cell | Java | merged W / D / L | gap |
+|---|---|---|---|
+| Trebuchet | 38.3 | 36.8 / 4.2 / 59.0 | −1.5 |
+| Hunchback | 34.6 | 32.7 / 3.7 / 63.6 | −1.9 |
+| Preta | 19.0 | 14.8 / 1.0 / 84.2 | −4.2 |
+| Jenner | 22.0 | 21.1 / 1.0 / 77.9 | −0.9 |
+| Locust | 12.0 | 11.7 / 2.0 / 86.3 | −0.3 |
+| UrbanMech | 28.1 | 25.2 / 16.9 / 57.9 | −2.9 |
+
+Byte-identical to the `e8cbd8d` reading (every game file equal): the fixes do not touch Woodland at
+epsilon 0. BattleForce 2 (default start hexes), branch head `72bbcb2` (no ultra-rough fix) → merged:
+
+| cell | before W / D / L | after W / D / L | games changed (outcome) |
+|---|---|---|---|
+| Trebuchet | 38.1 / 4.3 / 57.6 | 38.7 / 4.4 / 56.9 | 97 (38) |
+| Jenner | 23.2 / 1.1 / 75.7 | 22.9 / 1.0 / 76.1 | 60 (16) |
+
+Inside the noise of a 1,000-game cell; no Java reference on this board. The passive start zones and
+BASELINES were measured with the old Princess (BACKLOG row); not re-measured here.
