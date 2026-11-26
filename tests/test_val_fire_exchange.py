@@ -177,3 +177,36 @@ class TestHitTableBoundary:
         for fa, table in BOUNDARY_TABLES[name].items():
             at = {side: n for (a, side), n in seen.items() if a == fa}
             assert at.get(table, 0) >= 5 and set(at) == {table}, (name, fa, at)
+
+
+class TestPilotingRolls:
+    """End-of-phase piloting rolls on the sim's live path, against Java's
+    ``resolvePilotingRolls`` records (the bridge logs every roll's assembled
+    modifiers): the critical hits the sim applied on Java's dice queue its own
+    triggers, its base roll at that moment counts only slots destroyed in
+    earlier phases (Entity.getBadCriticalSlots; ``Entity.applyDamage`` turns a
+    slot hit this phase into destroyed when the phase ends), and base,
+    trigger values, roll targets and the number of rolls equal Java's
+    (``fire_exchange._compare_phase_psrs``; any difference is an error of
+    ``test_phase_resolves_as_in_java``). This says the rule was exercised."""
+
+    def test_coverage(self, results):
+        kinds = {}
+        for r in results.values():
+            for k, v in r.psr_kinds.items():
+                kinds[k] = kinds.get(k, 0) + v
+        rolls = sum(r.psr_rolls for r in results.values())
+        print(rolls, sorted(kinds.items()))
+        assert rolls >= 20
+        for trigger in ("gyro hit", "gyro destroyed", "hip actuator hit", "leg actuator hit",
+                        "leg destroyed", "20+ damage", "two or more triggers"):
+            assert kinds.get(trigger, 0) >= 1, (trigger, kinds)
+        # slots destroyed in earlier phases in Java's base roll, and the sim's
+        assert kinds.get("base: Gyro damaged", 0) >= 1, kinds
+        assert kinds.get("base: Gyro destroyed", 0) >= 1, kinds          # automatic base
+        assert sum(v for k, v in kinds.items()
+                   if k.startswith("base: ") and "Leg" in k and "Hip" not in k
+                   and k.endswith("Actuator destroyed")) >= 2, kinds
+        # a leg blown off this phase: its missing hip slot counts at once
+        assert kinds.get("base: Right Leg Hip Actuator destroyed", 0) + kinds.get(
+            "base: Left Leg Hip Actuator destroyed", 0) >= 1, kinds

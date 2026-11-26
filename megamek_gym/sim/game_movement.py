@@ -137,6 +137,9 @@ class MovementPhaseMixin:
             dest_depth = self.board._depth[hx][hy]
             if dest_depth > 0 and not self.board.on_bridge_deck(hx, hy):
                 psr_needed = True
+                # Entity.checkWaterMove(waterLevel, moveType): the base roll
+                # + depth 1: -1, depth 2: 0, depth 3+: +1 (Entity.java:8623-8633)
+                psr_modifier = water_psr_modifier(dest_depth)
 
             # Buildings: with climb mode ON every building step ends on the
             # roof.  Java resolves a roof step with no PSR, no wall damage and

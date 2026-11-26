@@ -856,6 +856,35 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
                                     {"owner": 1, "prone": True, "x": 2, "y": 4}]},
     )
 
+    # 138. water_entry_trace — a Hunchback (owner 0) walks into depth-1 water
+    # on BattleForce 2 and out again, round after round: the water-entry
+    # piloting roll (Entity.checkWaterMove: base - 1 at depth 1;
+    # tests/test_val_pilot.py::TestWaterEntryTarget). Pinned seed.
+    from tests.sim_validation.dual_collector import make_wade_action
+    tasks["water_entry_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 138,
+        max_rounds=6, rl_unit="Hunchback HBK-4G", opponent_unit="Hunchback HBK-4G", board=BF2_BOARD,
+        rl_fixed_coords=(3, 15), opponent_fixed_coords=(12, 2),
+        firing_strategy="none", action_fn=make_wade_action(bf2_board), rng_seed=1,
+    )
+
+    # 139. hot_kill_trace — a Hunchback (owner 0) at heat 20 kills a glass
+    # Hunchback without weapons in round 1's firing phase; Java plays the round
+    # out (victory is checked in the END phase, TWPhaseEndManager END): the
+    # survivor's heat phase, shutdown roll included, is in the terminal
+    # observation (tests/test_val_pilot.py::TestGameEndPhase). Pinned seed: the
+    # shutdown roll fails (3 < 4).
+    _GLASS = {"armor": {k: 0 for k in ("HD", "CT", "LT", "RT", "LA", "RA", "LL", "RL")},
+              "internal": {"CT": 3, "LT": 2, "RT": 2}}
+    tasks["hot_kill_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 139,
+        max_rounds=3, rl_unit="Hunchback HBK-4G", opponent_unit="Hunchback HBK-4G",
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=5,
+        initial_state={"entities": [{"owner": 0, "heat": 20},
+                                    dict(owner=1, weapons_destroyed=[0, 1, 2, 3], **_GLASS)]},
+    )
+
     # 58-65. fire_plan_* — Princess's fire control, phase by phase (see
     # tests/sim_validation/fire_plan.py): seeded random walks at 1-9 hexes with
     # line of sight, both units held at a heat level by re-injection every round.
@@ -1036,6 +1065,22 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         ]},
     ), first_seed=8, use_cli_seed=False)
 
+    # 130. aim_cover_water_trace (tests/test_val_pilot.py::TestAimDecisions):
+    # the RL Trebuchet's pilot out (4 hits: wake-up at 10) standing in depth-1
+    # water on BattleForce 2, which is partial cover from every side; the real
+    # Princess shoots at the immobile unit and must not aim
+    # (Princess.checkForEnhancedTargeting: no enhanced targeting at a target
+    # with cover). Single-bot: the dice differ run to run.
+    tasks["aim_cover_water_trace"] = _covered("aim_cover_water_trace", lambda seed: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 130, max_rounds=6,
+        rl_unit=TBT, opponent_unit=TBT, board=BF2_BOARD,
+        rl_fixed_coords=(4, 13), opponent_fixed_coords=(8, 12),
+        firing_strategy="none", rng_seed=seed,
+        initial_state={"entities": [
+            {"owner": 0, "crew_hits": 4, "crew_unconscious": True},
+        ]},
+    ))
+
     # 122. dry_hot_trace — a prone Hunchback (owner 0, 13 sinks) at heat 50 with
     # both AC/20 bins empty, both sides holding and not firing (dual-bot): its
     # heat phases at 37 and 24 make the 19+ ammo-explosion roll with no bin
@@ -1188,7 +1233,8 @@ def _all_traces(request):
         if "fire_plan_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("fire_plan_"))
         if "fire_exchange_traces" in item.fixturenames:
-            needed.update(k for k in tasks if k.startswith("exchange_"))
+            from tests.sim_validation.fire_exchange import FIRE_EXCHANGE_FIXTURES
+            needed.update(k for k in tasks if k in FIRE_EXCHANGE_FIXTURES)
         if "edge_line_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("edge_line_"))
         if "boundary_traces" in item.fixturenames:
@@ -1540,6 +1586,21 @@ def princess_legged_trace(_all_traces):
 @pytest.fixture(scope="session")
 def aimed_shot_trace(_all_traces):
     return _get_trace(_all_traces, "aimed_shot_trace")
+
+
+@pytest.fixture(scope="session")
+def hot_kill_trace(_all_traces):
+    return _get_trace(_all_traces, "hot_kill_trace")
+
+
+@pytest.fixture(scope="session")
+def water_entry_trace(_all_traces):
+    return _get_trace(_all_traces, "water_entry_trace")
+
+
+@pytest.fixture(scope="session")
+def aim_cover_water_trace(_all_traces):
+    return _get_trace(_all_traces, "aim_cover_water_trace")
 
 
 @pytest.fixture(scope="session")

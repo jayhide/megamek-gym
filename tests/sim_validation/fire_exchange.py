@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from megamek_gym.sim import crew as crew_rules
 from megamek_gym.sim import firing, game_combat
 from megamek_gym.sim.game import Game
+from megamek_gym.sim.game_psr import AUTOMATIC_PILOT_VALUE, assemble_pending_psrs
+from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
 from megamek_gym.sim.los import _degree
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import _apply_fire_state, trace_unit_names
@@ -64,6 +66,12 @@ THIN = {"armor": {k: 2 for k in _ALL}}
 BARE_SIDES = {"armor": {"LT": 0, "RT": 0}}
 DRY_LEFT = {"ammo": [0, 0], "weapons_destroyed": [0, 1, 2, 3],
             "armor": {"LT": 0, "LA": 0, "LL": 0}}
+# Piloting-roll fixtures (TestPilotingRolls): no armor on the legs (and the
+# center torso), so critical hits land on the gyro and the leg actuators and
+# the phase ends with piloting rolls; CT3 keeps 3 points on the center torso so
+# the duel lasts and earlier phases' slots appear in the base roll.
+BARE_LEGS_CT = {"armor": {"CT": 0, "RL": 0, "LL": 0}}
+CT3 = {"armor": {"RL": 0, "LL": 0, "CT": 3}}
 
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
@@ -114,6 +122,31 @@ FIRE_EXCHANGE_FIXTURES = {
     # in one phase (engine, engine, medium laser, gyro).
     "exchange_crit_transfer_bare_locusts": dict(rl=LCT, opp=LCT, seed=11, dist=2, rounds=10,
                                                 state=(BARE_SIDES, BARE_SIDES), port=83),
+    # End-of-phase piloting rolls on the sim's live path (2026-11-26, seeds
+    # from 24 duels, every one of which compares without a difference): the
+    # base roll counts destroyed slots only (a slot hit this phase is in its
+    # trigger, not in the base), a leg blown off this phase adds its missing
+    # hip (+2), a second gyro hit makes the base automatic at once.
+    # Round 1: RL blown off (base 5 + 2 + leg destroyed), a gyro hit with 20+.
+    "psr_bare_trebuchet": dict(rl=TBT, opp=TBT, seed=1, dist=3, rounds=10,
+                               state=(BARE_LEGS_CT, BARE_LEGS_CT), port=131),
+    # A gyro hit and a gyro destroyed (automatic base), leg actuators.
+    "psr_bare_trebuchet_b": dict(rl=TBT, opp=TBT, seed=3, dist=3, rounds=10,
+                                 state=(BARE_LEGS_CT, BARE_LEGS_CT), port=132),
+    # Six phases: lower leg and foot actuators destroyed earlier in the base.
+    "psr_ct3_trebuchet": dict(rl=TBT, opp=TBT, seed=2, dist=6, rounds=12,
+                              state=(CT3, CT3), port=133),
+    # Upper leg actuators of both legs in the base, a hip hit, two triggers.
+    "psr_ct3_trebuchet_b": dict(rl=TBT, opp=TBT, seed=4, dist=6, rounds=12,
+                                state=(CT3, CT3), port=134),
+    # A gyro hit from an earlier phase in the base (+3), and a new one.
+    "psr_ct3_trebuchet_c": dict(rl=TBT, opp=TBT, seed=6, dist=6, rounds=12,
+                                state=(CT3, CT3), port=135),
+    "psr_ct3_trebuchet_d": dict(rl=TBT, opp=TBT, seed=8, dist=6, rounds=12,
+                                state=(CT3, CT3), port=136),
+    # Hunchbacks: a hip hit with leg actuators and 20+ damage in one phase.
+    "psr_ct3_hunchback": dict(rl=HBK, opp=HBK, seed=2, dist=6, rounds=12,
+                              state=(CT3, CT3), port=137),
 }
 
 
@@ -595,6 +628,10 @@ class ExchangeResult:
     # (degrees off the target's facing, hit table) -> hits, attacks on a boundary
     boundary: dict = field(default_factory=dict)
     pilot_rolls: int = 0            # Java pilot rolls replayed (consciousness, ejection)
+    # end-of-phase piloting rolls compared with the sim's own (live) triggers:
+    # (unit, Java record) per roll; trigger kinds and base terms seen
+    psr_rolls: int = 0
+    psr_kinds: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -648,6 +685,80 @@ def _sync_spent_slots(unit, java_unit: dict) -> None:
 
 def _java_after(obs: dict) -> dict[int, dict]:
     return {u["id"]: u for u in (obs.get("units") or obs.get("final_units") or [])}
+
+
+def _psr_values(batch) -> list[int]:
+    """A trigger batch as Java's modifier values: an automatic trigger is
+    AUTOMATIC_FAIL followed by its pilot value."""
+    out = []
+    for desc, m in batch:
+        out += [AUTOMATIC_FAIL, AUTOMATIC_PILOT_VALUE[desc]] if m is None else [m]
+    return sorted(out)
+
+
+def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: dict,
+                        exploded=()) -> None:
+    """The firing phase's end-of-phase piloting rolls on the sim's live path:
+    the triggers the sim queued itself while resolving the phase on Java's dice
+    (critical hits through ``_apply_critical_choice``, 20+ damage) and its base
+    roll at that moment (``Unit.base_piloting_target``: slots hit this phase
+    are not destroyed yet) against Java's ``resolvePilotingRolls`` records
+    (the bridge's assembled modifiers: the first ``base_modifier_count`` the
+    base roll, the rest every trigger's). Equal: the base roll, the trigger
+    values, the roll target of every record, and the number of records (the
+    rolls go in queue order until the first failure; an automatic base or
+    trigger falls without dice)."""
+    for o, unit in units.items():
+        if unit.entity_id in exploded:
+            # an ammunition explosion in the phase: the sim's unit is compared on
+            # ``destroyed`` only (module docstring), so are its piloting rolls
+            continue
+        java = sorted((p for p in roll_log.get("psrs", [])
+                       if p["entity_id"] == unit.entity_id and p.get("base_modifier_count", -1) >= 0
+                       and "reactor shutdown" not in p["trigger"]), key=lambda p: p["seq"])
+        batch = list(unit.pending_psrs)
+        rolls_expected = bool(batch) and not unit.prone and not unit.destroyed
+        tag = f"{where} unit {unit.entity_id}"
+        if not java:
+            if rolls_expected:
+                res.errors.append(f"{tag}: the sim queues {batch}, Java rolls nothing")
+            continue
+        if not rolls_expected:
+            res.errors.append(f"{tag}: Java rolls {[p['trigger'] for p in java]}, the sim queues "
+                              f"{batch} (prone {unit.prone}, destroyed {unit.destroyed})")
+            continue
+        first = java[0]
+        bmc = first["base_modifier_count"]
+        base_mods = [m["value"] for m in first["modifiers"][:bmc]]
+        sim_base = unit.base_piloting_target()
+        roll_target, avoid = assemble_pending_psrs(unit, batch)
+        res.psr_rolls += len(java)
+        for d, _ in batch:
+            k = d if not d.endswith(" damage") else "20+ damage"
+            res.psr_kinds[k] = res.psr_kinds.get(k, 0) + 1
+        if len(batch) > 1:
+            res.psr_kinds["two or more triggers"] = res.psr_kinds.get("two or more triggers", 0) + 1
+        for m in first["modifiers"][1:bmc]:
+            res.psr_kinds["base: " + m["desc"]] = res.psr_kinds.get("base: " + m["desc"], 0) + 1
+        info = (f"java {[(p['trigger'], p['target_number'], p['roll'], p['modifiers'], bmc) for p in java]}, "
+                f"sim base {sim_base} batch {batch}")
+        if any(v in (AUTOMATIC_FAIL, IMPOSSIBLE) for v in base_mods):
+            if sim_base < AUTOMATIC_FAIL or len(java) != 1 or java[0]["roll"] != -1:
+                res.errors.append(f"{tag}: Java's base roll is automatic, {info}")
+            continue
+        if sum(base_mods) != sim_base:
+            res.errors.append(f"{tag}: base roll sim {sim_base} java {sum(base_mods)}: {info}")
+        java_trig = sorted(m["value"] for m in first["modifiers"][bmc:])
+        if java_trig != _psr_values(batch):
+            res.errors.append(f"{tag}: trigger values sim {_psr_values(batch)} java {java_trig}: {info}")
+        for p in java:
+            if p["target_number"] != roll_target:
+                res.errors.append(f"{tag}: roll target sim {roll_target} java {p['target_number']}: {info}")
+        # queue order until the first failure, one record per roll made
+        n = next((i + 1 for i, p in enumerate(java) if not p["passed"]), len(java))
+        want = 1 if roll_target >= AUTOMATIC_FAIL else (n if not java[n - 1]["passed"] else len(batch))
+        if len(java) != want or (roll_target >= AUTOMATIC_FAIL and java[0]["roll"] != -1):
+            res.errors.append(f"{tag}: {len(java)} Java records, the sim's rule makes {want}: {info}")
 
 
 def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
@@ -776,6 +887,7 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         with _java_dice(phase, dice, res.errors, where):
             rl_result, opp_results = game._resolve_firing()
         results = {0: rl_result, 1: opp_results[0]}
+        _compare_phase_psrs(res, where, units, roll_log, phase.exploded)
         res.phases += 1
         res.attacks += n_hits
         res.crit_rolls += len(roll_log.get("crits", []))

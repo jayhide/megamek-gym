@@ -359,16 +359,18 @@ class CombatPhaseMixin:
         (and therefore cannot punch).
         """
         results = []
+        # Reset damage tracking for the physical phase (separate from firing):
+        # Java's applyDamage after the firing phase (resetEntityPhase), also
+        # when one side is gone and the survivors play the round out
+        self.rl_unit.start_damage_phase()
+        for opp in self.opp_units:
+            opp.start_damage_phase()
+
         all_alive = not self.rl_unit.destroyed and any(
             not o.destroyed for o in self.opp_units
         )
         if not all_alive:
             return results
-
-        # Reset damage tracking for the physical phase (separate from firing)
-        self.rl_unit.start_damage_phase()
-        for opp in self.opp_units:
-            opp.start_damage_phase()
 
         # Each opponent tries to melee the RL unit
         for i, opp in enumerate(self.opp_units):
@@ -418,6 +420,11 @@ class CombatPhaseMixin:
     def _resolve_heat(self) -> list[dict]:
         events = []
         for unit in [self.rl_unit, *self.opp_units]:
+            # HeatResolver.resolveHeat skips a destroyed / doomed mek or crew
+            # (HeatResolver.java:332-335; a unit destroyed in an earlier round
+            # is out of the game): no dissipation, no shutdown / ammo dice
+            if unit.destroyed:
+                continue
             # A unit on a bridge deck is above the water, not in it (Java
             # Mek.sinksUnderwater: elevation >= 0 -> 0; trace 2026-11-25: a
             # Locust at heat 19 on the BattleForce 2 bridge ends at 9, its

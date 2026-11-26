@@ -78,6 +78,26 @@ def aimed_shot(trace) -> list[str]:
     return _need({"an aimed shot": _count(trace, "hit_locations", lambda r: r["roll"] == -1)})
 
 
+def aim_cover(trace) -> list[str]:
+    """TestAimDecisions: a laser / PPC / autocannon hit by Princess on the
+    immobile RL unit standing in depth-1 water (partial-cover table)."""
+    rl = trace.rl_owner_id
+    ids = {u["id"] for o in _obs(trace) for u in o.get("units", []) if u["owner"] == rl}
+    n = 0
+    for o in _obs(trace):
+        st = ((o.get("firing_report") or {}).get("rl_entity") or {})
+        if not st.get("immobile"):
+            continue
+        log = o.get("roll_log") or {}
+        attacks = sorted(log.get("weapon_attacks", []), key=lambda a: a["seq"])
+        for h in log.get("hit_locations", []):
+            prior = [a for a in attacks if a["seq"] < h["seq"] and a["target_id"] == h["entity_id"]]
+            if (h["entity_id"] in ids and h["table"] == "partial_cover" and prior
+                    and not prior[-1]["weapon_name"].startswith(("SRM", "LRM"))):
+                n += 1
+    return _need({"a partial-cover hit on the immobile unit": n})
+
+
 def princess_legged(trace) -> list[str]:
     """test_val_leg_loss.test_she_rolls_to_stand: Princess rolls to stand."""
     opp = {u["id"] for o in _obs(trace) for u in o.get("units", []) if u["owner"] == 1}
@@ -112,7 +132,9 @@ def pilot_ko_rl(trace) -> list[str]:
               and not o["firing_report"]["rl_entity"].get("shutdown"))
     return _need({"a firing phase out": out,
                   "a kick": _attacks(trace, "kick"),
-                  "a wake-up roll": _crew(trace, "wake_up")})
+                  "a wake-up roll": _crew(trace, "wake_up"),
+                  "an aimed shot that hit its location": _count(
+                      trace, "hit_locations", lambda r: r["roll"] == -1)})
 
 
 def pilot_ko_princess(trace) -> list[str]:
@@ -159,6 +181,7 @@ REQUIREMENTS = {
     "princess_dry_bin_trace": dry_bin,
     "princess_dry_bin_fights_trace": dry_bin,
     "aimed_shot_trace": aimed_shot,
+    "aim_cover_water_trace": aim_cover,
     "princess_legged_trace": princess_legged,
     "melee_prone_hill_trace": melee_punch,
     "melee_prone_flat_trace": melee_kick,

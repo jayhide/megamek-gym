@@ -22,32 +22,13 @@ AUTOMATIC_PILOT_VALUE = {
 
 
 def psr_base_target(unit: "Unit") -> int:
-    """The sim's base piloting target of ``_roll_psr``: ``AUTOMATIC_FAIL``
-    for a dead pilot, both legs gone or a shut-down mek, ``IMPOSSIBLE`` for
-    an unconscious pilot (Entity.java:7880-7951), else a number.
-
-    The destroyed-leg term is Java's (``Unit.destroyed_leg_piloting_modifier``:
-    +5 per leg lost before this phase; such a leg's hip adds nothing,
-    BipedMek.java:317, Java trace 2026-11-25: 20+ damage on one leg at
-    5 + 5 + 1, the lost leg's hip shown as hit). The gyro and actuator terms
-    are not Java's base roll (+1 per gyro hit here, +3 in
-    ``piloting_target``; Java counts only hits from earlier phases): BACKLOG
-    "Piloting-roll targets per trigger"."""
-    if unit.crew_dead or unit.crew_killed:
-        return AUTOMATIC_FAIL
-    if unit.unconscious:
-        return IMPOSSIBLE
-    legs = unit.destroyed_leg_piloting_modifier()
-    if legs >= AUTOMATIC_FAIL:
-        return AUTOMATIC_FAIL
-    if unit.shutdown:
-        return AUTOMATIC_FAIL
-    target = (unit.template.piloting + unit.gyro_hits
-              + unit.template.cockpit_modifier + legs)
-    for i in range(2):
-        if unit.hip_hits[i] and not unit.leg_bad(i):
-            target += 2
-    return target
+    """The base piloting roll of every sim piloting roll: Java's
+    ``getBasePilotingRoll`` (``Unit.base_piloting_target``; destroyed slots
+    only for the gyro / hip / actuator terms, a slot hit this phase counts from
+    the next phase, as ``Entity.applyDamage`` marks it destroyed then).
+    ``AUTOMATIC_FAIL`` for a dead pilot, a destroyed gyro on a standing mek,
+    both legs gone or a shut-down mek, ``IMPOSSIBLE`` for an unconscious pilot."""
+    return unit.base_piloting_target()
 
 
 def assemble_pending_psrs(unit: "Unit", batch: list) -> tuple[int, int | None]:

@@ -313,6 +313,7 @@ class TestUnconsciousRlUnit:
         assert ko_rounds >= 1 and kicks >= 1 and wakes >= 1
         assert not shot_diffs, shot_diffs
         assert not [a for a in aimed if a[2]], aimed
+        assert len(aimed) >= 1, "no aimed shot hit its location (coverage.pilot_ko_rl)"
         print(f"aimed shots that hit their location: {len(aimed)}")
 
 
@@ -360,3 +361,102 @@ class TestUnconsciousPrincess:
                     assert r["target"] == crew.consciousness_number(r["hit"]), r
                     wakes += r["roll"] >= 0
         assert out_rounds >= 1 and shots >= 1 and wakes >= 1
+
+
+@pytest.mark.validation
+@pytest.mark.usefixtures("aimed_shot_trace", "pilot_ko_rl_trace", "aim_cover_water_trace",
+                         "pilot_ko_princess_trace", "roll_log_trace")
+class TestAimDecisions:
+    """Princess's aimed shots, both directions, per weapon hit
+    (``test_roll_log.validate_aim_decisions``: the bridge records on every
+    hit-location record whether Java aimed and at what). The sim aims exactly
+    where Java does: at an immobile target without partial cover, with a
+    weapon that can aim; never at one with cover (Princess.
+    checkForEnhancedTargeting, allowCoverEnhancedTargeting false); the RL unit
+    never."""
+
+    _FIXTURES = ("aimed_shot_trace", "pilot_ko_rl_trace", "aim_cover_water_trace",
+                 "pilot_ko_princess_trace", "roll_log_trace")
+
+    @pytest.fixture(scope="class")
+    def results(self, request, megamek_dir):
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.test_roll_log import validate_aim_decisions
+        out = {}
+        for name in self._FIXTURES:
+            trace = request.getfixturevalue(name)
+            out[name] = validate_aim_decisions(trace.steps, load_board_for_trace(trace, megamek_dir))
+            print(name, out[name].hits, sorted(out[name].counts.items()))
+        return out
+
+    @pytest.mark.parametrize("name", _FIXTURES)
+    def test_sim_aims_where_java_does(self, results, name):
+        res = results[name]
+        assert res.hits >= 1, name
+        assert not res.errors, "\n".join(res.errors[:10])
+
+    def test_coverage(self, results):
+        # Java aims and the sim with it (aimed records, also the aim rolls off 6-8)
+        assert results["aimed_shot_trace"].counts.get("java_aimed", 0) >= 1
+        assert results["pilot_ko_rl_trace"].counts.get("java_aimed", 0) >= 1
+        # an immobile target with cover, a weapon that could aim: neither aims
+        assert results["aim_cover_water_trace"].counts.get("immobile_cover", 0) >= 1
+        # the RL unit's hits at an immobile Princess: never aimed
+        assert results["pilot_ko_princess_trace"].counts.get("rl_hit", 0) >= 1
+
+
+@pytest.mark.validation
+class TestWaterEntryTarget:
+    """Java's water-entry piloting roll (``Entity.checkWaterMove``): the base
+    roll + -1 (depth 1) / 0 (depth 2) / +1 (deeper). Every such record of
+    ``water_entry_trace`` against the sim's ``Unit.base_piloting_target`` of
+    the unit as the previous observation showed it, + ``water_psr_modifier``
+    of the depth Java names in the trigger."""
+
+    def test_every_water_roll(self, water_entry_trace):
+        import re
+        from megamek_gym.sim.movement import water_psr_modifier
+        obs_list = _obs_list(water_entry_trace)
+        prev, n = {}, 0
+        for o in obs_list:
+            for p in (o.get("roll_log") or {}).get("psrs", []):
+                m = re.search(r"entering Depth (\d+) Water", p["trigger"])
+                if not m or p["entity_id"] not in prev:
+                    continue
+                ju = prev[p["entity_id"]]
+                unit = reconstruct_unit(ju, unit_name(ju))
+                want = unit.base_piloting_target() + water_psr_modifier(int(m.group(1)))
+                assert p["target_number"] == want, (o.get("round"), p, want)
+                n += 1
+            prev.update(_units_by_id(o))
+        assert n >= 1
+
+
+@pytest.mark.validation
+class TestGameEndPhase:
+    """Java ends the game only in the END phase (TWPhaseEndManager END ->
+    ``gameManager.victory()``; RLGameRunner ends the episode on the VICTORY
+    phase): after a kill in the firing phase the survivor's heat phase is
+    played, and its rolls are in the terminal observation. The sim does the
+    same since the second review round (``Game.step``; no-JVM:
+    ``test_pilot_damage.py::TestGameEnd``)."""
+
+    def test_heat_phase_after_a_firing_kill(self, hot_kill_trace):
+        term = next(s.raw_obs for s in hot_kill_trace.steps if s.raw_obs.get("terminated"))
+        log = term["roll_log"]
+        final = {u["id"]: u for u in term["final_units"]}
+        dead = [i for i, u in final.items() if u.get("destroyed")]
+        alive = [i for i, u in final.items() if not u.get("destroyed")]
+        assert len(dead) == 1 and len(alive) == 1, final
+        kill_seq = max(a["seq"] for a in log["weapon_attacks"] if a["target_id"] == dead[0])
+        heat = [h for h in log["heat_checks"] if h["entity_id"] == alive[0]]
+        assert heat and all(h["seq"] > kill_seq for h in heat), (heat, kill_seq)
+        h = heat[0]
+        assert 14 <= h["heat"] < 30 and h["shutdown_tn"] == 4 + ((h["heat"] - 14) // 4) * 2, h
+        assert h["shutdown"] == (h["shutdown_roll"] < h["shutdown_tn"])
+        # the shutdown of a standing mek rolls the reactor-shutdown piloting roll
+        # (HeatResolver.java:680-688), also after the game is decided
+        if h["shutdown"]:
+            assert any("reactor shutdown" in p["trigger"] for p in log["psrs"]
+                       if p["entity_id"] == alive[0] and p["seq"] > kill_seq), log["psrs"]
+        assert term.get("game_outcome") == "WIN" and term.get("round") == 1

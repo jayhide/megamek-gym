@@ -113,8 +113,114 @@ def test_aimed_hit_location_dice():
     v2 = declare_fire(shooter, target, game.board, game.los_table, ReplayRng([6, 6]),
                       weapon_indices=[0], twist=0, aim=True)
     rng = ReplayRng([1, 1, 3, 4])                          # 2: miss the aim; then the table roll 7
+    ct_before = list(target.armor[Location.CT])
     out = resolve_volley(v2, game.board, rng)
-    assert rng.remaining == 0 and out["hits"][0]["location"] in Location.__members__
+    # front table 7 = CT; not a 2, so no through-armor critical (no dice left
+    # for one), and the laser's 5 points stay in the armor
+    assert rng.remaining == 0 and out["hits"][0]["location"] == "CT"
+    assert target.armor[Location.CT] == [ct_before[0] - 5, ct_before[1], ct_before[2]]
+    assert target.crit_locs_this_phase == set()
+
+
+def _immobile_duel(shooter_xy=(8, 11), target_facing=3):
+    game = Game(rl_unit_name=TBT, opponent_unit_names=TBT, rl_start=(8, 8),
+                opp_starts=(shooter_xy,))
+    game.reset(seed=2)
+    shooter, target = game.opp_unit, game.rl_unit
+    shooter.x, shooter.y = shooter_xy
+    target.facing = target_facing
+    shooter.facing = 0
+    target.shutdown = True
+    return game, shooter, target
+
+
+def test_two_aimed_shots_each_roll_their_own_aim_die():
+    game, shooter, target = _immobile_duel()
+    names = [w.name for w in shooter.template.weapons]
+    lasers = [i for i, n in enumerate(names) if n == "Medium Laser"][:2]
+    v = declare_fire(shooter, target, game.board, game.los_table, ReplayRng([6, 6, 6, 6]),
+                     weapon_indices=lasers, twist=0, aim=True)
+    loc = v.shots[0].aimed_loc
+    assert loc is not None and [s.aimed_loc for s in v.shots] == [loc, loc]
+    # first: 4 + 4 = 8 aimed; second: 6 + 6 = 12 misses the aim, table 2 + 5 = 7 (CT)
+    rng = ReplayRng([4, 4, 6, 6, 2, 5])
+    out = resolve_volley(v, game.board, rng)
+    assert rng.remaining == 0
+    assert [h["location"] for h in out["hits"]] == [loc.name, "CT"]
+
+
+def test_laser_and_srm_mix_only_the_laser_aims():
+    game, shooter, target = _immobile_duel()
+    names = [w.name for w in shooter.template.weapons]
+    mix = [names.index("Medium Laser"), names.index("SRM 6")]
+    v = declare_fire(shooter, target, game.board, game.los_table, ReplayRng([6, 6, 6, 6]),
+                     weapon_indices=mix, twist=0, aim=True)
+    by_name = {names[s.weapon_index]: s.aimed_loc for s in v.shots}
+    assert by_name["Medium Laser"] is not None and by_name["SRM 6"] is None
+
+
+def test_partial_cover_target_is_not_aimed_at():
+    """Princess.checkForEnhancedTargeting returns false for a target with
+    partial cover (allowCoverEnhancedTargeting default false). Default board:
+    a shut-down standing Trebuchet at (3,7), shooter at (0,6) (the review's
+    reproduction)."""
+    game = Game(rl_unit_name=TBT, opponent_unit_names=TBT, rl_start=(3, 7), opp_starts=((0, 6),))
+    game.reset(seed=2)
+    shooter, target = game.opp_unit, game.rl_unit
+    shooter.x, shooter.y, target.x, target.y = 0, 6, 3, 7
+    target.shutdown = True
+    target.prone = False
+    from megamek_gym.sim.firing import target_has_partial_cover
+    assert target_has_partial_cover(shooter, target, game.board, game.los_table)
+    shots = 0
+    for f in range(6):
+        shooter.facing = f
+        v = declare_fire(shooter, target, game.board, game.los_table, ReplayRng([6, 6] * 5),
+                         weapon_indices=[0, 1, 2], twist=0, aim=True)
+        assert v.cover and all(s.aimed_loc is None for s in v.shots)
+        shots += len(v.shots)
+    assert shots > 0
+
+
+def test_water_cover_is_not_aimed_at():
+    """Depth-1 water is partial cover (ComputeTerrainMods.java:167-180): no aim."""
+    from tools.analysis.princess_start_hexes import load_board
+    board, _, _ = load_board("Map Set 6/16x17 BattleForce 2")
+    water = next((x, y) for x in range(16) for y in range(17)
+                 if board.water_depth(x, y) == 1 and not board.on_bridge_deck(x, y))
+    game = Game(rl_unit_name=TBT, opponent_unit_names=TBT, rl_start=water,
+                opp_starts=((water[0], max(0, water[1] - 3)),), board=board)
+    game.reset(seed=2)
+    shooter, target = game.opp_unit, game.rl_unit
+    board = game.board
+    target.x, target.y = water
+    shooter.x, shooter.y = water[0], max(0, water[1] - 3)
+    target.shutdown, target.prone = True, False
+    from megamek_gym.sim.firing import target_has_partial_cover
+    assert target_has_partial_cover(shooter, target, board, game.los_table)
+    v = declare_fire(shooter, target, board, game.los_table, ReplayRng([6, 6] * 5),
+                     weapon_indices=[0, 1, 2], twist=None, aim=True)
+    assert v.shots and all(s.aimed_loc is None for s in v.shots)
+    target.x, target.y = water[0] + 1, water[1]              # dry, no cover: aims
+    if board.water_depth(*(target.x, target.y)) == 0 and not target_has_partial_cover(
+            shooter, target, board, game.los_table):
+        v = declare_fire(shooter, target, board, game.los_table, ReplayRng([6, 6] * 5),
+                         weapon_indices=[0, 1, 2], twist=None, aim=True)
+        assert v.shots and all(s.aimed_loc is not None for s in v.shots)
+
+
+def test_rear_side_aims_at_rear_armor():
+    """From behind, the aim compares rear torso armor and the hit is a rear one."""
+    game, shooter, target = _immobile_duel(target_facing=0)   # the shooter behind it
+    target.armor[Location.LT][1] = 0
+    v = declare_fire(shooter, target, game.board, game.los_table, ReplayRng([6, 6]),
+                     weapon_indices=[0], twist=0, aim=True)
+    assert v.side == "rear" and v.shots[0].aimed_loc == Location.LT
+    rt_internal = target.armor[Location.LT][2]
+    rng = ReplayRng([3, 3, 3, 3])                          # 6: the aimed location; critical roll 6: none
+    out = resolve_volley(v, game.board, rng)
+    assert rng.remaining == 0 and out["hits"][0]["location"] == "LT"
+    assert target.armor[Location.LT][2] < rt_internal      # no rear armor: into the structure
 
 
 def test_game_aims_for_princess_only():

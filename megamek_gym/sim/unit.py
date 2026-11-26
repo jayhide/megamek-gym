@@ -672,6 +672,20 @@ class Unit:
     # from a location only when every slot in it is destroyed
     # (Entity.canTransferCriticalSlots; firing.critical_transfer_location).
     crit_locs_this_phase: set = field(default_factory=set)
+    # Gyro / leg actuator slots hit since the current phase's damage started:
+    # Java marks them "hit" and only "destroyed" when the phase is over
+    # (Entity.applyDamage, Entity.java:7402-7410). The base piloting roll
+    # counts destroyed slots for its +3 gyro / hip / actuator terms
+    # (getBadCriticalSlots), so these are left out of it until then.
+    gyro_hits_this_phase: int = 0
+    # Limbs blown off this phase (Entity.destroyLocation(loc, true): their
+    # slots are "missing" at once, which getBadCriticalSlots counts, while
+    # isLocationBad waits for the phase's end: a leg blown off this phase adds
+    # its missing hip's +2 to the base piloting roll, BipedMek.java:315-330;
+    # Java trace: fire-exchange duel, RL blown off in round 1, base 5 + 2)
+    blown_off_this_phase: set = field(default_factory=set)
+    hip_hit_this_phase: list = field(default_factory=lambda: [False, False])
+    leg_actuator_hits_this_phase: list = field(default_factory=lambda: [0, 0])
 
     # Arm actuator damage (index 0=RA, 1=LA)
     shoulder_destroyed: list = field(default_factory=lambda: [False, False])
@@ -752,6 +766,10 @@ class Unit:
         self.damage_this_phase = 0
         self.locs_lost_this_phase = set()
         self.crit_locs_this_phase = set()
+        self.gyro_hits_this_phase = 0
+        self.blown_off_this_phase = set()
+        self.hip_hit_this_phase = [False, False]
+        self.leg_actuator_hits_this_phase = [0, 0]
         self.pending_psrs = []
         self.shoulder_destroyed = [False, False]
         self.upper_arm_destroyed = [False, False]
@@ -903,25 +921,38 @@ class Unit:
         return self.loc_destroyed[loc] and loc not in self.locs_lost_this_phase
 
     def base_piloting_target(self) -> int:
-        """Java ``Entity.getBasePilotingRoll`` for a biped mek: piloting skill,
-        small cockpit, +3 once for a damaged gyro however many hits
-        (``Mek.addEntityBonuses``, Mek.java:3411-3437), and per leg +5 if it is
-        destroyed (``destroyed_leg_piloting_modifier``), else +2 for a hip hit
-        or +1 per other actuator hit (``BipedMek.addEntityBonuses``,
-        BipedMek.java:315-348: a destroyed leg's actuators and a hip-hit leg's
-        other actuators add nothing). ``AUTOMATIC_FAIL`` with both legs gone,
-        and with a destroyed gyro (two hits) on a mek that can fall, i.e. not
-        prone (``isGyroDestroyed() && canFall()``, Entity.java:7892-7906;
-        ``Mek.canFall``: ``!isProne()``) -- a prone mek with a destroyed gyro
-        rolls at skill + 3. Damage taken in the current phase counts here for
-        every term. In Java that holds for the destroyed-gyro automatic failure
-        (``Mek.isGyroDestroyed`` counts ``getHitCriticalSlots``, i.e. slots
-        ``isDamaged`` the moment they are hit; Mek.java:5824-5830,
-        Entity.java:5613-5615), but the +3 and the actuator terms count
-        ``getBadCriticalSlots`` (``isDestroyed``, set when the phase ends), so
-        Java's base roll sees those only from the next phase (BACKLOG
-        "Piloting-roll targets per trigger")."""
-        # Entity.java:7884-7891: a dead pilot fails, an unconscious one cannot roll
+        """Java ``Entity.getBasePilotingRoll(moved)`` for the sim's biped meks
+        (Entity.java:7874-8003), the one base every piloting roll of the sim
+        uses. In Java's order:
+
+        - a dead / doomed pilot (6+ hits): ``AUTOMATIC_FAIL``; an unconscious
+          one: ``IMPOSSIBLE`` (:7880-7891);
+        - a destroyed gyro on a mek that can fall (not prone): ``AUTOMATIC_FAIL``
+          (:7892-7906). ``Mek.isGyroDestroyed`` counts *hit* slots
+          (``getHitCriticalSlots``, Mek.java:5818-5830), so the second gyro hit
+          counts the moment it is taken;
+        - both legs destroyed (in earlier phases, ``destroyed_leg_piloting_modifier``):
+          ``AUTOMATIC_FAIL`` (:7909-7924); shut down: ``AUTOMATIC_FAIL`` (:7940-7951);
+        - else skill + ``addEntityBonuses``: +3 once for a gyro with a
+          *destroyed* slot (``getBadCriticalSlots``, standard gyro, Mek.java:
+          3411-3437), the small cockpit +1 (:3459-3469), and per leg
+          (BipedMek.java:315-348) +5 destroyed, else +2 for a destroyed hip
+          (and nothing for that leg's other actuators: TacOps leg damage is
+          off), else +1 per destroyed upper leg / lower leg / foot actuator.
+          A slot hit this phase is only "hit" until ``Entity.applyDamage``
+          ends the phase (:7402-7410), so it is not in these terms yet
+          (``gyro_hits_this_phase`` / ``hip_hit_this_phase`` /
+          ``leg_actuator_hits_this_phase``); the trigger it queued carries it.
+          A leg blown off this phase has its slots *missing* at once, which
+          counts: +2 for its hip (``blown_off_this_phase``), +5 from the next
+          phase on.
+          ``addConditionBonuses``: +2 after a sprint (:8013-8015); no weather
+          on the harness's boards. Quirks are off (``hasQuirk`` needs the
+          StratOps quirks option, default false, Entity.java:13838-13841), so
+          the Locust's cramped cockpit adds nothing. The terrain modifier of
+          the movement-phase rolls (``addPilotingModifierForTerrain``) is 0 on
+          every sim terrain (``movement.terrain_psr_modifier``)."""
+        # Entity.java:7880-7891: a dead pilot fails, an unconscious one cannot roll
         if self.crew_dead or self.crew_killed or self.pilot_hits >= 6:
             return AUTOMATIC_FAIL
         if self.unconscious:
@@ -934,15 +965,21 @@ class Unit:
         # A shut-down mek fails every piloting roll (Entity.java:7937-7947)
         if self.shutdown:
             return AUTOMATIC_FAIL
+        gyro_destroyed_slots = self.gyro_hits - self.gyro_hits_this_phase
         target = (self.template.piloting + self.template.cockpit_modifier
-                  + (3 if self.gyro_hits > 0 else 0) + legs)
+                  + (3 if gyro_destroyed_slots > 0 else 0) + legs)
         for i in range(2):
             if self.leg_bad(i):
                 continue
-            if self.hip_hits[i]:
+            if (Location.RL, Location.LL)[i] in self.blown_off_this_phase:
+                target += 2             # its hip slot "missing" (a missing slot is bad)
+                continue
+            if self.hip_hits[i] and not self.hip_hit_this_phase[i]:
                 target += 2
-            else:
-                target += self.leg_actuator_hits[i]
+                continue
+            target += self.leg_actuator_hits[i] - self.leg_actuator_hits_this_phase[i]
+        if self.movement_type == "sprint":
+            target += 2
         return target
 
     @property
@@ -1034,6 +1071,10 @@ class Unit:
         here (Java resets ``damageThisPhase`` only between phases)."""
         self.locs_lost_this_phase = set()
         self.crit_locs_this_phase = set()
+        self.gyro_hits_this_phase = 0
+        self.blown_off_this_phase = set()
+        self.hip_hit_this_phase = [False, False]
+        self.leg_actuator_hits_this_phase = [0, 0]
 
     def front_armor(self, loc: Location) -> int:
         return self.armor[loc][0]

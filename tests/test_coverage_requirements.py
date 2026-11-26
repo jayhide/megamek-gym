@@ -19,7 +19,21 @@ def test_requirements_cover_every_seeded_princess_fixture():
         "java_trace", "one_v_two_trace", "princess_dry_bin_trace",
         "princess_dry_bin_fights_trace", "aimed_shot_trace", "princess_legged_trace",
         "melee_prone_hill_trace", "melee_prone_flat_trace", "melee_standing_hill_trace",
-        "pilot_ko_rl_trace", "pilot_ko_princess_trace", "melee_trace", "roll_log_trace"}
+        "pilot_ko_rl_trace", "pilot_ko_princess_trace", "melee_trace", "roll_log_trace",
+        "aim_cover_water_trace"}
+
+
+def test_aim_cover_counts_aimable_cover_hits_on_the_immobile_unit():
+    def trace(weapon, table, immobile=True):
+        log = {"weapon_attacks": [{"seq": 1, "target_id": 1, "weapon_name": weapon}],
+               "hit_locations": [{"seq": 2, "entity_id": 1, "table": table}]}
+        return _trace(log, units=[{"id": 1, "owner": 0}],
+                      firing_report={"rl_entity": {"immobile": immobile}})
+    missing = ["a partial-cover hit on the immobile unit"]
+    assert coverage.aim_cover(trace("Medium Laser", "partial_cover")) == []
+    assert coverage.aim_cover(trace("SRM 6", "partial_cover")) == missing
+    assert coverage.aim_cover(trace("Medium Laser", "normal")) == missing
+    assert coverage.aim_cover(trace("Medium Laser", "partial_cover", immobile=False)) == missing
 
 
 def test_melee_game_names_what_is_missing():

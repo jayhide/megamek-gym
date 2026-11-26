@@ -817,7 +817,8 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     before the first ``resolve_volley`` — weapon fire is simultaneous.
 
     ``aim``: Java's Princess turns her plan into aimed shots when the target
-    is immobile (shut down or an unconscious pilot; Princess.java:1054-1137:
+    is immobile and has no partial cover from her (shut down or an
+    unconscious pilot; Princess.java:1054-1137:
     ``checkForEnhancedTargeting`` -> ``getAimedShotLocation`` ->
     ``setAttackAsAimedOrCalled``). Every shot that can aim
     (``can_aim_at_immobile``) and has a to-hit number of 12 or less (13 for a
@@ -901,7 +902,15 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
         attacker.consume_ammo(wi)
         volley.shots.append(DeclaredShot(wi, tn, d6(2, r)))
 
-    if aim and target.immobile and volley.shots:
+    # Princess.checkForEnhancedTargeting (Princess.java:1586-1640): only
+    # against an entity without partial cover (``cover != COVER_NONE &&
+    # !allowCoverEnhancedTargeting``, the default false, :1475-1477 / :1597;
+    # the cover is the plan's first shot's real to-hit, set whenever the
+    # to-hit has the partial-cover modifier: intervening terrain or depth-1
+    # water, ComputeTerrainMods.java:167-192 = ``volley.cover``), a mek
+    # shooter and a mek target (the default type lists), and an immobile target
+    # (no sim unit has a targeting computer; the called-shots option is off).
+    if aim and target.immobile and not volley.cover and volley.shots:
         weapons = attacker.template.weapons
         aimable = [w for w in (weapons[s.weapon_index] for s in volley.shots)
                    if can_aim_at_immobile(w)]
@@ -1260,6 +1269,7 @@ def _check_critical(target: Unit, loc: Location,
             # but what the hit itself still carries.
             target.armor[loc] = [0, 0, 0]
             target.loc_destroyed[loc] = True
+            target.blown_off_this_phase.add(loc)
             _destroy_location(target, loc)
             return
         num_crits = 3
@@ -1495,6 +1505,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 target.abandon()        # TWGameManager.java:20408-20413
         elif crit_idx == "gyro":
             target.gyro_hits += 1
+            target.gyro_hits_this_phase += 1
             if target.gyro_hits >= 2:
                 # Gyro destroyed: automatic fall
                 target.pending_psrs.append(("gyro destroyed", None))
@@ -1504,24 +1515,28 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "hip":
             leg_idx = 0 if loc == Location.RL else 1
             target.hip_hits[leg_idx] = True
+            target.hip_hit_this_phase[leg_idx] = True
             target.pending_psrs.append(("hip actuator hit", 2))
         elif crit_idx == "upper_leg":
             leg_idx = 0 if loc == Location.RL else 1
             target.upper_leg_destroyed[leg_idx] = True
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
+            target.leg_actuator_hits_this_phase[leg_idx] += 1
             target.pending_psrs.append(("leg actuator hit", 1))
         elif crit_idx == "lower_leg":
             leg_idx = 0 if loc == Location.RL else 1
             target.lower_leg_destroyed[leg_idx] = True
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
+            target.leg_actuator_hits_this_phase[leg_idx] += 1
             target.pending_psrs.append(("leg actuator hit", 1))
         elif crit_idx == "foot":
             leg_idx = 0 if loc == Location.RL else 1
             target.foot_destroyed[leg_idx] = True
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
+            target.leg_actuator_hits_this_phase[leg_idx] += 1
             target.pending_psrs.append(("leg actuator hit", 1))
         elif crit_idx == "shoulder":
             arm_idx = 0 if loc == Location.RA else 1

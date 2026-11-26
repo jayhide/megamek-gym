@@ -247,7 +247,9 @@ class TestFall:
         u.pending_psrs = [("hip actuator hit", 2), ("leg destroyed", None)]
         game.rng = ReplayRng([0, 3, 4, 6, 5, 2, 1])  # fall, CT, avoid 11 < 12, awake 3
         falls = game._resolve_pending_psrs(u)
+        assert game.rng.consumed == 7 and game.rng.remaining == 0   # no piloting dice
         assert len(falls) == 1 and falls[0]["psr_reason"] == "hip actuator hit"
+        assert "psr_roll" not in falls[0]
         assert falls[0]["pilot_avoid_target"] == 12 and falls[0]["pilot_hit"]
 
     def test_rolled_triggers_share_one_target(self):
@@ -273,8 +275,34 @@ class TestFall:
         u.pending_psrs = [("gyro destroyed", None), ("20 damage", 1)]
         game.rng = ReplayRng([0, 3, 4, 6, 5])     # avoid 11 >= 11
         falls = game._resolve_pending_psrs(u)
+        assert game.rng.consumed == 5 and game.rng.remaining == 0   # no piloting dice
+        assert len(falls) == 1 and "psr_roll" not in falls[0]
         assert falls[0]["pilot_avoid_target"] == u.template.piloting + 6
         assert not falls[0]["pilot_hit"] and u.pending_psrs == []
+
+    def test_prone_unit_with_pending_triggers_rolls_nothing(self):
+        """Java's resolvePilotingRolls skips a prone mek (it cannot fall): no
+        dice, the triggers dropped."""
+        game = _game()
+        u = game.rl_unit
+        u.prone = True
+        u.pending_psrs = [("kicked", 0), ("20 damage", 1), ("leg destroyed", None)]
+        game.rng = ReplayRng([])
+        assert game._resolve_pending_psrs(u) == []
+        assert game.rng.consumed == 0 and u.pending_psrs == []
+
+    def test_fall_without_a_roll_uses_the_base(self):
+        """A fall without a roll of its own (a bridge collapse) avoids at the
+        base roll, an automatic base at its pilot value."""
+        w = _unit(HBK)
+        assert crew.fall_avoid_target(w, None) == w.template.piloting
+        w.gyro_hits = 1                          # destroyed in an earlier phase: +3
+        assert crew.fall_avoid_target(w, None) == w.template.piloting + 3
+        w.loc_destroyed[Location.RL] = True      # +5, the hip of that leg nothing
+        w.hip_hits[0] = True
+        assert crew.fall_avoid_target(w, None) == w.template.piloting + 8
+        w.gyro_hits = 2                          # destroyed gyro, standing: skill + 6
+        assert crew.fall_avoid_target(w, None) == w.template.piloting + 6
 
     def test_knocked_out_in_a_failed_get_up_stays_down(self):
         game = _game()
@@ -288,6 +316,139 @@ class TestFall:
         info = game._execute_move(u, moves, stand, game.opp_unit.x and (8, 9))
         assert u.prone and u.unconscious and not info["stood_up"]
         assert u.standup_attempts == 1 and game.rng.remaining == 0
+
+
+class TestPilotingBase:
+    """Java's base piloting roll (Entity.getBasePilotingRoll + Mek /
+    BipedMek.addEntityBonuses) counts *destroyed* critical slots for the +3
+    gyro, +2 hip and +1 actuator terms; a slot hit in the current phase is only
+    "hit" until Entity.applyDamage ends the phase, so only its trigger counts
+    then. Probes of the 2026-11-26 review on a piloting-5 Hunchback, through
+    the live path (the critical applied in the phase, the phase's 20+ damage
+    trigger, then _resolve_pending_psrs on replayed dice)."""
+
+    def _resolve(self, game, u, dice):
+        game.rng = ReplayRng(dice)
+        falls = game._resolve_pending_psrs(u)
+        assert game.rng.remaining == 0
+        return falls
+
+    def _fail_then_avoid(self, game, u, target):
+        # piloting 2d6 one below the target -> fall; direction 0; 5 damage: one
+        # group, location 3 + 4 (CT); avoid 6 + 6 passes
+        lo = target - 1
+        a, b = min(6, lo - 1), lo - min(6, lo - 1)
+        falls = self._resolve(game, u, [a, b, 0, 3, 4, 6, 6])
+        assert len(falls) == 1
+        return falls[0]
+
+    def test_hip_hit_this_phase_counts_as_its_trigger_only(self):
+        game = _game(HBK)
+        u = game.rl_unit
+        u.start_damage_phase()
+        _apply_critical_choice(u, Location.RL, "system", "hip")
+        u.pending_psrs.append(("20 damage", 1))
+        assert u.base_piloting_target() == 5              # hip only hit, not destroyed
+        f = self._fail_then_avoid(game, u, 8)             # 5 + 2 + 1 (sim was 10)
+        assert (f["psr_target"], f["psr_roll"]) == (8, 7)
+        assert f["pilot_avoid_target"] == 8
+
+    def test_first_gyro_hit_this_phase(self):
+        game = _game(HBK)
+        u = game.rl_unit
+        u.start_damage_phase()
+        _apply_critical_choice(u, Location.CT, "system", "gyro")
+        u.pending_psrs.append(("20 damage", 1))
+        f = self._fail_then_avoid(game, u, 9)             # 5 + 3 + 1 (sim was 10)
+        assert f["psr_target"] == 9 and f["pilot_avoid_target"] == 9
+
+    def test_hip_hit_and_leg_destroyed_same_phase(self):
+        game = _game(HBK)
+        u = game.rl_unit
+        u.start_damage_phase()
+        _apply_critical_choice(u, Location.RL, "system", "hip")
+        u.armor[Location.RL] = [0, 0, 1]
+        apply_damage(u, Location.RL, 1, rng=ReplayRng([3, 4]))   # critical roll 7: none
+        assert u.loc_destroyed[Location.RL]
+        assert [d for d, _ in u.pending_psrs] == ["hip actuator hit", "leg destroyed"]
+        # automatic (no piloting dice): fall direction 0, CT, avoid 6 + 6 < 12 is false
+        falls = self._resolve(game, u, [0, 3, 4, 6, 6])
+        assert falls[0]["pilot_avoid_target"] == 12        # 5 + 2 + 5 (sim was 14)
+        assert "psr_roll" not in falls[0]
+
+    def test_earlier_phase_gyro_hit(self):
+        game = _game(HBK)
+        u = game.rl_unit
+        _apply_critical_choice(u, Location.CT, "system", "gyro")
+        u.pending_psrs = []
+        u.start_damage_phase()                            # the next phase: destroyed
+        assert u.base_piloting_target() == 8
+        u.pending_psrs.append(("20 damage", 1))
+        f = self._fail_then_avoid(game, u, 9)             # 5 + 3 + 1 (sim was 7)
+        assert f["psr_target"] == 9
+
+    def test_actuators_per_leg(self):
+        u = _unit(HBK)
+        for crit in ("upper_leg", "lower_leg", "foot"):
+            _apply_critical_choice(u, Location.LL, "system", crit)
+        assert u.base_piloting_target() == 5              # all hit this phase
+        u.start_damage_phase()
+        assert u.base_piloting_target() == 8              # +1 each, destroyed
+        _apply_critical_choice(u, Location.LL, "system", "hip")
+        assert u.base_piloting_target() == 8              # hip hit: not yet
+        u.start_damage_phase()
+        assert u.base_piloting_target() == 7              # hip +2, the rest of the leg nothing
+        _apply_critical_choice(u, Location.RL, "system", "foot")
+        u.start_damage_phase()
+        assert u.base_piloting_target() == 8
+
+    def test_second_gyro_hit_is_automatic_at_once(self):
+        """isGyroDestroyed counts hit slots: the second hit makes the base
+        automatic in the same phase (fall with skill + 6)."""
+        game = _game(HBK)
+        u = game.rl_unit
+        _apply_critical_choice(u, Location.CT, "system", "gyro")
+        u.start_damage_phase()
+        u.pending_psrs = []
+        _apply_critical_choice(u, Location.CT, "system", "gyro")
+        assert u.base_piloting_target() == AUTOMATIC_FAIL
+        falls = self._resolve(game, u, [0, 3, 4, 6, 6])
+        assert falls[0]["pilot_avoid_target"] == 11
+
+    def test_every_site_uses_the_same_base(self):
+        from megamek_gym.sim.game_psr import psr_base_target
+        from megamek_gym.sim.melee import _base_piloting_value
+        game = _game(HBK)
+        u = game.rl_unit
+        _apply_critical_choice(u, Location.CT, "system", "gyro")
+        _apply_critical_choice(u, Location.RL, "system", "lower_leg")
+        u.start_damage_phase()
+        assert (psr_base_target(u) == u.base_piloting_target() == game.piloting_target(u)
+                == _base_piloting_value(u) == crew.fall_avoid_target(u, None) == 9)
+
+    def test_leg_blown_off_this_phase_adds_its_hip(self):
+        """A critical roll of 12 on a leg blows it off: its slots are
+        "missing" at once (getBadCriticalSlots counts them), the location is
+        bad only from the next phase. Java trace psr_bare_trebuchet round 1:
+        base 5 + 2 (Right Leg Hip Actuator destroyed) with the automatic "leg
+        destroyed" trigger, avoid 12."""
+        game = _game()
+        u = game.rl_unit
+        u.start_damage_phase()
+        u.armor[Location.RL] = [0, 0, 10]      # no armor: 1 point into the structure
+        apply_damage(u, Location.RL, 1, rng=ReplayRng([6, 6]))   # critical roll 12: blown off
+        assert u.loc_destroyed[Location.RL] and Location.RL in u.blown_off_this_phase
+        assert u.base_piloting_target() == 5 + 2
+        falls = self._resolve(game, u, [0, 3, 4, 6, 6])            # automatic: no piloting dice
+        assert falls[0]["pilot_avoid_target"] == 5 + 2 + 5
+        u.start_damage_phase()
+        u.prone = False
+        assert u.base_piloting_target() == 5 + 5
+
+    def test_sprint_adds_two(self):
+        u = _unit(HBK)
+        u.movement_type = "sprint"
+        assert u.base_piloting_target() == 7
 
 
 class TestPilotingRolls:
@@ -350,6 +511,19 @@ class TestAmmoExplosion:
 
 
 class TestHeat:
+    def test_destroyed_opponent_rolls_nothing_in_the_heat_phase(self):
+        """1 v 2: a destroyed opponent at heat 19+ spends no dice (HeatResolver
+        skips a destroyed mek, HeatResolver.java:332-335)."""
+        game = Game(rl_unit_name=TBT, opponent_unit_names=[TBT, TBT],
+                    rl_start=(8, 8), opp_starts=((8, 10), (3, 3)))
+        game.reset(seed=RL_FIRST_SEED)
+        dead = game.opp_units[0]
+        dead.destroyed = True
+        dead.heat = 25
+        game.rng = ReplayRng([])
+        assert game._resolve_heat() == []
+        assert dead.heat == 25 and game.rng.consumed == 0
+
     def test_life_support_heat(self):
         for heat, hits in ((14, 0), (15, 1), (24, 1), (25, 2)):
             u = _unit()
@@ -580,3 +754,83 @@ class TestEnv:
             u.pilot_hits = 3
         b = env._flatten(game._build_observation())
         assert np.array_equal(a, b)
+
+
+class _LowRng:
+    """Every die its lowest face, every choice its first item."""
+    def __init__(self):
+        self.calls = 0
+
+    def randint(self, a, b):
+        self.calls += 1
+        return a
+
+    def choice(self, items):
+        self.calls += 1
+        return items[0]
+
+    def random(self):
+        self.calls += 1
+        return 0.0
+
+
+class TestGameEnd:
+    """Java checks victory only in the END phase (TWPhaseEndManager END ->
+    victory(); RLGameRunner ends the episode on the VICTORY phase): after a
+    kill in the firing phase the survivor still plays the physical, heat and
+    end phases, and the outcome is read from the units left after them."""
+
+    def _killed_in_firing(self, game):
+        def fire():
+            game.opp_unit.destroyed = True
+            return {}, [{}]
+        game._resolve_firing = fire
+
+    def test_hot_killer_can_still_blow_up_a_draw(self):
+        game = _game()
+        u = game.rl_unit
+        u.heat = 40                                   # 19+: the ammo roll after the kill
+        self._killed_in_firing(game)
+        game.rng = _LowRng()
+        obs = game.step(0)
+        assert game.terminated and obs["game_outcome"] == "DRAW"
+        assert u.destroyed and game.rng.calls > 0
+        entry = game.round_log[-1]
+        assert set(entry["phase_snapshots"]) >= {"post_firing", "post_physical", "post_heat"}
+        assert any(e.get("type") == "ammo_explosion" for e in entry["heat_events"])
+
+    def test_cool_killer_wins_after_the_heat_phase(self):
+        game = _game()
+        game.rl_unit.heat = 0
+        self._killed_in_firing(game)
+        game.rng = _LowRng()
+        obs = game.step(0)
+        assert game.terminated and obs["game_outcome"] == "WIN"
+        assert "post_heat" in game.round_log[-1]["phase_snapshots"]
+
+
+class TestWaterEntryRoll:
+    """The mid-move water-entry roll is Java's ``Entity.checkWaterMove``: the
+    base roll + -1 for depth 1 (0 depth 2, +1 deeper), Entity.java:8623-8633;
+    the sim rolled it at the base alone (BACKLOG "Piloting-roll targets per
+    trigger" item 2)."""
+
+    def test_depth_one_is_minus_one(self):
+        from megamek_gym.sim.movement import enumerate_moves
+        from tools.analysis.princess_start_hexes import load_board
+        board, _, _ = load_board("Map Set 6/16x17 BattleForce 2")
+        game = Game(rl_unit_name=HBK, opponent_unit_names=HBK, rl_start=(5, 11),
+                    opp_starts=((12, 2),), board=board)
+        game.reset(seed=RL_FIRST_SEED)
+        u = game.rl_unit
+        u.x, u.y = 5, 11
+        moves = enumerate_moves(u, game.board, game.opp_unit)
+        wet = [m for m in moves if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1
+               and len(m.get("path", ())) == 1 and not m.get("is_jump")]
+        assert wet, "no one-hex walk into depth-1 water from (5, 11)"
+        game.rng = ReplayRng([1, 3])                     # 4 >= 5 - 1: passes
+        assert game._resolve_movement_psrs(u, wet[0], None) is None
+        assert game.rng.remaining == 0
+        game.rng = ReplayRng([1, 2, 0, 3, 4, 6, 6])      # 3 < 4: falls (CT, avoid 12)
+        info = game._resolve_movement_psrs(u, wet[0], None)
+        assert info["psr_target"] == 4 and info["pilot_avoid_target"] == 4

@@ -647,3 +647,121 @@ def validate_physical_attacks_trace(steps) -> Phase2ValidationResult:
                         f"{pa['attacker_id']} this step"
                     )
     return result
+
+
+@dataclass
+class AimDecisionResult:
+    """Per weapon hit: did Java aim (bridge ``hit_locations.aimed_location``)
+    and at what, against the sim's decision for the same shot."""
+    hits: int = 0
+    counts: dict = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+
+
+def validate_aim_decisions(steps, board) -> AimDecisionResult:
+    """Both directions of Princess's aimed-shot decision, per weapon hit.
+
+    Java: every 2d6 hit-location record carries ``aimed_location`` ("" when
+    the attack was not aimed) and ``aim_roll`` (the aimed-shot branch's first
+    2d6, ``Mek.innerRollHitLocationImpl``; megamek pilot-bridge logging). The
+    attack a record locates is the last ``weapon_attacks`` record before it
+    (roll-log ``seq``) at that target.
+
+    Sim, on the firing phase's state (``firing_report``): the RL unit never
+    aims (PrincessFireProxy). Princess aims a shot iff the target is immobile,
+    it has no partial cover from her (``firing.target_has_partial_cover`` on
+    the firing-report positions; Princess.checkForEnhancedTargeting), the
+    weapon can aim (``can_aim_at_immobile``) and its to-hit number is at most
+    12 (+1 for a shot that can destroy the location), at
+    ``firing.aimed_shot_location``. Also checked: the record's table is
+    ``partial_cover`` iff the sim gives the target cover (Java sets the
+    partial-cover table whenever the to-hit has cover, ComputeTerrainMods.java
+    :182-195), and an aimed record's location is the aimed one exactly when
+    the aim roll was 6-8.
+    """
+    from megamek_gym.sim.firing import (
+        _TORSOS, can_aim_at_immobile, target_has_partial_cover, weapon_damage_at_range,
+    )
+    from megamek_gym.sim.los import LosTable
+    from megamek_gym.sim.unit import Location
+    from tests.sim_validation.fire_plan import unit_name
+    from tests.sim_validation.reconstruct import reconstruct_unit, set_firing_state
+
+    res = AimDecisionResult()
+    los = LosTable(board)
+
+    def bump(k):
+        res.counts[k] = res.counts.get(k, 0) + 1
+
+    for step_idx, obs, log in _iter_roll_log_steps(steps):
+        attacks = sorted(log.get("weapon_attacks", []), key=lambda a: a["seq"])
+        units = {u["id"]: u for u in (obs.get("units") or obs.get("final_units") or [])}
+        rl_id = obs.get("active_entity_id")
+        for hl in log.get("hit_locations", []):
+            if hl["table"] not in ("normal", "partial_cover"):
+                continue
+            # the event this location belongs to: the latest weapon attack at
+            # the target, physical attack at it, or fall of it before the record
+            events = ([(a["seq"], "weapon", a) for a in attacks if a["target_id"] == hl["entity_id"]]
+                      + [(p["seq"], "physical", p) for p in log.get("physical_attacks", [])
+                         if p["target_id"] == hl["entity_id"]]
+                      + [(p["seq"], "fall", p) for p in log.get("psrs", [])
+                         if p["entity_id"] == hl["entity_id"] and not p["passed"]])
+            prior = sorted((e for e in events if e[0] < hl["seq"]), key=lambda e: e[0])
+            if not prior or prior[-1][1] != "weapon":
+                continue                    # a fall's or a physical attack's location roll
+            a = prior[-1][2]
+            where = f"step {step_idx} round {obs.get('round')} hit {hl}"
+            if "aimed_location" not in hl:
+                res.errors.append(f"{where}: no aimed_location (megamek pilot-bridge logging)")
+                continue
+            res.hits += 1
+            java_aim = hl["aimed_location"] or None
+            if java_aim is not None:
+                in_band = 5 < hl["aim_roll"] < 9
+                if in_band != (hl["location"] == java_aim and hl["roll"] == -1):
+                    res.errors.append(f"{where}: aim roll {hl['aim_roll']} vs location")
+            att_state = _firing_state(obs, a["attacker_id"])
+            tgt_state = _firing_state(obs, hl["entity_id"])
+            if att_state is None or tgt_state is None or a["attacker_id"] not in units \
+                    or hl["entity_id"] not in units:
+                res.errors.append(f"{where}: no firing-report state to decide from")
+                continue
+            att = reconstruct_unit(units[a["attacker_id"]], unit_name(units[a["attacker_id"]]))
+            set_firing_state(att, att_state)
+            tgt = reconstruct_unit(units[hl["entity_id"]], unit_name(units[hl["entity_id"]]))
+            set_firing_state(tgt, tgt_state)
+            cover = target_has_partial_cover(att, tgt, board, los)
+            if cover != (hl["table"] == "partial_cover"):
+                res.errors.append(f"{where}: sim cover {cover}, Java table {hl['table']} "
+                                  f"(attack {a}; attacker {att_state}; target {tgt_state})")
+            w = next((w for w in att.template.weapons if w.name == a["weapon_name"]), None)
+            want = None
+            if a["attacker_id"] == rl_id:
+                bump("rl_hit")
+            elif w is None:
+                res.errors.append(f"{where}: weapon {a['weapon_name']} not in the template")
+                continue
+            elif tgt_state.get("immobile") and can_aim_at_immobile(w):
+                if cover:
+                    bump("immobile_cover")
+                else:
+                    loc = _sim_aimed_location(obs, hl, tgt_state)
+                    if loc is not None:
+                        L = Location[loc]
+                        rear = hl["side"] == "rear" and L in _TORSOS
+                        threshold = (tgt_state["armor_rear" if rear else "armor_front"][L]
+                                     + tgt_state["internal"][L])
+                        dist = board.hex_distance(att.x, att.y, tgt.x, tgt.y)
+                        offset = 1 if weapon_damage_at_range(w, dist) >= threshold else 0
+                        if a["to_hit_tn"] <= 12 + offset:
+                            want = loc
+                    bump("immobile_open")
+            elif tgt_state.get("immobile"):
+                bump("immobile_missile")
+            if java_aim is not None:
+                bump("java_aimed")
+            if java_aim != want:
+                res.errors.append(f"{where}: Java aimed at {java_aim}, the sim's Princess at {want} "
+                                  f"(attack {a}, cover {cover}, immobile {tgt_state.get('immobile')})")
+    return res
