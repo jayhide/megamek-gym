@@ -353,7 +353,7 @@ class TestCookOffOrderAndBin:
         unit.heat = 28
         # shutdown roll first: 3 < TN 10 -> shut down; then ammo: 4 < 8 -> explodes
         effects = check_overheat(unit, ReplayRng([1, 2, 2, 2, 6, 6, 6, 6]))
-        assert effects == {"shutdown": True, "ammo_explosion": True}
+        assert effects == {"shutdown": True, "ammo_explosion": True, "ammo_roll": (8, 4)}
         assert unit.shutdown and not unit.destroyed and unit.loc_destroyed[Location.LT]
 
     def test_shutdown_is_automatic_at_30(self):
@@ -361,8 +361,12 @@ class TestCookOffOrderAndBin:
         unit = TestAmmoExplosionWithCase()._preta()
         unit.heat = 33
         unit.ammo_remaining = [0]
-        effects = check_overheat(unit, ReplayRng([]))          # no roll at all
-        assert effects == {"shutdown": True, "ammo_explosion": False}
+        # no shutdown roll; the ammo roll is made with the bin dry
+        # (HeatResolver.java:819-859), and nothing can explode
+        rng = ReplayRng([1, 1])
+        effects = check_overheat(unit, rng)
+        assert effects == {"shutdown": True, "ammo_explosion": False, "ammo_roll": (8, 2)}
+        assert rng.remaining == 0
 
     def test_equal_racks_tie_to_the_fuller_bin_and_hit_slots_are_skipped(self):
         from megamek_gym.sim.heat import check_overheat

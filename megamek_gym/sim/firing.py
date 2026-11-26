@@ -681,10 +681,80 @@ def select_weapons_under_heat(attacker: Unit, target: Unit,
 
 
 class DeclaredShot(NamedTuple):
-    """One declared weapon attack: to-hit number and roll fixed at declaration."""
+    """One declared weapon attack: to-hit number and roll fixed at declaration;
+    ``aimed_loc`` the location of an aimed shot (``aimed_shot_location``)."""
     weapon_index: int
     tn: int
     roll: int
+    aimed_loc: Location | None = None
+
+
+#: Princess.BIG_GUN_MIN_DAMAGE / BIG_GUN_TYPICAL_RANGE (Princess.java:160-165)
+_BIG_GUN_MIN_DAMAGE = 10
+_BIG_GUN_TYPICAL_RANGE = 5
+_TORSOS = (Location.RT, Location.LT, Location.CT)
+
+
+def can_aim_at_immobile(weapon: WeaponData) -> bool:
+    """Java ``Compute.allowAimedShotWith(weapon, AimingMode.IMMOBILE)``
+    (Compute.java:7113-7163) for the sim's weapons: one shot per attack and no
+    missile ammunition (SRM / LRM / AMS cannot aim); lasers, PPCs, autocannons
+    with standard ammunition and machine guns can."""
+    return not weapon.is_cluster
+
+
+def aimed_shot_location(target: Unit, weapons: list[WeaponData], rear: bool) -> Location | None:
+    """The location Java's Princess aims at on an immobile mek
+    (``Princess.calculateAimedShotLocation``, Princess.java:1748-1860, with
+    ``includeHead`` false: a mek shooter never aims at the head). *weapons* are
+    the plan's shots that can aim (``can_aim_at_immobile``); None if there are
+    none (``getAimedShotLocation``, Princess.java:1652-1690).
+
+    Candidates in order: an arm that mounts a working "big gun" (10+ damage at
+    range 5), the right torso (the left if the right is gone), the left torso,
+    the center torso, the right leg (the left if the right is gone), the left
+    leg; the pick is the first with the least armor (rear armor on a torso for
+    a shot from behind), or with less armor + structure than the pick so far,
+    and a torso with no armor left ends the search. Against an immobile target
+    Java skips the "will the weapons be effective" check (:1834), so a location
+    is always chosen while one has structure."""
+    if not weapons:
+        return None
+    ranked: list[Location] = []
+    for wi, w in enumerate(target.template.weapons):
+        if (target.weapon_destroyed[wi] or target.loc_destroyed[w.location]
+                or weapon_damage_at_range(w, _BIG_GUN_TYPICAL_RANGE) < _BIG_GUN_MIN_DAMAGE):
+            continue
+        for arm in (Location.RA, Location.LA):
+            if w.location == arm and arm not in ranked and target.armor[arm][2] > 0:
+                ranked.append(arm)
+
+    def internal(loc):
+        return target.armor[loc][2]
+
+    if internal(Location.RT) > 0:
+        ranked.append(Location.RT)
+    elif internal(Location.LT) > 0:
+        ranked.append(Location.LT)
+    if Location.LT not in ranked and internal(Location.LT) > 0:
+        ranked.append(Location.LT)
+    ranked.append(Location.CT)
+    if internal(Location.RL) > 0:
+        ranked.append(Location.RL)
+    elif internal(Location.LL) > 0:
+        ranked.append(Location.LL)
+    if Location.LL not in ranked and internal(Location.LL) > 0:
+        ranked.append(Location.LL)
+
+    aim, lowest, destruction = None, 2 ** 31 - 1, 0
+    for loc in ranked:
+        armor = max(target.armor[loc][1 if (rear and loc in _TORSOS) else 0], 0)
+        if internal(loc) > 0 and (lowest > armor or destruction > armor + internal(loc)):
+            aim, lowest = loc, armor
+            destruction = lowest + internal(loc)
+        if lowest == 0 and aim in _TORSOS:
+            break
+    return aim
 
 
 class Volley:
@@ -735,7 +805,8 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
                  rng: random.Random | None = None,
                  weapon_indices: list[int] | None = None,
                  twist: int | None = None,
-                 flip_arms: bool = False) -> Volley:
+                 flip_arms: bool = False,
+                 aim: bool = False) -> Volley:
     """Declare ``attacker``'s weapon fire at ``target``: nothing is damaged.
 
     For ``weapon_indices`` in the given order (default: every weapon that can
@@ -744,6 +815,19 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     weapons in arc is chosen here): the to-hit number on the current state, the
     to-hit roll, the ammunition spent and the heat. Call it for every unit
     before the first ``resolve_volley`` — weapon fire is simultaneous.
+
+    ``aim``: Java's Princess turns her plan into aimed shots when the target
+    is immobile (shut down or an unconscious pilot; Princess.java:1054-1137:
+    ``checkForEnhancedTargeting`` -> ``getAimedShotLocation`` ->
+    ``setAttackAsAimedOrCalled``). Every shot that can aim
+    (``can_aim_at_immobile``) and has a to-hit number of 12 or less (13 for a
+    shot that can destroy the location; ``SHUTDOWN_MAX_TARGET_NUMBER``) aims at
+    ``aimed_shot_location``, chosen on the target's state at declaration; the
+    to-hit number is unchanged (aiming at an immobile mek's body: the -4 only,
+    Compute.getImmobileMod, Compute.java:1288-1306). The RL unit's fire goes
+    through Princess's fire control without this step
+    (``PrincessFireProxy.computeFiringActions`` returns the plan's actions as
+    they are, PrincessFireProxy.java:107-133), so it never aims.
     """
     r = rng or random
     dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
@@ -816,6 +900,23 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
         volley.heat += w.heat
         attacker.consume_ammo(wi)
         volley.shots.append(DeclaredShot(wi, tn, d6(2, r)))
+
+    if aim and target.immobile and volley.shots:
+        weapons = attacker.template.weapons
+        aimable = [w for w in (weapons[s.weapon_index] for s in volley.shots)
+                   if can_aim_at_immobile(w)]
+        loc = aimed_shot_location(target, aimable, volley.side == "rear")
+        if loc is not None:
+            # Princess.java:1099-1100: armor (rear from behind) + structure of it
+            threshold = (target.armor[loc][1 if (volley.side == "rear" and loc in _TORSOS) else 0]
+                         + target.armor[loc][2])
+            for k, shot in enumerate(volley.shots):
+                w = weapons[shot.weapon_index]
+                if not can_aim_at_immobile(w):
+                    continue
+                offset = 1 if weapon_damage_at_range(w, dist) >= threshold else 0
+                if shot.tn <= 12 + offset:
+                    volley.shots[k] = shot._replace(aimed_loc=loc)
 
     return volley
 
@@ -950,7 +1051,15 @@ def resolve_volley(volley: Volley, board: Board,
             # Direct fire weapon — use range-dependent damage
             actual_damage = weapon_damage_at_range(w, volley.dist)
 
-            loc, is_tac = roll_hit_location(volley.side, r)
+            loc = None
+            if shot.aimed_loc is not None:
+                # Mek.innerRollHitLocationImpl (Mek.java:1995-2005): 2d6 first,
+                # 6-8 hits the aimed location (rear armor from behind, no
+                # through-armor critical); otherwise the normal location roll
+                if 5 < d6(2, r) < 9:
+                    loc, is_tac = shot.aimed_loc, False
+            if loc is None:
+                loc, is_tac = roll_hit_location(volley.side, r)
             if volley.cover and loc in _LEGS:
                 # Java WeaponHandler.handleEntityDamage: with horizontal partial
                 # cover a hit located on a leg strikes the cover

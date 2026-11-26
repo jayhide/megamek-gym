@@ -46,6 +46,12 @@ def _tie_seed(rng) -> int:
 class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
     """Manages a 1vN mech game (1 RL unit vs N opponents)."""
 
+    #: The opponents fire as Java's Princess does, aimed shots at an immobile
+    #: target included (``declare_fire(aim=True)``). A replay of a Java dual-bot
+    #: game sets it False: there both sides are RL clients firing through
+    #: ``PrincessFireProxy``, which never aims.
+    opponent_aims = True
+
     def __init__(
         self,
         rl_unit_name: str = "Trebuchet TBT-5S",

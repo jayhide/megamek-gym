@@ -275,11 +275,11 @@ class CombatPhaseMixin:
         opp_plans = [None if opp.destroyed else self._fire_plan(opp, self.rl_unit)
                      for opp in self.opp_units]
 
-        def declare(attacker, target, plan):
+        def declare(attacker, target, plan, aim=False):
             return declare_fire(
                 attacker, target, self.board, self.los_table, self.rng,
                 weapon_indices=list(plan.weapons), twist=plan.twist,
-                flip_arms=plan.flip_arms)
+                flip_arms=plan.flip_arms, aim=aim)
 
         # Attacks are declared, and later resolved, in the order of the firing
         # phase's turns: the side that lost initiative first (Java resolves the
@@ -293,7 +293,10 @@ class CombatPhaseMixin:
             else:
                 for i, (opp, plan) in enumerate(zip(self.opp_units, opp_plans)):
                     if plan is not None and not self.rl_unit.destroyed:
-                        opp_volleys[i] = declare(opp, self.rl_unit, plan)
+                        # Princess aims at an immobile RL unit; the RL unit's
+                        # fire (PrincessFireProxy) never aims (declare_fire)
+                        opp_volleys[i] = declare(opp, self.rl_unit, plan,
+                                                 aim=self.opponent_aims)
         live_opp = [v for v in opp_volleys if v is not None]
         rl_part = [rl_volley] if rl_volley is not None else []
         ordered = rl_part + live_opp if self.rl_moves_first else live_opp + rl_part

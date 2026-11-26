@@ -241,7 +241,48 @@ def _aimed_shot_errors(obs: dict, hl: dict) -> list[str]:
                       "immobile at the firing phase: a hit-location roll was lost")
     if location in _AIMABLE_LOCATIONS and state["internal"][LOC_NAMES.index(location)] <= 0:
         errors.append(f"aimed shot at {location}, destroyed before the phase")
+    sim_loc = _sim_aimed_location(obs, hl, state)
+    if sim_loc is not None and sim_loc != location:
+        errors.append(f"aimed shot at {location}, the sim's Princess aims at {sim_loc} "
+                      "(firing.aimed_shot_location on the phase-start armor)")
     return errors
+
+
+def _sim_aimed_location(obs: dict, hl: dict, state: dict) -> str | None:
+    """The location the sim's Princess aims at on this target
+    (``firing.aimed_shot_location``), on the target's armor and structure at
+    the firing phase (``firing_report`` ``armor_front`` / ``armor_rear`` /
+    ``internal``) and its weapons, for the aimable weapons the attacker fired
+    at it (the roll log's ``weapon_attacks``); None when that cannot be built
+    (no armor in the report, no attack record)."""
+    from megamek_gym.sim.firing import aimed_shot_location, can_aim_at_immobile
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit
+    if "armor_front" not in state:
+        return None
+    eid = hl["entity_id"]
+    units = {u["id"]: u for u in (obs.get("units") or obs.get("final_units") or [])}
+    target = units.get(eid)
+    attacks = [a for a in (obs.get("roll_log") or {}).get("weapon_attacks", [])
+               if a["target_id"] == eid]
+    if target is None or not attacks:
+        return None
+    tmpl = UNIT_TEMPLATES.get(f"{target.get('chassis', '')} {target.get('model', '')}".strip())
+    shooter = units.get(attacks[0]["attacker_id"])
+    stmpl = shooter and UNIT_TEMPLATES.get(f"{shooter.get('chassis', '')} {shooter.get('model', '')}".strip())
+    if tmpl is None or stmpl is None:
+        return None
+    unit = Unit(tmpl, entity_id=eid, owner=target["owner"])
+    for i, w in enumerate(target.get("weapons", [])):
+        if i < len(unit.weapon_destroyed):
+            unit.weapon_destroyed[i] = bool(w.get("destroyed"))
+    for loc in Location:
+        unit.armor[loc] = [state["armor_front"][loc], state["armor_rear"][loc], state["internal"][loc]]
+        unit.loc_destroyed[loc] = state["internal"][loc] <= 0
+    by_name = {w.name: w for w in stmpl.weapons}
+    aimable = [by_name[a["weapon_name"]] for a in attacks
+               if a["weapon_name"] in by_name and can_aim_at_immobile(by_name[a["weapon_name"]])]
+    loc = aimed_shot_location(unit, aimable, hl["side"] == "rear")
+    return loc.name if loc is not None else None
 
 
 def validate_hit_locations_trace(steps) -> Phase2ValidationResult:

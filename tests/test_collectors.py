@@ -24,6 +24,7 @@ def _fixture_ports(base: int) -> dict[str, int]:
     tasks = conftest._build_trace_tasks("../megamek", base, 10, False, -1)
     out = {}
     for name, task in tasks.items():
+        task = getattr(task, "collect_seeded", task)    # a coverage-floored fixture's game
         if isinstance(task, functools.partial):
             port = task.keywords.get("port")
             if port is None:

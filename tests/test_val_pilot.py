@@ -20,8 +20,8 @@ fail with that message (never skip).
   hit without a roll, and it rolls to wake up in the end phase.
 - ``TestUnconsciousPrincess`` (``pilot_ko_princess_trace``): the real
   Princess's unit unconscious: she does not move, fire or kick while out, the
-  RL unit's weapon to-hit numbers at her are the sim's (-4), and her wake-up
-  roll's target is the sim's.
+  RL unit's weapon to-hit numbers at her are the sim's (-4), it never aims
+  (PrincessFireProxy), and her wake-up roll's target is the sim's.
 """
 
 import pytest
@@ -276,10 +276,9 @@ class TestUnconsciousRlUnit:
                 board = _board()
             log = o.get("roll_log") or {}
             # Princess's weapons at the immobile unit: the sim's to-hit number
-            # (-4 immobile) and a hit location from the table. Java's Princess
-            # aims at an immobile target (Princess.java:1072-1105, 1623-1626:
-            # hit location roll -1); the sim's does not (sim-status "Fire
-            # control"), so this is where that gap shows.
+            # (-4 immobile; aiming at the body adds nothing) and, for an aimed
+            # shot that hit its location (roll -1, Princess.java:1054-1137),
+            # the location the sim's Princess aims at (firing.aimed_shot_location).
             los = LosTable(board) if board is not None else None
             for a in log.get("weapon_attacks", []):
                 if a["attacker_id"] != en_id or a["target_id"] != rl_id:
@@ -288,8 +287,10 @@ class TestUnconsciousRlUnit:
                 sim_tn = compute_to_hit(en, me, w, board, los)
                 if a["to_hit_tn"] != sim_tn:
                     shot_diffs.append((o.get("round"), a, "sim", sim_tn))
-            aimed += [x for x in log.get("hit_locations", [])
-                      if x["entity_id"] == rl_id and x["roll"] == -1]
+            from tests.sim_validation.test_roll_log import _aimed_shot_errors
+            for x in log.get("hit_locations", []):
+                if x["entity_id"] == rl_id and x["roll"] == -1:
+                    aimed.append((o.get("round"), x, _aimed_shot_errors(o, x)))
             for a in log.get("physical_attacks", []):
                 if a["attacker_id"] == en_id and a["attack_type"] in _KICK_LEG:
                     # a fall earlier in the round (weapon damage) leaves it prone
@@ -310,9 +311,9 @@ class TestUnconsciousRlUnit:
                 if r["kind"] == "wake_up" and r["roll"] >= 0:   # -1: KO this round, no roll
                     wakes += 1
         assert ko_rounds >= 1 and kicks >= 1 and wakes >= 1
-        # last: Princess's weapon fire at the immobile unit (aimed shots, not in the sim)
         assert not shot_diffs, shot_diffs
-        assert not aimed, ("Java's Princess aimed at the immobile unit", aimed)
+        assert not [a for a in aimed if a[2]], aimed
+        print(f"aimed shots that hit their location: {len(aimed)}")
 
 
 @pytest.mark.validation
@@ -350,6 +351,10 @@ class TestUnconsciousPrincess:
                 w = next(w for w in me.template.weapons if w.name == a["weapon_name"])
                 assert a["to_hit_tn"] == compute_to_hit(me, en, w, board, los), a
                 shots += 1
+            # The RL unit fires through PrincessFireProxy, which skips the aiming
+            # step (PrincessFireProxy.java:107-133): never an aimed shot (roll -1)
+            assert not [x for x in log.get("hit_locations", [])
+                        if x["entity_id"] == opp_id and x["roll"] == -1], log.get("hit_locations")
             for r in crew_rolls_of([o], opp_id):
                 if r["kind"] == "wake_up":
                     assert r["target"] == crew.consciousness_number(r["hit"]), r

@@ -767,6 +767,7 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
                     board=board)
         game.rl_unit, game.opp_units = units[0], [units[1]]
         game.rl_moves_first = first_owner == 0
+        game.opponent_aims = False      # dual-bot: both fire through PrincessFireProxy
         dice = _Dice(res.errors, where)
         game.rng = dice
         game._resolve_pending_psrs = lambda unit: []       # falls: not weapon fire

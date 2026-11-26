@@ -411,6 +411,9 @@ def play_sim_game(cell: dict, seed: int) -> dict:
             return policy_move(_unit_view(o), _unit_view(rl), moves, opp_st)
         game._select_opponent_move = _opp_select
         game._resolve_physical = lambda opp_firing_results: []
+        # Java's dual arm: both sides are RL clients firing through
+        # PrincessFireProxy, which never aims (Game.opponent_aims)
+        game.opponent_aims = False
 
     log = GameLog()
     rolls = Counter()

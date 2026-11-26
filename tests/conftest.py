@@ -153,7 +153,10 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         from tests.sim_validation.coverage import collect_until_covered
         start = rng_seed if (rng_seed >= 0 and use_cli_seed) else first_seed
         seeds = range(start, start + COVERAGE_TRIES)
-        return lambda: collect_until_covered(name, collect_seeded, seeds)
+        def run():
+            return collect_until_covered(name, collect_seeded, seeds)
+        run.collect_seeded = collect_seeded     # the game itself (test_collectors reads its port)
+        return run
 
     # --- Board loading for inline move validation ---
     from pathlib import Path
