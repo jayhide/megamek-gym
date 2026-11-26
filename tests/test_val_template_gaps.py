@@ -223,7 +223,11 @@ class TestHeatAmmoRollWithoutBins:
         hbk_id = _java_unit(obs[0], 0)["id"]
         records = [h for o in obs for h in (o.get("roll_log") or {}).get("heat_checks", [])
                    if h["entity_id"] == hbk_id]
-        for o in obs:
+        # Dual-bot injection lands on owner 0's own movement turn: observations
+        # before it (owner 1 moving first) still show the full bins.
+        first = next(i for i, o in enumerate(obs) if _java_unit(o, 0)["heat"] >= 40)
+        assert not any((o.get("roll_log") or {}).get("heat_checks") for o in obs[:first + 1])
+        for o in obs[first:]:
             assert all(a["shots_remaining"] == 0 for a in _java_unit(o, 0)["ammo"])
         shut = False
         replayed = 0
