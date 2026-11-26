@@ -216,3 +216,35 @@ tools) — loads with the switch **off**, so an old checkpoint is evaluated on t
 configs written from now on carry the key, and hand-written YAMLs get the default (on). On a changed
 cell, `eval.py` seeds only episode 1, and the deployment draws share one stream, so every later
 episode's starts differ from an off-zone eval, the RL unit's hex included (not restructured).
+
+## Addendum (2026-11-26): re-measured on the final pre-retrain sim, with more tie streams
+
+The review of the last measurement found 18–22 games per hex (one tie stream per stationary
+hex) with several hexes near the 0.5 cut, and the result depending on the tie-break's random key.
+Re-measured on sim `2222747` (clean worktree; the sim is unchanged since `8d6ba97`: melee-choice
+merged with its review fixes, the AMS range fix), `princess_start_hexes.py measure -k 100`, 40
+rounds. Downtown: `--reps 10` (10 tie streams per stationary hex, 180–220 games per hex), the
+Locust, Preta and UrbanMech cells extended to 20 (`--rep0 10`, `merge`; 360–440 per hex). Woodland,
+Desert Mountain 2, BattleForce 2 (all six units) and Grasslands (Hunchback, Trebuchet, UrbanMech,
+Preta) at one stream, as before; Jenner / Locust Grasslands not run (slow; no cut is possible
+outside Downtown, which has the only Java parking hexes; the file now has no entry for them,
+which is the same zone as an empty list). `build --write --commit 2222747`.
+
+**The cut lists are unchanged**: Downtown south — Hunchback (9,15) (10,15) (11,16) (12,15) (12,16)
+(13,16); Trebuchet the same six; Preta (11,16) (12,16) (13,16); Jenner and Locust (11,16) (13,16);
+UrbanMech none; nothing on any other board or strip. `tests/test_passive_starts.py` passes
+unchanged.
+
+**Sample size against the rule.** Share ≥ ½ (rule 1): no hex whose cut depends on it is within
+2 SE of 0.5 at the final sample. The closest is the Locust's (13,16) at 0.556 ± 0.052 (2 SE,
+n = 360); at 10 streams it was 0.56 ± 0.07, inside — the reason the Locust cell got 20. The Preta's
+west (1,1) sits at 0.52 ± 0.05 but cannot be cut (none of its no-contact games ends in a Java
+parking hex). **The margin rule (2) cannot be made unmarginal by sampling** in two cells, whose gap
+sits on the 0.3 line itself:
+- Preta south: lowest cut (12,16) 0.667 vs highest kept (10,15) 0.358, gap 0.31 ± 0.07 → cut;
+- UrbanMech south: the cul-de-sac six at 0.66–1.0 vs (15,16) 0.367, gap 0.29 ± 0.07 → nothing
+  cut (at 10 streams the gap was 0.31 and the six would have been cut; at 20 it is 0.29).
+
+Also on the line but not affecting any cut: Preta north (gap 0.27 ± 0.07), without Java parking. So the Preta's three and the UrbanMech's none are
+decisions of the 0.3 constant, not of the data; the rule is kept as stated. Every other cut group
+clears the margin by ≥ 0.18 (Hunchback 0.48, Trebuchet 0.51, Jenner 0.72, Locust 0.55).
