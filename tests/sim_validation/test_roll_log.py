@@ -226,6 +226,14 @@ def validate_hit_locations_trace(steps) -> Phase2ValidationResult:
             if rear and side != "rear":
                 result.errors.append(f"{where}: rear hit from side {side!r}")
 
+            if table in ("normal", "partial_cover") and roll == -1:
+                # An aimed shot: the location is chosen, not rolled (RollLog's
+                # sentinel; Princess aims at an immobile target, Princess.java
+                # :1086 — a shut-down unit or an unconscious pilot, which games
+                # reach since 2026-11-25, when the Java env stopped ending them
+                # on a leg loss). Nothing to compare with a table.
+                result.seen.add("aimed")
+                continue
             if table in ("normal", "partial_cover"):
                 if not (2 <= roll <= 12):
                     result.errors.append(f"{where}: roll {roll} outside 2d6 range")

@@ -164,7 +164,11 @@ row.
 - **Tests**: `tests/test_env_early_term.py` deleted (it tested only the removed early termination);
   `test_psr_falls.py::test_both_legs_destroyed_kills_unit` became `..._unit_plays_on`;
   `tests/sim_validation/fire_exchange.py` lost its both-legs exception to the destroyed-state check (a
-  tightening). No seeded test needed a re-pin.
+  tightening). No seeded test needed a re-pin. **Loosened, one check:** `tests/sim_validation/test_roll_log.validate_hit_locations_trace` skips hit-location records with roll −1 (aimed shots, `RollLog`'s sentinel; Java's Princess aims at an immobile target, `Princess.java:1086`). They appeared in `roll_log_trace` at stochastic seed 8 (2 of 7 runs) once the Java env stopped cutting games at a leg loss: Princess's attacks in that phase were at to-hit 0, the immobile −4 of an unconscious pilot; the sim has neither aimed shots nor pilot damage (BACKLOG).
+
+### D. Test suites (on `92b0685`'s tree)
+
+Unit 1419 passed; `-m integration` 17 passed; `-m validation` 146 passed (`--trace-workers 8`; one earlier full run failed `TestHitTableBoundary[boundary_open]` twice and has not reproduced in one full run and two file runs: BACKLOG row); `-m stochastic` seeds 1–10 (`--trace-workers 2`, two seeds at a time): 7 seeds clean, seeds 6 and 9 fail `test_val_ammo.py::TestUrbanMechArcs::test_prone_no_twist_and_arm_flip` (a coverage count of the Java game, 2 and 1 rounds of the 3 required — fails identically on the `9bb8f5a` tree, not this change), seed 8 failed `test_val_combat.py::TestRollLog::test_roll_log_hit_locations` (roll −1 records, above; after the validator change 2 runs of the file pass). Skips are the existing short-game skips.
 
 ## Conclusion
 
