@@ -148,7 +148,10 @@ class TestReplay:
         assert "replay_git" in replayed.meta[0]
         for key in ("obs", "dest_mask", "facing_mask", "cand_hex", "cand_facing", "cand_value",
                     "best_cand", "game", "decision", "game_seed", "outcome"):
-            assert np.array_equal(getattr(live, key), getattr(replayed, key)), key
+            a, b = getattr(live, key), getattr(replayed, key)
+            # cand_value pads decisions with fewer candidates with NaN (bc.py)
+            nan_ok = np.issubdtype(np.asarray(a).dtype, np.floating)
+            assert np.array_equal(a, b, equal_nan=nan_ok), key
 
     def test_replay_pool_matches_serial(self, live_run, sim_cfg):
         files = _files(live_run)

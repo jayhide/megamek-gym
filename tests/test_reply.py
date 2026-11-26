@@ -171,8 +171,8 @@ class TestPrediction:
         assert second_n > 0 and second_ok == second_n
 
     @pytest.mark.parametrize("board, seed, miss", [
-        (DESERT, 25, (25, 5, (11, 5), (10, 5))),
-        (WOODLAND, 22, (22, 5, (11, 1), (11, 0))),
+        (DESERT, 26, (26, 5, (12, 2), (11, 1))),
+        (WOODLAND, 27, (27, 5, (10, 2), (10, 0))),
     ])
     def test_known_hex_miss(self, board, seed, miss):
         """The documented exception, pinned: (seed, round, predicted hex, the
@@ -205,6 +205,10 @@ class TestPrediction:
         miss on 22, 27 and 53 (merged with the hexes-moved port; 48 gone), 22
         pinned; Desert Mountain seeds 0-59 miss on 25, 44, 46, 53, 25 pinned.
         Their kind is carried over from the list above, not re-checked.
+        Re-pinned 2026-11-26 with pilot damage (the falls' and head hits'
+        pilot rolls take dice, so the seeded games change): Woodland seeds
+        0-59 now miss on 27 and 50, 27 pinned; Desert Mountain on 26 and 57,
+        26 pinned. Kind not re-checked.
         BACKLOG "Reply predictor drops destinations reached only through the
         RL hex". If this fails because the list is empty, the approximation was
         fixed (or the seeded game changed: find another seed)."""
