@@ -1,7 +1,7 @@
 # Princess's candidate paths: Java's own enumeration, not the RL move list
 
 Date: 2026-11-26 · Status: concluded 2026-11-26 — **ported and pinned on open boards; not the cause of the overshoot.** Her candidate set (enumeration + `validatePaths`) explains 5–10 % of the same-state hexes-moved gap and 40 % of the Jenner's run share; whole games move by a quarter of the Jenner run-share gap and a sixth of the Preta hexes gap. With identical candidates the rest is her score: the herding anchor closes the moved-enemy gap entirely, the unmoved-enemy estimate and `MoveToContact` (not ported) hold the rest.
-Git: megamek-gym branch `princess-candidates` `e8cbd8d` + test seed commit (base `c16c798`; **not merged**), megamek `f7057d5b41` (the `rl.debug.paths` dump)
+Git: megamek-gym branch `princess-candidates` `72bbcb2` (base `c16c798`; **not merged**; whole games and timing at `e8cbd8d`, the head but for one test's seed range), megamek `f7057d5b41` (the `rl.debug.paths` dump)
 
 ## Question
 
@@ -304,6 +304,15 @@ tree: scripts outside the worktree import the editable install. Redone with `PYT
 - `tests/test_outcome_parity.py::test_a_legged_unit_plays_on`: seeds 0–59 → 60–119 (an existence
   check; in the changed games of seeds 0–59 every leg loss falls in a game's last round).
 - Nothing else moved in the unit, integration or validation suites.
+
+Suites on the branch (`72bbcb2`; unit at `e8cbd8d`, whose one failure is the seed range above): unit
+1,537 passed + that one; integration 17 passed; validation 150 passed, 1 failed —
+`test_val_decision_state.py::test_java_asks_after_the_opponent_has_moved`, a coverage floor on a
+real-Princess Java trace (RL unit asked first in ≥ 1 round and second in ≥ 1): the RL unit moved
+second in all 8 rounds of that collection. The assertion reads Java observations only. Five more
+collections of the same fixture at its pinned seed 1 gave the RL unit the first move in 3, 4, 4, 6
+(of 6) and 4 rounds: the initiative order of a real-Princess game is not fixed by the seed, so the
+floor fails by chance on either side. Not this branch's; not re-run.
 
 ## Conclusion
 
