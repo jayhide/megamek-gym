@@ -134,6 +134,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     )
     # Bind rng_seed so every trace call gets it without repeating the kwarg
     collect_dual_game_trace = partial(_collect_dual, rng_seed=rng_seed)
+    # Single-bot games against the real Princess whose tests assert coverage
+    # floors (an order, an attack kind, a roll seen at least once): unseeded,
+    # a floor fails by chance (one_v_two_trace, 2026-11-26: six rounds, the RL
+    # unit lost every initiative roll). Pinned unless --rng-seed is given, as
+    # preta_heated_trace; seed 1 covers every floor.
+    PINNED_SEED = 1
 
     # --- Board loading for inline move validation ---
     from pathlib import Path
@@ -166,7 +172,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         port=base_port,
         max_rounds=max_rounds,
         action_fn=action_fn,
-        rng_seed=rng_seed,
+        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
     )
 
     # 2. walk_patrol_trace
@@ -646,7 +652,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
         firing_strategy="none",
         initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
-        rng_seed=rng_seed,
+        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
         forced_withdrawal=True,
     )
 
@@ -659,7 +665,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
         firing_strategy="none",
         initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
-        rng_seed=rng_seed,
+        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
     )
 
     # 44. preta_weapons_gone_trace — dual-bot Preta mirror, nobody fires. Owner 0
@@ -897,7 +903,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rl_unit="Hunchback HBK-4G",
         opponent_unit=["Locust LCT-1V", "Locust LCT-1V"],
         opponent_fixed_coords=[(1, 15), (5, 15)],
-        rng_seed=rng_seed,
+        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
     )
 
     # 106-108. Destroyed legs (docs/experiments/2026-11-25-leg-rule-removal.md;
@@ -935,7 +941,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         megamek_dir=megamek_dir, port=base_port + 108, max_rounds=6,
         rl_unit=HBK, opponent_unit=HBK,
         rl_fixed_coords=(8, 4), opponent_fixed_coords=(8, 12),
-        firing_strategy="none", rng_seed=rng_seed,
+        firing_strategy="none", rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
         initial_state={"entities": [{"owner": 1, "prone": True, "destroy_locations": ["LL"]}]},
     )
 
@@ -949,7 +955,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         megamek_dir=megamek_dir, port=base_port + 109, max_rounds=6,
         rl_unit=TBT, opponent_unit=TBT,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
-        firing_strategy="none", rng_seed=rng_seed,
+        firing_strategy="none", rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
         initial_state={"entities": [{"owner": 0, "heat": 90, "ammo": [0, 0]}]},
     )
 
@@ -972,7 +978,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             collect_game_trace, megamek_dir=megamek_dir, port=base_port + 110 + k,
             max_rounds=8, rl_unit=HBK, opponent_unit=PRETA_NAME_M,
             rl_fixed_coords=rl_xy, opponent_fixed_coords=opp_xy,
-            firing_strategy="none", rng_seed=rng_seed,
+            firing_strategy="none", rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
             initial_state={"entities": [rl_spec]} if rl_spec else None,
         )
 
