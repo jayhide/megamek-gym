@@ -253,23 +253,34 @@ class TestJavaTieBreak:
     # (2026-11-25): the sim counted hexes across a forward / backward gear
     # change, Java restarts the count (MoveStep.java:484-488), so the sim's
     # edge oscillations "moved more" than Java's choice. They are gone.
+    # Re-collected 2026-11-25 (megamek 2ffef85dbd, the RL unit's movement
+    # stored): the old fixture's one exception (Jenner 73 / 9) is not in the
+    # new games. Both cases below: Java's choice moved fewer hexes than sim
+    # moves tied with it in both rankers, and the sim's longer paths turn
+    # about / re-enter hexes (16 / 3: (2,6)-(2,7)-(2,6)-(2,5)); Java's
+    # Princess ranks one path per pathfinder node (PathEnumerator ->
+    # getLongestComputedPaths), so these are probably paths she never holds.
+    # UNVERIFIED (needs a per-path dump of the state; the games are not
+    # reproducible): BACKLOG "Princess's candidate paths: one per Java node".
     KNOWN_ABOVE = {
-        # UNVERIFIED. The sim's move above Java's is a 5-hex forward path to
-        # (0,10,3) that walks to (0,8), turns about and walks back over (0,9)
-        # (mp 9); Java's choice (0,12,0) moved 4 hexes at the same rank, so
-        # Java's path to (0,10,3) has at most 4. Whether Java's pathfinder
-        # holds no such path (Princess keeps one path per hex and facing,
-        # PathEnumerator.computeLongestPaths -> getLongestComputedPaths) or
-        # holds it under another key needs a per-path Java dump of this state;
-        # not done (the game is not reproducible: Princess's own tie-break is
-        # an identity hash).
-        ("Jenner JR7-D", 73, 9): "unverified: sim path length to (0,10,3)",
+        ("Jenner JR7-D", 16, 3): "unverified: Princess's candidate set",
+        ("Jenner JR7-D", 38, 8): "unverified: Princess's candidate set",
+    }
+
+    # Java's move is a sim move (end, facing, mode, MP) but with fewer hexes
+    # moved than every such sim move: Java's Princess moved along a path the
+    # RL move list does not hold (the sim's list equals the RL bridge's,
+    # decision_state.py), e.g. Jenner 66 / 14: Java 3 hexes, the sim's only
+    # 9-MP path to (6,2,4) re-enters (6,2) for 4. Same BACKLOG row.
+    KNOWN_HEXES = {
+        ("Jenner JR7-D", 26, 5), ("Jenner JR7-D", 64, 3), ("Jenner JR7-D", 66, 14),
+        ("Hunchback HBK-4G", 34, 9),
     }
 
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}
         assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}
-        assert len(java_cases) == 367
+        assert len(java_cases) == 483
 
     def test_keys_do_not_put_a_jointly_tied_move_above_java(self, java_cases):
         above = set()
@@ -285,9 +296,12 @@ class TestJavaTieBreak:
         ``MovePath.getHexesMoved()``; a forward and a backward path to the same
         end may both be there, as in Java). Before the port 3 decisions failed:
         backward paths with a forward fallback step at the board edge (sim 2,
-        Java 1)."""
+        Java 1). On the re-collected fixture four of Java's moves have fewer
+        hexes than every sim move with their end, mode and MP (``KNOWN_HEXES``:
+        paths outside the RL move list); any other miss fails."""
         meta, decs = load_fixture()
         same = 0
+        missing = set()
         for d in decs:
             j = d["java"]
             if j["prone"]:
@@ -301,10 +315,13 @@ class TestJavaTieBreak:
             if not made:
                 continue
             same += 1
-            assert j["delta_distance"] in {m["hexes_moved"] for m in made}, (
-                d["unit"], d["seed"], d["round"], j,
-                [(m["hexes_moved"], m["path"]) for m in made])
-        assert same >= 580
+            if j["delta_distance"] not in {m["hexes_moved"] for m in made}:
+                fewer = all(j["delta_distance"] < m["hexes_moved"] for m in made)
+                missing.add((d["unit"], d["seed"], d["round"]) if fewer else
+                            (d["unit"], d["seed"], d["round"], j["delta_distance"],
+                             tuple((m["hexes_moved"], m["path"]) for m in made)))
+        assert missing == self.KNOWN_HEXES
+        assert same >= 690
 
     def test_fully_visible_ties(self, java_cases):
         """Decisions whose whole Java tie is in the log (a lower rank among the
