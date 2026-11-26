@@ -369,3 +369,36 @@ mind: the output-order port relies on the sim's pathfinder holding Java's node c
 on the pre-existing FIFO approximation of Java's priority-queue ties; and the rule that a fall
 mid-path counts the fall step's hexes is from the source only — no Java trace pins
 `delta_distance` after a fall (BACKLOG "Hexes moved after a fall mid-path: no Java pin").
+
+## Addendum (2026-11-25, night): final whole-game reading before the scoreboard retrain
+
+Sim at `2222747` (clean worktree; the sim has not changed since `8d6ba97`: melee-choice merged with
+its review fixes, the AMS range fix, the reply ghost's hexes moved), `outcome_parity.py run
+--backends sim --arms princess --sim-games 1000`, seeds 0–999, Woodland mirrors, scripted RL side vs
+Princess. Java = the pooled reference (`2026-11-25-java-reference-cells.md` and its addendum:
+1,300 games Hunchback / Preta, 1,000 the other four; pooling with scratch code, not re-done here).
+RL win share; z of the gap with both binomial SEs.
+
+| cell | Java (n) | sim (1,000) W / D / L | gap | z | at `eb5714a` (600) |
+|---|---|---|---|---|---|
+| Trebuchet | 38.3 (1,000) | 36.6 / 3.8 / 59.6 | −1.7 | −0.8 | −3.1 |
+| Hunchback | 34.6 (1,300) | 32.0 / 3.4 / 64.6 | −2.6 | −1.3 | −4.3 |
+| Preta | 19.0 (1,300) | 13.1 / 1.2 / 85.7 | **−5.9** | **−3.9** | +0.0 |
+| Jenner | 22.0 (1,000) | 20.1 / 1.1 / 78.8 | −1.9 | −1.0 | −3.5 |
+| Locust | 12.0 (1,000) | 10.7 / 1.8 / 87.5 | −1.3 | −0.9 | −3.0 |
+| UrbanMech | 28.1 (1,000) | 25.7 / 15.7 / 58.6 | −2.4 | −1.2 | −3.8 |
+
+Five cells are within 2.6 points of Java (|z| ≤ 1.3). **The Preta cell is 5.9 points below Java
+(z −3.9), just outside the retrain's release rule (~5 points).** Attribution, Preta cell only,
+1,000 games per commit, same seeds: `1c02ef0` (before the merge) 20.1 → `458d5a2` (melee-choice
+merged) 13.1 → `34d1f59` (its review fixes) 13.1 → `8d6ba97` (AMS fix) 13.1. All of the shift is the
+physical-attack port, as its entry measured (−7.8 from `b553e35`): with the small cockpit's +1 gone
+Princess's Preta hits Java's rate, and its physical damage per game exceeds Java's (42.7 vs 37.3)
+because it is adjacent and attacking more rounds per game (7.19 × 0.92 vs Java 6.52 × 0.88) —
+the movement / adjacency residual, not the melee rule (BACKLOG "Preta cell below Java after the
+melee port").
+
+Jenner mirror, Princess side (2,000 sim games at `2222747` against the stored 400 Java,
+per unit-round, SE clustered by game): stand 5.0 vs 9.8 %, walk 3.9 vs 13.5, run 78.5 vs 61.2
+(z +7.6), jump 12.5 vs 15.5; MP used 8.17 vs 6.97, hexes moved 4.82 vs 3.99 — unchanged from the
+hexes-moved addendum (the run overshoot is the path-score / candidate-set gap).
