@@ -263,3 +263,79 @@ The one-leg case is settled by the stand-in (¾ stands vs Java's 16 / 18).
    `test_val_melee_elevation.py`'s two hill tests failed once in the full validation run and
    passed alone; the real Princess's pick among equals is identity-hash random, so whether she ends
    adjacent and punches varies run to run.
+
+## Addendum (2026-11-25, late): review findings, the hexes-moved port
+
+An independent review of `33eb912` found four things; three are settled here, at megamek-gym
+`eb5714a` (sim) / `9f3d343` (tests, tools).
+
+1. **The "most hexes moved" key counted the wrong hexes.** Java's `MovePath.getHexesMoved()` is the
+   last step's `MoveStep.distance`, which restarts at every forward / backward gear change
+   (`MoveStep.java:484-488`); the sim counted every hex step, so a backward pass that turned
+   forward at the board edge (6 MP oscillating) counted 6 where Java counts 1, and the key picked
+   those paths. Ported (`movement.java_step_distances`), together with what Java's pathfinder does
+   with the count — orders and relaxes on it, keeps an equal-hexes path in the other gear, keys a
+   node's facing reversed after a backward step (`MovePathDestinationMap`), reads the outputs in its
+   `HashMap` order (ties to the first read) — and the executed move now stores it as
+   `Unit.moved_hexes` (Java's `Entity.delta_distance`; the displacement before: BACKLOG "Hexes
+   moved: path length, not displacement", closed). Pinned on Java three ways: every legal move
+   Java offers in the decision-state traces (hex, facing, MP, jump, hexes moved) is one of the
+   sim's; the moved enemy's `delta_distance` exactly, with decisions where the displacement would
+   give another target movement modifier required; and on this entry's fixture, Java's hexes moved
+   for all 584 moves Java made that the sim has (3 failed before).
+2. **`TestJavaTieBreak`'s three "longer path" exceptions**: two (Jenner seeds 14 / 58, round 4) were
+   finding 1, written into the test under a wrong cause; they are gone. The third (Jenner seed 73
+   round 9: a 5-hex forward path to (0,10,3) that walks to (0,8) and back, above Java's 4-hex
+   choice at the same rank) is kept and marked **unverified**: deciding it needs a per-path Java
+   dump of that state, and the game is not reproducible (Princess's own last key is an identity
+   hash). A candidate cause found while reading the source: Princess's candidate set is one path per
+   Java node (`PathEnumerator.computeLongestPaths` → `getLongestComputedPaths`, the deque's last),
+   while the sim gives her the RL unit's walk + run set (BACKLOG, proposed). The near-tautological
+   `test_known_exceptions_are_longer_paths_to_a_java_tied_end` is replaced by the hexes pin above.
+   **Counts**: the "393 decisions" in this entry is the count at `33eb912`; it was 365 at `b553e35`
+   (after the physical terms, `7d161bc`) and is 367 after this port. `docs/sim-status.md` carried
+   393 until now.
+3. **The hexes key amplifies the path-scoring gap** (finding 3, recorded, unchanged by the port):
+   among the fully visible Java ties, 25 % of decisions (84 of 342 at `b553e35`, 85 of 345 after)
+   have a sim best-rank tie that mixes Java-best with Java-lower moves, and in those the
+   Java-lower move has more hexes in 40 against 6 (42 : 6 after) — so the key prefers the move Java
+   ranks lower. Its cause is the path score ("Princess path scores outside the ties"), not the key.
+4. **The expected-damage key is not pinned on Java** (finding 4): no decision of this fixture has
+   jointly tied moves that differ in expected damage only (0 of 283 with competitors), and the
+   physical-terms fixture (`tests/data/princess_physical_states.json.gz`, after `7d161bc`) logs
+   paths but not Java's pick, so it cannot order them either. Stays unpinned.
+
+Whole games after the port (sim `b553e35` → `eb5714a`, clean worktrees, `outcome_parity.py`
+sim-only, `princess` arm, seeds 0–599, paired; Java = the pooled reference with the four grown
+cells, `2026-11-25-java-reference-cells.md` addendum: ≥ 1,000 games per cell). RL win share of the
+scripted policy, gap z against Java on 600 sim games:
+
+| cell | Java (n) | before | after | Δ (paired z) | gap before → after (z) |
+|---|---|---|---|---|---|
+| Trebuchet | 38.3 (1,000) | 39.0 | 35.2 | −3.8 (−2.5) | +0.7 (+0.3) → −3.1 (−1.2) |
+| Hunchback | 34.6 (1,300) | 29.8 | 30.3 | +0.5 (+0.9) | −4.8 (−2.1) → −4.3 (−1.9) |
+| Preta | 19.0 (1,300) | 26.2 | 19.0 | −7.2 (−3.5) | +7.2 (+3.4) → +0.0 (0.0) |
+| Jenner | 22.0 (1,000) | 24.5 | 18.5 | −6.0 (−3.3) | +2.5 (+1.1) → −3.5 (−1.7) |
+| Locust | 12.0 (1,000) | 19.8 | 9.0 | −10.8 (−6.0) | +7.8 (+4.1) → −3.0 (−1.9) |
+| UrbanMech | 28.1 (1,000) | 23.7 | 24.3 | +0.7 (+1.4) | −4.4 (−2.0) → −3.8 (−1.7) |
+
+The two over-read cells (Preta, Locust, z > 3) close; every cell is now within 4.3 points of Java
+with |z| < 2, and the sim now reads slightly *below* Java in five cells (−3 to −4). Both effects of
+the port are in these numbers (each unit's target movement modifier from its path, and
+Princess's second key on Java's count); they were not separated.
+
+Jenner mirror, Princess side (2,000 sim games against the stored 400 Java, per unit-round):
+
+| | before | after | Java |
+|---|---|---|---|
+| stand % | 5.7 | 4.8 | 9.8 |
+| walk % | 8.3 | 4.2 | 13.5 |
+| run % | 73.8 | 78.6 | 61.2 |
+| jump % | 12.2 | 12.5 | 15.5 |
+| hexes moved (delta_distance) | 3.75 (the displacement) | 4.81 | 3.99 |
+| MP used | 8.02 | 8.16 | 6.97 |
+
+Her mode shares move away from Java's (run +17.4, z +7.6; walk −9.4), and with the count now
+Java's her paths are longer than Java's (4.81 vs 3.99, z +5.6; before, the displacement hid it).
+That is the path-score gap of point 3 seen in whole games; the RL side (scripted) now matches
+Java's hexes moved (3.70 vs 3.68) and MP used (5.79 vs 5.80).
