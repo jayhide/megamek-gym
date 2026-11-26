@@ -17,7 +17,9 @@ each, which is what the env draws it against.
 Nothing is rolled before contact, but since 2026-11-25 Princess's choice among
 equally ranked moves is a seeded draw (``princess.tie_break_key``, keyed by the
 game's seed): a no-contact game depends on its seed (``1000 + i`` for the i-th
-stationary hex), so the sample is the K stationary hexes with one tie stream each.
+stationary hex), so the sample is the K stationary hexes with one tie stream each;
+``--reps R`` plays each of them R times (seeds ``1000 + i + 10000 r``, r = 0 .. R-1;
+r = 0 is the single-rep sample): R tie streams per stationary hex.
 
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
 hex is cut out of the opponent's zone for that strip only when all three hold:
@@ -126,22 +128,26 @@ def play(board, unit: str, opp_start, rl_start, max_rounds: int, seed: int) -> d
             "opp_hexes_visited": len(set(opp_hexes))}
 
 
-def measure_hex(board, unit: str, hx, other: list, k: int, max_rounds: int) -> list[dict]:
-    """Princess from *hx* against a unit standing still on each of K hexes of *other*."""
-    return [play(board, unit, hx, t, max_rounds, seed=1000 + i)
+def measure_hex(board, unit: str, hx, other: list, k: int, max_rounds: int,
+                reps: int = 1) -> list[dict]:
+    """Princess from *hx* against a unit standing still on each of K hexes of
+    *other*, *reps* times each (one tie stream per repetition)."""
+    return [play(board, unit, hx, t, max_rounds, seed=1000 + i + 10000 * r)
+            for r in range(reps)
             for i, t in enumerate(spread(other, k)) if tuple(t) != tuple(hx)]
 
 
 def measure_cell(args) -> dict:
-    board_name, unit, k, max_rounds, megamek_dir = args
+    board_name, unit, k, max_rounds, megamek_dir, reps = args
     t0 = time.time()
     board, w, h = load_board(board_name, megamek_dir)
     strips: dict[str, dict] = {}
     for label, zone, other in zone_pairs(board, w, h, unit):
         strips[label] = {f"{hx[0]},{hx[1]}": {"hex": list(hx),
-                                              "games": measure_hex(board, unit, hx, other, k, max_rounds)}
+                                              "games": measure_hex(board, unit, hx, other, k,
+                                                                   max_rounds, reps)}
                          for hx in zone}
-    return {"board": board_name, "unit": unit, "k": k, "max_rounds": max_rounds,
+    return {"board": board_name, "unit": unit, "k": k, "max_rounds": max_rounds, "reps": reps,
             "seconds": round(time.time() - t0, 1), "strips": strips}
 
 
@@ -153,7 +159,7 @@ def cmd_measure(args) -> int:
              if not args.units or any(u.lower().startswith(p.lower()) for p in args.units)]
     boards = [b for b in BOARDS
               if not args.boards or any(p.lower() in b.lower() for p in args.boards)]
-    cells = [(b, u, args.k, args.max_rounds, args.megamek_dir) for b in boards for u in units]
+    cells = [(b, u, args.k, args.max_rounds, args.megamek_dir, args.reps) for b in boards for u in units]
     todo = [c for c in cells if args.force or not _cell_path(out, c[0], c[1]).exists()]
     print(f"{len(todo)} cells to measure ({len(cells) - len(todo)} on disk)", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
@@ -228,7 +234,7 @@ def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -
                         for s, m in measured.items()},
             "contact_round_median": sorted(first)[len(first) // 2] if first else None,
             "contact_round_max": max(first) if first else None,
-            "k": cell["k"], "max_rounds": cell["max_rounds"],
+            "k": cell["k"], "max_rounds": cell["max_rounds"], "reps": cell.get("reps", 1),
         }
     return table
 
@@ -260,6 +266,7 @@ def cmd_build(args) -> int:
             "sim_commit": args.commit,
             "k": sorted({s["k"] for u in table.values() for s in u.values()}),
             "max_rounds": sorted({s["max_rounds"] for u in table.values() for s in u.values()}),
+            "reps": {b: {u: s["reps"] for u, s in units.items()} for b, units in table.items()},
             "java_parking": {b: [list(h) for h in hs] for b, hs in JAVA_PARKING.items()},
             "excluded": {b: {u: s["excluded"] for u, s in units.items()} for b, units in table.items()},
             "measured": {b: {u: s["measured"] for u, s in units.items()} for b, units in table.items()},
@@ -304,6 +311,7 @@ def main(argv=None) -> int:
     m.add_argument("--boards", nargs="*", help="board name substrings (default: the five survey boards)")
     m.add_argument("-k", type=int, default=6, help="stationary hexes per start hex")
     m.add_argument("--max-rounds", type=int, default=40)
+    m.add_argument("--reps", type=int, default=1, help="tie streams per stationary hex")
     m.add_argument("--workers", type=int, default=max(1, min(6, (os.cpu_count() or 2) - 2)))
     m.add_argument("--megamek-dir", default="../megamek")
     m.add_argument("--force", action="store_true")

@@ -355,5 +355,6 @@ class TestMeasurement:
         stored = data["measured"][DOWNTOWN][jenner]["south"]
         for hx in [(11, 16), (12, 16)]:
             assert hx in zone
-            games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0])
+            games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
+                                data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
             assert hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN]) == stored[f"{hx[0]},{hx[1]}"], hx
