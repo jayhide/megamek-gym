@@ -40,8 +40,8 @@ TRB = "Trebuchet TBT-5S"
 # the cul-de-sac starts, measured per strip (2026-11-25 review fix)
 SOUTH_CUT = {
     HBK: CUL_DE_SAC,
-    TRB: {(10, 15), (11, 16), (12, 15), (12, 16), (13, 16)},
-    "Preta C-PRT-O Invictus": {(11, 16), (12, 15), (12, 16), (13, 16)},
+    TRB: {(9, 15), (10, 15), (11, 16), (12, 15), (12, 16), (13, 16)},
+    "Preta C-PRT-O Invictus": {(11, 16), (12, 16), (13, 16)},
     "Jenner JR7-D": {(11, 16), (13, 16)},
     "Locust LCT-1V": {(11, 16), (13, 16)},
     URBIE: set(),
@@ -76,13 +76,16 @@ class TestData:
             if board != DOWNTOWN:
                 assert all(not h for st in units.values() for h in st.values()), board
 
-    def test_sw_pocket_stays_measured_but_not_cut(self):
-        """Sim-only behaviour (Java's Princess walks out): above one half, not cut."""
+    def test_sw_pocket_measured_and_not_cut(self):
+        """The UrbanMech's south-west pocket: Java's Princess walks out of it.
+        Until the tie-break port (2026-11-25) the sim's stayed (no contact in
+        over half the games, not cut: no Java parking); with Java's order
+        among equal ranks she comes out too (below one half)."""
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
         south = data["measured"][DOWNTOWN][URBIE]["south"]
         for x, y in SW_POCKET:
             quiet, games, parked = south[f"{x},{y}"]
-            assert quiet / games >= 0.5 and 2 * parked < quiet
+            assert quiet / games < 0.5
         assert not (SW_POCKET & deploy.passive_opponent_starts(DOWNTOWN, URBIE, "south"))
 
     def test_excluded_follows_the_rule_from_measured(self):

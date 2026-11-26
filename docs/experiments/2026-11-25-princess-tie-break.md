@@ -210,7 +210,12 @@ sim before: never). `TestOneLeg`.
 - **`opponent_move_epsilon` / top-k**: `rank_moves` orders by the full key, so "top-k" now means
   the first k of Java's order; with ties broken by hexes moved first.
 - **`exclude_passive_opponent_starts`**: its data (`passive_opponent_starts.json`) were measured
-  with the old order; re-measured below.
+  with the old order; re-measured at `33eb912` from a clean worktree (`princess_start_hexes.py
+  measure -k 100`, all 30 board × unit cells, Grasslands now with the Jenner and Locust too).
+  Default cuts changed on Downtown south only: Trebuchet +(9,15) (6 hexes), Preta −(12,15) (3);
+  Hunchback / Jenner / Locust unchanged, nothing cut elsewhere. The UrbanMech's south-west pocket,
+  a sim-only no-contact start before (Java's Princess walks out), is no longer one: the sim's
+  Princess now walks out too. Eval records of those two cells carry a third zone hash.
 - **Seeded tests re-pinned** (new trajectories, no tolerance): `test_reply::test_known_hex_miss`
   (seeds 35 / 97 no longer have the documented miss — 97's is now a failed stand-up — so 25 / 24,
   found by scanning seeds for that kind); `test_observation_order::test_second_mover...` (a
@@ -227,8 +232,10 @@ sim before: never). `TestOneLeg`.
 The rule's partly-closed branch asks for the remaining stand decisions in the fixture before
 calling it scoring: on the 411 stored Jenner decisions Java stands in 2 and the ported order in 0
 (the old rule: 35), so on the states the fixture covers the stand gap is gone; what is left in
-whole games sits in rounds the fixture leaves out (Princess prone at the start of her move, shut
-down, or round 1 moving second), not chased.
+whole games sits in rounds the fixture leaves out: of the sim's 6.6 % "stand" rounds after the port,
+5.8 points end with her prone (stayed down, a failed stand-up or a fall) and 0.4 shut down, so a
+standing Princess that chooses to stay is ~0.3 % (before: 19.3 % stand, 9.5 prone). Java's 9.8 %
+cannot be split the same way from the stored records (no prone flag); not chased.
 
 The prediction was right on stand (within 3 points of Java in sign-free terms, 6.6 vs 9.8) and
 movement heat, wrong on the jump share (12.5 %, above the predicted 4–10 %: the random last key
