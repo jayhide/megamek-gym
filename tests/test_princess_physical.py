@@ -6,7 +6,7 @@ has not moved, the enemy flanking and kicking her (``canFlankAndKick``); the sim
 port is ``megamek_gym/sim/princess_physical.py``. The fixture
 (``tests/data/princess_physical_states.json.gz``, written by
 ``tools/validation/princess_physical_states.py`` on a megamek build with the
-scratch dump hook) holds, per real-Princess decision from Java games, both units'
+``rl.debug.physk`` dump, megamek ``RLDebug``) holds, per real-Princess decision from Java games, both units'
 state as she saw it and Java's value of each term for every ranked path within one
 hex of the enemy (unmoved enemy: every end hex / facing with its flank flag, and
 the enemy's potential end positions). The sim's terms must equal Java's exactly on

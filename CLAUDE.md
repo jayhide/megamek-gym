@@ -146,7 +146,7 @@ megamek_gym/
 ├── agent.py             # Agent/HierarchicalAgent/SpatialHierarchicalAgent nn.Modules, EnemyHexHead auxiliary enemy-position head (aux_enemy_coef) + its masked loss, checkpoint loading
 ├── config.py            # MegaMekConfig dataclass with YAML save/load
 ├── env.py               # MegaMekEnv — full Gymnasium.Env implementation
-├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher
+├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher; MEGAMEK_RL_DEBUG=heat,physk,melee turns on the bridge's cross-validation dumps (-Drl.debug.<name>, megamek RLDebug, off by default)
 ├── observation.py       # Flattens variable JSON observations → fixed float array
 ├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns
 ├── checkpoints.py       # Checkpoint retention: MEGAMEK_KEEP_CHECKPOINTS prunes step_*.pt to newest + milestones (latest.pt untouched)
@@ -223,7 +223,7 @@ tools/validation/outcome_parity.py      # Top-down sim-vs-Java instrument: whole
 tools/analysis/leg_loss_followup.py    # From outcome_parity.py Java records: after a unit loses a leg (or both), rounds to the end of the game, how it ends, share of rounds it takes damage, distance (docs/experiments/2026-11-25-leg-rule.md)
 tools/analysis/princess_start_hexes.py  # Measure which start hexes the sim's Princess never fights from (stationary opposing unit on every hex of the opposite strip, 40 rounds, share of games without line of sight) per board, unit and strip; default cut = share ≥ ½ with a 0.3 margin on its strip and parking where Java's Princess parks; `build --write` regenerates megamek_gym/sim/passive_opponent_starts.json, the opponent start hexes MegaMekSimEnv cuts out by default (`exclude_passive_opponent_starts`; docs/experiments/2026-11-25-passive-opponent-starts.md)
 tools/analysis/fire_variants.py        # Firing headroom without training: the RL unit's plan replaced by a scripted variant (no / cooler / hotter heat penalty, heat-neutral cap, hold ammo, none) or a per-decision rollout search over them, via a tool-level patch of `Game._fire_plan`; paired seeded greedy games of a frozen checkpoint, share of firing phases in which each variant's plan differs (docs/experiments/2026-11-25-firing-headroom.md)
-tools/validation/princess_physical_states.py # Real-Princess decisions with Java's per-path physical terms of her path score (own kick, enemy kick, flank kick, both kick to-hit numbers) from a megamek build with the scratch dump hook (branch `scratch/physk-dump`); writes tests/data/princess_physical_states.json.gz, the fixture of tests/test_princess_physical.py
+tools/validation/princess_physical_states.py # Real-Princess decisions with Java's per-path physical terms of her path score (own kick, enemy kick, flank kick, both kick to-hit numbers) with the bridge's `rl.debug.physk` dump (megamek `RLDebug`, off by default; the tool turns it on via `MEGAMEK_RL_DEBUG`); writes tests/data/princess_physical_states.json.gz, the fixture of tests/test_princess_physical.py
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
 
 tests/
@@ -265,6 +265,7 @@ tests/
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
 ├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox, eval/oracle job kinds, per-lane thread cap
+├── test_java_process.py      # JavaProcess without a JVM: MEGAMEK_RL_DEBUG → -Drl.debug.<name> switches (off by default, unknown names refused)
 ├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS) and update chunk size (MEGAMEK_UPDATE_CHUNK)
 ├── test_update_chunk.py      # Chunked PPO update (train_ppo.ppo_minibatch_backward): gradient and logged stats independent of chunk size and equal to the mean-loss formulation; clip_vloss, auxiliary head, flat agent
 ├── test_tune_lanes.py        # tune_lanes.py: grid parsing, derived config, per-lane SPS aggregation, mini end-to-end grid

@@ -2,7 +2,8 @@
 
 Fixture: ``tests/data/princess_melee_states.json.gz``, written by
 ``tools/validation/princess_melee_states.py`` from real-Princess games (Woodland
-mirrors, six units) on a megamek build with the scratch hook ``scratch/melee-dump``,
+mirrors, six units) with the bridge's ``rl.debug.melee`` dump (megamek ``RLDebug``;
+the fixture was collected on the scratch hook ``scratch/melee-dump`` it came from),
 which logs, for every ``PhysicalCalculator.getBestPhysicalAttack`` call, both
 units as Java sees them at the physical phase (after weapon fire), Java's to-hit
 data of each attack, their damage, and the option Princess returned.

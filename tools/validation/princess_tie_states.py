@@ -8,7 +8,9 @@ and what she did (hex, facing, movement type, MP, ``delta_distance`` = Java's
 ``MovePath.getHexesMoved``). Her logged ranking lines (``[rl-princess-top]``:
 the first five paths of her ``TreeSet`` with rank, ``[rl-princess-debug]``:
 the chosen path's rank and terms) are attached where they match by order and
-destination.
+destination. Both lines are stock RL-bridge logging (no ``MEGAMEK_RL_DEBUG``
+dump needed); the heat-phase inputs ``roll_log.heat_breakdown`` that the heat
+entry's runner read come from the ``rl.debug.heat`` dump (``MEGAMEK_RL_DEBUG=heat``).
 
 The output is the fixture of ``tests/test_princess_tie_break.py``
 (``TestJavaTieBreak``): on each stored state the sim ranks its own legal

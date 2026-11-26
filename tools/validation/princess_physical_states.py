@@ -4,10 +4,11 @@ Java's Princess scores her own kick (``BasicPathRanker.calculateMyKickDamagePote
 the enemy's kick against her (``calculateKickDamagePotential``) and, when the
 enemy has not moved, the enemy flanking and kicking her (``canFlankAndKick``)
 per path. None of these is in the stock ``[rl-princess-debug]`` line except the
-chosen path's own-kick value, so this tool needs a megamek build with the
-scratch dump hook (branch ``scratch/physk-dump``: ``BasicPathRanker.rlPhysDump``,
-called by ``Princess.calculateMoveTurn`` after ranking; logging only, the ranking
-is unchanged). Per decision the hook logs
+chosen path's own-kick value, so this tool turns on the bridge's ``rl.debug.physk``
+dump (megamek ``RLDebug``, main since 2026-11-25; the tool sets
+``MEGAMEK_RL_DEBUG=physk`` for its JVMs): ``BasicPathRanker.rlPhysDump``, called
+by ``Princess.calculateMoveTurn`` after ranking; logging only, the ranking is
+unchanged, and off by default. Per decision the hook logs
 
 - ``[rl-phys-state]``: both units' state as Princess sees it (position, facing,
   secondary facing, elevation, prone, immobile, hip critical, weight, piloting,
@@ -39,6 +40,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -194,6 +196,13 @@ def thin(rows: list[dict], max_unmoved: int) -> list[dict]:
     return sorted(moved + unmoved, key=lambda r: (r["unit"], r["seed"], r["round"]))
 
 
+def _enable_dump() -> None:
+    """Turn on the bridge's ``rl.debug.physk`` dump for the JVMs this tool starts."""
+    names = [n for n in os.environ.get("MEGAMEK_RL_DEBUG", "").split(",") if n]
+    if "physk" not in names:
+        os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + ["physk"])
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--megamek-dir", required=True)
@@ -206,6 +215,7 @@ def main(argv=None) -> int:
     ap.add_argument("--max-unmoved", type=int, default=40)
     ap.add_argument("--append", action="store_true")
     args = ap.parse_args(argv)
+    _enable_dump()
     seeds = list(range(args.seed0, args.seed0 + args.games))
     with ThreadPoolExecutor(args.lanes) as ex:
         parts = list(ex.map(lambda i: _lane(args, i, seeds[i::args.lanes]), range(args.lanes)))

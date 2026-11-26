@@ -2,9 +2,10 @@
 
 Java's Princess picks her kick / punch in ``PhysicalCalculator.getBestPhysicalAttack``
 (called from ``getBestPhysical`` for every enemy within one hex). Its inputs and
-result are not in any stock log line, so this tool needs a megamek build with the
-scratch dump hook (branch ``scratch/melee-dump``: ``PhysicalCalculator.rlMeleeDump``;
-logging only, the choice is unchanged). Per call the hook logs one
+result are not in any stock log line, so this tool turns on the bridge's
+``rl.debug.melee`` dump (megamek ``RLDebug``, main since 2026-11-25; the tool sets
+``MEGAMEK_RL_DEBUG=melee`` for its JVMs): ``PhysicalCalculator.rlMeleeDump``;
+logging only, the choice is unchanged, and off by default. Per call the hook logs one
 ``[rl-melee] {json}`` line with
 
 - ``from`` / ``to``: both units as the observation serializes them (``unit``) at the
@@ -34,6 +35,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -115,6 +117,13 @@ def _lane(args, i: int, seeds: list[int]) -> list[dict]:
     return out
 
 
+def _enable_dump() -> None:
+    """Turn on the bridge's ``rl.debug.melee`` dump for the JVMs this tool starts."""
+    names = [n for n in os.environ.get("MEGAMEK_RL_DEBUG", "").split(",") if n]
+    if "melee" not in names:
+        os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + ["melee"])
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--megamek-dir", required=True)
@@ -126,6 +135,7 @@ def main(argv=None) -> int:
     ap.add_argument("--lanes", type=int, default=3)
     ap.add_argument("--append", action="store_true")
     args = ap.parse_args(argv)
+    _enable_dump()
     seeds = list(range(args.seed0, args.seed0 + args.games))
     with ThreadPoolExecutor(args.lanes) as ex:
         parts = list(ex.map(lambda i: _lane(args, i, seeds[i::args.lanes]), range(args.lanes)))
