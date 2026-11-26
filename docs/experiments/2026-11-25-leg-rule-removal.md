@@ -194,3 +194,40 @@ BACKLOG (proposed): physical-attack rate of the sim's Princess (the UrbanMech ca
 one leg: the stand / stay tie; piloting-roll targets per trigger; physical attacks on a prone target
 (Java's elevation rule); a flaky `boundary_open` validation run (1 of 3 full runs). Then step (3) of the
 resume order: deploy and the eval-only scoreboard pass — this change is in it.
+
+## Review addendum (2026-11-25)
+
+An independent review of `92b0685` / `354dde1` found the change sound, with fixes. The decision
+rule and results above stand as committed; this records what the review added.
+
+- **The UrbanMech cap reading is overlapping, not a clear failure.** Recounted from
+  `runs/outcome_parity/leg-removal-after/` over the games that go on past the round the RL unit
+  loses a leg: sim 21 of 144 reach the cap, 14.6 % (95 % Wilson CI 9.7–21.3), against Java 2 of 38,
+  5.3 % (CI 1.5–17.3). The intervals overlap; "fails the cap bound" (B, Conclusion 3) is the
+  point estimate against the 10 % bound, not a resolved sim–Java gap. The other side shows the same
+  shape the other way: when *Princess's* UrbanMech loses a leg, Java reaches the cap in 5 of 10
+  games (50 %, CI 23.7–76.3), the sim in 20 of 46 (43.5 %, CI 30.2–57.8). (The table's 176 / 12 %
+  and Java's 2 of 51 count every legged game, including those that end in the round of the loss.)
+- **Falls are free in the sim.** The sim has no pilot damage (BACKLOG "Sim rules: no pilot
+  damage"), and a unit on one leg fails its getting-up roll 5 times in 6 (TN 10: P(2d6 ≥ 10) = 1/6),
+  falling each time. Java rolls pilot damage on each of those falls; the removed leg rule used to end
+  the game before that difference showed. It now plays out in every legged game (the unconscious
+  pilot and the aimed shots of `roll_log_trace` seed 8 are its first sign; sized separately).
+- **`charts/early_terminations` is a dead metric.** With the leg early termination gone both envs
+  report `info["early_termination"] = 0` on every step (`env.py`, `sim/env.py`), so the TensorBoard
+  scalar (`train_ppo.py`) is always 0. Left in place (harmless; `tb_summary.py` reads it).
+- **Two parts of the change have no Java pin** (source reading only; BACKLOG rows): the
+  doomed-phase rule (the +5 destroyed-leg piloting term counts from the phase after the loss —
+  Java's leg is doomed, not destroyed, until `applyDamage`), and Princess's fire plans of legged
+  units other than the Hunchback (`legged_prone_trace` is a Hunchback duel).
+- **Review fixes made** (2026-11-25): `a22ce43` narrows `354dde1`'s validator change — a roll −1
+  hit-location record passes only as an aimed shot at a target whose `firing_report` state says
+  immobile, on an aimable intact location, with the rear flag following the side; any other −1
+  fails (new fixture `aimed_shot_trace`, `TestAimedShots`). `15e7c41` ports Java's level rules for
+  kicks and punches: the sim's Princess no longer punches a prone unit on her own level (Java:
+  `PunchAttackAction.java:202-208`), nor kicks a unit based above her; a punch with the arms level
+  with the target's base is on the kick table (standing target) or the full-body table (prone);
+  and a to-hit of 2 or less now counts as a certain hit in her choice (it scored 0, so a Princess
+  that stood still never kicked a prone neighbour). Pinned on three real-Princess Java games
+  (`tests/test_val_melee_elevation.py`). Both change sim Princess's physical attacks against legged
+  units, so the B readings above predate them.
