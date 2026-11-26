@@ -635,7 +635,13 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         for s in nxt:
             fr = s.raw_obs.get("firing_report")
             if fr and "rl_entity" in fr:
+                assert fr["round"] == rnd, (where, fr["round"])
                 reports.setdefault(fr["rl_entity"]["owner"], fr)
+        # The game-ending round: the terminal observation may carry this round's
+        # report (``firing_report.round``), but only the client that sends it
+        # (one of the two), so the round falls back to the movement state below.
+        # Mixing one report with one rebuilt state would be a small change; not
+        # done, since the fallback already covers these rounds.
         if len(reports) == 2:
             for o, fr in reports.items():
                 _apply_fire_state(units[o], fr["rl_entity"])

@@ -144,14 +144,14 @@ def _rolls_after(trace, step, entity_id, trigger):
 
 
 def _firing_state_after(trace, step, entity_id):
-    """Java's state of *entity_id* at the firing phase of *step*'s round
-    (``firing_report`` of the first observation of a later round that has one;
-    an observation of the same round still carries the round before's)."""
-    steps = _obs(trace)
+    """Java's state of *entity_id* at the firing phase of *step*'s round: the
+    ``firing_report`` whose ``round`` is that round (a later observation's,
+    the terminal one included), or None when the round had no such report."""
     rnd = step.raw_obs["round"]
+    steps = trace.steps
     for s in steps[steps.index(step) + 1:]:
         fr = s.raw_obs.get("firing_report")
-        if not fr or s.raw_obs.get("round", rnd + 1) <= rnd:
+        if not fr or fr["round"] != rnd:
             continue
         states = [fr.get("rl_entity"), fr.get("opp_entity"), *(fr.get("opp_entities") or [])]
         for st in states:
