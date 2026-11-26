@@ -269,6 +269,8 @@ the retrain's pathology guard, not ruled on here.]*
 
 (dispatch time, queue dir, then one line per finish)
 
+- 2026-11-26 19:47 UTC: deployed `b4a9467` (sim = `1d3cb02`, docs-only commit on top), queue container restarted, `30-scoreboard-pass.yaml` active as `runs/queue__20261126_194749` (86 entries; dry run 86 commands); 8 lanes started on the three oracle-reply, three predicted-reply and the two Locust Grasslands staleness evals. Workstation floors: `engage_value.py` from a clean worktree at `1d3cb02`, 5 workers, outputs `runs/engage_value/<run>.pass.{six,all}.json`.
+
 ## Results
 
 ## Conclusion

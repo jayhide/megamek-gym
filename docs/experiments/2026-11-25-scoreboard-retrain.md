@@ -206,6 +206,8 @@ commit (the inbox does that), never replaced by a run on another commit.
 
 (dispatch time, queue dir, whether the Jenner block was included, then one line per finish)
 
+- 2026-11-26 19:49 UTC: `configs/queue_scoreboard_retrain.yaml` as it is, **Jenner block included** (42 runs, 126 commands in the dry run), dropped as `40-scoreboard-retrain.yaml` behind the pass on the same deploy (`b4a9467`, sim `1d3cb02`); starts when the pass drains (~4 h); queue dir to be recorded when it goes active.
+
 ## Results
 
 ## Conclusion
