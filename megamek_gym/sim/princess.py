@@ -26,6 +26,9 @@ from typing import NamedTuple
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.los import LosTable, compute_terrain_modifier
+from megamek_gym.sim.princess_physical import (
+    PhysicalContext, flank_kick_damage, my_kick_damage, physical_context, their_kick_damage,
+)
 
 # Java default behavior settings (all index 5)
 _FALL_SHAME = 500.0
@@ -37,7 +40,6 @@ _QUICK_DAMAGE_DISCOUNT = 0.42  # Java's approximate average hit probability
 _UNMOVED_DAMAGE_DISCOUNT = 0.25  # Discount for unmoved enemy uncertainty
 _FACING_TOLERANCE = 1  # Java's DEFAULT_ALLOW_FACING_TOLERANCE
 _HERD_MENTALITY = 1.0  # Default index 5
-_KICK_HIT_PROB = 30 / 36  # P(2d6 >= piloting_skill=5) = 0.833
 
 
 def _hex_direction(x1: int, y1: int, x2: int, y2: int,
@@ -87,19 +89,6 @@ def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
     if diff > 3:
         diff = 6 - diff
     return max(0, diff - _FACING_TOLERANCE)
-
-
-def _kick_damage(unit_obs: dict | None = None) -> float:
-    """Kick damage = ceil(tonnage / 5).
-
-    Java's calculateKickDamagePotential returns expectedDamageOnHit * probToHit.
-    For a healthy pilot (piloting 5), kick TN=5, prob=0.72, so 10*0.72=7.2.
-    But from the debug logs, Java uses the full damage. We match that.
-    """
-    tonnage = 50  # Default for backward compatibility
-    if unit_obs is not None:
-        tonnage = unit_obs.get("tonnage", 50)
-    return math.ceil(tonnage / 5)
 
 
 def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
@@ -250,11 +239,13 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
                los_table: LosTable,
                enemy_has_moved: bool = True,
                friends_coords: tuple[int, int] | None = ...,
-               enemy_reachable_hexes: set[tuple[int, int]] | None = None) -> float:
+               enemy_reachable_hexes: set[tuple[int, int]] | None = None,
+               enemy_reachable_ends: set[tuple[int, int, int]] | None = None) -> float:
     """Princess's utility (Java ``RankedPath.rank``) of ``move``; see
     ``score_move_parts``."""
     return score_move_parts(move, unit_obs, enemy_obs, board, board_hexes, los_table,
-                            enemy_has_moved, friends_coords, enemy_reachable_hexes)[0]
+                            enemy_has_moved, friends_coords, enemy_reachable_hexes,
+                            enemy_reachable_ends)[0]
 
 
 def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
@@ -263,6 +254,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      enemy_has_moved: bool = True,
                      friends_coords: tuple[int, int] | None = ...,
                      enemy_reachable_hexes: set[tuple[int, int]] | None = None,
+                     enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
+                     phys: PhysicalContext | None = None,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -275,11 +268,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
     Java uses two code paths depending on whether the enemy has moved:
     - evaluateMovedEnemy (enemy_has_moved=True): Uses actual positions, terrain
-      LOS check, discount=0.42. Includes own physical (kick) damage if adjacent.
-      Includes enemy kick (kickDmg * hitProb) if adjacent.
+      LOS check, discount=0.42. Includes own physical (kick) damage and the
+      enemy's kick against her when adjacent (``princess_physical``: Java's
+      guessed kick to-hit from the path's end state, 0 at P(hit) <= 0.5).
     - evaluateUnmovedEnemy (enemy_has_moved=False): Uses closest-reachable-hex
       range, forward arc check for own damage (no terrain LOS), NO LOS check
-      for enemy damage, discount=0.25. No own physical damage.
+      for enemy damage, discount=0.25. No own physical damage; the enemy's
+      flank kick (``canFlankAndKick``) against its potential end positions.
 
     friends_coords: Position for herding calculation. Defaults to unit's own
         position (unit_obs x/y). Pass None to skip herding (Java round 1 behavior
@@ -287,6 +282,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     enemy_reachable_hexes: Pre-computed set of (x, y) hexes the enemy can reach.
         Used for closest-range calculation in unmoved path. Falls back to linear
         approximation (max(1, dist - run_mp)) if not provided.
+    enemy_reachable_ends: The enemy's potential end positions (x, y, facing)
+        (Java ``PathEnumerator.getUnitPotentialLocations``) for the flank-kick
+        term of the unmoved path; None: no flank term.
+    phys: The decision's ``princess_physical.PhysicalContext`` (computed here
+        when not given; ``_order_keys`` builds it once per decision).
     """
     dest_x = move["dest_x"]
     dest_y = move["dest_y"]
@@ -321,9 +321,9 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             unit_obs, dest_x, dest_y, facing, ex, ey, board, los_table,
         ) * discount
 
-        my_physical_damage = 0.0
-        if dist_to_enemy <= 1:
-            my_physical_damage = _kick_damage(unit_obs)
+        if phys is None:
+            phys = physical_context(unit_obs, enemy_obs, board, True)
+        my_physical_damage = my_kick_damage(move, unit_obs, phys, board)
 
         max_damage_done = my_firing_damage + my_physical_damage
 
@@ -332,19 +332,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         )
         expected_damage_taken = enemy_firing_damage * discount
 
-        # Enemy kick: Java adds calculateKickDamagePotential when adjacent
-        # = kickDmg * probToHit. For piloting 5: P(2d6 >= 5) = 30/36 = 0.833.
-        if dist_to_enemy <= 1:
-            expected_damage_taken += _kick_damage(enemy_obs) * _KICK_HIT_PROB
+        # The enemy's kick (calculateKickDamagePotential), when adjacent
+        expected_damage_taken += their_kick_damage(move, unit_obs, phys, board)
 
     else:
         # === evaluateUnmovedEnemy path ===
         # Uses closest-reachable-hex range, forward arc check (not LOS),
         # no LOS check for enemy damage, discount=0.25.
-        # Java's canFlankAndKick (for enemy kick) checks specific
-        # CoordFacingCombos in the enemy's movable area, which we can't
-        # replicate without full path enumeration. Omitted to avoid
-        # false positives.
         discount = _UNMOVED_DAMAGE_DISCOUNT
 
         if enemy_reachable_hexes is not None:
@@ -375,6 +369,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         # Enemy damage: unconditional (no LOS check), uses closest-reachable range
         expected_damage_taken = _sum_weapon_damage(enemy_obs, approx_range) * discount
+
+        # The enemy flanking and kicking her (canFlankAndKick)
+        if enemy_reachable_ends:
+            if phys is None:
+                phys = physical_context(unit_obs, enemy_obs, board, False,
+                                        enemy_reachable_ends)
+            expected_damage_taken += flank_kick_damage(move, phys)
 
     # Sprint: cannot fire or kick — own damage output is zero
     if is_sprint:
@@ -453,15 +454,21 @@ def tie_break_key(move: dict, ctx: TieBreak | None) -> int:
 def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 board: Board, board_hexes: list[dict], los_table: LosTable,
                 enemy_has_moved: bool, friends_coords, enemy_reachable_hexes,
+                enemy_reachable_ends=None,
                 ) -> list[tuple[float, int, float]]:
     """Java's deterministic path-order keys per move (``RankedPath.compareTo``,
     ``RankedPath.java:88–106``): rank, then hexes moved
     (``MovePath.getHexesMoved``: forward / backward steps, not turns or
     getting up; a jump's hexes), then expected damage — larger first."""
     keys = []
+    phys = None
+    if moves and enemy_obs.get("x", -1) >= 0 and enemy_obs.get("y", -1) >= 0:
+        phys = physical_context(unit_obs, enemy_obs, board, enemy_has_moved,
+                                enemy_reachable_ends)
     for m in moves:
         rank, dmg = score_move_parts(m, unit_obs, enemy_obs, board, board_hexes, los_table,
-                                     enemy_has_moved, friends_coords, enemy_reachable_hexes)
+                                     enemy_has_moved, friends_coords, enemy_reachable_hexes,
+                                     enemy_reachable_ends, phys)
         keys.append((rank, m.get("hexes_moved", 0), dmg))
     return keys
 
@@ -472,12 +479,14 @@ def rank_moves(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                enemy_has_moved: bool = True,
                friends_coords: tuple[int, int] | None = ...,
                enemy_reachable_hexes: set[tuple[int, int]] | None = None,
-               tie_break: TieBreak | None = None) -> list[int]:
+               tie_break: TieBreak | None = None,
+               enemy_reachable_ends: set[tuple[int, int, int]] | None = None) -> list[int]:
     """Move indices best-first in Java's path order (``PathRanker.rankPaths``'
     reverse-ordered ``TreeSet``): rank, hexes moved, expected damage, then
     ``tie_break_key``; ``rank_moves(...)[0] == select_move(...)``."""
     keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
-                       enemy_has_moved, friends_coords, enemy_reachable_hexes)
+                       enemy_has_moved, friends_coords, enemy_reachable_hexes,
+                       enemy_reachable_ends)
     full = [(-r, -h, -d, -tie_break_key(m, tie_break)) for (r, h, d), m in zip(keys, moves)]
     # sorted() is stable: with tie_break=None the first of fully tied moves leads
     return sorted(range(len(moves)), key=lambda i: full[i])
@@ -489,7 +498,8 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 enemy_has_moved: bool = True,
                 friends_coords: tuple[int, int] | None = ...,
                 enemy_reachable_hexes: set[tuple[int, int]] | None = None,
-                tie_break: TieBreak | None = None) -> int:
+                tie_break: TieBreak | None = None,
+                enemy_reachable_ends: set[tuple[int, int, int]] | None = None) -> int:
     """Princess's move: the first path of Java's order (``PathRanker.getBestPath``
     = ``TreeSet.first()`` under ``Collections.reverseOrder()``, PathRanker.java:124,
     286): the highest rank, then the most hexes moved, then the most expected
@@ -500,11 +510,14 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
         reach this turn. Used for accurate closest-range calculation when
         the enemy hasn't moved. Compute from enumerate_moves() on the enemy
         unit. Falls back to linear approximation if not provided.
+    enemy_reachable_ends: (x, y, facing) of the enemy's legal moves, for the
+        flank-kick term when the enemy hasn't moved (``score_move_parts``).
     """
     if not moves:
         return 0
     keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
-                       enemy_has_moved, friends_coords, enemy_reachable_hexes)
+                       enemy_has_moved, friends_coords, enemy_reachable_hexes,
+                       enemy_reachable_ends)
     best = max(keys)
     tied = [i for i, k in enumerate(keys) if k == best]
     if len(tied) == 1 or tie_break is None:

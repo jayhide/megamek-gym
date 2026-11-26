@@ -1031,12 +1031,29 @@ class Unit:
             "retreated": False,
             "armor": armor_list,
             "weapons": weapons_list,
+            # Princess's physical-attack guess reads these (princess_physical.py),
+            # as Java's observation carries them; movement_type is sim-only
+            # (Java's Entity.moved, which the observation does not carry).
+            "piloting": self.template.piloting,
+            "shutdown": self.shutdown,
+            "movement_type": self.movement_type,
             "crit_state": {
                 "engine_hits": self.engine_hits,
                 "gyro_hits": self.gyro_hits,
                 "sensor_hits": self.sensor_hits,
+                "right_leg": self._leg_crit_obs(0),
+                "left_leg": self._leg_crit_obs(1),
             },
         }
+
+    def _leg_crit_obs(self, i: int) -> dict:
+        """One leg's actuator hits as Java's ``crit_state`` reports them
+        (leg 0 = right, 1 = left)."""
+        return {"destroyed": bool(self.loc_destroyed[(Location.RL, Location.LL)[i]]),
+                "hip_hits": int(self.hip_hits[i]),
+                "upper_leg_hits": int(self.upper_leg_destroyed[i]),
+                "lower_leg_hits": int(self.lower_leg_destroyed[i]),
+                "foot_hits": int(self.foot_destroyed[i])}
 
     def has_ammo_for(self, weapon_idx: int) -> bool:
         """Check if there's ammo available for the given weapon."""

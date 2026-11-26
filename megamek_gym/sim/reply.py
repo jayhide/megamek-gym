@@ -186,7 +186,14 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                      if (m["dest_x"], m["dest_y"]) != (hx, hy) and (hx, hy) not in m.get("path", ())]
             if not cands:
                 cands = opp_moves
-            e_obs = dict(rl_obs, x=hx, y=hy, facing=facing)
+            # the RL unit as Princess sees it after this move (her path score
+            # reads its movement type and prone state: princess_physical)
+            mg = _ghost(rl, hx, hy, facing, move)
+            stays_prone = rl.prone and not (move.get("is_jump") or move.get("jumping")) and (
+                move.get("mp_used", 0) == 0 or rl.gyro_hits >= 2)
+            e_obs = dict(rl_obs, x=hx, y=hy, facing=facing, movement_type=mg.movement_type,
+                         mp_used=mg.mp_used, prone=bool(stays_prone),
+                         delta_distance=board.hex_distance(rl.x, rl.y, hx, hy))
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=None,
                                    enemy_reachable_hexes=set(),

@@ -583,13 +583,21 @@ class MovementPhaseMixin:
         # any target number. Princess.isImmobilized (Princess.java:2526) only
         # orders her moves (2176) and decides ejection while falling back (2624).
 
-        if not rl_has_moved:
+        # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
+        # immobile (shut down), is scored as moved (evaluateMovedEnemy: its
+        # actual hex, and Princess's and its kicks).
+        as_moved = rl_has_moved or self.rl_unit.shutdown
+        if not as_moved:
             # RL hasn't moved yet — pre-compute reachable hexes for estimation
             rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
                                        allow_sprint=self.allow_sprint)
             enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
+            # its potential end positions, for the flank-kick term (Java
+            # PathEnumerator.getUnitPotentialLocations)
+            enemy_ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_moves}
         else:
             enemy_reachable = set()
+            enemy_ends = None
 
         # Compute friends center BEFORE this unit's move, excluding self.
         # Matches Java's calcAllyCenter() which skips the moving entity.
@@ -602,10 +610,11 @@ class MovementPhaseMixin:
             ranked = rank_moves(
                 moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
                 self.board, self.board_hexes, self.los_table,
-                enemy_has_moved=rl_has_moved,
+                enemy_has_moved=as_moved,
                 friends_coords=friends_coords,
                 enemy_reachable_hexes=enemy_reachable,
                 tie_break=tie_break,
+                enemy_reachable_ends=enemy_ends,
             )
             k = getattr(self, "opponent_move_top_k", 0)
             pool = ranked[:k] if k > 0 else ranked
@@ -614,10 +623,11 @@ class MovementPhaseMixin:
         result = select_move(
             moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
             self.board, self.board_hexes, self.los_table,
-            enemy_has_moved=rl_has_moved,
+            enemy_has_moved=as_moved,
             friends_coords=friends_coords,
             enemy_reachable_hexes=enemy_reachable,
             tie_break=tie_break,
+            enemy_reachable_ends=enemy_ends,
         )
         return result
 

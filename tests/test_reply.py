@@ -172,7 +172,7 @@ class TestPrediction:
 
     @pytest.mark.parametrize("board, seed, miss", [
         (DESERT, 25, (25, 5, (11, 5), (10, 5))),
-        (WOODLAND, 24, (24, 4, (12, 2), (11, 2))),
+        (WOODLAND, 41, (41, 7, (5, 11), (6, 11))),
     ])
     def test_known_hex_miss(self, board, seed, miss):
         """The documented exception, pinned: (seed, round, predicted hex, the
@@ -190,6 +190,12 @@ class TestPrediction:
         plus 3 / 1 in which her move is in the filtered list and the oracle's
         RL ghost differs from the moved RL unit (e.g. it stood up in its hex;
         docs/experiments/2026-11-25-princess-tie-break.md).
+        Re-pinned again 2026-11-25 with Princess's physical terms
+        (docs/experiments/2026-11-25-princess-physical-terms.md): Woodland seed
+        24 no longer has such a round, 41 does (seeds 0-59: misses on 22, 41,
+        48, 50, 53 — 22 / 41 / 50 / 53 of this kind, the dropped path being the
+        one with most hexes moved; 48 a prone RL unit that stood up in its hex;
+        before the port 15 and 24).
         BACKLOG "Reply predictor drops destinations reached only through the
         RL hex". If this fails because the list is empty, the approximation was
         fixed (or the seeded game changed: find another seed)."""
