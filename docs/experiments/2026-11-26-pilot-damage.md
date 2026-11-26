@@ -351,3 +351,93 @@ has no record of").
 **What I need to run it:** the four bridge changes above in `../megamek` (or permission to make
 them), a recompile, then `pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_pilot.py
 tests/test_val_get_up.py tests/test_val_leg_loss.py` on a port range away from the other agent's.
+
+
+## Addendum (2026-11-26): review fixes and the Java validation run
+
+An independent review and the first run of the Java validation against the bridge (megamek
+branch `pilot-bridge`; 156 passed, 3 failed) found rule differences. Fixed on branch
+`pilot-damage` (megamek-gym `44a862e`, `667f215`, `ee4bcaf`, `6019655`; bridge `a8b6100c77`,
+`f0a812d15a`, logging / test hooks only). Lines are megamek `041b16ef6c`.
+
+1. **The fall's avoid roll is Java's assembled roll.** `resolvePilotingRolls` (TWGameManager.java:
+   17520-17858) builds every pending roll before rolling: base + the trigger's modifiers + every other
+   pending trigger's cumulative modifiers (:17679-17706; all supported triggers are cumulative, the
+   `TargetRollModifier` default). An automatic trigger ("leg destroyed" = AUTOMATIC_FAIL + 5,
+   Mek.java:5431-5435; "gyro destroyed" = AUTOMATIC_FAIL + 1, :21734-21742) makes every roll that
+   carries it automatic; the first failure falls with that roll and `checkPilotAvoidFallDamage`
+   strips only the automatic markers (`removeAutos`). An automatic *base* falls with the base alone
+   (:17712-17742). The sim fell back to the base target for automatic triggers and rolled each trigger
+   at base + its own modifier; now `game_psr.assemble_pending_psrs`. Java traces: `legged_standing_trace`
+   round 2 (avoid 15 = 5 + 5 earlier leg + 5; sim was 10), `roll_log_trace` ("hip actuator hit"
+   automatic, avoid 12; sim was 5). Also: 20+ damage is +1 however much (the per-20 modifier is the
+   TacOps option, off; :17176-17183). The bridge's PSR records now carry the assembled modifiers, so
+   `test_val_pilot.py` checks the sim's rule on Java's triggers. Pinned without a JVM in
+   `test_pilot_damage.py::TestFall`. The previous pin `test_automatic_falls_keep_the_pilot_value`
+   asserted the wrong fallback (base target for an automatic trigger); replaced.
+2. **A mek destroyed by damage abandons its crew.** The harness turns on "ejected pilots flee", so
+   `shouldAutoEjectOnDestruction` (:25252) holds and `abandonEntity` (:29430, `setEjected` at its end)
+   runs after a center-torso kill (TWDamageManager.java:1088-1089) or an engine kill (:20410-20413,
+   TWDamageManager.java:1189; breaches :23460 / :23493); later pilot damage in the phase, a cockpit hit
+   or a head hit does nothing and rolls no dice (`damageCrew`, `Crew.setHits` / `setDoomed` ignore an
+   ejected crew). A doomed crew (head destroyed, cockpit hit) is not abandoned; `Crew.setDoomed` sets
+   its hits to 6 (Crew.java:749-758). An ammo explosion that destroys the head or the center torso dooms
+   the crew (TWDamageManager.java:1081-1085). Java trace: `exchange_glass_trebuchet` round 1 (both
+   Trebuchets lose the center torso, then take head hits Java records as not applied).
+   **Endings:** the cockpit-vs-pilot question of the Results section is settled from source: a unit
+   destroyed in a phase is removed by `resetEntityPhase` after `newPhase` (doomed → dead) and before
+   `applyDamage` (TWGameManager.java:1070-1112), so its cockpit slot stays "hit" and crit_state
+   `cockpit_hits` (destroyed slots) reads 0. The bridge's final units now carry `cockpit_hit`;
+   `outcome_parity.end_cause` uses it and compares pilot and cockpit as one class against records
+   without it (all stored ones).
+3. **Princess's aimed shots at an immobile mek** (shut down or an unconscious pilot;
+   Princess.java:1054-1137): every plan shot that can aim (`Compute.allowAimedShotWith` IMMOBILE: no
+   SRM / LRM) with to-hit ≤ 12 aims at `calculateAimedShotLocation` (no head for a mek shooter:
+   big-gun arm, RT / LT, CT, RL / LL, least armor first); to-hit unchanged (the −4 only,
+   Compute.java:1288-1306); the location roll is 2d6 first, 6–8 the aimed location (no further die,
+   recorded as roll −1), else the normal roll (Mek.java:1995-2005). The RL unit never aims: its fire goes
+   through `PrincessFireProxy.computeFiringActions` (PrincessFireProxy.java:107-133), which returns the
+   plan's actions without the aiming step — why the RL unit did not aim in `pilot_ko_princess_trace`.
+   A dual-bot replay's opponent does not aim either (`Game.opponent_aims`). Java: each aimed record of
+   `aimed_shot_trace` and `pilot_ko_rl_trace` is at the sim's location (3 in the validation run's
+   `pilot_ko_rl_trace`).
+4. **Heat ammo roll without an explosive bin:** Java rolls 2d6 at 19+ before `explodeAmmoFromHeat`
+   looks for a bin (HeatResolver.java:814-854); the sim rolled only with a bin. Java fixture
+   `dry_hot_trace` (a prone Hunchback at heat 50 with both bins dry); `inject_state` now applies
+   `weapons_destroyed` / `heat` to a Princess-owned unit through the server and refuses (reports in
+   `inject_rejected`) the keys only the owner can apply. **Fixture note:** `melee_trace`'s
+   `weapons_destroyed` for Princess's unit had been dropped silently, so she was armed in every
+   `melee_trace` so far; now she is disarmed as the fixture intends. `pilot_ko_rl_trace` never disarmed
+   her (the Java validation section above said "disarmed"; corrected).
+5. **Princess games are not reproducible even seeded**: `RankedPath.compareTo` breaks ties on
+   `hashCode() > 0` (RankedPath.java:107), and `RankedPath.hashCode` hashes the `MovePath`
+   (MovePath.java:2050-2057), whose `MoveStep`s have identity hash codes and whose step-type
+   `HashSet` sums `Enum.hashCode` (identity). The floored Princess fixtures now play seeded games on a
+   fixed sequence until the trace meets the test's floor (≤ 6, failing with every seed's shortfall;
+   `tests/sim_validation/coverage.py`). `MegaMekEnv` passes `rng_seed` to the JVM (branch fix).
+
+**Corrections to the text above:** the wake-up roll is at :18537 against
+`getConsciousnessNumber(hits)` (:18546); `checkPilotAvoidFallDamage` starts at :24765 and the rolled
+branch of `resolvePilotDamageFromFall` is :24837.
+
+**Suites** (branch `6019655` / `ee4bcaf`, bridge `f0a812d15a`, logs in the session scratchpad
+`pilot-fix/logs/`): unit 1,575 passed; integration 17 passed; validation 159 passed, 1 failed —
+`TestHeatAmmoRollWithoutBins`, a test error (a dual-bot injection lands on the owner's own turn, so the
+first observation can still show full bins), fixed in `6019655` and that test re-run alone (passed).
+
+**Sim-only reading after the fixes** (1,000 games per cell, same protocol and seeds as Results;
+"before" = the port at `1965a52`, script session scratchpad `pilot-fix/compare.py`):
+
+| cell | RL win %: before → after (Java) | z before → after | pilot hits RL: before → after (Java) | Princess | pilot+cockpit endings RL % b → a (J) | Princess % |
+|---|---|---|---|---|---|---|
+| trebuchet | 39.3 → 39.7 (34.7) | +1.5 → +1.6 | 2.49 → 2.52 (2.64, z -0.9) | 1.87 → 1.87 (1.71, z +1.3) | 0.6 → 0.3 (1.0) | 0.6 → 0.8 (0.0) |
+| preta | 16.9 → 16.2 (19.0) | -1.3 → -1.8 | 2.72 → 2.80 (2.60, z +2.5) | 0.75 → 0.72 (0.86, z -2.3) | 3.7 → 3.3 (3.3) | 1.6 → 1.7 (2.0) |
+| hunchback | 29.3 → 29.7 (34.6) | -2.7 → -2.5 | 2.04 → 2.10 (2.00, z +1.1) | 1.14 → 1.17 (1.33, z -2.1) | 0.3 → 0.4 (1.1) | 0.3 → 0.4 (0.3) |
+| locust | 11.6 → 11.9 (12.0) | -0.2 → -0.0 | 2.71 → 2.96 (2.67, z +2.4) | 0.63 → 0.61 (0.61, z +0.1) | 0.2 → 0.4 (0.3) | 0.0 → 0.2 (0.3) |
+| jenner | 20.6 → 21.0 (21.7) | -0.4 → -0.2 | 2.42 → 2.55 (2.40, z +1.1) | 0.89 → 0.90 (1.02, z -1.0) | 0.1 → 0.1 (0.0) | 0.1 → 0.2 (0.3) |
+| urbanmech | 26.9 → 26.4 (25.7) | +0.4 → +0.3 | 1.48 → 1.56 (1.52, z +0.4) | 0.85 → 0.86 (0.69, z +1.9) | 1.1 → 1.0 (0.7) | 1.5 → 1.6 (1.0) |
+
+Every cell-side stays within ±20 % of Java's pilot hits (decision rule (a) unchanged). The RL side
+takes a little more (avoid rolls after automatic falls and multi-trigger phases are now harder;
+Princess aims at a knocked-out RL unit): Locust +11 % (z +2.4), Preta +8 % (z +2.5). Win shares move
+≤ 0.7 points (within sampling); pilot-or-cockpit endings unchanged within sampling.
