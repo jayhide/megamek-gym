@@ -21,7 +21,7 @@ from megamek_gym.sim.env import MegaMekSimEnv
 from megamek_gym.sim.reply import Reply, predict_replies, representative_moves
 
 DESERT = "Map Set 3/16x17 Desert Mountain 2"
-WOODLAND = "Map Set 6/16x17 BattleForce 2"
+BATTLEFORCE = "Map Set 6/16x17 BattleForce 2"
 
 
 def _cfg(board=DESERT, on=True, **kw):
@@ -142,8 +142,12 @@ def _play_and_compare(board, seeds, rng_seed=0):
                     continue
                 rl_s, o = snaps["post_movement"][0], snaps["post_movement"][1]
                 om = (entry.get("opp_movements") or [None])[0] or {}
-                if (rl_s["x"], rl_s["y"]) != (hx, hy) or o.get("prone") or om.get("fell"):
-                    # RL fell / was redirected, or Princess fell on her reply (a
+                rm = entry.get("rl_movement") or {}
+                if ((rl_s["x"], rl_s["y"]) != (hx, hy) or rm.get("fell")
+                        or o.get("prone") or om.get("fell")):
+                    # RL fell / was redirected (a failed attempt to stand falls
+                    # in place: its hex is the chosen one, its facing and
+                    # movement are not), or Princess fell on her reply (a
                     # failed attempt to stand that left her short of the hex too)
                     continue
                 n += 1
@@ -156,11 +160,14 @@ def _play_and_compare(board, seeds, rng_seed=0):
 
 
 class TestPrediction:
-    @pytest.mark.parametrize("board", [DESERT, WOODLAND])
+    @pytest.mark.parametrize("board", [DESERT, BATTLEFORCE])
     def test_reply_matches_live_princess(self, board):
-        """The predicted reply is the hex and the facing Princess actually
-        moves to, in every compared round: the oracle ranks the live game's
-        candidate paths (``princess_paths.RoundPaths``: found again around the
+        """The predicted reply is the hex and the facing the sim's own Princess
+        actually moves to, in every compared round (Desert Mountain 2 and
+        BattleForce 2). This compares the oracle with the sim's Princess, not
+        with Java's: it is a consistency check of ``reply.py`` against the
+        game, no Java pin (Java's lists: test_princess_candidates.py). The
+        oracle ranks the live game's candidate paths (``princess_paths.RoundPaths``: found again around the
         RL destination when that is inside her reach). Rounds in which the RL
         unit or Princess fell are not compared (``_play_and_compare``)."""
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
@@ -172,7 +179,7 @@ class TestPrediction:
 
     @pytest.mark.parametrize("board, seeds", [
         (DESERT, [25, 44, 46, 53]),
-        (WOODLAND, [22, 27, 53]),
+        (BATTLEFORCE, [22, 27, 53]),
     ])
     def test_former_hex_misses_are_gone(self, board, seeds):
         """Until 2026-11-26 the oracle enumerated her moves once with no hex
@@ -181,8 +188,12 @@ class TestPrediction:
         round: about 1.5 % of compared rounds missed her hex (these seeds among
         0-59, pinned here as known misses), and her facing differed in a few
         percent more. With her own candidate paths found per destination both
-        are exact: 241 of 241 and 237 of 237 compared rounds on seeds 0-59 of
-        the two boards (hex and facing; measured, not run here)."""
+        are exact: 237 of 237 (Desert Mountain 2) and 241 of 241 (BattleForce
+        2) compared rounds on seeds 0-59 (hex and facing; measured 2026-11-26
+        after the ultra-rough fix, not run here; a round in which the RL unit
+        fell trying to stand is not compared -- the filter missed it before,
+        and one such BattleForce 2 round, seed 37 round 12, read as a miss).
+        Against the sim's Princess, as above, not Java's."""
         hex_ok, face_ok, n, _second_ok, _second_n, misses = _play_and_compare(board, seeds=seeds)
         assert n >= 8
         assert misses == [] and hex_ok == n and face_ok == n

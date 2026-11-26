@@ -291,6 +291,20 @@ class TestJavaTieBreak:
         ("Hunchback HBK-4G", 34, 9),
     }
 
+    # Standing decisions in which Java's move (end hex, facing, mode, MP) is
+    # not among the sim's validated candidates. 11 of the 12 are decisions
+    # in which she moved first (the RL unit yet to move), the picture of
+    # MoveToContact (her long-range paths, not ported); this fixture stores
+    # neither her path list nor her behaviour type, so the cause is not read
+    # (test_princess_candidates.py has both). 698 of the 710 standing
+    # decisions have Java's move.
+    ABSENT = {
+        ("Jenner JR7-D", 3, 4), ("Jenner JR7-D", 12, 2), ("Jenner JR7-D", 23, 5),
+        ("Jenner JR7-D", 32, 7), ("Jenner JR7-D", 32, 9), ("Jenner JR7-D", 45, 2),
+        ("Jenner JR7-D", 75, 12), ("Jenner JR7-D", 75, 14), ("Jenner JR7-D", 75, 25),
+        ("Hunchback HBK-4G", 11, 3), ("Hunchback HBK-4G", 26, 7), ("Hunchback HBK-4G", 39, 4),
+    }
+
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}
         assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}
@@ -315,7 +329,7 @@ class TestJavaTieBreak:
         paths of another list of hers); any other miss fails."""
         meta, decs = load_fixture()
         same = 0
-        missing = set()
+        missing, absent = set(), set()
         for d in decs:
             j = d["java"]
             if j["prone"]:
@@ -327,6 +341,7 @@ class TestJavaTieBreak:
                     and _sim_mode(m, d["opp"]["mp_walk"]) == mode
                     and m["mp_used"] == j["mp_used"]]
             if not made:
+                absent.add((d["unit"], d["seed"], d["round"]))
                 continue
             same += 1
             if j["delta_distance"] not in {m["hexes_moved"] for m in made}:
@@ -335,7 +350,8 @@ class TestJavaTieBreak:
                             (d["unit"], d["seed"], d["round"], j["delta_distance"],
                              tuple((m["hexes_moved"], m["path"]) for m in made)))
         assert missing == self.KNOWN_HEXES
-        assert same >= 690
+        assert absent == self.ABSENT
+        assert same == 698
 
     def test_fully_visible_ties(self, java_cases):
         """Decisions whose whole Java tie is in the log (a lower rank among the

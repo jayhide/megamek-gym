@@ -89,7 +89,8 @@ def _sim_lists(d: dict, fresh: bool = False):
     opp, rl = _units(d)
     was = tuple(d["rl_was"]) if d["rl_moved"] and not fresh else None
     cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
-    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y), d["java"]["max_range"]) or cands
+    # the sim's own maximum weapon range (test_max_weapon_range_is_javas)
+    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y)) or cands
     return opp, rl, cands, ranked
 
 
@@ -216,6 +217,16 @@ class TestAgainstJava:
         assert set(mp) == self.JUMP_JETS_HIT
         assert all(s[:2] == j[:2] and s[2] > j[2] for s, j in mp.values())
 
+    def test_max_weapon_range_is_javas(self):
+        """``validRange`` reads her maximum weapon range: the sim's
+        (``max_weapon_range``) is Java's (``Entity.getMaxWeaponRange``) in
+        every compared decision, damaged units included."""
+        recs = [r for r in _classified() if not r["skip"]]
+        assert len(recs) == 703
+        bad = [(r["id"], pp.max_weapon_range(r["opp"]), r["d"]["java"]["max_range"]) for r in recs
+               if pp.max_weapon_range(r["opp"]) != r["d"]["java"]["max_range"]]
+        assert not bad
+
     def test_candidate_paths_are_javas_on_open_boards(self):
         """Her enumerator's paths, exact: on Woodland and Desert Mountain 2 the
         sim's set equals Java's legal paths in every compared decision but the
@@ -261,34 +272,101 @@ class TestAgainstJava:
                 cut += len(r["ranked"]) < len(r["cands"])
         assert cut == 117
 
+    # Decisions whose Java list holds a path onto the RL unit's hex (all
+    # three: kept lists, the hex reached at facing 5 only), and the one in
+    # which Java's Princess chose it.
+    ON_ENEMY_HEX = {("Woodland", "Hunchback", 6, 2, 0), ("Woodland", "Jenner", 2, 1, 0),
+                    ("Woodland", "Trebuchet", 4, 4, 0)}
+    ON_ENEMY_HEX_CHOSEN = {("Woodland", "Trebuchet", 4, 4, 0)}
+
     def test_path_onto_the_enemy_hex(self):
         """Java's list can hold a path that ends on the RL unit's hex: kept from
-        before its move, the hex reached at facing 5 only, which the check that
-        would have her paths found again does not read. The sim leaves it out."""
-        assert sum(bool(r.get("on_enemy")) for r in _classified()) == 3
+        before its move (``PathEnumerator.getEntitiesWithLocation`` reads
+        facings 0-4, PathEnumerator.java:132, so an RL unit that ends where she
+        reaches only at facing 5 does not get her paths found again), and
+        ``validatePaths`` does not recheck stacking: she ranked it in all three
+        decisions and chose it in one (Trebuchet, seed 4, round 4: run 8 MP
+        onto (5,6)). The server then stops the move at its last legal step
+        (``MovePathHandler.processMovement``: the end step is MOVE_ILLEGAL by
+        the stacking violation, ``break`` at MovePathHandler.java:1512, before
+        the position is updated). The sim leaves such paths out of her list
+        (``RoundPaths.after_enemy_move``): not ported, BACKLOG "enemy-hex paths"."""
+        on = {r["id"]: r for r in _classified() if r.get("on_enemy")}
+        assert set(on) == self.ON_ENEMY_HEX
+        ranked = {i for i, r in on.items()
+                  if r["on_enemy"] & {r["d"]["paths"][k] for k in r["d"]["valid"]}}
+        chosen = {i for i, r in on.items() if r["d"]["java"]["best"] in r["on_enemy"]}
+        assert ranked == self.ON_ENEMY_HEX and chosen == self.ON_ENEMY_HEX_CHOSEN
+        for i, r in on.items():
+            assert all(v >> 10 & 7 == 5 for v in r["on_enemy"]), i        # facing 5 only
+            assert r["d"]["rl_moved"] and not any(
+                (m["dest_x"], m["dest_y"]) == (r["rl"].x, r["rl"].y) for m in r["cands"]), i
+
+    # BattleForce 2: enumerations that differ, all at the bridge hex (2,6):
+    # Java jumps onto it (every facing), the sim walks and runs over it
+    # (PathEnumerator / adjustPathsForBridges not ported). In Jenner seed 2
+    # round 7 Java also holds a walk path to (2,5) facing 0, the water hex
+    # beside the bridge (5 MP, 1 hex), whose node the sim drops (its longest
+    # path there runs into water beyond walk MP).
+    BF2_ENUM = {("BattleForce", "Jenner", 0, 4, 0), ("BattleForce", "Jenner", 0, 5, 0),
+                ("BattleForce", "Jenner", 0, 6, 0), ("BattleForce", "Jenner", 0, 7, 0),
+                ("BattleForce", "Jenner", 1, 3, 0), ("BattleForce", "Jenner", 1, 4, 0),
+                ("BattleForce", "Jenner", 2, 3, 0), ("BattleForce", "Jenner", 2, 7, 0),
+                ("BattleForce", "Trebuchet", 2, 4, 0)}
+    # BattleForce 2: ranked sets that differ. The sim ranks run paths that turn
+    # on the paved road; Java's success probability holds the skid roll for
+    # running and turning on pavement (Entity.checkSkid, via
+    # SharedUtility.getPSRList: SharedUtility.java:312), under her 0.75 for a
+    # Jenner, and drops them, with the walk paths that share their cached
+    # end-state probability. The sim has no skid rule (docs/sim-status.md).
+    # Plus the bridge decisions above.
+    BF2_RANKED = {("BattleForce", "Jenner", 0, 2, 0), ("BattleForce", "Jenner", 0, 6, 0),
+                  ("BattleForce", "Jenner", 0, 7, 0), ("BattleForce", "Jenner", 1, 2, 0),
+                  ("BattleForce", "Jenner", 2, 2, 0), ("BattleForce", "Jenner", 2, 3, 0),
+                  ("BattleForce", "Jenner", 2, 6, 0), ("BattleForce", "Jenner", 2, 7, 0),
+                  ("BattleForce", "Trebuchet", 1, 5, 0)}
+    # City (Downtown): Java's enumerator enters light buildings (CF 15) the
+    # UrbanMech's weight would collapse, and validatePaths' collapse rule
+    # drops them before ranking; the sim's search does not enter them. Java
+    # holds paths the sim lacks, never the reverse.
+    DOWNTOWN_ENUM_HEXES = {(6, 11): 30, (5, 10): 29, (6, 13): 6, (6, 14): 4, (10, 16): 3,
+                           (4, 8): 1, (4, 0): 1}
 
     def test_water_and_city_boards_are_not_exact(self):
-        """BattleForce 2 (water, a bridge, an ultra-rough hex) and City
-        (Downtown): the same code, not Java's lists everywhere. Pinned as they
-        are (docs/sim-status.md "Princess's candidate paths"; BACKLOG): the
-        enumerator's paths differ on bridge and building hexes (Java enters and
-        jumps onto them and filters afterwards, with its own collapse rule).
-        The ultra-rough hex (10,11), 1 MP too cheap before, costs Java's 2 MP
-        extra since 2026-11-26: BattleForce 2 candidate sets 20 -> 30 of 39."""
-        enum, ranked, n_ranked = Counter(), Counter(), Counter()
+        """BattleForce 2 (water, a bridge, the paved road) and City (Downtown):
+        the same code, not Java's lists everywhere. Pinned by decision and
+        cause (docs/sim-status.md "Princess's candidate paths"; BACKLOG)."""
+        enum, ranked, n, n_ranked = {}, {}, Counter(), Counter()
+        dt_hexes: Counter = Counter()
         for r in _classified():
             d = r["d"]
             if r["skip"] or d["board"] in OPEN_BOARDS:
                 continue
             b = r["id"][0]
-            enum[b, r["enum_equal"]] += 1
+            n[b] += 1
+            if not r["enum_equal"]:
+                enum.setdefault(b, set()).add(r["id"])
+                sim = _keys(r["cands"], r["opp"])
+                if b == "Downtown":
+                    assert not (sim - r["legal"]), r["id"]
+                    dt_hexes.update({(v & 31, v >> 5 & 31) for v in r["legal"] - sim})
+                else:
+                    # Java's extra paths end on the bridge hex (or (2,5)); the
+                    # sim's extra paths end on it or run over it
+                    assert all((v & 31, v >> 5 & 31) in ((2, 6), (2, 5))
+                               for v in r["legal"] - sim), r["id"]
+                    by_key = {_keys([m], r["opp"]).pop(): m for m in r["cands"]}
+                    assert all((v & 31, v >> 5 & 31) == (2, 6) or (2, 6) in by_key[v].get("path", ())
+                               for v in sim - r["legal"]), r["id"]
             if not d["other"] and d["java"]["behavior"] != "MoveToContact":
                 n_ranked[b] += 1
-                ranked[b] += r["ranked_equal"]
-        assert enum == {("BattleForce", True): 30, ("BattleForce", False): 9,
-                        ("Downtown", True): 41, ("Downtown", False): 39}
+                if not r["ranked_equal"]:
+                    ranked.setdefault(b, set()).add(r["id"])
+        assert n == {"BattleForce": 39, "Downtown": 80}
         assert n_ranked == {"BattleForce": 35, "Downtown": 78}
-        assert ranked == {"BattleForce": 26, "Downtown": 78}
+        assert enum["BattleForce"] == self.BF2_ENUM                     # 30 / 39 equal
+        assert len(enum["Downtown"]) == 39 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
+        assert ranked == {"BattleForce": self.BF2_RANKED}               # 26 / 35, 78 / 78
 
     def test_move_to_contact_is_not_ported(self):
         """When no ranked path has expected damage Java's Princess re-ranks her
@@ -299,6 +377,17 @@ class TestAgainstJava:
         assert len(mtc) == 52
         assert sum(bool(r["d"]["other"]) for r in mtc) == 49       # she ranked another list
         assert sum(not r["d"]["rl_moved"] for r in mtc) == 46
+        # Java's chosen (long-range) path among what the sim ranks instead: in
+        # 41 of the 52 (end hex, facing, MP, hexes, movement type); the RL
+        # legal-move list the sim ranked before 2026-11-26 held it in 47.
+        in_ranked = in_legal = 0
+        for r in mtc:
+            d = r["d"]
+            opp, rl, _cands, ranked = _sim_lists(d)
+            g = _game(d["unit"], d["board"])
+            in_ranked += d["java"]["best"] in _keys(ranked, opp)
+            in_legal += d["java"]["best"] in _keys(enumerate_moves(opp, g.board, [rl]), opp)
+        assert (in_ranked, in_legal) == (41, 47)
 
     def test_java_pick_is_first_under_the_sim_keys(self):
         """The choice, where the remaining score differences do not decide it:
@@ -585,6 +674,20 @@ class TestGameWiring:
         legal = g._opponent_legal_moves(opp)
         assert key(legal) == key(enumerate_moves(opp, g.board, [rl]))
         assert key(legal) != key(want)
+
+    def test_legal_move_source_is_clone_safe(self):
+        """``opponent_move_source = "legal"`` (scripting tools): the RL-bridge
+        list, and a clone builds it from its own units and board."""
+        g = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names="Trebuchet TBT-5S")
+        g.reset(seed=1)
+        g.opponent_move_source = "legal"
+        key = lambda ms: [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"]) for m in ms]
+        assert key(g._opponent_moves(g.opp_unit)) == key(enumerate_moves(g.opp_unit, g.board, [g.rl_unit]))
+        c = g.clone(seed=2)
+        assert c.opponent_move_source == "legal" and "_opponent_moves" not in vars(c)
+        c.opp_unit.x, c.opp_unit.y = c.opp_unit.x, max(0, c.opp_unit.y - 2)
+        assert key(c._opponent_moves(c.opp_unit)) == key(enumerate_moves(c.opp_unit, c.board, [c.rl_unit]))
+        assert key(c._opponent_moves(c.opp_unit)) != key(g._opponent_moves(g.opp_unit))
 
     def test_the_hex_the_rl_unit_left(self):
         """``_move_rl`` records it; her paths in a round the RL unit moved
