@@ -334,6 +334,9 @@ class TestMeasurement:
                             "-k", "2", "--max-rounds", "12", "--workers", "1"],
                            cwd=REPO, capture_output=True, text=True, timeout=600)
         assert r.returncode == 0, r.stderr[-2000:]
+        from tools.analysis.princess_start_hexes import sim_commit
+        raw = json.loads(next(out.glob("*.json")).read_text())
+        assert raw["rep0"] == 0 and raw["sim_commit"] == sim_commit()
         r = subprocess.run([sys.executable, "tools/analysis/princess_start_hexes.py", "build", str(out),
                             "--json", str(tmp_path / "t.json")],
                            cwd=REPO, capture_output=True, text=True, timeout=120)
@@ -358,3 +361,95 @@ class TestMeasurement:
             games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
                                 data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
             assert hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN]) == stored[f"{hx[0]},{hx[1]}"], hx
+
+
+def _cell(rep0=0, reps=1, commit="a" * 40, hexes=("1,0", "2,0"), board=DOWNTOWN, unit=HBK, quiet=True):
+    game = {"first_los": None if quiet else 3, "opp_end": [9, 12]}
+    return {"board": board, "unit": unit, "k": 2, "max_rounds": 12, "reps": reps, "rep0": rep0,
+            "sim_commit": commit, "seconds": 1.0,
+            "strips": {"south": {h: {"hex": [int(c) for c in h.split(",")], "games": [dict(game)] * reps}
+                                 for h in hexes}}}
+
+
+class TestMerge:
+    """`merge` adds a later --rep0 run only when it follows on exactly; all or nothing."""
+
+    def _dirs(self, tmp_path, base_cells, extra_cells):
+        out, extra = tmp_path / "out", tmp_path / "extra"
+        for d, cells in ((out, base_cells), (extra, extra_cells)):
+            d.mkdir()
+            for name, cell in cells.items():
+                if cell is not None:
+                    (d / name).write_text(json.dumps(cell))
+        return out, extra
+
+    def _merge(self, out, extra, *flags):
+        from tools.analysis.princess_start_hexes import main
+        return main(["merge", str(out), str(extra), *flags])
+
+    def test_merges_same_commit(self, tmp_path):
+        out, extra = self._dirs(tmp_path, {"c.json": _cell()}, {"c.json": _cell(rep0=1, reps=2, quiet=False)})
+        assert self._merge(out, extra) == 0
+        cell = json.loads((out / "c.json").read_text())
+        assert cell["reps"] == 3 and cell["rep0"] == 0 and cell["sim_commit"] == "a" * 40
+        assert [len(v["games"]) for v in cell["strips"]["south"].values()] == [3, 3]
+        assert not list(out.glob("*.merge-tmp"))
+
+    def test_different_commits_refused(self, tmp_path):
+        out, extra = self._dirs(tmp_path, {"c.json": _cell()}, {"c.json": _cell(rep0=1, commit="b" * 40)})
+        before = (out / "c.json").read_text()
+        assert self._merge(out, extra) == 1
+        assert self._merge(out, extra, "--allow-unknown-commit") == 1     # known commits must agree
+        assert (out / "c.json").read_text() == before
+
+    @pytest.mark.parametrize("base_commit, extra_commit", [
+        (None, "a" * 40), ("a" * 40, None), ("a" * 40, "a" * 40 + "+dirty"), (None, None)])
+    def test_unknown_or_dirty_commit_needs_the_flag(self, tmp_path, base_commit, extra_commit):
+        base = _cell(commit=base_commit)
+        if base_commit is None:
+            del base["sim_commit"]                       # a cell written before the field existed
+        out, extra = self._dirs(tmp_path, {"c.json": base}, {"c.json": _cell(rep0=1, commit=extra_commit)})
+        before = (out / "c.json").read_text()
+        assert self._merge(out, extra) == 1
+        assert (out / "c.json").read_text() == before
+        assert self._merge(out, extra, "--allow-unknown-commit") == 0
+        cell = json.loads((out / "c.json").read_text())
+        assert cell["reps"] == 2 and cell["sim_commit"] is None
+        assert cell["sim_commit_unverified"] == [base_commit, extra_commit]
+
+    def test_hex_set_must_match(self, tmp_path):
+        out, extra = self._dirs(tmp_path, {"c.json": _cell()}, {"c.json": _cell(rep0=1, hexes=("1,0",))})
+        assert self._merge(out, extra) == 1
+        assert json.loads((out / "c.json").read_text())["reps"] == 1
+
+    def test_streams_must_follow_on(self, tmp_path):
+        out, extra = self._dirs(tmp_path, {"c.json": _cell(reps=2)}, {"c.json": _cell(rep0=1)})
+        assert self._merge(out, extra) == 1
+
+    def test_all_or_nothing(self, tmp_path):
+        """One bad cell (or one without a base) and no cell is written."""
+        out, extra = self._dirs(tmp_path, {"a.json": _cell(), "b.json": _cell()},
+                                {"a.json": _cell(rep0=1), "b.json": _cell(rep0=1, commit="b" * 40)})
+        before = {p.name: p.read_text() for p in out.glob("*.json")}
+        assert self._merge(out, extra) == 1
+        assert {p.name: p.read_text() for p in out.glob("*.json")} == before
+        (extra / "b.json").unlink()
+        (extra / "z.json").write_text(json.dumps(_cell(rep0=1)))
+        assert self._merge(out, extra) == 1
+        assert {p.name: p.read_text() for p in out.glob("*.json")} == before
+
+    def test_build_refuses_an_unmerged_extension(self, tmp_path):
+        from tools.analysis.princess_start_hexes import main, summarize
+        d = tmp_path / "cells"
+        d.mkdir()
+        (d / "c.json").write_text(json.dumps(_cell(rep0=1)))
+        with pytest.raises(ValueError, match="rep0"):
+            summarize(d)
+        assert main(["build", str(d)]) == 1
+        (d / "c.json").write_text(json.dumps(_cell()))
+        assert summarize(d)[DOWNTOWN][HBK]["reps"] == 1
+
+    def test_measure_records_the_commit(self):
+        from tools.analysis.princess_start_hexes import sim_commit
+        c = sim_commit()
+        assert c is not None and len(c.split("+")[0]) == 40

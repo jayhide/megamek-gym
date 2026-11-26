@@ -19,7 +19,13 @@ equally ranked moves is a seeded draw (``princess.tie_break_key``, keyed by the
 game's seed): a no-contact game depends on its seed (``1000 + i`` for the i-th
 stationary hex), so the sample is the K stationary hexes with one tie stream each;
 ``--reps R`` plays each of them R times (seeds ``1000 + i + 10000 r``, r = 0 .. R-1;
-r = 0 is the single-rep sample): R tie streams per stationary hex.
+r = 0 is the single-rep sample): R tie streams per stationary hex.  A later run
+with ``--rep0 R`` measures streams R .. into a separate directory, and ``merge``
+adds them to the base cells: only when both were measured on the same clean sim
+commit (each cell records ``sim_commit``, git HEAD with a ``+dirty`` suffix when
+``megamek_gym/`` has uncommitted changes; cells written before the field existed
+are unknown) and on the same strips and hexes.  ``build`` refuses a cell that does
+not start at stream 0 (an unmerged extension).
 
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
 hex is cut out of the opponent's zone for that strip only when all three hold:
@@ -51,7 +57,8 @@ import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
 
 BOARDS = [
     "Map Set 6/16x17 Woodland",
@@ -137,8 +144,29 @@ def measure_hex(board, unit: str, hx, other: list, k: int, max_rounds: int,
             for i, t in enumerate(spread(other, k)) if tuple(t) != tuple(hx)]
 
 
+def sim_commit(repo: Path = REPO) -> str | None:
+    """git HEAD of this repo, ``+dirty`` when ``megamek_gym/`` (the sim) has
+    uncommitted changes; None when git cannot tell."""
+    import subprocess
+    try:
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--", "megamek_gym"],
+                               capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    except Exception:
+        return None
+    return head + ("+dirty" if dirty else "") if head else None
+
+
+def known_commit(cell: dict) -> str | None:
+    """The cell's sim commit when it identifies the code (clean); else None."""
+    c = cell.get("sim_commit")
+    return c if c and not c.endswith("+dirty") else None
+
+
 def measure_cell(args) -> dict:
-    board_name, unit, k, max_rounds, megamek_dir, reps, rep0 = args
+    board_name, unit, k, max_rounds, megamek_dir, reps, rep0 = args[:7]
+    commit = args[7] if len(args) > 7 else sim_commit()
     t0 = time.time()
     board, w, h = load_board(board_name, megamek_dir)
     strips: dict[str, dict] = {}
@@ -148,7 +176,7 @@ def measure_cell(args) -> dict:
                                                                    max_rounds, reps, rep0)}
                          for hx in zone}
     return {"board": board_name, "unit": unit, "k": k, "max_rounds": max_rounds, "reps": reps, "rep0": rep0,
-            "seconds": round(time.time() - t0, 1), "strips": strips}
+            "sim_commit": commit, "seconds": round(time.time() - t0, 1), "strips": strips}
 
 
 def cmd_measure(args) -> int:
@@ -159,7 +187,11 @@ def cmd_measure(args) -> int:
              if not args.units or any(u.lower().startswith(p.lower()) for p in args.units)]
     boards = [b for b in BOARDS
               if not args.boards or any(p.lower() in b.lower() for p in args.boards)]
-    cells = [(b, u, args.k, args.max_rounds, args.megamek_dir, args.reps, args.rep0)
+    commit = sim_commit()
+    if commit is None or commit.endswith("+dirty"):
+        print(f"warning: sim commit {commit or 'unknown'}: these cells will not merge "
+              f"without --allow-unknown-commit", flush=True)
+    cells = [(b, u, args.k, args.max_rounds, args.megamek_dir, args.reps, args.rep0, commit)
              for b in boards for u in units]
     todo = [c for c in cells if args.force or not _cell_path(out, c[0], c[1]).exists()]
     print(f"{len(todo)} cells to measure ({len(cells) - len(todo)} on disk)", flush=True)
@@ -223,6 +255,9 @@ def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -
         cell = json.loads(path.read_text())
         if "strips" not in cell:
             continue
+        if cell.get("rep0", 0) != 0:
+            raise ValueError(f"{path.name}: rep0 = {cell['rep0']}, an extension that was never merged "
+                             f"into its base cell (`merge <base> <extra>`)")
         parking = JAVA_PARKING.get(cell["board"], [])
         measured = {s: {k: hex_stats(v, parking) for k, v in hexes.items()}
                     for s, hexes in cell["strips"].items()}
@@ -240,28 +275,80 @@ def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -
     return table
 
 
+def merge_cells(base: dict, add: dict, name: str = "", allow_unknown_commit: bool = False) -> dict:
+    """*base* with the games of *add* (a later ``--rep0`` run of the same cell)
+    appended; raises ValueError unless the two follow on exactly."""
+    if (base["board"], base["unit"], base["k"], base["max_rounds"]) != (
+            add["board"], add["unit"], add["k"], add["max_rounds"]):
+        raise ValueError(f"{name}: board / unit / k / max_rounds differ")
+    if add.get("rep0", 0) != base.get("rep0", 0) + base.get("reps", 1):
+        raise ValueError(f"{name}: extra rep0 {add.get('rep0', 0)} does not follow the base's "
+                         f"streams {base.get('rep0', 0)} .. {base.get('rep0', 0) + base.get('reps', 1) - 1}")
+    cb, ca = known_commit(base), known_commit(add)
+    if cb and ca:
+        if cb != ca:
+            raise ValueError(f"{name}: measured on different sim commits ({cb} vs {ca})")
+    elif not allow_unknown_commit:
+        raise ValueError(f"{name}: sim commit unknown or dirty (base {base.get('sim_commit')}, "
+                         f"extra {add.get('sim_commit')}); --allow-unknown-commit to merge anyway")
+    if {s: set(h) for s, h in base["strips"].items()} != {s: set(h) for s, h in add["strips"].items()}:
+        raise ValueError(f"{name}: strips / hexes differ between base and extra")
+    merged = json.loads(json.dumps(base))
+    for strip, hexes in add["strips"].items():
+        for key, rec in hexes.items():
+            merged["strips"][strip][key]["games"].extend(rec["games"])
+    merged["reps"] = base.get("reps", 1) + add["reps"]
+    merged["seconds"] = round(base["seconds"] + add["seconds"], 1)
+    if not (cb and ca):     # forced: the merged cell's commit is no longer one commit
+        merged["sim_commit"] = None
+        merged["sim_commit_unverified"] = [base.get("sim_commit"), add.get("sim_commit")]
+    return merged
+
+
 def cmd_merge(args) -> int:
     """Add the games of the cells in *extra* (a later ``--rep0`` run) to the
-    same cells in *out*: the tie streams must follow on (rep0 = the base's reps)."""
+    same cells in *out*: the tie streams must follow on (rep0 = the base's reps).
+    Every cell is checked before any is written; nothing is written on a failure."""
     out, extra = Path(args.out), Path(args.extra)
+    merged: dict[Path, dict] = {}
+    errors = []
     for path in sorted(extra.glob("*.json")):
-        add = json.loads(path.read_text())
         base_path = out / path.name
-        base = json.loads(base_path.read_text())
-        assert (base["k"], base["max_rounds"]) == (add["k"], add["max_rounds"]), path.name
-        assert add.get("rep0", 0) == base.get("rep0", 0) + base.get("reps", 1), path.name
-        for strip, hexes in add["strips"].items():
-            for key, rec in hexes.items():
-                base["strips"][strip][key]["games"].extend(rec["games"])
-        base["reps"] = base.get("reps", 1) + add["reps"]
-        base["seconds"] = round(base["seconds"] + add["seconds"], 1)
-        base_path.write_text(json.dumps(base))
-        print(f"  {path.name}: reps -> {base['reps']}")
+        if not base_path.exists():
+            errors.append(f"{path.name}: no base cell in {out}")
+            continue
+        try:
+            merged[base_path] = merge_cells(json.loads(base_path.read_text()), json.loads(path.read_text()),
+                                            path.name, args.allow_unknown_commit)
+        except ValueError as e:
+            errors.append(str(e))
+    if errors:
+        for e in errors:
+            print(f"error: {e}", file=sys.stderr)
+        print("nothing merged", file=sys.stderr)
+        return 1
+    tmps = {}
+    try:
+        for base_path, cell in merged.items():
+            tmp = base_path.with_name(base_path.name + ".merge-tmp")
+            tmp.write_text(json.dumps(cell))
+            tmps[base_path] = tmp
+    except BaseException:
+        for tmp in tmps.values():
+            tmp.unlink(missing_ok=True)
+        raise
+    for base_path, tmp in tmps.items():
+        os.replace(tmp, base_path)
+        print(f"  {base_path.name}: reps -> {merged[base_path]['reps']}")
     return 0
 
 
 def cmd_build(args) -> int:
-    table = summarize(Path(args.out), args.threshold, args.margin)
+    try:
+        table = summarize(Path(args.out), args.threshold, args.margin)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     for board, units in table.items():
         print(board)
         for unit, s in units.items():
@@ -342,6 +429,9 @@ def main(argv=None) -> int:
     g = sub.add_parser("merge")
     g.add_argument("out")
     g.add_argument("extra")
+    g.add_argument("--allow-unknown-commit", action="store_true",
+                   help="merge although a cell's sim commit is unknown (measured before the field "
+                        "existed) or dirty; known commits must still agree")
     g.set_defaults(fn=cmd_merge)
     b = sub.add_parser("build")
     b.add_argument("out")
