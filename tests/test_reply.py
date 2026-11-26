@@ -200,6 +200,11 @@ class TestPrediction:
         getHexesMoved, reversed-facing pathfinder nodes, Java's output order):
         41 no longer has such a round; seeds 0-59 now miss on 22, 27, 48, 53
         (22 and 53 of this kind before as well); pinned on 22.
+        Re-pinned again with the port of Princess's physical-attack choice and to-hit
+        (docs/experiments/2026-11-25-princess-melee-choice.md): seeds 0-59 now
+        miss on 22, 27 and 53 (merged with the hexes-moved port; 48 gone), 22
+        pinned; Desert Mountain seeds 0-59 miss on 25, 44, 46, 53, 25 pinned.
+        Their kind is carried over from the list above, not re-checked.
         BACKLOG "Reply predictor drops destinations reached only through the
         RL hex". If this fails because the list is empty, the approximation was
         fixed (or the seeded game changed: find another seed)."""

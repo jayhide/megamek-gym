@@ -7,7 +7,6 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.melee import (
-    _P_2D6_GE,
     can_kick,
     can_punch,
     compute_kick_tn,
@@ -115,23 +114,42 @@ class TestCanPunch:
         assert can_punch(attacker, target, 0, _BOARD)  # RA
         assert can_punch(attacker, target, 1, _BOARD)  # LA
 
-    def test_jenner_cannot_punch(self):
-        """Jenner has no_arms quirk (no lower arm actuators)."""
-        attacker, target = _adjacent_pair("Jenner JR7-D")
-        assert not can_punch(attacker, target, 0, _BOARD)
-        assert not can_punch(attacker, target, 1, _BOARD)
+    def test_units_without_lower_arms_can_punch(self):
+        """Java PunchAttackAction: a missing lower arm / hand actuator is +2 /
+        +1 to-hit and half damage, not impossible (the no-arms quirk of the
+        Jenner, Locust and UrbanMech is inert with quirks off). Java pin:
+        tests/test_princess_melee.py."""
+        for name in ("Jenner JR7-D", "Locust LCT-1V", "UrbanMech UM-R60"):
+            attacker, target = _adjacent_pair(name)
+            assert can_punch(attacker, target, 0, _BOARD), name
+            assert can_punch(attacker, target, 1, _BOARD), name
 
-    def test_locust_cannot_punch(self):
-        """Locust has no_arms quirk."""
-        attacker, target = _adjacent_pair("Locust LCT-1V")
-        assert not can_punch(attacker, target, 0, _BOARD)
-        assert not can_punch(attacker, target, 1, _BOARD)
-
-    def test_preta_can_punch_la_only(self):
-        """Preta has no RA lower arm, but has LA lower arm."""
+    def test_preta_can_punch_both_arms(self):
+        """Preta's right arm has no lower arm / hand: it punches at +3."""
         attacker, target = _adjacent_pair("Preta C-PRT-O Invictus")
-        assert not can_punch(attacker, target, 0, _BOARD)  # RA: no lower arm
-        assert can_punch(attacker, target, 1, _BOARD)       # LA: has lower arm
+        assert can_punch(attacker, target, 0, _BOARD)
+        assert can_punch(attacker, target, 1, _BOARD)
+        assert compute_punch_tn(attacker, target, 0) == 8
+        assert compute_punch_tn(attacker, target, 1) == 5
+
+    def test_punch_arc_on_torso_facing(self):
+        """The punch arc is the arm's arc (ARC_RIGHT_ARM: 300..120, ARC_LEFT_ARM:
+        240..60 degrees off the facing) of the torso (secondary) facing
+        (PunchAttackAction.toHit), not the legs' forward arc."""
+        attacker, target = _adjacent_pair()        # target due north, legs facing 0
+        for sf in (0, 1, 5):
+            assert can_punch(attacker, target, 0, _BOARD, secondary_facing=sf)
+            assert can_punch(attacker, target, 1, _BOARD, secondary_facing=sf)
+        # torso at facing 2: the target is 240 degrees off -> left arm only
+        assert can_punch(attacker, target, 1, _BOARD, secondary_facing=2)
+        assert not can_punch(attacker, target, 0, _BOARD, secondary_facing=2)
+        # torso at facing 4: 120 degrees off -> right arm only
+        assert can_punch(attacker, target, 0, _BOARD, secondary_facing=4)
+        assert not can_punch(attacker, target, 1, _BOARD, secondary_facing=4)
+
+    def test_flipped_arms_cannot_punch(self):
+        attacker, target = _adjacent_pair()
+        assert not can_punch(attacker, target, 0, _BOARD, arms_flipped=True)
 
     def test_shoulder_destroyed_cannot_punch(self):
         attacker, target = _adjacent_pair("Trebuchet TBT-5S")
@@ -157,11 +175,25 @@ class TestKickTN:
         tn = compute_kick_tn(attacker, target, 0)
         assert tn == 3
 
-    def test_preta_cockpit_modifier(self):
-        """Preta has small cockpit (+1): piloting(5) - 2 + 1 = 4."""
+    def test_small_cockpit_not_in_physical_to_hit(self):
+        """Java's base is plain piloting (KickAttackAction.toHit "Set the base
+        BTH"): the Preta's small cockpit adds nothing, 5 - 2 = 3."""
         attacker, target = _adjacent_pair("Preta C-PRT-O Invictus")
-        tn = compute_kick_tn(attacker, target, 0)
-        assert tn == 4
+        assert compute_kick_tn(attacker, target, 0) == 3
+        assert compute_punch_tn(attacker, target, 1) == 5
+
+    def test_target_woods_modifier(self):
+        """Target in light woods +1 (getTargetTerrainModifier), only with a board."""
+        a = _make_unit("Trebuchet TBT-5S", entity_id=1, x=1, y=6, facing=0)  # clear
+        t = _make_unit("Trebuchet TBT-5S", entity_id=2, x=1, y=5, facing=3)
+        from megamek_gym.sim.board import Terrain
+        assert _BOARD.terrain(1, 5) == Terrain.LIGHT_WOODS
+        assert _BOARD.elevation(1, 5) == _BOARD.elevation(1, 6) == 0
+        assert can_kick(a, t, _BOARD)
+        assert compute_kick_tn(a, t, 0) == 3
+        assert compute_kick_tn(a, t, 0, _BOARD) == 4
+        t.prone = True                       # prone: still in the woods
+        assert compute_kick_tn(a, t, 0, _BOARD) == 2
 
     def test_actuator_damage_modifiers(self):
         attacker, target = _adjacent_pair()
@@ -228,31 +260,33 @@ class TestKickTN:
 class TestPunchTN:
 
     def test_base_tn_healthy(self):
-        """Punch TN for healthy Trebuchet: piloting(5) = 5."""
+        """Punch TN for a healthy Hunchback: piloting(5) = 5; the Trebuchet's
+        right arm has no hand: +1."""
+        attacker, target = _adjacent_pair("Hunchback HBK-4G")
+        assert compute_punch_tn(attacker, target, 0) == 5
         attacker, target = _adjacent_pair()
-        tn = compute_punch_tn(attacker, target, 0)
-        assert tn == 5
+        assert compute_punch_tn(attacker, target, 0) == 6
+        assert compute_punch_tn(attacker, target, 1) == 5
 
     def test_arm_actuator_damage(self):
-        attacker, target = _adjacent_pair()
+        attacker, target = _adjacent_pair("Hunchback HBK-4G")
         attacker.upper_arm_destroyed[0] = True  # +2
-        tn = compute_punch_tn(attacker, target, 0)
-        assert tn == 7
-
+        assert compute_punch_tn(attacker, target, 0) == 7
         attacker.lower_arm_destroyed[0] = True  # +2 more
-        tn = compute_punch_tn(attacker, target, 0)
-        assert tn == 9
+        assert compute_punch_tn(attacker, target, 0) == 9
+        attacker.hand_destroyed[0] = True       # +1 more
+        assert compute_punch_tn(attacker, target, 0) == 10
 
     def test_shoulder_destroyed_returns_none(self):
         attacker, target = _adjacent_pair()
         attacker.shoulder_destroyed[0] = True
         assert compute_punch_tn(attacker, target, 0) is None
 
-    def test_no_lower_arm_returns_none(self):
-        """Jenner has no lower arms."""
+    def test_no_lower_arm_or_hand(self):
+        """Jenner has no lower arms or hands: 5 + 2 + 1."""
         attacker, target = _adjacent_pair("Jenner JR7-D")
-        assert compute_punch_tn(attacker, target, 0) is None
-        assert compute_punch_tn(attacker, target, 1) is None
+        assert compute_punch_tn(attacker, target, 0) == 8
+        assert compute_punch_tn(attacker, target, 1) == 8
 
 
 # ---------------------------------------------------------------------------
@@ -276,17 +310,28 @@ class TestDamage:
             assert kick_damage(u, 1) == exp_dmg, f"{name} kick damage (left)"
 
     def test_punch_damage_all_units(self):
-        """Punch damage = ceil(tonnage / 10) for each unit."""
-        expected = {
-            "Trebuchet TBT-5S": 5,        # 50t
-            "Preta C-PRT-O Invictus": 5,   # 45t -> ceil(4.5)
-            "Hunchback HBK-4G": 5,         # 50t
-            "Locust LCT-1V": 2,            # 20t
-            "Jenner JR7-D": 4,             # 35t -> ceil(3.5)
+        """Punch damage = ceil(tonnage / 10), halved (floored) for an arm without
+        a working lower arm actuator (Java PunchAttackAction.getDamageFor)."""
+        expected = {   # (right arm, left arm)
+            "Trebuchet TBT-5S": (5, 5),        # 50t
+            "Preta C-PRT-O Invictus": (2, 5),  # 45t -> ceil(4.5); RA no lower arm
+            "Hunchback HBK-4G": (5, 5),        # 50t
+            "Locust LCT-1V": (1, 1),           # 20t, no lower arms
+            "Jenner JR7-D": (2, 2),            # 35t -> ceil(3.5) / 2
+            "UrbanMech UM-R60": (1, 1),        # 30t -> 3 / 2
         }
-        for name, exp_dmg in expected.items():
+        for name, exp in expected.items():
             u = _make_unit(name)
-            assert punch_damage(u, 0) == exp_dmg, f"{name} punch damage"
+            assert (punch_damage(u, 0), punch_damage(u, 1)) == exp, f"{name} punch damage"
+
+    def test_punch_damage_actuators(self):
+        u = _make_unit("Hunchback HBK-4G")
+        u.upper_arm_destroyed[0] = True
+        assert punch_damage(u, 0) == 2      # floor(5 / 2)
+        u.lower_arm_destroyed[0] = True
+        assert punch_damage(u, 0) == 1      # floor(5 / 4)
+        u.shoulder_destroyed[1] = True
+        assert punch_damage(u, 1) == 0
 
     def test_kick_damage_reduced_by_actuator_damage(self):
         u = _make_unit("Trebuchet TBT-5S")
@@ -660,6 +705,21 @@ class TestElevationRules:
         a, t = _hill_pair(attacker_on_hill=True, prone_target=False)
         assert can_kick(a, t, _BOARD)
         assert not can_punch(a, t, 0, _BOARD) and not can_punch(a, t, 1, _BOARD)
+
+    def test_kick_one_level_down_on_punch_table(self):
+        """KickAttackAction.java:337-343: the attacker's base is not below the
+        target's top (level 3 vs 2 + 1) and the target has height -> HIT_PUNCH.
+        Princess scores it on the punch table too (getBestPhysicalAttack:
+        to.getElevation() == from.getElevation() - 1 uses the elevations above
+        the hex surfaces, both 0 here, so she scores the kick table) -- see
+        physical_options."""
+        a, t = _hill_pair(attacker_on_hill=True, prone_target=False)
+        assert physical_hit_table("kick", a, t, _BOARD) == "punch"
+        from megamek_gym.sim.replay_rng import ReplayRng
+        rng = ReplayRng([6, 6, 1])   # to-hit 12, location 1d6 = 1
+        res = resolve_physical_attack(
+            a, t, {"attack_type": "kick", "arm_or_leg_idx": 0}, rng, board=_BOARD)
+        assert res["hit"] and res["location"] == HIT_TABLE_PUNCH_FRONT[1]
 
     def test_standing_target_same_level_tables_unchanged(self):
         a, t = _adjacent_pair()

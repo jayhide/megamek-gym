@@ -11,34 +11,27 @@ from __future__ import annotations
 import math
 import random
 
-from megamek_gym.sim.board import Board
-from megamek_gym.sim.los import _mek_elevation
+from megamek_gym.reward import in_firing_arc
+from megamek_gym.sim.board import Board, Terrain
+from megamek_gym.sim.los import _degree, _mek_elevation
 from megamek_gym.sim.firing import (
     apply_damage, d6, determine_hit_side, roll_hit_location,
-    target_movement_modifier,
+    target_movement_modifier, to_hit_probability,
 )
 from megamek_gym.sim.unit import (
+    AUTOMATIC_FAIL,
     HIT_TABLE_KICK_FRONT, HIT_TABLE_KICK_LEFT, HIT_TABLE_KICK_REAR,
     HIT_TABLE_KICK_RIGHT, HIT_TABLE_PUNCH_FRONT, HIT_TABLE_PUNCH_LEFT,
     HIT_TABLE_PUNCH_REAR, HIT_TABLE_PUNCH_RIGHT, Location, Unit,
 )
 
-# P(2d6 >= N) for N in [2..13]
-_P_2D6_GE = {
-    2: 36 / 36, 3: 35 / 36, 4: 33 / 36, 5: 30 / 36,
-    6: 26 / 36, 7: 21 / 36, 8: 15 / 36, 9: 10 / 36,
-    10: 6 / 36, 11: 3 / 36, 12: 1 / 36, 13: 0.0,
-}
-
-
 
 def _p_2d6_ge(tn: int) -> float:
-    """P(2d6 >= tn), Java ``Compute.oddsAbove``'s bounds: certain at 2 or
+    """P(2d6 >= tn) as Princess scores it: Java ``Compute.oddsAbove(tn) / 100``
+    (its rounded-percent table, ``firing.to_hit_probability``): certain at 2 or
     below (a kick at a prone target by a unit that stood still is TN 1),
     impossible above 12."""
-    if tn <= 2:
-        return 1.0
-    return _P_2D6_GE.get(tn, 0.0)
+    return to_hit_probability(tn)
 
 
 LEFT = 0
@@ -95,195 +88,196 @@ def physical_hit_table(attack_type: str, attacker: Unit, target: Unit,
                        board: Board | None) -> str:
     """Hit table of a kick / punch: "kick", "punch" or "normal" (2d6).
 
-    Java ``PunchAttackAction.toHit``: arms level with the target's base ->
-    the full-body table against a prone target (height 0), the kick table
-    against a standing one; otherwise the punch table.
-    ``KickAttackAction.toHit``: attacker's base below the target's top ->
-    kick table; a prone target (height 0) -> the full-body table. A kick at a
-    standing target one level down is on Java's punch table; the sim keeps
-    the kick table there (no Java trace pins that case yet, BACKLOG).
+    ``PunchAttackAction.toHit`` ("elevation"): arms level with the target's
+    base -> the full-body table against a prone target (height 0), the kick
+    table against a standing one; otherwise the punch table.
+    ``KickAttackAction.toHit`` (KickAttackAction.java:337-343): attacker's base
+    below the target's top -> kick table; else a standing target (height > 0,
+    i.e. one level down) -> punch table; else (a prone target, height 0) the
+    full-body table.
     """
+    if board is None:
+        if attack_type == "kick":
+            return "normal" if target.prone else "kick"
+        return "punch"
     if attack_type == "kick":
-        return "normal" if target.prone else "kick"
-    if board is not None and _base_level(attacker, board) + 1 == _base_level(target, board):
+        a = _base_level(attacker, board)
+        top = _base_level(target, board) + _unit_height(target)
+        if a < top:
+            return "kick"
+        return "punch" if _unit_height(target) > 0 else "normal"
+    if _base_level(attacker, board) + 1 == _base_level(target, board):
         return "normal" if target.prone else "kick"
     return "punch"
 
 
-def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:
-    """Whether the attacker can kick the target at all (any leg).
-
-    Java KickAttackAction.toHit() impossibility checks:
-    - Not a mek (always true in our sim)
-    - Both legs must not be destroyed
-    - Both hips must be operational
-    - Not prone, not shutdown
-    - Adjacent (distance == 1)
-    - Target in forward arc
-    - Did not sprint
-    - Target elevation in range, a prone target on the same level only
-      (``kick_elevation_ok``)
-    """
+def _adjacent_and_able(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Checks every physical attack shares: neither unit destroyed, the
+    attacker standing, awake and not after a sprint, the target one hex away."""
     if attacker.destroyed or attacker.prone or attacker.shutdown:
         return False
     if target.destroyed:
         return False
-    if board.hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
+    if attacker.movement_type == "sprint":
+        return False   # Compute.getAttackerMovementModifier: AUTOMATIC_FAIL
+    return board.hex_distance(attacker.x, attacker.y, target.x, target.y) == 1
+
+
+def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Whether the attacker can kick the target at all (Java
+    ``KickAttackAction.toHit`` impossibility checks, the same for either leg):
+    adjacent, standing, both legs present, both hips working, target in the
+    forward arc of the leg facing (Mek.getFacing, not the torso), target
+    elevation in range (``kick_elevation_ok``)."""
+    if not _adjacent_and_able(attacker, target, board):
         return False
-    # Both legs must be present
     if attacker.loc_destroyed[Location.RL] or attacker.loc_destroyed[Location.LL]:
         return False
-    # Both hips must be operational (Java: lines 220-226 of KickAttackAction)
     if attacker.hip_hits[0] or attacker.hip_hits[1]:
         return False
-    # Can't kick after sprinting (can't do anything after sprinting)
-    if attacker.movement_type == "sprint":
-        return False
-    # Target must be in forward arc
     if not _in_forward_arc(attacker, target, board):
         return False
-    if not kick_elevation_ok(attacker, target, board):
-        return False
-    return True
+    return kick_elevation_ok(attacker, target, board)
 
 
 def can_punch(attacker: Unit, target: Unit, arm_idx: int, board: Board,
-              arms_fired: set[int] | None = None) -> bool:
+              arms_fired: set[int] | None = None,
+              secondary_facing: int | None = None,
+              arms_flipped: bool = False) -> bool:
     """Whether the attacker can punch with the given arm (0=RA, 1=LA).
 
-    Java PunchAttackAction.toHit() impossibility checks:
-    - Arm location not destroyed
-    - Shoulder not destroyed
-    - Has lower arm actuator (template.has_lower_arm)
-    - Not prone, not shutdown, adjacent, target in arc
-    - Did not fire weapons from this arm in the firing phase
-    - Target elevation in range, a prone target one level up only
-      (``punch_elevation_ok``)
+    Java ``PunchAttackAction.toHitIsImpossible`` / ``toHit``: arms not flipped,
+    the arm present, its shoulder working, no weapon fired from it this turn,
+    target elevation in range (``punch_elevation_ok``), the attacker standing,
+    and the target in the arm's arc (``ARC_RIGHT_ARM`` / ``ARC_LEFT_ARM``) of
+    the torso (secondary) facing: *secondary_facing*, the leg facing when not
+    given. A missing lower arm or hand does not forbid it (+2 / +1 to-hit and
+    half damage instead; the no-arms quirk is inert with quirks off).
     """
-    if attacker.destroyed or attacker.prone or attacker.shutdown:
+    if not _adjacent_and_able(attacker, target, board):
         return False
-    if target.destroyed:
+    if arms_flipped:
         return False
-    if board.hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
-        return False
-    # Can't punch with an arm that fired weapons
     if arms_fired is not None and arm_idx in arms_fired:
         return False
     arm_loc = Location.RA if arm_idx == 0 else Location.LA
     if attacker.loc_destroyed[arm_loc]:
         return False
-    if not attacker.template.has_lower_arm[arm_idx]:
-        return False
     if attacker.shoulder_destroyed[arm_idx]:
-        return False
-    if attacker.movement_type == "sprint":
-        return False
-    # Target must be in forward arc
-    if not _in_forward_arc(attacker, target, board):
         return False
     if not punch_elevation_ok(attacker, target, board):
         return False
-    return True
+    facing = attacker.facing if secondary_facing is None else secondary_facing
+    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    return in_firing_arc(facing, int(arm_loc), bearing)
 
 
 def _in_forward_arc(attacker: Unit, target: Unit, board: Board) -> bool:
-    """Check if target is in attacker's forward 60-degree arc (each side)."""
+    """Target in the attacker's forward arc (Java ``ARC_FORWARD``, leg facing)."""
     bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
-    facing_angle = attacker.facing * 60
-    relative = (round(bearing) - facing_angle) % 360
-    return relative <= 60 or relative >= 300
+    return in_firing_arc(attacker.facing, int(Location.CT), bearing)
 
 
 # ---------------------------------------------------------------------------
 # To-hit computation
 # ---------------------------------------------------------------------------
 
-def compute_kick_tn(attacker: Unit, target: Unit, leg_idx: int) -> int | None:
-    """Compute kick to-hit target number for a specific leg.
+def _common_modifiers(attacker: Unit, target: Unit, board: Board | None) -> int:
+    """Java ``PhysicalAttackAction.setCommonModifiers`` for a mek against a mek:
+    attacker movement, target woods (``Compute.getTargetTerrainModifier``),
+    attacker spotting +1, target immobile -4, target movement, target prone -2
+    and water partial cover +1. No cockpit term: the base is plain piloting
+    ("Set the base BTH"), so the Preta's small cockpit does not enter a
+    physical to-hit. ``spotting`` is never set by the sim's game (Princess's
+    spot action, ``FireControl.getSpotAction``, is not ported); Java's
+    UrbanMech spots in the physical-choice fixture."""
+    tn = _attacker_movement_mod(attacker)
+    if getattr(attacker, "spotting", False):
+        tn += 1
+    if board is not None:
+        tn += _target_woods_modifier(target, board)
+    if getattr(target, "immobile", False) or target.shutdown:
+        tn -= 4
+    tn += target_movement_modifier(target.moved_hexes,
+                                   is_jump=(target.movement_type == "jump"))
+    if target.prone:
+        tn -= 2
+    # "target has partial cover": a standing mek at elevation -1 in water
+    # whose depth equals its height (depth 1)
+    if (board is not None and not target.prone
+            and _mek_elevation(board, target.x, target.y) == -1
+            and board.water_depth(target.x, target.y) == 1):
+        tn += 1
+    return tn
 
-    Returns None if the kick is impossible with this leg.
-    leg_idx: 0=RL, 1=LL.
-    """
+
+def _target_woods_modifier(target: Unit, board: Board) -> int:
+    """Woods in the target's hex (Java ``getTargetTerrainModifier``): +1 light,
+    +2 heavy, unless the unit is above the woods (``relHeight() + 1 >
+    foliage_elev``; every supported board's woods have foliage_elev 2, as
+    ``los`` assumes)."""
+    terrain = board.terrain(target.x, target.y)
+    if terrain not in (Terrain.LIGHT_WOODS, Terrain.HEAVY_WOODS):
+        return 0
+    rel_height = _mek_elevation(board, target.x, target.y) + _unit_height(target)
+    if rel_height + 1 > 2:
+        return 0
+    return 1 if terrain == Terrain.LIGHT_WOODS else 2
+
+
+def compute_kick_tn(attacker: Unit, target: Unit, leg_idx: int,
+                    board: Board | None = None) -> int | None:
+    """Kick to-hit number for one leg (0=RL, 1=LL): Java
+    ``KickAttackAction.toHit``. None if the leg cannot kick.
+
+    Base piloting - 2, the common modifiers (``_common_modifiers``; terrain only
+    with *board*), +2 / +2 / +1 for the kicking leg's upper leg / lower leg /
+    foot actuator."""
     leg_loc = Location.RL if leg_idx == 0 else Location.LL
     if attacker.loc_destroyed[leg_loc]:
         return None
-    # Both hips must work (already checked in can_kick, but defensive)
     if attacker.hip_hits[0] or attacker.hip_hits[1]:
         return None
-
-    # Base: piloting - 2 (kicks are easier)
     tn = attacker.template.piloting - 2
-
-    # Cockpit modifier (e.g. Preta small cockpit: +1)
-    tn += attacker.template.cockpit_modifier
-
-    # Leg actuator damage on the kicking leg
+    tn += _common_modifiers(attacker, target, board)
     if attacker.upper_leg_destroyed[leg_idx]:
         tn += 2
     if attacker.lower_leg_destroyed[leg_idx]:
         tn += 2
     if attacker.foot_destroyed[leg_idx]:
         tn += 1
-
-    # Attacker movement modifier (same as weapon fire)
-    tn += _attacker_movement_mod(attacker)
-
-    # Target movement modifier (TMM)
-    tn += target_movement_modifier(target.moved_hexes,
-                                   is_jump=(target.movement_type == "jump"))
-
-    # Target prone (-2 for adjacent physical attacks)
-    if target.prone:
-        tn -= 2
-
-    # Target immobile (-4 for shutdown)
-    if target.shutdown:
-        tn -= 4
-
     return tn
 
 
-def compute_punch_tn(attacker: Unit, target: Unit, arm_idx: int) -> int | None:
-    """Compute punch to-hit target number for a specific arm.
+def _lower_arm_working(unit: Unit, arm_idx: int) -> bool:
+    return unit.template.has_lower_arm[arm_idx] and not unit.lower_arm_destroyed[arm_idx]
 
-    Returns None if the punch is impossible with this arm.
-    arm_idx: 0=RA, 1=LA.
-    """
+
+def _hand_working(unit: Unit, arm_idx: int) -> bool:
+    return unit.template.has_hand[arm_idx] and not unit.hand_destroyed[arm_idx]
+
+
+def compute_punch_tn(attacker: Unit, target: Unit, arm_idx: int,
+                     board: Board | None = None) -> int | None:
+    """Punch to-hit number for one arm (0=RA, 1=LA): Java
+    ``PunchAttackAction.toHit``. None if the arm or its shoulder is gone.
+
+    Base piloting, the common modifiers, +2 upper arm actuator destroyed, +2
+    lower arm actuator missing or destroyed, +1 hand actuator missing or
+    destroyed (cumulative; no claws in the supported units)."""
     arm_loc = Location.RA if arm_idx == 0 else Location.LA
     if attacker.loc_destroyed[arm_loc]:
         return None
     if attacker.shoulder_destroyed[arm_idx]:
         return None
-    if not attacker.template.has_lower_arm[arm_idx]:
-        return None
-
-    # Base: piloting skill (no -2 bonus like kicks)
     tn = attacker.template.piloting
-
-    # Cockpit modifier
-    tn += attacker.template.cockpit_modifier
-
-    # Arm actuator damage on the punching arm
+    tn += _common_modifiers(attacker, target, board)
     if attacker.upper_arm_destroyed[arm_idx]:
         tn += 2
-    if attacker.lower_arm_destroyed[arm_idx]:
+    if not _lower_arm_working(attacker, arm_idx):
         tn += 2
-
-    # Attacker movement modifier
-    tn += _attacker_movement_mod(attacker)
-
-    # Target movement modifier
-    tn += target_movement_modifier(target.moved_hexes,
-                                   is_jump=(target.movement_type == "jump"))
-
-    # Target prone (-2)
-    if target.prone:
-        tn -= 2
-
-    # Target immobile (-4)
-    if target.shutdown:
-        tn -= 4
-
+    if not _hand_working(attacker, arm_idx):
+        tn += 1
     return tn
 
 
@@ -302,29 +296,66 @@ def _attacker_movement_mod(attacker: Unit) -> int:
 # Damage
 # ---------------------------------------------------------------------------
 
-def kick_damage(attacker: Unit, leg_idx: int) -> int:
-    """Kick damage for a specific leg.
+def _location_wet(unit: Unit, loc: Location, board: Board | None) -> bool:
+    """Java ``Entity.getLocationStatus(loc) == WET`` for a mek standing on the
+    bottom of a water hex: legs in depth 1+, arms and torsos in depth 2+, the
+    head in depth 3+; a prone mek is wet all over in depth 1+. Not on a
+    bridge deck (above the water)."""
+    if board is None:
+        return False
+    depth = -_mek_elevation(board, unit.x, unit.y)
+    if depth <= 0:
+        return False
+    if unit.prone:
+        return True
+    if loc in (Location.RL, Location.LL):
+        return depth >= 1
+    if loc == Location.HD:
+        return depth >= 3
+    return depth >= 2
 
-    Java KickAttackAction.getDamageFor(): floor(tonnage/5),
-    halved for each destroyed upper/lower leg actuator, zero if hip destroyed.
-    """
+
+def kick_damage(attacker: Unit, leg_idx: int, board: Board | None = None) -> int:
+    """Kick damage for a specific leg: Java ``KickAttackAction.getDamageFor``.
+
+    floor(tonnage / 5) x 1/2 per destroyed upper / lower leg actuator
+    (floored once), 0 if the hip is destroyed, halved rounding up when the leg
+    is underwater (``_location_wet``, with *board*)."""
     if attacker.hip_hits[leg_idx]:
         return 0
     damage = math.floor(attacker.template.tonnage / 5)
+    multiplier = 1.0
     if attacker.upper_leg_destroyed[leg_idx]:
-        damage = math.floor(damage / 2)
+        multiplier /= 2.0
     if attacker.lower_leg_destroyed[leg_idx]:
-        damage = math.floor(damage / 2)
-    return damage
+        multiplier /= 2.0
+    out = math.floor(damage * multiplier)
+    leg_loc = Location.RL if leg_idx == 0 else Location.LL
+    if _location_wet(attacker, leg_loc, board):
+        out = math.ceil(out * 0.5)
+    return out
 
 
-def punch_damage(attacker: Unit, arm_idx: int) -> int:
-    """Punch damage for a specific arm.
+def punch_damage(attacker: Unit, arm_idx: int, board: Board | None = None) -> int:
+    """Punch damage for a specific arm: Java ``PunchAttackAction.getDamageFor``.
 
-    Java PunchAttackAction.getDamageFor(): ceil(tonnage/10).
-    No actuator damage reduction for punches (only TN penalty).
-    """
-    return math.ceil(attacker.template.tonnage / 10)
+    ceil(tonnage / 10) x 1/2 per upper / lower arm actuator not working (a
+    missing lower arm counts: the Preta's right arm, the arms of the units
+    without lower arms) floored once, 0 with the shoulder destroyed, halved
+    rounding up when the arm is underwater."""
+    arm_loc = Location.RA if arm_idx == 0 else Location.LA
+    damage = math.ceil(attacker.template.tonnage / 10)
+    multiplier = 1.0
+    if attacker.upper_arm_destroyed[arm_idx]:
+        multiplier /= 2.0
+    if not _lower_arm_working(attacker, arm_idx):
+        multiplier /= 2.0
+    if attacker.shoulder_destroyed[arm_idx]:
+        damage = 0
+    out = math.floor(damage * multiplier)
+    if _location_wet(attacker, arm_loc, board):
+        out = math.ceil(out * 0.5)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -373,105 +404,226 @@ def _roll_physical_location(attack_type: str, attacker: Unit, target: Unit,
 # Princess AI: select best physical attack
 # ---------------------------------------------------------------------------
 
+def threat_hit_arc(target: Unit, attacker: Unit) -> str:
+    """Java ``PhysicalCalculator.getThreatHitArc``: the side of *target* an
+    attack from *attacker* comes in on, as Princess scores it (not
+    ``Entity.sideTable``): front within 60 degrees of the facing, left
+    [240, 300), right (60, 120], rear otherwise."""
+    fa = _degree(target.x, target.y, attacker.x, attacker.y) - (target.facing % 6) * 60
+    if fa < 0:
+        fa += 360
+    elif fa >= 360:
+        fa -= 360
+    if fa >= 300 or fa <= 60:
+        return "front"
+    if fa >= 240:
+        return "left"
+    if fa <= 120:
+        return "right"
+    return "rear"
+
+
+def punch_through_mod(target: Unit, hit_table: str, side: str,
+                      damage: float, group: float) -> float:
+    """Java ``PhysicalCalculator.punchThroughMod`` for a mek target: 1 plus a
+    bonus for every location of the attacked arc whose current armor a hit of
+    ``group`` (then 2 x group, ...) points would get through, halved per
+    pass, while the accumulated hits do not exceed ``damage``.
+
+    The location lists are Java's, quirks kept: the full-body table lists the
+    right leg twice and no left leg, and takes the rear torso armor for any
+    side but the front."""
+    if damage <= 0.0 or group <= 0.0:
+        return 1.0
+    a = target.armor
+
+    def front(loc):
+        return a[loc][0]
+
+    def rear(loc):
+        return a[loc][1]
+
+    if hit_table == "normal":
+        torso = front if side == "front" else rear
+        values = [front(Location.HD), torso(Location.CT), torso(Location.RT),
+                  torso(Location.LT), front(Location.RA), front(Location.LA),
+                  front(Location.RL), front(Location.RL)]
+    elif hit_table == "punch":
+        if side == "right":
+            values = [front(Location.HD), front(Location.CT), front(Location.RT),
+                      front(Location.RA)]
+        elif side == "left":
+            values = [front(Location.HD), front(Location.CT), front(Location.LT),
+                      front(Location.LA)]
+        elif side == "front":
+            values = [front(Location.HD), front(Location.CT), front(Location.RT),
+                      front(Location.LT), front(Location.RA), front(Location.LA)]
+        else:
+            values = [front(Location.HD), rear(Location.CT), rear(Location.RT),
+                      rear(Location.LT), front(Location.RA), front(Location.LA)]
+    else:  # kick
+        values = []
+        if side in ("front", "rear", "right"):
+            values.append(front(Location.RL))
+        if side in ("front", "rear", "left"):
+            values.append(front(Location.LL))
+    final = 1.0
+    base = 0.5
+    hit_total = 0.0
+    while hit_total <= damage:
+        hit_total += group
+        for v in values:
+            if hit_total > v:
+                final += base
+        base /= 2.0
+    return final
+
+
+def _base_piloting_value(unit: Unit) -> int:
+    """Java ``Entity.getBasePilotingRoll().getValue()`` as the falling-damage
+    estimate reads it: no chance (a value above 12) for a shut-down mek, a
+    standing mek with a destroyed gyro (two hits; ``isGyroDestroyed() &&
+    canFall()``) or an unconscious pilot (``immobile`` without a shutdown: set
+    by cross-validation only, the sim models no pilot damage), else
+    ``Unit.base_piloting_target`` -- with Java's single +3 for a damaged gyro
+    (``Mek.addEntityBonuses``: "Gyro damaged", however many hits) where a
+    prone mek's gyro is destroyed (Java trace: a prone Jenner with two gyro
+    hits at 5 + 3)."""
+    if unit.shutdown or getattr(unit, "immobile", False):
+        return AUTOMATIC_FAIL
+    if unit.gyro_hits >= 2 and not unit.prone:
+        return AUTOMATIC_FAIL
+    target = unit.base_piloting_target()
+    if target < AUTOMATIC_FAIL and unit.gyro_hits > 1:
+        target -= 3 * (unit.gyro_hits - 1)
+    return target
+
+
+def _falling_damage(odds: float, unit: Unit) -> float:
+    """Java ``PhysicalCalculator.calculateFallingDamage``: odds x P(fail the
+    base piloting roll) x weight x 0.1."""
+    dmg = odds
+    dmg *= 1.0 - to_hit_probability(_base_piloting_value(unit))
+    dmg *= unit.template.tonnage * 0.1
+    return dmg
+
+
+def _expected_kick(attacker: Unit, target: Unit, leg_idx: int, board: Board,
+                   table: str, arc: str) -> tuple[float, int | None]:
+    """Java ``PhysicalCalculator.getExpectedKickDamage``: (score, to-hit)."""
+    tn = compute_kick_tn(attacker, target, leg_idx, board) if can_kick(
+        attacker, target, board) else None
+    if tn is None or tn > 12:
+        return 0.0, tn
+    odds = to_hit_probability(tn)
+    coll = _falling_damage(odds, target)
+    dmg = odds * kick_damage(attacker, leg_idx, board)
+    dmg *= punch_through_mod(target, table, arc, dmg, dmg)
+    self_dmg = _falling_damage(1.0 - odds, attacker)
+    walk = attacker.walk_mp
+    jump = attacker.jump_mp
+    if walk > 0:
+        self_dmg = self_dmg * math.sqrt((1.0 / walk) + jump)
+    else:
+        self_dmg = self_dmg * math.sqrt(jump)
+    return (dmg + coll) - self_dmg, tn
+
+
+def physical_options(
+    attacker: Unit, target: Unit, board: Board,
+    arms_fired: set[int] | None = None,
+    secondary_facing: int | None = None,
+    arms_flipped: bool = False,
+) -> list[dict]:
+    """Every attack Princess scores, in Java's order (left punch, right punch,
+    both punches, left kick, right kick), each with its to-hit number(s) and
+    score (``PhysicalCalculator.getBestPhysicalAttack``). Impossible attacks
+    are left out."""
+    out = []
+    arc = threat_hit_arc(target, attacker)
+    a_elev = _mek_elevation(board, attacker.x, attacker.y)
+    t_elev = _mek_elevation(board, target.x, target.y)
+    # The location table Princess scores on: from the units' elevations above
+    # their hex surfaces (Entity.getElevation), not their absolute levels.
+    if target.prone:
+        punch_table = kick_table = "normal"
+    else:
+        punch_table = "kick" if t_elev == a_elev + 1 else "punch"
+        kick_table = "punch" if t_elev == a_elev - 1 else "kick"
+
+    def punch_tn(arm):
+        if not can_punch(attacker, target, arm, board, arms_fired=arms_fired,
+                         secondary_facing=secondary_facing, arms_flipped=arms_flipped):
+            return None
+        return compute_punch_tn(attacker, target, arm, board)
+
+    tn = {RIGHT: punch_tn(0), LEFT: punch_tn(1)}  # keys: Java's arm names
+    arm_idx = {LEFT: 1, RIGHT: 0}
+    for side in (LEFT, RIGHT):
+        if tn[side] is None:
+            continue
+        dmg = to_hit_probability(tn[side]) * punch_damage(attacker, arm_idx[side], board)
+        dmg *= punch_through_mod(target, punch_table, arc, dmg, dmg)
+        out.append({"attack_type": "punch", "arm_or_leg_idx": arm_idx[side],
+                    "tn": tn[side], "expected_damage": dmg})
+    if tn[LEFT] is not None and tn[RIGHT] is not None:
+        # Java scores both arms with the left arm's damage
+        damage = punch_damage(attacker, 1, board)
+        dmg = to_hit_probability(tn[LEFT]) * damage
+        dmg += to_hit_probability(tn[RIGHT]) * damage
+        dmg *= punch_through_mod(target, punch_table, arc, dmg, dmg / 2.0)
+        out.append({"attack_type": "double_punch", "arm_or_leg_idx": -1,
+                    "tn": (tn[RIGHT], tn[LEFT]), "expected_damage": dmg})
+    for leg in (1, 0):   # Java: KickAttackAction.LEFT, then RIGHT
+        dmg, ktn = _expected_kick(attacker, target, leg, board, kick_table, arc)
+        if ktn is None:
+            continue
+        out.append({"attack_type": "kick", "arm_or_leg_idx": leg, "tn": ktn,
+                    "expected_damage": dmg})
+    return out
+
+
 def select_best_physical(
-    attacker: Unit, target: Unit, rng: random.Random,
+    attacker: Unit, target: Unit, rng: random.Random | None = None,
     arms_fired: set[int] | None = None,
     board: Board | None = None,
+    secondary_facing: int | None = None,
+    arms_flipped: bool = False,
 ) -> dict | None:
-    """Princess AI melee decision: pick the best physical attack.
+    """Princess's physical attack: port of Java
+    ``PhysicalCalculator.getBestPhysicalAttack`` for a mek against a mek.
 
-    Simplified port of Java's PhysicalCalculator.getBestPhysicalAttack().
-    Evaluates kicks and punches, picks highest expected damage.
-    Returns dict with keys: attack_type, arm_or_leg_idx, expected_damage.
-    Returns None if no attack is worthwhile.
+    Scores (``physical_options``) the left punch, the right punch, both
+    punches and the left and right kick, in that order, and keeps the first
+    best on a strict ``>``; the left punch is taken whatever its score, so a
+    later attack needs more. A punch scores P(hit) x damage x
+    ``punch_through_mod``; both punches score both arms' P(hit) x the left
+    arm's damage; a kick adds the target's expected fall (P(hit) x P(fail its
+    base piloting roll) x weight x 0.1) and subtracts the attacker's own on a
+    miss, x sqrt(1 / walk MP + jump MP). P(hit) is Java's rounded
+    ``Compute.oddsAbove``. Returns None unless the best score is above 0.
 
-    *arms_fired*: set of arm indices (0=RA, 1=LA) that fired weapons this
-    turn and therefore cannot punch.
+    *arms_fired*: arms (0=RA, 1=LA) that fired a weapon this turn.
+    *secondary_facing*: the torso facing the punch arcs are tested on (the
+    twist Princess declared in the firing phase); *arms_flipped*: arms flipped
+    this turn (no punch). Clubs, pushes and the other attacks of
+    ``getBestPhysicalAttack`` are not ported (no supported unit carries a club;
+    pushes: see docs/sim-status.md).
     """
+    if board is None:
+        from megamek_gym.sim.board import BOARD
+        board = BOARD
     best = None
     best_score = 0.0
-
-    # Evaluate kicks (left and right leg)
-    if can_kick(attacker, target, board):
-        for leg_idx in (0, 1):
-            tn = compute_kick_tn(attacker, target, leg_idx)
-            if tn is None or tn > 12:
-                continue
-            dmg = kick_damage(attacker, leg_idx)
-            if dmg <= 0:
-                continue
-            p_hit = _p_2d6_ge(tn)
-            p_miss = 1.0 - p_hit
-
-            expected = p_hit * dmg
-
-            # Kick hit bonus: target must make PSR or fall
-            # Target fall damage = tonnage // 10
-            target_fall_dmg = target.template.tonnage // 10
-            # P(target fails PSR) — base piloting + gyro hits
-            target_psr_tn = (target.template.piloting + target.gyro_hits
-                             + target.template.cockpit_modifier)
-            for i in range(2):
-                if target.hip_hits[i]:
-                    target_psr_tn += 2
-            p_target_falls = 1.0 - _p_2d6_ge(target_psr_tn)
-            expected += p_hit * target_fall_dmg * p_target_falls
-
-            # Kick miss penalty: attacker PSR or fall
-            attacker_fall_dmg = attacker.template.tonnage // 10
-            # Mobility weight: sqrt(1 / (walkMP + jumpMP)) matching Java
-            total_mp = max(1, attacker.walk_mp + attacker.jump_mp)
-            mobility_weight = math.sqrt(1.0 / total_mp)
-            expected -= p_miss * attacker_fall_dmg * mobility_weight
-
-            if expected > best_score:
-                best_score = expected
-                best = {
-                    "attack_type": "kick",
-                    "arm_or_leg_idx": leg_idx,
-                    "expected_damage": expected,
-                }
-
-    # Evaluate punches (RA=0, LA=1)
-    for arm_idx in (0, 1):
-        if not can_punch(attacker, target, arm_idx, board, arms_fired=arms_fired):
-            continue
-        tn = compute_punch_tn(attacker, target, arm_idx)
-        if tn is None or tn > 12:
-            continue
-        dmg = punch_damage(attacker, arm_idx)
-        if dmg <= 0:
-            continue
-        p_hit = _p_2d6_ge(tn)
-        expected = p_hit * dmg
-        # No miss penalty for punches, no target PSR from punches
-
-        if expected > best_score:
-            best_score = expected
-            best = {
-                "attack_type": "punch",
-                "arm_or_leg_idx": arm_idx,
-                "expected_damage": expected,
-            }
-
-    # Also evaluate double punch (both arms)
-    if (can_punch(attacker, target, 0, board, arms_fired=arms_fired)
-            and can_punch(attacker, target, 1, board, arms_fired=arms_fired)):
-        tn_ra = compute_punch_tn(attacker, target, 0)
-        tn_la = compute_punch_tn(attacker, target, 1)
-        if tn_ra is not None and tn_ra <= 12 and tn_la is not None and tn_la <= 12:
-            dmg_ra = punch_damage(attacker, 0)
-            dmg_la = punch_damage(attacker, 1)
-            expected = (_p_2d6_ge(tn_ra) * dmg_ra
-                        + _p_2d6_ge(tn_la) * dmg_la)
-            if expected > best_score:
-                best_score = expected
-                best = {
-                    "attack_type": "double_punch",
-                    "arm_or_leg_idx": -1,  # both arms
-                    "expected_damage": expected,
-                }
-
+    for opt in physical_options(attacker, target, board, arms_fired,
+                                secondary_facing, arms_flipped):
+        left_punch = opt["attack_type"] == "punch" and opt["arm_or_leg_idx"] == 1
+        # Java's left punch is scored first and sets bestDmg unconditionally;
+        # every later attack must beat it (or 0) strictly.
+        if left_punch or opt["expected_damage"] > best_score:
+            best, best_score = opt, opt["expected_damage"]
+    if best is None or best_score <= 0:
+        return None
     return best
 
 
@@ -509,8 +661,8 @@ def _resolve_kick(
     side: str, is_rear: bool, rng: random.Random,
     board: "Board | None" = None,
 ) -> dict:
-    tn = compute_kick_tn(attacker, target, leg_idx)
-    dmg = kick_damage(attacker, leg_idx)
+    tn = compute_kick_tn(attacker, target, leg_idx, board)
+    dmg = kick_damage(attacker, leg_idx, board)
     roll = d6(2, rng)
     hit = roll >= tn
 
@@ -548,8 +700,8 @@ def _resolve_punch(
     side: str, is_rear: bool, rng: random.Random,
     board: "Board | None" = None,
 ) -> dict:
-    tn = compute_punch_tn(attacker, target, arm_idx)
-    dmg = punch_damage(attacker, arm_idx)
+    tn = compute_punch_tn(attacker, target, arm_idx, board)
+    dmg = punch_damage(attacker, arm_idx, board)
     roll = d6(2, rng)
     hit = roll >= tn
 
@@ -586,8 +738,8 @@ def _resolve_double_punch(
     total_damage = 0
 
     for arm_idx in (0, 1):  # RA, LA
-        tn = compute_punch_tn(attacker, target, arm_idx)
-        dmg = punch_damage(attacker, arm_idx)
+        tn = compute_punch_tn(attacker, target, arm_idx, board)
+        dmg = punch_damage(attacker, arm_idx, board)
         roll = d6(2, rng)
         hit = roll >= tn
 
