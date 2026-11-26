@@ -12,6 +12,7 @@ import math
 import random
 
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.los import _mek_elevation
 from megamek_gym.sim.firing import (
     apply_damage, d6, determine_hit_side, roll_hit_location,
     target_movement_modifier,
@@ -29,6 +30,17 @@ _P_2D6_GE = {
     10: 6 / 36, 11: 3 / 36, 12: 1 / 36, 13: 0.0,
 }
 
+
+
+def _p_2d6_ge(tn: int) -> float:
+    """P(2d6 >= tn), Java ``Compute.oddsAbove``'s bounds: certain at 2 or
+    below (a kick at a prone target by a unit that stood still is TN 1),
+    impossible above 12."""
+    if tn <= 2:
+        return 1.0
+    return _P_2D6_GE.get(tn, 0.0)
+
+
 LEFT = 0
 RIGHT = 1
 
@@ -36,6 +48,67 @@ RIGHT = 1
 # ---------------------------------------------------------------------------
 # Eligibility
 # ---------------------------------------------------------------------------
+
+def _base_level(unit: Unit, board: Board) -> int:
+    """Absolute level of the unit's base: Java ``hex.getLevel() +
+    entity.getElevation()`` (the roof or the bridge deck, the bottom in water)."""
+    return board.elevation(unit.x, unit.y) + _mek_elevation(board, unit.x, unit.y)
+
+
+def _unit_height(unit: Unit) -> int:
+    """Java ``Mek.height()``: 0 for a prone mek, 1 standing."""
+    return 0 if unit.prone else 1
+
+
+def kick_elevation_ok(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Java ``KickAttackAction.toHit``: impossible when the attacker's base is
+    below the target's base or above its top ("Target elevation not in
+    range"), and a prone target only from the same level (``ProneMekKick``;
+    with a prone mek's height 0 the first rule already says so). A standing
+    target can be kicked on the same level or one level down."""
+    a = _base_level(attacker, board)
+    t = _base_level(target, board)
+    if a < t or a > t + _unit_height(target):
+        return False
+    if target.prone and t != a:
+        return False
+    return True
+
+
+def punch_elevation_ok(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Java ``PunchAttackAction.toHitIsImpossible``: the attacker's arms are at
+    its base + 1 (``relHeight``); impossible when the target's base is above
+    them or its top below them, and a prone target only one level up
+    (``ProneMekPunch``; again implied by the first rule). A standing target
+    can be punched on the same level or one level up, a prone one only one
+    level up -- never on the attacker's own level."""
+    arms = _base_level(attacker, board) + 1
+    t = _base_level(target, board)
+    if t > arms or t + _unit_height(target) < arms:
+        return False
+    if target.prone and t != arms:
+        return False
+    return True
+
+
+def physical_hit_table(attack_type: str, attacker: Unit, target: Unit,
+                       board: Board | None) -> str:
+    """Hit table of a kick / punch: "kick", "punch" or "normal" (2d6).
+
+    Java ``PunchAttackAction.toHit``: arms level with the target's base ->
+    the full-body table against a prone target (height 0), the kick table
+    against a standing one; otherwise the punch table.
+    ``KickAttackAction.toHit``: attacker's base below the target's top ->
+    kick table; a prone target (height 0) -> the full-body table. A kick at a
+    standing target one level down is on Java's punch table; the sim keeps
+    the kick table there (no Java trace pins that case yet, BACKLOG).
+    """
+    if attack_type == "kick":
+        return "normal" if target.prone else "kick"
+    if board is not None and _base_level(attacker, board) + 1 == _base_level(target, board):
+        return "normal" if target.prone else "kick"
+    return "punch"
+
 
 def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:
     """Whether the attacker can kick the target at all (any leg).
@@ -48,6 +121,8 @@ def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:
     - Adjacent (distance == 1)
     - Target in forward arc
     - Did not sprint
+    - Target elevation in range, a prone target on the same level only
+      (``kick_elevation_ok``)
     """
     if attacker.destroyed or attacker.prone or attacker.shutdown:
         return False
@@ -67,6 +142,8 @@ def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:
     # Target must be in forward arc
     if not _in_forward_arc(attacker, target, board):
         return False
+    if not kick_elevation_ok(attacker, target, board):
+        return False
     return True
 
 
@@ -80,6 +157,8 @@ def can_punch(attacker: Unit, target: Unit, arm_idx: int, board: Board,
     - Has lower arm actuator (template.has_lower_arm)
     - Not prone, not shutdown, adjacent, target in arc
     - Did not fire weapons from this arm in the firing phase
+    - Target elevation in range, a prone target one level up only
+      (``punch_elevation_ok``)
     """
     if attacker.destroyed or attacker.prone or attacker.shutdown:
         return False
@@ -101,6 +180,8 @@ def can_punch(attacker: Unit, target: Unit, arm_idx: int, board: Board,
         return False
     # Target must be in forward arc
     if not _in_forward_arc(attacker, target, board):
+        return False
+    if not punch_elevation_ok(attacker, target, board):
         return False
     return True
 
@@ -276,6 +357,18 @@ def roll_melee_hit_location(
     return table[roll]
 
 
+def _roll_physical_location(attack_type: str, attacker: Unit, target: Unit,
+                            side: str, rng: random.Random,
+                            board: Board | None) -> tuple[Location, bool]:
+    """Roll a kick / punch hit on the table ``physical_hit_table`` picks:
+    (location, through-armor critical). Only the full-body table (2d6) has a
+    TAC (a 2); the 1d6 kick / punch tables have none."""
+    table = physical_hit_table(attack_type, attacker, target, board)
+    if table == "normal":
+        return roll_hit_location(side, rng)
+    return roll_melee_hit_location(table, side, rng), False
+
+
 # ---------------------------------------------------------------------------
 # Princess AI: select best physical attack
 # ---------------------------------------------------------------------------
@@ -307,7 +400,7 @@ def select_best_physical(
             dmg = kick_damage(attacker, leg_idx)
             if dmg <= 0:
                 continue
-            p_hit = _P_2D6_GE.get(tn, 0.0)
+            p_hit = _p_2d6_ge(tn)
             p_miss = 1.0 - p_hit
 
             expected = p_hit * dmg
@@ -321,7 +414,7 @@ def select_best_physical(
             for i in range(2):
                 if target.hip_hits[i]:
                     target_psr_tn += 2
-            p_target_falls = 1.0 - _P_2D6_GE.get(target_psr_tn, 0.0)
+            p_target_falls = 1.0 - _p_2d6_ge(target_psr_tn)
             expected += p_hit * target_fall_dmg * p_target_falls
 
             # Kick miss penalty: attacker PSR or fall
@@ -349,7 +442,7 @@ def select_best_physical(
         dmg = punch_damage(attacker, arm_idx)
         if dmg <= 0:
             continue
-        p_hit = _P_2D6_GE.get(tn, 0.0)
+        p_hit = _p_2d6_ge(tn)
         expected = p_hit * dmg
         # No miss penalty for punches, no target PSR from punches
 
@@ -369,8 +462,8 @@ def select_best_physical(
         if tn_ra is not None and tn_ra <= 12 and tn_la is not None and tn_la <= 12:
             dmg_ra = punch_damage(attacker, 0)
             dmg_la = punch_damage(attacker, 1)
-            expected = (_P_2D6_GE.get(tn_ra, 0.0) * dmg_ra
-                        + _P_2D6_GE.get(tn_la, 0.0) * dmg_la)
+            expected = (_p_2d6_ge(tn_ra) * dmg_ra
+                        + _p_2d6_ge(tn_la) * dmg_la)
             if expected > best_score:
                 best_score = expected
                 best = {
@@ -434,16 +527,9 @@ def _resolve_kick(
     }
 
     if hit:
-        if target.prone:
-            # Java KickAttackAction.toHit(): a prone mek has height 0, so
-            # the kick resolves on the full-body table (HIT_NORMAL), TAC on 2.
-            loc, is_tac = roll_hit_location(side, rng)
-            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                      is_tac=is_tac, board=board)
-        else:
-            loc = roll_melee_hit_location("kick", side, rng)
-            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                      board=board)
+        loc, is_tac = _roll_physical_location("kick", attacker, target, side, rng, board)
+        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
+                                  is_tac=is_tac, board=board)
         result["damage"] = actual_dmg
         result["location"] = loc
         # Successful kick forces target PSR (modifier 0)
@@ -480,9 +566,9 @@ def _resolve_punch(
     }
 
     if hit:
-        loc = roll_melee_hit_location("punch", side, rng)
+        loc, is_tac = _roll_physical_location("punch", attacker, target, side, rng, board)
         actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                  board=board)
+                                  is_tac=is_tac, board=board)
         result["damage"] = actual_dmg
         result["location"] = loc
     # No PSR for missed punches or hit punches (standard rules)
@@ -515,9 +601,9 @@ def _resolve_double_punch(
         }
 
         if hit:
-            loc = roll_melee_hit_location("punch", side, rng)
+            loc, is_tac = _roll_physical_location("punch", attacker, target, side, rng, board)
             actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                      board=board)
+                                      is_tac=is_tac, board=board)
             sub["damage"] = actual_dmg
             sub["location"] = loc
             total_damage += actual_dmg

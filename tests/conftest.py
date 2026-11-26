@@ -953,6 +953,29 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         initial_state={"entities": [{"owner": 0, "heat": 90, "ammo": [0, 0]}]},
     )
 
+    # 110-112. Physical attacks across a level difference and on a prone target
+    # (tests/test_val_melee_elevation.py). The real Princess in a Preta (its
+    # left arm has a hand and no weapon, so it can always punch with it) starts
+    # next to an RL Hunchback that stands still and does not fire. Woodland
+    # (5, 4) is a level-3 hilltop whose six neighbours are all level 2; (8, 8)
+    # is level ground. The prone Hunchbacks have no legs (they cannot stand).
+    # Single-bot: the dice differ run to run.
+    PRETA_NAME_M = "Preta C-PRT-O Invictus"
+    for k, (name, rl_xy, opp_xy, rl_spec) in enumerate((
+        ("melee_prone_hill_trace", (5, 4), (5, 5),
+         {"owner": 0, "prone": True, "destroy_locations": ["RL", "LL"]}),
+        ("melee_prone_flat_trace", (8, 8), (8, 9),
+         {"owner": 0, "prone": True, "destroy_locations": ["RL", "LL"]}),
+        ("melee_standing_hill_trace", (5, 4), (5, 5), None),
+    )):
+        tasks[name] = partial(
+            collect_game_trace, megamek_dir=megamek_dir, port=base_port + 110 + k,
+            max_rounds=8, rl_unit=HBK, opponent_unit=PRETA_NAME_M,
+            rl_fixed_coords=rl_xy, opponent_fixed_coords=opp_xy,
+            firing_strategy="none", rng_seed=rng_seed,
+            initial_state={"entities": [rl_spec]} if rl_spec else None,
+        )
+
     return tasks
 
 
@@ -1436,6 +1459,21 @@ def princess_legged_trace(_all_traces):
 @pytest.fixture(scope="session")
 def aimed_shot_trace(_all_traces):
     return _get_trace(_all_traces, "aimed_shot_trace")
+
+
+@pytest.fixture(scope="session")
+def melee_prone_hill_trace(_all_traces):
+    return _get_trace(_all_traces, "melee_prone_hill_trace")
+
+
+@pytest.fixture(scope="session")
+def melee_prone_flat_trace(_all_traces):
+    return _get_trace(_all_traces, "melee_prone_flat_trace")
+
+
+@pytest.fixture(scope="session")
+def melee_standing_hill_trace(_all_traces):
+    return _get_trace(_all_traces, "melee_standing_hill_trace")
 
 
 @pytest.fixture(scope="session")

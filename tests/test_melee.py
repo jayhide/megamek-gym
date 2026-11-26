@@ -13,6 +13,7 @@ from megamek_gym.sim.melee import (
     compute_kick_tn,
     compute_punch_tn,
     kick_damage,
+    physical_hit_table,
     punch_damage,
     resolve_physical_attack,
     roll_melee_hit_location,
@@ -592,3 +593,107 @@ class TestArmFiredRestriction:
             board=_BOARD,
         )
         assert result_none["expected_damage"] == result_empty["expected_damage"]
+
+
+# ---------------------------------------------------------------------------
+# Level differences and prone targets (Java KickAttackAction.toHit,
+# PunchAttackAction.toHitIsImpossible / toHit; Java pin:
+# tests/test_val_melee_elevation.py)
+# ---------------------------------------------------------------------------
+
+# Woodland (5, 4) is a level-3 hilltop; its neighbour (5, 5) is level 2, south
+# of it. (8, 8) / (8, 7) are level 0.
+_HILL, _BELOW = (5, 4), (5, 5)
+
+
+def _hill_pair(attacker_on_hill: bool, prone_target: bool,
+               name="Trebuchet TBT-5S"):
+    if attacker_on_hill:
+        a = _make_unit(name, entity_id=1, owner=1, x=_HILL[0], y=_HILL[1], facing=3)
+        t = _make_unit(name, entity_id=2, owner=0, x=_BELOW[0], y=_BELOW[1], facing=0)
+    else:
+        a = _make_unit(name, entity_id=1, owner=1, x=_BELOW[0], y=_BELOW[1], facing=0)
+        t = _make_unit(name, entity_id=2, owner=0, x=_HILL[0], y=_HILL[1], facing=3)
+    t.prone = prone_target
+    return a, t
+
+
+class TestElevationRules:
+
+    def test_board_levels(self):
+        assert _BOARD.elevation(*_HILL) == 3 and _BOARD.elevation(*_BELOW) == 2
+        assert _BOARD.elevation(8, 8) == _BOARD.elevation(8, 7) == 0
+
+    def test_prone_target_same_level_kick_only(self):
+        """A prone mek on the attacker's level: kick yes, punch never
+        (ProneMekPunch); the kick lands on the full-body table."""
+        a, t = _adjacent_pair()
+        t.prone = True
+        assert can_kick(a, t, _BOARD)
+        assert not can_punch(a, t, 0, _BOARD) and not can_punch(a, t, 1, _BOARD)
+        assert physical_hit_table("kick", a, t, _BOARD) == "normal"
+        best = select_best_physical(a, t, random.Random(1), board=_BOARD)
+        assert best["attack_type"] == "kick"
+
+    def test_prone_target_one_level_up_punch_only(self):
+        """A prone mek one level up: punch yes (full-body table), kick never."""
+        a, t = _hill_pair(attacker_on_hill=False, prone_target=True)
+        assert not can_kick(a, t, _BOARD)
+        assert can_punch(a, t, 0, _BOARD) and can_punch(a, t, 1, _BOARD)
+        assert physical_hit_table("punch", a, t, _BOARD) == "normal"
+        best = select_best_physical(a, t, random.Random(1), board=_BOARD)
+        assert best["attack_type"] in ("punch", "double_punch")
+
+    def test_prone_target_one_level_down_nothing(self):
+        a, t = _hill_pair(attacker_on_hill=True, prone_target=True)
+        assert not can_kick(a, t, _BOARD)
+        assert not can_punch(a, t, 0, _BOARD) and not can_punch(a, t, 1, _BOARD)
+        assert select_best_physical(a, t, random.Random(1), board=_BOARD) is None
+
+    def test_standing_target_one_level_up_punch_on_kick_table(self):
+        a, t = _hill_pair(attacker_on_hill=False, prone_target=False)
+        assert not can_kick(a, t, _BOARD)
+        assert can_punch(a, t, 0, _BOARD)
+        assert physical_hit_table("punch", a, t, _BOARD) == "kick"
+
+    def test_standing_target_one_level_down_kick_only(self):
+        a, t = _hill_pair(attacker_on_hill=True, prone_target=False)
+        assert can_kick(a, t, _BOARD)
+        assert not can_punch(a, t, 0, _BOARD) and not can_punch(a, t, 1, _BOARD)
+
+    def test_standing_target_same_level_tables_unchanged(self):
+        a, t = _adjacent_pair()
+        assert can_kick(a, t, _BOARD) and can_punch(a, t, 0, _BOARD)
+        assert physical_hit_table("kick", a, t, _BOARD) == "kick"
+        assert physical_hit_table("punch", a, t, _BOARD) == "punch"
+
+    def test_punch_on_prone_target_up_rolls_full_body_table(self):
+        """The resolved punch rolls 2d6 on the full-body table: location dice
+        2 + 3 = 5 is the right leg there (the 1d6 punch table has no leg; its
+        2 would be the left torso)."""
+        from megamek_gym.sim.replay_rng import ReplayRng
+        a, t = _hill_pair(attacker_on_hill=False, prone_target=True)
+        rng = ReplayRng([6, 6, 2, 3])  # to-hit 6 + 6, location 2 + 3
+        res = resolve_physical_attack(
+            a, t, {"attack_type": "punch", "arm_or_leg_idx": 0}, rng, board=_BOARD)
+        assert res["hit"] and res["location"] == Location.RL
+        assert rng.index == 4
+
+
+class TestHitProbabilityBounds:
+
+    def test_to_hit_two_or_less_is_certain(self):
+        """Java Compute.oddsAbove: 100 % at TN <= 2 (PhysicalInfo uses it)."""
+        from megamek_gym.sim.melee import _p_2d6_ge
+        assert _p_2d6_ge(1) == _p_2d6_ge(0) == _p_2d6_ge(-3) == 1.0
+        assert _p_2d6_ge(13) == 0.0
+
+    def test_stationary_attacker_kicks_prone_target(self):
+        """Kick at a prone target by a unit that did not move: TN 5 - 2 - 2 = 1,
+        a certain hit; Princess kicks (before, P = 0 made it a pure miss risk
+        and she did nothing)."""
+        a, t = _adjacent_pair()
+        t.prone = True
+        assert compute_kick_tn(a, t, 0) == 1
+        best = select_best_physical(a, t, random.Random(1), board=_BOARD)
+        assert best["attack_type"] == "kick" and best["expected_damage"] >= 10
