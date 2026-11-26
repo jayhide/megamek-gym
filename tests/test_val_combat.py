@@ -173,15 +173,23 @@ class TestAimedShots:
 
         # Negative control: a -1 on a hit whose target was not immobile is a
         # lost roll, and fails (an aimed record with its target's immobile
-        # flag cleared).
+        # flag cleared). The aimed shots of a game-ending firing phase sit in
+        # the terminal observation, which carries no firing_report (the
+        # validator accepts them unread): there the control gives the record
+        # a firing state with the flag cleared.
         steps = copy.deepcopy(aimed_shot_trace.steps)
-        step, hl = next((s, hl) for s in steps if s.raw_obs.get("firing_report")
+        step, hl = next((s, hl) for s in steps
                         for hl in (s.raw_obs.get("roll_log") or {}).get("hit_locations", [])
                         if hl["roll"] == -1)
-        fr = step.raw_obs["firing_report"]
-        for e in [fr.get("rl_entity")] + list(fr.get("opp_entities") or []):
-            if e and e["entity_id"] == hl["entity_id"]:
-                e["immobile"] = False
+        fr = step.raw_obs.get("firing_report")
+        if not fr:
+            from megamek_gym.sim.unit import LOC_NAMES
+            step.raw_obs["firing_report"] = {"rl_entity": {
+                "entity_id": hl["entity_id"], "immobile": False, "internal": [1] * len(LOC_NAMES)}}
+        else:
+            for e in [fr.get("rl_entity")] + list(fr.get("opp_entities") or []):
+                if e and e["entity_id"] == hl["entity_id"]:
+                    e["immobile"] = False
         bad = validate_hit_locations_trace(steps)
         assert any("not immobile" in e for e in bad.errors), bad.errors
 
