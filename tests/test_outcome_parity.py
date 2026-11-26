@@ -132,12 +132,26 @@ class TestSim:
 
     def test_a_legged_unit_plays_on(self):
         """A unit that loses a leg stays in the game (no leg ending since
-        2026-11-25): some game goes on for rounds after a leg is lost."""
-        recs = [op.play_sim_game(CELL, s) for s in range(60)]
+        2026-11-25): some game goes on for rounds after a leg is lost. Seeds
+        60-119 since 2026-11-26 (Princess's own candidate paths changed the
+        games: in seeds 0-59 the eleven leg losses now all fall in a game's
+        last round; 63, 70, 71, 87, 94, 107 and 114 play on). In all of them
+        the legged unit is the scripted RL side: ``test_a_legged_princess_plays_on``
+        has her."""
+        recs = [op.play_sim_game(CELL, s) for s in range(60, 120)]
         assert not any({"leg_prone", "both_legs"} & set(r["end"].values()) for r in recs)
         legged = [(r, side) for r in recs for side in ("rl", "opp")
                   if r["sides"][side]["leg_round"] is not None]
         assert any(r["rounds"] > r["sides"][side]["leg_round"] for r, side in legged)
+
+    def test_a_legged_princess_plays_on(self):
+        """Princess on one leg ranks her own candidate paths (a get-up step of
+        1 MP, turns lying down) and plays on: seed 131, the first game from
+        seed 120 in which her unit loses a leg before the last round (round 21
+        of 34)."""
+        r = op.play_sim_game(CELL, 131)
+        assert r["sides"]["opp"]["leg_round"] == 21 and r["rounds"] == 34
+        assert not {"leg_prone", "both_legs"} & set(r["end"].values())
 
     def test_mirror_is_role_symmetric(self):
         """One policy on both sides of a mirror: neither role is favoured (the

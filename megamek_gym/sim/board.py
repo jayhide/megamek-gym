@@ -34,7 +34,7 @@ class Terrain(IntEnum):
     LIGHT_WOODS = 1
     HEAVY_WOODS = 2
     WATER = 3       # Passable with depth-dependent MP cost
-    ROUGH = 4       # +1 MP to enter
+    ROUGH = 4       # +1 MP to enter, +2 at level 2 (ultra-rough; HexData.rough_level)
     BUILDING = 5    # Roof walkable where reachable (climb mode ON); no entry PSR
     ROAD = 6        # Clear terrain for bipedal mechs (CNN awareness only)
     RUBBLE = 7      # +1 MP to enter; created when buildings collapse
@@ -55,6 +55,7 @@ class HexData(NamedTuple):
     bldg_elev: int = 0    # Building height in levels above ground
     bldg_type: int = 0    # 1=Light, 2=Medium, 3=Heavy, 4=Hardened
     bldg_exits: int = 0   # 6-bit exit bitmask (directions building connects)
+    rough_level: int = 0  # rough:N level (1 rough, 2 ultra-rough; 0 = no rough)
 
 
 # Default dimensions (Woodland 16x17) — kept for backward compat
@@ -80,6 +81,21 @@ def _parse_terrain(terrain_str: str) -> Terrain:
     elif "road:" in terrain_str:
         return Terrain.ROAD
     return Terrain.CLEAR
+
+
+def _parse_rough_level(terrain_str: str) -> int:
+    """Level of the hex's ``rough`` terrain (1 rough, 2 ultra-rough), 0 if none.
+
+    Java ``Terrain.movementCost`` (Terrain.java:556-564): rough costs a mek
+    1 MP extra at level 1 and 2 at level 2. It is the only reader of the level
+    for a mek (no piloting modifier, ``Terrain.applyPilotingModifier`` has no
+    rough case). The observation's terrain string carries no level (Java
+    ``Hex.toString``: "Rough" for both), so the terrain enum stays ROUGH.
+    """
+    m = re.search(r"(?:^|;)rough:(\d+)", terrain_str)
+    if m:
+        return int(m.group(1))
+    return 1 if "rough" in terrain_str else 0
 
 
 def _parse_water_depth(terrain_str: str) -> int:
@@ -160,7 +176,8 @@ def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
         hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
                                     _parse_water_depth(terrain_str),
                                     b_cf, b_elev, b_exits,
-                                    bl_cf, bl_elev, bl_type, bl_exits)
+                                    bl_cf, bl_elev, bl_type, bl_exits,
+                                    _parse_rough_level(terrain_str))
     return hexes
 
 
@@ -266,12 +283,13 @@ def _compute_building_roof_elevations(
 
 def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
                  depth_to: int = 0, on_bridge: bool = False,
-                 bldg_type: int = 0) -> int:
+                 bldg_type: int = 0, rough_level: int = 1) -> int:
     """Total MP cost to enter a hex from an adjacent hex.
 
     Returns -1 if the hex is impassable (elevation change > 2).
     Water is passable: depth 1 = +1 MP extra, depth 2+ = +3 MP extra.
     Buildings are passable: extra MP = building type value (Light=1..Hardened=4).
+    Rough: +1 MP, ultra-rough (*rough_level* 2) +2 (Terrain.java:556-564).
     If on_bridge=True, the unit walks on the bridge surface (clear terrain cost,
     using bridge elevation for elev diff).
     """
@@ -289,7 +307,7 @@ def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
         elif terrain_to == Terrain.HEAVY_WOODS:
             cost += 2
         elif terrain_to == Terrain.ROUGH:
-            cost += 1
+            cost += 2 if rough_level == 2 else 1
         elif terrain_to == Terrain.BUILDING and bldg_type > 0:
             # MoveStep.java:2959-2983 — extra MP = building type value
             # Light=1, Medium=2, Heavy=3, Hardened=4
@@ -312,6 +330,7 @@ def _build_cost_tables(
     bridge_exits: list[list[int]] | None = None,
     bldg_type: list[list[int]] | None = None,
     bldg_elev: list[list[int]] | None = None,
+    rough_level: list[list[int]] | None = None,
 ) -> tuple[list, list]:
     """Build precomputed MP cost and elevation diff tables.
 
@@ -363,7 +382,8 @@ def _build_cost_tables(
                 mp_cost[x][y][d] = _hex_mp_cost(
                     eff_elev_from, eff_elev_to, terr[nx][ny],
                     depth[nx][ny], on_bridge=on_bridge,
-                    bldg_type=bt)
+                    bldg_type=bt,
+                    rough_level=rough_level[nx][ny] if rough_level is not None else 1)
                 elev_diff_t[x][y][d] = abs(eff_elev_to - eff_elev_from)
     return mp_cost, elev_diff_t
 
@@ -431,6 +451,7 @@ class Board:
         self._bldg_elev = [[0] * height for _ in range(width)]
         self._bldg_type = [[0] * height for _ in range(width)]
         self._bldg_exits = [[0] * height for _ in range(width)]
+        self._rough_level = [[0] * height for _ in range(width)]
         for (x, y), hd in self._hexes.items():
             self._elev[x][y] = hd.elevation
             self._terr[x][y] = int(hd.terrain)
@@ -442,6 +463,7 @@ class Board:
             self._bldg_elev[x][y] = hd.bldg_elev
             self._bldg_type[x][y] = hd.bldg_type
             self._bldg_exits[x][y] = hd.bldg_exits
+            self._rough_level[x][y] = hd.rough_level
 
         # Fast flag: does this board have any buildings?
         self.has_any_building = any(
@@ -466,6 +488,7 @@ class Board:
             width, height, self.neighbor_table, self._elev, self._terr,
             self._depth, self._bridge_cf, self._bridge_elev,
             self._bridge_exits, self._bldg_type, self._bldg_elev,
+            self._rough_level,
         )
         # Precomputed distance and bearing for all hex pairs (O(1) lookup)
         self._wh = width * height
@@ -516,7 +539,8 @@ class Board:
                     hexes[(col, row)] = HexData(elev, _parse_terrain(terrain_str),
                                                 _parse_water_depth(terrain_str),
                                                 b_cf, b_elev, b_exits,
-                                                bl_cf, bl_elev, bl_type, bl_exits)
+                                                bl_cf, bl_elev, bl_type, bl_exits,
+                                                _parse_rough_level(terrain_str))
         if width == 0 or height == 0:
             raise ValueError(f"Board file {path} missing 'size W H' header")
         return cls(width, height, hexes)
@@ -657,7 +681,7 @@ class Board:
             self.mp_cost_table[x][y][d] = _hex_mp_cost(
                 eff_elev_from, eff_elev_to, self._terr[nx][ny],
                 self._depth[nx][ny], on_bridge=on_bridge,
-                bldg_type=bt)
+                bldg_type=bt, rough_level=self._rough_level[nx][ny])
             self.elev_diff_table[x][y][d] = abs(eff_elev_to - eff_elev_from)
 
     def on_bridge_deck(self, x: int, y: int) -> bool:
@@ -683,7 +707,7 @@ class Board:
         elif t == Terrain.HEAVY_WOODS:
             return 2
         elif t == Terrain.ROUGH:
-            return 1
+            return 2 if self._rough_level[x][y] == 2 else 1
         elif t == Terrain.RUBBLE:
             return 1
         elif t == Terrain.BUILDING:
@@ -757,6 +781,7 @@ class Board:
         b._bldg_type = [col[:] for col in self._bldg_type]
         b._bldg_exits = [col[:] for col in self._bldg_exits]
         b._bldg_roof = [col[:] for col in self._bldg_roof]
+        b._rough_level = self._rough_level  # never changes (a collapse leaves rubble)
         # Copy 3D cost tables
         b.mp_cost_table = [[row[:] for row in col] for col in self.mp_cost_table]
         b.elev_diff_table = [[row[:] for row in col] for col in self.elev_diff_table]

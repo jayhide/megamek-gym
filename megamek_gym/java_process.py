@@ -43,10 +43,10 @@ _JVM_OPTIONS = [
 
 
 # Cross-validation dumps of the RL bridge (megamek ``RLDebug``), each off by
-# default: MEGAMEK_RL_DEBUG=heat,physk,melee turns on -Drl.debug.<name>=true.
+# default: MEGAMEK_RL_DEBUG=heat,physk,melee,paths turns on -Drl.debug.<name>=true.
 # ``moves`` is a known name too, but always on (``_JVM_OPTIONS``, as Gradle's
 # rlJvmOptions): naming it is accepted and adds nothing.
-RL_DEBUG_FLAGS = ("heat", "physk", "melee")
+RL_DEBUG_FLAGS = ("heat", "physk", "melee", "paths")
 RL_DEBUG_ALWAYS_ON = ("moves",)
 
 

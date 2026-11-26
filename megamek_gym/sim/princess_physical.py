@@ -132,9 +132,12 @@ def path_movement_type(move: dict, walk_mp: int, unit_obs: dict | None = None) -
 
 def path_final_prone(move: dict, unit_obs: dict) -> bool:
     """Java ``MovePath.getFinalProne``: a prone unit stays down on a move that
-    spends no MP (the sim's game: also with a destroyed gyro)."""
+    spends no MP (the sim's game: also with a destroyed gyro), and on one of
+    Princess's prone turns (``princess_paths``: ``"prone": True``)."""
     if not unit_obs.get("prone"):
         return False
+    if move.get("prone"):
+        return True
     gyro = unit_obs.get("crit_state", {}).get("gyro_hits", 0)
     return move["mp_used"] == 0 or (gyro >= 2 and not move.get("is_jump"))
 

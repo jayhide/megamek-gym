@@ -24,10 +24,19 @@ def test_measure_displacement_random_policy_top5():
 
 
 def test_patches_are_restored():
-    rank_before, select_before = game_movement.rank_moves, Game._select_opponent_move
+    rank_before, perturb_before = game_movement.rank_moves, Game._perturbed_opponent_move
     measure_displacement(_cfg(), None, num_games=1, seed=4, top_k=3)
     assert game_movement.rank_moves is rank_before
-    assert Game._select_opponent_move is select_before
+    assert Game._perturbed_opponent_move is perturb_before
+
+
+def test_top_k_zero_pool_is_the_legal_list():
+    """top-k 0: the pool is her whole legal-move list, more distinct hexes
+    than her best five candidates."""
+    all_ = measure_displacement(_cfg(), None, num_games=1, seed=3, top_k=0)
+    top5 = measure_displacement(_cfg(), None, num_games=1, seed=3, top_k=5)
+    assert all_["perturbed_moves"] > 0 and all_["top_k"] == 0
+    assert all_["distinct_hexes_mean"] > top5["distinct_hexes_mean"]
 
 
 def test_seeded_runs_match():

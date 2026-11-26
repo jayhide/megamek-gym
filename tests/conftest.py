@@ -505,6 +505,23 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=rng_seed,
     )
 
+    # 120-122. ultra_rough_* — legal moves of three units probed on every hex
+    # within two of BattleForce 2 (10,11), the board's one ultra-rough hex
+    # (rough:2, 2 MP extra: Terrain.java:556-564), facings 0 and 3
+    # (tests/test_val_bf2.py::TestUltraRough). Pinned seed (no dice are rolled).
+    from tests.sim_validation.dual_collector import ULTRA_ROUGH_HEX, ULTRA_ROUGH_UNITS
+    ur_positions = [
+        {"x": x, "y": y, "facing": f, "desc": f"({x},{y},f={f})"}
+        for x in range(bf2_board.width) for y in range(bf2_board.height)
+        if bf2_board.hex_distance(x, y, *ULTRA_ROUGH_HEX) <= 2 for f in (0, 3)
+    ]
+    for k, (name, unit) in enumerate(ULTRA_ROUGH_UNITS.items()):
+        tasks[name] = partial(
+            _collect_probes, megamek_dir=megamek_dir, port=base_port + 120 + k,
+            rl_unit=unit, opponent_unit=unit, board=BF2_BOARD,
+            rl_fixed_coords=BF2_NORTH, opponent_fixed_coords=BF2_SOUTH,
+            positions=ur_positions, rng_seed=rng_seed if rng_seed >= 0 else 1)
+
     # 25. mountain_trebuchet_probes — Trebuchet on Desert Mountain 2 (cliffs, rough)
     tasks["mountain_trebuchet_probes"] = lambda: _collect_probes(
         megamek_dir=megamek_dir, port=base_port + 25,
@@ -1125,6 +1142,8 @@ def _all_traces(request):
             needed.update(k for k in tasks if k.startswith("edge_line_"))
         if "boundary_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("boundary_"))
+        if "ultra_rough_probes" in item.fixturenames:
+            needed.update(k for k in tasks if k.startswith("ultra_rough_"))
         if "uphill_woods_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("uphill_woods_"))
     tasks = {k: v for k, v in tasks.items() if k in needed}
@@ -1487,6 +1506,13 @@ def melee_prone_flat_trace(_all_traces):
 @pytest.fixture(scope="session")
 def melee_standing_hill_trace(_all_traces):
     return _get_trace(_all_traces, "melee_standing_hill_trace")
+
+
+@pytest.fixture(scope="session")
+def ultra_rough_probes(_all_traces):
+    """unit -> position probes around BattleForce 2's ultra-rough hex."""
+    from tests.sim_validation.dual_collector import ULTRA_ROUGH_UNITS
+    return {unit: _get_trace(_all_traces, name) for name, unit in ULTRA_ROUGH_UNITS.items()}
 
 
 @pytest.fixture(scope="session")

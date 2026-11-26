@@ -168,6 +168,9 @@ def replay_decisions(trace, board, rl_owner: int | None = None,
 
     game._roll_initiative = roll_initiative
     game._select_opponent_move = select_opponent_move
+    # Java's move comes from the RL bridge's list (a dual-bot game), not from
+    # Princess's own candidate paths
+    game.opponent_move_source = "legal"
     game._resolve_firing = lambda: ({}, [{}])
     game._resolve_physical = lambda opp_firing_results: []
 

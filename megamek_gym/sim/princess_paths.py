@@ -1,0 +1,330 @@
+"""Princess's candidate paths: Java's own enumeration, not the RL move list.
+
+Java's Princess does not rank the RL bridge's legal-move list. Her paths come
+from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
+
+* a forward ``LongestPathFinder`` pass at run MP and a backward pass at
+  **walk** MP, each read back with ``getLongestComputedPaths()``: the *last*
+  path of every node's deque — one path per hex and keyed facing, the one
+  with the most hexes moved (so usually the run path: there is no walk
+  variant of a node a longer path reaches, and the empty stand-still path is
+  there only when nothing longer comes back to her start node);
+* jump paths (``ShortestPathFinder`` one-to-all from ``START_JUMP``);
+* then ``isMoveLegal()`` and stacking — applied to that one path per node, so
+  a node whose longest path is illegal (run-prohibited after water, beyond
+  walk MP) is gone, shorter legal paths to it or not.
+
+``PathRanker.validatePaths`` then drops, before ranking (``validate_paths``):
+
+* ``validRange``: with the closest enemy inside her maximum weapon range at
+  the start, every path that ends out of range; otherwise every path that
+  ends further from it than she starts;
+* paths over a building that would collapse (Java: the RL list's rule too,
+  ``RLBotClient.willBuildingCollapse`` is a port of it; the sim's version,
+  ``movement._will_building_collapse``, has no mass of units already in the
+  building and does not check the start hex);
+* paths whose piloting rolls succeed with less than her fall tolerance,
+  ``fallShameIndex / 20 + 0.5`` = **0.75** at the default index 5 (the RL
+  list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
+  every roll the path triggers; the sim's has no skid roll (running and
+  turning on pavement, ``Entity.checkSkid``, SharedUtility.java:312): the sim
+  has no skid rule at all (docs/sim-status.md), so on a paved road she keeps
+  run paths Java drops (BattleForce 2 in the fixture).
+
+If no path passes, Java re-ranks her long-range paths
+(``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:268-270);
+the sim ranks all candidates (``Game._opponent_moves``).
+
+The RL unit's legal moves (``movement.enumerate_moves``) are a different
+list (``RLBotClient.enumerateLegalMoves``: walk and run per end state and
+pass, every deque entry, fall tolerance 0.3) and stay as they are.
+
+Pinned per decision on the real Princess's lists (bridge dump
+``rl.debug.paths``; ``tests/test_princess_candidates.py``).
+"""
+from __future__ import annotations
+
+from megamek_gym.sim.board import Board
+from megamek_gym.sim.movement import (
+    _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
+    _facing_bfs_deque, _psr_success_prob, _stand_still_moves, _will_building_collapse,
+    terrain_psr_modifier,
+)
+from megamek_gym.sim.unit import Unit
+
+FALL_TOLERANCE = 0.75   # Princess.java: getFallShameIndex() / 20d + 0.50d, index 5
+
+
+def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
+                   stand_cost: int = 0) -> list[dict]:
+    """One pass of ``PathEnumerator.computeLongestPaths``: the last path of each
+    Java node's deque, if legal. *stand_cost* > 0: a prone unit, whose paths
+    start with the get-up step (free turns until the first hex step)."""
+    walk_mp = unit.walk_mp - stand_cost
+    run_mp = unit.run_mp - stand_cost
+    if (walk_mp if backward else run_mp) < 0:
+        return []       # the get-up step alone is over the pass's MP limit
+    walk_mp = max(0, walk_mp)
+    accepted: dict = {}
+    _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max(walk_mp, run_mp),
+                      unit.template.piloting, backward=backward, blocked_hex=enemy_xy,
+                      has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
+                      prone_stand_cost=stand_cost)
+    sx, sy, sf = unit.x, unit.y, unit.facing
+    first_cost = None
+    fx, _fy = board.neighbor_table[sx][sy][sf]
+    if fx >= 0 and not stand_cost:
+        first_cost = board.mp_cost_table[sx][sy][sf]
+    bfs_pass = "backward" if backward else "forward"
+    out = []
+    for jkey in _java_node_order(accepted):
+        x, y, f, mp, hm, psr, path, bmask, run_blocked = accepted[jkey][-1]
+        if run_blocked and mp > walk_mp:
+            # MoveStep: a run-prohibited step beyond walk MP is illegal, but for
+            # the path's first step when it is a forward step (the amnesty; not
+            # for a unit that starts prone)
+            if not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost):
+                continue
+        out.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp + stand_cost,
+                    "hexes_moved": hm, "success_probability": psr, "path": path,
+                    "backward_mask": bmask, "bfs_pass": bfs_pass})
+    return out
+
+
+# AeroPathUtil.TURNS[1:]: the rotations PronePathFinder adds to the stay-prone
+# path, as (turn steps, facing change)
+_PRONE_ROTATIONS = ((1, 1), (2, 2), (3, 3), (2, 4), (1, 5))
+
+
+def _prone_paths(unit: Unit) -> list[dict]:
+    """``PronePathFinder``: staying prone, and turning in the hex without
+    standing (1 MP a hexside)."""
+    out = []
+    for turns, df in ((0, 0),) + _PRONE_ROTATIONS:
+        if turns > unit.run_mp:
+            continue
+        out.append({"dest_x": unit.x, "dest_y": unit.y, "facing": (unit.facing + df) % 6,
+                    "mp_used": turns, "hexes_moved": 0, "success_probability": 1.0,
+                    "path": (), "prone": True})
+    return out
+
+
+def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = None,
+                    enemy_was: tuple[int, int] | None = None) -> list[dict]:
+    """The paths Java's ``PathEnumerator`` holds for a Princess unit (its
+    ``getUnitPaths``), as move dicts of ``movement.enumerate_moves``' shape. A
+    move with ``"prone": True`` ends prone (a prone unit that stays down).
+
+    *enemy_was*: the hex the (single) enemy stood on when the round began, if
+    it has moved since. Java computes every unit's paths when the movement
+    phase begins and recomputes Princess's after an enemy move only if the
+    enemy's new hex is one of her potential end hexes (``Precognition
+    .markUnitAsDirty`` -> ``PathEnumerator.getEntitiesWithLocation``, which
+    reads facings 0-4 only). Otherwise she ranks the paths found around the
+    hex the enemy has left (``RoundPaths``).
+    """
+    if unit.destroyed or not unit.deployed:
+        return []
+    if unit.shutdown:
+        return _stand_still_moves(unit)
+    blocked: set[tuple[int, int]] = set()
+    if enemy is not None:
+        for e in (enemy if isinstance(enemy, list) else [enemy]):
+            if not e.destroyed and e.deployed:
+                blocked.add((e.x, e.y))
+    enemy_xy = next(iter(blocked)) if len(blocked) == 1 else None
+    if enemy_was is not None and enemy_xy is not None and enemy_was != enemy_xy:
+        moves = RoundPaths(unit, board, enemy_was).after_enemy_move(enemy_xy)
+    else:
+        moves = _candidate_paths(unit, board, blocked, enemy_xy)
+    for i, m in enumerate(moves):
+        m["index"] = i
+    return moves
+
+
+class RoundPaths:
+    """Princess's paths over one movement phase with a single enemy: found
+    around the enemy's hex when the phase begins (``enemy_xy``), and after the
+    enemy's move either kept or found again (``after_enemy_move``). The reply
+    oracle asks for many enemy destinations of the same round."""
+
+    def __init__(self, unit: Unit, board: Board, enemy_xy: tuple[int, int]):
+        self.unit, self.board, self.enemy_xy = unit, board, enemy_xy
+        if unit.destroyed or not unit.deployed:
+            self.base = []
+        elif unit.shutdown:
+            self.base = _stand_still_moves(unit)
+        else:
+            self.base = _candidate_paths(unit, board, {enemy_xy}, enemy_xy)
+        # PathEnumerator.getEntitiesWithLocation: "for (facing = 0; facing < 5; ...)"
+        self.ends = {(m["dest_x"], m["dest_y"]) for m in self.base if m["facing"] < 5}
+        self._fresh: dict[tuple[int, int], list[dict]] = {}
+
+    def after_enemy_move(self, xy: tuple[int, int]) -> list[dict]:
+        """Her paths once the enemy stands on *xy* (lists are shared between
+        calls: do not edit the move dicts)."""
+        if xy == self.enemy_xy or self.unit.shutdown or not self.base:
+            return self.base
+        if xy in self.ends:
+            fresh = self._fresh.get(xy)
+            if fresh is None:
+                fresh = self._fresh[xy] = _candidate_paths(self.unit, self.board, {xy}, xy)
+            return fresh
+        # not found again. A path that ends on the enemy's new hex at facing 5
+        # only would still be in Java's list; it is no legal move (stacking)
+        # and the sim leaves it out.
+        return [m for m in self.base if (m["dest_x"], m["dest_y"]) != xy]
+
+
+def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[dict]:
+
+    moves: list[dict] = []
+    if unit.prone:
+        # GetUpStep: 2 MP (1 for a unit with run MP 1)
+        stand_cost = 1 if unit.run_mp == 1 else 2
+        if not _cannot_stand(unit):
+            moves += _longest_paths(unit, board, enemy_xy, False, stand_cost)
+            moves += _longest_paths(unit, board, enemy_xy, True, stand_cost)
+        moves += _prone_paths(unit)
+    else:
+        if unit.run_mp > 0:
+            moves += _longest_paths(unit, board, enemy_xy, backward=False)
+        if unit.walk_mp > 0:
+            moves += _longest_paths(unit, board, enemy_xy, backward=True)
+        if unit.jump_mp > 0:
+            moves += _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy)
+    if not moves:
+        moves = _stand_still_moves(unit)
+
+    # running with a damaged gyro or hip rolls piloting (Entity.checkRunningWithDamage,
+    # part of the path's success probability; SharedUtility.doPSRCheck)
+    run_p = run_damage_probability(unit, board)
+    if run_p < 1.0:
+        walk_mp = unit.walk_mp
+        for m in moves:
+            if m["mp_used"] > walk_mp and not m.get("is_jump"):
+                m["success_probability"] *= run_p
+
+    # PathRanker.getMovePathSuccessProbability caches by MovePath.getKey(): end
+    # hex, facing and prone / jumping / other -- not by path. Every path gets
+    # the probability of the first path with its key in the enumerator's order
+    # (forward pass, backward pass in the path-cost map's order, prone paths,
+    # jumps), in the validation and in the rank's fall term alike.
+    # Seeding order: Java fills the cache in validatePaths, for the paths that
+    # reach the check (PathRanker.java:208-251: after isMoveLegal, validRange
+    # and the collapse rule; the cache is cleared per rankPaths, :110); the
+    # sim seeds it from every candidate. The range rule reads the end hex,
+    # part of the key, so only the collapse rule can tell them apart (a path
+    # dropped there seeds the sim's cache, not Java's): boards with buildings.
+    cached: dict = {}
+    for m in moves:
+        key = (m["dest_x"], m["dest_y"], m["facing"],
+               0 if m.get("prone") else 1 if m.get("is_jump") else 2)
+        m["success_probability"] = cached.setdefault(key, m["success_probability"])
+
+    if unit.gyro_hits >= 2:
+        # MoveStep.compileIllegal (movement._apply_move_legality_filter): prone,
+        # one hexside lying down; standing, no MP
+        if unit.prone:
+            near = {unit.facing, (unit.facing + 1) % 6, (unit.facing + 5) % 6}
+            moves = [m for m in moves if m.get("prone") and m["facing"] in near]
+        else:
+            moves = [m for m in moves if m["mp_used"] == 0] or _stand_still_moves(unit)
+    if blocked:
+        moves = [m for m in moves
+                 if (m["dest_x"], m["dest_y"]) not in blocked
+                 or _building_allows_stacking(board, unit.x, unit.y, m["dest_x"], m["dest_y"],
+                                              jumping=m.get("is_jump", False))]
+    return moves
+
+
+def _cannot_stand(unit: Unit) -> bool:
+    """MoveStep.java:2251-2259: no getting up with both arms and a leg gone
+    (``movement._apply_move_legality_filter``), or with a destroyed gyro."""
+    from megamek_gym.sim.unit import Location
+    if unit.gyro_hits >= 2:
+        return True
+    d = unit.loc_destroyed
+    return bool(d[Location.LA] and d[Location.RA] and (d[Location.RL] or d[Location.LL]))
+
+
+def run_damage_probability(unit: Unit, board: Board) -> float:
+    """Probability of the piloting roll a mek makes for running with a damaged
+    gyro or hip (Java ``Entity.checkRunningWithDamage``: the base piloting
+    roll plus the terrain modifier of the hex it stands on); 1.0 without such
+    damage. The sim does not roll it when a unit moves (BACKLOG); Princess's
+    path validation and her fall term read the probability."""
+    if unit.prone:
+        # "canFall()": a mek that starts the move prone makes no such roll in
+        # the path's success probability (Mek.canFall: !isProne())
+        return 1.0
+    hip = any(unit.hip_hits[i] and not unit.leg_bad(i) for i in range(2))
+    if unit.gyro_hits <= 0 and not hip:
+        return 1.0
+    target = unit.base_piloting_target() + terrain_psr_modifier(board, unit.x, unit.y)
+    return _psr_success_prob(target)
+
+
+def max_weapon_range(unit: Unit) -> int:
+    """Java ``Entity.getMaxWeaponRange(false)``: the longest long range among
+    the unit's ready weapons (``Mounted.isReady``: not destroyed, its location
+    there; ammunition is not looked at), the AMS among them (long range 1). 0
+    with no ready weapon: the "physical attacks" floor of 1 needs
+    ``getEntityType() == ETYPE_MEK``, false for a ``BipedMek``
+    (``princess_physical._in_weapon_range``)."""
+    best = 0
+    t = unit.template
+    for i, w in enumerate(t.weapons):
+        if unit.weapon_destroyed[i] or unit.loc_destroyed[w.location]:
+            continue
+        if w.long_range > best:
+            best = w.long_range
+    if best < 1 and t.has_ams and not unit.ams_destroyed and not unit.loc_destroyed[t.ams_location]:
+        best = 1
+    return best
+
+
+def _crosses_weak_bridge(move: dict, board: Board, tonnage: float) -> bool:
+    """A bridge is a building to ``PathRanker.willBuildingCollapse``: a path
+    over one (a jump: landing on one) that would not carry the unit's weight
+    plus 10 tons is dropped. (The RL list's search does not enter such a hex;
+    Princess's search does, as Java's, and the path goes here.)"""
+    cf = board._bridge_cf
+    if move.get("is_jump"):
+        c = cf[move["dest_x"]][move["dest_y"]]
+        return c > 0 and tonnage > c
+    for hx, hy in move.get("path", ()):
+        c = cf[hx][hy]
+        if c > 0 and tonnage > c:
+            return True
+    return False
+
+
+def validate_paths(moves: list[dict], unit: Unit, board: Board,
+                   enemy_xy: tuple[int, int] | None,
+                   max_range: int | None = None) -> list[dict]:
+    """``PathRanker.validatePaths``: the candidates Princess ranks. *enemy_xy*:
+    the closest enemy's hex (``findClosestEnemy``; the sim's Princess has one
+    enemy), None with no enemy on the board."""
+    if max_range is None:
+        max_range = max_weapon_range(unit)
+    tonnage = unit.template.tonnage + 10
+    if enemy_xy is not None:
+        ex, ey = enemy_xy
+        start = board.hex_distance(unit.x, unit.y, ex, ey)
+        in_range = max_range >= start
+    out = []
+    for m in moves:
+        if enemy_xy is not None:
+            # validRange: in range, stay in range; out of range, do not back off
+            d = board.hex_distance(m["dest_x"], m["dest_y"], ex, ey)
+            if (d > max_range) if in_range else (d > start):
+                continue
+        if _will_building_collapse(m, board, tonnage, start_x=unit.x, start_y=unit.y):
+            continue
+        if _crosses_weak_bridge(m, board, tonnage):
+            continue
+        if m.get("success_probability", 1.0) < FALL_TOLERANCE:
+            continue
+        out.append(m)
+    return out

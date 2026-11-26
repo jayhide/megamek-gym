@@ -540,6 +540,16 @@ class PositionProbeResult:
         return self.entity_owners.get(self.rl_entity_id, -1)
 
 
+# BattleForce 2's one ultra-rough hex (rough:2 at 1112) and the units probed
+# around it (tests/test_val_bf2.py::TestUltraRough).
+ULTRA_ROUGH_HEX = (10, 11)
+ULTRA_ROUGH_UNITS = {
+    "ultra_rough_trebuchet": "Trebuchet TBT-5S",
+    "ultra_rough_locust": "Locust LCT-1V",
+    "ultra_rough_jenner": "Jenner JR7-D",
+}
+
+
 def collect_position_probes(
     megamek_dir: str,
     port: int = 9999,

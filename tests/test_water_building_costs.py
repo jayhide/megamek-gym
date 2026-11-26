@@ -338,3 +338,61 @@ class TestBuildingElevationSymmetry:
                                               bldg_elev=5, bldg_type=3, bldg_exits=63)})
         diff = _elev_diff_between(board, (8, 8), (8, 7))
         assert diff == 5, f"Expected elev_diff=5 (clear(0)→roof(5)), got {diff}"
+
+
+# ---------------------------------------------------------------------------
+# Ultra-rough (rough:2): 2 MP extra (Java Terrain.movementCost, Terrain.java:556-564)
+# ---------------------------------------------------------------------------
+
+class TestUltraRough:
+    def test_parse_level(self):
+        from megamek_gym.sim.board import _parse_rough_level
+        assert _parse_rough_level("rough:1") == 1
+        assert _parse_rough_level("rough:2") == 2
+        assert _parse_rough_level("woods:1;foliage_elev:2") == 0
+        assert _parse_rough_level("") == 0
+
+    def test_cost_table_and_movement_cost(self):
+        b = _make_board({(8, 8): HexData(0, Terrain.ROUGH, rough_level=2),
+                         (8, 10): HexData(0, Terrain.ROUGH, rough_level=1),
+                         (8, 12): HexData(0, Terrain.ROUGH)})      # level not given: rough
+        assert _cost_between(b, (8, 9), (8, 8)) == 3
+        assert _cost_between(b, (8, 9), (8, 10)) == 2
+        assert _cost_between(b, (8, 11), (8, 12)) == 2
+        assert (b.movement_cost(8, 8), b.movement_cost(8, 10), b.movement_cost(8, 12)) == (2, 1, 1)
+        assert b.terrain(8, 8) == Terrain.ROUGH           # the observation's terrain: unchanged
+        s = b.snapshot()
+        assert _cost_between(s, (8, 9), (8, 8)) == 3
+
+    def test_a_walk_into_it_costs_three(self):
+        b = _make_board({(8, 8): HexData(0, Terrain.ROUGH, rough_level=2)})
+        u = Unit(template=UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=1, owner=0)
+        u.x, u.y, u.facing = 8, 9, 0
+        moves = enumerate_moves(u, b, None)
+        assert min(m["mp_used"] for m in moves if (m["dest_x"], m["dest_y"], m["facing"]) == (8, 8, 0)) == 3
+
+    def test_the_supported_boards(self):
+        """BattleForce 2 1112 = (10,11) is the one ultra-rough hex of the five
+        supported boards; every other rough hex is level 1."""
+        import warnings
+        from megamek_gym.config import MegaMekConfig
+        from megamek_gym.sim.board import SUPPORTED_BOARDS
+        from megamek_gym.sim.env import MegaMekSimEnv
+
+        def load(name):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                return MegaMekSimEnv._load_board(MegaMekConfig(board=name, backend="sim",
+                                                               megamek_dir="../megamek"))
+        found = {}
+        for name in SUPPORTED_BOARDS:
+            b = load(name)
+            levels = {(x, y): b._rough_level[x][y] for x in range(b.width) for y in range(b.height)
+                      if b._rough_level[x][y]}
+            assert all(b.terrain(x, y) == Terrain.ROUGH for x, y in levels)
+            found[name] = sorted(xy for xy, lv in levels.items() if lv == 2)
+        assert found == {n: ([(10, 11)] if "BattleForce" in n else []) for n in SUPPORTED_BOARDS}
+        bf2 = load("Map Set 6/16x17 BattleForce 2")
+        # level-0 neighbours: 1 + 2 extra (one neighbour is a level higher: 4)
+        assert sorted(bf2.mp_cost_table[nx][ny][(d + 3) % 6]
+                      for d, (nx, ny) in enumerate(bf2.neighbor_table[10][11])) == [3, 3, 3, 3, 3, 4]

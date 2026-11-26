@@ -21,7 +21,7 @@ from megamek_gym.sim.env import MegaMekSimEnv
 from megamek_gym.sim.reply import Reply, predict_replies, representative_moves
 
 DESERT = "Map Set 3/16x17 Desert Mountain 2"
-WOODLAND = "Map Set 6/16x17 BattleForce 2"
+BATTLEFORCE = "Map Set 6/16x17 BattleForce 2"
 
 
 def _cfg(board=DESERT, on=True, **kw):
@@ -141,8 +141,15 @@ def _play_and_compare(board, seeds, rng_seed=0):
                 if "post_movement" not in snaps:
                     continue
                 rl_s, o = snaps["post_movement"][0], snaps["post_movement"][1]
-                if (rl_s["x"], rl_s["y"]) != (hx, hy) or o.get("prone"):
-                    continue  # RL fell / was redirected, or Princess fell on her reply
+                om = (entry.get("opp_movements") or [None])[0] or {}
+                rm = entry.get("rl_movement") or {}
+                if ((rl_s["x"], rl_s["y"]) != (hx, hy) or rm.get("fell")
+                        or o.get("prone") or om.get("fell")):
+                    # RL fell / was redirected (a failed attempt to stand falls
+                    # in place: its hex is the chosen one, its facing and
+                    # movement are not), or Princess fell on her reply (a
+                    # failed attempt to stand that left her short of the hex too)
+                    continue
                 n += 1
                 hex_ok += (o["x"], o["y"]) == (pred.x, pred.y)
                 if (o["x"], o["y"]) != (pred.x, pred.y):
@@ -153,63 +160,43 @@ def _play_and_compare(board, seeds, rng_seed=0):
 
 
 class TestPrediction:
-    @pytest.mark.parametrize("board", [DESERT, WOODLAND])
-    def test_reply_hex_matches_live_princess(self, board):
-        """The predicted reply hex is the hex Princess actually moves to.
-
-        Her facing can differ on a few percent of rounds because her legal
-        moves are enumerated once and filtered per destination rather than
-        re-enumerated with the RL destination blocked (see reply.py). The same
-        approximation can miss the hex (``test_known_hex_miss``); none of
-        these seeds has such a round.
-        """
+    @pytest.mark.parametrize("board", [DESERT, BATTLEFORCE])
+    def test_reply_matches_live_princess(self, board):
+        """The predicted reply is the hex and the facing the sim's own Princess
+        actually moves to, in every compared round (Desert Mountain 2 and
+        BattleForce 2). This compares the oracle with the sim's Princess, not
+        with Java's: it is a consistency check of ``reply.py`` against the
+        game, no Java pin (Java's lists: test_princess_candidates.py). The
+        oracle ranks the live game's candidate paths (``princess_paths.RoundPaths``: found again around the
+        RL destination when that is inside her reach). Rounds in which the RL
+        unit or Princess fell are not compared (``_play_and_compare``)."""
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
             board, seeds=range(120, 126))
         assert n >= 15, "too few RL-moves-first rounds to compare"
         assert misses == [] and hex_ok == n, f"reply hex mismatched: {misses}"
-        assert face_ok >= 0.9 * n
+        assert face_ok == n
         assert second_n > 0 and second_ok == second_n
 
-    @pytest.mark.parametrize("board, seed, miss", [
-        (DESERT, 25, (25, 5, (11, 5), (10, 5))),
-        (WOODLAND, 22, (22, 5, (11, 1), (11, 0))),
+    @pytest.mark.parametrize("board, seeds", [
+        (DESERT, [25, 44, 46, 53]),
+        (BATTLEFORCE, [22, 27, 53]),
     ])
-    def test_known_hex_miss(self, board, seed, miss):
-        """The documented exception, pinned: (seed, round, predicted hex, the
-        hex Princess moved to). A destination she reaches only through the RL
-        unit's hex in the unblocked enumeration is dropped by the filter,
-        though the real pathfinder goes round, so the predicted best move is
-        another hex. About 1.5 % of compared rounds (2026-11-25, 120 seeds per
-        board: 8 of 443 and 6 of 381; 6 of 497 and 7 of 426 before the firing
-        rules of that day changed the games, so not an effect of them).
-        Re-pinned 2026-11-25 with Princess's tie-break port (most hexes moved
-        first): seeds 35 / 97 no longer have such a round (97's miss is now a
-        failed stand-up), 25 / 24 do. Counted without rounds in which she fell,
-        one seed per env: 2 of 437 / 1 of 406 before the port, 6 of 447 / 4 of
-        440 of this kind after it (longer paths cross the RL hex more often),
-        plus 3 / 1 in which her move is in the filtered list and the oracle's
-        RL ghost differs from the moved RL unit (e.g. it stood up in its hex;
-        docs/experiments/2026-11-25-princess-tie-break.md).
-        Re-pinned again 2026-11-25 with Princess's physical terms
-        (docs/experiments/2026-11-25-princess-physical-terms.md): Woodland seed
-        24 no longer has such a round, 41 does (seeds 0-59: misses on 22, 41,
-        48, 50, 53 — 22 / 41 / 50 / 53 of this kind, the dropped path being the
-        one with most hexes moved; 48 a prone RL unit that stood up in its hex;
-        before the port 15 and 24).
-        Re-pinned again 2026-11-25 with the hexes-moved port (Java's
-        getHexesMoved, reversed-facing pathfinder nodes, Java's output order):
-        41 no longer has such a round; seeds 0-59 now miss on 22, 27, 48, 53
-        (22 and 53 of this kind before as well); pinned on 22.
-        Re-pinned again with the port of Princess's physical-attack choice and to-hit
-        (docs/experiments/2026-11-25-princess-melee-choice.md): seeds 0-59 now
-        miss on 22, 27 and 53 (merged with the hexes-moved port; 48 gone), 22
-        pinned; Desert Mountain seeds 0-59 miss on 25, 44, 46, 53, 25 pinned.
-        Their kind is carried over from the list above, not re-checked.
-        BACKLOG "Reply predictor drops destinations reached only through the
-        RL hex". If this fails because the list is empty, the approximation was
-        fixed (or the seeded game changed: find another seed)."""
-        *_, misses = _play_and_compare(board, seeds=[seed])
-        assert misses == [miss]
+    def test_former_hex_misses_are_gone(self, board, seeds):
+        """Until 2026-11-26 the oracle enumerated her moves once with no hex
+        blocked and dropped the ones through the RL destination, so a hex she
+        reaches only through it was lost though the real pathfinder goes
+        round: about 1.5 % of compared rounds missed her hex (these seeds among
+        0-59, pinned here as known misses), and her facing differed in a few
+        percent more. With her own candidate paths found per destination both
+        are exact: 237 of 237 (Desert Mountain 2) and 241 of 241 (BattleForce
+        2) compared rounds on seeds 0-59 (hex and facing; measured 2026-11-26
+        after the ultra-rough fix, not run here; a round in which the RL unit
+        fell trying to stand is not compared -- the filter missed it before,
+        and one such BattleForce 2 round, seed 37 round 12, read as a miss).
+        Against the sim's Princess, as above, not Java's."""
+        hex_ok, face_ok, n, _second_ok, _second_n, misses = _play_and_compare(board, seeds=seeds)
+        assert n >= 8
+        assert misses == [] and hex_ok == n and face_ok == n
 
     def test_moves_second_uses_current_enemy_hex(self, env):
         """When the enemy has already moved, every destination's reply is her current hex."""

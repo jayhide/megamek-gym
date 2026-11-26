@@ -3,10 +3,15 @@
 Implements Java's BasicPathRanker.rankPath() for 1v1:
     utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod
 
-In 1v1, getFriendEntities() returns the unit itself (it's not an enemy
-of its own player), so herding = distance from dest to own current
-position × herdMentality (default 1.0). This acts as a "don't stray
-too far" penalty that tempers aggression.
+The paths it ranks are her own (``princess_paths``: Java's path enumerator
+and ``validatePaths``), not the RL legal-move list.
+
+Herding: Java herds to her friendly heat map's hot spot
+(``Princess.getFriendlyHotSpot``; none early in a game, then mostly her own
+hex), else to her allies' centre (none in 1v1). The sim has no heat map: the
+game passes ``friends_coords=None`` in 1v1, so the term is 0 (``score_move``'s
+default, the unit's own hex, is for callers without a game). Not ported:
+docs/sim-status.md "Princess AI Fidelity".
 
 Components that are always 0 in 1v1 with default settings:
 crowding (disabled), self-preservation (no forced withdrawal),

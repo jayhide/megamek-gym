@@ -40,6 +40,11 @@ _MAX_CONSEC_TURNS = 3
 # normal turn costs apply.
 _STEP_JS_TURN_LEFT = 4   # Free turn left (hasJustStood)
 _STEP_JS_TURN_RIGHT = 5  # Free turn right (hasJustStood)
+# Java's own search from a prone unit (java_search with prone_stand_cost):
+# the empty prone path, and turns made lying down, before the get-up step
+_STEP_PRONE_START = 6
+_STEP_PRONE_TURN_RIGHT = 7
+_STEP_PRONE_TURN_LEFT = 8
 
 
 
@@ -222,28 +227,25 @@ def _will_building_collapse(move: dict, board: Board,
                             start_x: int = -1, start_y: int = -1) -> bool:
     """Check if a move would cause a building collapse.
 
-    Matches Java's willBuildingCollapse() (RLBotClient.java:1365-1397).
-    For jump moves: only the destination hex is checked.
-    For walk/run moves: every hex in the path is checked.
-    Uses tonnage + 10t safety margin (passed as effective_tonnage).
+    Java's rule, for the RL list (``RLBotClient.willBuildingCollapse``,
+    RLBotClient.java:1560-1592) and Princess's ``validatePaths`` alike
+    (``PathRanker.willBuildingCollapse``, PathRanker.java:531-573): a jump
+    checks its landing hex, any other path every step of ``getSteps()`` --
+    a forward step at the hex entered, a turn at the hex the unit stands on,
+    so a path that starts with a turn checks the start hex and the empty
+    stand-still path checks nothing -- and a step's building collapses when
+    tonnage + 10 plus the mass of every unit already in or on the building at
+    that hex (``BotClient.getMassOfAllInBuilding``, BotClient.java:753-768:
+    the mover itself when it starts there, an enemy standing in it) is above
+    its current CF.
 
-    Java iterates ``path.getSteps()`` which contains step DESTINATIONS
-    (hexes the unit moves TO), not the starting hex.  Turn steps at the
-    start hex DO include the starting position, but the stand-still move
-    (empty MovePath) has zero steps so the check is skipped entirely.
-
-    The sim's ``path`` tuple stores hexes entered via FORWARD steps —
-    equivalent to Java's step destinations.  For a stand-still move the
-    path is empty and ``dest == start``, so neither the path loop nor the
-    destination check should trigger.
-
-    When the entity starts at a weak building (tonnage > CF), Java's
-    behavior is:
-    - Stand-still: survives (no steps to check)
-    - Forward moves: turn steps at the start hex ARE steps, so the
-      building is caught.  Since the sim's path doesn't include turns,
-      we explicitly check the start hex for non-stand-still walk/run
-      moves via ``start_x/start_y``.
+    The sim's version (*effective_tonnage* = tonnage + 10): the path's
+    forward-step hexes and the destination, never the start hex (a stand-still
+    move is skipped; a move that turns in a weak building hex before leaving
+    it is not caught), and **no mass of units already in the building**. Both
+    differences matter only on boards with buildings (City (Downtown)) and
+    are a BACKLOG row ("collapse-mass rule"); the pathfinder does not enter
+    a weak building (unit tonnage > CF) during enumeration.
     """
     if move.get("is_jump", False):
         # Jump: only check destination
@@ -265,14 +267,9 @@ def _will_building_collapse(move: dict, board: Board,
         if not path and dx == start_x and dy == start_y:
             return False
         return True
-    # Do NOT check the starting hex.  Java's willBuildingCollapse()
-    # iterates path.getSteps() which only contains step DESTINATIONS:
-    # forward steps at the hex entered, and turn steps at the current
-    # position.  When a mech starts inside a building and walks straight
-    # out, the starting hex never appears as a step destination, so Java
-    # does not filter the path.  The pathfinder already blocks entering
-    # weak buildings during enumeration (unit_tonnage > bldg_cf check),
-    # so the start hex is safe to skip here.
+    # The starting hex is not checked (Java checks it for a path whose steps
+    # include a turn there: docstring). The pathfinder already blocks
+    # entering weak buildings during enumeration (unit_tonnage > bldg_cf).
     return False
 
 
@@ -372,6 +369,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                       blocked_hex: tuple[int, int] | None = None,
                       has_just_stood: bool = False,
                       unit_tonnage: int = 0,
+                      java_search: bool = False,
+                      accepted_out: dict | None = None,
+                      prone_stand_cost: int = 0,
                       ) -> tuple[dict, dict]:
     """Deque-relaxation pathfinder matching Java's LongestPathFinder.
 
@@ -398,6 +398,24 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     hex (all at mp=0).  Used for prone paths where GET_UP allows free
     initial turns: seeding all 6 facings in a single run avoids the
     over-generation from merging 6 independent runs.
+
+    *java_search* (Princess's candidate paths, ``princess_paths``): search as
+    Java does where the default search is a superset built for the RL move
+    list — one node per hex and keyed facing whatever the path's
+    run-prohibited state, and a run-prohibited path (water entered) explored
+    up to the pass's MP limit like any other (Java drops the illegal ones only
+    after the search, so they compete for the node's deque).
+    *accepted_out*: receives the accepted paths per Java node, in acceptance
+    order: ``(x, y, facing, mp, hexes, psr, path, backward_mask, run_blocked)``
+    — a node's list is Java's deque.
+    *prone_stand_cost* (with *java_search* and *has_just_stood*): the get-up
+    step's MP. Java starts a prone unit's search from the empty prone path,
+    whose neighbours are a turn either way lying down (1 MP) and the get-up
+    step; the turned paths' own get-ups lose to the free turns after standing,
+    but all of them sit in the queue and shift the order in which equal
+    candidates leave it. They are queued here as Java queues them (MP counted
+    from the get-up: the prone start is at ``-prone_stand_cost``) and never
+    reported.
     """
     turn_cost = 0 if free_turns else 1
 
@@ -431,15 +449,31 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # entries pop first, matching Java's PriorityQueue approximately-FIFO
     # behavior for comparator-equal entries.
     seq = 0
+    prone_search = java_search and has_just_stood and prone_stand_cost > 0
+    # nodes whose deque ends with a prone path (prone_search only)
+    prone_top: set = set()
     # Heap entries: (mp, -hm, seq, cx, cy, cf, psr, step_type, consec, path,
     # run_blocked, bwd, bmask); bwd = the last hex step went backwards (a turn
     # keeps it: MoveStep.copy), bmask = which hex steps of path went backwards
     heap: list = []
     for sf in facings:
-        heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False,
-                     False, 0))
+        if prone_search:
+            heap.append((-prone_stand_cost, 0, seq, start_x, start_y, sf, 1.0,
+                         _STEP_PRONE_START, 0, (), False, False, 0))
+        else:
+            heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False,
+                         False, 0))
         seq += 1
-    heapq.heapify(heap)
+    if java_search:
+        heap = [(e[0] * 1024 + e[1], e) for e in heap]      # one start entry
+    else:
+        heapq.heapify(heap)
+    if java_search:
+        # Java's own queue order: which of two comparator-equal candidates is
+        # relaxed first decides which path a node's deque ends with
+        push, pop = _java_pq_push, _java_pq_pop
+    else:
+        push, pop = heapq.heappush, heapq.heappop
 
     # Java node (x, y, keyed facing) -> accepted paths, in acceptance order;
     # dict order = the node's first acceptance (HashMap insertion order)
@@ -447,7 +481,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
 
     while heap:
         (mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path, run_blocked,
-         bwd, bmask) = heapq.heappop(heap)
+         bwd, bmask) = pop(heap)
         hm = -neg_hm
         # run_blocked is part of the node key: a run-prohibited path (capped
         # at walk MP) must not dominate a run-capable path with equal
@@ -463,14 +497,46 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         # so a reverse-gear path shares its node with a forward-gear path
         # facing the other way (both meet in the backward pass, whose
         # board-edge fallback mixes in forward steps).
-        key = (cx, cy, (cf + 3) % 6 if bwd else cf, run_blocked)
+        key = (cx, cy, (cf + 3) % 6 if bwd else cf, run_blocked and not java_search)
 
         # --- Lazy relaxation: relax the popped candidate against its node ---
         # Matches Java's AbstractPathFinder.run() which calls
         # edgeRelaxer.doRelax(cost, e, comparator) at pop time.
         dq = node_deques.get(key)
+        if last_step >= _STEP_PRONE_START:
+            # A path that ends prone (candidateIsWorseThanTopOfStack: against a
+            # standing top it is worse; against a prone top it has the same
+            # hexes and gear, worse again).
+            if dq is not None:
+                continue
+            node_deques[key] = [(mp, hm, psr, bwd)]
+            prone_top.add(key)
+            # NextStepsAdjacencyMap.getAdjacent of a prone path: turn right,
+            # turn left (never back, at most three the same way), get up.
+            if last_step != _STEP_PRONE_TURN_LEFT and not (
+                    last_step == _STEP_PRONE_TURN_RIGHT and consec >= _MAX_CONSEC_TURNS):
+                if mp + 1 <= eff_run_mp:
+                    push(heap, (mp + 1, 0, 0, cx, cy, (cf + 1) % 6, psr,
+                                _STEP_PRONE_TURN_RIGHT,
+                                consec + 1 if last_step == _STEP_PRONE_TURN_RIGHT else 1,
+                                (), False, False, 0))
+            if last_step != _STEP_PRONE_TURN_RIGHT and not (
+                    last_step == _STEP_PRONE_TURN_LEFT and consec >= _MAX_CONSEC_TURNS):
+                if mp + 1 <= eff_run_mp:
+                    push(heap, (mp + 1, 0, 0, cx, cy, (cf + 5) % 6, psr,
+                                _STEP_PRONE_TURN_LEFT,
+                                consec + 1 if last_step == _STEP_PRONE_TURN_LEFT else 1,
+                                (), False, False, 0))
+            if mp + prone_stand_cost <= eff_run_mp:
+                push(heap, (mp + prone_stand_cost, 0, 0, cx, cy, cf, psr, initial_step, 0,
+                            (), False, False, 0))
+            continue
         if dq is None:
             node_deques[key] = [(mp, hm, psr, bwd)]
+        elif key in prone_top:
+            # a standing path against a prone top: never worse
+            prone_top.discard(key)
+            dq.append((mp, hm, psr, bwd))
         elif _candidate_is_worse(dq, mp, hm, bwd):
             continue  # Rejected — skip neighbor generation
         else:
@@ -483,7 +549,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         acc = accepted.get(jkey)
         if acc is None:
             accepted[jkey] = acc = []
-        acc.append((cx, cy, cf, mp, hm, psr, path, bmask))
+        acc.append((cx, cy, cf, mp, hm, psr, path, bmask, run_blocked))
 
         # --- Generate neighbor candidates and push unconditionally ---
         # Matches Java: accepted path generates neighbors, all pushed to queue.
@@ -508,7 +574,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         # for steps after water entry.  The first forward step into water
         # gets amnesty (see MP cap logic below).
         # Backward movement also caps at walk_mp (set at function level).
-        eff_run_mp_cur = walk_mp if run_blocked else eff_run_mp
+        eff_run_mp_cur = walk_mp if run_blocked and not java_search else eff_run_mp
 
         # TURN_RIGHT (facing + 1)
         if eff_last != _STEP_TURN_LEFT and not (
@@ -521,7 +587,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 new_consec = (consec + 1) if eff_last == _STEP_TURN_RIGHT else 1
                 step_type = _STEP_JS_TURN_RIGHT if is_js else _STEP_TURN_RIGHT
                 seq += 1
-                heapq.heappush(heap, (
+                push(heap, (
                     new_mp_t, -hm, seq, cx, cy, (cf + 1) % 6, psr,
                     step_type, new_consec, path, run_blocked, bwd, bmask,
                 ))
@@ -536,7 +602,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 new_consec = (consec + 1) if eff_last == _STEP_TURN_LEFT else 1
                 step_type = _STEP_JS_TURN_LEFT if is_js else _STEP_TURN_LEFT
                 seq += 1
-                heapq.heappush(heap, (
+                push(heap, (
                     new_mp_t, -hm, seq, cx, cy, (cf + 5) % 6, psr,
                     step_type, new_consec, path, run_blocked, bwd, bmask,
                 ))
@@ -589,7 +655,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                     # the first forward step is allowed up to eff_run_mp.
                     # Subsequent steps after water entry are capped at
                     # walk_mp (isRunProhibited propagates).
-                    if not path and new_run_blocked and not run_blocked:
+                    if java_search:
+                        mp_cap = eff_run_mp
+                    elif not path and new_run_blocked and not run_blocked:
                         mp_cap = eff_run_mp
                     elif new_run_blocked:
                         mp_cap = walk_mp
@@ -617,7 +685,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         new_hm = hm + 1 if step_backward == bwd else 1
                         new_bmask = (bmask | (1 << len(path))) if step_backward else bmask
                         seq += 1
-                        heapq.heappush(heap, (
+                        push(heap, (
                             new_mp_f, -new_hm, seq, nx, ny, cf, new_psr,
                             _STEP_FORWARD, 0, new_path, new_run_blocked,
                             step_backward, new_bmask,
@@ -632,14 +700,63 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # cost: mpUsed <= walkMP -> walk, else run. (run_blocked variants of one
     # node are read as one deque, in acceptance order.)
     for jkey in _java_node_order(accepted):
-        for cx, cy, cf, mp, hm, psr, path, bmask in accepted[jkey]:
+        for cx, cy, cf, mp, hm, psr, path, bmask, _rb in accepted[jkey]:
             out_key = (cx, cy, cf)
             best = best_run if mp > walk_mp else best_walk
             existing = best.get(out_key)
             if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
                 best[out_key] = (mp, hm, psr, path, bmask)
 
+    if accepted_out is not None:
+        accepted_out.update(accepted)
     return best_walk, best_run
+
+
+def _java_pq_push(q: list, x: tuple) -> None:
+    """``java.util.PriorityQueue.offer`` (``siftUpUsingComparator``) on the list
+    *q*, ordering entries by their first two fields only (MP used, minus hexes
+    moved: ``MovePathMinMPMaxDistanceComparator``). Unlike ``heapq`` with a
+    sequence number, comparator-equal entries leave the queue in the order
+    Java's binary heap gives them. The queue holds ``(key, entry)`` pairs, the
+    key one integer for the two fields (hexes moved stay far below 1024)."""
+    xk = x[0] * 1024 + x[1]
+    item = (xk, x)
+    k = len(q)
+    q.append(item)
+    while k > 0:
+        parent = (k - 1) >> 1
+        e = q[parent]
+        if xk >= e[0]:
+            break
+        q[k] = e
+        k = parent
+    q[k] = item
+
+
+def _java_pq_pop(q: list) -> tuple:
+    """``java.util.PriorityQueue.poll`` (``siftDownUsingComparator``)."""
+    result = q[0]
+    item = q.pop()
+    n = len(q)
+    if n > 0:
+        xk = item[0]
+        k = 0
+        half = n >> 1
+        while k < half:
+            child = 2 * k + 1
+            c = q[child]
+            right = child + 1
+            if right < n:
+                r = q[right]
+                if c[0] > r[0]:
+                    c = r
+                    child = right
+            if xk <= c[0]:
+                break
+            q[k] = c
+            k = child
+        q[k] = item
+    return result[1]
 
 
 def _java_hash_coords_facing(x: int, y: int, facing: int) -> int:

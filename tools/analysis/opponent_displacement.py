@@ -11,6 +11,11 @@ every opponent move is a perturbed pick, and reports for each perturbed move the
 hex displacement from the deterministic reply, the number of distinct hexes in
 the pool, and the change in range to the RL unit.
 
+The deterministic reply is Princess's pick among her own candidate paths
+(``Game._opponent_moves``); the pool is the top k of those candidates, or with
+``top_k`` 0 the opponent's whole legal-move list (``Game._perturbed_opponent_move``,
+megamek_gym/sim/CLAUDE.md "opponent_move_epsilon").
+
     poetry run python tools/analysis/opponent_displacement.py --config configs/probe_preta_on_e50.yaml \\
         --checkpoint runs/<run>/checkpoints/latest.pt --num-games 12
     poetry run python tools/analysis/opponent_displacement.py --config configs/default.yaml --random --top-k 0
@@ -51,7 +56,7 @@ def measure_displacement(cfg: MegaMekConfig, checkpoint: Optional[str], num_game
 
     captured: dict = {}
     orig_rank = game_movement.rank_moves
-    orig_select = Game._select_opponent_move
+    orig_perturb = Game._perturbed_opponent_move
     disp: list[int] = []
     distinct: list[int] = []
     range_delta: list[int] = []
@@ -61,22 +66,25 @@ def measure_displacement(cfg: MegaMekConfig, checkpoint: Optional[str], num_game
         captured["ranked"] = ranked
         return ranked
 
-    def select_wrap(self, opp, moves, rl_has_moved=False):
+    def perturb_wrap(self, opp, moves, rl_has_moved, blocked=frozenset()):
         captured.clear()
-        idx = orig_select(self, opp, moves, rl_has_moved)
+        out = orig_perturb(self, opp, moves, rl_has_moved, blocked)
         ranked = captured.get("ranked")
-        if ranked:
-            best, pick = moves[ranked[0]], moves[idx]
+        if out is not None and ranked:
+            pool_moves, idx = out
+            # the deterministic reply: Princess's pick among her candidates
+            best = moves[Game._select_opponent_move(self, opp, moves, rl_has_moved)]
+            pick = pool_moves[idx]
             disp.append(hex_distance(best["dest_x"], best["dest_y"], pick["dest_x"], pick["dest_y"]))
             pool = ranked[:pool_k] if pool_k > 0 else ranked
-            distinct.append(len({(moves[i]["dest_x"], moves[i]["dest_y"]) for i in pool}))
+            distinct.append(len({(pool_moves[i]["dest_x"], pool_moves[i]["dest_y"]) for i in pool}))
             rl = self.rl_unit
             range_delta.append(hex_distance(rl.x, rl.y, pick["dest_x"], pick["dest_y"])
                                - hex_distance(rl.x, rl.y, best["dest_x"], best["dest_y"]))
-        return idx
+        return out
 
     game_movement.rank_moves = rank_wrap
-    Game._select_opponent_move = select_wrap
+    Game._perturbed_opponent_move = perturb_wrap
     try:
         random.seed(seed)
         np.random.seed(seed)
@@ -98,7 +106,7 @@ def measure_displacement(cfg: MegaMekConfig, checkpoint: Optional[str], num_game
         env.close()
     finally:
         game_movement.rank_moves = orig_rank
-        Game._select_opponent_move = orig_select
+        Game._perturbed_opponent_move = orig_perturb
 
     d = np.array(disp, dtype=float)
     rd = np.array(range_delta, dtype=float)
