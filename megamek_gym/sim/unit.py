@@ -1040,6 +1040,12 @@ class Unit:
             "retreated": False,
             "armor": armor_list,
             "weapons": weapons_list,
+            # The AMS is not in the sim's weapon list (Java's observation lists
+            # it there); Princess's range check counts it as a ready weapon
+            # (princess_physical._in_weapon_range). None: no AMS.
+            "ams_ready": (not self.ams_destroyed
+                          and not self.loc_destroyed[self.template.ams_location])
+                         if self.template.has_ams else None,
             # Princess's physical-attack guess reads these (princess_physical.py),
             # as Java's observation carries them; movement_type is sim-only
             # (Java's Entity.moved, which the observation does not carry).

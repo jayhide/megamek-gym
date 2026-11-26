@@ -94,7 +94,11 @@ def _in_weapon_range(obs: dict) -> bool:
     ``getEntityType() == ETYPE_MEK`` — false for a ``BipedMek``
     (``ETYPE_MEK | ETYPE_BIPED_MEK``) — so a mek with no ready weapon (every
     weapon destroyed; ``Mounted.isReady`` does not look at ammunition) cannot
-    kick in the guess."""
+    kick in the guess. The loop runs over every ``WeaponMounted``, the AMS
+    included (``CLAMS``: long range 1, CLAMS.java:67-71): Java's observation
+    lists it among the weapons, the sim's carries it as ``ams_ready``."""
+    if obs.get("ams_ready"):
+        return True
     return any(not w.get("destroyed", False) for w in obs.get("weapons", []))
 
 

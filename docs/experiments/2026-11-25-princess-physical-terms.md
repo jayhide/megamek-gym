@@ -221,3 +221,35 @@ the run overshoot and path-score differences of the tie-break entry are the path
 
 BACKLOG rows (proposed): prone turns in Princess's paths; a 1-run-MP get-up is a run in the game
 too; the tie-state fixture's RL movement. The path-score row gets the tie-fixture reading (C).
+
+## Addendum (2026-11-25, review of `7d161bc`)
+
+**Fix: the AMS is a ready weapon.** `princess_physical._in_weapon_range` (the range check of the
+kick guess) counted only the sim's weapon list, which leaves out the AMS; Java's
+`Entity.getMaxWeaponRange` loops every `WeaponMounted` (Entity.java:15786-15826) and the AMS is
+one (`CLAMS`: long range 1, CLAMS.java:67-71), so a Preta with both PPCs gone and its AMS working
+still kicks in Java's guess and did not in the sim's. The sim's observation dict now carries
+`ams_ready` (None without an AMS) and the check reads it; Java's observation already lists the AMS
+among the weapons. Test: `tests/test_princess_physical.py::TestInputs::test_ams_is_a_ready_weapon`.
+No fixture decision has the state (a Preta with no PPC and a working AMS), so the per-path pin did
+not see it.
+
+**What the skipped paths are** (counted on the fixture, among the paths within one hex that Java
+logged; "best" = highest rank among those, not necessarily her chosen path):
+- the 8 paths ending in the enemy's hex (one per decision) are the best logged path in 5 of the 8
+  decisions: Java ranks a run that ends in the enemy's hex, with full own-kick credit; the sim's
+  moves never end there (the live game's legality filter refuses it), so Java's ranking apparently
+  rests on such a path being clipped to the adjacent hex at execution. BACKLOG "Princess ranks
+  paths ending in the enemy's hex".
+- prone-turn paths (Java's `PronePathFinder`, not enumerated by the sim) occur in 15 decisions and
+  are the best logged path in 9 (BACKLOG "Princess's prone turns", count added).
+
+**Limits of the pin.** All decisions are Woodland mirrors with both units at elevation 0 above
+their hexes; Princess is never immobile in them; per path, the MP used, hexes moved and jump flag
+and the enemy's movement type are taken from Java's records, not from the sim's pathfinder (that
+the sim produces the same paths and values is the tie-break / hexes-moved entries' question).
+
+**Predictor checkpoints.** The frozen `EnemyHexHead` checkpoints behind `predicted_reply_channels`
+were trained against the Princess before this port (and before the tie-break, hexes-moved and
+melee ports): their predicted enemy hex is a model of the old Princess, so the predicted-reply
+layout must be retrained before any comparison on the current sim.

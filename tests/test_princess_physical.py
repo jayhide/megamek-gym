@@ -204,6 +204,30 @@ class TestInputs:
                 n["no ready weapon"] += not any(f[0] == "R" for f in ws)
         assert n["no ready weapon"] >= 1
 
+    def test_ams_is_a_ready_weapon(self):
+        """``Entity.getMaxWeaponRange`` loops every ``WeaponMounted``, the AMS
+        among them (long range 1): a Preta whose PPCs are gone but whose AMS
+        works is in range of a kick; with the AMS gone too (or its location),
+        it is not."""
+        from megamek_gym.sim.unit import Location, UNIT_TEMPLATES, Unit
+        u = Unit(template=UNIT_TEMPLATES["Preta C-PRT-O Invictus"], entity_id=1, owner=0)
+        u.x, u.y = 5, 5
+        u.weapon_destroyed = [True] * len(u.weapon_destroyed)
+        assert pp._in_weapon_range(u.to_obs_dict())
+        u.ams_destroyed = True
+        assert not pp._in_weapon_range(u.to_obs_dict())
+        u.ams_destroyed = False
+        u.loc_destroyed[Location.LT] = True
+        assert not pp._in_weapon_range(u.to_obs_dict())
+        # a unit without an AMS: only its weapons count
+        t = Unit(template=UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=2, owner=0)
+        assert t.to_obs_dict()["ams_ready"] is None
+        assert pp._in_weapon_range(t.to_obs_dict())
+        # Java's observation lists the AMS among the weapons
+        java = {"weapons": [{"name": "Snub-Nose PPC", "destroyed": True},
+                            {"name": "Anti-Missile System", "destroyed": False}]}
+        assert pp._in_weapon_range(java)
+
     def test_elevations_and_line_of_sight_woods(self):
         """The guess's inputs that come from the board: the units' elevation
         above their hexes and the woods on the line between their current
