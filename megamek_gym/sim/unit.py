@@ -11,6 +11,10 @@ from typing import NamedTuple
 # Java TargetRoll.AUTOMATIC_FAIL (Integer.MAX_VALUE - 1): a piloting roll that
 # fails without dice (both legs destroyed).
 AUTOMATIC_FAIL = 2**31 - 2
+# Java TargetRoll.IMPOSSIBLE (Integer.MAX_VALUE): what Entity.getBasePilotingRoll
+# returns for an unconscious pilot. Fails like AUTOMATIC_FAIL, but it survives
+# TargetRoll.removeAutos, so the roll to avoid pilot damage in a fall is lost too.
+IMPOSSIBLE = 2**31 - 1
 
 
 class Location(IntEnum):
@@ -618,6 +622,19 @@ class Unit:
     shutdown: bool = False
     spotting: bool = False
 
+    # Pilot (Java Crew, one slot): hits taken (6 kill), unconscious, knocked out
+    # this round (no wake-up roll in this round's end phase; cleared at the next
+    # round, Entity.newRound), dead from hits, killed with the cockpit / head
+    # (Crew.setDoomed), ejected. ``crew_log`` records hits and rolls (sim-only).
+    pilot_hits: int = 0
+    unconscious: bool = False
+    ko_this_round: bool = False
+    crew_dead: bool = False
+    crew_killed: bool = False
+    crew_ejected: bool = False
+    cockpit_hits: int = 0
+    crew_log: list = field(default_factory=list)
+
     # Movement tracking (reset each turn)
     moved_hexes: int = 0
     movement_type: str = "none"  # "none", "walk", "run", "sprint"
@@ -712,6 +729,14 @@ class Unit:
         self.destroyed = False
         self.shutdown = False
         self.spotting = False
+        self.pilot_hits = 0
+        self.unconscious = False
+        self.ko_this_round = False
+        self.crew_dead = False
+        self.crew_killed = False
+        self.crew_ejected = False
+        self.cockpit_hits = 0
+        self.crew_log = []
         self.moved_hexes = 0
         self.movement_type = "none"
         self.mp_used = 0
@@ -745,6 +770,31 @@ class Unit:
         self.x = x
         self.y = y
         self.facing = facing
+
+    @property
+    def immobile(self) -> bool:
+        """Java ``Entity.isImmobile()`` (Entity.java:2091-2093): shut down or an
+        unconscious pilot. -4 to be hit, no movement."""
+        return self.shutdown or self.unconscious
+
+    @immobile.setter
+    def immobile(self, value: bool) -> None:
+        # Cross-validation fixtures give Java's firing-report ``immobile``; the
+        # part of it that is not a shutdown is an unconscious pilot.
+        self.unconscious = bool(value) and not self.shutdown
+
+    def kill_crew(self) -> None:
+        """Java ``Crew.setDoomed(true)`` (cockpit hit, head destroyed): the crew
+        dies with the unit, its hits set to 6."""
+        self.crew_killed = True
+        self.unconscious = False
+        self.pilot_hits = max(self.pilot_hits, 6)
+
+    @property
+    def crew_active(self) -> bool:
+        """Java ``Crew.isActive()``: conscious and alive (and still aboard)."""
+        return not (self.unconscious or self.crew_dead or self.crew_killed
+                    or self.crew_ejected)
 
     @property
     def deployed(self) -> bool:
@@ -853,10 +903,18 @@ class Unit:
         ``getBadCriticalSlots`` (``isDestroyed``, set when the phase ends), so
         Java's base roll sees those only from the next phase (BACKLOG
         "Piloting-roll targets per trigger")."""
+        # Entity.java:7884-7891: a dead pilot fails, an unconscious one cannot roll
+        if self.crew_dead or self.crew_killed or self.pilot_hits >= 6:
+            return AUTOMATIC_FAIL
+        if self.unconscious:
+            return IMPOSSIBLE
         if self.gyro_hits >= 2 and not self.prone:
             return AUTOMATIC_FAIL
         legs = self.destroyed_leg_piloting_modifier()
         if legs >= AUTOMATIC_FAIL:
+            return AUTOMATIC_FAIL
+        # A shut-down mek fails every piloting roll (Entity.java:7937-7947)
+        if self.shutdown:
             return AUTOMATIC_FAIL
         target = (self.template.piloting + self.template.cockpit_modifier
                   + (3 if self.gyro_hits > 0 else 0) + legs)
@@ -941,6 +999,7 @@ class Unit:
         self.mp_used = 0
         self.standup_attempts = 0
         self.fell = False
+        self.ko_this_round = False      # Java Entity.newRound -> Crew.setKoThisRound(false)
         self.start_damage_phase()
         self.pending_psrs = []
 
@@ -1056,11 +1115,20 @@ class Unit:
             # (Java's Entity.moved, which the observation does not carry).
             "piloting": self.template.piloting,
             "shutdown": self.shutdown,
+            # sim-only (Java's observation has no consciousness field; its
+            # firing report's ``immobile`` covers it): Princess's physical guess
+            # reads it as Java's EntityState.isImmobile()
+            "crew_unconscious": self.unconscious,
+            "crew_dead": self.crew_dead or self.crew_killed,
             "movement_type": self.movement_type,
             "crit_state": {
                 "engine_hits": self.engine_hits,
                 "gyro_hits": self.gyro_hits,
                 "sensor_hits": self.sensor_hits,
+                # Java ObservationBuilder.writeCritState: crew hits (not read
+                # by observation.py: no feature, see the pilot-damage entry)
+                "pilot_hits": self.pilot_hits,
+                "cockpit_hits": self.cockpit_hits,
                 "right_leg": self._leg_crit_obs(0),
                 "left_leg": self._leg_crit_obs(1),
             },
@@ -1121,7 +1189,7 @@ class Unit:
                 total += w.damage
         return total >= 5
 
-    def is_crippled(self, pilot_hits: int = 0) -> bool:
+    def is_crippled(self, pilot_hits: int | None = None) -> bool:
         """Java ``Mek.isCrippled()``: the Forced Withdrawal trigger (TW p.258).
 
         True when 3+ limbs or 2+ torsos have taken internal damage (a torso counts
@@ -1131,8 +1199,9 @@ class Unit:
         an UrbanMech whose AC/10 bin runs dry becomes crippled with full armor.
 
         Status only: the sim does not act on it (its Princess never withdraws; see
-        docs/sim-status.md "Forced withdrawal"). The sim does not track pilot
-        damage either, so ``pilot_hits`` is supplied by cross-validation callers.
+        docs/sim-status.md "Forced withdrawal"). The sim tracks pilot damage
+        since 2026-11-26: ``pilot_hits`` defaults to the unit's own
+        (cross-validation callers may pass Java's).
         The AMS (an ammo weapon in Java's list, equipment here) is not counted; it
         never decides the result for a supported unit.
         """
@@ -1153,7 +1222,7 @@ class Unit:
             return True
         if self.sensor_hits > 1:
             return True
-        if pilot_hits >= 4:
+        if (self.pilot_hits if pilot_hits is None else pilot_hits) >= 4:
             return True
         return not self.has_viable_weapons()
 

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from megamek_gym.sim.crew import fall_avoid_target, pilot_avoid_fall_damage
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
-from megamek_gym.sim.unit import AUTOMATIC_FAIL
+from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -25,10 +26,19 @@ class PsrMixin:
         roll (+1 per gyro hit here, +3 in ``piloting_target``; Java counts only
         hits from earlier phases): BACKLOG "Piloting-roll targets per trigger".
 
+        A dead pilot fails (``AUTOMATIC_FAIL``), an unconscious one cannot roll
+        (``IMPOSSIBLE``), a shut-down mek fails (Entity.java:7884-7947): no dice.
+
         Returns (passed, target, roll); roll is None for an automatic failure.
         """
+        if unit.crew_dead or unit.crew_killed:
+            return False, AUTOMATIC_FAIL, None
+        if unit.unconscious:
+            return False, IMPOSSIBLE, None
         legs = unit.destroyed_leg_piloting_modifier()
         if legs >= AUTOMATIC_FAIL:
+            return False, AUTOMATIC_FAIL, None
+        if unit.shutdown:
             return False, AUTOMATIC_FAIL, None
         target = (unit.template.piloting + unit.gyro_hits + modifier
                   + unit.template.cockpit_modifier + legs)
@@ -65,7 +75,8 @@ class PsrMixin:
 
             if not passed:
                 elev = self.board.elevation(unit.x, unit.y)
-                fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev)
+                fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev,
+                                             psr_target=psr_target)
                 fall_info["psr_reason"] = desc
                 if psr_target is not None:
                     fall_info["psr_target"] = psr_target
@@ -127,7 +138,7 @@ class PsrMixin:
             if first is None:
                 first = hit_loc
             apply_damage(unit, hit_loc, group, rear=(side == "rear"),
-                         rng=self.rng, is_tac=is_tac)
+                         rng=self.rng, is_tac=is_tac, eject_board=self.board)
         return first
 
     def piloting_target(self, unit: Unit, modifier: int = 0) -> int:
@@ -141,11 +152,17 @@ class PsrMixin:
         return target + modifier
 
     def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,
-                    elev_from: int, elev_to: int) -> dict:
-        """Apply fall consequences: prone, random facing, damage.
+                    elev_from: int, elev_to: int,
+                    psr_target: int | None = None) -> dict:
+        """Apply fall consequences: prone, random facing, damage, then the
+        pilot's roll to avoid damage (``crew.pilot_avoid_fall_damage``, Java
+        ``doEntityFall`` -> ``checkPilotAvoidFallDamage`` after the damage)
+        against the failed roll's target *psr_target* (None: a fall without a
+        roll of its own; ``crew.fall_avoid_target``).
 
         Returns info dict with fall details.
         """
+        avoid = fall_avoid_target(unit, psr_target)
         unit.x = fall_x
         unit.y = fall_y
         unit.prone = True
@@ -154,6 +171,7 @@ class PsrMixin:
             self._fall_water_depth(fall_x, fall_y))
         fall_height = max(0, elev_from - elev_to)
         hit_loc = self._apply_fall_damage(unit, damage, side)
+        pilot = self._pilot_fall_roll(unit, avoid, fall_height)
 
         return {
             "fall_hex": (fall_x, fall_y),
@@ -162,7 +180,15 @@ class PsrMixin:
             "fall_damage": damage,
             "fall_hit_loc": hit_loc.name,
             "fall_side": side,
+            **pilot,
         }
+
+    def _pilot_fall_roll(self, unit: Unit, avoid_target: int, fall_height: int) -> dict:
+        """The roll to avoid pilot damage after a mek's fall. Java rolls it
+        even when the fall damage has destroyed the unit or doomed its crew
+        (``checkPilotAvoidFallDamage`` checks neither); ``damage_crew`` then
+        adds nothing / rolls no consciousness."""
+        return pilot_avoid_fall_damage(unit, avoid_target, fall_height, self.rng)
 
     def _greedy_walk_toward(self, unit: Unit, dest_x: int, dest_y: int,
                             remaining_mp: int, facing: int,

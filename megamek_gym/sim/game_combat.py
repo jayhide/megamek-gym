@@ -12,6 +12,9 @@ from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
     dissipate_heat,
 )
+from megamek_gym.sim.crew import (
+    life_support_heat_damage, suffocation_check, wake_up_roll,
+)
 from megamek_gym.sim.melee import resolve_physical_attack, select_best_physical
 
 if TYPE_CHECKING:
@@ -55,6 +58,7 @@ class CombatPhaseMixin:
                     or attacker.loc_destroyed[w.location]
                     or not attacker.has_ammo_for(i)
                     or attacker.shutdown
+                    or not attacker.crew_active
                     or attacker.sensor_hits >= 2
                     or attacker.movement_type == "sprint"):
                 entry["can_fire"] = False
@@ -421,16 +425,19 @@ class CombatPhaseMixin:
 
             # Startup attempt (Java HeatResolver lines 568-645):
             # after dissipation, before shutdown check
+            was_shutdown = unit.shutdown
             startup_event = attempt_startup(unit, self.rng)
-            started_up = False
             if startup_event is not None:
                 events.append(startup_event)
-                started_up = startup_event["type"] == "startup"
 
-            # Shutdown check — skip if unit just restarted this phase
-            # (Java line 650: !entity.isStartupThisPhase())
-            if not started_up and unit.heat >= 14:
-                effects = check_overheat(unit, self.rng)
+            # Shutdown check: only for a mek that was running (Java's
+            # ``else if (heat >= 14 && !isShutDown())`` after the startup
+            # branch); the ammo roll at 19+ is made either way (:813).
+            if unit.heat >= 14:
+                effects = check_overheat(unit, self.rng,
+                                         may_shut_down=not was_shutdown,
+                                         shutdown_psr=self._reactor_shutdown_psr,
+                                         board=self.board)
                 if effects.get("ammo_explosion"):
                     events.append({
                         "entity_id": unit.entity_id,
@@ -444,5 +451,37 @@ class CombatPhaseMixin:
                         "name": f"{unit.template.chassis} {unit.template.model}",
                         "type": "shutdown",
                         "heat": unit.heat,
+                        **({"falls": effects["shutdown_falls"]}
+                           if effects.get("shutdown_falls") else {}),
                     })
+            # Heat with a life-support hit hurts the pilot (HeatResolver.java:
+            # 864-926, after the shutdown and ammo rolls of the same mek).
+            if not unit.destroyed:
+                hits = life_support_heat_damage(unit, self.rng)
+                if hits:
+                    events.append({"entity_id": unit.entity_id, "type": "life_support_heat",
+                                   "pilot_hits": hits, "heat": unit.heat})
+        events.extend(self._resolve_end_phase())
+        return events
+
+    def _reactor_shutdown_psr(self, unit: "Unit") -> list[dict]:
+        """Java's "reactor shutdown" piloting roll (+3), added and resolved at
+        once when a standing mek shuts down from the heat (HeatResolver.java:
+        680-688, 749-756), before it counts as shut down."""
+        unit.pending_psrs.append(("reactor shutdown", 3))
+        return self._resolve_pending_psrs(unit)
+
+    def _resolve_end_phase(self) -> list[dict]:
+        """The pilot rolls of Java's end phase after the heat
+        (TWPhasePreparationManager END: resolveHeat, ..., checkForSuffocation,
+        ..., resolveCrewWakeUp), unit by unit in entity order (RL unit first)."""
+        events = []
+        units = [self.rl_unit, *self.opp_units]
+        for unit in units:
+            if not unit.destroyed and suffocation_check(unit, self.board, self.rng):
+                events.append({"entity_id": unit.entity_id, "type": "suffocation"})
+        for unit in units:
+            ev = wake_up_roll(unit, self.rng)
+            if ev is not None:
+                events.append(ev)
         return events

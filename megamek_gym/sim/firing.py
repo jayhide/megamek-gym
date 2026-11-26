@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.crew import auto_eject, damage_crew
 from megamek_gym.sim.los import LosTable, _degree, divided_left_better
 from megamek_gym.sim.unit import (
     TRANSFER_TABLE,
@@ -628,7 +629,9 @@ def best_firing_plan(attacker: Unit, target: Unit,
     strictly higher. Used for the RL unit and the sim Princess alike. An empty
     plan (no weapons) means the unit does not fire.
     """
+    # an unconscious pilot cannot fire (ComputeToHitIsImpossible.java:245)
     if (attacker.destroyed or target.destroyed or attacker.shutdown
+            or not attacker.crew_active
             or attacker.sensor_hits >= 2 or attacker.movement_type == "sprint"):
         return FirePlan()
     tolerance = heat_tolerance(attacker)
@@ -745,8 +748,9 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     r = rng or random
     dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
 
-    # Shutdown / sensors destroyed / sprinted (TacOps): cannot fire at all
-    if (attacker.shutdown or attacker.sensor_hits >= 2
+    # Shutdown / pilot unconscious / sensors destroyed / sprinted (TacOps):
+    # cannot fire at all ("AttackerNotReady", ComputeToHitIsImpossible.java:245)
+    if (attacker.shutdown or not attacker.crew_active or attacker.sensor_hits >= 2
             or attacker.movement_type == "sprint"):
         return Volley(attacker, target, 0, False, dist, "front")
     # Destroyed or undeployed units, either end: nothing to declare
@@ -1002,7 +1006,8 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
 
 def apply_damage(target: Unit, loc: Location, damage: int,
                  rear: bool = False, rng: random.Random | None = None,
-                 is_tac: bool = False, board: Board | None = None) -> int:
+                 is_tac: bool = False, board: Board | None = None,
+                 eject_board: Board | None = None) -> int:
     """Apply damage to a specific location, with transfer.
 
     If is_tac is True (location roll of 2) the hit carries a through-armor
@@ -1013,10 +1018,20 @@ def apply_damage(target: Unit, loc: Location, damage: int,
     absorbs ceil(CF/10) of the incoming damage (reducing building CF) before
     the remainder reaches the unit.
 
+    A hit on the head costs the pilot a hit (``crew.damage_crew``, with its
+    consciousness rolls) after the location's critical rolls, unless the hit
+    destroys the head (Java TWDamageManager.java:723-725, 1052-1088, 1154-1163:
+    the crew is doomed first). *eject_board* (default *board*) is the board an
+    automatic ejection after an ammo explosion lands on (its piloting roll's
+    terrain modifier); falls pass it without *board*, which would add building
+    absorption.
+
     Returns total damage actually applied to the unit (excludes building
     absorption).
     """
     r = rng or random
+    if eject_board is None:
+        eject_board = board
 
     # Building damage absorption
     if board is not None and board.has_building(target.x, target.y):
@@ -1073,8 +1088,14 @@ def apply_damage(target: Unit, loc: Location, damage: int,
 
         # Critical hit checks, before the location is marked destroyed
         for _ in range(crits):
-            _check_critical(target, current_loc, r)
+            _check_critical(target, current_loc, r, eject_board)
         crits = 0
+
+        if current_loc == Location.HD:
+            if target.armor[Location.HD][2] <= 0 or target.loc_destroyed[Location.HD]:
+                target.kill_crew()              # head destroyed: crew doomed
+            else:
+                damage_crew(target, 1, r, "head hit")
 
         # Check if location is destroyed
         if target.armor[current_loc][2] <= 0:
@@ -1097,7 +1118,7 @@ def apply_damage(target: Unit, loc: Location, damage: int,
 
 
 def _check_critical(target: Unit, loc: Location,
-                    rng: random.Random) -> None:
+                    rng: random.Random, board: Board | None = None) -> None:
     """Roll for and apply critical hits on a location: once per internal-damage
     event and once for a through-armor critical chance.
 
@@ -1120,6 +1141,7 @@ def _check_critical(target: Unit, loc: Location,
             target.loc_destroyed[loc] = True
             _destroy_location(target, loc)
             target.destroyed = True
+            target.kill_crew()
             return
         if loc in (Location.RA, Location.LA, Location.RL, Location.LL):
             # Java Entity.destroyLocation(loc, blownOff=true): the limb is gone
@@ -1136,7 +1158,7 @@ def _check_critical(target: Unit, loc: Location,
     # slot left still blows the limb off, above).
     loc = critical_transfer_location(target, loc)
     for _ in range(num_crits):
-        _apply_critical(target, loc, rng)
+        _apply_critical(target, loc, rng, board)
 
 
 def critical_transfer_location(target: Unit, loc: Location) -> Location:
@@ -1186,7 +1208,7 @@ def _ammo_explosion_damage(target: Unit, ammo_idx: int) -> int:
 
 
 def _apply_critical(target: Unit, loc: Location,
-                    rng: random.Random) -> None:
+                    rng: random.Random, board: Board | None = None) -> None:
     """Apply a critical hit to a random piece of equipment in the location.
 
     Draws uniformly from ``critical_pool`` (Java rerolls until it lands on a
@@ -1199,7 +1221,7 @@ def _apply_critical(target: Unit, loc: Location,
 
     choice = rng.choice(pool)
     crit_type, crit_idx = choice
-    _apply_critical_choice(target, loc, crit_type, crit_idx)
+    _apply_critical_choice(target, loc, crit_type, crit_idx, rng, board)
 
 
 def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
@@ -1298,8 +1320,13 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
 
 
 def _apply_critical_choice(target: Unit, loc: Location,
-                           crit_type: str, crit_idx: object) -> None:
-    """Apply the effect of a critical hit on one slot of ``critical_pool``."""
+                           crit_type: str, crit_idx: object,
+                           rng: random.Random | None = None,
+                           board: Board | None = None) -> None:
+    """Apply the effect of a critical hit on one slot of ``critical_pool``.
+
+    *rng* rolls the pilot's dice of an ammo explosion (consciousness, the
+    ejection roll; *board* gives the ejection's landing hex)."""
     target.crit_locs_this_phase.add(loc)
     if crit_type == "spent":
         target.spent_slots[loc].remove(crit_idx)
@@ -1315,6 +1342,13 @@ def _apply_critical_choice(target: Unit, loc: Location,
         target.ammo_remaining[crit_idx] = 0
         target.ammo_slot_hit[crit_idx] = True
         if ammo_remaining > 0:
+            # Java explodeEquipment (TWGameManager.java:24240-24268): two pilot
+            # hits (CASE pilot damage option off) before the explosion damage;
+            # then damageMek ejects an auto-ejecting pilot (:733-739, the
+            # ejection roll) before it allocates the damage.
+            damage_crew(target, 2, rng, "ammo explosion")
+            if target.template.auto_eject and not target.crew_ejected:
+                auto_eject(target, board, rng)
             per_round = _ammo_explosion_damage(target, crit_idx)
             explosion_damage = ammo_remaining * per_round
             # Apply to the location's internals directly
@@ -1386,6 +1420,8 @@ def _apply_critical_choice(target: Unit, loc: Location,
             target.hand_destroyed[arm_idx] = True
         elif crit_idx == "cockpit":
             target.destroyed = True  # Pilot killed
+            target.cockpit_hits += 1
+            target.kill_crew()
         elif crit_idx == "sensors":
             target.sensor_hits += 1
         elif crit_idx == "life_support":

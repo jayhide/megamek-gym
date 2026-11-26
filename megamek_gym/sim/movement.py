@@ -144,7 +144,9 @@ def enumerate_moves(unit: Unit, board: Board,
     # RLBotClient.enumerateLegalMoves() which always adds an empty MovePath
     # before pathfinding.  getRunMP() returns 0 for shutdown units, so only
     # the stand-still survives.
-    if unit.shutdown:
+    # An unconscious pilot likewise (Entity.isImmobile: MoveStep.java:3146
+    # leaves every step of the path illegal, so the mek stands still).
+    if unit.shutdown or unit.unconscious:
         return _stand_still_moves(unit)
 
     # Build set of blocked hexes from all enemies.

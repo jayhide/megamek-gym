@@ -139,7 +139,7 @@ class TestStandingUp:
         _lose(unit, Location.RL)
         moves = enumerate_moves(unit, game.board, game.opp_unit)
         stand = next(i for i, m in enumerate(moves) if m["mp_used"] == 1)
-        game.rng = ReplayRng([4, 5, 1, 3, 4])   # 9 < 10: fall (direction 1, CT)
+        game.rng = ReplayRng([4, 5, 1, 3, 4, 6, 6])   # 9 < 10: fall (direction 1, CT), pilot ok
         info = game._execute_move(unit, moves, stand, (8, 11))
         assert info["psr_target"] == 10 and info["psr_roll"] == 9
         assert unit.prone and unit.standup_attempts == 1 and unit.mp_used == 1

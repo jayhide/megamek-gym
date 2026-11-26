@@ -145,13 +145,13 @@ class TestApplyFall:
         """_apply_fall uses rng.randint(0,5) for facing."""
         unit = game.rl_unit
         # First call: facing=0, then hit_loc d6s, damage absorbed by armor
-        game.rng = ReplayRng([0, 3, 4])
+        game.rng = ReplayRng([0, 3, 4, 6, 6])
         _reset_unit(unit)
         game._apply_fall(unit, 5, 5, 0, 0)
         assert unit.facing == 0
 
         # Second call: facing=4
-        game.rng = ReplayRng([4, 3, 4])
+        game.rng = ReplayRng([4, 3, 4, 6, 6])
         _reset_unit(unit)
         game._apply_fall(unit, 5, 5, 0, 0)
         assert unit.facing == 4
@@ -230,7 +230,7 @@ class TestResolveMovementPsrs:
             # RNG: PSR roll [1,1]=2 < TN 4 (piloting 5 + water depth 1 modifier -1) → fail,
             # fall direction 0 (forward: front table), hit_loc [3,4]=7→CT (5 dmg absorbed by armor),
             # stand-up PSR [1,1]=2 < 5 → fail (stays prone)
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1])
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 1, 1])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert unit.prone or unit.destroyed or result.get("stood_up")
@@ -291,7 +291,7 @@ class TestRecoveryAfterFall:
 
             # RNG: movement PSR fail [1,1]=2 < TN 4, fall facing=3,
             # hit_loc [3,4]=7→CT (5 dmg absorbed), stand-up PSR pass [3,3]=6>=5
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 3, 3])
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
@@ -320,7 +320,7 @@ class TestRecoveryAfterFall:
             # hit_loc [3,4]=7→CT (5 dmg absorbed),
             # stand-up PSR pass [4,4]=8 >= TN 7 (hip adds +2)
             # remaining_mp = 3 - 1(fall) - 2(stand) = 0, no walking
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 4, 4])
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 4, 4])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
@@ -399,7 +399,7 @@ class TestDamagePsr:
         unit.pending_psrs = [("20 damage", 1)]  # mod=1, TN = 5+1 = 6
 
         # RNG: PSR roll [1,1]=2 < TN 6 → fail, fall direction 0 (forward: front table), hit_loc [3,4]=7→CT
-        game.rng = ReplayRng([1, 1, 0, 3, 4])
+        game.rng = ReplayRng([1, 1, 0, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -422,7 +422,7 @@ class TestDamagePsr:
         # mod=2: TN = 5+2 = 7. Same roll of 6 now fails.
         _reset_unit(unit)
         unit.pending_psrs = [("40 damage", 2)]
-        game.rng = ReplayRng([3, 3, 3, 3, 4])  # roll=6 < 7 → fail, then fall RNG
+        game.rng = ReplayRng([3, 3, 3, 3, 4, 6, 6])  # roll=6 < 7 → fail, then fall RNG
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -453,7 +453,7 @@ class TestDamagePsr:
         )
 
         # RNG: PSR fail [1,1]=2<6, fall direction 0 (forward: front table), hit_loc [3,4]=7→CT
-        game.rng = ReplayRng([1, 1, 0, 3, 4])
+        game.rng = ReplayRng([1, 1, 0, 3, 4, 6, 6])
         falls = game._resolve_pending_psrs(unit)
 
         assert len(falls) == 1
@@ -551,7 +551,7 @@ class TestActuatorPsr:
         unit.hip_hits[0] = True
         unit.pending_psrs = [("hip actuator hit", 2)]
         # TN = 5 + 2(mod) + 2(hip) = 9. Roll [1,1]=2 < 9 → fail
-        game.rng = ReplayRng([1, 1, 0, 3, 4])
+        game.rng = ReplayRng([1, 1, 0, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -560,7 +560,7 @@ class TestActuatorPsr:
         unit = game.rl_unit
         unit.pending_psrs = [("leg actuator hit", 1)]
         # TN = 5 + 1(mod) = 6. Roll [1,1]=2 < 6 → fail
-        game.rng = ReplayRng([1, 1, 0, 3, 4])
+        game.rng = ReplayRng([1, 1, 0, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -577,7 +577,7 @@ class TestLocationDestruction:
         unit.pending_psrs = []
 
         # ReplayRng: crit roll <= 7 (no crits), then fall facing + hit loc
-        game.rng = ReplayRng([3, 4, 3, 3, 4])
+        game.rng = ReplayRng([3, 4, 3, 3, 4, 6, 6])
         apply_damage(unit, Location.RL, 1, rng=game.rng)
 
         assert unit.loc_destroyed[Location.RL] is True
@@ -648,7 +648,7 @@ class TestGyroDestroyedPsrFailure:
         unit.pending_psrs = [("20 damage", 1)]
 
         # Roll [3,4]=7 < TN 8 → fail. Then fall facing + hit loc.
-        game.rng = ReplayRng([3, 4, 3, 3, 4])
+        game.rng = ReplayRng([3, 4, 3, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -663,7 +663,7 @@ class TestGyroDestroyedPsrFailure:
         unit.pending_psrs = [("hip actuator hit", 2)]
 
         # Roll [6,6]=12 >= 11 would barely pass, but [5,5]=10 < 11 fails
-        game.rng = ReplayRng([5, 5, 3, 3, 4])
+        game.rng = ReplayRng([5, 5, 3, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -677,7 +677,7 @@ class TestGyroDestroyedPsrFailure:
         unit.pending_psrs = [("leg actuator hit", 1)]
 
         # Roll [3,4]=7 < TN 8 → fail
-        game.rng = ReplayRng([3, 4, 3, 3, 4])
+        game.rng = ReplayRng([3, 4, 3, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -696,7 +696,7 @@ class TestCascadingFalls:
         ]
         # RNG: only _apply_fall calls needed (no PSR roll for auto-fail)
         # fall direction 0 (forward: front table), hit_loc [3,4]=7→CT
-        game.rng = ReplayRng([0, 3, 4])
+        game.rng = ReplayRng([0, 3, 4, 6, 6])
         falls = game._resolve_pending_psrs(unit)
 
         assert unit.prone is True
@@ -923,7 +923,7 @@ class TestCritTargeting:
         pool = _build_crit_pool(u, Location.RT)
         ammo_idx = _pool_index_of(pool, "ammo", 1)
         internal_before = u.armor[Location.RT][2]
-        rng = ReplayRng([ammo_idx])
+        rng = ReplayRng([ammo_idx, 6, 6, 6, 6, 6, 6])
         _apply_critical(u, Location.RT, rng)
         assert u.ammo_remaining[1] == 0
         assert u.armor[Location.RT][2] < internal_before
@@ -986,7 +986,7 @@ class TestCritPsrCascade:
         # Fall: fall direction 0 (forward: front table), hit_loc [3,4]=7→CT, damage=5 (50t, flat)
         # CT front armor is 0, so 5 damage goes to internal → crit check
         # Crit roll [3,4]=7 → no crits
-        game.rng = ReplayRng([1, 1, 0, 3, 4, 3, 4])
+        game.rng = ReplayRng([1, 1, 0, 3, 4, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
 
         assert unit.prone is True
@@ -1027,7 +1027,7 @@ class TestCritPsrCascade:
 
         # Resolve: auto-fall (no PSR roll). Fall: fall direction 0 (forward: front table), hit_loc [3,4]=7→CT
         # CT armor=0, 5 dmg to internal → crit roll [3,4]=7 → no crits
-        game.rng = ReplayRng([3, 3, 4, 3, 4])
+        game.rng = ReplayRng([3, 3, 4, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
         assert unit.prone is True
 
@@ -1045,7 +1045,7 @@ class TestCritPsrCascade:
         # Damage 1 to RT (no front armor) → internal → crit roll [3,5]=8 → 1 crit
         # Choice → ammo → explosion (15 rounds × 12 dmg = 180 dmg to internals)
         # SRM 6 effective damage = 6 missiles × 2 dmg = 12 per round
-        rng = ReplayRng([3, 5, ammo_idx])
+        rng = ReplayRng([3, 5, ammo_idx, 6, 6, 6, 6, 6, 6])
         apply_damage(u, Location.RT, 1, rng=rng)
 
         assert u.ammo_remaining[1] == 0
@@ -1075,7 +1075,7 @@ class TestCritPsrCascade:
         )
 
         # Resolve: auto-fall. fall direction 0 (forward: front table), hit_loc [3,4]=7→CT, damage=5
-        game.rng = ReplayRng([0, 3, 4])
+        game.rng = ReplayRng([0, 3, 4, 6, 6])
         game._resolve_pending_psrs(unit)
 
         assert unit.prone is True

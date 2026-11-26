@@ -77,7 +77,7 @@ class TestJumpWaterPsrExecution:
         }
 
         # Water PSR: 1+2=3 (fail, TN=4), fall direction 0 (front table), hit loc: 3+4=7
-        game.rng = ReplayRng([1, 2, 0, 3, 4])
+        game.rng = ReplayRng([1, 2, 0, 3, 4, 6, 6])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
@@ -123,7 +123,7 @@ class TestJumpWaterPsrExecution:
 
         # Damage PSR: 4+4=8 (pass, TN=8)
         # Water PSR: 3+3=6 (fail, TN=7), facing=2, hit loc: 3+4=7
-        game.rng = ReplayRng([4, 4, 3, 3, 2, 3, 4])
+        game.rng = ReplayRng([4, 4, 3, 3, 2, 3, 4, 6, 6])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
@@ -147,7 +147,7 @@ class TestJumpWaterPsrExecution:
 
         # Damage PSR: 3+4=7 (fail, TN=8), facing=1, hit loc: 4+3=7
         # After fall: unit is prone, water PSR should be skipped.
-        rng = ReplayRng([3, 4, 1, 4, 3])
+        rng = ReplayRng([3, 4, 1, 4, 3, 6, 6])
         game.rng = rng
         result = game._execute_move(unit, [move], 0)
 
@@ -155,8 +155,8 @@ class TestJumpWaterPsrExecution:
         assert unit.prone is True
         # Should NOT have "water_landing" reason — fell from damage PSR
         assert result.get("psr_reason") is None or result["psr_reason"] != "water_landing"
-        # Only 5 RNG calls: 2 for damage PSR + 1 facing + 2 for hit location (no water PSR)
-        assert rng.consumed == 5
+        # 2 for damage PSR + 1 facing + 2 for hit location + 2 for the pilot (no water PSR)
+        assert rng.consumed == 7          # + the pilot's roll to avoid damage
 
     def test_jump_to_dry_hex_no_water_psr(self):
         """Jump to dry hex with water elsewhere on board -> no water PSR."""

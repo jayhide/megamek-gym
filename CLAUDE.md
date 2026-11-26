@@ -259,6 +259,7 @@ tests/
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_unit_templates.py    # Sim template facts fixed 2026-11-25 (no JVM): Trebuchet leg sinks, UrbanMech head sink slot, Preta CASE not hittable, stand-up heat
+├── test_pilot_damage.py      # Pilot damage (no JVM): consciousness rolls per hit, death at 6, head hits after their criticals, the fall's avoid roll, ammo explosion hits + ejection roll, life-support heat, suffocation, wake-up order, an unconscious mek's effects (stand still, no fire / kick, −4, PSRs fail), reactor-shutdown PSR, game end, clone, env asks with one move, observation vector unchanged
 ├── test_leg_loss.py         # A unit with destroyed legs plays on (no JVM): walk / run / jump MP on one leg and none, destroyed-leg +5 / automatic failure in the piloting rolls (from the phase after the loss), legal moves prone / standing on one leg, one stand-up attempt a round, no kick, a legless game played out
 ├── test_get_up_roll.py       # Get-up roll with retries, Java fall rules (direction / table side / rounding / 5-point groups), Princess tries to stand at 10, CASE ammo explosion, location destruction, spent crit slots (no JVM)
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log

@@ -255,7 +255,8 @@ def physical_context(unit_obs: dict, enemy_obs: dict, board: Board, enemy_has_mo
     ex, ey = enemy_obs["x"], enemy_obs["y"]
     u_prone = bool(unit_obs.get("prone"))
     e_prone = bool(enemy_obs.get("prone"))
-    u_immobile = bool(unit_obs.get("shutdown"))
+    # EntityState.isImmobile = Entity.isImmobile: shut down or pilot unconscious
+    u_immobile = bool(unit_obs.get("shutdown") or unit_obs.get("crew_unconscious"))
 
     # own kick: PhysicalInfo(me, EntityState(path), enemy, null): initDamage
     # builds the missing target state as ``new EntityState(getTarget())``,

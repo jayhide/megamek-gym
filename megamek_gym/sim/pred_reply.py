@@ -155,7 +155,7 @@ def enemy_legal_moves(game) -> list[dict]:
     the enemy can act (empty otherwise) — shared by the reach block and the
     predicted-reply block so the pathfinder runs once per observation."""
     opp = game.opp_unit
-    if opp.destroyed or not opp.deployed or not game.rl_moves_first or opp.shutdown:
+    if opp.destroyed or not opp.deployed or not game.rl_moves_first or opp.immobile:
         return []
     return enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
 

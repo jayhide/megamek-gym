@@ -165,7 +165,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     if not legal_moves or opp.destroyed or not opp.deployed:
         return {}
     reps = representative_moves(legal_moves, board, opp.x, opp.y)
-    predict = bool(game.rl_moves_first) and not opp.shutdown
+    predict = bool(game.rl_moves_first) and not opp.immobile
 
     opp_moves: list[dict] = []
     opp_obs = rl_obs = None
