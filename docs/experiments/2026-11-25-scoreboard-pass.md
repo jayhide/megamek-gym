@@ -270,6 +270,7 @@ the retrain's pathology guard, not ruled on here.]*
 (dispatch time, queue dir, then one line per finish)
 
 - 2026-11-26 19:47 UTC: deployed `b4a9467` (sim = `1d3cb02`, docs-only commit on top), queue container restarted, `30-scoreboard-pass.yaml` active as `runs/queue__20261126_194749` (86 entries; dry run 86 commands); 8 lanes started on the three oracle-reply, three predicted-reply and the two Locust Grasslands staleness evals. Workstation floors: `engage_value.py` from a clean worktree at `1d3cb02`, 5 workers, outputs `runs/engage_value/<run>.pass.{six,all}.json`.
+- 2026-11-26 20:03 UTC: floors done (9 checkpoints × six / all, 14 min, no failure). Old zones, W / L / D %, at `1d3cb02` (vs `56d3c70`): scripted `walk` whole cell 40.2 / 55.2 / 4.6 (53.2 / 45.5 / 1.3), `walk:2` on the six cul-de-sac starts 42.1 / 54.2 / 3.8 (55.4 / 43.6 / 1.0). Time-cost checkpoints, whole cell `policy`: tc02 39.7 / 41.3, tc03 39.0 / 43.5, tc05 42.0 / 42.1 wins (all 72–78 before), draws 2.8–3.9 %; `hybrid` − `policy` paired −1.0 to +0.4. Controls (`policy`, whole cell): tc00 25.2 / 17.7 wins with 32.8 / 45.8 % draws, `cover_requires_los` 30.9 wins / 32.7 % draws; their `hybrid` arm now draws 21–25 % (whole cell) and 53–55 % (six starts) where it drew ≤ 2 % at `56d3c70` (standoff street distance 5.9 vs 1.5): the override no longer closes in. Read in the close-out.
 
 ## Results
 
