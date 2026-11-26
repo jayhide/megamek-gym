@@ -177,3 +177,27 @@ games each.
 - Pool Java records across collections in `outcome_parity.py` (today a cell's file is one collection,
   reused whatever its settings — the existing settings-in-the-record row covers the key; pooling by
   matching settings would follow from it).
+
+## Addendum 2026-11-25 (evening): the other four cells grown to 1,000 games
+
+Same protocol as arm R (main `../megamek` `81194c0c13`, reused JVMs through the persistent reset,
+forced withdrawal off), tool at megamek-gym `2d9854d` (Java path byte-identical to `4a57ede`; the
+block runner also captured Princess's decision states for `2026-11-25-princess-path-scores.md`), 3
+lanes, ports 30000–30279, seeds 150–849 in 100-seed blocks, units interleaved, 19:52–22:00. 2,800
+games, 0 errors, 3 bridge-closed retries (replayed, never counted). Records:
+session scratchpad `pscore/javagrow/data/R__<unit>.jsonl` (not in `runs/`).
+
+| cell | earlier 300 | new 700 (z vs earlier) | per block of 100 | **pooled, ±2 SE** | sim `33eb912` (600) gap | sim `8360144` (2,000) gap |
+|---|---|---|---|---|---|---|
+| Trebuchet | 34.7 | 39.9 (+1.5) | 40 43 43 35 41 42 35 | **38.3 ± 3.1** (1,000) | 48.2, +9.9 (z +3.9) | 40.1, +1.8 (z +1.0) |
+| Jenner | 21.7 | 22.1 (+0.2) | 22 22 30 15 22 25 19 | **22.0 ± 2.6** (1,000) | 31.3, +9.3 (z +4.1) | 25.2, +3.2 (z +2.0) |
+| Locust | 12.0 | 12.0 (0.0) | 11 11 15 11 13 12 11 | **12.0 ± 2.1** (1,000) | 26.2, +14.2 (z +6.9) | 19.4, +7.4 (z +5.5) |
+| UrbanMech | 25.7 | 29.1 (+1.1) | 19 32 30 35 27 31 30 | **28.1 ± 2.8** (1,000) | 24.8, −3.3 (z −1.4) | 25.4, −2.7 (z −1.5) |
+| Hunchback | — | — | — | 34.6 ± 2.6 (1,300) | 31.8, −2.8 | 31.4, −3.3 (z −1.9) |
+| Preta | — | — | — | 19.0 ± 2.2 (1,300) | 29.5, +10.5 | 25.5, +6.5 (z +4.4) |
+
+RL win share of the scripted policy, %. The new games agree with the earlier 300 in every cell
+(|z| ≤ 1.5); block spread is binomial. Draws pooled: 4.0 / 2.3 / 1.2 / 13.7 %. Sim `8360144` is master
+after the physical-terms port (`7d161bc`) and before the hexes-moved fix (`eb5714a`), measured in a
+clean worktree; with it the over-read is down to Preta +6.5 and Locust +7.4 (z > 4), Jenner +3.2,
+Trebuchet within noise. Every cell now rests on ≥ 1,000 Java games (±2–3 points at 2 SE).
