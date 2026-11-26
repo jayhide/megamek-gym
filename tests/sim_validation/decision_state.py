@@ -221,9 +221,13 @@ def replay_decisions(trace, board, rl_owner: int | None = None,
         sh = {_key(m) + (m["mp_used"], bool(m.get("is_jump")), m["hexes_moved"]) for m in sim_moves}
         jh = {_key(m) + (m["mp_used"], bool(m.get("jumping")), m["hexes_moved"]) for m in java_moves}
         res.hexes_compared += len(jh)
-        if not jh <= sh:
-            res.errors.append(f"{where}: Java legal moves (hex, facing, MP, jump, hexes moved) the sim "
-                              f"does not have: {sorted(jh - sh)[:6]} ({len(jh - sh)})")
+        # Both ways: on these traces the sim offers exactly Java's
+        # (hex, facing, MP, jump, hexes moved) set (2026-11-25: 47,817 Java
+        # moves compared over the four traces and both sides, no sim extra).
+        if jh != sh:
+            res.errors.append(f"{where}: legal moves (hex, facing, MP, jump, hexes moved) differ: "
+                              f"Java only {sorted(jh - sh)[:6]} ({len(jh - sh)}), "
+                              f"sim only {sorted(sh - jh)[:6]} ({len(sh - jh)})")
         s_los = {(m["dest_x"], m["dest_y"]): m["has_los"] for m in sim_moves}
         res.los_compared += len(s_los)
         bad = sorted(h for h, v in s_los.items()

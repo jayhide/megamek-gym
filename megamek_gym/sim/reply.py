@@ -193,7 +193,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                 move.get("mp_used", 0) == 0 or rl.gyro_hits >= 2)
             e_obs = dict(rl_obs, x=hx, y=hy, facing=facing, movement_type=mg.movement_type,
                          mp_used=mg.mp_used, prone=bool(stays_prone),
-                         delta_distance=board.hex_distance(rl.x, rl.y, hx, hy))
+                         delta_distance=mg.moved_hexes)
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=None,
                                    enemy_reachable_hexes=set(),

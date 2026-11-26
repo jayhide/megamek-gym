@@ -171,24 +171,26 @@ class TestAimedShots:
         assert not result.errors, "\n".join(result.errors[:10])
         assert "aimed" in result.seen, "no aimed shot in the trace (Princess never fired at the shut-down unit)"
 
+        # Every aimed record was checked against a real firing state: the
+        # observation carrying it has the target's state in its firing_report
+        # (the terminal one too, since megamek 2026-11-25).
+        from tests.sim_validation.test_roll_log import _firing_state
+        aimed = [(s, hl) for s in aimed_shot_trace.steps
+                 for hl in (s.raw_obs.get("roll_log") or {}).get("hit_locations", [])
+                 if hl["roll"] == -1]
+        assert aimed and all(_firing_state(s.raw_obs, hl["entity_id"]) is not None
+                             for s, hl in aimed)
+
         # Negative control: a -1 on a hit whose target was not immobile is a
-        # lost roll, and fails (an aimed record with its target's immobile
-        # flag cleared). The aimed shots of a game-ending firing phase sit in
-        # the terminal observation, which carries no firing_report (the
-        # validator accepts them unread): there the control gives the record
-        # a firing state with the flag cleared.
+        # lost roll, and fails (every aimed record's target flag cleared).
         steps = copy.deepcopy(aimed_shot_trace.steps)
-        step, hl = next((s, hl) for s in steps
-                        for hl in (s.raw_obs.get("roll_log") or {}).get("hit_locations", [])
-                        if hl["roll"] == -1)
-        fr = step.raw_obs.get("firing_report")
-        if not fr:
-            from megamek_gym.sim.unit import LOC_NAMES
-            step.raw_obs["firing_report"] = {"rl_entity": {
-                "entity_id": hl["entity_id"], "immobile": False, "internal": [1] * len(LOC_NAMES)}}
-        else:
+        for s in steps:
+            if not any(hl["roll"] == -1 for hl in
+                       (s.raw_obs.get("roll_log") or {}).get("hit_locations", [])):
+                continue
+            fr = s.raw_obs["firing_report"]
             for e in [fr.get("rl_entity")] + list(fr.get("opp_entities") or []):
-                if e and e["entity_id"] == hl["entity_id"]:
+                if e:
                     e["immobile"] = False
         bad = validate_hit_locations_trace(steps)
         assert any("not immobile" in e for e in bad.errors), bad.errors

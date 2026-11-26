@@ -1029,9 +1029,9 @@ class Unit:
             # This round's movement so far (Java Entity.mpUsed / delta_distance):
             # zero until the unit has moved, so in the observation of a round
             # the RL unit moves second they are the enemy's finished move.
-            # delta_distance is moved_hexes: for walk / run moves the start-to-end
-            # displacement, not Java's delta_distance (the hexes entered along the
-            # path); BACKLOG row "Hexes moved: path length, not displacement".
+            # delta_distance is moved_hexes = Java's Entity.delta_distance
+            # (MovePath.getHexesMoved(): hexes since the last forward / backward
+            # gear change; movement.java_step_distances).
             "mp_used": self.mp_used,
             "delta_distance": self.moved_hexes,
             "prone": self.prone,

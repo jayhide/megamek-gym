@@ -187,6 +187,7 @@ def collect_game_trace(
         forced_withdrawal=forced_withdrawal,
     )
 
+    check_port_free(megamek_dir, port)
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
     inner = env.unwrapped
     trace = GameTrace(config=config)
@@ -203,7 +204,7 @@ def collect_game_trace(
         if initial_state is not None:
             try:
                 raw = _inject_state_via_env(inner, raw, initial_state)
-            except (ConnectionError, OSError) as e:
+            except (ConnectionError, OSError, json.JSONDecodeError) as e:
                 raise collection_error(megamek_dir, port, str(e), 0) from e
 
         step_idx = 0
@@ -226,7 +227,12 @@ def collect_game_trace(
             action = max(0, min(action, len(legal_moves) - 1)) if legal_moves else 0
 
             # Step through the Java env (flat action space)
-            _obs, _reward, terminated, truncated, _info = env.step(action)
+            try:
+                _obs, _reward, terminated, truncated, _info = env.step(action)
+            except (ConnectionError, OSError, json.JSONDecodeError) as e:
+                # a partial line from a JVM killed mid-write, or a dropped socket
+                raise collection_error(megamek_dir, port, f"step failed ({e})",
+                                       len(trace.steps)) from e
             if _info.get("java_crash"):
                 # MegaMekEnv turns a lost JVM into a terminal step with an
                 # empty observation; for a trace that is an error, not an end

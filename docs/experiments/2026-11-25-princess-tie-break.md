@@ -339,3 +339,33 @@ Her mode shares move away from Java's (run +17.4, z +7.6; walk −9.4), and with
 Java's her paths are longer than Java's (4.81 vs 3.99, z +5.6; before, the displacement hid it).
 That is the path-score gap of point 3 seen in whole games; the RL side (scripted) now matches
 Java's hexes moved (3.70 vs 3.68) and MP used (5.79 vs 5.80).
+
+## Addendum (2026-11-25, review of `eb5714a` / `9f3d343` / `1c02ef0`)
+
+Independent review verdict: sound (rules match Java, the `HashMap`-order port is faithful); the
+findings were test strength and stale bits, fixed in one commit:
+- **Legal-move pin both ways.** `decision_state.py` compared (hex, facing, MP, jump, hexes moved)
+  one way (Java ⊆ sim). Measured the other way on the four decision-state traces, both sides:
+  47,817 Java moves, the sim lists none that Java does not; the check is now an equality. So the
+  RL bridge's list (`addWalkAndRunPaths`, walk variants included) is the sim's exactly; Princess's
+  narrower candidate set is the separate BACKLOG row "Princess's candidate paths".
+- **Aimed shots** (`TestAimedShots`): the validator skipped aimed records of the terminal
+  observation, which carried no `firing_report`, so the test could pass without one checked
+  record. megamek `041b16ef6c` puts the game-ending firing phase's report in the terminal
+  observation; the exception is gone and the test requires every aimed record to have its
+  target's firing state.
+- **Stale displacement:** the reply oracle's ghost enemy (`reply.py`) still set
+  `delta_distance` to the displacement; it is now the move's hexes moved (Java's
+  `getHexesMoved`). The `test_reply` known-miss pins are unchanged by it (seeds 0–59 rescanned).
+- **Collectors:** the single-bot collector checks its port first and turns a partial JSON line
+  into `JavaCollectionError`, like the dual-bot one.
+
+Behaviour changes of the hexes-moved port the list above (§ Addendum, late) did not name, from the
+review's measurements: the CNN's per-destination min-MP channel (14) differs in 25 % of sampled
+states and the (hex, facing) action set in 0.8 % (removals near board edges, where backward paths
+with a forward fallback step were counted differently); `ExpectedDamageReward` moves through the
+target movement modifier in `to_hit_value` (hexes moved feed the TMM). Two dependencies to keep in
+mind: the output-order port relies on the sim's pathfinder holding Java's node count per pass, and
+on the pre-existing FIFO approximation of Java's priority-queue ties; and the rule that a fall
+mid-path counts the fall step's hexes is from the source only — no Java trace pins
+`delta_distance` after a fall (BACKLOG "Hexes moved after a fall mid-path: no Java pin").

@@ -230,11 +230,8 @@ def _aimed_shot_errors(obs: dict, hl: dict) -> list[str]:
         errors.append(f"aimed shot at {location!r}, not a location a mek aims at")
     if hl["rear"] != (hl["side"] == "rear"):
         errors.append(f"aimed shot rear={hl['rear']} from side {hl['side']!r}")
-    if "final_units" in obs and not obs.get("firing_report"):
-        # The terminal observation carries no firing_report (Java's
-        # ObservationBuilder.buildTerminalObservation writes none), so the
-        # target's immobility at a game-ending firing phase cannot be read.
-        return errors
+    # A game-ending firing phase's report rides in the terminal observation
+    # (RLBotClient passes it to buildTerminalObservation since megamek 2026-11-25).
     state = _firing_state(obs, hl["entity_id"])
     if state is None:
         return errors + [f"roll -1 (aimed shot?) on entity {hl['entity_id']} with "

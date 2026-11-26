@@ -108,3 +108,26 @@ def test_single_bot_collector_reset_failure_is_a_collection_error(monkeypatch, t
     monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
     with pytest.raises(col.JavaCollectionError, match="port 34998: reset failed"):
         col.collect_game_trace(megamek_dir=str(tmp_path), port=34998)
+
+
+def test_single_bot_collector_refuses_a_taken_port(tmp_path):
+    with socket.socket() as s:
+        s.bind(("localhost", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        with pytest.raises(col.JavaCollectionError, match=f"port {port}.*already in use"):
+            col.collect_game_trace(megamek_dir=str(tmp_path), port=port)
+
+
+def test_single_bot_collector_partial_json_is_a_collection_error(monkeypatch, tmp_path):
+    """A JVM killed mid-write leaves a partial JSON line: a collection error."""
+    import json
+    env = _CrashingEnv()
+
+    def partial(action):
+        raise json.JSONDecodeError("Unterminated string", '{"type": "observ', 16)
+    env.step = partial
+    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    with pytest.raises(col.JavaCollectionError, match=r"port 34997: step failed.*after 1 recorded"):
+        col.collect_game_trace(megamek_dir=str(tmp_path), port=34997)
+    assert env.closed
