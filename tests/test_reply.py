@@ -172,7 +172,7 @@ class TestPrediction:
 
     @pytest.mark.parametrize("board, seed, miss", [
         (DESERT, 25, (25, 5, (11, 5), (10, 5))),
-        (WOODLAND, 41, (41, 7, (5, 11), (6, 11))),
+        (WOODLAND, 22, (22, 5, (11, 1), (11, 0))),
     ])
     def test_known_hex_miss(self, board, seed, miss):
         """The documented exception, pinned: (seed, round, predicted hex, the
@@ -196,6 +196,10 @@ class TestPrediction:
         48, 50, 53 — 22 / 41 / 50 / 53 of this kind, the dropped path being the
         one with most hexes moved; 48 a prone RL unit that stood up in its hex;
         before the port 15 and 24).
+        Re-pinned with the port of Princess's physical-attack choice and to-hit
+        (docs/experiments/2026-11-25-princess-melee-choice.md): seeds 0-59 now
+        miss on 22, 50 and 53 only (41 and 48 gone); 22 pinned. Their kind is
+        carried over from the list above, not re-checked.
         BACKLOG "Reply predictor drops destinations reached only through the
         RL hex". If this fails because the list is empty, the approximation was
         fixed (or the seeded game changed: find another seed)."""
