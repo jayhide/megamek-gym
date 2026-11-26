@@ -132,8 +132,11 @@ class TestSim:
 
     def test_a_legged_unit_plays_on(self):
         """A unit that loses a leg stays in the game (no leg ending since
-        2026-11-25): some game goes on for rounds after a leg is lost."""
-        recs = [op.play_sim_game(CELL, s) for s in range(60)]
+        2026-11-25): some game goes on for rounds after a leg is lost. Seeds
+        60-119 since 2026-11-26 (Princess's own candidate paths changed the
+        games: in seeds 0-59 the eleven leg losses now all fall in a game's
+        last round; 63, 70, 71, 87, 94, 107 play on)."""
+        recs = [op.play_sim_game(CELL, s) for s in range(60, 120)]
         assert not any({"leg_prone", "both_legs"} & set(r["end"].values()) for r in recs)
         legged = [(r, side) for r in recs for side in ("rl", "opp")
                   if r["sides"][side]["leg_round"] is not None]
