@@ -272,8 +272,9 @@ class TestAgainstJava:
         (Downtown): the same code, not Java's lists everywhere. Pinned as they
         are (docs/sim-status.md "Princess's candidate paths"; BACKLOG): the
         enumerator's paths differ on bridge and building hexes (Java enters and
-        jumps onto them and filters afterwards, with its own collapse rule) and
-        on the hex the sim charges 1 MP too little."""
+        jumps onto them and filters afterwards, with its own collapse rule).
+        The ultra-rough hex (10,11), 1 MP too cheap before, costs Java's 2 MP
+        extra since 2026-11-26: BattleForce 2 candidate sets 20 -> 30 of 39."""
         enum, ranked, n_ranked = Counter(), Counter(), Counter()
         for r in _classified():
             d = r["d"]
@@ -284,10 +285,10 @@ class TestAgainstJava:
             if not d["other"] and d["java"]["behavior"] != "MoveToContact":
                 n_ranked[b] += 1
                 ranked[b] += r["ranked_equal"]
-        assert enum == {("BattleForce", True): 20, ("BattleForce", False): 19,
+        assert enum == {("BattleForce", True): 30, ("BattleForce", False): 9,
                         ("Downtown", True): 41, ("Downtown", False): 39}
         assert n_ranked == {"BattleForce": 35, "Downtown": 78}
-        assert ranked == {"BattleForce": 18, "Downtown": 78}
+        assert ranked == {"BattleForce": 26, "Downtown": 78}
 
     def test_move_to_contact_is_not_ported(self):
         """When no ranked path has expected damage Java's Princess re-ranks her
@@ -317,7 +318,7 @@ class TestAgainstJava:
                 continue
             n[r["id"][0]] += 1
             assert res, r["id"]
-        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 12, "BattleForce": 9}
+        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 12, "BattleForce": 15}
 
 
 # ---------------------------------------------------------------------------
