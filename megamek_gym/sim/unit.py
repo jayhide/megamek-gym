@@ -845,8 +845,13 @@ class Unit:
         and with a destroyed gyro (two hits) on a mek that can fall, i.e. not
         prone (``isGyroDestroyed() && canFall()``, Entity.java:7892-7906;
         ``Mek.canFall``: ``!isProne()``) -- a prone mek with a destroyed gyro
-        rolls at skill + 3. Damage taken in the current phase counts here;
-        Java's base roll sees it only from the next phase (BACKLOG
+        rolls at skill + 3. Damage taken in the current phase counts here for
+        every term. In Java that holds for the destroyed-gyro automatic failure
+        (``Mek.isGyroDestroyed`` counts ``getHitCriticalSlots``, i.e. slots
+        ``isDamaged`` the moment they are hit; Mek.java:5824-5830,
+        Entity.java:5613-5615), but the +3 and the actuator terms count
+        ``getBadCriticalSlots`` (``isDestroyed``, set when the phase ends), so
+        Java's base roll sees those only from the next phase (BACKLOG
         "Piloting-roll targets per trigger")."""
         if self.gyro_hits >= 2 and not self.prone:
             return AUTOMATIC_FAIL

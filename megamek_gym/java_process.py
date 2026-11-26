@@ -44,18 +44,24 @@ _JVM_OPTIONS = [
 
 # Cross-validation dumps of the RL bridge (megamek ``RLDebug``), each off by
 # default: MEGAMEK_RL_DEBUG=heat,physk,melee turns on -Drl.debug.<name>=true.
+# ``moves`` is a known name too, but always on (``_JVM_OPTIONS``, as Gradle's
+# rlJvmOptions): naming it is accepted and adds nothing.
 RL_DEBUG_FLAGS = ("heat", "physk", "melee")
+RL_DEBUG_ALWAYS_ON = ("moves",)
 
 
 def rl_debug_options(value: str | None = None) -> list[str]:
     """JVM options for the dumps named in *value* (default: the
-    ``MEGAMEK_RL_DEBUG`` environment variable, comma-separated)."""
+    ``MEGAMEK_RL_DEBUG`` environment variable, comma-separated); an
+    always-on name (``RL_DEBUG_ALWAYS_ON``) adds no option, an unknown name
+    raises ValueError."""
     if value is None:
         value = os.environ.get("MEGAMEK_RL_DEBUG", "")
     names = [n.strip() for n in value.split(",") if n.strip()]
-    unknown = sorted(set(names) - set(RL_DEBUG_FLAGS))
+    unknown = sorted(set(names) - set(RL_DEBUG_FLAGS) - set(RL_DEBUG_ALWAYS_ON))
     if unknown:
-        raise ValueError(f"MEGAMEK_RL_DEBUG: unknown dump(s) {unknown}; known: {RL_DEBUG_FLAGS}")
+        raise ValueError(f"MEGAMEK_RL_DEBUG: unknown dump(s) {unknown}; known: "
+                         f"{RL_DEBUG_FLAGS + RL_DEBUG_ALWAYS_ON}")
     return [f"-Drl.debug.{n}=true" for n in RL_DEBUG_FLAGS if n in names]
 
 
