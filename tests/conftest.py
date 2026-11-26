@@ -1048,11 +1048,18 @@ def validate_position_probes(probes, board, rl_template, opponent_template,
     return validated, failures, diagnostics
 
 
+# Every JVM a session starts listens on --port + an offset below PORT_SPAN
+# (trace fixtures: _build_trace_tasks, up to +112 today; test modules: +40..+61;
+# smoke tests: +0..+10). Two sessions, or two xdist workers, must therefore be
+# at least PORT_SPAN apart (tests/test_collectors.py checks the fixtures).
+PORT_SPAN = 200
+
+
 def _worker_base_port(config):
     """Compute a per-xdist-worker base port to avoid port collisions.
 
-    Each worker gets a stride of 100 ports from the user-specified --port.
-    Worker gw0 -> base_port, gw1 -> base_port + 100, etc.
+    Each worker gets a stride of ``PORT_SPAN`` ports from the user-specified
+    --port: worker gw0 -> base_port, gw1 -> base_port + PORT_SPAN, etc.
     Without xdist (worker_id == "master"), returns base_port unchanged.
     """
     base = config.getoption("--port")
@@ -1060,7 +1067,7 @@ def _worker_base_port(config):
     if worker_id == "master":
         return base
     worker_num = int(worker_id.replace("gw", ""))
-    return base + worker_num * 100
+    return base + worker_num * PORT_SPAN
 
 
 # ---------------------------------------------------------------------------

@@ -63,8 +63,10 @@ poetry run pytest -m validation --megamek-dir ../megamek -v --rng-seed 42  # det
 # Stochastic tests (combat RNG — damage, crits, heat, PSR)
 poetry run pytest -m stochastic --megamek-dir ../megamek -v              # single run
 poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed 42  # reproducible run
-# Parallel sweep: 5 seeds at a time, each on isolated port range (~90s for 10 seeds)
-seq 1 10 | xargs -P5 -I{} bash -c 'poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed {} --port $((9999 + {} * 100))'
+# Parallel sweep: 5 seeds at a time, each on isolated port range (~90s for 10 seeds).
+# Sessions run side by side need --port values at least 200 apart (conftest.PORT_SPAN:
+# a session's JVMs listen on --port + 0..199; xdist workers use the same stride)
+seq 1 10 | xargs -P5 -I{} bash -c 'poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed {} --port $((9999 + {} * 200))'
 # Sequential fallback (stops on first failure — useful for debugging):
 for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed $i || break; done
 ```

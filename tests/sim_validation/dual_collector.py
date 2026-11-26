@@ -19,6 +19,7 @@ from io import BufferedReader
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.java_process import JavaProcess
 from megamek_gym.reward import hex_distance
+from tests.sim_validation.collector import check_port_free, collection_error
 
 logger = logging.getLogger(__name__)
 
@@ -279,8 +280,7 @@ def _send_inject_state(
     # Read the updated observation (Java re-enumerates and re-sends)
     line = reader.readline()
     if not line:
-        logger.warning("No response after inject_state")
-        return obs
+        raise ConnectionError("Java bridge closed the connection after inject_state")
     updated_obs = json.loads(line)
     logger.info("Received updated observation after inject_state")
     return updated_obs
@@ -380,6 +380,7 @@ def collect_dual_game_trace(
         auto_wake_pilot=config.auto_wake_pilot,
         rng_seed=rng_seed,
     )
+    check_port_free(megamek_dir, port)
     java.start()
 
     trace = DualGameTrace(config=config)
@@ -416,8 +417,10 @@ def collect_dual_game_trace(
         while True:
             line = reader.readline()
             if not line:
-                logger.warning("Java bridge closed connection")
-                break
+                # A dual-bot game always ends with a terminal observation;
+                # a closed socket before it is a lost JVM, never a result
+                raise ConnectionError("Java bridge closed the connection before "
+                                      "the terminal observation")
 
             obs = json.loads(line)
 
@@ -495,6 +498,9 @@ def collect_dual_game_trace(
 
             step_idx += 1
 
+    except (ConnectionError, OSError, json.JSONDecodeError) as e:
+        raise collection_error(megamek_dir, port, f"{type(e).__name__}: {e}",
+                               len(trace.steps)) from e
     finally:
         if sock is not None:
             try:
@@ -603,6 +609,7 @@ def collect_position_probes(
         auto_wake_pilot=config.auto_wake_pilot,
         rng_seed=rng_seed,
     )
+    check_port_free(megamek_dir, port)
     java.start()
 
     result = PositionProbeResult(config=config)
@@ -680,8 +687,8 @@ def collect_position_probes(
 
             line = reader.readline()
             if not line:
-                logger.warning("No response after inject_state for position %s", pos)
-                break
+                raise ConnectionError(f"Java bridge closed the connection after "
+                                      f"inject_state for position {pos}")
             probe_obs = json.loads(line)
 
             result.probes.append(PositionProbe(
@@ -703,6 +710,9 @@ def collect_position_probes(
                 sock.sendall(forfeit_msg.encode("utf-8"))
                 reader.readline()  # read terminal response
 
+    except (ConnectionError, OSError, json.JSONDecodeError) as e:
+        raise collection_error(megamek_dir, port, f"{type(e).__name__}: {e}",
+                               len(result.probes)) from e
     finally:
         if sock is not None:
             try:

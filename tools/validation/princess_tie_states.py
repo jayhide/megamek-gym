@@ -112,6 +112,11 @@ def extract_decisions(trace) -> list[dict]:
         opp_d = dict(_slim(opp_u), x=pre[0], y=pre[1], facing=pre[2], prone=False,
                      mp_used=0, delta_distance=0)
         rl_d = dict(_slim(rl_u), x=seen[0], y=seen[1], facing=seen[2])
+        if first:
+            # the RL unit moved before her: its move as the firing report has
+            # it (the observation is from before the move: 0 MP, not moved)
+            rl_d.update(mp_used=re_.get("mp_used", 0), delta_distance=re_.get("delta_distance", 0),
+                        moved=re_.get("moved", "MOVE_NONE"), prone=bool(re_.get("prone", rl_u.get("prone"))))
         out.append({
             "round": rnd, "rl_moves_first": first, "opp": opp_d, "rl": rl_d,
             "java": {"x": oe["x"], "y": oe["y"], "facing": oe["facing"], "moved": oe.get("moved"),

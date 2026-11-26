@@ -7,6 +7,7 @@ import json
 import logging
 import random
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 import gymnasium
@@ -14,6 +15,47 @@ import gymnasium
 from megamek_gym.config import MegaMekConfig
 
 logger = logging.getLogger(__name__)
+
+
+class JavaCollectionError(RuntimeError):
+    """A Java trace could not be collected: the JVM went away (crash, kill,
+    port taken) before the game ended. Raised instead of returning a short or
+    empty trace, so a validation test fails on the cause, not on a count."""
+
+
+def java_log_path(megamek_dir: str | Path, port: int) -> Path:
+    """The JVM log ``JavaProcess`` writes for *port*."""
+    return Path(megamek_dir) / f"rl_java_{port}.log"
+
+
+def check_port_free(megamek_dir: str | Path, port: int) -> None:
+    """Raise ``JavaCollectionError`` when something already listens on *port*:
+    the new JVM could not bind it, and the collector would connect to whatever
+    holds it (another session's JVM) and record that game."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("localhost", port))
+        except OSError as e:
+            raise JavaCollectionError(
+                f"Java trace on port {port}: the port is already in use ({e}); "
+                f"another JVM or session holds it (log {java_log_path(megamek_dir, port)})") from e
+
+
+def collection_error(megamek_dir: str | Path, port: int, what: str,
+                     n_steps: int | None = None, tail: int = 15) -> JavaCollectionError:
+    """A ``JavaCollectionError`` naming the port, the steps collected so far,
+    the JVM log and its last lines."""
+    log = java_log_path(megamek_dir, port)
+    try:
+        lines = log.read_text(errors="replace").splitlines()[-tail:]
+        log_tail = "\n  ".join(lines) if lines else "(empty)"
+    except OSError:
+        log_tail = "(log not found)"
+    steps = "" if n_steps is None else f" after {n_steps} recorded steps"
+    return JavaCollectionError(
+        f"Java trace on port {port}: {what}{steps}. JVM log {log}:\n  {log_tail}")
 
 
 @dataclass
@@ -69,8 +111,7 @@ def _inject_state_via_env(inner_env, raw_obs: dict, state_spec: dict) -> dict:
     # Read the updated observation (Java re-enumerates and re-sends)
     line = inner_env._reader.readline()
     if not line:
-        logger.warning("No response after inject_state")
-        return raw_obs
+        raise ConnectionError("Java bridge closed the connection after inject_state")
     updated_obs = json.loads(line)
 
     # Update the env's cached raw obs so step() stays consistent
@@ -151,13 +192,19 @@ def collect_game_trace(
     trace = GameTrace(config=config)
 
     try:
-        _obs, _info = env.reset()
+        try:
+            _obs, _info = env.reset()
+        except Exception as e:
+            raise collection_error(megamek_dir, port, f"reset failed ({e})", 0) from e
         raw = inner._last_raw_obs
         trace.rl_owner_id = inner._rl_owner_id
 
         # Inject initial state if requested (send via env's socket, read updated obs)
         if initial_state is not None:
-            raw = _inject_state_via_env(inner, raw, initial_state)
+            try:
+                raw = _inject_state_via_env(inner, raw, initial_state)
+            except (ConnectionError, OSError) as e:
+                raise collection_error(megamek_dir, port, str(e), 0) from e
 
         step_idx = 0
         trace.steps.append(StepTrace(
@@ -180,6 +227,11 @@ def collect_game_trace(
 
             # Step through the Java env (flat action space)
             _obs, _reward, terminated, truncated, _info = env.step(action)
+            if _info.get("java_crash"):
+                # MegaMekEnv turns a lost JVM into a terminal step with an
+                # empty observation; for a trace that is an error, not an end
+                raise collection_error(megamek_dir, port, "the JVM was lost mid-game "
+                                       "(MegaMekEnv reported java_crash)", len(trace.steps))
             raw = inner._last_raw_obs
             step_idx += 1
 
