@@ -1,7 +1,8 @@
 # Princess's tie-break between equally ranked paths, ported
 
-Date: 2026-11-25 · Status: in-progress
-Git: megamek-gym `bfadbcf` (before), megamek `d395ccd52c` (stored Java records)
+Date: 2026-11-25 · Status: concluded
+Git: megamek-gym `165dcd2` (before; sim = `bfadbcf`) and `33eb912` (after), clean worktrees; megamek `d395ccd52c`
+(+ the scratch heat hook, branch `scratch/pheat`, for the stored and the new Java records)
 
 ## Question
 
@@ -34,18 +35,32 @@ much of the gap in her movement it closes, and what remains.
      on the red-black tree's shape (a new path passes the current front-runner only if that one's
      sign is ≤ 0, and every tied node on its way down agrees). The sim enumerates moves in a
      different order than Java does, so this is not reproducible; any stand-in is a modelling
-     choice (open decision, below).
+     choice (decided by the user, see Port).
 
 ## Port
 
-Keys 1–3 exactly; for key 4 a stand-in, isolated in one function
-(`princess.tie_break_key`): a 64-bit hash of the move's content and a per-game seed, i.e. a uniform
-random pick among the moves still tied after keys 1–3, from a stream separate from the dice (the
-seed is derived from the game RNG's state at `reset()` without drawing from it). Seeded dice
-replays and dice-order-pinned tests keep their roll sequence; the reply oracle (`reply.py`), which
-calls the same ranking on a hypothetical state, reproduces the pick of the live game. Applied in
-`select_move`, `rank_moves` (so `opponent_move_epsilon` / top-k orders the same way) and
-`reply.predict_replies`.
+Keys 1–3 exactly; for key 4 a stand-in, isolated in one function (`princess.tie_break_key`):
+a uniform random pick among the moves still tied after keys 1–3, from a generator separate from
+the combat dice and seeded from the game seed. **User decision 2026-11-25** (relayed by the
+director): the last key is a random draw from a generator separate from the dice stream, seeded
+from the game seed, used only for that key, carried by `Game.clone`, and documented as a stand-in
+for Java's `hashCode()` key, not as Java's rule.
+
+Form chosen within that decision: a counter-free generator — the 64-bit BLAKE2b hash of
+(`Game.princess_tie_seed`, round, the unit's index, the move's end hex, facing, MP, hexes moved,
+jump / sprint flags, pathfinder pass), largest wins. `princess_tie_seed` is read off the game
+RNG's state at `reset()` without a draw (so it is a function of the reset seed), and `clone`
+copies it. A stateful `random.Random` would serve the live game equally, but the reply oracle
+(`reply.py`) ranks Princess's moves for every candidate RL hex at observation time and must not
+consume or desynchronise the draws; with the keyed form the oracle and the live game draw the same
+key for the same move. The move is identified by its end state and cost, not by its hex path,
+because the oracle enumerates her moves without the RL unit blocking and can hold a different
+path to the same move (a first version keyed on the path missed one live reply in
+`test_reply`'s seeds 120–125; the end-state key fixed it).
+
+Applied in `select_move`, `rank_moves` (so `opponent_move_epsilon` / top-k orders the same way)
+and `reply.predict_replies`. No speed cost (200 stored decisions: 4.1 ms per decision ported vs
+4.4 ms for the old loop, noise).
 
 ## Hypothesis and prediction
 
@@ -87,8 +102,157 @@ read alongside, not decided on.
 
 ## Results
 
-(pending)
+All numbers measured here unless marked. ± one game-clustered standard error.
+
+### Same state: 393 real-Princess decisions (the checked-in fixture)
+
+`tools/validation/princess_tie_states.py` rebuilt 605 Princess decisions from 120 Java games
+(80 Jenner, 40 Hunchback mirrors, Woodland, scripted RL policy, forced withdrawal off; ports
+24000–24149, scratch megamek worktree at `d395ccd52c`), with Java's chosen hex, facing, mode, MP and
+`delta_distance`, and her `[rl-princess-top]` / `[rl-princess-debug]` ranking lines. Stored in
+`tests/data/princess_tie_states.json.gz` (95 KB). In 393 decisions (Java's move enumerated by the
+sim and at the sim's best rank) the sim ranks its own moves on the stored state as the game does:
+
+- **Keys 2–3 against Java**: in 312 of them another sim-tied move ends on a hex and facing that
+  Java's log also shows at her best rank (tied in both rankers). The sim's keys put such a move
+  above Java's choice in 3 decisions, all a longer sim path (more hexes moved) to an end state
+  Java reached by a shorter one: a pathfinder difference, not the order (pinned as known in
+  `TestJavaTieBreak`). Where Java's whole tie is visible in the log and covers every sim-tied end
+  state (83 decisions), Java's choice is first under the sim's keys every time.
+- **Negative control**: the old rule (first tied move in enumeration order) picks a move the keys
+  rank below Java's in 138 of 393, the stand-still move while Java moved in 36.
+- **Modes**, Java's choice vs the ported order's expected pick (keys 1–3, uniform over the rest)
+  vs the old rule:
+
+| unit, decisions | n | Java stand / walk / run / jump | ported | old rule |
+|---|---|---|---|---|
+| Jenner, Java's move in the sim's tie | 292 | 1 / 8 / 238 / 45 | 0 / 5 / 239 / 49 | 29 / 60 / 192 / 11 |
+| Jenner, Java's move outside it | 119 | 1 / 21 / 73 / 24 | 0 / 9 / 97 / 13 | 6 / 40 / 69 / 4 |
+| Hunchback, in the sim's tie | 108 | 4 / 22 / 82 / 0 | 4 / 10 / 94 / 0 | 21 / 7 / 80 / 0 |
+| Hunchback, outside it | 78 | 3 / 43 / 32 / 0 | 5 / 12 / 61 / 0 | 10 / 10 / 58 / 0 |
+
+Where Java's move is in the sim's tie, the ported order reproduces her Jenner modes (run 239 vs 238,
+jump 49 vs 45, stand 0 vs 1). The remaining run excess and walk / jump deficit sit in the decisions
+where the sim's scoring puts Java's move below its best (29 % of the Jenner's, 42 % of the
+Hunchback's), i.e. path scoring, not the order.
+
+### Whole games, Jenner mirror (heat entry's runner, sim 2,000 games vs the stored 400 Java)
+
+Princess side, per unit-round (game's last round excluded):
+
+| | sim before | sim after | Java | gap before (z) | gap after (z) |
+|---|---|---|---|---|---|
+| stand (%) | 19.3 | 6.6 | 9.8 | +9.6 (+4.4) | **−3.2 (−1.5)** |
+| walk (%) | 19.2 | 8.1 | 13.5 | +5.7 (+3.5) | −5.4 (−3.3) |
+| run (%) | 59.9 | 72.8 | 61.2 | −1.3 (−0.6) | **+11.6 (+5.0)** |
+| jump (%) | 1.6 | 12.5 | 15.5 | −13.9 (−14.4) | −3.0 (−2.9) |
+| movement heat M | 1.52 | 2.20 | 2.09 | −0.57 (−6.9) | **+0.11 (+1.3)** |
+| weapon heat W | 7.02 | 6.54 | 6.35 | +0.67 (+2.8) | +0.20 (+0.8) |
+| MP used | 6.81 | 7.95 | 6.97 | −0.16 | +0.98 (+4.0) |
+| hexes moved | 3.43 | 3.63 | 3.99 | −0.55 (−3.8) | −0.36 (−2.4) |
+| range at firing | 2.99 | 2.97 | 3.32 | −0.33 | −0.35 (−2.6) |
+| round-start heat | 3.60 | 4.12 | 3.95 | −0.35 | +0.17 (+0.9) |
+
+RL side (scripted Jenner): movement heat gap +0.34 (z +6.8) → +0.24 (z +5.0), jump share 22.7 → 20.8
+(Java 16.3), round-start heat gap +0.83 → +0.75: mostly unchanged; its cause (where Princess
+stands, round 1) is not closed by the order alone.
+
+The "before" sim is master `bfadbcf` (the heat entry measured `ebeb31a`: stand 22 / jump 1.5; the
+later melee and leg changes account for the difference).
+
+### Other cells: RL-side result of the scripted policy (outcome parity, sim only)
+
+`tools/validation/outcome_parity.py run --backends sim --arms princess --sim-games 600` from the
+before and after worktrees, against the six withdrawal-off Java cells (150 games each,
+`runs/outcome_parity/leg-removal-after/`, copied to `tiebreak-before/` / `tiebreak-after/`).
+RL win share, sim before → after (Java):
+
+| cell | before | after | Java |
+|---|---|---|---|
+| Hunchback | 31.5 | 31.8 | 26.7 |
+| Jenner | 24.5 | 31.3 | 22.0 |
+| Locust | 22.3 | 26.2 | 13.3 |
+| Preta | 28.3 | 29.5 | 12.7 |
+| Trebuchet | 39.3 | 48.2 | 32.0 |
+| UrbanMech | 28.8 | 24.8 | 22.7 |
+
+The sim was above Java in every cell before and still is; the port moves the RL side's win share
+further from Java's in four cells (Trebuchet +8.9, Jenner +6.8, Locust +3.9, Preta +1.2), toward it
+in one (UrbanMech −4.0), not at all in the Hunchback. A Princess that runs more (her own shots +2
+to hit, MP used +1.0 on the Jenner) is easier to beat for the scripted policy. Mode shares for these
+cells are not in the outcome-parity records (no movement type); the Hunchback's same-state reading
+above is the second unit's mode evidence.
+
+Caveat on the reference: the physical-rate entry (`2026-11-25-princess-physical-rate.md`, committed
+while this ran) found these stored Java cells do not reproduce in a fresh collection (Hunchback RL
+wins 26.7 stored vs 39.0 fresh, Preta 12.7 vs 22.0, Trebuchet 32.0 vs 37.3; Jenner / Locust within 3).
+Against the fresh readings the Trebuchet (48.2 vs 37.3), Jenner and Locust still move away and the
+Hunchback (31.8 vs 39.0) is below Java; the direction of the win-share change is solid for the
+Jenner, Locust and Trebuchet, not for the Hunchback / Preta.
+
+### One leg
+
+Prone on one leg every option is in the hex; staying down and standing at the three facings within
+her tolerance tie on all three deterministic keys (hexes moved 0, same expected damage), so the
+stand-in decides: she stands in 151 of 200 decision contexts (¾ expected; Java 16 of 18 read, the
+sim before: never). `TestOneLeg`.
+
+### Incidental changes
+
+- **Reply oracle** (`princess_reply_channels`, `princess_reply_ghost`, the predicted-reply
+  block's `predicted_reply_oracle_hex` / `correct_prob` diagnostics): it passes the same tie
+  context, so it predicts the ported reply. Its hex misses against the live game (rounds without a
+  fall, 120 single seeds per board): 2 / 437 (Desert) and 1 / 406 (BattleForce 2) before, 9 / 447
+  and 5 / 440 after — 6 and 4 of the documented kind (her move passes the RL hex in the unblocked
+  enumeration; longer paths do so more often), 3 and 1 where her move is in the oracle's list but
+  the oracle's RL ghost differs from the moved RL unit (e.g. it stood up in its hex). Checkpoints
+  trained with the reply blocks see a different reply than they trained on.
+- **`opponent_move_epsilon` / top-k**: `rank_moves` orders by the full key, so "top-k" now means
+  the first k of Java's order; with ties broken by hexes moved first.
+- **`exclude_passive_opponent_starts`**: its data (`passive_opponent_starts.json`) were measured
+  with the old order; re-measured below.
+- **Seeded tests re-pinned** (new trajectories, no tolerance): `test_reply::test_known_hex_miss`
+  (seeds 35 / 97 no longer have the documented miss — 97's is now a failed stand-up — so 25 / 24,
+  found by scanning seeds for that kind); `test_observation_order::test_second_mover...` (a
+  shut-down opponent has no move — now reached on the Locust / Jenner seeds — asserted as not
+  moving; 10 seeds instead of 8 to keep its count guard: the Trebuchet's moves-second rounds fell
+  to 18 of a required 20); `test_opponent_epsilon` (expected pick now with the game's tie
+  context).
 
 ## Conclusion
 
-(pending)
+**Decision rule: "partly closed", by a hair.** On the Jenner cell the stand gap went +9.6 (z +4.4)
+→ −3.2 (z −1.5): within noise, but 0.2 points past the rule's 3-point bar, and the sign flipped
+(she now stands a little less than Java's). Movement heat closed (−0.57 → +0.11, |ΔM| ≤ 0.25).
+The rule's partly-closed branch asks for the remaining stand decisions in the fixture before
+calling it scoring: on the 411 stored Jenner decisions Java stands in 2 and the ported order in 0
+(the old rule: 35), so on the states the fixture covers the stand gap is gone; what is left in
+whole games sits in rounds the fixture leaves out (Princess prone at the start of her move, shut
+down, or round 1 moving second), not chased.
+
+The prediction was right on stand (within 3 points of Java in sign-free terms, 6.6 vs 9.8) and
+movement heat, wrong on the jump share (12.5 %, above the predicted 4–10 %: the random last key
+picks jumps tied with ground moves on hexes moved more often than expected) and on its reason
+(where Java's move is in the sim's tie the ported order reproduces Java's modes almost exactly,
+jumps included). The run overshoot was predicted; it is larger than expected (72.8 vs 61.2 %).
+
+What remains is path scoring, not the order: on the same states the residue (run excess, walk and
+jump deficit) is entirely in the 29–42 % of decisions whose Java move the sim scores below its
+best. That row ("Princess path scores outside the ties") now carries the movement gap, and with it
+a new consequence: with the order ported, the scripted RL side beats the sim's Princess more often
+than Java's in more cells than before (Trebuchet 48.2 vs 32.0 / 37.3 fresh, Jenner 31.3 vs 22.0,
+Locust 26.2 vs 13.3), because she runs where Java's walks.
+
+The one-leg case is settled by the stand-in (¾ stands vs Java's 16 / 18).
+
+## Next steps
+
+1. **Princess path scores outside the ties** (existing row, now first): term-by-term against
+   Java's logged components on the stored decisions (`tests/data/princess_tie_states.json.gz`
+   carries `[rl-princess-top]` / `[rl-princess-debug]`); the one-point rank gaps on moves further
+   from her start point at the herding anchor. Decides whether the scoreboard retrain should wait
+   for it: it is what now makes the sim's Princess easier to beat than Java's.
+2. **Java Princess's arbitrary tie-break makes real-Princess traces flaky** (proposed row):
+   `test_val_melee_elevation.py`'s two hill tests failed once in the full validation run and
+   passed alone; the real Princess's pick among equals is identity-hash random, so whether she ends
+   adjacent and punches varies run to run.

@@ -14,9 +14,10 @@ the two units never have line of sight to each other at a firing phase in
 and is measured, stored and judged once per strip: against the opposite strip of
 each, which is what the env draws it against.
 
-Princess's movement is deterministic and nothing is rolled before contact, so a
-no-contact game does not depend on the seed: the K stationary hexes are the
-sample, not K dice streams.
+Nothing is rolled before contact, but since 2026-11-25 Princess's choice among
+equally ranked moves is a seeded draw (``princess.tie_break_key``, keyed by the
+game's seed): a no-contact game depends on its seed (``1000 + i`` for the i-th
+stationary hex), so the sample is the K stationary hexes with one tie stream each.
 
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
 hex is cut out of the opponent's zone for that strip only when all three hold:
