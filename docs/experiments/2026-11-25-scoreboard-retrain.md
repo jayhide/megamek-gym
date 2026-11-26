@@ -1,9 +1,23 @@
 # Scoreboard retrain on the corrected sim: a new BASELINES column
 
-Date: 2026-11-25 · Status: prepared, not dispatched (queue file, configs and decision rule committed; follows the reduced [scoreboard pass](2026-11-25-scoreboard-pass.md) in the box's inbox)
-Git: prepared at megamek-gym `db2516f`; **retrain commit: `RETRAIN_COMMIT`** ← the dispatcher fills this one field
+Date: 2026-11-25 · Status: **running** (dispatched 2026-11-26 on the box at sim `1d3cb02`); was: prepared, not dispatched (queue file, configs and decision rule committed; follows the reduced [scoreboard pass](2026-11-25-scoreboard-pass.md) in the box's inbox)
+Git: prepared at megamek-gym `db2516f`; **retrain commit: `1d3cb02`** ← the dispatcher fills this one field
 with the master commit that contains the leg-rule removal (normally the same commit as the pass's
 `PASS_COMMIT`; `git diff RETRAIN_COMMIT..<deployed> -- megamek_gym/` must be empty).
+
+**Note at dispatch (2026-11-26).** Read against what happened since the entry was written; the
+design is unchanged. The sim deployed is current master (`1d3cb02`; validation 151 passed on it, unit suite 1506 passed at `e612fa1` (same code outside `tests/conftest.py`), 2026-11-26), which besides the
+leg-rule removal has: Princess on Java's tie-break, physical path terms, hexes moved and
+physical-attack choice; the opponent-melee reward term as plain P(hit) × damage; the passive start
+zones re-measured with more tie streams, cut lists unchanged (`c08a9ad`). Final whole-game reading
+before this retrain (addendum at the end of [princess tie-break](2026-11-25-princess-tie-break.md)):
+five Woodland mirror cells within 2.6 win points of Java; **Preta −5.9** (z −3.9), attributed to
+Princess's longer paths in the sim ([Preta cell split](2026-11-26-preta-cell-split.md); BACKLOG
+"Princess's candidate paths: one per Java node, not the RL move set"). **The Preta column of this
+retrain (five mirror cells, Grasslands E/W and Preta vs Hunchback) is flagged "Princess movement
+residual"** and will be re-read after that port. Pilot damage / consciousness is not in the sim
+(BACKLOG row "Pilot damage and consciousness are not in the sim"). The Jenner is released: the
+file is dispatched with the Jenner block. The configs load at the deployed commit (dry run).
 
 Step (4) of the BACKLOG row "Do first when work resumes", in the form the frozen-drop attribution
 leaves it: not "retrain the cells that moved" but the whole column, because every cell moved or

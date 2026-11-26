@@ -1,7 +1,7 @@
 # Eval-only scoreboard pass on the corrected sim
 
-Date: 2026-11-25 · Status: prepared, not dispatched; **reduced 2026-11-25** after the frozen-drop attribution (see "Revision"; 86 entries, ~31 lane-h); waits for the leg-rule removal to be merged and reviewed
-Git: prepared at megamek-gym `372ee0a`; **pass commit: `PASS_COMMIT`** ← the dispatcher fills this one field
+Date: 2026-11-25 · Status: **running** (dispatched 2026-11-26 on the box at sim `1d3cb02`); was: prepared, not dispatched; **reduced 2026-11-25** after the frozen-drop attribution (see "Revision"; 86 entries, ~31 lane-h); waits for the leg-rule removal to be merged and reviewed
+Git: prepared at megamek-gym `372ee0a`; **pass commit: `1d3cb02`** ← the dispatcher fills this one field
 with the master commit that contains the leg-rule removal (the sim the pass measures; `git diff
 PASS_COMMIT..<deployed> -- megamek_gym/` must be empty).
 
@@ -11,6 +11,22 @@ pass on the corrected sim", "Time-cost checkpoints and scripted floors on the co
 BASELINES cells on the corrected firing phase" and "Re-measure the Hunchback mirror on Desert Mountain
 2". Step (3) of the agreed order (BACKLOG, last row): one `git push box master` and this pass; step (4)
 retrains only the cells that moved.
+
+## Note at dispatch (2026-11-26)
+
+Read against what happened since the entry was written; the design is unchanged. The sim deployed
+is current master (`1d3cb02`; validation 151 passed on it, unit suite 1506 passed at `e612fa1` (same code outside `tests/conftest.py`), 2026-11-26), which besides the leg-rule removal has: Princess on Java's
+tie-break, physical path terms, hexes moved and physical-attack choice; the opponent-melee reward
+term as plain P(hit) × damage; the passive start zones re-measured with more tie streams, cut lists
+unchanged (`c08a9ad`). Final whole-game reading before the retrain (addendum at the end of
+[princess tie-break](2026-11-25-princess-tie-break.md)): five Woodland mirror cells within 2.6 win
+points of Java; **Preta −5.9**, attributed to Princess's longer paths in the sim
+([Preta cell split](2026-11-26-preta-cell-split.md); BACKLOG "Princess's candidate paths: one per
+Java node, not the RL move set") — the Preta groups of this pass (Preta vs Hunchback, Preta
+Woodland staleness and Downtown zone arms) are read with that **Princess movement residual** in
+mind. Pilot damage / consciousness is not in the sim (BACKLOG row "Pilot damage and consciousness
+are not in the sim"). Every checkpoint the queue names (and the predicted-reply predictor
+`cnn-preta-hb-auxc05__9503`) was checked present on the box at dispatch.
 
 ## Revision (2026-11-25, after the frozen-drop attribution)
 
