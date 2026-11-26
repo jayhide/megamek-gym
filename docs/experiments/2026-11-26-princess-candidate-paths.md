@@ -1,7 +1,7 @@
 # Princess's candidate paths: Java's own enumeration, not the RL move list
 
-Date: 2026-11-26 · Status: in-progress
-Git: megamek-gym `c16c798` (branch `princess-candidates`), megamek `be722c034f` + the `rl.debug.paths` dump
+Date: 2026-11-26 · Status: concluded 2026-11-26 — **ported and pinned on open boards; not the cause of the overshoot.** Her candidate set (enumeration + `validatePaths`) explains 5–10 % of the same-state hexes-moved gap and 40 % of the Jenner's run share; whole games move by a quarter of the Jenner run-share gap and a sixth of the Preta hexes gap. With identical candidates the rest is her score: the herding anchor closes the moved-enemy gap entirely, the unmoved-enemy estimate and `MoveToContact` (not ported) hold the rest.
+Git: megamek-gym branch `princess-candidates` `e8cbd8d` + test seed commit (base `c16c798`; **not merged**), megamek `f7057d5b41` (the `rl.debug.paths` dump)
 
 ## Question
 
@@ -99,10 +99,244 @@ is a finding for the director, not traded against exactness here.
 
 ## Runs
 
-(filled as they finish)
+All on the workstation, 2026-11-26. Scratch (session scratchpad `cand/`, not in `runs/`).
+
+- Pre-port collection: 240 Java games (40 per unit, Woodland mirrors, megamek `be722c034f` + the
+  dump), 2,412 real-Princess decisions with her full lists → `cand/pre.json.gz`; compared with the
+  sim at `c16c798` (`cand/analyze.py`).
+- Fixture collection (the dump with her MP used; the RL unit's round-start hex stored): 285 Java
+  games — Woodland 30 per unit × 6, BattleForce 2 15 × 2 (Trebuchet, Jenner), City (Downtown) 15 × 2
+  (Hunchback, UrbanMech), Desert Mountain 2 12 × 3 (Trebuchet, Jenner, Locust) — 2,870 decisions
+  (`cand/full.json.gz`, `cand/desert.json.gz`); 727 of them are the checked-in fixture
+  `tests/data/princess_path_states.json.gz` (8 / 6 / 3 / 3 games per unit by board).
+- Whole games: `outcome_parity.py run --backends sim --arms princess --sim-games 1000`, seeds 0–999,
+  six Woodland mirrors, from clean worktrees at `c16c798` (before) and `e8cbd8d` (after); Princess's
+  movement per unit-round from the same policy and seeds (`cand/modes.py`, 1,000 games per cell).
+- Dump check: two seeded dual-bot traces (Trebuchet walk + Princess fire control, Jenner run) byte-
+  identical with and without the dump code, switch off.
 
 ## Results
 
+### A. Before the port: the sim's list against hers, same state (2,412 decisions)
+
+Standing, `Engaged` decisions with equal walk / run MP. "Sim ranker on Java's ranked list" lets the
+sim's unchanged ranker choose among exactly the paths Java ranked (expected value of a uniform pick
+among its best keys).
+
+| unit (n) | paths: sim list / Java ranked | Java has, sim lacks / sim has, Java lacks (per decision) | Java's pick absent from the sim's list | hexes moved: Java / sim list / sim ranker on Java's list | **E** hexes | run share: Java / sim / on Java's list | **E** run |
+|---|---|---|---|---|---|---|---|
+| Hunchback (247) | 109 / 94 | 0.4 / 16.2 | 0.4 % | 2.35 / 2.99 / 2.96 | 0.05 | 61.1 / 85.9 / 84.7 | 0.05 |
+| Jenner (227) | 913 / 708 | 3.5 / 208 | 0.0 % | 4.68 / 5.22 / 5.17 | 0.10 | 69.2 / 79.8 / 75.6 | **0.40** |
+| Locust (395) | 713 / 498 | 3.2 / 218 | 0.8 % | 6.19 / 6.22 / 6.21 | (G 0.03) | 92.2 / 93.1 / 92.4 | (G 0.01) |
+| Preta (368) | 400 / 328 | 5.4 / 77.7 | 2.4 % | 4.26 / 4.76 / 4.73 | **0.06** | 96.7 / 97.4 / 97.9 | (G 0.01) |
+| Trebuchet (174) | 305 / 239 | 2.2 / 67.8 | 1.1 % | 3.67 / 4.17 / 4.13 | 0.07 | 91.4 / 93.9 / 95.3 | — |
+| UrbanMech (475) | 109 / 101 | 0.0 / 7.5 | 0.0 % | 1.62 / 1.92 / 1.89 | 0.09 | 17.5 / 16.5 / 16.0 | — |
+
+- Her pick is almost always in the sim's list (absent 0–2.4 %): the disagreement is "present but
+  outranked". Java's pick is in the sim's best-rank tie in 51–72 % of these decisions on the sim's
+  list and 53–73 % on her own (Locust 90 → 94 %).
+- The sim's list is the larger one by 7–218 paths (walk variants, the stand-still path, and what
+  validation removes); Java holds 0–5 paths per decision that the RL list lacks.
+- **Decision rule: branch 3 for the Preta's hexes moved (E 0.06 < 0.2), branch 2 for the Jenner's
+  run share (E 0.40).** The same-state hexes gap is the size of the whole-game one (Preta +0.50) and
+  the candidate set explains a twentieth of it. The Jenner's 0.40 is validation, not enumeration
+  (Java's enumerated list alone: E −0.04): damaged units stop running (section B).
+- She is not `Engaged` in a sizeable share of decisions: `MoveToContact` Hunchback 18 / 335, Jenner
+  15 / 280, Locust 69 / 499, Preta **77 / 469**, Trebuchet 28 / 258, UrbanMech 15 / 571.
+
+### B. What Java does (found while porting; each pinned)
+
+1. **Enumeration**: forward pass at run MP, backward at walk MP, the last path of each node's deque;
+   jumps; a prone unit's stay and turns lying down. Which of two comparator-equal candidates leaves
+   `java.util.PriorityQueue` first decides the last path: with first-in first-out the sets were equal
+   in 75–90 % of decisions, with Java's heap order in all.
+2. **`validatePaths`**: the weapon-range rule; fall tolerance 0.75 on a success probability that
+   (a) includes the roll for running with a damaged gyro / hip and the landing roll, so a unit with
+   one gyro hit ranks no run and no jump path, (b) is **cached by end hex, facing and prone /
+   jumping / other**, so a walk path gets the probability of an earlier-listed run path to the same
+   end and is dropped with it, (c) has no running roll for a unit that starts prone (`canFall`).
+   With no valid path she ranks them all (a legless jumper lands on 16.7 %).
+3. **Kept lists**: Java finds every unit's paths when the movement phase begins and finds hers again
+   after the RL move only if its new hex is one of her potential end hexes (facings 0–4 read). In
+   141 of 1,024 moved-enemy decisions of the first collection her list was the one found around the
+   hex the RL unit had left.
+4. **Not reproducible**: the path enumerator is a thread of its own. In 25 of 2,467 decisions her
+   list did not replay from her hex (found from an earlier state of hers), and in 3 it was found
+   again where rule 3 says kept. Left out of the pins by a stated test (replay), not ported.
+5. **The sim does not roll for running with a damaged gyro / hip at all** (neither the RL list's
+   success probability nor the move's execution). Princess's lists now carry the probability; the
+   rule itself is a BACKLOG row.
+
+### C. The pins (fixture: 727 decisions, megamek `f7057d5b41`)
+
+| | Woodland | Desert Mountain 2 | BattleForce 2 | City (Downtown) |
+|---|---|---|---|---|
+| decisions / compared | 385 / 376 | 219 / 208 | 43 / 39 | 80 / 80 |
+| candidate set = Java's legal list | **376 / 376** | **203 / 208** | 20 / 39 | 41 / 80 |
+| ranked set = Java's (her enumerator's list ranked) | **335 / 335** | **198 / 203** | 18 / 35 | 78 / 78 |
+| her pick first under the sim's keys, rankers agreeing on the tie | 172 / 172 | 91 / 91 | 9 / 9 | 12 / 12 |
+
+Not compared (24): 11 second movement turns of a round (her MP partly spent), 6 lists from an
+earlier state (item B4), 7 with a jump jet hit (`JUMP_JETS_HIT`: the sim's unit has no such
+damage). Exception set on the open boards: `SIM_ONLY_JUMPS`, five Desert Mountain decisions in which
+the sim holds jump paths Java does not and nothing else differs (the RL list's jump enumeration
+offers every facing of every hex in range; Java's `ShortestPathFinder` keeps one path per hex and
+facing and misses some where height closes the straight lines). Three decisions hold a Java path
+onto the RL unit's hex (kept list, facing 5): the sim leaves it out. On the full collections the
+Woodland count is 1,509 / 1,512 (the three: item B4's found-again cases) and Desert Mountain 360 /
+367 (the jump class).
+
+`tests/test_princess_tie_break.py` (the older fixture: no path lists, no behaviour type, no
+round-start hex) now ranks her candidates too: 500 cases with Java's move at the sim's best rank
+(483 on the RL list). **`KNOWN_ABOVE` (2) and `KNOWN_HEXES` (4) do not shrink there**: four of the
+six are decisions in which she moved first one to three hexes from the RL unit with her whole first
+five at one rank — the picture of `MoveToContact` — and two are moved-enemy decisions whose kept list
+that fixture cannot rebuild. On the fixture that stores both, the same check has no exception in 284
+decisions and every Java path's hexes moved is the sim's.
+
+The reply oracle (`sim/reply.py`) ranks the live game's lists: her hex **and facing** in 241 of 241
+and 237 of 237 compared rounds (Desert Mountain 2 / BattleForce 2, seeds 0–59; before: ~1.5 % hex
+misses, facing ≥ 90 %). BACKLOG "Reply predictor drops destinations reached only through the RL
+hex" is done by this.
+
+### D. Same state after the port: what is left is the score
+
+Decisions with identical ranked sets (Woodland, standing, `Engaged`; full collection). "+ anchor":
+the sim's score with a herding term to the single hex that best explains Java's per-path ranks in
+that decision (fitted per decision from her ranks — a reading of what the term would do, not a
+port). "Java's ranks": her ranks under the sim's remaining keys.
+
+| unit, enemy | n | anchor found (her own hex) | hexes: Java / sim / + anchor / Java's ranks | Java's pick in the sim's pick set: sim / + anchor |
+|---|---|---|---|---|
+| Hunchback moved | 80 | 84 % (90 %) | 2.39 / 2.67 / **2.39** / 2.39 | 75 → 99 % |
+| Jenner moved | 69 | 42 % (72 %) | 5.29 / 5.48 / **5.29** / 5.29 | 86 → 100 % |
+| Preta moved | 182 | 92 % (77 %) | 4.26 / 4.65 / **4.26** / 4.26 | 69 → 97 % |
+| Trebuchet moved | 83 | 88 % (79 %) | 3.83 / 4.20 / **3.83** / 3.83 | 76 → 100 % |
+| UrbanMech moved | 178 | 88 % (80 %) | 1.66 / 1.96 / **1.66** / 1.66 | 77 → 99 % |
+| Locust moved | 149 | 0 % | 6.64 / 6.64 / 6.64 / 6.64 | 100 % |
+| Hunchback unmoved | 77 | 78 % | 2.05 / 3.12 / 2.69 / 2.05 | 38 → 43 % |
+| Jenner unmoved | 68 | 35 % | 4.74 / 5.66 / 5.46 / 4.74 | 37 → 49 % |
+| Preta unmoved | 124 | 80 % | 4.56 / 5.06 / 4.59 / 4.56 | 59 → 75 % |
+| Trebuchet unmoved | 55 | 65 % | 3.27 / 4.22 / 3.96 / 3.27 | 45 → 49 % |
+| UrbanMech unmoved | 191 | 89 % | 1.44 / 1.84 / 1.31 / 1.44 | 61 → 69 % |
+
+- **Enemy moved: herding is the whole remaining hexes-moved gap** (five units, to the second
+  decimal) and nearly the whole choice gap. Java's herding distance breaks the sim's rank ties toward
+  hexes near her anchor; without it the sim's next key (most hexes moved) sends her further.
+  `2026-11-25-princess-path-scores.md` sized herding at 2.5 points of choice flips on the RL list
+  with other gaps open, and found the own-hex stand-in worse than none: the anchor is her own hex
+  in 72–90 % of the decisions that have one, not in all, and none early in a game.
+- **Enemy unmoved**: the anchor closes a part (Preta nearly all); the rest is the unmoved-enemy
+  estimate, as that entry found — and it is also what sends her to `MoveToContact` (67 of the first
+  collection's 77 Preta cases at a mean distance of 1.7 hexes with the RL unit yet to move: Java's
+  arc test gives every path zero damage, the sim saw damage in 47 of them). There Java's pick moves
+  3.37 hexes against the sim's 4.34 on the engaged list.
+- New, Preta only: the sim's damage estimate is higher than Java's by a constant (15.30 vs 11.94 at
+  short range, 6.30 vs 2.10 at long; her rank −2.1 on every path with line of sight). The earlier
+  term-by-term comparison had no Preta decisions.
+
+### E. Whole games (1,000 sim games per cell, scripted RL side vs Princess, Woodland)
+
+RL win share; Java = the pooled reference of the tie-break entry's final-reading addendum; z with
+both binomial SEs. `c16c798` reproduces that addendum's sim column (`2222747`) to the decimal.
+
+| cell | Java (n) | before `c16c798` W / D / L | gap (z) | after `e8cbd8d` W / D / L | gap (z) |
+|---|---|---|---|---|---|
+| Trebuchet | 38.3 (1,000) | 36.6 / 3.8 / 59.6 | −1.7 (−0.8) | 36.8 / 4.2 / 59.0 | −1.5 (−0.7) |
+| Hunchback | 34.6 (1,300) | 32.0 / 3.4 / 64.6 | −2.6 (−1.3) | 32.7 / 3.7 / 63.6 | −1.9 (−1.0) |
+| Preta | 19.0 (1,300) | 13.1 / 1.2 / 85.7 | −5.9 (−3.9) | 14.8 / 1.0 / 84.2 | **−4.2 (−2.7)** |
+| Jenner | 22.0 (1,000) | 20.1 / 1.1 / 78.8 | −1.9 (−1.0) | 21.1 / 1.0 / 77.9 | −0.9 (−0.5) |
+| Locust | 12.0 (1,000) | 10.7 / 1.8 / 87.5 | −1.3 (−0.9) | 11.7 / 2.0 / 86.3 | −0.3 (−0.2) |
+| UrbanMech | 28.1 (1,000) | 25.7 / 15.7 / 58.6 | −2.4 (−1.2) | 25.2 / 16.9 / 57.9 | −2.9 (−1.5) |
+
+Five cells move toward Java by 0.2–1.7 points, the UrbanMech 0.5 away; all six are within 5 points
+(the Preta for the first time since the melee port). The before / after differences are within one
+SE of a 1,000-game cell each (same seeds, not paired games): a direction, not a measured size.
+
+Princess's movement per unit-round (± SE clustered by game):
+
+| | Jenner: Java (400) | before | after | Preta: Java | before | after | Trebuchet before / after | Hunchback before / after |
+|---|---|---|---|---|---|---|---|---|
+| stand % | 9.8 | 3.7 | 4.3 | | 0.8 | 0.7 | 1.8 / 4.1 | 4.8 / 4.5 |
+| walk % | 13.5 | 3.8 | 7.5 | | 4.4 | 7.4 | 7.8 / 14.4 | 17.9 / 20.1 |
+| run % | **61.2** | 80.2 ± 0.9 | **75.7 ± 1.1** | | 94.8 | 91.9 | 90.5 / 81.6 | 77.3 / 75.4 |
+| jump % | 15.5 | 12.4 | 12.6 | | 0 | 0 | | |
+| MP used | 6.97 | 8.27 | 8.02 | | 8.47 | 8.37 | 7.00 / 6.56 | 4.56 / 4.55 |
+| hexes moved | 3.99 | 4.78 ± 0.06 | 4.67 ± 0.06 | **4.06** | 4.57 ± 0.03 | **4.49 ± 0.03** | 3.59 / 3.39 | 2.54 / 2.52 |
+
+(Java columns: the figures quoted in the tie-break addendum and `2026-11-26-preta-cell-split.md`;
+not re-collected. The Jenner "before" here is 1,000 games of the outcome-parity policy, 80.2 % run
+against that addendum's 78.5 % from the heat entry's 2,000-game runner.)
+
+**Decision rule, whole games:** the Jenner run-share gap closes by 4.5 of 19.0 points (24 %), the
+Preta hexes-moved gap by 0.08 of 0.51 (16 %). Neither reaches half; one is just inside the 20–50 %
+band, the other under it. Read as **rejected as the cause of the overshoot, with a small real
+part** — what the same-state measurement predicted (E 0.40 of the Jenner's run share on engaged
+decisions, 0.06 of the Preta's hexes). No cell ends beyond 5 points.
+
+### F. Step speed
+
+`tools/bench/bench_sim.py --num-games 300` (default config, env level, twice each, alternating):
+125.2 / 128.3 steps/s before, 125.2 / 125.8 after (−1 %, inside the run-to-run spread; "Princess
+select" 1.97 → 1.52 ms a step, the candidate search more). `Game.step` alone, seeded random RL
+moves, Woodland mirrors, CPU time, median of three alternating runs:
+
+| | Trebuchet | Hunchback | Preta | Jenner | Locust | UrbanMech |
+|---|---|---|---|---|---|---|
+| steps/s before → after | 183.1 → 170.1 | 405.5 → 388.9 | 139.3 → 127.2 | 72.3 → 69.3 | 57.0 → 49.6 | 598.6 → 586.8 |
+| change | −7 % | −4 % | −9 % | −4 % | **−13 %** | −2 % |
+
+The cost is the search in Java's queue order (a Python heap instead of `heapq`) and a second search
+in rounds the RL unit ends inside her reach; ranking fewer paths pays part of it back. Under the
+20 % bar of the rule; the Locust is the cell to watch. (A first measurement of this ran the wrong
+tree: scripts outside the worktree import the editable install. Redone with `PYTHONPATH`.)
+
+### Pins and seeds moved
+
+- `tests/test_reply.py`: `test_reply_hex_matches_live_princess` → `test_reply_matches_live_princess`
+  (facing now exact, not ≥ 90 %; a round in which Princess fell standing up is not compared);
+  `test_known_hex_miss` (Desert Mountain seed 25, BattleForce 2 seed 22: pinned misses of the old
+  approximation) → `test_former_hex_misses_are_gone` on the former miss seeds.
+- `tests/test_princess_tie_break.py`: ranks her candidates; `test_fixture_size` 483 → 500;
+  `test_keys_have_bite` pins 137 wrong first-in-order picks (its "stood still" half is gone: the
+  stand-still path is seldom a candidate); `TestOneLeg`: 15 paths, 8 tied, stood 148 of 200 (was 4
+  tied, 151); the two `KNOWN_*` sets unchanged, their comments say what is known.
+- `tests/test_outcome_parity.py::test_a_legged_unit_plays_on`: seeds 0–59 → 60–119 (an existence
+  check; in the changed games of seeds 0–59 every leg loss falls in a game's last round).
+- Nothing else moved in the unit, integration or validation suites.
+
 ## Conclusion
 
+Princess's candidate set was a real difference and is now Java's on open boards — every path, per
+decision, on 584 fixture decisions but five with extra jumps — and it was not what makes her run
+further in the sim. With the same paths in hand the sim's ranker still picks 0.4–0.6 hexes more
+than Java's. On decisions where she has seen the RL unit move, a herding term to Java's anchor
+removes that difference completely; where she has not, the unmoved-enemy estimate and the
+`MoveToContact` switch it triggers hold the rest. Whole games moved a little toward Java in five
+cells (Preta −5.9 → −4.2).
+
+Not done, and said so in `docs/sim-status.md`: `MoveToContact` (3–16 % of her decisions), boards
+with water, bridges or buildings (same code, lists not Java's everywhere), Java's jump
+representatives, her friendly heat map.
+
+## Not checked
+
+- BattleForce 2 / Downtown whole games, any trained checkpoint, the passive start zones, BASELINES.
+- 1 v N: a team-mate's move can also make Java find a unit's paths again; not modelled, not measured.
+- The Java movement columns were quoted, not re-collected on megamek `f7057d5b41`.
+- Whether the three found-again decisions and the 1 % stale lists matter in whole games (they
+  cannot be ported; their rate is the bound).
+- The anchor of section D is fitted to Java's ranks per decision; the heat map itself was not read.
+
 ## Next steps
+
+1. **Herding anchor (Java's friendly heat map)** — now the largest sized term: the whole
+   moved-enemy hexes gap. Port `HeatMap` / `getFriendlyHotSpot`; pin per path on the stored ranks
+   (the collected files hold every ranked path's rank; the fixture the first 20).
+2. **Unmoved-enemy estimate + `MoveToContact`** together: the estimate decides when she switches,
+   and the switch needs her long-range path list (`DestructionAwareDestinationPathfinder`,
+   `PathDecorator`, `getSimilarUnitPaths`).
+3. Preta damage estimate (constant offset, section D).
+4. Running with a damaged gyro / hip: the roll itself, both sides.
+5. Water / bridge / building boards: Java's collapse rule and bridge paths, the ultra-rough hex.
+6. Jump destinations as Java's `ShortestPathFinder` keeps them (RL list and Princess).
