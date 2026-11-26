@@ -1,16 +1,50 @@
 # Eval-only scoreboard pass on the corrected sim
 
-Date: 2026-11-25 · Status: prepared, not dispatched (box queue file and decision rule committed; waits for the leg-rule removal to be merged and reviewed)
+Date: 2026-11-25 · Status: prepared, not dispatched; **reduced 2026-11-25** after the frozen-drop attribution (see "Revision"; 86 entries, ~31 lane-h); waits for the leg-rule removal to be merged and reviewed
 Git: prepared at megamek-gym `372ee0a`; **pass commit: `PASS_COMMIT`** ← the dispatcher fills this one field
 with the master commit that contains the leg-rule removal (the sim the pass measures; `git diff
 PASS_COMMIT..<deployed> -- megamek_gym/` must be empty).
 
-Covers six BACKLOG rows in one queue: "Scoreboard on the sim as of `054ebdd`", "Preta cells: eval-only
+Covered six BACKLOG rows in one queue (the revision hands three of them, the BASELINES-cell rows, to the retrain): "Scoreboard on the sim as of `054ebdd`", "Preta cells: eval-only
 pass on the corrected sim", "Time-cost checkpoints and scripted floors on the corrected sim
 (eval-only)", "Frozen-policy evals of the BASELINES cells whose opponent zone changed", "Replay
 BASELINES cells on the corrected firing phase" and "Re-measure the Hunchback mirror on Desert Mountain
 2". Step (3) of the agreed order (BACKLOG, last row): one `git push box master` and this pass; step (4)
 retrains only the cells that moved.
+
+## Revision (2026-11-25, after the frozen-drop attribution)
+
+The [frozen-drop attribution](2026-11-25-frozen-drop-attribution.md) answered what the BASELINES
+group of this pass was for: frozen checkpoints lose 10–40 points between the box sim and master
+through three Java-pinned rules they were fitted around (observation order `f6983d3`, the hit-table
+fix in `8525c46`, fire control `054ebdd`), no sim error, and for the Locust and Hunchback Downtown
+cells the recorded level was partly the old rear-arc error. Almost every cell would come out
+"moved", and a "holds" cell would be a stale policy that happens to score the same. The director's
+decision: the column is retrained as a whole on the pass commit
+([scoreboard retrain](2026-11-25-scoreboard-retrain.md), `configs/queue_scoreboard_retrain.yaml`,
+queued right behind this file), and this pass keeps only what a retrain does not answer.
+
+| Group (table below) | Kept? | Why |
+|---|---|---|
+| Preta vs Hunchback: wave A reach, frozen reach / oracle reply / predicted reply | **kept** (18 entries) | The wave-B gate on frozen checkpoints and frozen oracle − frozen reach; a retrain of reach alone does not give the reply arms' side. |
+| BASELINES main cells | **Downtown cells only, both zone arms** (Locust, Jenner, Trebuchet, Hunchback reach); the 32 open-board entries removed | Open-board cells: answered by the attribution, replaced by the retrain. Downtown: the zone-change worth on the same checkpoints. |
+| BASELINES Grasslands E/W | removed | Retrained. |
+| Preta wave A mirror | **Downtown both zone arms kept, Woodland kept as staleness**; the other 7 entries removed | Retrained; Downtown = zone worth for the Preta. |
+| Downtown `cover_requires_los` (Trebuchet, Hunchback both zone arms) | **kept**; UrbanMech removed | Zone worth on the current-recipe checkpoints; the UrbanMech zone did not change. |
+| Hunchback Downtown time cost (8 checkpoints × 2 zone arms) | **kept** (32 entries) | Does the go-round *behaviour* survive the sim change and the zone change; no retrain of the time-cost arms is queued. |
+| UrbanMech finite ammo, UrbanMech pre-ammo Woodland | removed | Retrained in any case; the frozen numbers would size cells nobody reads. |
+| **New: staleness record** — own config, 2 × 1000: Trebuchet Woodland, Hunchback Woodland, Locust Grasslands (reach), Preta Woodland (`dhs`) | **added** (8 entries, ~2.7 lane-h) | Frozen-on-the-pass-commit level of the attribution's checkpoints at full eval size (it has 200 games at `9b3b5e3`, before the leg-rule removal): the retrain's pathology guard (retrained ≥ frozen on the same sim) and the leg-rule step on top of the attribution's table. Hunchback Downtown reach and `tc02`, the attribution's other two, are in the zone and time-cost groups. |
+
+New size: **86 entries, ~31 lane-hours (band 22–44), ~4 h wall on 8 lanes (band 3–6 h)**; the
+wall is set by the three oracle-reply entries (~2.6 h each, first in the file). Queue regenerated
+from a revision of the scratch generator (`<scratchpad>/sb/gen_pass_reduced.py`, same rates and
+box factor as the original); dry run read 2026-11-25: 86 commands, 30 with `--config`; every
+checkpoint exists in the synced `runs/` and was trained on the box. The time-cost scripted floors
+(workstation part) are unchanged.
+
+The original design below is kept as committed. Parts that no longer apply are marked
+*[removed in the revision]*; the decision rule's committed text is unchanged, with the branches
+that have nothing left to rule on marked.
 
 ## Question
 
@@ -51,6 +85,8 @@ worth on the Downtown cells, and does the wave-B gate (Preta vs Hunchback) still
   predicted-reply checkpoints' predictor (`cnn-preta-hb-auxc05__9503__20261110_182605`) as well.
 
 ### What is in it
+
+*(The original 136-entry design; see "Revision" for what is kept.)*
 
 | Group | Checkpoints | Entries | Est. lane-h |
 |---|---|---|---|
@@ -99,7 +135,7 @@ done
 
 ## Time estimate
 
-**56 lane-hours on the box (band 39–78), about 7 h wall on 8 lanes (band 5–10 h)**; the six reply /
+*[Original design; the reduced pass is ~31 lane-h, ~4 h wall, see "Revision".]* **56 lane-hours on the box (band 39–78), about 7 h wall on 8 lanes (band 5–10 h)**; the six reply /
 predicted-reply entries, the longest (~1.5–2.6 h each), are first in the file, so they do not form the
 tail. Plus 0.5–1 h on the workstation for the floors.
 
@@ -133,7 +169,7 @@ eval seed 1, the first 200 episodes of the recorded seed-1 stream; 50 for the re
 
 Predictions for the pass commit (these numbers are not results; the pass replaces them):
 
-1. **Most non-Preta cells move by more than 5 points, downward**: open-board Locust / Jenner /
+1. *[not measured: group removed in the revision; the attribution answers it]* **Most non-Preta cells move by more than 5 points, downward**: open-board Locust / Jenner /
    Trebuchet / Hunchback cells −8 to −20; at least 14 of the 20 main cells "moved" by the rule below.
    The frozen policies were trained on the old observation order and fire plan (each alone cost
    −4 to −14 on Woodland mirrors).
@@ -142,7 +178,7 @@ Predictions for the pass commit (these numbers are not results; the pass replace
    override may vanish because the fight itself changed. New zones lift the controls and the
    cover-off checkpoint most (+10 to +25 wins from fewer never-met draws, the zone row's prediction),
    the time-cost checkpoints little (≤ 3).
-3. **Preta wave A mirror cells hold or move little** (within ±6 on the flat boards): trained on
+3. *[not measured except Woodland (staleness) and Downtown (zones): group reduced in the revision]* **Preta wave A mirror cells hold or move little** (within ±6 on the flat boards): trained on
    `367da2a`, closer to the pass sim than any other checkpoint.
 4. **Wave-B gate still fires**: the wave A reach arm's three-seed draw share D ≥ 10 % (14 above);
    frozen oracle reply − frozen reach ≥ +5 wins.
@@ -161,6 +197,10 @@ written before the pass (for the Downtown cells that is the connected-deployment
 of the pass's records under the **current protocol**: the new-zone arm where the zone changed, the
 own-config arm everywhere else (they are the same zones there). Own-config minus R is the sim effect;
 new-zone minus own-config is the zone effect; both are reported per cell.
+
+*[Revision: the holds / moved branches below have nothing left to rule on; every BASELINES cell is
+retrained. The staleness group is reported (sim effect = own-config − R) for the record and used by
+the retrain's pathology guard, not ruled on here.]*
 
 - **holds**: |M − R| ≤ 5 win points and |draw share change| ≤ 5 → no retrain on account of the sim;
   the cell is re-labelled with `PASS_COMMIT` (frozen, re-measured).
@@ -193,6 +233,7 @@ new-zone minus own-config is the zone effect; both are reported per cell.
    sim at the deployed commit equals `PASS_COMMIT`'s).
 3. `poetry run python train_queue.py configs/queue_scoreboard_pass.yaml --parallel 8 --dry-run`
    (136 commands, nothing created). No regeneration needed: the checkpoints do not change.
+   *[Revision: 86 commands, 30 with `--config`.]*
 4. Deploy: `git push box master`, then `ssh box 'cd megamek-gym && docker compose restart queue'`
    (runbook §1.4).
 5. Drop the file: `scp configs/queue_scoreboard_pass.yaml box:megamek-gym/runs/queue_inbox/.30-scoreboard-pass.yaml`
@@ -202,7 +243,11 @@ new-zone minus own-config is the zone effect; both are reported per cell.
 7. On the workstation, the floors (section above) from a clean worktree at `PASS_COMMIT`.
 8. Monitor per the runbook; close out with the rule above. Before regenerating any BASELINES table,
    `survey_table.py` needs the commit filter (friction 1): today it would average the pass's records
-   with the old ones.
+   with the old ones. *[Revision: the reduced pass regenerates no BASELINES table (its close-out
+   reads the eval records directly), and the retrain's runs carry only one commit's records, so
+   neither close-out needs the filter.]*
+9. *[Revision]* Then dispatch the retrain behind it, same deployed commit, per its entry's
+   "Dispatch" (inbox name `40-scoreboard-retrain.yaml`).
 
 ## Runs
 
