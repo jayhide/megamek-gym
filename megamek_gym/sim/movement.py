@@ -227,28 +227,25 @@ def _will_building_collapse(move: dict, board: Board,
                             start_x: int = -1, start_y: int = -1) -> bool:
     """Check if a move would cause a building collapse.
 
-    Matches Java's willBuildingCollapse() (RLBotClient.java:1365-1397).
-    For jump moves: only the destination hex is checked.
-    For walk/run moves: every hex in the path is checked.
-    Uses tonnage + 10t safety margin (passed as effective_tonnage).
+    Java's rule, for the RL list (``RLBotClient.willBuildingCollapse``,
+    RLBotClient.java:1560-1592) and Princess's ``validatePaths`` alike
+    (``PathRanker.willBuildingCollapse``, PathRanker.java:531-573): a jump
+    checks its landing hex, any other path every step of ``getSteps()`` --
+    a forward step at the hex entered, a turn at the hex the unit stands on,
+    so a path that starts with a turn checks the start hex and the empty
+    stand-still path checks nothing -- and a step's building collapses when
+    tonnage + 10 plus the mass of every unit already in or on the building at
+    that hex (``BotClient.getMassOfAllInBuilding``, BotClient.java:753-768:
+    the mover itself when it starts there, an enemy standing in it) is above
+    its current CF.
 
-    Java iterates ``path.getSteps()`` which contains step DESTINATIONS
-    (hexes the unit moves TO), not the starting hex.  Turn steps at the
-    start hex DO include the starting position, but the stand-still move
-    (empty MovePath) has zero steps so the check is skipped entirely.
-
-    The sim's ``path`` tuple stores hexes entered via FORWARD steps —
-    equivalent to Java's step destinations.  For a stand-still move the
-    path is empty and ``dest == start``, so neither the path loop nor the
-    destination check should trigger.
-
-    When the entity starts at a weak building (tonnage > CF), Java's
-    behavior is:
-    - Stand-still: survives (no steps to check)
-    - Forward moves: turn steps at the start hex ARE steps, so the
-      building is caught.  Since the sim's path doesn't include turns,
-      we explicitly check the start hex for non-stand-still walk/run
-      moves via ``start_x/start_y``.
+    The sim's version (*effective_tonnage* = tonnage + 10): the path's
+    forward-step hexes and the destination, never the start hex (a stand-still
+    move is skipped; a move that turns in a weak building hex before leaving
+    it is not caught), and **no mass of units already in the building**. Both
+    differences matter only on boards with buildings (City (Downtown)) and
+    are a BACKLOG row ("collapse-mass rule"); the pathfinder does not enter
+    a weak building (unit tonnage > CF) during enumeration.
     """
     if move.get("is_jump", False):
         # Jump: only check destination
@@ -270,14 +267,9 @@ def _will_building_collapse(move: dict, board: Board,
         if not path and dx == start_x and dy == start_y:
             return False
         return True
-    # Do NOT check the starting hex.  Java's willBuildingCollapse()
-    # iterates path.getSteps() which only contains step DESTINATIONS:
-    # forward steps at the hex entered, and turn steps at the current
-    # position.  When a mech starts inside a building and walks straight
-    # out, the starting hex never appears as a step destination, so Java
-    # does not filter the path.  The pathfinder already blocks entering
-    # weak buildings during enumeration (unit_tonnage > bldg_cf check),
-    # so the start hex is safe to skip here.
+    # The starting hex is not checked (Java checks it for a path whose steps
+    # include a turn there: docstring). The pathfinder already blocks
+    # entering weak buildings during enumeration (unit_tonnage > bldg_cf).
     return False
 
 

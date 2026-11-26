@@ -17,8 +17,13 @@ import sys
 import time
 import tracemalloc
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
+
+# Measure the tree this script lives in: run from a worktree, the editable
+# install would otherwise import the main checkout's megamek_gym.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
 # ---------------------------------------------------------------------------

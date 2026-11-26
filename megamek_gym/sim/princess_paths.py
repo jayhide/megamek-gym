@@ -19,10 +19,21 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
 * ``validRange``: with the closest enemy inside her maximum weapon range at
   the start, every path that ends out of range; otherwise every path that
   ends further from it than she starts;
-* paths over a building that would collapse (the RL list's rule);
+* paths over a building that would collapse (Java: the RL list's rule too,
+  ``RLBotClient.willBuildingCollapse`` is a port of it; the sim's version,
+  ``movement._will_building_collapse``, has no mass of units already in the
+  building and does not check the start hex);
 * paths whose piloting rolls succeed with less than her fall tolerance,
   ``fallShameIndex / 20 + 0.5`` = **0.75** at the default index 5 (the RL
-  list: 0.3).
+  list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
+  every roll the path triggers; the sim's has no skid roll (running and
+  turning on pavement, ``Entity.checkSkid``, SharedUtility.java:312): the sim
+  has no skid rule at all (docs/sim-status.md), so on a paved road she keeps
+  run paths Java drops (BattleForce 2 in the fixture).
+
+If no path passes, Java re-ranks her long-range paths
+(``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:268-270);
+the sim ranks all candidates (``Game._opponent_moves``).
 
 The RL unit's legal moves (``movement.enumerate_moves``) are a different
 list (``RLBotClient.enumerateLegalMoves``: walk and run per end state and
@@ -199,6 +210,12 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[d
     # the probability of the first path with its key in the enumerator's order
     # (forward pass, backward pass in the path-cost map's order, prone paths,
     # jumps), in the validation and in the rank's fall term alike.
+    # Seeding order: Java fills the cache in validatePaths, for the paths that
+    # reach the check (PathRanker.java:208-251: after isMoveLegal, validRange
+    # and the collapse rule; the cache is cleared per rankPaths, :110); the
+    # sim seeds it from every candidate. The range rule reads the end hex,
+    # part of the key, so only the collapse rule can tell them apart (a path
+    # dropped there seeds the sim's cache, not Java's): boards with buildings.
     cached: dict = {}
     for m in moves:
         key = (m["dest_x"], m["dest_y"], m["facing"],
