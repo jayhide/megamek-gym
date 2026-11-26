@@ -129,25 +129,25 @@ def play(board, unit: str, opp_start, rl_start, max_rounds: int, seed: int) -> d
 
 
 def measure_hex(board, unit: str, hx, other: list, k: int, max_rounds: int,
-                reps: int = 1) -> list[dict]:
+                reps: int = 1, rep0: int = 0) -> list[dict]:
     """Princess from *hx* against a unit standing still on each of K hexes of
-    *other*, *reps* times each (one tie stream per repetition)."""
+    *other*, *reps* times each (one tie stream per repetition, r = rep0 ..)."""
     return [play(board, unit, hx, t, max_rounds, seed=1000 + i + 10000 * r)
-            for r in range(reps)
+            for r in range(rep0, rep0 + reps)
             for i, t in enumerate(spread(other, k)) if tuple(t) != tuple(hx)]
 
 
 def measure_cell(args) -> dict:
-    board_name, unit, k, max_rounds, megamek_dir, reps = args
+    board_name, unit, k, max_rounds, megamek_dir, reps, rep0 = args
     t0 = time.time()
     board, w, h = load_board(board_name, megamek_dir)
     strips: dict[str, dict] = {}
     for label, zone, other in zone_pairs(board, w, h, unit):
         strips[label] = {f"{hx[0]},{hx[1]}": {"hex": list(hx),
                                               "games": measure_hex(board, unit, hx, other, k,
-                                                                   max_rounds, reps)}
+                                                                   max_rounds, reps, rep0)}
                          for hx in zone}
-    return {"board": board_name, "unit": unit, "k": k, "max_rounds": max_rounds, "reps": reps,
+    return {"board": board_name, "unit": unit, "k": k, "max_rounds": max_rounds, "reps": reps, "rep0": rep0,
             "seconds": round(time.time() - t0, 1), "strips": strips}
 
 
@@ -159,7 +159,8 @@ def cmd_measure(args) -> int:
              if not args.units or any(u.lower().startswith(p.lower()) for p in args.units)]
     boards = [b for b in BOARDS
               if not args.boards or any(p.lower() in b.lower() for p in args.boards)]
-    cells = [(b, u, args.k, args.max_rounds, args.megamek_dir, args.reps) for b in boards for u in units]
+    cells = [(b, u, args.k, args.max_rounds, args.megamek_dir, args.reps, args.rep0)
+             for b in boards for u in units]
     todo = [c for c in cells if args.force or not _cell_path(out, c[0], c[1]).exists()]
     print(f"{len(todo)} cells to measure ({len(cells) - len(todo)} on disk)", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
@@ -239,6 +240,26 @@ def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -
     return table
 
 
+def cmd_merge(args) -> int:
+    """Add the games of the cells in *extra* (a later ``--rep0`` run) to the
+    same cells in *out*: the tie streams must follow on (rep0 = the base's reps)."""
+    out, extra = Path(args.out), Path(args.extra)
+    for path in sorted(extra.glob("*.json")):
+        add = json.loads(path.read_text())
+        base_path = out / path.name
+        base = json.loads(base_path.read_text())
+        assert (base["k"], base["max_rounds"]) == (add["k"], add["max_rounds"]), path.name
+        assert add.get("rep0", 0) == base.get("rep0", 0) + base.get("reps", 1), path.name
+        for strip, hexes in add["strips"].items():
+            for key, rec in hexes.items():
+                base["strips"][strip][key]["games"].extend(rec["games"])
+        base["reps"] = base.get("reps", 1) + add["reps"]
+        base["seconds"] = round(base["seconds"] + add["seconds"], 1)
+        base_path.write_text(json.dumps(base))
+        print(f"  {path.name}: reps -> {base['reps']}")
+    return 0
+
+
 def cmd_build(args) -> int:
     table = summarize(Path(args.out), args.threshold, args.margin)
     for board, units in table.items():
@@ -312,10 +333,16 @@ def main(argv=None) -> int:
     m.add_argument("-k", type=int, default=6, help="stationary hexes per start hex")
     m.add_argument("--max-rounds", type=int, default=40)
     m.add_argument("--reps", type=int, default=1, help="tie streams per stationary hex")
+    m.add_argument("--rep0", type=int, default=0,
+                   help="first tie stream (to extend a measurement; merge the cells with `merge`)")
     m.add_argument("--workers", type=int, default=max(1, min(6, (os.cpu_count() or 2) - 2)))
     m.add_argument("--megamek-dir", default="../megamek")
     m.add_argument("--force", action="store_true")
     m.set_defaults(fn=cmd_measure)
+    g = sub.add_parser("merge")
+    g.add_argument("out")
+    g.add_argument("extra")
+    g.set_defaults(fn=cmd_merge)
     b = sub.add_parser("build")
     b.add_argument("out")
     b.add_argument("--threshold", type=float, default=THRESHOLD)
