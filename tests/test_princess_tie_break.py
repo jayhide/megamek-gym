@@ -24,6 +24,7 @@ from megamek_gym.sim import princess
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move, tie_break_key
+from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 
 FIXTURE = Path(__file__).parent / "data" / "princess_tie_states.json.gz"
 
@@ -184,7 +185,12 @@ def sim_ranking(dec: dict, board: str):
         rl.mp_used = dec["rl"]["mp_used"]
         rl.moved_hexes = dec["rl"]["delta_distance"]
         rl.movement_type = _JAVA_MOVED_TO_PYTHON.get(dec["rl"]["moved"], "none")
-    moves = enumerate_moves(opp, game.board, [rl])
+    # her own candidate paths (princess_paths), as the game ranks them. The
+    # fixture does not hold the hex the RL unit left, so in a round it moved
+    # first her paths are found around its new hex (Java may have kept the
+    # ones found around the old: test_princess_candidates.py has that state).
+    cands = candidate_paths(opp, game.board, [rl])
+    moves = validate_paths(cands, opp, game.board, (rl.x, rl.y)) or cands
     reach = set()
     if not dec["rl_moves_first"]:
         reach = {(m["dest_x"], m["dest_y"]) for m in enumerate_moves(rl, game.board, [opp])}
@@ -255,23 +261,31 @@ class TestJavaTieBreak:
     # edge oscillations "moved more" than Java's choice. They are gone.
     # Re-collected 2026-11-25 (megamek 2ffef85dbd, the RL unit's movement
     # stored): the old fixture's one exception (Jenner 73 / 9) is not in the
-    # new games. Both cases below: Java's choice moved fewer hexes than sim
-    # moves tied with it in both rankers, and the sim's longer paths turn
-    # about / re-enter hexes (16 / 3: (2,6)-(2,7)-(2,6)-(2,5)); Java's
-    # Princess ranks one path per pathfinder node (PathEnumerator ->
-    # getLongestComputedPaths), so these are probably paths she never holds.
-    # UNVERIFIED (needs a per-path dump of the state; the games are not
-    # reproducible): BACKLOG "Princess's candidate paths: one per Java node".
+    # new games. Both cases below: Java's choice (a jump of 1 and 3 hexes)
+    # moved fewer hexes than sim moves tied with it in both rankers.
+    # Since 2026-11-26 the sim ranks Princess's own candidate paths
+    # (princess_paths; this test too) and both cases are still here: she had
+    # yet to see the RL unit move, stood one and three hexes from it, and
+    # ranked her whole first five at -11.25 / -18.25 -- the picture of a
+    # ``MoveToContact`` decision, in which Java re-ranks her long-range paths
+    # (not ported). This fixture stores neither her behaviour type nor her
+    # path list, so that stays a reading; the fixture that does
+    # (test_princess_candidates.py: 284 decisions in which the rankers agree
+    # on the tie and her list is the enumerator's) has no such case.
     KNOWN_ABOVE = {
-        ("Jenner JR7-D", 16, 3): "unverified: Princess's candidate set",
-        ("Jenner JR7-D", 38, 8): "unverified: Princess's candidate set",
+        ("Jenner JR7-D", 16, 3): "probably a MoveToContact decision (not ported)",
+        ("Jenner JR7-D", 38, 8): "probably a MoveToContact decision (not ported)",
     }
 
     # Java's move is a sim move (end, facing, mode, MP) but with fewer hexes
-    # moved than every such sim move: Java's Princess moved along a path the
-    # RL move list does not hold (the sim's list equals the RL bridge's,
-    # decision_state.py), e.g. Jenner 66 / 14: Java 3 hexes, the sim's only
-    # 9-MP path to (6,2,4) re-enters (6,2) for 4. Same BACKLOG row.
+    # moved than every such sim move, e.g. Jenner 66 / 14: Java 3 hexes, the
+    # sim's only 9-MP path to (6,2,4) re-enters (6,2) for 4. Unchanged by the
+    # candidate port, and not checkable here: in 64 / 3 and 66 / 14 she moved
+    # first with the RL unit adjacent (the MoveToContact picture again), in
+    # 26 / 5 and 34 / 9 the RL unit had moved, and her paths may be the ones
+    # Java found around the hex it left, which this fixture does not store.
+    # With both stored (test_princess_candidates.py) every Java path's hexes
+    # moved is the sim's, on 584 decisions of two boards.
     KNOWN_HEXES = {
         ("Jenner JR7-D", 26, 5), ("Jenner JR7-D", 64, 3), ("Jenner JR7-D", 66, 14),
         ("Hunchback HBK-4G", 34, 9),
@@ -280,7 +294,7 @@ class TestJavaTieBreak:
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}
         assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}
-        assert len(java_cases) == 483
+        assert len(java_cases) == 500       # 483 on the RL move list (before 2026-11-26)
 
     def test_keys_do_not_put_a_jointly_tied_move_above_java(self, java_cases):
         above = set()
@@ -298,7 +312,7 @@ class TestJavaTieBreak:
         backward paths with a forward fallback step at the board edge (sim 2,
         Java 1). On the re-collected fixture four of Java's moves have fewer
         hexes than every sim move with their end, mode and MP (``KNOWN_HEXES``:
-        paths outside the RL move list); any other miss fails."""
+        paths of another list of hers); any other miss fails."""
         meta, decs = load_fixture()
         same = 0
         missing = set()
@@ -340,39 +354,41 @@ class TestJavaTieBreak:
 
     def test_keys_have_bite(self, java_cases):
         """Negative control: the first tied move in enumeration order (the sim's
-        rule before the port) is not Java's in many of these decisions, and
-        in some of them it is the stand-still move while Java moved."""
-        wrong = stood = 0
+        rule before the tie-break port) is not Java's in many of these
+        decisions. (On the RL move list it was the stand-still move in some of
+        them; her own candidates seldom hold that path.)"""
+        wrong = 0
         for d, moves, keys, ji, comp, _, _ in java_cases:
             best = keys[ji][0]
             first = next(i for i, k in enumerate(keys) if k[0] == best)
-            if keys[first][1:] < keys[ji][1:]:
-                wrong += 1
-                stood += moves[first]["mp_used"] == 0 and d["java"]["mp_used"] > 0
-        assert wrong >= 100 and stood >= 10
+            wrong += keys[first][1:] < keys[ji][1:]
+        assert wrong == 137
 
 
 class TestOneLeg:
     def test_prone_on_one_leg_stands_in_most_decisions(self):
-        """Prone on one leg every option is in the hex: stay down, or stand at a
-        facing. Staying and standing at a facing within her tolerance tie on
-        rank, hexes moved (0) and expected damage, so the last key decides:
+        """Prone on one leg every option is in the hex: stay down, turn lying
+        down, or stand at a facing. Her candidates (princess_paths): the six
+        stands twice (the forward and the backward pass each end on them), the
+        stay and the turns one hexside either way. Staying, the turn that keeps
+        her within the facing tolerance and standing at a facing within it tie
+        on rank, hexes moved (0) and expected damage, so the last key decides:
         Java's Princess stood in 16 of 18 such decisions read
         (docs/experiments/2026-11-25-leg-rule-removal.md); the stand-in picks
-        uniformly among the tied moves (stay + three stands here)."""
+        uniformly among the tied paths (six stands, two that stay down)."""
         from tests.test_leg_loss import _game, _lose
         from megamek_gym.sim.unit import Location
         g = _game()
-        opp = g.opp_unit
+        opp, rl = g.opp_unit, g.rl_unit
         opp.prone = True
         _lose(opp, Location.RL)
-        moves = enumerate_moves(opp, g.board, [g.rl_unit])
-        args = (moves, opp.to_obs_dict(), g.rl_unit.to_obs_dict(), g.board, g.board_hexes,
+        moves = g._opponent_moves(opp)
+        assert len(moves) == 15 and sum(bool(m.get("prone")) for m in moves) == 3
+        args = (moves, opp.to_obs_dict(), rl.to_obs_dict(), g.board, g.board_hexes,
                 g.los_table, True, None, set())
         keys = princess._order_keys(*args)
         tied = [i for i, k in enumerate(keys) if k == max(keys)]
-        assert len(tied) == 4 and sum(moves[i]["mp_used"] == 0 for i in tied) == 1
-        assert select_move(*args) == 0          # without a context: stay (the old rule)
-        stood = sum(moves[select_move(*args, tie_break=TieBreak(s, 3, 0))]["mp_used"] > 0
+        assert len(tied) == 8 and sum(bool(moves[i].get("prone")) for i in tied) == 2
+        stood = sum(not moves[select_move(*args, tie_break=TieBreak(s, 3, 0))].get("prone")
                     for s in range(200))
-        assert stood == 151                     # of 200 decision contexts (3 / 4 expected)
+        assert stood == 148                     # of 200 decision contexts (3 / 4 expected)

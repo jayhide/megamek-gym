@@ -21,10 +21,12 @@ enemy's *current* hex) only approximate on RL-moves-first rounds.
 
 Approximations (documented, measured in ``tests/test_reply.py``):
 
-* Princess's legal moves are enumerated once with no blocked hex and then
-  filtered per destination (moves ending on, or passing through, the RL
-  destination are dropped) instead of re-running the pathfinder with that
-  hex blocked.  Enumeration is ~1 ms and dominates otherwise.
+* None left in her candidate paths: they are the live game's
+  (``princess_paths.RoundPaths``: Java's own enumeration around the RL
+  unit's current hex, found again around the destination when that is one
+  of her potential end hexes, validated per destination: her range rule
+  reads the RL unit's hex). One pathfinder run per destination inside her
+  reach, none for the others.
 * The RL unit's facing at the destination is taken to be the facing toward
   the enemy's current hex (Princess's damage estimate reads the enemy
   facing); the agent chooses its real facing afterwards.
@@ -51,6 +53,7 @@ from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat,
                                     weapon_damage_at_range)
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import _hex_direction, select_move
+from megamek_gym.sim.princess_paths import RoundPaths, max_weapon_range, validate_paths
 
 REPLY_CHANNELS = 4  # dist / LOS / expected damage to RL / expected damage to enemy
 DAMAGE_SCALE = 20.0
@@ -169,23 +172,29 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
 
     opp_moves: list[dict] = []
     opp_obs = rl_obs = None
+    max_range = 0
     if predict:
-        opp_moves = enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint)
+        round_paths = RoundPaths(opp, board, (rl.x, rl.y))
+        opp_moves = round_paths.base
         if not opp_moves:
             predict = False
         else:
             opp_obs = opp.to_obs_dict()
             rl_obs = rl.to_obs_dict()
-    by_hex = cheapest_moves_by_hex(opp_moves) if (ghost and predict) else {}
+            max_range = max_weapon_range(opp)
+    # the ghost variant guesses her movement state from her legal moves, as
+    # the predicted-reply block does (pred_reply.enemy_legal_moves)
+    by_hex = cheapest_moves_by_hex(
+        enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint)
+    ) if (ghost and predict) else {}
 
     out: dict[tuple[int, int], Reply] = {}
     for (hx, hy), move in reps.items():
         facing = move["facing"]
         if predict:
-            cands = [m for m in opp_moves
-                     if (m["dest_x"], m["dest_y"]) != (hx, hy) and (hx, hy) not in m.get("path", ())]
-            if not cands:
-                cands = opp_moves
+            # as Game._opponent_moves: the validated paths, else all of them
+            free = round_paths.after_enemy_move((hx, hy))
+            cands = validate_paths(free, opp, board, (hx, hy), max_range) or free or opp_moves
             # the RL unit as Princess sees it after this move (her path score
             # reads its movement type and prone state: princess_physical)
             mg = _ghost(rl, hx, hy, facing, move)

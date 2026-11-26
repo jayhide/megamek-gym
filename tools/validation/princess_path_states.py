@@ -1,0 +1,398 @@
+"""Real-Princess move decisions with her candidate paths, from Java games.
+
+Plays Java games (scripted RL policy of ``outcome_parity.py`` against the real
+Princess, forced withdrawal off) with the bridge's ``rl.debug.paths`` dump on
+(megamek ``RLDebug``, off by default; this tool sets ``MEGAMEK_RL_DEBUG`` for
+the JVMs it starts): per move decision ``Princess.rlPathsDump`` logs
+
+* ``[rl-paths-state]``  round, her hex / facing / prone, walk / run / jump MP,
+  behaviour type, maximum weapon range, fall tolerance, the enemies as she sees
+  them (hex, facing, done, prone, movement type, MP used, hexes moved,
+  immobile), the path she takes;
+* ``[rl-paths-in]``     the list handed to the path ranker (the path
+  enumerator's unit paths while she is engaged);
+* ``[rl-paths-ranked]`` the ranked set in its order (the paths that passed
+  ``PathRanker.validatePaths``), with rank and expected damage.
+
+A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
+finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
+J start jump).
+
+Each decision is stored with the units of the RL client's observation of the
+same round (her unit put back on the hex / facing / prone state of the dump
+when she moved first, the RL unit on the hex she saw it on), so the sim can
+enumerate her candidates for the same state. Output: the fixture of
+``tests/test_princess_candidates.py``.
+
+usage:
+  python tools/validation/princess_path_states.py --megamek-dir D \\
+      --units "Jenner JR7-D" "Preta C-PRT-O Invictus" --games 10 \\
+      --out tests/data/princess_path_states.json.gz [--port 52000 --lanes 6 --append]
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import os
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools" / "validation"))
+
+import outcome_parity as op  # noqa: E402
+
+_STATE = re.compile(
+    r"\[rl-paths-state\] round=(\d+) id=(\d+) me=\((-?\d+),(-?\d+)\) f=(\d+) prone=(\w+) wmp=(-?\d+) "
+    r"rmp=(-?\d+) jmp=(-?\d+) anyjmp=(-?\d+) heat=(-?\d+) mpused=(-?\d+) behavior=(\w+) maxRange=(-?\d+) "
+    r"fallTol=(\S+) nIn=(\d+) nRanked=(\d+) enemies=(\S*) best=(\S+)")
+PATH_FIELDS = ("x", "y", "facing", "mp", "hexes", "type", "jump", "prone", "legal", "steps")
+
+
+def parse_path(rec: str, ranked: bool = False) -> list:
+    """One path record as a list (``PATH_FIELDS``; + rank, expected damage)."""
+    p = rec.split(",")
+    out = [int(p[0]), int(p[1]), int(p[2]), int(p[3]), int(p[4]), p[5], int(p[6]), int(p[7]),
+           int(p[8]), p[9]]
+    if ranked:
+        out += [float(p[10]), float(p[11])]
+    return out
+
+
+def parse_log(log_path: Path) -> list[dict]:
+    """Princess's move decisions in a Java log, in order."""
+    out, cur = [], None
+    for line in open(log_path, errors="replace"):
+        m = _STATE.search(line)
+        if m:
+            g = m.groups()
+            enemies = []
+            for e in filter(None, g[17].split(";")):
+                f = e.split(",")
+                enemies.append({"id": int(f[0]), "x": int(f[1]), "y": int(f[2]), "facing": int(f[3]),
+                                "done": bool(int(f[4])), "prone": bool(int(f[5])), "moved": f[6],
+                                "mp_used": int(f[7]), "delta_distance": int(f[8]),
+                                "immobile": bool(int(f[9]))})
+            cur = {"round": int(g[0]), "id": int(g[1]), "x": int(g[2]), "y": int(g[3]),
+                   "facing": int(g[4]), "prone": g[5] == "true", "wmp": int(g[6]), "rmp": int(g[7]),
+                   "jmp": int(g[8]), "anyjmp": int(g[9]), "heat": int(g[10]), "mp_used": int(g[11]),
+                   "behavior": g[12], "max_range": int(g[13]), "fall_tol": float(g[14]),
+                   "enemies": enemies, "best": parse_path(g[18]), "paths_in": None, "ranked": None}
+            out.append(cur)
+            continue
+        if cur is None:
+            continue
+        i = line.find("[rl-paths-in] ")
+        if i >= 0:
+            cur["paths_in"] = [parse_path(r) for r in line[i + 14:].strip().split(";") if r]
+            continue
+        i = line.find("[rl-paths-ranked] ")
+        if i >= 0:
+            cur["ranked"] = [parse_path(r, True) for r in line[i + 18:].strip().split(";") if r]
+    return [d for d in out if d["paths_in"] is not None and d["ranked"] is not None]
+
+
+def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.DEFAULT_BOARD):
+    from tests.sim_validation.collector import collect_game_trace
+    st = op.PolicyState(seed * 2 + 1, None, op.EPSILON)
+
+    def action_fn(obs, moves):
+        units = obs.get("units", [])
+        act = obs.get("active_entity_id", -1)
+        me = next((u for u in units if u["id"] == act), None)
+        en = next((u for u in units if u["id"] != act), None)
+        if me is None or not moves:
+            return 0
+        return op.policy_move(me, en, moves, st)
+
+    return collect_game_trace(megamek_dir, port=port, max_rounds=op.DEFAULT_MAX_ROUNDS,
+                              action_fn=action_fn, rl_unit=unit, opponent_unit=unit,
+                              board=board,
+                              rl_fixed_coords=tuple(op.DEFAULT_RL_START),
+                              opponent_fixed_coords=tuple(op.DEFAULT_OPP_START),
+                              firing_strategy="princess", forced_withdrawal=False)
+
+
+def _slim(u: dict) -> dict:
+    return {k: v for k, v in u.items() if k != "legal_moves"}
+
+
+def attach_states(trace, decisions: list[dict]) -> tuple[list[dict], int]:
+    """Decisions joined with the units of the RL client's observation of the
+    same round; returns (rows, decisions without such an observation)."""
+    rl_owner = trace.rl_owner_id
+    by_round: dict[int, dict] = {}
+    for s in trace.steps:
+        o = s.raw_obs
+        if o.get("units") and o.get("round") is not None and not o.get("terminated"):
+            by_round.setdefault(o["round"], o)
+    rows, missed = [], 0
+    seen_round: dict[int, int] = {}
+    for d in decisions:
+        k = seen_round.get(d["round"], 0)
+        seen_round[d["round"]] = k + 1
+        o = by_round.get(d["round"])
+        if o is None:
+            missed += 1
+            continue
+        rl_u = next((u for u in o["units"] if u["owner"] == rl_owner), None)
+        opp_u = next((u for u in o["units"] if u["id"] == d["id"]), None)
+        en = next((e for e in d["enemies"] if rl_u and e["id"] == rl_u["id"]), None)
+        if rl_u is None or opp_u is None or en is None:
+            missed += 1
+            continue
+        opp_d = dict(_slim(opp_u), x=d["x"], y=d["y"], facing=d["facing"], prone=d["prone"],
+                     heat=d["heat"], mp_used=d["mp_used"])
+        rl_d = dict(_slim(rl_u), x=en["x"], y=en["y"], facing=en["facing"], prone=en["prone"],
+                    mp_used=en["mp_used"], delta_distance=en["delta_distance"], moved=en["moved"])
+        rows.append({"round": d["round"], "k": k, "rl_moved": en["done"],
+                     "rl_immobile": en["immobile"],
+                     # the RL unit's hex when the round began (the observation is
+                     # its own movement turn's: before its move)
+                     "rl_was": [rl_u["x"], rl_u["y"]],
+                     "java": {f: d[f] for f in ("wmp", "rmp", "jmp", "anyjmp", "behavior",
+                                                "max_range", "fall_tol", "best")},
+                     "opp": opp_d, "rl": rl_d, "paths_in": d["paths_in"], "ranked": d["ranked"]})
+    return rows, missed
+
+
+def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
+    out = []
+    for s in seeds:
+        for attempt in range(3):
+            port = args.port + i * 10 + attempt
+            try:
+                tr = _collect(args.megamek_dir, unit, s, port, args.board)
+            except Exception as e:  # noqa: BLE001 - a JVM hiccup: retry on the next port
+                print(f"{unit} seed {s} port {port}: {type(e).__name__}: {e}", flush=True)
+                continue
+            log = Path(args.megamek_dir) / f"rl_java_{port}.log"
+            rows, missed = attach_states(tr, parse_log(log))
+            for r in rows:
+                r.update(seed=s, unit=unit, board=args.board)
+            print(f"{unit} seed {s}: {len(rows)} decisions ({missed} without an observation)",
+                  flush=True)
+            out.extend(rows)
+            break
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The checked-in fixture: compact records
+# ---------------------------------------------------------------------------
+
+MOVE_TYPES = ("MOVE_NONE", "MOVE_WALK", "MOVE_RUN", "MOVE_JUMP")
+TOP_RANKED = 20
+
+
+def pack_path(p: list) -> int:
+    """A path record's identity as one integer: x, y (5 bits each), facing (3),
+    MP (5), hexes moved (5), movement type (3: index in ``MOVE_TYPES``, 7 for
+    any other), jumping, final prone, legal (1 each)."""
+    t = MOVE_TYPES.index(p[5]) if p[5] in MOVE_TYPES else 7
+    return (p[0] | p[1] << 5 | p[2] << 10 | p[3] << 13 | p[4] << 18 | t << 23
+            | p[6] << 26 | p[7] << 27 | p[8] << 28)
+
+
+def unpack_path(v: int) -> dict:
+    t = v >> 23 & 7
+    return {"x": v & 31, "y": v >> 5 & 31, "facing": v >> 10 & 7, "mp": v >> 13 & 31,
+            "hexes": v >> 18 & 31, "type": MOVE_TYPES[t] if t < len(MOVE_TYPES) else "OTHER",
+            "jump": bool(v >> 26 & 1), "prone": bool(v >> 27 & 1), "legal": bool(v >> 28 & 1)}
+
+
+def replays(p: list, x: int, y: int, facing: int, board) -> bool:
+    """Do the path's steps, walked from (x, y, facing), end where the record
+    says? False: the list was computed from another state of the unit."""
+    steps = p[9]
+    i = 0
+    while i < len(steps):
+        c = steps[i]
+        if c == "<":
+            i = steps.index(">", i) + 1
+            continue
+        i += 1
+        if c == "L":
+            facing = (facing + 5) % 6
+        elif c == "R":
+            facing = (facing + 1) % 6
+        elif c in "FB":
+            x, y = board.neighbor_table[x][y][facing if c == "F" else (facing + 3) % 6]
+            if x < 0:
+                return False
+    return (x, y, facing) == (p[0], p[1], p[2])
+
+
+def sim_path_key(move: dict, unit, unit_obs: dict) -> int:
+    """``pack_path`` of a sim move of ``princess_paths.candidate_paths`` for
+    *unit* (legal by construction), comparable with Java's packed records."""
+    from megamek_gym.sim.princess_physical import path_movement_type
+    t = ("none", "walk", "run", "jump").index(path_movement_type(move, unit.walk_mp, unit_obs))
+    return (move["dest_x"] | move["dest_y"] << 5 | move["facing"] << 10 | move["mp_used"] << 13
+            | move["hexes_moved"] << 18 | t << 23 | bool(move.get("is_jump")) << 26
+            | bool(move.get("prone")) << 27 | 1 << 28)
+
+
+def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | None,
+            board_games: dict[str, int] | None = None) -> list[dict]:
+    """Fixture records: per decision the units, Java's path list as packed
+    integers (``pack_path``; sorted and delta-coded: the list's order is kept
+    only in the collected file), which of them she ranked (``valid``: indices
+    into the sorted list, delta-coded), ranked paths that are not in the list
+    (``other``: the ranker fell back to another list), the first
+    ``TOP_RANKED`` ranked paths with rank and expected damage, and ``stale``:
+    a path of the list does not replay from her state (the list is from an
+    earlier state: Java's path enumerator had not caught up). Read back with
+    ``load_fixture``."""
+    from megamek_gym.config import MegaMekConfig
+    from megamek_gym.sim.env import MegaMekSimEnv
+    boards: dict[str, object] = {}
+    out = []
+    for r in rows:
+        b = r.get("board", op.DEFAULT_BOARD)
+        cap = next((n for k, n in (board_games or {}).items() if k in b), games_per_cell)
+        if cap is not None and r["seed"] >= cap:
+            continue
+        if b not in boards:
+            kw = {"megamek_dir": megamek_dir} if megamek_dir else {}
+            boards[b] = MegaMekSimEnv._load_board(MegaMekConfig(board=b, backend="sim", **kw))
+        o = r["opp"]
+        stale = not all(replays(p, o["x"], o["y"], o["facing"], boards[b])
+                        for p in r["paths_in"] + r["ranked"])
+        packed = [pack_path(p) for p in r["paths_in"]]
+        # ranked paths as indices into the list (same record and steps); a
+        # ranked path that is not in it: the ranker fell back to another list
+        pool: dict[tuple, list[int]] = {}
+        for i, p in enumerate(r["paths_in"]):
+            pool.setdefault(tuple(p), []).append(i)
+        valid, other = [], []
+        for p in r["ranked"]:
+            idx = pool.get(tuple(p[:10]))
+            if idx:
+                valid.append(idx.pop(0))
+            else:
+                other.append(pack_path(p))
+        order = sorted(range(len(packed)), key=lambda i: packed[i])
+        pos = {old: new for new, old in enumerate(order)}
+        packed = _delta([packed[i] for i in order])
+        valid = _delta(sorted(pos[i] for i in valid))
+        rec = {k: r[k] for k in ("unit", "seed", "round", "k", "rl_moved", "rl_immobile", "rl_was")}
+        for side in ("opp", "rl"):
+            u = dict(r[side])
+            if "crit_state" in u:       # the slot tables are not read by reconstruct_unit
+                u["crit_state"] = {k: v for k, v in u["crit_state"].items() if k != "crit_slots"}
+            rec[side] = u
+        rec["board"] = b
+        rec["java"] = dict(r["java"], best=pack_path(r["java"]["best"]))
+        rec.update(stale=stale, paths=packed, valid=valid, other=other,
+                   top=[[pack_path(p), p[10], p[11]] for p in r["ranked"][:TOP_RANKED]])
+        out.append(rec)
+    return out
+
+
+def _delta(xs: list[int]) -> list[int]:
+    out, prev = [], 0
+    for x in xs:
+        out.append(x - prev)
+        prev = x
+    return out
+
+
+def _undelta(xs: list[int]) -> list[int]:
+    out, cur = [], 0
+    for x in xs:
+        cur += x
+        out.append(cur)
+    return out
+
+
+def load_fixture(path: Path) -> tuple[dict, list[dict]]:
+    """``(meta, decisions)`` of a compact fixture, each decision with
+    ``paths`` (packed path integers, sorted) and ``valid`` (indices into it)
+    decoded."""
+    data = json.loads(gzip.decompress(Path(path).read_bytes()))
+    for d in data["decisions"]:
+        d["paths"] = _undelta(d["paths"])
+        d["valid"] = _undelta(d["valid"])
+    return data["meta"], data["decisions"]
+
+
+def enable_dump() -> None:
+    """Turn on the bridge's ``rl.debug.paths`` dump for the JVMs this tool starts."""
+    names = [n for n in os.environ.get("MEGAMEK_RL_DEBUG", "").split(",") if n]
+    if "paths" not in names:
+        os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + ["paths"])
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--megamek-dir")
+    ap.add_argument("--compact", metavar="RAW", nargs="+",
+                    help="build the compact fixture --out from collected files (no games)")
+    ap.add_argument("--games-per-cell", type=int, default=None,
+                    help="with --compact: keep seeds below this number")
+    ap.add_argument("--megamek-git", default=None,
+                    help="with --compact: the megamek commit that holds the dump the files were "
+                         "collected with (when it was committed after the collection)")
+    ap.add_argument("--board-games", action="append", default=[], metavar="BOARD=N",
+                    help="with --compact: seeds kept for boards whose name contains BOARD")
+    ap.add_argument("--units", nargs="+", default=["Jenner JR7-D"])
+    ap.add_argument("--games", type=int, default=10)
+    ap.add_argument("--seed0", type=int, default=0)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--port", type=int, default=52000)
+    ap.add_argument("--lanes", type=int, default=4)
+    ap.add_argument("--append", action="store_true")
+    ap.add_argument("--board", default=op.DEFAULT_BOARD)
+    args = ap.parse_args(argv)
+    if args.compact:
+        rows, meta = [], {}
+        for f in args.compact:
+            raw = json.loads(gzip.decompress(Path(f).read_bytes()))
+            rows += raw["decisions"]
+            meta = raw["meta"]
+        caps = {k: int(v) for k, v in (a.split("=") for a in args.board_games)}
+        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps)
+        recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
+        meta = dict(meta, move_types=list(MOVE_TYPES), top_ranked=TOP_RANKED,
+                    compact_of=[Path(f).name for f in args.compact])
+        if args.megamek_git:
+            meta["megamek_git"] = args.megamek_git
+        Path(args.out).write_bytes(gzip.compress(
+            json.dumps({"meta": meta, "decisions": recs}, separators=(",", ":")).encode(), mtime=0))
+        print(f"{len(recs)} of {len(rows)} decisions -> {args.out} "
+              f"({Path(args.out).stat().st_size / 1e3:.0f} kB)")
+        return 0
+    if not args.megamek_dir:
+        ap.error("--megamek-dir is required to collect")
+    enable_dump()
+    seeds = list(range(args.seed0, args.seed0 + args.games))
+    with ThreadPoolExecutor(args.lanes) as ex:
+        # one unit at a time, its seeds over the lanes (ports are per lane)
+        rows = []
+        for u in args.units:
+            parts = list(ex.map(lambda i: _lane(args, u, i, seeds[i::args.lanes]),
+                                range(args.lanes)))
+            rows += [r for p in parts for r in p]
+    rows.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
+    out = Path(args.out)
+    old = []
+    if args.append and out.exists():
+        old = json.loads(gzip.decompress(out.read_bytes()))["decisions"]
+    meta = {"source": "tools/validation/princess_path_states.py",
+            "rl_start": list(op.DEFAULT_RL_START), "opp_start": list(op.DEFAULT_OPP_START),
+            "megamek_git": op._git_head(Path(args.megamek_dir)), "path_fields": list(PATH_FIELDS)}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    data = {"meta": meta, "decisions": old + rows}
+    out.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), mtime=0))
+    print(f"{len(rows)} decisions from {args.games} games x {len(args.units)} units -> {out} "
+          f"({len(old + rows)} total)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

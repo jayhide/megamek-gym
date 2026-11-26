@@ -11,6 +11,7 @@ from megamek_gym.sim.movement import (
     terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
+from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -369,7 +370,8 @@ class MovementPhaseMixin:
         # With a destroyed gyro a prone unit cannot stand: its only legal moves
         # are turns in place, lying down (movement._apply_move_legality_filter,
         # MoveStep.java:2219-2249). No get-up step, no roll, no fall.
-        stays_down = was_prone and unit.gyro_hits >= 2
+        # Princess's prone turns (princess_paths, Java PronePathFinder) stay down too.
+        stays_down = was_prone and (unit.gyro_hits >= 2 or bool(move.get("prone")))
         if was_prone and not is_jump and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
             stand_info = self._stand_up(unit, move, enemy_xy)
@@ -500,6 +502,7 @@ class MovementPhaseMixin:
             chosen = rl_moves[action]
             if (chosen["dest_x"], chosen["dest_y"]) in opp_hexes:
                 action = _find_stand_still(rl_moves, self.rl_unit)
+        self._rl_moved_from = (self.rl_unit.x, self.rl_unit.y)
         move_info = self._execute_move(self.rl_unit, rl_moves, action,
                                        enemy_xy=None)
         return move_info, action
@@ -545,10 +548,7 @@ class MovementPhaseMixin:
 
         opp_move_infos: list[dict | None] = [None] * len(self.opp_units)
         for _move_idx, orig_idx, opp in alive_opps:
-            enemies_for_opp = [self.rl_unit]
-            opp_moves = enumerate_moves(opp, self.board,
-                                        enemies_for_opp,
-                                        allow_sprint=self.allow_sprint)
+            opp_moves = self._opponent_moves(opp, rl_has_moved)
             # Filter out destinations occupied by other opponents (moved or not).
             # The current unit's own hex is excluded from the block set since
             # standing still is always valid.
@@ -575,6 +575,27 @@ class MovementPhaseMixin:
             if self._check_game_end():
                 return opp_move_infos
         return opp_move_infos
+
+    def _opponent_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
+        """The paths the opponent chooses among this turn: Princess's own
+        candidates (``princess_paths``: Java's ``PathEnumerator`` paths that
+        pass ``PathRanker.validatePaths``), not the RL legal-move list. Tools
+        that script the opponent replace this with ``enumerate_moves``. With no
+        valid path Java's Princess switches to her long-range paths, which the
+        sim does not have: the unvalidated candidates are ranked instead."""
+        rl = self.rl_unit
+        # the hex the RL unit left this round: her paths may still be the ones
+        # found around it (princess_paths.candidate_paths)
+        was = getattr(self, "_rl_moved_from", None) if rl_has_moved else None
+        cands = candidate_paths(opp, self.board, [rl], enemy_was=was)
+        rl_xy = (rl.x, rl.y) if not rl.destroyed and rl.deployed else None
+        return validate_paths(cands, opp, self.board, rl_xy) or cands
+
+    def _opponent_legal_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
+        """The RL-bridge legal-move list for an opponent unit: what a scripted
+        (non-Princess) opponent chooses from. Tools install it with
+        ``game._opponent_moves = game._opponent_legal_moves``."""
+        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint)
 
     def _compute_opp_friends_coords(
         self, exclude: Unit | None = None,
