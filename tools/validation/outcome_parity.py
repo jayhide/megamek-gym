@@ -393,7 +393,7 @@ def play_sim_game(cell: dict, seed: int) -> dict:
             return policy_move(_unit_view(o), _unit_view(rl), moves, opp_st)
         game._select_opponent_move = _opp_select
         # the scripted side picks from the legal-move list, as Java's RL bot
-        game._opponent_moves = game._opponent_legal_moves
+        game.opponent_move_source = "legal"
         game._resolve_physical = lambda opp_firing_results: []
 
     log = GameLog()

@@ -17,6 +17,15 @@ if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
 
 
+def _without_hexes(moves: list[dict], hexes) -> list[dict]:
+    """*moves* without those ending on *hexes* (teammates' hexes), unless that
+    leaves none: then all of them (rare; an empty move set has no pick)."""
+    if not hexes:
+        return moves
+    kept = [m for m in moves if (m["dest_x"], m["dest_y"]) not in hexes]
+    return kept or moves
+
+
 def _find_stand_still(moves: list[dict], unit: Unit) -> int:
     """Find index of stand-still move (same position, same facing, 0 MP)."""
     for i, m in enumerate(moves):
@@ -548,22 +557,17 @@ class MovementPhaseMixin:
 
         opp_move_infos: list[dict | None] = [None] * len(self.opp_units)
         for _move_idx, orig_idx, opp in alive_opps:
-            opp_moves = self._opponent_moves(opp, rl_has_moved)
             # Filter out destinations occupied by other opponents (moved or not).
             # The current unit's own hex is excluded from the block set since
             # standing still is always valid.
             blocked = all_opp_hexes - {(opp.x, opp.y)}
-            if blocked:
-                filtered = [
-                    m for m in opp_moves
-                    if (m["dest_x"], m["dest_y"]) not in blocked
-                ]
-                if filtered:
-                    opp_moves = filtered
-                # else: all destinations blocked by teammates — keep original
-                # moves to avoid empty action set (rare edge case)
-            opp_action = self._select_opponent_move(
-                opp, opp_moves, rl_has_moved=rl_has_moved)
+            opp_moves = _without_hexes(self._opponent_moves(opp, rl_has_moved), blocked)
+            perturbed = self._perturbed_opponent_move(opp, opp_moves, rl_has_moved, blocked)
+            if perturbed is not None:
+                opp_moves, opp_action = perturbed
+            else:
+                opp_action = self._select_opponent_move(
+                    opp, opp_moves, rl_has_moved=rl_has_moved)
             pre_move_pos = (opp.x, opp.y)
             rl_xy = (self.rl_unit.x, self.rl_unit.y)
             opp_move_info = self._execute_move(opp, opp_moves, opp_action,
@@ -576,13 +580,24 @@ class MovementPhaseMixin:
                 return opp_move_infos
         return opp_move_infos
 
+    # Where the opponent's moves come from (``_opponent_moves``): "princess",
+    # her own candidate paths; "legal", the RL-bridge legal-move list, for
+    # tools that script the opponent (outcome_parity's dual arm, the decision-
+    # state replay). An attribute, not a replaced bound method, so that
+    # ``Game.clone`` (a shallow copy) keeps it pointing at the clone.
+    opponent_move_source: str = "princess"
+
     def _opponent_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
         """The paths the opponent chooses among this turn: Princess's own
         candidates (``princess_paths``: Java's ``PathEnumerator`` paths that
         pass ``PathRanker.validatePaths``), not the RL legal-move list. Tools
-        that script the opponent replace this with ``enumerate_moves``. With no
-        valid path Java's Princess switches to her long-range paths, which the
-        sim does not have: the unvalidated candidates are ranked instead."""
+        that script the opponent set ``opponent_move_source = "legal"``
+        (``_opponent_legal_moves``). With no valid path Java's Princess
+        switches to her long-range paths (``getMovePathsAndSetNecessaryTargets
+        (mover, true)``, PathRanker.java:268-270), which the sim does not have:
+        the unvalidated candidates are ranked instead."""
+        if self.opponent_move_source == "legal":
+            return self._opponent_legal_moves(opp, rl_has_moved)
         rl = self.rl_unit
         # the hex the RL unit left this round: her paths may still be the ones
         # found around it (princess_paths.candidate_paths)
@@ -593,8 +608,9 @@ class MovementPhaseMixin:
 
     def _opponent_legal_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
         """The RL-bridge legal-move list for an opponent unit: what a scripted
-        (non-Princess) opponent chooses from. Tools install it with
-        ``game._opponent_moves = game._opponent_legal_moves``."""
+        (non-Princess) opponent chooses from (``opponent_move_source =
+        "legal"``), and the pool of the uniform ``opponent_move_epsilon``
+        pick."""
         return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint)
 
     def _compute_opp_friends_coords(
@@ -619,17 +635,10 @@ class MovementPhaseMixin:
         my = round(sum(y for _, y in alive) / len(alive))
         return (mx, my)
 
-    def _select_opponent_move(self, opp: Unit, moves: list[dict],
-                              rl_has_moved: bool = False) -> int:
-        if not moves:
-            return 0
-
-        # No special case for a prone unit with a hard get-up roll: Java's
-        # Princess ranks its paths as usual (PathRanker.java:393 skips the
-        # get-up roll in getMovePathSuccessProbability) and tries to stand at
-        # any target number. Princess.isImmobilized (Princess.java:2526) only
-        # orders her moves (2176) and decides ejection while falling back (2624).
-
+    def _princess_context(self, opp: Unit, rl_has_moved: bool) -> dict:
+        """Keyword arguments of ``select_move`` / ``rank_moves`` for *opp*'s
+        decision: the enemy as moved or not, its reachable hexes and end
+        positions, herding, the tie-break context."""
         # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
         # immobile (shut down), is scored as moved (evaluateMovedEnemy: its
         # actual hex, and Princess's and its kicks).
@@ -645,38 +654,56 @@ class MovementPhaseMixin:
         else:
             enemy_reachable = set()
             enemy_ends = None
-
         # Compute friends center BEFORE this unit's move, excluding self.
         # Matches Java's calcAllyCenter() which skips the moving entity.
         # Returns None when this is the only opponent (1v1) → herding=0.
         friends_coords = self._compute_opp_friends_coords(exclude=opp)
+        return dict(enemy_has_moved=as_moved, friends_coords=friends_coords,
+                    enemy_reachable_hexes=enemy_reachable,
+                    tie_break=self.princess_tie_break(opp),
+                    enemy_reachable_ends=enemy_ends)
 
-        tie_break = self.princess_tie_break(opp)
+    def _perturbed_opponent_move(self, opp: Unit, moves: list[dict], rl_has_moved: bool,
+                                 blocked: set | frozenset = frozenset(),
+                                 ) -> tuple[list[dict], int] | None:
+        """The robustness probe (``opponent_move_epsilon``): with probability
+        epsilon a random pick instead of Princess's, as (the list picked from,
+        index), else None (one ``rng.random()`` draw per opponent move while
+        epsilon > 0). With ``opponent_move_top_k`` k > 0 the pick is uniform
+        among the k best-ranked of her own candidates (*moves*); with k = 0 it
+        is uniform over the opponent's whole RL-bridge legal-move list
+        (``_opponent_legal_moves``, teammate hexes in *blocked* taken out), as
+        it was before Princess ranked her own paths, so the ablation keeps its
+        meaning: any move the rules allow, not only the ones she would rank."""
         eps = getattr(self, "opponent_move_epsilon", 0.0)
-        if eps > 0 and self.rng.random() < eps:
-            ranked = rank_moves(
-                moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
-                self.board, self.board_hexes, self.los_table,
-                enemy_has_moved=as_moved,
-                friends_coords=friends_coords,
-                enemy_reachable_hexes=enemy_reachable,
-                tie_break=tie_break,
-                enemy_reachable_ends=enemy_ends,
-            )
-            k = getattr(self, "opponent_move_top_k", 0)
-            pool = ranked[:k] if k > 0 else ranked
-            return self.rng.choice(pool)
+        if not moves or not (eps > 0 and self.rng.random() < eps):
+            return None
+        k = getattr(self, "opponent_move_top_k", 0)
+        if k <= 0:
+            moves = _without_hexes(self._opponent_legal_moves(opp, rl_has_moved), blocked)
+        ranked = rank_moves(moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
+                            self.board, self.board_hexes, self.los_table,
+                            **self._princess_context(opp, rl_has_moved))
+        pool = ranked[:k] if k > 0 else ranked
+        return moves, self.rng.choice(pool)
 
-        result = select_move(
+    def _select_opponent_move(self, opp: Unit, moves: list[dict],
+                              rl_has_moved: bool = False) -> int:
+        """Princess's pick among *moves* (``select_move``)."""
+        if not moves:
+            return 0
+
+        # No special case for a prone unit with a hard get-up roll: Java's
+        # Princess ranks its paths as usual (PathRanker.java:393 skips the
+        # get-up roll in getMovePathSuccessProbability) and tries to stand at
+        # any target number. Princess.isImmobilized (Princess.java:2526) only
+        # orders her moves (2176) and decides ejection while falling back (2624).
+
+        return select_move(
             moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
             self.board, self.board_hexes, self.los_table,
-            enemy_has_moved=as_moved,
-            friends_coords=friends_coords,
-            enemy_reachable_hexes=enemy_reachable,
-            tie_break=tie_break,
-            enemy_reachable_ends=enemy_ends,
+            **self._princess_context(opp, rl_has_moved),
         )
-        return result
 
     def princess_tie_break(self, opp: Unit) -> TieBreak:
         """Context of ``opp``'s move decision this round for the last key of
