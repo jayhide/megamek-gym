@@ -177,6 +177,13 @@ def sim_ranking(dec: dict, board: str):
     game = _game_for(unit, board)
     opp = reconstruct_unit(dec["opp"], unit)
     rl = reconstruct_unit(dec["rl"], unit)
+    if "moved" in dec["rl"]:
+        # fixtures written after 2026-11-25 carry the RL unit's move when it
+        # moved first (tools/validation/princess_tie_states.py)
+        from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON
+        rl.mp_used = dec["rl"]["mp_used"]
+        rl.moved_hexes = dec["rl"]["delta_distance"]
+        rl.movement_type = _JAVA_MOVED_TO_PYTHON.get(dec["rl"]["moved"], "none")
     moves = enumerate_moves(opp, game.board, [rl])
     reach = set()
     if not dec["rl_moves_first"]:
@@ -241,33 +248,63 @@ class TestJavaTieBreak:
     """The deterministic tie keys against the real Princess's choices."""
 
     # Sim moves tied with Java's in both rankers that the sim's keys put above
-    # Java's choice: each is a path to the same hex and facing as one of Java's
-    # tied paths but with more hexes moved (the sim's pathfinder holds a longer
-    # path there than Java's does), not a tie-break difference.
-    # (unit, seed, round): (Java's choice, the sim move above it)
-    KNOWN_PATH_LENGTH = {
-        ("Jenner JR7-D", 14, 4), ("Jenner JR7-D", 58, 4), ("Jenner JR7-D", 73, 9),
+    # Java's choice. (unit, seed, round) -> what is known of the cause.
+    # Jenner seeds 14 / 58 round 4 were here until the hexes-moved port
+    # (2026-11-25): the sim counted hexes across a forward / backward gear
+    # change, Java restarts the count (MoveStep.java:484-488), so the sim's
+    # edge oscillations "moved more" than Java's choice. They are gone.
+    KNOWN_ABOVE = {
+        # UNVERIFIED. The sim's move above Java's is a 5-hex forward path to
+        # (0,10,3) that walks to (0,8), turns about and walks back over (0,9)
+        # (mp 9); Java's choice (0,12,0) moved 4 hexes at the same rank, so
+        # Java's path to (0,10,3) has at most 4. Whether Java's pathfinder
+        # holds no such path (Princess keeps one path per hex and facing,
+        # PathEnumerator.computeLongestPaths -> getLongestComputedPaths) or
+        # holds it under another key needs a per-path Java dump of this state;
+        # not done (the game is not reproducible: Princess's own tie-break is
+        # an identity hash).
+        ("Jenner JR7-D", 73, 9): "unverified: sim path length to (0,10,3)",
     }
 
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}
         assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}
-        assert len(java_cases) >= 350
+        assert len(java_cases) == 367
 
     def test_keys_do_not_put_a_jointly_tied_move_above_java(self, java_cases):
         above = set()
         for d, moves, keys, ji, comp, _, _ in java_cases:
             if any(keys[i][1:] > keys[ji][1:] for i in comp):
                 above.add((d["unit"], d["seed"], d["round"]))
-        assert above == self.KNOWN_PATH_LENGTH
+        assert above == set(self.KNOWN_ABOVE)
 
-    def test_known_exceptions_are_longer_paths_to_a_java_tied_end(self, java_cases):
-        for d, moves, keys, ji, comp, _, _ in java_cases:
-            if (d["unit"], d["seed"], d["round"]) not in self.KNOWN_PATH_LENGTH:
+    def test_hexes_moved_is_javas_on_every_move_java_made(self):
+        """The second key, pinned on Java: on every stored decision in which
+        the sim has Java's move (end hex, facing, mode and MP), one of those
+        sim moves has Java's hexes moved (``delta_distance`` =
+        ``MovePath.getHexesMoved()``; a forward and a backward path to the same
+        end may both be there, as in Java). Before the port 3 decisions failed:
+        backward paths with a forward fallback step at the board edge (sim 2,
+        Java 1)."""
+        meta, decs = load_fixture()
+        same = 0
+        for d in decs:
+            j = d["java"]
+            if j["prone"]:
                 continue
-            for i in comp:
-                if keys[i][1:] > keys[ji][1:]:
-                    assert moves[i]["hexes_moved"] > d["java"]["delta_distance"]
+            moves, _keys, _ji = sim_ranking(d, meta["board"])
+            mode = _java_mode(j["moved"])
+            made = [m for m in moves
+                    if (m["dest_x"], m["dest_y"], m["facing"]) == (j["x"], j["y"], j["facing"])
+                    and _sim_mode(m, d["opp"]["mp_walk"]) == mode
+                    and m["mp_used"] == j["mp_used"]]
+            if not made:
+                continue
+            same += 1
+            assert j["delta_distance"] in {m["hexes_moved"] for m in made}, (
+                d["unit"], d["seed"], d["round"], j,
+                [(m["hexes_moved"], m["path"]) for m in made])
+        assert same >= 580
 
     def test_fully_visible_ties(self, java_cases):
         """Decisions whose whole Java tie is in the log (a lower rank among the

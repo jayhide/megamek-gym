@@ -13,15 +13,18 @@ move: new hex and facing, ``mp_used`` / ``delta_distance`` of that move, and
 legal moves and per-move line of sight worked out around it.  The sim must
 hand out the same thing (``Game._open_round``).
 
-Two things are deliberately not compared with Java's value here:
+``delta_distance`` of a unit that has moved is compared exactly: Java's
+``MovePath.getHexesMoved()`` (hex steps since the last forward / backward gear
+change), which the sim's ``Unit.moved_hexes`` and every legal move's
+``hexes_moved`` port (``movement.java_step_distances``). Decisions in which the
+enemy's path was longer than its displacement are counted in ``path_longer``,
+and those in which that changes the target movement modifier in
+``tmm_longer`` (the to-hit number Java's firing uses; before the port the sim
+used the displacement there). Every Java legal move's (hex, facing, MP, jump,
+hexes moved) must be one of the sim's.
 
-* ``delta_distance`` of a unit that has moved.  Java counts the hexes entered
-  along the path (``MoveStep.distance``), the sim records the displacement
-  (``board.hex_distance(start, end)``) — a movement-rule gap of its own
-  (BACKLOG "Hexes moved: path length, not displacement").  A difference is
-  accepted only when it is exactly that: the sim value is the displacement and
-  Java's is the ``hexes_moved`` of the move Java made; such decisions are
-  counted in ``path_longer``.
+One thing is deliberately not compared with Java's value here:
+
 * Java's per-move ``has_los`` where it is true, the sim's ``LosTable`` false
   and the line is divided (bearing an odd multiple of 30 degrees, the hex line
   runs between two hexes): Woodland (8,7) / (14,7) and (2,15) / (4,12) are
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from megamek_gym.sim.firing import target_movement_modifier
 from megamek_gym.sim.game import Game
 
 # The two pairs seen so far of the accepted class (module docstring)
@@ -62,6 +66,8 @@ class DecisionResult:
     java_los_compared: int = 0      # per-move has_los compared with Java's
     known_los_pairs: set = field(default_factory=set)   # accepted divided-line pairs (board, {dest, enemy})
     path_longer: int = 0            # enemy moves whose path is longer than the displacement
+    tmm_longer: int = 0             # ... in which the target movement modifier differs from the displacement's
+    hexes_compared: int = 0         # legal moves whose hexes moved were compared with Java's
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -70,7 +76,9 @@ class DecisionResult:
                 f"{self.moves_compared} legal moves, {self.los_compared} per-hex LOS values "
                 f"({self.java_los_compared} against Java's, {len(self.known_los_pairs)} divided-line pairs "
                 f"accepted), "
-                f"{self.path_longer} enemy paths longer than the displacement, "
+                f"{self.path_longer} enemy paths longer than the displacement "
+                f"({self.tmm_longer} with another target movement modifier), "
+                f"{self.hexes_compared} legal moves' hexes moved, "
                 f"{len(self.errors)} errors")
 
 
@@ -184,13 +192,14 @@ def replay_decisions(trace, board, rl_owner: int | None = None,
                           for o in (rl_owner, opp_owner)):
             su = sim_units[sim_owner[owner]]
             diff = {f: (su[f], ju[f]) for f in UNIT_FIELDS if su[f] != ju[f]}
-            if "delta_distance" in diff and owner == opp_owner and steps[0][0] != rl_owner:
-                made = steps[0][2]
+            if owner == opp_owner and steps[0][0] != rl_owner:
                 start = prev_enemy_hex or (java_units[opp_owner]["x"], java_units[opp_owner]["y"])
-                if (ju["delta_distance"] == made["hexes_moved"]
-                        and su["delta_distance"] == board.hex_distance(*start, ju["x"], ju["y"])):
-                    del diff["delta_distance"]
+                disp = board.hex_distance(*start, ju["x"], ju["y"])
+                if ju["delta_distance"] > disp:
                     res.path_longer += 1
+                    jumped = steps[0][2].get("jumping", False)
+                    res.tmm_longer += (target_movement_modifier(ju["delta_distance"], jumped)
+                                       != target_movement_modifier(disp, jumped))
             if diff:
                 who = "RL unit" if owner == rl_owner else "enemy"
                 res.errors.append(f"{where}: {who} (sim, java) {diff}")
@@ -209,6 +218,12 @@ def replay_decisions(trace, board, rl_owner: int | None = None,
         if sk != jk:
             res.errors.append(f"{where}: legal moves differ: sim only {sorted(sk - jk)[:6]} "
                               f"({len(sk - jk)}), java only {sorted(jk - sk)[:6]} ({len(jk - sk)})")
+        sh = {_key(m) + (m["mp_used"], bool(m.get("is_jump")), m["hexes_moved"]) for m in sim_moves}
+        jh = {_key(m) + (m["mp_used"], bool(m.get("jumping")), m["hexes_moved"]) for m in java_moves}
+        res.hexes_compared += len(jh)
+        if not jh <= sh:
+            res.errors.append(f"{where}: Java legal moves (hex, facing, MP, jump, hexes moved) the sim "
+                              f"does not have: {sorted(jh - sh)[:6]} ({len(jh - sh)})")
         s_los = {(m["dest_x"], m["dest_y"]): m["has_los"] for m in sim_moves}
         res.los_compared += len(s_los)
         bad = sorted(h for h, v in s_los.items()

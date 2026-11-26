@@ -25,6 +25,7 @@ def _check_replay(name, trace, megamek_dir):
     board = load_board_for_trace(trace, megamek_dir)
     second = moved = java_los = 0
     known = set()
+    _LONGER.setdefault(name, [0, 0])
     for owner in sorted({u["owner"] for u in trace.steps[0].raw_obs["units"]}):
         res = replay_decisions(trace, board, rl_owner=owner)
         assert not res.errors, f"{name} owner {owner}: {res.summary()}\n" + "\n".join(res.errors[:20])
@@ -33,6 +34,9 @@ def _check_replay(name, trace, megamek_dir):
         moved += res.second_enemy_moved
         java_los += res.java_los_compared
         known |= res.known_los_pairs
+        _LONGER[name][0] += res.path_longer
+        _LONGER[name][1] += res.tmm_longer
+        assert res.hexes_compared >= res.moves_compared, res.summary()
     # every round one of the two roles decides second (coverage floor: the
     # enemy had actually left its hex in at least four of those decisions)
     assert second == len(java_rounds(trace)) and moved >= 4, (second, moved)
@@ -41,6 +45,11 @@ def _check_replay(name, trace, megamek_dir):
     if new:
         print(f"{name}: divided-line LOS pairs accepted that were not seen before: {sorted(map(sorted, (p[1] for p in new)))}")
     return known
+
+
+# (trace name) -> [enemy paths longer than the displacement, ... with another
+# target movement modifier], filled by _check_replay
+_LONGER: dict[str, list[int]] = {}
 
 
 # One test per trace: the trace collector reads the fixture names of the
@@ -59,6 +68,26 @@ def test_decision_state_jump(jr7d_jump_patrol_trace, megamek_dir):
 
 def test_decision_state_mountain(mountain_run_patrol_trace, megamek_dir):
     _check_replay("mountain_run_patrol_trace", mountain_run_patrol_trace, megamek_dir)
+
+
+def test_moving_target_modifier_is_javas(walk_patrol_trace, run_patrol_trace,
+                                         jr7d_jump_patrol_trace, mountain_run_patrol_trace,
+                                         megamek_dir):
+    """A moving enemy whose path is longer than its displacement: the sim's
+    ``delta_distance`` (``Unit.moved_hexes``, which ``firing.compute_to_hit``
+    and ``melee`` read for the target movement modifier) is Java's path count,
+    exactly, in decisions where the displacement would give another modifier
+    (BACKLOG "Hexes moved: path length, not displacement"; the sim used the
+    displacement before 2026-11-25)."""
+    for name, trace in (("walk_patrol_trace", walk_patrol_trace),
+                        ("run_patrol_trace", run_patrol_trace),
+                        ("jr7d_jump_patrol_trace", jr7d_jump_patrol_trace),
+                        ("mountain_run_patrol_trace", mountain_run_patrol_trace)):
+        if name not in _LONGER:
+            _check_replay(name, trace, megamek_dir)
+    longer = sum(v[0] for v in _LONGER.values())
+    tmm = sum(v[1] for v in _LONGER.values())
+    assert tmm >= 1 and longer >= tmm, _LONGER
 
 
 def _first_obs_per_round(trace):

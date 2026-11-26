@@ -288,26 +288,30 @@ def _is_better_output(new_hm: int, new_psr: float,
     return new_psr > e_psr
 
 
-def _candidate_is_worse(deque: list[tuple[int, int, float]],
-                        cand_mp: int, cand_hm: int) -> bool:
+def _candidate_is_worse(deque: list[tuple[int, int, float, bool]],
+                        cand_mp: int, cand_hm: int, cand_bwd: bool = False) -> bool:
     """Check if candidate should be rejected from a node's Pareto deque.
 
-    Faithful translation of Java's ``candidateIsWorseThanTopOfStack``.
-    The deque is sorted by mp ascending; each entry has strictly more hexes
-    than all prior entries.  We compare against the *last* entry (highest mp
-    and highest hexes).
+    Faithful translation of Java's ``candidateIsWorseThanTopOfStack``
+    (LongestPathFinder.java:187-262).  The deque is sorted by mp ascending;
+    we compare against the *last* entry.  ``hm`` is Java's
+    ``MovePath.getHexesMoved()`` (``java_hexes_moved``: the count restarts at
+    every forward / backward gear change), and at equal hexes a candidate whose
+    last hex step is in the other gear than the top's is kept (Java "preserve
+    both forward and backward movements"; it only happens in the backward
+    pass, where the board-edge fallback mixes in forward steps).
 
     The FIFO counter in the heap tuple ensures that equal ``(mpUsed, -hexesMoved)``
     entries are popped in insertion order, approximating Java's PriorityQueue
     binary-heap behavior (approximately FIFO for comparator-equal entries).
 
     Simplified vs Java: no prone/hull-down comparison (handled externally),
-    no waypoint logic, no forward/backward preservation (separate passes).
+    no waypoint logic.
     """
     if not deque:
         return False
 
-    top_mp, top_hm, _top_psr = deque[-1]
+    top_mp, top_hm, _top_psr, top_bwd = deque[-1]
 
     # PQ ordering guarantees top_mp <= cand_mp; if violated, reject
     if top_mp > cand_mp:
@@ -317,15 +321,46 @@ def _candidate_is_worse(deque: list[tuple[int, int, float]],
     if top_hm > cand_hm:
         return True
 
-    # Same hexes — reject (no forward/backward distinction within a pass)
     if top_hm == cand_hm:
-        return True
+        # Same hexes: kept only when the last step is in the other gear
+        return top_bwd == cand_bwd
 
     # top_hm < cand_hm: candidate went farther.
     # Accept only if candidate used strictly MORE mp (extends Pareto frontier).
     # If same mp, this shouldn't happen (PQ processes equal-mp in hex order)
     # but reject to be safe.
     return top_mp == cand_mp
+
+
+def java_step_distances(n_steps: int, backward_mask: int = 0) -> list[int]:
+    """Java's ``MoveStep.distance`` after each of a path's *n_steps* hex steps.
+
+    ``MoveStep.compileMove`` (MoveStep.java:484-488) restarts the count when a
+    step's gear differs from the previous step's (``if (prev.isThisStepBackwards()
+    != isThisStepBackwards()) setDistance(0);`` then ``addDistance(1)``); turns
+    and the get-up step keep it. Bit *i* of *backward_mask* is set when hex step
+    *i* went backwards. The move starts in forward gear (``Entity.inReverse`` is
+    cleared every round). ``MovePath.getHexesMoved()`` is the last value, and the
+    server stores it as ``Entity.delta_distance`` (MovePathHandler.java:472),
+    which the target movement modifier reads.
+    """
+    out = []
+    d = 0
+    prev_bwd = False
+    for i in range(n_steps):
+        bwd = bool(backward_mask >> i & 1)
+        if bwd != prev_bwd:
+            d = 0
+        d += 1
+        out.append(d)
+        prev_bwd = bwd
+    return out
+
+
+def java_hexes_moved(n_steps: int, backward_mask: int = 0) -> int:
+    """``MovePath.getHexesMoved()`` of a path (``java_step_distances``)."""
+    d = java_step_distances(n_steps, backward_mask)
+    return d[-1] if d else 0
 
 
 def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
@@ -341,7 +376,11 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     """Deque-relaxation pathfinder matching Java's LongestPathFinder.
 
     Returns ``(best_walk, best_run)`` dicts mapping
-    ``(x, y, facing) -> (mp_used, hexes_moved, psr_prob)``.
+    ``(x, y, facing) -> (mp_used, hexes_moved, psr_prob, path, backward_mask)``.
+    ``hexes_moved`` is Java's ``MovePath.getHexesMoved()``: the hex steps since
+    the last forward / backward gear change (``java_step_distances``), which
+    Java's pathfinder orders and relaxes on; ``backward_mask`` has bit *i* set
+    when hex step *i* of ``path`` went backwards.
 
     Uses **lazy relaxation** matching Java's ``AbstractPathFinder.run()``:
     candidates are pushed to the priority queue unconditionally when their
@@ -366,13 +405,14 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     eff_run_mp = walk_mp if backward else run_mp
 
     # Output dicts (best path per walk/run, using isBetterPath criterion)
-    # Values: (mp, hexes_moved, psr, path) where path is tuple of (x,y) hexes entered
-    best_walk: dict[tuple[int, int, int], tuple[int, int, float, tuple]] = {}
-    best_run: dict[tuple[int, int, int], tuple[int, int, float, tuple]] = {}
+    # Values: (mp, hexes_moved, psr, path, backward_mask) where path is tuple of
+    # (x,y) hexes entered
+    best_walk: dict[tuple[int, int, int], tuple[int, int, float, tuple, int]] = {}
+    best_run: dict[tuple[int, int, int], tuple[int, int, float, tuple, int]] = {}
 
-    # Per-node Pareto deques: (x,y,facing) -> list[(mp, hm, psr)]
-    # Sorted by mp ascending; each entry has strictly more hm than prior.
-    node_deques: dict[tuple[int, int, int], list[tuple[int, int, float]]] = {}
+    # Per-node Pareto deques: (x,y,facing) -> list[(mp, hm, psr, last step backwards)]
+    # Sorted by mp ascending.
+    node_deques: dict[tuple[int, int, int], list[tuple[int, int, float, bool]]] = {}
 
     # Seed from one or more start facings.
     # Matching Java: starting edges go into the priority queue only;
@@ -391,15 +431,23 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # entries pop first, matching Java's PriorityQueue approximately-FIFO
     # behavior for comparator-equal entries.
     seq = 0
-    # Heap entries: (mp, -hm, seq, cx, cy, cf, psr, step_type, consec, path, run_blocked)
+    # Heap entries: (mp, -hm, seq, cx, cy, cf, psr, step_type, consec, path,
+    # run_blocked, bwd, bmask); bwd = the last hex step went backwards (a turn
+    # keeps it: MoveStep.copy), bmask = which hex steps of path went backwards
     heap: list = []
     for sf in facings:
-        heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False))
+        heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False,
+                     False, 0))
         seq += 1
     heapq.heapify(heap)
 
+    # Java node (x, y, keyed facing) -> accepted paths, in acceptance order;
+    # dict order = the node's first acceptance (HashMap insertion order)
+    accepted: dict[tuple[int, int, int], list] = {}
+
     while heap:
-        mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path, run_blocked = heapq.heappop(heap)
+        (mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path, run_blocked,
+         bwd, bmask) = heapq.heappop(heap)
         hm = -neg_hm
         # run_blocked is part of the node key: a run-prohibited path (capped
         # at walk MP) must not dominate a run-capable path with equal
@@ -409,30 +457,33 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         # discards them in the end-stage legality filter; splitting the node
         # reaches a superset of Java's surviving destinations, which Tier 2
         # allows (sim-only extras are acceptable, Java-only misses are not).
-        key = (cx, cy, cf, run_blocked)
+        # Java keys a node by its final hex and facing, with the facing
+        # reversed when the last step went backwards (MovePathDestinationMap:
+        # "entity moving backwards is like entity with an opposite facing"),
+        # so a reverse-gear path shares its node with a forward-gear path
+        # facing the other way (both meet in the backward pass, whose
+        # board-edge fallback mixes in forward steps).
+        key = (cx, cy, (cf + 3) % 6 if bwd else cf, run_blocked)
 
         # --- Lazy relaxation: relax the popped candidate against its node ---
         # Matches Java's AbstractPathFinder.run() which calls
         # edgeRelaxer.doRelax(cost, e, comparator) at pop time.
         dq = node_deques.get(key)
         if dq is None:
-            node_deques[key] = [(mp, hm, psr)]
-        elif _candidate_is_worse(dq, mp, hm):
+            node_deques[key] = [(mp, hm, psr, bwd)]
+        elif _candidate_is_worse(dq, mp, hm, bwd):
             continue  # Rejected — skip neighbor generation
         else:
-            dq.append((mp, hm, psr))
+            dq.append((mp, hm, psr, bwd))
 
-        # Update output dicts (keyed by (x, y, facing) — run_blocked variants
-        # of the same destination merge here via _is_better_output)
-        # Classify by MP cost, matching Java's addWalkAndRunPaths():
-        # mpUsed <= walkMP → walk, mpUsed > walkMP → run.
-        out_key = (cx, cy, cf)
-        is_run = mp > walk_mp
-        best = best_run if is_run else best_walk
-        existing = best.get(out_key)
-        if existing is None or _is_better_output(hm, psr,
-                                                 existing[1], existing[2]):
-            best[out_key] = (mp, hm, psr, path)
+        # Record the accepted path under its Java node (x, y, keyed facing);
+        # the walk / run outputs are chosen after the search, in the order
+        # Java reads them back (_java_node_order).
+        jkey = key[:3]
+        acc = accepted.get(jkey)
+        if acc is None:
+            accepted[jkey] = acc = []
+        acc.append((cx, cy, cf, mp, hm, psr, path, bmask))
 
         # --- Generate neighbor candidates and push unconditionally ---
         # Matches Java: accepted path generates neighbors, all pushed to queue.
@@ -443,7 +494,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         is_js = last_step in (_STEP_JS_TURN_LEFT, _STEP_JS_TURN_RIGHT)
         # The initial seed (FORWARD after has_just_stood) also has hasJustStood
         is_js = is_js or (has_just_stood and last_step == _STEP_FORWARD
-                          and hm == 0 and cx == start_x and cy == start_y)
+                          and not path and cx == start_x and cy == start_y)
 
         # Map JS turn types to their base direction for turn constraints
         if last_step == _STEP_JS_TURN_LEFT:
@@ -472,7 +523,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 seq += 1
                 heapq.heappush(heap, (
                     new_mp_t, -hm, seq, cx, cy, (cf + 1) % 6, psr,
-                    step_type, new_consec, path, run_blocked,
+                    step_type, new_consec, path, run_blocked, bwd, bmask,
                 ))
 
         # TURN_LEFT (facing - 1 = facing + 5)
@@ -487,7 +538,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                 seq += 1
                 heapq.heappush(heap, (
                     new_mp_t, -hm, seq, cx, cy, (cf + 5) % 6, psr,
-                    step_type, new_consec, path, run_blocked,
+                    step_type, new_consec, path, run_blocked, bwd, bmask,
                 ))
 
         # FORWARD / BACKWARD movement (clears hasJustStood)
@@ -538,7 +589,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                     # the first forward step is allowed up to eff_run_mp.
                     # Subsequent steps after water entry are capped at
                     # walk_mp (isRunProhibited propagates).
-                    if hm == 0 and new_run_blocked and not run_blocked:
+                    if not path and new_run_blocked and not run_blocked:
                         mp_cap = eff_run_mp
                     elif new_run_blocked:
                         mp_cap = walk_mp
@@ -561,13 +612,58 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         # returns 4 for a roof step; SharedUtility.doPSRCheck
                         # needs bit 2).
                         new_path = path + ((nx, ny),)
+                        # Java MoveStep.compileMove: the hex count restarts
+                        # after a gear change (MoveStep.java:484-488)
+                        new_hm = hm + 1 if step_backward == bwd else 1
+                        new_bmask = (bmask | (1 << len(path))) if step_backward else bmask
                         seq += 1
                         heapq.heappush(heap, (
-                            new_mp_f, -(hm + 1), seq, nx, ny, cf, new_psr,
+                            new_mp_f, -new_hm, seq, nx, ny, cf, new_psr,
                             _STEP_FORWARD, 0, new_path, new_run_blocked,
+                            step_backward, new_bmask,
                         ))
 
+    # Output dicts (keyed by real (x, y, facing)), as Java's
+    # RLBotClient.addWalkAndRunPaths over LongestPathFinder
+    # .getAllComputedPathsUnordered(): every deque in the path-cost HashMap's
+    # iteration order, each in its own order; a path replaces the one kept for
+    # its end only if strictly better (isBetterPath: more hexes, then a higher
+    # success probability), so ties go to the first one read. Classify by MP
+    # cost: mpUsed <= walkMP -> walk, else run. (run_blocked variants of one
+    # node are read as one deque, in acceptance order.)
+    for jkey in _java_node_order(accepted):
+        for cx, cy, cf, mp, hm, psr, path, bmask in accepted[jkey]:
+            out_key = (cx, cy, cf)
+            best = best_run if mp > walk_mp else best_walk
+            existing = best.get(out_key)
+            if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
+                best[out_key] = (mp, hm, psr, path, bmask)
+
     return best_walk, best_run
+
+
+def _java_hash_coords_facing(x: int, y: int, facing: int) -> int:
+    """``CoordsWithFacing.hashCode()`` (a record: ``31 * coords.hashCode() +
+    facing``; ``Coords.hashCode()`` = ``Objects.hash(x, y)``), as a Java int."""
+    h = 31 * (31 * (31 + x) + y) + facing
+    return ((h + 2**31) % 2**32) - 2**31
+
+
+def _java_node_order(nodes: dict) -> list:
+    """Keys of *nodes* (insertion-ordered) in ``java.util.HashMap`` iteration
+    order: by bucket ``(h ^ (h >>> 16)) & (capacity - 1)`` at the final
+    capacity (16, doubled whenever the size passes 0.75 of it), then by
+    insertion within a bucket (a resize split keeps the relative order)."""
+    n = len(nodes)
+    cap = 16
+    while n > cap * 0.75:
+        cap *= 2
+    order = []
+    for i, k in enumerate(nodes):
+        h = _java_hash_coords_facing(*k) & 0xFFFFFFFF
+        order.append(((h ^ (h >> 16)) & (cap - 1), i, k))
+    order.sort()
+    return [k for _, _, k in order]
 
 
 def _partition_run_sprint(best_run: dict, actual_run_mp: int
@@ -606,15 +702,15 @@ def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
     if walk_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": walk_data[0],
                        "hexes_moved": walk_data[1], "success_probability": walk_data[2],
-                       "path": walk_data[3], "bfs_pass": bfs_pass})
+                       "path": walk_data[3], "backward_mask": walk_data[4], "bfs_pass": bfs_pass})
     if run_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": run_data[0],
                        "hexes_moved": run_data[1], "success_probability": run_data[2],
-                       "path": run_data[3], "bfs_pass": bfs_pass})
+                       "path": run_data[3], "backward_mask": run_data[4], "bfs_pass": bfs_pass})
     if sprint_data:
         moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": sprint_data[0],
                        "hexes_moved": sprint_data[1], "success_probability": sprint_data[2],
-                       "path": sprint_data[3], "is_sprint": True, "bfs_pass": bfs_pass})
+                       "path": sprint_data[3], "backward_mask": sprint_data[4], "is_sprint": True, "bfs_pass": bfs_pass})
 
 
 def _enumerate_standing_moves(unit: Unit, board: Board,
@@ -1052,7 +1148,7 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
                         "dest_x": x, "dest_y": y, "facing": f,
                         "mp_used": total_mp,
                         "hexes_moved": w[1], "success_probability": w[2],
-                        "path": w[3], "bfs_pass": bfs_pass,
+                        "path": w[3], "backward_mask": w[4], "bfs_pass": bfs_pass,
                     })
             if r:
                 total_mp = r[0] + stand_cost
@@ -1060,7 +1156,7 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
                     "dest_x": x, "dest_y": y, "facing": f,
                     "mp_used": total_mp,
                     "hexes_moved": r[1], "success_probability": r[2],
-                    "path": r[3], "bfs_pass": bfs_pass,
+                    "path": r[3], "backward_mask": r[4], "bfs_pass": bfs_pass,
                 })
 
     return moves

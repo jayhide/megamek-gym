@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 
 from megamek_gym.sim.movement import (
-    enumerate_moves, landing_roll_needed, water_psr_modifier, terrain_psr_modifier,
+    enumerate_moves, java_step_distances, landing_roll_needed, water_psr_modifier,
+    terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
 
@@ -39,6 +40,17 @@ def _can_stand(unit: Unit) -> bool:
     return not (leg_gone and arms_gone)
 
 
+def _stand_movement_type(unit: Unit, mp_spent: int) -> str:
+    """Movement type of a prone unit's move that stands up (walk / run by MP).
+    Java ``MoveStep.compileIllegal`` (MoveStep.java:2297-2303): the GET_UP step
+    of a mek with 1 run MP that has spent no MP is ``MOVE_RUN`` (a mek with
+    1 MP may stand, as a run), and the free turns after it keep it
+    (MoveStep.java:2225-2227) — +2 to its own shots, 2 movement heat."""
+    if unit.run_mp == 1:
+        return "run"
+    return "walk" if mp_spent <= unit.walk_mp else "run"
+
+
 class MovementPhaseMixin:
     """Movement execution, opponent movement ordering, and stacking."""
 
@@ -47,6 +59,13 @@ class MovementPhaseMixin:
         """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
 
         Returns fall info dict if a fall occurred, None if the move succeeds.
+        Its ``hexes_moved`` is Java's ``Entity.delta_distance`` after the move:
+        the fall step's ``MoveStep.distance`` (MovePathHandler.java:2144, the
+        step is processed up to the fall and the turn ends there, :472), plus
+        the hexes walked after standing up when the fall step went forward (a
+        continued turn starts from ``delta_distance`` in ``Entity.inReverse``'s
+        gear, MoveStep.setFromEntity; the walk is forward, so a fall on a
+        backward step restarts the count).
         """
         path = move.get("path", ())
         if not path:
@@ -61,11 +80,14 @@ class MovementPhaseMixin:
         start_x, start_y = unit.x, unit.y
         prev_x, prev_y = start_x, start_y
         mp_spent = 0
-        hexes_moved = 0
+        bmask = move.get("backward_mask", 0)
+        step_dist = java_step_distances(len(path), bmask)
 
         nb_table = self.board.neighbor_table
         mc_table = self.board.mp_cost_table
-        for hx, hy in path:
+        for step_i, (hx, hy) in enumerate(path):
+            hexes_moved = step_dist[step_i]     # Java MoveStep.distance of this step
+            step_bwd = bool(bmask >> step_i & 1)
             # Compute MP cost for this step using the direction from prev to current
             step_dir = None
             for d in range(6):
@@ -99,10 +121,9 @@ class MovementPhaseMixin:
                 fall_info["stood_up"] = False
                 fall_info["recovery_dest"] = (hx, hy)
                 fall_info["mp_spent"] = mp_spent
-                fall_info["hexes_moved"] = 0
+                fall_info["hexes_moved"] = hexes_moved
                 return fall_info
 
-            hexes_moved += 1
             psr_needed = False
             psr_modifier = 0
 
@@ -142,7 +163,7 @@ class MovementPhaseMixin:
                     fall_info["stood_up"] = False
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent
-                    fall_info["hexes_moved"] = 0
+                    fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
                 # Attempt automated recovery
@@ -155,7 +176,7 @@ class MovementPhaseMixin:
                     fall_info["stood_up"] = False
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent
-                    fall_info["hexes_moved"] = 0
+                    fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
                 # Roll stand-up PSR (the attempt builds 1 heat, pass or fail)
@@ -165,7 +186,7 @@ class MovementPhaseMixin:
                     fall_info["stood_up"] = False
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent
-                    fall_info["hexes_moved"] = 0
+                    fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
                 # Stand up successful
@@ -187,11 +208,13 @@ class MovementPhaseMixin:
                     mp_spent += walk_mp
                     fall_info["recovery_dest"] = (fx, fy)
                     fall_info["mp_spent"] = mp_spent
-                    fall_info["hexes_moved"] = walk_hm
+                    fall_info["hexes_moved"] = (
+                        (0 if step_bwd else hexes_moved) + walk_hm if walk_hm
+                        else hexes_moved)
                 else:
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent
-                    fall_info["hexes_moved"] = 0
+                    fall_info["hexes_moved"] = hexes_moved
 
                 return fall_info
 
@@ -305,7 +328,7 @@ class MovementPhaseMixin:
                     or not _can_stand(unit)):
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
-                unit.movement_type = "walk" if mp_spent <= unit.walk_mp else "run"
+                unit.movement_type = _stand_movement_type(unit, mp_spent)
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
             # Java applies the damage (hit slots -> destroyed) before the unit's
@@ -330,7 +353,7 @@ class MovementPhaseMixin:
             mp_spent += walk_mp
         unit.mp_used = mp_spent
         unit.moved_hexes = hexes_moved
-        unit.movement_type = "walk" if mp_spent <= unit.walk_mp else "run"
+        unit.movement_type = _stand_movement_type(unit, mp_spent)
         return {**falls[-1], "standup_falls": falls, "stood_up": True,
                 "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
@@ -372,7 +395,7 @@ class MovementPhaseMixin:
             unit.y = move["dest_y"]
             unit.facing = move["facing"]
             unit.mp_used = move["mp_used"]
-            unit.moved_hexes = self.board.hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.moved_hexes = move["hexes_moved"]      # Java Entity.delta_distance
             unit.movement_type = "jump"
 
             # Check landing PSR (Java's checkLandingWithDamage)
@@ -413,7 +436,7 @@ class MovementPhaseMixin:
         if fall_result is not None:
             # Unit state already updated by _resolve_movement_psrs
             unit.mp_used = fall_result["mp_spent"]
-            unit.moved_hexes = self.board.hex_distance(old_x, old_y, unit.x, unit.y)
+            unit.moved_hexes = fall_result["hexes_moved"]
             unit.movement_type = "walk"  # always walk after fall
             return {
                 "entity_id": unit.entity_id,
@@ -434,8 +457,10 @@ class MovementPhaseMixin:
         unit.y = move["dest_y"]
         unit.facing = move["facing"]
         unit.mp_used = move["mp_used"]
-
-        unit.moved_hexes = self.board.hex_distance(old_x, old_y, unit.x, unit.y)
+        # Java Entity.delta_distance = MovePath.getHexesMoved(): the hex steps
+        # since the last forward / backward gear change (MoveStep.java:484-488,
+        # movement.java_step_distances), not the displacement
+        unit.moved_hexes = move["hexes_moved"]
 
         walk_mp = unit.walk_mp
         if unit.mp_used == 0:
@@ -449,6 +474,7 @@ class MovementPhaseMixin:
 
         if unit.prone and unit.mp_used > 0 and not stays_down:
             unit.prone = False
+            unit.movement_type = _stand_movement_type(unit, unit.mp_used)
 
         return {
             "entity_id": unit.entity_id,

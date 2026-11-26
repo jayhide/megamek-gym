@@ -278,7 +278,9 @@ class TestAgainstJava:
     # - sim-only end positions (the sim's pathfinder holds a path to a facing
     #   Princess's PathEnumerator does not; legal-move Tier 2 allows sim-only
     #   moves): count of extra positions;
-    KNOWN_SIM_ONLY = {("Hunchback HBK-4G", 2, 5): 1, ("Hunchback HBK-4G", 16, 2): 2}
+    #   (Hunchback seed 16 round 2, 2 positions, closed with the reversed-facing
+    #   pathfinder node of 2026-11-25: Java's MovePathDestinationMap)
+    KNOWN_SIM_ONLY = {("Hunchback HBK-4G", 2, 5): 1}
     # - prone turns: a prone RL unit on one leg (1 MP) whose Java set holds its
     #   own hex at the facings one turn away (PronePathFinder; the sim
     #   enumerates no prone turns);

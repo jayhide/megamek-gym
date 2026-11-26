@@ -20,7 +20,7 @@ from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import trace_unit_names, unit_name, validate_fire_plan_trace
-from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
 
 pytestmark = pytest.mark.validation
 
@@ -143,13 +143,29 @@ def _rolls_after(trace, step, entity_id, trigger):
     return out
 
 
+def _firing_state_after(trace, step, entity_id):
+    """Java's state of *entity_id* at the firing phase that follows *step*
+    (``firing_report`` of the first later observation that has one)."""
+    steps = _obs(trace)
+    for s in steps[steps.index(step) + 1:]:
+        fr = s.raw_obs.get("firing_report")
+        if not fr:
+            continue
+        states = [fr.get("rl_entity"), fr.get("opp_entity"), *(fr.get("opp_entities") or [])]
+        for st in states:
+            if st and st.get("entity_id") == entity_id:
+                return st
+        return None
+    return None
+
+
 class TestPilotingRolls:
     def test_getting_up_target_and_replay(self, traces):
         """Every getting-up attempt of a legged unit: Java's target number is
         the sim's (skill + 5 for the leg + terrain); one attempt a round for
         1 MP; replayed on Java's dice, the sim falls (facing, hit-table side,
         location, armor) or stands as Java's unit did."""
-        attempts = passed = same_round = 0
+        attempts = passed = same_round = runs = 0
         for name, trace in traces.items():
             for s, me, en in _decisions(trace):
                 tried = _rolls_after(trace, s, me["id"], "getting up")
@@ -197,9 +213,17 @@ class TestPilotingRolls:
                         assert tuple(unit.armor[loc]) == (
                             ja["armor"], ja.get("rear_armor", 0), ja["internal"]), LOC_NAMES[loc]
                     same_round += 1
+                fired = _firing_state_after(trace, s, me["id"])
+                if fired is not None:
+                    # Java's movement type at the firing phase: a get-up with
+                    # 1 run MP is a run (MoveStep.java:2297-2303), pass or fail
+                    assert unit.movement_type == _JAVA_MOVED_TO_PYTHON[fired["moved"]], (
+                        name, s.raw_obs["round"], fired["moved"], unit.movement_type)
+                    runs += fired["moved"] == "MOVE_RUN"
                 attempts += 1
                 passed += rec["passed"]
         assert attempts >= 4 and 0 < passed < attempts and same_round >= 2
+        assert runs >= 2
 
     def test_damage_roll_target(self, legged_prone_trace):
         """A unit standing on one leg that takes 20+ damage rolls at

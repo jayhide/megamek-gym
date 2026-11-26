@@ -153,7 +153,9 @@ class TestStandingUp:
         stand = next(i for i, m in enumerate(moves) if m["mp_used"] == 1 and m["facing"] == 2)
         game.rng = ReplayRng([5, 5])
         game._execute_move(unit, moves, stand, (8, 11))
-        assert not unit.prone and unit.facing == 2 and unit.movement_type == "walk"
+        # a get-up with 1 run MP is a run (MoveStep.java:2297-2303; Java's
+        # firing report in tests/test_val_leg_loss.py: MOVE_RUN)
+        assert not unit.prone and unit.facing == 2 and unit.movement_type == "run"
 
 
 class TestStaysInTheGame:

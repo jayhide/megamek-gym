@@ -324,7 +324,9 @@ class TestRecoveryAfterFall:
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
-            assert result["hexes_moved"] == 0
+            # Java's delta_distance: the fall step's MoveStep.distance (1),
+            # kept when no hex is walked after standing (MovePathHandler:472)
+            assert result["hexes_moved"] == 1
         finally:
             game.board._depth[nx][ny] = orig_depth
 
