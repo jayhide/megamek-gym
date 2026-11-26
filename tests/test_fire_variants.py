@@ -121,3 +121,13 @@ def test_cli(ckpt, tmp_path):
     import json
     rec = json.loads(out.read_text())
     assert set(rec["variants"]) == {"princess", "alpha"} and "paired" in rec["variants"]["alpha"]
+
+
+def test_search_over_princess_only_is_the_princess_game(ckpt, monkeypatch):
+    r = fv.Runner(str(ckpt), rollouts=2, max_rollout_rounds=3)
+    base = r.run("princess", 2, 41)
+    monkeypatch.setattr(fv, "SEARCH_SET", ("princess",))
+    s = r.run("search", 2, 41)
+    for b, g in zip(base, s):
+        assert g["non_princess"] == 0 and g["searched"] == 0
+        assert {k: b[k] for k in b} == {k: g[k] for k in b}
