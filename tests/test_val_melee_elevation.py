@@ -20,8 +20,8 @@ weapon) next to an RL Hunchback that stands still (conftest fixtures 110-112):
 * ``melee_standing_hill_trace``: the Hunchback standing on the hilltop -> Java
   punches on the kick table, never kicks.
 
-Every Java attack must be legal in the sim on the firing-phase state, on
-Java's hit table; on every round Princess stands adjacent the
+Every Java attack must be legal in the sim on the firing-phase state, at
+Java's to-hit number, on Java's hit table; on every round Princess stands adjacent the
 sim must refuse the attack the source forbids.
 """
 
@@ -29,7 +29,9 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import determine_hit_side
-from megamek_gym.sim.melee import can_kick, can_punch, physical_hit_table
+from megamek_gym.sim.melee import (
+    can_kick, can_punch, compute_kick_tn, compute_punch_tn, physical_hit_table,
+)
 from tests.sim_validation.fire_plan import unit_name
 from tests.sim_validation.reconstruct import reconstruct_unit, set_firing_state
 
@@ -84,17 +86,21 @@ def _check(trace, forbidden: str) -> tuple[list[str], dict]:
             kind, idx = _ATTACKS[pa["attack_type"]]
             if _target_fell(log, rl.entity_id) and not rl.prone:
                 continue  # posture at the physical phase unknown
-            # To-hit numbers are not compared: the sim adds the Preta's small
-            # cockpit +1 to kick / punch to-hit and Java does not (every attack
-            # of these traces: sim = Java + 1; BACKLOG row "Physical to-hit: small
-            # cockpit").
             if kind == "kick":
                 legal = can_kick(opp, rl, BOARD)
+                tn = compute_kick_tn(opp, rl, idx, BOARD)
             else:
                 legal = can_punch(opp, rl, idx, BOARD)
+                tn = compute_punch_tn(opp, rl, idx, BOARD)
             if not legal:
                 errors.append(f"{where}: Java {pa['attack_type']} from ({opp.x},{opp.y}) "
                               f"at ({rl.x},{rl.y}) is illegal in the sim")
+            # To-hit number: plain piloting base, no small-cockpit term (until
+            # 2026-11-25 the sim added the Preta's +1: sim = Java + 1 on every
+            # attack of these traces)
+            if tn != pa["to_hit_tn"]:
+                errors.append(f"{where}: {pa['attack_type']} to-hit sim {tn}, "
+                              f"Java {pa['to_hit_tn']}")
             table = physical_hit_table(kind, opp, rl, BOARD)
             seen[(kind, table)] = seen.get((kind, table), 0) + 1
             if pa["hit"]:

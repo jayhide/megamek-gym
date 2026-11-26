@@ -161,11 +161,10 @@ class CombatPhaseMixin:
                 continue
             # Determine which arms will fire (can't punch with those)
             arms_fired = _arms_that_will_fire(report["opp_weapons"][i])
-            if self._fire_plan(opp, self.rl_unit).flip_arms:
-                arms_fired = {0, 1}  # flipped arms cannot punch
+            sf, flipped = self._torso_after_firing(opp, self.rl_unit)
             attack = select_best_physical(
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
-                board=self.board,
+                board=self.board, secondary_facing=sf, arms_flipped=flipped,
             )
             report["opp_melee_expected"].append(
                 attack["expected_damage"] if attack else 0.0
@@ -184,6 +183,17 @@ class CombatPhaseMixin:
             if entry.get("can_fire") and entry["weapon_index"] not in selected:
                 entry["can_fire"] = False
         return weapons_telemetry
+
+    def _torso_after_firing(self, attacker: Unit, target: Unit) -> tuple[int, bool]:
+        """(torso facing, arms flipped) of ``attacker`` after this firing phase:
+        its fire plan's twist and arm flip, declared only with at least one
+        weapon in the plan (Java ``FiringPlan.getEntityActionVector`` sends no
+        TorsoTwistAction / FlipArmsAction for an empty plan). The physical phase
+        tests punch arcs on this facing (``PunchAttackAction.toHit``)."""
+        plan = self._fire_plan(attacker, target)
+        if not plan.weapons:
+            return attacker.facing, False
+        return (attacker.facing + plan.twist) % 6, bool(plan.flip_arms)
 
     def _fire_plan(self, attacker: Unit, target: Unit) -> FirePlan:
         """Fire-control plan of ``attacker`` against ``target`` for this firing
@@ -357,9 +367,10 @@ class CombatPhaseMixin:
                 break
             opp_fr = opp_firing_results[i] if i < len(opp_firing_results) else {}
             arms_fired = opp_fr.get("arms_fired", set())
+            sf, flipped = self._torso_after_firing(opp, self.rl_unit)
             attack = select_best_physical(
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
-                board=self.board,
+                board=self.board, secondary_facing=sf, arms_flipped=flipped,
             )
             if attack is not None:
                 result = resolve_physical_attack(
