@@ -472,7 +472,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False,
                          False, 0))
         seq += 1
-    heapq.heapify(heap)
+    if java_search:
+        heap = [(e[0] * 1024 + e[1], e) for e in heap]      # one start entry
+    else:
+        heapq.heapify(heap)
     if java_search:
         # Java's own queue order: which of two comparator-equal candidates is
         # relaxed first decides which path a node's deque ends with
@@ -722,27 +725,29 @@ def _java_pq_push(q: list, x: tuple) -> None:
     *q*, ordering entries by their first two fields only (MP used, minus hexes
     moved: ``MovePathMinMPMaxDistanceComparator``). Unlike ``heapq`` with a
     sequence number, comparator-equal entries leave the queue in the order
-    Java's binary heap gives them."""
+    Java's binary heap gives them. The queue holds ``(key, entry)`` pairs, the
+    key one integer for the two fields (hexes moved stay far below 1024)."""
+    xk = x[0] * 1024 + x[1]
+    item = (xk, x)
     k = len(q)
-    q.append(x)
-    x0, x1 = x[0], x[1]
+    q.append(item)
     while k > 0:
         parent = (k - 1) >> 1
         e = q[parent]
-        if x0 > e[0] or (x0 == e[0] and x1 >= e[1]):
+        if xk >= e[0]:
             break
         q[k] = e
         k = parent
-    q[k] = x
+    q[k] = item
 
 
 def _java_pq_pop(q: list) -> tuple:
     """``java.util.PriorityQueue.poll`` (``siftDownUsingComparator``)."""
     result = q[0]
-    x = q.pop()
+    item = q.pop()
     n = len(q)
     if n > 0:
-        x0, x1 = x[0], x[1]
+        xk = item[0]
         k = 0
         half = n >> 1
         while k < half:
@@ -751,15 +756,15 @@ def _java_pq_pop(q: list) -> tuple:
             right = child + 1
             if right < n:
                 r = q[right]
-                if c[0] > r[0] or (c[0] == r[0] and c[1] > r[1]):
+                if c[0] > r[0]:
                     c = r
                     child = right
-            if x0 < c[0] or (x0 == c[0] and x1 <= c[1]):
+            if xk <= c[0]:
                 break
             q[k] = c
             k = child
-        q[k] = x
-    return result
+        q[k] = item
+    return result[1]
 
 
 def _java_hash_coords_facing(x: int, y: int, facing: int) -> int:
