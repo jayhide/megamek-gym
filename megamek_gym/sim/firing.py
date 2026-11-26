@@ -1103,9 +1103,11 @@ def apply_damage(target: Unit, loc: Location, damage: int,
                 target.loc_destroyed[current_loc] = True
                 _destroy_location(target, current_loc)
 
-            # Check for unit destruction
+            # Check for unit destruction (a destroyed center torso: the crew
+            # abandons the unit; a destroyed head has doomed it above)
             if current_loc in (Location.CT, Location.HD):
                 target.destroyed = True
+                target.abandon()
                 return total_applied
 
             # Transfer remaining damage
@@ -1358,7 +1360,12 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 target.loc_destroyed[loc] = True
                 _destroy_location(target, loc)
                 if loc in (Location.CT, Location.HD):
+                    # An ammo explosion that destroys the head or the center
+                    # torso dooms the crew (TWDamageManager.java:1081-1085:
+                    # HEAD, or CT && ammoExplosion); one that already ejected
+                    # (auto-eject, above) is not touched.
                     target.destroyed = True
+                    target.kill_crew()
             # An ammo explosion takes a unit without CASE out of the game
             # whatever the damage: the pilot auto-ejects (Java TWDamageManager:
             # ammoExplosion && mek.isAutoEject() -> ejectEntity). Game.addEntity
@@ -1376,6 +1383,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
             target.engine_hits += 1
             if target.engine_hits >= 3:
                 target.destroyed = True
+                target.abandon()        # TWGameManager.java:20446-20451
         elif crit_idx == "gyro":
             target.gyro_hits += 1
             if target.gyro_hits >= 2:
@@ -1496,6 +1504,7 @@ def _destroy_location(target: Unit, loc: Location) -> None:
             target.engine_hits += lost
             if target.engine_hits >= 3:
                 target.destroyed = True
+                target.abandon()        # TWDamageManager.java:1176-1191
 
     # Leg destruction causes automatic fall (Mek.destroyLocation queues an
     # automatic-fail "leg destroyed" roll). The unit stays in the game, with

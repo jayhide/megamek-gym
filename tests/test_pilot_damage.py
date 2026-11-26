@@ -132,6 +132,48 @@ class TestHeadHit:
         assert u.destroyed and u.crew_killed and u.cockpit_hits == 1
 
 
+class TestAbandonment:
+    """A mek destroyed by damage abandons its crew (harness option "ejected
+    pilots flee" -> shouldAutoEjectOnDestruction -> abandonEntity): later pilot
+    damage in the phase does nothing and rolls no dice. Java trace
+    exchange_glass_trebuchet round 1: both Trebuchets lose the center torso,
+    then take head hits recorded as crew damage not applied."""
+
+    def _ct_kill(self, u):
+        u.armor[Location.CT] = [0, 0, 1]
+        apply_damage(u, Location.CT, 1, rng=ReplayRng([3, 4]))   # critical roll 7: none
+
+    def test_center_torso_kill_abandons_and_head_hits_cost_nothing(self):
+        u = _unit()
+        self._ct_kill(u)
+        assert u.destroyed and u.crew_ejected and not u.crew_killed
+        rng = ReplayRng([])
+        apply_damage(u, Location.HD, 3, rng=rng)
+        assert u.pilot_hits == 0 and rng.consumed == 0
+
+    def test_abandoned_crew_is_not_doomed_by_a_cockpit_hit(self):
+        u = _unit()
+        self._ct_kill(u)
+        _apply_critical_choice(u, Location.HD, "system", "cockpit")
+        assert u.crew_ejected and not u.crew_killed and u.pilot_hits == 0
+
+    def test_engine_kill_abandons(self):
+        u = _unit()
+        u.engine_hits = 2
+        _apply_critical_choice(u, Location.CT, "system", "engine")
+        assert u.destroyed and u.crew_ejected
+
+    def test_doomed_or_dead_crew_does_not_abandon(self):
+        u = _unit()
+        hp = u.armor[Location.HD][0] + u.armor[Location.HD][2]
+        apply_damage(u, Location.HD, hp, rng=ReplayRng([3, 4]))
+        assert u.crew_killed and not u.crew_ejected
+        v = _unit()
+        crew.damage_crew(v, 6, ReplayRng([]))
+        v.abandon()
+        assert v.crew_dead and not v.crew_ejected
+
+
 class TestFall:
     def test_avoid_roll_against_the_failed_target(self):
         game = _game()
@@ -163,15 +205,76 @@ class TestFall:
         u.shutdown = True
         assert crew.fall_avoid_target(u, 8) == IMPOSSIBLE
 
-    def test_automatic_falls_keep_the_pilot_value(self):
+    def test_automatic_bases_keep_the_pilot_value(self):
+        """An automatic *base* roll (Entity.getBasePilotingRoll) leaves its pilot
+        value after removeAutos: destroyed gyro skill + 6, both legs lost in
+        earlier phases skill + 10; a leg lost this phase does not count yet."""
         u = _unit()
         u.gyro_hits = 2
         assert crew.fall_avoid_target(u, None) == u.template.piloting + 6
         v = _unit()
         v.loc_destroyed[Location.RL] = v.loc_destroyed[Location.LL] = True
         assert crew.fall_avoid_target(v, AUTOMATIC_FAIL) == v.template.piloting + 10
-        w = _unit()
-        assert crew.fall_avoid_target(w, None) == w.base_piloting_target()
+        v.locs_lost_this_phase = {Location.LL}
+        assert crew.automatic_base_avoid_target(v) is None
+
+    def test_automatic_trigger_avoids_against_the_assembled_roll(self):
+        """Java trace legged_standing_trace round 2: a mek on one leg (lost in
+        an earlier phase, base 5 + 5) loses the other; the "leg destroyed"
+        trigger is AUTOMATIC_FAIL with value 5, so no piloting dice, and the
+        pilot avoids at 5 + 5 + 5 = 15 (resolvePilotingRolls ->
+        checkPilotAvoidFallDamage -> removeAutos)."""
+        game = _game()
+        u = game.rl_unit
+        u.loc_destroyed[Location.RL] = True
+        u.pending_psrs = [("leg destroyed", None)]
+        # fall direction 0, CT location 3 + 4, avoid 6 + 6 = 12 < 15 -> hit, awake 2 + 1 = 3 >= 3
+        game.rng = ReplayRng([0, 3, 4, 6, 6, 2, 1])
+        falls = game._resolve_pending_psrs(u)
+        assert game.rng.consumed == 7
+        assert len(falls) == 1 and "psr_roll" not in falls[0]
+        assert falls[0]["pilot_avoid_target"] == 15 and falls[0]["pilot_hit"]
+        assert u.prone and u.pilot_hits == 1
+
+    def test_every_pending_trigger_adds_its_value(self):
+        """All the phase's triggers are cumulative: hip (+2) and leg destroyed
+        (automatic, +5) give an automatic fall avoided at 5 + 2 + 5 = 12
+        (Java: roll_log_trace, "hip actuator hit" AUTOMATIC_FAIL, avoid 12),
+        and the first roll in the queue carries the automatic failure even when
+        its own trigger is a number: no piloting dice at all."""
+        game = _game()
+        u = game.rl_unit
+        u.pending_psrs = [("hip actuator hit", 2), ("leg destroyed", None)]
+        game.rng = ReplayRng([0, 3, 4, 6, 5, 2, 1])  # fall, CT, avoid 11 < 12, awake 3
+        falls = game._resolve_pending_psrs(u)
+        assert len(falls) == 1 and falls[0]["psr_reason"] == "hip actuator hit"
+        assert falls[0]["pilot_avoid_target"] == 12 and falls[0]["pilot_hit"]
+
+    def test_rolled_triggers_share_one_target(self):
+        """Kicked (0) and 20+ damage (+1) pending: both rolls are at base + 1
+        (each roll appends the other's cumulative modifiers); the first passes
+        at 6, the second fails at 5 and the pilot avoids at 6."""
+        game = _game()
+        u = game.rl_unit
+        u.pending_psrs = [("kicked", 0), ("20 damage", 1)]
+        game.rng = ReplayRng([3, 3, 2, 3, 0, 3, 4, 3, 3])
+        falls = game._resolve_pending_psrs(u)
+        assert game.rng.consumed == 9
+        assert falls[0]["psr_reason"] == "20 damage"
+        assert (falls[0]["psr_target"], falls[0]["psr_roll"]) == (6, 5)
+        assert falls[0]["pilot_avoid_target"] == 6 and not falls[0]["pilot_hit"]
+
+    def test_automatic_base_falls_with_the_base_alone(self):
+        """A destroyed gyro on a standing mek makes the base roll automatic:
+        Java falls with the base (skill + 6), not base + the triggers."""
+        game = _game()
+        u = game.rl_unit
+        u.gyro_hits = 2
+        u.pending_psrs = [("gyro destroyed", None), ("20 damage", 1)]
+        game.rng = ReplayRng([0, 3, 4, 6, 5])     # avoid 11 >= 11
+        falls = game._resolve_pending_psrs(u)
+        assert falls[0]["pilot_avoid_target"] == u.template.piloting + 6
+        assert not falls[0]["pilot_hit"] and u.pending_psrs == []
 
     def test_knocked_out_in_a_failed_get_up_stays_down(self):
         game = _game()

@@ -30,7 +30,8 @@ from megamek_gym.sim import crew
 from megamek_gym.sim.firing import compute_to_hit
 from megamek_gym.sim.los import LosTable
 from megamek_gym.sim.melee import compute_kick_tn
-from megamek_gym.sim.unit import IMPOSSIBLE
+from megamek_gym.sim.game_psr import AUTOMATIC_PILOT_VALUE, assemble_pending_psrs
+from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
 from tests.sim_validation.crew_rolls import crew_rolls_of
 from tests.sim_validation.fire_plan import unit_name
 from tests.sim_validation.reconstruct import reconstruct_unit, set_firing_state
@@ -82,6 +83,30 @@ def _seq_events(log, eid):
     ev += [("damage", d) for d in log.get("crew_damage", []) if d["entity_id"] == eid]
     ev += [("heat", h) for h in log.get("heat_checks", []) if h["entity_id"] == eid]
     return sorted(ev, key=lambda e: e[1]["seq"])
+
+
+def _sim_avoid_for_java_roll(unit, psr):
+    """The sim's avoid target (``game_psr.assemble_pending_psrs``) for the
+    triggers of a Java ``resolvePilotingRolls`` roll (the bridge's PSR record
+    ``modifiers``: the first ``base_modifier_count`` are the base roll, the rest
+    the triggers', an automatic trigger as AUTOMATIC_FAIL + its pilot value).
+    Also checks Java's own number: the roll with the automatic results removed
+    (``removeAutos``) is the avoid target the sim computes from the same
+    triggers on the sim's base."""
+    mods = psr["modifiers"][psr["base_modifier_count"]:]
+    batch, i = [], 0
+    while i < len(mods):
+        m = mods[i]
+        if m["value"] == AUTOMATIC_FAIL:
+            nxt = mods[i + 1]
+            assert nxt["desc"] == m["desc"], psr
+            assert AUTOMATIC_PILOT_VALUE[m["desc"]] == nxt["value"], psr
+            batch.append((m["desc"], None))
+            i += 2
+        else:
+            batch.append((m["desc"], m["value"]))
+            i += 1
+    return assemble_pending_psrs(unit, batch)[1]
 
 
 def _fall_height(java_unit, board):
@@ -160,8 +185,14 @@ class TestCrewRollRecords:
                             unit = reconstruct_unit(java_before, unit_name(java_before))
                             unit.unconscious = out
                             unit.shutdown = shut
-                            failed = (last_fail["target_number"] if last_fail["roll"] >= 0 else None)
-                            want = crew.fall_avoid_target(unit, failed)
+                            if "modifiers" in last_fail:
+                                # an end-of-phase roll (resolvePilotingRolls): Java's
+                                # assembled roll, its triggers fed to the sim's rule
+                                want = _sim_avoid_for_java_roll(unit, last_fail)
+                            else:
+                                failed = (last_fail["target_number"] if last_fail["roll"] >= 0
+                                          else None)
+                                want = crew.fall_avoid_target(unit, failed)
                             height = _fall_height(java_before, board)
                             if want < crew.AUTOMATIC_FAIL and height > 1:
                                 want += height - 1

@@ -106,32 +106,53 @@ def wake_up_roll(unit: "Unit", rng=None) -> dict | None:
             "roll": roll, "woke": woke}
 
 
-def fall_avoid_target(unit: "Unit", failed_target: int | None) -> int:
-    """The roll to avoid pilot damage after a fall (Java ``checkPilotAvoidFallDamage``):
-    the failed piloting roll with its automatic results removed
-    (``TargetRoll.removeAutos``). Computed from the unit's state before the fall.
+def automatic_base_avoid_target(unit: "Unit") -> int | None:
+    """The roll to avoid pilot damage when Java's *base* piloting roll is an
+    automatic result (``Entity.getBasePilotingRoll``, Entity.java:7874-7951),
+    or None when the base roll is a number.
 
-    ``Entity.getBasePilotingRoll`` (Entity.java:7880-7950) decides what is left:
-    an unconscious pilot is ``IMPOSSIBLE`` (the hit is automatic); a destroyed
-    gyro on a standing mek leaves skill + 6, both legs destroyed skill + 10; a
-    mek shut down in an earlier phase ``IMPOSSIBLE``. Otherwise the target of
-    the roll that failed (``failed_target``) or, for a fall without a roll of
-    its own (an automatic "leg destroyed" / "gyro destroyed" trigger, a
-    collapse), the base piloting target.
-    """
+    Java builds these bases as ``PilotingRollData(id, AUTOMATIC_FAIL, value,
+    desc)``; ``TargetRoll.removeAutos`` (TargetRoll.java:298-314) strips the
+    automatic failure and leaves the pilot value: a destroyed gyro on a
+    standing mek skill + 6, both legs destroyed (in earlier phases:
+    ``Unit.destroyed_leg_piloting_modifier``) skill + 10, a mek shut down in an
+    earlier phase ``IMPOSSIBLE`` (the hit without a roll). An unconscious pilot
+    is ``IMPOSSIBLE`` outright (Entity.java:7886-7888), which ``removeAutos``
+    keeps. With such a base ``resolvePilotingRolls`` falls with the base roll
+    alone, not the triggers' modifiers (TWGameManager.java:17713-17740)."""
     if unit.unconscious:
         return IMPOSSIBLE
     skill = unit.template.piloting
     if unit.gyro_hits >= 2 and not unit.prone:
         return skill + 6
-    if unit.legs_destroyed >= 2:
+    if unit.destroyed_leg_piloting_modifier() >= AUTOMATIC_FAIL:
         return skill + 10
     if unit.shutdown:
         return IMPOSSIBLE
+    return None
+
+
+def fall_avoid_target(unit: "Unit", failed_target: int | None) -> int:
+    """The roll to avoid pilot damage after a fall (Java ``checkPilotAvoidFallDamage``,
+    TWGameManager.java:24803-24860): the failed piloting roll with its
+    automatic results removed (``TargetRoll.removeAutos``). Computed from the
+    unit's state before the fall.
+
+    For the falls of the end-of-phase piloting rolls (``resolvePilotingRolls``)
+    the caller assembles Java's roll itself (``PsrMixin._resolve_pending_psrs``:
+    base + every pending trigger's value) and passes it as the avoid target.
+    This helper serves a fall after one rolled check (``failed_target``, a
+    number) or a fall without a roll of its own (``None``: a bridge collapse,
+    which uses the base roll): an automatic base first
+    (``automatic_base_avoid_target``), else the failed target, else the base.
+    """
+    auto = automatic_base_avoid_target(unit)
+    if auto is not None:
+        return auto
     if failed_target is not None and failed_target < AUTOMATIC_FAIL:
         return failed_target
     base = unit.base_piloting_target()
-    return base if base < AUTOMATIC_FAIL else skill
+    return base if base < AUTOMATIC_FAIL else unit.template.piloting
 
 
 def pilot_avoid_fall_damage(unit: "Unit", avoid_target: int, fall_height: int,

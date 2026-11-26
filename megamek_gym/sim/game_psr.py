@@ -4,89 +4,144 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from megamek_gym.sim.crew import fall_avoid_target, pilot_avoid_fall_damage
+from megamek_gym.sim.crew import (
+    automatic_base_avoid_target, fall_avoid_target, pilot_avoid_fall_damage,
+)
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
 
 if TYPE_CHECKING:
-    from megamek_gym.sim.unit import Unit
+    from megamek_gym.sim.unit import Location, Unit
+
+#: The pilot value of an automatic trigger (Java ``PilotingRollData(id,
+#: AUTOMATIC_FAIL, value, desc)``: what ``removeAutos`` leaves of it).
+AUTOMATIC_PILOT_VALUE = {
+    "leg destroyed": 5,   # Mek.destroyLocation, Mek.java:5431-5435
+    "gyro destroyed": 1,  # handleStandardGyroHit, TWGameManager.java:21772-21780
+}
+
+
+def psr_base_target(unit: "Unit") -> int:
+    """The sim's base piloting target of ``_roll_psr``: ``AUTOMATIC_FAIL``
+    for a dead pilot, both legs gone or a shut-down mek, ``IMPOSSIBLE`` for
+    an unconscious pilot (Entity.java:7880-7951), else a number.
+
+    The destroyed-leg term is Java's (``Unit.destroyed_leg_piloting_modifier``:
+    +5 per leg lost before this phase; such a leg's hip adds nothing,
+    BipedMek.java:317, Java trace 2026-11-25: 20+ damage on one leg at
+    5 + 5 + 1, the lost leg's hip shown as hit). The gyro and actuator terms
+    are not Java's base roll (+1 per gyro hit here, +3 in
+    ``piloting_target``; Java counts only hits from earlier phases): BACKLOG
+    "Piloting-roll targets per trigger"."""
+    if unit.crew_dead or unit.crew_killed:
+        return AUTOMATIC_FAIL
+    if unit.unconscious:
+        return IMPOSSIBLE
+    legs = unit.destroyed_leg_piloting_modifier()
+    if legs >= AUTOMATIC_FAIL:
+        return AUTOMATIC_FAIL
+    if unit.shutdown:
+        return AUTOMATIC_FAIL
+    target = (unit.template.piloting + unit.gyro_hits
+              + unit.template.cockpit_modifier + legs)
+    for i in range(2):
+        if unit.hip_hits[i] and not unit.leg_bad(i):
+            target += 2
+    return target
+
+
+def assemble_pending_psrs(unit: "Unit", batch: list) -> tuple[int, int | None]:
+    """Java's assembled roll for a unit's pending triggers *batch* (``(desc,
+    modifier)``, modifier None = automatic): (roll target, avoid target) as
+    ``_resolve_pending_psrs`` uses them. The roll target is ``AUTOMATIC_FAIL``
+    / ``IMPOSSIBLE`` when no dice are rolled; the avoid target is None for a
+    dead pilot (no fall: Java skips a destroyed unit)."""
+    base = psr_base_target(unit)
+    base_avoid = automatic_base_avoid_target(unit)
+    if base_avoid is not None or base >= AUTOMATIC_FAIL:
+        return (IMPOSSIBLE if base_avoid == IMPOSSIBLE and unit.unconscious
+                else AUTOMATIC_FAIL), base_avoid
+    total = base + sum(AUTOMATIC_PILOT_VALUE[desc] if m is None else m
+                       for desc, m in batch)
+    if any(m is None for _, m in batch):
+        return AUTOMATIC_FAIL, total
+    return total, total
 
 
 class PsrMixin:
     """PSR rolls, falls, and post-fall recovery."""
 
-    def _roll_psr(self, unit: Unit, modifier: int = 0) -> tuple[bool, int, int | None]:
-        """Roll 2d6 against piloting skill (modified by damage).
+    def _psr_base_target(self, unit: Unit) -> int:
+        return psr_base_target(unit)
 
-        The destroyed-leg term is Java's (``Unit.destroyed_leg_piloting_modifier``:
-        +5 per leg lost before this phase, an automatic failure with both gone,
-        which rolls no dice; such a leg's hip adds nothing, BipedMek.java:317,
-        Java trace 2026-11-25: 20+ damage on one leg at 5 + 5 + 1, the lost
-        leg's hip shown as hit). The gyro and actuator terms are not Java's base
-        roll (+1 per gyro hit here, +3 in ``piloting_target``; Java counts only
-        hits from earlier phases): BACKLOG "Piloting-roll targets per trigger".
+    def _roll_psr(self, unit: Unit, modifier: int = 0) -> tuple[bool, int, int | None]:
+        """Roll 2d6 against ``_psr_base_target`` + *modifier* (one check of its
+        own: a mid-move water entry, a stand-up after a mid-move fall).
 
         A dead pilot fails (``AUTOMATIC_FAIL``), an unconscious one cannot roll
         (``IMPOSSIBLE``), a shut-down mek fails (Entity.java:7884-7947): no dice.
 
         Returns (passed, target, roll); roll is None for an automatic failure.
         """
-        if unit.crew_dead or unit.crew_killed:
-            return False, AUTOMATIC_FAIL, None
-        if unit.unconscious:
-            return False, IMPOSSIBLE, None
-        legs = unit.destroyed_leg_piloting_modifier()
-        if legs >= AUTOMATIC_FAIL:
-            return False, AUTOMATIC_FAIL, None
-        if unit.shutdown:
-            return False, AUTOMATIC_FAIL, None
-        target = (unit.template.piloting + unit.gyro_hits + modifier
-                  + unit.template.cockpit_modifier + legs)
-        for i in range(2):
-            if unit.hip_hits[i] and not unit.leg_bad(i):
-                target += 2
+        base = self._psr_base_target(unit)
+        if base >= AUTOMATIC_FAIL:
+            return False, base, None
+        target = base + modifier
         roll = d6(2, self.rng)
         return roll >= target, target, roll
 
     def _resolve_pending_psrs(self, unit: Unit) -> list[dict]:
-        """Resolve all pending PSRs for a unit, applying falls on failure.
+        """Java ``resolvePilotingRolls(entity)`` (TWGameManager.java:17521-17860)
+        for the unit's pending triggers, then drops them (``game.resetPSRs``).
 
-        Uses a while loop to handle cascading: fall damage from a failed PSR
-        can trigger crits that add more PSRs to the queue.
+        Java builds every roll before rolling any: each is the base roll + the
+        trigger's own modifiers + every other pending trigger's cumulative
+        modifiers (:17680-17707; all the sim's triggers are cumulative, the
+        TargetRollModifier default), so all of a phase's rolls share one target,
+        base + the sum of the triggers' values. An automatic trigger ("leg
+        destroyed": AUTOMATIC_FAIL with value 5, Mek.java:5431-5435; "gyro
+        destroyed": value 1, TWGameManager.java:21772-21780) makes every roll
+        that carries it an automatic failure. The rolls go in queue order until
+        the first failure, which falls with that roll (:17765-17796, :17811-17823)
+        and ends the unit's rolls; the pilot then rolls to avoid damage against
+        it with the automatic results removed: base + the sum of the values
+        (``checkPilotAvoidFallDamage`` -> ``removeAutos``). When the base roll
+        itself is automatic (unconscious, destroyed gyro on a standing mek, both
+        legs gone, shut down), Java falls at once with the base roll alone, no
+        dice (:17713-17743; ``crew.automatic_base_avoid_target``).
 
-        Returns list of fall info dicts.
+        Triggers added by the fall's own damage are dropped: Java resets the
+        PSR list after the phase's rolls, and the unit is prone anyway.
+
+        Returns list of fall info dicts (at most one).
         """
-        falls = []
-        safety = 0
-        while unit.pending_psrs and safety < 10:
-            safety += 1
-            desc, modifier = unit.pending_psrs.pop(0)
+        batch, unit.pending_psrs = unit.pending_psrs, []
+        if not batch or unit.prone or unit.destroyed:
+            return []
+        roll_target, avoid = assemble_pending_psrs(unit, batch)
+        if avoid is None:
+            return []
+        if psr_base_target(unit) >= AUTOMATIC_FAIL or automatic_base_avoid_target(unit) is not None:
+            # automatic base: one fall with the base roll (reason: all triggers)
+            return [self._psr_fall(unit, "; ".join(d for d, _ in batch), avoid, None, None)]
+        for desc, _ in batch:
+            if roll_target >= AUTOMATIC_FAIL:
+                return [self._psr_fall(unit, desc, avoid, None, None)]
+            roll = d6(2, self.rng)
+            if roll < roll_target:
+                return [self._psr_fall(unit, desc, avoid, roll_target, roll)]
+        return []
 
-            # Skip if already prone or destroyed
-            if unit.prone or unit.destroyed:
-                continue
-
-            if modifier is None:
-                # Automatic fall (gyro destroyed, leg destroyed)
-                passed = False
-                psr_target, psr_roll = None, None
-            else:
-                passed, psr_target, psr_roll = self._roll_psr(unit, modifier)
-
-            if not passed:
-                elev = self.board.elevation(unit.x, unit.y)
-                fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev,
-                                             psr_target=psr_target)
-                fall_info["psr_reason"] = desc
-                if psr_target is not None:
-                    fall_info["psr_target"] = psr_target
-                    fall_info["psr_roll"] = psr_roll
-                falls.append(fall_info)
-                # _apply_fall -> apply_damage -> _check_critical -> _apply_critical
-                # may have added more entries to unit.pending_psrs;
-                # the while loop naturally handles this cascading.
-
-        return falls
+    def _psr_fall(self, unit: Unit, desc: str, avoid: int,
+                  psr_target: int | None, psr_roll: int | None) -> dict:
+        elev = self.board.elevation(unit.x, unit.y)
+        fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev,
+                                     avoid_target=avoid)
+        fall_info["psr_reason"] = desc
+        if psr_target is not None:
+            fall_info["psr_target"] = psr_target
+            fall_info["psr_roll"] = psr_roll
+        return fall_info
 
     def _fall_water_depth(self, x: int, y: int) -> int:
         """Depth of the water a unit falling in hex (x, y) lands in (0 on a
@@ -153,16 +208,19 @@ class PsrMixin:
 
     def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,
                     elev_from: int, elev_to: int,
-                    psr_target: int | None = None) -> dict:
+                    psr_target: int | None = None,
+                    avoid_target: int | None = None) -> dict:
         """Apply fall consequences: prone, random facing, damage, then the
         pilot's roll to avoid damage (``crew.pilot_avoid_fall_damage``, Java
         ``doEntityFall`` -> ``checkPilotAvoidFallDamage`` after the damage)
         against the failed roll's target *psr_target* (None: a fall without a
-        roll of its own; ``crew.fall_avoid_target``).
+        roll of its own; ``crew.fall_avoid_target``), or *avoid_target* when
+        the caller has assembled Java's roll (``_resolve_pending_psrs``).
 
         Returns info dict with fall details.
         """
-        avoid = fall_avoid_target(unit, psr_target)
+        avoid = (avoid_target if avoid_target is not None
+                 else fall_avoid_target(unit, psr_target))
         unit.x = fall_x
         unit.y = fall_y
         unit.prone = True

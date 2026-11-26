@@ -181,6 +181,9 @@ def _norm_from_dict(u: dict) -> dict:
         # also true after an ordinary kill, so it is not used.
         "ejected": bool(u.get("ejected", False)),
         "crew_dead": bool(u.get("crew_dead", False)),
+        # Java final units (bridge since 2026-11-26): a cockpit critical, hit or
+        # destroyed. None when the record has no such field.
+        "cockpit_hit": u.get("cockpit_hit"),
     }
 
 
@@ -193,6 +196,7 @@ def norm_sim(unit) -> dict:
     d["shutdown"] = bool(unit.shutdown)
     d["ammo"] = int(sum(unit.ammo_remaining))
     d["crippled"] = bool(unit.is_crippled())
+    d["cockpit_hit"] = unit.cockpit_hits > 0
     d["ammo_ejected"] = bool(unit.destroyed and getattr(unit, "op_ammo_exploded", False)
                              and unit.template.auto_eject)
     return d
@@ -241,7 +245,17 @@ def end_cause(n: dict, backend: str) -> str:
     if n["internal"].get("HD", 1) <= 0:
         return "head"
     if n["crew_dead"]:
-        return "cockpit" if n["cockpit_hits"] > 0 else "pilot"
+        # A cockpit critical dooms the crew (``cockpit``); six pilot hits kill it
+        # (``pilot``). Java's crit_state ``cockpit_hits`` counts destroyed slots,
+        # and a unit removed at the end of the phase keeps its slots only "hit"
+        # (resetEntityPhase: newPhase + removal before applyDamage,
+        # TWGameManager.java:1070-1111), so a kill in the final phase needs the
+        # final unit's ``cockpit_hit``; without it (records before 2026-11-26)
+        # a cockpit kill reads as ``pilot`` (``crew_end_exact`` false).
+        hit = n.get("cockpit_hit")
+        if hit is None:
+            hit = n["cockpit_hits"] > 0
+        return "cockpit" if hit else "pilot"
     if n["engine_hits"] >= 3:
         return "engine"
     if backend == "sim" and n["destroyed"]:
@@ -349,6 +363,10 @@ class GameLog:
             "rounds": final_round,
             "truncated": bool(truncated),
             "end": causes,
+            # pilot / cockpit endings told apart (always in the sim; in Java when
+            # the final units carry the bridge's cockpit_hit)
+            "crew_end_exact": backend == "sim" or (rl.get("cockpit_hit") is not None
+                                                   and opp.get("cockpit_hit") is not None),
             "sides": sides,
             "fire_range_mean": (sum(ranges) / len(ranges)) if ranges else None,
             "stale_obs": self.stale_obs,
@@ -671,10 +689,18 @@ def _welch_z(a, b):
     return (ma - mb) / max(se, 1e-9)
 
 
-def end_label(r: dict) -> str:
-    """One label per game: outcome plus how the loser(s) left."""
+CREW_ENDS = ("pilot", "cockpit")
+
+
+def end_label(r: dict, merge_crew: bool = False) -> str:
+    """One label per game: outcome plus how the loser(s) left. *merge_crew*
+    reads ``pilot`` and ``cockpit`` as one class, ``pilot_or_cockpit`` (what a
+    Java record without ``crew_end_exact`` can tell)."""
     if r.get("backend") == "java":      # records written before the rule above
         r["end"] = {k: ("ammo" if v == "destroyed_other" else v) for k, v in r["end"].items()}
+    if merge_crew:
+        r = {**r, "end": {k: ("pilot_or_cockpit" if v in CREW_ENDS else v)
+                          for k, v in r["end"].items()}}
     if r["truncated"]:
         return "DRAW:round_cap"
     o = r["outcome"]
@@ -756,8 +782,13 @@ def summarize_cell(sim: list[dict], java: list[dict]) -> dict:
         out["outcome"][o] = {"sim": 100 * ks / ns, "java": 100 * kj / nj, "gap": gap, "z": z}
         if abs(z) >= Z_OUTCOME and abs(gap) >= MIN_GAP:
             out["flags"].append(f"outcome {o}: sim {100*ks/ns:.1f} vs java {100*kj/nj:.1f} (z={z:+.1f})")
-    labels = Counter(end_label(r) for r in sim) + Counter(end_label(r) for r in java)
-    cs, cj = Counter(end_label(r) for r in sim), Counter(end_label(r) for r in java)
+    # Java records without the cockpit flag cannot tell a cockpit kill from a
+    # pilot death: compare the two as one class then
+    merge = not all(r.get("crew_end_exact") for r in java)
+    out["crew_endings_merged"] = merge
+    cs = Counter(end_label(r, merge) for r in sim)
+    cj = Counter(end_label(r, merge) for r in java)
+    labels = cs + cj
     for lab in sorted(labels, key=lambda x: -labels[x]):
         z = _prop_z(cs[lab], len(sim), cj[lab], len(java))
         gap = 100 * (cs[lab] / len(sim) - cj[lab] / len(java))

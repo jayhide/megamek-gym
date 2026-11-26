@@ -785,10 +785,28 @@ class Unit:
 
     def kill_crew(self) -> None:
         """Java ``Crew.setDoomed(true)`` (cockpit hit, head destroyed): the crew
-        dies with the unit, its hits set to 6."""
+        dies with the unit, its hits set to 6 (Crew.java:749-758). A crew that
+        has left the unit (ejected, or abandoned it when the unit was destroyed:
+        ``abandon``) is not touched ("Ejected pilots stop taking hits")."""
+        if self.crew_ejected:
+            return
         self.crew_killed = True
         self.unconscious = False
         self.pilot_hits = max(self.pilot_hits, 6)
+
+    def abandon(self) -> None:
+        """Java ``abandonEntity`` (TWGameManager.java:29486-29627) after a mek is
+        destroyed by damage (center torso or engine destroyed;
+        TWDamageManager.java:1088-1090, :1189-1190; TWGameManager.java:20448-20451,
+        :23498-23500, :23531-23533): the harness turns on "ejected pilots flee"
+        (``RLGameRunner.initializeServer``), so ``shouldAutoEjectOnDestruction``
+        holds and the crew leaves the unit (``Crew.setEjected``), unless it is
+        already gone, doomed or dead. Later pilot damage in the same phase then
+        does nothing and rolls no dice (``damageCrew`` skips an ejected crew;
+        ``Crew.setHits`` / ``setDoomed`` ignore it)."""
+        if self.crew_ejected or self.crew_killed or self.crew_dead:
+            return
+        self.crew_ejected = True
 
     @property
     def crew_active(self) -> bool:

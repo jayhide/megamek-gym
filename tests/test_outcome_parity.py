@@ -85,6 +85,11 @@ class TestEndCause:
         assert op.end_cause(n(_unit(destroyed=True, crew_dead=True, removal_condition=0x200,
                                     crit_state={"cockpit_hits": 1})), "java") == "cockpit"
         assert op.end_cause(n(_unit(destroyed=True, internal={"HD": 0}, crew_dead=True)), "java") == "head"
+        # the bridge's final-unit flag: a cockpit kill whose slot is only "hit"
+        assert op.end_cause(n(_unit(destroyed=True, crew_dead=True, removal_condition=0x200,
+                                    cockpit_hit=True)), "java") == "cockpit"
+        assert op.end_cause(n(_unit(destroyed=True, crew_dead=True, removal_condition=0x200,
+                                    cockpit_hit=False)), "java") == "pilot"
         assert op.end_cause(n(_unit(destroyed=True, crit_state={"engine_hits": 3},
                                     removal_condition=0x200)), "java") == "engine"
         # Java plays on without legs
@@ -160,14 +165,14 @@ class TestSim:
         assert total > 20 and stale == 0
 
 
-def _rec(outcome, rl="alive", opp="alive", rounds=8, truncated=False, **side):
+def _rec(outcome, rl="alive", opp="alive", rounds=8, truncated=False, crew_end_exact=True, **side):
     base = dict(dmg_taken=50, dmg_pre_final=40, hp_max=200, falls=0, prone_rounds=0, shutdown_rounds=0, heat_mean=2.0,
                 heat_max=5, hot_rounds=0, first_dmg_round=2, leg_round=None, crippled_round=None,
                 engine_hits=0, gyro_hits=0, sensor_hits=0, pilot_hits=0, legs_gone=0,
                 weapons_destroyed=0, ammo_used=5, final_heat=0)
     return dict(outcome=outcome, rounds=rounds, truncated=truncated, end=dict(rl=rl, opp=opp),
                 sides=dict(rl=dict(base, **side), opp=dict(base)), fire_range_mean=4.0, n_snapshots=rounds,
-                stale_obs=[0, 0])
+                stale_obs=[0, 0], crew_end_exact=crew_end_exact)
 
 
 class TestCompare:
@@ -186,6 +191,19 @@ class TestCompare:
         assert any("cockpit" in f for f in s["flags"])
         assert s["java_only"]["retreat_endings"] == pytest.approx(10.0)
         assert s["java_no_retreat"]["n"] == 180
+
+    def test_crew_endings_merge_against_records_without_the_cockpit_flag(self):
+        """Java records collected before the bridge's ``cockpit_hit`` read a
+        cockpit kill as ``pilot``: against them the two compare as one class."""
+        sim = [_rec("LOSS", rl="cockpit")] * 50 + [_rec("LOSS", rl="pilot")] * 50
+        old = [_rec("LOSS", rl="pilot", crew_end_exact=False)] * 100
+        s = op.summarize_cell(sim, old)
+        assert s["crew_endings_merged"] and s["flags"] == []
+        assert s["endings"]["LOSS:pilot_or_cockpit"]["gap"] == 0
+        new = [_rec("LOSS", rl="pilot")] * 100
+        s = op.summarize_cell(sim, new)
+        assert not s["crew_endings_merged"]
+        assert s["endings"]["LOSS:cockpit"]["java"] == 0
 
     def test_scalar_shift_is_flagged(self):
         sim = [_rec("WIN", opp="ct", heat_mean=9.0)] * 300

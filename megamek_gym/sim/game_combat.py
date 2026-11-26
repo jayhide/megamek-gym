@@ -326,9 +326,11 @@ class CombatPhaseMixin:
             if (unit.damage_this_phase >= 20
                     and not unit.prone
                     and not unit.destroyed):
-                mod = unit.damage_this_phase // 20
+                # +1 however much over 20 (checkForPSRFromDamage,
+                # TWGameManager.java:17176-17183; the per-20 modifier is the
+                # TacOps "taking damage" option, off in the harness)
                 unit.pending_psrs.append(
-                    (f"{unit.damage_this_phase} damage", mod)
+                    (f"{unit.damage_this_phase} damage", 1)
                 )
 
         # Resolve all pending PSRs
@@ -391,9 +393,8 @@ class CombatPhaseMixin:
             if (unit.damage_this_phase >= 20
                     and not unit.prone
                     and not unit.destroyed):
-                mod = unit.damage_this_phase // 20
                 unit.pending_psrs.append(
-                    (f"{unit.damage_this_phase} physical damage", mod)
+                    (f"{unit.damage_this_phase} physical damage", 1)
                 )
 
         # Resolve all pending PSRs (from kick hits, misses, 20+ damage, crits)
