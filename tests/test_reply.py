@@ -171,8 +171,8 @@ class TestPrediction:
         assert second_n > 0 and second_ok == second_n
 
     @pytest.mark.parametrize("board, seed, miss", [
-        (DESERT, 35, (35, 4, (11, 1), (10, 2))),
-        (WOODLAND, 97, (97, 3, (3, 4), (4, 5))),
+        (DESERT, 25, (25, 5, (11, 5), (10, 5))),
+        (WOODLAND, 24, (24, 4, (12, 2), (11, 2))),
     ])
     def test_known_hex_miss(self, board, seed, miss):
         """The documented exception, pinned: (seed, round, predicted hex, the
@@ -182,6 +182,14 @@ class TestPrediction:
         another hex. About 1.5 % of compared rounds (2026-11-25, 120 seeds per
         board: 8 of 443 and 6 of 381; 6 of 497 and 7 of 426 before the firing
         rules of that day changed the games, so not an effect of them).
+        Re-pinned 2026-11-25 with Princess's tie-break port (most hexes moved
+        first): seeds 35 / 97 no longer have such a round (97's miss is now a
+        failed stand-up), 25 / 24 do. Counted without rounds in which she fell,
+        one seed per env: 2 of 437 / 1 of 406 before the port, 6 of 447 / 4 of
+        440 of this kind after it (longer paths cross the RL hex more often),
+        plus 3 / 1 in which her move is in the filtered list and the oracle's
+        RL ghost differs from the moved RL unit (e.g. it stood up in its hex;
+        docs/experiments/2026-11-25-princess-tie-break.md).
         BACKLOG "Reply predictor drops destinations reached only through the
         RL hex". If this fails because the list is empty, the approximation was
         fixed (or the seeded game changed: find another seed)."""

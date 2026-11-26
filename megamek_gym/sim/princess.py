@@ -11,11 +11,17 @@ too far" penalty that tempers aggression.
 Components that are always 0 in 1v1 with default settings:
 crowding (disabled), self-preservation (no forced withdrawal),
 off-board (ground units), movement mod (enemies visible + favorHigherTMM=0).
+
+Among moves of equal utility the order is Java's ``RankedPath.compareTo``
+(``select_move`` / ``rank_moves``): more hexes moved, then more expected
+damage, then ``tie_break_key`` — a stand-in for Java's ``hashCode()`` key.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
+from typing import NamedTuple
 
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
@@ -245,7 +251,25 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
                enemy_has_moved: bool = True,
                friends_coords: tuple[int, int] | None = ...,
                enemy_reachable_hexes: set[tuple[int, int]] | None = None) -> float:
-    """Score a move using Java Princess's BasicPathRanker formula (1v1 simplified).
+    """Princess's utility (Java ``RankedPath.rank``) of ``move``; see
+    ``score_move_parts``."""
+    return score_move_parts(move, unit_obs, enemy_obs, board, board_hexes, los_table,
+                            enemy_has_moved, friends_coords, enemy_reachable_hexes)[0]
+
+
+def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
+                     board: Board, board_hexes: list[dict],
+                     los_table: LosTable,
+                     enemy_has_moved: bool = True,
+                     friends_coords: tuple[int, int] | None = ...,
+                     enemy_reachable_hexes: set[tuple[int, int]] | None = None,
+                     ) -> tuple[float, float]:
+    """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
+    ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
+    path's maximum damage estimate, own firing + physical damage, the
+    ``max_damage_done`` inside the bravery term).
+
+    Score a move using Java Princess's BasicPathRanker formula (1v1 simplified).
 
     utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod
 
@@ -275,7 +299,7 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
     ey = enemy_obs.get("y", -1)
 
     if ex < 0 or ey < 0:
-        return 0.0
+        return 0.0, 0.0
 
     enemy_facing = enemy_obs.get("facing", 0)
 
@@ -385,7 +409,61 @@ def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
     # --- facingMod = 50 * facingDiff ---
     facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs, board)
 
-    return -fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod
+    return (-fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod,
+            max_damage_done)
+
+
+class TieBreak(NamedTuple):
+    """Context of one Princess decision for the last key of Java's path order
+    (``tie_break_key``): a per-game seed (``Game.princess_tie_seed``), the
+    round and the moving unit's index among the opponents."""
+    seed: int
+    round: int
+    unit: int
+
+
+def tie_break_key(move: dict, ctx: TieBreak | None) -> int:
+    """Stand-in for the last key of Java's ``RankedPath.compareTo``.
+
+    Java (``RankedPath.java:107``) ends the comparison with
+    ``hashCode() > 0 ? 1 : -1``: the sign of an identity-based hash (the
+    ``MovePath``'s ``MoveStep`` objects), fresh per path and decision, and
+    the pick among fully tied paths depends on the order they entered the
+    ``TreeSet`` and on its shape. The sim enumerates in a different order, so
+    that is not portable. Modelling choice (not Java's rule): a uniform
+    random pick among the moves still tied after rank, hexes moved and
+    expected damage — the largest of independent 64-bit hashes of the move
+    keyed by ``ctx``. It reads no dice (``Game.rng`` is untouched), and the
+    same game state gives the same pick, so the reply oracle reproduces the
+    live game's choice. The move is identified by its end state and cost, not
+    by its hex path: the reply oracle enumerates her moves without the RL unit
+    blocking and can hold a different path to the same move. ``ctx=None``: 0
+    for every move (the first tied move in enumeration order wins), for
+    callers without a game.
+    """
+    if ctx is None:
+        return 0
+    ident = (ctx.seed, ctx.round, ctx.unit, move["dest_x"], move["dest_y"], move["facing"],
+             move["mp_used"], move.get("hexes_moved", 0), bool(move.get("is_jump")),
+             bool(move.get("is_sprint")), move.get("bfs_pass"))
+    digest = hashlib.blake2b(repr(ident).encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big")
+
+
+def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
+                board: Board, board_hexes: list[dict], los_table: LosTable,
+                enemy_has_moved: bool, friends_coords, enemy_reachable_hexes,
+                ) -> list[tuple[float, int, float]]:
+    """Java's deterministic path-order keys per move (``RankedPath.compareTo``,
+    ``RankedPath.java:88–106``): rank, then hexes moved
+    (``MovePath.getHexesMoved``: forward / backward steps, not turns or
+    getting up; a jump's hexes), then expected damage — larger first."""
+    keys = []
+    for m in moves:
+        rank, dmg = score_move_parts(m, unit_obs, enemy_obs, board, board_hexes, los_table,
+                                     enemy_has_moved, friends_coords, enemy_reachable_hexes)
+        keys.append((rank, m.get("hexes_moved", 0), dmg))
+    return keys
 
 
 def rank_moves(moves: list[dict], unit_obs: dict, enemy_obs: dict,
@@ -393,13 +471,16 @@ def rank_moves(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                los_table: LosTable,
                enemy_has_moved: bool = True,
                friends_coords: tuple[int, int] | None = ...,
-               enemy_reachable_hexes: set[tuple[int, int]] | None = None) -> list[int]:
-    """Move indices sorted best-first by Princess's score (stable: the first
-    of tied moves comes first, so ``rank_moves(...)[0] == select_move(...)``)."""
-    scores = [score_move(m, unit_obs, enemy_obs, board, board_hexes, los_table,
-                         enemy_has_moved, friends_coords, enemy_reachable_hexes)
-              for m in moves]
-    return sorted(range(len(moves)), key=lambda i: -scores[i])
+               enemy_reachable_hexes: set[tuple[int, int]] | None = None,
+               tie_break: TieBreak | None = None) -> list[int]:
+    """Move indices best-first in Java's path order (``PathRanker.rankPaths``'
+    reverse-ordered ``TreeSet``): rank, hexes moved, expected damage, then
+    ``tie_break_key``; ``rank_moves(...)[0] == select_move(...)``."""
+    keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
+                       enemy_has_moved, friends_coords, enemy_reachable_hexes)
+    full = [(-r, -h, -d, -tie_break_key(m, tie_break)) for (r, h, d), m in zip(keys, moves)]
+    # sorted() is stable: with tie_break=None the first of fully tied moves leads
+    return sorted(range(len(moves)), key=lambda i: full[i])
 
 
 def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
@@ -407,8 +488,13 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 los_table: LosTable,
                 enemy_has_moved: bool = True,
                 friends_coords: tuple[int, int] | None = ...,
-                enemy_reachable_hexes: set[tuple[int, int]] | None = None) -> int:
-    """Select the best move index for Princess AI.
+                enemy_reachable_hexes: set[tuple[int, int]] | None = None,
+                tie_break: TieBreak | None = None) -> int:
+    """Princess's move: the first path of Java's order (``PathRanker.getBestPath``
+    = ``TreeSet.first()`` under ``Collections.reverseOrder()``, PathRanker.java:124,
+    286): the highest rank, then the most hexes moved, then the most expected
+    damage, then ``tie_break_key`` (first in enumeration order without
+    ``tie_break``).
 
     enemy_reachable_hexes: Pre-computed set of (x, y) hexes the enemy can
         reach this turn. Used for accurate closest-range calculation when
@@ -417,15 +503,11 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     """
     if not moves:
         return 0
-
-    best_idx = 0
-    best_score = float("-inf")
-
-    for i, move in enumerate(moves):
-        s = score_move(move, unit_obs, enemy_obs, board, board_hexes, los_table,
+    keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
                        enemy_has_moved, friends_coords, enemy_reachable_hexes)
-        if s > best_score:
-            best_score = s
-            best_idx = i
-
-    return best_idx
+    best = max(keys)
+    tied = [i for i, k in enumerate(keys) if k == best]
+    if len(tied) == 1 or tie_break is None:
+        return tied[0]
+    # max() keeps the first of equal hashes (moves equal in every identity field)
+    return max(tied, key=lambda i: tie_break_key(moves[i], tie_break))

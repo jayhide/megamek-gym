@@ -1,0 +1,324 @@
+"""Princess's order among equally ranked paths (Java ``RankedPath.compareTo``).
+
+Java's ``PathRanker.rankPaths`` keeps the ranked paths in a reverse-ordered
+``TreeSet`` and moves along ``first()`` (PathRanker.java:124, 286): the highest
+rank, then the most hexes moved, then the most expected damage
+(RankedPath.java:88-106), then the sign of an identity hash (:107) — the
+sim's stand-in for that last key is ``princess.tie_break_key``, a uniform
+pick among the moves still tied (a modelling choice, not Java's rule).
+
+``TestJavaTieBreak`` pins the deterministic keys on real-Princess decisions
+from Java games (``tests/data/princess_tie_states.json.gz``, written by
+``tools/validation/princess_tie_states.py``).
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import random
+from pathlib import Path
+
+import pytest
+
+from megamek_gym.sim import princess
+from megamek_gym.sim.game import Game
+from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.princess import TieBreak, rank_moves, select_move, tie_break_key
+
+FIXTURE = Path(__file__).parent / "data" / "princess_tie_states.json.gz"
+
+
+def _move(i, rank, hexes, dmg):
+    return {"dest_x": i, "dest_y": 0, "facing": 0, "mp_used": hexes, "hexes_moved": hexes,
+            "_rank": rank, "_dmg": dmg}
+
+
+@pytest.fixture
+def scored(monkeypatch):
+    """score_move_parts read off the move dicts (rank, expected damage)."""
+    monkeypatch.setattr(princess, "score_move_parts",
+                        lambda m, *a, **k: (m["_rank"], m["_dmg"]))
+
+    def pick(moves, tie_break=None):
+        return select_move(moves, {}, {}, None, [], None, tie_break=tie_break)
+
+    def order(moves, tie_break=None):
+        return rank_moves(moves, {}, {}, None, [], None, tie_break=tie_break)
+    return pick, order
+
+
+class TestOrderKeys:
+    def test_rank_first(self, scored):
+        pick, _ = scored
+        moves = [_move(0, 1.0, 9, 9.0), _move(1, 2.0, 0, 0.0)]
+        assert pick(moves) == 1
+
+    def test_hexes_moved_breaks_equal_rank(self, scored):
+        """Standing still (move 0, no hexes) loses a tie to a move that moves."""
+        pick, _ = scored
+        moves = [_move(0, 5.0, 0, 9.0), _move(1, 5.0, 3, 0.0), _move(2, 5.0, 2, 9.0)]
+        assert pick(moves) == 1
+        assert pick(moves, TieBreak(1, 1, 0)) == 1
+
+    def test_expected_damage_breaks_equal_hexes(self, scored):
+        pick, _ = scored
+        moves = [_move(0, 5.0, 3, 1.0), _move(1, 5.0, 3, 2.5), _move(2, 5.0, 3, 2.0)]
+        assert pick(moves) == 1
+
+    def test_exact_equality_only(self, scored):
+        """Java compares the doubles with ``<``: no tolerance."""
+        pick, _ = scored
+        moves = [_move(0, 5.0, 0, 0.0), _move(1, 5.0 - 1e-12, 4, 0.0)]
+        assert pick(moves) == 0
+
+    def test_without_context_first_of_fully_tied(self, scored):
+        pick, order = scored
+        moves = [_move(i, 5.0, 3, 1.0) for i in range(4)]
+        assert pick(moves) == 0
+        assert order(moves) == [0, 1, 2, 3]
+
+    def test_rank_moves_follows_the_order(self, scored):
+        pick, order = scored
+        moves = [_move(0, 1.0, 0, 0.0), _move(1, 5.0, 2, 1.0), _move(2, 5.0, 3, 0.0),
+                 _move(3, 5.0, 3, 1.0), _move(4, 6.0, 0, 0.0)]
+        assert order(moves) == [4, 3, 2, 1, 0]
+        assert order(moves)[0] == pick(moves)
+
+    def test_last_key_spreads_over_the_fully_tied(self, scored):
+        """With a decision context every fully tied move gets picked in some
+        decisions, and the deterministic keys still decide first."""
+        pick, order = scored
+        moves = [_move(i, 5.0, 3, 1.0) for i in range(4)] + [_move(9, 5.0, 2, 9.0)]
+        picks = [pick(moves, TieBreak(7, r, 0)) for r in range(1, 200)]
+        assert set(picks) == {0, 1, 2, 3}
+        for r in (1, 2, 3):
+            ctx = TieBreak(7, r, 0)
+            assert order(moves, ctx)[0] == pick(moves, ctx)
+            assert order(moves, ctx)[-1] == 4
+
+    def test_last_key_is_a_function_of_move_and_context(self):
+        m = _move(3, 0.0, 2, 0.0)
+        ctx = TieBreak(11, 4, 0)
+        assert tie_break_key(m, ctx) == tie_break_key(dict(m, path=((1, 1),)), ctx)
+        assert tie_break_key(m, ctx) != tie_break_key(m, TieBreak(11, 5, 0))
+        assert tie_break_key(m, ctx) != tie_break_key(m, TieBreak(12, 4, 0))
+        assert tie_break_key(m, None) == 0
+
+
+class TestGameWiring:
+    def test_tie_seed_draws_no_dice(self):
+        g = Game(rng=random.Random(5))
+        g.reset(seed=5)
+        fresh = random.Random(5)
+        fresh_state = fresh.getstate()
+        g2 = Game(rng=random.Random(0))
+        g2.reset(seed=5)
+        assert g.princess_tie_seed == g2.princess_tie_seed
+        # the seed is read before the round opens; the RNG is the plain seeded stream
+        g3 = Game()
+        g3.rng = random.Random(5)
+        from megamek_gym.sim.game import _tie_seed
+        assert _tie_seed(g3.rng) == g.princess_tie_seed
+        assert g3.rng.getstate() == fresh_state
+
+    def test_seed_differs_between_games(self):
+        a, b = Game(), Game()
+        a.reset(seed=1)
+        b.reset(seed=2)
+        assert a.princess_tie_seed != b.princess_tie_seed
+
+    def test_clone_keeps_the_seed(self):
+        g = Game()
+        g.reset(seed=3)
+        assert g.clone(99).princess_tie_seed == g.princess_tie_seed
+
+    def test_game_selection_is_select_move_with_context(self):
+        g = Game(rng=random.Random(3))
+        g.reset(seed=3)
+        opp = g.opp_units[0]
+        moves = enumerate_moves(opp, g.board, [g.rl_unit])
+        args = (moves, opp.to_obs_dict(), g.rl_unit.to_obs_dict(), g.board, g.board_hexes,
+                g.los_table)
+        kw = dict(enemy_has_moved=True, friends_coords=None, enemy_reachable_hexes=set(),
+                  tie_break=g.princess_tie_break(opp))
+        assert g._select_opponent_move(opp, moves, rl_has_moved=True) == select_move(*args, **kw)
+        assert rank_moves(*args, **kw)[0] == select_move(*args, **kw)
+
+
+# ---------------------------------------------------------------------------
+# Real Princess (Java) decisions
+# ---------------------------------------------------------------------------
+
+def load_fixture(path: Path = FIXTURE) -> tuple[dict, list[dict]]:
+    data = json.loads(gzip.decompress(path.read_bytes()))
+    return data["meta"], data["decisions"]
+
+
+def _java_mode(moved: str) -> str:
+    return {"MOVE_NONE": "stand", "MOVE_WALK": "walk", "MOVE_RUN": "run",
+            "MOVE_JUMP": "jump"}.get(moved, moved)
+
+
+def _sim_mode(m: dict, walk_mp: int) -> str:
+    if m.get("is_jump"):
+        return "jump"
+    if m["mp_used"] == 0:
+        return "stand"
+    return "walk" if m["mp_used"] <= walk_mp else "run"
+
+
+def sim_ranking(dec: dict, board: str):
+    """The sim's Princess on a stored Java decision state, as the game calls her
+    (``Game._select_opponent_move``: herding off in 1v1, the RL unit's reachable
+    hexes when it has not moved). Returns (moves, order keys, index of the
+    sim move that is Java's: same hex, facing, mode and hexes moved, or None)."""
+    from tests.sim_validation.reconstruct import reconstruct_unit
+    unit = dec["unit"]
+    game = _game_for(unit, board)
+    opp = reconstruct_unit(dec["opp"], unit)
+    rl = reconstruct_unit(dec["rl"], unit)
+    moves = enumerate_moves(opp, game.board, [rl])
+    reach = set()
+    if not dec["rl_moves_first"]:
+        reach = {(m["dest_x"], m["dest_y"]) for m in enumerate_moves(rl, game.board, [opp])}
+    keys = princess._order_keys(moves, opp.to_obs_dict(), rl.to_obs_dict(), game.board,
+                                game.board_hexes, game.los_table, dec["rl_moves_first"],
+                                None, reach)
+    j = dec["java"]
+    mode = _java_mode(j["moved"])
+    java_idx = [i for i, m in enumerate(moves)
+                if (m["dest_x"], m["dest_y"], m["facing"]) == (j["x"], j["y"], j["facing"])
+                and _sim_mode(m, opp.walk_mp) == mode
+                and m["hexes_moved"] == j["delta_distance"]]
+    return moves, keys, (java_idx[0] if java_idx else None)
+
+
+_GAMES: dict[tuple[str, str], Game] = {}
+
+
+def _game_for(unit: str, board: str) -> Game:
+    if (unit, board) not in _GAMES:
+        from megamek_gym.config import MegaMekConfig
+        from megamek_gym.sim.env import MegaMekSimEnv
+        b = MegaMekSimEnv._load_board(MegaMekConfig(board=board, backend="sim"))
+        g = Game(rl_unit_name=unit, opponent_unit_names=unit, board=b)
+        g.reset(seed=0)
+        _GAMES[(unit, board)] = g
+    return _GAMES[(unit, board)]
+
+
+def _java_cases():
+    """Per stored decision in which Java's move is among the sim's moves tied for
+    the best rank: (decision, moves, keys, Java's index, competitors), the
+    competitors being the other sim-tied moves whose hex and facing Java's log
+    shows at its own best rank (``[rl-princess-top]``) — tied in both rankers."""
+    meta, decs = load_fixture()
+    out = []
+    for d in decs:
+        jr = d.get("java_rank")
+        if d["java"]["prone"] or not jr or not jr["top"]:
+            continue        # a fall during her move, or no log line matched
+        moves, keys, ji = sim_ranking(d, meta["board"])
+        if ji is None:
+            continue
+        best = max(k[0] for k in keys)
+        if keys[ji][0] != best:
+            continue        # scoring differs: Java's move is below the sim's best
+        jbest = jr["top"][0]["rank"]
+        jtied = {tuple(t["dest"]) for t in jr["top"] if t["rank"] == jbest}
+        comp = [i for i, k in enumerate(keys) if k[0] == best and i != ji
+                and (moves[i]["dest_x"], moves[i]["dest_y"], moves[i]["facing"]) in jtied]
+        out.append((d, moves, keys, ji, comp, jr, jtied))
+    return out
+
+
+@pytest.fixture(scope="module")
+def java_cases():
+    return _java_cases()
+
+
+class TestJavaTieBreak:
+    """The deterministic tie keys against the real Princess's choices."""
+
+    # Sim moves tied with Java's in both rankers that the sim's keys put above
+    # Java's choice: each is a path to the same hex and facing as one of Java's
+    # tied paths but with more hexes moved (the sim's pathfinder holds a longer
+    # path there than Java's does), not a tie-break difference.
+    # (unit, seed, round): (Java's choice, the sim move above it)
+    KNOWN_PATH_LENGTH = {
+        ("Jenner JR7-D", 14, 4), ("Jenner JR7-D", 58, 4), ("Jenner JR7-D", 73, 9),
+    }
+
+    def test_fixture_size(self, java_cases):
+        units = {c[0]["unit"] for c in java_cases}
+        assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}
+        assert len(java_cases) >= 350
+
+    def test_keys_do_not_put_a_jointly_tied_move_above_java(self, java_cases):
+        above = set()
+        for d, moves, keys, ji, comp, _, _ in java_cases:
+            if any(keys[i][1:] > keys[ji][1:] for i in comp):
+                above.add((d["unit"], d["seed"], d["round"]))
+        assert above == self.KNOWN_PATH_LENGTH
+
+    def test_known_exceptions_are_longer_paths_to_a_java_tied_end(self, java_cases):
+        for d, moves, keys, ji, comp, _, _ in java_cases:
+            if (d["unit"], d["seed"], d["round"]) not in self.KNOWN_PATH_LENGTH:
+                continue
+            for i in comp:
+                if keys[i][1:] > keys[ji][1:]:
+                    assert moves[i]["hexes_moved"] > d["java"]["delta_distance"]
+
+    def test_fully_visible_ties(self, java_cases):
+        """Decisions whose whole Java tie is in the log (a lower rank among the
+        five lines) and covers every sim-tied end state: Java's choice is
+        first under the sim's keys, every time."""
+        n = 0
+        for d, moves, keys, ji, comp, jr, jtied in java_cases:
+            best = keys[ji][0]
+            sim_tied = {(m["dest_x"], m["dest_y"], m["facing"])
+                        for m, k in zip(moves, keys) if k[0] == best}
+            if not any(t["rank"] < jr["top"][0]["rank"] for t in jr["top"]) or not sim_tied <= jtied:
+                continue
+            n += 1
+            assert all(keys[i][1:] <= keys[ji][1:] for i in comp), (d["seed"], d["round"])
+        assert n >= 60
+
+    def test_keys_have_bite(self, java_cases):
+        """Negative control: the first tied move in enumeration order (the sim's
+        rule before the port) is not Java's in many of these decisions, and
+        in some of them it is the stand-still move while Java moved."""
+        wrong = stood = 0
+        for d, moves, keys, ji, comp, _, _ in java_cases:
+            best = keys[ji][0]
+            first = next(i for i, k in enumerate(keys) if k[0] == best)
+            if keys[first][1:] < keys[ji][1:]:
+                wrong += 1
+                stood += moves[first]["mp_used"] == 0 and d["java"]["mp_used"] > 0
+        assert wrong >= 100 and stood >= 10
+
+
+class TestOneLeg:
+    def test_prone_on_one_leg_stands_in_most_decisions(self):
+        """Prone on one leg every option is in the hex: stay down, or stand at a
+        facing. Staying and standing at a facing within her tolerance tie on
+        rank, hexes moved (0) and expected damage, so the last key decides:
+        Java's Princess stood in 16 of 18 such decisions read
+        (docs/experiments/2026-11-25-leg-rule-removal.md); the stand-in picks
+        uniformly among the tied moves (stay + three stands here)."""
+        from tests.test_leg_loss import _game, _lose
+        from megamek_gym.sim.unit import Location
+        g = _game()
+        opp = g.opp_unit
+        opp.prone = True
+        _lose(opp, Location.RL)
+        moves = enumerate_moves(opp, g.board, [g.rl_unit])
+        args = (moves, opp.to_obs_dict(), g.rl_unit.to_obs_dict(), g.board, g.board_hexes,
+                g.los_table, True, None, set())
+        keys = princess._order_keys(*args)
+        tied = [i for i, k in enumerate(keys) if k == max(keys)]
+        assert len(tied) == 4 and sum(moves[i]["mp_used"] == 0 for i in tied) == 1
+        assert select_move(*args) == 0          # without a context: stay (the old rule)
+        stood = sum(moves[select_move(*args, tie_break=TieBreak(s, 3, 0))]["mp_used"] > 0
+                    for s in range(200))
+        assert stood == 151                     # of 200 decision contexts (3 / 4 expected)

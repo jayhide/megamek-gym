@@ -58,8 +58,8 @@ class TestDecisionState:
         moved, and the legal moves and their per-move LOS are worked out
         around that hex."""
         game = Game(rl_unit_name=unit, opponent_unit_names=unit, max_rounds=25)
-        n_second = n_moved = n_first = 0
-        for seed in range(8):
+        n_second = n_moved = n_first = n_still = 0
+        for seed in range(10):
             last_hex = None
             for obs, rnd, first, entry, _ in _play(game, seed, _random_picker(seed)):
                 enemy = obs["units"][1]
@@ -74,11 +74,19 @@ class TestDecisionState:
                 else:
                     n_second += 1
                     move = entry["opp_movements"][0]
-                    assert (enemy["x"], enemy["y"]) == tuple(move["to_pos"])
-                    assert enemy["facing"] == move["facing"] and enemy["prone"] == move["prone"]
-                    if last_hex is not None:
-                        assert tuple(move["from_pos"]) == last_hex
-                        n_moved += (enemy["x"], enemy["y"]) != last_hex
+                    if move is None:
+                        # a shut-down opponent has no move (the movement phase
+                        # skips it): it is where it was, with nothing moved
+                        assert (enemy["x"], enemy["y"]) == last_hex
+                        assert enemy["mp_used"] == 0 and enemy["delta_distance"] == 0
+                        n_still += 1
+                    else:
+                        assert (enemy["x"], enemy["y"]) == tuple(move["to_pos"])
+                        assert (enemy["facing"] == move["facing"]
+                                and enemy["prone"] == move["prone"])
+                        if last_hex is not None:
+                            assert tuple(move["from_pos"]) == last_hex
+                            n_moved += (enemy["x"], enemy["y"]) != last_hex
                     if "post_movement" in snaps:
                         after = snaps["post_movement"][1]
                         for f in ("x", "y", "facing", "prone", "mp_used", "delta_distance"):

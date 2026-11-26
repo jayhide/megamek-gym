@@ -244,9 +244,9 @@ class TestPrincessWithALegGone:
         does. On one leg every option is in the hex and standing ties with
         staying down in her ranking, in Java and in the sim; Java breaks the
         tie on ``RankedPath.hashCode`` (RankedPath.java:107, arbitrary: in 18
-        such decisions read from six Java logs she stood 16 times), the sim on
-        move order (stay first: she never stands). BACKLOG "Princess on one leg: tie between standing and
-        staying down"."""
+        such decisions read from six Java logs she stood 16 times); the sim on
+        its stand-in for that key, a uniform pick among the tied moves (she
+        stands in about 3 of 4; ``test_princess_tie_break.py::TestOneLeg``)."""
         steps = _obs(princess_legged_trace)
         n = 0
         for s in steps:

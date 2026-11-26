@@ -58,7 +58,8 @@ class TestSelection:
         expected = select_move(moves, opp.to_obs_dict(), game.rl_unit.to_obs_dict(),
                                game.board, game.board_hexes, game.los_table,
                                enemy_has_moved=True, friends_coords=None,
-                               enemy_reachable_hexes=set())
+                               enemy_reachable_hexes=set(),
+                               tie_break=game.princess_tie_break(opp))
         assert game._select_opponent_move(opp, moves, rl_has_moved=True) == expected
 
     def test_epsilon_one_top_k_restricts_to_best_k(self):
@@ -68,7 +69,8 @@ class TestSelection:
         top3 = set(rank_moves(moves, opp.to_obs_dict(), game.rl_unit.to_obs_dict(),
                               game.board, game.board_hexes, game.los_table,
                               enemy_has_moved=True, friends_coords=None,
-                              enemy_reachable_hexes=set())[:3])
+                              enemy_reachable_hexes=set(),
+                              tie_break=game.princess_tie_break(opp))[:3])
         picks = {game._select_opponent_move(opp, moves, rl_has_moved=True) for _ in range(30)}
         assert picks <= top3 and len(picks) > 1
 

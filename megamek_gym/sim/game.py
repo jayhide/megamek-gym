@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import random
 
 from megamek_gym.sim.board import BOARD, Board
@@ -27,6 +28,21 @@ def _cached_pristine_los(board: Board) -> LosTable | None:
     return entry[1] if entry is not None and entry[0] is board else None
 
 
+def _tie_seed(rng) -> int:
+    """A per-game seed for ``princess.tie_break_key`` read off ``rng``'s state
+    (no draw, so the dice sequence is unchanged). ``ReplayRng`` and other test
+    doubles without ``getstate`` give 0."""
+    getstate = getattr(rng, "getstate", None)
+    if getstate is None:
+        return 0
+    try:
+        state = getstate()
+    except Exception:
+        return 0
+    digest = hashlib.blake2b(repr(state).encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big")
+
+
 class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
     """Manages a 1vN mech game (1 RL unit vs N opponents)."""
 
@@ -47,6 +63,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self.board: Board = self._pristine_board.snapshot()
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
+        self.princess_tie_seed = _tie_seed(self.rng)
         self.allow_sprint = allow_sprint
         # Robustness probe (MegaMekConfig.opponent_move_epsilon): with this
         # probability the opponent takes a uniform pick among its top-k scored
@@ -154,6 +171,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         if seed is not None:
             self.rng = random.Random(seed)
+        # Seed of the last key of Princess's path order (princess.tie_break_key),
+        # derived from the dice stream's state without drawing from it.
+        self.princess_tie_seed = _tie_seed(self.rng)
 
         # Fresh board snapshot each game so collapses don't leak between games
         self.board = self._pristine_board.snapshot()

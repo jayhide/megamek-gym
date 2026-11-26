@@ -9,7 +9,7 @@ from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 from megamek_gym.sim.movement import (
     enumerate_moves, landing_roll_needed, water_psr_modifier, terrain_psr_modifier,
 )
-from megamek_gym.sim.princess import rank_moves, select_move
+from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -596,6 +596,7 @@ class MovementPhaseMixin:
         # Returns None when this is the only opponent (1v1) → herding=0.
         friends_coords = self._compute_opp_friends_coords(exclude=opp)
 
+        tie_break = self.princess_tie_break(opp)
         eps = getattr(self, "opponent_move_epsilon", 0.0)
         if eps > 0 and self.rng.random() < eps:
             ranked = rank_moves(
@@ -604,6 +605,7 @@ class MovementPhaseMixin:
                 enemy_has_moved=rl_has_moved,
                 friends_coords=friends_coords,
                 enemy_reachable_hexes=enemy_reachable,
+                tie_break=tie_break,
             )
             k = getattr(self, "opponent_move_top_k", 0)
             pool = ranked[:k] if k > 0 else ranked
@@ -615,5 +617,12 @@ class MovementPhaseMixin:
             enemy_has_moved=rl_has_moved,
             friends_coords=friends_coords,
             enemy_reachable_hexes=enemy_reachable,
+            tie_break=tie_break,
         )
         return result
+
+    def princess_tie_break(self, opp: Unit) -> TieBreak:
+        """Context of ``opp``'s move decision this round for the last key of
+        Princess's path order (``princess.tie_break_key``)."""
+        return TieBreak(getattr(self, "princess_tie_seed", 0), self.round,
+                        self.opp_units.index(opp))
