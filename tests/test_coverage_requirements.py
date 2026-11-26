@@ -1,0 +1,55 @@
+"""tests/sim_validation/coverage.py (no JVM): the requirement functions on
+synthetic roll logs, and the bounded seed loop of the Princess fixtures."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests.sim_validation import coverage
+
+
+def _trace(*logs, units=None, **extra):
+    steps = [SimpleNamespace(raw_obs={"roll_log": log, "units": units or [], **extra})
+             for log in logs]
+    return SimpleNamespace(steps=steps, rl_owner_id=0)
+
+
+def test_requirements_cover_every_seeded_princess_fixture():
+    assert set(coverage.REQUIREMENTS) == {
+        "java_trace", "one_v_two_trace", "princess_dry_bin_trace",
+        "princess_dry_bin_fights_trace", "aimed_shot_trace", "princess_legged_trace",
+        "melee_prone_hill_trace", "melee_prone_flat_trace", "melee_standing_hill_trace",
+        "pilot_ko_rl_trace", "pilot_ko_princess_trace", "melee_trace", "roll_log_trace"}
+
+
+def test_melee_game_names_what_is_missing():
+    full = {"physical_attacks": [{"attack_type": "kick_left"}], "psrs": [{}],
+            "hit_locations": [{"roll": 7}], "crits": [{}],
+            "crew_rolls": [{"kind": "fall_avoid", "roll": 6}, {"kind": "consciousness", "roll": 4}]}
+    assert coverage.melee_game(_trace(full)) == []
+    no_roll = {**full, "crew_rolls": [{"kind": "fall_avoid", "roll": -1}]}
+    assert coverage.melee_game(_trace(no_roll)) == [
+        "a rolled fall-avoid roll", "a rolled consciousness roll"]
+
+
+def test_aimed_shot_needs_a_minus_one_location():
+    assert coverage.aimed_shot(_trace({"hit_locations": [{"roll": 8}]})) == ["an aimed shot"]
+    assert coverage.aimed_shot(_trace({"hit_locations": [{"roll": -1}]})) == []
+
+
+def test_seed_loop_stops_at_the_first_covered_seed():
+    played = []
+
+    def collect(seed):
+        played.append(seed)
+        return SimpleNamespace(ok=seed >= 3)
+    trace = coverage.collect_until_covered("x", collect, range(1, 7),
+                                           requirement=lambda t: [] if t.ok else ["thing"])
+    assert played == [1, 2, 3] and trace.coverage_seed == 3
+    assert trace.coverage_shortfalls == {1: ["thing"], 2: ["thing"]}
+
+
+def test_seed_loop_fails_loudly_with_each_seed():
+    with pytest.raises(RuntimeError, match=r"1: \['thing'\].*2: \['thing'\]"):
+        coverage.collect_until_covered("x", lambda s: SimpleNamespace(), range(1, 3),
+                                       requirement=lambda t: ["thing"])

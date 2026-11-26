@@ -162,32 +162,35 @@ def check_overheat(unit: Unit, rng: random.Random | None = None,
             effects["shutdown"] = True
 
     # Ammo explosion check (heat >= 19): roll 2d6, explode on a roll below
-    # the TN (19 -> 4, 23 -> 6, 28 -> 8).
+    # the TN (19 -> 4, 23 -> 6, 28 -> 8). Java rolls whatever the mek carries
+    # (HeatResolver.java:819-859: the roll comes before explodeAmmoFromHeat
+    # looks for a bin); with no bin that can explode a failed roll does
+    # nothing (TWGameManager.java:24328-24380).
     if unit.heat >= 19:
+        if unit.heat >= 28:
+            tn = 8
+        elif unit.heat >= 23:
+            tn = 6
+        else:
+            tn = 4
+        roll = d6(2, r)
+        effects["ammo_roll"] = (tn, roll)
         # Bins that can still explode: shots left and the slot not already hit
-        # (TWGameManager.java:24316-24333: getHittableShotsLeft() > 0, !isHit()).
+        # (TWGameManager.java:24335-24372: getHittableShotsLeft() > 0, !isHit()).
         bins = [i for i, n in enumerate(unit.ammo_remaining)
                 if n > 0 and not unit.ammo_slot_hit[i]]
-        if bins:
-            if unit.heat >= 28:
-                tn = 8
-            elif unit.heat >= 23:
-                tn = 6
-            else:
-                tn = 4
-            roll = d6(2, r)
-            if roll < tn:
-                effects["ammo_explosion"] = True
-                # The bin with the most damaging single shot explodes, ties to
-                # the most total damage (TWGameManager.java:24322-24336, TW
-                # p.160), with the consequences of a crit on it: a unit without
-                # CASE is out of the game (the pilot ejects), a unit with CASE
-                # (the Preta) loses the location and plays on (Java traces
-                # 2026-11-25).
-                worst = max(bins, key=lambda i: (
-                    _ammo_explosion_damage(unit, i),
-                    unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
-                _apply_critical_choice(
-                    unit, unit.template.ammo[worst].location, "ammo", worst, r, board)
+        if roll < tn and bins:
+            effects["ammo_explosion"] = True
+            # The bin with the most damaging single shot explodes, ties to
+            # the most total damage (TWGameManager.java:24359-24372, TW
+            # p.160), with the consequences of a crit on it: a unit without
+            # CASE is out of the game (the pilot ejects), a unit with CASE
+            # (the Preta) loses the location and plays on (Java traces
+            # 2026-11-25).
+            worst = max(bins, key=lambda i: (
+                _ammo_explosion_damage(unit, i),
+                unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
+            _apply_critical_choice(
+                unit, unit.template.ammo[worst].location, "ammo", worst, r, board)
 
     return effects

@@ -109,6 +109,20 @@ def _sim_avoid_for_java_roll(unit, psr):
     return assemble_pending_psrs(unit, batch)[1]
 
 
+def _doomed(log, obs, eid, before_seq):
+    """Evidence in the observation that the entity's crew was doomed before
+    *before_seq*: a cockpit critical on it, or its head destroyed."""
+    if any(c["entity_id"] == eid and c["seq"] < before_seq
+           and any("ockpit" in name for name in c["crits_applied"])
+           for c in log.get("crits", [])):
+        return True
+    for u in list(obs.get("units", [])) + list(obs.get("final_units", [])):
+        if u["id"] == eid and any(a["location"] == "HD" and a["internal"] <= 0
+                                  for a in u.get("armor", [])):
+            return True
+    return False
+
+
 def _fall_height(java_unit, board):
     """Java's height for a fall in place (``doEntityFall(entity, roll)``):
     elevation + the hex's depth (0 on the ground and on a water bottom)."""
@@ -164,7 +178,14 @@ class TestCrewRollRecords:
                             added = set(range(h + 1, r["total"] + 1))
                             h = r["total"]
                         else:
-                            assert r["total"] == h, r
+                            # Not applied: the crew is dead, ejected (abandoned) or
+                            # doomed. A doomed crew's hits are 6 without a damage
+                            # record (Crew.setDoomed, Crew.java:749-758: a cockpit
+                            # critical or a destroyed head earlier in the log).
+                            if r["total"] != h:
+                                assert r["total"] == crew.DEATH and _doomed(log, o, eid, r["seq"]), (
+                                    fixture, o.get("round"), r, h)
+                                h = r["total"]
                             added = set()
                         kinds[("damage", r["source"])] = kinds.get(("damage", r["source"]), 0) + 1
                     else:

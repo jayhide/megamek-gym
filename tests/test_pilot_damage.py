@@ -395,11 +395,13 @@ class TestHeat:
         def psr(unit):
             seen.append(unit.shutdown)
             return game._reactor_shutdown_psr(unit)
-        # PSR 5 + 3 = 8: roll 7 fails; fall dir 0, CT; avoid 6 < 8 -> hit; awake
-        game.rng = ReplayRng([3, 4, 0, 3, 4, 3, 3, 2, 2])
+        # PSR 5 + 3 = 8: roll 7 fails; fall dir 0, CT; avoid 6 < 8 -> hit; awake;
+        # then the ammo roll at 30 (TN 8) with every bin dry: 1 + 1 fails, nothing
+        game.rng = ReplayRng([3, 4, 0, 3, 4, 3, 3, 2, 2, 1, 1])
         effects = check_overheat(u, game.rng, shutdown_psr=psr)
         assert seen == [False] and effects["shutdown"] and u.shutdown and u.prone
         assert u.pilot_hits == 1 and game.rng.remaining == 0
+        assert effects["ammo_roll"] == (8, 2) and not effects["ammo_explosion"]
 
     def test_prone_mek_shuts_down_without_a_psr(self):
         u = _unit()
@@ -407,8 +409,20 @@ class TestHeat:
         u.heat = 30
         u.ammo_remaining = [0] * len(u.ammo_remaining)
         calls = []
-        check_overheat(u, ReplayRng([]), shutdown_psr=calls.append)
-        assert u.shutdown and calls == []
+        rng = ReplayRng([6, 6])                 # the ammo roll, dry bins or not
+        check_overheat(u, rng, shutdown_psr=calls.append)
+        assert u.shutdown and calls == [] and rng.remaining == 0
+
+    def test_ammo_roll_without_an_explosive_bin(self):
+        """HeatResolver.java:819-859 rolls at 19+ before explodeAmmoFromHeat
+        looks for a bin: a mek with only dry bins (or none) still uses 2d6."""
+        u = _unit(HBK)
+        u.heat = 19
+        u.ammo_remaining = [0] * len(u.ammo_remaining)
+        rng = ReplayRng([6, 6, 1, 1])           # shutdown 12 >= 6; ammo 2 < 4: nothing to explode
+        effects = check_overheat(u, rng, may_shut_down=True)
+        assert rng.remaining == 0 and effects["ammo_roll"] == (4, 2)
+        assert not effects["ammo_explosion"] and not u.destroyed
 
     def test_ammo_roll_after_a_startup(self):
         """The ammo roll at 19+ is made whether or not the mek restarted

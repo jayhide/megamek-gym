@@ -201,3 +201,50 @@ class TestFireControlHeatBudget:
             attacker.movement_type, attacker.mp_used = movement_type, mp_used
             chosen = select_weapons_under_heat(attacker, target, BOARD, los)
             assert sum(attacker.template.weapons[i].heat for i in chosen) == 15
+
+
+def _two_dice(total):
+    """Two d6 faces summing to a 2d6 total from the roll log."""
+    a = min(6, total - 1)
+    return [a, total - a]
+
+
+@pytest.mark.validation
+class TestHeatAmmoRollWithoutBins:
+    """``dry_hot_trace``: a prone Hunchback at heat 50 with both AC/20 bins
+    empty. Java makes the heat phase's 19+ ammo-explosion roll anyway
+    (HeatResolver.java:819-859: 2d6 before explodeAmmoFromHeat looks for a
+    bin) and nothing explodes; the sim's ``check_overheat`` replays Java's
+    dice for each such phase and consumes exactly the same rolls."""
+
+    def test_roll_is_made_and_nothing_explodes(self, dry_hot_trace):
+        from megamek_gym.sim.heat import check_overheat
+        obs = [st.raw_obs for st in dry_hot_trace.steps if st.raw_obs.get("units")]
+        hbk_id = _java_unit(obs[0], 0)["id"]
+        records = [h for o in obs for h in (o.get("roll_log") or {}).get("heat_checks", [])
+                   if h["entity_id"] == hbk_id]
+        for o in obs:
+            assert all(a["shots_remaining"] == 0 for a in _java_unit(o, 0)["ammo"])
+        shut = False
+        replayed = 0
+        for h in records:
+            was_shut = shut
+            shut = h["shutdown"] or (shut and not h["started_up"])
+            if h["ammo_explosion_tn"] < 0:
+                continue
+            assert not h["ammo_exploded"] or h["ammo_explosion_roll"] < h["ammo_explosion_tn"], h
+            unit = Unit(UNIT_TEMPLATES[HBK], entity_id=hbk_id, owner=0)
+            unit.ammo_remaining = [0] * len(unit.ammo_remaining)
+            unit.heat = h["heat"]
+            unit.prone = True
+            unit.shutdown = was_shut and not h["started_up"]
+            dice = (_two_dice(h["shutdown_roll"]) if h["shutdown_roll"] >= 0 else [])
+            dice += _two_dice(h["ammo_explosion_roll"])
+            rng = ReplayRng(dice)
+            effects = check_overheat(unit, rng, may_shut_down=not was_shut)
+            assert rng.remaining == 0, (h, rng.consumed)
+            assert effects["ammo_roll"] == (h["ammo_explosion_tn"], h["ammo_explosion_roll"]), h
+            assert not effects["ammo_explosion"] and not unit.destroyed
+            assert effects["shutdown"] == (h["shutdown"] and not was_shut), h
+            replayed += 1
+        assert replayed >= 2, records

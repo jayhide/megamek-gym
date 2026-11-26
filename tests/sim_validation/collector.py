@@ -113,6 +113,12 @@ def _inject_state_via_env(inner_env, raw_obs: dict, state_spec: dict) -> dict:
     if not line:
         raise ConnectionError("Java bridge closed the connection after inject_state")
     updated_obs = json.loads(line)
+    # The bridge refuses keys it cannot apply to a unit the real Princess owns
+    # (megamek RLBotClient.OWNER_ONLY_KEYS: prone, armor, internal, crit_state,
+    # position); until 2026-11-26 it dropped them silently.
+    if updated_obs.get("inject_rejected"):
+        raise ValueError(f"inject_state refused by the bridge: {updated_obs['inject_rejected']} "
+                         f"(spec {entities})")
 
     # Update the env's cached raw obs so step() stays consistent
     inner_env._last_raw_obs = updated_obs
