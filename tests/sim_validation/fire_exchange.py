@@ -794,11 +794,12 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
                                   f"next observation")
                 continue
             tag = f"{where} unit {unit.entity_id} ({names[o]})"
-            both_legs = unit.loc_destroyed[Location.RL] and unit.loc_destroyed[Location.LL]
+            # (a unit with both legs gone is no longer an exception: since the
+            # 2026-11-25 leg-rule removal the sim keeps it in the game, as Java)
             java_dead = bool(ju.get("destroyed"))
             pilot = bool(ju.get("crew_dead")) and not unit.destroyed
             fell = unit.entity_id in psr_units or unit.entity_id in cooked
-            if unit.destroyed != java_dead and not both_legs and not pilot and not fell:
+            if unit.destroyed != java_dead and not pilot and not fell:
                 res.errors.append(f"{tag}: destroyed sim={unit.destroyed} java={java_dead}")
             if (unit.entity_id in phase.exploded or unit.entity_id in psr_units
                     or unit.entity_id in cooked):

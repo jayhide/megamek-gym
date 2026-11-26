@@ -610,8 +610,10 @@ class TestLocationDestruction:
         assert unit.loc_destroyed[Location.CT] is True
         assert unit.destroyed is True
 
-    def test_both_legs_destroyed_kills_unit(self, game):
-        """Destroying both legs kills the unit."""
+    def test_both_legs_destroyed_unit_plays_on(self, game):
+        """Destroying both legs does not destroy the unit (Java has no such
+        rule; until 2026-11-25 the sim set ``destroyed``): two automatic falls
+        are queued and the unit stays in the game with no MP."""
         unit = game.rl_unit
         for leg in (Location.RL, Location.LL):
             unit.armor[leg][0] = 0
@@ -623,7 +625,11 @@ class TestLocationDestruction:
 
         assert unit.loc_destroyed[Location.RL] is True
         assert unit.loc_destroyed[Location.LL] is True
-        assert unit.destroyed is True
+        assert unit.destroyed is False
+        assert [p for p in unit.pending_psrs if p[0] == "leg destroyed"] == [
+            ("leg destroyed", None), ("leg destroyed", None)]
+        assert unit.walk_mp == 0 and unit.run_mp == 0
+        assert not game._check_game_end()
 
 
 class TestGyroDestroyedPsrFailure:

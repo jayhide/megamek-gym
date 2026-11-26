@@ -78,7 +78,7 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
 
 **Markers:**
-- *(no marker)* — unit tests: config, observation, reward, early termination, heat MP. Parallelized via xdist.
+- *(no marker)* — unit tests: config, observation, reward, heat MP. Parallelized via xdist.
 - `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Self-parallelized via ThreadPoolExecutor (11 JVMs concurrently).
 - `validation` — **deterministic** sim cross-validation against Java MegaMek. Scripted waypoints, no combat RNG — results are identical across runs. Used for exact cross-validation of sim logic. Self-parallelized via ThreadPoolExecutor. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
 - `stochastic` — **non-deterministic** cross-validation with combat RNG (damage, crits, heat shutdown, PSR/falls, firing). Results vary between runs. A given `--rng-seed` produces identical results (Java `SeededRandom` controls all dice rolls including Princess AI decisions). Run parallel sweeps with different seeds to find rare bugs. Each sweep run uses its own `--port` range for isolation — see sweep commands above.
@@ -217,7 +217,7 @@ tools/analysis/engage_value.py         # What engaging a parked opponent is wort
 tools/analysis/enemy_head_ceiling.py   # Offline accuracy ceiling of the predicted-reply predictor: collect the pred policies' own decisions (obs, destination, facing, enemy's actual hex), fit EnemyHexHead variants supervised (frozen / fine-tune / scratch / +facing), held-out top-1 by game
 tools/analysis/privileged_critic_probe.py # Offline precheck for a privileged critic: collect the pred policies' decisions with the Princess-reply planes for the same states, fit fresh critics with / without them (+ own-reward control), held-out R² of the return by game (rejected the row without training, docs/experiments/2026-11-24-privileged-critic-probe.md)
 tools/analysis/heat_capacity_effect.py # Replay a checkpoint's seeded greedy games under the pre-2026-11-24 rules (1 heat per sink, autocannon ammo never spent) and the current ones: W / L / D, weapons per firing round, damage per round per arm (`trained` / `ammo` / `heat` / `fixed`); sized the Preta double-heat-sink fix (docs/experiments/2026-11-24-preta-double-heat-sinks.md)
-tools/validation/outcome_parity.py      # Top-down sim-vs-Java instrument: whole games on both backends under one scripted policy (vs Princess, and both sides scripted), compared by outcome, ending class, length and a per-game panel; sim-side attribution switch (--sim-leg-end, a tool-level patch; --sim-order and --sim-fire are gone, the sim does both natively since 2026-11-25); Java records kept per seed, so a sim-only rerun after a rule change takes seconds per cell (docs/experiments/2026-11-25-outcome-parity.md)
+tools/validation/outcome_parity.py      # Top-down sim-vs-Java instrument: whole games on both backends under one scripted policy (vs Princess, and both sides scripted), compared by outcome, ending class, length and a per-game panel; no sim-side switches left (--sim-leg-end, --sim-order and --sim-fire are gone: the sim does all three natively since 2026-11-25); Java records kept per seed, so a sim-only rerun after a rule change takes seconds per cell (docs/experiments/2026-11-25-outcome-parity.md)
 tools/analysis/leg_loss_followup.py    # From outcome_parity.py Java records: after a unit loses a leg (or both), rounds to the end of the game, how it ends, share of rounds it takes damage, distance (docs/experiments/2026-11-25-leg-rule.md)
 tools/analysis/princess_start_hexes.py  # Measure which start hexes the sim's Princess never fights from (stationary opposing unit on every hex of the opposite strip, 40 rounds, share of games without line of sight) per board, unit and strip; default cut = share ≥ ½ with a 0.3 margin on its strip and parking where Java's Princess parks; `build --write` regenerates megamek_gym/sim/passive_opponent_starts.json, the opponent start hexes MegaMekSimEnv cuts out by default (`exclude_passive_opponent_starts`; docs/experiments/2026-11-25-passive-opponent-starts.md)
 tools/analysis/princess_reply_probe.py  # Precheck for the Princess-reply channels: replays oracle records, lets Princess reply to every scored candidate, reports within-decision R² gain of reply features over current features
@@ -253,7 +253,8 @@ tests/
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_unit_templates.py    # Sim template facts fixed 2026-11-25 (no JVM): Trebuchet leg sinks, UrbanMech head sink slot, Preta CASE not hittable, stand-up heat
-├── test_get_up_roll.py       # Get-up roll with retries, Java fall rules (direction / table side / rounding / 5-point groups), Princess stays down at 10+, CASE ammo explosion, location destruction, spent crit slots (no JVM)
+├── test_leg_loss.py         # A unit with destroyed legs plays on (no JVM): walk / run / jump MP on one leg and none, destroyed-leg +5 / automatic failure in the piloting rolls (from the phase after the loss), legal moves prone / standing on one leg, one stand-up attempt a round, no kick, a legless game played out
+├── test_get_up_roll.py       # Get-up roll with retries, Java fall rules (direction / table side / rounding / 5-point groups), Princess tries to stand at 10, CASE ammo explosion, location destruction, spent crit slots (no JVM)
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
 ├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
@@ -268,12 +269,13 @@ tests/
 ├── test_box_watch.py         # box_watch.py snapshots/diff event lines, stall once + recovered, sync staleness, idle/failure exits, saved baseline
 ├── test_observation_order.py # Observation order (no JVM): the moves-second observation is the enemy's finished move (state, legal moves, per-move LOS), round log, `round_end` / reward view (a step is paid for its own round), game ended by the opponents' opening move (step / reset / env reward), `Game.clone`, two opponents, reach / reply blocks
 ├── test_val_decision_state.py # @validation: decision-time state vs Java: dual-bot games replayed move for move through `Game.reset` / `step` (each unit as the RL side), every observation's units / order / legal moves exact; Java asks after every opponent has moved (real Princess, one and two opponents)
-├── test_outcome_parity.py    # tools/validation/outcome_parity.py: scripted policy (order-independent), ending taxonomy, sim runner and switch (default path unchanged; the observation is never stale), comparison flags, CLI; @integration: a live Java lane per arm through the persistent reset
+├── test_outcome_parity.py    # tools/validation/outcome_parity.py: scripted policy (order-independent), ending taxonomy (no leg ending), sim runner (the observation is never stale; a legged unit plays on), comparison flags, CLI; @integration: a live Java lane per arm through the persistent reset
 ├── test_princess_reset.py    # @integration: Princess after a persistent reset plays like a new one (fixed entity ids; shoots a pristine unit in the game after one in which she saw a crippled one); fails on megamek before `98da86c89a`
 ├── test_smoke.py             # @integration: pytest wrappers for tools/validation/smoke_test_all.py (11 tests)
 ├── test_val_board.py         # @validation: board/terrain cross-validation
 ├── test_val_unit_state.py    # @validation: unit template (every sim unit: BV, MP, armor, weapons incl. heat / slots, ammo, tonnage, hittable crit-slot tables, leg heat sinks) and initial state
 ├── test_val_template_gaps.py # @validation: Java traces behind the 2026-11-25 rule fixes (stand-up heat, leg sinks in depth-1 water, no water cooling on a bridge deck, ammo explosion: dry-bin crit, damage, ejection from the terminal observation; Princess's heat budget after moving)
+├── test_val_leg_loss.py      # @validation: destroyed legs (inject_state destroy_locations = Java's Entity.destroyLocation): MP and legal moves of prone / standing legged units, getting-up rolls replayed on Java's dice, the 20+ damage roll on one leg, fire plans of prone legged units, the real Princess rolling to stand at 10
 ├── test_val_get_up.py        # @validation: "getting up" piloting roll: Java's dice replayed through the sim's move execution, every fall and the final state exact
 ├── test_val_crit_state.py    # @validation: critical-slot state of a damaged unit step by step against Java (hittable slots, engine hits, sinks, jump MP), CASE unit does not eject (crit and cook-off), location loss
 ├── test_val_los.py           # @validation: line of sight
@@ -369,7 +371,7 @@ poetry run python eval.py --checkpoint path/to/checkpoint.pt --num-episodes 10
 
 ## Java Bridge
 
-See `docs/java-bridge.md` for communication protocol, persistent JVM reset, known pitfalls (JVM shutdown race, crash recovery, early termination, AsyncVectorEnv info dict, unconscious pilot, mid-game reset, move enumeration), and Java error debugging.
+See `docs/java-bridge.md` for communication protocol, persistent JVM reset, known pitfalls (JVM shutdown race, crash recovery, no early termination on leg loss, AsyncVectorEnv info dict, unconscious pilot, mid-game reset, move enumeration), and Java error debugging.
 
 ## Development Notes
 

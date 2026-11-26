@@ -8,6 +8,11 @@ from enum import IntEnum
 from typing import NamedTuple
 
 
+# Java TargetRoll.AUTOMATIC_FAIL (Integer.MAX_VALUE - 1): a piloting roll that
+# fails without dice (both legs destroyed).
+AUTOMATIC_FAIL = 2**31 - 2
+
+
 class Location(IntEnum):
     HD = 0
     CT = 1
@@ -793,9 +798,62 @@ class Unit:
         return max(0, mp)
 
     @property
+    def legs_destroyed(self) -> int:
+        """Number of destroyed legs (Java ``BipedMek.countBadLegs``)."""
+        return int(self.loc_destroyed[Location.RL]) + int(self.loc_destroyed[Location.LL])
+
+    @property
     def run_mp(self) -> int:
-        """Current run MP."""
+        """Current run MP: ceil(walk * 1.5), or the walk MP once a leg is gone
+        (Java ``MekWithArms.getRunMP``, MekWithArms.java:450; trace 2026-11-25:
+        a Hunchback and a Jenner on one leg report walk 1 / run 1)."""
+        if self.legs_destroyed:
+            return self.walk_mp
         return int(self.walk_mp * 1.5) + (self.walk_mp % 2)  # ceil(walk * 1.5)
+
+    def destroyed_leg_piloting_modifier(self) -> int:
+        """The destroyed-leg part of Java's base piloting roll: +5 per leg lost
+        (``BipedMek.addEntityBonuses``, BipedMek.java:315-322), and
+        ``AUTOMATIC_FAIL`` with both legs gone (``Entity.getBasePilotingRoll``,
+        Entity.java:7909-7924). Java trace 2026-11-25: a one-legged Hunchback
+        stands at 10.
+
+        Counts only legs lost before the current phase: a leg destroyed this
+        phase is still "doomed", not destroyed (``Entity.destroyLocation`` sets
+        ARMOR_DOOMED; ``isLocationBad`` tests ARMOR_DESTROYED, which
+        ``applyDamage`` sets after the phase's piloting rolls, TWPhaseEndManager
+        FIRING / PHYSICAL then ``resetEntityPhase``)."""
+        lost = [i for i in range(2) if self.leg_bad(i)]
+        if len(lost) == 2:
+            return AUTOMATIC_FAIL
+        return 5 * len(lost)
+
+    def leg_bad(self, i: int) -> bool:
+        """Java ``isLocationBad`` for leg *i* (0 = RL, 1 = LL) in a piloting
+        roll: destroyed in an earlier phase (``destroyed_leg_piloting_modifier``)."""
+        loc = (Location.RL, Location.LL)[i]
+        return self.loc_destroyed[loc] and loc not in self.locs_lost_this_phase
+
+    def base_piloting_target(self) -> int:
+        """Java ``Entity.getBasePilotingRoll`` for a biped mek: piloting skill,
+        small cockpit, +3 for a gyro hit (``Mek.addEntityBonuses``), and per leg
+        +5 if it is destroyed (``destroyed_leg_piloting_modifier``), else +2 for
+        a hip hit or +1 per other actuator hit (``BipedMek.addEntityBonuses``,
+        BipedMek.java:315-348: a destroyed leg's actuators and a hip-hit leg's
+        other actuators add nothing). ``AUTOMATIC_FAIL`` with both legs gone."""
+        legs = self.destroyed_leg_piloting_modifier()
+        if legs >= AUTOMATIC_FAIL:
+            return AUTOMATIC_FAIL
+        target = (self.template.piloting + self.template.cockpit_modifier
+                  + self.gyro_hits * 3 + legs)
+        for i in range(2):
+            if self.leg_bad(i):
+                continue
+            if self.hip_hits[i]:
+                target += 2
+            else:
+                target += self.leg_actuator_hits[i]
+        return target
 
     @property
     def sprint_mp(self) -> int:
@@ -806,17 +864,16 @@ class Unit:
 
     @property
     def jump_mp(self) -> int:
-        """Current jump MP (reduced by JJ destruction and leg destruction).
+        """Current jump MP: one per working jump jet.
 
-        Matches Java Entity.getJumpMP(): jump MP is NOT reduced by heat
-        (unlike walk MP). Leg destruction sets jump MP to 0 (can't land
-        without legs). Each destroyed jump jet reduces MP by 1.
+        Matches Java ``Mek.getJumpMP()``: not reduced by heat (unlike walk
+        MP), nor by a destroyed leg (Java trace 2026-11-25: a Jenner on one leg
+        reports jump 5); a jet in a destroyed location is lost with it. Jumps
+        of a legged unit are still filtered out by the landing roll at +5
+        (``movement._enumerate_jump_moves``).
         """
         if self.template.jump_mp == 0:
             return 0
-        for loc in (Location.RL, Location.LL):
-            if self.loc_destroyed[loc]:
-                return 0
         total_jj = sum(self.template.jump_jet_locations.values())
         remaining_jj = sum(self.jump_jets_remaining.values())
         destroyed_jj = total_jj - remaining_jj

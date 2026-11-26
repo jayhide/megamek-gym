@@ -836,21 +836,14 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
         return []
 
     sx, sy = unit.x, unit.y
-    piloting = unit.template.piloting
-    cockpit_mod = unit.template.cockpit_modifier
     moves: list[dict] = []
 
-    # Base piloting target including all entity bonuses (gyro/hip/leg damage).
+    # Base piloting target including all entity bonuses (gyro / hip / leg
+    # actuator damage, +5 per destroyed leg; Java getBasePilotingRoll).
     # Used for both damage-induced and water PSR target computation.
-    base_piloting_target = piloting + cockpit_mod + unit.gyro_hits * 3
-    for i in range(2):
-        if unit.hip_hits[i]:
-            base_piloting_target += 2
-        base_piloting_target += unit.leg_actuator_hits[i]
+    base_piloting_target = unit.base_piloting_target()
 
-    has_damage = (unit.gyro_hits > 0
-                  or any(unit.hip_hits)
-                  or any(h > 0 for h in unit.leg_actuator_hits))
+    has_damage = landing_roll_needed(unit)
 
     # Unit tonnage with 10-ton safety margin, matching Java's
     # willBuildingCollapse() in RLBotClient.java:1371
@@ -961,6 +954,19 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                 })
 
     return moves
+
+
+def landing_roll_needed(unit: Unit) -> bool:
+    """Java ``Entity.checkLandingWithDamage``: a jump ends on a piloting roll
+    when the gyro or a leg actuator is hit (``hasLegActuatorCrit``). A
+    destroyed leg counts: ``Entity.destroyLocation`` marks every slot of the
+    location hit, its actuators included (Java trace 2026-11-25: a Jenner on
+    one leg, jump 5, is offered no jump: each lands at 10, under the 0.3 fall
+    tolerance)."""
+    return (unit.gyro_hits > 0
+            or any(unit.hip_hits)
+            or any(h > 0 for h in unit.leg_actuator_hits)
+            or unit.legs_destroyed > 0)
 
 
 def _enumerate_prone_moves(unit: Unit, board: Board,

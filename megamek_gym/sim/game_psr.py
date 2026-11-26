@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
+from megamek_gym.sim.unit import AUTOMATIC_FAIL
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -13,15 +14,26 @@ if TYPE_CHECKING:
 class PsrMixin:
     """PSR rolls, falls, and post-fall recovery."""
 
-    def _roll_psr(self, unit: Unit, modifier: int = 0) -> tuple[bool, int, int]:
+    def _roll_psr(self, unit: Unit, modifier: int = 0) -> tuple[bool, int, int | None]:
         """Roll 2d6 against piloting skill (modified by damage).
 
-        Returns (passed, target, roll).
+        The destroyed-leg term is Java's (``Unit.destroyed_leg_piloting_modifier``:
+        +5 per leg lost before this phase, an automatic failure with both gone,
+        which rolls no dice; such a leg's hip adds nothing, BipedMek.java:317,
+        Java trace 2026-11-25: 20+ damage on one leg at 5 + 5 + 1, the lost
+        leg's hip shown as hit). The gyro and actuator terms are not Java's base
+        roll (+1 per gyro hit here, +3 in ``piloting_target``; Java counts only
+        hits from earlier phases): BACKLOG "Piloting-roll targets per trigger".
+
+        Returns (passed, target, roll); roll is None for an automatic failure.
         """
+        legs = unit.destroyed_leg_piloting_modifier()
+        if legs >= AUTOMATIC_FAIL:
+            return False, AUTOMATIC_FAIL, None
         target = (unit.template.piloting + unit.gyro_hits + modifier
-                  + unit.template.cockpit_modifier)
+                  + unit.template.cockpit_modifier + legs)
         for i in range(2):
-            if unit.hip_hits[i]:
+            if unit.hip_hits[i] and not unit.leg_bad(i):
                 target += 2
         roll = d6(2, self.rng)
         return roll >= target, target, roll
@@ -119,19 +131,13 @@ class PsrMixin:
         return first
 
     def piloting_target(self, unit: Unit, modifier: int = 0) -> int:
-        """Java ``getBasePilotingRoll`` for a biped mek, plus *modifier*:
-        piloting skill, small cockpit, +3 per gyro hit and per leg either +2
-        for a hip hit or +1 per other actuator hit: a leg with a hip hit adds
-        the hip's +2 only (BipedMek.java:324-335 `continue`s past the upper /
-        lower leg and foot unless TacOps leg damage is on; source only)."""
-        target = (unit.template.piloting + unit.template.cockpit_modifier
-                  + unit.gyro_hits * 3 + modifier)
-        for i in range(2):
-            if unit.hip_hits[i]:
-                target += 2
-            else:
-                target += unit.leg_actuator_hits[i]
-        return target
+        """Java ``getBasePilotingRoll`` for a biped mek (``Unit.base_piloting_target``:
+        skill, small cockpit, +3 gyro hit, per leg +5 destroyed / +2 hip / +1 per
+        other actuator), plus *modifier*. ``AUTOMATIC_FAIL`` with both legs gone."""
+        target = unit.base_piloting_target()
+        if target >= AUTOMATIC_FAIL:
+            return AUTOMATIC_FAIL
+        return target + modifier
 
     def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,
                     elev_from: int, elev_to: int) -> dict:

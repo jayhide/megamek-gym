@@ -497,17 +497,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
     # Game end detection
     # ------------------------------------------------------------------
 
-    def _is_unit_dead(self, unit: Unit) -> bool:
-        """Check if unit is destroyed or prone with both legs gone."""
-        if unit.destroyed:
-            return True
-        if unit.prone and (unit.loc_destroyed[6] or unit.loc_destroyed[7]):
-            return True
-        return False
-
     def _check_game_end(self) -> bool:
-        rl_dead = self._is_unit_dead(self.rl_unit)
-        all_opp_dead = all(self._is_unit_dead(o) for o in self.opp_units)
+        # A unit is out when it is destroyed; a prone unit with a leg (or both)
+        # gone plays on, as in Java (removed 2026-11-25,
+        # docs/experiments/2026-11-25-leg-rule-removal.md).
+        rl_dead = self.rl_unit.destroyed
+        all_opp_dead = all(o.destroyed for o in self.opp_units)
 
         if rl_dead and all_opp_dead:
             self.terminated = True

@@ -1461,13 +1461,12 @@ def _destroy_location(target: Unit, loc: Location) -> None:
             if target.engine_hits >= 3:
                 target.destroyed = True
 
-    # Leg destruction causes automatic fall
+    # Leg destruction causes automatic fall (Mek.destroyLocation queues an
+    # automatic-fail "leg destroyed" roll). The unit stays in the game, with
+    # one leg or none (Java has no destroyed-legs game end; trace 2026-11-25:
+    # a Hunchback with both legs gone lies prone and plays on).
     if loc in (Location.RL, Location.LL):
         target.pending_psrs.append(("leg destroyed", None))
-
-    # If both legs destroyed, mech is destroyed
-    if target.loc_destroyed[Location.RL] and target.loc_destroyed[Location.LL]:
-        target.destroyed = True
 
     # Side torso destruction also destroys the corresponding arm
     if loc == Location.RT and not target.loc_destroyed[Location.RA]:

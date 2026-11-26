@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 
 from megamek_gym.sim.movement import (
-    enumerate_moves, water_psr_modifier, terrain_psr_modifier,
+    enumerate_moves, landing_roll_needed, water_psr_modifier, terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import rank_moves, select_move
 
@@ -205,10 +205,7 @@ class MovementPhaseMixin:
         A PSR is required if the unit has gyro hits or leg actuator damage.
         On failure, the unit falls at the landing hex.
         """
-        has_damage = (unit.gyro_hits > 0
-                      or any(unit.hip_hits)
-                      or any(h > 0 for h in unit.leg_actuator_hits))
-        if not has_damage:
+        if not landing_roll_needed(unit):
             return None
 
         psr_target = self.piloting_target(unit)

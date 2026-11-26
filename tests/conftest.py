@@ -900,6 +900,45 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=rng_seed,
     )
 
+    # 106-108. Destroyed legs (docs/experiments/2026-11-25-leg-rule-removal.md;
+    # tests/test_val_leg_loss.py). inject_state "destroy_locations" runs Java's
+    # Entity.destroyLocation on the server's copy. Pinned seeds.
+    # legged_prone_trace: Hunchbacks 3 hexes apart, both prone, owner 0 without
+    # its right leg, owner 1 without either; Princess's fire control. Owner 0
+    # fails to stand in round 1 and stands in round 2 (TN 10), takes 20+ damage
+    # (TN 11), and is destroyed in round 3.
+    tasks["legged_prone_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 106, max_rounds=8,
+        rl_unit=HBK, opponent_unit=HBK,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=1,
+        initial_state={"entities": [
+            {"owner": 0, "prone": True, "destroy_locations": ["RL"]},
+            {"owner": 1, "prone": True, "destroy_locations": ["RL", "LL"]}]},
+    )
+    # legged_standing_trace: Jenners standing on one leg each (owner 0 left,
+    # owner 1 right), nobody fires. Both fall at the end of round 1's movement
+    # ("leg destroyed", automatic); owner 0 stands in round 2 and stays up on
+    # one leg, owner 1 fails every round.
+    tasks["legged_standing_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 107, max_rounds=6,
+        rl_unit=JR7D, opponent_unit=JR7D,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=1,
+        initial_state={"entities": [{"owner": 0, "destroy_locations": ["LL"]},
+                                    {"owner": 1, "destroy_locations": ["RL"]}]},
+    )
+    # princess_legged_trace: the real Princess's Hunchback, prone without its
+    # left leg from the RL unit's first turn on; the RL Hunchback stands still
+    # and does not fire. Single-bot: the dice differ run to run.
+    tasks["princess_legged_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 108, max_rounds=6,
+        rl_unit=HBK, opponent_unit=HBK,
+        rl_fixed_coords=(8, 4), opponent_fixed_coords=(8, 12),
+        firing_strategy="none", rng_seed=rng_seed,
+        initial_state={"entities": [{"owner": 1, "prone": True, "destroy_locations": ["LL"]}]},
+    )
+
     return tasks
 
 
@@ -1363,6 +1402,21 @@ def jenner_fire_after_move_trace(_all_traces):
 @pytest.fixture(scope="session")
 def water_fall_trace(_all_traces):
     return _get_trace(_all_traces, "water_fall_trace")
+
+
+@pytest.fixture(scope="session")
+def legged_prone_trace(_all_traces):
+    return _get_trace(_all_traces, "legged_prone_trace")
+
+
+@pytest.fixture(scope="session")
+def legged_standing_trace(_all_traces):
+    return _get_trace(_all_traces, "legged_standing_trace")
+
+
+@pytest.fixture(scope="session")
+def princess_legged_trace(_all_traces):
+    return _get_trace(_all_traces, "princess_legged_trace")
 
 
 @pytest.fixture(scope="session")

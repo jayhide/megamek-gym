@@ -62,9 +62,9 @@ When the JVM crashes mid-game (e.g., NPE in Princess AI), `env.py` detects the b
 
 Upstream's Princess follows the Forced Withdrawal rule: a crippled unit holds its fire, walks to the nearest edge and leaves (a WIN for the other side), and she holds fire against a crippled enemy until it attacks her (the honor rule). The sim models none of it, so since 2026-11-25 `RLGameRunner` plays her with it off: runner arg 26 `forcedWithdrawal` (default `false`), `JavaProcess(forced_withdrawal=...)`, `MegaMekConfig.forced_withdrawal`, `collect_game_trace(forced_withdrawal=...)`, `outcome_parity.py --java-forced-withdrawal`. Passing `true` restores upstream's behaviour; the honor rule comes and goes with the same switch (`Princess.checkForBrokenEnemies` returns at once without it). A Java record or number taken before 2026-11-25 had it on. Tests: `tests/test_val_ammo.py::TestPrincessDryBin`, `tests/test_princess_reset.py`.
 
-### Early termination (prone + leg destroyed)
+### No early termination on leg loss (removed 2026-11-25)
 
-When the RL unit is prone with at least one destroyed leg (LL or RL with `internal == 0`), it cannot stand and is effectively doomed. Rather than waste training time playing out a lost game, `env.py` detects this in `step()` and immediately terminates the episode as a loss. The observation gets `game_outcome: "LOSS"` injected so WinLoss reward fires normally. Early terminations force a cold JVM restart (`_java_crashed = True`) since Java is still mid-game. Counts are logged to TensorBoard (`charts/early_terminations`) and printed as `E:{count}` in training summaries.
+Until 2026-11-25 `env.py` ended an episode as soon as a unit was prone with a destroyed leg (a LOSS for the RL unit, a WIN for the enemy), forfeiting the Java game. Java plays on with a legged unit, and the sim no longer ends the game there either (`docs/experiments/2026-11-25-leg-rule-removal.md`), so the Java backend plays such games out too. `info["early_termination"]` is still reported (always 0) and `charts/early_terminations` stays in the trainer's logs, so older TensorBoard runs keep reading the same tag.
 
 ### Gymnasium info dict and AsyncVectorEnv
 

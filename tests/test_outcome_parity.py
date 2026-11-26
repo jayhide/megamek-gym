@@ -94,15 +94,16 @@ class TestEndCause:
         n = op.norm_java(_unit(internal={"RA": -3}))
         assert n["hp"] == 8 * 10 - 5
 
-    def test_sim_leg_classes(self):
+    def test_sim_plays_on_without_legs(self):
+        """Since the 2026-11-25 leg-rule removal the sim has no leg ending."""
         n = op.norm_java(_unit(prone=True, internal={"RL": 0}))
-        assert op.end_cause(n, "sim") == "leg_prone"
-        n = op.norm_java(_unit(destroyed=True, internal={"RL": 0, "LL": 0}))
-        assert op.end_cause(n, "sim") == "both_legs"
+        assert op.end_cause(n, "sim") == "alive"
+        n = op.norm_java(_unit(prone=True, internal={"RL": 0, "LL": 0}))
+        assert op.end_cause(n, "sim") == "alive"
 
     def test_outcome(self):
         assert op.outcome_from("alive", "ct") == "WIN"
-        assert op.outcome_from("leg_prone", "alive") == "LOSS"
+        assert op.outcome_from("engine", "alive") == "LOSS"
         assert op.outcome_from("ct", "ct") == "DRAW"
         assert op.outcome_from("alive", "alive") == "DRAW"
 
@@ -129,11 +130,14 @@ class TestSim:
         r = op.play_sim_game(dict(CELL, arm="dual"), 3)
         assert not calls and r["standoff_opp"] in op.STANDOFFS
 
-    def test_leg_end_off_plays_on(self):
-        on = [op.play_sim_game(CELL, s) for s in range(60)]
-        off = [op.play_sim_game(dict(CELL, sim_leg_end="off"), s) for s in range(60)]
-        assert any("leg_prone" in r["end"].values() for r in on)
-        assert not any("leg_prone" in r["end"].values() for r in off)
+    def test_a_legged_unit_plays_on(self):
+        """A unit that loses a leg stays in the game (no leg ending since
+        2026-11-25): some game goes on for rounds after a leg is lost."""
+        recs = [op.play_sim_game(CELL, s) for s in range(60)]
+        assert not any({"leg_prone", "both_legs"} & set(r["end"].values()) for r in recs)
+        legged = [(r, side) for r in recs for side in ("rl", "opp")
+                  if r["sides"][side]["leg_round"] is not None]
+        assert any(r["rounds"] > r["sides"][side]["leg_round"] for r, side in legged)
 
     def test_mirror_is_role_symmetric(self):
         """One policy on both sides of a mirror: neither role is favoured (the
@@ -174,12 +178,12 @@ class TestCompare:
         assert s["outcome"]["WIN"]["gap"] == 0
 
     def test_one_sided_ending_class_is_flagged_and_sized(self):
-        sim = [_rec("WIN", opp="ct")] * 500 + [_rec("LOSS", rl="leg_prone")] * 500
+        sim = [_rec("WIN", opp="ct")] * 500 + [_rec("LOSS", rl="cockpit")] * 500
         java = [_rec("WIN", opp="ct")] * 100 + [_rec("LOSS", rl="ct")] * 80 + [_rec("WIN", opp="retreat")] * 20
         s = op.summarize_cell(sim, java)
-        assert s["endings"]["LOSS:leg_prone"]["gap"] == pytest.approx(50.0)
+        assert s["endings"]["LOSS:cockpit"]["gap"] == pytest.approx(50.0)
         assert s["endings"]["WIN:retreat"]["java"] == pytest.approx(10.0)
-        assert any("leg_prone" in f for f in s["flags"])
+        assert any("cockpit" in f for f in s["flags"])
         assert s["java_only"]["retreat_endings"] == pytest.approx(10.0)
         assert s["java_no_retreat"]["n"] == 180
 
@@ -189,22 +193,13 @@ class TestCompare:
         s = op.summarize_cell(sim, java)
         assert any(f.startswith("rl heat mean") for f in s["flags"])
 
-    def test_leg_rule_relabel(self):
-        r = _rec("WIN", opp="ct", leg_round=4)
-        assert op.relabel_java_leg_rule(r) == "LOSS"
-        r["sides"]["opp"]["leg_round"] = 3
-        assert op.relabel_java_leg_rule(r) == "WIN"
-        r["sides"]["opp"]["leg_round"] = 4
-        assert op.relabel_java_leg_rule(r) == "DRAW"
-        assert op.relabel_java_leg_rule(_rec("DRAW", truncated=True)) == "DRAW"
-
 
 class TestCli:
     def test_run_sim_then_report(self, tmp_path, capsys):
         out = tmp_path / "op"
         assert op.main(["run", "--out", str(out), "--backends", "sim", "--arms", "princess",
                         "--units", "Locust", "--sim-games", "30", "--sim-workers", "2"]) == 0
-        simfile = out / "princess__locust_v_locust__woodland__sim__leg-on.jsonl"
+        simfile = out / "princess__locust_v_locust__woodland__sim__legs-play-on.jsonl"
         recs = op.load_jsonl(simfile)
         assert len(recs) == 30 and not any("error" in r for r in recs)
         # a stand-in Java file (the sim's own games) compares clean

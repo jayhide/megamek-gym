@@ -18,14 +18,16 @@ Arms
               No Princess movement, no forced withdrawal, no melee: what is
               left is the rules and the shared fire control.
 
-Sim-side switch (attribution; a tool-level patch on the ``Game`` instance,
-nothing in ``megamek_gym/sim`` changes):
+Sim-side switches: none left. Three are gone because the sim itself now does
+what they patched in, all since 2026-11-25:
 
-``--sim-leg-end on|off``  ``off`` removes the sim's "prone with a destroyed
-              leg, or both legs gone, ends the game" rule (Java plays on).
+``--sim-leg-end on|off``  ``off`` removed the sim's "prone with a destroyed
+              leg, or both legs gone, ends the game" rule; the sim no longer has
+              it (docs/experiments/2026-11-25-leg-rule-removal.md). Records made
+              before carry ``leg-on`` / ``leg-off`` in their file name, current
+              ones ``legs-play-on``; ``leg-off`` removed only the one-leg half.
 
-              (Two switches are gone because the sim itself now does what
-              they patched in, both since 2026-11-25. ``--sim-order java`` let
+              (The other two: ``--sim-order java`` let
               the policy decide after the opponent's move in rounds the
               opponent moves first, while the sim built that observation
               before the move; records made with the switch carry ``order-sim``
@@ -223,10 +225,11 @@ def _instrument_sim() -> None:
     _SIM_INSTRUMENTED = True
 
 
-def end_cause(n: dict, backend: str, leg_end: bool = True) -> str:
+def end_cause(n: dict, backend: str) -> str:
     """How a unit left the game, from its final state. Same taxonomy on both
-    backends; ``retreat`` / ``pilot`` (pilot damage) only occur in Java,
-    ``leg_prone`` / ``both_legs`` (as a game end) only in the sim."""
+    backends; ``retreat`` / ``pilot`` (pilot damage) only occur in Java. (Sim
+    records made before 2026-11-25's leg-rule removal also have ``leg_prone``
+    / ``both_legs``.)"""
     if n["retreated"] or n["removal"] == 0x0100:
         return "retreat"
     # Java: an ammo explosion removes the unit as EJECTED (0x210) when the
@@ -242,7 +245,7 @@ def end_cause(n: dict, backend: str, leg_end: bool = True) -> str:
     if n["engine_hits"] >= 3:
         return "engine"
     if backend == "sim" and n["destroyed"]:
-        return "both_legs" if n["legs_gone"] >= 2 else "cockpit"
+        return "cockpit"
     if backend == "java" and n["destroyed"]:
         # Destroyed with the center torso, head, engine and pilot intact: an
         # ammo explosion the center torso survived. The pilot auto-ejects and
@@ -251,8 +254,6 @@ def end_cause(n: dict, backend: str, leg_end: bool = True) -> str:
         return "ammo"
     if n["destroyed"] or n["removal"] not in (0,):
         return "destroyed_other"
-    if backend == "sim" and leg_end and n["prone"] and n["legs_gone"] >= 1:
-        return "leg_prone"
     return "alive"
 
 
@@ -287,11 +288,8 @@ class GameLog:
         self.rows[rnd] = {"rl": rl, "opp": opp}
 
     def finish(self, backend: str, final_round: int, truncated: bool,
-               rl: dict, opp: dict, leg_end: bool = True) -> dict:
-        # leg_end=False (--sim-leg-end off): a unit that is prone and a leg
-        # short when the game ends for another reason is still in the game
-        causes = {"rl": end_cause(rl, backend, leg_end),
-                  "opp": end_cause(opp, backend, leg_end)}
+               rl: dict, opp: dict) -> dict:
+        causes = {"rl": end_cause(rl, backend), "opp": end_cause(opp, backend)}
         rounds = sorted(self.rows)
         seq = [self.rows[r] for r in rounds] + [{"rl": rl, "opp": opp}]
         sides = {}
@@ -382,7 +380,6 @@ def play_sim_game(cell: dict, seed: int) -> dict:
     from megamek_gym.sim.game import Game
     _instrument_sim()
     arm = cell["arm"]
-    leg_end = cell.get("sim_leg_end", "on") == "on"
     game = Game(
         rl_unit_name=cell["rl_unit"], opponent_unit_names=cell["opp_unit"],
         rl_start=tuple(cell["rl_start"]), opp_starts=tuple(cell["opp_start"]),
@@ -391,10 +388,6 @@ def play_sim_game(cell: dict, seed: int) -> dict:
     rl_st = PolicyState(seed * 2 + 1, cell.get("standoff"), cell.get("epsilon", EPSILON))
     opp_st = PolicyState(seed * 2 + 2, cell.get("standoff"), cell.get("epsilon", EPSILON))
     rl, opp = game.rl_unit, game.opp_unit
-    if not leg_end:
-        # Java plays on with a unit that is prone and one leg short. (Both legs
-        # gone still sets Unit.destroyed inside the sim's damage code.)
-        game._is_unit_dead = lambda unit: bool(unit.destroyed)
     if arm == "dual":
         def _opp_select(o, moves, rl_has_moved=False):
             return policy_move(_unit_view(o), _unit_view(rl), moves, opp_st)
@@ -426,8 +419,7 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                 if not moved_first:
                     log.stale_obs[1] += 1
                     log.stale_obs[0] += int((snap[1]["x"], snap[1]["y"]) != seen)
-    rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp),
-                     leg_end=leg_end)
+    rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,
                reported_outcome=game.game_outcome, rolls=dict(rolls))
@@ -741,20 +733,6 @@ Z_METRIC = 3.29         # 99.9 %: the scalar panel (25 rows per cell)
 MIN_GAP = 3.0           # points: a significant gap smaller than this is reported, not flagged
 
 
-def relabel_java_leg_rule(r: dict) -> str:
-    """The Java game's outcome had the sim's leg rule ended it: the first
-    snapshot in which a unit has lost a leg decides the game (a destroyed leg
-    is an automatic fall, and the sim ends the game on prone + leg gone)."""
-    a, b = r["sides"]["rl"]["leg_round"], r["sides"]["opp"]["leg_round"]
-    if a is None and b is None:
-        return r["outcome"]
-    if a is not None and (b is None or a < b):
-        return "LOSS"
-    if b is not None and (a is None or b < a):
-        return "WIN"
-    return "DRAW"
-
-
 def relabel_java_no_retreat(r: dict) -> str | None:
     """None when the game ended by a retreat (its outcome without forced
     withdrawal is unknown); otherwise the outcome."""
@@ -813,13 +791,11 @@ def summarize_cell(sim: list[dict], java: list[dict]) -> dict:
     out["physical"] = {b: {"attacks": per_game(rs, "physical"), "hits": per_game(rs, "physical_hit")}
                        for b, rs in (("sim", sim), ("java", java))}
     out["sim_only"] = {
-        "leg_endings": 100 * sum(1 for r in sim if {"leg_prone", "both_legs"} & set(r["end"].values())) / len(sim),
+        "leg_lost_any": 100 * sum(1 for r in sim if r["sides"]["rl"]["leg_round"] is not None
+                                  or r["sides"]["opp"]["leg_round"] is not None) / len(sim),
         "opp_crippled_ever": 100 * sum(1 for r in sim if r["sides"]["opp"]["crippled_round"] is not None) / len(sim),
         "stale_obs": _stale(sim),
     }
-    # Java outcomes relabelled under the sim's leg rule
-    rel = Counter(relabel_java_leg_rule(r) for r in java)
-    out["java_leg_rule"] = {o: 100 * rel[o] / nj for o in ("WIN", "LOSS", "DRAW")}
     kept = [r for r in java if relabel_java_no_retreat(r) is not None]
     rel2 = Counter(r["outcome"] for r in kept)
     out["java_no_retreat"] = {"n": len(kept), **{o: 100 * rel2[o] / max(1, len(kept)) for o in ("WIN", "LOSS", "DRAW")}}
@@ -841,8 +817,7 @@ def cell_key(cell: dict) -> str:
 
 
 def sim_variant(cell: dict) -> str:
-    name = f"leg-{cell.get('sim_leg_end', 'on')}"
-    return name
+    return "legs-play-on"
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -882,7 +857,7 @@ def format_cell(name: str, variant: str, s: dict, verbose: bool = False) -> str:
     lines.append(f"  java: retreat endings {j['retreat_endings']:.1f} %, opp ever crippled {j['opp_crippled_ever']:.1f} %, "
                  f"pilot endings {j['pilot_endings']:.1f} %, "
                  f"a leg lost {j['leg_lost_any']:.1f} %, pilot hits rl/opp {j['pilot_hits_rl']:.2f}/{j['pilot_hits_opp']:.2f}")
-    lines.append(f"  sim:  leg endings {si['leg_endings']:.1f} %, opp ever crippled {si['opp_crippled_ever']:.1f} %")
+    lines.append(f"  sim:  a leg lost {si['leg_lost_any']:.1f} %, opp ever crippled {si['opp_crippled_ever']:.1f} %")
     if j.get("stale_obs") is not None or si.get("stale_obs") is not None:
         lines.append(f"  enemy moved after the RL observation: sim {si.get('stale_obs') or 0:.1f} % of rounds, "
                      f"java {j.get('stale_obs') or 0:.1f} %")
@@ -890,9 +865,8 @@ def format_cell(name: str, variant: str, s: dict, verbose: bool = False) -> str:
     if ph:
         lines.append(f"  physical attacks per game (the sim counts a double punch once): sim {ph['sim']['attacks']:.2f} "
                      f"({ph['sim']['hits']:.2f} hit), java {ph['java']['attacks']:.2f} ({ph['java']['hits']:.2f} hit)")
-    lr, nr = s["java_leg_rule"], s["java_no_retreat"]
-    lines.append(f"  java under the sim's leg rule: WIN {lr['WIN']:.1f} LOSS {lr['LOSS']:.1f} DRAW {lr['DRAW']:.1f}"
-                 f"   | java games not ended by retreat (n={nr['n']}): WIN {nr['WIN']:.1f} LOSS {nr['LOSS']:.1f} DRAW {nr['DRAW']:.1f}")
+    nr = s["java_no_retreat"]
+    lines.append(f"  java games not ended by retreat (n={nr['n']}): WIN {nr['WIN']:.1f} LOSS {nr['LOSS']:.1f} DRAW {nr['DRAW']:.1f}")
     lines.append(f"  FLAGS: {len(s['flags'])}" + ("" if not s["flags"] else "\n    " + "\n    ".join(s["flags"])))
     return "\n".join(lines)
 
@@ -917,7 +891,6 @@ def build_cells(args) -> list[dict]:
                 "rl_start": list(args.rl_start), "opp_start": list(args.opp_start),
                 "max_rounds": args.max_rounds, "epsilon": args.epsilon,
                 "standoff": args.standoff,
-                "sim_leg_end": args.sim_leg_end,
                 "java_fresh_jvm": bool(args.java_fresh_jvm),
                 "java_forced_withdrawal": bool(args.java_forced_withdrawal),
             })
@@ -1068,7 +1041,6 @@ def main(argv=None) -> int:
     r.add_argument("--sim-workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     r.add_argument("--lanes", type=int, default=12)
     r.add_argument("--seed0", type=int, default=0)
-    r.add_argument("--sim-leg-end", choices=["on", "off"], default="on")
     r.add_argument("--java-fresh-jvm", action="store_true",
                    help="a new JVM for every Java game. Was needed against Princess before megamek 98da86c89a "
                         "(one Princess object played every game of a reused JVM and carried her memory of "
