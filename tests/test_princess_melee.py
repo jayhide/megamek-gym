@@ -100,10 +100,11 @@ def test_fixture_covers_every_unit_and_attack():
         "Jenner JR7-D", "Hunchback HBK-4G", "Preta C-PRT-O Invictus",
         "Locust LCT-1V", "Trebuchet TBT-5S", "UrbanMech UM-R60"}
     best = Counter(d["best"] for d in _decisions())
-    for t in (_PUNCH_LEFT, _PUNCH_RIGHT, _PUNCH_BOTH, _KICK_LEFT):
+    # every attack chosen at least once, and one decision with no attack:
+    # Java's tie order scores the left kick first and takes the right one
+    # only on a strict >, so right kicks are rare (2 of 627)
+    for t in (_PUNCH_LEFT, _PUNCH_RIGHT, _PUNCH_BOTH, _KICK_LEFT, _KICK_RIGHT, None):
         assert best[t], best
-    # Java's tie order: the left kick first, the right one only on a strict >,
-    # so a right kick needs a damaged left leg (none in these games)
     tables = Counter((k, d[k]["table"]) for d in _decisions() for k in _ATTACKS
                      if d[k]["v"] != IMPOSSIBLE)
     # kick at a prone target (full-body table), punch uphill (kick table),

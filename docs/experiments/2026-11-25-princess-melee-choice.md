@@ -126,3 +126,68 @@ Java's; what remains in physical damage is how often she is adjacent and attacki
 - BACKLOG "Princess's spot action" (proposed).
 - The Preta's and Locust's residuals belong to the adjacency / path-score rows
   (`2026-11-25-princess-physical-terms.md` follow-ups).
+
+## Addendum (2026-11-25, merge and review fixes)
+
+Merged into master (`458d5a2`) with the review's fixes on top. What the review found and what
+changed:
+
+**The reward term.** `firing_report.opp_melee_expected`, which `ExpectedDamageReward` adds to the
+opponent's expected damage (`reward_mode: expected`, every retrain config), was set from
+`select_best_physical(...)["expected_damage"]`, i.e. Princess's choice *score*:
+- at `b553e35`: the sim's own score — P·dmg for a punch; for a kick P·dmg + P·(tonnage // 10)·
+  P(target fails its roll) − (1 − P)·(tonnage // 10)·mobility weight;
+- on the branch: Java's score — P·dmg·`punchThroughMod`, a kick plus the target's expected fall and
+  minus her own, both punches at the left arm's damage. On the 627-decision fixture this is 2.1×
+  (Hunchback) to 3.5× (Jenner) the plain value of the chosen attack (means: Trebuchet 21.1 vs 7.8,
+  Hunchback 16.2 vs 7.6, Preta 17.3 vs 6.4, Jenner 16.9 vs 4.8, Locust 8.4 vs 2.8, UrbanMech 12.8
+  vs 4.3);
+- now: `plain_expected_damage`, a new key of every option of `melee.physical_options` — P(hit) ×
+  damage of the attack as declared (both punches: each arm's own damage), no punch-through factor,
+  no fall terms. Her choice still uses Java's score. The reward now scores an adjacent Princess
+  about as before the port (the old kick score's fall terms were small), not 2–3.5× higher.
+  Test: `tests/test_melee.py::TestPlainExpectedDamage` (value per attack type, and the firing
+  report carries it). Director's decision, flagged to the user.
+
+**Gyro in the base piloting roll.** `Unit.base_piloting_target` added +3 per gyro hit; Java adds +3
+once for any gyro damage (`Mek.addEntityBonuses`, Mek.java:3411-3437) and makes a destroyed gyro
+an automatic failure only on a mek that can fall, i.e. not prone (Entity.java:7892-7906,
+`Mek.canFall`). Fixed there; `melee._base_piloting_value` lost its local correction and reads it.
+Readers checked: `Game.piloting_target` (jump landing, jump into water, get-up) and the pathfinder's
+movement-roll base now take Java's gyro term; in play the difference is a two-hit gyro (prone:
++3 instead of +6; standing: automatic failure instead of +6 — a standing mek with a destroyed gyro
+has only stand-still moves, and a prone one cannot stand, so few rolls are affected).
+`PsrMixin._roll_psr` (damage, kick, fall triggers) is unchanged: +1 per gyro hit, no actuator
+terms — still BACKLOG "Piloting-roll targets per trigger", whose text now says so.
+
+**Wet locations.** `_location_wet` wetted the head only from depth 3; Java
+(`TWGameManager.doSetLocationsExposure`) wets the legs only for a standing mek in depth 1 and every
+location (head included) for a prone mek or any mek in depth ≥ 2. Ported (the head case was not
+reachable by a kick or punch damage lookup; the rule is now Java's).
+Test: `TestLocationWet`.
+
+**Other review fixes.** `select_best_physical(board=None)` raises instead of silently scoring on
+the module's Woodland; the coverage test asserts right kicks (2) and the no-attack decision (1);
+its stale comment ("a right kick needs a damaged left leg, none in these games") is gone.
+
+**Behaviour changes of the port not listed above** (each Java's, each in play):
+- punch to-hit +1 for a missing or destroyed hand actuator (none before);
+- kick / punch damage halved (rounding up) for a limb under water (`_location_wet`; none before);
+- +1 to hit a standing mek in depth-1 water (partial cover; none before);
+- target immobile −4 also reads `immobile` (an unconscious pilot; only cross-validation sets it —
+  in the sim's games still only a shutdown);
+- P(hit) is Java's rounded `Compute.oddsAbove` table, not the exact 2d6 probability;
+- arms are flipped / the torso twisted for the physical phase only when the fire plan has at least
+  one weapon (before: a flipped plan blocked punches even with no weapon in it; Java sends no
+  twist / flip action for an empty plan).
+
+**Limits of the pin.** The fixture takes from Java the inputs the sim computes elsewhere: the torso
+facing and arm flip Princess declared, the arms that fired, `immobile` and `spotting`; it pins the
+choice given those, not the sim's fire plan that produces them in a game. All 627 decisions are on
+Woodland, with both units at elevation 0 above their hex surface (no bridge deck, no roof); the
+hill / level rules are pinned by `test_val_melee_elevation.py`. Not ported: Java's substitution of
+a `BuildingTarget` when the target is in a building (`PhysicalCalculator.java:322-324, 570-572`) —
+BACKLOG "Physical attacks at a unit in a building".
+
+Re-pins of the merge: `tests/test_reply.py::test_known_hex_miss` — on the merged tree Woodland
+seeds 0–59 miss on 22, 27, 53 (pin 22 holds), Desert Mountain on 25, 44, 46, 53 (pin 25 holds).

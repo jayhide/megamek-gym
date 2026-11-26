@@ -297,22 +297,19 @@ def _attacker_movement_mod(attacker: Unit) -> int:
 # ---------------------------------------------------------------------------
 
 def _location_wet(unit: Unit, loc: Location, board: Board | None) -> bool:
-    """Java ``Entity.getLocationStatus(loc) == WET`` for a mek standing on the
-    bottom of a water hex: legs in depth 1+, arms and torsos in depth 2+, the
-    head in depth 3+; a prone mek is wet all over in depth 1+. Not on a
-    bridge deck (above the water)."""
+    """Java ``Entity.getLocationStatus(loc) == WET`` for a mek below the
+    surface of a water hex (``TWGameManager.doSetLocationsExposure``): a
+    standing mek in depth 1 has wet legs only; a prone mek, or any mek in
+    depth 2+, is wet in every location (its ``relHeight()`` is below 0, so the
+    head too). Not on a bridge deck (above the water)."""
     if board is None:
         return False
     depth = -_mek_elevation(board, unit.x, unit.y)
     if depth <= 0:
         return False
-    if unit.prone:
+    if unit.prone or depth >= 2:
         return True
-    if loc in (Location.RL, Location.LL):
-        return depth >= 1
-    if loc == Location.HD:
-        return depth >= 3
-    return depth >= 2
+    return loc in (Location.RL, Location.LL)
 
 
 def kick_damage(attacker: Unit, leg_idx: int, board: Board | None = None) -> int:
@@ -481,22 +478,13 @@ def punch_through_mod(target: Unit, hit_table: str, side: str,
 
 def _base_piloting_value(unit: Unit) -> int:
     """Java ``Entity.getBasePilotingRoll().getValue()`` as the falling-damage
-    estimate reads it: no chance (a value above 12) for a shut-down mek, a
-    standing mek with a destroyed gyro (two hits; ``isGyroDestroyed() &&
-    canFall()``) or an unconscious pilot (``immobile`` without a shutdown: set
-    by cross-validation only, the sim models no pilot damage), else
-    ``Unit.base_piloting_target`` -- with Java's single +3 for a damaged gyro
-    (``Mek.addEntityBonuses``: "Gyro damaged", however many hits) where a
-    prone mek's gyro is destroyed (Java trace: a prone Jenner with two gyro
-    hits at 5 + 3)."""
+    estimate reads it: no chance (a value above 12) for a shut-down mek or an
+    unconscious pilot (``immobile`` without a shutdown: set by
+    cross-validation only, the sim models no pilot damage), else
+    ``Unit.base_piloting_target`` (gyro, legs and actuators as Java's)."""
     if unit.shutdown or getattr(unit, "immobile", False):
         return AUTOMATIC_FAIL
-    if unit.gyro_hits >= 2 and not unit.prone:
-        return AUTOMATIC_FAIL
-    target = unit.base_piloting_target()
-    if target < AUTOMATIC_FAIL and unit.gyro_hits > 1:
-        target -= 3 * (unit.gyro_hits - 1)
-    return target
+    return unit.base_piloting_target()
 
 
 def _falling_damage(odds: float, unit: Unit) -> float:
@@ -538,7 +526,12 @@ def physical_options(
     """Every attack Princess scores, in Java's order (left punch, right punch,
     both punches, left kick, right kick), each with its to-hit number(s) and
     score (``PhysicalCalculator.getBestPhysicalAttack``). Impossible attacks
-    are left out."""
+    are left out.
+
+    ``expected_damage`` is Princess's score (Java's, what she chooses on);
+    ``plain_expected_damage`` is P(hit) x damage of the attack as declared
+    (both punches: each arm's own damage), with no punch-through factor or
+    fall terms -- what the expected-damage reward reads."""
     out = []
     arc = threat_hit_arc(target, attacker)
     a_elev = _mek_elevation(board, attacker.x, attacker.y)
@@ -563,23 +556,31 @@ def physical_options(
         if tn[side] is None:
             continue
         dmg = to_hit_probability(tn[side]) * punch_damage(attacker, arm_idx[side], board)
+        plain = dmg
         dmg *= punch_through_mod(target, punch_table, arc, dmg, dmg)
         out.append({"attack_type": "punch", "arm_or_leg_idx": arm_idx[side],
-                    "tn": tn[side], "expected_damage": dmg})
+                    "tn": tn[side], "expected_damage": dmg,
+                    "plain_expected_damage": plain})
     if tn[LEFT] is not None and tn[RIGHT] is not None:
         # Java scores both arms with the left arm's damage
         damage = punch_damage(attacker, 1, board)
         dmg = to_hit_probability(tn[LEFT]) * damage
         dmg += to_hit_probability(tn[RIGHT]) * damage
         dmg *= punch_through_mod(target, punch_table, arc, dmg, dmg / 2.0)
+        # The declared attack's own value: each arm's P(hit) x its damage
+        plain = (to_hit_probability(tn[LEFT]) * damage
+                 + to_hit_probability(tn[RIGHT]) * punch_damage(attacker, 0, board))
         out.append({"attack_type": "double_punch", "arm_or_leg_idx": -1,
-                    "tn": (tn[RIGHT], tn[LEFT]), "expected_damage": dmg})
+                    "tn": (tn[RIGHT], tn[LEFT]), "expected_damage": dmg,
+                    "plain_expected_damage": plain})
     for leg in (1, 0):   # Java: KickAttackAction.LEFT, then RIGHT
         dmg, ktn = _expected_kick(attacker, target, leg, board, kick_table, arc)
         if ktn is None:
             continue
+        plain = (to_hit_probability(ktn) * kick_damage(attacker, leg, board)
+                 if ktn <= 12 else 0.0)
         out.append({"attack_type": "kick", "arm_or_leg_idx": leg, "tn": ktn,
-                    "expected_damage": dmg})
+                    "expected_damage": dmg, "plain_expected_damage": plain})
     return out
 
 
@@ -611,8 +612,9 @@ def select_best_physical(
     pushes: see docs/sim-status.md).
     """
     if board is None:
-        from megamek_gym.sim.board import BOARD
-        board = BOARD
+        # The game's board: a fallback to the module's Woodland would score
+        # a game on another board silently on the wrong terrain.
+        raise ValueError("select_best_physical needs the game's board")
     best = None
     best_score = 0.0
     for opt in physical_options(attacker, target, board, arms_fired,

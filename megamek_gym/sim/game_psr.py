@@ -132,8 +132,9 @@ class PsrMixin:
 
     def piloting_target(self, unit: Unit, modifier: int = 0) -> int:
         """Java ``getBasePilotingRoll`` for a biped mek (``Unit.base_piloting_target``:
-        skill, small cockpit, +3 gyro hit, per leg +5 destroyed / +2 hip / +1 per
-        other actuator), plus *modifier*. ``AUTOMATIC_FAIL`` with both legs gone."""
+        skill, small cockpit, +3 once for a damaged gyro, per leg +5 destroyed /
+        +2 hip / +1 per other actuator), plus *modifier*. ``AUTOMATIC_FAIL`` with
+        both legs gone or a destroyed gyro on a standing mek."""
         target = unit.base_piloting_target()
         if target >= AUTOMATIC_FAIL:
             return AUTOMATIC_FAIL

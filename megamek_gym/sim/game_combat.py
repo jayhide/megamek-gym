@@ -166,8 +166,10 @@ class CombatPhaseMixin:
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
                 board=self.board, secondary_facing=sf, arms_flipped=flipped,
             )
+            # The reward's term: P(hit) x damage of the declared attack, not
+            # Princess's choice score (punch-through factor, fall terms).
             report["opp_melee_expected"].append(
-                attack["expected_damage"] if attack else 0.0
+                attack["plain_expected_damage"] if attack else 0.0
             )
 
         # Keep backward-compat keys for 1v1

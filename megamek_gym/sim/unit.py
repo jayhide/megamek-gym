@@ -836,16 +836,25 @@ class Unit:
 
     def base_piloting_target(self) -> int:
         """Java ``Entity.getBasePilotingRoll`` for a biped mek: piloting skill,
-        small cockpit, +3 for a gyro hit (``Mek.addEntityBonuses``), and per leg
-        +5 if it is destroyed (``destroyed_leg_piloting_modifier``), else +2 for
-        a hip hit or +1 per other actuator hit (``BipedMek.addEntityBonuses``,
+        small cockpit, +3 once for a damaged gyro however many hits
+        (``Mek.addEntityBonuses``, Mek.java:3411-3437), and per leg +5 if it is
+        destroyed (``destroyed_leg_piloting_modifier``), else +2 for a hip hit
+        or +1 per other actuator hit (``BipedMek.addEntityBonuses``,
         BipedMek.java:315-348: a destroyed leg's actuators and a hip-hit leg's
-        other actuators add nothing). ``AUTOMATIC_FAIL`` with both legs gone."""
+        other actuators add nothing). ``AUTOMATIC_FAIL`` with both legs gone,
+        and with a destroyed gyro (two hits) on a mek that can fall, i.e. not
+        prone (``isGyroDestroyed() && canFall()``, Entity.java:7892-7906;
+        ``Mek.canFall``: ``!isProne()``) -- a prone mek with a destroyed gyro
+        rolls at skill + 3. Damage taken in the current phase counts here;
+        Java's base roll sees it only from the next phase (BACKLOG
+        "Piloting-roll targets per trigger")."""
+        if self.gyro_hits >= 2 and not self.prone:
+            return AUTOMATIC_FAIL
         legs = self.destroyed_leg_piloting_modifier()
         if legs >= AUTOMATIC_FAIL:
             return AUTOMATIC_FAIL
         target = (self.template.piloting + self.template.cockpit_modifier
-                  + self.gyro_hits * 3 + legs)
+                  + (3 if self.gyro_hits > 0 else 0) + legs)
         for i in range(2):
             if self.leg_bad(i):
                 continue

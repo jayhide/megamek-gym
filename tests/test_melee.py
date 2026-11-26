@@ -757,3 +757,104 @@ class TestHitProbabilityBounds:
         assert compute_kick_tn(a, t, 0) == 1
         best = select_best_physical(a, t, random.Random(1), board=_BOARD)
         assert best["attack_type"] == "kick" and best["expected_damage"] >= 10
+
+
+# ---------------------------------------------------------------------------
+# Reward value vs Princess's score; review fixes of the melee-choice port
+# ---------------------------------------------------------------------------
+
+from megamek_gym.sim.firing import to_hit_probability  # noqa: E402
+from megamek_gym.sim.melee import (  # noqa: E402
+    _base_piloting_value, _location_wet, physical_options)
+from megamek_gym.sim.unit import AUTOMATIC_FAIL  # noqa: E402
+
+
+class TestPlainExpectedDamage:
+    """``plain_expected_damage`` is P(hit) x damage of the declared attack;
+    ``expected_damage`` stays Princess's score (punch-through, fall terms)."""
+
+    def test_kick_plain_value(self):
+        attacker, target = _adjacent_pair()
+        best = select_best_physical(attacker, target, None, board=_BOARD)
+        assert best["attack_type"] == "kick"
+        leg = best["arm_or_leg_idx"]
+        assert best["plain_expected_damage"] == (
+            to_hit_probability(best["tn"]) * kick_damage(attacker, leg, _BOARD))
+        # Princess's score adds the target's expected fall: not the same number
+        assert best["expected_damage"] != best["plain_expected_damage"]
+
+    def test_punch_plain_value(self):
+        attacker, target = _adjacent_pair()
+        opts = physical_options(attacker, target, _BOARD)
+        kinds = {o["attack_type"] for o in opts}
+        assert {"punch", "double_punch"} <= kinds
+        for opt in opts:
+            if opt["attack_type"] == "punch":
+                arm = opt["arm_or_leg_idx"]
+                assert opt["plain_expected_damage"] == (
+                    to_hit_probability(opt["tn"]) * punch_damage(attacker, arm, _BOARD))
+            elif opt["attack_type"] == "double_punch":
+                tn_r, tn_l = opt["tn"]
+                assert opt["plain_expected_damage"] == (
+                    to_hit_probability(tn_l) * punch_damage(attacker, 1, _BOARD)
+                    + to_hit_probability(tn_r) * punch_damage(attacker, 0, _BOARD))
+
+    def test_firing_report_carries_plain_value(self):
+        from megamek_gym.sim.game import Game
+        game = Game(rl_unit_name="Trebuchet TBT-5S",
+                    opponent_unit_names=["Trebuchet TBT-5S"])
+        game.reset(seed=0)
+        rl, opp = game.rl_unit, game.opp_units[0]
+        opp.x, opp.y, opp.facing = 8, 8, 0
+        rl.x, rl.y, rl.facing = 8, 7, 3
+        opp.prone = rl.prone = False
+        report = game._build_firing_report()
+        sf, flipped = game._torso_after_firing(opp, rl)
+        from megamek_gym.sim.game_combat import _arms_that_will_fire
+        best = select_best_physical(
+            opp, rl, None, arms_fired=_arms_that_will_fire(report["opp_weapons"][0]),
+            board=game.board, secondary_facing=sf, arms_flipped=flipped)
+        assert best is not None
+        assert report["opp_melee_expected"] == [best["plain_expected_damage"]]
+
+    def test_board_is_required(self):
+        attacker, target = _adjacent_pair()
+        with pytest.raises(ValueError):
+            select_best_physical(attacker, target, None)
+
+
+class TestBasePilotingGyro:
+    """Java: +3 once for a damaged gyro; a destroyed gyro is an automatic
+    failure only on a mek that can fall (not prone)."""
+
+    def test_one_and_two_hits(self):
+        u = _make_unit("Jenner JR7-D")
+        base = u.base_piloting_target()
+        u.gyro_hits = 1
+        assert u.base_piloting_target() == base + 3
+        u.gyro_hits = 2
+        assert u.base_piloting_target() == AUTOMATIC_FAIL
+        u.prone = True
+        assert u.base_piloting_target() == base + 3
+        assert _base_piloting_value(u) == base + 3
+
+
+class TestLocationWet:
+    """Java ``doSetLocationsExposure``: standing in depth 1 wets the legs only;
+    depth 2+ or prone wets every location, the head included."""
+
+    @pytest.mark.parametrize("depth, prone, wet", [
+        (0, False, set()),
+        (0, True, set()),
+        (1, False, {Location.RL, Location.LL}),
+        (1, True, set(Location)),
+        (2, False, set(Location)),
+        (3, False, set(Location)),
+    ])
+    def test_depth_rules(self, monkeypatch, depth, prone, wet):
+        import megamek_gym.sim.melee as melee
+        monkeypatch.setattr(melee, "_mek_elevation", lambda board, x, y: -depth)
+        u = _make_unit("Trebuchet TBT-5S")
+        u.prone = prone
+        got = {loc for loc in Location if _location_wet(u, loc, _BOARD)}
+        assert got == wet
