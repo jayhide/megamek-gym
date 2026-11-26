@@ -6,6 +6,7 @@ number for the same inputs. docs/experiments/2026-11-25-unit-template-crossval.m
 
 import pytest
 
+from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import _apply_critical_choice
 from megamek_gym.sim.heat import apply_heat, compute_water_heat_bonus, dissipate_heat
@@ -158,10 +159,14 @@ class TestAmmoExplosionRemovesTheUnit:
     def test_sim_rule(self):
         unit = Unit(UNIT_TEMPLATES[HBK], entity_id=0, owner=0)
         unit.ammo_remaining = [1, 0]
-        _apply_critical_choice(unit, Location.LT, "ammo", 1)      # dry bin
+        _apply_critical_choice(unit, Location.LT, "ammo", 1, ReplayRng([]))   # dry bin: no dice
         assert not unit.destroyed and unit.ammo_slot_hit == [False, True]
-        _apply_critical_choice(unit, Location.LT, "ammo", 0)      # one round: 20 damage
-        assert unit.destroyed
+        # one round: 20 damage; the pilot's dice (two consciousness rolls, the
+        # ejection roll) given, not drawn from the global random
+        rng = ReplayRng([6, 6, 6, 6, 6, 6])
+        _apply_critical_choice(unit, Location.LT, "ammo", 0, rng)
+        assert unit.destroyed and rng.index == 6
+        assert unit.pilot_hits == 2 and unit.crew_ejected
 
 
 @pytest.mark.validation

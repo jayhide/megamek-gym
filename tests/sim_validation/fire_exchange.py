@@ -39,6 +39,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from megamek_gym.sim import crew as crew_rules
 from megamek_gym.sim import firing, game_combat
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.los import _degree
@@ -258,6 +259,11 @@ class _Phase:
     exploded: set = field(default_factory=set)        # entity ids with an ammo explosion
     nested_rolls: int = 0                             # Java rolls inside an explosion's transfer
     cluster: deque = field(default_factory=deque)     # missiles per hitting salvo, current volley
+    # entity id -> Java's crew_damage / crew_rolls records, roll-log order (seq):
+    # the pilot's dice of head hits and ammo explosions (consciousness, ejection)
+    crew: dict = field(default_factory=dict)
+    eject_targets: list = field(default_factory=list)  # (entity id, Java's ejection target)
+    crew_unapplied: dict = field(default_factory=dict)  # entity id -> Java's no-op damageCrew records
 
 
 @contextmanager
@@ -267,6 +273,53 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
                                         firing._apply_critical)
     orig_resolve, orig_ams = game_combat.resolve_volley, game_combat.assign_ams
     orig_cluster = firing.cluster_hits
+    orig_damage_crew, orig_auto_eject = crew_rules.damage_crew, crew_rules.auto_eject
+
+    def _queue_consciousness(q):
+        # the consciousness records that follow one damage record
+        while q and q[0]["kind"] == "consciousness":
+            c = q.popleft()
+            if c["roll"] >= 0:
+                dice.push2d6(c["roll"])
+
+    def damage_crew(target, damage, rng=None, source=""):
+        # Java's damageCrew record for this damage, then its consciousness dice
+        q = phase.crew.get(target.entity_id, deque())
+        if target.crew_dead or target.crew_killed or target.crew_ejected:
+            # the sim adds nothing (Java: damageCrew on a dead / doomed / ejected
+            # crew, an unapplied record, dropped from the queue below)
+            return orig_damage_crew(target, damage, dice, source)
+        if not q or q[0]["kind"] != "damage":
+            errors.append(f"{where}: the sim damages the pilot of unit {target.entity_id} "
+                          f"({source}, {damage}) where Java's next crew record is "
+                          f"{q[0] if q else None} (Java's unapplied: "
+                          f"{phase.crew_unapplied.get(target.entity_id, [])})")
+        else:
+            d = q.popleft()
+            if d["hits"] != damage:
+                errors.append(f"{where}: pilot damage of unit {target.entity_id}: sim "
+                              f"{damage} ({source}), Java {d['hits']} ({d['source']})")
+            _queue_consciousness(q)
+        orig_damage_crew(target, damage, dice, source)
+        if dice.q:
+            errors.append(f"{where}: {len(dice.q)} of Java's consciousness dice for unit "
+                          f"{target.entity_id} not used by the sim")
+            dice.q.clear()
+
+    def auto_eject(target, board, rng=None):
+        q = phase.crew.get(target.entity_id, deque())
+        if not q or q[0]["kind"] != "eject":
+            errors.append(f"{where}: the sim ejects unit {target.entity_id}'s pilot where "
+                          f"Java's next crew record is {q[0] if q else None}")
+        else:
+            e = q.popleft()
+            sim_target = crew_rules.ejection_target(target, board)
+            if sim_target != e["target"]:
+                errors.append(f"{where}: ejection target of unit {target.entity_id}: sim "
+                              f"{sim_target}, Java {e['target']}")
+            dice.push2d6(e["roll"])
+            phase.eject_targets.append((target.entity_id, e["target"]))
+        return orig_auto_eject(target, board, dice)
 
     def roll_hit_location(side, rng=None):
         q = phase.hit_locs.get(phase.target_id)
@@ -291,7 +344,8 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
                           f"({rec['side']} / {rec['table']})")
         return loc, is_tac
 
-    def check_critical(target, loc, rng):
+    def check_critical(target, loc, rng=None, board=None):
+        # board: the ejection's landing hex (since the pilot-damage port)
         rec = (None if target.entity_id in phase.exploded
                else _next_crit_record(phase, target, loc))
         if rec is None and target.entity_id in phase.exploded:
@@ -300,7 +354,7 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
             # hits on it are no longer comparable roll by roll.
             dice.push2d6(2)
             dice.cluster_roll = False
-            orig_check(target, loc, dice)
+            orig_check(target, loc, dice, board)
             dice.cluster_roll = True
             return
         if rec is None:
@@ -309,7 +363,7 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
                           f"{[(c['location'], c['roll']) for c in phase.crits.get(target.entity_id, [])[:2]]}")
             dice.push2d6(2)
             dice.cluster_roll = False
-            orig_check(target, loc, dice)
+            orig_check(target, loc, dice, board)
             dice.cluster_roll = True
             return
         phase.crit_rec = rec
@@ -321,7 +375,7 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
             phase.blown_off.add((target.entity_id, LOC_NAMES[loc]))
         dice.push2d6(rec["roll"])
         dice.cluster_roll = False
-        orig_check(target, loc, dice)
+        orig_check(target, loc, dice, board)
         dice.cluster_roll = True
         if (rec["roll"] > 7 and rec["location"] == LOC_NAMES[loc]
                 and rec["num_crits"] > len(rec["crits_applied"])):
@@ -333,7 +387,7 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
                           f"that the sim did not")
         phase.crit_rec = None
 
-    def apply_critical(target, loc, rng):
+    def apply_critical(target, loc, rng=None, board=None):
         if not phase.crit_names:
             return          # Java ran out of slots, or stopped: the unit is gone
         name = phase.crit_names.popleft()
@@ -357,7 +411,8 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
             errors.append(f"{where}: Java critical on unit {target.entity_id} "
                           f"{LOC_NAMES[loc]} {name!r} ({label}): no such slot in the sim's pool")
             return
-        firing._apply_critical_choice(target, loc, *matches[0])
+        # the replay's dice, so that an explosion's pilot rolls are Java's
+        firing._apply_critical_choice(target, loc, *matches[0], dice, board)
 
     def assign_ams(volleys, board, twists=None):
         # Every to-hit roll has been made: put Java's in their place.
@@ -391,12 +446,18 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
     firing.roll_hit_location, firing._check_critical = roll_hit_location, check_critical
     firing._apply_critical, firing.cluster_hits = apply_critical, cluster_hits
     game_combat.resolve_volley, game_combat.assign_ams = resolve_volley, assign_ams
+    # firing calls damage_crew / auto_eject by its own names; auto_eject calls
+    # crew's damage_crew for the ejection's hits
+    firing.damage_crew, firing.auto_eject = damage_crew, auto_eject
+    crew_rules.damage_crew = damage_crew
     try:
         yield
     finally:
         firing.roll_hit_location, firing._check_critical = orig_loc, orig_check
         firing._apply_critical, firing.cluster_hits = orig_apply, orig_cluster
         game_combat.resolve_volley, game_combat.assign_ams = orig_resolve, orig_ams
+        firing.damage_crew, firing.auto_eject = orig_damage_crew, orig_auto_eject
+        crew_rules.damage_crew = orig_damage_crew
 
 
 _SYSTEM_NAMES = {"Life Support", "Sensors", "Engine", "Hip", "Upper Leg", "Lower Leg",
@@ -533,12 +594,14 @@ class ExchangeResult:
     sides: dict = field(default_factory=dict)   # hit table -> hits located on it
     # (degrees off the target's facing, hit table) -> hits, attacks on a boundary
     boundary: dict = field(default_factory=dict)
+    pilot_rolls: int = 0            # Java pilot rolls replayed (consciousness, ejection)
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         return (f"{self.phases} phases, {self.attacks} hits, {self.crit_rolls} crit rolls "
                 f"({self.tac_rolls} through-armor), {self.units_compared} unit states exact, "
-                f"{self.units_destroyed_only} destroyed-only, {len(self.skipped)} skipped; "
+                f"{self.units_destroyed_only} destroyed-only, {len(self.skipped)} skipped, "
+                f"pilot rolls {self.pilot_rolls}; "
                 f"hits by a dead unit {self.dead_unit_hits}, by a lost weapon "
                 f"{self.lost_weapon_hits}, mutual kills {self.mutual_kills}, AMS phases "
                 f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
@@ -672,11 +735,28 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         for c in roll_log.get("crits", []):
             crits.setdefault(c["entity_id"], []).append(c)
         id_of = {o: u.entity_id for o, u in units.items()}
+        if "crew_rolls" not in roll_log:
+            res.errors.append(f"{where}: the bridge's roll_log has no crew_rolls / crew_damage "
+                              "(megamek branch pilot-bridge)")
+        crew_recs: dict[int, list] = {}
+        crew_unapplied: dict[int, list] = {}
+        for c in roll_log.get("crew_rolls", []):
+            # the end phase's wake-up rolls are not weapon fire
+            if c["kind"] != "wake_up":
+                crew_recs.setdefault(c["entity_id"], []).append(c)
+        for d in roll_log.get("crew_damage", []):
+            # damageCrew on a crew already dead / doomed / ejected: no dice, no hits
+            if d["applied"]:
+                crew_recs.setdefault(d["entity_id"], []).append(dict(d, kind="damage"))
+            else:
+                crew_unapplied.setdefault(d["entity_id"], []).append(d)
         phase = _Phase(
             attacks=attacks, hit_locs=hit_locs, crits=crits,
             weapon_names={u["id"]: {w["name"] for w in u["weapons"]}
                           for u in pre["units"]},
-            java_units=java_after)
+            java_units=java_after,
+            crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew_recs.items()},
+            crew_unapplied=crew_unapplied)
         n_hits = sum(len(v) for v in attacks.values())
         if not n_hits:
             continue
@@ -730,6 +810,15 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
                                   f"{[(c['location'], c['roll']) for c in q]}")
         if dice.q:
             res.errors.append(f"{where}: {len(dice.q)} queued dice left over")
+        for tid, q in phase.crew.items():
+            # pilot records the weapon fire does not make: a fall's (in psr_units)
+            left = [c for c in q if tid not in psr_units]
+            if left:
+                res.errors.append(f"{where}: Java pilot records of unit {tid} not made by "
+                                  f"the sim: {left}")
+        res.pilot_rolls += len(phase.eject_targets)
+        res.pilot_rolls += sum(1 for v in crew_recs.values() for c in v
+                               if c["kind"] == "consciousness" and c["roll"] >= 0)
 
         # --- missiles per salvo, AMS ---
         for o, r in results.items():
@@ -821,6 +910,10 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
                                       f"sim={sim_vals} java={java_vals}")
             java_unit = reconstruct_unit(ju, names[o])
             is_final = terminal is not None and after_obs is terminal.raw_obs
+            jhits = (ju.get("crit_state") or {}).get("pilot_hits")
+            if jhits is not None and unit.pilot_hits != jhits:
+                res.errors.append(f"{tag}: pilot hits sim={unit.pilot_hits} java={jhits} "
+                                  f"(sim crew log {unit.crew_log})")
             # In the final observation Java has not yet turned this phase's hits
             # into destroyed equipment (Entity.applyDamage runs at phase end):
             # bins and weapons of lost locations are compared in the other rounds.

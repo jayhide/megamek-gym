@@ -14,7 +14,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
-from tests.sim_validation.crew_rolls import crew_rolls_of, pilot_dice_after_fall
+from tests.sim_validation.crew_rolls import crew_events_of, pilot_dice_after_fall
 
 TBT = "Trebuchet TBT-5S"
 
@@ -58,7 +58,7 @@ def _collect(trace, owner):
             final = (obs, me)
             break
     assert final is not None and attempts and attempts[-1]["passed"]
-    crew = crew_rolls_of(seen, entity_id)
+    crew = crew_events_of(seen, entity_id)
     return entity_id, start, before, attempts, hits, turns, final, crew
 
 
@@ -119,12 +119,12 @@ class TestGetUpRoll:
                       and m["mp_used"] > 0 and m["facing"] == after["facing"])
         dice, facing = [], before["facing"]
         fall_iter = iter(hits)
-        crew_at = [0]
-        for a in attempts:
+        for k, a in enumerate(attempts):
             dice += _split(a["roll"])
             if not a["passed"]:
                 dice += [(a["fall_facing"] - facing) % 6] + _split(next(fall_iter)["roll"])
-                dice += pilot_dice_after_fall(crew, crew_at)
+                nxt = attempts[k + 1]["seq"] if k + 1 < len(attempts) else None
+                dice += pilot_dice_after_fall(crew, a, nxt)
                 facing = a["fall_facing"]
         rng = ReplayRng(dice)
         game.rng = rng
@@ -141,7 +141,11 @@ class TestGetUpRoll:
         java_armor = _armor(after)
         for loc in Location:
             assert tuple(unit.armor[loc]) == java_armor[LOC_NAMES[loc]], LOC_NAMES[loc]
-        assert crew_at[0] == len(crew) and rng.remaining == 0
+        assert rng.remaining == 0
+        # every pilot roll Java made between the first attempt and the stand-up
+        # belongs to one of the falls replayed above
+        span = [c for c in crew if attempts[0]["seq"] < c["seq"] < attempts[-1]["seq"]]
+        assert sum(c["kind"] == "fall_avoid" for c in span) == len(falls), span
         assert unit.pilot_hits == after["crit_state"]["pilot_hits"]
         # where the sim leaves the unit is a move Java offered on that turn
         if turns:

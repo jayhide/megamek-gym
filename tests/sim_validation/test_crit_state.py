@@ -17,7 +17,9 @@ from dataclasses import dataclass, field
 from megamek_gym.sim.firing import (
     _apply_critical_choice, _destroy_location, critical_pool,
 )
+from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, UNIT_TEMPLATES, Location, Unit
+from tests.sim_validation.crew_rolls import crew_events_of, explosion_dice
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
 
@@ -36,6 +38,10 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
     unit = Unit(tmpl, entity_id=0, owner=owner)
     first = True
 
+    prev_java = None
+    # the board, for an ejection's landing hex (crew.ejection_target)
+    from tests.conftest import load_board_for_trace
+    board = load_board_for_trace(trace, "") if getattr(trace, "config", None) else None
     for st in trace.steps:
         obs = st.raw_obs
         units = obs.get("units") or obs.get("final_units") or []
@@ -46,6 +52,17 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
         if first:
             unit.ammo_remaining = [a["shots_remaining"] for a in java["ammo"]]
             first = False
+        # the pilot as Java had it before this observation's events, and the
+        # dice of the pilot rolls of each ammo explosion in it (an explosion's
+        # crit rolls the pilot's consciousness and ejection: Java's dice)
+        src = prev_java or java
+        unit.pilot_hits = (src.get("crit_state") or {}).get("pilot_hits", 0)
+        unit.unconscious = bool(src.get("crew_unconscious", False))
+        unit.x, unit.y, unit.facing = src["x"], src["y"], src["facing"]
+        unit.prone = bool(src.get("prone", False))
+        prev_java = java
+        pilot_dice = (explosion_dice(crew_events_of([obs], java["id"]))
+                      if "crew_rolls" in (obs.get("roll_log") or {}) else [])
 
         weapon_names = {w["name"] for w in java["weapons"]}
         for crit in (obs.get("roll_log") or {}).get("crits", []):
@@ -73,7 +90,18 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
                 if match[0] == "spent":
                     result.repeat_hits += 1
                 was_destroyed = unit.destroyed
-                _apply_critical_choice(unit, loc, *match)
+                rng = None
+                if match[0] == "ammo" and unit.ammo_remaining[match[1]] > 0:
+                    rng = ReplayRng(pilot_dice.pop(0) if pilot_dice else [])
+                try:
+                    _apply_critical_choice(unit, loc, *match, rng, board)
+                except IndexError as e:
+                    result.mismatches.append(f"{where}: the sim's pilot rolls for the explosion "
+                                             f"on {crit['location']} need more dice than Java "
+                                             f"recorded ({e})")
+                if rng is not None and rng.index != len(rng.rolls):
+                    result.mismatches.append(f"{where}: {len(rng.rolls) - rng.index} of Java's "
+                                             f"pilot dice of the explosion not used by the sim")
                 unit.destroyed = was_destroyed    # game end is not what is compared
                 result.crits_applied += 1
 

@@ -985,9 +985,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # 120-121. Pilot damage (tests/test_val_pilot.py,
     # docs/experiments/2026-11-26-pilot-damage.md). Need the bridge's
     # inject_state "crew_hits" / "crew_unconscious" (server-side, any owner) and
-    # roll_log.crew_rolls / crew_damage, which the entry specifies.
+    # roll_log.crew_rolls / crew_damage (megamek branch pilot-bridge).
     # pilot_ko_rl_trace: the RL Trebuchet's pilot unconscious with 2 hits next to
-    # the real Princess, who can only kick; the RL side neither moves nor fires.
+    # the real Princess; the RL side neither moves nor fires. Princess keeps her
+    # weapons: the bridge drops inject_state weapons_destroyed for a unit this
+    # client does not own (megamek client/bot/rl/CLAUDE.md), so she shoots (aimed
+    # shots at the immobile unit) and kicks.
     tasks["pilot_ko_rl_trace"] = lambda: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 120, max_rounds=6,
         rl_unit=TBT, opponent_unit=TBT,
@@ -996,19 +999,22 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
         initial_state={"entities": [
             {"owner": 0, "crew_hits": 2, "crew_unconscious": True},
-            {"owner": 1, "weapons_destroyed": [0, 1, 2, 3, 4]},
         ]},
     )
-    # pilot_ko_princess_trace: the real Princess's Trebuchet out with 1 hit, the
-    # RL unit next to it firing with Princess's fire control.
+    # pilot_ko_princess_trace: the real Princess's Trebuchet out with 3 hits
+    # (wake-up target 7) four hexes from the RL unit, which fires with Princess's
+    # fire control. Seed pinned (not --rng-seed): at seed 8 the RL unit moves
+    # first in round 1, so she is out before her first move (with 1 hit she woke
+    # in the first end phase; at seeds 1, 2, 7 she had run before the injection),
+    # is out for two firing phases and then wakes and moves.
     tasks["pilot_ko_princess_trace"] = lambda: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 121, max_rounds=4,
         rl_unit=TBT, opponent_unit=TBT,
-        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 10),
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
         firing_strategy="princess",
-        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
+        rng_seed=8,
         initial_state={"entities": [
-            {"owner": 1, "crew_hits": 1, "crew_unconscious": True},
+            {"owner": 1, "crew_hits": 3, "crew_unconscious": True},
         ]},
     )
 

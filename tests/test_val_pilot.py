@@ -1,9 +1,11 @@
 """Pilot damage and consciousness against Java (docs/experiments/2026-11-26-pilot-damage.md).
 
-Needs two bridge additions the entry specifies ("Java cross-validation"), not
-made yet: ``roll_log.crew_rolls`` / ``roll_log.crew_damage`` (RollLog) and the
-``inject_state`` keys ``crew_hits`` / ``crew_unconscious`` applied to the
-server's entity. Until then these tests fail with that message (never skip).
+Needs the bridge additions the entry specifies ("Java cross-validation"), made
+on megamek branch ``pilot-bridge``: ``roll_log.crew_rolls`` /
+``roll_log.crew_damage`` (RollLog), the ``inject_state`` keys ``crew_hits`` /
+``crew_unconscious`` applied to the server's entity, and ``crew_unconscious``
+per unit / in the firing report (the server's view). Without them these tests
+fail with that message (never skip).
 
 - ``TestCrewRollRecords``: every pilot roll Java makes in the existing traces
   that produce falls and head hits, checked against the sim's rules: the
@@ -55,56 +57,141 @@ def _require_crew_injection(obs_list, entity_id, hits):
                     "bridge change 'serverCrewInjector' of the pilot-damage entry")
 
 
+# Records seen on the fixtures' seeds (2026-11-26, megamek pilot-bridge): the
+# dual-bot traces are reproducible, the floors are what they produce; the two
+# Princess games (melee_trace, roll_log_trace) are not (her moves differ run to
+# run), their floors held in each of four runs.
+_RECORD_FLOORS = {
+    "get_up_trace": {("fall_avoid", True): 2, ("consciousness", True): 1, ("damage", "head"): 1},
+    "water_fall_trace": {("fall_avoid", True): 2},
+    "melee_trace": {("fall_avoid", True): 1, ("consciousness", True): 1},
+    "roll_log_trace": {("consciousness", True): 1},
+    "legged_prone_trace": {("fall_avoid", True): 2, ("consciousness", True): 1, ("damage", "fall"): 2},
+    "legged_standing_trace": {("fall_avoid", True): 1},
+}
+
+_RECORD_FIXTURES = ("get_up_trace", "water_fall_trace", "melee_trace", "roll_log_trace",
+                    "legged_prone_trace", "legged_standing_trace")
+
+
+def _seq_events(log, eid):
+    """The entity's piloting rolls, pilot rolls, pilot damage and heat checks of
+    one observation, in the roll log's single sequence (``seq``)."""
+    ev = [("psr", p) for p in log.get("psrs", []) if p["entity_id"] == eid]
+    ev += [("crew", c) for c in log.get("crew_rolls", []) if c["entity_id"] == eid]
+    ev += [("damage", d) for d in log.get("crew_damage", []) if d["entity_id"] == eid]
+    ev += [("heat", h) for h in log.get("heat_checks", []) if h["entity_id"] == eid]
+    return sorted(ev, key=lambda e: e[1]["seq"])
+
+
+def _fall_height(java_unit, board):
+    """Java's height for a fall in place (``doEntityFall(entity, roll)``):
+    elevation + the hex's depth (0 on the ground and on a water bottom)."""
+    return max(0, java_unit.get("elevation", 0) + board.water_depth(java_unit["x"], java_unit["y"]))
+
+
 @pytest.mark.validation
+@pytest.mark.usefixtures(*_RECORD_FIXTURES)      # collected for the parametrized lookup below
 class TestCrewRollRecords:
-    @pytest.mark.parametrize("fixture", [
-        "get_up_trace", "water_fall_trace", "melee_trace", "roll_log_trace",
-        "legged_prone_trace", "legged_standing_trace",
-    ])
-    def test_every_pilot_roll_follows_the_sim_rule(self, fixture, request):
+    @pytest.mark.parametrize("fixture", _RECORD_FIXTURES)
+    def test_every_pilot_roll_follows_the_sim_rule(self, fixture, request, megamek_dir):
+        """Every pilot record against the sim's rule, walking the roll log in
+        Java's order (``seq``): a consciousness roll's hit is one the preceding
+        damage added and its target ``consciousness_number(hit)``; a wake-up's
+        hit is the pilot's hits at that point; a fall-avoid target is the sim's
+        ``fall_avoid_target`` for the failed piloting roll it follows (+ the
+        fall height beyond one level); an ejection target is the sim's
+        ``ejection_target``; pass iff roll >= target; each applied damage
+        record's total is the running hits + its hits."""
+        from tests.conftest import load_board_for_trace
         trace = request.getfixturevalue(fixture)
+        board = load_board_for_trace(trace, megamek_dir)
         obs_list = _obs_list(trace)
+        if not any("crew_rolls" in (o.get("roll_log") or {}) for o in obs_list):
+            pytest.fail("the bridge's roll_log has no crew_rolls (pilot-damage entry)")
         ids = sorted({u["id"] for o in obs_list for u in o.get("units", [])})
-        checked = 0
-        prev_hits = {}
+        hits = {}                                   # entity -> pilot hits, Java's running count
+        prev_units = {}
+        kinds = {}
         for o in obs_list:
             log = o.get("roll_log") or {}
-            if "crew_rolls" not in log:
-                pytest.fail("the bridge's roll_log has no crew_rolls (pilot-damage entry)")
-            psr_fails = {}
-            for p in log.get("psrs", []):
-                if not p["passed"]:
-                    psr_fails.setdefault(p["entity_id"], []).append(p)
+            units_now = _units_by_id(o)
             for eid in ids:
-                recs = crew_rolls_of([o], eid)
-                fails = list(psr_fails.get(eid, []))
-                for r in recs:
-                    if r["kind"] == "consciousness":
-                        assert r["target"] == crew.consciousness_number(r["hit"]), r
-                    elif r["kind"] == "wake_up":
-                        assert r["target"] == crew.consciousness_number(prev_hits.get(eid, 0)), r
-                    elif r["kind"] == "fall_avoid":
-                        # the failed piloting roll it follows (falls in movement
-                        # and the physical / end phases are all PSR records)
-                        assert fails, (fixture, o.get("round"), r)
-                        p = fails.pop(0)
-                        if p["roll"] == -1 and p["target_number"] >= IMPOSSIBLE:
-                            assert r["roll"] == -1 and not r["passed"], r
-                        elif p["roll"] != -1:
-                            # fall in place: height 0, the failed roll's own target
-                            assert r["target"] == p["target_number"], (r, p)
-                    elif r["kind"] == "eject":
-                        pass                       # target terms: test_pilot_damage.py
-                    if r["roll"] >= 0:
-                        assert r["passed"] == (r["roll"] >= r["target"]), r
-                    checked += 1
-                for d in (log.get("crew_damage") or []):
-                    if d["entity_id"] == eid:
-                        assert d["total"] == prev_hits.get(eid, 0) + d["hits"], d
-                        prev_hits[eid] = d["total"]
-            for eid, u in _units_by_id(o).items():
-                prev_hits[eid] = u.get("crit_state", {}).get("pilot_hits", prev_hits.get(eid, 0))
-        assert checked >= 1, f"{fixture}: no pilot roll in the trace"
+                java_before = prev_units.get(eid) or units_now.get(eid)
+                if java_before is None:
+                    continue
+                h = hits.setdefault(eid, java_before.get("crit_state", {}).get("pilot_hits", 0))
+                out = bool(java_before.get("crew_unconscious", False))
+                shut = bool(java_before.get("shutdown", False))
+                last_fail = None
+                added = set()
+                for kind, r in _seq_events(log, eid):
+                    if kind == "psr":
+                        last_fail = None if r["passed"] else r
+                    elif kind == "heat":
+                        if r["shutdown"]:
+                            shut = True
+                        if r["started_up"]:
+                            shut = False
+                    elif kind == "damage":
+                        if r["applied"]:
+                            assert r["total"] == h + r["hits"], (fixture, o.get("round"), r, h)
+                            added = set(range(h + 1, r["total"] + 1))
+                            h = r["total"]
+                        else:
+                            assert r["total"] == h, r
+                            added = set()
+                        kinds[("damage", r["source"])] = kinds.get(("damage", r["source"]), 0) + 1
+                    else:
+                        kinds[(r["kind"], r["roll"] >= 0)] = kinds.get((r["kind"], r["roll"] >= 0), 0) + 1
+                        if r["kind"] == "consciousness":
+                            assert r["hit"] in added, (fixture, o.get("round"), r, added)
+                            assert r["target"] == crew.consciousness_number(r["hit"]), r
+                            if r["roll"] >= 0 and not r["passed"]:
+                                out = True
+                        elif r["kind"] == "wake_up":
+                            assert r["hit"] == h, (fixture, o.get("round"), r, h)
+                            assert r["target"] == crew.consciousness_number(h), r
+                            if r["passed"]:
+                                out = False
+                        elif r["kind"] == "fall_avoid":
+                            # the failed piloting roll it follows, in Java's order
+                            assert last_fail is not None, (fixture, o.get("round"), r)
+                            unit = reconstruct_unit(java_before, unit_name(java_before))
+                            unit.unconscious = out
+                            unit.shutdown = shut
+                            failed = (last_fail["target_number"] if last_fail["roll"] >= 0 else None)
+                            want = crew.fall_avoid_target(unit, failed)
+                            height = _fall_height(java_before, board)
+                            if want < crew.AUTOMATIC_FAIL and height > 1:
+                                want += height - 1
+                            assert r["target"] == want, str((
+                                fixture, o.get("round"), eid, "fall_avoid", r, "after", last_fail,
+                                "sim", want, "unit before", {k: java_before.get(k) for k in (
+                                    "x", "y", "prone", "shutdown", "crew_unconscious", "elevation")},
+                                "psrs", [p for p in log.get("psrs", []) if p["entity_id"] == eid],
+                                "hit_locations", [x for x in log.get("hit_locations", [])
+                                                  if x["entity_id"] == eid],
+                                "crits", [x for x in log.get("crits", []) if x["entity_id"] == eid]))
+                            if want >= IMPOSSIBLE:
+                                assert r["roll"] == -1 and not r["passed"], r
+                            last_fail = None
+                        elif r["kind"] == "eject":
+                            java_at = units_now.get(eid) or next(
+                                (u for u in o.get("final_units", []) if u["id"] == eid), java_before)
+                            unit = reconstruct_unit(java_at, unit_name(java_at))
+                            unit.unconscious = out
+                            assert r["target"] == crew.ejection_target(unit, board), (r, fixture)
+                        if r["roll"] >= 0:
+                            assert r["passed"] == (r["roll"] >= r["target"]), r
+                hits[eid] = h
+                if eid in units_now:
+                    got = units_now[eid].get("crit_state", {}).get("pilot_hits", h)
+                    assert got == h, (fixture, o.get("round"), eid, got, h)
+            prev_units = {**prev_units, **units_now}
+        print(fixture, sorted(kinds.items()))
+        floor = _RECORD_FLOORS[fixture]
+        assert all(kinds.get(k, 0) >= n for k, n in floor.items()), (fixture, floor, kinds)
 
 
 @pytest.mark.validation
@@ -115,6 +202,7 @@ class TestUnconsciousRlUnit:
         _require_crew_injection(obs_list, rl_id, 2)
         board = None
         ko_rounds = kicks = wakes = 0
+        shot_diffs, aimed = [], []
         for i, o in enumerate(obs_list):
             fr = o.get("firing_report") or {}
             st = fr.get("rl_entity")
@@ -134,8 +222,30 @@ class TestUnconsciousRlUnit:
             if board is None:
                 from tests.test_val_leg_loss import _board
                 board = _board()
-            for a in (o.get("roll_log") or {}).get("physical_attacks", []):
+            log = o.get("roll_log") or {}
+            # Princess's weapons at the immobile unit: the sim's to-hit number
+            # (-4 immobile) and a hit location from the table. Java's Princess
+            # aims at an immobile target (Princess.java:1072-1105, 1623-1626:
+            # hit location roll -1); the sim's does not (sim-status "Fire
+            # control"), so this is where that gap shows.
+            los = LosTable(board) if board is not None else None
+            for a in log.get("weapon_attacks", []):
+                if a["attacker_id"] != en_id or a["target_id"] != rl_id:
+                    continue
+                w = next(w for w in en.template.weapons if w.name == a["weapon_name"])
+                sim_tn = compute_to_hit(en, me, w, board, los)
+                if a["to_hit_tn"] != sim_tn:
+                    shot_diffs.append((o.get("round"), a, "sim", sim_tn))
+            aimed += [x for x in log.get("hit_locations", [])
+                      if x["entity_id"] == rl_id and x["roll"] == -1]
+            for a in log.get("physical_attacks", []):
                 if a["attacker_id"] == en_id and a["attack_type"] in _KICK_LEG:
+                    # a fall earlier in the round (weapon damage) leaves it prone
+                    # by the physical phase: the roll log's order (seq) says so
+                    fell = [p for p in log.get("psrs", []) if p["entity_id"] == rl_id
+                            and not p["passed"] and p["fall_facing"] >= 0 and p["seq"] < a["seq"]]
+                    if fell:
+                        me.prone, me.facing = True, fell[-1]["fall_facing"]
                     assert a["to_hit_tn"] == compute_kick_tn(
                         en, me, _KICK_LEG[a["attack_type"]], board), a
                     kicks += 1
@@ -145,9 +255,12 @@ class TestUnconsciousRlUnit:
             for r in crew_rolls_of([o], rl_id):
                 if r["kind"] == "fall_avoid":
                     assert r["roll"] == -1 and not r["passed"]      # the hit without a roll
-                if r["kind"] == "wake_up":
+                if r["kind"] == "wake_up" and r["roll"] >= 0:   # -1: KO this round, no roll
                     wakes += 1
         assert ko_rounds >= 1 and kicks >= 1 and wakes >= 1
+        # last: Princess's weapon fire at the immobile unit (aimed shots, not in the sim)
+        assert not shot_diffs, shot_diffs
+        assert not aimed, ("Java's Princess aimed at the immobile unit", aimed)
 
 
 @pytest.mark.validation
@@ -156,9 +269,9 @@ class TestUnconsciousPrincess:
         obs_list = _obs_list(pilot_ko_princess_trace)
         rl_id = obs_list[0]["active_entity_id"]
         opp_id = next(u["id"] for u in obs_list[0]["units"] if u["id"] != rl_id)
-        _require_crew_injection(obs_list, opp_id, 1)
+        _require_crew_injection(obs_list, opp_id, 3)
         board = None
-        out_rounds = shots = 0
+        out_rounds = shots = wakes = 0
         for o in obs_list:
             fr = o.get("firing_report") or {}
             st = fr.get("opp_entity")
@@ -187,6 +300,6 @@ class TestUnconsciousPrincess:
                 shots += 1
             for r in crew_rolls_of([o], opp_id):
                 if r["kind"] == "wake_up":
-                    assert r["target"] == crew.consciousness_number(
-                        units[opp_id]["crit_state"]["pilot_hits"])
-        assert out_rounds >= 1 and shots >= 1
+                    assert r["target"] == crew.consciousness_number(r["hit"]), r
+                    wakes += r["roll"] >= 0
+        assert out_rounds >= 1 and shots >= 1 and wakes >= 1
