@@ -939,6 +939,20 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         initial_state={"entities": [{"owner": 1, "prone": True, "destroy_locations": ["LL"]}]},
     )
 
+    # 109. aimed_shot_trace (tests/test_val_combat.py::TestAimedShots): the RL
+    # Trebuchet starts at heat 90 with empty bins (no ammo to cook off), shuts
+    # down in round 1's heat phase and stays down for rounds (no startup at 30+),
+    # and Princess, four hexes off, aims at it
+    # (Princess.java:1086-1093) -- hit-location records with roll -1 while its
+    # firing-report state says immobile. Single-bot: the dice differ run to run.
+    tasks["aimed_shot_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 109, max_rounds=6,
+        rl_unit=TBT, opponent_unit=TBT,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
+        firing_strategy="none", rng_seed=rng_seed,
+        initial_state={"entities": [{"owner": 0, "heat": 90, "ammo": [0, 0]}]},
+    )
+
     return tasks
 
 
@@ -1417,6 +1431,11 @@ def legged_standing_trace(_all_traces):
 @pytest.fixture(scope="session")
 def princess_legged_trace(_all_traces):
     return _get_trace(_all_traces, "princess_legged_trace")
+
+
+@pytest.fixture(scope="session")
+def aimed_shot_trace(_all_traces):
+    return _get_trace(_all_traces, "aimed_shot_trace")
 
 
 @pytest.fixture(scope="session")

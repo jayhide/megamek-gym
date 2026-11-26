@@ -199,6 +199,54 @@ def _tonnage_by_entity_id(raw_obs: dict) -> dict[int, float]:
     return result
 
 
+# Locations a mek shooter aims at (Princess.calculateAimedShotLocation: the head
+# only with includeHead = shooter.isInfantry(), never for a mek).
+_AIMABLE_LOCATIONS = ("CT", "RT", "LT", "RA", "LA", "RL", "LL")
+
+
+def _firing_state(obs: dict, entity_id: int) -> dict | None:
+    """The entity's state at the firing phase whose rolls this observation
+    reports (``firing_report``, built before any weapon fires)."""
+    fr = obs.get("firing_report") or {}
+    for state in [fr.get("rl_entity")] + list(fr.get("opp_entities") or []):
+        if state and state.get("entity_id") == entity_id:
+            return state
+    return None
+
+
+def _aimed_shot_errors(obs: dict, hl: dict) -> list[str]:
+    """Why a roll -1 hit-location record is not a legal aimed shot ([] if it is).
+
+    Legal: the target was immobile when the phase's shots were declared
+    (``firing_report`` ``immobile`` = ``Entity.isImmobile()``: shut down or an
+    unconscious pilot), the location is one Princess aims at and was intact at
+    that moment (``calculateAimedShotLocation`` skips locations with no internal
+    structure), and the rear flag follows the side (``new HitData(aimedLocation,
+    side == SIDE_REAR, true)``).
+    """
+    errors = []
+    location = hl["location"]
+    if location not in _AIMABLE_LOCATIONS:
+        errors.append(f"aimed shot at {location!r}, not a location a mek aims at")
+    if hl["rear"] != (hl["side"] == "rear"):
+        errors.append(f"aimed shot rear={hl['rear']} from side {hl['side']!r}")
+    if "final_units" in obs and not obs.get("firing_report"):
+        # The terminal observation carries no firing_report (Java's
+        # ObservationBuilder.buildTerminalObservation writes none), so the
+        # target's immobility at a game-ending firing phase cannot be read.
+        return errors
+    state = _firing_state(obs, hl["entity_id"])
+    if state is None:
+        return errors + [f"roll -1 (aimed shot?) on entity {hl['entity_id']} with "
+                         "no firing_report state for it: cannot be an aimed shot"]
+    if not state.get("immobile"):
+        errors.append(f"roll -1 on entity {hl['entity_id']}, which was not "
+                      "immobile at the firing phase: a hit-location roll was lost")
+    if location in _AIMABLE_LOCATIONS and state["internal"][LOC_NAMES.index(location)] <= 0:
+        errors.append(f"aimed shot at {location}, destroyed before the phase")
+    return errors
+
+
 def validate_hit_locations_trace(steps) -> Phase2ValidationResult:
     """Exact cross-check of hit location rolls against the sim's hit tables.
 
@@ -227,12 +275,17 @@ def validate_hit_locations_trace(steps) -> Phase2ValidationResult:
                 result.errors.append(f"{where}: rear hit from side {side!r}")
 
             if table in ("normal", "partial_cover") and roll == -1:
-                # An aimed shot: the location is chosen, not rolled (RollLog's
-                # sentinel; Princess aims at an immobile target, Princess.java
-                # :1086 — a shut-down unit or an unconscious pilot, which games
-                # reach since 2026-11-25, when the Java env stopped ending them
-                # on a leg loss). Nothing to compare with a table.
-                result.seen.add("aimed")
+                # roll -1 = no die noted: an aimed shot that hit its location
+                # (RollLog.completeHitLocation; Mek.innerRollHitLocationImpl
+                # returns the aimed location on 6-8 without noting the roll).
+                # Princess aims only at an immobile target (Princess.java
+                # :1086-1093; no unit here has a targeting computer), so any
+                # other -1 is a lost roll and fails.
+                aimed_errors = _aimed_shot_errors(obs, hl)
+                if aimed_errors:
+                    result.errors.extend(f"{where}: {e}" for e in aimed_errors)
+                else:
+                    result.seen.add("aimed")
                 continue
             if table in ("normal", "partial_cover"):
                 if not (2 <= roll <= 12):

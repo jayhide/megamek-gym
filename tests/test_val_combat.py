@@ -152,6 +152,40 @@ class TestFiringPatrol:
         )
 
 
+@pytest.mark.validation
+class TestAimedShots:
+    """Aimed shots at an immobile target (Princess.java:1086-1093).
+
+    RollLog records the hit of an aimed shot with roll -1 (the location is
+    chosen, not rolled). The hit-location validator accepts such a record only
+    when the target was immobile at that firing phase and the location is one
+    Princess aims at; this trace has them (a shut-down RL unit).
+    """
+
+    def test_aimed_shots_accepted_only_at_an_immobile_target(self, aimed_shot_trace):
+        import copy
+
+        from tests.sim_validation.test_roll_log import validate_hit_locations_trace
+
+        result = validate_hit_locations_trace(aimed_shot_trace.steps)
+        assert not result.errors, "\n".join(result.errors[:10])
+        assert "aimed" in result.seen, "no aimed shot in the trace (Princess never fired at the shut-down unit)"
+
+        # Negative control: a -1 on a hit whose target was not immobile is a
+        # lost roll, and fails (an aimed record with its target's immobile
+        # flag cleared).
+        steps = copy.deepcopy(aimed_shot_trace.steps)
+        step, hl = next((s, hl) for s in steps if s.raw_obs.get("firing_report")
+                        for hl in (s.raw_obs.get("roll_log") or {}).get("hit_locations", [])
+                        if hl["roll"] == -1)
+        fr = step.raw_obs["firing_report"]
+        for e in [fr.get("rl_entity")] + list(fr.get("opp_entities") or []):
+            if e and e["entity_id"] == hl["entity_id"]:
+                e["immobile"] = False
+        bad = validate_hit_locations_trace(steps)
+        assert any("not immobile" in e for e in bad.errors), bad.errors
+
+
 @pytest.mark.stochastic
 class TestFiringDestroyedWeapons:
     """Validate that destroyed weapons correctly show as unfireable.
