@@ -78,6 +78,11 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         unit.gyro_hits = crit.get("gyro_hits", 0)
         unit.sensor_hits = crit.get("sensor_hits", 0)
         unit.life_support_hits = crit.get("life_support_hits", 0)
+        # Pilot (sim crew rules since 2026-11-26). Java's units carry no
+        # consciousness flag unless the bridge adds ``crew_unconscious``; the
+        # RL client's own copy is auto-woken (RLBotClient.continueMovementFor),
+        # so the firing report's ``immobile`` is the server's state.
+        unit.pilot_hits = crit.get("pilot_hits", 0)
 
         rl = crit.get("right_leg", {})
         ll = crit.get("left_leg", {})
@@ -95,6 +100,9 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         unit.lower_arm_destroyed = [ra.get("lower_arm_hits", 0) > 0, la.get("lower_arm_hits", 0) > 0]
 
         unit.heat_sinks_destroyed = crit.get("heat_sinks_destroyed", 0)
+
+    if "crew_unconscious" in java_unit_dict:
+        unit.unconscious = bool(java_unit_dict["crew_unconscious"])
 
     # Ammo state (from writeAmmo in ObservationBuilder)
     java_ammo = java_unit_dict.get("ammo", [])

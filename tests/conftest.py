@@ -982,6 +982,36 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             initial_state={"entities": [rl_spec]} if rl_spec else None,
         )
 
+    # 120-121. Pilot damage (tests/test_val_pilot.py,
+    # docs/experiments/2026-11-26-pilot-damage.md). Need the bridge's
+    # inject_state "crew_hits" / "crew_unconscious" (server-side, any owner) and
+    # roll_log.crew_rolls / crew_damage, which the entry specifies.
+    # pilot_ko_rl_trace: the RL Trebuchet's pilot unconscious with 2 hits next to
+    # the real Princess, who can only kick; the RL side neither moves nor fires.
+    tasks["pilot_ko_rl_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 120, max_rounds=6,
+        rl_unit=TBT, opponent_unit=TBT,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 9),
+        firing_strategy="none",
+        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
+        initial_state={"entities": [
+            {"owner": 0, "crew_hits": 2, "crew_unconscious": True},
+            {"owner": 1, "weapons_destroyed": [0, 1, 2, 3, 4]},
+        ]},
+    )
+    # pilot_ko_princess_trace: the real Princess's Trebuchet out with 1 hit, the
+    # RL unit next to it firing with Princess's fire control.
+    tasks["pilot_ko_princess_trace"] = lambda: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 121, max_rounds=4,
+        rl_unit=TBT, opponent_unit=TBT,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 10),
+        firing_strategy="princess",
+        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
+        initial_state={"entities": [
+            {"owner": 1, "crew_hits": 1, "crew_unconscious": True},
+        ]},
+    )
+
     return tasks
 
 
@@ -1472,6 +1502,16 @@ def princess_legged_trace(_all_traces):
 @pytest.fixture(scope="session")
 def aimed_shot_trace(_all_traces):
     return _get_trace(_all_traces, "aimed_shot_trace")
+
+
+@pytest.fixture(scope="session")
+def pilot_ko_rl_trace(_all_traces):
+    return _get_trace(_all_traces, "pilot_ko_rl_trace")
+
+
+@pytest.fixture(scope="session")
+def pilot_ko_princess_trace(_all_traces):
+    return _get_trace(_all_traces, "pilot_ko_princess_trace")
 
 
 @pytest.fixture(scope="session")

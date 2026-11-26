@@ -1,7 +1,11 @@
 """The "getting up" piloting roll against Java (docs/experiments/2026-11-25-get-up-roll.md).
 
 Java's own dice (roll log) are replayed through the sim's move execution; every
-fall and the final state must match exactly.
+fall and the final state must match exactly. Since the pilot-damage port
+(docs/experiments/2026-11-26-pilot-damage.md) each fall is followed by the
+pilot's roll to avoid damage (and, on a hit, a consciousness roll): those dice
+come from the bridge's ``roll_log.crew_rolls`` (a bridge field the entry
+specifies; ``crew_rolls_of`` fails while it is missing).
 """
 
 import pytest
@@ -10,6 +14,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
+from tests.sim_validation.crew_rolls import crew_rolls_of, pilot_dice_after_fall
 
 TBT = "Trebuchet TBT-5S"
 
@@ -39,7 +44,9 @@ def _collect(trace, owner):
     attempts, hits, turns = [], [], []
     i0 = steps.index(start)
     final = None
+    seen = []
     for obs in steps[i0 + 1:]:
+        seen.append(obs)
         log = obs.get("roll_log") or {}
         attempts += [p for p in log.get("psrs", [])
                      if p["entity_id"] == entity_id and p["trigger"] == "getting up"]
@@ -51,7 +58,8 @@ def _collect(trace, owner):
             final = (obs, me)
             break
     assert final is not None and attempts and attempts[-1]["passed"]
-    return entity_id, start, before, attempts, hits, turns, final
+    crew = crew_rolls_of(seen, entity_id)
+    return entity_id, start, before, attempts, hits, turns, final, crew
 
 
 @pytest.mark.validation
@@ -65,7 +73,7 @@ class TestGetUpRoll:
     def test_sim_replays_java(self, get_up_trace, water_fall_trace, megamek_dir,
                               fixture, unit_name, owner, expected_falls, fall_damage):
         trace = {"get_up_trace": get_up_trace, "water_fall_trace": water_fall_trace}[fixture]
-        entity_id, start, before, attempts, hits, turns, (final_obs, after) = _collect(
+        entity_id, start, before, attempts, hits, turns, (final_obs, after), crew = _collect(
             trace, owner)
         falls = [a for a in attempts if not a["passed"]]
         assert len(falls) == expected_falls and len(hits) == len(falls)
@@ -111,10 +119,12 @@ class TestGetUpRoll:
                       and m["mp_used"] > 0 and m["facing"] == after["facing"])
         dice, facing = [], before["facing"]
         fall_iter = iter(hits)
+        crew_at = [0]
         for a in attempts:
             dice += _split(a["roll"])
             if not a["passed"]:
                 dice += [(a["fall_facing"] - facing) % 6] + _split(next(fall_iter)["roll"])
+                dice += pilot_dice_after_fall(crew, crew_at)
                 facing = a["fall_facing"]
         rng = ReplayRng(dice)
         game.rng = rng
@@ -131,6 +141,8 @@ class TestGetUpRoll:
         java_armor = _armor(after)
         for loc in Location:
             assert tuple(unit.armor[loc]) == java_armor[LOC_NAMES[loc]], LOC_NAMES[loc]
+        assert crew_at[0] == len(crew) and rng.remaining == 0
+        assert unit.pilot_hits == after["crit_state"]["pilot_hits"]
         # where the sim leaves the unit is a move Java offered on that turn
         if turns:
             offered = {(m["dest_x"], m["dest_y"], m["facing"])
@@ -138,7 +150,7 @@ class TestGetUpRoll:
             assert (unit.x, unit.y, unit.facing) in offered
 
     def test_pilot_takes_a_hit_in_one_of_the_falls(self, get_up_trace):
-        """Recorded, not modeled: the sim has no pilot damage."""
-        _, _, before, _, _, turns, (_, after) = _collect(get_up_trace, 0)
+        """Java's record; the sim replays it in test_sim_replays_java."""
+        _, _, before, _, _, turns, (_, after), _ = _collect(get_up_trace, 0)
         assert before["crit_state"]["pilot_hits"] == 0
         assert after["crit_state"]["pilot_hits"] == 1

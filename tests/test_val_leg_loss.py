@@ -18,6 +18,7 @@ import pytest
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.replay_rng import ReplayRng
+from tests.sim_validation.crew_rolls import crew_rolls_of, pilot_dice_after_fall
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import trace_unit_names, unit_name, validate_fire_plan_trace
 from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
@@ -193,6 +194,9 @@ class TestPilotingRolls:
                     # (weapon hits of the firing phase may follow it)
                     assert hits
                     dice += [(rec["fall_facing"] - unit.facing) % 6] + _split(hits[0]["roll"])
+                    # the pilot's roll to avoid damage after the fall (pilot damage,
+                    # docs/experiments/2026-11-26-pilot-damage.md)
+                    dice += pilot_dice_after_fall(crew_rolls_of([after_obs.raw_obs], me["id"]), [0])
                 game.rng = ReplayRng(dice)
                 info = game._execute_move(unit, moves, chosen, (enemy.x, enemy.y))
                 java_me = next(u for u in after_obs.raw_obs["units"] if u["id"] == me["id"])
