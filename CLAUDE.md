@@ -259,7 +259,9 @@ tests/
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records
 ├── test_opponent_displacement.py  # tools/analysis/opponent_displacement.py: perturbation stats on a random-policy game, patches restored, seeded repeat, CLI
 ├── test_unit_templates.py    # Sim template facts fixed 2026-11-25 (no JVM): Trebuchet leg sinks, UrbanMech head sink slot, Preta CASE not hittable, stand-up heat
-├── test_pilot_damage.py      # Pilot damage (no JVM): consciousness rolls per hit, death at 6, head hits after their criticals, the fall's avoid roll, ammo explosion hits + ejection roll, life-support heat, suffocation, wake-up order, an unconscious mek's effects (stand still, no fire / kick, −4, PSRs fail), reactor-shutdown PSR, game end, clone, env asks with one move, observation vector unchanged
+├── test_pilot_damage.py      # Pilot damage (no JVM): consciousness rolls per hit, death at 6, head hits after their criticals, the fall's avoid roll, ammo explosion hits + ejection roll, life-support heat, suffocation, wake-up order, an unconscious mek's effects (stand still, no fire / kick, −4, PSRs fail), reactor-shutdown PSR, Java's assembled end-of-phase piloting roll (every pending trigger's value; automatic triggers / bases), crew abandonment after a kill, the 19+ ammo roll with dry bins, game end, clone, env asks with one move, observation vector unchanged
+├── test_aimed_shots.py       # Princess's aimed shots at an immobile mek (no JVM): location rule, aimable weapons, to-hit unchanged, the 6-8 hit-location dice, the RL unit never aims
+├── test_coverage_requirements.py  # tests/sim_validation/coverage.py: the Princess fixtures' coverage requirements and the bounded seed loop
 ├── test_leg_loss.py         # A unit with destroyed legs plays on (no JVM): walk / run / jump MP on one leg and none, destroyed-leg +5 / automatic failure in the piloting rolls (from the phase after the loss), legal moves prone / standing on one leg, one stand-up attempt a round, no kick, a legless game played out
 ├── test_get_up_roll.py       # Get-up roll with retries, Java fall rules (direction / table side / rounding / 5-point groups), Princess tries to stand at 10, CASE ammo explosion, location destruction, spent crit slots (no JVM)
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
@@ -322,6 +324,7 @@ tests/
     ├── test_ammo.py          # Per firing phase: bin counters, fireability / TN, Java fired vs sim selected; crippled flag vs Unit.is_crippled
     ├── fire_exchange.py      # Firing-phase replay: hold-duel fixtures (`FIRE_EXCHANGE_FIXTURES`, `BOUNDARY_FIXTURES`), Java's dice routed into `Game._resolve_firing()`; to-hit numbers, hit tables, locations, crit slots and final unit state compared
     ├── decision_state.py     # Decision-time validator: replays a Java dual-bot game through the sim's round loop (Java's initiative order and moves) and compares every observation the sim hands out with Java's
+    ├── coverage.py           # Coverage requirements of the single-bot Princess fixtures (her runs are not reproducible even seeded) + collect_until_covered (seeded games on a fixed sequence until the floor is met)
     └── test_roll_log.py      # Roll log validation (weapon attack roll consistency)
 ```
 
