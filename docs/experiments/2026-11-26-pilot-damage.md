@@ -1,0 +1,353 @@
+# Pilot damage and consciousness: sizing from Java's records, the rule from source, the sim port
+
+Date: 2026-11-26 · Status: concluded 2026-11-26 for the sim side — **(a): ported; the sim's pilot hits per game are Java's in 11 of 12 cell-sides (±15 %, UrbanMech Princess +25 %, z +1.9), pilot / cockpit deaths match; the Preta cell's RL win share moves 13.1 → 16.9 (Java 19.0). Branch `pilot-damage` not merged; Java cross-validation written, waits for a bridge field; observation change is the user's decision**
+Git: megamek-gym `1d3cb02` (branch base), branch `pilot-damage` head `a69cf84` (sim `abe1ef2`), megamek `041b16ef6c` (read only, not edited, no JVM run)
+
+## Question
+
+BACKLOG "Pilot damage and consciousness are not in the sim" (user decision 2026-11-26: port it).
+The sim had no pilot hit, no consciousness roll, no unconscious mek and no pilot death. How big
+is it per Woodland mirror cell in Java's stored records, what exactly are Java's rules (file:line,
+including the order of the dice, since the sim replays Java's dice), what does the RL harness
+change about them, and does a port reproduce Java's game-level numbers?
+
+## Sizing from the stored Java records (no new collection)
+
+Records: the outcome-parity Princess arm, Woodland mirrors, forced withdrawal off, scripted RL
+policy. Game level on every stored game of the protocol (Preta / Hunchback: the pooled 1,300 of
+`2026-11-25-java-reference-cells.md`; the other four: `runs/outcome_parity/leg-rule-nowithdraw/`
+150 + the physical-rate entry's 150). Per-round attribution on the games with per-observation
+capture (`obs_cap`: 300 Preta / Hunchback, 150 others; session scratchpad `physx/java{,2}`).
+Script: session scratchpad `pilot/size.py`.
+
+| cell | games (rich) | pilot hits / game RL | Princess | games ended by pilot death RL / Princess % | unconscious at firing phases RL / Princess % |
+|---|---|---|---|---|---|
+| Trebuchet | 300 (150) | 2.64 ± 0.12 | 1.71 ± 0.10 | 1.0 / 0.0 | 1.2 / 3.9 |
+| Preta | 1300 (300) | 2.60 ± 0.05 | 0.86 ± 0.04 | 3.3 / 2.0 | 3.5 / 1.9 |
+| Hunchback | 1300 (300) | 2.00 ± 0.06 | 1.33 ± 0.05 | 0.9 / 0.2 | 1.3 / 3.1 |
+| Locust | 300 (150) | 2.67 ± 0.10 | 0.61 ± 0.07 | 0.3 / 0.3 | 2.4 / 1.8 |
+| Jenner | 300 (150) | 2.40 ± 0.12 | 1.02 ± 0.10 | 0.0 / 0.3 | 1.6 / 3.7 |
+| UrbanMech | 300 (150) | 1.52 ± 0.10 | 0.69 ± 0.08 | 0.7 / 1.0 | 2.2 / 0.8 |
+
+Pilot deaths decide the game the dead pilot's side loses (Preta: 43 RL losses, 26 RL wins of 1,300).
+
+**By source** (rich records, pilot-hit increments per round attributed to what else happened in
+that window: a failed piloting roll or a prone transition = fall, a drop of head armor + structure
+between consecutive firing reports or a physical hit on the head = head). Hits mid-game, RL / Princess:
+
+| cell | fall only | head only | both in the window | neither | final round (excluded) |
+|---|---|---|---|---|---|
+| Trebuchet | 72 / 31 | 52 / 51 | 23 / 29 | 6 / 17 | 237 / 140 |
+| Preta | 412 / 106 | 64 / 44 | 41 / 14 | 26 / 27 | 193 / 82 |
+| Hunchback | 140 / 148 | 23 / 29 | 21 / 17 | 7 / 6 | 368 / 210 |
+| Locust | 196 / 30 | 27 / 24 | 42 / 7 | 4 / 1 | 126 / 16 |
+| Jenner | 113 / 49 | 31 / 17 | 21 / 12 | 2 / 4 | 183 / 82 |
+| UrbanMech | 89 / 39 | 18 / 9 | 13 / 4 | 2 / 1 | 80 / 59 |
+
+Falls carry most mid-game hits (the RL side, which Princess kicks, most of all); head hits second.
+The final round is not attributable: Java sets a doomed crew's hits to 6 (`Crew.setDoomed`,
+Crew.java:749-758 — head destroyed, cockpit hit) and the final state is read after the kill.
+No ammo explosion / heat / suffocation hit is identifiable in these cells (no attribution falls to
+them; the records carry no per-source field).
+
+**What an unconscious mek does and has done to it** (rich records, firing phases with the firing
+report's `immobile` and no shutdown): it stands still (`MOVE_NONE`, prone in most cases) or was
+knocked out by a fall in the move it had just made (`MOVE_RUN` / `WALK` / `JUMP`, prone); it never
+makes a physical attack (0 in all cells); every kick at an unconscious RL unit hits (Preta 119 of
+119, TN ≤ 0 mostly: −1 98×); its piloting rolls fail (Preta RL 58 of 60; the 2 passes are rolls
+after a wake-up in the same observation window). Spells: mostly 1–2 firing phases, up to 17.
+
+**Not in the records:** the dice of the pilot rolls (consciousness, the roll to avoid fall damage,
+wake-up, ejection — `RollLog` has no entry for them), an unconscious flag per unit (only the firing
+report's `immobile`), the source of a hit, the RL unit's crew state as the server sees it (the
+observation is built from the RL client's copy, which `autoWakePilot` edits: below).
+
+## Java's rule (megamek `041b16ef6c`, read from source)
+
+Options as the harness runs them: `RLGameRunner.initializeServer` (RLGameRunner.java:909-935) sets
+only round saves, paranoid autosave, ejected pilots flee, no fire start, no woods burn-down; every
+other game option is the default (`GameOptions.java`, `BasicGameOptions.java:45-47`):
+TacOps heat off, CASE pilot damage off (:230), skin-of-the-teeth and conditional ejection off
+(:147, :151), toughness off (:332), skip-ineligible movement / firing **off**, physical **on**.
+No SPA / edge on the harness's pilots.
+
+**damageCrew** (TWGameManager.java:18296-18396): unless the crew is dead, ejected or doomed, hits +=
+damage (`Crew.setHits` :635-642, dead at ≥ 6); at ≥ 6 the crew is doomed and the unit destroyed
+("pilot death", :18359-18361), else `resolveCrewDamage`.
+**resolveCrewDamage** (:18438-18516): nothing for a crew not active (unconscious / dead) or a unit
+not targetable (destroyed / doomed, `Entity.isTargetable` Entity.java:2034-2042); else for each new
+hit k a 2d6 against `Compute.getConsciousnessNumber(k)` (Compute.java:5478-5488: 2 / **3 / 5 / 7 /
+10 / 11** for 0 / 1..5 hits); success: KO-this-round cleared; failure: unconscious, KO this round,
+stop.
+**Wake-up** (`resolveCrewWakeUp` :18523-18563): end phase, every unconscious pilot not KO this
+round, 2d6 (:18537) against `Compute.getConsciousnessNumber(hits)` of its current hits (:18546). Order in the END phase
+(TWPhasePreparationManager.java:193-216): `resolveHeat` (per mek: startup, shutdown, ammo,
+life-support damage) … `checkForSuffocation` … `resolveCrewWakeUp`, entities in game order (the RL
+unit first in the harness). KO-this-round cleared at `Entity.newRound` (Entity.java:7212).
+
+Sources a supported unit can reach under these options:
+
+| source | hits | where / order |
+|---|---|---|
+| head hit (any damage to the head: weapon, kick / punch, fall group) | 1 per damaged head location | `TWDamageManager.damageMek` `mods.isHeadHit` :723-725; applied after that hit's armor / structure and its critical rolls (`dealSpecialCritEffects` :1151, damageCrew :1154-1163). A hit that destroys the head dooms the crew first (:1052-1088), so no roll; a cockpit critical dooms it too (TWGameManager.java:20346-20366) |
+| fall | 1 on a failed roll | `doEntityFall` → `checkPilotAvoidFallDamage` (:24697-24700, :24765-24822) after all fall damage: 2d6 (:24837) vs the *failed* roll — the roll as `resolvePilotingRolls` assembled it: base + the trigger + every other pending trigger's cumulative modifiers (addendum) — with automatic results removed (`removeAutos`, TargetRoll.java:298-314) + (levels − 1) if the fall is 2+ levels. Unconscious pilot: base roll `IMPOSSIBLE` (Entity.java:7884-7891), which survives removeAutos → the hit without a roll (:24827-24836). Auto-fail bases keep their pilot value: destroyed gyro skill + 6, both legs skill + 10, shut down this phase skill + 3; shut down earlier `IMPOSSIBLE` (Entity.java:7892-7947) |
+| ammo explosion (crit or heat) | 2 | `explodeEquipment` :24240-24268, **before** the explosion damage (CASE pilot damage off; DIC / pain resistance not on these units). Then `damageMek(ammoExplosion)` auto-ejects a pilot with `isAutoEject` (no CASE, TWDamageManager.java:732-739) before allocating damage |
+| ejection | (target − roll) // 2 if missed by 2+ | `ejectEntity` :28752-28838: piloting roll vs `getEjectModifiers` (:29249-29375): skill, +5 prone, +3 unconscious, +1 automatic, + head structure lost, landing hex behind (water −1, rough / rubble 0, woods +2 / +3, building + height, clear / off board −2), normal gravity / atmosphere / weather nothing. The unit is removed either way |
+| heat with a life-support hit | 1 at 15–24, 2 at 25+ | HeatResolver.java:864-926, per mek after its shutdown and ammo rolls |
+| suffocation | 1 | `checkForSuffocation` :17465-17483: depth 2+, or prone in depth 1, and a head life-support hit |
+
+Not reachable: TacOps heat crew rolls (:927-957), EI / VDNI feedback, ProtoMek, nuclear, ejection
+of the other kinds, pilot suicide.
+
+**Unconscious = immobile** (`Entity.isImmobile` Entity.java:2091-2093): −4 to be hit (Princess's
+`FireControl.java:373-375`, the server's to-hit); every step of a move illegal (`MoveStep.java:3146`)
+so the server stands it still; cannot fire ("AttackerNotReady", `ComputeToHitIsImpossible.java:245`);
+no physical attack (skip-ineligible-physical on); piloting rolls `IMPOSSIBLE`, no dice
+(`resolvePilotingRolls` :17711-17741); startup roll auto-failed, shutdown at 14+ automatic, both
+without dice (HeatResolver.java:604-608, 691-699); Princess evaluates such an enemy as moved
+(`BasicPathRanker.evaluateAsMoved` :1300) and aims at it (Princess.java:1072-1105, 1623-1626: aimed
+shots are allowed whenever the target is immobile). Pilot death: the unit is destroyed; both in one
+phase: a draw (same as any mutual kill).
+
+Found on the way, same code paths: the heat phase's shutdown branch runs only for a mek that was
+running (`else if (heat >= 14 && !isShutDown())`, HeatResolver.java:590 / 675); the ammo roll at 19+
+is made either way (:813); a standing mek that shuts down from heat rolls a "reactor shutdown"
+piloting roll (+3) at once, before it counts as shut down (:680-688, :749-756); a shut-down mek fails
+every piloting roll (Entity.java:7937-7947). The sim had all four wrong (extra shutdown roll after a
+failed startup, no ammo roll after a restart, no reactor-shutdown roll, shut-down meks rolling).
+
+## What the harness args do
+
+`autoWakePilot` (RLGameRunner arg 16, Java default **false**; `MegaMekConfig.auto_wake_pilot`
+default **true**, and `outcome_parity.py` / the collectors pass true): in
+`RLBotClient.continueMovementFor` (RLBotClient.java:408-413) it sets the RL entity's crew conscious
+**in the RL client's copy of the game** before enumerating legal moves. The server's entity is
+untouched, so the server keeps the pilot unconscious: it compiles the submitted path to nothing
+(MoveStep.java:3146), rolls no get-up, and the next entity update restores the client's flag. The
+records show it: RL firing reports `immobile` with `MOVE_NONE` (Preta 75×) right after the client
+was "woken". Net effect on the game: none — stock rules for both sides; the bridge still asks the
+RL agent every round, with legal moves and an observation of a conscious pilot. `docs/java-bridge.md`
+("Auto-wake ... prevents wasted training steps") describes the intent, not the effect.
+`forceUnconsciousOnTurn` (arg 17, default 0 = off): a smoke-test hook that sets the client copy
+unconscious on the N-th movement turn; client-side as well. Princess is unaffected by both.
+
+## The port (branch `pilot-damage`, worktree only)
+
+`megamek_gym/sim/crew.py` + hooks; sim-status rows "Pilot damage / consciousness" and
+"Shutdown / startup". Unit state: `pilot_hits`, `unconscious`, `ko_this_round`, `crew_dead`,
+`crew_killed` (doomed), `crew_ejected`, `cockpit_hits`, `crew_log`; `Unit.immobile` (property),
+`crew_active`; `to_obs_dict` adds `crit_state.pilot_hits` / `cockpit_hits` (Java's keys) and
+sim-only `crew_unconscious` / `crew_dead` — none read by `observation.py` (test: the flattened
+vector is unchanged). Dice in Java's order at each source above; wake-up and suffocation in an end
+phase after the heat (`Game._resolve_end_phase`). Effects: stand-still only (`enumerate_moves`), no
+fire plan / declaration, no physical attack, −4 (existing `immobile` hook), `_roll_psr` /
+`base_piloting_target` `IMPOSSIBLE`; Princess: an unconscious opponent does not move, an unconscious
+RL unit is scored as moved; `princess_physical` reads `crew_unconscious`; `reach` / `reply` /
+`pred_reply` treat it like a shutdown. `Game.clone` deep-copies units (fields carried). Round-log
+snapshots carry the state.
+
+**Env with an unconscious RL unit:** Java's bridge still asks (client-side auto-wake: full legal
+moves, conscious-looking observation) and the server ignores the move. The sim env asks every round
+too, with the one legal move Java's own enumeration gives an immobile mek (stand still) — the game
+is identical, the agent is not offered moves that do nothing. This differs from the Java bridge's
+*interface* (not its game); `test_pilot_damage.py::TestEnv`.
+
+**Not ported:** Princess's aimed shots at an immobile target (an older gap, sim-status "Fire
+control"; now reached at every unconscious firing phase, ~1–4 % of them); the bridge-collapse fall's
+own roll (uses the base target; no supported board collapses a bridge under a mek that fits it).
+
+## Prediction and decision rule (fixed before the sim run)
+
+Sim-only rerun of the six cells (the outcome-parity Princess arm, 1,000 seeds each, branch head),
+against the Java numbers above. Per cell and side:
+
+- **Port reproduces Java (a)**: pilot hits per game within ±20 % of Java in all 12 cell-sides, the
+  RL pilot-death share within ±2 points in all six cells.
+- **(b)** a cell-side outside: named, with the candidate (the known fall / prone-time gaps —
+  BACKLOG "rounds spent prone", "piloting-roll targets per trigger" — or a rule error found here).
+
+Prediction: (a) in ≥ 10 of 12 cell-sides (falls drive most hits, and the sim's fall counts are within
+~10 % of Java's except on the RL side of the Preta cell, +8 %); RL pilot deaths within 2 points
+everywhere. The win-share effect is not predicted per cell (mixed sign).
+
+## Results
+
+Sim-only rerun, the outcome-parity Princess arm, 1,000 seeds per cell, branch `pilot-damage` at
+`1965a52` (sim = `abe1ef2`), and the branch base `1d3cb02` on the same seeds (clean worktrees,
+session scratchpad `pilot/sim1000.jsonl`, `pilot/base1000.jsonl`, script `pilot/simsize.py`), against
+the Java games of the sizing table.
+
+| cell | pilot hits / game RL: sim vs Java | Princess: sim vs Java | RL win %: base → port (Java) | z vs Java base → port |
+|---|---|---|---|---|
+| Trebuchet | 2.49 ± 0.07 vs 2.64 (−6 %, z −1.1) | 1.87 ± 0.06 vs 1.71 (+9 %, z +1.3) | 36.6 → 39.3 (34.7) | +0.6 → +1.5 |
+| Preta | 2.72 ± 0.06 vs 2.60 (+4 %, z +1.4) | 0.75 ± 0.04 vs 0.86 (−13 %, z −1.8) | **13.1 → 16.9** (19.0) | **−3.9 → −1.3** |
+| Hunchback | 2.04 ± 0.07 vs 2.00 (+2 %, z +0.5) | 1.14 ± 0.06 vs 1.33 (−15 %, z −2.6) | 32.0 → 29.3 (34.6) | −1.3 → −2.7 |
+| Locust | 2.71 ± 0.07 vs 2.67 (+2 %) | 0.63 ± 0.04 vs 0.61 (+3 %) | 10.7 → 11.6 (12.0) | −0.6 → −0.2 |
+| Jenner | 2.42 ± 0.07 vs 2.40 (+1 %) | 0.89 ± 0.05 vs 1.02 (−12 %, z −1.1) | 20.1 → 20.6 (21.7) | −0.6 → −0.4 |
+| UrbanMech | 1.48 ± 0.06 vs 1.52 (−2 %) | 0.85 ± 0.05 vs 0.69 (**+25 %**, z +1.9) | 25.7 → 26.9 (25.7) | 0.0 → +0.4 |
+
+**Deaths, and a correction to the sizing table.** Java's `pilot` ending (`outcome_parity.end_cause`:
+`crew_dead` with `cockpit_hits == 0`) holds most cockpit kills too: Java records have 4 `cockpit`
+endings in 7,600 unit-games, the sim 51 in 12,000; and many Java `pilot` deaths come with ≤ 3 hits before the
+final round (Preta RL 26 of 43). Cause (verified from source in the addendum): the bridge's
+`cockpit_hits` counts *destroyed* slots (`getBadCriticalSlots`, ObservationBuilder.java:672-673),
+and a slot hit in the game's last phase is only *hit* (`Entity.applyDamage` turns hit → destroyed
+when a phase ends, Entity.java:7394-7410). So the "pilot death" column of the sizing table is
+"pilot or cockpit". Compared that way, per unit-game: Preta 2.7 % vs sim 2.7 % (pilot 29 + cockpit
+24 of 2,000), Trebuchet 0.5 vs 0.6, Hunchback 0.7 vs 0.3, UrbanMech 0.8 vs 1.3, Locust / Jenner
+0.2–0.3 vs 0.1. Genuine pilot deaths (≥ 4 hits before the last round) in Java's Preta cell: RL 1.3
+%, Princess 0.8 %.
+
+**Decision rule: (a).** Pilot hits within ±20 % in 11 of 12 cell-sides (prediction: ≥ 10); the one
+outside is the UrbanMech's Princess (+25 %, z +1.9: within sampling, no source found); RL death
+shares within 2 points in all six. The Hunchback Princess side's −15 % (z −2.6) is inside the band
+but the largest z; Princess's falls are the main source there (148 of 200 attributable mid-game
+hits), so it points at the known fall / prone-time rows, not a pilot rule.
+
+**Effect on the cells.** The Preta cell's RL win share rises 3.8 points (13.1 → 16.9; vs Java −3.9 σ
+→ −1.3 σ): which side of the rule carries it is not isolated (no per-mechanism arm); the rest of that cell's gap is the Princess-movement residual
+of `2026-11-26-preta-cell-split.md`. The Hunchback cell moves away from Java (32.0 → 29.3, z −1.3 →
+−2.7), the Trebuchet slightly away (+0.6 → +1.5); the others move < 1.2 points. Same seeds, but the
+games diverge from the first pilot roll, so the base → port differences are not paired (each ~±2 SE).
+
+**Dice order.** Every pilot roll consumes Java's dice where Java does (crew.py docstring and the
+source table above). The pinned no-JVM sequences that cross a fall or an explosion were extended by
+those dice (`test_get_up_roll.py`, `test_psr_falls.py`, `test_leg_loss.py`,
+`test_jump_landing_psr.py`, `test_ammo_rules.py`), and `test_reply.py`'s known misses re-pinned
+(Woodland 22 → 27, Desert Mountain 25 → 26: the pilot dice change the seeded games). `test_bc.py`'s
+replay check now compares its NaN-padded candidate arrays with `equal_nan` (a decision with fewer
+candidates than the rest appeared; not traced to which).
+
+**Suites:** unit suite on the branch (`abe1ef2` + the reply re-pin): 1,549 passed, 3 failed
+(`test_ammo_rules.py` ×2: a stub rng without `randint`; `test_bc.py` replay: NaN-padded arrays),
+both fixed in `1965a52` and their files re-run (29 / 25 passed). The suite's first run, without `../megamek` in the worktree, is void
+(102 board-file errors). No integration / validation suite (no JVM).
+
+## Conclusion
+
+The sim now has Java's pilot rules: hits from head hits, falls (the avoid roll), ammo explosions
+(and the ejection roll), life-support heat and suffocation, the consciousness roll per hit, death
+at six, the wake-up roll, and an unconscious mek that stands still, cannot attack, is hit at −4 and
+fails every piloting roll. Four heat-phase errors on the same path are fixed with it. At game level
+the sim's pilot hits are Java's, and the Preta cell closes most of its gap. What Java's harness
+does is stock: `autoWakePilot` only edits the RL client's copy. Before merging: the user's
+observation decision (below), and ideally the bridge field so that the Java replays run.
+
+## Next steps
+
+- Bridge `roll_log.crew_rolls` / `crew_damage` + server-side crew injection, then run
+  `test_val_pilot.py` and the extended replays (BACKLOG row).
+- Fire-exchange replay: queue the head hits' consciousness dice (after the bridge row).
+- `outcome_parity.end_cause`: tell cockpit kills from pilot deaths in Java's records (read the
+  roll log's crits of the last observation, or a bridge `cockpit_hit` flag), then re-read the
+  endings tables (BACKLOG row).
+- Princess's aimed shots at an immobile target (existing row): now reached at every unconscious
+  firing phase.
+- Found, not fixed: after a mid-move water fall the sim's recovery stand-up does not fall on a
+  failed roll (`game_movement._resolve_movement_psrs`, Java falls; BACKLOG row).
+
+## Observation options (proposal for the user; nothing implemented)
+
+What the agent sees is the user's decision; the port changes no feature (the flattened observation
+is byte-identical with pilot hits set, `test_pilot_damage.py::TestEnv`).
+
+- **What Java's observation already carries.** Per unit `crit_state.pilot_hits`
+  (`ObservationBuilder.writeCritState`, ObservationBuilder.java:713-716), own and enemy alike; the
+  final units of a terminal observation also `crew_dead` / `crew_ejected` (:494-501). No
+  consciousness field per unit: only the firing report's `immobile` (RLBotClient.java:778,
+  ObservationBuilder.java:954-955), which is shutdown *or* unconscious and comes one round late, and
+  for the RL unit's own movement observation the client copy is auto-woken (above), so a Java-side
+  flag must be read from the server's state (firing report) to be true. `megamek_gym/observation.py`
+  reads none of these (unit block: position, facing, MP, heat, prone, armor / structure per
+  location, weapons destroyed, cover, elevation, engine / gyro / sensor hits; `_encode_unit`
+  :305-391). The sim's `to_obs_dict` now carries `crit_state.pilot_hits` (Java's key) and sim-only
+  `crew_unconscious`.
+- **What the rules make public.** In MegaMek every client sees every unit's crew hits and
+  knock-out (`PilotToolTip`, PilotToolTip.java:178-183, on any unit's hex tooltip,
+  HexTooltip.java:450, via `Crew.getStatusDesc` Crew.java:1090-1104: "N hits (KO)"); without double
+  blind (off in the harness) nothing hides them, and on the tabletop the record sheets are open.
+  An unconscious pilot is also visible in play (the mek does nothing, −4 to hit it). So pilot hits
+  and consciousness for both sides are information that exists against any opponent: the design
+  rule allows them.
+- **Options** (each changes the observation shape, which invalidates every existing checkpoint, so
+  it should land with the port, before the next retrain):
+  1. *Two scalars per unit block* (recommended): `pilot_hits / 6` and `unconscious` (0/1) appended to
+     each `_encode_unit` block, RL unit and every enemy slot (`UNIT_FEATURES` 60 → 62; the base
+     block grows by 2 × (1 + `MAX_OPPONENTS`) = 6 features). Cheapest, readable by the critic and the
+     policy head; the agent can learn "the enemy is out: close and kick" and "my pilot has 4 hits:
+     avoid falls".
+  2. *As option 1 plus `ko_this_round`* or the next wake-up target (`consciousness_number(hits)`
+     / 12): makes the chance the enemy wakes this round explicit; derivable from hits, so mostly
+     redundant.
+  3. *A spatial plane*: the enemy's `unconscious` (or hits / 6) painted on its hex in the CNN board
+     channels (+1 or +2 channels). Fits the CNN path but spends a whole plane on a per-unit scalar;
+     worth it only if per-destination interactions (e.g. "a kick from this hex on a KO'd enemy")
+     need it, which the per-destination channels do not express today.
+
+  Recommendation: option 1, decided before the retrain that follows the merge; the user may also
+  keep the observation as is (the port alone already gives the right game).
+
+## Java cross-validation (written, not run: no JVM, `../megamek` not touched)
+
+**What Java logs today:** nothing of the crew dice. `RollLog` records weapon attacks, hit
+locations, crits, PSRs (with `fall_facing`), heat checks, initiative and physical attacks only
+(RollLog.java:53-185); the consciousness, fall-avoid, wake-up and ejection rolls consume Java's
+dice silently. So every validator that rebuilds Java's dice from the roll log — not a raw stream —
+loses alignment at the first pilot roll once the sim makes it: `test_val_get_up.py`,
+`test_val_leg_loss.py::test_getting_up_target_and_replay` (falls) and the fire-exchange replay
+(`tests/sim_validation/fire_exchange.py`, head hits: its `_Dice` reports "the sim rolled a die Java
+has no record of").
+
+**Bridge change needed (exact):**
+
+1. `RollLog` (megamek `client/bot/rl/RollLog.java`): a record
+   `CrewRollOutcome(int entityId, String kind, int hit, int target, int roll, boolean passed)` with
+   `recordCrewRoll(...)`, and `CrewDamageOutcome(int entityId, int hits, int total)` with
+   `recordCrewDamage(...)`; both in the `clear()` / getter set. Calls, each guarded by
+   `RollLog.isEnabled()`:
+   - `TWGameManager.resolveCrewDamage`, after `Compute.rollD6(2)` (:18465): kind `consciousness`,
+     `hit` = the loop's `hit`, target `rollTarget`, the roll value, `rollValue >= rollTarget`;
+   - `resolveCrewWakeUp` (:18537): kind `wake_up`, hit = current hits;
+   - `resolvePilotDamageFromFall`: the `IMPOSSIBLE` branch (:24826-24835) kind
+     `fall_avoid`, roll −1, passed false; the rolled branch (:24837) target `roll.getValue()`;
+   - `ejectEntity` after `rollPilotingSkill()` (:28803): kind `eject`;
+   - `damageCrew` after `crew.setHits` (:18310): `recordCrewDamage(en.getId(), damage, hits)`.
+2. `ObservationBuilder.writeRollLog`: serialize them as `roll_log.crew_rolls` (`entity_id`, `kind`,
+   `hit`, `target`, `roll`, `passed`) and `roll_log.crew_damage` (`entity_id`, `hits`, `total`), in
+   recording order, cleared like the rest.
+3. `inject_state` keys `crew_hits` (int) and `crew_unconscious` (bool), applied to the **server's**
+   entity for any owner (a `serverCrewInjector` hook installed by `RLGameRunner`, like
+   `serverLocationDestroyer`, RLBotClient.java:205-215): `crew.setHits(n, 0)`,
+   `crew.setUnconscious(b)`, `crew.setKoThisRound(false)`; the client copy the same, and no entity
+   update from the client afterwards. (The client-side `forceUnconsciousOnTurn` hook cannot be used:
+   the server never sees it.)
+4. Optional: per-unit `crew_unconscious` from the server's view in the firing report state next to
+   `immobile` (RLBotClient.java:778), so that a shut-down *and* unconscious mek is told apart.
+
+**Tests written for it (branch `pilot-damage`, collected, not run):**
+
+- `tests/test_val_pilot.py`: `TestCrewRollRecords` — on `get_up_trace`, `water_fall_trace`,
+  `melee_trace`, `roll_log_trace`, `legged_prone_trace`, `legged_standing_trace`: every
+  consciousness record's target is `consciousness_number(hit)`, every wake-up's the number of the
+  pilot's hits, every fall-avoid record follows a failed PSR of the same unit with that PSR's
+  target (−1 / failed when the PSR was `IMPOSSIBLE`), pass iff roll ≥ target, and each
+  `crew_damage` total = previous hits + hits. `TestUnconsciousRlUnit` (`pilot_ko_rl_trace`: the RL
+  Trebuchet injected unconscious with 2 hits next to the real Princess, who keeps her weapons: the fixture never asked to disarm her, and `melee_trace`'s `weapons_destroyed` for her unit was dropped by the bridge until 2026-11-26, addendum): firing reports
+  `immobile`, `MOVE_NONE`; every kick's to-hit number = `compute_kick_tn` with the immobile target;
+  its PSRs roll −1 and fail; its fall-avoid is automatic; at least one wake-up roll.
+  `TestUnconsciousPrincess` (`pilot_ko_princess_trace`: Princess's Trebuchet injected out with 1
+  hit): she does not move, fire or kick while out; the RL unit's to-hit numbers at her =
+  `compute_to_hit` with −4 (this is where Java's aimed shots would show, as a different number or a
+  −1 location); her wake-up target. All exact, no tolerances.
+- `test_val_get_up.py` and `test_val_leg_loss.py` replays now append the fall-avoid (+ consciousness)
+  dice from `crew_rolls` after each fall's location dice and assert the sim's pilot hits equal
+  Java's (helpers in `tests/sim_validation/crew_rolls.py`); `reconstruct_unit` reads `pilot_hits`.
+- **Not written:** the fire-exchange replay (`fire_exchange.py`) needs the consciousness dice of
+  each head hit queued after that hit's critical records (and the pilot hits compared in its final
+  state); its `_Dice` currently flags them as unrecorded. The decision-state replay
+  (`test_val_decision_state.py`) and `outcome_parity.py` need no change (no dice replay; the latter
+  already reads `pilot_hits`).
+
+**What I need to run it:** the four bridge changes above in `../megamek` (or permission to make
+them), a recompile, then `pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_pilot.py
+tests/test_val_get_up.py tests/test_val_leg_loss.py` on a port range away from the other agent's.

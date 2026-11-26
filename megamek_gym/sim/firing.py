@@ -1492,7 +1492,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
             target.engine_hits += 1
             if target.engine_hits >= 3:
                 target.destroyed = True
-                target.abandon()        # TWGameManager.java:20446-20451
+                target.abandon()        # TWGameManager.java:20408-20413
         elif crit_idx == "gyro":
             target.gyro_hits += 1
             if target.gyro_hits >= 2:

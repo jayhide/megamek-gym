@@ -119,7 +119,7 @@ def automatic_base_avoid_target(unit: "Unit") -> int | None:
     earlier phase ``IMPOSSIBLE`` (the hit without a roll). An unconscious pilot
     is ``IMPOSSIBLE`` outright (Entity.java:7886-7888), which ``removeAutos``
     keeps. With such a base ``resolvePilotingRolls`` falls with the base roll
-    alone, not the triggers' modifiers (TWGameManager.java:17713-17740)."""
+    alone, not the triggers' modifiers (TWGameManager.java:17712-17739)."""
     if unit.unconscious:
         return IMPOSSIBLE
     skill = unit.template.piloting
@@ -134,7 +134,7 @@ def automatic_base_avoid_target(unit: "Unit") -> int | None:
 
 def fall_avoid_target(unit: "Unit", failed_target: int | None) -> int:
     """The roll to avoid pilot damage after a fall (Java ``checkPilotAvoidFallDamage``,
-    TWGameManager.java:24803-24860): the failed piloting roll with its
+    TWGameManager.java:24764-24821): the failed piloting roll with its
     automatic results removed (``TargetRoll.removeAutos``). Computed from the
     unit's state before the fall.
 

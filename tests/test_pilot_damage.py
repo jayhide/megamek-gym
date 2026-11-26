@@ -414,7 +414,7 @@ class TestHeat:
         assert u.shutdown and calls == [] and rng.remaining == 0
 
     def test_ammo_roll_without_an_explosive_bin(self):
-        """HeatResolver.java:819-859 rolls at 19+ before explodeAmmoFromHeat
+        """HeatResolver.java:814-854 rolls at 19+ before explodeAmmoFromHeat
         looks for a bin: a mek with only dry bins (or none) still uses 2d6."""
         u = _unit(HBK)
         u.heat = 19

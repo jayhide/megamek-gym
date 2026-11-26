@@ -795,10 +795,10 @@ class Unit:
         self.pilot_hits = max(self.pilot_hits, 6)
 
     def abandon(self) -> None:
-        """Java ``abandonEntity`` (TWGameManager.java:29486-29627) after a mek is
+        """Java ``abandonEntity`` (TWGameManager.java:29430-29571) after a mek is
         destroyed by damage (center torso or engine destroyed;
-        TWDamageManager.java:1088-1090, :1189-1190; TWGameManager.java:20448-20451,
-        :23498-23500, :23531-23533): the harness turns on "ejected pilots flee"
+        TWDamageManager.java:1088-1090, :1189-1190; TWGameManager.java:20410-20413,
+        :23460-23462, :23493-23495): the harness turns on "ejected pilots flee"
         (``RLGameRunner.initializeServer``), so ``shouldAutoEjectOnDestruction``
         holds and the crew leaves the unit (``Crew.setEjected``), unless it is
         already gone, doomed or dead. Later pilot damage in the same phase then

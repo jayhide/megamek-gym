@@ -1039,7 +1039,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # 122. dry_hot_trace — a prone Hunchback (owner 0, 13 sinks) at heat 50 with
     # both AC/20 bins empty, both sides holding and not firing (dual-bot): its
     # heat phases at 37 and 24 make the 19+ ammo-explosion roll with no bin
-    # that can explode (HeatResolver.java:819-859), shutdown without a PSR
+    # that can explode (HeatResolver.java:814-854), shutdown without a PSR
     # (prone). tests/test_val_template_gaps.py::TestHeatAmmoRollWithoutBins.
     tasks["dry_hot_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 122,

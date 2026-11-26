@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 #: AUTOMATIC_FAIL, value, desc)``: what ``removeAutos`` leaves of it).
 AUTOMATIC_PILOT_VALUE = {
     "leg destroyed": 5,   # Mek.destroyLocation, Mek.java:5431-5435
-    "gyro destroyed": 1,  # handleStandardGyroHit, TWGameManager.java:21772-21780
+    "gyro destroyed": 1,  # handleStandardGyroHit, TWGameManager.java:21734-21742
 }
 
 
@@ -91,24 +91,24 @@ class PsrMixin:
         return roll >= target, target, roll
 
     def _resolve_pending_psrs(self, unit: Unit) -> list[dict]:
-        """Java ``resolvePilotingRolls(entity)`` (TWGameManager.java:17521-17860)
+        """Java ``resolvePilotingRolls(entity)`` (TWGameManager.java:17520-17858)
         for the unit's pending triggers, then drops them (``game.resetPSRs``).
 
         Java builds every roll before rolling any: each is the base roll + the
         trigger's own modifiers + every other pending trigger's cumulative
-        modifiers (:17680-17707; all the sim's triggers are cumulative, the
+        modifiers (:17679-17706; all the sim's triggers are cumulative, the
         TargetRollModifier default), so all of a phase's rolls share one target,
         base + the sum of the triggers' values. An automatic trigger ("leg
         destroyed": AUTOMATIC_FAIL with value 5, Mek.java:5431-5435; "gyro
-        destroyed": value 1, TWGameManager.java:21772-21780) makes every roll
+        destroyed": value 1, TWGameManager.java:21734-21742) makes every roll
         that carries it an automatic failure. The rolls go in queue order until
-        the first failure, which falls with that roll (:17765-17796, :17811-17823)
+        the first failure, which falls with that roll (:17764-17794, :17809-17821)
         and ends the unit's rolls; the pilot then rolls to avoid damage against
         it with the automatic results removed: base + the sum of the values
         (``checkPilotAvoidFallDamage`` -> ``removeAutos``). When the base roll
         itself is automatic (unconscious, destroyed gyro on a standing mek, both
         legs gone, shut down), Java falls at once with the base roll alone, no
-        dice (:17713-17743; ``crew.automatic_base_avoid_target``).
+        dice (:17712-17742; ``crew.automatic_base_avoid_target``).
 
         Triggers added by the fall's own damage are dropped: Java resets the
         PSR list after the phase's rolls, and the unit is prone anyway.

@@ -362,7 +362,7 @@ class TestCookOffOrderAndBin:
         unit.heat = 33
         unit.ammo_remaining = [0]
         # no shutdown roll; the ammo roll is made with the bin dry
-        # (HeatResolver.java:819-859), and nothing can explode
+        # (HeatResolver.java:814-854), and nothing can explode
         rng = ReplayRng([1, 1])
         effects = check_overheat(unit, rng)
         assert effects == {"shutdown": True, "ammo_explosion": False, "ammo_roll": (8, 2)}

@@ -213,7 +213,7 @@ def _two_dice(total):
 class TestHeatAmmoRollWithoutBins:
     """``dry_hot_trace``: a prone Hunchback at heat 50 with both AC/20 bins
     empty. Java makes the heat phase's 19+ ammo-explosion roll anyway
-    (HeatResolver.java:819-859: 2d6 before explodeAmmoFromHeat looks for a
+    (HeatResolver.java:814-854: 2d6 before explodeAmmoFromHeat looks for a
     bin) and nothing explodes; the sim's ``check_overheat`` replays Java's
     dice for each such phase and consumes exactly the same rolls."""
 
