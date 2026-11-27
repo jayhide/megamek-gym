@@ -146,7 +146,7 @@ its own; the gated C extension adds far more than 1.15× over it (Locust 1.67–
 1.36–1.39×, Preta 1.49×, Trebuchet 1.39×, Hunchback 1.33×, UrbanMech 1.10× on the step; 7–8× on
 the search for Locust / Preta / Trebuchet, 2.6–3.4× for the Jenner whose jump enumeration is
 still Python). Every game is identical with it, without it and on `632bfc5` (gate 296 / 296), the
-unit suite (1,674) and the validation suite (180) pass unmodified with it built. The prior's
+unit suite (1,675 at `3606338`) and the validation suite (180) pass unmodified with it built. The prior's
 1.4–1.8× was right for the Locust (slightly above) and optimistic for the Jenner (its jump
 enumeration was not in the estimate's search share).
 
