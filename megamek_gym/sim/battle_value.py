@@ -11,6 +11,10 @@ defensive = (current armor x 2.5 + current internal x 1.5 x engine factor
 + tonnage x gyro factor + working AMS (+ its ammo, at most the AMS's BV)
 - 15 per explosive ammo slot with usable shots in a location without
 protection; at least 1) x (1 + max(running TMM, jumping TMM) / 10);
+(a mount counts as Java's ``isDestroyed()``, ``Unit.weapon_mount_destroyed``
+/ ``equipment_mount_destroyed``: a critical hit, or a location destroyed by
+damage; a blown-off limb's mounts are *missing* and only drop out if a
+critical hit had destroyed them first)
 
 offensive = (working weapons by BV, heat-sorted, halved once their heat
 reaches 6 + heat capacity - movement heat - 5 per engine hit, + ammo with
@@ -85,6 +89,28 @@ def bv_walk_mp(u: Unit) -> int:
     return max(0, mp - act)
 
 
+_TORSOS = (Location.CT, Location.LT, Location.RT)
+
+
+def jump_mp_in_water(u: Unit, board=None) -> int:
+    """``Mek.getJumpMP`` with its submerged-jets rule (Mek.java:1100-1106,
+    not switched off by ``BV_CALCULATION``): a mek below the surface
+    (elevation < 0: in water and not on a bridge deck, ``Board
+    .on_bridge_deck``) of depth 2 or more has no jump MP, in depth 1 only its
+    working torso jets (``torsoJumpJets``); ``Unit.jump_mp`` elsewhere or
+    without a board. Java's ``getAnyTypeMaxJumpMP`` (the heat map's move
+    weight) reads the same."""
+    jump = u.jump_mp
+    if board is None or not jump or u.x < 0:
+        return jump
+    depth = board.water_depth(u.x, u.y)
+    if depth <= 0 or board.on_bridge_deck(u.x, u.y):
+        return jump
+    if depth > 1:
+        return 0
+    return min(jump, sum(u.jump_jets_remaining.get(loc, 0) for loc in _TORSOS))
+
+
 def bv_run_mp(u: Unit) -> int:
     walk = bv_walk_mp(u)
     if u.legs_destroyed:
@@ -105,22 +131,8 @@ def _explosive_penalty(u: Unit, loc: Location) -> bool:
     return True
 
 
-def _missing(u: Unit, loc: Location) -> bool:
-    """Was *loc* blown off (``Entity.destroyLocation(loc, true)``: its mounts
-    *missing*, not destroyed; ``Unit.blown_off_locs``: a limb on a critical
-    roll of 12, an intact arm with its side torso, Entity.java:12556-12558)?
-    A location destroyed by damage has its mounts *hit*, destroyed when the
-    phase ends."""
-    return bool(u.loc_destroyed[loc]) and loc in getattr(u, "blown_off_locs", ())
-
-
-def _lost(u: Unit, destroyed_flag: bool, loc: Location) -> bool:
-    """``Mounted.isDestroyed()`` of a mount: hit (and destroyed at phase end)
-    by a critical hit or its location's destruction by damage; a mount of a
-    blown-off location is missing instead."""
-    if u.loc_destroyed[loc]:
-        return not _missing(u, loc)
-    return destroyed_flag
+def _ams_index(u: Unit) -> int:
+    return next(j for j, e in enumerate(u.template.equipment) if e.name == "AMS")
 
 
 def _usable_shots(u: Unit, i: int) -> int:
@@ -139,8 +151,9 @@ def _weapon_working(u: Unit, i: int) -> bool:
     return not u.weapon_destroyed[i] and not u.loc_destroyed[w.location]
 
 
-def current_bv(u: Unit) -> int:
-    """Java ``calculateBV(false, false)`` of the unit in its current state."""
+def current_bv(u: Unit, board=None) -> int:
+    """Java ``calculateBV(false, false)`` of the unit in its current state
+    (on *board*: its jump MP in water, ``jump_mp_in_water``)."""
     t = u.template
     if u.destroyed:
         return 0
@@ -157,9 +170,9 @@ def current_bv(u: Unit) -> int:
     dv += t.tonnage * _GYRO_FACTOR
     ams_ammo = sum(AMMO_BV["AMS"] for i, ab in enumerate(t.ammo)
                    if ab.weapon_name == "AMS" and _usable_shots(u, i) > 0)
-    # countsAsDefensiveEquipment: ``isDestroyed()`` only (a mount in a lost
-    # location is missing, not destroyed, and still counts)
-    if t.has_ams and not _lost(u, u.ams_destroyed, t.ams_location):
+    # countsAsDefensiveEquipment (BVCalculator.java:505): ``isDestroyed()``
+    # only (a missing mount of a blown-off location still counts)
+    if t.has_ams and not u.equipment_mount_destroyed[_ams_index(u)]:
         dv += AMS_BV
         if ams_ammo > 0:
             dv += min(AMS_BV, ams_ammo)
@@ -167,7 +180,7 @@ def current_bv(u: Unit) -> int:
         if _usable_shots(u, i) > 0 and _explosive_penalty(u, ab.location):
             dv -= 15
     dv = max(dv, 1.0)
-    run, jump = bv_run_mp(u), u.jump_mp
+    run, jump = bv_run_mp(u), jump_mp_in_water(u, board)
     dv *= 1 + max(_tmm(run, False), _tmm(jump, True)) / 10.0
     # --- offensive ---
     recs = []
@@ -208,17 +221,18 @@ def current_bv(u: Unit) -> int:
         if ab.weapon_name != "AMS" and _usable_shots(u, i) > 0:
             ammo[ab.weapon_name] = ammo.get(ab.weapon_name, 0.0) + AMMO_BV[ab.weapon_name]
     feeds: dict[str, float] = {}
-    # assembleAmmo skips a weapon only if ``isDestroyed()`` (critical hit),
-    # not one lost with its location
+    # assembleAmmo (BVCalculator.java:1202) skips a weapon only if
+    # ``isDestroyed()``: hit by a critical or lost with a location destroyed
+    # by damage, not one missing with a blown-off limb
     for i, w in enumerate(t.weapons):
-        if not _lost(u, u.weapon_destroyed[i], w.location) and w.name in AMMO_BV:
+        if not u.weapon_mount_destroyed[i] and w.name in AMMO_BV:
             feeds[w.name] = feeds.get(w.name, 0.0) + WEAPON_BV[w.name][0]
     for k, v in ammo.items():
         if k in feeds:
             ov += min(v, feeds[k])
     for j, e in enumerate(t.equipment):
-        # processOffensiveEquipment: ``misc.isDestroyed()`` only
-        if e.name in OFFENSIVE_EQUIPMENT_BV and not _lost(u, u.equipment_destroyed[j], e.location):
+        # processOffensiveEquipment (BVCalculator.java:977): ``misc.isDestroyed()`` only
+        if e.name in OFFENSIVE_EQUIPMENT_BV and not u.equipment_mount_destroyed[j]:
             ov += OFFENSIVE_EQUIPMENT_BV[e.name]
     ov += t.tonnage
     speed_mp = run + _jround(jump / 2.0)

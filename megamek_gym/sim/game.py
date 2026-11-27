@@ -445,8 +445,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         self._opp_moved = False
         self._pending_opp_move_infos = []
-        # Java's movement phase begins: Princess's morale check (initMovement)
-        check_morale(self)
+        # Java's movement phase begins: Princess's morale check (initMovement);
+        # a scripted opponent (opponent_move_source "legal": Java's dual-bot
+        # games) has no Princess and rolls no morale dice
+        if self.princess_controls_opponents:
+            check_morale(self)
         if self.rl_moves_first:
             return self._build_observation()
         round_end = {
@@ -518,6 +521,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             entry["heat_events"] = heat_events
         if physical_results:
             entry["physical_results"] = physical_results
+        # Princess's heat map past what the port models (a treeified HashMap
+        # bucket: princess_heatmap.JavaCoordsMap): her anchor order from then
+        # on is not Java's; reported, never raised
+        treeified = self.princess_heatmap.activity.treeified
+        if treeified:
+            entry["princess_heatmap_treeified"] = treeified
         self.round_log.append(entry)
 
     def _roll_initiative(self) -> None:

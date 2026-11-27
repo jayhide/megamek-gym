@@ -11,6 +11,7 @@ from megamek_gym.sim.movement import (
     terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
+from megamek_gym.sim.battle_value import jump_mp_in_water
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 
@@ -590,6 +591,13 @@ class MovementPhaseMixin:
     # ``Game.clone`` (a shallow copy) keeps it pointing at the clone.
     opponent_move_source: str = "princess"
 
+    @property
+    def princess_controls_opponents(self) -> bool:
+        """Is Princess the opponent (her morale check and friendly heat map
+        run)? Not when a tool scripts it (``opponent_move_source = "legal"``:
+        the Java side of such a game is a dual-bot one, without a Princess)."""
+        return self.opponent_move_source == "princess"
+
     def _opponent_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
         """The paths the opponent chooses among this turn: Princess's own
         candidates (``princess_paths``: Java's ``PathEnumerator`` paths that
@@ -725,7 +733,7 @@ class MovementPhaseMixin:
         moves; an empty path (no step: she stands, or stays prone without
         turning) adds nothing."""
         hm = getattr(self, "princess_heatmap", None)
-        if hm is None:
+        if hm is None or not self.princess_controls_opponents:
             return
         empty = move.get("mp_used", 0) == 0 and not move.get("is_jump")
         if empty:
@@ -733,7 +741,9 @@ class MovementPhaseMixin:
         # the BV of the round's morale check; a broken unit's is not computed
         # (retrieveBV -1): the initial BV (HeatMap.getTeamWeightAdjustment)
         bv = getattr(self, "princess_round_bv", {}).get(idx, opp.template.bv)
-        w = move_weight(bv, opp.walk_mp, opp.jump_mp)
+        # getAnyTypeMaxJumpMP at her hex before the move (her client's copy
+        # has not moved yet): no jets in deep water (jump_mp_in_water)
+        w = move_weight(bv, opp.walk_mp, jump_mp_in_water(opp, self.board))
         hm.record_move(idx, False, (move["dest_x"], move["dest_y"]), w)
 
     def _princess_end_phase(self) -> None:
@@ -741,7 +751,7 @@ class MovementPhaseMixin:
         (``Princess.updateFriendlyHeatMap``): her units' hexes, a destroyed
         one out of the game."""
         hm = getattr(self, "princess_heatmap", None)
-        if hm is not None:
+        if hm is not None and self.princess_controls_opponents:
             hm.end_phase({i: None if o.destroyed or not o.deployed else (o.x, o.y)
                           for i, o in enumerate(self.opp_units)})
 

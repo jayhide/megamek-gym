@@ -57,15 +57,27 @@ class JavaCoordsMap:
     by bucket (``hash & (capacity - 1)``), within a bucket by insertion
     (a split on resize keeps the relative order; a re-inserted key goes to
     the tail). Capacity 16, doubled past 3/4 load or when a bucket would hold
-    nine entries below capacity 64 (``treeifyBin`` resizes instead)."""
+    nine entries below capacity 64 (``treeifyBin`` resizes instead).
 
-    __slots__ = ("_vals", "_seq", "_next", "cap")
+    Not ported: at capacity 64 or more a ninth key in one bucket makes Java
+    turn the bucket into a red-black tree (``HashMap.treeifyBin`` →
+    ``TreeNode.treeify``), whose ``moveRootToFront`` and ``putTreeVal``
+    (a new node linked after its tree parent) change the bucket's iteration
+    order. ``treeified`` counts such insertions (``Game`` reports it in the
+    round log as ``princess_heatmap_treeified``); from the first one on the
+    order here is not Java's. Only a 32-column board can hold nine hexes in
+    one bucket of 64 (Grasslands; ``tests/test_princess_herding.py
+    ::TestRules::test_treeify_reachable_only_on_wide_boards``), and only a map
+    that has held more than 48 entries has capacity 64 (docs/sim-status.md)."""
+
+    __slots__ = ("_vals", "_seq", "_next", "cap", "treeified")
 
     def __init__(self) -> None:
         self._vals: dict[tuple[int, int], int] = {}
         self._seq: dict[tuple[int, int], int] = {}
         self._next = 0
         self.cap = 16
+        self.treeified = 0
 
     def copy(self) -> "JavaCoordsMap":
         c = JavaCoordsMap()
@@ -73,6 +85,7 @@ class JavaCoordsMap:
         c._seq = dict(self._seq)
         c._next = self._next
         c.cap = self.cap
+        c.treeified = self.treeified
         return c
 
     def __len__(self) -> int:
@@ -90,8 +103,11 @@ class JavaCoordsMap:
             return
         mask = self.cap - 1
         b = java_hash(*k) & mask
-        if self.cap < 64 and sum(1 for o in self._vals if java_hash(*o) & mask == b) >= 8:
-            self.cap *= 2
+        if sum(1 for o in self._vals if java_hash(*o) & mask == b) >= 8:
+            if self.cap < 64:
+                self.cap *= 2          # treeifyBin resizes a small table
+            else:
+                self.treeified += 1    # Java treeifies the bucket: not ported
         self._vals[k] = v
         self._seq[k] = self._next
         self._next += 1

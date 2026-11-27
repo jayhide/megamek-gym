@@ -1306,6 +1306,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         target.spent_slots[loc].remove(crit_idx)
     elif crit_type == "weapon":
         target.weapon_destroyed[crit_idx] = True
+        target.weapon_mount_destroyed[crit_idx] = True
         w = target.template.weapons[crit_idx]
         if w.slots > 1:
             target.spent_slots.setdefault(loc, []).extend(
@@ -1405,6 +1406,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 0, target.jump_jets_remaining.get(loc, 0) - 1)
     elif crit_type == "equipment":
         target.equipment_destroyed[crit_idx] = True
+        target.equipment_mount_destroyed[crit_idx] = True
         eq = target.template.equipment[crit_idx]
         if eq.slots > 1:
             target.spent_slots.setdefault(loc, []).extend(
@@ -1424,10 +1426,17 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     # destroyed in earlier phases passes hits on as before.
     if critical_pool(target, loc):
         target.crit_locs_this_phase.add(loc)
+    # Java's mounts of a location destroyed by damage are hit (destroyed when
+    # the phase ends); those of a blown-off one are missing, not hit, and keep
+    # their state: a critical hit before the limb went stays destroyed
+    # (Entity.destroyLocation, Entity.java:12519-12553; Unit.weapon_mount_destroyed)
+    blown_off = loc in target.blown_off_locs
     # Destroy all weapons in this location
     for i, w in enumerate(target.template.weapons):
         if w.location == loc:
             target.weapon_destroyed[i] = True
+            if not blown_off:
+                target.weapon_mount_destroyed[i] = True
 
     # Destroy all ammo in this location (no explosion for already-destroyed)
     for i, a in enumerate(target.template.ammo):
@@ -1439,6 +1448,8 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     for i, eq in enumerate(target.template.equipment):
         if eq.location == loc:
             target.equipment_destroyed[i] = True
+            if not blown_off:
+                target.equipment_mount_destroyed[i] = True
             if eq.name == "AMS":
                 target.ams_destroyed = True
 

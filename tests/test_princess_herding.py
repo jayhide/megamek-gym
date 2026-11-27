@@ -45,17 +45,19 @@ FIXTURE = Path(__file__).parent / "data" / "princess_herding_states.json.gz"
 # MoveToContact paths of no MP (CLIMB_MODE_ON only): Java's one step, not empty
 MTC_CLIMB = 5
 # test_choice_with_the_anchor: per-path ranks of the stored first 20 equal
-# Java's with the anchor in 468 decisions, without it in 162 (none in which
-# only no-anchor matches); the Preta's are exact since its damage estimate
-# leaves the Snub-Nose PPC out (35 decisions; 434 / 159 before that fix); the 333 hold
-# the other open terms of her score
-CHOICE = {"exact": 436, "ranks: anchor False, none False": 333,
-          "ranks: anchor True, none False": 306, "ranks: anchor True, none True": 162,
-          "rank-exact UrbanMech": 174, "rank-exact Locust": 82, "rank-exact Hunchback": 76,
-          "rank-exact Jenner": 55, "rank-exact Trebuchet": 46, "rank-exact Preta": 35,
+# Java's (bit for bit) with the anchor in 473 decisions, without it in 163
+# (none in which only no-anchor matches); the Preta's are exact since its
+# damage estimate leaves the Snub-Nose PPC out (35 decisions); the 337 hold
+# the other open terms of her score. Jump-jet damage is matched to Java's jump
+# MP since the 2026-11-26 review (468 / 162 / 333 while such decisions were
+# skipped)
+CHOICE = {"exact": 441, "ranks: anchor False, none False": 337,
+          "ranks: anchor True, none False": 310, "ranks: anchor True, none True": 163,
+          "rank-exact UrbanMech": 175, "rank-exact Locust": 82, "rank-exact Hunchback": 76,
+          "rank-exact Jenner": 59, "rank-exact Trebuchet": 46, "rank-exact Preta": 35,
           "sim path above Java's stored ranks": 20, "tie longer than the stored paths": 12,
           "not in the sim's list": 10}
-SKIPS = {None: 2087, "jets": 49, "fell": 40, "rl jets": 36}
+SKIPS = {None: 2172, "fell": 40}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}
 
 
@@ -105,13 +107,13 @@ def _logged(rec: dict):
 
 
 def _unit(d: dict) -> Unit:
-    """Her unit as stored, with the limbs Java's observation shows blown off
-    (a weapon of a destroyed location that is not ``destroyed`` is
-    *missing*: ``Entity.destroyLocation(loc, true)``)."""
+    """Her unit as stored (a weapon's ``destroyed`` is Java's
+    ``Mounted.isDestroyed()``: ``Unit.weapon_mount_destroyed``, False for a
+    missing mount of a blown-off limb that no critical hit destroyed)."""
     from tests.sim_validation.reconstruct import reconstruct_unit
     u = reconstruct_unit(d["opp"], d["unit"])
     u.heat = d["opp"]["heat"]
-    u.blown_off_locs = _blown_off(u)
+    _match_jets(u, d["opp"])
     # crew hits (Java's damage level reads them; the sim's units get
     # pilot_hits with pilot damage, princess_morale._crew_hits)
     u.pilot_hits = d["opp"].get("crit_state", {}).get("pilot_hits", 0)
@@ -121,38 +123,42 @@ def _unit(d: dict) -> Unit:
 def _rl_unit(d: dict) -> Unit:
     from tests.sim_validation.reconstruct import reconstruct_unit
     u = reconstruct_unit(d["rl"], d["unit"])
-    u.blown_off_locs = _blown_off(u)
+    _match_jets(u, d["rl"])
     u.pilot_hits = d["rl"].get("crit_state", {}).get("pilot_hits", 0)
     return u
 
 
-def _blown_off(u: Unit) -> set:
-    """The limbs Java's observation shows blown off: a destroyed location
-    with a weapon that is not ``destroyed`` (its mounts are *missing*)."""
-    out = set()
-    for loc in Location:
-        flags = [u.weapon_destroyed[i] for i, w in enumerate(u.template.weapons) if w.location == loc]
-        if u.loc_destroyed[loc] and flags and not all(flags):
-            out.add(loc)
-    return out
+def _match_jets(u: Unit, java: dict) -> None:
+    """Jump jets lost as Java's ``mp_jump`` says: the reconstruction carries
+    no jump-jet damage (a critical hit, or the jets of a destroyed torso);
+    which torso lost them does not change the BV (every supported unit's jets
+    sit in its torsos, no water in the fixture's boards), the count does."""
+    want = java.get("mp_jump", u.jump_mp)
+    while u.jump_mp > want:
+        loc = next(l for l in (Location.LT, Location.RT, Location.CT)
+                   if u.jump_jets_remaining.get(l, 0) > 0)
+        u.jump_jets_remaining[loc] -= 1
+    assert u.jump_mp == want, (u.template.name, u.jump_mp, want)
 
 
 def _bvs(u: Unit) -> set[int]:
     """``current_bv`` of the stored unit; for a Preta whose left arm has taken
-    internal damage both readings of its blade (counted / not): the
-    observation carries no state of the blade (a critical hit on it, or the
-    arm blown off — the blade *missing* and still counted — or destroyed by
-    damage), and the blade is all that differs."""
+    internal damage both readings of its blade (counted / not): Java's
+    observation lists no equipment (``ObservationBuilder`` writes weapons and
+    ammo only), so the blade's ``isDestroyed()`` (a critical hit on it, or the
+    arm destroyed by damage; not when the arm was blown off — the blade
+    *missing* and still counted) is not in the fixture, and the blade is all
+    that differs. The sim's own rule is pinned without a JVM
+    (``TestRules.test_bv_blown_off_after_a_critical``)."""
     out = {current_bv(u)}
     t = u.template
     if t.chassis == "Preta" and u.armor[Location.LA][2] < t.armor[Location.LA][2]:
         blade = next(j for j, e in enumerate(t.equipment) if e.name == "Retractable Blade")
-        saved = (set(u.blown_off_locs), list(u.equipment_destroyed))
-        for off, hit in ((True, False), (False, True)):
-            u.blown_off_locs = saved[0] | {Location.LA} if off else saved[0] - {Location.LA}
-            u.equipment_destroyed[blade] = hit
+        saved = u.equipment_mount_destroyed[blade]
+        for hit in (False, True):
+            u.equipment_mount_destroyed[blade] = hit
             out.add(current_bv(u))
-        u.blown_off_locs, u.equipment_destroyed = saved
+        u.equipment_mount_destroyed[blade] = saved
     return out
 
 
@@ -165,11 +171,11 @@ def _rally(d: dict) -> bool | None:
 def _skip(d: dict) -> str | None:
     """Why the stored units are not her state at the round's movement start:
     ``fell`` (she moved first and the stored observation is after her move:
-    Java's armor / internal at the morale check or at her move differ from it) or ``jets`` (a jump
-    jet hit on her unit or the RL unit: the reconstructed unit has no such
-    damage)."""
+    Java's armor / internal at the morale check or at her move differ from it).
+    Jump-jet damage, which the reconstruction lacks, is matched to Java's
+    jump MP (``_match_jets``)."""
     mv = d.get("hm_move")
-    u = _unit(d)
+    _unit(d), _rl_unit(d)                 # every stored unit reconstructs (jets matched)
     armor = sum(max(a.get("armor", 0), 0) + max(a.get("rear_armor", 0) or 0, 0)
                 for a in d["opp"]["armor"])
     internal = sum(max(a.get("internal", 0), 0) for a in d["opp"]["armor"])
@@ -178,11 +184,6 @@ def _skip(d: dict) -> str | None:
         seen.append((mv["armor"], mv["internal"]))
     if any(a != (armor, internal) for a in seen):
         return "fell"
-    if d["opp"].get("mp_jump", u.jump_mp) != u.jump_mp:
-        return "jets"
-    e = _rl_unit(d)
-    if d["rl"].get("mp_jump", e.jump_mp) != e.jump_mp:
-        return "rl jets"
     return None
 
 
@@ -249,7 +250,7 @@ class TestAgainstJava:
             assert (u.walk_mp, u.jump_mp) == (mv["walk"], mv["anyjmp"]), _ident(d)
             assert move_weight(bv, u.walk_mp, u.jump_mp) == mv["weight"], _ident(d)
             n["broken" if rally else "damaged" if bv != u.template.bv else "pristine"] += 1
-        assert n == {"damaged": 1201, "pristine": 491, "broken": 308, "blade unobserved": 48,
+        assert n == {"damaged": 1248, "pristine": 493, "broken": 331, "blade unobserved": 48,
                      "walk changed": 1}, n
 
     def test_morale_check_is_javas(self):
@@ -282,12 +283,15 @@ class TestAgainstJava:
                 n["blade unobserved"] += 1        # the sums are pinned above
                 continue
             check_morale(g)
+            # the dump's BV records of this round (it also carries earlier
+            # rounds' when the decision before was not stored)
+            now, = [b for b in bvl if b["round"] == d["round"]]
             assert rng.used == (roll is not None), _ident(d)
-            assert (0 in g.princess_broken) == bvl[0]["broken"], _ident(d)
-            assert g.princess_round_bv.get(0, -1) == bvl[0]["bv"], _ident(d)
+            assert (0 in g.princess_broken) == now["broken"], _ident(d)
+            assert g.princess_round_bv.get(0, -1) == now["bv"], _ident(d)
             n["rolled" if roll is not None else "no roll"] += 1
-            n["broken"] += bvl[0]["broken"]
-        assert n == {"no roll": 1448, "rolled": 515, "broken": 361, "blade unobserved": 98}, n
+            n["broken"] += now["broken"]
+        assert n == {"no roll": 1490, "rolled": 556, "broken": 395, "blade unobserved": 98}, n
 
     def test_empty_path_rule(self):
         """An empty ``MovePath`` (no step) is a chosen path of no MP that is not
@@ -386,6 +390,12 @@ class TestAgainstJava:
             if any(_skip(d) for d in decs):
                 n["skip"] += 1
                 continue
+            if any(d.get("hm_move") and d["hm_move"]["round"] == d["round"]
+                   and d["hm_move"]["walk"] != d["java"]["wmp"] for d in decs):
+                # her walk MP at the move line is not the one she ranked with
+                # (test_weight_is_javas "walk changed")
+                n["walk changed"] += 1
+                continue
             hm = FriendlyHeatMap()
             for d in decs:
                 assert _lists(hm) == _logged(d["hm"]), (_ident(d), _lists(hm), d["hm"])
@@ -402,7 +412,7 @@ class TestAgainstJava:
                     hm.end_phase({k: pos.get(k) for k in hm.last})
                 n["decisions"] += 1
             n["games"] += 1
-        assert n == {"decisions": 1530, "games": 157, "skip": 34, "gap": 25}, n
+        assert n == {"decisions": 1758, "games": 178, "skip": 12, "gap": 25, "walk changed": 1}, n
 
 
     def test_choice_with_the_anchor(self):
@@ -412,7 +422,8 @@ class TestAgainstJava:
         is Java's (the anchor from the logged map: ``test_ratings_and_anchor``),
         Java's pick is first under the sim's whole order (rank, hexes moved,
         expected damage) up to the tie-break stand-in; without the anchor the
-        same decisions' ranks are not Java's."""
+        same decisions' ranks are not Java's. Ranks compare exactly: Java's
+        logged doubles are the sim's bit for bit on every rank-exact decision."""
         import tests.test_princess_candidates as tc
         from megamek_gym.sim import princess
         import princess_path_states as ps
@@ -437,7 +448,7 @@ class TestAgainstJava:
                 keys = princess._order_keys(ranked, obs, rl.to_obs_dict(), g.board, g.board_hexes,
                                             g.los_table, True, fc, set(), None)
                 rank = dict(zip(packed, (k[0] for k in keys)))
-                res[arm] = (keys, all(abs(rank[v] - jr) < 1e-6 for v, jr, _ in d["top"]))
+                res[arm] = (keys, all(rank[v] == jr for v, jr, _ in d["top"]))
             keys, exact = res["anchor"]
             n["ranks: anchor %s, none %s" % (exact, res["none"][1])] += 1
             if not exact:
@@ -445,12 +456,12 @@ class TestAgainstJava:
             n["rank-exact " + d["unit"].split()[0]] += 1
             floor = d["top"][-1][1]
             stored = {t[0] for t in d["top"]}
-            if any(k[0] > floor + 1e-9 and v not in stored for v, k in zip(packed, keys)):
+            if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
                 # a sim path above Java's last stored rank that she did not
                 # rank: the ranked sets differ (not checkable on this fixture)
                 n["sim path above Java's stored ranks"] += 1
                 continue
-            if len(d["top"]) == ps.TOP_RANKED and abs(floor - d["top"][0][1]) < 1e-9:
+            if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
                 n["tie longer than the stored paths"] += 1
                 continue
             pick = keys[packed.index(d["java"]["best"])]
@@ -531,6 +542,173 @@ class TestRules:
         assert move_weight(432, 8, 0) == 1
         assert move_weight(875, 5, 5) == 375
 
+    @staticmethod
+    def _bv_after(name: str, crit: tuple | None, lose) -> tuple[int, Unit]:
+        from megamek_gym.sim.firing import _apply_critical_choice
+        u = Unit(UNIT_TEMPLATES[name], 1, 0)
+        u.reset_state()
+        if crit:
+            _apply_critical_choice(u, *crit)
+        lose(u)
+        return current_bv(u), u
+
+    def test_bv_blown_off_after_a_critical(self):
+        """A mount a critical hit destroyed stays destroyed when its limb is
+        blown off later (``Entity.applyDamage`` turns hit into destroyed,
+        Entity.java:7394-7400; ``destroyLocation(loc, true)`` only sets it
+        missing, :12519-12553), and BV skips ``isDestroyed()`` mounts
+        (``processOffensiveEquipment`` BVCalculator.java:977, ``assembleAmmo``
+        :1202); a missing mount no critical hit destroyed still counts."""
+        from megamek_gym.sim.firing import _destroy_location
+
+        def lose_lt(u):                 # left torso destroyed: the left arm is blown off
+            u.armor[Location.LT] = [0, 0, 0]
+            u.loc_destroyed[Location.LT] = True
+            _destroy_location(u, Location.LT)
+
+        def blow_off_ra(u):             # a critical roll of 12 on the right arm
+            u.armor[Location.RA] = [0, 0, 0]
+            u.loc_destroyed[Location.RA] = True
+            u.blown_off_locs.add(Location.RA)
+            _destroy_location(u, Location.RA)
+
+        preta = "Preta C-PRT-O Invictus"
+        blade = next(j for j, e in enumerate(UNIT_TEMPLATES[preta].equipment)
+                     if e.name == "Retractable Blade")
+        kept, u0 = self._bv_after(preta, None, lose_lt)
+        hit, u1 = self._bv_after(preta, (Location.LA, "equipment", blade), lose_lt)
+        assert Location.LA in u0.blown_off_locs and not u0.equipment_mount_destroyed[blade]
+        assert u1.equipment_mount_destroyed[blade]
+        # Java: the blade's 8.625 x speed factor 1.50 (run 9, jump 0:
+        # round((1 + (9 - 5) / 10) ** 1.2, 2)) x small cockpit 0.95 = 12.29
+        # leaves the offensive value; 884 - 871 = 13 after Java's rounding
+        assert (kept, hit) == (884, 871)
+        assert abs((kept - hit) - 8.625 * 1.50 * 0.95) < 1
+
+        urban = "UrbanMech UM-R60"
+        ac10 = next(i for i, w in enumerate(UNIT_TEMPLATES[urban].weapons) if w.name == "AC/10")
+        kept, u0 = self._bv_after(urban, None, blow_off_ra)
+        hit, u1 = self._bv_after(urban, (Location.RA, "weapon", ac10), blow_off_ra)
+        assert not u0.weapon_mount_destroyed[ac10] and u1.weapon_mount_destroyed[ac10]
+        # Java: with the AC/10 destroyed its ammo (15, in the right torso) has
+        # no weapon to feed: 15 x speed factor 0.88 (run 3 + round(jump 2 / 2)
+        # = 4: round((1 + (4 - 5) / 10) ** 1.2, 2)) = 13.2 leaves the
+        # offensive value; missing (no critical) it still feeds it
+        assert (kept, hit) == (360, 347)
+        assert abs((kept - hit) - 15 * 0.88) < 1
+
+        # destroyed by damage: every mount destroyed, the critical changes nothing
+        def destroy_ra(u):
+            u.armor[Location.RA] = [0, 0, 0]
+            u.loc_destroyed[Location.RA] = True
+            _destroy_location(u, Location.RA)
+        a, ua = self._bv_after(urban, None, destroy_ra)
+        b, _ = self._bv_after(urban, (Location.RA, "weapon", ac10), destroy_ra)
+        assert a == b == 347 and ua.weapon_mount_destroyed[ac10]
+
+    def test_mount_state_reaches_clone_and_snapshot(self):
+        g = Game(rl_unit_name="Preta C-PRT-O Invictus",
+                 opponent_unit_names="Preta C-PRT-O Invictus", rng=random.Random(1))
+        g.reset(seed=3)
+        u = g.opp_unit
+        u.equipment_mount_destroyed[0] = True
+        u.weapon_mount_destroyed[1] = True
+        u.blown_off_locs.add(Location.LA)
+        c = g.clone(5)
+        assert c.opp_unit.equipment_mount_destroyed[0] and c.opp_unit.weapon_mount_destroyed[1]
+        assert Location.LA in c.opp_unit.blown_off_locs
+        c.opp_unit.equipment_mount_destroyed[0] = False
+        assert u.equipment_mount_destroyed[0]
+        snap = u.to_obs_dict()
+        assert snap["equipment_mount_destroyed"][0] and snap["weapons"][1]["mount_destroyed"]
+        assert snap["blown_off"] == [int(Location.LA)]
+
+    def test_treeify_reachable_only_on_wide_boards(self, megamek_dir):
+        """``HashMap.treeifyBin`` treeifies a bucket at capacity >= 64 on its
+        ninth key (not ported: ``JavaCoordsMap.treeified``). A heat map's keys
+        are board hexes and it holds at most 100 entries (capacity <= 256):
+        on a 16-column board no bucket of 64 or more holds nine hexes, on the
+        32-column Grasslands one of 64 does."""
+        import re
+        from megamek_gym.sim.board import SUPPORTED_BOARDS
+        most = {}
+        for name in SUPPORTED_BOARDS:
+            w, h = map(int, re.search(r"(\d+)x(\d+)", name).groups())
+            for cap in (64, 128, 256):
+                c = Counter(java_hash(x, y) & (cap - 1) for x in range(w) for y in range(h))
+                most[(name.split()[-1], cap)] = max(c.values())
+        assert {k: v for k, v in most.items() if v >= 9} == {("BattleMat", 64): 9}, most
+        # Grasslands is the only 32-column board
+        assert [n for n in SUPPORTED_BOARDS if "32x" in n] == [
+            "Grasslands BattleMats/32x17 Grasslands C BattleMat"]
+
+    def test_treeify_is_counted(self):
+        m = JavaCoordsMap()
+        m.cap = 64
+        keys = [(x, y) for x in range(32) for y in range(17)
+                if java_hash(x, y) & 63 == java_hash(1, 0) & 63]
+        assert len(keys) == 9
+        for k in keys[:8]:
+            m.put(k, 1)
+        assert m.treeified == 0
+        m.put(keys[8], 1)
+        assert m.treeified == 1 and m.cap == 64 and m.copy().treeified == 1
+        # below 64 a ninth key resizes instead (treeifyBin)
+        m = JavaCoordsMap()
+        m.cap = 32
+        same = [(x, y) for x in range(32) for y in range(17) if java_hash(x, y) & 31 == 0][:9]
+        for k in same:
+            m.put(k, 1)
+        assert m.cap == 64 and m.treeified == 0
+
+    def test_jump_mp_in_water(self, megamek_dir):
+        """``Mek.getJumpMP`` (Mek.java:1100-1106; ``BV_CALCULATION`` keeps the
+        rule), the BV's and the heat-map weight's jump MP: a mek below the
+        surface of depth 2 or more has none, in depth 1 only its torso jets
+        (every supported unit's jets sit in its torsos: no change). Downtown's
+        (7, 8) is depth 2 without a bridge."""
+        import warnings
+        from megamek_gym.config import MegaMekConfig
+        from megamek_gym.sim.battle_value import jump_mp_in_water
+        from megamek_gym.sim.board import SUPPORTED_BOARDS
+        from megamek_gym.sim.env import MegaMekSimEnv
+        torsos = {Location.CT, Location.LT, Location.RT}
+        for name, t in UNIT_TEMPLATES.items():
+            assert set(t.jump_jet_locations) <= torsos, name
+        boards = {}
+        for name in SUPPORTED_BOARDS:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                boards[name] = MegaMekSimEnv._load_board(MegaMekConfig(
+                    board=name, backend="sim", megamek_dir=megamek_dir))
+        deep = {n: [(x, y) for x in range(b.width) for y in range(b.height)
+                    if b.water_depth(x, y) >= 2] for n, b in boards.items()}
+        assert {n: v for n, v in deep.items() if v} == {"Map Set 6/16x17 City (Downtown)": [(7, 8)]}
+        b = boards["Map Set 6/16x17 City (Downtown)"]
+        assert not b.on_bridge_deck(7, 8) and b.water_depth(7, 7) == 1
+        jenner = Unit(UNIT_TEMPLATES["Jenner JR7-D"], 1, 0)
+        jenner.reset_state()
+        got = {}
+        for xy in ((7, 8), (7, 7), (2, 2)):
+            jenner.x, jenner.y = xy
+            got[xy] = (jump_mp_in_water(jenner, b), current_bv(jenner, b))
+        # submerged in depth 2: jump 0, so speed factor 1.37 (run 8:
+        # round(1.3 ** 1.2, 2)) for 1.76 (run 8 + round(5 / 2) = 11), movement
+        # heat 2 (run) for 5 (jump), defensive factor 1.3 either way (run 8 and
+        # jump 5 both TMM 3): 875 -> 812
+        assert got == {(7, 8): (0, 812), (7, 7): (5, 875), (2, 2): (5, 875)}
+        assert current_bv(jenner) == 875                      # no board: no water rule
+        # her move weight reads the same jump MP (getAnyTypeMaxJumpMP)
+        g = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names="Jenner JR7-D",
+                 board=b, rng=random.Random(1))
+        g.reset(seed=1)
+        opp = g.opp_unit
+        opp.x, opp.y = 7, 8
+        g.princess_heatmap = FriendlyHeatMap()
+        g.princess_round_bv = {0: 812}
+        g._record_princess_move(0, opp, {"mp_used": 2, "is_jump": False, "dest_x": 7, "dest_y": 9})
+        assert g.princess_heatmap.activity.items() == [((7, 9), move_weight(812, opp.walk_mp, 0))]
+
 
 class TestGameWiring:
     def _game(self, unit="Preta C-PRT-O Invictus"):
@@ -559,6 +737,47 @@ class TestGameWiring:
         assert c.princess_heatmap.activity.items() == g.princess_heatmap.activity.items()
         c.princess_heatmap.record_move(0, False, (0, 0), 999)
         assert (0, 0) not in g.princess_heatmap.activity
+
+    def test_scripted_opponent_rolls_no_morale(self, monkeypatch):
+        """A scripted opponent (``opponent_move_source = "legal"``, Java's
+        dual-bot games) has no Princess: no morale check, no heat map. The same
+        game with Princess rolls her morale 2d6 from round 1 (a Locust against
+        a Trebuchet: BV ratio 432 / 984 = 0.44, +2; target 2 - 1 + 2 = 3)."""
+        import megamek_gym.sim.princess_morale as pm
+        calls = []
+        real = pm.d6
+
+        def counted(n, rng):
+            calls.append(n)
+            return real(n, rng)
+        monkeypatch.setattr(pm, "d6", counted)
+
+        def play(scripted):
+            calls.clear()
+            g = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names="Locust LCT-1V",
+                     rng=random.Random(2))
+            if scripted:
+                pick = random.Random(0)
+                g._select_opponent_move = lambda o, moves, rl_has_moved=False: pick.randrange(len(moves))
+                g.opponent_move_source = "legal"
+            pol = random.Random(1)
+            obs = g.reset(seed=2)
+            while not (obs.get("terminated") or obs.get("truncated")) and g.round < 6:
+                obs = g.step(pol.randrange(max(1, len(obs["legal_moves"]))))
+            return g, len(calls)
+
+        g, n = play(scripted=False)
+        assert n >= 1 and g.princess_round_bv
+        g, n = play(scripted=True)
+        assert n == 0 and not g.princess_round_bv and not g.princess_broken
+        assert len(g.princess_heatmap.activity) == 0 and g.princess_heatmap.last == {}
+
+    def test_treeified_map_is_reported(self):
+        g = self._game()
+        g.princess_heatmap.activity.treeified = 2
+        g.step(0)
+        assert g.round_log[-1]["princess_heatmap_treeified"] == 2
+        assert "princess_heatmap_treeified" not in self._game().round_log
 
     def test_anchor_reaches_the_score(self, monkeypatch):
         """``_princess_context`` passes the anchor as ``friends_coords``."""
