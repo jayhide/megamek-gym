@@ -440,3 +440,37 @@ class TestScoreWiring:
         g.rl_unit.shutdown = True
         g._select_opponent_move(g.opp_unit, moves, rl_has_moved=False)
         assert seen == {"moved": True, "ends": None}
+
+
+class TestImmobileEnemy:
+    """Java's movement-phase estimate against an immobile (shut-down or
+    knocked-out) enemy. The harness's RLPrincess uses the quick damage estimate
+    (RLPrincess.useQuickDamageEstimate = true): max damage at range x 0.42, no
+    to-hit at all, so FireControl's immobile -4 (guessToHitModifierHelperForAnyAttack)
+    never enters her fire estimate. It enters the kick guesses only: her own
+    kick's target is the dummy EntityState(Targetable), immobile whatever the
+    enemy is (already -4); the enemy's kick against her has her path state as
+    target and no check of the kicker's consciousness (guessToHitModifierPhysical:
+    only prone / hip / elevation / arc), so a knocked-out enemy that stands
+    still keeps its kick threat. Her score of every path is therefore the same
+    with the enemy conscious or not, once it is evaluated as moved."""
+
+    def test_score_ignores_the_enemy_being_out(self):
+        g = _duel()
+        (ax, ay), (tx, ty), d = _open_pair(g)
+        opp, rl = g.opp_unit, g.rl_unit
+        opp.x, opp.y, opp.facing = ax, ay, 0
+        rl.x, rl.y, rl.facing = tx, ty, (d + 3) % 6
+        rl.movement_type = "none"
+        u = opp.to_obs_dict()
+        awake = rl.to_obs_dict()
+        rl.unconscious = True
+        out = rl.to_obs_dict()
+        assert out.get("crew_unconscious") and not awake.get("crew_unconscious")
+        for f in range(6):
+            move = {"dest_x": ax, "dest_y": ay, "facing": f, "mp_used": 1, "hexes_moved": 0}
+            a = princess.score_move_parts(move, u, awake, g.board, g.board_hexes, g.los_table,
+                                          True, None, set())
+            b = princess.score_move_parts(move, u, out, g.board, g.board_hexes, g.los_table,
+                                          True, None, set())
+            assert a == b

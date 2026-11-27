@@ -96,6 +96,12 @@ def attempt_startup(unit: Unit, rng: random.Random | None = None) -> dict | None
         return {"entity_id": unit.entity_id, "name": name,
                 "type": "startup", "auto": True, "heat": unit.heat}
 
+    # A knocked-out pilot fails the roll it would need, without dice
+    # (HeatResolver.java:604-608).
+    if not unit.crew_active:
+        return {"entity_id": unit.entity_id, "name": name,
+                "type": "startup_failed", "auto": True, "heat": unit.heat}
+
     # Roll for startup: TN = 4 + floor((heat - 14) / 4) * 2
     r = rng or random
     tn = 4 + (((unit.heat - 14) // 4) * 2)
@@ -108,8 +114,20 @@ def attempt_startup(unit: Unit, rng: random.Random | None = None) -> dict | None
             "type": "startup_failed", "roll": roll, "tn": tn, "heat": unit.heat}
 
 
-def check_overheat(unit: Unit, rng: random.Random | None = None) -> dict:
+def check_overheat(unit: Unit, rng: random.Random | None = None,
+                   may_shut_down: bool = True, shutdown_psr=None,
+                   board=None) -> dict:
     """Check for overheat effects: shutdown and ammo explosion.
+
+    *may_shut_down*: Java's shutdown branch runs only for a mek that was not
+    shut down when its heat was resolved (``else if (heat >= 14 &&
+    !isShutDown())``, HeatResolver.java:590 / 675): one that failed its startup
+    roll, or stays down at 30+, rolls nothing here. *shutdown_psr* (a callable
+    on the unit) resolves the "reactor shutdown" piloting roll (+3) Java adds
+    and resolves when a standing mek shuts down from the heat, before it is
+    marked shut down (:680-688, :749-756); a pilot knocked out shuts down
+    without a roll and without that piloting roll (:691-699). *board* is the
+    landing board of an ejection after an ammo explosion.
 
     Returns a dict describing what happened.
     """
@@ -124,43 +142,55 @@ def check_overheat(unit: Unit, rng: random.Random | None = None) -> dict:
     # explosion (CASE) still shut down or not on the roll before it.
     # TNs: 4 + ((heat - 14) // 4) * 2; roll >= tn avoids. At 30+ the shutdown
     # is automatic, no roll (Java trace 2026-11-25: heat 33, shutdown_tn -1).
-    if unit.heat >= 30:
+    if not may_shut_down or unit.shutdown:
+        pass
+    elif unit.heat >= 30:
+        if shutdown_psr is not None and not unit.prone:
+            effects["shutdown_falls"] = shutdown_psr(unit)
+        unit.shutdown = True
+        effects["shutdown"] = True
+    elif not unit.crew_active:
         unit.shutdown = True
         effects["shutdown"] = True
     else:
         tn = 4 + ((unit.heat - 14) // 4) * 2
         roll = d6(2, r)
         if roll < tn:
+            if shutdown_psr is not None and not unit.prone:
+                effects["shutdown_falls"] = shutdown_psr(unit)
             unit.shutdown = True
             effects["shutdown"] = True
 
     # Ammo explosion check (heat >= 19): roll 2d6, explode on a roll below
-    # the TN (19 -> 4, 23 -> 6, 28 -> 8).
+    # the TN (19 -> 4, 23 -> 6, 28 -> 8). Java rolls whatever the mek carries
+    # (HeatResolver.java:814-854: the roll comes before explodeAmmoFromHeat
+    # looks for a bin); with no bin that can explode a failed roll does
+    # nothing (TWGameManager.java:24289-24341).
     if unit.heat >= 19:
+        if unit.heat >= 28:
+            tn = 8
+        elif unit.heat >= 23:
+            tn = 6
+        else:
+            tn = 4
+        roll = d6(2, r)
+        effects["ammo_roll"] = (tn, roll)
         # Bins that can still explode: shots left and the slot not already hit
-        # (TWGameManager.java:24316-24333: getHittableShotsLeft() > 0, !isHit()).
+        # (TWGameManager.java:24296-24333: getHittableShotsLeft() > 0, !isHit()).
         bins = [i for i, n in enumerate(unit.ammo_remaining)
                 if n > 0 and not unit.ammo_slot_hit[i]]
-        if bins:
-            if unit.heat >= 28:
-                tn = 8
-            elif unit.heat >= 23:
-                tn = 6
-            else:
-                tn = 4
-            roll = d6(2, r)
-            if roll < tn:
-                effects["ammo_explosion"] = True
-                # The bin with the most damaging single shot explodes, ties to
-                # the most total damage (TWGameManager.java:24322-24336, TW
-                # p.160), with the consequences of a crit on it: a unit without
-                # CASE is out of the game (the pilot ejects), a unit with CASE
-                # (the Preta) loses the location and plays on (Java traces
-                # 2026-11-25).
-                worst = max(bins, key=lambda i: (
-                    _ammo_explosion_damage(unit, i),
-                    unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
-                _apply_critical_choice(
-                    unit, unit.template.ammo[worst].location, "ammo", worst)
+        if roll < tn and bins:
+            effects["ammo_explosion"] = True
+            # The bin with the most damaging single shot explodes, ties to
+            # the most total damage (TWGameManager.java:24320-24333, TW
+            # p.160), with the consequences of a crit on it: a unit without
+            # CASE is out of the game (the pilot ejects), a unit with CASE
+            # (the Preta) loses the location and plays on (Java traces
+            # 2026-11-25).
+            worst = max(bins, key=lambda i: (
+                _ammo_explosion_damage(unit, i),
+                unit.ammo_remaining[i] * _ammo_explosion_damage(unit, i)))
+            _apply_critical_choice(
+                unit, unit.template.ammo[worst].location, "ammo", worst, r, board)
 
     return effects

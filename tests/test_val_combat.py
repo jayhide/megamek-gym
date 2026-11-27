@@ -180,6 +180,11 @@ class TestAimedShots:
                  if hl["roll"] == -1]
         assert aimed and all(_firing_state(s.raw_obs, hl["entity_id"]) is not None
                              for s, hl in aimed)
+        # ... and against the location the sim's Princess aims at (not skipped:
+        # each record's phase has the armor and the attacks to build it from)
+        from tests.sim_validation.test_roll_log import _sim_aimed_location
+        assert all(_sim_aimed_location(s.raw_obs, hl, _firing_state(s.raw_obs, hl["entity_id"]))
+                   == hl["location"] for s, hl in aimed), aimed
 
         # Negative control: a -1 on a hit whose target was not immobile is a
         # lost roll, and fails (every aimed record's target flag cleared).

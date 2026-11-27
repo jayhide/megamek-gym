@@ -114,7 +114,9 @@ def physical_hit_table(attack_type: str, attacker: Unit, target: Unit,
 def _adjacent_and_able(attacker: Unit, target: Unit, board: Board) -> bool:
     """Checks every physical attack shares: neither unit destroyed, the
     attacker standing, awake and not after a sprint, the target one hex away."""
-    if attacker.destroyed or attacker.prone or attacker.shutdown:
+    # an unconscious pilot makes no physical attack (Entity.isEligibleForPhysical:
+    # isActive, skip_ineligible_physical on by default)
+    if attacker.destroyed or attacker.prone or attacker.shutdown or not attacker.crew_active:
         return False
     if target.destroyed:
         return False
@@ -479,8 +481,8 @@ def punch_through_mod(target: Unit, hit_table: str, side: str,
 def _base_piloting_value(unit: Unit) -> int:
     """Java ``Entity.getBasePilotingRoll().getValue()`` as the falling-damage
     estimate reads it: no chance (a value above 12) for a shut-down mek or an
-    unconscious pilot (``immobile`` without a shutdown: set by
-    cross-validation only, the sim models no pilot damage), else
+    unconscious pilot (``Unit.immobile``: since 2026-11-26 the sim models
+    pilot damage; the IMPOSSIBLE of ``base_piloting_target`` too), else
     ``Unit.base_piloting_target`` (gyro, legs and actuators as Java's)."""
     if unit.shutdown or getattr(unit, "immobile", False):
         return AUTOMATIC_FAIL

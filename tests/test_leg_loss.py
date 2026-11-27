@@ -68,13 +68,16 @@ class TestPilotingTarget:
         assert game.piloting_target(unit) == 5 + 5 + 1
         assert game.piloting_target(unit, 2) == 5 + 5 + 1 + 2
 
-    def test_both_legs_is_an_automatic_failure_without_dice(self):
+    def test_both_legs_is_an_automatic_failure(self):
+        """A movement check still rolls its 2d6 (doSkillCheckWhileMoving,
+        TWGameManager.java:8839-8877; ``Game._roll_psr``)."""
         game = _game()
         unit = game.rl_unit
         _lose(unit, Location.RL, Location.LL)
         assert game.piloting_target(unit) == AUTOMATIC_FAIL
-        game.rng = ReplayRng([])
-        assert game._roll_psr(unit, 1) == (False, AUTOMATIC_FAIL, None)
+        game.rng = ReplayRng([6, 6])
+        assert game._roll_psr(unit, 1) == (False, AUTOMATIC_FAIL, 12)
+        assert game.rng.remaining == 0
 
     def test_leg_lost_this_phase_does_not_count_yet(self):
         """A leg destroyed in this phase is "doomed" in Java, not bad: the
@@ -139,7 +142,7 @@ class TestStandingUp:
         _lose(unit, Location.RL)
         moves = enumerate_moves(unit, game.board, game.opp_unit)
         stand = next(i for i, m in enumerate(moves) if m["mp_used"] == 1)
-        game.rng = ReplayRng([4, 5, 1, 3, 4])   # 9 < 10: fall (direction 1, CT)
+        game.rng = ReplayRng([4, 5, 1, 3, 4, 6, 6])   # 9 < 10: fall (direction 1, CT), pilot ok
         info = game._execute_move(unit, moves, stand, (8, 11))
         assert info["psr_target"] == 10 and info["psr_roll"] == 9
         assert unit.prone and unit.standup_attempts == 1 and unit.mp_used == 1

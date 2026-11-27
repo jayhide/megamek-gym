@@ -1,6 +1,6 @@
 # Pilot damage and consciousness: sizing from Java's records, the rule from source, the sim port
 
-Date: 2026-11-26 · Status: concluded 2026-11-26 for the sim side — **(a): ported; the sim's pilot hits per game are Java's in 11 of 12 cell-sides (±15 %, UrbanMech Princess +25 %, z +1.9), pilot / cockpit deaths match; the Preta cell's RL win share moves 13.1 → 16.9 (Java 19.0). Branch `pilot-damage` not merged; Java cross-validation written, waits for a bridge field; observation change is the user's decision**
+Date: 2026-11-26 · Status: concluded 2026-11-26 for the sim side; second review round done (second addendum: no aim at a covered target, Java's base piloting roll everywhere, the game ends in the END phase; against the pooled Java cells 12 of 12 cell-sides within ±20 %) — **(a): ported; the sim's pilot hits per game are Java's in 11 of 12 cell-sides (±15 %, UrbanMech Princess +25 %, z +1.9), pilot / cockpit deaths match; the Preta cell's RL win share moves 13.1 → 16.9 (Java 19.0). Branch `pilot-damage` not merged; Java cross-validation written, waits for a bridge field; observation change is the user's decision**
 Git: megamek-gym `1d3cb02` (branch base), branch `pilot-damage` head `a69cf84` (sim `abe1ef2`), megamek `041b16ef6c` (read only, not edited, no JVM run)
 
 ## Question
@@ -14,9 +14,11 @@ change about them, and does a port reproduce Java's game-level numbers?
 ## Sizing from the stored Java records (no new collection)
 
 Records: the outcome-parity Princess arm, Woodland mirrors, forced withdrawal off, scripted RL
-policy. Game level on every stored game of the protocol (Preta / Hunchback: the pooled 1,300 of
+policy. Game level on the stored games with per-game pilot fields at the time (Preta / Hunchback: the pooled 1,300 of
 `2026-11-25-java-reference-cells.md`; the other four: `runs/outcome_parity/leg-rule-nowithdraw/`
-150 + the physical-rate entry's 150). Per-round attribution on the games with per-observation
+150 + the physical-rate entry's 150, *not* the 1,000 of that entry's addendum — the 700 more games,
+session scratchpad `pscore/javagrow/data/`, were left out by mistake; the second addendum recomputes
+every comparison against the pooled cells). Per-round attribution on the games with per-observation
 capture (`obs_cap`: 300 Preta / Hunchback, 150 others; session scratchpad `physx/java{,2}`).
 Script: session scratchpad `pilot/size.py`.
 
@@ -80,7 +82,7 @@ hit k a 2d6 against `Compute.getConsciousnessNumber(k)` (Compute.java:5478-5488:
 10 / 11** for 0 / 1..5 hits); success: KO-this-round cleared; failure: unconscious, KO this round,
 stop.
 **Wake-up** (`resolveCrewWakeUp` :18523-18563): end phase, every unconscious pilot not KO this
-round, 2d6 against the number of its current hits. Order in the END phase
+round, 2d6 (:18537) against `Compute.getConsciousnessNumber(hits)` of its current hits (:18546). Order in the END phase
 (TWPhasePreparationManager.java:193-216): `resolveHeat` (per mek: startup, shutdown, ammo,
 life-support damage) … `checkForSuffocation` … `resolveCrewWakeUp`, entities in game order (the RL
 unit first in the harness). KO-this-round cleared at `Entity.newRound` (Entity.java:7212).
@@ -90,7 +92,7 @@ Sources a supported unit can reach under these options:
 | source | hits | where / order |
 |---|---|---|
 | head hit (any damage to the head: weapon, kick / punch, fall group) | 1 per damaged head location | `TWDamageManager.damageMek` `mods.isHeadHit` :723-725; applied after that hit's armor / structure and its critical rolls (`dealSpecialCritEffects` :1151, damageCrew :1154-1163). A hit that destroys the head dooms the crew first (:1052-1088), so no roll; a cockpit critical dooms it too (TWGameManager.java:20346-20366) |
-| fall | 1 on a failed roll | `doEntityFall` → `checkPilotAvoidFallDamage` (:24697-24700, :24762-24822) after all fall damage: 2d6 vs the *failed* roll with automatic results removed (`removeAutos`, TargetRoll.java:298-314) + (levels − 1) if the fall is 2+ levels. Unconscious pilot: base roll `IMPOSSIBLE` (Entity.java:7884-7891), which survives removeAutos → the hit without a roll (:24826-24835). Auto-fail bases keep their pilot value: destroyed gyro skill + 6, both legs skill + 10, shut down this phase skill + 3; shut down earlier `IMPOSSIBLE` (Entity.java:7892-7947) |
+| fall | 1 on a failed roll | `doEntityFall` → `checkPilotAvoidFallDamage` (:24697-24700, :24765-24822) after all fall damage: 2d6 (:24837) vs the *failed* roll — the roll as `resolvePilotingRolls` assembled it: base + the trigger + every other pending trigger's cumulative modifiers (addendum) — with automatic results removed (`removeAutos`, TargetRoll.java:298-314) + (levels − 1) if the fall is 2+ levels. Unconscious pilot: base roll `IMPOSSIBLE` (Entity.java:7884-7891), which survives removeAutos → the hit without a roll (:24827-24836). Auto-fail bases keep their pilot value: destroyed gyro skill + 6, both legs skill + 10, shut down this phase skill + 3; shut down earlier `IMPOSSIBLE` (Entity.java:7892-7947) |
 | ammo explosion (crit or heat) | 2 | `explodeEquipment` :24240-24268, **before** the explosion damage (CASE pilot damage off; DIC / pain resistance not on these units). Then `damageMek(ammoExplosion)` auto-ejects a pilot with `isAutoEject` (no CASE, TWDamageManager.java:732-739) before allocating damage |
 | ejection | (target − roll) // 2 if missed by 2+ | `ejectEntity` :28752-28838: piloting roll vs `getEjectModifiers` (:29249-29375): skill, +5 prone, +3 unconscious, +1 automatic, + head structure lost, landing hex behind (water −1, rough / rubble 0, woods +2 / +3, building + height, clear / off board −2), normal gravity / atmosphere / weather nothing. The unit is removed either way |
 | heat with a life-support hit | 1 at 15–24, 2 at 25+ | HeatResolver.java:864-926, per mek after its shutdown and ammo rolls |
@@ -189,7 +191,7 @@ the Java games of the sizing table.
 **Deaths, and a correction to the sizing table.** Java's `pilot` ending (`outcome_parity.end_cause`:
 `crew_dead` with `cockpit_hits == 0`) holds most cockpit kills too: Java records have 4 `cockpit`
 endings in 7,600 unit-games, the sim 51 in 12,000; and many Java `pilot` deaths come with ≤ 3 hits before the
-final round (Preta RL 26 of 43). Likely cause, not verified with a trace: the bridge's
+final round (Preta RL 26 of 43). Cause (verified from source in the addendum): the bridge's
 `cockpit_hits` counts *destroyed* slots (`getBadCriticalSlots`, ObservationBuilder.java:672-673),
 and a slot hit in the game's last phase is only *hit* (`Entity.applyDamage` turns hit → destroyed
 when a phase ends, Entity.java:7394-7410). So the "pilot death" column of the sizing table is
@@ -307,9 +309,9 @@ has no record of").
    `RollLog.isEnabled()`:
    - `TWGameManager.resolveCrewDamage`, after `Compute.rollD6(2)` (:18465): kind `consciousness`,
      `hit` = the loop's `hit`, target `rollTarget`, the roll value, `rollValue >= rollTarget`;
-   - `resolveCrewWakeUp` (:18542): kind `wake_up`, hit = current hits;
+   - `resolveCrewWakeUp` (:18537): kind `wake_up`, hit = current hits;
    - `resolvePilotDamageFromFall`: the `IMPOSSIBLE` branch (:24826-24835) kind
-     `fall_avoid`, roll −1, passed false; the rolled branch (:24838) target `roll.getValue()`;
+     `fall_avoid`, roll −1, passed false; the rolled branch (:24837) target `roll.getValue()`;
    - `ejectEntity` after `rollPilotingSkill()` (:28803): kind `eject`;
    - `damageCrew` after `crew.setHits` (:18310): `recordCrewDamage(en.getId(), damage, hits)`.
 2. `ObservationBuilder.writeRollLog`: serialize them as `roll_log.crew_rolls` (`entity_id`, `kind`,
@@ -332,7 +334,7 @@ has no record of").
   pilot's hits, every fall-avoid record follows a failed PSR of the same unit with that PSR's
   target (−1 / failed when the PSR was `IMPOSSIBLE`), pass iff roll ≥ target, and each
   `crew_damage` total = previous hits + hits. `TestUnconsciousRlUnit` (`pilot_ko_rl_trace`: the RL
-  Trebuchet injected unconscious with 2 hits next to the real, disarmed Princess): firing reports
+  Trebuchet injected unconscious with 2 hits next to the real Princess, who keeps her weapons: the fixture never asked to disarm her, and `melee_trace`'s `weapons_destroyed` for her unit was dropped by the bridge until 2026-11-26, addendum): firing reports
   `immobile`, `MOVE_NONE`; every kick's to-hit number = `compute_kick_tn` with the immobile target;
   its PSRs roll −1 and fail; its fall-avoid is automatic; at least one wake-up roll.
   `TestUnconsciousPrincess` (`pilot_ko_princess_trace`: Princess's Trebuchet injected out with 1
@@ -351,3 +353,250 @@ has no record of").
 **What I need to run it:** the four bridge changes above in `../megamek` (or permission to make
 them), a recompile, then `pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_pilot.py
 tests/test_val_get_up.py tests/test_val_leg_loss.py` on a port range away from the other agent's.
+
+
+## Addendum (2026-11-26): review fixes and the Java validation run
+
+An independent review and the first run of the Java validation against the bridge (megamek
+branch `pilot-bridge`; 156 passed, 3 failed) found rule differences. Fixed on branch
+`pilot-damage` (megamek-gym `44a862e`, `667f215`, `ee4bcaf`, `6019655`; bridge `a8b6100c77`,
+`f0a812d15a`, logging / test hooks only). Lines are megamek `041b16ef6c`.
+
+1. **The fall's avoid roll is Java's assembled roll.** `resolvePilotingRolls` (TWGameManager.java:
+   17520-17858) builds every pending roll before rolling: base + the trigger's modifiers + every other
+   pending trigger's cumulative modifiers (:17679-17706; all supported triggers are cumulative, the
+   `TargetRollModifier` default). An automatic trigger ("leg destroyed" = AUTOMATIC_FAIL + 5,
+   Mek.java:5431-5435; "gyro destroyed" = AUTOMATIC_FAIL + 1, :21734-21742) makes every roll that
+   carries it automatic; the first failure falls with that roll and `checkPilotAvoidFallDamage`
+   strips only the automatic markers (`removeAutos`). An automatic *base* falls with the base alone
+   (:17712-17742). The sim fell back to the base target for automatic triggers and rolled each trigger
+   at base + its own modifier; now `game_psr.assemble_pending_psrs`. Java traces: `legged_standing_trace`
+   round 2 (avoid 15 = 5 + 5 earlier leg + 5; sim was 10), `roll_log_trace` ("hip actuator hit"
+   automatic, avoid 12; sim was 5). Also: 20+ damage is +1 however much (the per-20 modifier is the
+   TacOps option, off; :17176-17183). The bridge's PSR records now carry the assembled modifiers, so
+   `test_val_pilot.py` checks the sim's rule on Java's triggers. Pinned without a JVM in
+   `test_pilot_damage.py::TestFall`. The previous pin `test_automatic_falls_keep_the_pilot_value`
+   asserted the wrong fallback (base target for an automatic trigger); replaced.
+2. **A mek destroyed by damage abandons its crew.** The harness turns on "ejected pilots flee", so
+   `shouldAutoEjectOnDestruction` (:25252) holds and `abandonEntity` (:29430, `setEjected` at its end)
+   runs after a center-torso kill (TWDamageManager.java:1088-1089) or an engine kill (:20410-20413,
+   TWDamageManager.java:1189; breaches :23460 / :23493); later pilot damage in the phase, a cockpit hit
+   or a head hit does nothing and rolls no dice (`damageCrew`, `Crew.setHits` / `setDoomed` ignore an
+   ejected crew). A doomed crew (head destroyed, cockpit hit) is not abandoned; `Crew.setDoomed` sets
+   its hits to 6 (Crew.java:749-758). An ammo explosion that destroys the head or the center torso dooms
+   the crew (TWDamageManager.java:1081-1085). Java trace: `exchange_glass_trebuchet` round 1 (both
+   Trebuchets lose the center torso, then take head hits Java records as not applied).
+   **Endings:** the cockpit-vs-pilot question of the Results section is settled from source: a unit
+   destroyed in a phase is removed by `resetEntityPhase` after `newPhase` (doomed → dead) and before
+   `applyDamage` (TWGameManager.java:1070-1112), so its cockpit slot stays "hit" and crit_state
+   `cockpit_hits` (destroyed slots) reads 0. The bridge's final units now carry `cockpit_hit`;
+   `outcome_parity.end_cause` uses it and compares pilot and cockpit as one class against records
+   without it (all stored ones).
+3. **Princess's aimed shots at an immobile mek** (shut down or an unconscious pilot;
+   Princess.java:1054-1137): every plan shot that can aim (`Compute.allowAimedShotWith` IMMOBILE: no
+   SRM / LRM) with to-hit ≤ 12 aims at `calculateAimedShotLocation` (no head for a mek shooter:
+   big-gun arm, RT / LT, CT, RL / LL, least armor first); to-hit unchanged (the −4 only,
+   Compute.java:1288-1306); the location roll is 2d6 first, 6–8 the aimed location (no further die,
+   recorded as roll −1), else the normal roll (Mek.java:1995-2005). The RL unit never aims: its fire goes
+   through `PrincessFireProxy.computeFiringActions` (PrincessFireProxy.java:107-133), which returns the
+   plan's actions without the aiming step — why the RL unit did not aim in `pilot_ko_princess_trace`.
+   A dual-bot replay's opponent does not aim either (`Game.opponent_aims`). Java: each aimed record of
+   `aimed_shot_trace` and `pilot_ko_rl_trace` is at the sim's location (3 in the validation run's
+   `pilot_ko_rl_trace`).
+4. **Heat ammo roll without an explosive bin:** Java rolls 2d6 at 19+ before `explodeAmmoFromHeat`
+   looks for a bin (HeatResolver.java:814-854); the sim rolled only with a bin. Java fixture
+   `dry_hot_trace` (a prone Hunchback at heat 50 with both bins dry); `inject_state` now applies
+   `weapons_destroyed` / `heat` to a Princess-owned unit through the server and refuses (reports in
+   `inject_rejected`) the keys only the owner can apply. **Fixture note:** `melee_trace`'s
+   `weapons_destroyed` for Princess's unit had been dropped silently, so she was armed in every
+   `melee_trace` so far; now she is disarmed as the fixture intends. `pilot_ko_rl_trace` never disarmed
+   her (the Java validation section above said "disarmed"; corrected).
+5. **Princess games are not reproducible even seeded**: `RankedPath.compareTo` breaks ties on
+   `hashCode() > 0` (RankedPath.java:107), and `RankedPath.hashCode` hashes the `MovePath`
+   (MovePath.java:2050-2057), whose `MoveStep`s have identity hash codes and whose step-type
+   `HashSet` sums `Enum.hashCode` (identity). The floored Princess fixtures now play seeded games on a
+   fixed sequence until the trace meets the test's floor (≤ 6, failing with every seed's shortfall;
+   `tests/sim_validation/coverage.py`). `MegaMekEnv` passes `rng_seed` to the JVM (branch fix).
+
+**Corrections to the text above:** the wake-up roll is at :18537 against
+`getConsciousnessNumber(hits)` (:18546); `checkPilotAvoidFallDamage` starts at :24765 and the rolled
+branch of `resolvePilotDamageFromFall` is :24837.
+
+**Suites** (branch `6019655` / `ee4bcaf`, bridge `f0a812d15a`, logs in the session scratchpad
+`pilot-fix/logs/`): unit 1,575 passed; integration 17 passed; validation 159 passed, 1 failed —
+`TestHeatAmmoRollWithoutBins`, a test error (a dual-bot injection lands on the owner's own turn, so the
+first observation can still show full bins), fixed in `6019655` and that test re-run alone (passed).
+
+**Sim-only reading after the fixes** (1,000 games per cell, same protocol and seeds as Results;
+"before" = the port at `1965a52`, script session scratchpad `pilot-fix/compare.py`):
+
+| cell | RL win %: before → after (Java) | z before → after | pilot hits RL: before → after (Java) | Princess | pilot+cockpit endings RL % b → a (J) | Princess % |
+|---|---|---|---|---|---|---|
+| trebuchet | 39.3 → 39.7 (34.7) | +1.5 → +1.6 | 2.49 → 2.52 (2.64, z -0.9) | 1.87 → 1.87 (1.71, z +1.3) | 0.6 → 0.3 (1.0) | 0.6 → 0.8 (0.0) |
+| preta | 16.9 → 16.2 (19.0) | -1.3 → -1.8 | 2.72 → 2.80 (2.60, z +2.5) | 0.75 → 0.72 (0.86, z -2.3) | 3.7 → 3.3 (3.3) | 1.6 → 1.7 (2.0) |
+| hunchback | 29.3 → 29.7 (34.6) | -2.7 → -2.5 | 2.04 → 2.10 (2.00, z +1.1) | 1.14 → 1.17 (1.33, z -2.1) | 0.3 → 0.4 (1.1) | 0.3 → 0.4 (0.3) |
+| locust | 11.6 → 11.9 (12.0) | -0.2 → -0.0 | 2.71 → 2.96 (2.67, z +2.4) | 0.63 → 0.61 (0.61, z +0.1) | 0.2 → 0.4 (0.3) | 0.0 → 0.2 (0.3) |
+| jenner | 20.6 → 21.0 (21.7) | -0.4 → -0.2 | 2.42 → 2.55 (2.40, z +1.1) | 0.89 → 0.90 (1.02, z -1.0) | 0.1 → 0.1 (0.0) | 0.1 → 0.2 (0.3) |
+| urbanmech | 26.9 → 26.4 (25.7) | +0.4 → +0.3 | 1.48 → 1.56 (1.52, z +0.4) | 0.85 → 0.86 (0.69, z +1.9) | 1.1 → 1.0 (0.7) | 1.5 → 1.6 (1.0) |
+
+Every cell-side stays within ±20 % of Java's pilot hits (decision rule (a) unchanged). The RL side
+takes a little more (avoid rolls after automatic falls and multi-trigger phases are now harder;
+Princess aims at a knocked-out RL unit): Locust +11 % (z +2.4), Preta +8 % (z +2.5). Win shares move
+≤ 0.7 points (within sampling); pilot-or-cockpit endings unchanged within sampling.
+
+
+## Second addendum (2026-11-26): second review round
+
+A second independent review (items below), each checked in Java source (megamek branch
+`pilot-bridge`, lines of that worktree, ≈ +40–56 on `041b16ef6c`), fixed on branch `pilot-damage`
+(megamek-gym `6dd4162`, bridge `8de56c5e1f`, logging only) and pinned twice: a no-JVM test that
+fixes the dice consumed, and a Java trace through the sim's live path.
+
+1. **No aimed shot at a target with partial cover.** `Princess.checkForEnhancedTargeting`
+   (Princess.java:1586-1640) returns false for `cover != LosEffects.COVER_NONE` unless
+   `allowCoverEnhancedTargeting` (default false, `resetEnhancedTargeting` :1457-1478); the cover is
+   that of the plan's first shot's real to-hit (FireControl `buildWeaponFireInfo(..., false)`
+   :1901), which `ComputeTerrainMods` sets whenever the target has partial cover, intervening
+   terrain or depth-1 water (:167-195) — the sim's `firing.target_has_partial_cover`, the cases
+   in which the to-hit has the modifier. Every other condition there holds in every sim game
+   (enhanced targeting on, mek shooter and target, not ejected crew, no targeting computer, called
+   shots off). `firing.declare_fire` now aims only `if not volley.cover`. Bridge: every
+   `hit_locations` record carries `aimed_location` / `aim_roll` (the aimed-shot branch of
+   `Mek.innerRollHitLocationImpl`), so the decision is visible on every hit, not only the 6–8
+   ones. Java: `test_val_pilot.py::TestAimDecisions` — per Princess hit, Java aimed iff the sim
+   aims (both directions), the location equal, the partial-cover table iff the sim gives cover,
+   the RL unit never aims; new `aim_cover_water_trace` (an unconscious RL unit in depth-1 water on
+   BattleForce 2: 3–6 aimable hits per game at it, none aimed, in Java and the sim), with
+   `aimed_shot_trace` / `pilot_ko_rl_trace` for the aimed direction. No-JVM: `test_aimed_shots.py`
+   (the review's (3,7) / (0,6) reproduction, water, two aimed shots each with its own aim die,
+   laser + SRM, rear armor; the second-dice case now asserts CT and no critical).
+2. **The base piloting roll.** Java's `Entity.getBasePilotingRoll` (Entity.java:7874-8003) counts
+   *destroyed* slots for its +3 gyro (`Mek.addEntityBonuses` :3411-3437, once for a standard gyro),
+   +2 hip and +1 per upper leg / lower leg / foot actuator (`BipedMek.addEntityBonuses` :315-348,
+   `getBadCriticalSlots` Entity.java:5599-5601: destroyed, breached or missing); a slot hit this
+   phase is only *hit* until `Entity.applyDamage` (:7394-7410) at the phase's end, so it counts in
+   its trigger only. The destroyed-gyro automatic failure counts *hit* slots
+   (`Mek.isGyroDestroyed` → `getGyroHits` = `getHitCriticalSlots`, Mek.java:5818-5830): at once.
+   Found in the Java run: a leg blown off this phase has its slots *missing* at once, so its hip
+   adds +2 although the leg is not yet "bad" (`isLocationBad` waits for the phase). Sprint +2
+   (`addConditionBonuses` :8013-8015). Quirks need the StratOps quirks option (off,
+   `Entity.hasQuirk` :13838-13841): the Locust's cramped cockpit adds nothing. The terrain term
+   (`addPilotingModifierForTerrain`, `Terrain.applyPilotingModifier`) is 0 on every sim terrain
+   (collapse rubble is level ≤ 4: 0). The sim had two bases: `psr_base_target` (+1 per gyro hit,
+   +2 hip, no actuators) for the end-of-phase and movement rolls and `Unit.base_piloting_target`
+   (Java's terms, current-phase damage included) elsewhere. Now one function,
+   `Unit.base_piloting_target`, with `gyro_hits_this_phase` / `hip_hit_this_phase` /
+   `leg_actuator_hits_this_phase` / `blown_off_this_phase` cleared by `apply_damage_marks` (Java's
+   `applyDamage`), read by every roll (`psr_base_target`, `piloting_target`, stand-up, landing,
+   the pathfinder, Princess's kick-fall estimate, the fall-avoid fallback). The review's probes on a
+   piloting-5 Hunchback now give Java's numbers: hip hit + 20+ damage 8, first gyro hit + 20+ 9,
+   hip hit + the leg destroyed avoid 12, earlier gyro hit + 20+ 9 (`test_pilot_damage.py::
+   TestPilotingBase`, through `_apply_critical_choice` → `_resolve_pending_psrs` on replayed
+   dice). Also the BACKLOG row's item (2): the mid-move water-entry roll is base + −1 / 0 / +1 by
+   depth (`Entity.checkWaterMove` :8623-8633), not the base alone. Java: the fire-exchange replay
+   now compares the end-of-phase piloting rolls on the live path (the sim applies the phase's
+   criticals on Java's dice; its own queued triggers and its base at that moment against Java's
+   assembled records: base, trigger values, every roll's target, the number of rolls),
+   `test_val_fire_exchange.py::TestPilotingRolls` over 18 duels, 7 of them new (no leg / CT armor;
+   seeds chosen from 24 duels, all of which compared without a difference after the fix): gyro hit,
+   gyro destroyed (automatic base), hip, leg actuators, leg destroyed and blown off, 20+ damage,
+   two or more triggers, earlier phases' gyro and actuator slots in the base. Before the
+   blown-off fix one duel differed (base 5 vs Java 7). `TestWaterEntryTarget` (new
+   `water_entry_trace`). The injected `crit_state` cannot serve here: it is applied to the RL
+   client's copy only (re-applied before each observation, `applyPersistentCritInjections`); the
+   server never has those slots, so Java's base never shows them.
+3. **The game ends in the END phase.** Java checks victory only there (TWPhaseEndManager END:
+   `resetEntityPhase`, `victory()`, :277-290; the harness ends the episode on the VICTORY phase,
+   RLGameRunner `gamePhaseChange` → `notifyGameOver`; `RewardCalculator.computeEpisodeReward`
+   reads the units left in the game). After a kill in the firing or physical phase the survivors
+   play the rest of the round. The sim returned at once; now it plays the physical phase (nothing
+   to attack; the damage marks are applied as Java's `applyDamage`), the heat phase and the end
+   phase before deciding, so a hot killer that blows up is a draw. Java: `TestGameEndPhase`
+   (`hot_kill_trace`: a Hunchback at heat 20 kills in round 1's firing phase; the terminal
+   observation carries its heat phase, a shutdown roll that fails and the reactor-shutdown piloting
+   roll, all after the kill). No-JVM: `TestGameEnd` (a hot killer's ammo explosion → DRAW; a cool
+   one wins after the heat phase). **Not ported: kills in the movement phase** (a fall). Java then
+   still moves the other side — Princess with no enemy in sight ranks paths differently
+   (`BasicPathRanker` :1166-1181, board-centre / exploration terms) and the bridge asks the RL agent
+   for a move with no enemy — before the firing, physical, heat and end phases. That needs the
+   no-enemy ranking and an extra env decision; frequency below.
+4. **Princess's movement-phase estimate against an immobile enemy: no change needed.** The −4 of
+   `FireControl.guessToHitModifierHelperForAnyAttack` (:373-375) enters only guessed to-hits;
+   the harness's `RLPrincess.useQuickDamageEstimate()` is true (RLPrincess.java:82-84, stock
+   Princess false), so her fire estimate is `getMaxDamageAtRange × 0.42` with no to-hit at all
+   (BasicPathRanker :400-405, :480-486). The kick guesses: her own kick's target is the dummy
+   `EntityState(Targetable)` (immobile = true whatever the enemy is, EntityState.java:70-85,
+   PhysicalInfo :172-176) — already −4 in `princess_physical`; the enemy's kick at her has her path
+   state as target and no check of the kicker's consciousness (`guessToHitModifierPhysical`
+   :473-560: prone / hip / elevation / arc only), so a knocked-out RL unit keeps its kick threat —
+   as `princess_physical.physical_context` already does. Pinned: `test_princess_physical.py::
+   TestImmobileEnemy` (every path's score equal with the enemy conscious or not).
+5. **Heat phase of a destroyed unit:** `HeatResolver.resolveHeat` skips a destroyed / doomed mek or
+   crew (HeatResolver.java:332-335). `_resolve_heat` now skips destroyed units (1 v 2: a destroyed
+   opponent at 19+ spent 2d6). `TestHeat::test_destroyed_opponent_rolls_nothing_in_the_heat_phase`.
+6. **Tests tightened:** the aimed second-dice case (CT, no critical), dice consumed in
+   `test_every_pending_trigger_adds_its_value` / `test_automatic_base_falls_with_the_base_alone`,
+   a prone unit with pending triggers rolls nothing, the bridge-collapse pin restored
+   (`test_fall_without_a_roll_uses_the_base`: `fall_avoid_target(w, None)` = the base, +3 gyro, +5
+   leg, automatic gyro +6), a floor of one aimed record that hit its location in
+   `TestUnconsciousRlUnit` (through the coverage loop: `coverage.pilot_ko_rl`).
+
+**Pooled Java reference.** The sizing table and the first addendum used 300 games for the
+Trebuchet, Locust, Jenner and UrbanMech cells; the reference is 1,000 (the 700 of the
+java-reference-cells addendum, session scratchpad `pscore/javagrow/data/R__<unit>.jsonl`, have the
+same per-game fields). Every reading of this entry against the pooled cells (script session
+scratchpad `pilot-fix2/pooled_table.py`; base = branch base `1d3cb02`, port = `1965a52`, fix1 =
+`6019655`, fix2 = `6dd4162`, same 1,000 seeds per cell):
+
+| cell | Java (n) | base | port | fix1 | fix2 |
+|---|---|---|---|---|---|
+| Trebuchet | 38.3 (1,000) | 36.6 (−0.8) | 39.3 (+0.5) | 39.7 (+0.6) | 39.8 (+0.7) |
+| Preta | 19.0 (1,300) | 13.1 (−3.9) | 16.9 (−1.3) | 16.2 (−1.8) | 16.1 (−1.8) |
+| Hunchback | 34.6 (1,300) | 32.0 (−1.3) | 29.3 (−2.7) | 29.7 (−2.5) | 29.4 (−2.7) |
+| Locust | 12.0 (1,000) | 10.7 (−0.9) | 11.6 (−0.3) | 11.9 (−0.1) | 11.3 (−0.5) |
+| Jenner | 22.0 (1,000) | 20.1 (−1.0) | 20.6 (−0.8) | 21.0 (−0.5) | 21.3 (−0.4) |
+| UrbanMech | 28.1 (1,000) | 25.7 (−1.2) | 26.9 (−0.6) | 26.4 (−0.9) | 26.5 (−0.8) |
+
+RL win %, (z vs pooled Java). Pilot hits per game, RL / Princess, sim fix2 vs pooled Java (z):
+Trebuchet 2.50 / 1.90 vs 2.54 / 1.74 (−0.4 / +1.8); Preta 2.80 / 0.73 vs 2.60 / 0.86 (+2.6 /
+−2.1); Hunchback 2.09 / 1.20 vs 2.00 / 1.33 (+1.0 / −1.7); Locust 2.99 / 0.60 vs 2.69 / 0.60
+(+3.4 / +0.1); Jenner 2.50 / 0.94 vs 2.39 / 1.00 (+1.2 / −0.7); UrbanMech 1.55 / 0.85 vs 1.55 /
+0.88 (−0.0 / −0.5). With the pooled cells the UrbanMech Princess side is no longer outside the band
+(it was +25 % against 300 games; −3 %); every cell-side is within ±20 % (Locust RL +11 %, the
+largest z, +3.4; Preta RL +8 %, Princess −15 %). Win shares move ≤ 0.6 points this round
+(within sampling); pilot-or-cockpit endings unchanged within sampling (session scratchpad
+`pilot-fix2/compare_after.txt`, ending classes per side).
+
+**When the deciding destruction happens** (sim fix2, the outcome-parity Princess arm, 1,000 seeds per
+cell, terminated games; script session scratchpad `pilot-fix2/gameend_freq.py`): % of games by the
+phase in which a side was gone, the share of games decided before the heat phase whose survivor
+was at heat 14+ / 19+ after the firing (before dissipation), and the share whose outcome the rest of
+the round changed (the killer destroyed in its heat / end phase: a draw instead of a win).
+
+| cell | games | movement (not ported) | firing | physical | heat / end | survivor 14+ | 19+ | outcome changed |
+|---|---|---|---|---|---|---|---|---|
+| Trebuchet | 993 | 2.3 | 89.8 | 7.9 | 0.0 | 86.3 | 70.4 | 0.1 |
+| Preta | 1000 | 4.7 | 66.7 | 28.4 | 0.2 | 85.3 | 13.0 | 0.1 |
+| Hunchback | 980 | 3.8 | 85.2 | 10.7 | 0.3 | 77.9 | 52.1 | 0.2 |
+| Locust | 991 | 2.2 | 74.1 | 23.2 | 0.5 | 1.5 | 1.3 | 0.0 |
+| Jenner | 997 | 4.2 | 73.4 | 21.9 | 0.5 | 83.7 | 46.6 | 1.0 |
+| UrbanMech | 859 | 5.4 | 66.8 | 27.4 | 0.5 | 1.4 | 0.8 | 0.0 |
+
+Playing the round out changes 0–1 % of outcomes (Jenner 1.0 %: its SRM / laser heat). The
+movement-phase kills that still end the sim game at once are 2–5 % of games; what Java does in the
+rest of those rounds is not measured (no per-phase field in the stored Java records).
+
+**Suites** (branch `6dd4162`, bridge `8de56c5e1f`, logs session scratchpad `pilot-fix2/logs/`,
+`unit.log`, `integration.log`, `validation.log`; run once each, foreground, after the last code
+change): unit 1,597 passed; integration 17 passed; validation 175 passed, 1 failed —
+`test_val_template_gaps.py::TestFireControlHeatBudget`: its JVM crashed at start
+(`rl_java_62456_*.log`: `BindException: Address already in use` from `RLGameRunner.initializeServer`,
+whose MegaMek server binds a random port in `[MIN_PORT_FOR_QUICK_GAME, MAX_PORT)`; the trace was the
+bridge's CRASH observation). Not a rule difference: the same fixture collected alone passes, and
+five parallel collections give the expected trace (`pilot-fix2/logs/dev_heatbudget_diag.log`,
+`pilot-fix2/jfam.py`). BACKLOG row "RL harness: the game server's random port can collide". The
+suite was not re-run.
+
+**What is left** (BACKLOG): kills in the movement phase (above); re-collect the Java cells with
+`cockpit_hit`; the stand-up after a mid-move fall that does not fall on a failure (existing row);
+the observation decision (unchanged, the user's).

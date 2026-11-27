@@ -66,7 +66,7 @@ def enemy_reachable_hexes(game, enemy_moves: list[dict] | None = None) -> set[tu
     if opp.destroyed or not opp.deployed:
         return set()
     if enemy_moves is None:
-        if not game.rl_moves_first or opp.shutdown:
+        if not game.rl_moves_first or opp.immobile:
             return {(opp.x, opp.y)}
         enemy_moves = enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
     if not enemy_moves:

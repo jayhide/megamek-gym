@@ -171,6 +171,10 @@ def replay_decisions(trace, board, rl_owner: int | None = None,
     # Java's move comes from the RL bridge's list (a dual-bot game), not from
     # Princess's own candidate paths
     game.opponent_move_source = "legal"
+    # both units fire through PrincessFireProxy in a dual-bot game, which never
+    # aims (Game.opponent_aims); the firing is stubbed below, this keeps it
+    # Java's if it is ever resolved here
+    game.opponent_aims = False
     game._resolve_firing = lambda: ({}, [{}])
     game._resolve_physical = lambda opp_firing_results: []
 

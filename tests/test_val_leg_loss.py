@@ -18,6 +18,7 @@ import pytest
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.replay_rng import ReplayRng
+from tests.sim_validation.crew_rolls import crew_events_of, pilot_dice_after_fall
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import trace_unit_names, unit_name, validate_fire_plan_trace
 from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
@@ -112,6 +113,11 @@ class TestMovement:
         for name, trace in traces.items():
             for s, me, en in _decisions(trace):
                 unit, enemy = _sim_unit(me), _sim_unit(en)
+                # Java enumerated these moves on the RL client's copy, which
+                # autoWakePilot has woken (the server keeps an unconscious pilot
+                # out and stands the unit still; the sim env offers only that,
+                # docs/java-bridge.md "Unconscious pilot"): compare on a conscious pilot
+                unit.unconscious = False
                 java = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"])
                         for m in s.raw_obs["legal_moves"]}
                 sim = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"])
@@ -193,6 +199,9 @@ class TestPilotingRolls:
                     # (weapon hits of the firing phase may follow it)
                     assert hits
                     dice += [(rec["fall_facing"] - unit.facing) % 6] + _split(hits[0]["roll"])
+                    # the pilot's roll to avoid damage after the fall (pilot damage,
+                    # docs/experiments/2026-11-26-pilot-damage.md)
+                    dice += pilot_dice_after_fall(crew_events_of([after_obs.raw_obs], me["id"]), rec)
                 game.rng = ReplayRng(dice)
                 info = game._execute_move(unit, moves, chosen, (enemy.x, enemy.y))
                 java_me = next(u for u in after_obs.raw_obs["units"] if u["id"] == me["id"])
@@ -275,12 +284,18 @@ class TestPrincessWithALegGone:
         stands in about 3 of 4; ``test_princess_tie_break.py::TestOneLeg``)."""
         steps = _obs(princess_legged_trace)
         n = 0
+        prev = None
         for s in steps:
             o = s.raw_obs
             opp = next(u for u in o["units"] if u["owner"] == 1)
+            # her state when she rolled: the observation before the roll (this
+            # one's comes after the rest of the round: a head hit can knock her
+            # out after she stood, and the unit's crew_unconscious says so)
+            before = next((u for u in prev["units"] if u["id"] == opp["id"]), opp) if prev else opp
+            prev = o
             for p in (o.get("roll_log") or {}).get("psrs", []):
                 if p["entity_id"] == opp["id"] and p["trigger"] == "getting up":
-                    unit = _sim_unit(opp)
+                    unit = _sim_unit(before)
                     game = Game(rl_unit_name=unit_name(opp), opponent_unit_names=unit_name(opp))
                     game.reset(seed=0)
                     assert p["target_number"] == game.piloting_target(unit) == 10

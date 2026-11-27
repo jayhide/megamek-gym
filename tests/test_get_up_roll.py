@@ -70,7 +70,7 @@ class TestGetUpRoll:
         before = _total(unit)
         moves, _, stand, _ = _moves(game)
         # fail 4 < 5; fall direction 4; location 2d6 = 9 on the left table; pass 5
-        game.rng = ReplayRng([1, 3, 4, 4, 5, 2, 3])
+        game.rng = ReplayRng([1, 3, 4, 4, 5, 6, 6, 2, 3])   # +6,6: pilot avoids damage
         info = game._execute_move(unit, moves, stand, (1, 15))
         assert info["fell"] and info["stood_up"] and not unit.prone
         assert info["fall_side"] == "left" and info["fall_damage"] == 5
@@ -85,7 +85,7 @@ class TestGetUpRoll:
         game = _game()
         unit = game.rl_unit
         moves, _, stand, _ = _moves(game)
-        game.rng = ReplayRng([1, 3, 1, 2, 3, 1, 2, 2, 3, 4, 4, 5])
+        game.rng = ReplayRng([1, 3, 1, 2, 3, 6, 6, 1, 2, 2, 3, 4, 6, 6, 4, 5])
         info = game._execute_move(unit, moves, stand, (1, 15))
         assert info["stood_up"] and len(info["standup_falls"]) == 2
         assert unit.standup_attempts == 3 and unit.mp_used == 6
@@ -102,7 +102,7 @@ class TestGetUpRoll:
         moves, _, stand, _ = _moves(game)
         seen = []
 
-        def fall(u, *args):
+        def fall(u, *args, **kwargs):
             if not seen:                                  # first fall: empties the left arm
                 while critical_pool(u, Location.LA):
                     _apply_critical_choice(u, Location.LA, *critical_pool(u, Location.LA)[0])
@@ -123,7 +123,7 @@ class TestGetUpRoll:
         game = _game()
         unit = game.rl_unit
         moves, _, stand, _ = _moves(game)
-        fail = [1, 1, 0, 3, 4]                             # roll 2, forward fall, CT
+        fail = [1, 1, 0, 3, 4, 6, 6]                       # roll 2, forward fall, CT, pilot ok
         game.rng = ReplayRng(fail * 4)
         info = game._execute_move(unit, moves, stand, (1, 15))
         assert unit.prone and not info["stood_up"]
@@ -149,7 +149,7 @@ class TestGetUpRoll:
         game = _game()
         unit = game.rl_unit
         moves, _, stand, _ = _moves(game)
-        game.rng = ReplayRng([1, 3, 0, 3, 4, 2, 3])        # fail, pass
+        game.rng = ReplayRng([1, 3, 0, 3, 4, 6, 6, 2, 3])  # fail, pilot ok, pass
         game._execute_move(unit, moves, stand, (1, 15))
         unit.heat = 0
         apply_heat(unit, 0)
@@ -163,7 +163,7 @@ class TestFallRules:
         game = _game()
         unit = game.rl_unit
         unit.facing = 4
-        game.rng = ReplayRng([offset, 3, 4])
+        game.rng = ReplayRng([offset, 3, 4, 6, 6])
         info = game._apply_fall(unit, unit.x, unit.y, 0, 0)
         assert unit.facing == (4 + offset) % 6 and info["fall_side"] == side
 
@@ -171,7 +171,7 @@ class TestFallRules:
         game = _game()
         unit = game.rl_unit
         front, rear, internal = unit.armor[Location.CT]
-        game.rng = ReplayRng([3, 3, 4])                    # backward, 7 = CT
+        game.rng = ReplayRng([3, 3, 4, 6, 6])              # backward, 7 = CT, pilot ok
         game._apply_fall(unit, unit.x, unit.y, 0, 0)
         assert unit.armor[Location.CT] == [front, rear - 5, internal]
 
@@ -180,7 +180,7 @@ class TestFallRules:
         ("Preta C-PRT-O Invictus", 5), ("Trebuchet TBT-5S", 5), ("Hunchback HBK-4G", 5)])
     def test_damage_rounds_half_up(self, name, damage):
         game = _game(name)
-        game.rng = ReplayRng([0, 3, 4])
+        game.rng = ReplayRng([0, 3, 4, 6, 6])
         assert game._apply_fall(game.rl_unit, 14, 1, 0, 0)["fall_damage"] == damage
 
     def test_damage_lands_in_five_point_groups(self):
@@ -188,7 +188,7 @@ class TestFallRules:
         unit = game.rl_unit
         before = {loc: list(unit.armor[loc]) for loc in Location}
         # one level down: 10 damage = 5 on CT (7) + 5 on the RL (5, front table)
-        game.rng = ReplayRng([0, 3, 4, 2, 3])
+        game.rng = ReplayRng([0, 3, 4, 2, 3, 6, 6])
         info = game._apply_fall(unit, unit.x, unit.y, 1, 0)
         assert info["fall_damage"] == 10
         assert before[Location.CT][0] - unit.armor[Location.CT][0] == 5
@@ -255,7 +255,7 @@ class TestAmmoExplosionWithCase:
         from megamek_gym.sim.heat import check_overheat
         unit = self._preta()
         unit.heat = 33
-        effects = check_overheat(unit, ReplayRng([2, 2]))      # 4 < 8: explodes
+        effects = check_overheat(unit, ReplayRng([2, 2, 6, 6, 6, 6]))  # 4 < 8: explodes; 2 pilot hits, awake
         assert effects["ammo_explosion"] and not unit.destroyed
         assert unit.loc_destroyed[Location.LT] and unit.engine_hits == 2
 
@@ -264,7 +264,7 @@ class TestAmmoExplosionWithCase:
         from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
         unit = Unit(UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=0, owner=0)
         unit.heat = 33
-        effects = check_overheat(unit, ReplayRng([2, 2]))
+        effects = check_overheat(unit, ReplayRng([2, 2, 6, 6, 6, 6, 6, 6]))  # + pilot awake twice, ejection
         assert effects["ammo_explosion"] and unit.destroyed
 
 
@@ -352,8 +352,8 @@ class TestCookOffOrderAndBin:
         unit = TestAmmoExplosionWithCase()._preta()
         unit.heat = 28
         # shutdown roll first: 3 < TN 10 -> shut down; then ammo: 4 < 8 -> explodes
-        effects = check_overheat(unit, ReplayRng([1, 2, 2, 2]))
-        assert effects == {"shutdown": True, "ammo_explosion": True}
+        effects = check_overheat(unit, ReplayRng([1, 2, 2, 2, 6, 6, 6, 6]))
+        assert effects == {"shutdown": True, "ammo_explosion": True, "ammo_roll": (8, 4)}
         assert unit.shutdown and not unit.destroyed and unit.loc_destroyed[Location.LT]
 
     def test_shutdown_is_automatic_at_30(self):
@@ -361,8 +361,12 @@ class TestCookOffOrderAndBin:
         unit = TestAmmoExplosionWithCase()._preta()
         unit.heat = 33
         unit.ammo_remaining = [0]
-        effects = check_overheat(unit, ReplayRng([]))          # no roll at all
-        assert effects == {"shutdown": True, "ammo_explosion": False}
+        # no shutdown roll; the ammo roll is made with the bin dry
+        # (HeatResolver.java:814-854), and nothing can explode
+        rng = ReplayRng([1, 1])
+        effects = check_overheat(unit, rng)
+        assert effects == {"shutdown": True, "ammo_explosion": False, "ammo_roll": (8, 2)}
+        assert rng.remaining == 0
 
     def test_equal_racks_tie_to_the_fuller_bin_and_hit_slots_are_skipped(self):
         from megamek_gym.sim.heat import check_overheat
@@ -370,12 +374,12 @@ class TestCookOffOrderAndBin:
         treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
         treb.heat = 28
         treb.ammo_remaining = [5, 15]
-        check_overheat(treb, ReplayRng([6, 6, 2, 2]))          # no shutdown, explodes
+        check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3))          # no shutdown, explodes
         assert treb.ammo_slot_hit == [False, True]
         assert treb.loc_destroyed[treb.template.ammo[1].location]
         treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
         treb.heat = 28
         treb.ammo_remaining = [5, 15]
         treb.ammo_slot_hit[1] = True                           # a crit already hit that slot
-        check_overheat(treb, ReplayRng([6, 6, 2, 2]))
+        check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3))
         assert treb.loc_destroyed[treb.template.ammo[0].location]

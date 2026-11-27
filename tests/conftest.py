@@ -141,6 +141,23 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # preta_heated_trace; seed 1 covers every floor.
     PINNED_SEED = 1
 
+    # Java's Princess is not reproducible even seeded (tests/sim_validation/
+    # coverage.py: identity hashes break her path-ranking ties), so a pinned
+    # seed does not make a coverage floor hold. A covered fixture plays seeded
+    # games on a fixed sequence (from --rng-seed, else its default first seed)
+    # until the trace meets its requirement (coverage.REQUIREMENTS), at most
+    # COVERAGE_TRIES games, and fails with every seed's shortfall otherwise.
+    COVERAGE_TRIES = 6
+
+    def _covered(name, collect_seeded, first_seed=PINNED_SEED, use_cli_seed=True):
+        from tests.sim_validation.coverage import collect_until_covered
+        start = rng_seed if (rng_seed >= 0 and use_cli_seed) else first_seed
+        seeds = range(start, start + COVERAGE_TRIES)
+        def run():
+            return collect_until_covered(name, collect_seeded, seeds)
+        run.collect_seeded = collect_seeded     # the game itself (test_collectors reads its port)
+        return run
+
     # --- Board loading for inline move validation ---
     from pathlib import Path
     from megamek_gym.sim.board import BOARD, Board
@@ -167,13 +184,13 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
 
     # 1. java_trace (single-bot, via MegaMekEnv — no move validation callback)
     action_fn = random_action_fn if random_actions else None
-    tasks["java_trace"] = lambda: collect_game_trace(
+    tasks["java_trace"] = _covered("java_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir,
         port=base_port,
         max_rounds=max_rounds,
         action_fn=action_fn,
-        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
-    )
+        rng_seed=seed,
+    ))
 
     # 2. walk_patrol_trace
     tasks["walk_patrol_trace"] = lambda: _validated(
@@ -575,7 +592,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # keep locations alive. Princess keeps full armor — a crippled Princess
     # triggers Forced Withdrawal and flees the board, ending the game in
     # ~3 rounds.
-    tasks["roll_log_trace"] = lambda: collect_game_trace(
+    tasks["roll_log_trace"] = _covered("roll_log_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir,
         port=base_port + 30,
         max_rounds=20,
@@ -586,14 +603,14 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             {"owner": 0, "armor": {"CT": 0, "RT": 0, "LT": 0,
                                    "RA": 0, "LA": 0, "RL": 0, "LL": 0}},
         ]},
-        rng_seed=rng_seed,
-    )
+        rng_seed=seed,
+    ))
 
     # 29. melee_trace — single-bot vs Princess, adjacent start, Princess weapons
     # destroyed so kicking/punching is her only offense. RL stands still and
     # doesn't fire. Produces physical attacks, kick-table hit locations, and
     # missed-kick PSRs for roll-log validation.
-    tasks["melee_trace"] = lambda: collect_game_trace(
+    tasks["melee_trace"] = _covered("melee_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir,
         port=base_port + 29,
         max_rounds=20,
@@ -605,8 +622,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         initial_state={"entities": [
             {"owner": 1, "weapons_destroyed": [0, 1, 2, 3, 4]},
         ]},
-        rng_seed=rng_seed,
-    )
+        rng_seed=seed,
+    ))
 
     # --- Ammo bins running low / dry (UrbanMech UM-R60: one AC/10 bin) ---
     #
@@ -663,27 +680,27 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # are no combat rolls: what Princess does with a dry bin is the whole game.
     # Forced withdrawal is switched ON here (upstream Princess's default; the harness
     # default is off since 2026-11-25): this fixture pins the real withdrawal.
-    tasks["princess_dry_bin_trace"] = lambda: collect_game_trace(
+    tasks["princess_dry_bin_trace"] = _covered("princess_dry_bin_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 35,
         max_rounds=12, rl_unit=URBIE, opponent_unit=URBIE,
         rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
         firing_strategy="none",
         initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
-        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
+        rng_seed=seed,
         forced_withdrawal=True,
-    )
+    ))
 
     # 36. princess_dry_bin_fights_trace — the same game under the harness default
     # (forced withdrawal off): the crippled Princess closes and attacks, as the
     # sim's does.
-    tasks["princess_dry_bin_fights_trace"] = lambda: collect_game_trace(
+    tasks["princess_dry_bin_fights_trace"] = _covered("princess_dry_bin_fights_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 36,
         max_rounds=12, rl_unit=URBIE, opponent_unit=URBIE,
         rl_fixed_coords=(8, 6), opponent_fixed_coords=(8, 12),
         firing_strategy="none",
         initial_state={"entities": [{"owner": 1, "ammo": [0]}]},
-        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
-    )
+        rng_seed=seed,
+    ))
 
     # 44. preta_weapons_gone_trace — dual-bot Preta mirror, nobody fires. Owner 0
     # loses both PPCs (Java weapon indices 0 and 2; index 1 is the Anti-Missile
@@ -856,6 +873,35 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
                                     {"owner": 1, "prone": True, "x": 2, "y": 4}]},
     )
 
+    # 138. water_entry_trace — a Hunchback (owner 0) walks into depth-1 water
+    # on BattleForce 2 and out again, round after round: the water-entry
+    # piloting roll (Entity.checkWaterMove: base - 1 at depth 1;
+    # tests/test_val_pilot.py::TestWaterEntryTarget). Pinned seed.
+    from tests.sim_validation.dual_collector import make_wade_action
+    tasks["water_entry_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 138,
+        max_rounds=6, rl_unit="Hunchback HBK-4G", opponent_unit="Hunchback HBK-4G", board=BF2_BOARD,
+        rl_fixed_coords=(3, 15), opponent_fixed_coords=(12, 2),
+        firing_strategy="none", action_fn=make_wade_action(bf2_board), rng_seed=1,
+    )
+
+    # 139. hot_kill_trace — a Hunchback (owner 0) at heat 20 kills a glass
+    # Hunchback without weapons in round 1's firing phase; Java plays the round
+    # out (victory is checked in the END phase, TWPhaseEndManager END): the
+    # survivor's heat phase, shutdown roll included, is in the terminal
+    # observation (tests/test_val_pilot.py::TestGameEndPhase). Pinned seed: the
+    # shutdown roll fails (3 < 4).
+    _GLASS = {"armor": {k: 0 for k in ("HD", "CT", "LT", "RT", "LA", "RA", "LL", "RL")},
+              "internal": {"CT": 3, "LT": 2, "RT": 2}}
+    tasks["hot_kill_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 139,
+        max_rounds=3, rl_unit="Hunchback HBK-4G", opponent_unit="Hunchback HBK-4G",
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
+        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=5,
+        initial_state={"entities": [{"owner": 0, "heat": 20},
+                                    dict(owner=1, weapons_destroyed=[0, 1, 2, 3], **_GLASS)]},
+    )
+
     # 58-65. fire_plan_* — Princess's fire control, phase by phase (see
     # tests/sim_validation/fire_plan.py): seeded random walks at 1-9 hexes with
     # line of sight, both units held at a heat level by re-injection every round.
@@ -915,13 +961,13 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # Princess Locusts: when the RL unit is asked to move in a round it won
     # initiative, both opponents have already moved
     # (tests/test_val_decision_state.py).
-    tasks["one_v_two_trace"] = lambda: collect_game_trace(
+    tasks["one_v_two_trace"] = _covered("one_v_two_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 105, max_rounds=12,
         rl_unit="Hunchback HBK-4G",
         opponent_unit=["Locust LCT-1V", "Locust LCT-1V"],
         opponent_fixed_coords=[(1, 15), (5, 15)],
-        rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
-    )
+        rng_seed=seed,
+    ))
 
     # 106-108. Destroyed legs (docs/experiments/2026-11-25-leg-rule-removal.md;
     # tests/test_val_leg_loss.py). inject_state "destroy_locations" runs Java's
@@ -954,13 +1000,13 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # princess_legged_trace: the real Princess's Hunchback, prone without its
     # left leg from the RL unit's first turn on; the RL Hunchback stands still
     # and does not fire. Single-bot: the dice differ run to run.
-    tasks["princess_legged_trace"] = lambda: collect_game_trace(
+    tasks["princess_legged_trace"] = _covered("princess_legged_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 108, max_rounds=6,
         rl_unit=HBK, opponent_unit=HBK,
         rl_fixed_coords=(8, 4), opponent_fixed_coords=(8, 12),
-        firing_strategy="none", rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
+        firing_strategy="none", rng_seed=seed,
         initial_state={"entities": [{"owner": 1, "prone": True, "destroy_locations": ["LL"]}]},
-    )
+    ))
 
     # 109. aimed_shot_trace (tests/test_val_combat.py::TestAimedShots): the RL
     # Trebuchet starts at heat 90 with empty bins (no ammo to cook off), shuts
@@ -968,13 +1014,13 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # and Princess, four hexes off, aims at it
     # (Princess.java:1086-1093) -- hit-location records with roll -1 while its
     # firing-report state says immobile. Single-bot: the dice differ run to run.
-    tasks["aimed_shot_trace"] = lambda: collect_game_trace(
+    tasks["aimed_shot_trace"] = _covered("aimed_shot_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 109, max_rounds=6,
         rl_unit=TBT, opponent_unit=TBT,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
-        firing_strategy="none", rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
+        firing_strategy="none", rng_seed=seed,
         initial_state={"entities": [{"owner": 0, "heat": 90, "ammo": [0, 0]}]},
-    )
+    ))
 
     # 110-112. Physical attacks across a level difference and on a prone target
     # (tests/test_val_melee_elevation.py). The real Princess in a Preta (its
@@ -984,6 +1030,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # is level ground. The prone Hunchbacks have no legs (they cannot stand).
     # Single-bot: the dice differ run to run.
     PRETA_NAME_M = "Preta C-PRT-O Invictus"
+
+    def _melee_elevation_game(seed, **kw):
+        return collect_game_trace(
+            megamek_dir=megamek_dir, max_rounds=8, rl_unit=HBK, opponent_unit=PRETA_NAME_M,
+            firing_strategy="none", rng_seed=seed, **kw)
+
     for k, (name, rl_xy, opp_xy, rl_spec) in enumerate((
         ("melee_prone_hill_trace", (5, 4), (5, 5),
          {"owner": 0, "prone": True, "destroy_locations": ["RL", "LL"]}),
@@ -991,13 +1043,74 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
          {"owner": 0, "prone": True, "destroy_locations": ["RL", "LL"]}),
         ("melee_standing_hill_trace", (5, 4), (5, 5), None),
     )):
-        tasks[name] = partial(
-            collect_game_trace, megamek_dir=megamek_dir, port=base_port + 110 + k,
-            max_rounds=8, rl_unit=HBK, opponent_unit=PRETA_NAME_M,
+        tasks[name] = _covered(name, partial(
+            _melee_elevation_game, port=base_port + 110 + k,
             rl_fixed_coords=rl_xy, opponent_fixed_coords=opp_xy,
-            firing_strategy="none", rng_seed=rng_seed if rng_seed >= 0 else PINNED_SEED,
-            initial_state={"entities": [rl_spec]} if rl_spec else None,
-        )
+            initial_state={"entities": [rl_spec]} if rl_spec else None))
+
+    # 120-121. Pilot damage (tests/test_val_pilot.py,
+    # docs/experiments/2026-11-26-pilot-damage.md). Need the bridge's
+    # inject_state "crew_hits" / "crew_unconscious" (server-side, any owner) and
+    # roll_log.crew_rolls / crew_damage (megamek branch pilot-bridge).
+    # pilot_ko_rl_trace: the RL Trebuchet's pilot unconscious with 2 hits next to
+    # the real Princess; the RL side neither moves nor fires. Princess keeps her
+    # weapons, so she shoots (aimed shots at the immobile unit) and kicks.
+    tasks["pilot_ko_rl_trace"] = _covered("pilot_ko_rl_trace", lambda seed: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 120, max_rounds=6,
+        rl_unit=TBT, opponent_unit=TBT,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 9),
+        firing_strategy="none",
+        rng_seed=seed,
+        initial_state={"entities": [
+            {"owner": 0, "crew_hits": 2, "crew_unconscious": True},
+        ]},
+    ))
+    # pilot_ko_princess_trace: the real Princess's Trebuchet out with 3 hits
+    # (wake-up target 7) four hexes from the RL unit, which fires with Princess's
+    # fire control. Seeds from 8 whatever --rng-seed: at seed 8 the RL unit moved
+    # first in round 1 when the fixture was written, so she is out before her first move (with 1 hit she woke
+    # in the first end phase; at seeds 1, 2, 7 she had run before the injection),
+    # is out for two firing phases and then wakes and moves.
+    tasks["pilot_ko_princess_trace"] = _covered("pilot_ko_princess_trace", lambda seed: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 121, max_rounds=4,
+        rl_unit=TBT, opponent_unit=TBT,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 12),
+        firing_strategy="princess",
+        rng_seed=seed,
+        initial_state={"entities": [
+            {"owner": 1, "crew_hits": 3, "crew_unconscious": True},
+        ]},
+    ), first_seed=8, use_cli_seed=False)
+
+    # 130. aim_cover_water_trace (tests/test_val_pilot.py::TestAimDecisions):
+    # the RL Trebuchet's pilot out (4 hits: wake-up at 10) standing in depth-1
+    # water on BattleForce 2, which is partial cover from every side; the real
+    # Princess shoots at the immobile unit and must not aim
+    # (Princess.checkForEnhancedTargeting: no enhanced targeting at a target
+    # with cover). Single-bot: the dice differ run to run.
+    tasks["aim_cover_water_trace"] = _covered("aim_cover_water_trace", lambda seed: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 130, max_rounds=6,
+        rl_unit=TBT, opponent_unit=TBT, board=BF2_BOARD,
+        rl_fixed_coords=(4, 13), opponent_fixed_coords=(8, 12),
+        firing_strategy="none", rng_seed=seed,
+        initial_state={"entities": [
+            {"owner": 0, "crew_hits": 4, "crew_unconscious": True},
+        ]},
+    ))
+
+    # 122. dry_hot_trace — a prone Hunchback (owner 0, 13 sinks) at heat 50 with
+    # both AC/20 bins empty, both sides holding and not firing (dual-bot): its
+    # heat phases at 37 and 24 make the 19+ ammo-explosion roll with no bin
+    # that can explode (HeatResolver.java:814-854), shutdown without a PSR
+    # (prone). tests/test_val_template_gaps.py::TestHeatAmmoRollWithoutBins.
+    tasks["dry_hot_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 122,
+        max_rounds=4, rl_unit=HBK, opponent_unit=HBK,
+        rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 14),
+        firing_strategy="none", action_fn=make_hold_action(stay_prone=(0,)),
+        initial_state={"entities": [{"owner": 0, "prone": True, "heat": 50,
+                                     "ammo": [0, 0]}]},
+    )
 
     return tasks
 
@@ -1137,7 +1250,8 @@ def _all_traces(request):
         if "fire_plan_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("fire_plan_"))
         if "fire_exchange_traces" in item.fixturenames:
-            needed.update(k for k in tasks if k.startswith("exchange_"))
+            from tests.sim_validation.fire_exchange import FIRE_EXCHANGE_FIXTURES
+            needed.update(k for k in tasks if k in FIRE_EXCHANGE_FIXTURES)
         if "edge_line_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("edge_line_"))
         if "boundary_traces" in item.fixturenames:
@@ -1491,6 +1605,36 @@ def princess_legged_trace(_all_traces):
 @pytest.fixture(scope="session")
 def aimed_shot_trace(_all_traces):
     return _get_trace(_all_traces, "aimed_shot_trace")
+
+
+@pytest.fixture(scope="session")
+def hot_kill_trace(_all_traces):
+    return _get_trace(_all_traces, "hot_kill_trace")
+
+
+@pytest.fixture(scope="session")
+def water_entry_trace(_all_traces):
+    return _get_trace(_all_traces, "water_entry_trace")
+
+
+@pytest.fixture(scope="session")
+def aim_cover_water_trace(_all_traces):
+    return _get_trace(_all_traces, "aim_cover_water_trace")
+
+
+@pytest.fixture(scope="session")
+def pilot_ko_rl_trace(_all_traces):
+    return _get_trace(_all_traces, "pilot_ko_rl_trace")
+
+
+@pytest.fixture(scope="session")
+def pilot_ko_princess_trace(_all_traces):
+    return _get_trace(_all_traces, "pilot_ko_princess_trace")
+
+
+@pytest.fixture(scope="session")
+def dry_hot_trace(_all_traces):
+    return _get_trace(_all_traces, "dry_hot_trace")
 
 
 @pytest.fixture(scope="session")

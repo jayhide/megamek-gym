@@ -12,6 +12,9 @@ from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
     dissipate_heat,
 )
+from megamek_gym.sim.crew import (
+    life_support_heat_damage, suffocation_check, wake_up_roll,
+)
 from megamek_gym.sim.melee import resolve_physical_attack, select_best_physical
 
 if TYPE_CHECKING:
@@ -55,6 +58,7 @@ class CombatPhaseMixin:
                     or attacker.loc_destroyed[w.location]
                     or not attacker.has_ammo_for(i)
                     or attacker.shutdown
+                    or not attacker.crew_active
                     or attacker.sensor_hits >= 2
                     or attacker.movement_type == "sprint"):
                 entry["can_fire"] = False
@@ -271,11 +275,11 @@ class CombatPhaseMixin:
         opp_plans = [None if opp.destroyed else self._fire_plan(opp, self.rl_unit)
                      for opp in self.opp_units]
 
-        def declare(attacker, target, plan):
+        def declare(attacker, target, plan, aim=False):
             return declare_fire(
                 attacker, target, self.board, self.los_table, self.rng,
                 weapon_indices=list(plan.weapons), twist=plan.twist,
-                flip_arms=plan.flip_arms)
+                flip_arms=plan.flip_arms, aim=aim)
 
         # Attacks are declared, and later resolved, in the order of the firing
         # phase's turns: the side that lost initiative first (Java resolves the
@@ -289,7 +293,10 @@ class CombatPhaseMixin:
             else:
                 for i, (opp, plan) in enumerate(zip(self.opp_units, opp_plans)):
                     if plan is not None and not self.rl_unit.destroyed:
-                        opp_volleys[i] = declare(opp, self.rl_unit, plan)
+                        # Princess aims at an immobile RL unit; the RL unit's
+                        # fire (PrincessFireProxy) never aims (declare_fire)
+                        opp_volleys[i] = declare(opp, self.rl_unit, plan,
+                                                 aim=self.opponent_aims)
         live_opp = [v for v in opp_volleys if v is not None]
         rl_part = [rl_volley] if rl_volley is not None else []
         ordered = rl_part + live_opp if self.rl_moves_first else live_opp + rl_part
@@ -322,9 +329,11 @@ class CombatPhaseMixin:
             if (unit.damage_this_phase >= 20
                     and not unit.prone
                     and not unit.destroyed):
-                mod = unit.damage_this_phase // 20
+                # +1 however much over 20 (checkForPSRFromDamage,
+                # TWGameManager.java:17176-17183; the per-20 modifier is the
+                # TacOps "taking damage" option, off in the harness)
                 unit.pending_psrs.append(
-                    (f"{unit.damage_this_phase} damage", mod)
+                    (f"{unit.damage_this_phase} damage", 1)
                 )
 
         # Resolve all pending PSRs
@@ -350,16 +359,18 @@ class CombatPhaseMixin:
         (and therefore cannot punch).
         """
         results = []
+        # Reset damage tracking for the physical phase (separate from firing):
+        # Java's applyDamage after the firing phase (resetEntityPhase), also
+        # when one side is gone and the survivors play the round out
+        self.rl_unit.start_damage_phase()
+        for opp in self.opp_units:
+            opp.start_damage_phase()
+
         all_alive = not self.rl_unit.destroyed and any(
             not o.destroyed for o in self.opp_units
         )
         if not all_alive:
             return results
-
-        # Reset damage tracking for the physical phase (separate from firing)
-        self.rl_unit.start_damage_phase()
-        for opp in self.opp_units:
-            opp.start_damage_phase()
 
         # Each opponent tries to melee the RL unit
         for i, opp in enumerate(self.opp_units):
@@ -387,9 +398,8 @@ class CombatPhaseMixin:
             if (unit.damage_this_phase >= 20
                     and not unit.prone
                     and not unit.destroyed):
-                mod = unit.damage_this_phase // 20
                 unit.pending_psrs.append(
-                    (f"{unit.damage_this_phase} physical damage", mod)
+                    (f"{unit.damage_this_phase} physical damage", 1)
                 )
 
         # Resolve all pending PSRs (from kick hits, misses, 20+ damage, crits)
@@ -409,7 +419,22 @@ class CombatPhaseMixin:
 
     def _resolve_heat(self) -> list[dict]:
         events = []
+        # Java prepares the END phase with resetEntityPhase before the heat
+        # (TWPhasePreparationManager END: resetEntityPhase, then
+        # heatResolver.resolveHeat; TWGameManager.resetEntityPhase ->
+        # entity.applyDamage(), damageThisPhase = 0, TWGameManager.java:1112-1118):
+        # slots hit in the physical phase are destroyed and locations lost in it
+        # no longer "this phase" when the heat phase rolls (the reactor-shutdown
+        # piloting roll's base, the +5 of a leg lost to a kick, critical hits of
+        # a heat-phase ammo explosion moving inward).
         for unit in [self.rl_unit, *self.opp_units]:
+            unit.start_damage_phase()
+        for unit in [self.rl_unit, *self.opp_units]:
+            # HeatResolver.resolveHeat skips a destroyed / doomed mek or crew
+            # (HeatResolver.java:332-335; a unit destroyed in an earlier round
+            # is out of the game): no dissipation, no shutdown / ammo dice
+            if unit.destroyed:
+                continue
             # A unit on a bridge deck is above the water, not in it (Java
             # Mek.sinksUnderwater: elevation >= 0 -> 0; trace 2026-11-25: a
             # Locust at heat 19 on the BattleForce 2 bridge ends at 9, its
@@ -421,16 +446,19 @@ class CombatPhaseMixin:
 
             # Startup attempt (Java HeatResolver lines 568-645):
             # after dissipation, before shutdown check
+            was_shutdown = unit.shutdown
             startup_event = attempt_startup(unit, self.rng)
-            started_up = False
             if startup_event is not None:
                 events.append(startup_event)
-                started_up = startup_event["type"] == "startup"
 
-            # Shutdown check — skip if unit just restarted this phase
-            # (Java line 650: !entity.isStartupThisPhase())
-            if not started_up and unit.heat >= 14:
-                effects = check_overheat(unit, self.rng)
+            # Shutdown check: only for a mek that was running (Java's
+            # ``else if (heat >= 14 && !isShutDown())`` after the startup
+            # branch); the ammo roll at 19+ is made either way (:813).
+            if unit.heat >= 14:
+                effects = check_overheat(unit, self.rng,
+                                         may_shut_down=not was_shutdown,
+                                         shutdown_psr=self._reactor_shutdown_psr,
+                                         board=self.board)
                 if effects.get("ammo_explosion"):
                     events.append({
                         "entity_id": unit.entity_id,
@@ -444,5 +472,37 @@ class CombatPhaseMixin:
                         "name": f"{unit.template.chassis} {unit.template.model}",
                         "type": "shutdown",
                         "heat": unit.heat,
+                        **({"falls": effects["shutdown_falls"]}
+                           if effects.get("shutdown_falls") else {}),
                     })
+            # Heat with a life-support hit hurts the pilot (HeatResolver.java:
+            # 864-926, after the shutdown and ammo rolls of the same mek).
+            if not unit.destroyed:
+                hits = life_support_heat_damage(unit, self.rng)
+                if hits:
+                    events.append({"entity_id": unit.entity_id, "type": "life_support_heat",
+                                   "pilot_hits": hits, "heat": unit.heat})
+        events.extend(self._resolve_end_phase())
+        return events
+
+    def _reactor_shutdown_psr(self, unit: "Unit") -> list[dict]:
+        """Java's "reactor shutdown" piloting roll (+3), added and resolved at
+        once when a standing mek shuts down from the heat (HeatResolver.java:
+        680-688, 749-756), before it counts as shut down."""
+        unit.pending_psrs.append(("reactor shutdown", 3))
+        return self._resolve_pending_psrs(unit)
+
+    def _resolve_end_phase(self) -> list[dict]:
+        """The pilot rolls of Java's end phase after the heat
+        (TWPhasePreparationManager END: resolveHeat, ..., checkForSuffocation,
+        ..., resolveCrewWakeUp), unit by unit in entity order (RL unit first)."""
+        events = []
+        units = [self.rl_unit, *self.opp_units]
+        for unit in units:
+            if not unit.destroyed and suffocation_check(unit, self.board, self.rng):
+                events.append({"entity_id": unit.entity_id, "type": "suffocation"})
+        for unit in units:
+            ev = wake_up_roll(unit, self.rng)
+            if ev is not None:
+                events.append(ev)
         return events

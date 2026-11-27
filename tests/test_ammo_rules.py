@@ -224,6 +224,11 @@ class TestEmptyBinCritSlot:
             self.pools.append(list(pool))
             return next(p for p in pool if p[0] == "ammo")
 
+        def randint(self, a, b):
+            # the pilot's dice of an explosion (two consciousness rolls, the
+            # ejection roll; sim/crew.py): all sixes, awake and out safely
+            return 6
+
     def test_dry_bin_absorbs_one_crit(self):
         u = _unit(URBIE, 1, 8, 8, 0)
         u.ammo_remaining = [0]

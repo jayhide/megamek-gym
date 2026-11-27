@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from megamek_gym.sim.crew import fall_avoid_target
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 
 from megamek_gym.sim.movement import (
@@ -146,6 +147,9 @@ class MovementPhaseMixin:
             dest_depth = self.board._depth[hx][hy]
             if dest_depth > 0 and not self.board.on_bridge_deck(hx, hy):
                 psr_needed = True
+                # Entity.checkWaterMove(waterLevel, moveType): the base roll
+                # + depth 1: -1, depth 2: 0, depth 3+: +1 (Entity.java:8623-8633)
+                psr_modifier = water_psr_modifier(dest_depth)
 
             # Buildings: with climb mode ON every building step ends on the
             # roof.  Java resolves a roof step with no PSR, no wall damage and
@@ -162,7 +166,8 @@ class MovementPhaseMixin:
                 # Fall at this hex
                 elev_from = self.board.elevation(prev_x, prev_y)
                 elev_to = self.board.elevation(hx, hy)
-                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to)
+                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to,
+                                             psr_target=psr_target)
                 fall_info["mp_at_fall"] = mp_spent
                 fall_info["psr_reason"] = "water_entry"
                 fall_info["psr_modifier"] = psr_modifier
@@ -181,14 +186,25 @@ class MovementPhaseMixin:
                 remaining_mp = unit.walk_mp - mp_spent
                 dest_x, dest_y = move["dest_x"], move["dest_y"]
 
-                if remaining_mp < 2:
-                    # Not enough MP to stand
+                if (remaining_mp < 2 or not unit.crew_active
+                        or not _can_stand(unit)):
+                    # Not enough MP to stand, the fall knocked the pilot out
+                    # (an immobile mek gets no further step: MoveStep.java:3146),
+                    # or it cannot get up (a destroyed gyro, a leg and both
+                    # arms gone: the GET_UP step is illegal, Entity.checkGetUp /
+                    # MoveStep.compileIllegal)
                     fall_info["stood_up"] = False
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent
                     fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
+                # Java applies the damage (hit slots -> destroyed, locations
+                # lost no longer "this phase") before the continued turn after a
+                # fall (MovePathHandler.java:1093-1096: entity.applyDamage()
+                # ahead of the new turn), so the stand-up roll's base counts the
+                # slots the fall hit.
+                unit.apply_damage_marks()
                 # Roll stand-up PSR (the attempt builds 1 heat, pass or fail)
                 unit.standup_attempts += 1
                 standup_passed, _, _ = self._roll_psr(unit)
@@ -250,12 +266,15 @@ class MovementPhaseMixin:
             return None  # Passed
 
         # Failed — unit falls at landing hex
+        avoid = fall_avoid_target(unit, psr_target)
         unit.prone = True
         fall_damage, side = self._fall_facing_and_damage(
             unit, 0, self._fall_water_depth(unit.x, unit.y))
         loc = self._apply_fall_damage(unit, fall_damage, side)
+        pilot = self._pilot_fall_roll(unit, avoid, 0)
 
         return {
+            **pilot,
             "fall_hex": (unit.x, unit.y),
             "fall_damage": fall_damage,
             "fall_location": int(loc),
@@ -279,12 +298,15 @@ class MovementPhaseMixin:
             return None  # Passed
 
         # Failed — unit falls at landing hex (flat fall, no elevation change)
+        avoid = fall_avoid_target(unit, target)
         unit.prone = True
         fall_damage, side = self._fall_facing_and_damage(
             unit, 0, self._fall_water_depth(unit.x, unit.y))
         loc = self._apply_fall_damage(unit, fall_damage, side)
+        pilot = self._pilot_fall_roll(unit, avoid, 0)
 
         return {
+            **pilot,
             "fall_hex": (unit.x, unit.y),
             "fall_damage": fall_damage,
             "fall_location": int(loc),
@@ -326,7 +348,8 @@ class MovementPhaseMixin:
             roll = d6(2, self.rng)
             if roll >= target:
                 break
-            fall = self._apply_fall(unit, unit.x, unit.y, elev, elev)
+            fall = self._apply_fall(unit, unit.x, unit.y, elev, elev,
+                                    psr_target=target)
             fall["psr_reason"] = "getting up"
             fall["psr_target"] = target
             fall["psr_roll"] = roll
@@ -335,7 +358,7 @@ class MovementPhaseMixin:
             # the unit is already down.
             unit.pending_psrs = []
             if (unit.destroyed or mp_spent + stand_cost > unit.run_mp
-                    or not _can_stand(unit)):
+                    or not _can_stand(unit) or not unit.crew_active):
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
                 unit.movement_type = _stand_movement_type(unit, mp_spent)
@@ -533,7 +556,10 @@ class MovementPhaseMixin:
         # Build list of alive opponents with their move indices
         alive_opps: list[tuple[float, int, Unit]] = []
         for i, opp in enumerate(self.opp_units):
-            if opp.destroyed or opp.shutdown:
+            # Immobile (shut down, or the pilot unconscious): no move; Java's
+            # server compiles any path of such a mek to nothing
+            # (MoveStep.java:3146), so it stands still with no roll.
+            if opp.destroyed or opp.immobile:
                 continue
             dist = self.board.hex_distance(opp.x, opp.y, self.rl_unit.x, self.rl_unit.y)
             max_speed = max(opp.run_mp, opp.template.jump_mp)
@@ -640,9 +666,10 @@ class MovementPhaseMixin:
         decision: the enemy as moved or not, its reachable hexes and end
         positions, herding, the tie-break context."""
         # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
-        # immobile (shut down), is scored as moved (evaluateMovedEnemy: its
-        # actual hex, and Princess's and its kicks).
-        as_moved = rl_has_moved or self.rl_unit.shutdown
+        # immobile (shut down or its pilot unconscious, Entity.isImmobile), is
+        # scored as moved (evaluateMovedEnemy: its actual hex, and Princess's
+        # and its kicks).
+        as_moved = rl_has_moved or self.rl_unit.immobile
         if not as_moved:
             # RL hasn't moved yet — pre-compute reachable hexes for estimation
             rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,

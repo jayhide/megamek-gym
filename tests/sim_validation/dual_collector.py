@@ -19,7 +19,9 @@ from io import BufferedReader
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.java_process import JavaProcess
 from megamek_gym.reward import hex_distance
-from tests.sim_validation.collector import check_port_free, collection_error
+from tests.sim_validation.collector import (
+    check_port_free, collection_error, raise_if_crash,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +205,29 @@ def make_hold_action(facings: dict[int, int] | None = None,
 hold_and_face_enemy = make_hold_action()
 
 
+def make_wade_action(board, wader: int = 0) -> Callable[[dict, int, list], int]:
+    """Build an ``action_fn``: owner *wader* walks into depth-1 water whenever
+    it stands outside it (the cheapest such legal move) and out of it to the
+    nearest dry hex when it stands in it (a water-entry roll every other round,
+    Entity.checkWaterMove); the other unit holds."""
+    hold = make_hold_action()
+
+    def action(obs: dict, owner: int, legal_moves: list[dict]) -> int:
+        me = next((u for u in obs.get("units", []) if u.get("owner") == owner), None)
+        if owner != wader or me is None or me.get("prone") or not legal_moves:
+            return hold(obs, owner, legal_moves)
+        in_water = board.water_depth(me["x"], me["y"]) >= 1
+        picks = sorted(
+            (board.hex_distance(me["x"], me["y"], m["dest_x"], m["dest_y"]), m["mp_used"], i)
+            for i, m in enumerate(legal_moves)
+            if not m.get("jumping") and (m["dest_x"], m["dest_y"]) != (me["x"], me["y"])
+            and not board.on_bridge_deck(m["dest_x"], m["dest_y"])
+            and ((board.water_depth(m["dest_x"], m["dest_y"]) == 1) != in_water))
+        return picks[0][2] if picks else hold(obs, owner, legal_moves)
+
+    return action
+
+
 def _find_walk_mp(obs: dict, entity_id: int) -> int:
     """Extract the entity's current walk MP (``mp_walk``) from the observation."""
     for unit in obs.get("units", []):
@@ -281,7 +306,7 @@ def _send_inject_state(
     line = reader.readline()
     if not line:
         raise ConnectionError("Java bridge closed the connection after inject_state")
-    updated_obs = json.loads(line)
+    updated_obs = raise_if_crash(json.loads(line))
     logger.info("Received updated observation after inject_state")
     return updated_obs
 
@@ -422,7 +447,7 @@ def collect_dual_game_trace(
                 raise ConnectionError("Java bridge closed the connection before "
                                       "the terminal observation")
 
-            obs = json.loads(line)
+            obs = raise_if_crash(json.loads(line))
 
             # Terminal observation
             if obs.get("terminated") or obs.get("truncated"):
@@ -643,7 +668,7 @@ def collect_position_probes(
         line = reader.readline()
         if not line:
             raise ConnectionError("No initial observation from Java bridge")
-        obs = json.loads(line)
+        obs = raise_if_crash(json.loads(line))
 
         if obs.get("terminated") or obs.get("truncated"):
             raise RuntimeError("Game terminated before probing could start")
@@ -699,7 +724,7 @@ def collect_position_probes(
             if not line:
                 raise ConnectionError(f"Java bridge closed the connection after "
                                       f"inject_state for position {pos}")
-            probe_obs = json.loads(line)
+            probe_obs = raise_if_crash(json.loads(line))
 
             result.probes.append(PositionProbe(
                 x=pos["x"],

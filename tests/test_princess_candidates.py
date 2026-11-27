@@ -585,12 +585,13 @@ class TestValidation:
         assert pp.max_weapon_range(p) == 1                       # its AMS is a weapon
 
     def test_fall_tolerance_with_a_gyro_hit(self):
-        """Running on a damaged gyro rolls piloting at 8 (41.7 %), a jump lands
-        on the same roll: under her 0.75, so she walks. The RL list (0.3)
-        keeps both."""
+        """Running on a damaged gyro rolls piloting at 8 (41.6 %: Java's
+        Compute.oddsAbove table, which the path success probability multiplies;
+        exact fractions until the pilot-damage merge), a jump lands on the same
+        roll: under her 0.75, so she walks. The RL list (0.3) keeps both."""
         u, b = _unit("Jenner JR7-D"), _board()
         u.gyro_hits = 1
-        assert pp.run_damage_probability(u, b) == pytest.approx(15 / 36)
+        assert pp.run_damage_probability(u, b) == 41.6 / 100          # Java: oddsAbove(8) / 100d
         ranked = pp.validate_paths(pp.candidate_paths(u, b, None), u, b, None)
         assert ranked and all(m["mp_used"] <= u.walk_mp and not m.get("is_jump") for m in ranked)
         legal = enumerate_moves(u, b, None)
@@ -600,7 +601,7 @@ class TestValidation:
         u, b = _unit(), _board()
         assert pp.run_damage_probability(u, b) == 1.0
         u.hip_hits[0] = True
-        assert pp.run_damage_probability(u, b) == pytest.approx(21 / 36)     # 5 + 2
+        assert pp.run_damage_probability(u, b) == 58.3 / 100     # 5 + 2
         u.prone = True
         assert pp.run_damage_probability(u, b) == 1.0
 
@@ -617,7 +618,7 @@ class TestValidation:
         shadowed = [m for m in cands if m["bfs_pass"] == "backward"
                     and (m["dest_x"], m["dest_y"], m["facing"]) in run_ends]
         assert shadowed and all(m["mp_used"] <= u.walk_mp for m in shadowed)
-        assert all(m["success_probability"] == pytest.approx(15 / 36) for m in shadowed)
+        assert all(m["success_probability"] == 41.6 / 100 for m in shadowed)
         ranked = pp.validate_paths(cands, u, b, None)
         assert ranked and not any(m in ranked for m in shadowed)
         # the same paths with a sound gyro: all of them ranked

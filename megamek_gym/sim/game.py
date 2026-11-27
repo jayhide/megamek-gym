@@ -46,6 +46,12 @@ def _tie_seed(rng) -> int:
 class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
     """Manages a 1vN mech game (1 RL unit vs N opponents)."""
 
+    #: The opponents fire as Java's Princess does, aimed shots at an immobile
+    #: target included (``declare_fire(aim=True)``). A replay of a Java dual-bot
+    #: game sets it False: there both sides are RL clients firing through
+    #: ``PrincessFireProxy``, which never aims.
+    opponent_aims = True
+
     def __init__(
         self,
         rl_unit_name: str = "Trebuchet TBT-5S",
@@ -360,20 +366,20 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         rl_firing, opp_firings = self._resolve_firing()
         phase_snapshots["post_firing"] = self._snapshot_all_units()
 
-        if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                                   phase_snapshots=phase_snapshots)
-            return self._build_terminal_observation()
+        # A side destroyed in the firing or physical phase does not end the
+        # game there: Java checks victory only in the END phase
+        # (TWPhaseEndManager END: resetEntityPhase, then gameManager.victory(),
+        # TWPhaseEndManager.java:277-290; the RL harness ends the episode on
+        # the VICTORY phase, RLGameRunner gamePhaseChange -> notifyGameOver,
+        # and RewardCalculator.computeEpisodeReward reads the units still in
+        # the game). The survivors play the rest of the round: the physical
+        # phase (nothing to attack in it), the heat phase (shutdown, the ammo
+        # roll at 19+, life-support damage) and the end phase (suffocation,
+        # wake-up), so a hot killer can still lose its unit: a draw.
 
         # Physical attack phase (after firing, before heat)
         physical_results = self._resolve_physical(opp_firings)
         phase_snapshots["post_physical"] = self._snapshot_all_units()
-
-        if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
-                                   physical_results=physical_results,
-                                   phase_snapshots=phase_snapshots)
-            return self._build_terminal_observation()
 
         # Heat phase
         heat_events = self._resolve_heat()

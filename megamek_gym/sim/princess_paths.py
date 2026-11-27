@@ -47,8 +47,8 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _psr_success_prob, _stand_still_moves, _will_building_collapse,
-    terrain_psr_modifier,
+    _facing_bfs_deque, _stand_still_moves, _will_building_collapse,
+    run_damage_probability,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -67,7 +67,7 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     walk_mp = max(0, walk_mp)
     accepted: dict = {}
     _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max(walk_mp, run_mp),
-                      unit.template.piloting, backward=backward, blocked_hex=enemy_xy,
+                      unit.base_piloting_target(), backward=backward, blocked_hex=enemy_xy,
                       has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
                       prone_stand_cost=stand_cost)
     sx, sy, sf = unit.x, unit.y, unit.facing
@@ -125,7 +125,9 @@ def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = 
     """
     if unit.destroyed or not unit.deployed:
         return []
-    if unit.shutdown:
+    if unit.immobile:
+        # shut down or an unconscious pilot (Entity.isImmobile): every step of
+        # a move is illegal (MoveStep.java:3146), so she stands still
         return _stand_still_moves(unit)
     blocked: set[tuple[int, int]] = set()
     if enemy is not None:
@@ -152,7 +154,7 @@ class RoundPaths:
         self.unit, self.board, self.enemy_xy = unit, board, enemy_xy
         if unit.destroyed or not unit.deployed:
             self.base = []
-        elif unit.shutdown:
+        elif unit.immobile:
             self.base = _stand_still_moves(unit)
         else:
             self.base = _candidate_paths(unit, board, {enemy_xy}, enemy_xy)
@@ -163,7 +165,7 @@ class RoundPaths:
     def after_enemy_move(self, xy: tuple[int, int]) -> list[dict]:
         """Her paths once the enemy stands on *xy* (lists are shared between
         calls: do not edit the move dicts)."""
-        if xy == self.enemy_xy or self.unit.shutdown or not self.base:
+        if xy == self.enemy_xy or self.unit.immobile or not self.base:
             return self.base
         if xy in self.ends:
             fresh = self._fresh.get(xy)
@@ -246,23 +248,6 @@ def _cannot_stand(unit: Unit) -> bool:
         return True
     d = unit.loc_destroyed
     return bool(d[Location.LA] and d[Location.RA] and (d[Location.RL] or d[Location.LL]))
-
-
-def run_damage_probability(unit: Unit, board: Board) -> float:
-    """Probability of the piloting roll a mek makes for running with a damaged
-    gyro or hip (Java ``Entity.checkRunningWithDamage``: the base piloting
-    roll plus the terrain modifier of the hex it stands on); 1.0 without such
-    damage. The sim does not roll it when a unit moves (BACKLOG); Princess's
-    path validation and her fall term read the probability."""
-    if unit.prone:
-        # "canFall()": a mek that starts the move prone makes no such roll in
-        # the path's success probability (Mek.canFall: !isProne())
-        return 1.0
-    hip = any(unit.hip_hits[i] and not unit.leg_bad(i) for i in range(2))
-    if unit.gyro_hits <= 0 and not hip:
-        return 1.0
-    target = unit.base_piloting_target() + terrain_psr_modifier(board, unit.x, unit.y)
-    return _psr_success_prob(target)
 
 
 def max_weapon_range(unit: Unit) -> int:

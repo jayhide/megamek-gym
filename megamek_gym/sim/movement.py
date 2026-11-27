@@ -53,22 +53,32 @@ _STEP_PRONE_TURN_LEFT = 8
 # _MP_COST_TABLE and _ELEV_DIFF_TABLE are no longer needed.
 
 
+# Java Compute.oddsAbove (Compute.java:417-433), in percent: the table Java's
+# path success probability multiplies (PathRanker / RLBotClient
+# .getMovePathSuccessProbability: oddsAbove(roll) / 100 per piloting roll),
+# truncated to a decimal (97.2 for 35/36, 41.6 for 15/36). The fall
+# tolerances (the RL list's 0.3, Princess's 0.75) are compared on its
+# products; exact fractions put some paths on the other side (four rolls at
+# 3 and two at 4: Java 0.7490, exact 0.7507). Same table as
+# ``firing._ODDS_ABOVE``.
+_JAVA_ODDS_ABOVE = (100.0, 100.0, 100.0, 97.2, 91.6, 83.3, 72.2, 58.3, 41.6, 27.7,
+                    16.6, 8.3, 2.78)
+
+
 def _psr_success_prob(target: int) -> float:
-    """Probability of rolling >= target on 2d6."""
+    """Probability of rolling >= target on 2d6 as Java's path success
+    probability counts it: ``Compute.oddsAbove(target) / 100``."""
     if target <= 2:
         return 1.0
     if target > 12:
         return 0.0
-    successes = 0
-    for d1 in range(1, 7):
-        for d2 in range(1, 7):
-            if d1 + d2 >= target:
-                successes += 1
-    return successes / 36.0
+    return _JAVA_ODDS_ABOVE[target] / 100
 
 
-# Pre-compute PSR probabilities
-_PSR_PROBS = {t: _psr_success_prob(t) for t in range(2, 14)}
+# Pre-compute PSR probabilities. Targets of 2 or less always succeed (Java
+# Compute.oddsAbove: 100 at n <= 2), and an automatic failure / impossible roll
+# (a sentinel base plus any modifier: not in the table) never does (0 above 12).
+_PSR_PROBS = {t: _psr_success_prob(t) for t in range(-20, 14)}
 
 
 def water_psr_modifier(depth: int) -> int:
@@ -149,7 +159,9 @@ def enumerate_moves(unit: Unit, board: Board,
     # RLBotClient.enumerateLegalMoves() which always adds an empty MovePath
     # before pathfinding.  getRunMP() returns 0 for shutdown units, so only
     # the stand-still survives.
-    if unit.shutdown:
+    # An unconscious pilot likewise (Entity.isImmobile: MoveStep.java:3146
+    # leaves every step of the path illegal, so the mek stands still).
+    if unit.shutdown or unit.unconscious:
         return _stand_still_moves(unit)
 
     # Build set of blocked hexes from all enemies.
@@ -210,6 +222,17 @@ def enumerate_moves(unit: Unit, board: Board,
              if not _will_building_collapse(m, board, effective_tonnage,
                                             start_x=unit.x, start_y=unit.y)]
 
+    # Running with a damaged gyro or hip rolls piloting (Entity
+    # .checkRunningWithDamage: MOVE_RUN / MOVE_SPRINT, a mek that can fall),
+    # appended to the path's rolls (SharedUtility.java:599-601), so it is in
+    # the RL list's success probability too.
+    run_p = run_damage_probability(unit, board)
+    if run_p < 1.0:
+        walk_mp = unit.walk_mp
+        for m in moves:
+            if not m.get("is_jump") and (m["mp_used"] > walk_mp or m.get("is_sprint")):
+                m["success_probability"] *= run_p
+
     # PSR fall tolerance: reject paths with >70% cumulative fall risk,
     # matching Java's getMovePathSuccessProbability() < FALL_TOLERANCE (0.3).
     # Java skips the GET_UP PSR in this calculation; Python matches naturally
@@ -220,6 +243,27 @@ def enumerate_moves(unit: Unit, board: Board,
         m["index"] = i
 
     return moves
+
+
+def run_damage_probability(unit: Unit, board: Board) -> float:
+    """Probability of the piloting roll a mek makes for running with a damaged
+    gyro or hip (Java ``Entity.checkRunningWithDamage``: the base piloting
+    roll plus the terrain modifier of the hex it stands on); 1.0 without such
+    damage. The sim does not roll it when a unit moves (BACKLOG); the path
+    success probability of the RL list (``enumerate_moves``: Java's
+    ``RLBotClient.getMovePathSuccessProbability``, the 0.3 filter) and of
+    Princess's paths (``princess_paths``: validation, her fall term) carry it
+    (``SharedUtility.doPSRCheck`` appends it after the steps' rolls,
+    SharedUtility.java:599-601)."""
+    if unit.prone:
+        # "canFall()": a mek that starts the move prone makes no such roll in
+        # the path's success probability (Mek.canFall: !isProne())
+        return 1.0
+    hip = any(unit.hip_hits[i] and not unit.leg_bad(i) for i in range(2))
+    if unit.gyro_hits <= 0 and not hip:
+        return 1.0
+    target = unit.base_piloting_target() + terrain_psr_modifier(board, unit.x, unit.y)
+    return _psr_success_prob(target)
 
 
 def _will_building_collapse(move: dict, board: Board,
@@ -671,6 +715,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         # crossing on a bridge
                         dest_depth = board._depth[nx][ny]
                         if dest_depth > 0 and not on_bridge:
+                            # Entity.checkWaterMove: getBasePilotingRoll +
+                            # the depth modifier (*piloting* is the unit's
+                            # base, Unit.base_piloting_target)
                             water_tn = piloting + water_psr_modifier(dest_depth)
                             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
                         # No building PSR: with climb mode ON every building
@@ -847,13 +894,13 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
     fwd_w, fwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.template.piloting,
+        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.template.piloting,
+        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=True, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
     )
@@ -1223,14 +1270,14 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
     fwd_w, fwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp, unit.template.piloting,
+        remaining_walk, eff_run_mp, unit.base_piloting_target(),
         free_turns=False, backward=False,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp, unit.template.piloting,
+        remaining_walk, eff_run_mp, unit.base_piloting_target(),
         free_turns=False, backward=True,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,

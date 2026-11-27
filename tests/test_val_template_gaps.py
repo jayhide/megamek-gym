@@ -6,6 +6,7 @@ number for the same inputs. docs/experiments/2026-11-25-unit-template-crossval.m
 
 import pytest
 
+from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import _apply_critical_choice
 from megamek_gym.sim.heat import apply_heat, compute_water_heat_bonus, dissipate_heat
@@ -158,10 +159,14 @@ class TestAmmoExplosionRemovesTheUnit:
     def test_sim_rule(self):
         unit = Unit(UNIT_TEMPLATES[HBK], entity_id=0, owner=0)
         unit.ammo_remaining = [1, 0]
-        _apply_critical_choice(unit, Location.LT, "ammo", 1)      # dry bin
+        _apply_critical_choice(unit, Location.LT, "ammo", 1, ReplayRng([]))   # dry bin: no dice
         assert not unit.destroyed and unit.ammo_slot_hit == [False, True]
-        _apply_critical_choice(unit, Location.LT, "ammo", 0)      # one round: 20 damage
-        assert unit.destroyed
+        # one round: 20 damage; the pilot's dice (two consciousness rolls, the
+        # ejection roll) given, not drawn from the global random
+        rng = ReplayRng([6, 6, 6, 6, 6, 6])
+        _apply_critical_choice(unit, Location.LT, "ammo", 0, rng)
+        assert unit.destroyed and rng.index == 6
+        assert unit.pilot_hits == 2 and unit.crew_ejected
 
 
 @pytest.mark.validation
@@ -196,3 +201,54 @@ class TestFireControlHeatBudget:
             attacker.movement_type, attacker.mp_used = movement_type, mp_used
             chosen = select_weapons_under_heat(attacker, target, BOARD, los)
             assert sum(attacker.template.weapons[i].heat for i in chosen) == 15
+
+
+def _two_dice(total):
+    """Two d6 faces summing to a 2d6 total from the roll log."""
+    a = min(6, total - 1)
+    return [a, total - a]
+
+
+@pytest.mark.validation
+class TestHeatAmmoRollWithoutBins:
+    """``dry_hot_trace``: a prone Hunchback at heat 50 with both AC/20 bins
+    empty. Java makes the heat phase's 19+ ammo-explosion roll anyway
+    (HeatResolver.java:814-854: 2d6 before explodeAmmoFromHeat looks for a
+    bin) and nothing explodes; the sim's ``check_overheat`` replays Java's
+    dice for each such phase and consumes exactly the same rolls."""
+
+    def test_roll_is_made_and_nothing_explodes(self, dry_hot_trace):
+        from megamek_gym.sim.heat import check_overheat
+        obs = [st.raw_obs for st in dry_hot_trace.steps if st.raw_obs.get("units")]
+        hbk_id = _java_unit(obs[0], 0)["id"]
+        records = [h for o in obs for h in (o.get("roll_log") or {}).get("heat_checks", [])
+                   if h["entity_id"] == hbk_id]
+        # Dual-bot injection lands on owner 0's own movement turn: observations
+        # before it (owner 1 moving first) still show the full bins.
+        first = next(i for i, o in enumerate(obs) if _java_unit(o, 0)["heat"] >= 40)
+        assert not any((o.get("roll_log") or {}).get("heat_checks") for o in obs[:first + 1])
+        for o in obs[first:]:
+            assert all(a["shots_remaining"] == 0 for a in _java_unit(o, 0)["ammo"])
+        shut = False
+        replayed = 0
+        for h in records:
+            was_shut = shut
+            shut = h["shutdown"] or (shut and not h["started_up"])
+            if h["ammo_explosion_tn"] < 0:
+                continue
+            assert not h["ammo_exploded"] or h["ammo_explosion_roll"] < h["ammo_explosion_tn"], h
+            unit = Unit(UNIT_TEMPLATES[HBK], entity_id=hbk_id, owner=0)
+            unit.ammo_remaining = [0] * len(unit.ammo_remaining)
+            unit.heat = h["heat"]
+            unit.prone = True
+            unit.shutdown = was_shut and not h["started_up"]
+            dice = (_two_dice(h["shutdown_roll"]) if h["shutdown_roll"] >= 0 else [])
+            dice += _two_dice(h["ammo_explosion_roll"])
+            rng = ReplayRng(dice)
+            effects = check_overheat(unit, rng, may_shut_down=not was_shut)
+            assert rng.remaining == 0, (h, rng.consumed)
+            assert effects["ammo_roll"] == (h["ammo_explosion_tn"], h["ammo_explosion_roll"]), h
+            assert not effects["ammo_explosion"] and not unit.destroyed
+            assert effects["shutdown"] == (h["shutdown"] and not was_shut), h
+            replayed += 1
+        assert replayed >= 2, records
