@@ -540,9 +540,9 @@ grep "rl-princess-debug" ../megamek/rl_java_9999.log
 | `aggressionMod` | `closestEnemyDist × 2.5` | Subtracted from utility |
 | `facingDiff` | Hexsides off from optimal (after tolerance=1) | 0-2 range |
 | `facingMod` | `50 × facingDiff` | Subtracted from utility |
-| `herdingMod` | `distToFriends × 1.0` | In 1v1: dist to own position (self-herding) |
+| `herdingMod` | `distToFriends × 1.0` | In 1v1: distance to her friendly heat map's hot spot (`Game.princess_anchor`, `princess_heatmap.py`; none early in a game: 0) |
 | `movementMod` | `TMM × (selfPreservation + favorHigherTMM)` | Usually 0 (enemies visible) |
-| `friendsX/Y` | Median friendly position | In 1v1: the unit's own current position |
+| `friendsX/Y` | Ally centre / friendly hot spot | In 1v1: the heat map's hot spot (`Princess.getFriendlyHotSpot`), often her own hex |
 | `friendsDist` | Distance from own current pos to friendsCoords | -1.0 if no friends (round 1) |
 | `utility` | Final score = `-fall + bravery - aggr - herding + movement - facing` | Higher = better |
 

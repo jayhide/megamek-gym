@@ -1,7 +1,7 @@
 # Princess's herding anchor: Java's friendly heat map
 
-Date: 2026-11-26 · Status: concluded 2026-11-26 (review fixes: addendum) — **partly: ported exactly (the heat map, the BV that weighs it and the morale check that decides that BV), and it is the Preta's overshoot (hexes moved gap 0.43 → 0.08, 81 %; with the damage-estimate fix the Preta cell 14.8 → 18.4 vs Java 19.0) but not the Jenner's run share (75.7 → 74.8 vs 61.2, 6 %).** Not merged (review pending).
-Git: megamek-gym branch `princess-herding` `6718ce3` (port `4684f16`, Preta damage estimate `227662c`, docs `6718ce3`; review fixes `f3f4f8d`; base `be8a82b`), megamek `04ee0bed90` + `2af35b0971` (the heat-map / morale dump, main checkout)
+Date: 2026-11-26 · Status: concluded 2026-11-26 (review fixes: addendum) — **partly: ported exactly (the heat map, the BV that weighs it and the morale check that decides that BV), and it is the Preta's overshoot (hexes moved gap 0.43 → 0.08, 81 %; with the damage-estimate fix the Preta cell 14.8 → 18.4 vs Java 19.0) but not the Jenner's run share (75.7 → 74.8 vs 61.2, 6 %).** Merged to master `aca1cfc` (2026-11-27; second review: F3 withdrawn and reverted, see the merge section).
+Git: megamek-gym branch `princess-herding` `6718ce3` (port `4684f16`, Preta damage estimate `227662c`, docs `6718ce3`; review fixes `f3f4f8d`; F3 revert `7c3bb1c`; base `be8a82b`; merged `aca1cfc`, game-hash references `08f1eeb`), megamek `04ee0bed90` + `2af35b0971` (the heat-map / morale dump, main checkout)
 
 ## Question
 
@@ -361,3 +361,84 @@ Order: branch `fast-pathfinding` merges first; then this branch.
   `test_princess_herding.py` and the whole-game reading (section C) after the merge.
 - Passive start hexes: re-measured once, after all pending Princess ports are merged (not after this
   one alone; user decision 2026-11-26).
+
+## Merged (2026-11-27)
+
+User decision 2026-11-27: merge what is implemented; anything needing further implementation is on
+hold in BACKLOG. Final master: merge `aca1cfc` (branch head `7c3bb1c`), game-hash references
+`08f1eeb`, docs in the commit after it.
+
+**Second review, F3 reverted (`7c3bb1c`).** Java does not deduct submerged jump jets from either
+reader the fix had changed. `Mek.getJumpMP` applies the submerged rule only when
+`!mpCalculationSetting.ignoreSubmergedJumpJets()` (Mek.java:1100); the settings Builder defaults
+`ignoreSubmergedJumpJets = true` (MPCalculationSetting.java:138) and only `deductSubmergedJumpJets()`
+(:227-230) clears it, for `DEDUCT_SUBMERGED_JJ` (:93). The BV reads
+`getJumpMP(BV_CALCULATION)` (BVCalculator.java:320-322; `BV_CALCULATION`, MPCalculationSetting.java:112-123,
+does not call it), the heat-map weight `getAnyTypeMaxJumpMP()` (HeatMap.java:604) → `getJumpMP()` =
+`STANDARD` (Entity.java:3582-3595, MPCalculationSetting.java:55). `DEDUCT_SUBMERGED_JJ` is read by
+`getJumpMPWithTerrain` (Entity.java:3621-3623), i.e. movement (`MoveStep.getAvailableJumpMP`,
+MoveStep.java:3739-3741). `battle_value.jump_mp_in_water` and `current_bv`'s board argument are
+removed; the morale check and the move weight read `Unit.jump_mp` again (the branch's state before
+F3). `test_submerged_jets_leave_bv_and_weight_alone` pins Jenner 875 / UrbanMech 504 on Downtown
+(7, 8): the second reviewer's Java figures, carried over (no Java observation reports current BV;
+they equal the pristine BVs that `test_val_unit_state.py` pins against Java). The real Java
+difference at that hex is movement (no legal jump from depth 2; BACKLOG row, on hold).
+
+**Conflicts.** `megamek_gym/sim/firing.py`: both `blown_off_this_phase.add` (pilot damage: the hip
++2 of a blown-off leg) and `blown_off_locs.add` (BV's missing mounts) kept. `tests/test_outcome_parity.py`:
+re-pinned (below). `docs/sim-status.md`: the branch's `rankPath` and herding rows, master's
+candidate-path row (it carries the pilot-damage merge's Preta BattleForce 2 reading).
+`BACKLOG.md`: the branch's herding-block rows, master's pilot-state and compiled-pathfinding rows.
+This entry: the branch's side (master had not touched it since `e32cb2a`).
+
+**Re-pins (measured on the merged tree; each a new trajectory, no tolerance).**
+- `test_outcome_parity.py::TestSim::test_a_legged_princess_plays_on`: seed 214 → **291** (her leg
+  lost in round 3 of 7; the end `ammo`). A scan of seeds 120-290 on the merged tree finds no game in
+  which her unit loses a leg before the last round; seed 214 (master's pin, round 23 of 27) no longer
+  does. The review's trial merge measured the same seed.
+- `test_pred_reply.py::TestEnvBlock::test_info_fields`: `range(50, 60)` → **`range(112, 122)`**.
+  Window 50-59 now has no round with the enemy immobile at the RL decision (the test failed on
+  `n_immobile >= 1`, 0); 112-121 has one (seed 112) and 58 valid decisions. (Windows are
+  stream-dependent: 60-69 would have two, 64 and 69; the review's "none in 50-79" holds for
+  windows 50 and 70, not 60.)
+- `test_pred_reply.py::TestCorrectProb::test_endpoints_and_dose`: `range(41, 47)` →
+  **`range(41, 48)`** (41-46 hold 17 valid decisions, under the floor of 20).
+
+**Game-hash gate.** The extension rebuilt (`tools/build_pathfind.py`, exit 0; the merge does not
+touch `movement.py` / `board.py`). On the clean merge commit both forms record identical digests:
+compiled vs `MEGAMEK_PURE_PYTHON_PATHFIND=1`, 296 / 296 default games and 64 / 64 long games equal.
+Against the `632bfc5` references every digest changes (296 / 296, 64 / 64) because the per-phase
+snapshots in `round_log` gained `blown_off`, `weapons[i].mount_destroyed` and
+`equipment_mount_destroyed`; with those keys stripped, 244 / 296 and 58 / 64 games still differ in
+play (Princess's anchor, the morale dice, the Preta estimate) and 52 / 6 are identical, observation
+bytes included. References re-recorded from `aca1cfc` (`08f1eeb`, 8 games per cell as before;
+`check` IDENTICAL in both files afterwards).
+
+**Suites on merged master** (workstation shared with another project's tests, load 4-15):
+unit 1,764 passed in 2 min 0 s; integration 17 passed in 55 s; validation 180 passed in 6 min 37 s (`--port 14000`). All on `08f1eeb` plus these docs.
+
+**What the merge changes, incidental effects included.**
+- Princess's moves: the herding anchor from her friendly heat map, the BV / morale check that weighs
+  it, variable-damage weapons out of her quick estimate (both sides' estimate: an RL Preta's
+  Snub-Nose PPC drops out of her threat estimate too).
+- Dice: the morale check rolls 2d6 on `Game.rng` when 2 < target < 12, so later dice of seeded
+  games shift (six pairings from round 1).
+- Reply oracle: `princess_reply_channels` (and `princess_reply_ghost`, `predicted_reply_oracle_hex`,
+  `predicted_reply_correct_prob`) rank her replies with the anchor: shifted inputs for checkpoints
+  trained with those blocks.
+- Round log: per-phase unit snapshots gain `blown_off`, `weapons[i].mount_destroyed`,
+  `equipment_mount_destroyed`; a round with a treeified heat-map bucket gains
+  `princess_heatmap_treeified` (Grasslands only, never seen).
+- State: `Unit.weapon_mount_destroyed` / `equipment_mount_destroyed` / `blown_off_locs`;
+  `Game.princess_heatmap` / `princess_broken` / `princess_round_bv` (reset per game, copied by
+  `clone`); `Game.princess_controls_opponents` (no morale / heat map for `opponent_move_source =
+  "legal"`).
+- Observation planes and base features: unchanged (no new channel or feature; on identical states
+  the observation bytes are identical, the 52 + 6 games above).
+- Speed: not re-measured on the merged tree; on the branch `bench_sim.py` 105.4 / 109.6 → 100.8 /
+  109.6 steps/s (section D, carried over).
+
+Not done here (BACKLOG, on hold by the user's 2026-11-27 decision): the deep-water jump fix in
+movement and Princess's candidates, the unmoved-enemy estimate + `MoveToContact`, the morale
+crew-hits whole-game re-check, the passive start-zone re-measure, the box deployment, any eval or
+retrain.
