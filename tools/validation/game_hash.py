@@ -26,11 +26,18 @@ and their callers), for speed comparisons between two trees.
 
 Measures the tree it lives in (its repo root goes first on ``sys.path``).
 
+References: ``tests/data/game_hashes.json`` / ``game_hashes_long.json``, 8 games
+per cell, recorded on merged master aca1cfc (2026-11-27, Princess's herding
+anchor; first recorded on 632bfc5), where both pathfinder forms (compiled and
+``MEGAMEK_PURE_PYTHON_PATHFIND=1``) record identical digests. Re-record only
+after an intended behaviour change, from a clean commit, once both forms agree;
+never to make a speed-up pass.
+
 Usage
 -----
-    python tools/validation/game_hash.py record --out tests/data/game_hashes.json --jobs 12
+    python tools/validation/game_hash.py record --games 8 --out tests/data/game_hashes.json --jobs 12
     python tools/validation/game_hash.py check tests/data/game_hashes.json --jobs 12
-    python tools/validation/game_hash.py record --long --out tests/data/game_hashes_long.json
+    python tools/validation/game_hash.py record --long --games 8 --out tests/data/game_hashes_long.json --jobs 12
     python tools/validation/game_hash.py check tests/data/game_hashes_long.json --jobs 12
     python tools/validation/game_hash.py time --cells locust_grass jenner_desert --games 10
 """

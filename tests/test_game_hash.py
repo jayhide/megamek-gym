@@ -1,7 +1,10 @@
 """tools/validation/game_hash.py: the game-log hash gate.
 
 The reference digests (tests/data/game_hashes.json) were recorded on the
-unmodified sim at master 632bfc5, before any pathfinder optimisation. A subset
+unmodified sim at master 632bfc5, before any pathfinder optimisation, and
+re-recorded on merged master aca1cfc (2026-11-27: Princess's herding anchor
+changes her play) once the compiled and pure-Python forms recorded identical
+digests there. A subset
 replays here in both forms of the search (the compiled pathfinder, built for
 the session by conftest, and the Python body); the full gate is ``game_hash.py
 check tests/data/game_hashes.json --jobs 12`` (~1 min). The gate must notice a
@@ -13,8 +16,8 @@ sifting equal candidates the other way: 16 of 16 games differ; that sift is now
 inlined.)
 
 ``tests/data/game_hashes_long.json`` holds the long-game cells
-(``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded the
-same way on a clean ``git archive 632bfc5`` tree.
+(``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
+on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc.
 """
 
 from __future__ import annotations
@@ -64,7 +67,7 @@ def _replay(cell, reference, n):
 
 
 def test_reference_covers_the_cells(reference):
-    assert reference["sim"] == "632bfc5"
+    assert reference["sim"] == "aca1cfc"
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -78,7 +81,7 @@ def test_games_match_the_reference(reference, cell, form):
 
 
 def test_long_reference_covers_the_long_cells(long_reference):
-    assert long_reference["sim"] == "632bfc5"
+    assert long_reference["sim"] == "aca1cfc"
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)

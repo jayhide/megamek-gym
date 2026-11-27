@@ -65,6 +65,8 @@ the runs themselves) unless marked as carried over.
 
 ### 1. The gate
 
+*Note 2026-11-27: both references were re-recorded on merged master `aca1cfc` (the Princess herding merge changes her play; compiled and pure-Python forms identical there, 296 + 64 games); the `632bfc5` references described here are in git history.*
+
 `tools/validation/game_hash.py`, reference `tests/data/game_hashes.json` recorded on `632bfc5` and
 committed (`f052c90`) before any optimisation commit: 296 games, 3,849 env steps, 37 cells. The
 digests are the same in a second process, with `PYTHONHASHSEED` 0 and 123, and with 1 or 5 worker
