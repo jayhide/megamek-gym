@@ -202,6 +202,13 @@ def collect_until_covered(name, collect_seeded, seeds, requirement=None):
     shortfalls = {}
     for seed in seeds:
         trace = collect_seeded(seed)
+        if any((getattr(s, "raw_obs", None) or {}).get("phase") == "CRASH"
+               for s in getattr(trace, "steps", ())):
+            # the collectors raise on it (collector.check_crash_observation); a
+            # crashed game is no shortfall to try the next seed on
+            from tests.sim_validation.collector import JavaCollectionError
+            raise JavaCollectionError(f"{name}: seed {seed}: the trace holds the "
+                                      "bridge's CRASH observation")
         missing = requirement(trace)
         if not missing:
             trace.coverage_seed = seed

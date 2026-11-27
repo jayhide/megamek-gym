@@ -176,15 +176,25 @@ class MovementPhaseMixin:
                 remaining_mp = unit.walk_mp - mp_spent
                 dest_x, dest_y = move["dest_x"], move["dest_y"]
 
-                if remaining_mp < 2 or not unit.crew_active:
-                    # Not enough MP to stand, or the fall knocked the pilot out
-                    # (an immobile mek gets no further step: MoveStep.java:3146)
+                if (remaining_mp < 2 or not unit.crew_active
+                        or not _can_stand(unit)):
+                    # Not enough MP to stand, the fall knocked the pilot out
+                    # (an immobile mek gets no further step: MoveStep.java:3146),
+                    # or it cannot get up (a destroyed gyro, a leg and both
+                    # arms gone: the GET_UP step is illegal, Entity.checkGetUp /
+                    # MoveStep.compileIllegal)
                     fall_info["stood_up"] = False
                     fall_info["recovery_dest"] = (hx, hy)
                     fall_info["mp_spent"] = mp_spent
                     fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
+                # Java applies the damage (hit slots -> destroyed, locations
+                # lost no longer "this phase") before the continued turn after a
+                # fall (MovePathHandler.java:1093-1096: entity.applyDamage()
+                # ahead of the new turn), so the stand-up roll's base counts the
+                # slots the fall hit.
+                unit.apply_damage_marks()
                 # Roll stand-up PSR (the attempt builds 1 heat, pass or fail)
                 unit.standup_attempts += 1
                 standup_passed, _, _ = self._roll_psr(unit)

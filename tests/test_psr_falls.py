@@ -1189,3 +1189,58 @@ class TestFullGameWithFalls:
         assert len(results) == 5
 
 
+
+
+class TestRecoveryAfterFallDamage:
+    """Java applies the damage before the continued turn after a fall
+    (MovePathHandler.java:1093-1096: ``entity.applyDamage()``): slots the fall
+    hit are destroyed when the stand-up rolls, so its base counts them. The
+    fall's critical hit is applied with the sim's own ``_apply_critical_choice``
+    right after the fall (the dice of a real fall critical are pinned
+    elsewhere)."""
+
+    def _setup(self, game, crit):
+        game.reset()
+        unit = game.rl_unit
+        _reset_unit(unit)
+        nx, ny = BOARD.neighbor_table[8][8][0]
+        from megamek_gym.sim.firing import _apply_critical_choice
+        real_fall = game._apply_fall
+
+        def fall(u, *a, **k):
+            info = real_fall(u, *a, **k)
+            _apply_critical_choice(u, *crit)
+            return info
+        game._apply_fall = fall
+        move = {"dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
+                "hexes_moved": 1, "success_probability": 0.5, "path": ((nx, ny),)}
+        return unit, nx, ny, move
+
+    def test_hip_hit_in_the_fall_counts_in_the_stand_up(self, game):
+        unit, nx, ny, move = self._setup(game, (Location.RL, "system", "hip"))
+        orig = game.board._depth[nx][ny]
+        try:
+            game.board._depth[nx][ny] = 1
+            # water PSR 2 < 4: falls; facing 3; CT; avoid 12; stand-up 6 < 5 + 2
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 3, 3])
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert game.rng.remaining == 0
+            assert unit.hip_hits[0] and not unit.hip_hit_this_phase[0]
+            assert result["stood_up"] is False and unit.prone      # the sim stood at 5
+        finally:
+            game.board._depth[nx][ny] = orig
+
+    def test_gyro_destroyed_in_the_fall_cannot_stand(self, game):
+        """A destroyed gyro makes the GET_UP step illegal (Entity.checkGetUp /
+        MoveStep.compileIllegal): no stand-up roll, no dice."""
+        unit, nx, ny, move = self._setup(game, (Location.CT, "system", "gyro"))
+        unit.gyro_hits = 1
+        orig = game.board._depth[nx][ny]
+        try:
+            game.board._depth[nx][ny] = 1
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6])
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert game.rng.remaining == 0 and unit.gyro_hits == 2
+            assert result["stood_up"] is False and unit.prone
+        finally:
+            game.board._depth[nx][ny] = orig

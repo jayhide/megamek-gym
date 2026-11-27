@@ -19,7 +19,9 @@ from io import BufferedReader
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.java_process import JavaProcess
 from megamek_gym.reward import hex_distance
-from tests.sim_validation.collector import check_port_free, collection_error
+from tests.sim_validation.collector import (
+    check_port_free, collection_error, raise_if_crash,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +306,7 @@ def _send_inject_state(
     line = reader.readline()
     if not line:
         raise ConnectionError("Java bridge closed the connection after inject_state")
-    updated_obs = json.loads(line)
+    updated_obs = raise_if_crash(json.loads(line))
     logger.info("Received updated observation after inject_state")
     return updated_obs
 
@@ -445,7 +447,7 @@ def collect_dual_game_trace(
                 raise ConnectionError("Java bridge closed the connection before "
                                       "the terminal observation")
 
-            obs = json.loads(line)
+            obs = raise_if_crash(json.loads(line))
 
             # Terminal observation
             if obs.get("terminated") or obs.get("truncated"):
@@ -656,7 +658,7 @@ def collect_position_probes(
         line = reader.readline()
         if not line:
             raise ConnectionError("No initial observation from Java bridge")
-        obs = json.loads(line)
+        obs = raise_if_crash(json.loads(line))
 
         if obs.get("terminated") or obs.get("truncated"):
             raise RuntimeError("Game terminated before probing could start")
@@ -712,7 +714,7 @@ def collect_position_probes(
             if not line:
                 raise ConnectionError(f"Java bridge closed the connection after "
                                       f"inject_state for position {pos}")
-            probe_obs = json.loads(line)
+            probe_obs = raise_if_crash(json.loads(line))
 
             result.probes.append(PositionProbe(
                 x=pos["x"],

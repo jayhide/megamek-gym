@@ -60,14 +60,19 @@ class PsrMixin:
         own: a mid-move water entry, a stand-up after a mid-move fall).
 
         A dead pilot fails (``AUTOMATIC_FAIL``), an unconscious one cannot roll
-        (``IMPOSSIBLE``), a shut-down mek fails (Entity.java:7884-7947): no dice.
+        (``IMPOSSIBLE``), a shut-down mek fails (Entity.java:7884-7947). The
+        dice are rolled all the same: Java's movement checks
+        (``doSkillCheckInPlace`` / ``doSkillCheckWhileMoving``,
+        TWGameManager.java:8687-8716, 8839-8877) skip the roll only for an
+        automatic success (or a prone mek in place) and otherwise call
+        ``Crew.rollPilotingSkill`` (2d6) and compare it with the target, which
+        an automatic failure or impossible roll never reaches. (No supported
+        move reaches such a check: a mek with an automatic base does not move.)
 
-        Returns (passed, target, roll); roll is None for an automatic failure.
+        Returns (passed, target, roll).
         """
         base = self._psr_base_target(unit)
-        if base >= AUTOMATIC_FAIL:
-            return False, base, None
-        target = base + modifier
+        target = base if base >= AUTOMATIC_FAIL else base + modifier
         roll = d6(2, self.rng)
         return roll >= target, target, roll
 

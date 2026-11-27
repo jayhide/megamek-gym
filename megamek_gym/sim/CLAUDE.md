@@ -202,7 +202,7 @@ Within a single round, 4 phases execute sequentially: movement, firing, physical
 
 Each snapshot is a list of `unit.to_obs_dict()` dicts: `[rl_unit, opp_unit_0, ...]`. The existing `unit_states` key is a backward-compatible alias for `post_heat`.
 
-**Early termination**: If a game ends mid-round (unit destroyed during firing), only completed phases appear in `phase_snapshots`. Always check for key presence before accessing. A game ended by the opponents' opening move of a round leaves a last entry with `rl_movement: None` and no snapshots; after `step()` the entry of the round just played is therefore `round_log[-1]` or `[-2]` — look it up by `round`.
+**Early termination**: since 2026-11-26 a unit destroyed in the firing or physical phase does not end the round: the survivors play the physical, heat and end phases before the game is decided (Java checks victory in the END phase only), so such a round has all four snapshots. A unit destroyed in the movement phase (a fall) still ends the game at once (not ported: Java moves the other side and plays the round out), and that round's entry has no `phase_snapshots`. Always check for key presence before accessing. A game ended by the opponents' opening move of a round leaves a last entry with `rl_movement: None` and no snapshots; after `step()` the entry of the round just played is therefore `round_log[-1]` or `[-2]` — look it up by `round`.
 
 **Helpers** (`tests/sim_validation/reconstruct.py`):
 - `extract_sim_phase_snapshot(round_entry, phase, unit_index)` — pull one unit's state from a phase

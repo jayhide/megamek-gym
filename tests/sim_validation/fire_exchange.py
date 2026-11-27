@@ -122,8 +122,11 @@ FIRE_EXCHANGE_FIXTURES = {
     # in one phase (engine, engine, medium laser, gyro).
     "exchange_crit_transfer_bare_locusts": dict(rl=LCT, opp=LCT, seed=11, dist=2, rounds=10,
                                                 state=(BARE_SIDES, BARE_SIDES), port=83),
-    # End-of-phase piloting rolls on the sim's live path (2026-11-26, seeds
-    # from 24 duels, every one of which compares without a difference): the
+    # End-of-phase piloting rolls: the triggers the sim's firing path queues on
+    # Java's dice and their assembled target (2026-11-26; seeds from the 24 of
+    # 30 collected duels that compared, 6 dropped because injected crit_state
+    # exists only on the RL client's copy; every one of the 24 compares without
+    # a difference; the roll loop itself is stubbed, _compare_phase_psrs): the
     # base roll counts destroyed slots only (a slot hit this phase is in its
     # trigger, not in the base), a leg blown off this phase adds its missing
     # hip (+2), a second gyro hit makes the base automatic at once.
@@ -698,8 +701,8 @@ def _psr_values(batch) -> list[int]:
 
 def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: dict,
                         exploded=()) -> None:
-    """The firing phase's end-of-phase piloting rolls on the sim's live path:
-    the triggers the sim queued itself while resolving the phase on Java's dice
+    """The firing phase's end-of-phase piloting rolls, up to the dice: the
+    triggers the sim queued itself while resolving the phase on Java's dice
     (critical hits through ``_apply_critical_choice``, 20+ damage) and its base
     roll at that moment (``Unit.base_piloting_target``: slots hit this phase
     are not destroyed yet) against Java's ``resolvePilotingRolls`` records
@@ -707,7 +710,13 @@ def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: 
     base roll, the rest every trigger's). Equal: the base roll, the trigger
     values, the roll target of every record, and the number of records (the
     rolls go in queue order until the first failure; an automatic base or
-    trigger falls without dice)."""
+    trigger falls without dice). The roll loop itself is not run here: the
+    replay stubs ``Game._resolve_pending_psrs`` (no dice, no fall, no roll to
+    avoid pilot damage; a fall's records are outside weapon fire), so the
+    number of rolls is the sim's rule applied to Java's results, not the sim
+    rolling them. The loop is pinned without a JVM (``test_pilot_damage.py``
+    ``TestFall`` / ``TestPilotingBase``) and replayed on Java's dice in
+    ``test_val_get_up.py``, ``test_val_leg_loss.py`` and ``test_val_pilot.py``."""
     for o, unit in units.items():
         if unit.entity_id in exploded:
             # an ammunition explosion in the phase: the sim's unit is compared on
@@ -881,7 +890,9 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         game.opponent_aims = False      # dual-bot: both fire through PrincessFireProxy
         dice = _Dice(res.errors, where)
         game.rng = dice
-        game._resolve_pending_psrs = lambda unit: []       # falls: not weapon fire
+        # falls are not weapon fire: the roll loop is stubbed, and the queue it
+        # would roll is compared below (_compare_phase_psrs)
+        game._resolve_pending_psrs = lambda unit: []
         before = {o: (list(u.weapon_destroyed), u.destroyed) for o, u in units.items()}
         n_err = len(res.errors)
         with _java_dice(phase, dice, res.errors, where):

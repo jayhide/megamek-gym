@@ -254,7 +254,12 @@ def _sim_aimed_location(obs: dict, hl: dict, state: dict) -> str | None:
     the firing phase (``firing_report`` ``armor_front`` / ``armor_rear`` /
     ``internal``) and its weapons, for the aimable weapons the attacker fired
     at it (the roll log's ``weapon_attacks``); None when that cannot be built
-    (no armor in the report, no attack record)."""
+    (no armor in the report, no attack record).
+
+    1 v 1 only: every attack record at the target is taken as one shooter's
+    (the first record's attacker supplies the template, and the aimable set is
+    pooled over all records). With two shooters at one target Java aims per
+    shooter on its own plan's weapons; the fixtures that call this are duels."""
     from megamek_gym.sim.firing import aimed_shot_location, can_aim_at_immobile
     from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit
     if "armor_front" not in state:

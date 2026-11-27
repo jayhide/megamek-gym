@@ -132,3 +132,104 @@ def test_single_bot_collector_partial_json_is_a_collection_error(monkeypatch, tm
     with pytest.raises(col.JavaCollectionError, match=r"port 34997: step failed.*after 1 recorded"):
         col.collect_game_trace(megamek_dir=str(tmp_path), port=34997)
     assert env.closed
+
+
+_CRASH = {"type": "observation", "phase": "CRASH", "round": 0, "active_entity_id": -1,
+          "board": {}, "units": [], "legal_moves": [], "reward": 0.0,
+          "terminated": True, "truncated": False, "game_outcome": "DRAW"}
+
+
+def test_crash_observation_check():
+    col.raise_if_crash({"phase": "MOVEMENT"})
+    with pytest.raises(col.CrashObservation, match="CRASH observation"):
+        col.raise_if_crash(dict(_CRASH))
+    assert issubclass(col.CrashObservation, ConnectionError)
+
+
+def test_single_bot_collector_raises_on_the_bridges_crash_observation(monkeypatch, tmp_path):
+    """RLGameRunner's CRASH observation (a game that failed on the Java side, e.g.
+    its server could not bind a port) is terminal, not a java_crash of the env:
+    the collector used to return it as a one-step trace."""
+    env = _CrashingEnv()
+
+    def step(action):
+        env._last_raw_obs = dict(_CRASH)
+        return None, 0.0, True, False, {"java_crash": 0}
+    env.step = step
+    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    (tmp_path / "rl_java_34996.log").write_text("java.net.BindException: Address already in use\n")
+    with pytest.raises(col.JavaCollectionError,
+                       match=r"(?s)port 34996: the bridge sent a CRASH.*after 1 recorded.*BindException"):
+        col.collect_game_trace(megamek_dir=str(tmp_path), port=34996)
+    assert env.closed
+
+
+def test_single_bot_collector_raises_on_a_crash_observation_at_reset(monkeypatch, tmp_path):
+    env = _CrashingEnv()
+    env._last_raw_obs = dict(_CRASH)
+    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    with pytest.raises(col.JavaCollectionError, match="port 34995: the bridge sent a CRASH"):
+        col.collect_game_trace(megamek_dir=str(tmp_path), port=34995)
+
+
+class _FakeBridgeJava:
+    """JavaProcess stand-in: start() serves *lines* on the bridge port."""
+
+    def __init__(self, lines, **kwargs):
+        self.port = kwargs["port"]
+        self.lines = lines
+
+    def start(self):
+        import json
+        import threading
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("localhost", self.port))
+        srv.listen()
+
+        def serve():
+            conn, _ = srv.accept()
+            with conn:
+                for line in self.lines:
+                    conn.sendall((json.dumps(line) + "\n").encode())
+                try:
+                    conn.recv(1 << 16)
+                except OSError:
+                    pass
+            srv.close()
+        threading.Thread(target=serve, daemon=True).start()
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("localhost", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.parametrize("collect", ["dual", "probes"])
+def test_socket_collectors_raise_on_the_bridges_crash_observation(monkeypatch, tmp_path, collect):
+    port = _free_port()
+    monkeypatch.setattr(dual, "JavaProcess",
+                        lambda **kw: _FakeBridgeJava([dict(_CRASH)], **kw))
+    with pytest.raises(col.JavaCollectionError, match=f"port {port}.*the bridge sent a CRASH"):
+        if collect == "dual":
+            dual.collect_dual_game_trace(megamek_dir=str(tmp_path), port=port)
+        else:
+            dual.collect_position_probes(megamek_dir=str(tmp_path), port=port,
+                                         positions=[{"x": 3, "y": 3, "facing": 0}])
+
+
+def test_coverage_loop_does_not_take_a_crash_for_a_shortfall():
+    from types import SimpleNamespace
+    from tests.sim_validation import coverage
+    calls = []
+
+    def collect_seeded(seed):
+        calls.append(seed)
+        return SimpleNamespace(steps=[SimpleNamespace(raw_obs=dict(_CRASH))])
+    with pytest.raises(col.JavaCollectionError, match="seed 3: the trace holds the bridge's CRASH"):
+        coverage.collect_until_covered("x", collect_seeded, range(3, 9), requirement=lambda t: ["more"])
+    assert calls == [3]

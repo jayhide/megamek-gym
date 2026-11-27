@@ -48,22 +48,32 @@ _STEP_JS_TURN_RIGHT = 5  # Free turn right (hasJustStood)
 # _MP_COST_TABLE and _ELEV_DIFF_TABLE are no longer needed.
 
 
+# Java Compute.oddsAbove (Compute.java:417-433), in percent: the table Java's
+# path success probability multiplies (PathRanker / RLBotClient
+# .getMovePathSuccessProbability: oddsAbove(roll) / 100 per piloting roll),
+# truncated to a decimal (97.2 for 35/36, 41.6 for 15/36). The fall
+# tolerances (the RL list's 0.3, Princess's 0.75) are compared on its
+# products; exact fractions put some paths on the other side (four rolls at
+# 3 and two at 4: Java 0.7490, exact 0.7507). Same table as
+# ``firing._ODDS_ABOVE``.
+_JAVA_ODDS_ABOVE = (100.0, 100.0, 100.0, 97.2, 91.6, 83.3, 72.2, 58.3, 41.6, 27.7,
+                    16.6, 8.3, 2.78)
+
+
 def _psr_success_prob(target: int) -> float:
-    """Probability of rolling >= target on 2d6."""
+    """Probability of rolling >= target on 2d6 as Java's path success
+    probability counts it: ``Compute.oddsAbove(target) / 100``."""
     if target <= 2:
         return 1.0
     if target > 12:
         return 0.0
-    successes = 0
-    for d1 in range(1, 7):
-        for d2 in range(1, 7):
-            if d1 + d2 >= target:
-                successes += 1
-    return successes / 36.0
+    return _JAVA_ODDS_ABOVE[target] / 100
 
 
-# Pre-compute PSR probabilities
-_PSR_PROBS = {t: _psr_success_prob(t) for t in range(2, 14)}
+# Pre-compute PSR probabilities. Targets of 2 or less always succeed (Java
+# Compute.oddsAbove: 100 at n <= 2), and an automatic failure / impossible roll
+# (a sentinel base plus any modifier: not in the table) never does (0 above 12).
+_PSR_PROBS = {t: _psr_success_prob(t) for t in range(-20, 14)}
 
 
 def water_psr_modifier(depth: int) -> int:
@@ -605,6 +615,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         # crossing on a bridge
                         dest_depth = board._depth[nx][ny]
                         if dest_depth > 0 and not on_bridge:
+                            # Entity.checkWaterMove: getBasePilotingRoll +
+                            # the depth modifier (*piloting* is the unit's
+                            # base, Unit.base_piloting_target)
                             water_tn = piloting + water_psr_modifier(dest_depth)
                             new_psr *= _PSR_PROBS.get(water_tn, 0.0)
                         # No building PSR: with climb mode ON every building
@@ -732,13 +745,13 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
     fwd_w, fwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.template.piloting,
+        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.template.piloting,
+        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=True, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
     )
@@ -1108,14 +1121,14 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
     fwd_w, fwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp, unit.template.piloting,
+        remaining_walk, eff_run_mp, unit.base_piloting_target(),
         free_turns=False, backward=False,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp, unit.template.piloting,
+        remaining_walk, eff_run_mp, unit.base_piloting_target(),
         free_turns=False, backward=True,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,

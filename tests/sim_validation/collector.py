@@ -58,6 +58,34 @@ def collection_error(megamek_dir: str | Path, port: int, what: str,
         f"Java trace on port {port}: {what}{steps}. JVM log {log}:\n  {log_tail}")
 
 
+class CrashObservation(ConnectionError):
+    """The bridge sent its CRASH observation (``raise_if_crash``). A
+    ``ConnectionError``, so the socket collectors' handlers turn it into a
+    ``JavaCollectionError`` with the JVM log like a dropped connection."""
+
+
+def raise_if_crash(obs: dict) -> dict:
+    """Return *obs*, or raise ``CrashObservation`` when it is the bridge's CRASH
+    observation (see ``check_crash_observation``)."""
+    if obs.get("phase") == "CRASH":
+        raise CrashObservation("the bridge sent a CRASH observation (the game failed "
+                               "on the Java side)")
+    return obs
+
+
+def check_crash_observation(obs: dict, megamek_dir: str | Path, port: int,
+                            n_steps: int | None = None) -> None:
+    """Raise ``JavaCollectionError`` (with the JVM log) when *obs* is the bridge's
+    CRASH observation: ``RLGameRunner`` sends one (``phase: "CRASH"``, terminated,
+    no units) when a game fails on the Java side, e.g. the game server could not
+    bind its port. It ends the game like a terminal observation, so a collector
+    that took it as one recorded a "trace" with no game in it."""
+    if obs.get("phase") == "CRASH":
+        raise collection_error(megamek_dir, port,
+                               "the bridge sent a CRASH observation (the game failed "
+                               "on the Java side)", n_steps)
+
+
 @dataclass
 class StepTrace:
     """One step of a Java game."""
@@ -204,6 +232,7 @@ def collect_game_trace(
         except Exception as e:
             raise collection_error(megamek_dir, port, f"reset failed ({e})", 0) from e
         raw = inner._last_raw_obs
+        check_crash_observation(raw, megamek_dir, port, 0)
         trace.rl_owner_id = inner._rl_owner_id
 
         # Inject initial state if requested (send via env's socket, read updated obs)
@@ -212,6 +241,7 @@ def collect_game_trace(
                 raw = _inject_state_via_env(inner, raw, initial_state)
             except (ConnectionError, OSError, json.JSONDecodeError) as e:
                 raise collection_error(megamek_dir, port, str(e), 0) from e
+            check_crash_observation(raw, megamek_dir, port, 0)
 
         step_idx = 0
         trace.steps.append(StepTrace(
@@ -245,6 +275,7 @@ def collect_game_trace(
                 raise collection_error(megamek_dir, port, "the JVM was lost mid-game "
                                        "(MegaMekEnv reported java_crash)", len(trace.steps))
             raw = inner._last_raw_obs
+            check_crash_observation(raw, megamek_dir, port, len(trace.steps))
             step_idx += 1
 
             trace.steps.append(StepTrace(

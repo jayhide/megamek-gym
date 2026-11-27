@@ -180,7 +180,7 @@ class TestHitTableBoundary:
 
 
 class TestPilotingRolls:
-    """End-of-phase piloting rolls on the sim's live path, against Java's
+    """End-of-phase piloting rolls up to the dice, against Java's
     ``resolvePilotingRolls`` records (the bridge logs every roll's assembled
     modifiers): the critical hits the sim applied on Java's dice queue its own
     triggers, its base roll at that moment counts only slots destroyed in
@@ -188,7 +188,10 @@ class TestPilotingRolls:
     slot hit this phase into destroyed when the phase ends), and base,
     trigger values, roll targets and the number of rolls equal Java's
     (``fire_exchange._compare_phase_psrs``; any difference is an error of
-    ``test_phase_resolves_as_in_java``). This says the rule was exercised."""
+    ``test_phase_resolves_as_in_java``). The roll loop itself (dice, fall,
+    the roll to avoid pilot damage) is stubbed in this replay; it is replayed
+    on Java's dice in test_val_get_up / test_val_leg_loss / test_val_pilot.
+    This says the rule was exercised."""
 
     def test_coverage(self, results):
         kinds = {}

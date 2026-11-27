@@ -419,6 +419,16 @@ class CombatPhaseMixin:
 
     def _resolve_heat(self) -> list[dict]:
         events = []
+        # Java prepares the END phase with resetEntityPhase before the heat
+        # (TWPhasePreparationManager END: resetEntityPhase, then
+        # heatResolver.resolveHeat; TWGameManager.resetEntityPhase ->
+        # entity.applyDamage(), damageThisPhase = 0, TWGameManager.java:1112-1118):
+        # slots hit in the physical phase are destroyed and locations lost in it
+        # no longer "this phase" when the heat phase rolls (the reactor-shutdown
+        # piloting roll's base, the +5 of a leg lost to a kick, critical hits of
+        # a heat-phase ammo explosion moving inward).
+        for unit in [self.rl_unit, *self.opp_units]:
+            unit.start_damage_phase()
         for unit in [self.rl_unit, *self.opp_units]:
             # HeatResolver.resolveHeat skips a destroyed / doomed mek or crew
             # (HeatResolver.java:332-335; a unit destroyed in an earlier round

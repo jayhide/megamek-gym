@@ -201,12 +201,22 @@ def test_water_cover_is_not_aimed_at():
     v = declare_fire(shooter, target, board, game.los_table, ReplayRng([6, 6] * 5),
                      weapon_indices=[0, 1, 2], twist=None, aim=True)
     assert v.shots and all(s.aimed_loc is None for s in v.shots)
-    target.x, target.y = water[0] + 1, water[1]              # dry, no cover: aims
-    if board.water_depth(*(target.x, target.y)) == 0 and not target_has_partial_cover(
-            shooter, target, board, game.los_table):
-        v = declare_fire(shooter, target, board, game.los_table, ReplayRng([6, 6] * 5),
-                         weapon_indices=[0, 1, 2], twist=None, aim=True)
-        assert v.shots and all(s.aimed_loc is not None for s in v.shots)
+    # the control: the same shots at a dry hex without cover do aim (the
+    # nearest such hex to the shooter, so every shot is in range)
+    dry = []
+    for x in range(board.width):
+        for y in range(board.height):
+            d = board.hex_distance(shooter.x, shooter.y, x, y)
+            if not 1 <= d <= 3 or board.water_depth(x, y) or board.has_bridge(x, y):
+                continue
+            target.x, target.y = x, y
+            if not target_has_partial_cover(shooter, target, board, game.los_table):
+                dry.append((d, x, y))
+    assert dry, "no dry hex without cover within 3 of the shooter"
+    _, target.x, target.y = min(dry)
+    v = declare_fire(shooter, target, board, game.los_table, ReplayRng([6, 6] * 5),
+                     weapon_indices=[0, 1, 2], twist=None, aim=True)
+    assert v.shots and not v.cover and all(s.aimed_loc is not None for s in v.shots)
 
 
 def test_rear_side_aims_at_rear_armor():

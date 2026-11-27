@@ -452,20 +452,24 @@ class TestPilotingBase:
 
 
 class TestPilotingRolls:
-    def test_unconscious_cannot_roll(self):
+    # A movement check rolls its 2d6 whatever the target (doSkillCheckInPlace /
+    # doSkillCheckWhileMoving, TWGameManager.java:8687-8716, 8839-8877); the
+    # end-of-phase rolls of resolvePilotingRolls do not (test_prone_... below,
+    # TestFall.test_automatic_base_falls_with_the_base_alone).
+    def test_unconscious_cannot_pass(self):
         game = _game()
         u = game.rl_unit
         u.unconscious = True
-        game.rng = ReplayRng([])
-        assert game._roll_psr(u, 1) == (False, IMPOSSIBLE, None)
+        game.rng = ReplayRng([6, 6])
+        assert game._roll_psr(u, 1) == (False, IMPOSSIBLE, 12)
         assert u.base_piloting_target() == IMPOSSIBLE
 
-    def test_shut_down_fails_without_dice(self):
+    def test_shut_down_fails(self):
         game = _game()
         u = game.rl_unit
         u.shutdown = True
-        game.rng = ReplayRng([])
-        assert game._roll_psr(u, 0) == (False, AUTOMATIC_FAIL, None)
+        game.rng = ReplayRng([6, 6])
+        assert game._roll_psr(u, 0) == (False, AUTOMATIC_FAIL, 12)
         assert u.base_piloting_target() == AUTOMATIC_FAIL
 
     def test_kicked_while_unconscious_falls_and_is_hit(self):
@@ -834,3 +838,139 @@ class TestWaterEntryRoll:
         game.rng = ReplayRng([1, 2, 0, 3, 4, 6, 6])      # 3 < 4: falls (CT, avoid 12)
         info = game._resolve_movement_psrs(u, wet[0], None)
         assert info["psr_target"] == 4 and info["pilot_avoid_target"] == 4
+
+
+class TestHeatPhaseDamageMarks:
+    """Java prepares the END phase with resetEntityPhase before the heat
+    (TWPhasePreparationManager END, TWGameManager.resetEntityPhase ->
+    entity.applyDamage(), damageThisPhase = 0): what the physical phase hit is
+    destroyed when the heat phase rolls. Review probe: a hip hit by a kick,
+    then a heat shutdown: the reactor-shutdown roll is 5 + 2 (hip) + 3 = 10 in
+    Java; the sim rolled it at 8 with the hip still "hit this phase"."""
+
+    def test_reactor_shutdown_roll_counts_a_hip_hit_in_the_physical_phase(self):
+        game = _game(HBK)
+        u = game.rl_unit
+        game.opp_unit.heat = 0
+        u.start_damage_phase()                        # the physical phase
+        _apply_critical_choice(u, Location.RL, "system", "hip")
+        assert u.hip_hit_this_phase[0] and u.base_piloting_target() == 5
+        u.pending_psrs = []                           # its roll made (and passed) at the phase's end
+        u.heat = 14 + u.heat_capacity                 # 14 after dissipation
+        u.ammo_remaining = [0] * len(u.ammo_remaining)
+        u.movement_type = "none"
+        # shutdown 2 < 4; reactor PSR 9 < 10 falls; direction 0; CT; avoid 12 >= 10
+        game.rng = ReplayRng([1, 1, 4, 5, 0, 3, 4, 6, 6])
+        events = game._resolve_heat()
+        assert game.rng.remaining == 0
+        shut = next(e for e in events if e["type"] == "shutdown")
+        fall = shut["falls"][0]
+        assert (fall["psr_target"], fall["psr_roll"]) == (10, 9)
+        assert fall["pilot_avoid_target"] == 10 and u.pilot_hits == 0
+
+    def test_marks_are_applied_before_the_heat(self):
+        game = _game(HBK)
+        seen = []
+        real = game._resolve_end_phase
+        u = game.rl_unit
+        u.start_damage_phase()
+        u.damage_this_phase = 25
+        u.locs_lost_this_phase.add(Location.LA)
+        u.crit_locs_this_phase.add(Location.RT)
+        u.gyro_hits, u.gyro_hits_this_phase = 1, 1
+        u.heat = game.opp_unit.heat = 0
+        u.movement_type = game.opp_unit.movement_type = "none"
+
+        def end():
+            seen.append((u.damage_this_phase, set(u.locs_lost_this_phase),
+                         set(u.crit_locs_this_phase), u.gyro_hits_this_phase))
+            return real()
+        game._resolve_end_phase = end
+        game.rng = ReplayRng([])
+        game._resolve_heat()
+        assert seen == [(0, set(), set(), 0)] and u.base_piloting_target() == 5 + 3
+
+
+class TestAutomaticMovementChecks:
+    """Java's movement checks roll the dice whatever the target
+    (doSkillCheckInPlace / doSkillCheckWhileMoving, TWGameManager.java:
+    8687-8716 and 8839-8877: only an automatic success, or a prone mek in
+    place, skips Crew.rollPilotingSkill), so an automatic failure consumes
+    2d6 and fails. The getting-up check (MovePathHandler.java:2062-2075) and
+    the landing check (:776-779) go through doSkillCheckInPlace."""
+
+    def test_stand_up_on_an_automatic_target_rolls_and_falls(self):
+        game = _game()
+        u = game.rl_unit
+        u.prone = True
+        u.crew_dead = True                             # base AUTOMATIC_FAIL (Entity.java:7880-7884)
+        move = {"dest_x": u.x, "dest_y": u.y, "facing": u.facing}
+        game.rng = ReplayRng([6, 6, 0, 3, 4, 6, 6])    # 12 fails; fall: direction, CT, avoid
+        info = game._stand_up(u, move, None)
+        assert game.rng.remaining == 0
+        assert info["standup_falls"][0]["psr_target"] == AUTOMATIC_FAIL
+        assert info["standup_falls"][0]["psr_roll"] == 12 and not info["stood_up"]
+
+    def test_landing_roll_on_an_automatic_target_rolls_and_falls(self):
+        game = _game()
+        u = game.rl_unit
+        u.gyro_hits = 2                                # destroyed gyro, standing: AUTOMATIC_FAIL
+        game.rng = ReplayRng([6, 6, 0, 3, 4, 6, 6])    # 12 fails; direction, CT; avoid 12 >= 5 + 6
+        info = game._resolve_jump_landing_psr(u)
+        assert game.rng.remaining == 0
+        assert (info["psr_target"], info["psr_roll"]) == (AUTOMATIC_FAIL, 12) and u.prone
+
+
+class TestPathfinderBase:
+    """The legal moves' success probability starts from Java's base piloting
+    roll: the water-entry check is ``Entity.checkWaterMove`` = getBasePilotingRoll
+    + the depth modifier (Entity.java:8623-8657, via SharedUtility.doPSRCheck
+    :341), so earlier-phase gyro / hip / actuator slots and the Preta's small
+    cockpit count in the RL list's 0.3 filter (RLBotClient
+    .getMovePathSuccessProbability) and Princess's 0.75. The probability is
+    Java's ``Compute.oddsAbove`` table (91.6 %, not 33/36). The pathfinder used
+    the bare skill."""
+
+    @staticmethod
+    def _one_hex_wet(unit_name, setup=lambda u: None):
+        from tools.analysis.princess_start_hexes import load_board
+        board, _, _ = load_board("Map Set 6/16x17 BattleForce 2")
+        game = Game(rl_unit_name=unit_name, opponent_unit_names=unit_name, rl_start=(5, 11),
+                    opp_starts=((12, 2),), board=board)
+        game.reset(seed=RL_FIRST_SEED)
+        u = game.rl_unit
+        u.x, u.y = 5, 11
+        setup(u)
+        moves = enumerate_moves(u, game.board, game.opp_unit)
+        wet = [m for m in moves if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1
+               and len(m.get("path", ())) == 1 and not m.get("is_jump")]
+        assert wet
+        return u, {round(m["success_probability"], 6) for m in wet}
+
+    def test_pristine(self):
+        u, probs = self._one_hex_wet(HBK)
+        assert u.base_piloting_target() == 5 and probs == {0.916}
+
+    def test_earlier_gyro_hit(self):
+        def gyro(u):
+            u.gyro_hits = 1                            # destroyed in an earlier phase
+        u, probs = self._one_hex_wet(HBK, gyro)
+        assert u.base_piloting_target() == 8 and probs == {0.583}      # 8 - 1 = 7
+
+    def test_earlier_actuator_hit(self):
+        def foot(u):
+            u.leg_actuator_hits = [1, 0]
+        u, probs = self._one_hex_wet(HBK, foot)
+        assert u.base_piloting_target() == 6 and probs == {0.833}
+
+    def test_preta_small_cockpit(self):
+        u, probs = self._one_hex_wet(PRETA)
+        assert u.base_piloting_target() == u.template.piloting + 1
+        from megamek_gym.sim.movement import _psr_success_prob
+        assert probs == {round(_psr_success_prob(u.template.piloting), 6)}
+
+    def test_automatic_base_is_zero(self):
+        from megamek_gym.sim.movement import _PSR_PROBS, water_psr_modifier
+        assert _PSR_PROBS.get(AUTOMATIC_FAIL + water_psr_modifier(1), 0.0) == 0.0
+        assert _PSR_PROBS.get(IMPOSSIBLE + water_psr_modifier(3), 0.0) == 0.0
+        assert _PSR_PROBS[1] == 1.0 and _PSR_PROBS[-3] == 1.0
