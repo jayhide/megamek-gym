@@ -118,17 +118,16 @@ def check_morale(game) -> None:
     ``game.princess_round_bv`` (index -> the BV her heat map weighs the
     unit's move with this round)."""
     broken: set[int] = game.princess_broken
-    board = getattr(game, "board", None)
     opps = [(i, o) for i, o in enumerate(game.opp_units) if not o.destroyed and o.deployed]
     enemies = [u for u in (game.rl_unit,) if not u.destroyed and u.deployed]
     round_bv = {}
     friendly = 0
     for i, o in opps:
         if i not in broken:
-            bv = current_bv(o, board)
+            bv = current_bv(o)
             round_bv[i] = bv
             friendly += bv
-    enemy = sum(current_bv(u, board) for u in enemies)
+    enemy = sum(current_bv(u) for u in enemies)
     bv_mod = bv_ratio_mod(friendly, enemy)
     forced = bool(getattr(game, "forced_withdrawal", False))
     for i, o in opps:

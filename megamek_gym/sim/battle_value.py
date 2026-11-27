@@ -89,28 +89,6 @@ def bv_walk_mp(u: Unit) -> int:
     return max(0, mp - act)
 
 
-_TORSOS = (Location.CT, Location.LT, Location.RT)
-
-
-def jump_mp_in_water(u: Unit, board=None) -> int:
-    """``Mek.getJumpMP`` with its submerged-jets rule (Mek.java:1100-1106,
-    not switched off by ``BV_CALCULATION``): a mek below the surface
-    (elevation < 0: in water and not on a bridge deck, ``Board
-    .on_bridge_deck``) of depth 2 or more has no jump MP, in depth 1 only its
-    working torso jets (``torsoJumpJets``); ``Unit.jump_mp`` elsewhere or
-    without a board. Java's ``getAnyTypeMaxJumpMP`` (the heat map's move
-    weight) reads the same."""
-    jump = u.jump_mp
-    if board is None or not jump or u.x < 0:
-        return jump
-    depth = board.water_depth(u.x, u.y)
-    if depth <= 0 or board.on_bridge_deck(u.x, u.y):
-        return jump
-    if depth > 1:
-        return 0
-    return min(jump, sum(u.jump_jets_remaining.get(loc, 0) for loc in _TORSOS))
-
-
 def bv_run_mp(u: Unit) -> int:
     walk = bv_walk_mp(u)
     if u.legs_destroyed:
@@ -151,9 +129,12 @@ def _weapon_working(u: Unit, i: int) -> bool:
     return not u.weapon_destroyed[i] and not u.loc_destroyed[w.location]
 
 
-def current_bv(u: Unit, board=None) -> int:
-    """Java ``calculateBV(false, false)`` of the unit in its current state
-    (on *board*: its jump MP in water, ``jump_mp_in_water``)."""
+def current_bv(u: Unit) -> int:
+    """Java ``calculateBV(false, false)`` of the unit in its current state.
+    Its jump MP is ``Unit.jump_mp`` wherever the unit stands: the BV reads
+    ``getJumpMP(BV_CALCULATION)`` (BVCalculator.java:320-322), whose
+    ``ignoreSubmergedJumpJets`` stays true (MPCalculationSetting.java:112-123,
+    138), so Mek.java:1100's submerged-jets rule does not apply."""
     t = u.template
     if u.destroyed:
         return 0
@@ -180,7 +161,7 @@ def current_bv(u: Unit, board=None) -> int:
         if _usable_shots(u, i) > 0 and _explosive_penalty(u, ab.location):
             dv -= 15
     dv = max(dv, 1.0)
-    run, jump = bv_run_mp(u), jump_mp_in_water(u, board)
+    run, jump = bv_run_mp(u), u.jump_mp
     dv *= 1 + max(_tmm(run, False), _tmm(jump, True)) / 10.0
     # --- offensive ---
     recs = []

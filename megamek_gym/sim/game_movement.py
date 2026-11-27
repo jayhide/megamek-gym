@@ -11,7 +11,6 @@ from megamek_gym.sim.movement import (
     terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
-from megamek_gym.sim.battle_value import jump_mp_in_water
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 
@@ -741,9 +740,10 @@ class MovementPhaseMixin:
         # the BV of the round's morale check; a broken unit's is not computed
         # (retrieveBV -1): the initial BV (HeatMap.getTeamWeightAdjustment)
         bv = getattr(self, "princess_round_bv", {}).get(idx, opp.template.bv)
-        # getAnyTypeMaxJumpMP at her hex before the move (her client's copy
-        # has not moved yet): no jets in deep water (jump_mp_in_water)
-        w = move_weight(bv, opp.walk_mp, jump_mp_in_water(opp, self.board))
+        # getAnyTypeMaxJumpMP (HeatMap.java:604) reads getJumpMP(STANDARD),
+        # which ignores submerged jets (MPCalculationSetting.java:138): her
+        # jump MP wherever she stands
+        w = move_weight(bv, opp.walk_mp, opp.jump_mp)
         hm.record_move(idx, False, (move["dest_x"], move["dest_y"]), w)
 
     def _princess_end_phase(self) -> None:

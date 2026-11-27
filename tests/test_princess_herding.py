@@ -661,20 +661,24 @@ class TestRules:
             m.put(k, 1)
         assert m.cap == 64 and m.treeified == 0
 
-    def test_jump_mp_in_water(self, megamek_dir):
-        """``Mek.getJumpMP`` (Mek.java:1100-1106; ``BV_CALCULATION`` keeps the
-        rule), the BV's and the heat-map weight's jump MP: a mek below the
-        surface of depth 2 or more has none, in depth 1 only its torso jets
-        (every supported unit's jets sit in its torsos: no change). Downtown's
-        (7, 8) is depth 2 without a bridge."""
+    def test_submerged_jets_leave_bv_and_weight_alone(self, megamek_dir):
+        """Java's BV and heat-map weight read the unit's jump MP wherever it
+        stands: ``BVCalculator.setJumpMP`` uses ``getJumpMP(BV_CALCULATION)``
+        (BVCalculator.java:320-322) and ``HeatMap.getTeamWeightAdjustment``
+        ``getAnyTypeMaxJumpMP`` -> ``getJumpMP(STANDARD)`` (HeatMap.java:604,
+        Entity.java:3582-3595); both settings keep ``ignoreSubmergedJumpJets``
+        true (MPCalculationSetting.java:55, 112-123, 138), so Mek.java:1100's
+        submerged-jets rule is skipped. Only ``DEDUCT_SUBMERGED_JJ``
+        (``getJumpMPWithTerrain``, Entity.java:3621-3623, movement legality)
+        deducts them. Downtown's (7, 8) is the one depth-2 hex of the supported
+        boards. Java's numbers there, Jenner 875 and UrbanMech 504, are the
+        second herding review's figures carried over (no live Java
+        observation reports a current BV); they equal the pristine BVs, which
+        ``test_val_unit_state.py`` pins against Java's ``bv`` field."""
         import warnings
         from megamek_gym.config import MegaMekConfig
-        from megamek_gym.sim.battle_value import jump_mp_in_water
         from megamek_gym.sim.board import SUPPORTED_BOARDS
         from megamek_gym.sim.env import MegaMekSimEnv
-        torsos = {Location.CT, Location.LT, Location.RT}
-        for name, t in UNIT_TEMPLATES.items():
-            assert set(t.jump_jet_locations) <= torsos, name
         boards = {}
         for name in SUPPORTED_BOARDS:
             with warnings.catch_warnings():
@@ -686,28 +690,25 @@ class TestRules:
         assert {n: v for n, v in deep.items() if v} == {"Map Set 6/16x17 City (Downtown)": [(7, 8)]}
         b = boards["Map Set 6/16x17 City (Downtown)"]
         assert not b.on_bridge_deck(7, 8) and b.water_depth(7, 7) == 1
-        jenner = Unit(UNIT_TEMPLATES["Jenner JR7-D"], 1, 0)
-        jenner.reset_state()
-        got = {}
-        for xy in ((7, 8), (7, 7), (2, 2)):
-            jenner.x, jenner.y = xy
-            got[xy] = (jump_mp_in_water(jenner, b), current_bv(jenner, b))
-        # submerged in depth 2: jump 0, so speed factor 1.37 (run 8:
-        # round(1.3 ** 1.2, 2)) for 1.76 (run 8 + round(5 / 2) = 11), movement
-        # heat 2 (run) for 5 (jump), defensive factor 1.3 either way (run 8 and
-        # jump 5 both TMM 3): 875 -> 812
-        assert got == {(7, 8): (0, 812), (7, 7): (5, 875), (2, 2): (5, 875)}
-        assert current_bv(jenner) == 875                      # no board: no water rule
-        # her move weight reads the same jump MP (getAnyTypeMaxJumpMP)
+        java = {"Jenner JR7-D": 875, "UrbanMech UM-R60": 504}
+        for name, bv in java.items():
+            u = Unit(UNIT_TEMPLATES[name], 1, 0)
+            u.reset_state()
+            assert u.jump_mp > 0, name
+            for xy in ((7, 8), (7, 7), (2, 2)):
+                u.x, u.y = xy
+                assert current_bv(u) == bv, (name, xy)
+        # her move weight from (7, 8) keeps her jump MP
         g = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names="Jenner JR7-D",
                  board=b, rng=random.Random(1))
         g.reset(seed=1)
         opp = g.opp_unit
         opp.x, opp.y = 7, 8
         g.princess_heatmap = FriendlyHeatMap()
-        g.princess_round_bv = {0: 812}
+        g.princess_round_bv = {0: 875}
         g._record_princess_move(0, opp, {"mp_used": 2, "is_jump": False, "dest_x": 7, "dest_y": 9})
-        assert g.princess_heatmap.activity.items() == [((7, 9), move_weight(812, opp.walk_mp, 0))]
+        assert opp.jump_mp == 5
+        assert g.princess_heatmap.activity.items() == [((7, 9), move_weight(875, opp.walk_mp, 5))]
 
 
 class TestGameWiring:
