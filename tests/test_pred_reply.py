@@ -278,18 +278,28 @@ class TestEnvBlock:
 
     def test_info_fields(self, env):
         """pred_reply_valid is aux_valid; pred_reply_hit says whether the
-        prediction for the chosen destination was the enemy's actual hex."""
+        prediction for the chosen destination was the enemy's actual hex.
+        Except in a round the enemy is immobile when the RL unit decides (shut
+        down, or since the pilot-damage merge an unconscious pilot): it cannot
+        move, so the predicted-reply block predicts nothing (its hex is known,
+        as in a moves-second round) while the auxiliary head still has its
+        target (seed 56 has such a round on the merged sim)."""
         W = env.board_width
         rng = np.random.default_rng(3)
-        n_valid = n_hit = 0
+        n_valid = n_hit = n_immobile = 0
         for s in range(50, 60):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
             while not done:
                 pred_map = dict(env._pred_hex_by_dest)
+                enemy_immobile = env._game.opp_unit.immobile
                 (obs, _, te, tr, info), idx = _random_step(env, rng)
                 done = te or tr
+                if enemy_immobile:
+                    assert not pred_map and info["pred_reply_valid"] == 0
+                    n_immobile += info["aux_valid"]
+                    continue
                 assert info["pred_reply_valid"] == info["aux_valid"]
                 if info["pred_reply_valid"]:
                     n_valid += 1
@@ -299,6 +309,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
+        assert n_immobile >= 1          # the exception was exercised (seed 56)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
