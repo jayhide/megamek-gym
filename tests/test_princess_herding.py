@@ -45,11 +45,14 @@ FIXTURE = Path(__file__).parent / "data" / "princess_herding_states.json.gz"
 # MoveToContact paths of no MP (CLIMB_MODE_ON only): Java's one step, not empty
 MTC_CLIMB = 5
 # test_choice_with_the_anchor: per-path ranks of the stored first 20 equal
-# Java's with the anchor in 434 decisions, without it in 159 (none in which
-# only no-anchor matches); the 367 still different are the other open terms
-# (the Preta's damage estimate, ...)
-CHOICE = {"exact": 402, "ranks: anchor False, none False": 367,
-          "ranks: anchor True, none False": 275, "ranks: anchor True, none True": 159,
+# Java's with the anchor in 468 decisions, without it in 162 (none in which
+# only no-anchor matches); the Preta's are exact since its damage estimate
+# leaves the Snub-Nose PPC out (35 decisions; 434 / 159 before that fix); the 333 hold
+# the other open terms of her score
+CHOICE = {"exact": 436, "ranks: anchor False, none False": 333,
+          "ranks: anchor True, none False": 306, "ranks: anchor True, none True": 162,
+          "rank-exact UrbanMech": 174, "rank-exact Locust": 82, "rank-exact Hunchback": 76,
+          "rank-exact Jenner": 55, "rank-exact Trebuchet": 46, "rank-exact Preta": 35,
           "sim path above Java's stored ranks": 20, "tie longer than the stored paths": 12,
           "not in the sim's list": 10}
 SKIPS = {None: 2087, "jets": 49, "fell": 40, "rl jets": 36}
@@ -439,6 +442,7 @@ class TestAgainstJava:
             n["ranks: anchor %s, none %s" % (exact, res["none"][1])] += 1
             if not exact:
                 continue
+            n["rank-exact " + d["unit"].split()[0]] += 1
             floor = d["top"][-1][1]
             stored = {t[0] for t in d["top"]}
             if any(k[0] > floor + 1e-9 and v not in stored for v, k in zip(packed, keys)):

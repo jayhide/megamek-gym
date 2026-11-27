@@ -100,7 +100,8 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
     """Sum weapon damage for all weapons in range. No LOS check.
 
     Matches Java's FireControl.getMaxDamageAtRange() which is purely
-    range-based (no firing arc, no LOS). Cluster weapons use rackSize
+    range-based (no firing arc, no LOS) and adds ``getDamage()`` only when
+    positive: a variable-damage weapon (``DAMAGE_VARIABLE``) adds nothing. Cluster weapons use rackSize
     (missile count), not full effective damage. TACOPS_RANGE (extreme
     range) is disabled by default and not set by RLGameRunner, so only
     long_range is checked.
@@ -125,17 +126,11 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
         if dist > long_range:
             continue
 
-        # Variable-damage weapons: use range-appropriate damage
-        damage_short = w.get("damage_short", 0)
-        if damage_short > 0:
-            short_r = w.get("short_range", 0)
-            med_r = w.get("medium_range", 0)
-            if dist <= short_r:
-                damage = damage_short
-            elif dist <= med_r:
-                damage = w.get("damage_medium", 0)
-            else:
-                damage = w.get("damage_long", 0)
+        # Variable-damage weapons (the Snub-Nose PPC) count nothing: Java adds
+        # WeaponType.getDamage() only when it is > 0, and theirs is
+        # DAMAGE_VARIABLE (-3) (FireControl.java:2810-2822)
+        if w.get("damage_short", 0) > 0:
+            continue
 
         # Cluster weapons: Java uses rackSize, not full effective damage
         # Our obs dict "damage" is rackSize * perMissileDmg (e.g. SRM-2 = 4)
