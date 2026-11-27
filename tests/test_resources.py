@@ -58,3 +58,18 @@ class TestUpdateChunk:
         env = {resources.CHUNK_ENV_VAR: raw}
         assert resources.update_chunk("cpu", env=env) == 64
         assert resources.update_chunk("cuda", env=env) == 0
+
+
+class TestEvalTorchThreads:
+    def test_default_is_one_thread(self):
+        assert resources.eval_torch_threads(env={}) == 1
+
+    def test_training_lane_cap_does_not_apply(self):
+        assert resources.eval_torch_threads(env={resources.ENV_VAR: "4"}) == 1
+
+    def test_env_var_wins(self):
+        assert resources.eval_torch_threads(env={resources.EVAL_ENV_VAR: "3"}) == 3
+
+    @pytest.mark.parametrize("raw", ["", "0", "-2", "many"])
+    def test_unusable_env_var_is_ignored(self, raw):
+        assert resources.eval_torch_threads(env={resources.EVAL_ENV_VAR: raw}) == 1
