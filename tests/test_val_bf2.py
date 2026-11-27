@@ -137,3 +137,112 @@ class TestUltraRough:
             n[unit] = len(probes.probes)
             assert not bad, (unit, bad[:5])
         assert n == {"Trebuchet TBT-5S": 38, "Locust LCT-1V": 38, "Jenner JR7-D": 38}, n
+
+
+@pytest.mark.validation
+class TestBF2FallToleranceOnTheBase:
+    """The RL list's fall tolerance (RLBotClient.getMovePathSuccessProbability
+    < 0.3) next to BattleForce 2's water, for units whose base piloting roll is
+    not the bare skill: a gyro hit and a hip hit from an earlier phase (the
+    crit_state injected on the server's copy as well, crit_state_on_server), and
+    a pristine Preta (small cockpit +1). Java's water roll is
+    ``Entity.checkWaterMove`` = getBasePilotingRoll + the depth modifier
+    (SharedUtility.java:341), the running-with-damage roll is appended for a
+    run (:599-601), and the probability is ``Compute.oddsAbove`` / 100 per
+    roll. The sim's pathfinder used the bare skill and exact fractions, and
+    its RL list had no running roll, until the pilot-damage merge.
+
+    Exact, per probe: no Java destination is missing (tier 2); per path
+    variant (end hex, facing, MP used, hexes moved), every success probability
+    Java gives is one the sim gives for that variant; no variant the sim keeps
+    is one Java's 0.3 filter dropped (``pre_filter_legal_moves``). Neither list
+    carries the path's hexes, and the sim holds a superset of Java's paths, so
+    only variants that cannot touch a paved road are compared: Java rolls for
+    running and turning on pavement (``Entity.checkSkid``) and the sim has no
+    skid rule (docs/sim-status.md "Skidding"; a Java variant with the same MP
+    and hexes can take the road where the sim's takes the field). A variant is
+    compared when the start hex is not road and no road hex lies on any route
+    of its hex count from the start to the end."""
+
+    def test_gyro_hit(self, bf2_gyro_probes, megamek_dir):
+        self._check(bf2_gyro_probes, megamek_dir, "bf2_gyro_probes", "Trebuchet TBT-5S",
+                    {"gyro_hits": 1})
+
+    def test_hip_hit(self, bf2_hip_probes, megamek_dir):
+        self._check(bf2_hip_probes, megamek_dir, "bf2_hip_probes", "Trebuchet TBT-5S",
+                    {"right_leg": {"hip_hits": 1}})
+
+    def test_preta(self, bf2_preta_probes, megamek_dir):
+        self._check(bf2_preta_probes, megamek_dir, "bf2_preta_probes",
+                    "Preta C-PRT-O Invictus", None)
+
+    @staticmethod
+    def _check(probes, megamek_dir, fixture, unit, crit):
+        from collections import defaultdict
+
+        from megamek_gym.sim.board import Terrain
+        from tests.conftest import load_board_for_trace
+        from tests.sim_validation.reconstruct import extract_unit_state
+        from tests.sim_validation.test_legal_moves import validate_legal_moves
+
+        board = load_board_for_trace(probes, megamek_dir)
+        roads = [(x, y) for x in range(board.width) for y in range(board.height)
+                 if board.terrain(x, y) == Terrain.ROAD]
+        owner = probes.rl_owner_id
+        validated = compared = rolled = filtered_seen = 0
+        failures = []
+        for probe in probes.probes:
+            obs = probe.raw_obs
+            if obs.get("terminated") or not obs.get("legal_moves"):
+                continue
+            me = extract_unit_state(obs, owner)
+            assert (me["x"], me["y"]) == (probe.x, probe.y), (me["x"], me["y"], probe)
+            cs = me.get("crit_state") or {}
+            if crit and "gyro_hits" in crit:
+                assert cs.get("gyro_hits") == 1, cs
+            if crit and "right_leg" in crit:
+                assert (cs.get("right_leg") or {}).get("hip_hits") == 1, cs
+            res = validate_legal_moves(obs, owner, step_idx=0, board=board,
+                                       rl_template=unit, opponent_template=unit)
+            if res.skipped_partial_move:
+                continue
+            validated += 1
+            where = f"({probe.x},{probe.y},f={probe.facing})"
+            if not res.tier2_passed:
+                failures.append(f"{where}: Java-only {sorted(res.java_only_moves)[:6]}")
+            if board.terrain(probe.x, probe.y) == Terrain.ROAD:
+                continue
+
+            def off_road(m):
+                n = len(m["path"])
+                return all(board.hex_distance(probe.x, probe.y, *r)
+                           + board.hex_distance(*r, m["dest_x"], m["dest_y"]) > n for r in roads)
+
+            java, sim = defaultdict(set), defaultdict(set)
+            for m in res._java_moves:
+                java[(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
+                      m["hexes_moved"])].add(m.get("success_probability", 1.0))
+            for m in res._sim_moves:
+                if not m.get("is_jump") and off_road(m):
+                    sim[(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
+                         m["hexes_moved"])].add(m["success_probability"])
+            for k in java.keys() & sim.keys():
+                compared += 1
+                rolled += min(java[k]) < 1.0
+                if not java[k] <= sim[k]:
+                    failures.append(f"{where} -> {k}: success probability sim {sorted(sim[k])} "
+                                    f"java {sorted(java[k])}")
+            dropped = set()
+            for p in obs.get("pre_filter_legal_moves", []):
+                if p.get("filter_status") == "psr":
+                    dropped.add((p["dest_x"], p["dest_y"], p["facing"], p["mp_used"],
+                                 p["hexes_moved"]))
+            dropped -= java.keys()
+            filtered_seen += len(dropped)
+            kept = dropped & sim.keys()
+            if kept:
+                failures.append(f"{where}: the sim keeps {sorted(kept)[:6]}, Java's 0.3 drops them")
+        print(f"\n{fixture}: {validated} probes, {compared} variants compared "
+              f"({rolled} with a roll), {filtered_seen} variants dropped by Java's 0.3")
+        assert validated >= 20 and rolled > 0
+        assert not failures, f"{len(failures)} differences:\n" + "\n".join(failures[:15])

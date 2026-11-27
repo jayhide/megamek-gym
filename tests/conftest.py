@@ -522,7 +522,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=rng_seed,
     )
 
-    # 120-122. ultra_rough_* — legal moves of three units probed on every hex
+    # 123-125. ultra_rough_* — legal moves of three units probed on every hex
     # within two of BattleForce 2 (10,11), the board's one ultra-rough hex
     # (rough:2, 2 MP extra: Terrain.java:556-564), facings 0 and 3
     # (tests/test_val_bf2.py::TestUltraRough). Pinned seed (no dice are rolled).
@@ -534,10 +534,33 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     ]
     for k, (name, unit) in enumerate(ULTRA_ROUGH_UNITS.items()):
         tasks[name] = partial(
-            _collect_probes, megamek_dir=megamek_dir, port=base_port + 120 + k,
+            _collect_probes, megamek_dir=megamek_dir, port=base_port + 123 + k,
             rl_unit=unit, opponent_unit=unit, board=BF2_BOARD,
             rl_fixed_coords=BF2_NORTH, opponent_fixed_coords=BF2_SOUTH,
             positions=ur_positions, rng_seed=rng_seed if rng_seed >= 0 else 1)
+
+    # 24b. Damaged / small-cockpit units beside BattleForce 2's water: the RL
+    # list's fall tolerance (0.3) on Java's base piloting roll. The crit_state
+    # goes to the server's copy too (crit_state_on_server), as damage from an
+    # earlier phase. Positions: dry hexes within 2 of depth-1+ water.
+    bf2_wet_positions = [
+        {"x": x, "y": y, "facing": 3, "desc": f"({x},{y})"}
+        for y in range(bf2_board.height) for x in range(bf2_board.width)
+        if not bf2_board.water_depth(x, y) and not bf2_board.has_bridge(x, y)
+        and any(bf2_board.water_depth(wx, wy) and not bf2_board.has_bridge(wx, wy)
+                and bf2_board.hex_distance(x, y, wx, wy) <= 2
+                for wy in range(bf2_board.height) for wx in range(bf2_board.width))
+    ]
+    for off, name, unit, crit in (
+            (140, "bf2_gyro_probes", TBT, {"gyro_hits": 1}),
+            (141, "bf2_hip_probes", TBT, {"right_leg": {"hip_hits": 1}}),
+            (142, "bf2_preta_probes", "Preta C-PRT-O Invictus", None)):
+        tasks[name] = partial(
+            _collect_probes, megamek_dir=megamek_dir, port=base_port + off,
+            rl_unit=unit, opponent_unit=unit, board=BF2_BOARD,
+            rl_fixed_coords=BF2_NORTH, opponent_fixed_coords=BF2_SOUTH,
+            positions=bf2_wet_positions, rng_seed=rng_seed,
+            extra_state=({"crit_state": crit, "crit_state_on_server": True} if crit else None))
 
     # 25. mountain_trebuchet_probes — Trebuchet on Desert Mountain 2 (cliffs, rough)
     tasks["mountain_trebuchet_probes"] = lambda: _collect_probes(
@@ -1455,6 +1478,21 @@ def downtown_jenner_probes(_all_traces):
 @pytest.fixture(scope="session")
 def bf2_trebuchet_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_trebuchet_probes")
+
+
+@pytest.fixture(scope="session")
+def bf2_gyro_probes(_all_traces):
+    return _get_trace(_all_traces, "bf2_gyro_probes")
+
+
+@pytest.fixture(scope="session")
+def bf2_hip_probes(_all_traces):
+    return _get_trace(_all_traces, "bf2_hip_probes")
+
+
+@pytest.fixture(scope="session")
+def bf2_preta_probes(_all_traces):
+    return _get_trace(_all_traces, "bf2_preta_probes")
 
 
 @pytest.fixture(scope="session")

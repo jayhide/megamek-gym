@@ -585,6 +585,7 @@ def collect_position_probes(
     opponent_fixed_coords: tuple[int, int] = (1, 15),
     positions: list[dict] | None = None,
     rng_seed: int = -1,
+    extra_state: dict | None = None,
 ) -> PositionProbeResult:
     """Probe legal moves at specific board positions via inject_state.
 
@@ -603,6 +604,9 @@ def collect_position_probes(
         opponent_fixed_coords: Initial deploy hex for opponent.
         positions: List of dicts with "x", "y", "facing", optional "desc".
         rng_seed: Java RNG seed (-1 = random).
+        extra_state: inject_state fields sent once before the positions (e.g.
+            ``{"crit_state": {...}, "crit_state_on_server": True}``: a probe
+            unit damaged in an earlier phase, the server's copy included).
 
     Returns:
         PositionProbeResult with one probe per position.
@@ -700,6 +704,26 @@ def collect_position_probes(
             for unit in obs.get("units", [])
             if unit["id"] != probe_entity_id
         }
+
+        # A damaged probe unit (extra_state): the damage is injected alone,
+        # before the positions, and its re-sent observations read, so that the
+        # server's entity update carrying it has reached this client before the
+        # first position is enumerated (the bridge's client copy is replaced by
+        # every update). The positions are then sent alone: an inject with
+        # damage makes the client send an entity update, whose echo can replace
+        # the copy mid-probe (the observation's units then show the previous
+        # position); with ``crit_state_on_server`` the server's copy holds the
+        # slots, so every later update carries them.
+        if extra_state:
+            for _ in range(2):
+                sock.sendall((json.dumps({"type": "inject_state", "entities": [
+                    {**extra_state, "id": probe_entity_id}]}) + "\n").encode("utf-8"))
+                line = reader.readline()
+                if not line:
+                    raise ConnectionError("Java bridge closed the connection after "
+                                          "the probe unit's damage injection")
+                raise_if_crash(json.loads(line))
+                time.sleep(0.5)
 
         # Probe each position via inject_state
         for pos in positions:
