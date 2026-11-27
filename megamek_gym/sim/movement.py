@@ -472,9 +472,34 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     best_walk: dict[tuple[int, int, int], tuple[int, int, float, tuple, int]] = {}
     best_run: dict[tuple[int, int, int], tuple[int, int, float, tuple, int]] = {}
 
-    # Per-node Pareto deques: (x,y,facing) -> list[(mp, hm, psr, last step backwards)]
-    # Sorted by mp ascending.
-    node_deques: dict[tuple[int, int, int], list[tuple[int, int, float, bool]]] = {}
+    # Implementation notes (speed; the search is the one described above, step
+    # for step -- tests/data/game_hashes.json pins its output on whole games):
+    # - A node is an int, ((x * height + y) * 6 + keyed facing) * 2 + run_blocked.
+    # - Of a node's Pareto deque only the top is ever read
+    #   (candidateIsWorseThanTopOfStack), so only the top is kept: ``tops``.
+    # - Queue entries are flat tuples whose first field is the sort key. heapq
+    #   (the RL list's search): (mp, -hexes, insertion seq) packed in one int,
+    #   unique, so no comparison reads further. Java's PriorityQueue
+    #   (java_search): mp * 1024 - hexes, its sift loops inlined below
+    #   (``_java_pq_push`` / ``_java_pq_pop`` are the reference forms).
+    # - The board checks of a forward / backward step depend only on the hex,
+    #   the facing and the call's constants: memoised per call in ``fwd_memo``.
+    height = board.height
+    nb_table = board.neighbor_table
+    cost_table = board.mp_cost_table
+    elev_diff = board.elev_diff_table
+    bridge_cf = board._bridge_cf
+    bldg_cf = board._bldg_cf
+    depth_t = board._depth
+    psr_probs = _PSR_PROBS
+    fwd_memo = [None] * (board.width * height * 6)
+    _NO_STEP = ()            # memo value: no hex step from this hex and facing
+    # step types (locals)
+    S_FWD, S_TL, S_TR = _STEP_FORWARD, _STEP_TURN_LEFT, _STEP_TURN_RIGHT
+    S_JSL, S_JSR = _STEP_JS_TURN_LEFT, _STEP_JS_TURN_RIGHT
+    S_PRONE, S_PTR, S_PTL = _STEP_PRONE_START, _STEP_PRONE_TURN_RIGHT, _STEP_PRONE_TURN_LEFT
+    MAXC = _MAX_CONSEC_TURNS
+    split_rb = not java_search
 
     # Seed from one or more start facings.
     # Matching Java: starting edges go into the priority queue only;
@@ -493,40 +518,64 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # entries pop first, matching Java's PriorityQueue approximately-FIFO
     # behavior for comparator-equal entries.
     seq = 0
+    SEQ = 1 << 32
     prone_search = java_search and has_just_stood and prone_stand_cost > 0
     # nodes whose deque ends with a prone path (prone_search only)
     prone_top: set = set()
-    # Heap entries: (mp, -hm, seq, cx, cy, cf, psr, step_type, consec, path,
+    # Entries: (key, mp, hm, cx, cy, cf, psr, step_type, consec, path,
     # run_blocked, bwd, bmask); bwd = the last hex step went backwards (a turn
     # keeps it: MoveStep.copy), bmask = which hex steps of path went backwards
     heap: list = []
     for sf in facings:
         if prone_search:
-            heap.append((-prone_stand_cost, 0, seq, start_x, start_y, sf, 1.0,
-                         _STEP_PRONE_START, 0, (), False, False, 0))
+            mp0, st0 = -prone_stand_cost, S_PRONE
         else:
-            heap.append((0, 0, seq, start_x, start_y, sf, 1.0, initial_step, 0, (), False,
-                         False, 0))
+            mp0, st0 = 0, initial_step
+        key0 = mp0 * 1024 if java_search else mp0 * 1024 * SEQ + seq
+        heap.append((key0, mp0, 0, start_x, start_y, sf, 1.0, st0, 0, (), False, False, 0))
         seq += 1
-    if java_search:
-        heap = [(e[0] * 1024 + e[1], e) for e in heap]      # one start entry
-    else:
+    # Java's own queue order (java_search): which of two comparator-equal
+    # candidates is relaxed first decides which path a node's deque ends with.
+    # Its start entries all have the same key, so the list is a heap as is.
+    if not java_search:
         heapq.heapify(heap)
-    if java_search:
-        # Java's own queue order: which of two comparator-equal candidates is
-        # relaxed first decides which path a node's deque ends with
-        push, pop = _java_pq_push, _java_pq_pop
-    else:
-        push, pop = heapq.heappush, heapq.heappop
+    heappush, heappop = heapq.heappush, heapq.heappop
 
+    # node -> top of its Pareto deque: (mp, hm, last step backwards)
+    tops: dict = {}
     # Java node (x, y, keyed facing) -> accepted paths, in acceptance order;
     # dict order = the node's first acceptance (HashMap insertion order)
     accepted: dict[tuple[int, int, int], list] = {}
+    pending: list = []
 
     while heap:
-        (mp, neg_hm, _seq, cx, cy, cf, psr, last_step, consec, path, run_blocked,
-         bwd, bmask) = pop(heap)
-        hm = -neg_hm
+        if java_search:
+            # java.util.PriorityQueue.poll (siftDownUsingComparator)
+            entry = heap[0]
+            item = heap.pop()
+            n = len(heap)
+            if n:
+                xk = item[0]
+                k = 0
+                half = n >> 1
+                while k < half:
+                    child = 2 * k + 1
+                    c = heap[child]
+                    right = child + 1
+                    if right < n:
+                        r = heap[right]
+                        if c[0] > r[0]:
+                            c = r
+                            child = right
+                    if xk <= c[0]:
+                        break
+                    heap[k] = c
+                    k = child
+                heap[k] = item
+        else:
+            entry = heappop(heap)
+        (_k, mp, hm, cx, cy, cf, psr, last_step, consec, path, run_blocked,
+         bwd, bmask) = entry
         # run_blocked is part of the node key: a run-prohibited path (capped
         # at walk MP) must not dominate a run-capable path with equal
         # (mp, hexes) — its continuations are budget-limited, so letting it
@@ -541,202 +590,167 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         # so a reverse-gear path shares its node with a forward-gear path
         # facing the other way (both meet in the backward pass, whose
         # board-edge fallback mixes in forward steps).
-        key = (cx, cy, (cf + 3) % 6 if bwd else cf, run_blocked and not java_search)
+        jnode = (cx * height + cy) * 6 + ((cf + 3) % 6 if bwd else cf)
+        node = jnode * 2 + 1 if (run_blocked and split_rb) else jnode * 2
 
         # --- Lazy relaxation: relax the popped candidate against its node ---
         # Matches Java's AbstractPathFinder.run() which calls
         # edgeRelaxer.doRelax(cost, e, comparator) at pop time.
-        dq = node_deques.get(key)
-        if last_step >= _STEP_PRONE_START:
+        top = tops.get(node)
+        if last_step >= S_PRONE:
             # A path that ends prone (candidateIsWorseThanTopOfStack: against a
             # standing top it is worse; against a prone top it has the same
             # hexes and gear, worse again).
-            if dq is not None:
+            if top is not None:
                 continue
-            node_deques[key] = [(mp, hm, psr, bwd)]
-            prone_top.add(key)
+            tops[node] = (mp, hm, bwd)
+            prone_top.add(node)
             # NextStepsAdjacencyMap.getAdjacent of a prone path: turn right,
             # turn left (never back, at most three the same way), get up.
-            if last_step != _STEP_PRONE_TURN_LEFT and not (
-                    last_step == _STEP_PRONE_TURN_RIGHT and consec >= _MAX_CONSEC_TURNS):
+            if last_step != S_PTL and not (last_step == S_PTR and consec >= MAXC):
                 if mp + 1 <= eff_run_mp:
-                    push(heap, (mp + 1, 0, 0, cx, cy, (cf + 1) % 6, psr,
-                                _STEP_PRONE_TURN_RIGHT,
-                                consec + 1 if last_step == _STEP_PRONE_TURN_RIGHT else 1,
-                                (), False, False, 0))
-            if last_step != _STEP_PRONE_TURN_RIGHT and not (
-                    last_step == _STEP_PRONE_TURN_LEFT and consec >= _MAX_CONSEC_TURNS):
+                    pending.append(((mp + 1) * 1024, mp + 1, 0, cx, cy, (cf + 1) % 6, psr,
+                                    S_PTR, consec + 1 if last_step == S_PTR else 1,
+                                    (), False, False, 0))
+            if last_step != S_PTR and not (last_step == S_PTL and consec >= MAXC):
                 if mp + 1 <= eff_run_mp:
-                    push(heap, (mp + 1, 0, 0, cx, cy, (cf + 5) % 6, psr,
-                                _STEP_PRONE_TURN_LEFT,
-                                consec + 1 if last_step == _STEP_PRONE_TURN_LEFT else 1,
-                                (), False, False, 0))
+                    pending.append(((mp + 1) * 1024, mp + 1, 0, cx, cy, (cf + 5) % 6, psr,
+                                    S_PTL, consec + 1 if last_step == S_PTL else 1,
+                                    (), False, False, 0))
             if mp + prone_stand_cost <= eff_run_mp:
-                push(heap, (mp + prone_stand_cost, 0, 0, cx, cy, cf, psr, initial_step, 0,
-                            (), False, False, 0))
-            continue
-        if dq is None:
-            node_deques[key] = [(mp, hm, psr, bwd)]
-        elif key in prone_top:
-            # a standing path against a prone top: never worse
-            prone_top.discard(key)
-            dq.append((mp, hm, psr, bwd))
-        elif _candidate_is_worse(dq, mp, hm, bwd):
-            continue  # Rejected — skip neighbor generation
+                m2 = mp + prone_stand_cost
+                pending.append((m2 * 1024, m2, 0, cx, cy, cf, psr, initial_step, 0,
+                                (), False, False, 0))
         else:
-            dq.append((mp, hm, psr, bwd))
-
-        # Record the accepted path under its Java node (x, y, keyed facing);
-        # the walk / run outputs are chosen after the search, in the order
-        # Java reads them back (_java_node_order).
-        jkey = key[:3]
-        acc = accepted.get(jkey)
-        if acc is None:
-            accepted[jkey] = acc = []
-        acc.append((cx, cy, cf, mp, hm, psr, path, bmask, run_blocked))
-
-        # --- Generate neighbor candidates and push unconditionally ---
-        # Matches Java: accepted path generates neighbors, all pushed to queue.
-
-        # Determine if this step is in the "just stood" phase.
-        # hasJustStood is true for GET_UP and propagates through turns,
-        # cleared by the first FORWARD step.
-        is_js = last_step in (_STEP_JS_TURN_LEFT, _STEP_JS_TURN_RIGHT)
-        # The initial seed (FORWARD after has_just_stood) also has hasJustStood
-        is_js = is_js or (has_just_stood and last_step == _STEP_FORWARD
-                          and not path and cx == start_x and cy == start_y)
-
-        # Map JS turn types to their base direction for turn constraints
-        if last_step == _STEP_JS_TURN_LEFT:
-            eff_last = _STEP_TURN_LEFT
-        elif last_step == _STEP_JS_TURN_RIGHT:
-            eff_last = _STEP_TURN_RIGHT
-        else:
-            eff_last = last_step
-
-        # Water entry prohibits running: cap turn MP budget to walk_mp
-        # for steps after water entry.  The first forward step into water
-        # gets amnesty (see MP cap logic below).
-        # Backward movement also caps at walk_mp (set at function level).
-        eff_run_mp_cur = walk_mp if run_blocked and not java_search else eff_run_mp
-
-        # TURN_RIGHT (facing + 1)
-        if eff_last != _STEP_TURN_LEFT and not (
-            eff_last == _STEP_TURN_RIGHT and consec >= _MAX_CONSEC_TURNS
-        ):
-            # In "just stood" phase, turns are free (0 MP)
-            actual_turn_cost = 0 if is_js else turn_cost
-            new_mp_t = mp + actual_turn_cost
-            if new_mp_t <= eff_run_mp_cur:
-                new_consec = (consec + 1) if eff_last == _STEP_TURN_RIGHT else 1
-                step_type = _STEP_JS_TURN_RIGHT if is_js else _STEP_TURN_RIGHT
-                seq += 1
-                push(heap, (
-                    new_mp_t, -hm, seq, cx, cy, (cf + 1) % 6, psr,
-                    step_type, new_consec, path, run_blocked, bwd, bmask,
-                ))
-
-        # TURN_LEFT (facing - 1 = facing + 5)
-        if eff_last != _STEP_TURN_RIGHT and not (
-            eff_last == _STEP_TURN_LEFT and consec >= _MAX_CONSEC_TURNS
-        ):
-            actual_turn_cost = 0 if is_js else turn_cost
-            new_mp_t = mp + actual_turn_cost
-            if new_mp_t <= eff_run_mp_cur:
-                new_consec = (consec + 1) if eff_last == _STEP_TURN_LEFT else 1
-                step_type = _STEP_JS_TURN_LEFT if is_js else _STEP_TURN_LEFT
-                seq += 1
-                push(heap, (
-                    new_mp_t, -hm, seq, cx, cy, (cf + 5) % 6, psr,
-                    step_type, new_consec, path, run_blocked, bwd, bmask,
-                ))
-
-        # FORWARD / BACKWARD movement (clears hasJustStood)
-        # Java's NextStepsAdjacencyMap.getAdjacent() generates a BACKWARDS
-        # step only when the hex behind the unit is on the board; otherwise
-        # it falls back to a FORWARDS step.  This board-edge fallback lets
-        # "backward" paths mix in forward movement near edges (the pass-level
-        # walk-MP cap still applies, matching Java's run prohibition for
-        # paths containing a backward step).
-        step_backward = False
-        if backward:
-            rear_dir = (cf + 3) % 6
-            rx, _ry = board.neighbor_table[cx][cy][rear_dir]
-            step_backward = rx >= 0
-            move_dir = rear_dir if step_backward else cf
-        else:
-            move_dir = cf
-        nx, ny = board.neighbor_table[cx][cy][move_dir]
-
-        if nx >= 0:
-            if (blocked_hex is not None and (nx, ny) == blocked_hex
-                    and not _building_allows_stacking(
-                        board, start_x, start_y, nx, ny)):
-                pass  # skip — can't enter enemy-occupied hex (MoveStep:3396)
-            elif (unit_tonnage > 0 and board._bridge_cf[nx][ny] > 0
-                  and unit_tonnage > board._bridge_cf[nx][ny]):
-                pass  # skip — bridge would collapse under unit weight
-            elif (unit_tonnage > 0 and board._bldg_cf[nx][ny] > 0
-                  and unit_tonnage > board._bldg_cf[nx][ny]):
-                pass  # skip — building would collapse under unit weight
-            elif step_backward and board.elev_diff_table[cx][cy][move_dir] != 0:
-                pass  # skip — backward movement impossible across elevation change
+            if top is None:
+                tops[node] = (mp, hm, bwd)
+            elif prone_top and node in prone_top:
+                # a standing path against a prone top: never worse
+                prone_top.discard(node)
+                tops[node] = (mp, hm, bwd)
             else:
-                cost = board.mp_cost_table[cx][cy][move_dir]
-                if cost >= 0:
-                    # A mech entering a bridge hex ends up ON the deck from
-                    # any direction (climb mode ON, Java default) — it never
-                    # wades in the water below.  On the deck running stays
-                    # legal (MoveStep.java BRIDGE_ELEV == elevation
-                    # exemption) and no water-entry PSR applies
-                    # (Entity.checkWaterMove).
-                    on_bridge = board.on_bridge_deck(nx, ny)
-                    new_run_blocked = run_blocked or (
-                        board._depth[nx][ny] > 0 and not on_bridge)
-                    new_mp_f = mp + cost
-                    # First forward step amnesty (Java MoveStep.java:2329):
-                    # even if the destination prohibits running (water),
-                    # the first forward step is allowed up to eff_run_mp.
-                    # Subsequent steps after water entry are capped at
-                    # walk_mp (isRunProhibited propagates).
-                    if java_search:
-                        mp_cap = eff_run_mp
-                    elif not path and new_run_blocked and not run_blocked:
-                        mp_cap = eff_run_mp
-                    elif new_run_blocked:
-                        mp_cap = walk_mp
-                    else:
-                        mp_cap = eff_run_mp
-                    if new_mp_f <= mp_cap:
-                        new_psr = psr
-                        # No elevation PSR — only cliff terrain triggers PSR
-                        # (see BFS comment above).
-                        # Water PSR (Entity.checkWaterMove) — skipped when
-                        # crossing on a bridge
-                        dest_depth = board._depth[nx][ny]
-                        if dest_depth > 0 and not on_bridge:
-                            # Entity.checkWaterMove: getBasePilotingRoll +
-                            # the depth modifier (*piloting* is the unit's
-                            # base, Unit.base_piloting_target)
-                            water_tn = piloting + water_psr_modifier(dest_depth)
-                            new_psr *= _PSR_PROBS.get(water_tn, 0.0)
-                        # No building PSR: with climb mode ON every building
-                        # step ends on the roof, and Java rolls
-                        # rollMovementInBuilding only for steps that end
-                        # INSIDE a building (Entity.checkMovementInBuilding
-                        # returns 4 for a roof step; SharedUtility.doPSRCheck
-                        # needs bit 2).
-                        new_path = path + ((nx, ny),)
-                        # Java MoveStep.compileMove: the hex count restarts
-                        # after a gear change (MoveStep.java:484-488)
-                        new_hm = hm + 1 if step_backward == bwd else 1
-                        new_bmask = (bmask | (1 << len(path))) if step_backward else bmask
-                        seq += 1
-                        push(heap, (
-                            new_mp_f, -new_hm, seq, nx, ny, cf, new_psr,
-                            _STEP_FORWARD, 0, new_path, new_run_blocked,
-                            step_backward, new_bmask,
-                        ))
+                # _candidate_is_worse against the deque's top
+                top_mp, top_hm, top_bwd = top
+                if (top_mp > mp or top_hm > hm
+                        or (top_bwd == bwd if top_hm == hm else top_mp == mp)):
+                    continue  # Rejected — skip neighbor generation
+                tops[node] = (mp, hm, bwd)
+
+            # Record the accepted path under its Java node (x, y, keyed
+            # facing); the walk / run outputs are chosen after the search, in
+            # the order Java reads them back (_java_node_order).
+            acc = accepted.get(jnode)
+            if acc is None:
+                accepted[jnode] = acc = []
+            acc.append((cx, cy, cf, mp, hm, psr, path, bmask, run_blocked))
+
+            # --- Generate neighbor candidates and push unconditionally ---
+            # Matches Java: accepted path generates neighbors, all pushed.
+
+            # "Just stood" phase: hasJustStood is true for GET_UP and
+            # propagates through turns, cleared by the first FORWARD step
+            # (the initial seed after has_just_stood has it as well).
+            if last_step == S_JSL:
+                is_js, eff_last = True, S_TL
+            elif last_step == S_JSR:
+                is_js, eff_last = True, S_TR
+            else:
+                eff_last = last_step
+                is_js = (has_just_stood and last_step == S_FWD
+                         and not path and cx == start_x and cy == start_y)
+
+            # Water entry prohibits running: cap turn MP budget to walk_mp
+            # for steps after water entry (the first forward step into water
+            # gets amnesty, below). Backward movement also caps at walk_mp.
+            eff_run_mp_cur = walk_mp if run_blocked and split_rb else eff_run_mp
+            new_mp_t = mp if is_js else mp + turn_cost   # turns are free when just stood
+
+            # TURN_RIGHT (facing + 1)
+            if eff_last != S_TL and not (eff_last == S_TR and consec >= MAXC):
+                if new_mp_t <= eff_run_mp_cur:
+                    seq += 1
+                    pending.append((
+                        new_mp_t * 1024 - hm if java_search else (new_mp_t * 1024 - hm) * SEQ + seq,
+                        new_mp_t, hm, cx, cy, (cf + 1) % 6, psr,
+                        S_JSR if is_js else S_TR,
+                        (consec + 1) if eff_last == S_TR else 1,
+                        path, run_blocked, bwd, bmask))
+
+            # TURN_LEFT (facing - 1 = facing + 5)
+            if eff_last != S_TR and not (eff_last == S_TL and consec >= MAXC):
+                if new_mp_t <= eff_run_mp_cur:
+                    seq += 1
+                    pending.append((
+                        new_mp_t * 1024 - hm if java_search else (new_mp_t * 1024 - hm) * SEQ + seq,
+                        new_mp_t, hm, cx, cy, (cf + 5) % 6, psr,
+                        S_JSL if is_js else S_TL,
+                        (consec + 1) if eff_last == S_TL else 1,
+                        path, run_blocked, bwd, bmask))
+
+            # FORWARD / BACKWARD movement (clears hasJustStood): the board
+            # side of the step, memoised (see _step_target)
+            mi = (cx * height + cy) * 6 + cf
+            step = fwd_memo[mi]
+            if step is None:
+                step = fwd_memo[mi] = _step_target(
+                    board, nb_table, cost_table, elev_diff, bridge_cf, bldg_cf, depth_t,
+                    cx, cy, cf, backward, blocked_hex, start_x, start_y, unit_tonnage,
+                    piloting, psr_probs) or _NO_STEP
+            if step:
+                nx, ny, cost, wet, psr_mult, step_backward = step
+                new_run_blocked = run_blocked or wet
+                new_mp_f = mp + cost
+                # First forward step amnesty (Java MoveStep.java:2329): even if
+                # the destination prohibits running (water), the first forward
+                # step is allowed up to eff_run_mp. Subsequent steps after
+                # water entry are capped at walk_mp (isRunProhibited
+                # propagates).
+                if java_search:
+                    mp_cap = eff_run_mp
+                elif not path and new_run_blocked and not run_blocked:
+                    mp_cap = eff_run_mp
+                elif new_run_blocked:
+                    mp_cap = walk_mp
+                else:
+                    mp_cap = eff_run_mp
+                if new_mp_f <= mp_cap:
+                    # Java MoveStep.compileMove: the hex count restarts after a
+                    # gear change (MoveStep.java:484-488)
+                    new_hm = hm + 1 if step_backward == bwd else 1
+                    seq += 1
+                    pending.append((
+                        new_mp_f * 1024 - new_hm if java_search
+                        else (new_mp_f * 1024 - new_hm) * SEQ + seq,
+                        new_mp_f, new_hm, nx, ny, cf,
+                        psr if psr_mult is None else psr * psr_mult,
+                        S_FWD, 0, path + ((nx, ny),), new_run_blocked,
+                        step_backward,
+                        (bmask | (1 << len(path))) if step_backward else bmask))
+
+        if pending:
+            if java_search:
+                # java.util.PriorityQueue.offer (siftUpUsingComparator), in
+                # the order the candidates were generated
+                for item in pending:
+                    xk = item[0]
+                    k = len(heap)
+                    heap.append(item)
+                    while k > 0:
+                        parent = (k - 1) >> 1
+                        e = heap[parent]
+                        if xk >= e[0]:
+                            break
+                        heap[k] = e
+                        k = parent
+                    heap[k] = item
+            else:
+                for item in pending:
+                    heappush(heap, item)
+            pending.clear()
+
+    # Java node keys back to (x, y, keyed facing), in first-acceptance order
+    accepted = {(jn // 6 // height, jn // 6 % height, jn % 6): acc
+                for jn, acc in accepted.items()}
 
     # Output dicts (keyed by real (x, y, facing)), as Java's
     # RLBotClient.addWalkAndRunPaths over LongestPathFinder
@@ -757,6 +771,62 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     if accepted_out is not None:
         accepted_out.update(accepted)
     return best_walk, best_run
+
+
+def _step_target(board, nb_table, cost_table, elev_diff, bridge_cf, bldg_cf, depth_t,
+                 cx, cy, cf, backward, blocked_hex, start_x, start_y, unit_tonnage,
+                 piloting, psr_probs):
+    """The hex step ``_facing_bfs_deque`` takes from (cx, cy) at facing *cf*:
+    ``(nx, ny, mp cost, enters water (not a bridge deck), success probability
+    factor or None, backward step)``, or None when there is no legal step.
+
+    Java's NextStepsAdjacencyMap.getAdjacent() generates a BACKWARDS step only
+    when the hex behind the unit is on the board; otherwise it falls back to a
+    FORWARDS step. This board-edge fallback lets "backward" paths mix in
+    forward movement near edges (the pass-level walk-MP cap still applies,
+    matching Java's run prohibition for paths containing a backward step).
+    """
+    step_backward = False
+    if backward:
+        rear_dir = (cf + 3) % 6
+        rx, _ry = nb_table[cx][cy][rear_dir]
+        step_backward = rx >= 0
+        move_dir = rear_dir if step_backward else cf
+    else:
+        move_dir = cf
+    nx, ny = nb_table[cx][cy][move_dir]
+    if nx < 0:
+        return None
+    if (blocked_hex is not None and (nx, ny) == blocked_hex
+            and not _building_allows_stacking(board, start_x, start_y, nx, ny)):
+        return None  # can't enter enemy-occupied hex (MoveStep:3396)
+    if unit_tonnage > 0 and bridge_cf[nx][ny] > 0 and unit_tonnage > bridge_cf[nx][ny]:
+        return None  # bridge would collapse under unit weight
+    if unit_tonnage > 0 and bldg_cf[nx][ny] > 0 and unit_tonnage > bldg_cf[nx][ny]:
+        return None  # building would collapse under unit weight
+    if step_backward and elev_diff[cx][cy][move_dir] != 0:
+        return None  # backward movement impossible across elevation change
+    cost = cost_table[cx][cy][move_dir]
+    if cost < 0:
+        return None
+    # A mech entering a bridge hex ends up ON the deck from any direction
+    # (climb mode ON, Java default) — it never wades in the water below.  On
+    # the deck running stays legal (MoveStep.java BRIDGE_ELEV == elevation
+    # exemption) and no water-entry PSR applies (Entity.checkWaterMove).
+    on_bridge = board.on_bridge_deck(nx, ny)
+    dest_depth = depth_t[nx][ny]
+    wet = dest_depth > 0 and not on_bridge
+    psr_mult = None
+    if wet:
+        # No elevation PSR — only cliff terrain triggers PSR. Water PSR
+        # (Entity.checkWaterMove): getBasePilotingRoll + the depth modifier
+        # (*piloting* is the unit's base, Unit.base_piloting_target). No
+        # building PSR: with climb mode ON every building step ends on the
+        # roof, and Java rolls rollMovementInBuilding only for steps that end
+        # INSIDE a building (Entity.checkMovementInBuilding returns 4 for a
+        # roof step; SharedUtility.doPSRCheck needs bit 2).
+        psr_mult = psr_probs.get(piloting + water_psr_modifier(dest_depth), 0.0)
+    return (nx, ny, cost, wet, psr_mult, step_backward)
 
 
 def _java_pq_push(q: list, x: tuple) -> None:
@@ -1117,6 +1187,34 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
     max_alt = start_elev + jump_mp
 
+    # Intermediate hex altitude check: Java compiles each jump step and the
+    # altitude check (MoveStep.java:3492) cascades to MOVE_ILLEGAL if any
+    # intermediate hex exceeds max_alt.  Java's LongestPathFinder explores ALL
+    # geodesic paths, so a landing hex at distance D > 1 is reachable when a
+    # chain of neighbours s = h0, h1, ..., h(D-1), t has dist(s, hi) = i and
+    # every intermediate hex at altitude <= max_alt.  ``layers[i]`` holds the
+    # hexes at distance i that such a chain reaches (from the start, whatever
+    # the landing hex): t is reachable iff one of its neighbours is in
+    # layers[D-1]. (Every hex of a chain that ends next to t is on a geodesic to
+    # t -- dist(hi, t) = D - i by the triangle inequality -- so this is the
+    # layer-by-layer search toward each landing hex, run once for all of them.)
+    nb = board.neighbor_table
+    elev, bldg_elev = board._elev, board._bldg_elev
+    layers = [{(sx, sy)}]
+    for d in range(1, jump_mp):
+        nxt = set()
+        for cx, cy in layers[-1]:
+            for direction in range(6):
+                nx, ny = nb[cx][cy][direction]
+                if nx < 0:
+                    continue
+                if board.hex_distance(sx, sy, nx, ny) != d:
+                    continue
+                if elev[nx][ny] + bldg_elev[nx][ny] > max_alt:
+                    continue
+                nxt.add((nx, ny))
+        layers.append(nxt)
+
     # Enumerate all hexes within jump_mp range
     for x in range(board.width):
         for y in range(board.height):
@@ -1145,43 +1243,15 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
 
             # Jump altitude check: destination altitude (ground + building
             # height) must not exceed start elevation + jump MP
-            dest_alt = board._elev[x][y] + board._bldg_elev[x][y]
+            dest_alt = elev[x][y] + bldg_elev[x][y]
             if dest_alt > max_alt:
                 continue
 
-            # Intermediate hex altitude check: Java compiles each jump step
-            # and the altitude check (MoveStep.java:3492) cascades to
-            # MOVE_ILLEGAL if any intermediate hex exceeds max_alt.  Java's
-            # LongestPathFinder explores ALL geodesic paths, so we BFS
-            # layer-by-layer checking connected reachability: each layer d
-            # must have at least one hex that is (a) on a geodesic from
-            # source to dest, (b) a neighbor of a reachable hex in layer
-            # d-1, and (c) has altitude <= max_alt.
-            path_blocked = False
             if dist > 1:
-                reachable = {(sx, sy)}
-                nb = board.neighbor_table
-                for d in range(1, dist):
-                    target_d = dist - d
-                    next_reachable = set()
-                    for cx, cy in reachable:
-                        for direction in range(6):
-                            nx, ny = nb[cx][cy][direction]
-                            if nx < 0:
-                                continue
-                            if board.hex_distance(sx, sy, nx, ny) != d:
-                                continue
-                            if board.hex_distance(nx, ny, x, y) != target_d:
-                                continue
-                            if board._elev[nx][ny] + board._bldg_elev[nx][ny] > max_alt:
-                                continue
-                            next_reachable.add((nx, ny))
-                    reachable = next_reachable
-                    if not reachable:
-                        path_blocked = True
-                        break
-            if path_blocked:
-                continue
+                prev = layers[dist - 1]
+                row = nb[x][y]
+                if not any(row[direction] in prev for direction in range(6)):
+                    continue
 
             # Damage-induced landing PSR with terrain modifier
             if has_damage:
