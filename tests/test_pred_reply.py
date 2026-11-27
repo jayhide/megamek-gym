@@ -283,11 +283,12 @@ class TestEnvBlock:
         down, or since the pilot-damage merge an unconscious pilot): it cannot
         move, so the predicted-reply block predicts nothing (its hex is known,
         as in a moves-second round) while the auxiliary head still has its
-        target (seed 56 has such a round on the merged sim)."""
+        target (seed 112 has such a round since the herding merge, 2026-11-27:
+        Princess's moves changed and seeds 50-59 have none; seed 56 before)."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(50, 60):
+        for s in range(112, 122):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -309,7 +310,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 56)
+        assert n_immobile >= 1          # the exception was exercised (seed 112)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -628,8 +629,10 @@ class TestCorrectProb:
         with pytest.raises(ValueError, match="predicted_reply_correct_prob"):
             _cfg(pred="x.pt", predicted_reply_mode="expect", predicted_reply_correct_prob=0.5)
 
-    def _play(self, cfg, seeds=range(41, 47)):
-        """Same random action stream per config; (obs list, hits, valid)."""
+    def _play(self, cfg, seeds=range(41, 48)):
+        """Same random action stream per config; (obs list, hits, valid).
+        Seeds 41-47 since the herding merge (2026-11-27): Princess's moves
+        changed and 41-46 hold 17 valid decisions, under the floor of 20."""
         e = MegaMekSimEnv(config=cfg)
         rng = np.random.default_rng(4)
         out, hit, valid = [], 0, 0

@@ -721,6 +721,23 @@ class Unit:
     # double heat sink), per location, as pool labels. Java marks only the slot
     # hit (`cs.setHit(true)`), so later crits can land on these and do nothing.
     spent_slots: dict = field(default_factory=dict)
+    # Locations blown off (Java Entity.destroyLocation(loc, true): a limb on a
+    # critical roll of 12, an intact arm with its side torso): their mounts are
+    # *missing*, not hit (Entity.java:12519-12553), so they keep the
+    # ``*_mount_destroyed`` state they had
+    blown_off_locs: set = field(default_factory=set)
+    # Java ``Mounted.isDestroyed()`` per weapon / equipment mount (parallel to
+    # template.weapons / template.equipment): hit by a critical slot, or its
+    # location destroyed by damage (``destroyLocation(loc, false)`` sets the
+    # mounts hit, ``Entity.applyDamage`` turns hit into destroyed when the
+    # phase ends, Entity.java:7394-7400); a blown-off mount is missing and
+    # keeps the flag (a critical hit before the limb went stays destroyed).
+    # Read by Battle Value only (``battle_value``: BVCalculator skips
+    # ``isDestroyed()`` mounts, keeps missing ones); everything else reads
+    # ``weapon_destroyed`` / ``equipment_destroyed``, set for every mount of a
+    # lost location.
+    weapon_mount_destroyed: list = field(default_factory=list)
+    equipment_mount_destroyed: list = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.armor:
@@ -783,6 +800,9 @@ class Unit:
         self.jump_jets_remaining = dict(t.jump_jet_locations)
         self.engine_slot_hits = {}
         self.spent_slots = {}
+        self.blown_off_locs = set()
+        self.weapon_mount_destroyed = [False] * len(t.weapons)
+        self.equipment_mount_destroyed = [False] * len(t.equipment)
 
     def deploy(self, x: int, y: int, facing: int) -> None:
         self.x = x
@@ -1123,6 +1143,9 @@ class Unit:
                 "medium_range": w.medium_range,
                 "long_range": w.long_range,
                 "destroyed": self.weapon_destroyed[i],
+                # Java's Mounted.isDestroyed() (Unit.weapon_mount_destroyed):
+                # False for a missing mount of a blown-off limb
+                "mount_destroyed": self.weapon_mount_destroyed[i],
                 # Dry ammo-fed weapon: Princess leaves it out of her damage
                 # estimates (Java FireControl.getMaxDamageAtRange skips
                 # weapon.isCrippled()).
@@ -1163,6 +1186,10 @@ class Unit:
             "retreated": False,
             "armor": armor_list,
             "weapons": weapons_list,
+            # Battle Value state (battle_value): equipment mounts Java counts
+            # destroyed (Unit.equipment_mount_destroyed), limbs blown off
+            "equipment_mount_destroyed": list(self.equipment_mount_destroyed),
+            "blown_off": sorted(int(loc) for loc in self.blown_off_locs),
             # The AMS is not in the sim's weapon list (Java's observation lists
             # it there); Princess's range check counts it as a ready weapon
             # (princess_physical._in_weapon_range). None: no AMS.

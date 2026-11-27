@@ -1,7 +1,7 @@
 # Princess's herding anchor: Java's friendly heat map
 
-Date: 2026-11-26 · Status: concluded 2026-11-26 — **partly: ported exactly (the heat map, the BV that weighs it and the morale check that decides that BV), and it is the Preta's overshoot (hexes moved gap 0.43 → 0.08, 81 %; with the damage-estimate fix the Preta cell 14.8 → 18.4 vs Java 19.0) but not the Jenner's run share (75.7 → 74.8 vs 61.2, 6 %).** Not merged (review pending).
-Git: megamek-gym branch `princess-herding` `6718ce3` (port `4684f16`, Preta damage estimate `227662c`, docs `6718ce3`; base `be8a82b`), megamek `04ee0bed90` + `2af35b0971` (the heat-map / morale dump, main checkout)
+Date: 2026-11-26 · Status: concluded 2026-11-26 (review fixes: addendum) — **partly: ported exactly (the heat map, the BV that weighs it and the morale check that decides that BV), and it is the Preta's overshoot (hexes moved gap 0.43 → 0.08, 81 %; with the damage-estimate fix the Preta cell 14.8 → 18.4 vs Java 19.0) but not the Jenner's run share (75.7 → 74.8 vs 61.2, 6 %).** Not merged (review pending).
+Git: megamek-gym branch `princess-herding` `6718ce3` (port `4684f16`, Preta damage estimate `227662c`, docs `6718ce3`; review fixes `f3f4f8d`; base `be8a82b`), megamek `04ee0bed90` + `2af35b0971` (the heat-map / morale dump, main checkout)
 
 ## Question
 
@@ -256,9 +256,15 @@ B: Java's pick in the sim's set in 38 % even with the anchor), i.e. the unmoved-
   fell by 0.3–0.5; Hunchback stand share 4.5 → 10.8 %): whether they now undershoot is unmeasured.
 - Boards with water / bridges / buildings, 1 v N (team-mates' tracking, `updateFriendlyHeatMap`'s
   other units), BASELINES, any checkpoint.
-- Crew hits in the morale check's damage level (0 in the sim until pilot damage lands; the pilot-
-  damage branch's `Unit.pilot_hits` is read where it exists).
-- A Preta's blade state is not in Java's observation (both readings accepted).
+- Crew hits from the sim's own pilot damage in the morale check (the branch predates the pilot-damage
+  merge; `Unit.pilot_hits` is read where it exists). *Corrected in the review:* the rule itself is
+  pinned — the fixture's units carry Java's crew hits (425 decisions with pilot hits > 0, 336 of
+  them compared morale checks, 12 whose damage level the crew hits decide), and the first version of
+  this bullet said unpinned.
+- A Preta's blade state is not in Java's observation (both readings accepted; the sim's rule is
+  pinned without a JVM since the review).
+- Passive opponent start hexes (`passive_opponent_starts.json`) were measured on a Princess without
+  herding; not re-measured here (BACKLOG: once, after all pending Princess ports are merged).
 
 ## Next steps
 
@@ -268,3 +274,90 @@ B: Java's pick in the sim's set in 38 % even with the anchor), i.e. the unmoved-
    movement panel, ~1 h of Java): the herding port cut their hexes moved by 0.3–0.5.
 3. Wire `Unit.pilot_hits` into the morale damage level when pilot damage merges (`princess_morale
    ._crew_hits` reads it already).
+
+## Addendum: independent review and fixes (2026-11-26)
+
+An independent review of `6718ce3` found four issues and two test / entry problems; all fixed on
+the branch in `f3f4f8d` (F3 withdrawn and reverted 2026-11-27 after a second review: see its row) (docs in the next commit) (each checked first against the megamek source of the main checkout, `ce1c938d5f`; line numbers are its). Numbers measured
+on the branch after the fix unless marked.
+
+### What the diff does that the entry did not list
+
+- **The reply oracle shifts.** `reply.predict_replies` — the `princess_reply_channels` block, its
+  `princess_reply_ghost` variant and the `predicted_reply_oracle_hex` / `predicted_reply_correct_prob`
+  diagnostics — ranks Princess's replies with her herding anchor (`Game.princess_anchor`) and with
+  the Preta estimate fix, so checkpoints trained with those blocks before this branch see shifted
+  inputs as well as shifted dynamics (caveat in `CLAUDE.md`, next to the `054ebdd` one). The
+  learned `predicted_reply_channels` block does not call her ranker (only its inputs move with
+  the games).
+- **A new dice draw.** The morale check rolls 2d6 on `Game.rng` whenever 2 < target < 12. Pristine,
+  that is from round 1 in six pairings (target 2 − 1 + 2: BV ratio ≤ 0.5): Princess Locust vs
+  Trebuchet (432 / 984 = 0.44), Preta (0.40), Hunchback (0.41), Jenner (0.49), Princess UrbanMech vs
+  Preta (0.47), Hunchback (0.48); elsewhere once damage moves the target. Every later die of those
+  seeded games shifts.
+- **The Preta estimate fix applies to both sides.** `_sum_weapon_damage` is her estimate of her own
+  damage and of the enemy's, so an RL Preta's Snub-Nose PPC drops out of her threat estimate too.
+- **Passive start hexes** (`passive_opponent_starts.json`) were measured on a Princess without
+  herding; they are re-measured once, after all pending Princess ports are merged (user decision
+  2026-11-26, BACKLOG herding row).
+
+### Findings and fixes
+
+| # | finding | Java | fix | pinned by |
+|---|---|---|---|---|
+| F1 | BV counted a mount of a blown-off limb that a critical hit had destroyed earlier (`_destroy_location` overwrote the crit state for the whole location). Preta blade crit, then left torso destroyed: 884 either way, Java 871; UrbanMech AC/10 crit, then right arm blown off: 360 either way, Java 347 | `Entity.applyDamage` turns hit into destroyed (Entity.java:7394-7400), `destroyLocation(loc, true)` only sets missing (:12519-12553); BV skips `isDestroyed()` (`processOffensiveEquipment` BVCalculator.java:977, `assembleAmmo` :1202, `countsAsDefensiveEquipment` :505) | `Unit.weapon_mount_destroyed` / `equipment_mount_destroyed` = Java's `isDestroyed()`: set by a critical hit and by a location destroyed by damage, not by a blow-off; BV reads only them; in `Game.clone` (deepcopy) and the per-phase snapshots (`weapons[i].mount_destroyed`, `equipment_mount_destroyed`, `blown_off`); `reconstruct_unit` maps Java's weapon `destroyed` to it | `TestRules::test_bv_blown_off_after_a_critical` (both cases, Java arithmetic: 8.625 × 1.50 × 0.95 and 15 × 0.88), `test_mount_state_reaches_clone_and_snapshot`; fixture pins unchanged |
+| F2 | `JavaCoordsMap` has no treeified buckets (capacity ≥ 64, ninth key in a bucket) | `HashMap.putVal` → `treeifyBin` (resize below 64, else `TreeNode.treeify`, `moveRootToFront`) | not ported (a red-black `TreeNode` port, insert / delete / split, for a state no game reached): detected — `JavaCoordsMap.treeified`, round-log key `princess_heatmap_treeified`, never an exception; named gap in `docs/sim-status.md`, BACKLOG row | `test_treeify_reachable_only_on_wide_boards` (only Grasslands, 32 columns, can put nine hexes in one bucket of 64), `test_treeify_is_counted`, `test_treeified_map_is_reported` |
+| F3 | ~~BV jump MP and the move weight's jump MP had no submerged-jets rule~~ **Withdrawn (reverted 2026-11-27): not a finding.** Downtown's (7, 8) is depth-2 water, but neither Java reader deducts submerged jets | `Mek.getJumpMP` applies the rule only when `!mpCalculationSetting.ignoreSubmergedJumpJets()` (Mek.java:1100); the Builder default is `ignoreSubmergedJumpJets = true` (MPCalculationSetting.java:138), cleared only by `deductSubmergedJumpJets()` (:227-230) for `DEDUCT_SUBMERGED_JJ` (:93, read by `Entity.getJumpMPWithTerrain`, Entity.java:3621-3623, i.e. movement: `MoveStep.getAvailableJumpMP`, MoveStep.java:3739-3741). BV reads `getJumpMP(BV_CALCULATION)` (BVCalculator.java:320-322; `BV_CALCULATION` = MPCalculationSetting.java:112-123, no `deductSubmergedJumpJets`); the heat map's weight reads `getAnyTypeMaxJumpMP` (HeatMap.java:604) → `getJumpMP()` = `STANDARD` (Entity.java:3582-3595, MPCalculationSetting.java:55) | The fix agent's `battle_value.jump_mp_in_water` / `current_bv(u, board)` / the move weight's use of it are removed (helper deleted): BV and weight read `Unit.jump_mp` again, as before the review | `test_submerged_jets_leave_bv_and_weight_alone` (Jenner 875 and UrbanMech 504 on (7, 8), (7, 7) and dry ground; weight with jump 5; the only depth-2 hex of the supported boards). Java's 875 / 504 there are the second review's figures, carried over (no Java observation reports current BV); they equal the pristine BVs pinned by `test_val_unit_state.py`. The real Java gap at that hex is movement (no legal jump from depth 2), BACKLOG row, not started |
+| F4 | Morale check and heat map also ran for a scripted opponent (`opponent_move_source = "legal"`: outcome_parity's dual arm, the decision-state replay), where Java's dual-bot game has no Princess and rolls no morale dice | — (no Princess) | `Game.princess_controls_opponents`; check, move record and end phase run only for `"princess"` | `test_scripted_opponent_rolls_no_morale` (Princess game rolls from round 1, scripted none, map empty) |
+| T1 | `test_choice_with_the_anchor` compared ranks within 1e-6 | Java logs full-precision doubles | exact `==` (and the two floor comparisons): every rank-exact decision matches bit for bit, counts unchanged | the test |
+| T2 | jump-jet-damaged decisions skipped (49 + 36) | — | `_match_jets`: the reconstruction's jets matched to Java's `mp_jump` (which torso does not change the BV); all comparisons hold on them. That exposed two test bugs, fixed: the morale test read the dump's first BV record although it can hold earlier rounds' (now the record of the decision's round), and the chain test now excludes, as the weight test does, the game whose walk MP changed between ranking and move line | counts: weights 2,000 → 2,072; morale checks 1,963 → 2,046 (556 rolled, 395 broken); chains 157 → 178 games (1,758 decisions); choice rank-exact 468 → 473, Java's pick first 436 → 441 |
+
+`fell` (40) stays excepted: the stored observation is after her move and Java's state at the morale
+check is not in the fixture.
+
+### Whole games on the branch, before / after the fix (measured)
+
+Seeded sim games, random RL policy, 30 rounds, hash of every phase snapshot's unit state plus the
+dice state at the end (`herding-fix/games.py` in the session scratchpad):
+
+- vs Princess, Woodland, six mirrors + Trebuchet–Locust + Hunchback–UrbanMech, 150 seeds each: **0 of
+  1,200 games change**; Downtown, six mirrors + Trebuchet–Jenner + Hunchback–UrbanMech, 100 seeds
+  each: **0 of 800** (F1 and F3 states are rare; F3 needs a jumper in (7, 8) at a movement start).
+- scripted opponent (`"legal"`), Woodland, same pairings: **685 of 1,200 change** (F4: no morale
+  dice), 607 of them in unit state.
+- F2 on Grasslands (four mirrors, 50 seeds, 60 rounds): largest map 19 entries, capacity ≤ 32,
+  never treeified.
+
+No pin of the unit suite moved on the branch (the dual-arm outcome_parity tests pin no trajectory).
+Suites on the branch after the fix, once each, `-n 3` / `--trace-workers 4`: unit 1,577 passed
+(`test_princess_herding.py` 29); validation (`--port 16000`) 152 passed (the aimed-shot trace test
+that failed once before passed); integration not re-run.
+
+### Merge note (for whoever merges; not merged here)
+
+Master moved under the branch (pilot damage `58e891a`, and the scoreboard / efficiency commits).
+Order: branch `fast-pathfinding` merges first; then this branch.
+
+- Textual conflicts: `megamek_gym/sim/firing.py` (keep both `blown_off_this_phase.add` and
+  `blown_off_locs.add`); `tests/test_outcome_parity.py` (legged-Princess seed: take the one measured on
+  the merged tree, below); `docs/sim-status.md` (keep both sides' rows);
+  `docs/experiments/2026-11-26-princess-herding.md` and `docs/experiments/BACKLOG.md` (this branch
+  carries master's `e32cb2a` versions plus the review's changes: take the branch's side, then
+  re-apply any later master edits to them).
+- Trajectory re-pins on the merged tree (seeded games change with Princess's moves):
+  `test_outcome_parity.py::TestSim::test_a_legged_princess_plays_on` (seed), `test_pred_reply.py::
+  TestEnvBlock::test_info_fields` (needs another seed range), `TestCorrectProb::
+  test_endpoints_and_dose` (valid count). Measured on a trial merge of `f3f4f8d` into master `6540d2b`
+  (not committed; session scratchpad `herding-fix/mt/`): unit suite 1,689 passed, 3 failed, exactly
+  these three, and with the re-pins below all pass: legged Princess **seed 291** (leg lost in round
+  3 of 7; the review measured the same before F1 / F4, so the fixes do not move it);
+  `test_info_fields` seed window `range(50, 60)` → **`range(112, 122)`** (no enemy-immobile round
+  in 50–79 any more; seed 112 has one; 58 valid decisions); `test_endpoints_and_dose` seeds
+  `range(41, 47)` → **`range(41, 48)`** (17 valid at 41–46, under its floor of 20). The herding
+  tests pass on the merged tree (pilot damage in).
+- `fast-pathfinding`'s `tests/data/game_hashes.json` must be re-recorded from the merged tree, after
+  checking that its compiled and pure-Python paths agree there.
+- With pilot damage the morale check reads the sim's own `Unit.pilot_hits`; re-run
+  `test_princess_herding.py` and the whole-game reading (section C) after the merge.
+- Passive start hexes: re-measured once, after all pending Princess ports are merged (not after this
+  one alone; user decision 2026-11-26).

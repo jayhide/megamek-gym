@@ -14,6 +14,15 @@ the JVMs it starts): per move decision ``Princess.rlPathsDump`` logs
 * ``[rl-paths-ranked]`` the ranked set in its order (the paths that passed
   ``PathRanker.validatePaths``), with rank and expected damage.
 
+* the friendly heat map and morale (megamek ``2af35b0971``): ``[rl-paths-herd]``
+  (herding term per ranked path), ``[rl-heatmap]`` (anchor, ratings, activity
+  map in ``HashMap`` order), ``[rl-heatmap-move]`` / ``-moved`` (her move:
+  weight and inputs, map before / after), ``[rl-heatmap-age]`` / ``-aged``
+  (end phase), ``[rl-heatmap-bv]`` and ``MoraleUtil``'s log block (the
+  round's morale check) — ``HEATMAP_KEYS``; ``--compact --slim`` writes the
+  herding fixture ``tests/data/princess_herding_states.json.gz``
+  (``tests/test_princess_herding.py``).
+
 A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
 finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
 J start jump).
@@ -66,7 +75,24 @@ def parse_path(rec: str, ranked: bool = False) -> list:
 def parse_log(log_path: Path) -> list[dict]:
     """Princess's move decisions in a Java log, in order."""
     out, cur = [], None
+    pending: dict = {}
+    morale = None
     for line in open(log_path, errors="replace"):
+        if morale is not None:
+            if line.startswith("\t"):
+                _morale_line(morale, line.strip())
+                continue
+            morale = None
+        if "Starting morale checks for" in line:
+            morale = pending["morale"] = {"units": []}
+            continue
+        mb = _BV_LINE.search(line)
+        if mb:
+            pending.setdefault("hm_bv", []).append(
+                {"round": int(mb.group(1)), "id": int(mb.group(2)), "bv": int(mb.group(3)),
+                 "armor": int(mb.group(4)), "internal": int(mb.group(5)),
+                 "broken": mb.group(6) == "true"})
+            continue
         m = _STATE.search(line)
         if m:
             g = m.groups()
@@ -81,7 +107,9 @@ def parse_log(log_path: Path) -> list[dict]:
                    "facing": int(g[4]), "prone": g[5] == "true", "wmp": int(g[6]), "rmp": int(g[7]),
                    "jmp": int(g[8]), "anyjmp": int(g[9]), "heat": int(g[10]), "mp_used": int(g[11]),
                    "behavior": g[12], "max_range": int(g[13]), "fall_tol": float(g[14]),
-                   "enemies": enemies, "best": parse_path(g[18]), "paths_in": None, "ranked": None}
+                   "enemies": enemies, "best": parse_path(g[18]), "paths_in": None, "ranked": None,
+                   **pending}
+            pending = {}
             out.append(cur)
             continue
         if cur is None:
@@ -93,7 +121,91 @@ def parse_log(log_path: Path) -> list[dict]:
         i = line.find("[rl-paths-ranked] ")
         if i >= 0:
             cur["ranked"] = [parse_path(r, True) for r in line[i + 18:].strip().split(";") if r]
+            continue
+        i = line.find("[rl-paths-herd] ")
+        if i >= 0:
+            cur["herd"] = [float(v) for v in line[i + 16:].strip().split(";") if v]
+            continue
+        hm = parse_heatmap_line(line)
+        if hm is not None:
+            kind, rec = hm
+            if kind in ("age", "aged"):
+                cur.setdefault("hm_" + kind, []).append(rec)
+            else:
+                cur["hm" if kind == "state" else "hm_" + kind] = rec
     return [d for d in out if d["paths_in"] is not None and d["ranked"] is not None]
+
+
+_BV_LINE = re.compile(r"\[rl-heatmap-bv\] round=(\d+) id=(\d+) obj=-?\d+ bv=(-?\d+) armor=(-?\d+) "
+                      r"internal=(-?\d+) broken=(\w+)")
+
+
+def _morale_line(rec: dict, s: str) -> None:
+    """One line of ``MoraleUtil.checkMorale``'s log block (a ``Unit`` line
+    opens a unit record)."""
+    m = re.match(r"BV Ratio = (-?\d+) / (-?\d+) = \S+ \(([+-]?\d+)\)", s)
+    if m:
+        rec.update(friendly_bv=int(m.group(1)), enemy_bv=int(m.group(2)), bv_mod=int(m.group(3)))
+        return
+    if s.startswith("Unit "):
+        rec["units"].append({"name": s[5:]})
+        return
+    if not rec["units"]:
+        return
+    u = rec["units"][-1]
+    for pat, key, conv in ((r"Needs to rally: (\w+)", "rally", lambda v: v == "true"),
+                           (r"Base Target Number = (-?\d+)", "base", int),
+                           (r"Damage Level (\d+)", "damage_level", int),
+                           (r"Final Target Number = (-?\d+)", "target", int),
+                           (r"Rolled (\d+)", "roll", int)):
+        m = re.match(pat, s)
+        if m:
+            u[key] = conv(m.group(1))
+    if s.startswith("Crippled and forced"):
+        u["forced"] = True
+
+
+_HM = re.compile(r"\[rl-heatmap(|-move|-moved|-age|-aged)\] round=(\d+) (.*)$")
+
+
+def _triples(s: str) -> list[list[int]]:
+    return [[int(v) for v in t.split(",")] for t in s.split(";") if t]
+
+
+def _activity(s: str) -> dict:
+    """``activity=x,y,w;... last=id,x,y;...`` of a heat-map dump line."""
+    m = re.search(r"activity=(\S*) last=(\S*)", s)
+    return {"activity": _triples(m.group(1)), "last": _triples(m.group(2))}
+
+
+def parse_heatmap_line(line: str):
+    """``(kind, record)`` of a friendly heat-map dump line (megamek
+    ``rl.debug.paths``), or None. Kinds: ``state`` (``[rl-heatmap]``, at her
+    decision: anchor, ratings, map), ``move`` (her move: path length, last
+    step hex, the weight and its inputs, map before), ``moved`` (map after),
+    ``age`` (end phase, before: units' hexes and trackable flags), ``aged``
+    (after). Maps are in Java's iteration order."""
+    m = _HM.search(line)
+    if not m:
+        return None
+    kind = {"": "state", "-move": "move", "-moved": "moved", "-age": "age", "-aged": "aged"}[m.group(1)]
+    rnd, rest = int(m.group(2)), m.group(3)
+    rec = {"round": rnd, **_activity(rest)}
+    if kind == "state":
+        a = re.search(r"anchor=(\S+) ratings=(\S*)", rest)
+        rec["anchor"] = None if a.group(1) == "-" else [int(v) for v in a.group(1).split(",")]
+        rec["ratings"] = _triples(a.group(2))
+    elif kind == "move":
+        f = dict(kv.split("=", 1) for kv in rest.split(" before:")[0].split())
+        rec.update(len=int(f["len"]), last_step=None if f["last"] == "-" else
+                   [int(v) for v in f["last"].split(",")],
+                   **{k: int(f[k]) for k in ("weight", "bv", "initbv", "walk", "anyjmp", "armor",
+                                             "internal") if k in f})
+    elif kind == "age":
+        u = re.search(r"tracked=(\d+) units=(\S*)", rest)
+        rec["tracked"] = int(u.group(1))
+        rec["units"] = _triples(u.group(2))
+    return kind, rec
 
 
 def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.DEFAULT_BOARD):
@@ -156,7 +268,8 @@ def attach_states(trace, decisions: list[dict]) -> tuple[list[dict], int]:
                      "rl_was": [rl_u["x"], rl_u["y"]],
                      "java": {f: d[f] for f in ("wmp", "rmp", "jmp", "anyjmp", "behavior",
                                                 "max_range", "fall_tol", "best")},
-                     "opp": opp_d, "rl": rl_d, "paths_in": d["paths_in"], "ranked": d["ranked"]})
+                     "opp": opp_d, "rl": rl_d, "paths_in": d["paths_in"], "ranked": d["ranked"],
+                     **{k: d[k] for k in HEATMAP_KEYS if k in d}})
     return rows, missed
 
 
@@ -185,6 +298,9 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
 # The checked-in fixture: compact records
 # ---------------------------------------------------------------------------
 
+# the friendly heat-map dump per decision (parse_heatmap_line; herd: the
+# herding term per ranked path, ranked order)
+HEATMAP_KEYS = ("herd", "hm", "hm_move", "hm_moved", "hm_age", "hm_aged", "morale", "hm_bv")
 MOVE_TYPES = ("MOVE_NONE", "MOVE_WALK", "MOVE_RUN", "MOVE_JUMP")
 TOP_RANKED = 20
 
@@ -238,7 +354,7 @@ def sim_path_key(move: dict, unit, unit_obs: dict) -> int:
 
 
 def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | None,
-            board_games: dict[str, int] | None = None) -> list[dict]:
+            board_games: dict[str, int] | None = None, slim: bool = False) -> list[dict]:
     """Fixture records: per decision the units, Java's path list as packed
     integers (``pack_path``; sorted and delta-coded: the list's order is kept
     only in the collected file), which of them she ranked (``valid``: indices
@@ -246,7 +362,10 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
     (``other``: the ranker fell back to another list), the first
     ``TOP_RANKED`` ranked paths with rank and expected damage, and ``stale``:
     a path of the list does not replay from her state (the list is from an
-    earlier state: Java's path enumerator had not caught up). Read back with
+    earlier state: Java's path enumerator had not caught up), and the
+    friendly heat-map / morale dump (``HEATMAP_KEYS``; ``herd`` for the first
+    ``TOP_RANKED`` ranked paths). *slim*: without the path list (``paths``,
+    ``valid``, ``other``) — the herding fixture. Read back with
     ``load_fixture``."""
     from megamek_gym.config import MegaMekConfig
     from megamek_gym.sim.env import MegaMekSimEnv
@@ -287,9 +406,15 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
                 u["crit_state"] = {k: v for k, v in u["crit_state"].items() if k != "crit_slots"}
             rec[side] = u
         rec["board"] = b
-        rec["java"] = dict(r["java"], best=pack_path(r["java"]["best"]))
+        rec["java"] = dict(r["java"], best=pack_path(r["java"]["best"]), best_record=r["java"]["best"])
         rec.update(stale=stale, paths=packed, valid=valid, other=other,
                    top=[[pack_path(p), p[10], p[11]] for p in r["ranked"][:TOP_RANKED]])
+        for k in HEATMAP_KEYS:
+            if k in r:
+                rec[k] = r[k][:TOP_RANKED] if k == "herd" else r[k]
+        if slim:
+            for k in ("paths", "valid", "other"):
+                del rec[k]
         out.append(rec)
     return out
 
@@ -316,8 +441,9 @@ def load_fixture(path: Path) -> tuple[dict, list[dict]]:
     decoded."""
     data = json.loads(gzip.decompress(Path(path).read_bytes()))
     for d in data["decisions"]:
-        d["paths"] = _undelta(d["paths"])
-        d["valid"] = _undelta(d["valid"])
+        if "paths" in d:
+            d["paths"] = _undelta(d["paths"])
+            d["valid"] = _undelta(d["valid"])
     return data["meta"], data["decisions"]
 
 
@@ -340,6 +466,8 @@ def main(argv=None) -> int:
                          "collected with (when it was committed after the collection)")
     ap.add_argument("--board-games", action="append", default=[], metavar="BOARD=N",
                     help="with --compact: seeds kept for boards whose name contains BOARD")
+    ap.add_argument("--slim", action="store_true",
+                    help="with --compact: leave out the path lists (the herding fixture)")
     ap.add_argument("--units", nargs="+", default=["Jenner JR7-D"])
     ap.add_argument("--games", type=int, default=10)
     ap.add_argument("--seed0", type=int, default=0)
@@ -356,7 +484,7 @@ def main(argv=None) -> int:
             rows += raw["decisions"]
             meta = raw["meta"]
         caps = {k: int(v) for k, v in (a.split("=") for a in args.board_games)}
-        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps)
+        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps, slim=args.slim)
         recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
         meta = dict(meta, move_types=list(MOVE_TYPES), top_ranked=TOP_RANKED,
                     compact_of=[Path(f).name for f in args.compact])

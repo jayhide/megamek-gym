@@ -8,10 +8,10 @@ and ``validatePaths``), not the RL legal-move list.
 
 Herding: Java herds to her friendly heat map's hot spot
 (``Princess.getFriendlyHotSpot``; none early in a game, then mostly her own
-hex), else to her allies' centre (none in 1v1). The sim has no heat map: the
-game passes ``friends_coords=None`` in 1v1, so the term is 0 (``score_move``'s
-default, the unit's own hex, is for callers without a game). Not ported:
-docs/sim-status.md "Princess AI Fidelity".
+hex), else to her allies' centre (none in 1v1). The game passes that anchor
+as ``friends_coords`` (``Game.princess_anchor``: ``princess_heatmap``, the
+map weighted by ``princess_morale`` / ``battle_value``); ``score_move``'s
+default, the unit's own hex, is for callers without a game.
 
 Components that are always 0 in 1v1 with default settings:
 crowding (disabled), self-preservation (no forced withdrawal),
@@ -100,7 +100,8 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
     """Sum weapon damage for all weapons in range. No LOS check.
 
     Matches Java's FireControl.getMaxDamageAtRange() which is purely
-    range-based (no firing arc, no LOS). Cluster weapons use rackSize
+    range-based (no firing arc, no LOS) and adds ``getDamage()`` only when
+    positive: a variable-damage weapon (``DAMAGE_VARIABLE``) adds nothing. Cluster weapons use rackSize
     (missile count), not full effective damage. TACOPS_RANGE (extreme
     range) is disabled by default and not set by RLGameRunner, so only
     long_range is checked.
@@ -125,17 +126,11 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
         if dist > long_range:
             continue
 
-        # Variable-damage weapons: use range-appropriate damage
-        damage_short = w.get("damage_short", 0)
-        if damage_short > 0:
-            short_r = w.get("short_range", 0)
-            med_r = w.get("medium_range", 0)
-            if dist <= short_r:
-                damage = damage_short
-            elif dist <= med_r:
-                damage = w.get("damage_medium", 0)
-            else:
-                damage = w.get("damage_long", 0)
+        # Variable-damage weapons (the Snub-Nose PPC) count nothing: Java adds
+        # WeaponType.getDamage() only when it is > 0, and theirs is
+        # DAMAGE_VARIABLE (-3) (FireControl.java:2810-2822)
+        if w.get("damage_short", 0) > 0:
+            continue
 
         # Cluster weapons: Java uses rackSize, not full effective damage
         # Our obs dict "damage" is rackSize * perMissileDmg (e.g. SRM-2 = 4)
@@ -281,9 +276,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
       for enemy damage, discount=0.25. No own physical damage; the enemy's
       flank kick (``canFlankAndKick``) against its potential end positions.
 
-    friends_coords: Position for herding calculation. Defaults to unit's own
-        position (unit_obs x/y). Pass None to skip herding (Java round 1 behavior
-        where friendsCoords is uninitialized).
+    friends_coords: The herding anchor (Java ``PathRanker.rankPaths``' ally
+        centre: the friendly heat map's hot spot, ``Game.princess_anchor``).
+        Defaults to the unit's own position (unit_obs x/y), for callers without
+        a game; None: no anchor, herding 0.
     enemy_reachable_hexes: Pre-computed set of (x, y) hexes the enemy can reach.
         Used for closest-range calculation in unmoved path. Falls back to linear
         approximation (max(1, dist - run_mp)) if not provided.
@@ -395,11 +391,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         dist_to_enemy = 2  # Java: minimum 2 for non-infantry at same hex
     aggression_mod = dist_to_enemy * _HYPER_AGGRESSION
 
-    # --- herdingMod = distToFriends * herdMentality ---
-    # In 1v1, friendsCoords = unit's own current position (self-herding).
-    # Java's friendsCoords is null in round 1 → herdingMod=0.
+    # --- herdingMod = distToFriends * herdMentality (calculateHerdingMod) ---
+    # The anchor: her friendly heat map's hot spot; null (no term) until her
+    # first move is in the map and whenever its entries have decayed to 0.
     if friends_coords is ...:
-        # Default: use unit's own position (Java round 2+ behavior)
+        # Default (callers without a game): the unit's own position
         fx = unit_obs.get("x", -1)
         fy = unit_obs.get("y", -1)
     elif friends_coords is None:
