@@ -1,6 +1,6 @@
 # Faster pathfinding under a game-log hash gate
 
-Date: 2026-11-26 · Status: concluded (first reading)
+Date: 2026-11-26 · Status: concluded (first reading; review fixes in the addendum)
 Git: megamek-gym branch `fast-pathfinding` off master `56321d0` (sim = master's sim commit
 `632bfc5`): gate `f052c90`, pure Python `0ed785e`, compiled `3606338`; no Java change.
 
@@ -134,7 +134,7 @@ smaller (Locust BF2 by Amdahl: ~1.7× instead of 1.9×).
 | Option | Runtime dependency | Build | Per-process warm-up | Fallback | Maintenance |
 |---|---|---|---|---|---|
 | tight Python (merged into the branch) | none | none | none | — | none beyond today |
-| C extension | none | a C compiler + Python headers once per image / venv: `python tools/build_pathfind.py` (workstation: in place, 75 KB `.so` at the repo root; box: `--build-lib` into site-packages, since `/app` is mounted read-only — an image built from an older `_pathfind.c` than the mounted code is then detected by the hash and falls back; the slim image needs `gcc` + `libc6-dev`, e.g. in a build stage) | none (a shared library import) | automatic: no module, a module built from another `_pathfind.c` (SHA-256 compiled in, checked at import, warning) or `MEGAMEK_PURE_PYTHON_PATHFIND=1` → the Python body, same games | the search exists twice; any change to it goes into both (`tests/test_pathfind_ext.py` compares them on 400 random searches per run; the gate pins games) |
+| C extension | none | a C compiler + Python headers once per image / venv: `python tools/build_pathfind.py` (workstation: in place, 75 KB `.so` at the repo root; box: see the addendum, *Adoption on the box*: `/app` is mounted read-only and a build is valid only for the exact `_pathfind.c` / `movement.py` / `board.py` it was compiled from; the slim image needs `gcc` + `libc6-dev`) | none (a shared library import) | automatic: no module, a module built from other sources (fingerprint compiled in, checked at import; *first reading: `_pathfind.c` only, widened after the review*), an input the C form does not reproduce, or `MEGAMEK_PURE_PYTHON_PATHFIND=1` → the Python body, same games; a warning once per process tree when a build was expected | the search exists twice; any change to it goes into both (`tests/test_pathfind_ext.py` compares them on random searches per run, now built by the test session; the gate pins games in both forms) |
 | Cython (typed) | none at runtime | Cython (dev dependency) + compiler | none | the `.py` itself | one source if kept in pure mode, but pure mode reaches only ~1.1–1.2× on the step; typed code to approach C means a second source again |
 | numba | numba + llvmlite | none | JIT seconds per worker process | the Python body | array rewrite + Python reconstruction, two sources |
 
@@ -156,10 +156,157 @@ copy of the search to keep in step with the Python one.
 
 ## Next steps
 
-- User decision: adopt the compiled pathfinder (Dockerfile build stage + `tools/build_pathfind.py
-  --build-lib`), or merge only the pure-Python part (it is on the same branch and identical).
+- ~~User decision: adopt the compiled pathfinder, or merge only the pure-Python part.~~
+  **User decision 2026-11-26: adopt the compiled pathfinder.** It merges once the review fixes
+  (addendum) pass review, and deploys with the user's own Dockerfile change (snippet in the
+  addendum, *Adoption on the box*) after the scoreboard retrain drains.
 - Compiled jump enumeration and move-dict output (`_enumerate_jump_moves`, `_longest_paths`,
   `_build_moves_deque` into `_pathfind.c`): the Jenner's remaining 3–4 ms; expected Jenner step
   1.4 → ~1.6×; same gate.
 - After deployment: a paired box timing (one Locust lane, compiled vs `MEGAMEK_PURE_PYTHON_PATHFIND=1`)
   to replace the 3.12 estimate above.
+
+## What the branch also does (not said in the first reading)
+
+- `enumerate_moves` skips the building-collapse filter (`_will_building_collapse` per move) on a
+  board without any building (`any(map(any, board._bldg_cf))` false): every CF is 0 there, so
+  the filter keeps every move; output-neutral, gate-checked.
+- `_build_moves_deque` skips `_emit_walk_run` for a pass whose walk, run and sprint dicts are all
+  empty (it would emit nothing).
+- The compiled form holds paths of at most `MAX_PATH = 60` hexes (backward masks in 64 bits);
+  a longer one (never seen in play; a 90-MP test search makes 77-hex paths) makes it decline and
+  the Python body runs the whole search again.
+- The compiled form reads the board tables only as exact lists / tuples of exact ints and takes
+  exact-int arguments (MP, tonnage, piloting): `unit.template.tonnage + 10` is an int for every
+  template. Anything else runs the Python body (addendum, fix 2) — before the review a float
+  tonnage raised `TypeError` there instead.
+- Fallback behaviour: no module, a stale module, an input or table it does not take, a too-long
+  path, `MEGAMEK_PURE_PYTHON_PATHFIND=1` → the Python body, same games.
+- `.gitignore` gains `build/` (setuptools' temp objects of the in-place build) and
+  `/_megamek_pathfind*.so` (the in-place module at the repo root).
+
+## Addendum (2026-11-26): independent review and fixes
+
+An independent review of `43b3490` found no exactness or leak defect but six problems; each is
+fixed on the branch (commits below). Numbers measured on the workstation unless marked.
+
+1. **Silent drift (medium-high, reproduced).** `SOURCE_HASH` covered only `_pathfind.c`, but the
+   C code mirrors Python (`_step_target`, the search body, `Board.on_bridge_deck` as
+   `bridge_cf > 0`, `_candidate_is_worse`, `_is_better_output`, `_java_node_order` /
+   `_java_hash_coords_facing`, the depth ≥ 3 cap of `water_psr_modifier`). The reviewer changed
+   a rule in `_step_target` with a built module in place: gate IDENTICAL with C (the change
+   silently ignored), 8 games different in pure Python; and an in-place build in the main
+   checkout (on `sys.path` through the editable install) was loaded by every worktree with the
+   same `_pathfind.c`. **Fix:** `megamek_gym/sim/pathfind_source.py` fingerprints the bytes of
+   `_pathfind.c`, `movement.py` and `board.py` whole (a function list would itself be a second
+   thing to keep in step); `tools/build_pathfind.py` compiles that fingerprint and the build
+   tree's path (`BUILD_ROOT`, for messages) into the module, `movement._load_pathfind` uses it
+   only on a match. The tie to a tree is by content: a build is run only beside byte-identical
+   sources, i.e. the same program. At run time `_compiled_search` also defers to the Python body
+   when one of the mirrored functions (or `Board.on_bridge_deck`, class or instance) has been
+   replaced, so a monkeypatch is never ignored. **Pinned by**
+   `test_a_rule_changed_in_the_python_mirror_is_not_ignored` (the reviewer's scenario: the
+   package copied, `_step_target`'s elevation rule changed, a build of the unchanged sources on
+   `PYTHONPATH`: the drifted copy runs Python, warns, and its searches differ; an unchanged copy
+   runs the build) — with the old C-only fingerprint the test fails (`'compiled' == 'python'`);
+   `test_the_fingerprint_covers_the_mirrored_python`, `test_replaced_mirrored_functions_run_the_python_body`.
+2. **Unchecked inputs in C (medium, reproduced).** An off-board start read / wrote out of bounds
+   (core dump, ASAN heap-buffer-overflow); facing −1, y = −1, float tonnage behaved differently
+   from Python; `neighbor()` returned −1 without an exception. **Fix:** `_compiled_search` hands
+   the module only what it reproduces (exact ints within ±2²⁰, start on the board, facings 0..5,
+   a blocked hex that is None or a tuple of two ints) and runs the Python body for anything else
+   (same result or same exception). The module validates its arguments itself (`ValueError`), reads
+   every table entry with bounds and type checks and *declines* (returns None, no exception) on an
+   entry it does not reproduce (not an exact list / tuple / int, a neighbour off the grid, a cost
+   above 2²⁰) or a queue counter that would overflow its key field; then the Python body runs.
+   `neighbor()` no longer has an error path without an exception. **Pinned by**
+   `test_inputs_the_compiled_form_does_not_take_run_the_python_body` (18 cases incl. the
+   reviewer's), `test_numpy_ints_run_the_python_body`,
+   `test_board_tables_the_compiled_form_does_not_reproduce` (6 cases, incl. the reviewer's float
+   depth, which now returns Python's result instead of `TypeError`),
+   `test_direct_calls_with_bad_arguments_raise`. The reviewer's `leak_edge.py edge` cases now
+   agree C / Python on every line; under an ASAN + UBSAN build (`CFLAGS=-fsanitize=address,undefined`,
+   `MEGAMEK_TEST_PATHFIND_DIR`) `tests/test_pathfind_ext.py` + `tests/test_game_hash.py` pass
+   (55) and `stress.py` (3,000 searches, C vs Python vs `632bfc5`) reports 0 differ, no sanitizer
+   report.
+3. **Tests that skip.** The session now builds the extension into a temp dir keyed by the
+   fingerprint and the ABI (`conftest.build_pathfind_cached`, locked across xdist workers, never in
+   the source tree or site-packages); the tests skip only without a C compiler or Python headers,
+   with that reason. C-side sensitivity: `test_gate_notices_a_compiled_tie_break` builds two
+   perturbed copies of `_pathfind.c` (Java sift order, output tie) and sees the gate game change;
+   the gate replay tests run in both forms. `run.json` (`pathfind`, training) and eval records
+   (`pathfind`) say which form ran and why (`run_records.pathfind_info`); a fallback warns when a
+   build was expected (a `_megamek_pathfind*` file on `sys.path` that cannot be imported — another
+   Python's ABI tag —, a stale build, or `MEGAMEK_EXPECT_COMPILED_PATHFIND=1` with no module),
+   once per process tree: `MEGAMEK_PATHFIND_WARNED` is set in the environment after the warning,
+   so forked env workers (module already loaded) and spawned ones / subprocesses (inherit the
+   variable) stay quiet. Pinned by `test_a_build_for_another_python_warns_once`,
+   `test_no_build_is_silent_unless_expected`, `test_pure_python_switch_and_warning_once_per_process_tree`,
+   `test_run_records.py::test_pathfind_info_names_the_form`.
+4. **Test portability.** `tests/test_game_hash.py` / `tests/test_pathfind_ext.py` take the
+   board files from the `megamek_dir` fixture, which now resolves a relative `--megamek-dir`
+   against the working directory, the checkout root and the main checkout's root (git common
+   dir), so a worktree elsewhere finds `../megamek`; `megamek_boards_dir` skips the whole test with
+   the path it looked in instead of dropping boards.
+5. **Gate coverage.** `game_hash.LONG_CELLS`: 8 cells (Locust BF2 / Downtown, Jenner Desert and
+   BF2 jump-as-action, Preta Grasslands, Trebuchet Woodland, Hunchback and UrbanMech Downtown)
+   under a scripted engage-and-survive driver (`choose_engage`: a range band to the nearest
+   enemy, facing it, one random action in eight): 64 games, 1,300 steps, median 18.5 steps
+   (random cells: 6–22), 8 games to the 40-round limit; over 3 seeds per cell the reviewer's
+   differential (`diff_games.py`, adapted) saw 76 RL decisions below template walk MP, 15 prone,
+   7 with destroyed legs. Reference `tests/data/game_hashes_long.json` recorded on a clean
+   `git archive 632bfc5` tree with this branch's `game_hash.py` copied in (`tests/data/game_hashes.json`
+   is untouched). Fuzz pinned to the bridge (BattleForce 2 (2, 6)) and the depth-2 hex (Downtown),
+   weights around the bridge CF: `test_searches_at_the_bridge_and_deep_water`. Low-priority paths:
+   depth-3+ water (no board has it) by a synthetic board, a bridge over depth 4 included
+   (`test_water_of_depth_three_and_more`); `MAX_PATH` by the 77-hex search; `start_facings` and
+   `free_turns` (no game caller) stay and are covered by the random-search fuzz (15 % / 10 % of
+   its 400 searches) — not removed, as removal changes the function's interface for no output
+   gain.
+6. This section and the one above.
+
+**Acceptance (measured):** gate `check tests/data/game_hashes.json` IDENTICAL on 296 / 296 with
+the compiled form and with `MEGAMEK_PURE_PYTHON_PATHFIND=1`; `game_hashes_long.json` IDENTICAL on
+64 / 64 in both forms; reviewer's `stress.py` 3,000 searches 0 differ (ASAN build);
+`diff_games.py` (3 seeds × 37 cells, 1,629 RL enumerations + sprint-flip + no-enemy variants,
+1,659 candidate-path calls) and its long-cell variant (24 games) no difference from `632bfc5`;
+`leak_edge.py leak 40000`: RSS 45.6 → 46.1 MB in the first 4,000 calls, flat after, and flat on
+10,000 declined calls; unit suite 1,719 passed with the extension built (in place and by the session), 1,679 passed +
+40 skipped ("no C compiler") with no compiler on `PATH` and no in-place build; validation suite
+(`-m validation --port 12000`, compiled form) 180 passed. No existing test was loosened.
+
+**Speed:** the checks cost a little. Locust BF2, `game_hash.py time --cells locust_bf2 --games 30`,
+one process at a time, arms interleaved: compiled form after the fixes vs before (`43b3490`),
+4 repetitions: 12.30–12.88 vs 12.09–12.65 ms per step, paired ratio 1.02× slower [1.017–1.053],
+search 1.41–1.54 vs 1.35–1.45 ms; base (`632bfc5`) vs the fixed compiled form, 3 repetitions:
+23.6–24.0 vs 12.4–13.3 ms per step, **1.90×** [1.78–1.94] (first reading: 1.90× [1.75–1.95];
+absolute times lower than §3's because these ran one cell at a time).
+
+### Adoption on the box (proposed; the user writes Docker changes)
+
+The box mounts the repo read-only at `/app`, so the image's own copy of the sources is shadowed
+and a module built into the image is valid only while the mounted `_pathfind.c`, `movement.py`
+and `board.py` are byte-identical to the image's: every deploy touching one of them would make it
+stale (the Python body runs, warning, `run.json` `pathfind.form = "python"`). Building at
+container start against the mounted tree avoids that:
+
+```dockerfile
+# Dockerfile: a compiler for tools/build_pathfind.py (python:3.12-slim has the headers;
+# setuptools comes from poetry.lock)
+RUN apt-get update && apt-get install -y --no-install-recommends git gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
+```
+
+```yaml
+# compose.yaml, service queue
+    environment:
+      PYTHONPATH: /tmp/pathfind                # the module, outside the read-only /app
+      MEGAMEK_EXPECT_COMPILED_PATHFIND: "1"    # warn (and record) if it is missing
+    command: sh -c "python tools/build_pathfind.py --build-lib /tmp/pathfind
+             && exec python train_queue.py --inbox runs/queue_inbox --parallel ${LANES:-2}"
+```
+
+The build takes a few seconds and writes only to `/tmp` (objects in a temporary directory).
+A deploy that changes one of the three files while the daemon runs leaves the running build
+stale for lanes started afterwards (Python body, warned once per lane, recorded) until the
+container restarts — restart the service after such a deploy.
