@@ -342,9 +342,12 @@ branch:
 6. **`megamek_dir` consistency.** `_all_traces`, `test_val_board.py`, `test_sim_env.py` and
    `test_smoke.py` read the raw option. The resolution moved to `megamek_gym/pytest_plugin.py`
    (`megamek_dir_for(config)`: once per session, cached on the config; the fixture and those four
-   use it), and `pytest_report_header` names the tree when it resolved against the pytest root or
-   the main checkout instead of the working directory (or was not found). **Pinned by**
-   `tests/test_pytest_plugin.py`.
+   use it), and `pytest_report_header` names the tree when it resolved against the checkout the
+   package is imported from or the main checkout instead of the working directory (or was not
+   found). The checkout is the package's tree, not pytest's rootdir: `pytest -m validation
+   --megamek-dir ../megamek` makes the rootdir the common parent of the repo and `../megamek`
+   (pytest counts existing option values among its path args), seen in the post-merge validation
+   run; fixed on master after the merge. **Pinned by** `tests/test_pytest_plugin.py`.
 7. **Python-body sensitivity of the inlined Java sift.** `test_gate_notices_a_python_sift_change`:
    a copy of the package with `movement.py`'s inlined `PriorityQueue.poll` (`xk <= c[0]` →
    `<`) or `offer` (`xk >= e[0]` → `>`) flipped replays the first `locust_bf2` reference game in
@@ -365,6 +368,13 @@ tests/data/game_hashes.json` IDENTICAL 296 / 296 compiled (82 s) and with
 (35 s) and Python (34 s); unit suite 1,734 passed with the extension built in place (1,719 + 15
 new tests); neither reference file changed. Each new mechanism test was checked to fail with its
 fix reverted (fixes 1, 3, 4).
+
+**After the merge (master `93bc1e6`, extension built in place at the repo root with
+`poetry run python tools/build_pathfind.py`; measured with another agent's ~4 threads busy, load
+average 10–13, so no timings are taken from it):** unit suite 1,734 passed (`-n 10`); validation
+suite (`-m validation --port 12000`, compiled form) 180 passed; gate `game_hashes.json` IDENTICAL
+296 / 296 compiled and Python, `game_hashes_long.json` IDENTICAL 64 / 64 compiled and Python;
+neither reference file changed.
 
 ## Adoption on the box (proposed; the user writes Docker changes)
 

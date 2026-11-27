@@ -24,12 +24,14 @@ def _is_xdist_active(config):
         return False
 
 
-def resolve_megamek_dir(value, rootpath=None):
+def resolve_megamek_dir(value, checkout=None):
     """``--megamek-dir`` as ``(absolute path, base)``. A relative value (the
-    default is ``../megamek``) is tried against the working directory, then the
-    pytest root (this checkout), then the main checkout's root (a git worktree
-    elsewhere shares the main checkout's sibling megamek repo); the first that
-    exists wins, and *base* names which ("cwd", "rootdir", "main checkout";
+    default is ``../megamek``) is tried against the working directory, then
+    *checkout* (default: the checkout this module is imported from; not pytest's
+    rootdir, which an existing option value such as ``../megamek`` can move up a
+    level), then the main checkout's root (a git worktree elsewhere shares the
+    main checkout's sibling megamek repo); the first that exists wins, and
+    *base* names which ("cwd", "checkout", "main checkout";
     "absolute" for an absolute value, None when none exists: the value is
     returned unchanged)."""
     import subprocess
@@ -37,8 +39,8 @@ def resolve_megamek_dir(value, rootpath=None):
     p = Path(value)
     if p.is_absolute():
         return str(p), "absolute"
-    here = Path(rootpath) if rootpath is not None else Path(__file__).resolve().parents[1]
-    bases = [("cwd", Path.cwd()), ("rootdir", here)]
+    here = Path(checkout) if checkout is not None else Path(__file__).resolve().parents[1]
+    bases = [("cwd", Path.cwd()), ("checkout", here)]
     try:
         common = subprocess.run(
             ["git", "-C", str(here), "rev-parse", "--path-format=absolute",
@@ -60,7 +62,7 @@ def megamek_dir_for(config):
     the megamek tree use it."""
     cached = getattr(config, "_megamek_gym_megamek_dir", None)
     if cached is None:
-        cached = resolve_megamek_dir(config.getoption("--megamek-dir"), config.rootpath)
+        cached = resolve_megamek_dir(config.getoption("--megamek-dir"))
         config._megamek_gym_megamek_dir = cached
     return cached[0]
 
@@ -73,7 +75,7 @@ def pytest_report_header(config):
     except (ValueError, AttributeError):
         return None
     path, base = config._megamek_gym_megamek_dir
-    if base in ("rootdir", "main checkout"):
+    if base in ("checkout", "main checkout"):
         return (f"megamek-dir: {path} (--megamek-dir "
                 f"{config.getoption('--megamek-dir')!r} resolved against the {base}, "
                 "not the working directory)")

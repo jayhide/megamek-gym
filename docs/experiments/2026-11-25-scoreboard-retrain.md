@@ -43,6 +43,7 @@ What changes in this entry because of that:
 - **Workstation records are dirty**: the workstation checkout has an untracked `uv.lock`, so the
   smoke run's records say `dirty: true` (untracked files count, `run_records.py`). The box checkout
   must have no untracked file for the records to count.
+- Master moved on at `93bc1e6`: fast-pathfinding merged, games identical by the hash gate; not deployed until this queue drains.
 
 **Note at dispatch on `1d3cb02` (2026-11-26, superseded by the note above).**
 
