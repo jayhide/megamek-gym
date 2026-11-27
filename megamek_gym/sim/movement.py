@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import os
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.board import Board, Terrain
@@ -21,6 +22,35 @@ from megamek_gym.sim.board import Board, Terrain
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
+
+# The compiled pathfinder: megamek_gym/sim/_pathfind.c, the same search as
+# _facing_bfs_deque's Python body, built by tools/build_pathfind.py as the
+# top-level module _megamek_pathfind. Optional: it is used only when it was built
+# from the _pathfind.c next to this file (a stale build is ignored, with a
+# warning); without it, or with MEGAMEK_PURE_PYTHON_PATHFIND=1, the Python body
+# runs. Both give the same games (tests/test_pathfind_ext.py).
+def _load_pathfind():
+    if os.environ.get("MEGAMEK_PURE_PYTHON_PATHFIND", "") not in ("", "0"):
+        return None
+    try:
+        import _megamek_pathfind as mod
+    except ImportError:
+        return None
+    import hashlib
+    from pathlib import Path
+    try:
+        src = (Path(__file__).with_name("_pathfind.c")).read_bytes()
+    except OSError:
+        return None
+    if getattr(mod, "SOURCE_HASH", None) != hashlib.sha256(src).hexdigest():
+        import warnings
+        warnings.warn(f"{mod.__file__} was built from another _pathfind.c: not used "
+                      "(rebuild with tools/build_pathfind.py)", RuntimeWarning, stacklevel=2)
+        return None
+    return mod
+
+
+_pathfind = _load_pathfind()
 
 
 # ---------------------------------------------------------------------------
@@ -217,10 +247,12 @@ def enumerate_moves(unit: Unit, board: Board,
     # only the destination is checked.  For walk/run moves, every hex in the
     # path is checked — if ANY intermediate building would collapse under
     # (tonnage + 10), the entire path is rejected.
+    # (Nothing to check on a board without a building: every CF is 0.)
     effective_tonnage = unit.template.tonnage + 10
-    moves = [m for m in moves
-             if not _will_building_collapse(m, board, effective_tonnage,
-                                            start_x=unit.x, start_y=unit.y)]
+    if any(map(any, board._bldg_cf)):
+        moves = [m for m in moves
+                 if not _will_building_collapse(m, board, effective_tonnage,
+                                                start_x=unit.x, start_y=unit.y)]
 
     # Running with a damaged gyro or hip rolls piloting (Entity
     # .checkRunningWithDamage: MOVE_RUN / MOVE_SPRINT, a mek that can fall),
@@ -461,6 +493,13 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     from the get-up: the prone start is at ``-prone_stand_cost``) and never
     reported.
     """
+    if _pathfind is not None:
+        out = _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp,
+                               piloting, free_turns, backward, start_facings, blocked_hex,
+                               has_just_stood, unit_tonnage, java_search, accepted_out,
+                               prone_stand_cost)
+        if out is not None:
+            return out
     turn_cost = 0 if free_turns else 1
 
     # Backward movement prohibits running in Java (BackwardStep.java)
@@ -773,6 +812,41 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     return best_walk, best_run
 
 
+def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
+                     free_turns, backward, start_facings, blocked_hex, has_just_stood,
+                     unit_tonnage, java_search, accepted_out, prone_stand_cost):
+    """``_facing_bfs_deque`` through the compiled module; None when it declines
+    (a path longer than it holds), and the Python body runs instead."""
+    facings = list(start_facings) if start_facings is not None else [start_facing]
+    initial_step = _STEP_NONE
+    if has_just_stood:
+        facings = [start_facing]
+        initial_step = _STEP_FORWARD
+    bx = by = -1
+    blocked_ok = False
+    if blocked_hex is not None:
+        bx, by = blocked_hex
+        if 0 <= bx < board.width and 0 <= by < board.height:
+            # the Python body asks this (with the same arguments) whenever a
+            # step would enter the blocked hex
+            blocked_ok = _building_allows_stacking(board, start_x, start_y, bx, by)
+        else:
+            bx = by = -1
+    mults = [_PSR_PROBS.get(piloting + water_psr_modifier(d), 0.0) for d in (1, 2, 3)]
+    out = _pathfind.facing_bfs_deque(
+        board.neighbor_table, board.mp_cost_table, board.elev_diff_table,
+        board._bridge_cf, board._bldg_cf, board._depth, board.width, board.height,
+        start_x, start_y, facings, initial_step, walk_mp, run_mp, bool(free_turns),
+        bool(backward), bx, by, unit_tonnage, bool(blocked_ok), bool(has_just_stood),
+        bool(java_search), prone_stand_cost, accepted_out is not None, *mults)
+    if out is None:
+        return None
+    best_walk, best_run, accepted = out
+    if accepted_out is not None:
+        accepted_out.update(accepted)
+    return best_walk, best_run
+
+
 def _step_target(board, nb_table, cost_table, elev_diff, bridge_cf, bldg_cf, depth_t,
                  cx, cy, cf, backward, blocked_hex, start_x, start_y, unit_tonnage,
                  piloting, psr_probs):
@@ -1033,8 +1107,10 @@ def _build_moves_deque(unit: Unit,
 
         # Per-pass run/sprint dedup: run only if more hexes than walk,
         # sprint only if more hexes than best of walk/run in SAME pass
-        _emit_walk_run(moves, key, fw, fr, sprint_data=fs, backward=False)
-        _emit_walk_run(moves, key, bw, br, sprint_data=bs, backward=True)
+        if fw or fr or fs:
+            _emit_walk_run(moves, key, fw, fr, sprint_data=fs, backward=False)
+        if bw or br or bs:
+            _emit_walk_run(moves, key, bw, br, sprint_data=bs, backward=True)
 
     return moves
 

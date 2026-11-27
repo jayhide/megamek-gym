@@ -11,6 +11,8 @@ venv/
 
 # Build
 dist/
+build/
+/_megamek_pathfind*.so
 
 # Testing
 .pytest_cache/

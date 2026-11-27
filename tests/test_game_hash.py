@@ -4,8 +4,9 @@ The reference digests (tests/data/game_hashes.json) were recorded on the
 unmodified sim at master 632bfc5, before any pathfinder optimisation. A subset
 replays here; the full gate is ``game_hash.py check tests/data/game_hashes.json
 --jobs 12`` (~1 min). The gate must notice a changed tie-break: a different
-queue order of equal-cost candidates, a tie in the walk / run output going the
-other way.
+read-back order of Princess's paths, a tie in the walk / run output going the
+other way. (On 632bfc5 it also noticed Java's PriorityQueue sifting equal
+candidates the other way: 16 of 16 games differ; that sift is now inlined.)
 """
 
 from __future__ import annotations
@@ -62,31 +63,25 @@ def test_replay_is_deterministic_and_hooks_are_removed(reference):
     assert gm.enumerate_moves is before
 
 
-def _push_equal_entries_up(q, x):
-    """``_java_pq_push`` with equal keys sifted above their parent."""
-    xk = x[0] * 1024 + x[1]
-    item = (xk, x)
-    k = len(q)
-    q.append(item)
-    while k > 0:
-        parent = (k - 1) >> 1
-        e = q[parent]
-        if xk > e[0]:
-            break
-        q[k] = e
-        k = parent
-    q[k] = item
+def test_gate_notices_a_java_order_tie_break(reference, monkeypatch):
+    """Princess's search: the Java HashMap order in which the accepted paths are
+    read back (two nodes in one bucket the other way round)."""
+    import megamek_gym.sim.princess_paths as pp
+    monkeypatch.setattr(mv, "_pathfind", None)      # the Python body: its tie-breaks
+    real = mv._java_node_order
 
-
-def test_gate_notices_a_java_queue_tie_break(reference, monkeypatch):
-    """Princess's search (Java's PriorityQueue order on equal candidates)."""
-    monkeypatch.setattr(mv, "_java_pq_push", _push_equal_entries_up)
+    def swapped(nodes):
+        order = real(nodes)
+        return order[1::2] + order[0::2] if len(order) > 1 else order
+    monkeypatch.setattr(mv, "_java_node_order", swapped)
+    monkeypatch.setattr(pp, "_java_node_order", swapped)
     got = _replay("locust_bf2", reference, 1)
     assert got[0]["hash"] != reference["cells"]["locust_bf2"][0]["hash"]
 
 
 def test_gate_notices_an_output_tie_break(reference, monkeypatch):
     """The RL list (equal hexes and success probability: the later path wins)."""
+    monkeypatch.setattr(mv, "_pathfind", None)
     monkeypatch.setattr(mv, "_is_better_output",
                         lambda hm, psr, ehm, epsr: hm > ehm if hm != ehm else psr >= epsr)
     got = _replay("locust_bf2", reference, 1)
