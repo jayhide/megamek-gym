@@ -417,7 +417,8 @@ if __name__ == "__main__":
         # changed them on some pairings, 2026-11-25), per board
         from megamek_gym.sim.env import MegaMekSimEnv
         run_records.update_record(f"runs/{run_name}",
-                                  deploy_zones=MegaMekSimEnv.zone_summary_for_config(cfg))
+                                  deploy_zones=MegaMekSimEnv.zone_summary_for_config(cfg),
+                                  pathfind=run_records.pathfind_info())
 
     # Resolve classpath once in the main process before spawning workers.
     # Workers read from the cached file, avoiding concurrent Gradle races.

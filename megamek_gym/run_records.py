@@ -66,6 +66,18 @@ def git_info(repo_dir):
         return None
 
 
+def pathfind_info():
+    """Which form of the sim's movement search this process runs (the compiled
+    pathfinder or the Python body, and why): ``movement.pathfind_status()``.
+    Env workers fork from (or re-import with the environment of) this process,
+    so it is the form they run as well."""
+    try:
+        from megamek_gym.sim import movement
+        return movement.pathfind_status()
+    except Exception as exc:  # noqa: BLE001 -- record keeping never aborts a run
+        return {"form": "unknown", "reason": repr(exc)}
+
+
 def collect_git(megamek_dir=None):
     """Capture git state of this repo and the sibling megamek repo."""
     return {

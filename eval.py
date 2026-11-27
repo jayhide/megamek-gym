@@ -261,6 +261,8 @@ if __name__ == "__main__":
                     "label": args.label,
                 },
                 "git": run_records.collect_git(args.megamek_dir),
+                # the compiled pathfinder or the Python body (same games)
+                "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),
                 # flag, strip sizes, cut hexes and hash of the deployment zones
                 # (old-zone and new-zone numbers must not be mixed)
                 "deploy_zones": (env.deploy_zone_summary()

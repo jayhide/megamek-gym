@@ -15,6 +15,7 @@ from __future__ import annotations
 import heapq
 import math
 import os
+import sys
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.board import Board, Terrain
@@ -26,31 +27,94 @@ if TYPE_CHECKING:
 # The compiled pathfinder: megamek_gym/sim/_pathfind.c, the same search as
 # _facing_bfs_deque's Python body, built by tools/build_pathfind.py as the
 # top-level module _megamek_pathfind. Optional: it is used only when it was built
-# from the _pathfind.c next to this file (a stale build is ignored, with a
-# warning); without it, or with MEGAMEK_PURE_PYTHON_PATHFIND=1, the Python body
-# runs. Both give the same games (tests/test_pathfind_ext.py).
+# from the sources beside this file (pathfind_source.source_fingerprint: the C
+# file, this file and board.py, whole); a build from other sources is ignored
+# with a warning. Without it, or with MEGAMEK_PURE_PYTHON_PATHFIND=1, the Python
+# body runs. Both give the same games (tests/test_pathfind_ext.py).
+#
+# PATHFIND_STATUS says which form this process runs and why (run.json and eval
+# records carry it). A fallback warns when the compiled form was expected: a
+# _megamek_pathfind file exists on sys.path but could not be used (another
+# Python's ABI tag, a failed import, a stale build), or
+# MEGAMEK_EXPECT_COMPILED_PATHFIND=1 is set and no module was found. The warning
+# is given once per process tree: MEGAMEK_PATHFIND_WARNED is set in the
+# environment after it, so env workers (forked: the module is already loaded;
+# spawned: they inherit the variable) and subprocesses do not repeat it.
+PATHFIND_STATUS: dict = {}
+
+
+def _builds_on_path() -> list[str]:
+    import glob
+    found = []
+    for d in sys.path:
+        try:
+            found.extend(sorted(glob.glob(os.path.join(d or ".", "_megamek_pathfind*"))))
+        except OSError:
+            pass
+    return found
+
+
+def _warn_fallback(reason: str) -> None:
+    if os.environ.get("MEGAMEK_PATHFIND_WARNED"):
+        return
+    os.environ["MEGAMEK_PATHFIND_WARNED"] = "1"
+    import warnings
+    warnings.warn(f"compiled pathfinder not used, running the Python body: {reason}",
+                  RuntimeWarning, stacklevel=3)
+
+
 def _load_pathfind():
+    """The compiled module or None; fills PATHFIND_STATUS."""
+    PATHFIND_STATUS.clear()
     if os.environ.get("MEGAMEK_PURE_PYTHON_PATHFIND", "") not in ("", "0"):
+        PATHFIND_STATUS.update(form="python", reason="MEGAMEK_PURE_PYTHON_PATHFIND set")
         return None
+    expect = os.environ.get("MEGAMEK_EXPECT_COMPILED_PATHFIND", "") not in ("", "0")
     try:
         import _megamek_pathfind as mod
-    except ImportError:
+    except ImportError as exc:
+        found = _builds_on_path()
+        if found:
+            reason = f"{found[0]} cannot be imported by this Python ({exc})"
+        else:
+            reason = "not built (tools/build_pathfind.py)"
+        PATHFIND_STATUS.update(form="python", reason=reason)
+        if found or expect:
+            _warn_fallback(reason)
         return None
-    import hashlib
-    from pathlib import Path
+    from megamek_gym.sim.pathfind_source import source_fingerprint
     try:
-        src = (Path(__file__).with_name("_pathfind.c")).read_bytes()
-    except OSError:
+        fp = source_fingerprint()
+    except OSError as exc:
+        reason = f"sources unreadable ({exc})"
+        PATHFIND_STATUS.update(form="python", reason=reason, module=mod.__file__)
+        _warn_fallback(reason)
         return None
-    if getattr(mod, "SOURCE_HASH", None) != hashlib.sha256(src).hexdigest():
-        import warnings
-        warnings.warn(f"{mod.__file__} was built from another _pathfind.c: not used "
-                      "(rebuild with tools/build_pathfind.py)", RuntimeWarning, stacklevel=2)
+    if getattr(mod, "SOURCE_HASH", None) != fp:
+        reason = (f"{mod.__file__} was built from other sources than this tree's "
+                  f"_pathfind.c / movement.py / board.py (built in "
+                  f"{getattr(mod, 'BUILD_ROOT', '?') or '?'}; rebuild with "
+                  "tools/build_pathfind.py)")
+        PATHFIND_STATUS.update(form="python", reason=reason, module=mod.__file__)
+        _warn_fallback(reason)
         return None
+    PATHFIND_STATUS.update(form="compiled", reason="built from these sources",
+                           module=mod.__file__, build_root=getattr(mod, "BUILD_ROOT", ""),
+                           fingerprint=fp[:16])
     return mod
 
 
 _pathfind = _load_pathfind()
+
+
+def pathfind_status() -> dict:
+    """Which form of the search runs: ``{"form": "compiled" | "python",
+    "reason": ..., "module": ...}`` (for run records). ``form`` follows a later
+    ``_pathfind = None`` (tests)."""
+    out = dict(PATHFIND_STATUS)
+    if _pathfind is None and out.get("form") == "compiled":
+        out.update(form="python", reason="disabled at run time")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -812,30 +876,71 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     return best_walk, best_run
 
 
+#: Bound of the ints the compiled form takes (MP, tonnage, the get-up cost): its
+#: sort keys pack MP into 64 bits; anything larger runs the Python body.
+_C_INT_LIMIT = 1 << 20
+
+
+def _c_int(v) -> bool:
+    return type(v) is int and -_C_INT_LIMIT <= v <= _C_INT_LIMIT
+
+
 def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
                      free_turns, backward, start_facings, blocked_hex, has_just_stood,
                      unit_tonnage, java_search, accepted_out, prone_stand_cost):
-    """``_facing_bfs_deque`` through the compiled module; None when it declines
-    (a path longer than it holds), and the Python body runs instead."""
-    facings = list(start_facings) if start_facings is not None else [start_facing]
+    """``_facing_bfs_deque`` through the compiled module; None when it declines,
+    and the Python body runs instead.
+
+    It is called only with inputs the compiled form reproduces exactly: exact
+    ints (no float tonnage, no numpy ints: the output tuples would carry other
+    types), the start hex on the board, facings 0..5, a blocked hex that is None
+    or a tuple of two ints, the module's mirrored helpers not replaced at run
+    time (a monkeypatched ``_step_target``, ``_is_better_output``,
+    ``_java_node_order``, ``water_psr_modifier`` or ``Board.on_bridge_deck``
+    must be honoured, which only the Python body does). Anything else, an
+    off-board start included, runs the Python body (same result or same
+    exception as without the module). The module itself declines a board
+    table it does not reproduce (not lists / tuples of exact ints) or a path
+    longer than it holds.
+    """
+    if _mirrors_replaced() or "on_bridge_deck" in getattr(board, "__dict__", ()):
+        return None
+    width, height = board.width, board.height
+    if not (type(width) is int and type(height) is int and width > 0 and height > 0
+            and type(start_x) is int and 0 <= start_x < width
+            and type(start_y) is int and 0 <= start_y < height
+            and _c_int(walk_mp) and _c_int(run_mp) and _c_int(unit_tonnage)
+            and _c_int(prone_stand_cost) and type(piloting) is int):
+        return None
     initial_step = _STEP_NONE
     if has_just_stood:
         facings = [start_facing]
         initial_step = _STEP_FORWARD
+    elif start_facings is not None:
+        facings = list(start_facings)
+    else:
+        facings = [start_facing]
+    for f in facings:
+        if type(f) is not int or not 0 <= f < 6:
+            return None
     bx = by = -1
     blocked_ok = False
     if blocked_hex is not None:
+        if not (type(blocked_hex) is tuple and len(blocked_hex) == 2
+                and type(blocked_hex[0]) is int and type(blocked_hex[1]) is int):
+            return None
         bx, by = blocked_hex
-        if 0 <= bx < board.width and 0 <= by < board.height:
+        if 0 <= bx < width and 0 <= by < height:
             # the Python body asks this (with the same arguments) whenever a
             # step would enter the blocked hex
             blocked_ok = _building_allows_stacking(board, start_x, start_y, bx, by)
         else:
-            bx = by = -1
+            bx = by = -1      # never equal to an on-board hex
+    # water_psr_modifier is the same for every depth >= 3 (the C side caps there)
     mults = [_PSR_PROBS.get(piloting + water_psr_modifier(d), 0.0) for d in (1, 2, 3)]
     out = _pathfind.facing_bfs_deque(
         board.neighbor_table, board.mp_cost_table, board.elev_diff_table,
-        board._bridge_cf, board._bldg_cf, board._depth, board.width, board.height,
+        board._bridge_cf, board._bldg_cf, board._depth, width, height,
         start_x, start_y, facings, initial_step, walk_mp, run_mp, bool(free_turns),
         bool(backward), bx, by, unit_tonnage, bool(blocked_ok), bool(has_just_stood),
         bool(java_search), prone_stand_cost, accepted_out is not None, *mults)
@@ -972,6 +1077,24 @@ def _java_node_order(nodes: dict) -> list:
         order.append(((h ^ (h >> 16)) & (cap - 1), i, k))
     order.sort()
     return [k for _, _, k in order]
+
+
+#: The Python functions _pathfind.c mirrors, as defined here: replaced at run
+#: time (a test's monkeypatch), they are honoured only by the Python body.
+_MIRRORED = (("_step_target", _step_target), ("_is_better_output", _is_better_output),
+             ("_candidate_is_worse", _candidate_is_worse),
+             ("_java_node_order", _java_node_order),
+             ("_java_hash_coords_facing", _java_hash_coords_facing),
+             ("water_psr_modifier", water_psr_modifier))
+_BOARD_ON_BRIDGE_DECK = Board.on_bridge_deck
+
+
+def _mirrors_replaced() -> bool:
+    g = globals()
+    for name, fn in _MIRRORED:
+        if g[name] is not fn:
+            return True
+    return Board.on_bridge_deck is not _BOARD_ON_BRIDGE_DECK
 
 
 def _partition_run_sprint(best_run: dict, actual_run_mp: int

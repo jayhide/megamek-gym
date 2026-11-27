@@ -10,10 +10,20 @@
  * movement._facing_bfs_deque puts into accepted_out (or None).
  *
  * movement._facing_bfs_deque calls it when the module (top-level
- * _megamek_pathfind) is importable and was built from this file -- SOURCE_HASH
- * is the SHA-256 of this file's bytes, compiled in by tools/build_pathfind.py --
- * and falls back to the Python body otherwise (or with
+ * _megamek_pathfind) is importable and was built from the sources beside it --
+ * SOURCE_HASH is the fingerprint of this file, movement.py and board.py
+ * (megamek_gym/sim/pathfind_source.py), compiled in by tools/build_pathfind.py
+ * -- and falls back to the Python body otherwise (or with
  * MEGAMEK_PURE_PYTHON_PATHFIND=1).
+ *
+ * Inputs: movement._compiled_search passes only what this file reproduces
+ * exactly (exact ints, the start hex on the board, facings 0..5) and runs the
+ * Python body for anything else. Called directly, out-of-range arguments raise
+ * ValueError. The board tables are read with bounds checks; a table entry this
+ * file cannot reproduce (not an exact list / tuple / int, a neighbour off the
+ * W x H grid, a value out of range) makes it decline: it returns None with no
+ * exception set, and the Python body runs instead (as for a path longer than
+ * MAX_PATH or a queue counter that would overflow its key field).
  * tests/test_pathfind_ext.py compares the two on random searches and
  * tests/data/game_hashes.json pins whole games; change both together.
  *
@@ -73,48 +83,52 @@ static int vec_grow(Vec *v) {
     return 0;
 }
 
-/* nested-list access: lst[a][b] / lst[a][b][c] as long */
-static int get2(PyObject *lst, int a, int b, long *out) {
-    PyObject *col = PyList_GetItem(lst, a);
-    if (!col) return -1;
-    PyObject *v = PyList_GetItem(col, b);
-    if (!v) return -1;
-    long r = PyLong_AsLong(v);
+/* Board-table access. 0 = ok, -2 = decline (an entry this file does not
+ * reproduce: no exception set, the Python body runs), -1 = error (exception set).
+ * Containers must be exact lists or tuples, values exact ints. */
+#define DECLINE (-2)
+#define VAL_LIMIT (1L << 20)
+
+static PyObject *seq_item(PyObject *o, Py_ssize_t i) {     /* borrowed, or NULL */
+    if (PyList_CheckExact(o)) return i < PyList_GET_SIZE(o) ? PyList_GET_ITEM(o, i) : NULL;
+    if (PyTuple_CheckExact(o)) return i < PyTuple_GET_SIZE(o) ? PyTuple_GET_ITEM(o, i) : NULL;
+    return NULL;
+}
+
+static int as_long(PyObject *v, long *out) {
+    if (!v || !PyLong_CheckExact(v)) return DECLINE;
+    int overflow = 0;
+    long r = PyLong_AsLongAndOverflow(v, &overflow);
+    if (overflow) return DECLINE;
     if (r == -1 && PyErr_Occurred()) return -1;
     *out = r;
     return 0;
+}
+
+static int get2(PyObject *lst, int a, int b, long *out) {
+    PyObject *col = seq_item(lst, a);
+    return as_long(col ? seq_item(col, b) : NULL, out);
 }
 
 static int get3(PyObject *lst, int a, int b, int c, long *out) {
-    PyObject *col = PyList_GetItem(lst, a);
-    if (!col) return -1;
-    PyObject *row = PyList_GetItem(col, b);
-    if (!row) return -1;
-    PyObject *v;
-    int borrowed = PyList_Check(row);
-    v = borrowed ? PyList_GetItem(row, c) : PySequence_GetItem(row, c);
-    if (!v) return -1;
-    long r = PyLong_AsLong(v);
-    if (!borrowed) Py_DECREF(v);
-    if (r == -1 && PyErr_Occurred()) return -1;
-    *out = r;
-    return 0;
+    PyObject *col = seq_item(lst, a);
+    PyObject *row = col ? seq_item(col, b) : NULL;
+    return as_long(row ? seq_item(row, c) : NULL, out);
 }
 
-static int neighbor(PyObject *nb, int x, int y, int d, int *nx, int *ny) {
-    PyObject *col = PyList_GetItem(nb, x);
-    if (!col) return -1;
-    PyObject *row = PyList_GetItem(col, y);
-    if (!row) return -1;
-    PyObject *t = PyList_Check(row) ? PyList_GetItem(row, d) : NULL;
-    if (!t) return -1;
-    if (!PyTuple_Check(t) || PyTuple_GET_SIZE(t) != 2) {
-        PyErr_SetString(PyExc_TypeError, "neighbor_table entries must be (x, y) tuples");
-        return -1;
-    }
-    long a = PyLong_AsLong(PyTuple_GET_ITEM(t, 0));
-    long b = PyLong_AsLong(PyTuple_GET_ITEM(t, 1));
-    if (PyErr_Occurred()) return -1;
+/* neighbor_table[x][y][d]: (nx, ny), nx < 0 off the board, else on the grid */
+static int neighbor(PyObject *nb, int W, int H, int x, int y, int d, int *nx, int *ny) {
+    PyObject *col = seq_item(nb, x);
+    PyObject *row = col ? seq_item(col, y) : NULL;
+    PyObject *t = row ? seq_item(row, d) : NULL;
+    if (!t || !PyTuple_CheckExact(t) || PyTuple_GET_SIZE(t) != 2) return DECLINE;
+    long a, b;
+    int r = as_long(PyTuple_GET_ITEM(t, 0), &a);
+    if (r < 0) return r;
+    r = as_long(PyTuple_GET_ITEM(t, 1), &b);
+    if (r < 0) return r;
+    if (a < 0) { *nx = -1; *ny = -1; return 0; }     /* off the board: no step */
+    if (a >= W || b < 0 || b >= H) return DECLINE;
     *nx = (int)a; *ny = (int)b;
     return 0;
 }
@@ -128,7 +142,20 @@ typedef struct {
     double mults[4];    /* success probability factor entering water of depth 1, 2, 3+ */
     /* state */
     Step *steps;
+    int declined;       /* a table entry this file does not reproduce */
 } Ctx;
+
+/* step_target: a failed table read leaves the memo entry unknown and returns
+ * NULL, with c->declined set for a decline */
+#define TRY(expr)                                   \
+    do {                                            \
+        int r_ = (expr);                            \
+        if (r_ < 0) {                               \
+            s->state = 0;                           \
+            c->declined = r_ == DECLINE;            \
+            return NULL;                            \
+        }                                           \
+    } while (0)
 
 static Step *step_target(Ctx *c, int x, int y, int f) {
     Step *s = &c->steps[(x * c->H + y) * 6 + f];
@@ -137,32 +164,35 @@ static Step *step_target(Ctx *c, int x, int y, int f) {
     int back = 0, move_dir = f, nx, ny;
     if (c->backward) {
         int rear = (f + 3) % 6, rx, ry;
-        if (neighbor(c->nb, x, y, rear, &rx, &ry) < 0) { s->state = 0; return NULL; }
+        TRY(neighbor(c->nb, c->W, c->H, x, y, rear, &rx, &ry));
         back = rx >= 0;
         move_dir = back ? rear : f;
     }
-    if (neighbor(c->nb, x, y, move_dir, &nx, &ny) < 0) { s->state = 0; return NULL; }
+    TRY(neighbor(c->nb, c->W, c->H, x, y, move_dir, &nx, &ny));
     if (nx < 0) return s;
     if (nx == c->blocked_x && ny == c->blocked_y && !c->blocked_ok) return s;
     long cf;
-    if (get2(c->bridge_cf, nx, ny, &cf) < 0) { s->state = 0; return NULL; }
+    TRY(get2(c->bridge_cf, nx, ny, &cf));
     long bridge = cf;
     if (c->tonnage > 0 && cf > 0 && c->tonnage > cf) return s;
-    if (get2(c->bldg_cf, nx, ny, &cf) < 0) { s->state = 0; return NULL; }
+    TRY(get2(c->bldg_cf, nx, ny, &cf));
     if (c->tonnage > 0 && cf > 0 && c->tonnage > cf) return s;
     if (back) {
         long ed;
-        if (get3(c->elev_diff, x, y, move_dir, &ed) < 0) { s->state = 0; return NULL; }
+        TRY(get3(c->elev_diff, x, y, move_dir, &ed));
         if (ed != 0) return s;
     }
     long cost;
-    if (get3(c->cost, x, y, move_dir, &cost) < 0) { s->state = 0; return NULL; }
+    TRY(get3(c->cost, x, y, move_dir, &cost));
     if (cost < 0) return s;
+    if (cost > VAL_LIMIT) { s->state = 0; c->declined = 1; return NULL; }
     long dep;
-    if (get2(c->depth, nx, ny, &dep) < 0) { s->state = 0; return NULL; }
+    TRY(get2(c->depth, nx, ny, &dep));
+    /* Board.on_bridge_deck */
     int on_bridge = bridge > 0;
     s->wet = dep > 0 && !on_bridge;
     s->has_mult = s->wet;
+    /* water_psr_modifier: depth 1, 2, and 3 for every deeper hex */
     if (s->wet) s->mult = c->mults[dep >= 3 ? 3 : dep];
     s->nx = nx; s->ny = ny; s->cost = (int)cost; s->back = back;
     s->state = 2;
@@ -288,10 +318,42 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         PyErr_SetString(PyExc_TypeError, "facings must be a list");
         return NULL;
     }
+    /* movement._compiled_search never passes these (it runs the Python body) */
+    if (W <= 0 || H <= 0 || (int64_t)W * H > (1 << 20)) {
+        PyErr_SetString(PyExc_ValueError, "board size out of range");
+        return NULL;
+    }
+    if (sx < 0 || sx >= W || sy < 0 || sy >= H) {
+        PyErr_SetString(PyExc_ValueError, "start hex off the board");
+        return NULL;
+    }
+    if (walk_mp < -VAL_LIMIT || walk_mp > VAL_LIMIT || run_mp < -VAL_LIMIT
+            || run_mp > VAL_LIMIT || prone_stand_cost < -VAL_LIMIT
+            || prone_stand_cost > VAL_LIMIT) {
+        PyErr_SetString(PyExc_ValueError, "MP out of range");
+        return NULL;
+    }
+    if (initial_step != S_NONE && initial_step != S_FWD) {
+        PyErr_SetString(PyExc_ValueError, "initial_step must be 0 or 1");
+        return NULL;
+    }
+    if (!((bx == -1 && by == -1) || (bx >= 0 && bx < W && by >= 0 && by < H))) {
+        PyErr_SetString(PyExc_ValueError, "blocked hex must be on the board or (-1, -1)");
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(facings); i++) {
+        PyObject *fo = PyList_GET_ITEM(facings, i);
+        long sf = PyLong_CheckExact(fo) ? PyLong_AsLong(fo) : -1;
+        if (sf == -1 && PyErr_Occurred()) return NULL;
+        if (sf < 0 || sf > 5) {
+            PyErr_SetString(PyExc_ValueError, "facings must be ints 0..5");
+            return NULL;
+        }
+    }
 
     PyObject *result = NULL;
     Ctx c = {nb, cost_t, elev_diff, bridge_cf, bldg_cf, depth, W, H, backward, bx, by,
-             blocked_ok, tonnage, {0.0, m1, m2, m3}, NULL};
+             blocked_ok, tonnage, {0.0, m1, m2, m3}, NULL, 0};
     Py_ssize_t n_nodes = (Py_ssize_t)W * H * 6;
     c.steps = calloc((size_t)n_nodes, sizeof(Step));
     /* per node (jnode * 2 + run_blocked): deque top */
@@ -325,7 +387,7 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
     int64_t seq = 0;
     int (*push)(Vec *, const Entry *) = java_search ? java_push : min_push;
     void (*pop)(Vec *, Entry *) = java_search ? java_pop : min_pop;
-    int too_long = 0;
+    int too_long = 0;   /* decline: the Python body runs */
 
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(facings); i++) {
         long sf = PyLong_AsLong(PyList_GET_ITEM(facings, i));
@@ -343,6 +405,12 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
 
     Entry e;
     while (q.n > 0) {
+        /* the insertion counter must stay below its key field (SEQ), and the
+         * node / path indices in int: otherwise decline */
+        if (seq >= SEQ - 4 || paths.n >= INT32_MAX - 1 || accs.n >= INT32_MAX - 1) {
+            too_long = 1;
+            break;
+        }
         pop(&q, &e);
         int kf = e.bwd ? (e.f + 3) % 6 : e.f;
         int jnode = (e.x * H + e.y) * 6 + kf;
@@ -422,7 +490,10 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         }
 
         Step *st = step_target(&c, e.x, e.y, e.f);
-        if (!st) goto done;
+        if (!st) {
+            if (c.declined) { too_long = 1; break; }
+            goto done;
+        }
         if (st->state == 2) {
             int new_rb = e.rb || st->wet;
             int new_mp_f = e.mp + st->cost;
@@ -563,19 +634,24 @@ done:
 static PyMethodDef methods[] = {
     {"facing_bfs_deque", facing_bfs_deque, METH_VARARGS,
      "Compiled movement._facing_bfs_deque: (best_walk, best_run, accepted or None), "
-     "or None when a path is too long for the compiled form."},
+     "or None when it declines (a path longer than MAX_PATH, a board-table entry it "
+     "does not reproduce): the caller then runs the Python body."},
     {NULL, NULL, 0, NULL}
 };
 
 #ifndef PATHFIND_SOURCE_HASH
 #define PATHFIND_SOURCE_HASH ""
 #endif
+#ifndef PATHFIND_BUILD_ROOT
+#define PATHFIND_BUILD_ROOT ""
+#endif
 
 static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "_megamek_pathfind", NULL, -1, methods};
 
 PyMODINIT_FUNC PyInit__megamek_pathfind(void) {
     PyObject *m = PyModule_Create(&module);
-    if (m && PyModule_AddStringConstant(m, "SOURCE_HASH", PATHFIND_SOURCE_HASH) < 0) {
+    if (m && (PyModule_AddStringConstant(m, "SOURCE_HASH", PATHFIND_SOURCE_HASH) < 0
+              || PyModule_AddStringConstant(m, "BUILD_ROOT", PATHFIND_BUILD_ROOT) < 0)) {
         Py_DECREF(m);
         return NULL;
     }
