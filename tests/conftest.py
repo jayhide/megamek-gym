@@ -1233,9 +1233,157 @@ def _worker_base_port(config):
 # Fixtures
 # ---------------------------------------------------------------------------
 
+def resolve_megamek_dir(value):
+    """``--megamek-dir`` as an absolute path. A relative value (the default is
+    ``../megamek``) is tried against the working directory, then this checkout's
+    root, then the main checkout's root (a git worktree elsewhere shares the main
+    checkout's sibling megamek repo); the first that exists wins. Returns the
+    value unchanged when none does."""
+    import subprocess
+    from pathlib import Path
+    p = Path(value)
+    if p.is_absolute():
+        return str(p)
+    here = Path(__file__).resolve().parents[1]
+    bases = [Path.cwd(), here]
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(here), "rev-parse", "--path-format=absolute",
+             "--git-common-dir"], capture_output=True, text=True, timeout=10).stdout.strip()
+        if common:
+            bases.append(Path(common).parent)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for base in bases:
+        cand = (base / p).resolve()
+        if cand.is_dir():
+            return str(cand)
+    return value
+
+
 @pytest.fixture(scope="session")
 def megamek_dir(request):
-    return request.config.getoption("--megamek-dir")
+    return resolve_megamek_dir(request.config.getoption("--megamek-dir"))
+
+
+@pytest.fixture(scope="session")
+def megamek_boards_dir(megamek_dir):
+    """The megamek repo's board files. Without them a test using this skips
+    as a whole with the path it looked in (never runs on a subset of the
+    boards)."""
+    from pathlib import Path
+    d = Path(megamek_dir) / "megamek" / "data" / "boards"
+    if not d.is_dir():
+        pytest.skip(f"board files not found under --megamek-dir ({megamek_dir}): "
+                    f"pass --megamek-dir pointing at the megamek checkout")
+    return d
+
+
+# ---------------------------------------------------------------------------
+# The compiled pathfinder (megamek_gym/sim/_pathfind.c), built for the tests
+# ---------------------------------------------------------------------------
+
+def pathfind_build_unavailable():
+    """Why the compiled pathfinder cannot be built here, or None."""
+    import os
+    import shlex
+    import shutil
+    import sysconfig
+    from pathlib import Path
+    cc = os.environ.get("CC") or sysconfig.get_config_var("CC") or "cc"
+    exe = shlex.split(cc)[0] if cc.strip() else "cc"
+    if shutil.which(exe) is None:
+        return f"no C compiler ({exe!r} not on PATH)"
+    inc = sysconfig.get_paths().get("include")
+    if not inc or not (Path(inc) / "Python.h").is_file():
+        return f"no Python headers (Python.h not in {inc})"
+    return None
+
+
+def build_pathfind_cached(source=None, tag=""):
+    """Build the compiled pathfinder (this tree's, or a copy at *source*) into a
+    directory under the system temp dir keyed by the source fingerprint, the
+    Python ABI and *tag*; reused while those match (a lock serialises xdist
+    workers). Never writes into the source tree or site-packages. Returns the
+    loaded module (top-level name ``_megamek_pathfind``)."""
+    import fcntl
+    import hashlib
+    import importlib.machinery
+    import importlib.util
+    import sys
+    import sysconfig
+    import tempfile
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "tools"))
+    try:
+        import build_pathfind
+    finally:
+        sys.path.pop(0)
+    fp = build_pathfind.fingerprint(root / "megamek_gym" / "sim")
+    src_bytes = Path(source).read_bytes() if source is not None else b""
+    key = hashlib.sha256(f"{fp}|{sysconfig.get_config_var('EXT_SUFFIX')}|{tag}|".encode()
+                         + src_bytes).hexdigest()[:20]
+    out = Path(tempfile.gettempdir()) / f"megamek-pathfind-test-{key}"
+    out.mkdir(exist_ok=True)
+    with open(out / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        built = sorted(out.glob("_megamek_pathfind*.so"))
+        if not built:
+            build_pathfind.build(out, source=source, quiet=True,
+                                 source_hash=None if source is None else f"{fp}-{tag}")
+            built = sorted(out.glob("_megamek_pathfind*.so"))
+    loader = importlib.machinery.ExtensionFileLoader("_megamek_pathfind", str(built[0]))
+    spec = importlib.util.spec_from_file_location("_megamek_pathfind", built[0], loader=loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="session")
+def pathfind_module():
+    """This tree's compiled pathfinder, built for the session (skips, with the
+    reason, only when there is no C compiler or no Python headers).
+    MEGAMEK_TEST_PATHFIND_DIR=<dir> uses the build in that directory instead
+    (e.g. a sanitizer build: ``CFLAGS=-fsanitize=address,undefined
+    tools/build_pathfind.py --build-lib <dir>``)."""
+    import importlib.machinery
+    import importlib.util
+    import os
+    from pathlib import Path
+    given = os.environ.get("MEGAMEK_TEST_PATHFIND_DIR")
+    if given:
+        so = sorted(Path(given).glob("_megamek_pathfind*.so"))
+        assert so, f"no _megamek_pathfind*.so in MEGAMEK_TEST_PATHFIND_DIR={given}"
+        loader = importlib.machinery.ExtensionFileLoader("_megamek_pathfind", str(so[0]))
+        spec = importlib.util.spec_from_file_location("_megamek_pathfind", so[0], loader=loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    why = pathfind_build_unavailable()
+    if why:
+        pytest.skip(f"compiled pathfinder not testable: {why}")
+    return build_pathfind_cached()
+
+
+@pytest.fixture(scope="session")
+def pathfind_builder():
+    """``build_pathfind_cached`` (perturbed copies of _pathfind.c for the gate's
+    sensitivity tests); skips like ``pathfind_module``."""
+    why = pathfind_build_unavailable()
+    if why:
+        pytest.skip(f"compiled pathfinder not testable: {why}")
+    return build_pathfind_cached
+
+
+@pytest.fixture
+def compiled_pathfind(pathfind_module, monkeypatch):
+    """``movement`` running the session's compiled pathfinder."""
+    import megamek_gym.sim.movement as mv
+    from megamek_gym.sim.pathfind_source import source_fingerprint
+    assert pathfind_module.SOURCE_HASH == source_fingerprint()
+    monkeypatch.setattr(mv, "_pathfind", pathfind_module)
+    return pathfind_module
 
 
 @pytest.fixture(scope="session")

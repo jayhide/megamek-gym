@@ -3,8 +3,9 @@
 A refactor or speed-up of sim internals (the pathfinders above all: their queue
 order, Pareto deques and tie-breaks are behaviour) is accepted only if every
 seeded game it plays is the same game, bit for bit. This tool plays seeded
-whole games of the sim env under a seeded random policy over the legal
-(hex, facing) actions and folds into one digest per game:
+whole games of the sim env under a seeded policy over the legal (hex, facing)
+actions -- random for the default cells, a scripted engage-and-survive driver
+for the long-game cells (``LONG_CELLS``) -- and folds into one digest per game:
 
 - every step: the action, the reward, terminated / truncated, the flattened
   observation's bytes, the action masks;
@@ -29,6 +30,8 @@ Usage
 -----
     python tools/validation/game_hash.py record --out tests/data/game_hashes.json --jobs 12
     python tools/validation/game_hash.py check tests/data/game_hashes.json --jobs 12
+    python tools/validation/game_hash.py record --long --out tests/data/game_hashes_long.json
+    python tools/validation/game_hash.py check tests/data/game_hashes_long.json --jobs 12
     python tools/validation/game_hash.py time --cells locust_grass jenner_desert --games 10
 """
 
@@ -71,6 +74,23 @@ EXTRA_CELLS = {
                                         "enemy_reach_channels": False}),
 }
 DEFAULT_CELLS = tuple(f"{u}_{b}" for u in UNITS for b in BOARDS) + tuple(EXTRA_CELLS)
+#: Long fights (the random policy's games are short: median 6-22 steps). The
+#: engage driver (``choose_engage``) keeps the RL unit at a range band from the
+#: nearest enemy, facing it, so both sides keep firing until one falls or the
+#: round limit: heat-reduced MP, destroyed legs, prone units getting up,
+#: Downtown late in the game. A long band (7-11 hexes) gives the longest
+#: fights; the Hunchback closes in (its AC/20). cell -> (base config,
+#: overrides, range band). Reference: tests/data/game_hashes_long.json.
+LONG_CELLS = {
+    "locust_bf2_long": ("locust_bf2", {}, (7, 11)),
+    "jenner_desert_long": ("jenner_desert", {}, (7, 11)),
+    "jenner_bf2_jumpaction_long": ("jenner_bf2", {"jump_mode": "action"}, (7, 11)),
+    "preta_grass_long": ("preta_grass", {}, (7, 11)),
+    "treb_woodland_long": ("treb_woodland", {}, (7, 11)),
+    "hbk_downtown_long": ("hbk_downtown", {}, (2, 5)),
+    "urbie_downtown_long": ("urbie_downtown", {}, (7, 11)),
+    "locust_downtown_long": ("locust_downtown", {}, (7, 11)),
+}
 CONFIG_DIR = ROOT / "configs" / "scoreboard_retrain"
 DEFAULT_MEGAMEK = ROOT.parent / "megamek"
 
@@ -78,7 +98,7 @@ DEFAULT_MEGAMEK = ROOT.parent / "megamek"
 def make_env(cell: str, megamek_dir: Path):
     from megamek_gym.config import MegaMekConfig
     from megamek_gym.sim.env import MegaMekSimEnv
-    base, overrides = EXTRA_CELLS.get(cell, (cell, {}))
+    base, overrides = EXTRA_CELLS.get(cell) or LONG_CELLS.get(cell, (cell, {}))[:2]
     import yaml
     data = yaml.safe_load((CONFIG_DIR / f"{base}.yaml").read_text())
     data.update(overrides, megamek_dir=str(megamek_dir))
@@ -95,6 +115,43 @@ def choose_action(rng: random.Random, masks: dict, jump_action: bool):
         return [h, m, int(facings[rng.randrange(len(facings))])]
     facings = np.flatnonzero(masks["facing_mask"][h])
     return [h, int(facings[rng.randrange(len(facings))])]
+
+
+def choose_engage(rng: random.Random, masks: dict, jump_action: bool, env, band):
+    """The long-game driver: a legal hex inside the range band to the nearest
+    living enemy (else the closest to it), a facing toward the enemy (else the
+    nearest legal one); a uniformly random action one time in eight. Seeded and
+    read from the game state only, so a game replays exactly."""
+    if rng.random() < 0.125:
+        return choose_action(rng, masks, jump_action)
+    g = env._game
+    bd = g.board
+    me = g.rl_unit
+    enemies = [u for u in g.opp_units if u.is_alive()]
+    if not enemies:
+        return choose_action(rng, masks, jump_action)
+    en = min(enemies, key=lambda u: (bd.hex_distance(me.x, me.y, u.x, u.y), u.entity_id))
+    lo, hi = band
+    w = bd.width
+    hexes = [int(h) for h in np.flatnonzero(masks["dest_mask"])]
+
+    def miss(h):
+        d = bd.hex_distance(h % w, h // w, en.x, en.y)
+        return 0 if lo <= d <= hi else min(abs(d - lo), abs(d - hi))
+    best = min(miss(h) for h in hexes)
+    cands = [h for h in hexes if miss(h) == best]
+    h = cands[rng.randrange(len(cands))]
+    x, y = h % w, h // w
+    want = round(bd.hex_bearing(x, y, en.x, en.y) / 60.0) % 6 if (x, y) != (en.x, en.y) else 0
+
+    def pick_facing(allowed):
+        fs = [int(f) for f in np.flatnonzero(allowed)]
+        return min(fs, key=lambda f: (min((f - want) % 6, (want - f) % 6), f))
+    if jump_action:
+        modes = [int(m) for m in np.flatnonzero(masks["mode_mask"][h])]
+        m = modes[rng.randrange(len(modes))]
+        return [h, m, pick_facing(masks["facing_mask"][h, m])]
+    return [h, pick_facing(masks["facing_mask"][h])]
 
 
 class _Digest:
@@ -160,8 +217,9 @@ def remove_hooks() -> None:
         setattr(mod, name, orig)
 
 
-def play_game(env, seed: int, digest: _Digest | None, jump_action: bool):
-    """One seeded game; returns the number of env steps."""
+def play_game(env, seed: int, digest: _Digest | None, jump_action: bool, band=None):
+    """One seeded game; returns the number of env steps. *band*: the engage
+    driver's range band (long-game cells), None: the random policy."""
     rng = random.Random(seed * 7919 + 17)
     obs, info = env.reset(seed=seed)
     if digest is not None:
@@ -169,7 +227,10 @@ def play_game(env, seed: int, digest: _Digest | None, jump_action: bool):
     steps = 0
     while True:
         masks = info["action_mask"]
-        action = choose_action(rng, masks, jump_action)
+        if band is None:
+            action = choose_action(rng, masks, jump_action)
+        else:
+            action = choose_engage(rng, masks, jump_action, env, band)
         obs, reward, term, trunc, info = env.step(action)
         steps += 1
         if digest is not None:
@@ -197,11 +258,12 @@ def hash_cell(args) -> tuple[str, list[dict]]:
     try:
         env = make_env(cell, Path(megamek_dir))
         jump_action = env._jump_mode == "action"
+        band = LONG_CELLS[cell][2] if cell in LONG_CELLS else None
         out = []
         for s in seeds:
             d = _Digest()
             ref[0] = d
-            steps = play_game(env, s, d, jump_action)
+            steps = play_game(env, s, d, jump_action, band)
             ref[0] = None
             out.append({"seed": s, "steps": steps, "enum_calls": d.calls,
                         "hash": d.h.hexdigest()})
@@ -240,12 +302,13 @@ def time_cell(args) -> tuple[str, dict]:
     try:
         env = make_env(cell, Path(megamek_dir))
         jump_action = env._jump_mode == "action"
-        play_game(env, seeds[0], None, jump_action)      # warm-up (LOS table etc.)
+        band = LONG_CELLS[cell][2] if cell in LONG_CELLS else None
+        play_game(env, seeds[0], None, jump_action, band)   # warm-up (LOS table etc.)
         acc["bfs"] = acc["jump"] = 0.0
         steps = 0
         t0 = time.perf_counter()
         for s in seeds:
-            steps += play_game(env, s, None, jump_action)
+            steps += play_game(env, s, None, jump_action, band)
         wall = time.perf_counter() - t0
         return cell, {"steps": steps, "ms_per_step": 1e3 * wall / steps,
                       "bfs_ms_per_step": 1e3 * acc["bfs"] / steps,
@@ -308,6 +371,9 @@ def main(argv=None) -> int:
         s.add_argument("--first-seed", type=int, default=1000)
         s.add_argument("--jobs", type=int, default=1)
         s.add_argument("--megamek-dir", default=str(DEFAULT_MEGAMEK))
+        if name in ("record", "time"):
+            s.add_argument("--long", action="store_true",
+                           help="the long-game cells (LONG_CELLS) instead of DEFAULT_CELLS")
         if name == "record":
             s.add_argument("--out", required=True)
         if name == "check":
@@ -328,15 +394,16 @@ def main(argv=None) -> int:
         got = _run(hash_cell, cells, seeds, a.megamek_dir, a.jobs)
         bad = compare(reference, got)
         n = sum(len(v) for v in reference["cells"].values())
+        import megamek_gym.sim.movement as mv
         print(f"{n} games in {len(cells)} cells, {time.time() - t0:.0f} s, "
               f"reference sim {reference.get('sim', '?')}, tree {git_head()} "
-              f"(sim {git_head('megamek_gym')})")
+              f"(sim {git_head('megamek_gym')}), pathfinder: {mv.pathfind_status()['form']}")
         for line in bad:
             print("DIFF", line)
         print("IDENTICAL" if not bad else f"{len(bad)} games differ")
         return 0 if not bad else 1
 
-    cells = a.cells or list(DEFAULT_CELLS)
+    cells = a.cells or list(LONG_CELLS if a.long else DEFAULT_CELLS)
     seeds = _cell_seeds(a.games or (4 if a.cmd == "record" else 10), a.first_seed)
     if a.cmd == "record":
         t0 = time.time()
