@@ -128,7 +128,10 @@ if __name__ == "__main__":
     cfg.env_index = 0
 
     if cfg.backend == "sim":
+        from megamek_gym.sim import movement
         from megamek_gym.sim.env import MegaMekSimEnv
+        # exits when MEGAMEK_EXPECT_COMPILED_PATHFIND is set and the Python body runs
+        movement.require_compiled_if_expected()
         env = MegaMekSimEnv(config=cfg)
     else:
         env = gym.make("MegaMekGym/MegaMek-v0", config=cfg)
@@ -261,6 +264,8 @@ if __name__ == "__main__":
                     "label": args.label,
                 },
                 "git": run_records.collect_git(args.megamek_dir),
+                # the compiled pathfinder or the Python body (same games)
+                "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),
                 # flag, strip sizes, cut hexes and hash of the deployment zones
                 # (old-zone and new-zone numbers must not be mixed)
                 "deploy_zones": (env.deploy_zone_summary()

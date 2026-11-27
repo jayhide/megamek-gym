@@ -1235,7 +1235,171 @@ def _worker_base_port(config):
 
 @pytest.fixture(scope="session")
 def megamek_dir(request):
-    return request.config.getoption("--megamek-dir")
+    """``--megamek-dir`` resolved once per session
+    (``megamek_gym.pytest_plugin.megamek_dir_for``; the report header names the
+    tree when it is not under the working directory)."""
+    from megamek_gym.pytest_plugin import megamek_dir_for
+    return megamek_dir_for(request.config)
+
+
+@pytest.fixture(scope="session")
+def megamek_boards_dir(megamek_dir):
+    """The megamek repo's board files. Without them a test using this skips
+    as a whole with the path it looked in (never runs on a subset of the
+    boards)."""
+    from pathlib import Path
+    d = Path(megamek_dir) / "megamek" / "data" / "boards"
+    if not d.is_dir():
+        pytest.skip(f"board files not found under --megamek-dir ({megamek_dir}): "
+                    f"pass --megamek-dir pointing at the megamek checkout")
+    return d
+
+
+# ---------------------------------------------------------------------------
+# The compiled pathfinder (megamek_gym/sim/_pathfind.c), built for the tests
+# ---------------------------------------------------------------------------
+
+def pathfind_build_unavailable():
+    """Why the compiled pathfinder cannot be built here, or None."""
+    import os
+    import shlex
+    import shutil
+    import sysconfig
+    from pathlib import Path
+    cc = os.environ.get("CC") or sysconfig.get_config_var("CC") or "cc"
+    exe = shlex.split(cc)[0] if cc.strip() else "cc"
+    if shutil.which(exe) is None:
+        return f"no C compiler ({exe!r} not on PATH)"
+    inc = sysconfig.get_paths().get("include")
+    if not inc or not (Path(inc) / "Python.h").is_file():
+        return f"no Python headers (Python.h not in {inc})"
+    return None
+
+
+def _private_cache_dir():
+    """A per-user directory for the test builds (under the system temp dir, mode
+    0700, owned by this user, not a symlink); fails rather than build into a
+    directory someone else could write to."""
+    import os
+    import stat
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.gettempdir()) / f"megamek-pathfind-test-{os.getuid()}"
+    try:
+        d.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(d)
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+            or st.st_mode & 0o077):
+        raise RuntimeError(f"{d} is not a private directory of this user (owner uid "
+                           f"{st.st_uid}, mode {oct(st.st_mode & 0o777)}): remove it")
+    return d
+
+
+def pathfind_cache_key(fp, source=None, tag=""):
+    """Cache key of a test build: source fingerprint, the bytes of a perturbed
+    *source*, Python ABI and interpreter, compiler settings, *tag*."""
+    import hashlib
+    import os
+    import sys
+    import sysconfig
+    from pathlib import Path
+    src_bytes = Path(source).read_bytes() if source is not None else b""
+    flags = "|".join(f"{k}={os.environ.get(k, '')}"
+                     for k in ("CC", "CFLAGS", "LDFLAGS", "CPPFLAGS", "LDSHARED"))
+    return hashlib.sha256(f"{fp}|{sysconfig.get_config_var('EXT_SUFFIX')}|{sys.executable}"
+                          f"|{flags}|{tag}|".encode() + src_bytes).hexdigest()[:20]
+
+
+def build_pathfind_cached(source=None, tag=""):
+    """Build the compiled pathfinder (this tree's, or a copy at *source*) into a
+    per-user private cache directory keyed by the source fingerprint, the
+    Python ABI, the compiler settings (CC / CFLAGS / LDFLAGS / CPPFLAGS) and
+    *tag*; reused while those match (a lock serialises xdist workers). The
+    build goes to a temporary directory and the module is renamed into place,
+    so an interrupted build never leaves a partial file. Never writes into the
+    source tree or site-packages. Returns the loaded module (top-level name
+    ``_megamek_pathfind``)."""
+    import fcntl
+    import importlib.machinery
+    import importlib.util
+    import os
+    import sys
+    import sysconfig
+    import tempfile
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "tools"))
+    try:
+        import build_pathfind
+    finally:
+        sys.path.pop(0)
+    fp = build_pathfind.fingerprint(root / "megamek_gym" / "sim")
+    key = pathfind_cache_key(fp, source, tag)
+    cache = _private_cache_dir()
+    name = "_megamek_pathfind" + sysconfig.get_config_var("EXT_SUFFIX")
+    final = cache / key / name
+    with open(cache / f"{key}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not final.is_file():
+            final.parent.mkdir(mode=0o700, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=cache, prefix=f"{key}.tmp-") as tmp:
+                built = build_pathfind.build(
+                    tmp, source=source, quiet=True,
+                    source_hash=None if source is None else f"{fp}-{tag}")
+                os.replace(built, final)          # same file system: atomic
+    loader = importlib.machinery.ExtensionFileLoader("_megamek_pathfind", str(final))
+    spec = importlib.util.spec_from_file_location("_megamek_pathfind", final, loader=loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="session")
+def pathfind_module():
+    """This tree's compiled pathfinder, built for the session (skips, with the
+    reason, only when there is no C compiler or no Python headers).
+    MEGAMEK_TEST_PATHFIND_DIR=<dir> uses the build in that directory instead
+    (e.g. a sanitizer build: ``CFLAGS=-fsanitize=address,undefined
+    tools/build_pathfind.py --build-lib <dir>``)."""
+    import importlib.machinery
+    import importlib.util
+    import os
+    from pathlib import Path
+    given = os.environ.get("MEGAMEK_TEST_PATHFIND_DIR")
+    if given:
+        so = sorted(Path(given).glob("_megamek_pathfind*.so"))
+        assert so, f"no _megamek_pathfind*.so in MEGAMEK_TEST_PATHFIND_DIR={given}"
+        loader = importlib.machinery.ExtensionFileLoader("_megamek_pathfind", str(so[0]))
+        spec = importlib.util.spec_from_file_location("_megamek_pathfind", so[0], loader=loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    why = pathfind_build_unavailable()
+    if why:
+        pytest.skip(f"compiled pathfinder not testable: {why}")
+    return build_pathfind_cached()
+
+
+@pytest.fixture(scope="session")
+def pathfind_builder():
+    """``build_pathfind_cached`` (perturbed copies of _pathfind.c for the gate's
+    sensitivity tests); skips like ``pathfind_module``."""
+    why = pathfind_build_unavailable()
+    if why:
+        pytest.skip(f"compiled pathfinder not testable: {why}")
+    return build_pathfind_cached
+
+
+@pytest.fixture
+def compiled_pathfind(pathfind_module, monkeypatch):
+    """``movement`` running the session's compiled pathfinder."""
+    import megamek_gym.sim.movement as mv
+    from megamek_gym.sim.pathfind_source import source_fingerprint
+    assert pathfind_module.SOURCE_HASH == source_fingerprint()
+    monkeypatch.setattr(mv, "_pathfind", pathfind_module)
+    return pathfind_module
 
 
 @pytest.fixture(scope="session")
@@ -1252,7 +1416,8 @@ def _all_traces(request):
     """
     from megamek_gym.java_process import JavaProcess
 
-    megamek_dir = request.config.getoption("--megamek-dir")
+    from megamek_gym.pytest_plugin import megamek_dir_for
+    megamek_dir = megamek_dir_for(request.config)
     base_port = _worker_base_port(request.config)
     max_rounds = request.config.getoption("--max-rounds")
     random_actions = request.config.getoption("--random-actions")

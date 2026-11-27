@@ -272,6 +272,9 @@ def cmd_show(args):
               f"E:{m.get('total_early_terms', '—')}) — {fmt_pct(m.get('win_rate'))} win rate, "
               f"rolling {fmt_pct(m.get('rolling_win_pct'))}")
         print(f"  Duration: {fmt_hms(m.get('elapsed_seconds'))}   SPS: {m.get('sps', '—')}")
+        pf = record.get("pathfind")
+        if pf:
+            print(f"  Pathfind: {pf.get('form')} ({pf.get('reason')})")
         git = record.get("git") or {}
         for repo in ("megamek_gym", "megamek"):
             g = git.get(repo)
@@ -716,6 +719,8 @@ def run_status_row(record):
         "pct": fmt_pct(p.get("pct")),
         "eta": fmt_hms(p.get("eta_seconds")),
         "sps": m.get("sps") or p.get("sps") or "—",
+        # movement search form (compiled pathfinder / Python body), None if unrecorded
+        "pathfind": (record.get("pathfind") or {}).get("form"),
         "games": fmt_int(m.get("total_games")),
         "roll50": fmt_pct(m.get("rolling_win_pct")),
         "heartbeat": fmt_age(run_records.heartbeat_age_seconds(record))
@@ -851,7 +856,8 @@ def cmd_status(args):
         print(f"Running ({len(running)}):")
         rows = [run_status_row(r) for r in running]
         print_table(["RUN", "UPDATE", "PCT", "ETA", "SPS", "GAMES", "ROLL50", "HEARTBEAT", "LOG"],
-                    [[r["run"], r["update"], r["pct"], r["eta"], r["sps"], r["games"],
+                    [[r["run"], r["update"], r["pct"], r["eta"],
+                      f"{r['sps']} (py)" if r["pathfind"] == "python" else r["sps"], r["games"],
                       r["roll50"], r["heartbeat"], r["log"]] for r in rows])
     elif not queues:
         print("Nothing running.")

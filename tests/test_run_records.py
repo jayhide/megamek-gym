@@ -149,6 +149,17 @@ class TestGit:
     def test_git_info_on_missing_dir(self, tmp_path):
         assert git_info(tmp_path / "nope") is None
 
+    def test_pathfind_info_names_the_form(self, monkeypatch):
+        import megamek_gym.sim.movement as mv
+        from megamek_gym.run_records import pathfind_info
+        monkeypatch.setattr(mv, "_pathfind", None)
+        info = pathfind_info()
+        assert info["form"] == "python" and info["reason"]
+        monkeypatch.setattr(mv, "PATHFIND_STATUS", {"form": "compiled", "reason": "built"})
+        monkeypatch.setattr(mv, "_pathfind", object())
+        assert pathfind_info()["form"] == "compiled"
+        json.dumps(pathfind_info())
+
     def test_collect_git_shape(self, tmp_path):
         git = collect_git(str(tmp_path))
         assert git["megamek_gym"] is not None

@@ -454,7 +454,7 @@ def _all_smoke_results(request):
     """
     from megamek_gym.java_process import JavaProcess
 
-    megamek_dir = request.config.getoption("--megamek-dir")
+    megamek_dir = request.getfixturevalue("megamek_dir")
     base_port = request.config.getoption("--port")
 
     # Pre-warm classpath to avoid concurrent Gradle invocations

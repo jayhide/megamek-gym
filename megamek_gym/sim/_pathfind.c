@@ -1,0 +1,659 @@
+/*
+ * Compiled form of movement._facing_bfs_deque (optional C extension).
+ *
+ * The same search as the Python function, step for step: the same queue
+ * (heapq order on (mp, -hexes, insertion seq) for the RL list's search, Java's
+ * PriorityQueue sifts for java_search), the same lazy relaxation against each
+ * node's deque top, the same neighbour generation and the same output pass
+ * (Java's HashMap order over the accepted paths). It returns the same Python
+ * objects: (best_walk, best_run, accepted) where accepted is the dict
+ * movement._facing_bfs_deque puts into accepted_out (or None).
+ *
+ * movement._facing_bfs_deque calls it when the module (top-level
+ * _megamek_pathfind) is importable and was built from the sources beside it --
+ * SOURCE_HASH is the fingerprint of this file, movement.py and board.py
+ * (megamek_gym/sim/pathfind_source.py), compiled in by tools/build_pathfind.py
+ * -- and falls back to the Python body otherwise (or with
+ * MEGAMEK_PURE_PYTHON_PATHFIND=1).
+ *
+ * Inputs: movement._compiled_search passes only what this file reproduces
+ * exactly (exact ints, the start hex on the board, facings 0..5) and runs the
+ * Python body for anything else. Called directly, out-of-range arguments raise
+ * ValueError. The board tables are read with bounds checks; a table entry this
+ * file cannot reproduce (not an exact list / tuple / int, a neighbour off the
+ * W x H grid, a value out of range) makes it decline: it returns None with no
+ * exception set, and the Python body runs instead (as for a path longer than
+ * MAX_PATH or a queue counter that would overflow its key field).
+ * tests/test_pathfind_ext.py compares the two on random searches and
+ * tests/data/game_hashes.json pins whole games; change both together.
+ *
+ * Build: python tools/build_pathfind.py (setuptools + a C compiler).
+ */
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* step types, as movement._STEP_* */
+enum { S_NONE = 0, S_FWD = 1, S_TL = 2, S_TR = 3, S_JSL = 4, S_JSR = 5,
+       S_PRONE = 6, S_PTR = 7, S_PTL = 8 };
+#define MAXC 3
+#define MAX_PATH 60     /* longer paths (never seen): the Python body runs */
+
+typedef struct {
+    int64_t key;
+    int mp, hm, x, y, f;
+    double psr;
+    int step, consec;
+    int path;           /* path-node index, -1 = empty path */
+    int plen;
+    int rb, bwd;
+    uint64_t bmask;
+} Entry;
+
+typedef struct { int x, y, parent; } PathNode;
+
+typedef struct {
+    int x, y, f, mp, hm;
+    double psr;
+    int path, plen, rb;
+    uint64_t bmask;
+    int next;           /* next accepted entry of the same Java node, -1 */
+} Acc;
+
+/* the board side of a hex step from (x, y) at facing f */
+typedef struct {
+    signed char state;  /* 0 unknown, 1 no step, 2 step */
+    signed char wet, back, has_mult;
+    int nx, ny, cost;
+    double mult;
+} Step;
+
+typedef struct {
+    void *p;
+    Py_ssize_t n, cap, size;
+} Vec;
+
+static int vec_grow(Vec *v) {
+    Py_ssize_t cap = v->cap ? v->cap * 2 : 256;
+    void *p = realloc(v->p, (size_t)cap * (size_t)v->size);
+    if (!p) { PyErr_NoMemory(); return -1; }
+    v->p = p; v->cap = cap;
+    return 0;
+}
+
+/* Board-table access. 0 = ok, -2 = decline (an entry this file does not
+ * reproduce: no exception set, the Python body runs), -1 = error (exception set).
+ * Containers must be exact lists or tuples, values exact ints. */
+#define DECLINE (-2)
+#define VAL_LIMIT (1L << 20)
+
+static PyObject *seq_item(PyObject *o, Py_ssize_t i) {     /* borrowed, or NULL */
+    if (PyList_CheckExact(o)) return i < PyList_GET_SIZE(o) ? PyList_GET_ITEM(o, i) : NULL;
+    if (PyTuple_CheckExact(o)) return i < PyTuple_GET_SIZE(o) ? PyTuple_GET_ITEM(o, i) : NULL;
+    return NULL;
+}
+
+static int as_long(PyObject *v, long *out) {
+    if (!v || !PyLong_CheckExact(v)) return DECLINE;
+    int overflow = 0;
+    long r = PyLong_AsLongAndOverflow(v, &overflow);
+    if (overflow) return DECLINE;
+    if (r == -1 && PyErr_Occurred()) return -1;
+    *out = r;
+    return 0;
+}
+
+static int get2(PyObject *lst, int a, int b, long *out) {
+    PyObject *col = seq_item(lst, a);
+    return as_long(col ? seq_item(col, b) : NULL, out);
+}
+
+static int get3(PyObject *lst, int a, int b, int c, long *out) {
+    PyObject *col = seq_item(lst, a);
+    PyObject *row = col ? seq_item(col, b) : NULL;
+    return as_long(row ? seq_item(row, c) : NULL, out);
+}
+
+/* neighbor_table[x][y][d]: (nx, ny), nx < 0 off the board, else on the grid */
+static int neighbor(PyObject *nb, int W, int H, int x, int y, int d, int *nx, int *ny) {
+    PyObject *col = seq_item(nb, x);
+    PyObject *row = col ? seq_item(col, y) : NULL;
+    PyObject *t = row ? seq_item(row, d) : NULL;
+    if (!t || !PyTuple_CheckExact(t) || PyTuple_GET_SIZE(t) != 2) return DECLINE;
+    long a, b;
+    int r = as_long(PyTuple_GET_ITEM(t, 0), &a);
+    if (r < 0) return r;
+    r = as_long(PyTuple_GET_ITEM(t, 1), &b);
+    if (r < 0) return r;
+    if (a < 0) { *nx = -1; *ny = -1; return 0; }     /* off the board: no step */
+    if (a >= W || b < 0 || b >= H) return DECLINE;
+    *nx = (int)a; *ny = (int)b;
+    return 0;
+}
+
+typedef struct {
+    /* inputs */
+    PyObject *nb, *cost, *elev_diff, *bridge_cf, *bldg_cf, *depth;
+    int W, H;
+    int backward, blocked_x, blocked_y, blocked_ok;
+    long tonnage;
+    double mults[4];    /* success probability factor entering water of depth 1, 2, 3+ */
+    /* state */
+    Step *steps;
+    int declined;       /* a table entry this file does not reproduce */
+} Ctx;
+
+/* step_target: a failed table read leaves the memo entry unknown and returns
+ * NULL, with c->declined set for a decline */
+#define TRY(expr)                                   \
+    do {                                            \
+        int r_ = (expr);                            \
+        if (r_ < 0) {                               \
+            s->state = 0;                           \
+            c->declined = r_ == DECLINE;            \
+            return NULL;                            \
+        }                                           \
+    } while (0)
+
+static Step *step_target(Ctx *c, int x, int y, int f) {
+    Step *s = &c->steps[(x * c->H + y) * 6 + f];
+    if (s->state) return s;
+    s->state = 1;
+    int back = 0, move_dir = f, nx, ny;
+    if (c->backward) {
+        int rear = (f + 3) % 6, rx, ry;
+        TRY(neighbor(c->nb, c->W, c->H, x, y, rear, &rx, &ry));
+        back = rx >= 0;
+        move_dir = back ? rear : f;
+    }
+    TRY(neighbor(c->nb, c->W, c->H, x, y, move_dir, &nx, &ny));
+    if (nx < 0) return s;
+    if (nx == c->blocked_x && ny == c->blocked_y && !c->blocked_ok) return s;
+    long cf;
+    TRY(get2(c->bridge_cf, nx, ny, &cf));
+    long bridge = cf;
+    if (c->tonnage > 0 && cf > 0 && c->tonnage > cf) return s;
+    TRY(get2(c->bldg_cf, nx, ny, &cf));
+    if (c->tonnage > 0 && cf > 0 && c->tonnage > cf) return s;
+    if (back) {
+        long ed;
+        TRY(get3(c->elev_diff, x, y, move_dir, &ed));
+        if (ed != 0) return s;
+    }
+    long cost;
+    TRY(get3(c->cost, x, y, move_dir, &cost));
+    if (cost < 0) return s;
+    if (cost > VAL_LIMIT) { s->state = 0; c->declined = 1; return NULL; }
+    long dep;
+    TRY(get2(c->depth, nx, ny, &dep));
+    /* Board.on_bridge_deck */
+    int on_bridge = bridge > 0;
+    s->wet = dep > 0 && !on_bridge;
+    s->has_mult = s->wet;
+    /* water_psr_modifier: depth 1, 2, and 3 for every deeper hex */
+    if (s->wet) s->mult = c->mults[dep >= 3 ? 3 : dep];
+    s->nx = nx; s->ny = ny; s->cost = (int)cost; s->back = back;
+    s->state = 2;
+    return s;
+}
+
+/* ---- queues ---------------------------------------------------------- */
+
+/* heapq order: keys are unique, so any binary heap pops them in key order */
+static int min_push(Vec *q, const Entry *e) {
+    if (q->n == q->cap && vec_grow(q) < 0) return -1;
+    Entry *h = (Entry *)q->p;
+    Py_ssize_t k = q->n++;
+    while (k > 0) {
+        Py_ssize_t parent = (k - 1) >> 1;
+        if (e->key >= h[parent].key) break;
+        h[k] = h[parent];
+        k = parent;
+    }
+    h[k] = *e;
+    return 0;
+}
+
+static void min_pop(Vec *q, Entry *out) {
+    Entry *h = (Entry *)q->p;
+    *out = h[0];
+    Entry last = h[--q->n];
+    Py_ssize_t n = q->n, k = 0;
+    if (!n) return;
+    for (;;) {
+        Py_ssize_t child = 2 * k + 1;
+        if (child >= n) break;
+        if (child + 1 < n && h[child + 1].key < h[child].key) child++;
+        if (last.key <= h[child].key) break;
+        h[k] = h[child];
+        k = child;
+    }
+    h[k] = last;
+}
+
+/* java.util.PriorityQueue.offer (siftUpUsingComparator) */
+static int java_push(Vec *q, const Entry *e) {
+    if (q->n == q->cap && vec_grow(q) < 0) return -1;
+    Entry *h = (Entry *)q->p;
+    Py_ssize_t k = q->n++;
+    while (k > 0) {
+        Py_ssize_t parent = (k - 1) >> 1;
+        if (e->key >= h[parent].key) break;
+        h[k] = h[parent];
+        k = parent;
+    }
+    h[k] = *e;
+    return 0;
+}
+
+/* java.util.PriorityQueue.poll (siftDownUsingComparator) */
+static void java_pop(Vec *q, Entry *out) {
+    Entry *h = (Entry *)q->p;
+    *out = h[0];
+    Entry item = h[--q->n];
+    Py_ssize_t n = q->n;
+    if (!n) return;
+    Py_ssize_t k = 0, half = n >> 1;
+    while (k < half) {
+        Py_ssize_t child = 2 * k + 1, right = child + 1;
+        Entry *c = &h[child];
+        if (right < n && c->key > h[right].key) { child = right; c = &h[right]; }
+        if (item.key <= c->key) break;
+        h[k] = *c;
+        k = child;
+    }
+    h[k] = item;
+}
+
+/* ---- output ----------------------------------------------------------- */
+
+typedef struct { uint32_t bucket; int idx; int jnode; } Order;
+
+static int order_cmp(const void *a, const void *b) {
+    const Order *x = a, *y = b;
+    if (x->bucket != y->bucket) return x->bucket < y->bucket ? -1 : 1;
+    return x->idx < y->idx ? -1 : (x->idx > y->idx);
+}
+
+static PyObject *build_path(PathNode *pn, PyObject **cache, PyObject **hexes, int H,
+                            int idx, int len) {
+    if (idx < 0) return PyTuple_New(0);
+    if (cache[idx]) { Py_INCREF(cache[idx]); return cache[idx]; }
+    PyObject *t = PyTuple_New(len);
+    if (!t) return NULL;
+    int i = len - 1, j = idx;
+    while (j >= 0 && i >= 0) {
+        int hi = pn[j].x * H + pn[j].y;
+        if (!hexes[hi]) {
+            hexes[hi] = Py_BuildValue("(ii)", pn[j].x, pn[j].y);
+            if (!hexes[hi]) { Py_DECREF(t); return NULL; }
+        }
+        Py_INCREF(hexes[hi]);
+        PyTuple_SET_ITEM(t, i, hexes[hi]);
+        j = pn[j].parent;
+        i--;
+    }
+    cache[idx] = t;
+    Py_INCREF(t);
+    return t;
+}
+
+static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
+    PyObject *nb, *cost_t, *elev_diff, *bridge_cf, *bldg_cf, *depth, *facings;
+    int W, H, sx, sy, walk_mp, run_mp, free_turns, backward, bx, by, blocked_ok;
+    int has_just_stood, java_search, prone_stand_cost, want_acc, initial_step;
+    long tonnage;
+    double m1, m2, m3;
+    if (!PyArg_ParseTuple(args, "OOOOOOiiiiOiiiiiiiliiiiiddd",
+                          &nb, &cost_t, &elev_diff, &bridge_cf, &bldg_cf, &depth,
+                          &W, &H, &sx, &sy, &facings, &initial_step,
+                          &walk_mp, &run_mp, &free_turns, &backward,
+                          &bx, &by, &tonnage, &blocked_ok, &has_just_stood,
+                          &java_search, &prone_stand_cost, &want_acc,
+                          &m1, &m2, &m3))
+        return NULL;
+    if (!PyList_Check(facings)) {
+        PyErr_SetString(PyExc_TypeError, "facings must be a list");
+        return NULL;
+    }
+    /* movement._compiled_search never passes these (it runs the Python body) */
+    if (W <= 0 || H <= 0 || (int64_t)W * H > (1 << 20)) {
+        PyErr_SetString(PyExc_ValueError, "board size out of range");
+        return NULL;
+    }
+    if (sx < 0 || sx >= W || sy < 0 || sy >= H) {
+        PyErr_SetString(PyExc_ValueError, "start hex off the board");
+        return NULL;
+    }
+    if (walk_mp < -VAL_LIMIT || walk_mp > VAL_LIMIT || run_mp < -VAL_LIMIT
+            || run_mp > VAL_LIMIT || prone_stand_cost < -VAL_LIMIT
+            || prone_stand_cost > VAL_LIMIT) {
+        PyErr_SetString(PyExc_ValueError, "MP out of range");
+        return NULL;
+    }
+    if (initial_step != S_NONE && initial_step != S_FWD) {
+        PyErr_SetString(PyExc_ValueError, "initial_step must be 0 or 1");
+        return NULL;
+    }
+    if (!((bx == -1 && by == -1) || (bx >= 0 && bx < W && by >= 0 && by < H))) {
+        PyErr_SetString(PyExc_ValueError, "blocked hex must be on the board or (-1, -1)");
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(facings); i++) {
+        PyObject *fo = PyList_GET_ITEM(facings, i);
+        long sf = PyLong_CheckExact(fo) ? PyLong_AsLong(fo) : -1;
+        if (sf == -1 && PyErr_Occurred()) return NULL;
+        if (sf < 0 || sf > 5) {
+            PyErr_SetString(PyExc_ValueError, "facings must be ints 0..5");
+            return NULL;
+        }
+    }
+
+    PyObject *result = NULL;
+    Ctx c = {nb, cost_t, elev_diff, bridge_cf, bldg_cf, depth, W, H, backward, bx, by,
+             blocked_ok, tonnage, {0.0, m1, m2, m3}, NULL, 0};
+    Py_ssize_t n_nodes = (Py_ssize_t)W * H * 6;
+    c.steps = calloc((size_t)n_nodes, sizeof(Step));
+    /* per node (jnode * 2 + run_blocked): deque top */
+    int *top_mp = malloc(sizeof(int) * 2 * n_nodes);
+    int *top_hm = malloc(sizeof(int) * 2 * n_nodes);
+    signed char *top_state = calloc((size_t)(2 * n_nodes), 1);   /* 0 none, 1 set, 2 prone top */
+    signed char *top_bwd = malloc((size_t)(2 * n_nodes));
+    int *acc_head = malloc(sizeof(int) * n_nodes), *acc_tail = malloc(sizeof(int) * n_nodes);
+    int *acc_order = malloc(sizeof(int) * n_nodes);
+    int n_acc_nodes = 0;
+    Vec q = {NULL, 0, 0, sizeof(Entry)};
+    Vec paths = {NULL, 0, 0, sizeof(PathNode)};
+    Vec accs = {NULL, 0, 0, sizeof(Acc)};
+    PyObject **path_cache = NULL, **hexes = NULL;
+    Order *order = NULL;
+    int *best_idx[2] = {NULL, NULL}, *best_order[2] = {NULL, NULL};
+    int n_best[2] = {0, 0};
+    PyObject *dicts[2] = {NULL, NULL}, *acc_dict = NULL;
+    if (!c.steps || !top_mp || !top_hm || !top_state || !top_bwd || !acc_head || !acc_tail
+            || !acc_order) {
+        PyErr_NoMemory();
+        goto done;
+    }
+    for (Py_ssize_t i = 0; i < n_nodes; i++) acc_head[i] = -1;
+
+    int turn_cost = free_turns ? 0 : 1;
+    int eff_run_mp = backward ? walk_mp : run_mp;
+    int split_rb = !java_search;
+    int prone_search = java_search && has_just_stood && prone_stand_cost > 0;
+    const int64_t SEQ = (int64_t)1 << 32;
+    int64_t seq = 0;
+    int (*push)(Vec *, const Entry *) = java_search ? java_push : min_push;
+    void (*pop)(Vec *, Entry *) = java_search ? java_pop : min_pop;
+    int too_long = 0;   /* decline: the Python body runs */
+
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(facings); i++) {
+        long sf = PyLong_AsLong(PyList_GET_ITEM(facings, i));
+        if (sf == -1 && PyErr_Occurred()) goto done;
+        Entry e = {0};
+        e.mp = prone_search ? -prone_stand_cost : 0;
+        e.step = prone_search ? S_PRONE : initial_step;
+        e.key = java_search ? (int64_t)e.mp * 1024 : (int64_t)e.mp * 1024 * SEQ + seq;
+        e.x = sx; e.y = sy; e.f = (int)sf; e.psr = 1.0; e.path = -1;
+        seq++;
+        /* the start entries all have the same (mp, hexes): appended in order */
+        if (q.n == q.cap && vec_grow(&q) < 0) goto done;
+        ((Entry *)q.p)[q.n++] = e;
+    }
+
+    Entry e;
+    while (q.n > 0) {
+        /* the insertion counter must stay below its key field (SEQ), and the
+         * node / path indices in int: otherwise decline */
+        if (seq >= SEQ - 4 || paths.n >= INT32_MAX - 1 || accs.n >= INT32_MAX - 1) {
+            too_long = 1;
+            break;
+        }
+        pop(&q, &e);
+        int kf = e.bwd ? (e.f + 3) % 6 : e.f;
+        int jnode = (e.x * H + e.y) * 6 + kf;
+        int node = jnode * 2 + ((e.rb && split_rb) ? 1 : 0);
+        Entry n;
+        if (e.step >= S_PRONE) {
+            if (top_state[node]) continue;
+            top_state[node] = 2; top_mp[node] = e.mp; top_hm[node] = e.hm; top_bwd[node] = e.bwd;
+            n = e;
+            n.hm = 0; n.path = -1; n.plen = 0; n.rb = 0; n.bwd = 0; n.bmask = 0;
+            if (e.step != S_PTL && !(e.step == S_PTR && e.consec >= MAXC) && e.mp + 1 <= eff_run_mp) {
+                n.mp = e.mp + 1; n.key = (int64_t)n.mp * 1024; n.f = (e.f + 1) % 6;
+                n.step = S_PTR; n.consec = e.step == S_PTR ? e.consec + 1 : 1;
+                if (push(&q, &n) < 0) goto done;
+            }
+            if (e.step != S_PTR && !(e.step == S_PTL && e.consec >= MAXC) && e.mp + 1 <= eff_run_mp) {
+                n.mp = e.mp + 1; n.key = (int64_t)n.mp * 1024; n.f = (e.f + 5) % 6;
+                n.step = S_PTL; n.consec = e.step == S_PTL ? e.consec + 1 : 1;
+                if (push(&q, &n) < 0) goto done;
+            }
+            if (e.mp + prone_stand_cost <= eff_run_mp) {
+                n.mp = e.mp + prone_stand_cost; n.key = (int64_t)n.mp * 1024; n.f = e.f;
+                n.step = initial_step; n.consec = 0;
+                if (push(&q, &n) < 0) goto done;
+            }
+            continue;
+        }
+        if (top_state[node] == 1) {
+            int tmp = top_mp[node], thm = top_hm[node], tbwd = top_bwd[node];
+            if (tmp > e.mp || thm > e.hm || (thm == e.hm ? tbwd == e.bwd : tmp == e.mp))
+                continue;
+        }
+        top_state[node] = 1; top_mp[node] = e.mp; top_hm[node] = e.hm; top_bwd[node] = e.bwd;
+
+        /* accepted under its Java node */
+        if (accs.n == accs.cap && vec_grow(&accs) < 0) goto done;
+        Acc *a = &((Acc *)accs.p)[accs.n];
+        a->x = e.x; a->y = e.y; a->f = e.f; a->mp = e.mp; a->hm = e.hm; a->psr = e.psr;
+        a->path = e.path; a->plen = e.plen; a->rb = e.rb; a->bmask = e.bmask; a->next = -1;
+        int ai = (int)accs.n++;
+        if (acc_head[jnode] < 0) {
+            acc_head[jnode] = ai;
+            acc_order[n_acc_nodes++] = jnode;
+        } else {
+            ((Acc *)accs.p)[acc_tail[jnode]].next = ai;
+        }
+        acc_tail[jnode] = ai;
+
+        int is_js, eff_last;
+        if (e.step == S_JSL) { is_js = 1; eff_last = S_TL; }
+        else if (e.step == S_JSR) { is_js = 1; eff_last = S_TR; }
+        else {
+            eff_last = e.step;
+            is_js = has_just_stood && e.step == S_FWD && e.plen == 0 && e.x == sx && e.y == sy;
+        }
+        int cur_cap = (e.rb && split_rb) ? walk_mp : eff_run_mp;
+        int new_mp_t = is_js ? e.mp : e.mp + turn_cost;
+
+        n = e;
+        if (eff_last != S_TL && !(eff_last == S_TR && e.consec >= MAXC) && new_mp_t <= cur_cap) {
+            seq++;
+            n.mp = new_mp_t;
+            n.key = java_search ? (int64_t)new_mp_t * 1024 - e.hm
+                                : ((int64_t)new_mp_t * 1024 - e.hm) * SEQ + seq;
+            n.f = (e.f + 1) % 6; n.step = is_js ? S_JSR : S_TR;
+            n.consec = eff_last == S_TR ? e.consec + 1 : 1;
+            if (push(&q, &n) < 0) goto done;
+        }
+        if (eff_last != S_TR && !(eff_last == S_TL && e.consec >= MAXC) && new_mp_t <= cur_cap) {
+            seq++;
+            n.mp = new_mp_t;
+            n.key = java_search ? (int64_t)new_mp_t * 1024 - e.hm
+                                : ((int64_t)new_mp_t * 1024 - e.hm) * SEQ + seq;
+            n.f = (e.f + 5) % 6; n.step = is_js ? S_JSL : S_TL;
+            n.consec = eff_last == S_TL ? e.consec + 1 : 1;
+            if (push(&q, &n) < 0) goto done;
+        }
+
+        Step *st = step_target(&c, e.x, e.y, e.f);
+        if (!st) {
+            if (c.declined) { too_long = 1; break; }
+            goto done;
+        }
+        if (st->state == 2) {
+            int new_rb = e.rb || st->wet;
+            int new_mp_f = e.mp + st->cost;
+            int mp_cap;
+            if (java_search) mp_cap = eff_run_mp;
+            else if (e.plen == 0 && new_rb && !e.rb) mp_cap = eff_run_mp;
+            else if (new_rb) mp_cap = walk_mp;
+            else mp_cap = eff_run_mp;
+            if (new_mp_f <= mp_cap) {
+                if (e.plen >= MAX_PATH) { too_long = 1; break; }
+                int new_hm = st->back == e.bwd ? e.hm + 1 : 1;
+                seq++;
+                if (paths.n == paths.cap && vec_grow(&paths) < 0) goto done;
+                PathNode *pn = &((PathNode *)paths.p)[paths.n];
+                pn->x = st->nx; pn->y = st->ny; pn->parent = e.path;
+                n.path = (int)paths.n++;
+                n.plen = e.plen + 1;
+                n.mp = new_mp_f; n.hm = new_hm;
+                n.key = java_search ? (int64_t)new_mp_f * 1024 - new_hm
+                                    : ((int64_t)new_mp_f * 1024 - new_hm) * SEQ + seq;
+                n.x = st->nx; n.y = st->ny; n.f = e.f;
+                n.psr = st->has_mult ? e.psr * st->mult : e.psr;
+                n.step = S_FWD; n.consec = 0; n.rb = new_rb; n.bwd = st->back;
+                n.bmask = st->back ? (e.bmask | ((uint64_t)1 << e.plen)) : e.bmask;
+                if (push(&q, &n) < 0) goto done;
+            }
+        }
+    }
+    if (too_long) { Py_INCREF(Py_None); result = Py_None; goto done; }
+
+    /* ---- output ---- */
+    Acc *A = (Acc *)accs.p;
+    PathNode *PN = (PathNode *)paths.p;
+    path_cache = calloc((size_t)(paths.n + 1), sizeof(PyObject *));
+    hexes = calloc((size_t)W * H, sizeof(PyObject *));
+    order = malloc(sizeof(Order) * (size_t)(n_acc_nodes + 1));
+    for (int b = 0; b < 2; b++) {
+        best_idx[b] = malloc(sizeof(int) * n_nodes);
+        best_order[b] = malloc(sizeof(int) * n_nodes);
+    }
+    if (!path_cache || !hexes || !order || !best_idx[0] || !best_idx[1] || !best_order[0]
+            || !best_order[1]) {
+        PyErr_NoMemory();
+        goto done;
+    }
+    for (Py_ssize_t i = 0; i < n_nodes; i++) best_idx[0][i] = best_idx[1][i] = -1;
+    /* java.util.HashMap order (movement._java_node_order) */
+    uint32_t cap = 16;
+    while ((int64_t)n_acc_nodes * 4 > (int64_t)cap * 3) cap *= 2;
+    for (int i = 0; i < n_acc_nodes; i++) {
+        int jn = acc_order[i];
+        int f = jn % 6, x = jn / 6 / H, y = jn / 6 % H;
+        int64_t h64 = 31 * (31 * (31 + (int64_t)x) + y) + f;
+        uint32_t h = (uint32_t)h64;
+        order[i].bucket = (h ^ (h >> 16)) & (cap - 1);
+        order[i].idx = i;
+        order[i].jnode = jn;
+    }
+    qsort(order, (size_t)n_acc_nodes, sizeof(Order), order_cmp);
+    for (int i = 0; i < n_acc_nodes; i++) {
+        for (int ai = acc_head[order[i].jnode]; ai >= 0; ai = A[ai].next) {
+            Acc *x = &A[ai];
+            int b = x->mp > walk_mp ? 1 : 0;
+            int ok = (x->x * H + x->y) * 6 + x->f;
+            int cur = best_idx[b][ok];
+            if (cur < 0) {
+                best_order[b][n_best[b]++] = ok;
+                best_idx[b][ok] = ai;
+            } else {
+                Acc *y = &A[cur];
+                if (x->hm != y->hm ? x->hm > y->hm : x->psr > y->psr) best_idx[b][ok] = ai;
+            }
+        }
+    }
+    for (int b = 0; b < 2; b++) {
+        dicts[b] = PyDict_New();
+        if (!dicts[b]) goto done;
+        for (int i = 0; i < n_best[b]; i++) {
+            int ok = best_order[b][i];
+            Acc *x = &A[best_idx[b][ok]];
+            PyObject *path = build_path(PN, path_cache, hexes, H, x->path, x->plen);
+            if (!path) goto done;
+            PyObject *k = Py_BuildValue("(iii)", x->x, x->y, x->f);
+            PyObject *v = k ? Py_BuildValue("(iidNK)", x->mp, x->hm, x->psr, path,
+                                            (unsigned long long)x->bmask) : NULL;
+            if (!v) { Py_XDECREF(k); if (!k) Py_DECREF(path); goto done; }
+            int r = PyDict_SetItem(dicts[b], k, v);
+            Py_DECREF(k); Py_DECREF(v);
+            if (r < 0) goto done;
+        }
+    }
+    if (want_acc) {
+        acc_dict = PyDict_New();
+        if (!acc_dict) goto done;
+        for (int i = 0; i < n_acc_nodes; i++) {
+            int jn = acc_order[i];
+            PyObject *lst = PyList_New(0);
+            if (!lst) goto done;
+            for (int ai = acc_head[jn]; ai >= 0; ai = A[ai].next) {
+                Acc *x = &A[ai];
+                PyObject *path = build_path(PN, path_cache, hexes, H, x->path, x->plen);
+                if (!path) { Py_DECREF(lst); goto done; }
+                PyObject *t = Py_BuildValue("(iiiiidNKO)", x->x, x->y, x->f, x->mp, x->hm,
+                                            x->psr, path, (unsigned long long)x->bmask,
+                                            x->rb ? Py_True : Py_False);
+                if (!t || PyList_Append(lst, t) < 0) { Py_XDECREF(t); Py_DECREF(lst); goto done; }
+                Py_DECREF(t);
+            }
+            PyObject *k = Py_BuildValue("(iii)", jn / 6 / H, jn / 6 % H, jn % 6);
+            int r = k ? PyDict_SetItem(acc_dict, k, lst) : -1;
+            Py_XDECREF(k); Py_DECREF(lst);
+            if (r < 0) goto done;
+        }
+    } else {
+        Py_INCREF(Py_None);
+        acc_dict = Py_None;
+    }
+    result = PyTuple_Pack(3, dicts[0], dicts[1], acc_dict);
+
+done:
+    Py_XDECREF(dicts[0]); Py_XDECREF(dicts[1]); Py_XDECREF(acc_dict);
+    if (path_cache) {
+        for (Py_ssize_t i = 0; i < paths.n; i++) Py_XDECREF(path_cache[i]);
+        free(path_cache);
+    }
+    if (hexes) {
+        for (Py_ssize_t i = 0; i < (Py_ssize_t)W * H; i++) Py_XDECREF(hexes[i]);
+        free(hexes);
+    }
+    free(order);
+    for (int b = 0; b < 2; b++) { free(best_idx[b]); free(best_order[b]); }
+    free(c.steps); free(top_mp); free(top_hm); free(top_state); free(top_bwd);
+    free(acc_head); free(acc_tail); free(acc_order);
+    free(q.p); free(paths.p); free(accs.p);
+    return result;
+}
+
+static PyMethodDef methods[] = {
+    {"facing_bfs_deque", facing_bfs_deque, METH_VARARGS,
+     "Compiled movement._facing_bfs_deque: (best_walk, best_run, accepted or None), "
+     "or None when it declines (a path longer than MAX_PATH, a board-table entry it "
+     "does not reproduce): the caller then runs the Python body."},
+    {NULL, NULL, 0, NULL}
+};
+
+#ifndef PATHFIND_SOURCE_HASH
+#define PATHFIND_SOURCE_HASH ""
+#endif
+#ifndef PATHFIND_BUILD_ROOT
+#define PATHFIND_BUILD_ROOT ""
+#endif
+
+static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "_megamek_pathfind", NULL, -1, methods};
+
+PyMODINIT_FUNC PyInit__megamek_pathfind(void) {
+    PyObject *m = PyModule_Create(&module);
+    if (m && (PyModule_AddStringConstant(m, "SOURCE_HASH", PATHFIND_SOURCE_HASH) < 0
+              || PyModule_AddStringConstant(m, "BUILD_ROOT", PATHFIND_BUILD_ROOT) < 0)) {
+        Py_DECREF(m);
+        return NULL;
+    }
+    return m;
+}

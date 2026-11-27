@@ -417,7 +417,16 @@ if __name__ == "__main__":
         # changed them on some pairings, 2026-11-25), per board
         from megamek_gym.sim.env import MegaMekSimEnv
         run_records.update_record(f"runs/{run_name}",
-                                  deploy_zones=MegaMekSimEnv.zone_summary_for_config(cfg))
+                                  deploy_zones=MegaMekSimEnv.zone_summary_for_config(cfg),
+                                  pathfind=run_records.pathfind_info())
+        # MEGAMEK_EXPECT_COMPILED_PATHFIND=1 (the box): the Python body here is a
+        # crashed run, not a slow one with a warning in its log
+        from megamek_gym.sim import movement
+        try:
+            movement.require_compiled_if_expected()
+        except SystemExit as exc:
+            run_records.finalize_record(f"runs/{run_name}", "crashed", error=str(exc))
+            raise
 
     # Resolve classpath once in the main process before spawning workers.
     # Workers read from the cached file, avoiding concurrent Gradle races.

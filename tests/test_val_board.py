@@ -84,7 +84,7 @@ class TestSupportedTerrainTypes:
 
     @pytest.mark.parametrize("board_name", sorted(SUPPORTED_BOARDS.keys()))
     def test_no_unsupported_terrain(self, board_name, request):
-        megamek_dir = request.config.getoption("--megamek-dir")
+        megamek_dir = request.getfixturevalue("megamek_dir")
         info = SUPPORTED_BOARDS[board_name]
 
         if info.embedded:

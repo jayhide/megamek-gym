@@ -522,7 +522,7 @@ class TestLargerBoard:
 
     @pytest.fixture
     def env_32x17(self, request):
-        megamek_dir = request.config.getoption("--megamek-dir")
+        megamek_dir = request.getfixturevalue("megamek_dir")
         cfg = MegaMekConfig(
             backend="sim",
             board=self.BOARD_32x17,
