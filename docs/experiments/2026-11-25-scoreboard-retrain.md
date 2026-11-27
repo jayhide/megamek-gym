@@ -1,9 +1,50 @@
 # Scoreboard retrain on the corrected sim: a new BASELINES column
 
-Date: 2026-11-25 · Status: **running** (dispatched 2026-11-26 on the box at sim `1d3cb02`); was: prepared, not dispatched (queue file, configs and decision rule committed; follows the reduced [scoreboard pass](2026-11-25-scoreboard-pass.md) in the box's inbox)
-Git: prepared at megamek-gym `db2516f`; **retrain commit: `1d3cb02`** ← the dispatcher fills this one field
-with the master commit that contains the leg-rule removal (normally the same commit as the pass's
-`PASS_COMMIT`; `git diff RETRAIN_COMMIT..<deployed> -- megamek_gym/` must be empty).
+Date: 2026-11-25 · Status: **prepared for re-dispatch on current master** (2026-11-26, user decision; held in the box's inbox, not released; the director deploys and releases it after the box's lane calibration); was: dispatched 2026-11-26 at sim `1d3cb02` and held before it started; before that prepared, not dispatched
+Git: prepared at megamek-gym `db2516f`; **retrain commit: `632bfc5`** (was `1d3cb02`) ← the sim the runs train on;
+`git diff RETRAIN_COMMIT..<deployed> -- megamek_gym/` must be empty, and every counted record
+carries `git.megamek_gym.commit` = the deployed head (`dirty: false`).
+
+**Re-dispatch note (2026-11-26, master).** The user decided the retrain runs on current master
+instead of `1d3cb02`. The retrain sim is **`632bfc5`**; the deploy head is the docs commit that carries this note (no change under `megamek_gym/` after `632bfc5`). Why master:
+the sim at `1d3cb02` is two merges behind (Princess ranks Java's own candidate paths, `8a7b629`;
+pilot damage and consciousness, Princess's aimed shots at an immobile mek, one base piloting roll,
+the game ending in the END phase, `58e891a`; plus the ultra-rough 2 MP hex, `b869ead`), and a
+column trained there would be stale on arrival. The [scoreboard pass](2026-11-25-scoreboard-pass.md),
+which ran on `1d3cb02`, is now the "before" on an older sim, not a same-sim reference.
+What changes in this entry because of that:
+
+- **Same-sim comparisons.** The pathology guard and prediction 1 compare a retrained cell with its
+  frozen checkpoint *on the same sim*; the pass's staleness group is on `1d3cb02`. The queue file
+  therefore gains the staleness group again at its end (8 evals, 4 checkpoints × eval seeds 1, 2,
+  own config, ~2.7 lane-h; label `scoreboard retrain 2026-11 | staleness on the retrain sim`), so
+  both read on the retrain sim. The dry run now lists **134 commands** (126 + 8). The Downtown
+  zone-worth, `time_cost` and wave-A frozen readings of the pass stay on `1d3cb02`: where the rule
+  above cites them (the `time_cost` middle band, the wave-B gate's "differs from the pass's frozen
+  reading"), they are cited as the older sim's.
+- **Start zones.** Re-measured on `632bfc5` (clean worktree; `princess_start_hexes.py measure -k 100`, 40 rounds, the `2222747` design: Downtown 10 tie streams per stationary hex, Locust / Preta / UrbanMech 20; Woodland, Desert Mountain 2, BattleForce 2 all six units and Grasslands Hunchback / Trebuchet / UrbanMech / Preta one stream; 28 cells, ~45 min on 15 processes; raw cells in `runs/princess_starts_632bfc5/`). **Every cut list is unchanged** (112 board / unit / strip lists compared): Downtown south Hunchback and Trebuchet (9,15) (10,15) (11,16) (12,15) (12,16) (13,16), Preta (11,16) (12,16) (13,16), Jenner and Locust (11,16) (13,16), UrbanMech none; nothing elsewhere. So `passive_opponent_starts.json` is not rewritten (it keeps the `2222747` shares) and the retrain's deploy zones are those of the pass. The two margin cells sit where they were: Preta south 0.67 vs 0.36 (gap 0.31, cut), UrbanMech south 0.66 vs 0.37 (gap 0.29, none); Locust (13,16) 0.56.
+- **Pre-dispatch checks on `632bfc5`** (workstation, megamek `ce1c938d5f`, 2026-11-26):
+  unit 1663 passed, integration 17 passed, validation 180 passed; the 42 configs load with
+  `exclude_passive_opponent_starts` and `cover_requires_los` on, `time_cost` 0, no reply channels or
+  `board_pool`, no warning; smoke: `hbk_bf2` with 4 envs × 128 steps × 2 updates through
+  `train_queue.py --detach` and its chained eval, both SUCCESS; `eval.py` on the checkpoint runs
+  torch on 1 thread and OpenMP on 1 (`MEGAMEK_EVAL_THREADS=8` gives 8).
+- **Eval thread fix included** (`97b7d4c`, merged `632bfc5`): the 84 chained evals run on one torch
+  / OpenMP thread, ~4 h less than the time estimate below, which predates it.
+- **Known not to be in this sim**: Java's herding anchor for Princess (branch `princess-herding`,
+  unmerged; it closes the Preta's overshoot, so the Preta column's "Princess movement residual"
+  flag below stands, re-read after that merge); Princess's unmoved-enemy damage estimate (BACKLOG,
+  proposed) and `MoveToContact`; the skid rule for both sides (BACKLOG "Skid rule", proposed);
+  pilot state in the observation (pilot hits / consciousness: the pilot-damage entry's options,
+  undecided; the observation is unchanged, so the agent does not see a knocked-out enemy).
+  Last whole-game reading of this sim's Woodland mirrors against Java (pilot-damage entry, third
+  addendum, merged master `c5334f2`, same sim code as `632bfc5`): every cell within 2.2 σ, the Preta
+  15.5 vs 19.0 (z −2.2) with Princess's hexes moved per round still 4.48 vs Java 4.06.
+- **Workstation records are dirty**: the workstation checkout has an untracked `uv.lock`, so the
+  smoke run's records say `dirty: true` (untracked files count, `run_records.py`). The box checkout
+  must have no untracked file for the records to count.
+
+**Note at dispatch on `1d3cb02` (2026-11-26, superseded by the note above).**
 
 **Note at dispatch (2026-11-26).** Read against what happened since the entry was written; the
 design is unchanged. The sim deployed is current master (`1d3cb02`; validation 151 passed on it, unit suite 1506 passed at `e612fa1` (same code outside `tests/conftest.py`), 2026-11-26), which besides the
@@ -185,6 +226,8 @@ commit (the inbox does that), never replaced by a run on another commit.
 
 ## Dispatch (for the next agent, ~5 minutes; after the reduced pass is in the inbox)
 
+*Re-dispatch 2026-11-26: the retrain commit is `632bfc5`, not `PASS_COMMIT` (the pass ran on `1d3cb02`); one deploy of master; the dry run lists 134 commands with the Jenner block (126 + the 8 staleness evals).*
+
 1. Preconditions: as for the pass (leg-rule removal on master and reviewed; nobody's uncommitted
    sim edit; `box_status.py --brief` clean). The pass and the retrain run on the same commit: one
    deploy serves both.
@@ -207,6 +250,7 @@ commit (the inbox does that), never replaced by a run on another commit.
 (dispatch time, queue dir, whether the Jenner block was included, then one line per finish)
 
 - 2026-11-26 19:49 UTC: `configs/queue_scoreboard_retrain.yaml` as it is, **Jenner block included** (42 runs, 126 commands in the dry run), dropped as `40-scoreboard-retrain.yaml` behind the pass on the same deploy (`b4a9467`, sim `1d3cb02`); starts when the pass drains (~4 h); queue dir to be recorded when it goes active.
+- 2026-11-26: held before it started; re-prepared for master `632bfc5` (re-dispatch note above), the queue file gaining the 8 staleness evals. Release and queue dir to be recorded by the director.
 
 ## Results
 

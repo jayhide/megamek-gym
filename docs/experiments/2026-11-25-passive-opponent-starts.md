@@ -248,3 +248,12 @@ sits on the 0.3 line itself:
 Also on the line but not affecting any cut: Preta north (gap 0.27 ± 0.07), without Java parking. So the Preta's three and the UrbanMech's none are
 decisions of the 0.3 constant, not of the data; the rule is kept as stated. Every other cut group
 clears the margin by ≥ 0.18 (Hunchback 0.48, Trebuchet 0.51, Jenner 0.72, Locust 0.55).
+
+## Addendum (2026-11-26): re-measured on master `632bfc5`, after the candidate-path and pilot-damage merges
+
+Same design as the addendum above (clean worktree at `632bfc5`, `-k 100`, 40 rounds; Downtown 10 tie
+streams per stationary hex, Locust / Preta / UrbanMech 20; the other boards one stream; Jenner /
+Locust Grasslands not run). Raw cells: `runs/princess_starts_632bfc5/` (gitignored). **All 112 cut
+lists unchanged**; the data file is not rewritten. Margin cells: Preta south 0.67 vs 0.36 (gap 0.31,
+cut), UrbanMech south 0.66 vs 0.37 (0.29, none), Locust (13,16) 0.56. The scoreboard retrain
+trains on these zones.
