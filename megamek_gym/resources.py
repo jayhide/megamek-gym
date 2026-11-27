@@ -17,11 +17,23 @@ changes. On CPU a whole 1216-sample minibatch keeps ~250 MB of activations
 live, which makes the update memory-bandwidth-bound and collapses when
 several lanes update at once; 64-sample chunks stay in cache.
 ``MEGAMEK_UPDATE_CHUNK`` overrides the default (0 = whole minibatch).
+
+Evaluation (`eval.py`) is a different shape: one env, a batch-1 forward
+between sim steps. It runs on one torch thread (`eval_torch_threads`):
+torch's default pool (one thread per physical core) spins between forwards
+and, on a machine whose cores are all busy, every forward waits for all of
+its threads to be scheduled — 0.6 ms on one thread vs 60 ms on 16 on the
+loaded workstation, and eight such eval lanes put the box at load ~126 on
+32 threads (docs/experiments/2026-11-26-training-efficiency.md).
+``MEGAMEK_EVAL_THREADS`` overrides it.
 """
 import os
 
 ENV_VAR = "MEGAMEK_TORCH_THREADS"
 GPU_THREADS = 2
+
+EVAL_ENV_VAR = "MEGAMEK_EVAL_THREADS"
+EVAL_THREADS = 1
 
 CHUNK_ENV_VAR = "MEGAMEK_UPDATE_CHUNK"
 CPU_UPDATE_CHUNK = 64
@@ -80,3 +92,17 @@ def update_chunk(device_type, env=None):
         if value >= 0:
             return value
     return 0 if device_type == "cuda" else CPU_UPDATE_CHUNK
+
+
+def eval_torch_threads(env=None):
+    """Torch intra-op threads for an evaluation process (batch-1 forwards).
+
+    1 unless ``MEGAMEK_EVAL_THREADS`` holds a positive integer. Deliberately
+    not ``MEGAMEK_TORCH_THREADS``: that is the training lanes' update budget.
+    """
+    env = os.environ if env is None else env
+    try:
+        value = int(env.get(EVAL_ENV_VAR, ""))
+    except ValueError:
+        value = 0
+    return value if value > 0 else EVAL_THREADS

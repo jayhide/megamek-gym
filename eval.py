@@ -1,3 +1,12 @@
+import os
+
+# One BLAS / OpenMP thread before numpy and torch load (they read these at
+# import time); torch's own pool is set from resources.eval_torch_threads()
+# below. Pre-set values in the environment are respected.
+for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
+             "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import argparse
 from megamek_gym.argutil import strtobool
 import random
@@ -9,7 +18,7 @@ import gymnasium as gym
 from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent, load_agent, load_config_from_checkpoint, load_hierarchical_agent, load_spatial_agent, select_action, select_action_greedy, OUTCOME_MAP
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import hex_bearing
-from megamek_gym import run_records
+from megamek_gym import resources, run_records
 
 
 def parse_args():
@@ -100,6 +109,8 @@ if __name__ == "__main__":
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
+    # batch-1 forwards between sim steps: one thread (megamek_gym/resources.py)
+    torch.set_num_threads(resources.eval_torch_threads())
 
     device = torch.device("cuda" if torch.cuda.is_available() and args.cuda else "cpu")
 
