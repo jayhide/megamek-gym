@@ -1,6 +1,6 @@
 # Pilot damage and consciousness: sizing from Java's records, the rule from source, the sim port
 
-Date: 2026-11-26 · Status: concluded 2026-11-26 for the sim side; second review round done (second addendum: no aim at a covered target, Java's base piloting roll everywhere, the game ends in the END phase; against the pooled Java cells 12 of 12 cell-sides within ±20 %) — **(a): ported; the sim's pilot hits per game are Java's in 11 of 12 cell-sides (±15 %, UrbanMech Princess +25 %, z +1.9), pilot / cockpit deaths match; the Preta cell's RL win share moves 13.1 → 16.9 (Java 19.0). Branch `pilot-damage` not merged; Java cross-validation written, waits for a bridge field; observation change is the user's decision**
+Date: 2026-11-26 · Status: concluded 2026-11-26; **merged into master (`58e891a`) with Princess's candidate paths** after a third review round (third addendum: heat phase and mid-move stand-up after Java's `applyDamage`, the fall tolerance on the base roll and Java's odds table, the RL list's running roll, port 0, collectors on CRASH). First reading with both: every Woodland cell within 2.2 σ of the pooled Java cells, every pilot-hit cell-side within ±15 %; the Hunchback gap is Princess movement, not pilot rules; the Locust RL excess is the ejection after an ammo explosion. Earlier status: concluded 2026-11-26 for the sim side; second review round done (second addendum: no aim at a covered target, Java's base piloting roll everywhere, the game ends in the END phase; against the pooled Java cells 12 of 12 cell-sides within ±20 %) — **(a): ported; the sim's pilot hits per game are Java's in 11 of 12 cell-sides (±15 %, UrbanMech Princess +25 %, z +1.9), pilot / cockpit deaths match; the Preta cell's RL win share moves 13.1 → 16.9 (Java 19.0). Branch `pilot-damage` not merged; Java cross-validation written, waits for a bridge field; observation change is the user's decision**
 Git: megamek-gym `1d3cb02` (branch base), branch `pilot-damage` head `a69cf84` (sim `abe1ef2`), megamek `041b16ef6c` (read only, not edited, no JVM run)
 
 ## Question
@@ -600,3 +600,193 @@ suite was not re-run.
 **What is left** (BACKLOG): kills in the movement phase (above); re-collect the Java cells with
 `cockpit_hit`; the stand-up after a mid-move fall that does not fall on a failure (existing row);
 the observation decision (unchanged, the user's).
+
+
+## Third addendum (2026-11-26): third review round, the merge, the first reading with candidate paths and pilot damage
+
+A third review left five items (F1–F5) and two harness items open; fixed on branch `pilot-damage`
+(`17e7cbc`), then the branch was merged into master (`58e891a`, `--no-ff`) with master's Princess
+candidate paths, plus three commits on master (`4c2c3f2`, `c5334f2`, this docs commit). Bridge:
+megamek branch `pilot-bridge`, megamek `main` merged into it (`7c8fd2450d`: master's
+`rl.debug.paths` dumps), then `ce1c938d5f` (harness / test hook only). Java lines below are that
+worktree's.
+
+**F1. Heat phase after Java's `applyDamage`.** Java prepares the END phase with
+`resetEntityPhase` before the heat (TWPhasePreparationManager.java:193-196 → `resetEntityPhase`
+TWGameManager.java:1065-1118: `applyDamage`, `damageThisPhase = 0`, then
+`heatResolver.resolveHeat`), so slots hit in the physical phase are destroyed and locations lost
+there no longer "this phase" when the heat phase rolls. The sim kept the physical phase's marks
+through `_resolve_heat`: the reactor-shutdown roll of a mek whose hip a kick hit was 8, Java's 10.
+`_resolve_heat` now starts with `start_damage_phase` for every unit (the same also covers the +5 of
+a leg lost in the physical phase and a heat-phase ammo explosion's criticals moving inward). Every
+other `applyDamage` point checked: `resetEntityPhase` at the preparation of INITIATIVE / MOVEMENT /
+FIRING / PHYSICAL (TWPhasePreparationManager.java:83, :183; the sim: `clear_turn_state`, the firing
+and physical `start_damage_phase`), at the END phase's end before `victory()`
+(TWPhaseEndManager.java:280; nothing in the sim reads the marks between the heat and the next
+round's `clear_turn_state`), `MovePathHandler.java:1094` (F2); the rest (ice / black ice
+:827 / :871, skid displacement TWGameManager.java:4592, mines :7914 / :7999 / :8267, pods :10850-10934,
+bombs :18271) is not reachable. Pins: `test_pilot_damage.py::TestHeatPhaseDamageMarks` (the
+review's probe, dice consumed: target 10; the marks are clear when the end phase runs). No Java
+trace: a kick that hits a hip followed by a shutdown in the same round cannot be scripted, only
+fished for.
+
+**F2. Stand-up after a mid-move fall.** Java applies the damage before the continued turn after a
+fall (MovePathHandler.java:1084-1096). `_resolve_movement_psrs` now calls `apply_damage_marks`
+before the recovery stand-up, and does not try it with a destroyed gyro (or a leg and both arms
+gone: the GET_UP step is illegal). Pins: `test_psr_falls.py::TestRecoveryAfterFallDamage` (a hip
+the fall hits: the stand-up at 7, the sim rolled at 5; a gyro the fall destroys: no roll). No Java
+trace (a fall that crits a hip, in water, on a scripted path, is luck).
+
+**Automatic targets in movement checks: the review item is not Java's rule.** The review asked
+that `_stand_up` and `_resolve_jump_landing_psr` roll no dice on an automatic target. Java's
+movement checks do roll: `doSkillCheckInPlace` (TWGameManager.java:8687-8716) and
+`doSkillCheckWhileMoving` (:8839-8877) skip the dice only for `AUTOMATIC_SUCCESS` (and a prone mek
+in place) and otherwise call `Crew.rollPilotingSkill` (Crew.java:1178-1184, 2d6); the getting-up
+check (MovePathHandler.java:2062-2075) and the landing check (:776-779) go through
+`doSkillCheckInPlace`. Only the end-of-phase `resolvePilotingRolls` skips the dice for an
+automatic roll (already the sim's). So both keep their dice, pinned
+(`test_pilot_damage.py::TestAutomaticMovementChecks`), and `Game._roll_psr` (the water entry and the
+recovery stand-up), which had returned without dice, now rolls too (`test_leg_loss.py` /
+`test_pilot_damage.py::TestPilotingRolls` pins changed from "no dice" to "2d6, fails"). None of
+these is reachable in a supported game (a mek with an automatic base does not move).
+
+**F3. The pathfinder's fall tolerance starts from the base roll.** `checkWaterMove` is
+`getBasePilotingRoll` + the depth modifier (Entity.java:8623-8657, via SharedUtility.java:341 /
+:639); the sim's pathfinder used `template.piloting` (movement.py, four sites; on master
+`princess_paths._longest_paths` too). Now `Unit.base_piloting_target()` everywhere; an automatic
+base gives probability 0 (`Compute.oddsAbove` 0 above 12, a sentinel plus a modifier is not in the
+table). Found on the way, both Java's and both validated: (a) the path probability is
+`Compute.oddsAbove(n) / 100` per roll (Compute.java:417-433: 97.2, 91.6, 83.3 … — truncated), the
+products the tolerances compare; the sim used exact fractions (`movement._psr_success_prob` now
+Java's table; four rolls at 3 and two at 4 are 0.7490 in Java, 0.7507 exact, across Princess's
+0.75); (b) the RL list's probability carries the running-with-damage roll
+(`checkRunningWithDamage`, appended after the steps' rolls, SharedUtility.java:599-601); only
+Princess's did (`run_damage_probability` moves to `movement.py`). Java:
+`test_val_bf2.py::TestBF2FallToleranceOnTheBase` — every dry hex within 2 of BattleForce 2's
+water, a Trebuchet with an earlier gyro hit and one with an earlier hip hit (injected on the
+server's copy as well, `crit_state_on_server`, below) and a pristine Preta: no Java destination
+missing, every Java success probability of a path variant (end hex, facing, MP, hexes) one the sim
+gives, no variant the sim keeps that Java's 0.3 dropped — 15,630 / 4,715 / 21,208 variants compared
+(9,616 / 2,648 / 628 with a roll), on variants that cannot touch the paved road (Java's skid roll,
+not ported, is the one difference left there: `[rl-moves-filtered] ... running & turning on
+pavement`). The bare skill fails it (244 differences on the gyro probes). No-JVM:
+`test_pilot_damage.py::TestPathfinderBase`. Princess's side, Preta on BattleForce 2: the stored
+fixture has no such decision, so 8 games were collected on `pilot-bridge` (122 decisions, session
+scratchpad `pilot-merge/pretabf2/`, not added to the fixture): candidate sets equal in 94 of 120
+(the differences at the bridge hex (2,6) / (2,5) / (2,7) but 6, near it), ranked sets in 34 of 108;
+of the sim's 2,516 extra ranked paths 1,917 run over the road and 595 are walks that inherit such a
+run's probability through her cache by end state (both the skid roll), 4 unexplained; Java's extra
+ranked paths are all at the bridge. With the bare skill: 30 of 108, 12 unexplained. Master's
+`test_princess_candidates.py` counts stand unchanged after the merge (the fixture's water boards
+hold Trebuchet and Jenner decisions with pristine pilots).
+
+**F4 / F5, docs and tests.** The fire-exchange piloting comparison stubs `_resolve_pending_psrs`:
+it compares the triggers the sim queues on Java's dice and their assembled target with Java's
+records, not the roll loop (dice, fall, avoid roll), which `test_val_get_up.py` /
+`test_val_leg_loss.py` / `test_val_pilot.py` replay on Java's dice; the docs said "on the live
+path" (fire_exchange.py, test_val_fire_exchange.py, sim-status, BACKLOG, CLAUDE.md reworded;
+running the loop there is a BACKLOG row). Correction to the second addendum: the seven new
+piloting duels were chosen from **24 of 30 collected duels; 6 were dropped because injected
+`crit_state` exists only on the RL client's copy**. `test_aimed_shots.py::test_water_cover_is_not_aimed_at`:
+its dry-hex control sat under an `if` never true on BattleForce 2; it now finds the nearest dry
+hex without cover and asserts the aim. `megamek_gym/sim/CLAUDE.md`: the phase-snapshot line said a
+mid-round kill leaves later phases out (since the END-phase game end only a movement-phase kill
+does). `test_roll_log._sim_aimed_location` notes its 1 v 1 assumption (all attack records at a
+target pooled as one shooter's).
+
+**Harness.** (1) RLGameRunner's game server binds port 0 (the OS picks; `Server` binds
+`new ServerSocket(port)`, Server.java:417, and every reader uses `server.getPort()` =
+`getLocalPort`, :1436-1438); the random port in `[MIN_PORT_FOR_QUICK_GAME, MAX_PORT)` collided once
+in the second addendum's suite. (2) The collectors raise `JavaCollectionError` with the JVM log on
+the bridge's CRASH observation (RLGameRunner.java:1246-1250) instead of returning it as a trace:
+single-bot (reset, injection, steps), dual-bot and probe collectors (`raise_if_crash`), the
+coverage loop (a crash is no shortfall to try the next seed on); `tests/test_collectors.py`
+(no JVM: a fake bridge socket for the socket collectors). (3) Test hook `crit_state_on_server`
+(RLBotClient / RLGameRunner `setServerCritInjector`): the injected slots on the server's copy, so
+its broadcasts carry them — what F3's probes needed. Injecting damage with every probe position
+made the client's entity update race the probe (the observation's units showed the previous
+position); the probe collector injects the damage once, before the positions.
+
+**Merge.** Conflicts: `tests/test_reply.py` (master's `test_former_hex_misses_are_gone` kept, the
+branch's `test_known_hex_miss` dropped; on the merged tree n ≥ 8 per board and no miss), BACKLOG
+(the aimed-shot row: both sides' notes), this entry (add / add: master's copy was an earlier state
+of the branch's). Semantic: `princess_paths` stands an immobile unit still (was `shutdown` only),
+its fall tolerance from the base roll (F3); `decision_state.py` sets `opponent_aims = False` (its
+firing is stubbed; for when it is not); the `ultra_rough_*` probe fixtures moved to port offsets
+123-125 (master's 120-122 collided with the branch's pilot fixtures, `test_collectors.py`).
+**Re-pins and causes:** `test_princess_candidates.py::TestValidation` 15/36 → 41.6/100, 21/36 →
+58.3/100 (Java's odds table, F3); `test_outcome_parity.py::test_a_legged_princess_plays_on` seed 131
+→ 214 (round 23 of 27; the pilot rolls take dice, so the seeded games differ); `test_pilot_damage.py::
+TestPathfinderBase` gyro case (its one-hex wet paths are runs and now carry the running roll:
+dropped by the 0.3); `test_pred_reply.py::TestEnvBlock::test_info_fields` (the invariant
+`pred_reply_valid == aux_valid` fails in a round the enemy is immobile — shut down or, now,
+unconscious: the predicted-reply block predicts nothing, the auxiliary head keeps its target; seed
+56 has such a round; pinned as the exception, BACKLOG row for the decision). Unchanged on the merged
+tree: `test_reply.py`, `test_princess_tie_break.py`, `test_get_up_roll.py`, `test_leg_loss.py` (but
+the automatic-target pin above), `test_psr_falls.py`, the branch's outcome-parity seed 114 and the
+fire-exchange duels (validation suite).
+
+**Suites** (merged master, foreground, once each after the last code change; megamek worktree
+`pilot-bridge` `ce1c938d5f`; logs in the session scratchpad `pilot-merge/logs/`): unit **1,656
+passed** (`unit.log`, head `c5334f2`; the run before at `4c2c3f2`, `unit_at_4c2c3f2.log`: 1 failed,
+`test_pred_reply` above, fixed); integration **17 passed** (`integration.log`); validation **180
+passed** (`validation.log`, 9 min, `--trace-workers 4`). Master's validation suite needs the megamek
+worktree on `pilot-bridge` until megamek `main` is fast-forwarded to it (crew roll records,
+`crit_state_on_server`, aimed-location records, port 0).
+
+### The six-cell Woodland reading: candidate paths and pilot damage together
+
+Sim-only, the outcome-parity Princess arm, 1,000 seeds per cell, merged master `c5334f2`, against
+the pooled Java cells (script session scratchpad `pilot-merge/read/run.py`, `table.py`,
+`falls.py`, `lastround.py`; records `merged1000.jsonl`). RL win % (z vs Java); "branch alone" is the
+second addendum's fix2 reading (old Princess).
+
+| cell | Java (n) | branch alone | merged | pilot hits RL: Java / merged (z, %) | Princess: Java / merged (z, %) |
+|---|---|---|---|---|---|
+| Trebuchet | 38.3 (1,000) | 39.8 (+0.7) | **40.6 (+1.1)** | 2.54 / 2.51 (−0.2, −1 %) | 1.74 / 1.92 (+2.1, +10 %) |
+| Preta | 19.0 (1,300) | 16.1 (−1.8) | **15.5 (−2.2)** | 2.60 / 2.73 (+1.6, +5 %) | 0.86 / 0.74 (−1.9, −14 %) |
+| Hunchback | 34.6 (1,300) | 29.4 (−2.7) | **31.8 (−1.4)** | 2.00 / 2.06 (+0.7, +3 %) | 1.33 / 1.25 (−1.0, −6 %) |
+| Locust | 12.0 (1,000) | 11.3 (−0.5) | **12.4 (+0.3)** | 2.69 / 2.93 (+2.8, +9 %) | 0.60 / 0.62 (+0.3, +3 %) |
+| Jenner | 22.0 (1,000) | 21.3 (−0.4) | **22.7 (+0.4)** | 2.39 / 2.50 (+1.2, +5 %) | 1.00 / 0.95 (−0.7, −5 %) |
+| UrbanMech | 28.1 (1,000) | 26.5 (−0.8) | **26.3 (−0.9)** | 1.55 / 1.50 (−0.7, −4 %) | 0.88 / 0.80 (−1.2, −9 %) |
+
+Every cell within 2.2 σ of Java, five within 1.4 σ; every pilot-hit cell-side within ±15 % (the
+second addendum's band ±20 %). Princess's hexes moved per round: **Preta 4.48 ± 0.03** (Java 4.06 ±
+0.04, z +8.7; master alone 4.49), **Jenner 4.63 ± 0.06** (Java 3.99; master alone 4.67) — pilot
+damage does not touch her movement residual (BACKLOG herding / MoveToContact rows). Pilot-or-cockpit
+endings within 1 point of Java in every cell-side.
+
+**Attribution, Hunchback** (sim-only splits of the merged sim, 1,000 seeds each): merged 31.8, no
+pilot hits at all (`damage_crew` a no-op; the avoid / ejection rolls still made) 31.2, Princess not
+aiming 31.9 — within one SE of each other (~1.5). On Java's candidate paths pilot damage moves the
+cell by < 1 point; master alone (candidate paths, no pilot damage) read 32.7. The branch-alone drop
+(32.0 → 29.3 at the port) does not survive the merge: it was the old Princess (the RL legal-move list
+she ranked) together with the pilot rules, or noise of that size (base → port differences were not
+paired, ~±2 SE). The cell's remaining −2.8 points (z −1.4) are master's own (−1.9, z −1.0): the
+Princess movement residual, not a pilot rule.
+
+**Attribution, the RL side's pilot hits** (`falls.py`, `lastround.py`; Java's per-game fields: falls,
+pilot hits per round from the per-round trace):
+
+- **Preta RL (+5 %, z +1.6)**: the excess is mid-game — hits before the last round 2.06 vs 1.92 (z
+  +2.4), with more falls (1.35 vs 1.30 per game, z +1.5) and prone rounds (2.60 vs 2.37); the last
+  round matches (0.67 vs 0.68). Falls carry the Preta's mid-game hits (sim sources: 1.76 of 2.44
+  non-final per game from falls), so this is the known fall / adjacency residual (Princess moves
+  more: more adjacency, more kicks), not a pilot rule.
+- **Locust RL (+9 %, z +2.8)**: the excess is the last round — 1.18 vs 0.86 hits (z +4.4), while
+  mid-game hits (1.75 vs 1.83) and falls (1.16 vs 1.16) match. Split by the RL unit's ending class:
+  games ended by an ammo explosion carry it — **3.73 hits in that round in the sim vs 2.73 in Java**
+  per such game (and 27.6 vs 24.5 % of games): 0.28 of the 0.32. The two explosion hits are
+  certain (`explodeEquipment`, both sides); the rest is the automatic ejection's piloting roll
+  (`(target − roll) // 2` when missed by 2+). The same per-explosion excess, smaller, in the
+  Hunchback (3.23 vs 2.76) and Jenner (3.61 vs 3.17), Trebuchet +0.15, UrbanMech −0.15. The roll's
+  target per record is Java's in `test_val_pilot.py` (ammo-ejection fixtures), so the candidate is
+  the state at the ejection — prone, unconscious (+3, after the explosion's two hits), head
+  structure lost, the landing hex — not its formula. Not traced further (BACKLOG row).
+
+**What is left** (BACKLOG): the ejection-hits excess per ammo explosion (new row); the fire-exchange
+roll loop on Java's dice (new row); the auxiliary target with an immobile enemy (new row, user / ML
+decision); the skid rule (RL list and Princess; F3's probes and the Preta fixture both show it);
+running-with-damage when the move is played; kills in the movement phase; re-collecting the Java
+cells with `cockpit_hit`; passive start zones and BASELINES predate this merge too (not re-measured,
+row updated); the observation decision (unchanged, the user's).

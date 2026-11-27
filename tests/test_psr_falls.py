@@ -1193,7 +1193,7 @@ class TestFullGameWithFalls:
 
 class TestRecoveryAfterFallDamage:
     """Java applies the damage before the continued turn after a fall
-    (MovePathHandler.java:1093-1096: ``entity.applyDamage()``): slots the fall
+    (MovePathHandler.java:1084-1096: ``entity.applyDamage()``): slots the fall
     hit are destroyed when the stand-up rolls, so its base counts them. The
     fall's critical hit is applied with the sim's own ``_apply_critical_choice``
     right after the fall (the dice of a real fall critical are pinned

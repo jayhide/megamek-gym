@@ -201,7 +201,7 @@ class MovementPhaseMixin:
 
                 # Java applies the damage (hit slots -> destroyed, locations
                 # lost no longer "this phase") before the continued turn after a
-                # fall (MovePathHandler.java:1093-1096: entity.applyDamage()
+                # fall (MovePathHandler.java:1084-1096: entity.applyDamage()
                 # ahead of the new turn), so the stand-up roll's base counts the
                 # slots the fall hit.
                 unit.apply_damage_marks()
