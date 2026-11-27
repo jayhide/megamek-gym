@@ -1,6 +1,6 @@
 # Eval-only scoreboard pass on the corrected sim
 
-Date: 2026-11-25 · Status: **running** (dispatched 2026-11-26 on the box at sim `1d3cb02`); was: prepared, not dispatched; **reduced 2026-11-25** after the frozen-drop attribution (see "Revision"; 86 entries, ~31 lane-h); waits for the leg-rule removal to be merged and reviewed
+Date: 2026-11-25 · Status: **concluded 2026-11-26** (86 / 86 entries ok, queue `queue__20261126_194749`, ~6 h 49 wall; records of sim `1d3cb02`, **not** of the retrain sim `632bfc5`; see "Conclusion"); was: running (dispatched 2026-11-26 on the box at sim `1d3cb02`); was: prepared, not dispatched; **reduced 2026-11-25** after the frozen-drop attribution (see "Revision"; 86 entries, ~31 lane-h); waits for the leg-rule removal to be merged and reviewed
 Git: prepared at megamek-gym `372ee0a`; **pass commit: `1d3cb02`** ← the dispatcher fills this one field
 with the master commit that contains the leg-rule removal (the sim the pass measures; `git diff
 PASS_COMMIT..<deployed> -- megamek_gym/` must be empty).
@@ -272,11 +272,188 @@ the retrain's pathology guard, not ruled on here.]*
 - 2026-11-26 19:47 UTC: deployed `b4a9467` (sim = `1d3cb02`, docs-only commit on top), queue container restarted, `30-scoreboard-pass.yaml` active as `runs/queue__20261126_194749` (86 entries; dry run 86 commands); 8 lanes started on the three oracle-reply, three predicted-reply and the two Locust Grasslands staleness evals. Workstation floors: `engage_value.py` from a clean worktree at `1d3cb02`, 5 workers, outputs `runs/engage_value/<run>.pass.{six,all}.json`.
 - 2026-11-26 20:03 UTC: floors done (9 checkpoints × six / all, 14 min, no failure). Old zones, W / L / D %, at `1d3cb02` (vs `56d3c70`): scripted `walk` whole cell 40.2 / 55.2 / 4.6 (53.2 / 45.5 / 1.3), `walk:2` on the six cul-de-sac starts 42.1 / 54.2 / 3.8 (55.4 / 43.6 / 1.0). Time-cost checkpoints, whole cell `policy`: tc02 39.7 / 41.3, tc03 39.0 / 43.5, tc05 42.0 / 42.1 wins (all 72–78 before), draws 2.8–3.9 %; `hybrid` − `policy` paired −1.0 to +0.4. Controls (`policy`, whole cell): tc00 25.2 / 17.7 wins with 32.8 / 45.8 % draws, `cover_requires_los` 30.9 wins / 32.7 % draws; their `hybrid` arm now draws 21–25 % (whole cell) and 53–55 % (six starts) where it drew ≤ 2 % at `56d3c70` (standoff street distance 5.9 vs 1.5): the override no longer closes in. Read in the close-out.
 
+- 2026-11-27 (UTC) ~02:36: queue finished, 86 / 86 `success`, exit 0 (`runs/queue__20261126_194749/queue_state.yaml`); ~6 h 49 wall against the ~4 h estimate (band 3–6 h): the eval lanes ran torch's 16-thread default pool (fixed afterwards, `97b7d4c` / `632bfc5`, [training efficiency](2026-11-26-training-efficiency.md)).
+
 ## Results
+
+**Which sim these are records of.** Every number below is a frozen checkpoint on sim `1d3cb02`.
+After the pass was dispatched the user chose to retrain on current master, sim **`632bfc5`**, two
+merges further (Princess ranks Java's own candidate paths, `8a7b629`; pilot damage and
+consciousness, aimed shots at an immobile mek, one base piloting roll, game end in the END phase,
+`58e891a`; the ultra-rough 2 MP hex, `b869ead`). The [scoreboard retrain](2026-11-25-scoreboard-retrain.md)
+re-runs the staleness group on its own sim; this pass is the "before" on an older sim, not a
+same-sim reference. Each conclusion says whether it still informs anything on `632bfc5`.
+
+**Record check (the close-out check of "Design").** 86 records carry the label prefix
+`scoreboard pass 2026-11`; all 86 have `git.megamek_gym.commit` = `b4a9467` (the deployed
+docs-only head) and `dirty: false`, and `git diff 1d3cb02..b4a9467 -- megamek_gym/` is empty. No
+record excluded. 1000 greedy games per record; eval seed 1 and 2 = the recorded streams. Collected
+by a scratch reader over `runs/*/evals/*.json` (the `survey_table.py` filter of friction 1 was not
+needed: the records are read directly).
+
+**Reference R** = mean of the run's two most recent own-config records before the pass (W / L / D %).
+For the Hunchback and Trebuchet Downtown reach / `cover_requires_los` cells that is the 2026-11-16/17
+connected-deployment re-measure (sim `54e98cd`); the Jenner and Locust Downtown cells have no
+re-measure, so their R is the 2026-11-13 survey (`cc0c0bd`); the Preta `dhs` and time-cost cells
+`56d3c70` (box sim `367da2a`); the frozen reach / reply arms 2026-11-10/21 (pre-heat-fix sims).
+"own" = own config (old zones), "new" = `--config` (default zones); win % per eval seed, then the
+two-seed mean W / L / D.
+
+### Downtown zone arms (2 × 1000 per arm)
+
+| Checkpoint | R | own s1 / s2 W | own W / L / D | new s1 / s2 W | new W / L / D | sim effect own − R | zone effect new − own | ΔD new − own |
+|---|---|---|---|---|---|---|---|---|
+| `cnn-mir-hbk-downtown-reach__9401` (cover off) | 35.5 / 24.8 / 39.6 | 22.7 / 22.7 | 22.7 / 40.8 / 36.5 | 29.7 / 28.3 | 29.0 / 57.0 / 14.0 | −12.8 | **+6.3** | −22.5 |
+| `cnn-mir-hbk-downtown-coverlos__9401` | 40.8 / 22.9 / 36.3 | 31.9 / 33.3 | 32.6 / 35.2 / 32.2 | 45.7 / 47.8 | 46.8 / 46.1 / 7.1 | −8.2 | +14.2 | −25.1 |
+| `cnn-mir-treb-downtown-reach__9401` | 52.6 / 20.9 / 26.5 | 29.7 / 31.6 | 30.6 / 41.1 / 28.2 | 41.5 / 39.9 | 40.7 / 52.6 / 6.7 | −22.0 | +10.1 | −21.6 |
+| `cnn-mir-treb-downtown-coverlos__9401` | 74.0 / 25.0 / 1.1 | 39.1 / 40.2 | 39.7 / 55.1 / 5.2 | 35.1 / 37.3 | 36.2 / 58.2 / 5.6 | −34.3 | −3.5 | +0.3 |
+| `cnn-mir-preta-downtown-dhs__9401` | 70.1 / 23.8 / 6.2 | 26.3 / 24.9 | 25.6 / 68.9 / 5.5 | 25.1 / 25.5 | 25.3 / 69.7 / 5.0 | −44.5 | −0.3 | −0.5 |
+| `cnn-mir-jenner-downtown-reach__9401` | 75.0 / 22.9 / 2.0 | 35.5 / 36.0 | 35.8 / 61.8 / 2.5 | 35.3 / 35.4 | 35.3 / 62.0 / 2.6 | −39.2 | **−0.4** | +0.1 |
+| `cnn-mir-locust-downtown-reach__9401` | 76.4 / 10.3 / 13.3 | 23.0 / 21.9 | 22.4 / 75.2 / 2.3 | 22.5 / 20.7 | 21.6 / 76.0 / 2.4 | −54.0 | **−0.8** | +0.1 |
+
+### Hunchback Downtown time cost (2 × 1000 per arm)
+
+| Checkpoint | R | own s1 / s2 W | own W / L / D | own D s1 / s2 | new s1 / s2 W | new W / L / D | own − R | new − own |
+|---|---|---|---|---|---|---|---|---|
+| `tc00__9401` (control) | 50.4 / 17.2 / 32.4 | 21.6 / 21.5 | 21.6 / 46.3 / 32.2 | 32.1 / 32.2 | 29.0 / 32.6 | 30.8 / 62.5 / 6.7 | −28.9 | **+9.2** |
+| `tc00__9402` (control) | 54.1 / 14.5 / 31.4 | 17.4 / 19.0 | 18.2 / 36.5 / 45.4 | 44.2 / 46.5 | 24.4 / 24.8 | 24.6 / 48.2 / 27.1 | −36.0 | **+6.4** |
+| `tc02__9401` | 76.4 / 22.6 / 1.0 | 39.3 / 39.2 | 39.2 / 57.4 / 3.4 | 3.5 / 3.3 | 38.6 / 41.7 | 40.2 / 56.8 / 3.1 | −37.2 | +0.9 |
+| `tc02__9402` | 75.1 / 24.4 / 0.6 | 39.6 / 41.3 | 40.5 / 55.0 / 4.5 | 4.1 / 4.9 | 41.0 / 41.2 | 41.1 / 55.2 / 3.8 | −34.6 | +0.6 |
+| `tc03__9401` | 72.7 / 26.2 / 1.1 | 37.0 / 37.9 | 37.5 / 59.8 / 2.8 | 2.7 / 2.8 | 40.4 / 42.4 | 41.4 / 55.2 / 3.4 | −35.2 | +3.9 |
+| `tc03__9402` | 75.7 / 23.5 / 0.9 | 44.1 / 41.8 | 43.0 / 53.9 / 3.2 | 2.7 / 3.7 | 42.0 / 42.3 | 42.1 / 54.9 / 3.0 | −32.7 | −0.8 |
+| `tc05__9401` | 71.7 / 27.2 / 1.1 | 40.2 / 38.2 | 39.2 / 57.3 / 3.5 | 3.4 / 3.5 | 42.1 / 41.4 | 41.8 / 55.4 / 2.9 | −32.5 | +2.5 |
+| `tc05__9402` | 73.7 / 25.2 / 1.1 | 40.8 / 38.5 | 39.6 / 57.2 / 3.1 | 2.8 / 3.4 | 42.5 / 41.5 | 42.0 / 54.9 / 3.1 | −34.0 | +2.4 |
+
+Mean game length: time-cost checkpoints 6.4–8.0 rounds (own zones), controls 22.5–28.1.
+
+Scripted floors (`engage_value.py`, workstation, clean worktree at `1d3cb02`, old zones, 1000 games
+whole cell / 200 per cul-de-sac start; seeds of the tool, not of `eval.py`), W / L / D %:
+
+| Checkpoint | `policy` whole cell | `hybrid` whole cell | `hybrid` − `policy` W | `policy` six starts | `hybrid` six starts |
+|---|---|---|---|---|---|
+| `tc00__9401` | 25.2 / 42.0 / 32.8 | 29.2 / 49.8 / 21.0 | +4.0 | 6.2 / 11.8 / 82.0 | 18.8 / 28.2 / 52.9 |
+| `tc00__9402` | 17.7 / 36.5 / 45.8 | 27.0 / 48.2 / 24.8 | +9.3 | 4.8 / 10.7 / 84.6 | 15.8 / 31.2 / 53.0 |
+| `tc02__9401` | 39.7 / 56.9 / 3.4 | 38.7 / 58.2 / 3.1 | −1.0 | 35.1 / 62.7 / 2.2 | 35.3 / 62.6 / 2.1 |
+| `tc02__9402` | 41.3 / 54.8 / 3.9 | 41.5 / 54.9 / 3.6 | +0.2 | 38.3 / 59.1 / 2.6 | 37.6 / 60.1 / 2.3 |
+| `tc03__9401` | 39.0 / 57.5 / 3.5 | 39.3 / 57.4 / 3.3 | +0.3 | 41.9 / 54.4 / 3.7 | 41.6 / 54.9 / 3.5 |
+| `tc03__9402` | 43.5 / 53.3 / 3.2 | 43.2 / 53.5 / 3.3 | −0.3 | 40.0 / 56.7 / 3.3 | 40.1 / 56.8 / 3.1 |
+| `tc05__9401` | 42.0 / 54.8 / 3.2 | 42.0 / 54.8 / 3.2 | 0.0 | 40.2 / 54.8 / 5.0 | 41.5 / 54.1 / 4.4 |
+| `tc05__9402` | 42.1 / 55.1 / 2.8 | 42.5 / 54.7 / 2.8 | +0.4 | 39.2 / 56.9 / 3.9 | 39.7 / 56.6 / 3.8 |
+| `cnn-mir-hbk-downtown-coverlos__9401` (old specialist) | 30.9 / 36.4 / 32.7 | **36.8** / 42.7 / 20.5 | +5.9 | 9.4 / 9.3 / 81.2 | 19.4 / 26.0 / 54.6 |
+| scripted `walk` (whole cell) / `walk:2` (six) | **40.2** / 55.2 / 4.6 | | | 42.1 / 54.2 / 3.8 | |
+
+At `56d3c70` the same tool read: scripted `walk` 53.2 / 45.5 / 1.3, time-cost `policy` 72–78 wins,
+the controls' `hybrid` ≤ 2 % draws (street distance at the standoff 1.5; now 5.0–6.4: the override
+no longer closes in).
+
+### Preta vs Hunchback (wave-B gate)
+
+| Group | Checkpoint | s1 W / L / D | s2 W / L / D | R (W / D) |
+|---|---|---|---|---|
+| wave A reach (`dhs`) | `cnn-preta-hb-reach-dhs__9501` | 72.7 / 12.0 / 15.3 | 73.0 / 10.0 / 17.0 | 74.5 / 12.7 |
+| | `__9502` | 70.2 / 9.9 / 19.9 | 70.9 / 9.2 / 19.9 | 76.8 / 13.2 |
+| | `__9503` | 74.5 / 10.5 / 15.0 | 73.8 / 10.3 / 15.9 | 75.8 / 12.5 |
+| frozen reach | `cnn-preta-hb-reach__9501` | 55.0 / 4.7 / 40.3 | 60.0 / 4.2 / 35.8 | 43.4 / 48.7 |
+| | `__9502` | 56.0 / 4.2 / 39.8 | 56.4 / 3.2 / 40.4 | 41.4 / 48.3 |
+| | `__9503` | 60.5 / 4.7 / 34.8 | 55.2 / 4.1 / 40.7 | 43.3 / 48.5 |
+| frozen oracle reply | `cnn-preta-hb-reachreply__9501` / `9502` / `9503` | 92.2 / 3.0 / 4.8 · 89.9 / 3.2 / 6.9 · 90.0 / 3.3 / 6.7 | — | 54.9 · 56.8 · 56.5 |
+| frozen predicted reply | `cnn-preta-hb-pred__9501` / `9502` / `9503` | 85.4 / 3.5 / 11.1 · 86.5 / 3.8 / 9.7 · 84.1 / 4.3 / 11.6 | — | 50.5 · 51.2 · 50.3 |
+
+Wave A reach, three-seed means: **W 72.5, L 10.3, D 17.2 %** (R 75.7 / 11.5 / 12.8). Seed 1 only,
+three checkpoints each: frozen reach 57.2, predicted reply 85.3, oracle reply 90.7 wins. (The frozen
+reply arms' R predates the heat-sink fix; on the corrected sim of 2026-11-24 the same policies read
+reach 73.3 / predicted 82.0 / oracle 86.5, [Preta double heat sinks](2026-11-24-preta-double-heat-sinks.md).)
+
+### Staleness record (own config, 2 × 1000)
+
+| Checkpoint | R | s1 / s2 W | W / L / D | own − R | attribution at `9b3b5e3`, first 200 of seed 1 | pass, the same 200 episodes |
+|---|---|---|---|---|---|---|
+| `cnn-mir-treb-woodland-reach__9401` | 82.7 / 16.9 / 0.4 | 55.7 / 53.3 | 54.5 / 43.2 / 2.4 | −28.2 | 67.0 / 25.5 / 7.5 | 53.5 / 44.0 / 2.5 |
+| `cnn-mir-hbk-woodland-reach__9401` | 75.5 / 23.5 / 0.9 | 63.2 / 61.5 | 62.4 / 35.6 / 2.0 | −13.1 | — | 65.5 / 33.5 / 1.0 |
+| `cnn-mir-locust-grass-reach__9401` | 81.5 / 17.7 / 0.8 | 26.5 / 26.6 | 26.6 / 71.7 / 1.8 | −55.0 | 69.0 / 27.5 / 3.5 | 26.0 / 72.0 / 2.0 |
+| `cnn-mir-preta-woodland-dhs__9401` | 80.1 / 19.2 / 0.7 | 40.0 / 36.3 | 38.1 / 61.1 / 0.8 | −41.9 | 70.5 / 26.5 / 3.0 | 44.0 / 55.0 / 1.0 |
+| (`cnn-mir-hbk-downtown-reach__9401`, old zones) | | | | | 22.5 / 35.0 / 42.5 | 26.5 / 38.0 / 35.5 |
+| (`cnn-hbk-downtown-tc02__9401`, old zones) | | | | | 38.5 / 56.0 / 5.5 | 39.0 / 59.0 / 2.0 |
+
+Between `9b3b5e3` and `1d3cb02`, on identical episode seeds: Trebuchet Woodland −13.5, Locust
+Grasslands −43.0, Preta Woodland −26.5, the two Hunchback Downtown checkpoints +4.0 / +0.5. Not
+attributed. The sim commits in that range are the leg-rule removal (`92b0685`) and the Princess
+ports: melee level rules (`15e7c41`), the tie-break (`33eb912`), physical terms of the path score
+(`7d161bc`), physical-attack choice (`37b2c17`), hexes moved (`eb5714a`) and their review fixes.
+All of them are pinned against Java.
+
+### Spot checks against the raw records
+
+Read by hand from the `summary` blocks of the JSON files (wins / losses / draws of 1000):
+`cnn-preta-hb-reach-dhs__9501…/evals/eval_20261126_235717.json` (seed 2: 730 / 100 / 170 → 73.0 /
+10.0 / 17.0, as in the table); the 200-episode slices above were counted from the `episodes` lists
+of the seed-1 records (e.g. `cnn-mir-locust-grass-reach…/evals/eval_20261126_203454.json`). All 86
+records' commit and `dirty` fields were checked by script.
 
 ## Conclusion
 
+**Verdict: mixed. Wave-B gate fired; zone worth on the Hunchback below its band; time-cost
+go-round fails its pre-registered ≤ 3 % draw bar narrowly. All of it is on sim `1d3cb02`.** Every
+frozen checkpoint lost 8–55 win points against its reference. The one exception is the Preta vs
+Hunchback group, which holds or rises.
+
+Branches of the decision rule that fired:
+
+- **Wave-B gate: D = 17.2 % ≥ 10 % → "wave B, both arms".** Frozen oracle − frozen reach = +33.5
+  wins (seed 1), far above the +3 "evidence against". Prediction 4 confirmed. *On `632bfc5`:* this
+  does not decide anything. The retrain's rule re-anchors the gate on its own retrained reach arm,
+  and that D decides wherever it differs from this one. This reading only says the gate did not
+  close on the way from `367da2a` to `1d3cb02`: wave A's draws went *up*, 12.8 → 17.2 %.
+- **Time cost, go-round: does not hold by the rule.** The bar was "every time-cost checkpoint keeps
+  draws ≤ 3 % (own zones) on both seeds", and 8 of the 12 time-cost records are above it (2.7–4.9 %,
+  max `tc02__9402` seed 2). The behaviour survives in substance: draws stay 3–5 % against 32–46 %
+  for the controls, and games last 6–8 rounds against 22–28. But the bar was pre-registered at 3 %
+  and is not met. **Margin over the override: holds by the rule.** `hybrid` − `policy` is −1.0 to
+  +0.4 on every time-cost checkpoint (≤ +3), and whole-cell wins of 39.0–43.5 are above the old
+  specialist's `hybrid` floor (36.8). The rule did not anticipate what a scripted
+  walk-at-the-enemy now does: it scores 40.2, level with the time-cost policies, where they used to
+  beat it by ~20 points (72–78 vs 53.2 at `56d3c70`). The learned policies' edge over a plain walk
+  has gone. The 74 % level is now 37–44 own zones (reported, predicted to move: it did). *On
+  `632bfc5`:* the retrain's `time_cost` rule cites these numbers as the older sim's in its middle
+  band only. The `time_cost` recipe row stays undecided until the retrain's two Hunchback Downtown
+  controls are read.
+- **Zone worth: Hunchback not confirmed (below the +10 to +25 band); light units confirmed (within
+  ±3).** New − own: cover-off reach +6.3, `tc00` +9.2 / +6.4, the `cover_requires_los` specialist
+  +14.2 (not named in the rule), Trebuchet reach +10.1 and `cover_requires_los` −3.5, Preta −0.3,
+  Jenner −0.4, Locust −0.8, time-cost checkpoints −0.8 to +3.9. On the Hunchback the cut start hexes
+  remove the never-met draws as predicted (−18 to −25 draw points). On this sim, though, most of
+  those games turn into *losses* (+11 to +16 loss points), not wins: a frozen policy fitted to the
+  old opponent loses most of the fights it is now given. *On `632bfc5`:* the zone lists are
+  unchanged there (retrain entry, re-measured), so the draw removal should carry over. The win
+  split is specific to stale policies on the older sim. The retrain trains on the new zones and
+  answers the question for the recipe directly.
+- **Staleness: reported, not ruled on.** Own − R: Trebuchet Woodland −28.2, Hunchback Woodland
+  −13.1, Locust Grasslands −55.0, Preta Woodland −41.9. Most of it is past the attribution's
+  `9b3b5e3` reading (the step table above), so prediction 5 ("the leg-rule removal moves cells by a
+  few points") cannot be separated from the Princess ports in the same range. *On `632bfc5`:* the
+  pathology guard of the retrain reads its own staleness group on the retrain sim (re-queued for
+  that reason), not this one. What carries over is a warning: the sim's Princess got much harder for
+  these frozen policies between `9b3b5e3` and `1d3cb02`, most for the Locust and the Preta. The
+  retrain's prediction 1 (open-board cells within −10 of the 2026-11-13 column) assumes a retrained
+  policy recovers most of that. Nothing measured here says whether it will.
+
+Predictions: (1) not measured (group removed). (2) draws ≤ 6 % and wins fall far, losses the large
+share: **confirmed**; new zones lift the controls +10 to +25: **missed** (+6.4 / +9.2; cover-off
++6.3); time-cost checkpoints ≤ 3: **missed on one** (`tc03__9401` +3.9, the other five −0.8 to
++2.5). (3) Preta mirror cells hold within ±6: **missed** (Woodland −41.9, Downtown −44.5). (4)
+**confirmed**. (5) not separable.
+
+BASELINES is left alone. The pass measured no scoreboard cell under the current recipe except the
+Downtown frozen ones, those are stale policies on a superseded sim, and the new column comes from
+the retrain on `632bfc5` (task instruction; the retrain entry's "Open decision"). The tables above
+are the record of `1d3cb02`.
+
 ## Open decision
+
+*Resolved by the revision and the retrain:* no pass cell enters BASELINES (above). The original
+text follows.
+
+How re-measured cells enter `BASELINES.md` is the user's call. Recommendation: do not overwrite the
 
 How re-measured cells enter `BASELINES.md` is the user's call. Recommendation: do not overwrite the
 2026-11-13 reach-on tables; add one dated block "frozen policies re-measured on sim `PASS_COMMIT`"
