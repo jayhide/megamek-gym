@@ -159,7 +159,9 @@ copy of the search to keep in step with the Python one.
 - ~~User decision: adopt the compiled pathfinder, or merge only the pure-Python part.~~
   **User decision 2026-11-26: adopt the compiled pathfinder.** It merges once the review fixes
   (addendum) pass review, and deploys with the user's own Dockerfile change (snippet in the
-  addendum, *Adoption on the box*) after the scoreboard retrain drains.
+  addendum, *Adoption on the box*) after the scoreboard retrain drains. A second review gave
+  "merge after one small fix"; the fixes are in *Addendum 2*, and the branch is merged into master
+  (not deployed: the box keeps `632bfc5` until the retrain queue drains).
 - Compiled jump enumeration and move-dict output (`_enumerate_jump_moves`, `_longest_paths`,
   `_build_moves_deque` into `_pathfind.c`): the Jenner's remaining 3–4 ms; expected Jenner step
   1.4 → ~1.6×; same gate.
@@ -282,13 +284,94 @@ search 1.41–1.54 vs 1.35–1.45 ms; base (`632bfc5`) vs the fixed compiled for
 23.6–24.0 vs 12.4–13.3 ms per step, **1.90×** [1.78–1.94] (first reading: 1.90× [1.75–1.95];
 absolute times lower than §3's because these ran one cell at a time).
 
-### Adoption on the box (proposed; the user writes Docker changes)
+## Addendum 2 (2026-11-27): second review and fixes
+
+A second independent review of `d4d7f3a` (reproductions in the session's scratch
+`review-fastpath-2/`) found no exactness defect (gate IDENTICAL in both forms, `stress` /
+`diff_games` / ASAN clean) and gave "merge after one small fix". All findings are fixed on the
+branch:
+
+1. **Rebuild silently skipped (medium, reproduced).** `build_ext` skips when the `.so` is newer
+   than `_pathfind.c`; it does not see `movement.py`, `board.py` or the `PATHFIND_SOURCE_HASH`
+   macro. Rebuilding into an existing `--build-lib` directory after editing only `movement.py` /
+   `board.py` did nothing, exited 0, and every run fell back to the Python body. On the box that
+   is the restart case (*Adoption on the box*, step 2). **Fix** (`tools/build_pathfind.py`):
+   `build_ext --force`, then the new module is loaded by path in a fresh interpreter
+   (`built_source_hash`) and the build raises `BuildError` / exits 1 unless its `SOURCE_HASH` is
+   the fingerprint it was built for (a sanitizer build that loads only with its runtime preloaded
+   is accepted when the fingerprint is in the file). **Pinned by**
+   `test_a_rebuild_after_editing_mirrored_python_takes` (tree copy: build, edit `movement.py`, then
+   `board.py`, rebuild into the same directory each time → compiled; without `--force` it fails
+   with the new stale-module error) and `test_a_build_that_leaves_a_stale_module_fails`
+   (setuptools' step stubbed out, a module of other sources left in place: `BuildError` in
+   process, exit 1 from the CLI).
+2. **`MEGAMEK_EXPECT_COMPILED_PATHFIND=1` only warned.** Library import stays non-fatal;
+   `movement.require_compiled_if_expected()` raises `SystemExit` (status 1) with the reason when
+   the variable is set and the Python body runs. `train_ppo.py` calls it once the run record exists
+   (sim backend; the record is finalised `crashed` with the message in `error`, so the box watcher
+   sees a crashed run), `eval.py` before it builds the env (sim backend). `experiments.py show`
+   prints `Pathfind: <form> (<reason>)`; `status` adds `(py)` after a running run's SPS when it
+   runs the Python body (and a `pathfind` field in its JSON snapshot). **Pinned by**
+   `test_require_compiled_if_expected`, `test_eval_fails_at_start_when_the_compiled_form_is_expected`,
+   `test_train_fails_at_start_when_the_compiled_form_is_expected` (subprocesses with the
+   variable and `MEGAMEK_PURE_PYTHON_PATHFIND=1`: exit 1, message, `run.json` crashed with
+   `pathfind.form = "python"`).
+3. **One-shot `start_facings` consumed before a decline.** `_compiled_search` read a generator
+   with `list()`, declined (a float facing), and the Python body got the exhausted generator (the
+   reviewer's case: C path "ok" with no facings, Python `TypeError`). `_facing_bfs_deque` now
+   materialises a non-list / tuple `start_facings` once before dispatching. **Pinned by**
+   `test_a_one_shot_start_facings_iterable_is_read_once` (the reviewer's `(0, 3.0)` generator:
+   both forms raise as with the list; `(0, 3)`: the compiled form answers, same result).
+   No game caller passes `start_facings`.
+4. **`_mirrors_replaced` gaps.** `_pathfind.c` hard-codes `MAXC 3` and the step enum, and a
+   `Board` subclass overriding `on_bridge_deck` was not seen (only the class `Board` and the
+   instance). Now the module-level `_STEP_*` constants and `_MAX_CONSEC_TURNS` are compared with
+   their values at import (`_MIRRORED_CONSTS`; a changed value in the source makes the build stale
+   through the fingerprint anyway), and `type(board).on_bridge_deck` must be `Board`'s; cost: ten
+   dict lookups and a tuple compare per search call. **Pinned by**
+   `test_a_replaced_turn_limit_or_step_constant_runs_the_python_body` (`_MAX_CONSEC_TURNS = 1`:
+   compiled form not called, result = Python body's and different from the unpatched one),
+   `test_a_board_subclass_overriding_on_bridge_deck_runs_the_python_body`.
+5. **Test build cache.** `conftest.build_pathfind_cached` built into a predictable shared
+   `/tmp/megamek-pathfind-test-<key>`. Now: a per-user directory
+   (`<tmp>/megamek-pathfind-test-<uid>`, mode 0700, owner and not-a-symlink checked, refused
+   otherwise), the build goes to a temporary directory inside it and the module is renamed into
+   `<key>/` (atomic: an interrupted build leaves no partial `.so`), and the key includes `CC`,
+   `CFLAGS`, `LDFLAGS`, `CPPFLAGS`, `LDSHARED` and the interpreter. **Pinned by**
+   `test_the_test_build_cache_is_private_and_keyed_by_compiler_flags`.
+6. **`megamek_dir` consistency.** `_all_traces`, `test_val_board.py`, `test_sim_env.py` and
+   `test_smoke.py` read the raw option. The resolution moved to `megamek_gym/pytest_plugin.py`
+   (`megamek_dir_for(config)`: once per session, cached on the config; the fixture and those four
+   use it), and `pytest_report_header` names the tree when it resolved against the pytest root or
+   the main checkout instead of the working directory (or was not found). **Pinned by**
+   `tests/test_pytest_plugin.py`.
+7. **Python-body sensitivity of the inlined Java sift.** `test_gate_notices_a_python_sift_change`:
+   a copy of the package with `movement.py`'s inlined `PriorityQueue.poll` (`xk <= c[0]` →
+   `<`) or `offer` (`xk >= e[0]` → `>`) flipped replays the first `locust_bf2` reference game in
+   a subprocess in the Python form: both differ from the reference; the unperturbed copy (control)
+   matches it.
+8. This section, *Adoption on the box* rewritten (restart now rebuilds; deployment steps incl.
+   the gate in the box image; an in-place host build shadowing `/tmp/pathfind`; restart vs
+   recreate; `-W error`).
+
+**Gate reference and Python version.** Both references were recorded with Python 3.10
+(workstation); the box runs 3.12, under which neither form has been checked. Deployment step 1
+(*Adoption on the box*) runs `game_hash.py check` on both references in both forms once in the
+box image before the first compiled run.
+
+**Acceptance on the branch (measured, workstation, 10 jobs):** gate `check
+tests/data/game_hashes.json` IDENTICAL 296 / 296 compiled (82 s) and with
+`MEGAMEK_PURE_PYTHON_PATHFIND=1` (90 s); `game_hashes_long.json` IDENTICAL 64 / 64 compiled
+(35 s) and Python (34 s); unit suite 1,734 passed with the extension built in place (1,719 + 15
+new tests); neither reference file changed. Each new mechanism test was checked to fail with its
+fix reverted (fixes 1, 3, 4).
+
+## Adoption on the box (proposed; the user writes Docker changes)
 
 The box mounts the repo read-only at `/app`, so the image's own copy of the sources is shadowed
 and a module built into the image is valid only while the mounted `_pathfind.c`, `movement.py`
 and `board.py` are byte-identical to the image's: every deploy touching one of them would make it
-stale (the Python body runs, warning, `run.json` `pathfind.form = "python"`). Building at
-container start against the mounted tree avoids that:
+stale. Building at container start against the mounted tree avoids that:
 
 ```dockerfile
 # Dockerfile: a compiler for tools/build_pathfind.py (python:3.12-slim has the headers;
@@ -301,12 +384,50 @@ RUN apt-get update && apt-get install -y --no-install-recommends git gcc libc6-d
 # compose.yaml, service queue
     environment:
       PYTHONPATH: /tmp/pathfind                # the module, outside the read-only /app
-      MEGAMEK_EXPECT_COMPILED_PATHFIND: "1"    # warn (and record) if it is missing
+      MEGAMEK_EXPECT_COMPILED_PATHFIND: "1"    # train_ppo.py / eval.py exit if it is not used
     command: sh -c "python tools/build_pathfind.py --build-lib /tmp/pathfind
              && exec python train_queue.py --inbox runs/queue_inbox --parallel ${LANES:-2}"
 ```
 
-The build takes a few seconds and writes only to `/tmp` (objects in a temporary directory).
-A deploy that changes one of the three files while the daemon runs leaves the running build
-stale for lanes started afterwards (Python body, warned once per lane, recorded) until the
-container restarts — restart the service after such a deploy.
+The build takes about a second and writes only to `/tmp` (objects in a temporary directory). It
+always compiles (`build_ext --force`) and then loads the new module in a fresh interpreter: a
+module that does not carry the fingerprint of the mounted sources makes the build exit 1, the
+`&&` keeps the daemon from starting, and with `restart: unless-stopped` the container shows as
+restarting (`docker compose ps`, `box_status.py`'s container flag) instead of running lanes on
+the Python body.
+
+Deployment steps (second review):
+
+1. **Once, in the new image, before the first compiled run:** run the gate in the box image on
+   both references and both forms — the references were recorded with Python 3.10 on the
+   workstation and the box runs 3.12 (the workstation's checks never ran under 3.12):
+   `docker compose run --rm queue sh -c 'python tools/build_pathfind.py --build-lib /tmp/pathfind
+   && for f in game_hashes game_hashes_long; do for p in 0 1; do MEGAMEK_PURE_PYTHON_PATHFIND=$p
+   python tools/validation/game_hash.py check tests/data/$f.json --jobs 8 --megamek-dir /megamek;
+   done; done'` (single quotes: `$f` / `$p` expand in the container) — four `IDENTICAL` lines (each prints `pathfinder: compiled` / `python` in its header). Not
+   IDENTICAL under 3.12 in the Python form too means the reference does not carry over to 3.12
+   (record one under 3.12 from a `git archive 632bfc5` tree, as for the long reference);
+   IDENTICAL in Python but not compiled is a defect of the compiled form: do not adopt.
+2. **A deploy touching `_pathfind.c`, `movement.py` or `board.py`:** only while the daemon is
+   idle, then `docker compose restart queue`. A restart reruns the command in the same container,
+   so the build runs again (before the second review's fix 1 it did not: the container's
+   `/tmp/pathfind` survives a restart, its `.so` was newer than `_pathfind.c`, setuptools skipped
+   the build, and a deploy that changed only `movement.py` left every lane on the Python body).
+   Between such a deploy and the restart, every lane that starts fails at start
+   (`MEGAMEK_EXPECT_COMPILED_PATHFIND`: a crashed run with the reason in `run.json` `error`), and
+   a restart kills running lanes — hence deploy those files only when the queue is idle.
+3. **A change to `compose.yaml` (environment, command) or the image:** `docker compose up -d`
+   recreates the container (`--build` after a Dockerfile change); `restart` does not pick up
+   either.
+4. **Never build in place on the box's checkout.** `python train_queue.py` (and every lane, run
+   from `/app`) has `/app` first on `sys.path`, before `PYTHONPATH`: a
+   `_megamek_pathfind*.so` at the repo root (an in-place `tools/build_pathfind.py` on the host)
+   with the container's ABI tag would shadow `/tmp/pathfind`. It is gitignored, so `git push box
+   master` never carries one; a host build for another Python (other ABI tag) is not imported.
+   If one is there anyway and stale, lanes fail at start (point 2) rather than run slow.
+
+The fallback warning (`RuntimeWarning` at the import of `megamek_gym.sim.movement`) becomes an
+exception under `python -W error` / `-W error::RuntimeWarning` (or a pytest `filterwarnings =
+error`): the first import of `movement` then fails. `MEGAMEK_PATHFIND_WARNED` is already set at
+that point, so a second import in the same process succeeds silently on the Python body. No entry
+point or test runs with warnings as errors today.

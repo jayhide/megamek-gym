@@ -126,6 +126,58 @@ def test_gate_notices_an_output_tie_break(reference, monkeypatch):
     assert got[0]["hash"] != reference["cells"]["locust_bf2"][0]["hash"]
 
 
+# The Python body's inlined java.util.PriorityQueue sifts (Princess's search):
+# a copy of movement.py with one flipped, replayed in a subprocess on the copy
+# (the inlined loops cannot be monkeypatched; the reference forms
+# _java_pq_push / _java_pq_pop are not what the search runs)
+PY_PERTURBATIONS = {
+    # poll (siftDown) moving equal keys past the child
+    "java_poll_sift": ("                    if xk <= c[0]:\n                        break\n",
+                       "                    if xk < c[0]:\n                        break\n"),
+    # offer (siftUp) moving an equal key past its parent
+    "java_offer_sift": ("                        if xk >= e[0]:\n                            break\n",
+                        "                        if xk > e[0]:\n                            break\n"),
+}
+
+_PY_REPLAY = ("import json, sys\n"
+              "sys.path.insert(0, sys.argv[1])\n"
+              "import game_hash as gh\n"
+              "import megamek_gym.sim.movement as mv\n"
+              "assert mv._pathfind is None and mv.__file__.startswith(sys.argv[3])\n"
+              "print(json.dumps(gh.hash_cell(('locust_bf2', [int(sys.argv[4])], sys.argv[2]))[1]))\n")
+
+
+@pytest.mark.parametrize("name", sorted(PY_PERTURBATIONS) + ["unperturbed"])
+def test_gate_notices_a_python_sift_change(reference, tmp_path, name):
+    """The copy replays the reference game unperturbed (the control), and
+    differs with either sift flipped."""
+    import os
+    import shutil
+    import subprocess
+    old, new = PY_PERTURBATIONS.get(name, ("", ""))
+    tree = tmp_path / "tree"
+    shutil.copytree(ROOT / "megamek_gym", tree / "megamek_gym",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "configs", tree / "configs")      # the cells' configs
+    (tree / "tools" / "validation").mkdir(parents=True)
+    shutil.copy(ROOT / "tools" / "validation" / "game_hash.py",
+                tree / "tools" / "validation" / "game_hash.py")
+    f = tree / "megamek_gym" / "sim" / "movement.py"
+    src = f.read_text()
+    if old:
+        assert src.count(old) == 1
+        f.write_text(src.replace(old, new))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEGAMEK_")}
+    env.update(PYTHONPATH=str(tree), MEGAMEK_PURE_PYTHON_PATHFIND="1")
+    ref = reference["cells"]["locust_bf2"][0]
+    out = subprocess.run([sys.executable, "-c", _PY_REPLAY, str(tree / "tools" / "validation"),
+                          _MEGAMEK[0], str(tree), str(ref["seed"])],
+                         capture_output=True, text=True, cwd=tree, env=env, timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    got = json.loads(out.stdout.splitlines()[-1])
+    assert (got[0]["hash"] == ref["hash"]) == (name == "unperturbed")
+
+
 # The compiled form's tie-breaks: a copy of _pathfind.c with one flipped
 C_PERTURBATIONS = {
     # java.util.PriorityQueue.poll sifting equal keys the other way

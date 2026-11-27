@@ -128,7 +128,10 @@ if __name__ == "__main__":
     cfg.env_index = 0
 
     if cfg.backend == "sim":
+        from megamek_gym.sim import movement
         from megamek_gym.sim.env import MegaMekSimEnv
+        # exits when MEGAMEK_EXPECT_COMPILED_PATHFIND is set and the Python body runs
+        movement.require_compiled_if_expected()
         env = MegaMekSimEnv(config=cfg)
     else:
         env = gym.make("MegaMekGym/MegaMek-v0", config=cfg)

@@ -439,7 +439,7 @@ def test_pure_python_switch_and_warning_once_per_process_tree(pathfind_module):
     build_dir = Path(pathfind_module.__file__).parent
     import json
     for val, form in (("1", "python"), ("0", "compiled")):
-        out = _python(STATUS, {"MEGAMEK_PURE_PYTHON_PATHFIND": val}, [ROOT, build_dir])
+        out = _python(STATUS, {"MEGAMEK_PURE_PYTHON_PATHFIND": val}, [build_dir, ROOT])
         assert json.loads(out.stdout.splitlines()[0])["form"] == form
         assert out.stdout.splitlines()[1].startswith(str(ROOT))
     # a parent that warned already: a child process stays quiet, same status
@@ -500,3 +500,232 @@ def test_a_rule_changed_in_the_python_mirror_is_not_ignored(pathfind_module, tmp
     assert "built from other sources" in drift_status["reason"]
     assert "compiled pathfinder not used" in stderr
     assert sum(a != b for a, b in zip(same, drifted)) > 0       # the change is honoured
+
+
+# --- second review (2026-11-26) ---------------------------------------------
+
+def test_a_one_shot_start_facings_iterable_is_read_once(boards, c_calls):
+    """A generator of start facings is materialised before the compiled form
+    sees it: when the compiled form declines (a float facing), the Python body
+    gets the same facings, not an exhausted generator."""
+    bd = boards[BF2]
+
+    def both(facings):
+        compiled = _call(bd, 5, 5, 0, 5, 8, 5, start_facings=(f for f in facings))
+        saved = mv._pathfind
+        mv._pathfind = None
+        try:
+            python = _call(bd, 5, 5, 0, 5, 8, 5, start_facings=(f for f in facings))
+        finally:
+            mv._pathfind = saved
+        return compiled, python
+
+    a, b = both((0, 3.0))                      # declined: the Python body's answer
+    assert c_calls[0] == 0
+    _assert_same(a, b)
+    assert a[0][0] == "raised"                 # as with the list [0, 3.0]
+    assert a[0] == _call(bd, 5, 5, 0, 5, 8, 5, start_facings=[0, 3.0])[0]
+    a, b = both((0, 3))                        # answered by the compiled form
+    assert c_calls[0] == 1
+    _assert_same(a, b)
+    assert repr(a[0]) == repr(_call(bd, 5, 5, 0, 5, 8, 5, start_facings=[0, 3])[0])
+
+
+def test_a_replaced_turn_limit_or_step_constant_runs_the_python_body(boards, c_calls,
+                                                                     monkeypatch):
+    """_pathfind.c hard-codes MAXC 3 and the step enum: a changed module value
+    is honoured (Python body), and the turn limit does change the search."""
+    bd = boards[BF2]
+    plain = _call(bd, 6, 7, 0, 6, 9, 5, free_turns=True)
+    assert c_calls[0] == 1
+    monkeypatch.setattr(mv, "_MAX_CONSEC_TURNS", 1)
+    patched = _call(bd, 6, 7, 0, 6, 9, 5, free_turns=True)
+    assert c_calls[0] == 1                                    # declined in Python
+    saved = mv._pathfind
+    mv._pathfind = None
+    try:
+        python = _call(bd, 6, 7, 0, 6, 9, 5, free_turns=True)
+    finally:
+        mv._pathfind = saved
+    assert repr(patched) == repr(python)
+    assert repr(patched) != repr(plain)
+    monkeypatch.setattr(mv, "_MAX_CONSEC_TURNS", 3)
+    assert not mv._mirrors_replaced(bd)
+    monkeypatch.setattr(mv, "_STEP_FORWARD", 11)
+    assert mv._mirrors_replaced(bd)
+
+
+def test_a_board_subclass_overriding_on_bridge_deck_runs_the_python_body(boards, c_calls):
+    """``on_bridge_deck`` is mirrored as ``bridge_cf > 0``: a subclass (or an
+    instance attribute) overriding it is honoured by the Python body only."""
+    from megamek_gym.sim.board import Board
+
+    class NoDecks(Board):
+        def on_bridge_deck(self, x, y):
+            return False
+
+    bd, bridge = next((b, (x, y)) for b in boards.values() for x in range(b.width)
+                      for y in range(b.height) if b._bridge_cf[x][y] > 0)
+    plain = bd.snapshot()
+    sub = bd.snapshot()
+    sub.__class__ = NoDecks
+    assert not mv._mirrors_replaced(plain) and mv._mirrors_replaced(sub)
+    for f in range(6):
+        a, b = _both(sub, *bridge, f, 6, 9, 5, unit_tonnage=30)
+        _assert_same(a, b)
+    assert c_calls[0] == 0
+    inst = bd.snapshot()
+    inst.on_bridge_deck = lambda x, y: False
+    assert mv._mirrors_replaced(inst)
+    _call(plain, *bridge, 0, 6, 9, 5, unit_tonnage=30)
+    assert c_calls[0] == 1
+
+
+def test_require_compiled_if_expected(monkeypatch):
+    """MEGAMEK_EXPECT_COMPILED_PATHFIND: the entry points' start check exits
+    when the Python body runs, and is silent otherwise."""
+    monkeypatch.setattr(mv, "_pathfind", None)
+    monkeypatch.delenv("MEGAMEK_EXPECT_COMPILED_PATHFIND", raising=False)
+    mv.require_compiled_if_expected()                      # not expected: no check
+    monkeypatch.setenv("MEGAMEK_EXPECT_COMPILED_PATHFIND", "0")
+    mv.require_compiled_if_expected()
+    monkeypatch.setenv("MEGAMEK_EXPECT_COMPILED_PATHFIND", "1")
+    monkeypatch.setattr(mv, "PATHFIND_STATUS", {"form": "python", "reason": "not built"})
+    with pytest.raises(SystemExit, match="MEGAMEK_EXPECT_COMPILED_PATHFIND.*not built"):
+        mv.require_compiled_if_expected()
+    monkeypatch.setattr(mv, "PATHFIND_STATUS", {"form": "compiled", "reason": "built"})
+    with pytest.raises(SystemExit, match="disabled at run time"):
+        mv.require_compiled_if_expected()                  # _pathfind is None
+    monkeypatch.setattr(mv, "_pathfind", object())
+    mv.require_compiled_if_expected()
+
+
+def _entry_env(**extra):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEGAMEK_")}
+    env.update(PYTHONPATH=str(ROOT), MEGAMEK_EXPECT_COMPILED_PATHFIND="1",
+               MEGAMEK_PURE_PYTHON_PATHFIND="1", **extra)
+    return env
+
+
+def test_eval_fails_at_start_when_the_compiled_form_is_expected(tmp_path, megamek_dir):
+    out = subprocess.run([sys.executable, str(ROOT / "eval.py"), "--random",
+                          "--num-episodes", "1", "--megamek-dir", megamek_dir], capture_output=True, text=True,
+                         cwd=tmp_path, env=_entry_env(), timeout=300)
+    assert out.returncode == 1, out.stderr[-2000:]
+    assert "MEGAMEK_EXPECT_COMPILED_PATHFIND is set" in out.stderr
+    assert "MEGAMEK_PURE_PYTHON_PATHFIND set" in out.stderr
+
+
+def test_train_fails_at_start_when_the_compiled_form_is_expected(tmp_path, megamek_dir,
+                                                                 megamek_boards_dir):
+    import json
+    out = subprocess.run([sys.executable, str(ROOT / "train_ppo.py"), "--num-envs", "1",
+                          "--total-timesteps", "64", "--num-steps", "64",
+                          "--megamek-dir", megamek_dir],
+                         capture_output=True, text=True, cwd=tmp_path, env=_entry_env(),
+                         timeout=300)
+    assert out.returncode == 1, out.stderr[-2000:]
+    assert "MEGAMEK_EXPECT_COMPILED_PATHFIND is set" in out.stderr
+    records = list((tmp_path / "runs").glob("*/run.json"))
+    assert len(records) == 1
+    rec = json.loads(records[0].read_text())
+    assert rec["status"] == "crashed" and "MEGAMEK_EXPECT_COMPILED_PATHFIND" in rec["error"]
+    assert rec["pathfind"]["form"] == "python"
+
+
+def _tree_with_builder(tmp_path, name):
+    t = tmp_path / name
+    shutil.copytree(ROOT / "megamek_gym", t / "megamek_gym",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (t / "tools").mkdir()
+    shutil.copy(ROOT / "tools" / "build_pathfind.py", t / "tools" / "build_pathfind.py")
+    return t
+
+
+def test_a_rebuild_after_editing_mirrored_python_takes(pathfind_builder, tmp_path):
+    """The reviewer's case: build, edit only movement.py (or board.py), rebuild
+    into the same directory. setuptools alone skipped that build (the .so newer
+    than _pathfind.c) and left the stale module; the rebuild must take, and the
+    tree must run the compiled form."""
+    import json
+    t = _tree_with_builder(tmp_path, "tree")
+    lib = tmp_path / "lib"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEGAMEK_")}
+    env["PYTHONPATH"] = f"{t}{os.pathsep}{lib}"
+
+    def build():
+        return subprocess.run([sys.executable, str(t / "tools" / "build_pathfind.py"),
+                               "--build-lib", str(lib)], capture_output=True, text=True,
+                              cwd=t, env=env)
+
+    def status():
+        out = subprocess.run([sys.executable, "-W", "always", "-c", STATUS],
+                             capture_output=True, text=True, cwd=t, env=env, check=True)
+        return json.loads(out.stdout.splitlines()[0])
+
+    assert build().returncode == 0
+    assert status()["form"] == "compiled"
+    for name in ("movement.py", "board.py"):
+        f = t / "megamek_gym" / "sim" / name
+        f.write_text(f.read_text() + "\n# edited after the build\n")
+        assert status()["form"] == "python"                 # stale until rebuilt
+        out = build()
+        assert out.returncode == 0, out.stderr
+        assert status()["form"] == "compiled", name
+
+
+def test_a_build_that_leaves_a_stale_module_fails(pathfind_module, tmp_path, monkeypatch):
+    """When the compile step does nothing (setuptools skipping it), the build
+    exits non-zero instead of leaving a module of other sources in place."""
+    t = _tree_with_builder(tmp_path, "tree")
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    shutil.copy(pathfind_module.__file__, lib / Path(pathfind_module.__file__).name)
+    f = t / "megamek_gym" / "sim" / "movement.py"
+    f.write_text(f.read_text() + "\n# edited\n")
+    import setuptools
+    monkeypatch.setattr(setuptools, "setup", lambda **kw: None)     # the skipped build
+    monkeypatch.syspath_prepend(str(t / "tools"))
+    monkeypatch.delitem(sys.modules, "build_pathfind", raising=False)
+    import build_pathfind as bp
+    assert Path(bp.__file__).parent == t / "tools"
+    with pytest.raises(bp.BuildError, match="carries SOURCE_HASH"):
+        bp.build(lib, quiet=True)
+    tool = str(t / "tools" / "build_pathfind.py")
+    out = subprocess.run([sys.executable, "-c",
+                          "import sys, setuptools; setuptools.setup = lambda **kw: None; "
+                          f"sys.argv = ['b', '--build-lib', {str(lib)!r}]; "
+                          f"exec(open({tool!r}).read(), "
+                          f"{{'__name__': '__main__', '__file__': {tool!r}}})"],
+                         capture_output=True, text=True, cwd=t)
+    assert out.returncode == 1 and "carries SOURCE_HASH" in out.stderr
+    monkeypatch.delitem(sys.modules, "build_pathfind", raising=False)
+
+
+def test_the_test_build_cache_is_private_and_keyed_by_compiler_flags(tmp_path, monkeypatch):
+    import stat
+    import tempfile
+    from conftest import _private_cache_dir, pathfind_cache_key
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    d = _private_cache_dir()
+    assert d.parent == tmp_path and str(os.getuid()) in d.name
+    assert stat.S_IMODE(os.lstat(d).st_mode) == 0o700
+    assert _private_cache_dir() == d                       # reused
+    d.chmod(0o777)                                         # someone else could write
+    with pytest.raises(RuntimeError, match="not a private directory"):
+        _private_cache_dir()
+    d.rmdir()
+    d.symlink_to(tmp_path)                                 # a planted link
+    with pytest.raises(RuntimeError, match="not a private directory"):
+        _private_cache_dir()
+    for k in ("CC", "CFLAGS", "LDFLAGS", "CPPFLAGS", "LDSHARED"):
+        monkeypatch.delenv(k, raising=False)
+    base = pathfind_cache_key("f" * 64)
+    assert pathfind_cache_key("f" * 64) == base
+    monkeypatch.setenv("CFLAGS", "-fsanitize=address")
+    assert pathfind_cache_key("f" * 64) != base
+    monkeypatch.delenv("CFLAGS")
+    monkeypatch.setenv("CC", "clang")
+    assert pathfind_cache_key("f" * 64) != base
+    monkeypatch.delenv("CC")
+    assert pathfind_cache_key("f" * 64, tag="x") != base

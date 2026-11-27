@@ -1233,37 +1233,13 @@ def _worker_base_port(config):
 # Fixtures
 # ---------------------------------------------------------------------------
 
-def resolve_megamek_dir(value):
-    """``--megamek-dir`` as an absolute path. A relative value (the default is
-    ``../megamek``) is tried against the working directory, then this checkout's
-    root, then the main checkout's root (a git worktree elsewhere shares the main
-    checkout's sibling megamek repo); the first that exists wins. Returns the
-    value unchanged when none does."""
-    import subprocess
-    from pathlib import Path
-    p = Path(value)
-    if p.is_absolute():
-        return str(p)
-    here = Path(__file__).resolve().parents[1]
-    bases = [Path.cwd(), here]
-    try:
-        common = subprocess.run(
-            ["git", "-C", str(here), "rev-parse", "--path-format=absolute",
-             "--git-common-dir"], capture_output=True, text=True, timeout=10).stdout.strip()
-        if common:
-            bases.append(Path(common).parent)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    for base in bases:
-        cand = (base / p).resolve()
-        if cand.is_dir():
-            return str(cand)
-    return value
-
-
 @pytest.fixture(scope="session")
 def megamek_dir(request):
-    return resolve_megamek_dir(request.config.getoption("--megamek-dir"))
+    """``--megamek-dir`` resolved once per session
+    (``megamek_gym.pytest_plugin.megamek_dir_for``; the report header names the
+    tree when it is not under the working directory)."""
+    from megamek_gym.pytest_plugin import megamek_dir_for
+    return megamek_dir_for(request.config)
 
 
 @pytest.fixture(scope="session")
@@ -1300,16 +1276,55 @@ def pathfind_build_unavailable():
     return None
 
 
+def _private_cache_dir():
+    """A per-user directory for the test builds (under the system temp dir, mode
+    0700, owned by this user, not a symlink); fails rather than build into a
+    directory someone else could write to."""
+    import os
+    import stat
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.gettempdir()) / f"megamek-pathfind-test-{os.getuid()}"
+    try:
+        d.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(d)
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+            or st.st_mode & 0o077):
+        raise RuntimeError(f"{d} is not a private directory of this user (owner uid "
+                           f"{st.st_uid}, mode {oct(st.st_mode & 0o777)}): remove it")
+    return d
+
+
+def pathfind_cache_key(fp, source=None, tag=""):
+    """Cache key of a test build: source fingerprint, the bytes of a perturbed
+    *source*, Python ABI and interpreter, compiler settings, *tag*."""
+    import hashlib
+    import os
+    import sys
+    import sysconfig
+    from pathlib import Path
+    src_bytes = Path(source).read_bytes() if source is not None else b""
+    flags = "|".join(f"{k}={os.environ.get(k, '')}"
+                     for k in ("CC", "CFLAGS", "LDFLAGS", "CPPFLAGS", "LDSHARED"))
+    return hashlib.sha256(f"{fp}|{sysconfig.get_config_var('EXT_SUFFIX')}|{sys.executable}"
+                          f"|{flags}|{tag}|".encode() + src_bytes).hexdigest()[:20]
+
+
 def build_pathfind_cached(source=None, tag=""):
     """Build the compiled pathfinder (this tree's, or a copy at *source*) into a
-    directory under the system temp dir keyed by the source fingerprint, the
-    Python ABI and *tag*; reused while those match (a lock serialises xdist
-    workers). Never writes into the source tree or site-packages. Returns the
-    loaded module (top-level name ``_megamek_pathfind``)."""
+    per-user private cache directory keyed by the source fingerprint, the
+    Python ABI, the compiler settings (CC / CFLAGS / LDFLAGS / CPPFLAGS) and
+    *tag*; reused while those match (a lock serialises xdist workers). The
+    build goes to a temporary directory and the module is renamed into place,
+    so an interrupted build never leaves a partial file. Never writes into the
+    source tree or site-packages. Returns the loaded module (top-level name
+    ``_megamek_pathfind``)."""
     import fcntl
-    import hashlib
     import importlib.machinery
     import importlib.util
+    import os
     import sys
     import sysconfig
     import tempfile
@@ -1321,20 +1336,21 @@ def build_pathfind_cached(source=None, tag=""):
     finally:
         sys.path.pop(0)
     fp = build_pathfind.fingerprint(root / "megamek_gym" / "sim")
-    src_bytes = Path(source).read_bytes() if source is not None else b""
-    key = hashlib.sha256(f"{fp}|{sysconfig.get_config_var('EXT_SUFFIX')}|{tag}|".encode()
-                         + src_bytes).hexdigest()[:20]
-    out = Path(tempfile.gettempdir()) / f"megamek-pathfind-test-{key}"
-    out.mkdir(exist_ok=True)
-    with open(out / ".lock", "w") as lock:
+    key = pathfind_cache_key(fp, source, tag)
+    cache = _private_cache_dir()
+    name = "_megamek_pathfind" + sysconfig.get_config_var("EXT_SUFFIX")
+    final = cache / key / name
+    with open(cache / f"{key}.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        built = sorted(out.glob("_megamek_pathfind*.so"))
-        if not built:
-            build_pathfind.build(out, source=source, quiet=True,
-                                 source_hash=None if source is None else f"{fp}-{tag}")
-            built = sorted(out.glob("_megamek_pathfind*.so"))
-    loader = importlib.machinery.ExtensionFileLoader("_megamek_pathfind", str(built[0]))
-    spec = importlib.util.spec_from_file_location("_megamek_pathfind", built[0], loader=loader)
+        if not final.is_file():
+            final.parent.mkdir(mode=0o700, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=cache, prefix=f"{key}.tmp-") as tmp:
+                built = build_pathfind.build(
+                    tmp, source=source, quiet=True,
+                    source_hash=None if source is None else f"{fp}-{tag}")
+                os.replace(built, final)          # same file system: atomic
+    loader = importlib.machinery.ExtensionFileLoader("_megamek_pathfind", str(final))
+    spec = importlib.util.spec_from_file_location("_megamek_pathfind", final, loader=loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -1400,7 +1416,8 @@ def _all_traces(request):
     """
     from megamek_gym.java_process import JavaProcess
 
-    megamek_dir = request.config.getoption("--megamek-dir")
+    from megamek_gym.pytest_plugin import megamek_dir_for
+    megamek_dir = megamek_dir_for(request.config)
     base_port = _worker_base_port(request.config)
     max_rounds = request.config.getoption("--max-rounds")
     random_actions = request.config.getoption("--random-actions")

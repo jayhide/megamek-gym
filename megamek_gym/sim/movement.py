@@ -63,13 +63,17 @@ def _warn_fallback(reason: str) -> None:
                   RuntimeWarning, stacklevel=3)
 
 
+def _expect_compiled() -> bool:
+    return os.environ.get("MEGAMEK_EXPECT_COMPILED_PATHFIND", "") not in ("", "0")
+
+
 def _load_pathfind():
     """The compiled module or None; fills PATHFIND_STATUS."""
     PATHFIND_STATUS.clear()
     if os.environ.get("MEGAMEK_PURE_PYTHON_PATHFIND", "") not in ("", "0"):
         PATHFIND_STATUS.update(form="python", reason="MEGAMEK_PURE_PYTHON_PATHFIND set")
         return None
-    expect = os.environ.get("MEGAMEK_EXPECT_COMPILED_PATHFIND", "") not in ("", "0")
+    expect = _expect_compiled()
     try:
         import _megamek_pathfind as mod
     except ImportError as exc:
@@ -105,6 +109,22 @@ def _load_pathfind():
 
 
 _pathfind = _load_pathfind()
+
+
+def require_compiled_if_expected() -> None:
+    """Exit (``SystemExit``, status 1) when MEGAMEK_EXPECT_COMPILED_PATHFIND is
+    set and this process runs the Python body: the long-running entry points
+    (train_ppo.py, eval.py) call it at start, so a lane that was meant to run
+    the compiled form fails visibly instead of running at a fraction of the
+    speed with a warning in its log. Importing the library stays non-fatal."""
+    if not _expect_compiled():
+        return
+    st = pathfind_status()
+    if st.get("form") != "compiled":
+        raise SystemExit(
+            "MEGAMEK_EXPECT_COMPILED_PATHFIND is set but the compiled pathfinder is "
+            f"not used: {st.get('reason')} (build it with tools/build_pathfind.py, or "
+            "unset the variable to run the Python body)")
 
 
 def pathfind_status() -> dict:
@@ -557,6 +577,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     from the get-up: the prone start is at ``-prone_stand_cost``) and never
     reported.
     """
+    if start_facings is not None and type(start_facings) not in (list, tuple):
+        # a one-shot iterable (a generator) read once, so that the Python body
+        # sees the same facings after the compiled form declines
+        start_facings = list(start_facings)
     if _pathfind is not None:
         out = _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp,
                                piloting, free_turns, backward, start_facings, blocked_hex,
@@ -896,14 +920,15 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
     types), the start hex on the board, facings 0..5, a blocked hex that is None
     or a tuple of two ints, the module's mirrored helpers not replaced at run
     time (a monkeypatched ``_step_target``, ``_is_better_output``,
-    ``_java_node_order``, ``water_psr_modifier`` or ``Board.on_bridge_deck``
-    must be honoured, which only the Python body does). Anything else, an
+    ``_java_node_order``, ``water_psr_modifier``, a changed step constant or
+    ``_MAX_CONSEC_TURNS``, ``Board.on_bridge_deck`` replaced on the class, a
+    subclass or the instance must be honoured, which only the Python body does). Anything else, an
     off-board start included, runs the Python body (same result or same
     exception as without the module). The module itself declines a board
     table it does not reproduce (not lists / tuples of exact ints) or a path
     longer than it holds.
     """
-    if _mirrors_replaced() or "on_bridge_deck" in getattr(board, "__dict__", ()):
+    if _mirrors_replaced(board):
         return None
     width, height = board.width, board.height
     if not (type(width) is int and type(height) is int and width > 0 and height > 0
@@ -1087,14 +1112,30 @@ _MIRRORED = (("_step_target", _step_target), ("_is_better_output", _is_better_ou
              ("_java_hash_coords_facing", _java_hash_coords_facing),
              ("water_psr_modifier", water_psr_modifier))
 _BOARD_ON_BRIDGE_DECK = Board.on_bridge_deck
+#: The constants _pathfind.c hard-codes (its step enum and MAXC), with their
+#: values at import: a module-level value changed at run time is honoured only
+#: by the Python body (a changed value in the source makes the build stale).
+_MIRRORED_CONSTS = ("_STEP_NONE", "_STEP_FORWARD", "_STEP_TURN_LEFT", "_STEP_TURN_RIGHT",
+                    "_STEP_JS_TURN_LEFT", "_STEP_JS_TURN_RIGHT", "_STEP_PRONE_START",
+                    "_STEP_PRONE_TURN_RIGHT", "_STEP_PRONE_TURN_LEFT", "_MAX_CONSEC_TURNS")
+_MIRRORED_CONST_VALUES = tuple(globals()[_n] for _n in _MIRRORED_CONSTS)
 
 
-def _mirrors_replaced() -> bool:
+def _mirrors_replaced(board=None) -> bool:
+    """True when something the compiled form mirrors was replaced at run time:
+    a mirrored function, a mirrored constant, or ``on_bridge_deck`` of *board*'s
+    class (``Board`` itself or a subclass overriding it) or of the instance."""
     g = globals()
     for name, fn in _MIRRORED:
         if g[name] is not fn:
             return True
-    return Board.on_bridge_deck is not _BOARD_ON_BRIDGE_DECK
+    if tuple(g[n] for n in _MIRRORED_CONSTS) != _MIRRORED_CONST_VALUES:
+        return True
+    if Board.on_bridge_deck is not _BOARD_ON_BRIDGE_DECK:
+        return True
+    return board is not None and (
+        type(board).on_bridge_deck is not _BOARD_ON_BRIDGE_DECK
+        or "on_bridge_deck" in getattr(board, "__dict__", ()))
 
 
 def _partition_run_sprint(best_run: dict, actual_run_mp: int
