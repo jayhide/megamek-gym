@@ -1,0 +1,236 @@
+"""Princess's friendly heat map: the anchor of her herding term.
+
+Java's path ranker herds to ``Princess.getFriendlyHotSpot(her hex)``
+(``PathRanker.java:119``), the friendly ``HeatMap``'s nearest top-rated hot
+spot, and only without one to her allies' centre (none in 1 v 1). The
+herding term is ``distance(anchor, path's final hex) x herdMentality``
+(``BasicPathRanker.calculateHerdingMod``, BasicPathRanker.java:622-633).
+
+The map (``Princess.initFriendlyHeatMap``, Princess.java:4186: movement
+weight 5, trim threshold 0.6, activity decay -200, friendly team) changes at
+two points of a round:
+
+* her move (``Princess.calculateMoveTurn``, Princess.java:2226;
+  ``HeatMap.updateTrackers(MovePath)``): nothing for an empty path; else the
+  activity at the path's last step hex grows by the unit's weight
+  (``getTeamWeightAdjustment``: ``max(BV - 100 x max(any-type jump MP, walk
+  MP), 1)``, BV her current battle value, ``battle_value.current_bv``), and
+  that hex becomes her last known position;
+* the end phase (``Princess.updateFriendlyHeatMap``, Princess.java:4214):
+  her team's units that are not hers (none: one Princess owns every
+  opponent) would be tracked; the last known positions are refreshed to the
+  units' hexes (a unit out of the game is dropped); ``ageMaps``: an entry
+  that is not a tracked unit's last known hex halves (floor), one that is
+  loses 200 (floor 0); if 60 % or more of the entries are 0 they all go; at
+  most 100 entries.
+
+``getHotSpot(position, true)`` reads Java's ``HashMap`` iteration order (the
+top-rated positions in that order, then a loop that keeps the first nearer
+than a running bound the loop sets to a *direction*, not a distance), so the
+activity map here keeps that order (``JavaCoordsMap``). The movement maps
+of ``HeatMap`` do not feed the hot spot and are not kept.
+
+Pinned per decision on the real Princess (``tests/test_princess_herding.py``).
+A new Princess plays every game in the RL harness (``RLGameRunner
+.replacePrincess``), so the map starts empty each game (``Game.reset``).
+"""
+from __future__ import annotations
+
+import math
+
+_MIN_DECAY = -1
+_ACTIVITY_DECAY = -200      # initFriendlyHeatMap: setActivityDecay(-200)
+_TRIM_THRESHOLD = 0.6       # setMapTrimThreshold(0.6)
+_REMOVAL_WEIGHT = 0         # HeatMap default
+_MAX_ENTRIES = 100          # MAX_TRACKER_ENTRIES
+_HEX_SIDE = math.pi / 3.0
+
+
+def java_hash(x: int, y: int) -> int:
+    """``HashMap.hash(Coords)``: ``Objects.hash(x, y)`` spread by ``h ^ h >>> 16``."""
+    h = (31 * (31 + x) + y) & 0xFFFFFFFF
+    return h ^ (h >> 16)
+
+
+class JavaCoordsMap:
+    """A ``java.util.HashMap<Coords, Integer>`` with Java's iteration order:
+    by bucket (``hash & (capacity - 1)``), within a bucket by insertion
+    (a split on resize keeps the relative order; a re-inserted key goes to
+    the tail). Capacity 16, doubled past 3/4 load or when a bucket would hold
+    nine entries below capacity 64 (``treeifyBin`` resizes instead)."""
+
+    __slots__ = ("_vals", "_seq", "_next", "cap")
+
+    def __init__(self) -> None:
+        self._vals: dict[tuple[int, int], int] = {}
+        self._seq: dict[tuple[int, int], int] = {}
+        self._next = 0
+        self.cap = 16
+
+    def copy(self) -> "JavaCoordsMap":
+        c = JavaCoordsMap()
+        c._vals = dict(self._vals)
+        c._seq = dict(self._seq)
+        c._next = self._next
+        c.cap = self.cap
+        return c
+
+    def __len__(self) -> int:
+        return len(self._vals)
+
+    def __contains__(self, k) -> bool:
+        return k in self._vals
+
+    def get(self, k, default=None):
+        return self._vals.get(k, default)
+
+    def put(self, k: tuple[int, int], v: int) -> None:
+        if k in self._vals:
+            self._vals[k] = v
+            return
+        mask = self.cap - 1
+        b = java_hash(*k) & mask
+        if self.cap < 64 and sum(1 for o in self._vals if java_hash(*o) & mask == b) >= 8:
+            self.cap *= 2
+        self._vals[k] = v
+        self._seq[k] = self._next
+        self._next += 1
+        while len(self._vals) > self.cap * 3 // 4:
+            self.cap *= 2
+
+    def remove_if(self, pred) -> None:
+        for k in [k for k, v in self._vals.items() if pred(v)]:
+            del self._vals[k]
+            del self._seq[k]
+
+    def keys(self) -> list[tuple[int, int]]:
+        """Keys in Java's iteration order."""
+        mask = self.cap - 1
+        return sorted(self._vals, key=lambda k: (java_hash(*k) & mask, self._seq[k]))
+
+    def items(self) -> list[tuple[tuple[int, int], int]]:
+        return [(k, self._vals[k]) for k in self.keys()]
+
+
+def _java_round(v: float) -> int:
+    """``Math.round(double)``: floor(v + 0.5)."""
+    return math.floor(v + 0.5)
+
+
+def java_direction(x1: int, y1: int, x2: int, y2: int) -> int:
+    """``Coords.direction`` (Coords.java:388): ``Math.round(radian / (pi / 3)) % 6``
+    with Java's rounding (half up: 5 for a hex to itself)."""
+    from megamek_gym.sim.los import _radian
+    return _java_round(_radian(x1, y1, x2, y2) / _HEX_SIDE) % 6
+
+
+def _hex_distance(x1: int, y1: int, x2: int, y2: int) -> int:
+    from megamek_gym.reward import hex_distance
+    return hex_distance(x1, y1, x2, y2)
+
+
+def java_double_sum(values) -> float:
+    """``DoubleStream.sum()`` of the JDK the bridge runs on (17.0.21):
+    Kahan-compensated, final ``sum - compensation`` (checked bit for bit on
+    20,000 random sums against ``java``)."""
+    s = c = 0.0
+    for v in values:
+        t = v - c
+        u = s + t
+        c = (u - s) - t
+        s = u
+    return s - c
+
+
+class FriendlyHeatMap:
+    """Java ``HeatMap`` as ``Princess.initFriendlyHeatMap`` sets it up (the
+    parts that decide ``getHotSpot``)."""
+
+    __slots__ = ("activity", "last")
+
+    def __init__(self) -> None:
+        self.activity = JavaCoordsMap()
+        # unit key -> last known hex (HeatMap.lastPositionCache)
+        self.last: dict[object, tuple[int, int] | None] = {}
+
+    def copy(self) -> "FriendlyHeatMap":
+        c = FriendlyHeatMap()
+        c.activity = self.activity.copy()
+        c.last = dict(self.last)
+        return c
+
+    # --- updates ---------------------------------------------------------
+
+    def record_move(self, key, empty: bool, last_hex: tuple[int, int], weight: int) -> None:
+        """``updateTrackers(MovePath)``: her move ending on *last_hex*."""
+        if empty:
+            return
+        self.activity.put(last_hex, self.activity.get(last_hex, 0) + weight)
+        self.last[key] = last_hex
+
+    def end_phase(self, positions: dict) -> None:
+        """``updateFriendlyHeatMap`` after her team's moves: *positions* maps
+        each of her units' keys to its hex, or None once it is out of the game
+        (dropped from the last known positions)."""
+        for k in list(self.last):
+            if positions.get(k) is None:
+                del self.last[k]
+            else:
+                self.last[k] = positions[k]
+        active = set(self.last.values())
+        for k, w in self.activity.items():
+            if w <= 0:
+                continue
+            if k not in active:
+                w = max(w // 2, 0)
+            else:
+                w = max(w + _ACTIVITY_DECAY, 0)
+            self.activity.put(k, w)
+        self._trim()
+
+    def _trim(self) -> None:
+        a = self.activity
+        n = len(a)
+        if n and sum(1 for _, w in a.items() if w <= _REMOVAL_WEIGHT) / n >= _TRIM_THRESHOLD:
+            a.remove_if(lambda w: w <= _REMOVAL_WEIGHT)
+        while len(a) > _MAX_ENTRIES:
+            low = min(w for _, w in a.items())
+            a.remove_if(lambda w: w == low)
+
+    # --- reads -----------------------------------------------------------
+
+    def rating(self, pos: tuple[int, int]) -> int:
+        """``getHotSpotRating``: the single entry's weight, else
+        ``floor(sum w * (L - d) / L)`` over every entry in iteration order."""
+        items = self.activity.items()
+        if len(items) == 1:
+            return items[0][1]
+        px, py = pos
+        dists = [_hex_distance(px, py, x, y) for (x, y), _ in items]
+        longest = max(dists)
+        return math.floor(java_double_sum(
+            w * float(longest - d) / longest for (_, w), d in zip(items, dists)))
+
+    def hot_spot(self, test: tuple[int, int]) -> tuple[int, int] | None:
+        """``getHotSpot(test, true)`` (Princess.getFriendlyHotSpot)."""
+        items = self.activity.items()
+        if not items or all(w == 0 for _, w in items):
+            return None
+        working = [k for k, w in items if w > 0]
+        ratings = [self.rating(k) for k in working]
+        top = max(ratings)
+        ranked = [k for k, r in zip(working, ratings) if r == top]
+        shortest = 2 ** 31 - 1
+        best = None
+        tx, ty = test
+        for (x, y) in ranked:
+            if shortest > _hex_distance(x, y, tx, ty):
+                best = (x, y)
+                # sic: Java sets the bound to the direction (HeatMap.java)
+                shortest = java_direction(x, y, tx, ty)
+        return best
+
+
+def move_weight(bv: int, walk_mp: int, any_jump_mp: int) -> int:
+    """``HeatMap.getTeamWeightAdjustment`` (weight scaling 1.0)."""
+    return max(bv - 100 * max(any_jump_mp, walk_mp), 1)

@@ -690,6 +690,11 @@ class Unit:
     # double heat sink), per location, as pool labels. Java marks only the slot
     # hit (`cs.setHit(true)`), so later crits can land on these and do nothing.
     spent_slots: dict = field(default_factory=dict)
+    # Locations blown off (Java Entity.destroyLocation(loc, true): a limb on a
+    # critical roll of 12, an intact arm with its side torso): their mounts are
+    # missing, not destroyed, which Java's Battle Value counts
+    # (battle_value._missing)
+    blown_off_locs: set = field(default_factory=set)
 
     def __post_init__(self) -> None:
         if not self.armor:
@@ -740,6 +745,7 @@ class Unit:
         self.jump_jets_remaining = dict(t.jump_jet_locations)
         self.engine_slot_hits = {}
         self.spent_slots = {}
+        self.blown_off_locs = set()
 
     def deploy(self, x: int, y: int, facing: int) -> None:
         self.x = x

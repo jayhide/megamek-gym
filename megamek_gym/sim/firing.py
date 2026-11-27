@@ -1127,6 +1127,7 @@ def _check_critical(target: Unit, loc: Location,
             # but what the hit itself still carries.
             target.armor[loc] = [0, 0, 0]
             target.loc_destroyed[loc] = True
+            target.blown_off_locs.add(loc)
             _destroy_location(target, loc)
             return
         num_crits = 3
@@ -1469,9 +1470,12 @@ def _destroy_location(target: Unit, loc: Location) -> None:
         target.pending_psrs.append(("leg destroyed", None))
 
     # Side torso destruction also destroys the corresponding arm
+    # (Java: blown off, Entity.destroyLocation's dependent location)
     if loc == Location.RT and not target.loc_destroyed[Location.RA]:
         target.loc_destroyed[Location.RA] = True
+        target.blown_off_locs.add(Location.RA)
         _destroy_location(target, Location.RA)
     elif loc == Location.LT and not target.loc_destroyed[Location.LA]:
         target.loc_destroyed[Location.LA] = True
+        target.blown_off_locs.add(Location.LA)
         _destroy_location(target, Location.LA)

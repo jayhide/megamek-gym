@@ -11,6 +11,7 @@ from megamek_gym.sim.movement import (
     terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
+from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 
 if TYPE_CHECKING:
@@ -570,6 +571,8 @@ class MovementPhaseMixin:
                     opp, opp_moves, rl_has_moved=rl_has_moved)
             pre_move_pos = (opp.x, opp.y)
             rl_xy = (self.rl_unit.x, self.rl_unit.y)
+            if opp_moves and opp_action >= 0:
+                self._record_princess_move(orig_idx, opp, opp_moves[opp_action])
             opp_move_info = self._execute_move(opp, opp_moves, opp_action,
                                                enemy_xy=rl_xy)
             opp_move_infos[orig_idx] = opp_move_info
@@ -654,10 +657,12 @@ class MovementPhaseMixin:
         else:
             enemy_reachable = set()
             enemy_ends = None
-        # Compute friends center BEFORE this unit's move, excluding self.
-        # Matches Java's calcAllyCenter() which skips the moving entity.
-        # Returns None when this is the only opponent (1v1) → herding=0.
-        friends_coords = self._compute_opp_friends_coords(exclude=opp)
+        # Herding anchor (PathRanker.java:119-122): her friendly heat map's
+        # hot spot, else her allies' centre before this unit's move, without
+        # herself (calcAllyCenter; None in 1v1).
+        friends_coords = self.princess_anchor(opp)
+        if friends_coords is None:
+            friends_coords = self._compute_opp_friends_coords(exclude=opp)
         return dict(enemy_has_moved=as_moved, friends_coords=friends_coords,
                     enemy_reachable_hexes=enemy_reachable,
                     tie_break=self.princess_tie_break(opp),
@@ -704,6 +709,41 @@ class MovementPhaseMixin:
             self.board, self.board_hexes, self.los_table,
             **self._princess_context(opp, rl_has_moved),
         )
+
+    def princess_anchor(self, opp: Unit) -> tuple[int, int] | None:
+        """The hot spot of Princess's friendly heat map nearest *opp*'s hex
+        (``Princess.getFriendlyHotSpot``; ``princess_heatmap``), or None."""
+        hm = getattr(self, "princess_heatmap", None)
+        if hm is None:
+            return None
+        return hm.hot_spot((opp.x, opp.y))
+
+    def _record_princess_move(self, idx: int, opp: Unit, move: dict) -> None:
+        """Her move into the friendly heat map (``Princess.calculateMoveTurn``
+        → ``HeatMap.updateTrackers(MovePath)``): weighted by the BV of the
+        round's morale check (``princess_morale``) and her MP before she
+        moves; an empty path (no step: she stands, or stays prone without
+        turning) adds nothing."""
+        hm = getattr(self, "princess_heatmap", None)
+        if hm is None:
+            return
+        empty = move.get("mp_used", 0) == 0 and not move.get("is_jump")
+        if empty:
+            return
+        # the BV of the round's morale check; a broken unit's is not computed
+        # (retrieveBV -1): the initial BV (HeatMap.getTeamWeightAdjustment)
+        bv = getattr(self, "princess_round_bv", {}).get(idx, opp.template.bv)
+        w = move_weight(bv, opp.walk_mp, opp.jump_mp)
+        hm.record_move(idx, False, (move["dest_x"], move["dest_y"]), w)
+
+    def _princess_end_phase(self) -> None:
+        """End phase of Princess's friendly heat map
+        (``Princess.updateFriendlyHeatMap``): her units' hexes, a destroyed
+        one out of the game."""
+        hm = getattr(self, "princess_heatmap", None)
+        if hm is not None:
+            hm.end_phase({i: None if o.destroyed or not o.deployed else (o.x, o.y)
+                          for i, o in enumerate(self.opp_units)})
 
     def princess_tie_break(self, opp: Unit) -> TieBreak:
         """Context of ``opp``'s move decision this round for the last key of

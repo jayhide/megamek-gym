@@ -12,6 +12,8 @@ from megamek_gym.sim.game_combat import CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim.los import LosTable
+from megamek_gym.sim.princess_heatmap import FriendlyHeatMap
+from megamek_gym.sim.princess_morale import check_morale
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
@@ -64,6 +66,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
         self.princess_tie_seed = _tie_seed(self.rng)
+        # Princess's friendly heat map: her herding anchor (princess_heatmap),
+        # and her morale state, which decides the BV it weighs a move with
+        # (princess_morale)
+        self.princess_heatmap = FriendlyHeatMap()
+        self.princess_broken: set[int] = set()
+        self.princess_round_bv: dict[int, int] = {}
         self.allow_sprint = allow_sprint
         # Robustness probe (MegaMekConfig.opponent_move_epsilon): with this
         # probability the opponent takes a uniform pick among its top-k scored
@@ -174,6 +182,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # Seed of the last key of Princess's path order (princess.tie_break_key),
         # derived from the dice stream's state without drawing from it.
         self.princess_tie_seed = _tie_seed(self.rng)
+        # A new Princess every game (RLGameRunner.replacePrincess): an empty
+        # map, no broken unit
+        self.princess_heatmap = FriendlyHeatMap()
+        self.princess_broken = set()
+        self.princess_round_bv = {}
 
         # Fresh board snapshot each game so collapses don't leak between games
         self.board = self._pristine_board.snapshot()
@@ -267,6 +280,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c._last_initiative = dict(self._last_initiative)
         c._pending_opp_move_infos = list(self._pending_opp_move_infos)
         c._fire_target = None
+        c.princess_heatmap = self.princess_heatmap.copy()
+        c.princess_broken = set(self.princess_broken)
+        c.princess_round_bv = dict(self.princess_round_bv)
         return c
 
     def _all_unit_hexes(self, exclude: Unit | None = None) -> set[tuple[int, int]]:
@@ -390,7 +406,8 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
                                heat_events, physical_results=physical_results,
                                phase_snapshots=phase_snapshots)
 
-        # End of round
+        # End of round (Java's end phase: Princess ages her heat map)
+        self._princess_end_phase()
         self.rl_unit.clear_turn_state()
         for opp in self.opp_units:
             opp.clear_turn_state()
@@ -428,6 +445,8 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         self._opp_moved = False
         self._pending_opp_move_infos = []
+        # Java's movement phase begins: Princess's morale check (initMovement)
+        check_morale(self)
         if self.rl_moves_first:
             return self._build_observation()
         round_end = {

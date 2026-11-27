@@ -146,11 +146,11 @@ class TestSim:
 
     def test_a_legged_princess_plays_on(self):
         """Princess on one leg ranks her own candidate paths (a get-up step of
-        1 MP, turns lying down) and plays on: seed 131, the first game from
-        seed 120 in which her unit loses a leg before the last round (round 21
-        of 34)."""
-        r = op.play_sim_game(CELL, 131)
-        assert r["sides"]["opp"]["leg_round"] == 21 and r["rounds"] == 34
+        1 MP, turns lying down) and plays on: seed 120, the first game from
+        seed 120 in which her unit loses a leg before the last round (round 10
+        of 14; seed 131 until her herding anchor, 2026-11-26)."""
+        r = op.play_sim_game(CELL, 120)
+        assert r["sides"]["opp"]["leg_round"] == 10 and r["rounds"] == 14
         assert not {"leg_prone", "both_legs"} & set(r["end"].values())
 
     def test_mirror_is_role_symmetric(self):
