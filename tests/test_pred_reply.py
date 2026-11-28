@@ -283,12 +283,14 @@ class TestEnvBlock:
         down, or since the pilot-damage merge an unconscious pilot): it cannot
         move, so the predicted-reply block predicts nothing (its hex is known,
         as in a moves-second round) while the auxiliary head still has its
-        target (seed 112 has such a round since the herding merge, 2026-11-27:
-        Princess's moves changed and seeds 50-59 have none; seed 56 before)."""
+        target (seed 146 has such a round since the skid rule, 2026-11-28: the
+        board is BattleForce 2, whose paved road now rolls, so every seeded
+        game here is a new trajectory; seed 112 after the herding merge,
+        2026-11-27, seed 56 before)."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(112, 122):
+        for s in range(146, 156):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -310,7 +312,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 112)
+        assert n_immobile >= 1          # the exception was exercised (seed 146)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -587,7 +589,7 @@ class TestOracleHex:
         base = pred_reply_channel_base("heuristic", False, True)
         assert e.observation_space.shape == env.observation_space.shape
         rng = np.random.default_rng(4)
-        n_first = n_valid = n_hit = 0
+        n_first = n_valid = n_hit = n_fell = n_clean = n_clean_hit = 0
         for s in range(41, 47):
             obs, _ = e.reset(seed=s)
             done = False
@@ -611,14 +613,28 @@ class TestOracleHex:
                 done = te or tr
                 n_valid += info["pred_reply_valid"]
                 n_hit += info["pred_reply_hit"]
+                if info["pred_reply_valid"]:
+                    # a round in which a unit fell on its way (the RL unit did
+                    # not reach the hex the reply was computed for, or
+                    # Princess not hers) is a miss by construction. On this
+                    # board (BattleForce 2) a run that turns on the paved road
+                    # can skid since 2026-11-28, so such rounds are no longer
+                    # rare and are counted apart: the bound below is the old
+                    # one, on the rounds without a fall.
+                    log = e._game.round_log[-1]
+                    moved = [log["rl_movement"], *log["opp_movements"]]
+                    if any(m and m.get("fell") for m in moved):
+                        n_fell += 1
+                    else:
+                        n_clean += 1
+                        n_clean_hit += info["pred_reply_hit"]
         e.close()
-        assert n_first >= 10 and n_valid >= 10
-        assert n_hit / n_valid > 0.9  # misses only when a unit fell / was redirected
-
-
-class TestCorrectProb:
-    """``predicted_reply_correct_prob``: per decision, the oracle-hex block
-    with probability p (a dose of predictor accuracy)."""
+        assert n_first >= 10 and n_valid >= 10 and n_clean >= 10
+        assert n_clean + n_fell == n_valid
+        # the rest: the reply computed for a hex's representative move, not
+        # the move the env played to it (9 of 285 valid rounds on master
+        # 6807ddc, seeds 41-100)
+        assert n_clean_hit / n_clean > 0.9
 
     def test_config(self):
         assert MegaMekConfig().predicted_reply_correct_prob == 0.0
