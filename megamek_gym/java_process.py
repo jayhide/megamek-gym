@@ -65,6 +65,21 @@ def rl_debug_options(value: str | None = None) -> list[str]:
     return [f"-Drl.debug.{n}=true" for n in RL_DEBUG_FLAGS if n in names]
 
 
+def opponent_fixed_coord_args(coords) -> tuple[str, str]:
+    """The ``oppFixedX`` / ``oppFixedY`` launcher arguments for a config's
+    ``opponent_fixed_coords``: ``None``, one ``(x, y)`` pair, or a list with one
+    entry per opponent, each a pair or ``None`` (``MegaMekConfig`` normalises to
+    that list, ``[None]`` when nothing is fixed). An opponent without fixed
+    coordinates is sent as -1 (Java: use the zone heuristic)."""
+    if coords is None:
+        return "-1", "-1"
+    if not isinstance(coords, list):
+        coords = [coords]
+    xs = [-1 if c is None else c[0] for c in coords]
+    ys = [-1 if c is None else c[1] for c in coords]
+    return ",".join(map(str, xs)), ",".join(map(str, ys))
+
+
 class JavaProcess:
     """Wraps a MegaMek RLGameRunner subprocess."""
 
@@ -202,16 +217,7 @@ class JavaProcess:
             opp_unit_arg = self.opponent_unit
 
         # Format opponent fixed coords as comma-delimited for Java
-        opp_fc = self.opponent_fixed_coords
-        if opp_fc is None:
-            opp_fx_arg = "-1"
-            opp_fy_arg = "-1"
-        elif isinstance(opp_fc, list):
-            opp_fx_arg = ",".join(str(c[0]) for c in opp_fc)
-            opp_fy_arg = ",".join(str(c[1]) for c in opp_fc)
-        else:
-            opp_fx_arg = str(opp_fc[0])
-            opp_fy_arg = str(opp_fc[1])
+        opp_fx_arg, opp_fy_arg = opponent_fixed_coord_args(self.opponent_fixed_coords)
 
         args = [
             self.rl_unit,

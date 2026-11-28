@@ -63,8 +63,8 @@ MegaMekSimEnv (gymnasium.Env)
 
 ## Performance
 
-- **153 steps/sec** (vs ~20 SPS with Java bridge — 7.5x speedup)
-- **5ms resets** (vs 500ms persistent / 3300ms cold with Java)
+- **~130 steps/sec** for one env (7.6 ms/step) vs **~2 steps/sec** (~500 ms/step) for one Java-bridge env: roughly 65× per step. Measured 2026-11-28, Trebuchet mirror on Woodland, random legal actions, compiled pathfinder, workstation under load from other jobs; parallel training throughput not compared
+- **7ms resets** (vs ~630ms persistent with Java)
 - **0.7s** one-time LOS table precomputation (amortized across all games)
 - No JVM, no TCP, no subprocess overhead
 

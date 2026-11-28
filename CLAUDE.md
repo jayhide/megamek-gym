@@ -279,7 +279,7 @@ tests/
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
 ├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox, eval/oracle job kinds, per-lane thread cap
-├── test_java_process.py      # JavaProcess without a JVM: MEGAMEK_RL_DEBUG → -Drl.debug.<name> switches (off by default, unknown names refused)
+├── test_java_process.py      # JavaProcess without a JVM: MEGAMEK_RL_DEBUG → -Drl.debug.<name> switches (off by default, unknown names refused); `oppFixedX` / `oppFixedY` launcher arguments (no fixed coordinates = -1)
 ├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS) and update chunk size (MEGAMEK_UPDATE_CHUNK)
 ├── test_update_chunk.py      # Chunked PPO update (train_ppo.ppo_minibatch_backward): gradient and logged stats independent of chunk size and equal to the mean-loss formulation; clip_vloss, auxiliary head, flat agent
 ├── test_tune_lanes.py        # tune_lanes.py: grid parsing, derived config, per-lane SPS aggregation, mini end-to-end grid
