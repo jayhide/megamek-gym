@@ -219,6 +219,11 @@ def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
     return 0
 
 
+#: RLBotClient.FALL_TOLERANCE (RLBotClient.java:111): the RL list drops a path
+#: whose success probability is under it (``enumerate_moves``).
+_RL_FALL_TOLERANCE = 0.3
+
+
 def skid_modifier(hexes_before: int) -> int:
     """Java ``Entity.getMovementBeforeSkidPSRModifier`` (Entity.java:8937-8960):
     the piloting modifier of a skid check by the hexes moved before the step
@@ -317,7 +322,8 @@ def skid_probability(board: Board, start_x: int, start_y: int, start_facing: int
 
 def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     walk_mp: int, run_mp: int, piloting: int,
-                    prone_stand_cost: int = 0, **kw) -> tuple[dict, dict]:
+                    prone_stand_cost: int = 0, run_floor: float = 0.0,
+                    **kw) -> tuple[dict, dict]:
     """``_facing_bfs_deque``'s ``(best_walk, best_run)`` for the RL list's
     forward pass, with the skid checks in the run paths' success probability.
 
@@ -343,7 +349,14 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     list at every water hex (docs/sim-status.md "Princess's candidate
     paths"), and the RL list must not lose a Java move, so an end state it
     does not reach keeps the path of the default search (the superset the RL
-    list was built on). Measured against Java's own paths (``path_steps`` of
+    list was built on). Likewise where the Java-order path of an end state
+    would fall under the caller's fall tolerance (*run_floor*: 0.3 over the
+    probability of the running-with-damage roll) and the default search's
+    path to it would not, the default's is kept, and failing that the best
+    run path to the end state that either search accepted and that passes:
+    with a damaged gyro one skid check decides, and a move Java offers must
+    not be dropped for the path it happens to carry here (``test_val_bf2.py``
+    ``TestBF2FallToleranceOnTheBase``). Measured against Java's own paths (``path_steps`` of
     its legal moves, tests/test_val_skid.py): the rule is exact on every Java
     path; the path the sim carries is Java's for most variants, not all.
     """
@@ -355,6 +368,9 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     fx, _fy = board.neighbor_table[start_x][start_y][start_facing]
     if fx >= 0 and not just_stood:
         first_cost = board.mp_cost_table[start_x][start_y][start_facing]
+
+    # end state -> the best run path that passes *run_floor*, from either search
+    safe_run: dict = {}
 
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}
@@ -369,6 +385,10 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     psr *= skid_probability(board, start_x, start_y, start_facing, path,
                                             bmask, piloting, just_stood)
                     best = best_run
+                    if psr >= run_floor:
+                        kept = safe_run.get((cx, cy, cf))
+                        if kept is None or _is_better_output(hm, psr, kept[1], kept[2]):
+                            safe_run[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
                 else:
                     best = best_walk
                 out_key = (cx, cy, cf)
@@ -387,7 +407,16 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
     java_walk, java_run = outputs(accepted, True)
     walk.update(java_walk)
-    run.update(java_run)
+    for key, data in java_run.items():
+        kept = run.get(key)
+        if kept is not None and data[2] < run_floor <= kept[2]:
+            continue
+        run[key] = data
+    # an end state whose run path would be dropped keeps a run path that would
+    # not, when either search accepted one (fewer hexes, or the other search's)
+    for key, data in run.items():
+        if data[2] < run_floor and key in safe_run:
+            run[key] = safe_run[key]
     return walk, run
 
 
@@ -525,7 +554,7 @@ def enumerate_moves(unit: Unit, board: Board,
     # matching Java's getMovePathSuccessProbability() < FALL_TOLERANCE (0.3).
     # Java skips the GET_UP PSR in this calculation; Python matches naturally
     # since stand-up PSR is never computed in the pathfinders.
-    moves = [m for m in moves if m.get("success_probability", 1.0) >= 0.3]
+    moves = [m for m in moves if m.get("success_probability", 1.0) >= _RL_FALL_TOLERANCE]
 
     for i, m in enumerate(moves):
         m["index"] = i
@@ -1372,11 +1401,13 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
         return _stand_still_moves(unit)
 
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
+    run_p = run_damage_probability(unit, board)
     fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
+        run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
@@ -1756,6 +1787,7 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
         free_turns=False, backward=False,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage, prone_stand_cost=stand_cost,
+        run_floor=_RL_FALL_TOLERANCE,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,

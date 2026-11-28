@@ -164,9 +164,27 @@ class TestBF2FallToleranceOnTheBase:
     compared when the start hex is not road and no road hex lies on any route
     of its hex count from the start to the end."""
 
+    # Since the skid rule (2026-11-28): with a gyro hit the base roll is 8, so
+    # one skid check (7 or more: 0.583) times the running-with-damage roll
+    # (0.416) is under 0.3 and a run path with a check is dropped, one without
+    # is kept. Java's run path to these end states turns off the pavement and
+    # has no check; the path the sim's search holds for them has one (the
+    # queue order decides which of two paths with the same MP and hexes a node
+    # keeps; neither of the sim's two searches accepts Java's), so the sim's
+    # list lacks them. Pinned by probe and end state (hex, facing); every
+    # other probe holds every Java end state. BACKLOG: the path a legal move
+    # carries. (probe (x, y, facing) -> Java-only end states)
+    GYRO_SKID_PATH_GAP = {
+        (5, 3, 3): {(3, 6, 2), (3, 6, 3)},
+        (3, 4, 3): {(6, 5, 4)},
+        (6, 4, 3): {(4, 6, 1), (4, 6, 3), (5, 6, 2)},
+        (0, 5, 3): {(1, 7, 4)},
+        (1, 6, 3): {(0, 5, 5)},
+    }
+
     def test_gyro_hit(self, bf2_gyro_probes, megamek_dir):
         self._check(bf2_gyro_probes, megamek_dir, "bf2_gyro_probes", "Trebuchet TBT-5S",
-                    {"gyro_hits": 1})
+                    {"gyro_hits": 1}, java_only_expected=self.GYRO_SKID_PATH_GAP)
 
     def test_hip_hit(self, bf2_hip_probes, megamek_dir):
         self._check(bf2_hip_probes, megamek_dir, "bf2_hip_probes", "Trebuchet TBT-5S",
@@ -177,7 +195,7 @@ class TestBF2FallToleranceOnTheBase:
                     "Preta C-PRT-O Invictus", None)
 
     @staticmethod
-    def _check(probes, megamek_dir, fixture, unit, crit):
+    def _check(probes, megamek_dir, fixture, unit, crit, java_only_expected=None):
         from collections import defaultdict
 
         from megamek_gym.sim.board import Terrain
@@ -208,8 +226,23 @@ class TestBF2FallToleranceOnTheBase:
                 continue
             validated += 1
             where = f"({probe.x},{probe.y},f={probe.facing})"
-            if not res.tier2_passed:
-                failures.append(f"{where}: Java-only {sorted(res.java_only_moves)[:6]}")
+            expected_gap = (java_only_expected or {}).get((probe.x, probe.y, probe.facing), set())
+            java_only = {tuple(m)[:3] for m in res.java_only_moves}
+            if java_only != expected_gap:
+                failures.append(f"{where}: Java-only {sorted(java_only)[:6]}, "
+                                f"pinned {sorted(expected_gap)}")
+            if expected_gap:
+                # the cause, on Java's own moves: each is a run whose path
+                # has no skid check
+                from megamek_gym.sim.movement import skid_checks
+                from megamek_gym.sim.unit import UNIT_TEMPLATES
+                from tests.test_val_skid import java_path
+                for jm in res._java_moves:
+                    if (jm["dest_x"], jm["dest_y"], jm["facing"]) in expected_gap:
+                        path, bmask = java_path(jm)
+                        assert jm["mp_used"] > UNIT_TEMPLATES[unit].walk_mp, (where, jm["dest_x"])
+                        assert not skid_checks(board, probe.x, probe.y, probe.facing,
+                                               path, bmask), (where, path)
             if board.terrain(probe.x, probe.y) == Terrain.ROAD:
                 continue
 
