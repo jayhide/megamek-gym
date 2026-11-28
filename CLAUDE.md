@@ -205,6 +205,8 @@ tools/analysis/analyze_full_moves.py    # Compare current (longest-only) vs full
 tools/analysis/analyze_move_distributions.py  # Multi-game legal move distribution analysis with matplotlib charts
 tools/viewer/visualize_hex_map.py     # Interactive hex map viewer: board terrain, reachable hexes, unit positions
 tools/viewer/game_viewer.py           # Combined hex map + transcript viewer (side-by-side HTML)
+tools/viewer/game_gif.py              # README replay animation: seeded sim games as side-by-side GIF panels (units as facing darts with trails, volleys as beams, hit-point bars, result banner, running won / lost / drew count over several seeds); `scan` lists outcome per seed per checkpoint, `render` plays `label|sublabel|checkpoint-or-random[|seeds]` panels; light / dark themes
+docs/img/make_progression.py          # README training-progression figures from one run (configs/demo/treb_woodland_progression.yaml: scoreboard recipe, checkpoint every 4 updates): `eval` = greedy win % of a checkpoint ladder + random moves → docs/img/progression.json (checked in), `draw` = learning curve, four-stage replay GIF and trained-agent GIF, light + dark; replay seeds = first 6-seed window whose wins per stage match the measured win rates (recorded in the JSON)
 tools/bench/bench_sim.py             # Profile sim latency (per-phase breakdown) and memory usage; measures the tree it lives in (puts its repo root first on sys.path, so a worktree's copy is not shadowed by the editable install)
 tools/validation/validate_sim.py          # Cross-validate Python sim against Java MegaMek (tiered tests)
 tools/analysis/diagnose_features.py     # Test if critic features can predict returns (sklearn R² diagnostic)
@@ -257,6 +259,7 @@ tests/
 ├── test_deploy_connectivity.py  # Deployment zones drop hexes a unit can never leave (Downtown sealed pocket): reachable_closure, per-unit zones, open boards unchanged; cover_requires_los in the sim
 ├── test_passive_starts.py    # Passive opponent start hexes (sim/deploy.py, passive_opponent_starts.json): data vs the default rule, per-strip filter, keyed by the opponent's unit, swapped sides / E-W axis, missing data = no filter, legacy configs off, zone records + survey_table markers, the file reproduces the tool on two hexes, the tool's game and CLI
 ├── test_opponent_epsilon.py  # opponent_move_epsilon / top_k: config validation, rank_moves vs select_move, randomized opponent picks (top-k > 0 among her validated candidates, top-k 0 over her whole legal-move list), env passthrough
+├── test_game_gif.py          # tools/viewer/game_gif.py: record follows the round log, seeded replay identical, per-frame state (positions, hit points, volleys only after both moves, held end), stills in both themes, GIF series, scan / render CLI with the record cache
 ├── test_mirror_draw_diagnosis.py  # tools/analysis/mirror_draw_diagnosis.py: per-game classification on a random-agent checkpoint, summary shape, CLI + JSON output
 ├── test_engage_value.py      # tools/analysis/engage_value.py: street-distance map, scripted walker legality, standoff driver (hybrid / latch), pinned opponent start, return terms + break-even vs the env's time_cost, paired arms, CLI
 ├── test_transfer_table.py    # tools/analysis/transfer_table.py + survey_table.py own-board filter on synthetic run dirs / eval records

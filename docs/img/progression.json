@@ -1,0 +1,106 @@
+{
+ "run": "demo-treb-woodland-progression__9401__20261127_192156",
+ "points": {
+  "0": {
+   "win_pct": 28.4,
+   "wins": 284,
+   "losses": 681,
+   "draws": 35
+  },
+  "19456": {
+   "win_pct": 47.9,
+   "wins": 479,
+   "losses": 495,
+   "draws": 26
+  },
+  "38912": {
+   "win_pct": 51.3,
+   "wins": 513,
+   "losses": 466,
+   "draws": 21
+  },
+  "58368": {
+   "win_pct": 59.8,
+   "wins": 598,
+   "losses": 376,
+   "draws": 26
+  },
+  "97280": {
+   "win_pct": 62.4,
+   "wins": 624,
+   "losses": 345,
+   "draws": 31
+  },
+  "155648": {
+   "win_pct": 65.4,
+   "wins": 654,
+   "losses": 311,
+   "draws": 35
+  },
+  "233472": {
+   "win_pct": 70.2,
+   "wins": 702,
+   "losses": 278,
+   "draws": 20
+  },
+  "350208": {
+   "win_pct": 76.9,
+   "wins": 769,
+   "losses": 203,
+   "draws": 28
+  },
+  "389120": {
+   "win_pct": 80.2,
+   "wins": 802,
+   "losses": 172,
+   "draws": 26
+  },
+  "525312": {
+   "win_pct": 80.4,
+   "wins": 804,
+   "losses": 171,
+   "draws": 25
+  },
+  "797696": {
+   "win_pct": 83.4,
+   "wins": 834,
+   "losses": 141,
+   "draws": 25
+  },
+  "1206272": {
+   "win_pct": 82.3,
+   "wins": 823,
+   "losses": 154,
+   "draws": 23
+  },
+  "1809408": {
+   "win_pct": 84.6,
+   "wins": 846,
+   "losses": 132,
+   "draws": 22
+  },
+  "2723840": {
+   "win_pct": 85.2,
+   "wins": 852,
+   "losses": 127,
+   "draws": 21
+  },
+  "2996224": {
+   "win_pct": 83.4,
+   "wins": 834,
+   "losses": 149,
+   "draws": 17
+  }
+ },
+ "config": "configs/demo/treb_woodland_progression.yaml",
+ "commit": null,
+ "episodes": 1000,
+ "replay_seeds": [
+  66,
+  67,
+  68,
+  69,
+  70,
+  71
+ ]
+}
