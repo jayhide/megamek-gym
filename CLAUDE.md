@@ -171,6 +171,7 @@ docs/
 ├── training.md          # Training commands, hyperparameters, evaluation, queue, experiment tracking
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── benchmarking.md      # Performance/memory benchmarking commands
+├── demo-figures.md      # README replay GIFs and learning curves: what a panel shows, regenerating them from a demo run (make_progression.py), the renderer (game_gif.py), seed-choice rule
 ├── remote-compute.md    # Remote CPU box plan: workload profile, cost estimate, Docker usage (Dockerfile + compose.yaml at repo root), operating model
 ├── hybrid-compute-plan.md  # Plan (not implemented): workstation as an opportunistic worker that claims entries from the box's active queue while idle
 ├── self-play-plan.md    # Implementation plan for self-play training
