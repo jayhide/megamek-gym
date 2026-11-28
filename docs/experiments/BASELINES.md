@@ -11,7 +11,9 @@ Measurement protocol (fixed; the numbers are only comparable if it stays fixed):
   N/S deployment zones (`deploy_axis: ns`; the E/W variant below is a separate measurement) with
   `randomize_start: true`, seed 9401, 3M steps (38 envs × 128 steps × 616
   updates). Config per pairing: `configs/mirror_survey/<unit>_<board>.yaml`; queue
-  `configs/queue_mirror_survey.yaml`.
+  `configs/queue_mirror_survey.yaml`. From the `632bfc5` column on: `cover_requires_los: true` and the
+  default opponent start zones (`exclude_passive_opponent_starts`), configs
+  `configs/scoreboard_retrain/`; every column names the sim commit it was trained and measured on.
 - **Greedy win %** = mean of two `eval.py --deterministic --num-episodes 1000` runs (eval seeds 1
   and 2) on the run's final checkpoint; draw and loss shares over the 2,000 games. One training seed
   per pairing, so the per-cell noise is the ~2-point seed spread measured on the Woodland Trebuchet
@@ -20,14 +22,134 @@ Measurement protocol (fixed; the numbers are only comparable if it stays fixed):
   (reads `runs/cnn-mir-<unit>-<board>-reach__9401__*/`; the checkpoints live on the box and are
   synced home by `sync_runs.py`).
 
-**Opponent start zones changed 2026-11-25** (`exclude_passive_opponent_starts`, default true; corrected the same day to per-strip lists): the opponent no longer deploys on the Downtown south cul-de-sac starts from which the sim's Princess never comes to the fight. Every cell on this page was trained and measured on the old zones. The start distribution changes for five Downtown cells (opponent zone 19–22 hexes → Hunchback 13, Trebuchet 14, Preta 15, Jenner 20, Locust 17); the UrbanMech Downtown cell and every other cell deploy as before, seed for seed. A checkpoint's own config (no key) evaluates with the switch off; `survey_table.py` marks cells evaluated on changed (†), mixed (‡) or the first, pooled lists (§, evals between `44d9392` and the fix) ([entry](2026-11-25-passive-opponent-starts.md), addendum).
+**Opponent start zones changed 2026-11-25** (`exclude_passive_opponent_starts`, default true; corrected the same day to per-strip lists): the opponent no longer deploys on the Downtown south cul-de-sac starts from which the sim's Princess never comes to the fight. Every cell on this page below the `632bfc5` section was trained and measured on the old zones (that section trains and evaluates on the new ones). The start distribution changes for five Downtown cells (opponent zone 19–22 hexes → Hunchback 13, Trebuchet 14, Preta 15, Jenner 20, Locust 17); the UrbanMech Downtown cell and every other cell deploy as before, seed for seed. A checkpoint's own config (no key) evaluates with the switch off; `survey_table.py` marks cells evaluated on changed (†), mixed (‡) or the first, pooled lists (§, evals between `44d9392` and the fix) ([entry](2026-11-25-passive-opponent-starts.md), addendum).
 
 How board-specific these numbers are: each checkpoint evaluated on the other four boards loses 22
 points on average (own-board mean 69.6 vs off-board 47.3; Downtown and Desert nearly disjoint from
 the flat boards) — [2026-11-14-cross-board-transfer.md](2026-11-14-cross-board-transfer.md), tables
 from `tools/analysis/transfer_table.py`. A multi-board recipe gets its own column here.
 
+## Reach-on recipe + `cover_requires_los`, sim `632bfc5` (2026-11-28, `docs/experiments/2026-11-25-scoreboard-retrain.md`)
+
+**A record of sim `632bfc5`, not of current master.** Master has moved on to `a210803`: the compiled
+pathfinder (games bit-identical to `632bfc5`) and the **Princess herding merge `aca1cfc`**, which
+changes Princess's play in most games. An eval-only pass of these 42 checkpoints on the newer sim
+is planned (BACKLOG "Batched close-out of the Princess-fidelity ports", on hold, user decision
+2026-11-27). Until it runs, compare a new recipe with this column only on `632bfc5`.
+
+Recipe: the survey configs with `cover_requires_los: true` (`configs/scoreboard_retrain/<unit>_<board>.yaml`,
+`exp_name: cnn-mir-<unit>-<board>-sb1125`); everything else at the defaults: `enemy_reach_channels:
+true`, `time_cost` 0, no reply channels, no `board_pool`, `exclude_passive_opponent_starts` on.
+Trained on the box from queue `configs/queue_scoreboard_retrain.yaml` (`runs/queue__20261127_042724`,
+134 / 134 entries ok), deploy head megamek-gym `66b3f73` (`git diff 632bfc5..66b3f73 -- megamek_gym/`
+empty; every run and eval record at that commit, `dirty: false`). Seed 9401; Downtown Trebuchet /
+Hunchback / Preta also 9402. Protocol otherwise as above. Tables: `tools/analysis/survey_table.py
+--prefix cnn-mir --suffix sb1125 --seed 9401`, with one cell edited by the entry's rule (\*).
+The Preta column is flagged **"Princess movement residual"**: the herding anchor that closes her
+overshoot on the Preta is not in this sim.
+
+| Unit \ Board | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands 32×17 | Mean |
+|---|---|---|---|---|---|---|
+| Locust LCT-1V | **74.1** (1 % d, 14 r) | **71.8** (7 % d, 23 r) | **76.2** (3 % d, 20 r) | **25.3**† (69 % d, 36 r) | **77.7** (3 % d, 19 r) | 65.0 |
+| Jenner JR7-D | **75.2** (2 % d, 9 r) | **58.0** (2 % d, 14 r) | **90.6** (1 % d, 8 r) | **90.4**† (2 % d, 7 r) | **61.4** (1 % d, 13 r) | 75.1 |
+| Preta C-PRT-O Invictus | **77.2** (6 % d, 22 r) | **65.0** (18 % d, 24 r) | **86.8** (1 % d, 15 r) | **62.8**† (19 % d, 27 r) | **76.4** (5 % d, 21 r) | 73.6 |
+| Trebuchet TBT-5S | **80.9** (3 % d, 6 r) | **72.7** (4 % d, 10 r) | **90.5** (1 % d, 9 r) | **81.3**† (4 % d, 12 r) | **76.0** (2 % d, 9 r) | 80.3 |
+| Hunchback HBK-4G | **80.6** (1 % d, 7 r) | **61.2** (20 % d, 16 r) | **81.7** (2 % d, 9 r) | **50.5**†\* (27 % d, 22 r) | **76.0** (2 % d, 9 r) | 70.0 |
+| UrbanMech UM-R60 | **80.0** (2 % d, 12 r) | **64.3** (24 % d, 19 r) | **78.2** (1 % d, 12 r) | **32.8** (47 % d, 27 r) | **74.5** (7 % d, 16 r) | 66.0 |
+| Mean | 78.0 | 65.5 | 84.0 | 57.2 | 73.7 | 71.7 |
+
+\* Hunchback Downtown is seed-sensitive (|9401 − 9402| > 10, the entry's rule): two-seed mean shown
+(9401: 38.4, 43 % draws; 9402: 62.5, 11 % draws). The tool prints 38.4 and a Downtown mean of 55.2.
+Downtown seed pairs: Trebuchet 81.3 / 79.1, Preta 62.8 / 65.7 (9401 stands).
+
+Δ against the 2026-11-13 column (below; superseded): five-board mean 71.7 vs 69.6.
+
+| Unit | Woodland | Desert Mtn 2 | BattleForce 2 | Downtown | Grasslands | Mean |
+|---|---|---|---|---|---|---|
+| Locust | −13.2 | −8.1 | −2.3 | −51.1 | −3.8 | −15.7 |
+| Jenner | +0.6 | −12.1 | +17.3 | +15.4 | −9.7 | +2.3 |
+| Preta (old cell: half heat capacity) | +10.1 | −8.1 | +13.6 | +53.2 | +14.8 | +16.7 |
+| Trebuchet | −1.8 | −4.5 | +2.2 | +35.0 | −6.2 | +5.0 |
+| Hunchback | +5.1 | −14.3 | +1.1 | +19.3 | +2.5 | +2.7 |
+| UrbanMech (old cell: no ammo use, +1 to-hit) | +5.5 | +9.9 | +1.2 | −8.6 | −1.7 | +1.3 |
+
+Downtown Δ mixes the sim, the recipe flag and the zones (the old cells predate both the 2026-11-16
+deployment fix and the passive-start cut). **Locust Downtown (25.3, 69 % draws)** is a met-and-dancing
+stall, not a never-met standoff (replays in the entry). Princess's Downtown play for fast units has no
+Java fixture, so read this cell with care.
+
+† trained and evaluated on the default (cut) opponent zones; in the per-pairing tables "old" means the cell's zone has no cut hex (the same zone as before the filter), `cutN-<hash>` names the cut list.
+
+### Per pairing
+
+| Pairing | Run | Train h | SPS | Train win % | Greedy per eval seed | W / L / D | Rounds | Zones |
+|---|---|---|---|---|---|---|---|---|
+| Locust / Woodland | `cnn-mir-locust-woodland-sb1125__9401__20261127_131756` | 10.7 | 77 | 37.7 | 74.8 / 73.4 | 1482 / 493 / 25 | 13.6 | old / old |
+| Locust / Desert Mtn 2 | `cnn-mir-locust-desert-sb1125__9401__20261127_152529` | 8.4 | 99 | 20.2 | 70.9 / 72.8 | 1437 / 420 / 143 | 23.3 | old / old |
+| Locust / BattleForce 2 | `cnn-mir-locust-bf2-sb1125__9401__20261127_133808` | 10.2 | 81 | 41.5 | 75.5 / 77.0 | 1525 / 419 / 56 | 19.8 | old / old |
+| Locust / Downtown | `cnn-mir-locust-downtown-sb1125__9401__20261127_165246` | 7.5 | 111 | 5.1 | 25.7 / 24.9 | 506 / 111 / 1383 | 35.5 | cut2-358580ac9c9b / cut2-358580ac9c9b |
+| Locust / Grasslands 32×17 | `cnn-mir-locust-grass-sb1125__9401__20261127_131712` | 12.7 | 65 | 41.9 | 78.4 / 77.0 | 1554 / 394 / 52 | 18.9 | old / old |
+| Jenner / Woodland | `cnn-mir-jenner-woodland-sb1125__9401__20261127_042727` | 8.9 | 93 | 61.5 | 75.9 / 74.4 | 1503 / 457 / 40 | 9.1 | old / old |
+| Jenner / Desert Mtn 2 | `cnn-mir-jenner-desert-sb1125__9401__20261127_042729` | 8.6 | 96 | 39.5 | 60.6 / 55.5 | 1161 / 792 / 47 | 14.0 | old / old |
+| Jenner / BattleForce 2 | `cnn-mir-jenner-bf2-sb1125__9401__20261127_042735` | 8.6 | 96 | 81.3 | 90.9 / 90.2 | 1811 / 171 / 18 | 8.5 | old / old |
+| Jenner / Downtown | `cnn-mir-jenner-downtown-sb1125__9401__20261127_042738` | 8.0 | 103 | 86.9 | 89.8 / 91.1 | 1809 / 158 / 33 | 7.2 | cut2-4e79edac6e4c / cut2-4e79edac6e4c |
+| Jenner / Grasslands 32×17 | `cnn-mir-jenner-grass-sb1125__9401__20261127_042725` | 11.8 | 70 | 44.0 | 60.2 / 62.5 | 1227 / 750 / 23 | 12.9 | old / old |
+| Preta / Woodland | `cnn-mir-preta-woodland-sb1125__9401__20261128_003747` | 5.8 | 142 | 55.7 | 77.7 / 76.8 | 1545 / 345 / 110 | 22.4 | old / old |
+| Preta / Desert Mtn 2 | `cnn-mir-preta-desert-sb1125__9401__20261128_023931` | 4.5 | 185 | 46.2 | 66.2 / 63.7 | 1299 / 344 / 357 | 23.9 | old / old |
+| Preta / BattleForce 2 | `cnn-mir-preta-bf2-sb1125__9401__20261128_022601` | 5.3 | 158 | 74.2 | 86.9 / 86.8 | 1737 / 242 / 21 | 14.9 | old / old |
+| Preta / Downtown | `cnn-mir-preta-downtown-sb1125__9401__20261128_072121` | 3.5 | 239 | 33.2 | 62.7 / 62.8 | 1255 / 368 / 377 | 26.9 | cut3-5769d50dbac7 / cut3-5769d50dbac7 |
+| Preta / Grasslands 32×17 | `cnn-mir-preta-grass-sb1125__9401__20261127_163621` | 8.8 | 94 | 56.3 | 76.7 / 76.1 | 1528 / 378 / 94 | 21.2 | old / old |
+| Trebuchet / Woodland | `cnn-mir-treb-woodland-sb1125__9401__20261128_064024` | 4.2 | 196 | 73.6 | 80.3 / 81.6 | 1619 / 330 / 51 | 6.2 | old / old |
+| Trebuchet / Desert Mtn 2 | `cnn-mir-treb-desert-sb1125__9401__20261128_075049` | 3.4 | 242 | 59.1 | 71.9 / 73.4 | 1453 / 473 / 74 | 9.8 | old / old |
+| Trebuchet / BattleForce 2 | `cnn-mir-treb-bf2-sb1125__9401__20261128_064115` | 4.2 | 196 | 81.3 | 90.4 / 90.5 | 1809 / 178 / 13 | 8.9 | old / old |
+| Trebuchet / Downtown | `cnn-mir-treb-downtown-sb1125__9401__20261128_080933` | 3.5 | 240 | 67.3 | 81.7 / 81.0 | 1627 / 297 / 76 | 12.1 | cut6-7ba1904a11f3 / cut6-7ba1904a11f3 |
+| Trebuchet / Grasslands 32×17 | `cnn-mir-treb-grass-sb1125__9401__20261127_174959` | 8.5 | 98 | 64.7 | 75.0 / 76.9 | 1519 / 440 / 41 | 9.1 | old / old |
+| Hunchback / Woodland | `cnn-mir-hbk-woodland-sb1125__9401__20261128_105821` | 2.7 | 305 | 73.1 | 80.1 / 81.1 | 1612 / 360 / 28 | 7.1 | old / old |
+| Hunchback / Desert Mtn 2 | `cnn-mir-hbk-desert-sb1125__9401__20261128_105934` | 2.8 | 299 | 58.0 | 61.1 / 61.2 | 1223 / 374 / 403 | 16.1 | old / old |
+| Hunchback / BattleForce 2 | `cnn-mir-hbk-bf2-sb1125__9401__20261128_105915` | 2.9 | 284 | 74.1 | 81.6 / 81.7 | 1633 / 331 / 36 | 8.8 | old / old |
+| Hunchback / Downtown | `cnn-mir-hbk-downtown-sb1125__9401__20261127_111458` | 4.1 | 204 | 9.3 | 37.5 / 39.3 | 768 / 378 / 854 | 26.8 | cut6-7ba1904a11f3 / cut6-7ba1904a11f3 |
+| Hunchback / Grasslands 32×17 | `cnn-mir-hbk-grass-sb1125__9401__20261128_004052` | 5.8 | 143 | 65.4 | 75.4 / 76.6 | 1520 / 445 / 35 | 8.6 | old / old |
+| UrbanMech / Woodland | `cnn-mir-urbie-woodland-sb1125__9401__20261128_114114` | 2.5 | 337 | 57.0 | 80.4 / 79.6 | 1600 / 363 / 37 | 11.6 | old / old |
+| UrbanMech / Desert Mtn 2 | `cnn-mir-urbie-desert-sb1125__9401__20261128_112444` | 2.4 | 343 | 50.7 | 64.8 / 63.9 | 1287 / 233 / 480 | 19.3 | old / old |
+| UrbanMech / BattleForce 2 | `cnn-mir-urbie-bf2-sb1125__9401__20261128_112358` | 2.6 | 321 | 66.9 | 77.0 / 79.4 | 1564 / 408 / 28 | 12.2 | old / old |
+| UrbanMech / Downtown | `cnn-mir-urbie-downtown-sb1125__9401__20261128_113430` | 2.5 | 337 | 23.7 | 33.9 / 31.7 | 656 / 406 / 938 | 27.1 | old / old |
+| UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-sb1125__9401__20261128_063852` | 4.8 | 171 | 52.6 | 74.2 / 74.8 | 1490 / 377 / 133 | 15.7 | old / old |
+
+
+### Grasslands E/W
+
+| Unit \ Board | Grasslands 32×17 E/W | Mean |
+|---|---|---|
+| Locust LCT-1V | **74.8** (2 % d, 19 r) | 74.8 |
+| Jenner JR7-D | **63.0** (2 % d, 13 r) | 63.0 |
+| Preta C-PRT-O Invictus | **78.1** (5 % d, 22 r) | 78.1 |
+| Trebuchet TBT-5S | **82.5** (2 % d, 9 r) | 82.5 |
+| Hunchback HBK-4G | **78.0** (2 % d, 11 r) | 78.0 |
+| UrbanMech UM-R60 | **77.3** (5 % d, 16 r) | 77.3 |
+| Mean | 75.6 | 75.6 |
+
+| Pairing | Run | Train h | SPS | Train win % | Greedy per eval seed | W / L / D | Rounds | Zones |
+|---|---|---|---|---|---|---|---|---|
+| Locust / Grasslands 32×17 E/W | `cnn-mir-locust-grassew-sb1125__9401__20261127_165044` | 11.8 | 70 | 36.0 | 75.3 / 74.2 | 1495 / 458 / 47 | 19.2 | old / old |
+| Jenner / Grasslands 32×17 E/W | `cnn-mir-jenner-grassew-sb1125__9401__20261127_042736` | 12.2 | 68 | 46.2 | 63.2 / 62.8 | 1260 / 697 / 43 | 12.6 | old / old |
+| Preta / Grasslands 32×17 E/W | `cnn-mir-preta-grassew-sb1125__9401__20261128_001517` | 7.6 | 109 | 57.1 | 77.5 / 78.7 | 1562 / 331 / 107 | 21.6 | old / old |
+| Trebuchet / Grasslands 32×17 E/W | `cnn-mir-treb-grassew-sb1125__9401__20261128_002250` | 6.2 | 134 | 71.5 | 81.0 / 83.9 | 1649 / 312 / 39 | 9.3 | old / old |
+| Hunchback / Grasslands 32×17 E/W | `cnn-mir-hbk-grassew-sb1125__9401__20261128_014402` | 5.8 | 142 | 69.8 | 77.1 / 78.9 | 1560 / 406 / 34 | 11.0 | old / old |
+| UrbanMech / Grasslands 32×17 E/W | `cnn-mir-urbie-grassew-sb1125__9401__20261128_051832` | 4.4 | 190 | 58.8 | 78.5 / 76.1 | 1546 / 363 / 91 | 15.9 | old / old |
+
+
+### Preta vs Hunchback (reach arm, seeds 9501–9503)
+
+| Seed | Run | Greedy per eval seed | W / L / D % | Rounds |
+|---|---|---|---|---|
+| 9501 | `cnn-preta-hb-reach-sb1125__9501__20261127_042739` | 77.9 / 80.9 | 79.4 / 10.8 / 9.8 | 21.8 |
+| 9502 | `cnn-preta-hb-reach-sb1125__9502__20261127_111429` | 81.9 / 79.9 | 80.9 / 9.2 / 9.9 | 22.7 |
+| 9503 | `cnn-preta-hb-reach-sb1125__9503__20261127_042742` | 79.1 / 80.7 | 79.9 / 10.6 / 9.5 | 21.8 |
+| mean | | | **80.1 / 10.2 / 9.7** | |
+
 ## Reach-on recipe, 2026-11-13 (`docs/experiments/2026-11-12-mirror-survey.md`)
+
+**Superseded 2026-11-28** by the `632bfc5` section above. These are frozen policies on older sims, and the [frozen-drop attribution](2026-11-25-frozen-drop-attribution.md) and [scoreboard pass](2026-11-25-scoreboard-pass.md) show they lose 10–55 points on the corrected sim. Kept as the record of `cc0c0bd`.
 
 Recipe: `configs/reach_mirwood_on_s1.yaml` — CNN spatial agent, `enemy_reach_channels: true`,
 `jump_mode: heuristic`, expected-damage reward, `gamma 0.9`, `vf_coef 0.25`, `ent_coef 0.05`.
