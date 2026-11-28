@@ -2,8 +2,9 @@
 
 A presentation view, not the debugging viewer (`game_viewer.py`): no legal-move overlays or
 transcript. Each panel shows the board, both units as facing darts with a fading trail, every
-volley as a beam (solid = at least one weapon hit, dashed = all missed) with the round's damage
-as a number, a hit-point bar per side and the result as a banner. Panels run round for round in
+volley as a yellow tracer running from the shooter to its target (a burst on the target =
+at least one weapon hit, a thin tracer and no burst = all missed) with the round's damage as a
+number, a hit-point bar per side and the result as a banner. Panels run round for round in
 step; a game that has ended holds its banner until the longest one finishes.
 
     # Seeds on which each stage's game looks like the stage (outcome, rounds per seed)
@@ -71,6 +72,7 @@ TERRAIN = {
     "Road": "#d2d2d2",
 }
 HEX_EDGE = "#00000022"   # hairline between hexes
+FIRE = "#ffe14a"         # weapon fire: tracers and hit bursts, neither side's color
 
 MOVE_FRAMES = 3      # frames a unit takes to slide to its destination
 FIRE_FRAMES = 3      # frames the volleys stay up
@@ -284,6 +286,16 @@ def _dart(cx, cy, angle_deg, size):
 OUTCOME_TEXT = {"WIN": "AGENT WINS", "LOSS": "AGENT DESTROYED", "DRAW": "DRAW"}
 
 
+def _burst(cx, cy, r, points=8):
+    """Star polygon around (cx, cy): the hit marker under a unit."""
+    out = []
+    for k in range(2 * points):
+        rr = r if k % 2 == 0 else 0.55 * r
+        ang = math.pi * k / points + math.pi / 16
+        out.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
+    return out
+
+
 class Panel:
     def __init__(self, fig, head_ax, map_ax, recs, label, sublabel, theme):
         self.recs, self.th = recs, theme
@@ -379,22 +391,31 @@ class Panel:
                                   color=side_color[i], linewidth=2.0, alpha=alpha,
                                   solid_capstyle="round", zorder=5)[0])
 
-        # volleys
+        # volleys: a tracer running from the shooter to its target over the firing frames (hot
+        # yellow core, cased in the shooter's color, so it cannot be read as a path line), a
+        # faint sight line under it, and a burst on the target when at least one weapon hit
+        ft = st["fire_t"] or 0.0
         for b in st["beams"]:
             src, dst = st["units"][b["side"]], st["units"][1 - b["side"]]
             (x0, y0), (x1, y1) = src["pos"], dst["pos"]
             d = math.hypot(x1 - x0, y1 - y0) or 1.0
-            ox, oy = -(y1 - y0) / d * 0.22, (x1 - x0) / d * 0.22   # two volleys side by side
-            if b["hit"]:
-                self._add(ax.plot([x0 + ox, x1 + ox], [y0 + oy, y1 + oy], color="#ffffff",
-                                  linewidth=3.6, zorder=7, solid_capstyle="round")[0])
-                self._add(ax.plot([x0 + ox, x1 + ox], [y0 + oy, y1 + oy],
-                                  color=side_color[b["side"]], linewidth=2.2, zorder=8,
-                                  solid_capstyle="round")[0])
-            else:
-                self._add(ax.plot([x0 + ox, x1 + ox], [y0 + oy, y1 + oy],
-                                  color=side_color[b["side"]], linewidth=1.1, alpha=0.75,
-                                  linestyle=(0, (2, 2.5)), zorder=8)[0])
+            ox, oy = -(y1 - y0) / d * 0.3, (x1 - x0) / d * 0.3   # two volleys side by side
+            x0, y0, x1, y1 = x0 + ox, y0 + oy, x1 + ox, y1 + oy
+            col = side_color[b["side"]]
+            self._add(ax.plot([x0, x1], [y0, y1], color=FIRE, linewidth=0.9, alpha=0.55,
+                              linestyle=(0, (1, 2.2)), zorder=7)[0])
+            a, z = 0.6 * ft, 0.6 * ft + 0.4                       # the tracer's stretch of the line
+            xs, ys = [x0 + (x1 - x0) * a, x0 + (x1 - x0) * z], [y0 + (y1 - y0) * a, y0 + (y1 - y0) * z]
+            wide = 1.0 if b["hit"] else 0.55
+            self._add(ax.plot(xs, ys, color=col, linewidth=4.6 * wide, zorder=8,
+                              solid_capstyle="round")[0])
+            self._add(ax.plot(xs, ys, color=FIRE, linewidth=2.2 * wide, zorder=9,
+                              solid_capstyle="round")[0])
+            if b["hit"] and ft >= 0.5:
+                bx, by = dst["pos"]
+                self._add(ax.add_patch(Polygon(_burst(bx, by, 1.5), closed=True, facecolor=FIRE,
+                                               edgecolor=col, linewidth=1.4, zorder=9,
+                                               joinstyle="round")))
 
         # units
         for i, u in enumerate(st["units"]):
