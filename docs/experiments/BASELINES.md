@@ -76,7 +76,7 @@ Downtown seed pairs: Trebuchet 81.3 / 79.1, Preta 62.8 / 65.7 (9401 stands).
 Downtown Δ mixes the sim, the recipe flag and the zones (the old cells predate both the 2026-11-16
 deployment fix and the passive-start cut). **Locust Downtown (25.3, 69 % draws)** is a met-and-dancing
 stall, not a never-met standoff (replays in the entry). Princess's Downtown play for fast units has no
-Java fixture, so read this cell with care.
+Java fixture, so read this cell with care. **Flagged "sim gap: no skid rule" (2026-11-28):** whole games under a scripted policy put the sim 14 LOSS / 9 DRAW points away from Java on this cell, and Java's pavement skid (not in the sim) pushes a unit off the board in 30–48 % of its games ([entry](2026-11-28-locust-downtown-parity.md)). Every BattleForce 2 and Downtown cell carries the same missing rule; only this one is sized.
 
 † trained and evaluated on the default (cut) opponent zones; in the per-pairing tables "old" means the cell's zone has no cut hex (the same zone as before the filter), `cutN-<hash>` names the cut list.
 
