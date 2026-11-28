@@ -466,6 +466,12 @@ Reading rule (three-seed means of the eval-seed means, against the numbers above
 - The win / draw / loss split is reported whatever G is: a gain that comes from losses instead of
   draws contradicts the mechanism above and is stated as such.
 
+Runs:
+- 2026-11-28 19:33 UTC: inbox file `60-preta-waveb-oracle.yaml` picked up as `runs/queue__20261128_193339`
+  (box, deploy `66b3f73`); lanes `cnn-preta-hb-reachreply-dhs__9501__20261128_193340`,
+  `__9502__20261128_193342`, `__9503__20261128_193345` running, ~80–86 SPS at update 2 of 616
+  (~10 h at that rate; the reach arm took ~6.5 h on this deploy).
+
 ## Next steps
 
 For the corrected sim, each a proposed BACKLOG row:
