@@ -437,6 +437,35 @@ motivation for firing control" (added `54d39b5`), which this result feeds rather
 Caveats as listed in the amendment (leg-loss game end, piloting-roll target numbers, no pilot
 damage); forced withdrawal has since been decided (off in the Java runner, out of the sim).
 
+## Wave B, oracle arm on sim `632bfc5` (written 2026-11-28, before dispatch)
+
+The gate was re-anchored by the scoreboard retrain ([2026-11-25-scoreboard-retrain.md](2026-11-25-scoreboard-retrain.md)):
+its reach arm `cnn-preta-hb-reach-sb1125__9501..9503` (deploy `66b3f73`, sim `632bfc5`, Woodland,
+3M steps) reads, per seed as the mean of eval seeds 1 and 2 (1000 deterministic games each),
+W 79.4 / 80.9 / 79.9 (mean **80.1**), D 9.85 / 9.9 / 9.5 (**9.7 %**), L 10.75 / 9.2 / 10.6
+(**10.2 %**). D is in the middle band, so the oracle arm runs alone: the first three entries of
+`configs/queue_preta_dhs_reply.yaml` (`dhs-hb-reachreply-s1..s3`, `configs/preta_dhs/hb_reachreply_s{1,2,3}.yaml`,
+seeds 9501–9503), which differ from the retrain's reach configs only in `princess_reply_channels: true`
+(and `aux_enemy_coef: 0.0`, the default) and the run name. They run on the same deploy, so the
+retrain's reach arm is the comparison; the queue's own reach arm and the predicted-reply arm are not
+run. A ceiling measurement only: the oracle stays off by default (Project Goal design rule).
+
+Prediction: oracle 84–86 wins (gain G = oracle − reach ≈ D / 2 ≈ 5, from converted draws), draws
+≤ 5 %, losses unchanged at ~10 %.
+
+Reading rule (three-seed means of the eval-seed means, against the numbers above):
+- **G ≥ 5 and every oracle seed above every reach seed (> 80.9)** → the ceiling is worth chasing on
+  this pairing: the predicted-reply arm becomes an experiment (with its own same-sim reach arm if the
+  deploy has moved by then).
+- **G ≤ 3** → the opponent-information line is closed on this pairing (the ceiling cannot be
+  separated from seed spread, and a generalizable source recovers about half of it).
+- **3 < G < 5, or G ≥ 5 with overlapping seeds** → ceiling sized at G, inconclusive for the line;
+  the predicted-reply arm is not run on this pairing (half of it sits under seed resolution).
+- **G < −3** → the reply planes hurt training; reported and diagnosed by replay, not read as a
+  ceiling.
+- The win / draw / loss split is reported whatever G is: a gain that comes from losses instead of
+  draws contradicts the mechanism above and is stated as such.
+
 ## Next steps
 
 For the corrected sim, each a proposed BACKLOG row:
