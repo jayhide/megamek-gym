@@ -313,18 +313,16 @@ class TestAgainstJava:
                 ("BattleForce", "Jenner", 1, 3, 0), ("BattleForce", "Jenner", 1, 4, 0),
                 ("BattleForce", "Jenner", 2, 3, 0), ("BattleForce", "Jenner", 2, 7, 0),
                 ("BattleForce", "Trebuchet", 2, 4, 0)}
-    # BattleForce 2: ranked sets that differ. The sim ranks run paths that turn
-    # on the paved road; Java's success probability holds the skid roll for
-    # running and turning on pavement (Entity.checkSkid, via
+    # BattleForce 2: ranked sets that differ: two of the bridge decisions
+    # above. Until the skid rule (2026-11-28, movement.skid_checks) seven more
+    # differed (Jenner seed 0 rounds 2 / 6 / 7, seed 1 round 2, seed 2 rounds
+    # 2 / 6, Trebuchet seed 1 round 5): Java's success probability holds the
+    # skid roll for running and turning on pavement (Entity.checkSkid, via
     # SharedUtility.getPSRList: SharedUtility.java:312), under her 0.75 for a
-    # Jenner, and drops them, with the walk paths that share their cached
-    # end-state probability. The sim has no skid rule (docs/sim-status.md).
-    # Plus the bridge decisions above.
-    BF2_RANKED = {("BattleForce", "Jenner", 0, 2, 0), ("BattleForce", "Jenner", 0, 6, 0),
-                  ("BattleForce", "Jenner", 0, 7, 0), ("BattleForce", "Jenner", 1, 2, 0),
-                  ("BattleForce", "Jenner", 2, 2, 0), ("BattleForce", "Jenner", 2, 3, 0),
-                  ("BattleForce", "Jenner", 2, 6, 0), ("BattleForce", "Jenner", 2, 7, 0),
-                  ("BattleForce", "Trebuchet", 1, 5, 0)}
+    # Jenner, and drops such run paths, with the walk paths that share their
+    # cached end-state probability. With the roll in the sim's probability
+    # those seven ranked sets are Java's.
+    BF2_RANKED = {("BattleForce", "Jenner", 2, 3, 0), ("BattleForce", "Jenner", 2, 7, 0)}
     # City (Downtown): Java's enumerator enters light buildings (CF 15) the
     # UrbanMech's weight would collapse, and validatePaths' collapse rule
     # drops them before ranking; the sim's search does not enter them. Java
@@ -366,7 +364,8 @@ class TestAgainstJava:
         assert n_ranked == {"BattleForce": 35, "Downtown": 78}
         assert enum["BattleForce"] == self.BF2_ENUM                     # 30 / 39 equal
         assert len(enum["Downtown"]) == 39 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
-        assert ranked == {"BattleForce": self.BF2_RANKED}               # 26 / 35, 78 / 78
+        assert ranked == {"BattleForce": self.BF2_RANKED}               # 33 / 35, 78 / 78
+        assert self.BF2_RANKED <= self.BF2_ENUM
 
     def test_move_to_contact_is_not_ported(self):
         """When no ranked path has expected damage Java's Princess re-ranks her
@@ -407,7 +406,9 @@ class TestAgainstJava:
                 continue
             n[r["id"][0]] += 1
             assert res, r["id"]
-        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 12, "BattleForce": 15}
+        # (Downtown 12 and BattleForce 15 before the skid roll was in the path
+        # success probability: the fall term of the rank)
+        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 18, "BattleForce": 20}
 
 
 # ---------------------------------------------------------------------------

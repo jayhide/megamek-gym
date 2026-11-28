@@ -44,7 +44,7 @@ class CombatPhaseMixin:
 
     def _build_weapon_telemetry(self, attacker: Unit, target: Unit) -> list[dict]:
         """Build per-weapon firing telemetry matching Java's firing_report format."""
-        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "jump": "MOVE_JUMP", "none": "MOVE_NONE"}
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "jump": "MOVE_JUMP", "none": "MOVE_NONE", "skid": "MOVE_SKID"}
         weapons = []
         for i, w in enumerate(attacker.template.weapons):
             entry: dict = {
@@ -76,7 +76,7 @@ class CombatPhaseMixin:
 
     def _build_entity_firing_state(self, unit: Unit) -> dict:
         """Build entity state dict matching Java's firing_report entity format."""
-        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "jump": "MOVE_JUMP", "none": "MOVE_NONE"}
+        _MOVE_TYPE_MAP = {"walk": "MOVE_WALK", "run": "MOVE_RUN", "sprint": "MOVE_SPRINT", "jump": "MOVE_JUMP", "none": "MOVE_NONE", "skid": "MOVE_SKID"}
         return {
             "entity_id": unit.entity_id,
             "owner": unit.owner,

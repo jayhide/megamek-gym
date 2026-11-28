@@ -19,7 +19,8 @@ def apply_heat(unit: Unit, heat_generated: int) -> None:
         heat_generated += max(3, unit.mp_used)
     elif unit.movement_type == "sprint":
         heat_generated += 3
-    elif unit.movement_type == "run":
+    elif unit.movement_type in ("run", "skid"):
+        # MOVE_SKID builds the run heat (TWGameManager.java:8368-8371)
         heat_generated += 2
     elif unit.movement_type == "walk":
         heat_generated += 1

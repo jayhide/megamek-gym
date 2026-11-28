@@ -130,6 +130,8 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # Attacker movement modifier (sprint cannot fire — caught above)
     if attacker.movement_type == "jump":
         tn += 3  # Java: standard attacker jumped = +3 (Compute.java:2820)
+    elif attacker.movement_type == "skid":
+        tn += 3  # "attacker ran and skidded" (Compute.java:2812-2813)
     elif attacker.movement_type == "run":
         tn += 2
     elif attacker.movement_type == "walk":
@@ -140,6 +142,9 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                                    is_jump=(target.movement_type == "jump"))
     if target.movement_type == "sprint":
         tn -= 1  # Sprint penalty: easier to hit (TacOps)
+    elif target.movement_type == "skid":
+        tn += 2  # "target skidded" (Compute.java:2987-2989), on top of the
+        #          modifier for the hexes moved before the skid (delta_distance)
 
     # Heat modifier
     tn += attacker.gunnery_modifier

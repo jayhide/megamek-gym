@@ -56,6 +56,7 @@ class HexData(NamedTuple):
     bldg_type: int = 0    # 1=Light, 2=Medium, 3=Heavy, 4=Hardened
     bldg_exits: int = 0   # 6-bit exit bitmask (directions building connects)
     rough_level: int = 0  # rough:N level (1 rough, 2 ultra-rough; 0 = no rough)
+    paved: bool = False   # pavement terrain or a paved road (not dirt / gravel)
 
 
 # Default dimensions (Woodland 16x17) — kept for backward compat
@@ -96,6 +97,18 @@ def _parse_rough_level(terrain_str: str) -> int:
     if m:
         return int(m.group(1))
     return 1 if "rough" in terrain_str else 0
+
+
+def _parse_paved(terrain_str: str) -> bool:
+    """Does the hex carry pavement of its own: ``pavement`` terrain or a paved
+    road. Java ``Hex.hasPavedRoad`` (Hex.java:522-528): a road whose level is
+    not dirt (3) or gravel (4) (``Terrains.ROAD_LVL_DIRT`` / ``_GRAVEL``).
+    ``Hex.hasPavement`` (Hex.java:511-517) adds a bridge, which the board
+    tracks separately because it can collapse (``Board.has_pavement``)."""
+    if re.search(r"(?:^|;)pavement(?::|;|$)", terrain_str):
+        return True
+    m = re.search(r"(?:^|;)road:(\d+)", terrain_str)
+    return bool(m) and int(m.group(1)) not in (3, 4)
 
 
 def _parse_water_depth(terrain_str: str) -> int:
@@ -177,7 +190,8 @@ def _parse_board_data(data: str) -> dict[tuple[int, int], HexData]:
                                     _parse_water_depth(terrain_str),
                                     b_cf, b_elev, b_exits,
                                     bl_cf, bl_elev, bl_type, bl_exits,
-                                    _parse_rough_level(terrain_str))
+                                    _parse_rough_level(terrain_str),
+                                    _parse_paved(terrain_str))
     return hexes
 
 
@@ -452,6 +466,7 @@ class Board:
         self._bldg_type = [[0] * height for _ in range(width)]
         self._bldg_exits = [[0] * height for _ in range(width)]
         self._rough_level = [[0] * height for _ in range(width)]
+        self._paved = [[False] * height for _ in range(width)]
         for (x, y), hd in self._hexes.items():
             self._elev[x][y] = hd.elevation
             self._terr[x][y] = int(hd.terrain)
@@ -464,6 +479,14 @@ class Board:
             self._bldg_type[x][y] = hd.bldg_type
             self._bldg_exits[x][y] = hd.bldg_exits
             self._rough_level[x][y] = hd.rough_level
+            self._paved[x][y] = bool(hd.paved)
+
+        # Fast flag: can any hex be pavement (Board.has_pavement)? Fixed at
+        # load: a bridge that later collapses leaves the flag set.
+        self.has_any_pavement = any(
+            self._paved[x][y] or self._bridge_cf[x][y] > 0
+            for x in range(width) for y in range(height)
+        )
 
         # Fast flag: does this board have any buildings?
         self.has_any_building = any(
@@ -540,7 +563,8 @@ class Board:
                                                 _parse_water_depth(terrain_str),
                                                 b_cf, b_elev, b_exits,
                                                 bl_cf, bl_elev, bl_type, bl_exits,
-                                                _parse_rough_level(terrain_str))
+                                                _parse_rough_level(terrain_str),
+                                                _parse_paved(terrain_str))
         if width == 0 or height == 0:
             raise ValueError(f"Board file {path} missing 'size W H' header")
         return cls(width, height, hexes)
@@ -606,6 +630,11 @@ class Board:
 
     def building_exits(self, x: int, y: int) -> int:
         return self._bldg_exits[x][y]
+
+    def has_pavement(self, x: int, y: int) -> bool:
+        """Java ``Hex.hasPavement`` (Hex.java:511-517): pavement terrain, a
+        bridge (while it stands) or a paved road."""
+        return self._paved[x][y] or self._bridge_cf[x][y] > 0
 
     def collapse_bridge(self, x: int, y: int) -> None:
         """Remove bridge from hex and rebuild cost tables for affected hexes."""
@@ -782,6 +811,8 @@ class Board:
         b._bldg_exits = [col[:] for col in self._bldg_exits]
         b._bldg_roof = [col[:] for col in self._bldg_roof]
         b._rough_level = self._rough_level  # never changes (a collapse leaves rubble)
+        b._paved = self._paved              # never changes
+        b.has_any_pavement = self.has_any_pavement
         # Copy 3D cost tables
         b.mp_cost_table = [[row[:] for row in col] for col in self.mp_cost_table]
         b.elev_diff_table = [[row[:] for row in col] for col in self.elev_diff_table]
