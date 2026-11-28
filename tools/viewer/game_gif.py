@@ -52,10 +52,10 @@ from visualize_hex_map import facing_angle, hex_to_pixel, hex_vertices  # noqa: 
 THEMES = {
     "light": dict(surface="#ffffff", ink="#191919", ink2="#666666", track="#e4e4e4",
                   agent="#257de0", opp="#f47230", ring="#ffffff", banner="#191919",
-                  banner_ink="#ffffff"),
+                  banner_ink="#ffffff", good="#1a7f37", bad="#cf222e"),
     "dark": dict(surface="#0d1117", ink="#efefef", ink2="#9c9c9c", track="#30363d",
                  agent="#338ced", opp="#e76624", ring="#ffffff", banner="#efefef",
-                 banner_ink="#191919"),
+                 banner_ink="#191919", good="#3fb950", bad="#f85149"),
 }
 
 # Ground by elevation level (one hue, darker = higher); woods are drawn on top.
@@ -100,6 +100,44 @@ def hex_color(terrain, elevation):
 # ---------------------------------------------------------------------------
 # Playing a game -> a compact record
 # ---------------------------------------------------------------------------
+
+_ROLL = {n: sum(a + b >= n for a in range(1, 7) for b in range(1, 7)) / 36 for n in range(2, 14)}
+EDGE_RATIO = 1.25    # one side's expected damage this much above the other's = its range
+
+
+def expected_damage(chassis, dist):
+    """Damage a fresh unit of this chassis expects to deal per round at this range: every weapon
+    fired at gunnery 4 with the range-bracket and minimum-range modifiers only (no movement,
+    terrain, arcs or heat), missile racks at 60 % of their full damage."""
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    template = next(t for t in UNIT_TEMPLATES.values() if t.chassis == chassis)
+    total = 0.0
+    for w in template.weapons:
+        if w.damage <= 0 or dist > w.long_range:
+            continue
+        if dist <= w.short_range:
+            mod, dmg = 0, w.damage_short or w.damage
+        elif dist <= w.medium_range:
+            mod, dmg = 2, w.damage_medium or w.damage
+        else:
+            mod, dmg = 4, w.damage_long or w.damage
+        if w.min_range and dist <= w.min_range:
+            mod += w.min_range - dist + 1
+        total += dmg * _ROLL.get(min(4 + mod, 13), 0.0) * (0.6 if w.is_cluster else 1.0)
+    return total
+
+
+def range_edge(names, dist):
+    """+1 when this range favors the agent's unit (it expects EDGE_RATIO times the damage the
+    opponent's does), -1 when it favors the opponent's, 0 when it favors neither (always, in a
+    mirror)."""
+    mine, theirs = expected_damage(names[0], dist), expected_damage(names[1], dist)
+    if mine > EDGE_RATIO * theirs:
+        return 1
+    if theirs > EDGE_RATIO * mine:
+        return -1
+    return 0
+
 
 def _hp(unit_state):
     cur = tot = 0
@@ -268,6 +306,7 @@ def frame_state(rec, frame):
     hexes = [next(p for p in reversed(u["path"]) if isinstance(p[0], int)) for u in units]
     return {"round": rnd["round"], "units": units, "beams": beams, "done": done,
             "range": hex_distance(*hexes[0], *hexes[1]),
+            "edge": range_edge(rec["names"], hex_distance(*hexes[0], *hexes[1])),
             "fire_t": (f - 2 * MOVE_FRAMES) / max(1, FIRE_FRAMES - 1) if firing else None}
 
 
@@ -367,8 +406,13 @@ class Panel:
             self._add(head.text(0, self.TALLY_Y, tally, fontsize=9, fontweight="bold",
                                 color=th["ink"], va="center", ha="left"))
         if not any(u["destroyed"] for u in st["units"]):
-            self._add(head.text(1.0, 0.76, f"Range {st['range']}", fontsize=8.5,
-                                color=th["ink2"], va="top", ha="right"))
+            # colored (and marked, for readers who cannot tell the hues apart) when the range
+            # favors one side's weapons: `range_edge`
+            mark, col = {1: (" \u25b2", th["good"]), -1: (" \u25bc", th["bad"])}.get(
+                st["edge"], ("", th["ink2"]))
+            self._add(head.text(1.0, 0.76, f"Range {st['range']}{mark}", fontsize=8.5,
+                                fontweight="bold" if mark else "normal", color=col,
+                                va="top", ha="right"))
         for i, u in enumerate(st["units"]):
             y = self.BAR_Y - self.BAR_DY * i
             if u["hp"] > 0:

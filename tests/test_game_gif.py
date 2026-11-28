@@ -127,3 +127,13 @@ def test_cli_scan_and_render(tmp_path):
     # the second run reads the cached games
     again = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
     assert again.returncode == 0 and again.stdout.splitlines()[0] == run.stdout.splitlines()[0]
+
+
+def test_range_edge_follows_the_weapons():
+    preta_hb = ["Preta", "Hunchback"]
+    assert [game_gif.range_edge(preta_hb, d) for d in (1, 3, 6)] == [-1, -1, -1]   # AC/20 range
+    assert [game_gif.range_edge(preta_hb, d) for d in (7, 9)] == [0, 0]            # even
+    assert [game_gif.range_edge(preta_hb, d) for d in (10, 13, 15)] == [1, 1, 1]   # only it reaches
+    assert game_gif.range_edge(preta_hb, 30) == 0                                  # nobody does
+    assert game_gif.range_edge(preta_hb[::-1], 3) == 1
+    assert all(game_gif.range_edge(["Trebuchet", "Trebuchet"], d) == 0 for d in range(1, 25))
