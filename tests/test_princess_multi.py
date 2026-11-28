@@ -64,6 +64,11 @@ class TestMoveOrdering:
             rng=random.Random(42),
         )
         game.reset()
+        # the starts as placed (reset may already have played the opponents'
+        # opening move: _open_round)
+        game.rl_unit.x, game.rl_unit.y = 8, 8
+        for o, (x, y) in zip(game.opp_units, [(3, 3), (3, 4)]):
+            o.x, o.y = x, y
 
         # Make one prone
         game.opp_units[0].prone = True

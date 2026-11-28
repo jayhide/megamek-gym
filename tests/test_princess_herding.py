@@ -45,17 +45,18 @@ FIXTURE = Path(__file__).parent / "data" / "princess_herding_states.json.gz"
 # MoveToContact paths of no MP (CLIMB_MODE_ON only): Java's one step, not empty
 MTC_CLIMB = 5
 # test_choice_with_the_anchor: per-path ranks of the stored first 20 equal
-# Java's (bit for bit) with the anchor in 473 decisions, without it in 163
+# Java's (bit for bit) with the anchor in 556 decisions, without it in 174
 # (none in which only no-anchor matches); the Preta's are exact since its
-# damage estimate leaves the Snub-Nose PPC out (35 decisions); the 337 hold
-# the other open terms of her score. Jump-jet damage is matched to Java's jump
-# MP since the 2026-11-26 review (468 / 162 / 333 while such decisions were
-# skipped)
-CHOICE = {"exact": 441, "ranks: anchor False, none False": 337,
-          "ranks: anchor True, none False": 310, "ranks: anchor True, none True": 163,
+# damage estimate leaves the Snub-Nose PPC out (35 decisions) and counts its
+# AMS within one hex (118, 2026-11-28: FireControl.getMaxDamageAtRange lists
+# the AMS among the weapons, damage 2 at ranges 0-1); the 254 hold the other
+# open terms of her score. Jump-jet damage is matched to Java's jump MP since
+# the 2026-11-26 review (468 / 162 / 333 while such decisions were skipped)
+CHOICE = {"exact": 510, "ranks: anchor False, none False": 254,
+          "ranks: anchor True, none False": 382, "ranks: anchor True, none True": 174,
           "rank-exact UrbanMech": 175, "rank-exact Locust": 82, "rank-exact Hunchback": 76,
-          "rank-exact Jenner": 59, "rank-exact Trebuchet": 46, "rank-exact Preta": 35,
-          "sim path above Java's stored ranks": 20, "tie longer than the stored paths": 12,
+          "rank-exact Jenner": 59, "rank-exact Trebuchet": 46, "rank-exact Preta": 118,
+          "sim path above Java's stored ranks": 34, "tie longer than the stored paths": 12,
           "not in the sim's list": 10}
 SKIPS = {None: 2172, "fell": 40}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}

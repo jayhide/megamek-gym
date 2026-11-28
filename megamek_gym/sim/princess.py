@@ -31,6 +31,7 @@ from typing import NamedTuple
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.los import LosTable, compute_terrain_modifier
+from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_physical import (
     PhysicalContext, flank_kick_damage, my_kick_damage, physical_context, their_kick_damage,
 )
@@ -97,7 +98,7 @@ def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
 
 
 def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
-    """Sum weapon damage for all weapons in range. No LOS check.
+    """Sum weapon damage for all weapons in range (any ``dist`` >= 0). No LOS check.
 
     Matches Java's FireControl.getMaxDamageAtRange() which is purely
     range-based (no firing arc, no LOS) and adds ``getDamage()`` only when
@@ -106,10 +107,19 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
     range) is disabled by default and not set by RLGameRunner, so only
     long_range is checked.
     """
-    if dist <= 0:
-        return 0.0
-
+    # Range 0 (the unmoved-enemy estimate when her end hex is inside the
+    # enemy's area) counts every weapon: RangeType.rangeBracket returns
+    # RANGE_OUT only beyond long range (RangeType.java:137-153), and the
+    # minimum-range bracket is not RANGE_OUT (FireControl.java:2820)
     total = 0.0
+
+    # The AMS is a weapon in Java's list (an AmmoWeapon: ISAMS / CLAMS damage
+    # 2 "for manual operation", ranges 0 / 1 / 1 / 1 / 1, ISAMS.java:63-69)
+    # and equipment in the sim's: it counts 2 within one hex when it is not
+    # crippled (Mounted.isCrippled, Mounted.java:1242-1248: not destroyed or
+    # missing, AMS ammunition left)
+    if dist <= 1 and unit_obs.get("ams_ready") and unit_obs.get("ams_ammo"):
+        total += 2
 
     for w in unit_obs.get("weapons", []):
         if w.get("destroyed", False):
@@ -165,73 +175,18 @@ def _max_damage_at_range(unit_obs: dict, from_x: int, from_y: int,
     return _sum_weapon_damage(unit_obs, dist)
 
 
-def _is_in_forward_arc(dest_x: int, dest_y: int, facing: int,
-                       target_x: int, target_y: int,
-                       board: Board | None = None) -> bool:
-    """Check if target is in forward 240-degree cone (not in rear arc).
-
-    Approximates Java's isInMyLoS for evaluateUnmovedEnemy. Java checks
-    whether the enemy's movable area intersects a 240-degree forward cone
-    bounded by HexLines from the hex behind the unit. We approximate by
-    checking the enemy's current position against the cone.
-
-    For mechs that canChangeSecondaryFacing() (standard mechs), the cone
-    extends +-120 degrees from facing (i.e., excludes only the rear 120-degree arc).
-    """
-    if dest_x == target_x and dest_y == target_y:
-        return True
-    bearing = board.hex_bearing(dest_x, dest_y, target_x, target_y) if board else _hex_bearing_math(dest_x, dest_y, target_x, target_y)
-    facing_angle = facing * 60
-    relative = (round(bearing) - facing_angle) % 360
-    # Rear arc is the 120-degree zone directly behind: (120, 240) exclusive.
-    # Forward cone = everything NOT in rear arc.
-    return relative <= 120 or relative >= 240
-
-
 def _approx_closest_range(dest_x: int, dest_y: int,
                           enemy_x: int, enemy_y: int,
                           enemy_run_mp: int,
                           board: Board | None = None) -> int:
     """Approximate range to the closest hex an unmoved enemy can reach.
 
-    Fallback when enemy reachable hexes aren't available. Uses linear
-    approximation: max(1, dist - run_mp). Prefer _closest_reachable_range
-    with actual reachable hexes when available.
+    Fallback for callers without the enemy's potential end hexes (no game):
+    linear approximation max(1, dist - run_mp); not Java's rule (that is the
+    convex area of ``princess_area``).
     """
     current_dist = board.hex_distance(dest_x, dest_y, enemy_x, enemy_y) if board else _hex_distance_math(dest_x, dest_y, enemy_x, enemy_y)
     return max(1, current_dist - enemy_run_mp)
-
-
-def _closest_reachable_range(dest_x: int, dest_y: int,
-                             reachable_hexes: set[tuple[int, int]],
-                             board: Board | None = None) -> int:
-    """Find actual range to closest hex in the enemy's reachable set.
-
-    Matches Java's ConvexBoardArea.getClosestCoordsTo() but uses exact
-    reachable hexes from move enumeration instead of a convex hull.
-    Returns 0 if dest is in the reachable set (enemy can reach this hex).
-    """
-    if board is not None:
-        _dist = board._dist_table
-        _w = board.width
-        _wh = board._wh
-        idx1 = (dest_y * _w + dest_x) * _wh
-        min_dist = 999
-        for rx, ry in reachable_hexes:
-            d = _dist[idx1 + ry * _w + rx]
-            if d == 0:
-                return 0
-            if d < min_dist:
-                min_dist = d
-        return min_dist
-    min_dist = 999
-    for rx, ry in reachable_hexes:
-        d = _hex_distance_math(dest_x, dest_y, rx, ry)
-        if d == 0:
-            return 0
-        if d < min_dist:
-            min_dist = d
-    return min_dist
 
 
 def score_move(move: dict, unit_obs: dict, enemy_obs: dict,
@@ -256,6 +211,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      enemy_reachable_hexes: set[tuple[int, int]] | None = None,
                      enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
                      phys: PhysicalContext | None = None,
+                     enemy_area: ConvexBoardArea | None = None,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -271,8 +227,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
       LOS check, discount=0.42. Includes own physical (kick) damage and the
       enemy's kick against her when adjacent (``princess_physical``: Java's
       guessed kick to-hit from the path's end state, 0 at P(hit) <= 0.5).
-    - evaluateUnmovedEnemy (enemy_has_moved=False): Uses closest-reachable-hex
-      range, forward arc check for own damage (no terrain LOS), NO LOS check
+    - evaluateUnmovedEnemy (enemy_has_moved=False): Uses the range to the
+      closest point of the convex area of the enemy's potential end hexes (0
+      inside it: every weapon counts), own damage only when that whole area is
+      in her forward arc (``princess_area``; no terrain LOS), NO LOS check
       for enemy damage, discount=0.25. No own physical damage; the enemy's
       flank kick (``canFlankAndKick``) against its potential end positions.
 
@@ -280,14 +238,20 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         centre: the friendly heat map's hot spot, ``Game.princess_anchor``).
         Defaults to the unit's own position (unit_obs x/y), for callers without
         a game; None: no anchor, herding 0.
-    enemy_reachable_hexes: Pre-computed set of (x, y) hexes the enemy can reach.
-        Used for closest-range calculation in unmoved path. Falls back to linear
-        approximation (max(1, dist - run_mp)) if not provided.
+    enemy_reachable_hexes: The hexes of the enemy's potential end positions
+        (Java ``PathEnumerator.getUnitPotentialLocations``: its paths as
+        Princess's enumerator finds them, ``princess_paths.candidate_paths``).
+        The unmoved path reads their convex area (``princess_area``). Without
+        them (callers without a game): range max(1, dist - run_mp), own fire
+        always credited -- not Java's rule.
     enemy_reachable_ends: The enemy's potential end positions (x, y, facing)
         (Java ``PathEnumerator.getUnitPotentialLocations``) for the flank-kick
         term of the unmoved path; None: no flank term.
     phys: The decision's ``princess_physical.PhysicalContext`` (computed here
         when not given; ``_order_keys`` builds it once per decision).
+    enemy_area: The convex area of *enemy_reachable_hexes*
+        (``princess_area.ConvexBoardArea``; built here when not given,
+        ``_order_keys`` builds it once per decision).
     """
     dest_x = move["dest_x"]
     dest_y = move["dest_y"]
@@ -337,29 +301,29 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         expected_damage_taken += their_kick_damage(move, unit_obs, phys, board)
 
     else:
-        # === evaluateUnmovedEnemy path ===
-        # Uses closest-reachable-hex range, forward arc check (not LOS),
-        # no LOS check for enemy damage, discount=0.25.
+        # === evaluateUnmovedEnemy path (BasicPathRanker.java:233-290) ===
+        # Both estimates at the range from her end hex to the closest point
+        # of the convex area of the enemy's potential end hexes
+        # (getClosestCoordsTo; 0 inside it), discount 0.25, no LOS; her own
+        # fire only when the whole area lies in her forward arc as two hex
+        # lines through the hex behind her end hex bound it (isInMyLoS).
         discount = _UNMOVED_DAMAGE_DISCOUNT
 
-        if enemy_reachable_hexes is not None:
-            approx_range = _closest_reachable_range(dest_x, dest_y, enemy_reachable_hexes, board)
+        if enemy_area is None and enemy_reachable_hexes is not None:
+            enemy_area = ConvexBoardArea.of_potential_locations(enemy_reachable_hexes, board)
+        if enemy_area is not None:
+            approx_range = closest_range(enemy_area, dest_x, dest_y)
+            # Mek.canChangeSecondaryFacing of her unit as it starts the move:
+            # not prone (no unit of the sim has the no-twist quirk; the
+            # torso is not yet twisted in the movement phase, Entity.newRound)
+            in_arc = in_my_los(enemy_area, dest_x, dest_y, facing,
+                               not unit_obs.get("prone", False))
         else:
             enemy_run_mp = enemy_obs.get("mp_run", 0)
             approx_range = _approx_closest_range(dest_x, dest_y, ex, ey, enemy_run_mp, board)
+            in_arc = True
 
-        # Own damage: forward arc check replaces terrain LOS.
-        # Java's isInMyLoS requires the ENTIRE enemy movable area to be within
-        # the forward 240° cone. If any reachable hex is in the rear arc,
-        # isInMyLoS returns false and own damage = 0.
         my_firing_damage = 0.0
-        if enemy_reachable_hexes is not None:
-            in_arc = all(
-                _is_in_forward_arc(dest_x, dest_y, facing, rx, ry, board)
-                for rx, ry in enemy_reachable_hexes
-            )
-        else:
-            in_arc = _is_in_forward_arc(dest_x, dest_y, facing, ex, ey, board)
         if in_arc:
             my_firing_damage = _sum_weapon_damage(
                 unit_obs, approx_range,
@@ -466,10 +430,13 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     if moves and enemy_obs.get("x", -1) >= 0 and enemy_obs.get("y", -1) >= 0:
         phys = physical_context(unit_obs, enemy_obs, board, enemy_has_moved,
                                 enemy_reachable_ends)
+    area = None
+    if not enemy_has_moved and enemy_reachable_hexes is not None:
+        area = ConvexBoardArea.of_potential_locations(enemy_reachable_hexes, board)
     for m in moves:
         rank, dmg = score_move_parts(m, unit_obs, enemy_obs, board, board_hexes, los_table,
                                      enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                                     enemy_reachable_ends, phys)
+                                     enemy_reachable_ends, phys, area)
         keys.append((rank, m.get("hexes_moved", 0), dmg))
     return keys
 
@@ -507,12 +474,11 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     damage, then ``tie_break_key`` (first in enumeration order without
     ``tie_break``).
 
-    enemy_reachable_hexes: Pre-computed set of (x, y) hexes the enemy can
-        reach this turn. Used for accurate closest-range calculation when
-        the enemy hasn't moved. Compute from enumerate_moves() on the enemy
-        unit. Falls back to linear approximation if not provided.
-    enemy_reachable_ends: (x, y, facing) of the enemy's legal moves, for the
-        flank-kick term when the enemy hasn't moved (``score_move_parts``).
+    enemy_reachable_hexes: The hexes of the enemy's potential end positions
+        when it hasn't moved (``score_move_parts``).
+    enemy_reachable_ends: (x, y, facing) of the enemy's potential end
+        positions, for the flank-kick term when the enemy hasn't moved
+        (``score_move_parts``).
     """
     if not moves:
         return 0

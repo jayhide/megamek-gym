@@ -1196,6 +1196,9 @@ class Unit:
             "ams_ready": (not self.ams_destroyed
                           and not self.loc_destroyed[self.template.ams_location])
                          if self.template.has_ams else None,
+            # AMS ammunition left (Princess's damage estimate counts the AMS
+            # only then, princess._sum_weapon_damage); None: no AMS
+            "ams_ammo": self.has_ams_ammo() if self.template.has_ams else None,
             # Princess's physical-attack guess reads these (princess_physical.py),
             # as Java's observation carries them; movement_type is sim-only
             # (Java's Entity.moved, which the observation does not carry).

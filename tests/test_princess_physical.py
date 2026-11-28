@@ -298,56 +298,43 @@ class TestAgainstJava:
                                                                      d["round"], (x, y, f))
         assert n >= 10000
 
-    # Decisions in which the sets differ, all of a known kind (unit, seed, round):
-    # - sim-only end positions (the sim's pathfinder holds a path to a facing
-    #   Princess's PathEnumerator does not; legal-move Tier 2 allows sim-only
-    #   moves): count of extra positions;
-    #   (Hunchback seed 16 round 2, 2 positions, closed with the reversed-facing
-    #   pathfinder node of 2026-11-25: Java's MovePathDestinationMap)
-    KNOWN_SIM_ONLY = {("Hunchback HBK-4G", 2, 5): 1}
-    # - prone turns: a prone RL unit on one leg (1 MP) whose Java set holds its
-    #   own hex at the facings one turn away (PronePathFinder; the sim
-    #   enumerates no prone turns);
-    KNOWN_PRONE_TURNS = {("Locust LCT-1V", 6, 26), ("UrbanMech UM-R60", 0, 20)}
-    # - a cached set: Java recalculates the enemy's paths only when the enemy's
-    #   own hex / facing changed (Precognition.ensureUpToDate marks a unit dirty
-    #   by its last known position), so the set can hold the hex Princess stood
-    #   on when it was computed and miss the one she stands on now, or be the
-    #   set of an earlier position of the enemy (a race with the game's entity
-    #   updates). Not reproduced.
+    # Decisions in which the sets differ (unit, seed, round): a cached set.
+    # Java recalculates the enemy's paths only when the enemy's own hex /
+    # facing changed (Precognition.ensureUpToDate marks a unit dirty by its
+    # last known position), so the set can hold the hex Princess stood on when
+    # it was computed and miss the one she stands on now, or be the set of an
+    # earlier position of the enemy (a race with the game's entity updates).
+    # Not reproduced. (Until 2026-11-28 the game fed the RL unit's legal end
+    # positions, movement.enumerate_moves, which also missed prone turns and
+    # held an end position more in three further decisions.)
     KNOWN_CACHED = {("Jenner JR7-D", 14, 2), ("Hunchback HBK-4G", 13, 11),
                     ("Preta C-PRT-O Invictus", 11, 8), ("Trebuchet TBT-5S", 2, 9),
                     ("UrbanMech UM-R60", 14, 17)}
 
     def test_enemy_potential_end_positions(self):
-        """The game feeds the flank term the RL unit's legal end positions
-        (``Game._select_opponent_move``): they are Java's potential locations
-        (``PathEnumerator.getUnitPotentialLocations``), except where Java's set
-        is cached, holds prone turns, or the sim holds a few end positions more."""
+        """The game feeds the flank term (and the unmoved-enemy area,
+        ``tests/test_princess_unmoved.py``) the RL unit's paths as Princess's
+        enumerator finds them (``Game._princess_context``:
+        ``princess_paths.candidate_paths``, her unit blocking): they are Java's
+        potential locations (``PathEnumerator.getUnitPotentialLocations``)
+        exactly, prone turns included, except where Java's set is cached."""
+        from megamek_gym.sim.princess_paths import candidate_paths
         data = _data()
         board = _board(data["meta"]["board"])
-        sim_only, stale, prone, n = {}, set(), set(), 0
+        stale, n = set(), 0
         for d in data["decisions"]:
             st = d["state"]
             if st["moved"]:
                 continue
             rl, opp = _rebuild_unmoved(d)
-            sim = {(m["dest_x"], m["dest_y"], m["facing"]) for m in enumerate_moves(rl, board, [opp])}
+            sim = {(m["dest_x"], m["dest_y"], m["facing"]) for m in candidate_paths(rl, board, [opp])}
             java = {tuple(e) for e in d["enemy_ends"]}
-            key = (d["unit"], d["seed"], d["round"])
-            if not java <= sim:
-                if rl.prone and all((x, y) == (rl.x, rl.y) for x, y, _ in java - sim):
-                    prone.add(key)
-                else:
-                    stale.add(key)
+            if sim != java:
+                stale.add((d["unit"], d["seed"], d["round"]))
                 continue
             n += 1
-            if sim != java:
-                sim_only[key] = len(sim - java)
-        assert sim_only == self.KNOWN_SIM_ONLY
-        assert prone == self.KNOWN_PRONE_TURNS
         assert stale == self.KNOWN_CACHED
-        assert n >= 100
+        assert n == 145
 
 
 # ---------------------------------------------------------------------------
@@ -409,7 +396,7 @@ class TestScoreWiring:
 
     def test_game_passes_the_enemy_end_positions(self, monkeypatch):
         """Moving first, Princess scores the flank kick against the RL unit's
-        legal end positions."""
+        potential end positions: its paths as her enumerator finds them."""
         g = _duel()
         seen = {}
         orig = princess._order_keys
@@ -420,7 +407,8 @@ class TestScoreWiring:
         monkeypatch.setattr(princess, "_order_keys", spy)
         moves = enumerate_moves(g.opp_unit, g.board, [g.rl_unit])
         g._select_opponent_move(g.opp_unit, moves, rl_has_moved=False)
-        rl_moves = enumerate_moves(g.rl_unit, g.board, g.opp_units)
+        from megamek_gym.sim.princess_paths import candidate_paths
+        rl_moves = candidate_paths(g.rl_unit, g.board, list(g.opp_units))
         assert seen["ends"] == {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_moves}
         g._select_opponent_move(g.opp_unit, moves, rl_has_moved=True)
         assert seen["ends"] is None

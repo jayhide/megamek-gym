@@ -681,13 +681,18 @@ class MovementPhaseMixin:
         # and its kicks).
         as_moved = rl_has_moved or self.rl_unit.immobile
         if not as_moved:
-            # RL hasn't moved yet — pre-compute reachable hexes for estimation
-            rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
-                                       allow_sprint=self.allow_sprint)
-            enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
-            # its potential end positions, for the flank-kick term (Java
-            # PathEnumerator.getUnitPotentialLocations)
-            enemy_ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_moves}
+            # The RL unit has not moved: Princess reads its potential end
+            # positions (PathEnumerator.getUnitPotentialLocations), the end
+            # states of its paths as her own path enumerator finds them for it
+            # (PathEnumerator.recalculateMovesForWorker on the enemy, with her
+            # units blocking: princess_paths.candidate_paths, not the RL legal
+            # list), for the convex area of the unmoved-enemy estimate and the
+            # flank-kick term. Java computes them when the movement phase
+            # begins (Precognition: every unit dirty on the phase change), i.e.
+            # on the state the sim has here.
+            rl_paths = candidate_paths(self.rl_unit, self.board, list(self.opp_units))
+            enemy_ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_paths}
+            enemy_reachable = {(x, y) for x, y, _f in enemy_ends}
         else:
             enemy_reachable = set()
             enemy_ends = None

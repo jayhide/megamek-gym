@@ -283,12 +283,13 @@ class TestEnvBlock:
         down, or since the pilot-damage merge an unconscious pilot): it cannot
         move, so the predicted-reply block predicts nothing (its hex is known,
         as in a moves-second round) while the auxiliary head still has its
-        target (seed 112 has such a round since the herding merge, 2026-11-27:
-        Princess's moves changed and seeds 50-59 have none; seed 56 before)."""
+        target (seeds 172-181 have such a round since the unmoved-enemy
+        estimate, 2026-11-28: Princess's moves changed and seeds 112-171 have
+        none; seed 112 from the herding merge, 2026-11-27; seed 56 before)."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(112, 122):
+        for s in range(172, 182):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -310,7 +311,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 112)
+        assert n_immobile >= 1          # the exception was exercised (seeds 172-181)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)

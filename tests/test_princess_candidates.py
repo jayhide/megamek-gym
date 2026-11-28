@@ -152,7 +152,8 @@ def _tie_case(rec: dict) -> bool | None:
     as_moved = d["rl_moved"] or d["rl_immobile"]
     reach, ends = set(), None
     if not as_moved:
-        rl_moves = enumerate_moves(rl, g.board, [opp])
+        # the RL unit's potential end positions (Game._princess_context)
+        rl_moves = pp.candidate_paths(rl, g.board, [opp])
         reach = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_moves}
     obs = opp.to_obs_dict()
@@ -407,7 +408,9 @@ class TestAgainstJava:
                 continue
             n[r["id"][0]] += 1
             assert res, r["id"]
-        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 12, "BattleForce": 15}
+        # 172 / 91 / 12 / 15 before the unmoved-enemy estimate (2026-11-28): the
+        # rankers now agree on the tie in more unmoved-enemy decisions
+        assert n == {"Woodland": 213, "Desert": 153, "Downtown": 22, "BattleForce": 17}
 
 
 # ---------------------------------------------------------------------------
