@@ -197,6 +197,7 @@ def norm_sim(unit) -> dict:
     d["ammo"] = int(sum(unit.ammo_remaining))
     d["crippled"] = bool(unit.is_crippled())
     d["cockpit_hit"] = unit.cockpit_hits > 0
+    d["pushed"] = bool(getattr(unit, "pushed_off_board", False))
     d["ammo_ejected"] = bool(unit.destroyed and getattr(unit, "op_ammo_exploded", False)
                              and unit.template.auto_eject)
     return d
@@ -236,6 +237,11 @@ def end_cause(n: dict, backend: str) -> str:
     / ``both_legs``.)"""
     if n["retreated"] or n["removal"] == 0x0100:
         return "retreat"
+    # Skidded off the board (Java REMOVE_PUSHED 0x0110, TWGameManager.java:
+    # 4183-4190; the sim's ``Unit.pushed_off_board``). Java records made before
+    # 2026-11-28 read it as ``destroyed_other``.
+    if n["removal"] == 0x0110 or n.get("pushed"):
+        return "pushed"
     # Java: an ammo explosion removes the unit as EJECTED (0x210) when the
     # center torso survives it and as DEVASTATED (0x400) when it does not.
     if n["removal"] in (0x0210, 0x0400) or n.get("ammo_ejected"):
