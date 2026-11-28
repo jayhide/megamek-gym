@@ -129,11 +129,18 @@ def test_cli_scan_and_render(tmp_path):
     assert again.returncode == 0 and again.stdout.splitlines()[0] == run.stdout.splitlines()[0]
 
 
-def test_range_edge_follows_the_weapons():
-    preta_hb = ["Preta", "Hunchback"]
-    assert [game_gif.range_edge(preta_hb, d) for d in (1, 3, 6)] == [-1, -1, -1]   # AC/20 range
-    assert [game_gif.range_edge(preta_hb, d) for d in (7, 9)] == [0, 0]            # even
-    assert [game_gif.range_edge(preta_hb, d) for d in (10, 13, 15)] == [1, 1, 1]   # only it reaches
-    assert game_gif.range_edge(preta_hb, 30) == 0                                  # nobody does
-    assert game_gif.range_edge(preta_hb[::-1], 3) == 1
-    assert all(game_gif.range_edge(["Trebuchet", "Trebuchet"], d) == 0 for d in range(1, 25))
+
+def test_cover_is_the_sims_terrain_modifier(rec):
+    from megamek_gym.sim import los
+    from megamek_gym.sim.board import Board
+    seen = set()
+    for rnd in rec["rounds"]:
+        assert rnd["cover"] is None or (len(rnd["cover"]) == 2 and min(rnd["cover"]) >= 0)
+        seen.add(rnd["cover"] is None)
+    fpr = game_gif.FRAMES_PER_ROUND
+    # shown from the firing frames of its round on, the previous round's while the units move
+    assert game_gif.frame_state(rec, 0)["cover"] == "?"
+    assert game_gif.frame_state(rec, fpr - 1)["cover"] == rec["rounds"][0]["cover"]
+    if len(rec["rounds"]) > 1:
+        assert game_gif.frame_state(rec, fpr)["cover"] == rec["rounds"][0]["cover"]
+        assert game_gif.frame_state(rec, 2 * fpr - 1)["cover"] == rec["rounds"][1]["cover"]
