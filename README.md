@@ -2,6 +2,15 @@
 
 Reinforcement learning for BattleTech: a Gymnasium environment, a validated pure-Python rules simulator, and a PPO agent that learns 1v1 mech movement against [MegaMek](https://github.com/MegaMek/megamek)'s built-in AI.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/progression_preta_hb_light.gif">
+  <img alt="Four replays side by side of the same agent after 0, 19 thousand, 97 thousand and 3 million training steps, playing a Preta against Princess's Hunchback: it loses, then draws, then wins" src="docs/img/progression_preta_hb_dark.gif">
+</picture>
+
+*One agent at four points in a single training run, playing a Preta (blue) against Princess's Hunchback (orange). Each panel loops one game chosen to be typical of its stage: it ends the way most of that stage's 1,000 evaluation games do and lasts a usual number of rounds. Lines behind the units are their recent paths, yellow tracers are weapon fire with a burst on a hit, the bars are remaining armor and structure, and "Cover" is the to-hit penalty the terrain puts on shots at each side.*
+
+The two mechs are evenly priced (Battle Value 1,067 against 1,041) and built for opposite fights. The Hunchback is a 50-ton brawler: its AC/20 does 20 damage with one hit, more than twice anything the Preta carries, but reaches only 9 hexes, and the mech walks 4 hexes a round. The Preta is 45 tons, half again as fast (6 walking, 9 running) and more lightly armored, with two PPCs that do 10 and 5 damage and reach 15 and 18 hexes. Moving at random, the Preta wanders into the autocannon and wins 7% of games. Early in training it learns to stay away, and mostly draws. By the end it wins 82%, staying in sight but behind woods and hills, where it is the harder of the two to hit.
+
 ![Game replay viewer: hex board on the left, per-round transcript with dice rolls and rewards on the right](docs/img/game_viewer.png)
 
 *The replay viewer (`tools/viewer/game_viewer.py`): the trained agent (blue) closing on the opponent (red), with every movement, to-hit roll and reward term in the transcript.*
