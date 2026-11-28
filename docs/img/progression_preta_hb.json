@@ -90,10 +90,6 @@
  "commit": "d35a77dbc302b7884df6a3bbf6fe389934da57e1",
  "episodes": 1000,
  "replay_seeds": [
-  1,
-  2,
-  3,
-  4,
-  5
+  7
  ]
 }

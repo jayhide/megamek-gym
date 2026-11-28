@@ -35,18 +35,20 @@ LABEL = "demo progression"
 MATCHUPS = {
     "treb_mirror": dict(config="configs/demo/treb_woodland_progression.yaml",
                         what="Trebuchet mirror on Woodland", trained="Trained agent vs Princess",
-                        stages=[0, 20_000, 100_000, 3_000_000], games=6, fps=9),
+                        stages=[0, 20_000, 100_000, 3_000_000], games=1, fps=9),
     "preta_hb": dict(config="configs/demo/preta_hb_progression.yaml",
                      what="Preta vs Hunchback on Woodland",
                      trained="Trained Preta vs Hunchback",
-                     stages=[0, 20_000, 100_000, 3_000_000], games=5, fps=16),
+                     stages=[0, 20_000, 100_000, 3_000_000], games=1, fps=12),
 }
 M = {}       # the selected matchup's entry (+ "name", "data"), set in main()
 
-# Games every panel plays, one after another: `games` consecutive seeds. A handful of games are
-# too few for the first six to show the win rates (one game = 17 points), so the window is the
-# first one among seeds 1..SEED_POOL in which every panel wins the share of games nearest its
-# measured win rate (`pick_seeds`). The choice is recorded in progression.json.
+# Games every panel plays, one after another: `games` consecutive seeds. With one game per panel
+# (the default: one looping game per stage is easier to take in) the seed is the first one among
+# seeds 1..SEED_POOL on which every stage's game ends the way most of its evaluated games do
+# (won / lost / drew) and lasts a usual number of rounds for that outcome (the middle half of
+# the pool's such games, so no freak early kill). With several, the window is the first one in which every panel wins the
+# share of games nearest its measured win rate. The choice is recorded in the data file.
 SEED_POOL = 150
 
 THEMES = {
@@ -203,19 +205,34 @@ def pick_seeds(data, sources, game_gif, cache):
     ctx = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=len(sources), mp_context=ctx) as ex:
         games = list(ex.map(_play_stage_job, [(src, pool, str(cache), M["config"]) for src in sources]))
-    want = [round(M["games"] * data["points"][str(s)]["win_pct"] / 100)
-            for s in stage_steps(data)]
+    N = M["games"]
+    if N == 1:      # one game: each stage's most common outcome
+        pts = [data["points"][str(s)] for s in stage_steps(data)]
+        want = [max((("WIN", p["wins"]), ("LOSS", p["losses"]), ("DRAW", p["draws"])),
+                    key=lambda kv: kv[1])[0] for p in pts]
+    else:
+        want = [round(N * data["points"][str(s)]["win_pct"] / 100) for s in stage_steps(data)]
+    usual = []
+    if N == 1:
+        for g, t in zip(games, want):
+            n = sorted(len(r["rounds"]) for r in g if r["outcome"] == t)
+            usual.append((n[len(n) // 4], n[(3 * len(n)) // 4]))
     best = None
-    for a in range(SEED_POOL - M["games"] + 1):
-        wins = [sum(r["outcome"] == "WIN" for r in g[a:a + M["games"]]) for g in games]
-        miss = sum(abs(w - t) for w, t in zip(wins, want))
+    for a in range(SEED_POOL - N + 1):
+        if N == 1:      # ... at a usual length for it (middle half of the pool's such games)
+            wins = [g[a]["outcome"] for g in games]
+            miss = sum(w != t or not lo <= len(g[a]["rounds"]) <= hi
+                       for g, w, t, (lo, hi) in zip(games, wins, want, usual))
+        else:
+            wins = [sum(r["outcome"] == "WIN" for r in g[a:a + N]) for g in games]
+            miss = sum(abs(w - t) for w, t in zip(wins, want))
         if best is None or miss < best[0]:
             best = (miss, a, wins)
         if miss == 0:
             break
     miss, a, wins = best
-    seeds = pool[a:a + M["games"]]
-    print(f"replay seeds {seeds[0]}-{seeds[-1]}: wins per stage {wins}, wanted {want}")
+    seeds = pool[a:a + N]
+    print(f"replay seeds {seeds[0]}-{seeds[-1]}: per stage {wins}, wanted {want} {usual}")
     return seeds
 
 

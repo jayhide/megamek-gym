@@ -453,7 +453,9 @@ class Panel:
                     near = math.hypot(cx - ox, cy - oy) < 4.5
                     dy = 0.6 if not near else (1.0 if (cy, i) > (oy, 1 - i) else -1.0)
                     rise = 0.5 * st["fire_t"] * (1 if dy > 0 else -1)
-                    self._add(ax.text(cx + side * 1.3, cy + dy + rise,
+                    ylo, yhi = sorted(ax.get_ylim())
+                    ty = min(max(cy + dy + rise, ylo + 0.9), yhi - 0.9)   # keep it on the board
+                    self._add(ax.text(cx + side * 1.3, ty,
                                       f"−{max(1, round(100 * lost))}%", fontsize=9,
                                       fontweight="bold", color="#191919",
                                       ha="left" if side > 0 else "right", va="center", zorder=14, path_effects=stroke))
