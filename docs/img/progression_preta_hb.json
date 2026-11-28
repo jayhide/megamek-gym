@@ -1,0 +1,99 @@
+{
+ "run": "demo-preta-hb-progression__9501__20261127_211911",
+ "points": {
+  "0": {
+   "win_pct": 6.7,
+   "wins": 67,
+   "losses": 924,
+   "draws": 9
+  },
+  "19456": {
+   "win_pct": 30.1,
+   "wins": 301,
+   "losses": 156,
+   "draws": 543
+  },
+  "38912": {
+   "win_pct": 33.4,
+   "wins": 334,
+   "losses": 116,
+   "draws": 550
+  },
+  "58368": {
+   "win_pct": 53.5,
+   "wins": 535,
+   "losses": 143,
+   "draws": 322
+  },
+  "97280": {
+   "win_pct": 66.2,
+   "wins": 662,
+   "losses": 114,
+   "draws": 224
+  },
+  "155648": {
+   "win_pct": 73.0,
+   "wins": 730,
+   "losses": 103,
+   "draws": 167
+  },
+  "233472": {
+   "win_pct": 72.5,
+   "wins": 725,
+   "losses": 126,
+   "draws": 149
+  },
+  "350208": {
+   "win_pct": 74.4,
+   "wins": 744,
+   "losses": 158,
+   "draws": 98
+  },
+  "525312": {
+   "win_pct": 72.8,
+   "wins": 728,
+   "losses": 162,
+   "draws": 110
+  },
+  "797696": {
+   "win_pct": 73.1,
+   "wins": 731,
+   "losses": 150,
+   "draws": 119
+  },
+  "1206272": {
+   "win_pct": 78.0,
+   "wins": 780,
+   "losses": 126,
+   "draws": 94
+  },
+  "1809408": {
+   "win_pct": 78.1,
+   "wins": 781,
+   "losses": 111,
+   "draws": 108
+  },
+  "2723840": {
+   "win_pct": 80.5,
+   "wins": 805,
+   "losses": 97,
+   "draws": 98
+  },
+  "2996224": {
+   "win_pct": 82.2,
+   "wins": 822,
+   "losses": 98,
+   "draws": 80
+  }
+ },
+ "config": "configs/demo/preta_hb_progression.yaml",
+ "commit": "d35a77dbc302b7884df6a3bbf6fe389934da57e1",
+ "episodes": 1000,
+ "replay_seeds": [
+  1,
+  2,
+  3,
+  4,
+  5
+ ]
+}

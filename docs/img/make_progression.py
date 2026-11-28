@@ -1,15 +1,15 @@
 """Regenerate the README training-progression figures from one training run.
 
     # 1. measure: greedy win % of a ladder of the run's checkpoints (+ random moves)
-    poetry run python docs/img/make_progression.py eval --run runs/<demo run>
+    poetry run python docs/img/make_progression.py eval --matchup preta_hb --run runs/<demo run>
     # 2. draw: learning curve + side-by-side game replays at the stages (light + dark)
-    poetry run python docs/img/make_progression.py draw --run runs/<demo run>
+    poetry run python docs/img/make_progression.py draw --matchup preta_hb --run runs/<demo run>
 
-The run is `configs/demo/treb_woodland_progression.yaml` (the scoreboard recipe with a
-checkpoint every 4 updates). `eval` writes docs/img/progression.json (run name, commit, win
-rates, replay seeds), which is checked in; `draw` writes progression_curve_<theme>.png,
-progression_<theme>.gif (four stages side by side) and trained_<theme>.gif (the final policy
-alone) and needs the run's checkpoints only for the replays
+A matchup (`MATCHUPS`) is a demo run config under configs/demo/ (the scoreboard recipe with a
+checkpoint every 4 updates). `eval` writes docs/img/progression_<matchup>.json (run name,
+commit, win rates, replay seeds), which is checked in; `draw` writes
+progression_<matchup>_curve_<theme>.png, progression_<matchup>_<theme>.gif (the stages side by
+side) and trained_<matchup>_<theme>.gif (the final policy alone) and needs the run's checkpoints only for the replays
 (`--curve-only` skips them). Evaluation: `eval.py --deterministic`, EPISODES seeded episodes,
 eval seed 1, each checkpoint on its own saved config.
 """
@@ -26,18 +26,27 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 OUT = Path(__file__).resolve().parent
 REPO = OUT.parent.parent
-DATA = OUT / "progression.json"
-CONFIG = "configs/demo/treb_woodland_progression.yaml"
 EPISODES = 1000
 LABEL = "demo progression"
 
-# Stages shown as replay panels: training steps (nearest saved checkpoint; 0 = random moves).
-STAGES = [0, 20_000, 100_000, 3_000_000]
-# Games every panel plays, one after another: REPLAY_GAMES consecutive seeds. Six games are too
-# few for the first six to show the win rates (one game = 17 points), so the window is the
+# Per matchup: the demo config, the chart's wording, the stages shown as replay panels
+# (training steps, nearest saved checkpoint; 0 = random moves), how many games each panel
+# plays and the replay frame rate.
+MATCHUPS = {
+    "treb_mirror": dict(config="configs/demo/treb_woodland_progression.yaml",
+                        what="Trebuchet mirror on Woodland", trained="Trained agent vs Princess",
+                        stages=[0, 20_000, 100_000, 3_000_000], games=6, fps=9),
+    "preta_hb": dict(config="configs/demo/preta_hb_progression.yaml",
+                     what="Preta vs Hunchback on Woodland",
+                     trained="Trained Preta vs Hunchback",
+                     stages=[0, 20_000, 100_000, 3_000_000], games=5, fps=16),
+}
+M = {}       # the selected matchup's entry (+ "name", "data"), set in main()
+
+# Games every panel plays, one after another: `games` consecutive seeds. A handful of games are
+# too few for the first six to show the win rates (one game = 17 points), so the window is the
 # first one among seeds 1..SEED_POOL in which every panel wins the share of games nearest its
 # measured win rate (`pick_seeds`). The choice is recorded in progression.json.
-REPLAY_GAMES = 6
 SEED_POOL = 150
 
 THEMES = {
@@ -86,25 +95,25 @@ def cmd_eval(args):
 
     run = Path(args.run)
     ckpts = dict(checkpoints(run))
-    data = json.loads(DATA.read_text()) if DATA.exists() else {}
+    data = json.loads(M["data"].read_text()) if M["data"].exists() else {}
     if data.get("run") != run.name:
         data = {"run": run.name, "points": {}}
     rec = json.loads((run / "run.json").read_text())
-    data["config"] = CONFIG
-    data["commit"] = (rec.get("git") or {}).get("commit")
+    data["config"] = M["config"]
+    data["commit"] = ((rec.get("git") or {}).get("megamek_gym") or {}).get("commit")
     data["episodes"] = EPISODES
     todo = [s for s in ladder(sorted(ckpts)) if str(s) not in data["points"]]
     jobs = {s: ["--checkpoint", str(ckpts[s]), "--deterministic", "--label", LABEL] for s in todo}
     if "0" not in data["points"]:
-        jobs[0] = ["--random", "--config", CONFIG, "--no-save"]
+        jobs[0] = ["--random", "--config", M["config"], "--no-save"]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for step, res in zip(jobs, pool.map(_eval, jobs.values())):
             data["points"][str(step)] = res
             print(f"{step:>9,}  {res['win_pct']:5.1f}%  ({res['wins']}W / {res['losses']}L / "
                   f"{res['draws']}D)")
     data["points"] = dict(sorted(data["points"].items(), key=lambda kv: int(kv[0])))
-    DATA.write_text(json.dumps(data, indent=1) + "\n")
-    print(f"wrote {DATA}")
+    M["data"].write_text(json.dumps(data, indent=1) + "\n")
+    print(f"wrote {M['data']}")
 
 
 def _step_label(step):
@@ -118,7 +127,7 @@ def _step_label(step):
 
 def stage_steps(data):
     steps = sorted(int(s) for s in data["points"] if s != "0")
-    return [0 if t == 0 else nearest(steps, t) for t in STAGES]
+    return [0 if t == 0 else nearest(steps, t) for t in M["stages"]]
 
 
 def draw_curve(data, name, t):
@@ -155,23 +164,23 @@ def draw_curve(data, name, t):
     ax.set_title("Games won against Princess as training proceeds", fontsize=11,
                  fontweight="bold", color=t["text"], loc="left")
     ax.set_xlabel(f"Training steps (log scale). Greedy play, {data['episodes']:,} seeded games "
-                  "per point, Trebuchet mirror on Woodland; draws count as not won.",
+                  f"per point, {M['what']}; draws count as not won.",
                   fontsize=8.5, color=t["text2"])
     fig.tight_layout()
-    out = OUT / f"progression_curve_{name}.png"
+    out = OUT / f"progression_{M['name']}_curve_{name}.png"
     fig.savefig(out, dpi=160, facecolor=t["surface"])
     plt.close(fig)
     print(f"wrote {out}")
 
 
-def play_stage(game_gif, src, seeds, cache):
+def play_stage(game_gif, src, seeds, cache, config):
     player, recs = None, []
     for seed in seeds:
         f = cache / f"{Path(src).stem}__seed{seed}.json"
         if f.exists():
             recs.append(json.loads(f.read_text()))
             continue
-        player = player or game_gif.Player(src, str(REPO / CONFIG))
+        player = player or game_gif.Player(src, str(REPO / config))
         recs.append(player.play(seed))
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(recs[-1]))
@@ -179,10 +188,10 @@ def play_stage(game_gif, src, seeds, cache):
 
 
 def _play_stage_job(job):
-    src, seeds, cache = job
+    src, seeds, cache, config = job
     sys.path.insert(0, str(REPO / "tools" / "viewer"))
     import game_gif
-    return play_stage(game_gif, src, seeds, Path(cache))
+    return play_stage(game_gif, src, seeds, Path(cache), config)
 
 
 def pick_seeds(data, sources, game_gif, cache):
@@ -193,19 +202,19 @@ def pick_seeds(data, sources, game_gif, cache):
     pool = list(range(1, SEED_POOL + 1))
     ctx = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=len(sources), mp_context=ctx) as ex:
-        games = list(ex.map(_play_stage_job, [(src, pool, str(cache)) for src in sources]))
-    want = [round(REPLAY_GAMES * data["points"][str(s)]["win_pct"] / 100)
+        games = list(ex.map(_play_stage_job, [(src, pool, str(cache), M["config"]) for src in sources]))
+    want = [round(M["games"] * data["points"][str(s)]["win_pct"] / 100)
             for s in stage_steps(data)]
     best = None
-    for a in range(SEED_POOL - REPLAY_GAMES + 1):
-        wins = [sum(r["outcome"] == "WIN" for r in g[a:a + REPLAY_GAMES]) for g in games]
+    for a in range(SEED_POOL - M["games"] + 1):
+        wins = [sum(r["outcome"] == "WIN" for r in g[a:a + M["games"]]) for g in games]
         miss = sum(abs(w - t) for w, t in zip(wins, want))
         if best is None or miss < best[0]:
             best = (miss, a, wins)
         if miss == 0:
             break
     miss, a, wins = best
-    seeds = pool[a:a + REPLAY_GAMES]
+    seeds = pool[a:a + M["games"]]
     print(f"replay seeds {seeds[0]}-{seeds[-1]}: wins per stage {wins}, wanted {want}")
     return seeds
 
@@ -218,28 +227,30 @@ def draw_replays(data, run, name, cache):
     sources = ["random" if s == 0 else str(ckpts[s]) for s in stage_steps(data)]
     if "replay_seeds" not in data:
         data["replay_seeds"] = pick_seeds(data, sources, game_gif, cache)
-        DATA.write_text(json.dumps(data, indent=1) + "\n")
+        M["data"].write_text(json.dumps(data, indent=1) + "\n")
     records, labels, subs = [], [], []
     for step, src in zip(stage_steps(data), sources):
-        records.append(play_stage(game_gif, src, data["replay_seeds"], cache))
+        records.append(play_stage(game_gif, src, data["replay_seeds"], cache, M["config"]))
         labels.append(_step_label(step))
         win = data["points"][str(step)]["win_pct"]
         subs.append(f"wins {win:.0f}% of {data['episodes']:,} games")
-    out = game_gif.render(records, labels, subs, OUT / f"progression_{name}.gif", theme=name,
-                          width_px=1000)
+    out = game_gif.render(records, labels, subs, OUT / f"progression_{M['name']}_{name}.gif",
+                          theme=name, width_px=1000, fps=M["fps"])
     print(f"wrote {out} ({out.stat().st_size / 1e6:.2f} MB)")
     # The trained agent alone, larger: the same games as its panel above
-    out = game_gif.render(records[-1:], ["Trained agent vs Princess"], subs[-1:],
-                          OUT / f"trained_{name}.gif", theme=name, width_px=460)
+    out = game_gif.render(records[-1:], [M["trained"]], subs[-1:],
+                          OUT / f"trained_{M['name']}_{name}.gif", theme=name, width_px=460,
+                          fps=M["fps"])
     print(f"wrote {out} ({out.stat().st_size / 1e6:.2f} MB)")
 
 
 def cmd_draw(args):
-    data = json.loads(DATA.read_text())
+    data = json.loads(M["data"].read_text())
     for name, theme in THEMES.items():
         draw_curve(data, name, theme)
         if not args.curve_only:
-            draw_replays(data, Path(args.run), name, Path(args.cache))
+            draw_replays(data, Path(args.run), name,
+                         Path(args.cache or REPO / "runs" / f"progression_games_{M['name']}"))
 
 
 def main():
@@ -252,10 +263,14 @@ def main():
     dr = sub.add_parser("draw")
     dr.add_argument("--run")
     dr.add_argument("--curve-only", action="store_true")
-    dr.add_argument("--cache", default=str(REPO / "runs" / "progression_games"),
+    dr.add_argument("--cache", default=None,
                     help="directory for the played games (JSON)")
     dr.set_defaults(fn=cmd_draw)
+    for p_ in (ev, dr):
+        p_.add_argument("--matchup", choices=sorted(MATCHUPS), required=True)
     args = ap.parse_args()
+    M.update(MATCHUPS[args.matchup], name=args.matchup,
+             data=OUT / f"progression_{args.matchup}.json")
     if args.cmd == "draw" and not args.curve_only and not args.run:
         ap.error("draw needs --run (or --curve-only)")
     args.fn(args)

@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO / "tools" / "viewer"))
 
 import game_gif  # noqa: E402
 from visualize_hex_map import hex_to_pixel  # noqa: E402
+from megamek_gym.reward import hex_distance  # noqa: E402
 
 CONFIG = str(REPO / "configs" / "default.yaml")
 
@@ -63,6 +64,8 @@ def test_frame_state_tracks_the_rounds(rec):
                 assert u["pos"] == pytest.approx(hex_to_pixel(*rnd["moves"][i]["to"]))
             assert u["destroyed"] == rnd["destroyed"][i]
             assert u["hp"] == (0.0 if rnd["destroyed"][i] else rnd["hp"][i])
+        if all(rnd["moves"]):                                # the range readout: hexes apart
+            assert st["range"] == hex_distance(*rnd["moves"][0]["to"], *rnd["moves"][1]["to"])
         assert {b["side"] for b in st["beams"]} == {i for i in range(2) if rnd["fire"][i]["fired"]}
         # nothing fires while the units are still moving
         assert not game_gif.frame_state(rec, ri * fpr + 2 * game_gif.MOVE_FRAMES - 1)["beams"]

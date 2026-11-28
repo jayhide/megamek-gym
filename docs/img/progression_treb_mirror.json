@@ -93,7 +93,7 @@
   }
  },
  "config": "configs/demo/treb_woodland_progression.yaml",
- "commit": null,
+ "commit": "a210803d83f1c67d43d359f606e337b98129b661",
  "episodes": 1000,
  "replay_seeds": [
   66,

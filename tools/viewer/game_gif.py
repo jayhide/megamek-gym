@@ -261,7 +261,11 @@ def frame_state(rec, frame):
     for u in units:
         if u["destroyed"]:
             u["hp"] = 0.0
+    # Hexes between the units (a unit still sliding counts from the hex it left)
+    from megamek_gym.reward import hex_distance
+    hexes = [next(p for p in reversed(u["path"]) if isinstance(p[0], int)) for u in units]
     return {"round": rnd["round"], "units": units, "beams": beams, "done": done,
+            "range": hex_distance(*hexes[0], *hexes[1]),
             "fire_t": (f - 2 * MOVE_FRAMES) / max(1, FIRE_FRAMES - 1) if firing else None}
 
 
@@ -350,6 +354,9 @@ class Panel:
                 for word, key in (("Won", "WIN"), ("Lost", "LOSS"), ("Drew", "DRAW")))
             self._add(head.text(0, self.TALLY_Y, tally, fontsize=9, fontweight="bold",
                                 color=th["ink"], va="center", ha="left"))
+        if not any(u["destroyed"] for u in st["units"]):
+            self._add(head.text(1.0, 0.76, f"Range {st['range']}", fontsize=8.5,
+                                color=th["ink2"], va="top", ha="right"))
         for i, u in enumerate(st["units"]):
             y = self.BAR_Y - self.BAR_DY * i
             if u["hp"] > 0:
