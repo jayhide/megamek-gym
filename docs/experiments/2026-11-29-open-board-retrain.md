@@ -5,7 +5,7 @@ director deploys and drops the two files, "Dispatch" at the end)
 Git: prepared at megamek-gym master (the commit that adds this entry), configs validated on a scratch
 copy of branch `batch-final` `38fc3b7`;
 **retrain commit: sim `7830c0d`** (last commit under `megamek_gym/`; master `9de3438` = `batch-final`, game-hash references re-recorded on it) ← the sim the runs train on (the `batch-final` merge as deployed);
-**deploy head: `9de3438` plus the docs-only commit that fills these fields (2026-11-29)**; **Jenner file deploy head: `TODO (dispatcher; = deploy head unless a
+**deploy head: `edb8196`** (dispatched 2026-11-29 23:36 UTC, queue file 1, 8 lanes; the first eight runs started on it). **`eaf8021` pushed mid-queue the same evening**: GC tuning of the env workers and eval (`MEGAMEK_GC_TUNING`, output-identical by game hash in both pathfinder forms, no fingerprinted file) — runs and evals that START after the push carry it and step 8–18 % faster on the workstation's measurement; outcomes are comparable, SPS / wall time between the first eight runs and later ones are not; **Jenner file deploy head: `TODO (dispatcher; = deploy head unless a
 speed-up was deployed between the two files)`**.
 `git diff RETRAIN_COMMIT..<deploy head> -- megamek_gym/` must be empty, and every counted record
 carries `git.megamek_gym.commit` = the deploy head (`dirty: false`) and `pathfind` = compiled.
