@@ -75,7 +75,7 @@ Config: `use_cnn: true` (default)
 | 22-27 | the same six vs enemy_2 |
 | 28 | per destination: best RL range quality vs the closest enemy across facings |
 | 29 | rubble (collapsed buildings) |
-| 30 | per destination: fall risk (1 - PSR success probability) |
+| 30 | per destination: fall risk (1 - PSR success probability; Java's number — for a prone start it has no water-entry roll, though the roll is made when the move is executed: `docs/sim-status.md` "PSR path pre-filter") |
 
 **Jump channels (`jump_mode: action`, 31-33):** jump-reachable mask, jump MP used / 20, jump heat cost / 20.
 

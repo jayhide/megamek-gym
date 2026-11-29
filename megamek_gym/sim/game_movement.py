@@ -102,9 +102,15 @@ class MovementPhaseMixin:
                 move.get("backward_mask", 0), just_stood)}
 
         # Check if any PSR is needed (quick exit for safe paths)
-        # But still walk the path if any hex has a bridge (collapse check)
+        # But still walk the path if any hex has a bridge (collapse check),
+        # or water for a unit that stood up first: the list's success
+        # probability of a prone start has no water-entry roll
+        # (movement._NO_WATER_ROLL: Java's number), and the roll is made
+        # (MovePathHandler: the unit is up when the step is processed).
         if not skids and move.get("success_probability", 1.0) >= 1.0:
-            if not any(self.board.has_bridge(hx, hy) for hx, hy in path):
+            depth = self.board._depth
+            if not any(self.board.has_bridge(hx, hy)
+                       or (just_stood and depth[hx][hy] > 0) for hx, hy in path):
                 return None
 
         start_x, start_y = unit.x, unit.y
@@ -531,7 +537,8 @@ class MovementPhaseMixin:
         }
 
     def _stand_up(self, unit: Unit, move: dict,
-                  enemy_xy: tuple[int, int] | None) -> dict | None:
+                  enemy_xy: tuple[int, int] | None,
+                  retry: bool = True) -> dict | None:
         """Roll the "getting up" piloting roll(s) of a prone unit's move.
 
         Java (``MovePathHandler`` / ``Entity.checkGetUp``; traces 2026-11-25):
@@ -548,6 +555,14 @@ class MovementPhaseMixin:
         (what both bots do in the traces) and, once up, turns to the chosen
         facing if it meant to stay in its hex or walks toward the chosen
         destination with the MP left (as after a mid-move fall).
+
+        *retry* False (the GET_UP step of a jump, ``_execute_move``): one
+        attempt. Java gives no further movement turn after a fall when the
+        path's last step is a jump (``continueTurnFromFall`` needs
+        ``overallMoveType != MOVE_JUMP``, MovePathHandler.java:1084-1089); the
+        unit ends the move down, with the GET_UP step's MP and its walk / run
+        movement type (``moveType = stepMoveType``, :2080-2085; the GET_UP step
+        is compiled before START_JUMP makes the path a jump).
         """
         stand_cost = 1 if unit.run_mp == 1 else 2
         elev = self.board.elevation(unit.x, unit.y)
@@ -570,7 +585,7 @@ class MovementPhaseMixin:
             # Damage from the fall can add piloting rolls (leg / gyro crits);
             # the unit is already down.
             unit.pending_psrs = []
-            if (unit.destroyed or mp_spent + stand_cost > unit.run_mp
+            if (not retry or unit.destroyed or mp_spent + stand_cost > unit.run_mp
                     or not _can_stand(unit) or not unit.crew_active):
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
@@ -612,14 +627,19 @@ class MovementPhaseMixin:
         old_x, old_y = unit.x, unit.y
         was_prone = unit.prone
         is_jump = move.get("is_jump", False)
-        # With a destroyed gyro a prone unit cannot stand: its only legal moves
-        # are turns in place, lying down (movement._apply_move_legality_filter,
-        # MoveStep.java:2219-2249). No get-up step, no roll, no fall.
-        # Princess's prone turns (princess_paths, Java PronePathFinder) stay down too.
-        stays_down = was_prone and (unit.gyro_hits >= 2 or bool(move.get("prone")))
-        if was_prone and not is_jump and move["mp_used"] > 0 and not stays_down:
+        # A prone unit stays down on Princess's prone turns (princess_paths,
+        # Java PronePathFinder) and, with a destroyed gyro, on any move but
+        # the get-up of a unit with run MP 1 (the only step that spends MP in
+        # the RL list of such a unit: movement._apply_move_legality_filter,
+        # MoveStep.java:2256-2262, 2299-2304), which rolls like any other.
+        stays_down = was_prone and (bool(move.get("prone")) or (
+            unit.gyro_hits >= 2 and not (unit.run_mp == 1 and move["mp_used"] == 1
+                                         and not is_jump)))
+        if was_prone and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
-            stand_info = self._stand_up(unit, move, enemy_xy)
+            # A jump from prone is GET_UP + START_JUMP (RLBotClient.java:
+            # 1504-1507): the same roll and heat, one attempt (``_stand_up``).
+            stand_info = self._stand_up(unit, move, enemy_xy, retry=not is_jump)
             if stand_info is not None:
                 return {
                     "entity_id": unit.entity_id,
@@ -644,6 +664,7 @@ class MovementPhaseMixin:
             unit.mp_used = move["mp_used"]
             unit.moved_hexes = move["hexes_moved"]      # Java Entity.delta_distance
             unit.movement_type = "jump"
+            unit.prone = False      # a prone unit got up first (above)
 
             # Check landing PSR (Java's checkLandingWithDamage)
             fall_result = self._resolve_jump_landing_psr(unit)

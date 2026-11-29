@@ -219,6 +219,23 @@ def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
     return 0
 
 
+#: A base piloting roll under which every water-entry roll of a search is a
+#: certain pass (target 2 or less: ``_PSR_PROBS`` 1.0 for each depth modifier):
+#: the searches of a unit that starts its move prone. Java's path success
+#: probability (``RLBotClient.getMovePathSuccessProbability`` ->
+#: ``SharedUtility.getPSRList``) asks ``Entity.checkWaterMove(step, ...)`` for
+#: each step, which needs ``canFall()`` (Entity.java:8598-8617), false while
+#: the unit lies prone (Mek.java:1365-1367) -- as it does on the client's copy
+#: for the whole list. So the number the list reports, compares paths by
+#: (``isBetterPath``) and filters at 0.3 has no water-entry roll for a prone
+#: start. The roll is made when the move is executed, on Java's server (the
+#: unit is up by then, MovePathHandler.java:2071) and in the sim
+#: (``Game._resolve_movement_psrs``). The landing of a jump asks the two-
+#: argument ``checkWaterMove`` (SharedUtility.java:639), which has no such
+#: condition: a prone unit's jump into water keeps its roll in the number.
+_NO_WATER_ROLL = -10
+
+
 #: RLBotClient.FALL_TOLERANCE (RLBotClient.java:111): the RL list drops a path
 #: whose success probability is under it (``enumerate_moves``).
 _RL_FALL_TOLERANCE = 0.3
@@ -392,9 +409,138 @@ class _SkidFactors:
         return p
 
 
+def _pavement_step_onto_bridge(board: Board, px: int, py: int, bx: int, by: int,
+                               d: int) -> bool:
+    """Java ``Compute.canMoveOnPavement`` (Compute.java:6204-6243) for a ground
+    step from (px, py) in direction *d* onto the bridge hex (bx, by), climb
+    mode on: the source is pavement, or has a paved road or a bridge deck
+    leading to the destination, and the destination has a bridge exit (or a
+    paved road) toward the source or is pavement.
+
+    The sim's board keeps a hex's paved flag (pavement or a paved road,
+    ``Board._paved``), not its road's exits, so a paved-road hex counts as
+    leading to every neighbour. On BattleForce 2, the one supported board with
+    a bridge over water, the two road hexes at the bridge's exits do lead
+    onto it; a board with any other such bridge is refused until its roads
+    are checked (``_water_bridges``)."""
+    r = (d + 3) % 6
+    onto = bool(board._bridge_exits[bx][by] & (1 << r)) or board._paved[bx][by]
+    off = board._paved[px][py] or (board._bridge_cf[px][py] > 0
+                                  and bool(board._bridge_exits[px][py] & (1 << d)))
+    return bool(onto and off)
+
+
+#: Bridges over water whose paved neighbours were checked against the board
+#: file: (board width, height, x, y, exit mask). The stand-in of
+#: ``_pavement_step_onto_bridge`` (a paved hex leads to every neighbour) is
+#: exact there. BattleForce 2: (2, 6), exits 1 and 4, road hexes (3, 5) and
+#: (1, 6) lead onto it and no other neighbour is paved
+#: (tests/test_legal_list_fixes.py ``TestBridgeEntry.test_fixture``).
+_CHECKED_WATER_BRIDGES = frozenset({(16, 17, 2, 6, (1 << 1) | (1 << 4))})
+
+
+def _water_bridges(board: Board) -> set:
+    """The intact bridge hexes over water (the hexes
+    ``_runs_onto_bridge_off_pavement`` rules on). Raises on a bridge the
+    pavement stand-in was not checked on, unless no neighbour of it is paved
+    and it carries no road itself (then the stand-in asserts nothing)."""
+    out = set()
+    for x in range(board.width):
+        cf_col, depth_col = board._bridge_cf[x], board._depth[x]
+        for y in range(board.height):
+            if cf_col[y] > 0 and depth_col[y] > 0:
+                out.add((x, y))
+                exits = board._bridge_exits[x][y]
+                if (board.width, board.height, x, y, exits) in _CHECKED_WATER_BRIDGES:
+                    continue
+                if board._paved[x][y] or any(
+                        nx >= 0 and board._paved[nx][ny]
+                        for nx, ny in board.neighbor_table[x][y]):
+                    raise NotImplementedError(
+                        f"bridge over water at ({x}, {y}) with a paved hex at or beside it: "
+                        "the sim keeps no road exits, and the run-onto-a-bridge rule "
+                        "(_pavement_step_onto_bridge) takes a paved hex to lead to every "
+                        "neighbour -- checked on BattleForce 2 (2, 6) only. Check this "
+                        "board's roads against Compute.canMoveOnPavement and add the bridge "
+                        "to _CHECKED_WATER_BRIDGES, or port the road exits.")
+    return out
+
+
+def _board_move_sets(board: Board) -> tuple:
+    """``(terrain generation, paved hexes, structure hexes, bridges over
+    water)`` of *board*: the board facts the RL list reads on every call --
+    the hexes ``Board.has_pavement`` holds for (frozenset), the building and
+    bridge hexes (tuple, in column order; their CF is read when used: damage
+    changes it) and ``_water_bridges`` (frozenset).
+
+    Kept on the board and rebuilt when its terrain generation changes (a
+    collapse: ``Board.collapse_building`` / ``collapse_bridge`` -- the only
+    events that change any of the three). ``Board.snapshot()`` copies no
+    cache, so a snapshot (``Game.clone``, a game's own board) builds its own
+    from its own arrays."""
+    gen = board._terrain_generation
+    cached = board.__dict__.get("_move_sets")
+    if cached is not None and cached[0] == gen:
+        return cached
+    hexes = [(x, y) for x in range(board.width) for y in range(board.height)]
+    bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
+    cached = (gen,
+              frozenset(h for h in hexes if board.has_pavement(*h)),
+              tuple(h for h in hexes if bldg_cf[h[0]][h[1]] or bridge_cf[h[0]][h[1]]),
+              frozenset(_water_bridges(board)))
+    board._move_sets = cached
+    return cached
+
+
+def _runs_onto_bridge_off_pavement(board: Board, bridges: set, start_x: int, start_y: int,
+                                   start_facing: int, path, walk_mp: int,
+                                   just_stood: bool) -> bool:
+    """True when a forward path makes a step Java rules out with "can't run
+    into water unless hovering, naval, first step, using a bridge, or fly"
+    (``MoveStep.isMovementPossible``, MoveStep.java:3455-3475) at a bridge:
+    a step whose movement type is a run (MP used through the step above walk
+    MP; a sprint likewise) into a hex with water that is not the unit's own
+    hex, not the first step of the path and not a pavement step. A step onto
+    a bridge over water is a pavement step only from the pavement, road or
+    deck at one of the bridge's exits (``_pavement_step_onto_bridge``); from
+    any other side the unit still climbs onto the deck (the sim's and Java's
+    climb mode), so the run prohibition of a water hex does not apply
+    (MoveStep.java:690-706: not at the deck's elevation) -- within walk MP
+    the step is legal, and the unit may run on -- but as a run the step
+    itself is illegal, and every step after it (:2649-2652).
+
+    (A step into open water is the search's own business: it stops a run
+    there, ``_facing_bfs_deque`` "wet".) *bridges*: the intact bridge hexes
+    over water. *walk_mp* and the MP counted here are the search's (after the
+    get-up step of a prone start, whose turns before the first hex step are
+    free and whose first hex step is never the path's first step)."""
+    nb = board.neighbor_table
+    cost = board.mp_cost_table
+    px, py, pf = start_x, start_y, start_facing
+    mp = 0
+    for k, (hx, hy) in enumerate(path):
+        row = nb[px][py]
+        d = 0
+        while d < 6 and row[d] != (hx, hy):
+            d += 1
+        if d == 6:                      # not adjacent (never from the search)
+            return False
+        turns = min((d - pf) % 6, (pf - d) % 6)
+        if not (k == 0 and just_stood):
+            mp += turns
+        mp += cost[px][py][d]
+        if ((hx, hy) in bridges and mp > walk_mp and (hx, hy) != (start_x, start_y)
+                and not (k == 0 and turns == 0 and not just_stood)
+                and not _pavement_step_onto_bridge(board, px, py, hx, hy, d)):
+            return True
+        px, py, pf = hx, hy, d
+    return False
+
+
 def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     walk_mp: int, run_mp: int, piloting: int,
                     prone_stand_cost: int = 0, run_floor: float = 0.0,
+                    search_piloting: int | None = None,
                     **kw) -> tuple[dict, dict]:
     """``_facing_bfs_deque``'s ``(best_walk, best_run)`` for the RL list's
     forward pass, with the skid checks in the run paths' success probability.
@@ -440,63 +586,139 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     Measured against Java's own paths (``path_steps`` of its legal moves,
     tests/test_val_skid.py): the rule is exact on every Java path; the path
     the sim carries is Java's for most variants, not all.
+
+    *search_piloting*: the base the searches' water-entry rolls are counted
+    from when it is not *piloting* (a prone start: ``_NO_WATER_ROLL``); the
+    skid checks always read *piloting*.
     """
+    if search_piloting is None:
+        search_piloting = piloting
     if not board.has_any_pavement or run_mp <= walk_mp:
         return _facing_bfs_deque(board, start_x, start_y, start_facing,
-                                 walk_mp, run_mp, piloting, **kw)
+                                 walk_mp, run_mp, search_piloting, **kw)
     just_stood = bool(kw.get("has_just_stood"))
     first_cost = None
     fx, _fy = board.neighbor_table[start_x][start_y][start_facing]
     if fx >= 0 and not just_stood:
         first_cost = board.mp_cost_table[start_x][start_y][start_facing]
 
-    # end state -> the best run path that passes *run_floor*, from either search
-    safe_run: dict = {}
     # The skid factor of a run path (skid_probability), computed once per path
     # within this call (the board does not change during it): the same path is
     # read at every facing it is accepted at and by both searches, and a path
     # is its parent's plus one hex. A path that neither starts in nor enters a
     # paved hex has no check (factor 1, nothing to look up).
-    paved = {(x, y) for x in range(board.width) for y in range(board.height)
-             if board.has_pavement(x, y)}
+    _gen, paved, _structures, bridges = _board_move_sets(board)
     start_paved = (start_x, start_y) in paved
     skid_factor = _SkidFactors(board, start_x, start_y, start_facing, piloting,
                                just_stood, paved)
+    # intact bridges over water: a run may enter them only as a pavement step
+    # (_runs_onto_bridge_off_pavement). Order, not Java's: Java's search keeps
+    # such a path, lets it compete for its end state (addWalkAndRunPaths,
+    # RLBotClient.java:1643-1674) and drops the end state when it wins
+    # (isMoveLegal, :1527-1575); here the path is ruled out BEFORE the choice,
+    # so the end state keeps the next best path. Measured on the Java state
+    # corpus 2026-11-29 (BattleForce 2, 4,143 decisions) with the rule after
+    # the choice instead: 86 fewer sim-only (hex, facing), 11 more Java-only
+    # (8 states, the path a move carries), mask exact 3,501 -> 3,518; the 12
+    # end states Java rules out and the sim lists (test_legal_list_fixes.py
+    # BRIDGE_RULED_OUT_LISTED) stay 12. Kept before the choice: no Java
+    # destination is lost for it (decision rule of the legal-list review).
 
-    def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
+    # A run path's factor, per path object: its skid factor; _NO_PAVEMENT when
+    # it touches no paved hex (the probability is left as it is); _BRIDGE_RUN
+    # for a run onto a bridge off the pavement (the path is ruled out). All
+    # three read the path alone -- start, unit and board are fixed in this
+    # call -- and the records of one path at each facing it ends with share
+    # one tuple, in both forms of the search, so the pavement and bridge
+    # tests are made once per path, not once per record. Both searches'
+    # records live to the end of the call (an id is not reused). A path with
+    # a backward step (none in a forward pass) is worked out by value, as
+    # before, and has no bridge rule.
+    run_factor: dict = {}
+    better = _is_better_output
+    inline = better is _IS_BETTER_OUTPUT    # not replaced at run time (tests do)
+
+    def outputs(accepted: dict, java: bool, done_walk, done_run,
+                safe: dict | None) -> tuple[dict, dict]:
+        """The best walk / run path per end state among *accepted*, read in
+        Java's order. *done_walk* / *done_run*: end states whose walk / run
+        output is not wanted (their records are passed over). *safe*: takes
+        per end state the best run path that passes *run_floor*."""
         best_walk: dict = {}
         best_run: dict = {}
         for jkey in _java_node_order(accepted):
+            # (forward pass: a node is its end state, _facing_bfs_deque "jnode")
+            if forward and jkey in done_walk and jkey in done_run:
+                continue
             for cx, cy, cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
+                out_key = (cx, cy, cf)
                 if mp > walk_mp:
+                    if out_key in done_run:
+                        continue
                     if java and run_blocked and not (
                             len(path) == 1 and cf == start_facing and bmask == 0
                             and mp == first_cost):
                         continue
-                    if start_paved or not paved.isdisjoint(path):
-                        psr *= skid_factor(path, bmask)
+                    if bmask:
+                        if start_paved or not paved.isdisjoint(path):
+                            psr *= skid_factor(path, bmask)
+                    else:
+                        f = run_factor.get(id(path))
+                        if f is None:
+                            if (bridges and not bridges.isdisjoint(path)
+                                    and _runs_onto_bridge_off_pavement(
+                                        board, bridges, start_x, start_y, start_facing, path,
+                                        walk_mp, just_stood)):
+                                f = _BRIDGE_RUN
+                            elif start_paved or not paved.isdisjoint(path):
+                                f = skid_factor(path, 0)
+                            else:
+                                f = _NO_PAVEMENT
+                            run_factor[id(path)] = f
+                        if f < 0.0:
+                            continue
+                        if f <= 1.0:
+                            psr *= f
                     best = best_run
-                    if psr >= run_floor:
-                        kept = safe_run.get((cx, cy, cf))
-                        if kept is None or _is_better_output(hm, psr, kept[1], kept[2]):
-                            safe_run[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+                    if safe is not None and psr >= run_floor:
+                        kept = safe.get(out_key)
+                        if kept is None or (
+                                (hm > kept[1] or (hm == kept[1] and psr > kept[2])) if inline
+                                else better(hm, psr, kept[1], kept[2])):
+                            safe[out_key] = (mp, hm, psr, path, bmask)
                 else:
+                    if out_key in done_walk:
+                        continue
                     best = best_walk
-                out_key = (cx, cy, cf)
                 existing = best.get(out_key)
-                if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
+                # isBetterPath (_is_better_output): more hexes, then the higher probability
+                if existing is None or (
+                        (hm > existing[1] or (hm == existing[1] and psr > existing[2])) if inline
+                        else better(hm, psr, existing[1], existing[2])):
                     best[out_key] = (mp, hm, psr, path, bmask)
         return best_walk, best_run
 
-    accepted: dict = {}
-    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
-                      accepted_out=accepted, **kw)
-    walk, run = outputs(accepted, False)
-    accepted = {}
-    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
-                      java_search=True, accepted_out=accepted,
+    forward = not kw.get("backward")
+    default_accepted: dict = {}
+    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
+                      accepted_out=default_accepted, **kw)
+    java_accepted: dict = {}
+    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
+                      java_search=True, accepted_out=java_accepted,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
-    java_walk, java_run = outputs(accepted, True)
+    # The Java-order search's outputs first: where it has an end state's walk
+    # path, that is the output; likewise its run path, unless it falls under
+    # *run_floor* (*low*). The default search's records are read only for what
+    # that leaves open -- end states the Java-order search does not reach
+    # (walk, run) or reaches with a run path under the floor -- which is a
+    # small part of them. Same outputs as reading both in full: the default's
+    # were overwritten everywhere else, and the paths that pass the floor
+    # (*safe*) are looked at only for an end state whose run output is under it.
+    java_walk, java_run = outputs(java_accepted, True, _NO_KEYS, _NO_KEYS, None)
+    low = {key for key, data in java_run.items() if data[2] < run_floor}
+    safe: dict = {}
+    walk, run = outputs(default_accepted, False, java_walk,
+                        java_run.keys() - low if low else java_run, safe)
     walk.update(java_walk)
     for key, data in java_run.items():
         kept = run.get(key)
@@ -504,39 +726,60 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
             continue
         run[key] = data
     # an end state whose run path would be dropped keeps a run path that would
-    # not, when either search accepted one (fewer hexes, or the other search's)
-    for key, data in run.items():
-        if data[2] < run_floor and key in safe_run:
-            run[key] = safe_run[key]
+    # not, when either search accepted one (fewer hexes, or the other search's):
+    # the best of them, the default search's on a tie (it was read first)
+    under = [key for key, data in run.items() if data[2] < run_floor]
+    if under:
+        java_safe: dict = {}
+        if not low.isdisjoint(under):
+            outputs(java_accepted, True, java_walk, _NO_KEYS, java_safe)
+        for key in under:
+            keep = safe.get(key)
+            other = java_safe.get(key)
+            if other is not None and (keep is None
+                                      or better(other[1], other[2], keep[1], keep[2])):
+                keep = other
+            if keep is not None:
+                run[key] = keep
     return walk, run
 
 
+#: ``_search_outputs`` run factors that are not a skid factor (0..1)
+_NO_PAVEMENT = 2.0
+_BRIDGE_RUN = -1.0
+_NO_KEYS: frozenset = frozenset()
+
+
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
-    """Post-filter matching Java's MoveStep.compileIllegal() edge cases.
+    """The damaged-unit rules of Java's ``MoveStep.compileIllegal`` as they
+    come out in the RL list (``RLBotClient.enumerateLegalMoves``).
 
-    Catches damaged-unit conditions that the pathfinder doesn't model:
-    - Gyro destroyed (2 hits): prone can only turn one hex-side; standing
-      has no non-tracked MP (stand-still only for biped Mechs).
-    - Both arms destroyed + either leg destroyed: can't stand up from prone.
+    Java's searches start a prone unit's path with GET_UP
+    (``computePaths``, RLBotClient.java:1614-1616; the jump search with
+    GET_UP + START_JUMP, :1504-1507), so every move of a prone unit but the
+    empty path (the stay, :1466) begins with that step, and a rule that makes
+    it illegal leaves the stay alone -- an illegal step makes every later one
+    illegal (MoveStep.java:2649-2652). In Java's order:
+
+    - Destroyed gyro (two hits), prone (MoveStep.java:2256-2262): any step but
+      a turn at 1 MP used or less is illegal -- GET_UP too. The turn lying
+      down that the rule allows is a path Java's RL list never builds (it has
+      no path without GET_UP), so the list is the stay. Standing (:2263-2283):
+      no step that costs MP.
+    - Both arms and a leg gone (:2288-2295): GET_UP illegal, the stay only.
+    - A mek with run MP 1 that has spent none may get up, as a run
+      (:2299-2304) -- written after the gyro rule, it makes GET_UP legal
+      again for a prone unit with a destroyed gyro and one leg (run MP 1; not
+      with both arms gone: that rule returns first). The free turns after it
+      (:2225-2227) are turns at 1 MP used, legal under the gyro rule; any
+      other step is not. So such a unit is offered the stay and the get-up
+      at each facing (Java state corpus: an UrbanMech, 2 decisions; the roll
+      is at 13 with the leg and the gyro, a certain fall).
     """
-    from megamek_gym.sim.unit import Location
-
-    # Gyro destroyed: 2 crits = destroyed (MoveStep.java:2219-2249)
-    if unit.gyro_hits >= 2:
-        if unit.prone:
-            # Can only change one hex-side (turn once) from current facing
-            allowed_facings = {unit.facing, (unit.facing + 1) % 6,
-                               (unit.facing + 5) % 6}
-            return [m for m in moves
-                    if m["dest_x"] == unit.x and m["dest_y"] == unit.y
-                    and m["facing"] in allowed_facings]
-        else:
-            # Standing with destroyed gyro: no MP for biped Mechs
-            return [m for m in moves if m["mp_used"] == 0]
-
-    # Can't stand if both arms destroyed + either leg destroyed
-    # (MoveStep.java:2251-2259)
     if unit.prone:
+        from megamek_gym.sim.unit import Location
+
+        # Can't stand if both arms destroyed + either leg destroyed
         la_dead = unit.loc_destroyed[Location.LA]
         ra_dead = unit.loc_destroyed[Location.RA]
         rl_dead = unit.loc_destroyed[Location.RL]
@@ -546,6 +789,15 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
             return [m for m in moves
                     if m["dest_x"] == unit.x and m["dest_y"] == unit.y
                     and m["hexes_moved"] == 0 and m["mp_used"] == 0]
+        if unit.gyro_hits >= 2:
+            get_up = 1 if unit.run_mp == 1 else 0       # MP of a get-up that is legal
+            return [m for m in moves
+                    if m["dest_x"] == unit.x and m["dest_y"] == unit.y
+                    and m["hexes_moved"] == 0 and not m.get("is_jump")
+                    and (m["mp_used"] == 0 or m["mp_used"] == get_up)]
+    elif unit.gyro_hits >= 2:
+        # Standing with destroyed gyro: no MP for biped Mechs
+        return [m for m in moves if m["mp_used"] == 0]
 
     return moves
 
@@ -593,10 +845,21 @@ def enumerate_moves(unit: Unit, board: Board,
 
     if unit.prone:
         moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy)
+        # A prone unit with jump jets: Java's RL list starts its jump search
+        # from GET_UP + START_JUMP (RLBotClient.java:1504-1512), so the jumps
+        # are offered with the get-up step's MP counted in the jump
+        # (``_enumerate_jump_moves`` *stand_cost*). GET_UP is compiled before
+        # START_JUMP makes the path a jump, so it is typed by the walk / run
+        # MP as in a ground path (MoveStep.java:2074-2077; the unit needs the
+        # run MP for it, ``_enumerate_prone_moves``), and an illegal GET_UP
+        # makes every step after it illegal (:2649-2652).
+        stand_cost = 1 if unit.run_mp == 1 else 2
+        if unit.jump_mp > 0 and unit.run_mp >= stand_cost:
+            moves.extend(_enumerate_jump_moves(
+                unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost))
     else:
         moves = _enumerate_standing_moves(unit, board, enemy_xy=enemy_xy,
                                           sprint_mp=sprint_mp)
-        # Append jump moves (can't jump when prone)
         if unit.jump_mp > 0:
             moves.extend(_enumerate_jump_moves(unit, board,
                                                enemy_xy=enemy_xy))
@@ -618,17 +881,17 @@ def enumerate_moves(unit: Unit, board: Board,
                      board, sx, sy, m["dest_x"], m["dest_y"],
                      jumping=m.get("is_jump", False))]
 
-    # Building collapse filter with 10-ton safety margin, matching Java's
-    # willBuildingCollapse() (RLBotClient.java:1365-1397).  For jump moves,
-    # only the destination is checked.  For walk/run moves, every hex in the
-    # path is checked — if ANY intermediate building would collapse under
-    # (tonnage + 10), the entire path is rejected.
-    # (Nothing to check on a board without a building: every CF is 0.)
-    effective_tonnage = unit.template.tonnage + 10
-    if any(map(any, board._bldg_cf)):
-        moves = [m for m in moves
-                 if not _will_building_collapse(m, board, effective_tonnage,
-                                                start_x=unit.x, start_y=unit.y)]
+    # Building collapse filter with 10-ton safety margin and the mass of the
+    # units in the building, bridges included: Java's willBuildingCollapse()
+    # (RLBotClient.java:1705-1737; ``_rl_will_building_collapse``).
+    # (Nothing to check on a board without a building or bridge: every CF is 0.)
+    if _board_move_sets(board)[2]:
+        others = {}
+        if enemy is not None:
+            for e in (enemy if isinstance(enemy, list) else [enemy]):
+                if not e.destroyed and e.deployed:
+                    others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+        moves = _rl_collapse_filter(moves, unit, board, others)
 
     # Running with a damaged gyro or hip rolls piloting (Entity
     # .checkRunningWithDamage: MOVE_RUN / MOVE_SPRINT, a mek that can fall),
@@ -677,10 +940,12 @@ def run_damage_probability(unit: Unit, board: Board) -> float:
 def _will_building_collapse(move: dict, board: Board,
                             effective_tonnage: float,
                             start_x: int = -1, start_y: int = -1) -> bool:
-    """Check if a move would cause a building collapse.
+    """Check if a move would cause a building collapse: the rule of
+    Princess's ``validate_paths`` (``princess_paths``). The RL list has its
+    own port of Java's rule since 2026-11-29 (``_rl_will_building_collapse``).
 
     Java's rule, for the RL list (``RLBotClient.willBuildingCollapse``,
-    RLBotClient.java:1560-1592) and Princess's ``validatePaths`` alike
+    RLBotClient.java:1705-1737) and Princess's ``validatePaths`` alike
     (``PathRanker.willBuildingCollapse``, PathRanker.java:531-573): a jump
     checks its landing hex, any other path every step of ``getSteps()`` --
     a forward step at the hex entered, a turn at the hex the unit stands on,
@@ -725,6 +990,140 @@ def _will_building_collapse(move: dict, board: Board,
     return False
 
 
+def _rl_will_building_collapse(move: dict, unit: Unit, board: Board,
+                               others: dict[tuple[int, int], float]) -> bool:
+    """Java's collapse filter of the RL list, ``RLBotClient.willBuildingCollapse``
+    (RLBotClient.java:1705-1737, a port of ``PathRanker.willBuildingCollapse``).
+
+    A building is what ``Board.getBuildingAt`` returns: a building hex or a
+    bridge hex (a bridge is a ``BuildingTerrain``, Board.java:429-435). With
+    ``mass`` = the mover's weight + 10:
+
+    - a jump (:1713-1721) checks its landing hex only;
+    - any other path (:1723-1735) checks every step of ``getSteps()`` at the
+      step's position: a hex step at the hex entered, a turn or the get-up
+      step at the hex it is made in -- so a path that begins with a turn or
+      with GET_UP (every move of a prone unit but the stay) checks the start
+      hex, and the empty path (the stay) checks nothing;
+    - a checked hex collapses when ``mass`` plus the weight of every unit in
+      or on the building there is above its current CF.
+      ``BotClient.getMassOfAllInBuilding`` (BotClient.java:753-770) sums the
+      units whose position is that hex and whose elevation is not above the
+      roof / the deck -- **the mover itself** at the hex it starts in (the
+      path does not move the entity), again when a path comes back to it, and
+      an enemy standing there.
+
+    So a unit standing on a roof or a bridge deck that carries less than twice
+    its weight + 10 keeps only the paths without a step in that hex: straight
+    ahead or straight back without a turn first, and the stay; lying on it,
+    the stay (every other path starts with GET_UP).
+
+    *others*: ``{hex: tons}`` of the other units on the board. The sim's unit
+    on a building hex is on the roof and on a bridge hex on the deck; both
+    count in Java, as a unit inside the building does (unit elevation,
+    docs/sim-status.md "Building movement + collapse").
+
+    The sim's moves carry the hexes entered, not Java's steps: a step in the
+    start hex is read off the move -- a prone start (GET_UP), no hex entered
+    (turns in place), or a first hex step in another direction than the
+    unit's facing allows (a turn first). The first hex is the one of the path
+    the sim carries (docs/sim-status.md "Skidding": not always Java's path).
+    """
+    tons = unit.template.tonnage
+    mass = tons + 10
+    bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
+    sx, sy = unit.x, unit.y
+
+    # a hex collapses when mass + the units there (+ the mover at its start hex) > CF
+    if move.get("is_jump", False):
+        x, y = move["dest_x"], move["dest_y"]
+        cf = bldg_cf[x][y] or bridge_cf[x][y]
+        return cf > 0 and (mass + others.get((x, y), 0)
+                           + (tons if (x, y) == (sx, sy) else 0)) > cf
+    if move["mp_used"] == 0:
+        return False                    # the empty path: no step
+    path = move.get("path", ())
+    if unit.prone or not path:
+        step_at_start = True            # GET_UP; turns in place
+    else:
+        row = board.neighbor_table[sx][sy]
+        d = 0
+        while d < 6 and row[d] != tuple(path[0]):
+            d += 1
+        need = (d + 3) % 6 if move.get("backward_mask", 0) & 1 else d
+        step_at_start = need != unit.facing
+    if step_at_start:
+        cf = bldg_cf[sx][sy] or bridge_cf[sx][sy]
+        if cf > 0 and mass + others.get((sx, sy), 0) + tons > cf:
+            return True
+    for hx, hy in path:
+        cf = bldg_cf[hx][hy] or bridge_cf[hx][hy]
+        if cf > 0 and (mass + others.get((hx, hy), 0)
+                       + (tons if (hx, hy) == (sx, sy) else 0)) > cf:
+            return True
+    return False
+
+
+def _rl_collapse_filter(moves: list[dict], unit: Unit, board: Board,
+                        others: dict[tuple[int, int], float]) -> list[dict]:
+    """*moves* without those ``_rl_will_building_collapse`` drops: the same
+    verdict per move, from two facts worked out once per list instead of per
+    move and hex -- the hexes that will not carry the unit entering them
+    (*weak*: mass + 10 + the units there > CF) and whether the start hex
+    carries a step made in it (*start_weak*: the mover's own weight on top).
+    Neither on most calls (no move can be dropped: the list comes back as it
+    is); otherwise a move is dropped when its path touches a weak hex, or,
+    on a weak start hex, when it has a step there (GET_UP, turns in place, a
+    turn before the first hex step, a path that comes back through it). A
+    jump is judged at its landing hex, the empty path never.
+
+    A ``_rl_will_building_collapse`` replaced at run time (the tests'
+    controls) is called per move, as before."""
+    if _rl_will_building_collapse is not _RL_WILL_BUILDING_COLLAPSE:
+        return [m for m in moves if not _rl_will_building_collapse(m, unit, board, others)]
+    tons = unit.template.tonnage
+    mass = tons + 10
+    bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
+    sx, sy = unit.x, unit.y
+    start = (sx, sy)
+    weak = set()
+    for h in _board_move_sets(board)[2]:
+        cf = bldg_cf[h[0]][h[1]] or bridge_cf[h[0]][h[1]]
+        if cf > 0 and mass + others.get(h, 0) > cf:
+            weak.add(h)
+    cf = bldg_cf[sx][sy] or bridge_cf[sx][sy]
+    start_weak = cf > 0 and mass + others.get(start, 0) + tons > cf
+    weak.discard(start)                 # the start hex is judged with the mover's weight
+    if not weak and not start_weak:
+        return moves
+    prone, facing = unit.prone, unit.facing
+    row = board.neighbor_table[sx][sy]
+    kept = []
+    for m in moves:
+        if m.get("is_jump", False):
+            dest = (m["dest_x"], m["dest_y"])
+            if start_weak if dest == start else dest in weak:
+                continue
+        elif m["mp_used"] != 0:
+            path = m.get("path", ())
+            if weak and not weak.isdisjoint(path):
+                continue
+            if start_weak:
+                if prone or not path or start in path:
+                    continue
+                first = path[0]
+                d = 0
+                while d < 6 and row[d] != first:
+                    d += 1
+                if ((d + 3) % 6 if m.get("backward_mask", 0) & 1 else d) != facing:
+                    continue
+        kept.append(m)
+    return kept
+
+
+_RL_WILL_BUILDING_COLLAPSE = _rl_will_building_collapse
+
+
 def _is_better_output(new_hm: int, new_psr: float,
                       e_hm: int, e_psr: float) -> bool:
     """Check if a new path is better for output selection.
@@ -735,6 +1134,9 @@ def _is_better_output(new_hm: int, new_psr: float,
     if new_hm != e_hm:
         return new_hm > e_hm
     return new_psr > e_psr
+
+
+_IS_BETTER_OUTPUT = _is_better_output
 
 
 def _candidate_is_worse(deque: list[tuple[int, int, float, bool]],
@@ -1703,6 +2105,7 @@ def jump_mp_with_terrain(unit: Unit, board: Board) -> int:
 
 def _enumerate_jump_moves(unit: Unit, board: Board,
                           enemy_xy: tuple[int, int] | None = None,
+                          stand_cost: int = 0,
                           ) -> list[dict]:
     """Enumerate jump moves for a unit with jump jets.
 
@@ -1726,7 +2129,10 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     ``SharedUtility.doPSRCheck()`` which includes both checks.
     """
     jump_mp = jump_mp_with_terrain(unit, board)
-    if jump_mp <= 0:
+    # hexes the jump may cover: the get-up step's MP are part of the path's
+    # (MoveStep.java:1924-1925: getMpUsed() <= getAvailableJumpMP)
+    reach = jump_mp - stand_cost
+    if reach <= 0:
         return []
 
     sx, sy = unit.x, unit.y
@@ -1770,7 +2176,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     nb = board.neighbor_table
     elev, bldg_elev = board._elev, board._bldg_elev
     layers = [{(sx, sy)}]
-    for d in range(1, jump_mp):
+    for d in range(1, reach):
         nxt = set()
         for cx, cy in layers[-1]:
             for direction in range(6):
@@ -1788,7 +2194,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     for x in range(board.width):
         for y in range(board.height):
             dist = board.hex_distance(sx, sy, x, y)
-            if dist == 0 or dist > jump_mp:
+            if dist == 0 or dist > reach:
                 continue
             # Cannot land on enemy hex — unless building elevation allows
             # stacking (Java Compute.stackingViolation uses calcElevation
@@ -1845,7 +2251,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                     "dest_x": x,
                     "dest_y": y,
                     "facing": facing,
-                    "mp_used": dist,
+                    "mp_used": dist + stand_cost,
                     "hexes_moved": dist,
                     "success_probability": success_probability,
                     "path": ((sx, sy), (x, y)),
@@ -1914,10 +2320,12 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage, prone_stand_cost=stand_cost,
         run_floor=_RL_FALL_TOLERANCE,
+        # no water-entry roll in a prone start's success probability
+        search_piloting=_NO_WATER_ROLL,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp, unit.base_piloting_target(),
+        remaining_walk, eff_run_mp, _NO_WATER_ROLL,
         free_turns=False, backward=True,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,

@@ -14,9 +14,12 @@ if TYPE_CHECKING:
 def apply_heat(unit: Unit, heat_generated: int) -> None:
     """Add heat from weapons fire, movement, stand-up attempts and engine damage."""
     # Movement heat: walking = +1, running = +2, sprinting = +3 (TW p.153 / TacOps)
-    # Jump heat: max(3, distance_jumped) — Java Engine.getJumpHeat(movedMP)
+    # Jump heat: max(3, hexes jumped) — Java Engine.getJumpHeat(movedMP) of
+    # Entity.delta_distance (TWGameManager.java:8373), not of the MP used: a
+    # jump from prone spends the get-up step's MP too and builds the heat of
+    # the hexes jumped (plus the stand-up attempt's, below).
     if unit.movement_type == "jump":
-        heat_generated += max(3, unit.mp_used)
+        heat_generated += max(3, unit.moved_hexes)
     elif unit.movement_type == "sprint":
         heat_generated += 3
     elif unit.movement_type in ("run", "skid"):

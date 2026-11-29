@@ -1,0 +1,405 @@
+"""Two-sided comparison of the sim with stored Java states (no JVM).
+
+``tests/data/java_corpus_states.json.gz`` is a stratified slice of the Java
+state corpus (``tools/validation/java_corpus.py``; megamek commit, sets and
+per-game settings in its ``meta``): real Java observations — units damaged,
+prone, in water, on roofs and bridge decks — with Java's RL legal-move list
+and its firing reports.  Every comparator of ``tests/sim_validation/corpus.py``
+runs on every state, in both directions and exactly:
+
+* the RL legal-move list (``movement.enumerate_moves``): no Java move missing
+  **and** no move Java does not offer, per (hex, facing), per mode, per
+  (MP, hexes moved), then success probability and path on shared variants;
+* walk / run / jump MP and the crippled flag;
+* per weapon of every firing report: line of sight, fireability, to-hit
+  number, partial cover; and the fire plan.
+
+The sim does not equal Java on this slice.  Every difference is pinned twice:
+
+* per state, exactly, in ``tests/data/java_corpus_expected.json`` (written by
+  ``java_corpus.py pin``): a state whose differences change in either
+  direction fails by name;
+* per mechanism, in ``MECHANISMS`` below: every residual class must belong to
+  one mechanism, whose total on the slice is written here by hand with its
+  cause — **verified** against Java source (file:line) or marked
+  **unverified**.  Re-recording the JSON cannot make a new class or a moved
+  total pass.
+
+A total that goes *down* because a sim rule was fixed is the intended way for
+these numbers to change: re-record with ``java_corpus.py pin`` and lower the
+total here in the same commit.  Entry: docs/experiments/2026-11-29-java-state-corpus.md.
+
+``TestControls``: one seeded error per comparator and direction — the
+comparator must report it.
+"""
+from __future__ import annotations
+
+import json
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+from megamek_gym.sim import firing, movement  # noqa: F401
+from megamek_gym.sim.unit import Unit
+from tests.sim_validation import corpus as C
+
+EXPECTED = Path(__file__).parent / "data" / "java_corpus_expected.json"
+N_CHUNKS = 32
+
+pytestmark = pytest.mark.skipif(
+    not C.FIXTURE.exists() or not (C.REPO.parent / "megamek").exists() and not (C.REPO / "megamek").exists(),
+    reason="fixture or the megamek board files are missing")
+
+
+@lru_cache(maxsize=1)
+def _fixture() -> dict:
+    return C.load_fixture()
+
+
+@lru_cache(maxsize=1)
+def _expected() -> dict:
+    return json.loads(EXPECTED.read_text())
+
+
+state_id, summarize_state = C.state_id, C.summarize_state
+
+
+def _chunks() -> list[list[int]]:
+    """State indices in N_CHUNKS groups, states of one board together (a
+    worker builds few line-of-sight tables)."""
+    states = _fixture()["states"]
+    order = sorted(range(len(states)), key=lambda i: (states[i]["board"], states[i]["k"] != "move", i))
+    # weight: a move state costs about its number of moves, a fire state little
+    weights = [50 + len(states[i]["moves"]["x"]) if states[i]["k"] == "move" else 15 for i in order]
+    total, per = sum(weights), sum(weights) / N_CHUNKS
+    chunks, cur, acc = [], [], 0.0
+    for i, w in zip(order, weights):
+        cur.append(i)
+        acc += w
+        if acc >= per and len(chunks) < N_CHUNKS - 1:
+            chunks.append(cur)
+            cur, acc = [], 0.0
+    chunks.append(cur)
+    return chunks
+
+
+# ---------------------------------------------------------------------------
+# Mechanisms (``corpus.MECHANISMS``): total on the slice and status of the cause
+# ---------------------------------------------------------------------------
+# status: "verified" = the cause is checked against Java source (file:line in
+# the entry's residual table); "unverified" = a lead; "known" = an open
+# BACKLOG / sim-status row from before this corpus.
+# PINNED-BEGIN
+PINNED: dict[str, tuple[str, int]] = {
+    # --- RL legal-move list -------------------------------------------------
+    # RLBotClient.java:549-552 wakes the client's copy of an unconscious pilot
+    "M-pilot-out": ("verified", 10053),
+    # M-gyro2 (143 on the slice until 2026-11-29) is gone: computePaths starts a prone unit
+    # with GET_UP (RLBotClient.java:1614-1616), illegal with a destroyed gyro
+    # (MoveStep.java:2256-2262) but for a unit with run MP 1 (:2299-2304); the sim lists
+    # the same (tests/test_legal_list_fixes.py::TestGyroProne). No allowance left.
+    # willBuildingCollapse (RLBotClient.java:1705-1737) adds the mass of every unit in
+    # the hex, the mover included (BotClient.java:753-770); a bridge is a building
+    # (Board.java:429-435) -- ported 2026-11-29 (movement._rl_will_building_collapse;
+    # tests/test_legal_list_fixes.py::TestStructureMass). M-deck 5204 and M-roof 1567 before.
+    # Left on the deck: steps off it into the water ahead of a unit facing off the bridge's
+    # exits, which Java's search does not return within walk MP (unverified), and the path
+    # a move carries (Java filters the one path it keeps per end state: a turn first in the
+    # start hex drops the end state on one side and not the other, both ways).
+    "M-deck": ("partly verified (mass ported; steps off the deck unverified; path identity known)", 91),
+    # Left on a roof: the path a move carries, as on the deck
+    "M-roof": ("known (path identity under the ported collapse filter)", 153),
+    # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
+    # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
+    "M-roof-jump": ("unverified", 84),
+    # 3589 before the prone unit's jump (2026-11-29): a prone unit inside a building is
+    # on the roof to the sim, which now lists its jumps from there (+104 on the slice)
+    # ... and 3693 before the collapse filter's mass term, which applies to a unit inside too
+    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 2405),
+    "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
+    # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
+    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1244),
+    # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
+    # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
+    # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
+    "M-prone-jump": ("unverified (jump onto the enemy's hex, as M-enemy-hex)", 6),
+    "M-variant": ("known (path identity, sim-status 'Skidding')", 1107),   # 1106 before the bridge rule
+    # 510 before the prone unit's jump: +66 in three prone states whose rebuilt unit has more
+    # jump MP than Java's (the unit comparator's mp_jump difference: F-breach / U-other)
+    "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 576),
+    # The rule: "can't run into water unless ... first step, using a bridge" (MoveStep.java:
+    # 3455-3475) -- a step onto the bridge hex is a pavement step only from the road at one of
+    # its exits (Compute.canMoveOnPavement, Compute.java:6204-6243), so from any other side a
+    # run may not make it. Ported 2026-11-29 (movement._runs_onto_bridge_off_pavement;
+    # tests/test_legal_list_fixes.py::TestBridgeEntry); 93 before. Left under this class
+    # label ("via/to bridge"): end states Java's one path per node loses to a run-prohibited
+    # path through the water beside the bridge (the M-superset cause), steps off the deck
+    "M-bridge-entry": ("verified and ported; the rest is M-superset's cause on paths over the bridge", 79),
+    "M-building": ("unverified", 470),          # 482 before the collapse filter's mass term
+    "M-enemy-hex": ("unverified", 18),
+    # LongestPathFinder.java:160-232 relaxes on MP and hexes only; run prohibition is
+    # inherited along the path (MoveStep.java:677-706, 900) and makes it illegal past walk MP
+    # 663 before the prone start's success probability (below): +2, a damaged prone unit's
+    # run into depth-2 water that the sim's 0.3 filter dropped and Java's run prohibition drops
+    # ... 668 with the bridge rule (+3: other paths of states it changed)
+    "M-superset": ("verified", 668),
+    # 24 before it: -2, moves through water Java keeps for a damaged prone unit
+    "M-java-only": ("unverified", 22),
+    # M-prone-water-roll (660 on the slice until 2026-11-29) is gone: Mek.canFall() is false
+    # while prone (Mek.java:1365-1367), so checkWaterMove (Entity.java:8598-8617) adds no roll
+    # to a prone unit's path; the sim's number is Java's
+    # (tests/test_legal_list_fixes.py::TestProneWaterRoll). No allowance left.
+    # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
+    # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
+    "M-prob": ("known (path identity, sim-status 'Skidding')", 2491),      # 2493 before the bridge rule
+    "M-path": ("known (path identity)", 10205),   # 10295 before the collapse filter's mass term
+    # --- fire -----------------------------------------------------------------
+    "F-breach": ("unverified attribution (Java's rule: TWGameManager.java:23302-23440; no breach flag in the record)", 160),
+    "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
+    "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
+    "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 73),
+    "F-plan": ("unverified", 1),
+    "F-other": ("unverified", 18),
+    # --- unit -------------------------------------------------------------------
+    "U-doomed": ("partly verified (BipedMek.getWalkMP counts isLocationBad; the record cannot tell doomed from destroyed for the sim)", 6),
+    "U-other": ("unverified", 3),
+}
+# PINNED-END
+
+
+class TestSlice:
+    def test_fixture_meta(self):
+        fx = _fixture()
+        meta = fx["meta"]
+        assert meta["megamek"] == "ce1c938d5f"
+        # every game of the slice: forced withdrawal off (the harness default)
+        assert all(g["forced_withdrawal"] is False for g in meta["game_meta"].values())
+        assert meta["n"] == dict(Counter(s["k"] for s in fx["states"]))
+        ids = [state_id(s) for s in fx["states"]]
+        assert len(ids) == len(set(ids))
+        assert sorted(ids) == sorted(_expected()["states"])
+        assert C.FIXTURE.stat().st_size <= 3_000_000
+
+    @pytest.mark.parametrize("chunk", range(N_CHUNKS))
+    def test_states_exact(self, chunk):
+        """Every state of the slice: compared / skipped counts and residual
+        classes exactly as recorded — nothing missing, nothing extra."""
+        states = _fixture()["states"]
+        exp = _expected()["states"]
+        bad = []
+        for i in _chunks()[chunk]:
+            st = states[i]
+            got = summarize_state(st)
+            if got != exp[state_id(st)]:
+                bad.append(f"{state_id(st)} [{st['board']}]:\n      now      {got}\n      recorded {exp[state_id(st)]}")
+        assert not bad, f"{len(bad)} state(s) differ from the record:\n  " + "\n  ".join(bad[:8])
+
+    def test_every_class_has_a_mechanism(self):
+        """No residual class without a named mechanism, and each mechanism's
+        total on the slice is the one written in this file by hand."""
+        totals = Counter()
+        unknown = Counter()
+        for sid, rec in _expected()["states"].items():
+            for key, n in rec.get("residual", {}).items():
+                m = C.mechanism_of(key)
+                if m is None:
+                    unknown[key] += n
+                else:
+                    totals[m] += n
+        assert not unknown, f"residual classes without a mechanism: {dict(unknown)}"
+        assert set(PINNED) <= {m[0] for m in C.MECHANISMS}
+        pinned = {name: total for name, (_status, total) in PINNED.items()}
+        assert dict(totals) == pinned, \
+            {k: (totals.get(k, 0), pinned.get(k, 0)) for k in set(totals) | set(pinned)
+             if totals.get(k, 0) != pinned.get(k, 0)}
+
+    def test_counts(self):
+        """Compared and skipped, by reason (a comparator that skips says so)."""
+        exp = _expected()
+        skips = Counter(rec["skip"] for rec in exp["states"].values() if "skip" in rec)
+        assert dict(skips) == exp["skips"]
+        assert exp["totals"] == C.expected_totals(exp["states"])
+
+
+# ---------------------------------------------------------------------------
+# Controls: a seeded error per comparator and direction must be reported
+# ---------------------------------------------------------------------------
+
+def _states(kind: str, pred=lambda st: True, limit: int = 12) -> list[dict]:
+    out = [st for st in _fixture()["states"] if st["k"] == kind and pred(st)]
+    return out[:limit]
+
+
+def _move_counts(states, enumerate_fn=None) -> Counter:
+    c = Counter()
+    for st in states:
+        o = {"units": st["units"], "active_entity_id": st["active"], "moves": st["moves"], "pre": st.get("pre")}
+        res = C.compare_moves(o, C.board_for(st["board"]), enumerate_fn=enumerate_fn)
+        if "skip" in res:
+            continue
+        for k in ("sim_only", "java_only", "sim_only_xyf", "java_only_xyf", "prob_diff"):
+            c[k] += len(res[k])
+    return c
+
+
+def _fire_counts(states, **kw) -> Counter:
+    c = Counter()
+    for st in states:
+        board = C.board_for(st["board"])
+        res = C.compare_fire(st["units"], st["fr"], board, C.los_for(st["board"]), **kw)
+        if "skip" in res:
+            continue
+        for k in ("sim_only", "java_only", "to_hit", "cover"):
+            c[k] += len(res[k])
+        for _w, side, _d in res["los"]:
+            c["los: " + side] += 1
+    return c
+
+
+def _plain_standing(st: dict) -> bool:
+    u = next(u for u in st["units"] if u["id"] == st["active"])
+    cs = u["crit_state"]
+    return (not u["prone"] and not u.get("crew_unconscious") and not u.get("shutdown")
+            and u["mp_used"] == 0 and u["mp_run"] >= 5 and not cs["gyro_hits"])
+
+
+class TestControls:
+    def test_moves_sim_only_run_mp_plus_one(self, monkeypatch):
+        """Run MP one too many: the sim offers moves Java does not,
+        (hex, facing) included, and loses none."""
+        states = _states("move", lambda st: _plain_standing(st) and "Woodland" in st["board"], 6)
+        assert len(states) >= 3
+        base = _move_counts(states)
+        real = Unit.run_mp.fget
+        monkeypatch.setattr(Unit, "run_mp", property(lambda self: real(self) + 1))
+        seeded = _move_counts(states)
+        assert seeded["sim_only"] > base["sim_only"]
+        assert seeded["sim_only_xyf"] > base["sim_only_xyf"]
+        assert seeded["java_only_xyf"] == base["java_only_xyf"]
+
+    def test_moves_java_only_run_mp_cut(self, monkeypatch):
+        """Run MP one short: Java moves go missing, (hex, facing) included."""
+        states = _states("move", lambda st: _plain_standing(st) and "Woodland" in st["board"], 6)
+        assert len(states) >= 3
+        base = _move_counts(states)
+        real = Unit.run_mp.fget
+        monkeypatch.setattr(Unit, "run_mp", property(lambda self: max(0, real(self) - 1)))
+        seeded = _move_counts(states)
+        assert seeded["java_only"] > base["java_only"]
+        assert seeded["java_only_xyf"] > base["java_only_xyf"]
+        assert seeded["sim_only_xyf"] == base["sim_only_xyf"]
+
+    def test_moves_success_probability(self):
+        """Another piloting skill in the path probability: values differ on
+        shared variants, the variant sets do not."""
+        states = _states("move", lambda st: _plain_standing(st) and "Downtown" in st["board"], 4)
+        base = _move_counts(states)
+
+        def worse_pilot(unit, board, enemies):
+            moves = movement.enumerate_moves(unit, board, enemies)
+            for m in moves:
+                if m["success_probability"] < 1.0:
+                    m["success_probability"] *= 0.99
+            return moves
+        seeded = _move_counts(states, enumerate_fn=worse_pilot)
+        assert seeded["prob_diff"] > base["prob_diff"]
+        assert (seeded["sim_only"], seeded["java_only"]) == (base["sim_only"], base["java_only"])
+
+    @staticmethod
+    def _water_target(st: dict) -> bool:
+        t = st["fr"]["opp_entity"]
+        board = C.board_for(st["board"])
+        return (board.water_depth(t["x"], t["y"]) == 1 and not t.get("prone")
+                and not board.has_bridge(t["x"], t["y"])
+                and any(w.get("can_fire") and not w.get("impossible") for w in st["fr"]["rl_weapons"]))
+
+    def test_fire_to_hit_water_plus_one(self):
+        """The defect of 2026-11-28 re-added (+1 for a target standing in
+        depth-1 water): the to-hit comparison reports it."""
+        states = _states("fire", self._water_target, 40)
+        assert len(states) >= 5
+        base = _fire_counts(states)
+
+        def old_rule(me, en, w, board, los_table, **kw):
+            tn = firing.compute_to_hit(me, en, w, board, los_table, **kw)
+            return None if tn is None else tn + 1
+        seeded = _fire_counts(states, to_hit_fn=old_rule)
+        assert seeded["to_hit"] > base["to_hit"]
+
+    def test_fire_sim_only(self):
+        """The sim fires where it should not (range ignored): sim-only weapons."""
+        states = _states("fire", lambda st: True, 150)
+        base = _fire_counts(states)
+
+        def no_range(me, en, w, board, los_table, **kw):
+            tn = firing.compute_to_hit(me, en, w, board, los_table, **kw)
+            return 12 if tn is None else tn
+        seeded = _fire_counts(states, to_hit_fn=no_range)
+        assert seeded["sim_only"] > base["sim_only"]
+        assert seeded["java_only"] == base["java_only"]
+
+    def test_fire_java_only(self):
+        """The sim rules a weapon out that Java fires: Java-only weapons."""
+        states = _states("fire", lambda st: True, 150)
+        base = _fire_counts(states)
+        seeded = _fire_counts(states, to_hit_fn=lambda *a, **k: None)
+        assert seeded["java_only"] > base["java_only"]
+        assert seeded["sim_only"] <= base["sim_only"]
+
+    def test_fire_los_both_ways(self):
+        states = _states("fire", lambda st: True, 150)
+        base = _fire_counts(states)
+        always = _fire_counts(states, los_fn=lambda *a: (True, 0, False))
+        never = _fire_counts(states, los_fn=lambda *a: (False, 0, False))
+        assert always["los: sim has a line"] > base["los: sim has a line"]
+        assert never["los: sim has no line"] > base["los: sim has no line"]
+
+    def test_fire_cover(self):
+        states = _states("fire", lambda st: True, 150)
+        base = _fire_counts(states)
+        seeded = _fire_counts(states, los_fn=lambda me, en, board, lt: (
+            firing.unit_los(me, en, board, lt)[0], firing.unit_los(me, en, board, lt)[1], True))
+        assert seeded["cover"] > base["cover"]
+
+    def test_units_mp_and_crippled(self, monkeypatch):
+        """Heat left out of the walk MP, and a unit never crippled."""
+        states = [st for st in _fixture()["states"]
+                  if any(u.get("heat", 0) >= 5 or u.get("crippled") for u in st["units"])][:60]
+        assert states
+
+        def diffs():
+            c = Counter()
+            for st in states:
+                for _id, field, *_rest in C.compare_units({"units": st["units"]})["diff"]:
+                    c[field] += 1
+            return c
+        base = diffs()
+        real = Unit.walk_mp.fget
+
+        def no_heat(self):
+            heat, self.heat = self.heat, 0
+            try:
+                return real(self)
+            finally:
+                self.heat = heat
+        monkeypatch.setattr(Unit, "walk_mp", property(no_heat))
+        monkeypatch.setattr(Unit, "is_crippled", lambda self, pilot_hits=None: False)
+        seeded = diffs()
+        assert seeded["mp_walk"] > base["mp_walk"]
+        assert seeded["crippled"] > base["crippled"]
+
+    def test_fire_plan(self, monkeypatch):
+        """A sim plan that never fires differs from every Java plan that does."""
+        states = [st for st in _states("fire", lambda st: True, 400)
+                  if (st["fr"].get("fire_plan") or {}).get("weapons")][:40]
+        assert states
+
+        def n_diff():
+            return sum(bool(C.compare_plan(st["units"], st["fr"], C.board_for(st["board"]),
+                                           C.los_for(st["board"])).get("plan")) for st in states)
+        base = n_diff()
+        monkeypatch.setattr(C, "sim_plan", lambda me, en, board, lt: ((None, 0, False, ()), ()))
+        assert n_diff() == len(states) > base

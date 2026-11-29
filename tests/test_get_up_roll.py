@@ -321,14 +321,32 @@ class TestSpentSlots:
 
 
 class TestDestroyedGyroTurnsLyingDown:
-    """Review finding 2 on 1319558: a prone unit with a destroyed gyro only has
-    in-hex turns; they are not get-up attempts (MoveStep.java:2219-2249)."""
+    """Review finding 2 on 1319558: a prone unit with a destroyed gyro cannot
+    get up; a turn in its hex is not a get-up attempt (MoveStep.java:2256-2262).
 
-    def test_every_legal_move_is_a_turn_without_a_roll(self):
+    Since 2026-11-29 the RL list of such a unit is the stay alone, as Java's
+    (its searches start a prone unit with GET_UP, RLBotClient.java:1614-1616,
+    so the turn lying down is never built: 108 decisions of the Java state
+    corpus, tests/test_legal_list_fixes.py::TestGyroProne). The turns lying
+    down are Princess's (her PronePathFinder paths, princess_paths)."""
+
+    def test_the_rl_list_is_the_stay(self):
         game = _game()
         unit = game.rl_unit
         unit.gyro_hits = 2
         moves = enumerate_moves(unit, game.board, game.opp_unit)
+        assert [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"]) for m in moves] == [
+            (unit.x, unit.y, unit.facing, 0)]
+        game.rng = ReplayRng([])                       # any die roll would raise
+        game._execute_move(unit, moves, 0, (1, 15))
+        assert unit.prone and unit.standup_attempts == 0
+
+    def test_every_prone_turn_is_a_turn_without_a_roll(self):
+        from megamek_gym.sim.princess_paths import candidate_paths
+        game = _game()
+        unit = game.rl_unit
+        unit.gyro_hits = 2
+        moves = candidate_paths(unit, game.board, [game.opp_unit])
         assert moves and all((m["dest_x"], m["dest_y"]) == (unit.x, unit.y) for m in moves)
         assert any(m["mp_used"] > 0 for m in moves)
         before = _total(unit)
