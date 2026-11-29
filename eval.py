@@ -224,6 +224,10 @@ if __name__ == "__main__":
         results.append(result)
 
         print(f"Episode {ep:3d}: return={episode_return:7.2f}, length={episode_length:4d}, result={result}")
+        if ep == 1 and cfg.backend == "sim":
+            # the sim's long-lived tables exist now: tune the cyclic GC
+            # (megamek_gym/resources.py ``tune_gc``; MEGAMEK_GC_TUNING=0: off)
+            resources.tune_gc()
 
     env.close()
 

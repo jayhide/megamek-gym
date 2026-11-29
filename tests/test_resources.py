@@ -73,3 +73,106 @@ class TestEvalTorchThreads:
     @pytest.mark.parametrize("raw", ["", "0", "-2", "many"])
     def test_unusable_env_var_is_ignored(self, raw):
         assert resources.eval_torch_threads(env={resources.EVAL_ENV_VAR: raw}) == 1
+
+
+class TestGcTuning:
+    """`tune_gc`: the cyclic GC of a sim process (freeze + young threshold)."""
+
+    @pytest.fixture
+    def gc_state(self):
+        import gc
+        before = gc.get_threshold()
+        yield gc
+        gc.set_threshold(*before)
+        gc.unfreeze()
+
+    def test_default_on_and_the_switch(self):
+        assert resources.gc_tuning_enabled(env={})
+        assert resources.gc_tuning_enabled(env={"MEGAMEK_GC_TUNING": "1"})
+        for off in ("0", "false", "OFF", " no "):
+            assert not resources.gc_tuning_enabled(env={"MEGAMEK_GC_TUNING": off})
+
+    def test_tune_freezes_and_raises_the_young_threshold(self, gc_state):
+        gc = gc_state
+        g1, g2 = gc.get_threshold()[1:]
+        assert gc.get_freeze_count() == 0
+        assert resources.tune_gc(env={}) is True
+        assert gc.get_freeze_count() > 0
+        assert gc.get_threshold() == (resources.GC_GEN0_THRESHOLD, g1, g2)
+        assert gc.isenabled()
+
+    def test_switched_off_touches_nothing(self, gc_state):
+        gc = gc_state
+        before = gc.get_threshold()
+        assert resources.tune_gc(env={"MEGAMEK_GC_TUNING": "0"}) is False
+        assert gc.get_threshold() == before and gc.get_freeze_count() == 0
+
+    def test_garbage_cycles_are_still_collected(self, gc_state):
+        import weakref
+        gc = gc_state
+        resources.tune_gc(env={})
+
+        class Node:
+            pass
+        a, b = Node(), Node()
+        a.other, b.other = b, a
+        ref = weakref.ref(a)
+        del a, b
+        gc.collect()
+        assert ref() is None
+
+    @pytest.mark.parametrize("switch,tuned", [(None, True), ("0", False)])
+    def test_env_wrapper_tunes_once_after_the_first_episode(self, gc_state, monkeypatch,
+                                                            switch, tuned):
+        import gymnasium as gym
+        gc = gc_state
+        if switch is None:
+            monkeypatch.delenv(resources.GC_ENV_VAR, raising=False)
+        else:
+            monkeypatch.setenv(resources.GC_ENV_VAR, switch)
+        calls = []
+        real = resources.tune_gc
+        monkeypatch.setattr(resources, "tune_gc", lambda *a, **k: calls.append(real(*a, **k)))
+
+        class Three(gym.Env):
+            observation_space = gym.spaces.Discrete(2)
+            action_space = gym.spaces.Discrete(2)
+
+            def reset(self, seed=None, options=None):
+                self.t = 0
+                return 0, {}
+
+            def step(self, action):
+                self.t += 1
+                return 0, 1.0, self.t == 3, False, {"t": self.t}
+
+        inner = Three()
+        env = resources.gc_tune_after_first_episode(inner)
+        assert env.unwrapped is inner
+        before = gc.get_threshold()
+        env.reset()
+        assert env.step(0) == (0, 1.0, False, False, {"t": 1})
+        env.step(0)
+        assert calls == [] and gc.get_freeze_count() == 0
+        assert env.step(0) == (0, 1.0, True, False, {"t": 3})
+        assert calls == [tuned]
+        assert (gc.get_freeze_count() > 0) is tuned
+        assert (gc.get_threshold() != before) is tuned
+        env.reset()
+        for _ in range(3):
+            env.step(0)
+        assert calls == [tuned]          # once per process, not per episode
+
+    def test_trainer_env_thunk_wraps_the_sim_env(self, gc_state):
+        import train_ppo
+        from megamek_gym.config import MegaMekConfig
+        env = train_ppo.make_env(0, MegaMekConfig())()
+        try:
+            names = []
+            e = env
+            while e is not e.unwrapped:
+                names.append(type(e).__name__)
+                e = e.env
+            assert "GcTuneAfterFirstEpisode" in names
+        finally:
+            env.close()

@@ -26,7 +26,21 @@ its threads to be scheduled — 0.6 ms on one thread vs 60 ms on 16 on the
 loaded workstation, and eight such eval lanes put the box at load ~126 on
 32 threads (docs/experiments/2026-11-26-training-efficiency.md).
 ``MEGAMEK_EVAL_THREADS`` overrides it.
+
+The cyclic garbage collector of a sim process (`tune_gc`, called by a
+training env worker and by `eval.py` once their first game is over): the sim
+builds ~175,000 container objects that live for the whole process (the
+line-of-sight table, the boards' tables) and then allocates thousands of
+short-lived tuples and dicts per step without ever making a reference cycle,
+so the collector finds nothing and, at CPython's default thresholds, walks
+the young objects ~6 times per step and all the old ones every ~20 steps:
+14-19 % of a Locust / Jenner step's CPU, 9 % of a Trebuchet's
+(docs/experiments/2026-11-29-compiled-selection-and-jumps.md). `tune_gc`
+moves what exists to the permanent generation (`gc.freeze`) and raises the
+young-generation threshold; it changes no result (reference counting frees
+everything as before). ``MEGAMEK_GC_TUNING=0`` switches it off.
 """
+import gc
 import os
 
 ENV_VAR = "MEGAMEK_TORCH_THREADS"
@@ -37,6 +51,10 @@ EVAL_THREADS = 1
 
 CHUNK_ENV_VAR = "MEGAMEK_UPDATE_CHUNK"
 CPU_UPDATE_CHUNK = 64
+
+GC_ENV_VAR = "MEGAMEK_GC_TUNING"
+#: young-generation threshold after `tune_gc` (CPython's default: 700)
+GC_GEN0_THRESHOLD = 10_000
 
 
 def _cpu_count(cpu_count=None):
@@ -106,3 +124,49 @@ def eval_torch_threads(env=None):
     except ValueError:
         value = 0
     return value if value > 0 else EVAL_THREADS
+
+
+def gc_tuning_enabled(env=None):
+    """True unless ``MEGAMEK_GC_TUNING`` is ``0`` / ``false`` / ``off`` / ``no``."""
+    env = os.environ if env is None else env
+    return env.get(GC_ENV_VAR, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def tune_gc(env=None):
+    """Tune the cyclic GC of a sim process whose long-lived tables are built.
+
+    Collects once, moves every object alive now to the permanent generation
+    (`gc.freeze`: the collector no longer walks them) and raises the
+    young-generation threshold to `GC_GEN0_THRESHOLD` (the other two
+    thresholds stay). Garbage cycles made afterwards are still collected.
+    Returns True when applied, False when ``MEGAMEK_GC_TUNING`` switched it
+    off (nothing is touched then).
+    """
+    if not gc_tuning_enabled(env):
+        return False
+    gc.collect()
+    gc.freeze()
+    _g0, g1, g2 = gc.get_threshold()
+    gc.set_threshold(GC_GEN0_THRESHOLD, g1, g2)
+    return True
+
+
+def gc_tune_after_first_episode(env):
+    """Wrap a Gymnasium *env* so that `tune_gc` runs once, when its first
+    episode ends (every table the sim builds lazily exists by then). The
+    wrapper changes nothing else."""
+    import gymnasium as gym
+
+    class GcTuneAfterFirstEpisode(gym.Wrapper):
+        def __init__(self, env):
+            super().__init__(env)
+            self._gc_tuned = False
+
+        def step(self, action):
+            out = self.env.step(action)
+            if not self._gc_tuned and (out[2] or out[3]):
+                self._gc_tuned = True
+                tune_gc()
+            return out
+
+    return GcTuneAfterFirstEpisode(env)

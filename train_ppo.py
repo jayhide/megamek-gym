@@ -66,6 +66,9 @@ def make_env(env_index, cfg):
             env_cfg = dataclasses.replace(cfg, env_index=env_index,
                                           board=cfg.board_for_env(env_index), board_pool=None)
             env = MegaMekSimEnv(config=env_cfg)
+            # the worker's cyclic GC, tuned once its first game is over
+            # (megamek_gym/resources.py ``tune_gc``; MEGAMEK_GC_TUNING=0: off)
+            env = resources.gc_tune_after_first_episode(env)
         else:
             delay = env_index * stagger_delay
             if delay > 0:
@@ -410,6 +413,7 @@ if __name__ == "__main__":
         f"runs/{run_name}",
         resources={"device": device.type, "torch_threads": torch_threads,
                    "update_chunk": update_chunk,
+                   "gc_tuning": cfg.backend == "sim" and resources.gc_tuning_enabled(),
                    "cpu_count": os.cpu_count(), "keep_checkpoints": keep_checkpoints},
     )
     if cfg.backend == "sim":
