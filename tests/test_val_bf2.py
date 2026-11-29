@@ -167,17 +167,21 @@ class TestBF2FallToleranceOnTheBase:
     # Since the skid rule (2026-11-28): with a gyro hit the base roll is 8, so
     # one skid check (7 or more: 0.583) times the running-with-damage roll
     # (0.416) is under 0.3 and a run path with a check is dropped, one without
-    # is kept. Java's run path to these end states turns off the pavement and
-    # has no check; the path the sim's search holds for them has one (the
-    # queue order decides which of two paths with the same MP and hexes a node
-    # keeps; neither of the sim's two searches accepts Java's), so the sim's
-    # list lacks them. Pinned by probe and end state (hex, facing); every
-    # other probe holds every Java end state. BACKLOG: the path a legal move
-    # carries. (probe (x, y, facing) -> Java-only end states)
+    # is kept. Java's run path to these end states has no check; the sim's
+    # node of the end state (or of a hex on Java's path before it) holds
+    # another path with the same MP and hexes, read first in the sim's queue
+    # order, in both of its searches (the default and the Java-order one), and
+    # that path has a check, so the sim's list lacks them (verified per end
+    # state below: Java's path has no check, and the first node on it that
+    # neither search accepts it at holds a path with Java's MP and hexes
+    # there). Three more end states of this kind, Java's path to the hex plus
+    # turns at the end, are in the list through movement._turned_safe_run.
+    # Pinned by probe and end state (hex, facing); every other probe holds
+    # every Java end state, and every probe every Java hex. BACKLOG: the path
+    # a legal move carries. (probe (x, y, facing) -> Java-only end states)
     GYRO_SKID_PATH_GAP = {
         (5, 3, 3): {(3, 6, 2), (3, 6, 3)},
-        (3, 4, 3): {(6, 5, 4)},
-        (6, 4, 3): {(4, 6, 1), (4, 6, 3), (5, 6, 2)},
+        (6, 4, 3): {(5, 6, 2)},
         (0, 5, 3): {(1, 7, 4)},
         (1, 6, 3): {(0, 5, 5)},
     }
@@ -193,6 +197,64 @@ class TestBF2FallToleranceOnTheBase:
     def test_preta(self, bf2_preta_probes, megamek_dir):
         self._check(bf2_preta_probes, megamek_dir, "bf2_preta_probes",
                     "Preta C-PRT-O Invictus", None)
+
+    @staticmethod
+    def _gap_cause(board, probe, obs, owner, unit, res, gap):
+        """The cause of each pinned Java-only end state, on Java's own move:
+        a run whose path has no skid check, and at the first hex of that path
+        (end included) whose node (hex, facing on entry) neither of the sim's
+        searches accepted Java's path at, the node holds a path with Java's
+        MP and hexes to that point (the tie its queue order decided)."""
+        from megamek_gym.sim.movement import _facing_bfs_deque, skid_checks
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        from tests.sim_validation.reconstruct import extract_unit_state, reconstruct_unit
+        from tests.test_val_skid import HEX_STEPS, java_path
+
+        where = f"({probe.x},{probe.y},f={probe.facing})"
+        me = reconstruct_unit(extract_unit_state(obs, owner), unit)
+        enemy = [reconstruct_unit(u, unit) for u in obs["units"] if u["owner"] != owner]
+        searches = []
+        for java_search in (False, True):
+            accepted = {}
+            _facing_bfs_deque(board, me.x, me.y, me.facing, me.walk_mp, me.run_mp,
+                              me.base_piloting_target(), backward=False,
+                              blocked_hex=(enemy[0].x, enemy[0].y) if enemy else None,
+                              unit_tonnage=me.template.tonnage + 10,
+                              java_search=java_search, accepted_out=accepted)
+            searches.append(accepted)
+        out, seen = [], set()
+        nb = board.neighbor_table
+        for jm in res._java_moves:
+            end = (jm["dest_x"], jm["dest_y"], jm["facing"])
+            if end not in gap:
+                continue
+            seen.add(end)
+            path, bmask = java_path(jm)
+            if jm["mp_used"] <= UNIT_TEMPLATES[unit].walk_mp or bmask:
+                out.append(f"{where} -> {end}: Java's move is not a forward run")
+                continue
+            if skid_checks(board, probe.x, probe.y, probe.facing, path, bmask):
+                out.append(f"{where} -> {end}: Java's path {path} has a skid check")
+            for name, accepted in zip(("default", "java-order"), searches):
+                px, py = probe.x, probe.y
+                steps = [st for st in jm["path_steps"] if st["step_type"] in HEX_STEPS]
+                for k, st in enumerate(steps):
+                    node = (st["x"], st["y"], nb[px][py].index((st["x"], st["y"])))
+                    held = accepted.get(node, [])
+                    if any(e[6] == path[:k + 1] for e in held):
+                        px, py = st["x"], st["y"]
+                        continue
+                    if not any((e[3], e[4], e[7]) == (st["mp_cumulative"], k + 1, 0)
+                               for e in held):
+                        out.append(f"{where} -> {end}: {name} search, node {node}: no path "
+                                   f"with Java's MP {st['mp_cumulative']} / hexes {k + 1}, "
+                                   f"held {[(e[3], e[4]) for e in held]}")
+                    break
+                else:
+                    out.append(f"{where} -> {end}: the {name} search accepts Java's path")
+        if seen != gap:
+            out.append(f"{where}: pinned end states without a Java move {sorted(gap - seen)}")
+        return out
 
     @staticmethod
     def _check(probes, megamek_dir, fixture, unit, crit, java_only_expected=None):
@@ -226,23 +288,16 @@ class TestBF2FallToleranceOnTheBase:
                 continue
             validated += 1
             where = f"({probe.x},{probe.y},f={probe.facing})"
+            if res.java_only_hexes:
+                failures.append(f"{where}: Java-only hexes {sorted(res.java_only_hexes)[:6]}")
             expected_gap = (java_only_expected or {}).get((probe.x, probe.y, probe.facing), set())
             java_only = {tuple(m)[:3] for m in res.java_only_moves}
             if java_only != expected_gap:
                 failures.append(f"{where}: Java-only {sorted(java_only)[:6]}, "
                                 f"pinned {sorted(expected_gap)}")
             if expected_gap:
-                # the cause, on Java's own moves: each is a run whose path
-                # has no skid check
-                from megamek_gym.sim.movement import skid_checks
-                from megamek_gym.sim.unit import UNIT_TEMPLATES
-                from tests.test_val_skid import java_path
-                for jm in res._java_moves:
-                    if (jm["dest_x"], jm["dest_y"], jm["facing"]) in expected_gap:
-                        path, bmask = java_path(jm)
-                        assert jm["mp_used"] > UNIT_TEMPLATES[unit].walk_mp, (where, jm["dest_x"])
-                        assert not skid_checks(board, probe.x, probe.y, probe.facing,
-                                               path, bmask), (where, path)
+                failures += TestBF2FallToleranceOnTheBase._gap_cause(
+                    board, probe, obs, owner, unit, res, expected_gap)
             if board.terrain(probe.x, probe.y) == Terrain.ROAD:
                 continue
 

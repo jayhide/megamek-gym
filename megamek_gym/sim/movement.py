@@ -401,11 +401,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
                       accepted_out=accepted, **kw)
     walk, run = outputs(accepted, False)
-    accepted = {}
+    java_accepted: dict = {}
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
-                      java_search=True, accepted_out=accepted,
+                      java_search=True, accepted_out=java_accepted,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
-    java_walk, java_run = outputs(accepted, True)
+    java_walk, java_run = outputs(java_accepted, True)
     walk.update(java_walk)
     for key, data in java_run.items():
         kept = run.get(key)
@@ -415,9 +415,55 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # an end state whose run path would be dropped keeps a run path that would
     # not, when either search accepted one (fewer hexes, or the other search's)
     for key, data in run.items():
-        if data[2] < run_floor and key in safe_run:
-            run[key] = safe_run[key]
+        if data[2] < run_floor:
+            if key in safe_run:
+                run[key] = safe_run[key]
+            else:
+                turned = _turned_safe_run(board, start_x, start_y, start_facing, key,
+                                          walk_mp, run_mp, piloting, just_stood,
+                                          run_floor, accepted, java_accepted)
+                if turned is not None:
+                    run[key] = turned
     return walk, run
+
+
+def _turned_safe_run(board: Board, start_x: int, start_y: int, start_facing: int,
+                     key: tuple[int, int, int], walk_mp: int, run_mp: int,
+                     piloting: int, just_stood: bool, run_floor: float,
+                     *accepted_sets: dict):
+    """The last fallback of ``_search_outputs`` for an end state ``(x, y, f)``
+    whose run path would fall under *run_floor* and to which neither search
+    accepted a run path that passes: a path either search accepted to the
+    same hex at another facing, plus the turns in place to *f* (1 MP each,
+    no skid check: a turn without a change of hex is no ``isMoveAndTurn``,
+    Entity.java:8509), when it is then a run within run MP that passes.
+
+    Java's path to such an end state can be exactly that (a path to the hex
+    and a turn at the end); the sim's node of the end state holds another
+    path with the same MP and hexes, read first in its queue order, so the
+    turned path is never accepted there (``test_val_bf2.py``
+    ``TestBF2FallToleranceOnTheBase``, damaged gyro). ``None`` when there is
+    none. Best by Java's ``isBetterPath`` (more hexes, then the higher
+    probability), ties to the first read (search order, then node order)."""
+    x, y, f = key
+    best = None
+    for java, accepted in enumerate(accepted_sets):
+        for jkey in _java_node_order(accepted):
+            if jkey[0] != x or jkey[1] != y or jkey[2] == f:
+                continue
+            d = abs(jkey[2] - f)
+            turns = min(d, 6 - d)
+            for _cx, _cy, _cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
+                total = mp + turns
+                if total <= walk_mp or total > run_mp or (java and run_blocked):
+                    continue
+                psr *= skid_probability(board, start_x, start_y, start_facing, path,
+                                        bmask, piloting, just_stood)
+                if psr < run_floor:
+                    continue
+                if best is None or _is_better_output(hm, psr, best[1], best[2]):
+                    best = (total, hm, psr, path, bmask)
+    return best
 
 
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:

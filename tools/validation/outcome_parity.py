@@ -448,6 +448,14 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                 if not moved_first:
                     log.stale_obs[1] += 1
                     log.stale_obs[0] += int((snap[1]["x"], snap[1]["y"]) != seen)
+    # failed skid checks by side and by how the skid ended (game_movement._skid
+    # ``skid_stop``; "unit" and "building" are where the port stops), over the
+    # whole round log (an opponent's opening move that ends the game included)
+    for entry in game.round_log:
+        for side, mv in (("rl", entry.get("rl_movement")),
+                         *(("opp", m) for m in entry.get("opp_movements") or [])):
+            if mv and mv.get("skid"):
+                rolls[f"skid_{side}_{mv.get('skid_stop')}"] += 1
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,

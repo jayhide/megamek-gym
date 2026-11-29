@@ -306,8 +306,9 @@ class MovementPhaseMixin:
           (:4226-4253). Higher ground stops the skid in the hex before it with
           (tons + 19) // 20 damage in 5-point groups on the table of the side
           facing that hex (:4282-4303). A drop of more than 2 levels is a fall
-          into the hex (:4335-4348). Water ends the skid in the water hex
-          (:4783-4788).
+          into the hex (:4434-4446, ``doEntityFallsInto``; into an empty hex
+          with a rolled direction, ``doEntityFall`` at :9021 → :24911-24913).
+          Water ends the skid in the water hex (:4783-4788).
         - After the last hex the mek takes ``hexes skidded x ceil(round(tons /
           10) / 2)`` damage, 5-point groups on the front table
           (:4855-4877).
@@ -319,10 +320,25 @@ class MovementPhaseMixin:
         :4557-4626 — the sim has units on roofs only; here the unit takes
         Java's collision damage, ``ceil(tons / 10)`` on one location of the
         side facing the building, and the building Java's charge damage, and
-        the unit stays outside), and a unit in the way (Java: a roll to avoid,
-        else an accidental charge with displacement, :4358-4555 — the sim has
-        no charge). A bridge hex entered across its exits (Java: the unit goes
-        under the bridge) is entered on the deck, the only place the sim has.
+        the unit stays outside), and a unit in the way (Java, :4459-4654: a
+        unit that has not moved yet rolls piloting to avoid it and, on a
+        success, moves later in the phase; otherwise the skidding unit makes
+        an accidental charge, to-hit rolled; on a hit charge damage and
+        displacement and the skid ends, on an avoid or a miss **the skid goes
+        on through the hex** — the sim has no charge and stops the skid before
+        the hex in every case). A bridge hex entered across its exits (Java:
+        the unit goes under the bridge) is entered on the deck, the only place
+        the sim has.
+
+        **Approximate, not Java-checked**: a drop of more than 2 levels is the
+        sim's ``_apply_fall`` from the unit's altitude to the hex's level, so
+        the fall height leaves out the water depth Java adds (its height runs
+        to the hex's floor, :8976-8979), and Java's check for a unit in the
+        hex fallen into (``getAFFATarget``, :8997) is not made; a building
+        whose roof the skid crosses or ends on is not checked for collapse
+        (``checkForCollapse``, :4740-4745). The in-place fall of the failed
+        roll has height 0; Java's starts at ``lastElevation``
+        (MovePathHandler.java:2559), which is not 0 on a bridge deck.
         """
         from types import SimpleNamespace
         from megamek_gym.sim.firing import determine_hit_side
@@ -391,10 +407,13 @@ class MovementPhaseMixin:
                 break
             if cur_alt > next_alt + 2:
                 # off a drop of more than a mek's 2 levels: a fall into the
-                # hex. Java ``doEntityFallsInto`` turns the unit toward the
-                # hex instead of rolling a direction and checks for a unit
-                # below; here the sim's fall (a rolled direction).
-                # Not Java-checked (BattleForce 2 has six such hex pairs).
+                # hex. Java ``doEntityFallsInto`` (TWGameManager.java:4439)
+                # falls into the lower hex with a rolled direction
+                # (``doEntityFall``, :9021 → :24911-24913), as the sim's fall
+                # here; it also checks for a unit below (:8997, not here) and
+                # its height runs to the hex's floor (water depth included,
+                # :8976-8979; the sim's to its level). Not Java-checked
+                # (BattleForce 2 has six such hex pairs).
                 drop = self._apply_fall(unit, nx, ny, cur_alt, max(next_alt, level))
                 info["skid_fall"] = drop
                 stop = "drop"

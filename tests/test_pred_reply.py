@@ -590,7 +590,7 @@ class TestOracleHex:
         assert e.observation_space.shape == env.observation_space.shape
         rng = np.random.default_rng(4)
         n_first = n_valid = n_hit = n_fell = n_clean = n_clean_hit = 0
-        for s in range(41, 47):
+        for s in range(41, 101):
             obs, _ = e.reset(seed=s)
             done = False
             while not done:
@@ -614,13 +614,6 @@ class TestOracleHex:
                 n_valid += info["pred_reply_valid"]
                 n_hit += info["pred_reply_hit"]
                 if info["pred_reply_valid"]:
-                    # a round in which a unit fell on its way (the RL unit did
-                    # not reach the hex the reply was computed for, or
-                    # Princess not hers) is a miss by construction. On this
-                    # board (BattleForce 2) a run that turns on the paved road
-                    # can skid since 2026-11-28, so such rounds are no longer
-                    # rare and are counted apart: the bound below is the old
-                    # one, on the rounds without a fall.
                     log = e._game.round_log[-1]
                     moved = [log["rl_movement"], *log["opp_movements"]]
                     if any(m and m.get("fell") for m in moved):
@@ -629,12 +622,29 @@ class TestOracleHex:
                         n_clean += 1
                         n_clean_hit += info["pred_reply_hit"]
         e.close()
-        assert n_first >= 10 and n_valid >= 10 and n_clean >= 10
-        assert n_clean + n_fell == n_valid
-        # the rest: the reply computed for a hex's representative move, not
-        # the move the env played to it (9 of 285 valid rounds on master
-        # 6807ddc, seeds 41-100)
+        assert n_first >= 10
+        # Rounds in which a unit fell on its way are left out of the bound: the
+        # reply is computed for the hex the RL unit was to reach and for
+        # Princess's chosen move, and a fall stops a unit short of its move
+        # (the RL unit is not where the reply assumed, or Princess not where
+        # she meant to be), so such a round is a miss by construction, not a
+        # predictor error. Before 2026-11-28 falls were rare on this board
+        # (BattleForce 2); since the skid rule a run that turns on its paved
+        # road rolls, and a fall round is ~8 % of valid rounds. The bound on
+        # all valid rounds would read 254 / 283 = 0.898 here. Pinned: seeds
+        # 41-100 (60 games, wide enough that the bound is not a miss or two
+        # from failing; seeds 41-46 alone hold 21 rounds without a fall, 19
+        # hits; 245 of 260 here: eleven more misses would fail it).
+        assert (n_valid, n_fell) == (283, 23) and n_clean + n_fell == n_valid
+        # The misses left: the reply computed for a hex's representative move,
+        # not the move the env played to it (9 of 285 valid rounds on master
+        # 6807ddc, seeds 41-100; 15 of 260 rounds without a fall here)
         assert n_clean_hit / n_clean > 0.9
+
+
+class TestCorrectProb:
+    """``predicted_reply_correct_prob``: per decision, the oracle-hex block
+    with probability p (a dose of predictor accuracy)."""
 
     def test_config(self):
         assert MegaMekConfig().predicted_reply_correct_prob == 0.0
