@@ -428,9 +428,18 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     run path to the end state that either search accepted and that passes:
     with a damaged gyro one skid check decides, and a move Java offers must
     not be dropped for the path it happens to carry here (``test_val_bf2.py``
-    ``TestBF2FallToleranceOnTheBase``). Measured against Java's own paths (``path_steps`` of
-    its legal moves, tests/test_val_skid.py): the rule is exact on every Java
-    path; the path the sim carries is Java's for most variants, not all.
+    ``TestBF2FallToleranceOnTheBase``). No other path is made up for an end
+    state neither search accepts a passing run path to: Java's list
+    (``RLBotClient.enumerateLegalMoves``) drops a path under the tolerance and
+    has no fallback, so with a damaged gyro 8 Java end states (5 of the 84
+    probes there) are missing from the sim's list, where Java's path has no
+    skid check and the sim's node holds another path with the same MP and
+    hexes, read first in its queue order (a turned-path fallback, a path to
+    the hex at another facing plus turns in place, was tried and removed on
+    review: not Java's, and it added run variants Java does not offer).
+    Measured against Java's own paths (``path_steps`` of its legal moves,
+    tests/test_val_skid.py): the rule is exact on every Java path; the path
+    the sim carries is Java's for most variants, not all.
     """
     if not board.has_any_pavement or run_mp <= walk_mp:
         return _facing_bfs_deque(board, start_x, start_y, start_facing,
@@ -483,11 +492,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
                       accepted_out=accepted, **kw)
     walk, run = outputs(accepted, False)
-    java_accepted: dict = {}
+    accepted = {}
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
-                      java_search=True, accepted_out=java_accepted,
+                      java_search=True, accepted_out=accepted,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
-    java_walk, java_run = outputs(java_accepted, True)
+    java_walk, java_run = outputs(accepted, True)
     walk.update(java_walk)
     for key, data in java_run.items():
         kept = run.get(key)
@@ -496,70 +505,10 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
         run[key] = data
     # an end state whose run path would be dropped keeps a run path that would
     # not, when either search accepted one (fewer hexes, or the other search's)
-    by_hex = None
     for key, data in run.items():
-        if data[2] < run_floor:
-            if key in safe_run:
-                run[key] = safe_run[key]
-            else:
-                if by_hex is None:
-                    by_hex = _nodes_by_hex(accepted, java_accepted)
-                turned = _turned_safe_run(key, walk_mp, run_mp, run_floor,
-                                          by_hex.get(key[:2], ()), skid_factor,
-                                          start_paved, paved)
-                if turned is not None:
-                    run[key] = turned
+        if data[2] < run_floor and key in safe_run:
+            run[key] = safe_run[key]
     return walk, run
-
-
-def _nodes_by_hex(*accepted_sets: dict) -> dict:
-    """``(x, y) -> [(search index, node's accepted entries), ...]``: the nodes
-    of each search's accepted paths per hex, search by search, each in Java's
-    node order (``_java_node_order``)."""
-    out: dict = {}
-    for java, accepted in enumerate(accepted_sets):
-        for jkey in _java_node_order(accepted):
-            out.setdefault(jkey[:2], []).append((java, jkey[2], accepted[jkey]))
-    return out
-
-
-def _turned_safe_run(key: tuple[int, int, int], walk_mp: int, run_mp: int,
-                     run_floor: float, hex_nodes, skid_factor, start_paved: bool,
-                     paved: set):
-    """The last fallback of ``_search_outputs`` for an end state ``(x, y, f)``
-    whose run path would fall under *run_floor* and to which neither search
-    accepted a run path that passes: a path either search accepted to the
-    same hex at another facing, plus the turns in place to *f* (1 MP each,
-    no skid check: a turn without a change of hex is no ``isMoveAndTurn``,
-    Entity.java:8509), when it is then a run within run MP that passes.
-
-    Java's path to such an end state can be exactly that (a path to the hex
-    and a turn at the end); the sim's node of the end state holds another
-    path with the same MP and hexes, read first in its queue order, so the
-    turned path is never accepted there (``test_val_bf2.py``
-    ``TestBF2FallToleranceOnTheBase``, damaged gyro). ``None`` when there is
-    none. Best by Java's ``isBetterPath`` (more hexes, then the higher
-    probability), ties to the first read (search order, then node order:
-    *hex_nodes*, ``_nodes_by_hex``). *skid_factor*: ``_SkidFactors`` of the
-    start (= ``skid_probability``)."""
-    f = key[2]
-    best = None
-    for java, cf, entries in hex_nodes:
-        if cf == f:
-            continue
-        d = abs(cf - f)
-        turns = min(d, 6 - d)
-        for _cx, _cy, _cf, mp, hm, psr, path, bmask, run_blocked in entries:
-            total = mp + turns
-            if total <= walk_mp or total > run_mp or (java and run_blocked):
-                continue
-            if start_paved or not paved.isdisjoint(path):
-                psr *= skid_factor(path, bmask)
-            if psr < run_floor:
-                continue
-            if best is None or _is_better_output(hm, psr, best[1], best[2]):
-                best = (total, hm, psr, path, bmask)
-    return best
 
 
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:

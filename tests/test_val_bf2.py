@@ -174,14 +174,19 @@ class TestBF2FallToleranceOnTheBase:
     # that path has a check, so the sim's list lacks them (verified per end
     # state below: Java's path has no check, and the first node on it that
     # neither search accepts it at holds a path with Java's MP and hexes
-    # there). Three more end states of this kind, Java's path to the hex plus
-    # turns at the end, are in the list through movement._turned_safe_run.
-    # Pinned by probe and end state (hex, facing); every other probe holds
-    # every Java end state, and every probe every Java hex. BACKLOG: the path
+    # there; for 3 of the 8, (3,4,3) -> (6,5,4) and (6,4,3) -> (4,6,1) /
+    # (4,6,3), Java's path ends in turns in place, and in at least one search
+    # that node is the end hex at a turned facing, Java's hexes accepted).
+    # The sim makes up no other path for them: Java's list drops a path under
+    # the tolerance and has no fallback (a turned-path fallback was tried and
+    # removed on review, 2026-11-28). Pinned by probe and end state (hex,
+    # facing); every other probe holds every Java end state, and every probe
+    # every Java hex. BACKLOG: the path
     # a legal move carries. (probe (x, y, facing) -> Java-only end states)
     GYRO_SKID_PATH_GAP = {
         (5, 3, 3): {(3, 6, 2), (3, 6, 3)},
-        (6, 4, 3): {(5, 6, 2)},
+        (3, 4, 3): {(6, 5, 4)},
+        (6, 4, 3): {(4, 6, 1), (4, 6, 3), (5, 6, 2)},
         (0, 5, 3): {(1, 7, 4)},
         (1, 6, 3): {(0, 5, 5)},
     }
@@ -201,10 +206,13 @@ class TestBF2FallToleranceOnTheBase:
     @staticmethod
     def _gap_cause(board, probe, obs, owner, unit, res, gap):
         """The cause of each pinned Java-only end state, on Java's own move:
-        a run whose path has no skid check, and at the first hex of that path
-        (end included) whose node (hex, facing on entry) neither of the sim's
-        searches accepted Java's path at, the node holds a path with Java's
-        MP and hexes to that point (the tie its queue order decided)."""
+        a run whose path has no skid check, and at the first node of that path
+        (hex, facing: each hex on entry, then the end hex at each facing of
+        Java's turns in place after its last hex step, the end state included)
+        that neither of the sim's searches accepted Java's path at, the node
+        holds a path with Java's MP and hexes to that point (the tie its queue
+        order decided). ``path_steps`` lists hex steps only; the turns after
+        the last one are Java's MP left over (1 each) to its final facing."""
         from megamek_gym.sim.movement import _facing_bfs_deque, skid_checks
         from megamek_gym.sim.unit import UNIT_TEMPLATES
         from tests.sim_validation.reconstruct import extract_unit_state, reconstruct_unit
@@ -235,19 +243,34 @@ class TestBF2FallToleranceOnTheBase:
                 continue
             if skid_checks(board, probe.x, probe.y, probe.facing, path, bmask):
                 out.append(f"{where} -> {end}: Java's path {path} has a skid check")
+            # Java's nodes in order: (node, MP, hexes, prefix of its path)
+            nodes, px, py = [], probe.x, probe.y
+            steps = [st for st in jm["path_steps"] if st["step_type"] in HEX_STEPS]
+            for k, st in enumerate(steps):
+                f = nb[px][py].index((st["x"], st["y"]))
+                nodes.append(((st["x"], st["y"], f), st["mp_cumulative"], k + 1, path[:k + 1]))
+                px, py = st["x"], st["y"]
+            turns = jm["mp_used"] - steps[-1]["mp_cumulative"]
+            cw = (end[2] - f) % 6
+            if turns == cw:
+                sign = 1
+            elif turns == 6 - cw:
+                sign = -1
+            else:
+                out.append(f"{where} -> {end}: {turns} MP after the last hex step "
+                           f"is not a turn in place from facing {f}")
+                continue
+            for i in range(1, turns + 1):
+                nodes.append(((px, py, (f + sign * i) % 6), steps[-1]["mp_cumulative"] + i,
+                              len(path), path))
             for name, accepted in zip(("default", "java-order"), searches):
-                px, py = probe.x, probe.y
-                steps = [st for st in jm["path_steps"] if st["step_type"] in HEX_STEPS]
-                for k, st in enumerate(steps):
-                    node = (st["x"], st["y"], nb[px][py].index((st["x"], st["y"])))
+                for node, mp, hexes, prefix in nodes:
                     held = accepted.get(node, [])
-                    if any(e[6] == path[:k + 1] for e in held):
-                        px, py = st["x"], st["y"]
+                    if any(e[6] == prefix and e[3] == mp for e in held):
                         continue
-                    if not any((e[3], e[4], e[7]) == (st["mp_cumulative"], k + 1, 0)
-                               for e in held):
+                    if not any((e[3], e[4], e[7]) == (mp, hexes, 0) for e in held):
                         out.append(f"{where} -> {end}: {name} search, node {node}: no path "
-                                   f"with Java's MP {st['mp_cumulative']} / hexes {k + 1}, "
+                                   f"with Java's MP {mp} / hexes {hexes}, "
                                    f"held {[(e[3], e[4]) for e in held]}")
                     break
                 else:

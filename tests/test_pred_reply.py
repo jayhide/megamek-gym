@@ -622,7 +622,9 @@ class TestOracleHex:
                         n_clean += 1
                         n_clean_hit += info["pred_reply_hit"]
         e.close()
-        assert n_first >= 10
+        # decisions checked (the RL unit moves first, a reply predicted), on
+        # seeds 41-100
+        assert n_first == 285, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
