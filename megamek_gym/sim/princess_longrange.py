@@ -664,6 +664,18 @@ def _mp_legal(unit: Unit, mp: int, run_blocked: bool, first_forward: bool) -> bo
     return first_forward and unit.walk_mp > 0 and not unit.prone
 
 
+def _paved_hexes(board: Board) -> set:
+    """The hexes ``board.has_pavement`` holds for, kept on the board until its
+    terrain changes (a collapse)."""
+    got = getattr(board, "_longrange_paved", None)
+    if got is None or got[0] != board._terrain_generation:
+        got = (board._terrain_generation,
+               {(px, py) for px in range(board.width) for py in range(board.height)
+                if board.has_pavement(px, py)})
+        board._longrange_paved = got
+    return got[1]
+
+
 def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool,
                tag: dict) -> dict:
     """A ground path given by its steps (after ``CLIMB_MODE_ON``; ``U`` get
@@ -677,9 +689,8 @@ def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool
     x, y, f, path = _replay(unit, steps)
     mp = step_mp[-1] if step_mp else 0
     psr, _wet = _water_psr(unit, board, path)
-    if mp > unit.walk_mp and board.has_any_pavement and path:
-        paved = {(px, py) for px in range(board.width) for py in range(board.height)
-                 if board.has_pavement(px, py)}
+    if board.has_any_pavement and path and mp > unit.walk_mp:
+        paved = _paved_hexes(board)
         if (unit.x, unit.y) in paved or not paved.isdisjoint(path):
             psr *= _SkidFactors(board, unit.x, unit.y, unit.facing, unit.base_piloting_target(),
                                 unit.prone, paved)(path, 0)
@@ -793,10 +804,14 @@ def _decoration_search(unit: Unit, board: Board, enemy_xy, steps: str, step_mp: 
 
 def _ground_step_legal(unit: Unit, steps: str, step_mp: tuple, wets: tuple) -> tuple:
     """Per step of a ground path: is its movement type legal (``_mp_legal``)."""
+    walk, run = unit.walk_mp, unit.run_mp
     out = []
     for i, c in enumerate(steps):
-        first_forward = c == "F" and i == 0
-        out.append(_mp_legal(unit, step_mp[i], wets[i], first_forward))
+        mp = step_mp[i]
+        if mp <= walk or (mp <= run and not wets[i]):
+            out.append(True)
+        else:
+            out.append(_mp_legal(unit, mp, wets[i], c == "F" and i == 0))
     return tuple(out)
 
 

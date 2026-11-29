@@ -12,8 +12,10 @@ for the long-game cells (``LONG_CELLS``) -- and folds into one digest per game:
 - every call of the sim's move enumerations as the game makes it: the RL
   unit's and the enemy's legal moves (``movement.enumerate_moves``, as bound in
   ``game_movement``, ``reach``, ``reply``, ``pred_reply``), Princess's
-  candidate paths and her validated list (``princess_paths.candidate_paths`` /
-  ``validate_paths``) and the reply oracle's ``RoundPaths.after_enemy_move``:
+  candidate paths (``princess_paths.candidate_paths``,
+  ``RoundPaths.after_enemy_move``, also the reply oracle's) and the list she
+  ranks last with her behaviour (``princess_longrange.ranked_list``: her
+  validated unit paths or her long-range list, since 2026-11-28):
   each returned move list in full (order, paths, MP, success probability);
 - the finished game's ``round_log`` and outcome.
 
@@ -198,13 +200,29 @@ def install_hooks(digest_ref: list) -> None:
         wrapped.__wrapped__ = fn
         return wrapped
 
+    def wrap_ranked(tag, fn):
+        # princess_longrange.ranked_list returns a Choice: the list she ranks
+        # last (her valid unit paths or her long-range list) and her behaviour
+        def wrapped(*a, **kw):
+            out = fn(*a, **kw)
+            d = digest_ref[0]
+            if d is not None:
+                d.calls += 1
+                d.add(tag, (out.behavior, out.paths))
+            return out
+        wrapped.__wrapped__ = fn
+        return wrapped
+
     targets = [(gm, "enumerate_moves"), (gm, "candidate_paths"), (gm, "validate_paths"),
-               (rc, "enumerate_moves"), (rp, "enumerate_moves"), (rp, "validate_paths"),
-               (pr, "enumerate_moves")]
+               (rc, "enumerate_moves"), (rp, "enumerate_moves"), (pr, "enumerate_moves")]
     for mod, name in targets:
         orig = getattr(mod, name)
         _HOOKED.append((mod, name, orig))
         setattr(mod, name, wrap(f"{mod.__name__.rsplit('.', 1)[-1]}.{name}", orig))
+    for mod in (gm, rp):
+        orig = mod.ranked_list
+        _HOOKED.append((mod, "ranked_list", orig))
+        mod.ranked_list = wrap_ranked(f"{mod.__name__.rsplit('.', 1)[-1]}.ranked_list", orig)
     orig_aem = pp.RoundPaths.after_enemy_move
     _HOOKED.append((pp.RoundPaths, "after_enemy_move", orig_aem))
 
