@@ -51,12 +51,16 @@ MTC_CLIMB = 5
 # AMS within one hex (118, 2026-11-28: FireControl.getMaxDamageAtRange lists
 # the AMS among the weapons, damage 2 at ranges 0-1); the 254 hold the other
 # open terms of her score. Jump-jet damage is matched to Java's jump MP since
-# the 2026-11-26 review (468 / 162 / 333 while such decisions were skipped)
-CHOICE = {"exact": 510, "ranks: anchor False, none False": 254,
-          "ranks: anchor True, none False": 382, "ranks: anchor True, none True": 174,
-          "rank-exact UrbanMech": 175, "rank-exact Locust": 82, "rank-exact Hunchback": 76,
-          "rank-exact Jenner": 59, "rank-exact Trebuchet": 46, "rank-exact Preta": 118,
-          "sim path above Java's stored ranks": 34, "tie longer than the stored paths": 12,
+# the 2026-11-26 review (468 / 162 / 333 while such decisions were skipped).
+# The facing term on Java's Coords.direction (fdlibm atan, Math.round half up)
+# and front-armor side bias (2026-11-28): rank-exact with the anchor 556 -> 759
+# (exact choice 510 -> 746, sim paths above Java's stored ranks 34 -> 1); the 51
+# left hold the other open terms
+CHOICE = {"exact": 746, "ranks: anchor False, none False": 51,
+          "ranks: anchor True, none False": 525, "ranks: anchor True, none True": 234,
+          "rank-exact UrbanMech": 212, "rank-exact Locust": 121, "rank-exact Hunchback": 99,
+          "rank-exact Jenner": 81, "rank-exact Trebuchet": 74, "rank-exact Preta": 172,
+          "sim path above Java's stored ranks": 1, "tie longer than the stored paths": 12,
           "not in the sim's list": 10}
 SKIPS = {None: 2172, "fell": 40}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}

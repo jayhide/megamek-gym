@@ -1324,9 +1324,15 @@ class Unit:
                 return
 
     def has_ams_ammo(self) -> bool:
-        """Check if there's ammo available for the AMS."""
+        """AMS ammunition left: Java's ``Entity.getTotalAmmoOfType(...) >= 1``
+        (Entity.java:4605-4614), which sums ``getUsableShotsLeft`` -- 0 for a
+        bin that is destroyed (a critical hit: ``ammo_slot_hit``) or missing /
+        in a destroyed location (Mounted.java:787-792). The sim also empties
+        such a bin (``firing._apply_critical_choice``, ``_destroy_location``);
+        the checks make the rule explicit."""
         for i, ab in enumerate(self.template.ammo):
-            if ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0:
+            if (ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0
+                    and not self.ammo_slot_hit[i] and not self.loc_destroyed[ab.location]):
                 return True
         return False
 

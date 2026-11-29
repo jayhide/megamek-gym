@@ -276,15 +276,17 @@ class TestJavaTieBreak:
     # path list, so that stays a reading; the fixture that does
     # (test_princess_candidates.py: 284 decisions in which the rankers agree
     # on the tie and her list is the enumerator's) has no such case.
+    # Causes unverified: this fixture stores no Princess behavior (MoveToContact
+    # or Engaged), so MoveToContact (not ported) is a guess for all three. The
+    # third (since the unmoved-enemy estimate, 2026-11-28): she moves first,
+    # the RL unit adjacent and unmoved, every stored path of her first five at
+    # -10.25 with no expected damage -- the MoveToContact trigger; Java returns
+    # to her hex (4 hexes), the sim ranks two 5-hex paths above it. All three
+    # remain with the facing term on Java's Coords.direction
     KNOWN_ABOVE = {
-        ("Jenner JR7-D", 16, 3): "probably a MoveToContact decision (not ported)",
-        ("Jenner JR7-D", 38, 8): "probably a MoveToContact decision (not ported)",
-        # in the cases since the unmoved-enemy estimate (2026-11-28): she moves
-        # first, the RL unit adjacent and unmoved, every path of her first five
-        # at -10.25 with no expected damage (Java's arc test on its area) --
-        # the MoveToContact trigger; Java returns to her hex (4 hexes), the sim
-        # ranks two 5-hex paths of the engaged list above it
-        ("Jenner JR7-D", 39, 2): "probably a MoveToContact decision (not ported)",
+        ("Jenner JR7-D", 16, 3): "unverified; consistent with MoveToContact (not ported)",
+        ("Jenner JR7-D", 38, 8): "unverified; consistent with MoveToContact (not ported)",
+        ("Jenner JR7-D", 39, 2): "unverified; consistent with MoveToContact (not ported)",
     }
 
     # Java's move is a sim move (end, facing, mode, MP) but with fewer hexes
@@ -319,9 +321,10 @@ class TestJavaTieBreak:
         units = {c[0]["unit"] for c in java_cases}
         assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}
         # 483 on the RL move list (before 2026-11-26), 500 on her own paths;
-        # 608 with the unmoved-enemy estimate (2026-11-28): Java's move is at
-        # the sim's best rank in more decisions
-        assert len(java_cases) == 608
+        # 608 with the unmoved-enemy estimate (2026-11-28), 613 with the facing
+        # term on Java's Coords.direction (2026-11-28): Java's move is at the
+        # sim's best rank in more decisions
+        assert len(java_cases) == 613
 
     def test_keys_do_not_put_a_jointly_tied_move_above_java(self, java_cases):
         above = set()
@@ -391,7 +394,8 @@ class TestJavaTieBreak:
             best = keys[ji][0]
             first = next(i for i, k in enumerate(keys) if k[0] == best)
             wrong += keys[first][1:] < keys[ji][1:]
-        assert wrong == 154                 # 137 before the unmoved-enemy estimate
+        # 137 before the unmoved-enemy estimate, 154 before the facing term
+        assert wrong == 152
 
 
 class TestOneLeg:

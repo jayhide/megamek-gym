@@ -30,6 +30,7 @@ from typing import NamedTuple
 
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.firing import java_hex_direction
 from megamek_gym.sim.los import LosTable, compute_terrain_modifier
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_physical import (
@@ -50,7 +51,11 @@ _HERD_MENTALITY = 1.0  # Default index 5
 
 def _hex_direction(x1: int, y1: int, x2: int, y2: int,
                    board: Board | None = None) -> int:
-    """Hex direction (0-5) from (x1,y1) to (x2,y2), matching Java Coords.direction()."""
+    """Hex direction (0-5) from (x1,y1) to (x2,y2): the board's bearing
+    rounded half to even. Not Java's ``Coords.direction`` where the bearing
+    sits on a 30-degree boundary (a hex due west: 4, Java 5); that is
+    ``firing.java_hex_direction``, which the facing term uses. Kept for the
+    scripted policies and facing guesses that use it."""
     bearing = board.hex_bearing(x1, y1, x2, y2) if board else _hex_bearing_math(x1, y1, x2, y2)
     return round(bearing / 60) % 6
 
@@ -58,13 +63,20 @@ def _hex_direction(x1: int, y1: int, x2: int, y2: int,
 def _armor_bias(unit_obs: dict) -> int:
     """Armor-aware facing bias: +1 to face stronger left side, -1 for right, 0 if equal.
 
-    Matches Java's FacingDiffCalculator.getBiasTowardsFacing().
+    Java's ``FacingDiffCalculator.getBiasTowardsFacing``
+    (FacingDiffCalculator.java:179-196): the sum of ``Entity.getArmor(loc)``
+    over the left and the right arm, leg and torso. ``getArmor(loc)`` is
+    ``getArmor(loc, false)`` (Entity.java:3944-3946), the **front** armor
+    only, and ``IArmorState.ARMOR_DESTROYED`` (-3, IArmorState.java:43) for a
+    location that is destroyed (``Entity.applyDamage``, Entity.java:7419-7422)
+    or blown off (``Mek.getArmor``, Mek.java:1771-1776). The sim's destroyed
+    location has structure 0.
     """
     left = 0
     right = 0
     for loc in unit_obs.get("armor", []):
         name = loc.get("location", "")
-        armor = loc.get("armor", 0) + loc.get("rear_armor", 0)
+        armor = -3 if loc.get("internal", 1) <= 0 else loc.get("armor", 0)
         if name in ("LA", "LL", "LT"):
             left += armor
         elif name in ("RA", "RL", "RT"):
@@ -80,15 +92,19 @@ def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
                  target_x: int, target_y: int,
                  unit_obs: dict | None = None,
                  board: Board | None = None) -> int:
-    """Facing difference after tolerance, matching Java's FacingDiffCalculator.
+    """Facing difference after tolerance, Java's ``FacingDiffCalculator``
+    (FacingDiffCalculator.java:74-80, 95-105, 154-166).
 
-    Raw diff (0-3) has tolerance subtracted and is clamped to >= 0.
-    Default tolerance=1 means being off by 1 hexside is free.
-    Desired facing includes armor-distribution bias (±1 hexside).
+    The desired facing is ``Coords.direction`` from her end hex to the enemy
+    (``firing.java_hex_direction``: IdealHex centres, ``Math.atan``,
+    ``Math.round`` half up, Coords.java:388-390, 438-458; a hex due west is
+    5, not 4 as the board's rounded bearing gives) plus the armor bias; the
+    raw diff (0-3) less the tolerance of 1, at least 0. In 1v1 the hex to
+    face (``selectOneCoordsToFace``: the closest enemy when adjacent, else the
+    enemies' median) is the enemy's hex either way. *board* is unused (kept
+    for the callers).
     """
-    if dest_x == target_x and dest_y == target_y:
-        return 0
-    desired = _hex_direction(dest_x, dest_y, target_x, target_y, board)
+    desired = java_hex_direction(dest_x, dest_y, target_x, target_y)
     if unit_obs is not None:
         desired = (desired + _armor_bias(unit_obs)) % 6
     diff = abs(dest_facing - desired)

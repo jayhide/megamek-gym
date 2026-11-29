@@ -409,8 +409,9 @@ class TestAgainstJava:
             n[r["id"][0]] += 1
             assert res, r["id"]
         # 172 / 91 / 12 / 15 before the unmoved-enemy estimate (2026-11-28): the
-        # rankers now agree on the tie in more unmoved-enemy decisions
-        assert n == {"Woodland": 213, "Desert": 153, "Downtown": 22, "BattleForce": 17}
+        # rankers now agree on the tie in more unmoved-enemy decisions; 213 /
+        # 153 / 22 / 17 before the facing term on Java's Coords.direction
+        assert n == {"Woodland": 219, "Desert": 157, "Downtown": 22, "BattleForce": 17}
 
 
 # ---------------------------------------------------------------------------

@@ -20,9 +20,9 @@ unit had not moved:
 * ``tests/data/princess_herding_states.json.gz`` (``rl.debug.paths``, Woodland
   six mirrors + Desert Mountain 2): the first 20 ranked paths with Java's rank
   and expected damage (her own fire estimate), and the heat map that gives the
-  herding anchor -- every stored path's expected damage exact, its rank exact
-  up to the facing term (a multiple of 50: ``Coords.direction``, not this
-  port; BACKLOG), and her pick first under the sim's order;
+  herding anchor -- every stored path's expected damage and rank exact (the
+  facing term on Java's ``Coords.direction`` and front-armor bias since
+  2026-11-28), and her pick first under the sim's order;
 * ``tests/data/princess_path_states.json.gz`` (``rl.debug.paths``, four boards
   incl. BattleForce 2 and City (Downtown)): every stored path's expected
   damage, exact, but for a unit in Downtown's depth-2 water hex (the deep-water
@@ -32,7 +32,6 @@ unit had not moved:
 """
 from __future__ import annotations
 
-import math
 import sys
 from collections import Counter
 from functools import lru_cache
@@ -51,22 +50,39 @@ from megamek_gym.sim.princess_area import (  # noqa: E402
 )
 from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
 
-# How the stored unmoved decisions of the herding fixture compare (see
-# test_ranks_on_the_herding_fixture). "facing": every stored path's expected
-# damage exact and its rank off by a multiple of 50 only -- the facing term
-# (50 per hexside), not part of this port: with a test-side port of Java's
-# Coords.direction (IdealHex atan, Math.round half up) 137 of the 143 are
-# exact, the other six sit on a 30-degree boundary where Java's Math.tan /
-# Math.atan and the port's floating point round differently
-HERDING_UNMOVED = {"exact": 662, "facing": 143}
-FACING_JAVA_DIRECTION = {"exact": 799, "facing": 6}
+# The stored unmoved decisions of the herding fixture (see
+# test_ranks_on_the_herding_fixture): every stored path's expected damage and
+# rank exact. Until the facing term was ported (2026-11-28) 143 of them were off
+# by a multiple of 50 (the facing term: the board's rounded bearing instead of
+# Java's Coords.direction, rear armor in the side bias); a test-side port of
+# Java's direction made 137 exact, the other six were the last bit of Math.atan
+# (fdlibm, firing.java_atan; verified on OpenJDK 17)
+HERDING_UNMOVED = {"exact": 805}
+# What _herding_cases keeps of the fixture's 2,212 decisions: the 1,066 with
+# the RL unit unmoved and mobile, less those it cannot score -- not Engaged
+# (MoveToContact: not ported), her unit already moved this turn, a stale list,
+# no logged heat map or test_princess_herding._skip (fell), her MP not Java's
+# (jet damage the reconstruction cannot carry); no decision is dropped for a
+# stored ranked path missing from the sim's validated candidates
+HERDING_FILTER = {"kept": 805, "RL moved or immobile": 1146, "not Engaged": 211,
+                  "moved / stale / no heat map / skipped": 34, "MP not Java's": 16}
 # Java's pick first under the sim's order (rank, hexes moved, expected
-# damage) where every stored rank is exact; not checkable where a sim path
-# above the last stored rank was not stored, or the best rank's tie is longer
-# than the 20 stored paths
-CHOICE = {"pick first": 566, "tie longer than the stored paths": 54,
-          "sim path above Java's stored ranks": 42}
+# damage) where every stored rank is exact; not checkable where the best rank's
+# tie is longer than the 20 stored paths. With the facing term off (until
+# 2026-11-28): 566 pick first, 54 ties, 42 with a sim path above Java's stored
+# ranks (the facing term, all of them)
+CHOICE = {"pick first": 750, "tie longer than the stored paths": 55}
 # Expected damage of every stored path, path fixture, unmoved decisions
+# What test_expected_damage_on_four_boards compares of the path fixture's 727
+# decisions: 376 unmoved decisions (7,253 stored paths); dropped: the RL unit
+# moved or immobile, her unit already moved / a stale list, her MP not Java's
+# (jet damage), and in 35 MoveToContact decisions the 197 stored long-range
+# paths that are not sim candidates (MoveToContact not ported; one decision
+# keeps none)
+FOUR_BOARD_FILTER = {"stored paths compared": 7253, "RL moved or immobile": 336,
+                     "her unit moved / stale list": 11, "MP not Java's": 3,
+                     "stored MoveToContact paths not sim candidates": 197,
+                     "no stored path a sim candidate": 1}
 EXPECTED_DAMAGE = {"Woodland": 188, "Desert": 118, "BattleForce": 23, "Downtown": 25,
                    "Downtown depth-2 water": 22}
 
@@ -109,112 +125,66 @@ def _keys(d, opp, rl, ranked, g, anchor, ends):
 
 
 @lru_cache(maxsize=1)
-def _herding_cases():
+def _herding_filtered():
     """Unmoved-enemy decisions of the herding fixture the sim can score: Engaged,
     her unit at the start of its move, a logged heat map, her MP Java's, every
-    stored ranked path among the sim's validated candidates."""
+    stored ranked path among the sim's validated candidates; and the count of
+    what is dropped, by reason (``HERDING_FILTER``)."""
     th, tc = _herding(), _cands()
-    out = []
+    out, drop = [], Counter()
     for d in th._fixture()["decisions"]:
         if d["rl_moved"] or d["rl_immobile"]:
+            drop["RL moved or immobile"] += 1
             continue
-        if (d["java"]["behavior"] != "Engaged" or d["opp"]["mp_used"] > 0 or d["stale"]
-                or not d.get("hm") or th._skip(d)):
+        if d["java"]["behavior"] != "Engaged":
+            drop["not Engaged"] += 1
+            continue
+        if d["opp"]["mp_used"] > 0 or d["stale"] or not d.get("hm") or th._skip(d):
+            drop["moved / stale / no heat map / skipped"] += 1
             continue
         opp, rl, _cands_, ranked = tc._sim_lists(d)
         if tc._mp(opp) != tc._java_mp(d):
+            drop["MP not Java's"] += 1
             continue
         _as_in_the_sim(d, opp, rl)
         obs = opp.to_obs_dict()
         if not all(t[0] in {ps.sim_path_key(m, opp, obs) for m in ranked} for t in d["top"]):
+            drop["stored path not a sim candidate"] += 1
             continue
         g = tc._game(d["unit"], d["board"])
         anchor = th._map(d["hm"]).hot_spot((opp.x, opp.y))
         packed, keys = _keys(d, opp, rl, ranked, g, anchor, _enemy_ends(rl, opp, g.board))
         out.append((d, opp, rl, ranked, packed, keys))
-    return out
+    drop["kept"] = len(out)
+    return out, drop
 
 
-# ---------------------------------------------------------------------------
-# Java's Coords.direction, test-side only: explains the facing-term exceptions
-# ---------------------------------------------------------------------------
-
-_XC = math.tan(math.pi / 6.0)
-
-
-def _centre(x: int, y: int) -> tuple[float, float]:
-    """``IdealHex`` centre (IdealHex.java:63-70)."""
-    return x * _XC * 3 + _XC * 2, y * 2 + (1 if x & 1 else 0) + 1
-
-
-def _java_direction(a: tuple[int, int], b: tuple[int, int]) -> int:
-    """``Coords.direction`` = ``Math.round(radian / HEX_SIDE) % 6``
-    (Coords.java:388-390, 438-458)."""
-    sx, sy = _centre(*a)
-    dx, dy = _centre(*b)
-    if sy == dy:
-        r = math.pi / 2 if sx < dx else math.pi * 1.5
-    else:
-        r = math.atan((dx - sx) / (sy - dy))
-        if sy < dy:
-            r = math.fmod(r + math.pi, math.pi * 2)
-        if r < 0:
-            r += math.pi * 2
-    return int(math.floor(r / (math.pi / 3.0) + 0.5)) % 6
-
-
-def _java_facing_mod(m: dict, enemy: tuple[int, int], obs: dict) -> float:
-    """``FacingDiffCalculator.getFacingDiff`` on the enemy's hex (1v1: the
-    closest enemy and the enemies' median are its hex), bias from the front
-    armor of the side locations (``Entity.getArmor(loc)``), tolerance 1."""
-    left = right = 0
-    for loc in obs.get("armor", []):
-        if loc["location"] in ("LA", "LL", "LT"):
-            left += loc["armor"]
-        elif loc["location"] in ("RA", "RL", "RT"):
-            right += loc["armor"]
-    want = (_java_direction((m["dest_x"], m["dest_y"]), enemy)
-            + (1 if left > right else -1 if right > left else 0)) % 6
-    diff = min((m["facing"] - want) % 6, (want - m["facing"]) % 6)
-    return 50.0 * max(0, diff - 1)
+def _herding_cases():
+    return _herding_filtered()[0]
 
 
 class TestAgainstJava:
     def test_ranks_on_the_herding_fixture(self):
         """Every stored ranked path of an unmoved-enemy decision: the sim's
         expected damage (her fire estimate: arc test on the area, range to its
-        closest point, range 0 counting every weapon) is Java's bit for bit,
-        and its rank is Java's or off by the facing term only."""
+        closest point, range 0 counting every weapon) and rank are Java's bit
+        for bit (the facing term included: Java's ``Coords.direction`` and
+        front-armor bias)."""
         th = _herding()
         n, units = Counter(), Counter()
         for d, opp, rl, ranked, packed, keys in _herding_cases():
             kk = dict(zip(packed, keys))
             for v, rank, dmg in d["top"]:
                 assert kk[v][2] == dmg, (th._ident(d), v, kk[v], rank, dmg)
-                assert (rank - kk[v][0]) % 50 == 0, (th._ident(d), v, kk[v], rank, dmg)
-            exact = all(kk[v][0] == rank for v, rank, _ in d["top"])
-            n["exact" if exact else "facing"] += 1
+                assert kk[v][0] == rank, (th._ident(d), v, kk[v], rank, dmg)
+            n["exact"] += 1
             units[th._ident(d)[:2]] += 1
         assert n == HERDING_UNMOVED
         assert len(units) == 9          # six Woodland mirrors, three Desert Mountain 2 units
 
-    def test_facing_exceptions_are_the_direction_rule(self):
-        """The rank exceptions above are the facing term: with Java's
-        ``Coords.direction`` in place of the sim's (test-side), all but six
-        decisions on a 30-degree boundary are exact."""
-        n = Counter()
-        for d, opp, rl, ranked, packed, keys in _herding_cases():
-            obs = opp.to_obs_dict()
-            moves = dict(zip(packed, ranked))
-            kk = dict(zip(packed, keys))
-            ok = True
-            for v, rank, _ in d["top"]:
-                m = moves[v]
-                sim_facing = 50.0 * princess._facing_diff(m["dest_x"], m["dest_y"], m["facing"],
-                                                          rl.x, rl.y, obs)
-                ok &= kk[v][0] + sim_facing - _java_facing_mod(m, (rl.x, rl.y), obs) == rank
-            n["exact" if ok else "facing"] += 1
-        assert n == FACING_JAVA_DIRECTION
+    def test_herding_filter(self):
+        """What the decision filter of the tests above drops, by reason."""
+        assert _herding_filtered()[1] == HERDING_FILTER
 
     def test_choice(self):
         """Where every stored rank is Java's, Java's pick is first under the
@@ -246,19 +216,31 @@ class TestAgainstJava:
         away there the sim's estimate is Java's, with it not."""
         tc = _cands()
         _meta, decs = tc._fixture()
-        n = Counter()
+        n, drop = Counter(), Counter()
         for d in decs:
-            if d["rl_moved"] or d["rl_immobile"] or d["opp"]["mp_used"] > 0 or d["stale"]:
+            if d["rl_moved"] or d["rl_immobile"]:
+                drop["RL moved or immobile"] += 1
+                continue
+            if d["opp"]["mp_used"] > 0 or d["stale"]:
+                drop["her unit moved / stale list"] += 1
                 continue
             opp, rl, _cands_, ranked = tc._sim_lists(d)
             if tc._mp(opp) != tc._java_mp(d):
+                drop["MP not Java's"] += 1
                 continue
             _as_in_the_sim(d, opp, rl)
             g = tc._game(d["unit"], d["board"])
             obs = opp.to_obs_dict()
             packed = {ps.sim_path_key(m, opp, obs) for m in ranked}
             top = [t for t in d["top"] if t[0] in packed]
+            if len(top) < len(d["top"]):
+                # MoveToContact's long-range paths (not ported): every such
+                # decision is one
+                assert d["java"]["behavior"] == "MoveToContact", tc._ident(d)
+                drop["stored MoveToContact paths not sim candidates"] += len(d["top"]) - len(top)
+            drop["stored paths compared"] += len(top)
             if not top:
+                drop["no stored path a sim candidate"] += 1
                 continue
 
             def exact() -> bool:
@@ -275,6 +257,7 @@ class TestAgainstJava:
             assert exact(), tc._ident(d)
             n[board] += 1
         assert n == EXPECTED_DAMAGE
+        assert drop == FOUR_BOARD_FILTER, drop
 
 
 class TestRules:
@@ -339,6 +322,74 @@ class TestRules:
         assert princess._sum_weapon_damage(p.to_obs_dict(), 1) == base
         p.ams_destroyed = True
         assert princess._sum_weapon_damage(p.to_obs_dict(), 1) == base
+
+    def test_ams_ammo_is_usable_shots(self):
+        """The AMS counts only with usable AMS ammunition (Java
+        ``getTotalAmmoOfType``: 0 for a destroyed bin or one in a destroyed
+        location), through the sim's own damage paths: a critical hit on the
+        bin, and the bin's location (the Preta's left torso) destroyed by
+        damage."""
+        import random
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit
+        pre = UNIT_TEMPLATES["Preta C-PRT-O Invictus"]
+        bin_i = next(i for i, ab in enumerate(pre.ammo) if ab.weapon_name == "AMS")
+        assert pre.ammo[bin_i].location == Location.LT
+        p = Unit(template=pre, entity_id=2, owner=0)
+        base = princess._sum_weapon_damage(p.to_obs_dict(), 2)
+        assert p.has_ams_ammo() and princess._sum_weapon_damage(p.to_obs_dict(), 1) == base + 2
+        firing._apply_critical_choice(p, Location.LT, "ammo", bin_i, random.Random(0))
+        assert p.ammo_slot_hit[bin_i] and not p.has_ams_ammo()
+        assert p.to_obs_dict()["ams_ammo"] is False
+        q = Unit(template=pre, entity_id=3, owner=0)
+        firing.apply_damage(q, Location.LT, 200, rng=random.Random(0))
+        assert q.loc_destroyed[Location.LT] and not q.has_ams_ammo()
+        assert princess._sum_weapon_damage(q.to_obs_dict(), 1) == princess._sum_weapon_damage(
+            q.to_obs_dict(), 2)
+        r = Unit(template=pre, entity_id=4, owner=0)      # the rule alone: full bin, flags set
+        r.loc_destroyed[Location.LT] = True
+        assert not r.has_ams_ammo()
+        r.loc_destroyed[Location.LT] = False
+        r.ammo_slot_hit[bin_i] = True
+        assert not r.has_ams_ammo()
+
+    def test_java_atan_is_fdlibm(self):
+        """``firing.java_atan`` returns Java's ``Math.atan`` bit for bit
+        (values printed by OpenJDK 17: ``Double.doubleToRawLongBits``); the
+        first is the hex-direction quotient two columns, three rows apart,
+        where the platform's atan is one ulp higher."""
+        import struct
+        from megamek_gym.sim.firing import java_atan
+        f = lambda b: struct.unpack("<d", struct.pack("<q", b))[0]      # noqa: E731
+        g = lambda v: struct.unpack("<q", struct.pack("<d", v))[0]      # noqa: E731
+        for x, want in [(4603375528459645723, 4602891378046628708),
+                        (4619997827386238592, 4609146699604088506),
+                        (-4737960267857702192, -4737960267857702192),
+                        (4645864324959675512, 4609741986472389935)]:
+            assert g(java_atan(f(x))) == want
+
+    def test_facing_direction_is_javas(self):
+        """The facing term reads Java's ``Coords.direction`` (Math.round half
+        up on fdlibm's atan): due west is 5 (the board's rounded bearing: 4),
+        two columns right and three rows up is 0 (OpenJDK 17 on megamek
+        ``ce1c938d5f``; the platform's atan: 1)."""
+        from megamek_gym.sim.firing import java_hex_direction
+        assert java_hex_direction(8, 10, 6, 10) == 5
+        assert princess._hex_direction(8, 10, 6, 10) == 4
+        for a in [(5, 6, 7, 3), (6, 7, 8, 4), (6, 5, 8, 2), (8, 11, 10, 8), (5, 12, 7, 9)]:
+            assert java_hex_direction(*a) == 0
+        assert princess._facing_diff(8, 10, 5, 6, 10) == 0
+        assert princess._facing_diff(8, 10, 3, 6, 10) == 1
+
+    def test_armor_bias_front_only_destroyed_minus_three(self):
+        """``getBiasTowardsFacing`` sums ``getArmor(loc)``: the front armor,
+        -3 (``ARMOR_DESTROYED``) for a destroyed or blown-off location."""
+        def obs(*locs):
+            return {"armor": [{"location": n, "armor": a, "rear_armor": r, "internal": i}
+                              for n, a, r, i in locs]}
+        assert princess._armor_bias(obs(("LT", 5, 0, 5), ("RT", 4, 9, 5))) == 1
+        assert princess._armor_bias(obs(("LA", 0, 0, 0), ("RA", 0, 0, 3))) == -1
+        assert princess._armor_bias(obs(("LA", 2, 0, 3), ("RA", 2, 0, 1))) == 0
 
 
 class TestGameWiring:
