@@ -987,6 +987,49 @@ class TestRules:
         b._bldg_cf[far[0]][far[1]] = 25
         assert pp.will_building_collapse(jump, opp, b, {})                      # 30 > 25
 
+    def test_decoration_search_is_the_java_order_search(self):
+        """``_decoration_search`` from the empty path is ``movement
+        ._facing_bfs_deque(java_search=True)``, her unit-path search (the
+        compiled pathfinder's subject): the same nodes in the same order,
+        each with the same last path (hexes, MP, run-prohibited flag) — at
+        walk, run and sprint MP, on every board, for every unit, from random
+        hexes and facings with the enemy on a random hex. (The module keeps
+        its own copy because a decoration starts from a path and carries its
+        steps.)"""
+        import random
+        from megamek_gym.sim.movement import _facing_bfs_deque, _java_node_order
+        rng = random.Random(5)
+        n = 0
+        for board in (WOODLAND, DESERT, BATTLEFORCE, DOWNTOWN):
+            b = _board(board)
+            for unit in ("Trebuchet TBT-5S", "Locust LCT-1V", "Jenner JR7-D", "UrbanMech UM-R60",
+                         "Preta C-PRT-O Invictus", "Hunchback HBK-4G"):
+                g = Game(rl_unit_name=unit, opponent_unit_names=unit, board=b)
+                g.reset(seed=0)
+                u = g.opp_unit
+                for _ in range(4):
+                    u.x, u.y, u.facing = rng.randrange(b.width), rng.randrange(b.height), rng.randrange(6)
+                    enemy = (rng.randrange(b.width), rng.randrange(b.height))
+                    if enemy == (u.x, u.y):
+                        continue
+                    for mp in lr.desired_mps(u):
+                        acc: dict = {}
+                        _facing_bfs_deque(b, u.x, u.y, u.facing, min(u.walk_mp, mp), mp,
+                                          u.base_piloting_target(), backward=False,
+                                          blocked_hex=enemy, java_search=True, accepted_out=acc)
+                        want = []
+                        for k in _java_node_order(acc):
+                            x, y, f, used, hexes, _psr, path, _bmask, blocked = acc[k][-1]
+                            want.append((x, y, f, used, hexes, tuple(path), bool(blocked)))
+                        got = []
+                        for steps, step_mp, wets in lr._decoration_search(u, b, enemy, "", (), mp):
+                            x, y, f, path = lr._replay(u, steps)
+                            got.append((x, y, f, step_mp[-1] if step_mp else 0, len(path), path,
+                                        bool(wets[-1]) if wets else False))
+                        assert got == want, (board, unit, (u.x, u.y, u.facing), enemy, mp)
+                        n += 1
+        assert n == 285
+
     def test_similar_unit_paths_rule(self):
         b = _board(WOODLAND)
         pruned = {"dest_x": 8, "dest_y": 10, "mp_used": 6}
