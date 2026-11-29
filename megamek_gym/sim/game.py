@@ -11,17 +11,18 @@ from megamek_gym.sim.firing import d6
 from megamek_gym.sim.game_combat import CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
-from megamek_gym.sim.los import LosTable
+from megamek_gym.sim.los import LazyLosTable, LosTable
 from megamek_gym.sim.princess_heatmap import FriendlyHeatMap
 from megamek_gym.sim.princess_morale import check_morale
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
 # Pristine LOS tables keyed by id(pristine Board).  A LosTable is a pure
-# function of terrain and only reads its board while being built, so every
-# Game on the same pristine board (parallel envs, tests, search workers in
-# one process) can share the generation-0 table instead of paying the
-# ~2-5 s build each.  The Board is kept in the entry to guard id() reuse.
+# function of terrain, built on the pristine board itself (which no Game
+# mutates: Game.board is always a snapshot), so every Game on the same
+# pristine board (parallel envs, tests, search workers in one process) can
+# share the generation-0 table instead of paying the ~2-5 s build each.  The
+# Board is kept in the entry to guard id() reuse.
 _PRISTINE_LOS_CACHE: dict[int, tuple[Board, LosTable]] = {}
 
 
@@ -155,17 +156,26 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
 
     @property
     def los_table(self) -> LosTable:
-        if (self._los_table is None
-                or self._los_table._terrain_generation
-                != self.board._terrain_generation):
-            self._los_table = LosTable(self.board)
-            # Cache the first LOS table as the pristine one (and share it
-            # with other Games on the same pristine board)
-            if self._pristine_los_table is None:
-                self._pristine_los_table = self._los_table
-                _PRISTINE_LOS_CACHE[id(self._pristine_board)] = (
-                    self._pristine_board, self._los_table)
-        return self._los_table
+        """The LOS table of the current terrain: the pristine table (eager,
+        shared) while the board is untouched, else a ``LazyLosTable`` made at
+        the first read after each terrain change (a collapse bumps the
+        board's ``_terrain_generation``). A lazy table computes on its own
+        snapshot of the terrain it was made for, so a clone sharing it
+        (``clone``) reads that terrain whatever the live board does next."""
+        table = self._los_table
+        gen = self.board._terrain_generation
+        if table is not None and table._terrain_generation == gen:
+            return table
+        if self._pristine_los_table is None:
+            self._pristine_los_table = LosTable(self._pristine_board)
+            _PRISTINE_LOS_CACHE[id(self._pristine_board)] = (
+                self._pristine_board, self._pristine_los_table)
+        if gen == self._pristine_los_table._terrain_generation:
+            table = self._pristine_los_table
+        else:
+            table = LazyLosTable(self.board)
+        self._los_table = table
+        return table
 
     @property
     def board_hexes(self) -> list[dict]:
@@ -263,8 +273,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         clone carries their move records for its round log.
 
         A building collapse inside a clone bumps the clone's terrain
-        generation and triggers a per-clone LOS rebuild (~2-4 s); the live
-        game's shared table is unaffected.
+        generation and gives the clone its own lazy LOS table
+        (``LazyLosTable``, pairs computed on first read); the live game's
+        table is unaffected, and a lazy table the clone shares keeps the
+        terrain it was made for when the live board changes again.
         """
         c = copy.copy(self)
         c.board = self.board.snapshot()

@@ -312,6 +312,7 @@ tests/
 ├── test_val_get_up.py        # @validation: "getting up" piloting roll: Java's dice replayed through the sim's move execution, every fall and the final state exact
 ├── test_val_crit_state.py    # @validation: critical-slot state of a damaged unit step by step against Java (hittable slots, engine hits, sinks, jump MP), CASE unit does not eject (crit and cook-off), location loss
 ├── test_val_los.py           # @validation: line of sight
+├── test_lazy_los.py          # LOS table after a collapse (no JVM): LazyLosTable = an eager LosTable on the same terrain on every pair and field (one / two collapses, clones before / after), effects cache per generation, pristine shared table untouched
 ├── test_val_legal_moves.py   # @validation: legal move enumeration
 ├── test_val_features.py      # @validation: observation/move feature vectors
 ├── test_val_combat.py        # @validation: distance, to-hit, firing
