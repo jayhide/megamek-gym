@@ -15,6 +15,8 @@ with its cause.  The whole lists of a stratified sample are compared by
 * ``TestProneWaterRoll`` — mechanism 6: the success probability of a prone
   start's path has no water-entry roll (Java's number); the roll is made
   when the move is executed, as on Java's server.
+* ``TestStructureMass`` — mechanism 3: Java's collapse filter counts the mass
+  of the units on the roof / bridge deck, the mover's own at its start hex.
 """
 from __future__ import annotations
 
@@ -594,3 +596,150 @@ class TestProneWaterRoll:
                     assert (me.x, me.y) == tuple(moves[cands[0]]["path"][-1])
                 else:
                     assert not me.prone and not game.rng.dice and game.rng.extra == 0
+
+
+# ---------------------------------------------------------------------------
+# Mechanism 3: the collapse filter counts the mass on the roof / deck
+# ---------------------------------------------------------------------------
+
+def _ground_diff(states, enumerate_fn=_sim_moves):
+    """Per state ``(sim-only, Java-only)`` ground (hex, facing) counts."""
+    out = {}
+    for st in states:
+        sim = {(m["dest_x"], m["dest_y"], m["facing"]) for m in enumerate_fn(st) if not m.get("is_jump")}
+        java = {tuple(g) for g in st["ground"]}
+        out[_sid(st)] = (len(sim - java), len(java - sim))
+    return out
+
+
+def _old_collapse_rule(st):
+    """The RL list with the collapse filter of before 2026-11-29: buildings
+    only, the mover's weight + 10, no step in the start hex."""
+    real = movement._rl_will_building_collapse
+
+    def old(move, unit, board, others):
+        return movement._will_building_collapse(move, board, unit.template.tonnage + 10,
+                                                start_x=unit.x, start_y=unit.y)
+    movement._rl_will_building_collapse = old
+    try:
+        return _sim_moves(st)
+    finally:
+        movement._rl_will_building_collapse = real
+
+
+#: What is left on the 433 deck / roof decisions, ground moves (hex, facing):
+#: (states exact, sim-only, Java-only). Causes (docs/sim-status.md "Building
+#: movement + collapse"): which path a move carries -- Java filters the one path
+#: it keeps per end state, so a first step that is a turn in the start hex
+#: drops the end state on one side and not the other, both ways; and, on the
+#: deck, the steps of a unit facing off the bridge's exits into the water
+#: ahead, which Java's search does not return within walk MP (unverified).
+STRUCTURE_LEFT = {"on-deck": (30, 630, 33), "on-roof": (288, 329, 380)}       # of 78 / 355 states
+STRUCTURE_OLD_SIM_ONLY = {"on-deck": 27787, "on-roof": 16526}
+
+
+class TestStructureMass:
+    def test_fixture(self):
+        states = _fixture()["structure"]
+        assert len(states) == 433
+        assert sum(st["where"] == "on-deck" for st in states) == 78
+        prone_deck = [st for st in states if st["where"] == "on-deck"
+                      and next(u for u in st["units"] if u["id"] == st["active"])["prone"]]
+        # Java: a unit lying on BattleForce 2's deck (CF 40) has the stay only
+        assert len(prone_deck) == 26 and all(len(st["ground"]) == 1 for st in prone_deck)
+
+    @pytest.mark.parametrize("where", ["on-deck", "on-roof"])
+    def test_ground_moves_against_java(self, where):
+        """Both directions on every deck / roof decision; what is left is
+        pinned in total and has a named cause."""
+        states = [st for st in _fixture()["structure"] if st["where"] == where]
+        diff = _ground_diff(states)
+        got = (sum(d == (0, 0) for d in diff.values()), sum(d[0] for d in diff.values()),
+               sum(d[1] for d in diff.values()))
+        assert got == STRUCTURE_LEFT[where]
+
+    def test_prone_on_the_deck_has_the_stay(self):
+        states = [st for st in _fixture()["structure"] if st["where"] == "on-deck"
+                  and next(u for u in st["units"] if u["id"] == st["active"])["prone"]]
+        for st in states:
+            moves = _sim_moves(st)
+            assert len(moves) == 1 and moves[0]["mp_used"] == 0, _sid(st)
+        # the rule before: every one of them had hundreds of moves
+        assert all(len(_old_collapse_rule(st)) > 100 for st in states[:5])
+
+    @pytest.mark.parametrize("where", ["on-deck", "on-roof"])
+    def test_without_the_mass_is_reported(self, where):
+        """Control, sim-only: the filter of before 2026-11-29."""
+        states = [st for st in _fixture()["structure"] if st["where"] == where]
+        diff = _ground_diff(states, _old_collapse_rule)
+        assert sum(d[0] for d in diff.values()) == STRUCTURE_OLD_SIM_ONLY[where]
+        assert sum(d[1] for d in diff.values()) == 0
+
+    def test_start_hex_checked_for_every_move_is_reported(self):
+        """Control, Java-only: the start hex checked for every move, also one
+        that leaves it without a step in it (straight ahead / straight back)
+        -- the moves Java keeps for a unit on a weak roof or deck go missing."""
+        real = movement._rl_will_building_collapse
+
+        def always(st):
+            def fn(move, unit, board, others):
+                turn = {"dest_x": unit.x, "dest_y": unit.y, "facing": (unit.facing + 1) % 6,
+                        "mp_used": 1, "hexes_moved": 0, "path": ()}
+                return real(move, unit, board, others) or (
+                    move["mp_used"] > 0 and not move.get("is_jump") and real(turn, unit, board, others))
+            movement._rl_will_building_collapse = fn
+            try:
+                return _sim_moves(st)
+            finally:
+                movement._rl_will_building_collapse = real
+        states = [st for st in _fixture()["structure"] if len(st["ground"]) > 1][:80]
+        assert len(states) == 80
+        base = _ground_diff(states)
+        seeded = _ground_diff(states, always)
+        assert sum(d[1] for d in seeded.values()) > 10 * sum(d[1] for d in base.values()) > 0
+        assert sum(d[0] for d in seeded.values()) <= sum(d[0] for d in base.values())
+
+    def test_the_rule_step_by_step(self):
+        """RLBotClient.willBuildingCollapse on a Locust (20 t) on the
+        BattleForce 2 deck (2, 6), CF 40, exits 1 and 4: 20 + 10 + 20 > 40 for
+        any step in the start hex; 20 + 10 for a hex it enters."""
+        board = C.board_for("Map Set 6/16x17 BattleForce 2")
+        unit = Unit(UNIT_TEMPLATES["Locust LCT-1V"], 0, 0)
+        unit.x, unit.y, unit.facing = 2, 6, 1
+        ahead = board.neighbor_table[2][6][1]
+        check = movement._rl_will_building_collapse
+        stay = {"dest_x": 2, "dest_y": 6, "facing": 1, "mp_used": 0, "hexes_moved": 0, "path": ()}
+        straight = {"dest_x": ahead[0], "dest_y": ahead[1], "facing": 1, "mp_used": 1,
+                    "hexes_moved": 1, "path": (ahead,)}
+        turn = dict(stay, facing=2, mp_used=1)
+        back = board.neighbor_table[2][6][4]
+        backward = {"dest_x": back[0], "dest_y": back[1], "facing": 1, "mp_used": 1,
+                    "hexes_moved": 1, "path": (back,), "backward_mask": 1}
+        turned = dict(backward, backward_mask=0, facing=4, mp_used=4)     # three turns, then forward
+        there_and_back = {"dest_x": 2, "dest_y": 6, "facing": 4, "mp_used": 5, "hexes_moved": 2,
+                          "path": (ahead, (2, 6))}
+        assert not check(stay, unit, board, {})
+        assert not check(straight, unit, board, {})
+        assert not check(backward, unit, board, {})
+        assert check(turn, unit, board, {})                # a turn where it stands
+        assert check(turned, unit, board, {})              # ... before leaving
+        assert check(there_and_back, unit, board, {})      # the mover's mass again on return
+        unit.prone = True
+        assert check(dict(straight, mp_used=3), unit, board, {})     # GET_UP is a step in the hex
+        assert not check(stay, unit, board, {})
+        # entering the deck from the road: its own weight + 10 only; with a
+        # unit on the deck that unit's weight too (BotClient.getMassOfAllInBuilding)
+        unit.prone = False
+        unit.x, unit.y, unit.facing = back[0], back[1], 1
+        onto = {"dest_x": 2, "dest_y": 6, "facing": 1, "mp_used": 1, "hexes_moved": 1, "path": ((2, 6),)}
+        assert not check(onto, unit, board, {})
+        assert check(onto, unit, board, {(2, 6): 20})
+        jump = dict(onto, is_jump=True)
+        assert not check(jump, unit, board, {})
+        assert check(jump, unit, board, {(2, 6): 20})
+        # an UrbanMech (30 t) may enter (40 = CF) and not turn on it (70)
+        urbie = Unit(UNIT_TEMPLATES["UrbanMech UM-R60"], 0, 0)
+        urbie.x, urbie.y, urbie.facing = back[0], back[1], 1
+        assert not check(onto, urbie, board, {})
+        urbie.x, urbie.y = 2, 6
+        assert check(turn, urbie, board, {})

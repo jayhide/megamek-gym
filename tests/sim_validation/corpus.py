@@ -812,7 +812,9 @@ def move_classes(rec: dict, board: Board) -> Counter:
     so_end, jo_end = set(res["sim_only_end"]), set(res["java_only_end"])
     for v, lab, path in res["sim_only"]:
         level = "mask" if v[:3] in so_xyf else ("mode" if v[:4] in so_end else "variant")
-        if special:
+        if special == "on-roof" and v[3]:
+            cls = "state on-roof, jump"        # jumps off a roof: their own mechanism
+        elif special:
             cls = f"state {special}"
         elif level == "variant":
             cls = "other (MP, hexes) at a shared end state"
@@ -824,7 +826,9 @@ def move_classes(rec: dict, board: Board) -> Counter:
         out[("sim-only", level, cls)] += 1
     for v, path in res["java_only"]:
         level = "mask" if v[:3] in jo_xyf else ("mode" if v[:4] in jo_end else "variant")
-        if special:
+        if special == "on-roof" and v[3]:
+            cls = "state on-roof, jump"
+        elif special:
             cls = f"state {special}"
         elif posture == "prone" and v[3]:
             cls = "prone unit jumps (GET_UP + jump)"
@@ -1063,9 +1067,13 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("M-shutdown", "shut-down unit", (("move |", "state shutdown"),)),
     ("M-gyro2", "gyro destroyed, prone: the sim offers a turn lying down",
      (("move |", "state gyro2"),)),
-    ("M-deck", "unit on a bridge deck (own mass in Java's collapse filter)",
+    ("M-deck", "unit on a bridge deck: steps off the deck into water, the path a move carries "
+               "(own mass in Java's collapse filter: ported 2026-11-29)",
      (("move |", "state on-deck"),)),
-    ("M-roof", "unit on a roof (own mass in Java's collapse filter; jumps off the roof)",
+    ("M-roof-jump", "jumps off a roof that Java rules out or does not enumerate",
+     (("move |", "state on-roof, jump"),)),
+    ("M-roof", "unit on a roof: the path a move carries decides Java's collapse filter "
+               "(own mass: ported 2026-11-29)",
      (("move |", "state on-roof"),)),
     ("M-inside", "unit inside a building or basement (the sim has no such state)",
      (("move |", "state in-b"), ("fire |", " in-b"), ("fire |", "level unknown"))),

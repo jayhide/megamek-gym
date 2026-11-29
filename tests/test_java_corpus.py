@@ -102,14 +102,25 @@ PINNED: dict[str, tuple[str, int]] = {
     # the same (tests/test_legal_list_fixes.py::TestGyroProne). No allowance left.
     # willBuildingCollapse (RLBotClient.java:1705-1737) adds the mass of every unit in
     # the hex, the mover included (BotClient.java:753-770); a bridge is a building
-    # (Board.java:429-435)
-    "M-deck": ("verified", 5204),
-    "M-roof": ("partly verified (collapse filter as M-deck; jumps off a roof unverified)", 1567),
+    # (Board.java:429-435) -- ported 2026-11-29 (movement._rl_will_building_collapse;
+    # tests/test_legal_list_fixes.py::TestStructureMass). M-deck 5204 and M-roof 1567 before.
+    # Left on the deck: steps off it into the water ahead of a unit facing off the bridge's
+    # exits, which Java's search does not return within walk MP (unverified), and the path
+    # a move carries (Java filters the one path it keeps per end state: a turn first in the
+    # start hex drops the end state on one side and not the other, both ways).
+    "M-deck": ("partly verified (mass ported; steps off the deck unverified; path identity known)", 91),
+    # Left on a roof: the path a move carries, as on the deck
+    "M-roof": ("known (path identity under the ported collapse filter)", 153),
+    # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
+    # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
+    "M-roof-jump": ("unverified", 84),
     # 3589 before the prone unit's jump (2026-11-29): a prone unit inside a building is
     # on the roof to the sim, which now lists its jumps from there (+104 on the slice)
-    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 3693),
+    # ... and 3693 before the collapse filter's mass term, which applies to a unit inside too
+    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 2405),
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
-    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 3051),
+    # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
+    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1244),
     # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
     # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
     # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
@@ -119,7 +130,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # jump MP than Java's (the unit comparator's mp_jump difference: F-breach / U-other)
     "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 576),
     "M-bridge-entry": ("unverified (established on Java's verdicts and step records; Java line not located)", 93),
-    "M-building": ("unverified", 482),
+    "M-building": ("unverified", 470),          # 482 before the collapse filter's mass term
     "M-enemy-hex": ("unverified", 18),
     # LongestPathFinder.java:160-232 relaxes on MP and hexes only; run prohibition is
     # inherited along the path (MoveStep.java:677-706, 900) and makes it illegal past walk MP
@@ -135,7 +146,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
     # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
     "M-prob": ("known (path identity, sim-status 'Skidding')", 2493),
-    "M-path": ("known (path identity)", 10295),
+    "M-path": ("known (path identity)", 10205),   # 10295 before the collapse filter's mass term
     # --- fire -----------------------------------------------------------------
     "F-breach": ("unverified attribution (Java's rule: TWGameManager.java:23302-23440; no breach flag in the record)", 160),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),

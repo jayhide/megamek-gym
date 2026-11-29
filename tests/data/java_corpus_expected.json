@@ -11953,14 +11953,13 @@
 "move:probe/Jenner_2.json.gz:97": {
 "n": [
 415,
-1054,
+429,
 415,
 415,
-502
+415
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 88,
-"move | sim-only | mode | state on-deck": 551
+"move | sim-only | mode | state on-deck": 14
 }
 },
 "move:probe/Jenner_Downtown.json.gz:134": {
@@ -12002,22 +12001,18 @@
 414
 ],
 "residual": {
-"move | sim-only | mask | state on-roof": 42,
+"move | sim-only | mask | state on-roof, jump": 42,
 "move | value | path | another path, same success probability": 20
 }
 },
 "move:probe/Jenner_Downtown.json.gz:80": {
 "n": [
 175,
-237,
 175,
 175,
-180
-],
-"residual": {
-"move | sim-only | mask | state on-roof": 5,
-"move | sim-only | mode | state on-roof": 57
-}
+175,
+175
+]
 },
 "move:probe/Locust_2.json.gz:177": {
 "n": [
@@ -12129,13 +12124,13 @@
 "move:probe/Trebuchet_2.json.gz:97": {
 "n": [
 1,
-275,
+7,
 1,
 1,
-200
+7
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 274
+"move | sim-only | mask | state on-deck": 6
 }
 },
 "move:probe/Trebuchet_Downtown.json.gz:115": {
@@ -12184,14 +12179,11 @@
 "move:probe/Trebuchet_Downtown.json.gz:49": {
 "n": [
 1,
-6,
 1,
 1,
-6
-],
-"residual": {
-"move | sim-only | mask | state on-roof": 5
-}
+1,
+1
+]
 },
 "move:skid/bf2_jenner_3.json.gz:1": {
 "n": [
@@ -12253,15 +12245,11 @@
 "move:skid/bf2_locust_1.json.gz:19": {
 "n": [
 1,
-761,
 1,
 1,
-463
-],
-"residual": {
-"move | sim-only | mask | state on-deck": 758,
-"move | sim-only | variant | state on-deck": 2
-}
+1,
+1
+]
 },
 "move:skid/bf2_treb_0.json.gz:21": {
 "n": [
@@ -12307,15 +12295,13 @@
 "move:skid/dt_jenner_1.json.gz:16": {
 "n": [
 79,
-251,
+109,
 79,
 79,
-140
+109
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 72,
-"move | sim-only | mode | state in-building": 99,
-"move | sim-only | variant | state in-building": 1
+"move | sim-only | mask | state in-building": 30
 }
 },
 "move:skid/dt_locust_1.json.gz:13": {
@@ -12391,16 +12377,17 @@
 "move:skid/dt_locust_3.json.gz:5": {
 "n": [
 205,
-313,
-205,
+203,
+196,
 150,
-202
+147
 ],
 "residual": {
-"move | sim-only | mask | state on-roof": 85,
-"move | sim-only | variant | state on-roof": 23,
-"move | value | path | another path, same success probability": 7,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 16,
+"move | java-only | mask | state on-roof": 9,
+"move | sim-only | mask | state on-roof": 6,
+"move | sim-only | variant | state on-roof": 1,
+"move | value | path | another path, same success probability": 4,
+"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 10,
 "move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
 }
 },
@@ -12425,15 +12412,11 @@
 "move:skid/dt_preta_1.json.gz:12": {
 "n": [
 1,
-7,
 1,
 1,
-6
-],
-"residual": {
-"move | sim-only | mask | state in-basement": 5,
-"move | sim-only | variant | state in-basement": 1
-}
+1,
+1
+]
 },
 "move:skid/dt_preta_2.json.gz:20": {
 "n": [
@@ -13860,15 +13843,11 @@
 "move:topup/bf2_locust_jenner_s4_2.json.gz:37": {
 "n": [
 1,
-7,
 1,
 1,
-6
-],
-"residual": {
-"move | sim-only | mask | state on-deck": 5,
-"move | sim-only | variant | state on-deck": 1
-}
+1,
+1
+]
 },
 "move:topup/bf2_locust_jenner_s4_3.json.gz:10": {
 "n": [
@@ -14152,15 +14131,11 @@
 "move:topup/bf2_locust_locust_s0_5.json.gz:35": {
 "n": [
 1,
-731,
 1,
 1,
-439
-],
-"residual": {
-"move | sim-only | mask | state on-deck": 728,
-"move | sim-only | variant | state on-deck": 2
-}
+1,
+1
+]
 },
 "move:topup/bf2_locust_locust_s1_0.json.gz:10": {
 "n": [
@@ -14253,27 +14228,25 @@
 "move:topup/bf2_locust_locust_s1_3.json.gz:18": {
 "n": [
 1,
-825,
+19,
 1,
 1,
-497
+19
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 822,
-"move | sim-only | variant | state on-deck": 2
+"move | sim-only | mask | state on-deck": 18
 }
 },
 "move:topup/bf2_locust_locust_s1_3.json.gz:27": {
 "n": [
 1,
-814,
+19,
 1,
 1,
-487
+19
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 811,
-"move | sim-only | variant | state on-deck": 2
+"move | sim-only | mask | state on-deck": 18
 }
 },
 "move:topup/bf2_locust_locust_s1_3.json.gz:6": {
@@ -15276,18 +15249,19 @@
 "move:topup/bf2_urbie_locust_s7_0.json.gz:16": {
 "n": [
 241,
-793,
-241,
+239,
+235,
 205,
-498
+202
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 441,
-"move | sim-only | variant | state on-deck": 111,
-"move | value | path | another path, same success probability": 45,
-"move | value | path | same hexes, other backward steps": 3,
+"move | java-only | mask | state on-deck": 5,
+"move | java-only | variant | state on-deck": 1,
+"move | sim-only | mask | state on-deck": 2,
+"move | sim-only | variant | state on-deck": 2,
+"move | value | path | another path, same success probability": 38,
 "move | value | prob | another path, success probability sim higher (standing start, state on-deck)": 2,
-"move | value | prob | another path, success probability sim lower (standing start, state on-deck)": 5
+"move | value | prob | another path, success probability sim lower (standing start, state on-deck)": 2
 }
 },
 "move:topup/bf2_urbie_locust_s7_0.json.gz:22": {
@@ -15436,19 +15410,19 @@
 "move:topup/bf2_urbie_locust_s7_5.json.gz:2": {
 "n": [
 311,
-880,
-310,
+316,
+307,
 276,
-532
+279
 ],
 "residual": {
+"move | java-only | mask | state on-deck": 3,
 "move | java-only | variant | state on-deck": 1,
-"move | sim-only | mask | state on-deck": 363,
-"move | sim-only | variant | state on-deck": 207,
-"move | value | path | another path, same success probability": 59,
-"move | value | path | same hexes, other backward steps": 2,
-"move | value | prob | another path, success probability sim higher (standing start, state on-deck)": 7,
-"move | value | prob | another path, success probability sim lower (standing start, state on-deck)": 4
+"move | sim-only | mask | state on-deck": 6,
+"move | sim-only | variant | state on-deck": 3,
+"move | value | path | another path, same success probability": 45,
+"move | value | prob | another path, success probability sim higher (standing start, state on-deck)": 6,
+"move | value | prob | another path, success probability sim lower (standing start, state on-deck)": 2
 }
 },
 "move:topup/bf2_urbie_locust_s7_5.json.gz:4": {
@@ -15574,15 +15548,11 @@
 "move:topup/bf2_urbie_urbie_s1_0.json.gz:24": {
 "n": [
 107,
-118,
+107,
 107,
 103,
-108
-],
-"residual": {
-"move | sim-only | mask | state on-deck": 5,
-"move | sim-only | mode | state on-deck": 6
-}
+103
+]
 },
 "move:topup/bf2_urbie_urbie_s1_1.json.gz:12": {
 "n": [
@@ -17345,28 +17315,20 @@
 "move:topup/downtown_hbk_treb_s6_2.json.gz:29": {
 "n": [
 1,
-37,
 1,
 1,
-24
-],
-"residual": {
-"move | sim-only | mask | state in-building": 34,
-"move | sim-only | variant | state in-building": 2
-}
+1,
+1
+]
 },
 "move:topup/downtown_hbk_treb_s6_2.json.gz:7": {
 "n": [
 1,
-7,
 1,
 1,
-6
-],
-"residual": {
-"move | sim-only | mask | state in-building": 5,
-"move | sim-only | variant | state in-building": 1
-}
+1,
+1
+]
 },
 "move:topup/downtown_hbk_treb_s6_3.json.gz:21": {
 "n": [
@@ -17813,7 +17775,7 @@
 300
 ],
 "residual": {
-"move | sim-only | mask | state on-roof": 12,
+"move | sim-only | mask | state on-roof, jump": 12,
 "move | value | path | another path, same success probability": 16
 }
 },
@@ -17921,14 +17883,13 @@
 "move:topup/downtown_jenner_jenner_s0_5.json.gz:37": {
 "n": [
 1,
-121,
+115,
 1,
 1,
-120
+115
 ],
 "residual": {
-"move | sim-only | mask | state in-basement": 119,
-"move | sim-only | variant | state in-basement": 1
+"move | sim-only | mask | state in-basement": 114
 }
 },
 "move:topup/downtown_jenner_jenner_s1_0.json.gz:5": {
@@ -17949,27 +17910,25 @@
 "move:topup/downtown_jenner_jenner_s1_0.json.gz:7": {
 "n": [
 79,
-139,
+133,
 79,
 79,
-138
+133
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 59,
-"move | sim-only | variant | state in-building": 1
+"move | sim-only | mask | state in-building": 54
 }
 },
 "move:topup/downtown_jenner_jenner_s1_0.json.gz:9": {
 "n": [
 79,
-139,
+133,
 79,
 79,
-138
+133
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 59,
-"move | sim-only | variant | state in-building": 1
+"move | sim-only | mask | state in-building": 54
 }
 },
 "move:topup/downtown_jenner_jenner_s1_2.json.gz:13": {
@@ -18109,7 +18068,7 @@
 318
 ],
 "residual": {
-"move | sim-only | mask | state on-roof": 12,
+"move | sim-only | mask | state on-roof, jump": 12,
 "move | value | path | another path, same success probability": 11
 }
 },
@@ -18441,15 +18400,13 @@
 "move:topup/downtown_locust_jenner_s4_5.json.gz:5": {
 "n": [
 79,
-186,
+109,
 79,
 79,
-119
+109
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 42,
-"move | sim-only | mode | state in-building": 64,
-"move | sim-only | variant | state in-building": 1
+"move | sim-only | mask | state in-building": 30
 }
 },
 "move:topup/downtown_locust_locust_s0_2.json.gz:20": {
@@ -18510,15 +18467,11 @@
 "move:topup/downtown_locust_locust_s1_1.json.gz:17": {
 "n": [
 1,
-91,
 1,
 1,
-30
-],
-"residual": {
-"move | sim-only | mask | state in-basement": 87,
-"move | sim-only | variant | state in-basement": 3
-}
+1,
+1
+]
 },
 "move:topup/downtown_locust_locust_s1_4.json.gz:14": {
 "n": [
@@ -18537,59 +18490,53 @@
 "move:topup/downtown_locust_locust_s1_4.json.gz:20": {
 "n": [
 1,
-317,
 1,
 1,
-244
-],
-"residual": {
-"move | sim-only | mask | state in-building": 315,
-"move | sim-only | variant | state in-building": 1
-}
+1,
+1
+]
 },
 "move:topup/downtown_locust_locust_s1_4.json.gz:35": {
 "n": [
 1,
-331,
 1,
 1,
-212
-],
-"residual": {
-"move | sim-only | mask | state on-roof": 328,
-"move | sim-only | variant | state on-roof": 2
-}
+1,
+1
+]
 },
 "move:topup/downtown_locust_locust_s1_5.json.gz:14": {
 "n": [
 186,
-357,
-160,
+140,
+134,
 141,
-221
+114
 ],
 "residual": {
-"move | java-only | variant | state on-roof": 26,
-"move | sim-only | mask | state on-roof": 110,
-"move | sim-only | variant | state on-roof": 87,
-"move | value | path | another path, same success probability": 56,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 6
+"move | java-only | mask | state on-roof": 34,
+"move | java-only | variant | state on-roof": 18,
+"move | sim-only | mask | state on-roof": 4,
+"move | sim-only | variant | state on-roof": 2,
+"move | value | path | another path, same success probability": 30,
+"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
 }
 },
 "move:topup/downtown_locust_locust_s1_5.json.gz:18": {
 "n": [
 186,
-357,
-160,
+140,
+134,
 141,
-221
+114
 ],
 "residual": {
-"move | java-only | variant | state on-roof": 26,
-"move | sim-only | mask | state on-roof": 110,
-"move | sim-only | variant | state on-roof": 87,
-"move | value | path | another path, same success probability": 56,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 6
+"move | java-only | mask | state on-roof": 34,
+"move | java-only | variant | state on-roof": 18,
+"move | sim-only | mask | state on-roof": 4,
+"move | sim-only | variant | state on-roof": 2,
+"move | value | path | another path, same success probability": 30,
+"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
 }
 },
 "move:topup/downtown_locust_locust_s1_5.json.gz:2": {
@@ -18698,31 +18645,27 @@
 "move:topup/downtown_locust_locust_s1_7.json.gz:19": {
 "n": [
 110,
-249,
-110,
+108,
+108,
 87,
-177
+87
 ],
 "residual": {
-"move | sim-only | mask | state on-roof": 127,
-"move | sim-only | variant | state on-roof": 12,
-"move | value | path | same hexes, other backward steps": 1,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 5
+"move | java-only | variant | state on-roof": 2,
+"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 3
 }
 },
 "move:topup/downtown_locust_locust_s1_7.json.gz:29": {
 "n": [
 479,
-491,
+485,
 476,
 256,
-271
+265
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed | illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 3,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 1,
 "move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 8,
 "move | value | path | another path, same success probability": 20,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 9,
@@ -18732,29 +18675,23 @@
 "move:topup/downtown_locust_locust_s1_7.json.gz:30": {
 "n": [
 1,
-118,
 1,
 1,
-74
-],
-"residual": {
-"move | sim-only | mask | state in-building": 114,
-"move | sim-only | variant | state in-building": 3
-}
+1,
+1
+]
 },
 "move:topup/downtown_locust_locust_s1_7.json.gz:31": {
 "n": [
 479,
-491,
+485,
 476,
 256,
-271
+265
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed | illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 3,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 1,
 "move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 8,
 "move | value | path | another path, same success probability": 20,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 9,
@@ -18832,15 +18769,11 @@
 "move:topup/downtown_preta_preta_s0_1.json.gz:24": {
 "n": [
 1,
-86,
 1,
 1,
-78
-],
-"residual": {
-"move | sim-only | mask | state in-building": 84,
-"move | sim-only | variant | state in-building": 1
-}
+1,
+1
+]
 },
 "move:topup/downtown_preta_preta_s0_2.json.gz:3": {
 "n": [
@@ -19078,14 +19011,14 @@
 "move:topup/downtown_preta_preta_s1_5.json.gz:15": {
 "n": [
 254,
-6,
-6,
+1,
+1,
 155,
-6
+1
 ],
 "residual": {
-"move | java-only | mask | state in-building": 242,
-"move | java-only | variant | state in-building": 6
+"move | java-only | mask | state in-building": 252,
+"move | java-only | variant | state in-building": 1
 }
 },
 "move:topup/downtown_preta_preta_s1_5.json.gz:18": {
@@ -19448,47 +19381,37 @@
 "move:topup/downtown_treb_treb_s1_7.json.gz:12": {
 "n": [
 51,
-32,
-6,
+1,
+1,
 40,
-32
+1
 ],
 "residual": {
-"move | java-only | mask | state in-building": 38,
-"move | java-only | variant | state in-building": 7,
-"move | sim-only | mask | state in-building": 19,
-"move | sim-only | variant | state in-building": 7
+"move | java-only | mask | state in-building": 50
 }
 },
 "move:topup/downtown_treb_treb_s1_7.json.gz:18": {
 "n": [
 34,
-18,
-6,
+1,
+1,
 28,
-18
+1
 ],
 "residual": {
-"move | java-only | mask | state in-building": 26,
-"move | java-only | variant | state in-building": 2,
-"move | sim-only | mask | state in-building": 10,
-"move | sim-only | variant | state in-building": 2
+"move | java-only | mask | state in-building": 33
 }
 },
 "move:topup/downtown_treb_treb_s1_7.json.gz:19": {
 "n": [
 75,
-76,
-8,
+1,
+1,
 64,
-36
+1
 ],
 "residual": {
-"move | java-only | mask | state in-building": 66,
-"move | java-only | variant | state in-building": 1,
-"move | sim-only | mask | state in-building": 65,
-"move | sim-only | variant | state in-building": 3,
-"move | value | prob | another path, success probability sim higher (standing start, state in-building)": 2
+"move | java-only | mask | state in-building": 74
 }
 },
 "move:topup/downtown_treb_treb_s1_7.json.gz:21": {
@@ -19605,41 +19528,32 @@
 "move:topup/downtown_treb_urbie_s5_4.json.gz:33": {
 "n": [
 1,
-7,
 1,
 1,
-6
-],
-"residual": {
-"move | sim-only | mask | state in-basement": 5,
-"move | sim-only | variant | state in-basement": 1
-}
+1,
+1
+]
 },
 "move:topup/downtown_treb_urbie_s5_5.json.gz:25": {
 "n": [
 77,
-107,
+95,
 77,
 73,
-96
+91
 ],
 "residual": {
-"move | sim-only | mask | state on-roof": 23,
-"move | sim-only | mode | state on-roof": 7
+"move | sim-only | mask | state on-roof, jump": 18
 }
 },
 "move:topup/downtown_urbie_locust_s7_1.json.gz:11": {
 "n": [
 1,
-304,
 1,
 1,
-194
-],
-"residual": {
-"move | sim-only | mask | state in-building": 300,
-"move | sim-only | variant | state in-building": 3
-}
+1,
+1
+]
 },
 "move:topup/downtown_urbie_locust_s7_2.json.gz:11": {
 "n": [
@@ -19731,15 +19645,11 @@
 "move:topup/downtown_urbie_locust_s7_5.json.gz:14": {
 "n": [
 1,
-347,
 1,
 1,
-207
-],
-"residual": {
-"move | sim-only | mask | state on-roof": 343,
-"move | sim-only | variant | state on-roof": 3
-}
+1,
+1
+]
 },
 "move:topup/downtown_urbie_locust_s7_5.json.gz:6": {
 "n": [
@@ -23233,31 +23143,31 @@
 "move:water/bridge_deck.json.gz:0": {
 "n": [
 309,
-856,
-5,
+310,
+1,
 242,
-519
+276
 ],
 "residual": {
-"move | java-only | variant | state under-bridge": 304,
-"move | sim-only | mask | state under-bridge": 423,
-"move | sim-only | variant | state under-bridge": 428,
-"move | value | path | another path, same success probability": 4
+"move | java-only | mask | state under-bridge": 92,
+"move | java-only | variant | state under-bridge": 216,
+"move | sim-only | mask | state under-bridge": 108,
+"move | sim-only | variant | state under-bridge": 201
 }
 },
 "move:water/bridge_deck.json.gz:2": {
 "n": [
 309,
-856,
-5,
+310,
+1,
 242,
-519
+276
 ],
 "residual": {
-"move | java-only | variant | state under-bridge": 304,
-"move | sim-only | mask | state under-bridge": 423,
-"move | sim-only | variant | state under-bridge": 428,
-"move | value | path | another path, same success probability": 4
+"move | java-only | mask | state under-bridge": 92,
+"move | java-only | variant | state under-bridge": 216,
+"move | sim-only | mask | state under-bridge": 108,
+"move | sim-only | variant | state under-bridge": 201
 }
 },
 "move:water/bridge_deck.json.gz:3": {
@@ -23275,28 +23185,20 @@
 "move:water/bridge_deck.json.gz:9": {
 "n": [
 1,
-732,
 1,
 1,
-444
-],
-"residual": {
-"move | sim-only | mask | state under-bridge": 729,
-"move | sim-only | variant | state under-bridge": 2
-}
+1,
+1
+]
 },
 "move:water/deck_from_bank.json.gz:10": {
 "n": [
 1,
-7,
 1,
 1,
-6
-],
-"residual": {
-"move | sim-only | mask | state on-deck": 5,
-"move | sim-only | variant | state on-deck": 1
-}
+1,
+1
+]
 },
 "move:water/deck_from_pond.json.gz:5": {
 "n": [
@@ -23477,9 +23379,9 @@
 "fire weapons": 4726,
 "move java (hex, facing)": 145456,
 "move java variants": 227637,
-"move shared variants": 214998,
-"move sim (hex, facing)": 144553,
-"move sim variants": 228777,
+"move shared variants": 214896,
+"move sim (hex, facing)": 139334,
+"move sim variants": 219047,
 "move states": 953,
 "unit states": 16,
 "unit units": 32

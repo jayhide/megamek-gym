@@ -666,17 +666,17 @@ def enumerate_moves(unit: Unit, board: Board,
                      board, sx, sy, m["dest_x"], m["dest_y"],
                      jumping=m.get("is_jump", False))]
 
-    # Building collapse filter with 10-ton safety margin, matching Java's
-    # willBuildingCollapse() (RLBotClient.java:1365-1397).  For jump moves,
-    # only the destination is checked.  For walk/run moves, every hex in the
-    # path is checked — if ANY intermediate building would collapse under
-    # (tonnage + 10), the entire path is rejected.
-    # (Nothing to check on a board without a building: every CF is 0.)
-    effective_tonnage = unit.template.tonnage + 10
-    if any(map(any, board._bldg_cf)):
-        moves = [m for m in moves
-                 if not _will_building_collapse(m, board, effective_tonnage,
-                                                start_x=unit.x, start_y=unit.y)]
+    # Building collapse filter with 10-ton safety margin and the mass of the
+    # units in the building, bridges included: Java's willBuildingCollapse()
+    # (RLBotClient.java:1705-1737; ``_rl_will_building_collapse``).
+    # (Nothing to check on a board without a building or bridge: every CF is 0.)
+    if any(map(any, board._bldg_cf)) or any(map(any, board._bridge_cf)):
+        others = {}
+        if enemy is not None:
+            for e in (enemy if isinstance(enemy, list) else [enemy]):
+                if not e.destroyed and e.deployed:
+                    others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+        moves = [m for m in moves if not _rl_will_building_collapse(m, unit, board, others)]
 
     # Running with a damaged gyro or hip rolls piloting (Entity
     # .checkRunningWithDamage: MOVE_RUN / MOVE_SPRINT, a mek that can fall),
@@ -725,10 +725,12 @@ def run_damage_probability(unit: Unit, board: Board) -> float:
 def _will_building_collapse(move: dict, board: Board,
                             effective_tonnage: float,
                             start_x: int = -1, start_y: int = -1) -> bool:
-    """Check if a move would cause a building collapse.
+    """Check if a move would cause a building collapse: the rule of
+    Princess's ``validate_paths`` (``princess_paths``). The RL list has its
+    own port of Java's rule since 2026-11-29 (``_rl_will_building_collapse``).
 
     Java's rule, for the RL list (``RLBotClient.willBuildingCollapse``,
-    RLBotClient.java:1560-1592) and Princess's ``validatePaths`` alike
+    RLBotClient.java:1705-1737) and Princess's ``validatePaths`` alike
     (``PathRanker.willBuildingCollapse``, PathRanker.java:531-573): a jump
     checks its landing hex, any other path every step of ``getSteps()`` --
     a forward step at the hex entered, a turn at the hex the unit stands on,
@@ -770,6 +772,79 @@ def _will_building_collapse(move: dict, board: Board,
     # The starting hex is not checked (Java checks it for a path whose steps
     # include a turn there: docstring). The pathfinder already blocks
     # entering weak buildings during enumeration (unit_tonnage > bldg_cf).
+    return False
+
+
+def _rl_will_building_collapse(move: dict, unit: Unit, board: Board,
+                               others: dict[tuple[int, int], float]) -> bool:
+    """Java's collapse filter of the RL list, ``RLBotClient.willBuildingCollapse``
+    (RLBotClient.java:1705-1737, a port of ``PathRanker.willBuildingCollapse``).
+
+    A building is what ``Board.getBuildingAt`` returns: a building hex or a
+    bridge hex (a bridge is a ``BuildingTerrain``, Board.java:429-435). With
+    ``mass`` = the mover's weight + 10:
+
+    - a jump (:1713-1721) checks its landing hex only;
+    - any other path (:1723-1735) checks every step of ``getSteps()`` at the
+      step's position: a hex step at the hex entered, a turn or the get-up
+      step at the hex it is made in -- so a path that begins with a turn or
+      with GET_UP (every move of a prone unit but the stay) checks the start
+      hex, and the empty path (the stay) checks nothing;
+    - a checked hex collapses when ``mass`` plus the weight of every unit in
+      or on the building there is above its current CF.
+      ``BotClient.getMassOfAllInBuilding`` (BotClient.java:753-770) sums the
+      units whose position is that hex and whose elevation is not above the
+      roof / the deck -- **the mover itself** at the hex it starts in (the
+      path does not move the entity), again when a path comes back to it, and
+      an enemy standing there.
+
+    So a unit standing on a roof or a bridge deck that carries less than twice
+    its weight + 10 keeps only the paths without a step in that hex: straight
+    ahead or straight back without a turn first, and the stay; lying on it,
+    the stay (every other path starts with GET_UP).
+
+    *others*: ``{hex: tons}`` of the other units on the board. The sim's unit
+    on a building hex is on the roof and on a bridge hex on the deck; both
+    count in Java, as a unit inside the building does (unit elevation,
+    docs/sim-status.md "Building movement + collapse").
+
+    The sim's moves carry the hexes entered, not Java's steps: a step in the
+    start hex is read off the move -- a prone start (GET_UP), no hex entered
+    (turns in place), or a first hex step in another direction than the
+    unit's facing allows (a turn first). The first hex is the one of the path
+    the sim carries (docs/sim-status.md "Skidding": not always Java's path).
+    """
+    mass = unit.template.tonnage + 10
+    bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
+    sx, sy = unit.x, unit.y
+
+    def collapses(x: int, y: int, own: bool) -> bool:
+        cf = bldg_cf[x][y] or bridge_cf[x][y]
+        if cf <= 0:
+            return False
+        full = mass + others.get((x, y), 0) + (unit.template.tonnage if own else 0)
+        return full > cf
+
+    if move.get("is_jump", False):
+        x, y = move["dest_x"], move["dest_y"]
+        return collapses(x, y, (x, y) == (sx, sy))
+    if move["mp_used"] == 0:
+        return False                    # the empty path: no step
+    path = move.get("path", ())
+    if unit.prone or not path:
+        step_at_start = True            # GET_UP; turns in place
+    else:
+        row = board.neighbor_table[sx][sy]
+        d = 0
+        while d < 6 and row[d] != tuple(path[0]):
+            d += 1
+        need = (d + 3) % 6 if move.get("backward_mask", 0) & 1 else d
+        step_at_start = need != unit.facing
+    if step_at_start and collapses(sx, sy, True):
+        return True
+    for hx, hy in path:
+        if collapses(hx, hy, (hx, hy) == (sx, sy)):
+            return True
     return False
 
 

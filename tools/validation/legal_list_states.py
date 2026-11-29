@@ -23,6 +23,9 @@ Sections (one per mechanism of docs/experiments/2026-11-29-java-state-corpus.md)
   enters water — the units and those moves ``[x, y, facing, mp, hexes,
   probability, backward mask, path...]``; ``prone_water_exec``: the decisions
   after which Java's record shows a water-entry roll of the unit that got up.
+* ``structure`` (mechanism 3): every decision of a unit on a bridge deck or
+  a roof (Java's elevation = the deck's / the roof's) — the units and Java's
+  ground (hex, facing) set ``[x, y, facing]``.
 """
 from __future__ import annotations
 
@@ -164,13 +167,31 @@ def prone_water(rel: str, game: dict, board, out: dict, skipped: Counter) -> Non
             out["prone_water_exec"].append(ex)
 
 
-SECTIONS = (prone_jump, gyro_prone, prone_water)
+def structure(rel: str, game: dict, board, out: dict, skipped: Counter) -> None:
+    for i, o in C.move_states(game):
+        u = C.active_unit(o)
+        if u is None or u.get("mp_used", 0) > 0 or C.unit_name(u) not in C.UNIT_TEMPLATES:
+            continue
+        where = C.level_tag(u, board)
+        if where not in ("on-deck", "on-roof"):
+            continue
+        if u.get("crew_unconscious"):
+            skipped["structure: pilot unconscious"] += 1
+            continue
+        m = o["moves"]
+        st = _base(rel, game, i)
+        st["where"] = where
+        st["ground"] = sorted({(x, y, f) for x, y, f, j in zip(m["x"], m["y"], m["f"], m["j"]) if not j})
+        out["structure"].append(st)
+
+
+SECTIONS = (prone_jump, gyro_prone, prone_water, structure)
 
 
 def cmd_build(args) -> int:
     root = Path(args.games)
     out: dict = {"prone_jump": [], "prone_jump_exec": [], "gyro_prone": [], "prone_water": [],
-                 "prone_water_exec": []}
+                 "prone_water_exec": [], "structure": []}
     skipped: Counter = Counter()
     megamek = set()
     for f in sorted(root.rglob("*.json.gz")):
