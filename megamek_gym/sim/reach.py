@@ -97,9 +97,8 @@ def compute_reach(game, legal_moves: list[dict],
     c_idx = np.fromiter((y * W + x for x, y in cands), dtype=np.int64, count=len(cands))
 
     dist = _np_table(board._dist_table, n, np.int16)
-    los = _np_table(game.los_table._los, n, np.bool_)
     D = dist[c_idx][:, e_idx]                      # (n_c, n_e)
-    L = los[c_idx][:, e_idx]
+    L = game.los_table.los_block(c_idx, e_idx)
     valid = D != 0                                 # the enemy cannot share the candidate hex
     none_valid = ~valid.any(axis=1)
     valid[none_valid] = True                       # degenerate: fall back to the full set

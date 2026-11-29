@@ -935,7 +935,12 @@ def los_effects(board: Board, x1: int, y1: int, src_abs: int,
 
 
 class LosTable:
-    """Precomputed LOS + terrain modifier + partial cover lookup for all hex pairs."""
+    """Precomputed LOS + terrain modifier + partial cover lookup for all hex pairs.
+
+    Built eagerly over every pair: the pristine table of a board, shared by
+    every Game on it (``game._PRISTINE_LOS_CACHE``). After a terrain change
+    (a collapse) a Game uses a ``LazyLosTable`` instead.
+    """
 
     def __init__(self, board: Board) -> None:
         self.board = board
@@ -1004,3 +1009,138 @@ class LosTable:
         idx1 = y1 * self._w + x1
         idx2 = y2 * self._w + x2
         return self._cover[idx1 * self._w * self._h + idx2]
+
+    def los_flat(self) -> list:
+        """The whole line-of-sight table, flat (index ``(y1 * w + x1) * w * h
+        + y2 * w + x2``). Do not mutate."""
+        return self._los
+
+    def los_block(self, rows, cols):
+        """``has_los`` for every (row hex, column hex) pair as a bool numpy
+        array ``(len(rows), len(cols))``; hexes as flat indices ``y * w + x``
+        in int arrays (``reach.py``)."""
+        import numpy as np
+        arr = getattr(self, "_np_los", None)
+        if arr is None:
+            n = self._w * self._h
+            arr = self._np_los = np.asarray(self._los, dtype=np.bool_).reshape(n, n)
+        return arr[rows][:, cols]
+
+
+class LazyLosTable(LosTable):
+    """``LosTable`` for a board whose terrain changed (a building or bridge
+    collapse): each pair's entries are computed the first time the pair is
+    read, with the per-pair functions the eager build uses, instead of all
+    ~74k pairs up front (8-15 s on Downtown per collapse).
+
+    The table belongs to one terrain state: it computes against a private
+    snapshot of the board taken when it is made (``Board.snapshot``), never
+    against the live board, so entries read late -- by the game after a
+    further collapse, or by a clone sharing the table (``Game.clone``) after
+    the live board changed -- are the ones an eager build at that generation
+    would have stored. The ``effects`` cache reads the same snapshot.
+    """
+
+    def __init__(self, board: Board) -> None:
+        frozen = board.snapshot()
+        frozen._terrain_generation = board._terrain_generation
+        self.board = frozen
+        self._terrain_generation = board._terrain_generation
+        w, h = board.width, board.height
+        size = w * h * w * h
+        # None: pair not computed yet (_los is the flag for all three)
+        self._los = [None] * size
+        self._mod = [0] * size
+        self._cover = [False] * size
+        self._state_cache = {}
+        self._w = w
+        self._h = h
+        self._wh = w * h
+        self._missing = size
+        # numpy mirrors for los_block, made at its first call
+        self._np_los = None
+        self._np_done = None
+
+    def _fill(self, flat: int, x1: int, y1: int, x2: int, y2: int) -> bool:
+        board = self.board
+        los = compute_los(board, x1, y1, x2, y2)
+        self._mod[flat] = compute_terrain_modifier(board, x1, y1, x2, y2)
+        self._cover[flat] = compute_partial_cover(board, x1, y1, x2, y2)
+        self._los[flat] = los
+        self._missing -= 1
+        np_los = self._np_los
+        if np_los is not None:
+            i, j = divmod(flat, self._wh)
+            np_los[i, j] = los
+            self._np_done[i, j] = True
+        return los
+
+    def has_los(self, x1: int, y1: int, x2: int, y2: int) -> bool:
+        w = self._w
+        flat = (y1 * w + x1) * self._wh + y2 * w + x2
+        v = self._los[flat]
+        if v is None:
+            v = self._fill(flat, x1, y1, x2, y2)
+        return v
+
+    def terrain_modifier(self, x1: int, y1: int, x2: int, y2: int) -> int:
+        w = self._w
+        flat = (y1 * w + x1) * self._wh + y2 * w + x2
+        if self._los[flat] is None:
+            self._fill(flat, x1, y1, x2, y2)
+        return self._mod[flat]
+
+    def has_partial_cover(self, x1: int, y1: int, x2: int, y2: int) -> bool:
+        w = self._w
+        flat = (y1 * w + x1) * self._wh + y2 * w + x2
+        if self._los[flat] is None:
+            self._fill(flat, x1, y1, x2, y2)
+        return self._cover[flat]
+
+    def effects(self, x1: int, y1: int, src_abs: int, x2: int, y2: int, tgt_abs: int,
+                target_standing: bool = True) -> tuple[bool, int, bool]:
+        board = self.board
+        if (target_standing and src_abs == board.elevation(x1, y1) + 1
+                and tgt_abs == board.elevation(x2, y2) + 1):
+            w = self._w
+            flat = (y1 * w + x1) * self._wh + y2 * w + x2
+            if self._los[flat] is None:
+                self._fill(flat, x1, y1, x2, y2)
+            return self._los[flat], self._mod[flat], self._cover[flat]
+        return super().effects(x1, y1, src_abs, x2, y2, tgt_abs, target_standing)
+
+    def los_block(self, rows, cols):
+        """As ``LosTable.los_block``: the pairs of the block not read yet are
+        computed first (only those)."""
+        import numpy as np
+        if self._np_los is None:
+            n = self._wh
+            self._np_done = np.fromiter((v is not None for v in self._los),
+                                        dtype=np.bool_, count=n * n).reshape(n, n)
+            self._np_los = np.fromiter((v is True for v in self._los),
+                                       dtype=np.bool_, count=n * n).reshape(n, n)
+        if self._missing:
+            miss = ~self._np_done[rows][:, cols]
+            if miss.any():
+                n, w = self._wh, self._w
+                ri, ci = np.nonzero(miss)
+                for i, j in zip(rows[ri].tolist(), cols[ci].tolist()):
+                    if self._los[i * n + j] is None:
+                        self._fill(i * n + j, i % w, i // w, j % w, j // w)
+        return self._np_los[rows][:, cols]
+
+    def los_flat(self) -> list:
+        """Every pair computed (same values as an eager build), then the flat
+        table."""
+        if self._missing:
+            w, h = self._w, self._h
+            los = self._los
+            for y1 in range(h):
+                for x1 in range(w):
+                    base = (y1 * w + x1) * self._wh
+                    for y2 in range(h):
+                        for x2 in range(w):
+                            flat = base + y2 * w + x2
+                            if los[flat] is None:
+                                self._fill(flat, x1, y1, x2, y2)
+        return self._los
