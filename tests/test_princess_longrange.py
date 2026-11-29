@@ -53,22 +53,19 @@ SKIPS = {
     # her unit had spent MP: Java's second movement turn of a round after a
     # failed get-up, which the sim plays inside the first (docs/sim-status.md
     # "Observation timing vs initiative")
-    "partial": 25,
+    "partial": 18,
     # no long-range search of this round was logged before the decision, or
     # the search ran while her behaviour was still last round's: her lists
     # are an earlier state's (the path enumerator runs on its own thread;
     # docs/sim-status.md "Princess's candidate paths", item 4)
-    "enumerator thread": 14,
+    "enumerator thread": 12,
     # the sim's reconstruction has other MP than Java's unit (a jump jet hit,
     # which the observation does not carry)
-    "mp": 5,
-    # her unit, or the RL unit, stands inside a building or its basement in
-    # Java (it fell or skidded in; the observation's elevation is not the
-    # roof's): units inside buildings are not in the sim
-    "inside a building": 199,
-    # the search's start state is not the observation's (she fell during the
-    # move the observation follows)
-    "state": 0,
+    "mp": 8,
+    # her unit, or the RL unit, is not at the elevation a unit has in that
+    # hex in the sim: inside a building or its basement (it fell or skidded
+    # in; City (Downtown), 176) or under the bridge (BattleForce 2, 4)
+    "elevation": 180,
 }
 
 
@@ -116,6 +113,16 @@ def _units(d: dict):
     from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
     opp = reconstruct_unit(d["opp"], d["unit"])
     rl = reconstruct_unit(d["rl"], d["unit"])
+    from megamek_gym.sim.unit import Location
+    for u, obs in ((opp, d["opp"]), (rl, d["rl"])):
+        # the weapons of a destroyed location (internal structure -3,
+        # IArmorState.ARMOR_DESTROYED; not a doomed one, -2): destroyed in the
+        # sim's own state (firing._destroy_location), "missing" and not
+        # destroyed in Java's observation (Mounted.isCrippled counts both)
+        gone = {Location[a["location"]] for a in obs["armor"] if a["internal"] == -3}
+        for i, w in enumerate(u.template.weapons):
+            if w.location in gone:
+                u.weapon_destroyed[i] = True
     rl.mp_used = d["rl"]["mp_used"]
     rl.moved_hexes = d["rl"]["delta_distance"]
     rl.movement_type = _JAVA_MOVED_TO_PYTHON.get(d["rl"]["moved"], "none")
@@ -136,9 +143,9 @@ def _skip(d: dict, b, opp, rl) -> str | None:
         return "mp"
     if (d["opp"]["elevation"] != lr.unit_elevation(b, opp.x, opp.y)
             or d["rl"]["elevation"] != lr.unit_elevation(b, rl.x, rl.y)):
-        return "inside a building"
-    if (opp.x, opp.y, opp.facing, opp.prone) != (c["x"], c["y"], c["facing"], c["prone"]):
-        return "state"
+        return "elevation"
+    # the search's start state is the observation's (asserted, not a filter)
+    assert (opp.x, opp.y, opp.facing, opp.prone) == (c["x"], c["y"], c["facing"], c["prone"])
     return None
 
 
@@ -270,9 +277,20 @@ def _compare_list(rec: dict) -> dict:
     return out
 
 
-@lru_cache(maxsize=None)
-def _los(board_id: int, board) -> LosTable:
-    return LosTable(board)
+_LOS: dict = {}
+
+
+def _los(d: dict, board) -> LosTable:
+    """Line of sight on the decision's board; it changes with the collapsed
+    hexes only (not with a damaged building's CF)."""
+    c = d["lr"]["calc"]
+    b0 = _board(d["board"])
+    fallen = frozenset((x, y) for x, y in (c["rubble"] if c else ())
+                       if b0._bldg_cf[x][y] > 0 or b0._bridge_cf[x][y] > 0)
+    key = (d["board"], fallen)
+    if key not in _LOS:
+        _LOS[key] = LosTable(board)
+    return _LOS[key]
 
 
 def _decide(rec: dict):
@@ -291,7 +309,7 @@ def _decide(rec: dict):
     if not as_moved:
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in pp.candidate_paths(rl, b, [opp])}
         reach = {(x, y) for x, y, _f in ends}
-    los = _los(id(b), b)
+    los = _los(d, b)
     hexes = b.to_obs_hexes()
     dmg = princess._sum_weapon_damage(opp_obs, 1)
 
@@ -344,7 +362,7 @@ class TestAgainstJava:
         # it is Engaged again whatever she did last round. The exceptions
         # (the enumerator thread's race with that clearing) are in SKIPS.
         beh = Counter(d["lr"]["calc"]["behavior"] for d in decs if d["lr"]["calc"])
-        assert beh == Counter({"Engaged": 1178, "MoveToContact": 2})
+        assert beh == Counter({"Engaged": 1182, "NoPathToDestination": 1})
 
     @pytest.mark.parametrize("board,unit", CELLS)
     def test_long_range_search(self, board, unit):
@@ -431,22 +449,112 @@ class TestAgainstJava:
             passes = d["lr"]["passes"]
             if not passes:
                 continue
-            _n_in, _n_valid, damage, behavior = passes[0]
+            _n_in, _n_valid, damage, behavior, damage_at_1 = passes[0]
             switched = len(passes) > 1
-            assert switched == (not damage and behavior == "Engaged"), _ident(d)
+            assert switched == (not damage and damage_at_1 > 0 and behavior == "Engaged"), _ident(d)
+            # FireControl.getMaxDamageAtRange(mover, 1, false, false): the sim's,
+            # on her first decision of a round (the stored units are the
+            # round's observation; a later turn of hers can follow more damage)
+            if d["k"] == 0 and d["opp"]["mp_used"] == 0:
+                opp, _rl = _units(d)
+                assert princess._sum_weapon_damage(opp.to_obs_dict(), 1) == damage_at_1, _ident(d)
+                n["damage at range 1 compared"] += 1
             n["switched" if switched else "stayed"] += 1
             n["no valid path"] += d["lr"]["novalid"] > 0
-        assert dict(n) == {"switched": 366, "stayed": 833, "no valid path": 60}
+            n["no damage at range 1"] += damage_at_1 == 0
+        assert dict(n) == {'stayed': 931, 'no valid path': 8, 'no damage at range 1': 22, 'damage at range 1 compared': 1181, 'switched': 268}
 
 
 # (decisions searched, with a crippled RL unit, with a jump path) per cell
-SEARCHED: dict = {}
-# (long-range lists compared, of them with a differing decoration multiset)
-LIST: dict = {}
-# outcome counts of the end-to-end comparison
-DECISIONS: dict = {}
+SEARCHED: dict = {('BattleForce', 'Jenner'): (58, 36, 57),
+ ('BattleForce', 'Preta'): (42, 5, 0),
+ ('BattleForce', 'Trebuchet'): (21, 2, 0),
+ ('Desert', 'Jenner'): (33, 4, 31),
+ ('Desert', 'Locust'): (68, 24, 0),
+ ('Desert', 'Trebuchet'): (45, 2, 0),
+ ('Desert', 'UrbanMech'): (50, 9, 44),
+ ('Downtown', 'Hunchback'): (54, 3, 0),
+ ('Downtown', 'Jenner'): (28, 8, 25),
+ ('Downtown', 'Locust'): (38, 1, 0),
+ ('Downtown', 'Preta'): (43, 7, 0),
+ ('Downtown', 'Trebuchet'): (79, 1, 0),
+ ('Downtown', 'UrbanMech'): (32, 15, 32),
+ ('Woodland', 'Hunchback'): (26, 2, 0),
+ ('Woodland', 'Jenner'): (29, 3, 28),
+ ('Woodland', 'Locust'): (35, 7, 0),
+ ('Woodland', 'Preta'): (36, 9, 0),
+ ('Woodland', 'Trebuchet'): (34, 2, 0),
+ ('Woodland', 'UrbanMech'): (43, 47, 43)}
+# (long-range lists compared, of them with a differing decoration multiset) per cell
+LIST: dict = {('BattleForce', 'Jenner'): (17, 11),
+ ('BattleForce', 'Preta'): (12, 2),
+ ('BattleForce', 'Trebuchet'): (3, 0),
+ ('Desert', 'Jenner'): (1, 0),
+ ('Desert', 'Locust'): (8, 0),
+ ('Desert', 'Trebuchet'): (6, 0),
+ ('Desert', 'UrbanMech'): (5, 0),
+ ('Downtown', 'Hunchback'): (9, 0),
+ ('Downtown', 'Jenner'): (3, 3),
+ ('Downtown', 'Locust'): (8, 5),
+ ('Downtown', 'Preta'): (18, 2),
+ ('Downtown', 'Trebuchet'): (43, 0),
+ ('Downtown', 'UrbanMech'): (1, 0),
+ ('Woodland', 'Hunchback'): (2, 0),
+ ('Woodland', 'Jenner'): (2, 0),
+ ('Woodland', 'Locust'): (4, 0),
+ ('Woodland', 'Preta'): (6, 0),
+ ('Woodland', 'Trebuchet'): (4, 0),
+ ('Woodland', 'UrbanMech'): (0, 0)}
+# Outcome counts of the end-to-end comparison per cell. "unit paths": the sim's
+# unit paths are not Java's legal ones (the candidate-path gaps of
+# docs/sim-status.md: bridge hex, buildings, the enumerator thread); not
+# compared further. "ok": behaviour and ranked set equal. The others, all on
+# the boards with buildings or water but one:
+# - "set: leveling target in sight": Java ranked her unit paths because a
+#   clipped path ends in sight of the building it wants leveled (verified:
+#   Java's own record of the test); the sim has no such test.
+# - "set: long-range list" / "set: unit paths ranked": the ranked sets differ
+#   with equal unit paths. Cause unverified; candidates are the decoration
+#   search at buildings (test_long_range_list) and the validation gaps on
+#   building boards (collapse mass, cache seeding: docs/sim-status.md items
+#   7-8).
+# - "behavior": the sim's paths have expected damage where Java's have none,
+#   or the reverse. Cause unverified (her damage estimate, not this port).
+
+DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 13, 'unit paths': 81},
+ ('BattleForce', 'Preta'): {'ok': 38,
+                            'set: long-range list': 2,
+                            'set: unit paths ranked': 2,
+                            'unit paths': 5},
+ ('BattleForce', 'Trebuchet'): {'ok': 21, 'unit paths': 2},
+ ('Desert', 'Jenner'): {'ok': 30, 'unit paths': 7},
+ ('Desert', 'Locust'): {'behavior': 1, 'ok': 89, 'unit paths': 2},
+ ('Desert', 'Trebuchet'): {'ok': 47},
+ ('Desert', 'UrbanMech'): {'ok': 59},
+ ('Downtown', 'Hunchback'): {'ok': 44, 'unit paths': 13},
+ ('Downtown', 'Jenner'): {'set: unit paths ranked': 2, 'unit paths': 34},
+ ('Downtown', 'Locust'): {'behavior': 1, 'set: unit paths ranked': 3, 'unit paths': 35},
+ ('Downtown', 'Preta'): {'ok': 8,
+                         'set: long-range list': 4,
+                         'set: unit paths ranked': 4,
+                         'unit paths': 34},
+ ('Downtown', 'Trebuchet'): {'ok': 63, 'set: long-range list': 1, 'unit paths': 16},
+ ('Downtown', 'UrbanMech'): {'ok': 8, 'set: unit paths ranked': 2, 'unit paths': 37},
+ ('Woodland', 'Hunchback'): {'ok': 28},
+ ('Woodland', 'Jenner'): {'ok': 32},
+ ('Woodland', 'Locust'): {'ok': 42},
+ ('Woodland', 'Preta'): {'ok': 45},
+ ('Woodland', 'Trebuchet'): {'ok': 36},
+ ('Woodland', 'UrbanMech'): {'ok': 88, 'unit paths': 2}}
 # open-board decisions that are not "ok": (what differs, cause)
-KNOWN: dict = {}
+KNOWN: dict = {
+    # Java ranks the unvalidated long-range list (no valid unit path) and three
+    # of its 917 paths have expected damage 1.25 / 2.25 against the unmoved RL
+    # unit, where the sim's estimate is 0 for the same paths: she stays
+    # Engaged, the sim switches. Unverified (the unmoved-enemy estimate's
+    # area, not this port; test_princess_unmoved.py has no such decision).
+    ("Desert", "Locust", 2, 17, 0): ("behavior", "unverified: unmoved-enemy estimate"),
+}
 
 
 class TestRules:

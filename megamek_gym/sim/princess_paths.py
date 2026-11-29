@@ -174,7 +174,7 @@ class RoundPaths:
         # PathEnumerator.getEntitiesWithLocation: "for (facing = 0; facing < 5; ...)"
         self.ends = {(m["dest_x"], m["dest_y"]) for m in self.base if m["facing"] < 5}
         self._fresh: dict[tuple[int, int], list[dict]] = {}
-        self._long: dict[tuple[int, int], list] = {}
+        self._long: dict[tuple, list] = {}
 
     def after_enemy_move(self, xy: tuple[int, int]) -> list[dict]:
         """Her paths once the enemy stands on *xy* (lists are shared between
@@ -210,7 +210,8 @@ class RoundPaths:
         (``princess_longrange.find_path``), those that exist."""
         from megamek_gym.sim import princess_longrange as lr
         at = self.calc_hex(xy)
-        got = self._long.get(at)
+        key = (at, damage_at_1, enemy_crippled)
+        got = self._long.get(key)
         if got is None:
             got = []
             u = self.unit
@@ -221,7 +222,7 @@ class RoundPaths:
                     lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump)
                     if lp is not None:
                         got.append(lp)
-            self._long[at] = got
+            self._long[key] = got
         return got
 
 

@@ -415,7 +415,11 @@ class TestOneLeg:
         opp, rl = g.opp_unit, g.rl_unit
         opp.prone = True
         _lose(opp, Location.RL)
-        moves = g._opponent_moves(opp)
+        # her unit paths (what the game ranked until the MoveToContact port,
+        # 2026-11-28, and still ranks while a path has expected damage)
+        from megamek_gym.sim import princess_paths as pp
+        cands = pp.candidate_paths(opp, g.board, [rl])
+        moves = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y)) or cands
         assert len(moves) == 15 and sum(bool(m.get("prone")) for m in moves) == 3
         args = (moves, opp.to_obs_dict(), rl.to_obs_dict(), g.board, g.board_hexes,
                 g.los_table, True, None, set())
@@ -425,3 +429,19 @@ class TestOneLeg:
         stood = sum(not moves[select_move(*args, tie_break=TieBreak(s, 3, 0))].get("prone")
                     for s in range(200))
         assert stood == 148                     # of 200 decision contexts (3 / 4 expected)
+        # In this state (the RL unit three hexes away and unmoved) none of them
+        # has expected damage, so the game ranks her long-range list
+        # (MoveToContact, princess_longrange): the get-up path, its
+        # decorations (the stands again, once per search) and the 15 unit
+        # paths, all "similar". More entries stand, so she stands more often.
+        moves = g._opponent_moves(opp)
+        assert g._princess_choice[0].behavior == "MoveToContact"
+        assert len(moves) == 27 and sum(bool(m.get("prone")) for m in moves) == 3
+        args = (moves, opp.to_obs_dict(), rl.to_obs_dict(), g.board, g.board_hexes,
+                g.los_table, True, None, set())
+        keys = princess._order_keys(*args)
+        tied = [i for i, k in enumerate(keys) if k == max(keys)]
+        assert len(tied) == 14 and sum(bool(moves[i].get("prone")) for i in tied) == 2
+        stood = sum(not moves[select_move(*args, tie_break=TieBreak(s, 3, 0))].get("prone")
+                    for s in range(200))
+        assert stood == 169                     # 12 of the 14 tied entries stand

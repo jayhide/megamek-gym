@@ -529,8 +529,8 @@ def compact_long_range(r: dict) -> dict:
     """The long-range dump of a decision for the fixture: ``calc``, the last
     ``updateLongRangePaths`` record of the decision's round that searched
     (None: none logged in this round — her lists are an earlier state's);
-    ``passes`` (``[list size, valid, any damage, behaviour]`` per
-    ``rankPaths`` pass), ``novalid`` (times ``validatePaths`` fell back to
+    ``passes`` (``[list size, valid, any damage, behaviour, damage at range
+    1]`` per ``rankPaths`` pass), ``novalid`` (times ``validatePaths`` fell back to
     the long-range list), and ``list``, the last
     ``getMovePathsAndSetNecessaryTargets`` record: per long-range path the
     clipped path's record and its decorations / similar unit paths as packed
@@ -539,7 +539,8 @@ def compact_long_range(r: dict) -> dict:
     calc = next((c for c in reversed(lr["calc"])
                  if not c.get("skip") and c["round"] == r["round"]), None)
     out = {"calc": calc,
-           "passes": [[p["n_in"], p["n_valid"], p["damage"], p["behavior"]] for p in lr["passes"]],
+           "passes": [[p["n_in"], p["n_valid"], p["damage"], p["behavior"], p["max_damage_1"]]
+                      for p in lr["passes"]],
            "novalid": len(lr["novalid"]), "list": None}
     if lr["lists"]:
         li = lr["lists"][-1]
