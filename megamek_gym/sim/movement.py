@@ -602,8 +602,6 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     if fx >= 0 and not just_stood:
         first_cost = board.mp_cost_table[start_x][start_y][start_facing]
 
-    # end state -> the best run path that passes *run_floor*, from either search
-    safe_run: dict = {}
     # The skid factor of a run path (skid_probability), computed once per path
     # within this call (the board does not change during it): the same path is
     # read at every facing it is accepted at and by both searches, and a path
@@ -640,13 +638,23 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     better = _is_better_output
     inline = better is _IS_BETTER_OUTPUT    # not replaced at run time (tests do)
 
-    def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
+    def outputs(accepted: dict, java: bool, done_walk, done_run,
+                safe: dict | None) -> tuple[dict, dict]:
+        """The best walk / run path per end state among *accepted*, read in
+        Java's order. *done_walk* / *done_run*: end states whose walk / run
+        output is not wanted (their records are passed over). *safe*: takes
+        per end state the best run path that passes *run_floor*."""
         best_walk: dict = {}
         best_run: dict = {}
         for jkey in _java_node_order(accepted):
+            # (forward pass: a node is its end state, _facing_bfs_deque "jnode")
+            if forward and jkey in done_walk and jkey in done_run:
+                continue
             for cx, cy, cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
                 out_key = (cx, cy, cf)
                 if mp > walk_mp:
+                    if out_key in done_run:
+                        continue
                     if java and run_blocked and not (
                             len(path) == 1 and cf == start_facing and bmask == 0
                             and mp == first_cost):
@@ -672,13 +680,15 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                         if f <= 1.0:
                             psr *= f
                     best = best_run
-                    if psr >= run_floor:
-                        kept = safe_run.get(out_key)
+                    if safe is not None and psr >= run_floor:
+                        kept = safe.get(out_key)
                         if kept is None or (
                                 (hm > kept[1] or (hm == kept[1] and psr > kept[2])) if inline
                                 else better(hm, psr, kept[1], kept[2])):
-                            safe_run[out_key] = (mp, hm, psr, path, bmask)
+                            safe[out_key] = (mp, hm, psr, path, bmask)
                 else:
+                    if out_key in done_walk:
+                        continue
                     best = best_walk
                 existing = best.get(out_key)
                 # isBetterPath (_is_better_output): more hexes, then the higher probability
@@ -688,15 +698,27 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     best[out_key] = (mp, hm, psr, path, bmask)
         return best_walk, best_run
 
+    forward = not kw.get("backward")
     default_accepted: dict = {}
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
                       accepted_out=default_accepted, **kw)
-    walk, run = outputs(default_accepted, False)
     java_accepted: dict = {}
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
                       java_search=True, accepted_out=java_accepted,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
-    java_walk, java_run = outputs(java_accepted, True)
+    # The Java-order search's outputs first: where it has an end state's walk
+    # path, that is the output; likewise its run path, unless it falls under
+    # *run_floor* (*low*). The default search's records are read only for what
+    # that leaves open -- end states the Java-order search does not reach
+    # (walk, run) or reaches with a run path under the floor -- which is a
+    # small part of them. Same outputs as reading both in full: the default's
+    # were overwritten everywhere else, and the paths that pass the floor
+    # (*safe*) are looked at only for an end state whose run output is under it.
+    java_walk, java_run = outputs(java_accepted, True, _NO_KEYS, _NO_KEYS, None)
+    low = {key for key, data in java_run.items() if data[2] < run_floor}
+    safe: dict = {}
+    walk, run = outputs(default_accepted, False, java_walk,
+                        java_run.keys() - low if low else java_run, safe)
     walk.update(java_walk)
     for key, data in java_run.items():
         kept = run.get(key)
@@ -704,16 +726,28 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
             continue
         run[key] = data
     # an end state whose run path would be dropped keeps a run path that would
-    # not, when either search accepted one (fewer hexes, or the other search's)
-    for key, data in run.items():
-        if data[2] < run_floor and key in safe_run:
-            run[key] = safe_run[key]
+    # not, when either search accepted one (fewer hexes, or the other search's):
+    # the best of them, the default search's on a tie (it was read first)
+    under = [key for key, data in run.items() if data[2] < run_floor]
+    if under:
+        java_safe: dict = {}
+        if not low.isdisjoint(under):
+            outputs(java_accepted, True, java_walk, _NO_KEYS, java_safe)
+        for key in under:
+            keep = safe.get(key)
+            other = java_safe.get(key)
+            if other is not None and (keep is None
+                                      or better(other[1], other[2], keep[1], keep[2])):
+                keep = other
+            if keep is not None:
+                run[key] = keep
     return walk, run
 
 
 #: ``_search_outputs`` run factors that are not a skid factor (0..1)
 _NO_PAVEMENT = 2.0
 _BRIDGE_RUN = -1.0
+_NO_KEYS: frozenset = frozenset()
 
 
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
