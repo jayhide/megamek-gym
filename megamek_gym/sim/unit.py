@@ -1200,6 +1200,9 @@ class Unit:
             "ams_ready": (not self.ams_destroyed
                           and not self.loc_destroyed[self.template.ams_location])
                          if self.template.has_ams else None,
+            # AMS ammunition left (Princess's damage estimate counts the AMS
+            # only then, princess._sum_weapon_damage); None: no AMS
+            "ams_ammo": self.has_ams_ammo() if self.template.has_ams else None,
             # Princess's physical-attack guess reads these (princess_physical.py),
             # as Java's observation carries them; movement_type is sim-only
             # (Java's Entity.moved, which the observation does not carry).
@@ -1325,9 +1328,15 @@ class Unit:
                 return
 
     def has_ams_ammo(self) -> bool:
-        """Check if there's ammo available for the AMS."""
+        """AMS ammunition left: Java's ``Entity.getTotalAmmoOfType(...) >= 1``
+        (Entity.java:4605-4614), which sums ``getUsableShotsLeft`` -- 0 for a
+        bin that is destroyed (a critical hit: ``ammo_slot_hit``) or missing /
+        in a destroyed location (Mounted.java:787-792). The sim also empties
+        such a bin (``firing._apply_critical_choice``, ``_destroy_location``);
+        the checks make the rule explicit."""
         for i, ab in enumerate(self.template.ammo):
-            if ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0:
+            if (ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0
+                    and not self.ammo_slot_hit[i] and not self.loc_destroyed[ab.location]):
                 return True
         return False
 

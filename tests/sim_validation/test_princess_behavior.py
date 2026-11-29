@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from megamek_gym.reward import hex_distance
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.los import LosTable
-from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import score_move, select_move
+from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 from tests.sim_validation.collector import GameTrace
 from tests.sim_validation.reconstruct import extract_unit_state, reconstruct_unit
 
@@ -92,6 +92,14 @@ class PrincessBehaviorSummary:
         return self.total_disagree_distance / self.disagree_count if self.disagree_count else 0.0
 
 
+def _first(raw):
+    """A ``prev_round_enemy_*`` field: the bridge sends a list per enemy (empty
+    in round 1, before any move), older traces a scalar; -1 when unknown."""
+    if isinstance(raw, list):
+        return raw[0] if raw else -1
+    return raw
+
+
 def extract_opponent_moves(
     trace: GameTrace,
 ) -> list[OpponentMoveObservation]:
@@ -124,9 +132,9 @@ def extract_opponent_moves(
         raw_pre_x = curr_obs.get("prev_round_enemy_x", -1)
         raw_pre_y = curr_obs.get("prev_round_enemy_y", -1)
         raw_pre_facing = curr_obs.get("prev_round_enemy_facing", -1)
-        pre_x = raw_pre_x[0] if isinstance(raw_pre_x, list) else raw_pre_x
-        pre_y = raw_pre_y[0] if isinstance(raw_pre_y, list) else raw_pre_y
-        pre_facing = raw_pre_facing[0] if isinstance(raw_pre_facing, list) else raw_pre_facing
+        pre_x = _first(raw_pre_x)
+        pre_y = _first(raw_pre_y)
+        pre_facing = _first(raw_pre_facing)
 
         if pre_x < 0 or pre_y < 0:
             # Round 1: use opponent's initial position from this observation
@@ -141,9 +149,9 @@ def extract_opponent_moves(
         raw_post_x = next_obs.get("prev_round_enemy_x", -1)
         raw_post_y = next_obs.get("prev_round_enemy_y", -1)
         raw_post_facing = next_obs.get("prev_round_enemy_facing", -1)
-        post_x = raw_post_x[0] if isinstance(raw_post_x, list) else raw_post_x
-        post_y = raw_post_y[0] if isinstance(raw_post_y, list) else raw_post_y
-        post_facing = raw_post_facing[0] if isinstance(raw_post_facing, list) else raw_post_facing
+        post_x = _first(raw_post_x)
+        post_y = _first(raw_post_y)
+        post_facing = _first(raw_post_facing)
 
         if post_x < 0 or post_y < 0:
             # Can't determine where opponent moved — skip
@@ -252,8 +260,11 @@ def validate_princess_single_round(
     # Reconstruct RL unit (the "enemy" from opponent's perspective)
     sim_rl = reconstruct_unit(obs.enemy_unit_dict, template_name)
 
-    # Enumerate opponent's legal moves (deque matches Java's LongestPathFinder)
-    opp_moves = enumerate_moves(sim_opp, board, sim_rl)
+    # Her paths as the game gives them (Game._opponent_moves): Java's
+    # PathEnumerator candidates that pass PathRanker.validatePaths, all
+    # candidates when none passes
+    cands = candidate_paths(sim_opp, board, [sim_rl])
+    opp_moves = validate_paths(cands, sim_opp, board, (sim_rl.x, sim_rl.y)) or cands
 
     if not opp_moves:
         return PrincessComparison(
@@ -273,22 +284,28 @@ def validate_princess_single_round(
     # If RL moved first, RL is the "enemy" from Princess's POV and has already moved
     enemy_has_moved = obs.rl_moves_first
 
-    # Pre-compute enemy reachable hexes for unmoved enemy evaluation
-    enemy_reachable = None
+    # The unmoved RL unit's potential end positions as Game._princess_context
+    # builds them: its paths as her enumerator finds them, her unit blocking
+    # (PathEnumerator.getUnitPotentialLocations; princess_paths.candidate_paths),
+    # for the convex area and the flank-kick term
+    enemy_reachable = enemy_ends = None
     if not enemy_has_moved:
-        rl_moves = enumerate_moves(sim_rl, board, sim_opp)
-        enemy_reachable = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
+        enemy_ends = {(m["dest_x"], m["dest_y"], m["facing"])
+                      for m in candidate_paths(sim_rl, board, [sim_opp])}
+        enemy_reachable = {(x, y) for x, y, _f in enemy_ends}
 
     python_idx = select_move(opp_moves, unit_obs, enemy_obs, board, board_hexes, los_table,
                              enemy_has_moved=enemy_has_moved,
                              friends_coords=obs.friends_coords,
-                             enemy_reachable_hexes=enemy_reachable)
+                             enemy_reachable_hexes=enemy_reachable,
+                             enemy_reachable_ends=enemy_ends)
     python_move = opp_moves[python_idx]
     python_dest = (python_move["dest_x"], python_move["dest_y"], python_move["facing"])
     python_score = score_move(python_move, unit_obs, enemy_obs, board, board_hexes, los_table,
                               enemy_has_moved=enemy_has_moved,
                               friends_coords=obs.friends_coords,
-                              enemy_reachable_hexes=enemy_reachable)
+                              enemy_reachable_hexes=enemy_reachable,
+                             enemy_reachable_ends=enemy_ends)
 
     # Java's actual destination
     java_dest = (obs.post_move_x, obs.post_move_y, obs.post_move_facing)
@@ -302,7 +319,8 @@ def validate_princess_single_round(
             java_score = score_move(m, unit_obs, enemy_obs, board, board_hexes, los_table,
                                     enemy_has_moved=enemy_has_moved,
                                     friends_coords=obs.friends_coords,
-                                    enemy_reachable_hexes=enemy_reachable)
+                                    enemy_reachable_hexes=enemy_reachable,
+                             enemy_reachable_ends=enemy_ends)
             break
 
     # If exact (x,y,facing) not found, check just hex match
@@ -313,7 +331,8 @@ def validate_princess_single_round(
                 java_score = score_move(m, unit_obs, enemy_obs, board, board_hexes, los_table,
                                         enemy_has_moved=enemy_has_moved,
                                         friends_coords=obs.friends_coords,
-                                        enemy_reachable_hexes=enemy_reachable)
+                                        enemy_reachable_hexes=enemy_reachable,
+                             enemy_reachable_ends=enemy_ends)
                 break
 
     hex_match = (python_dest[0], python_dest[1]) == (java_dest[0], java_dest[1])

@@ -283,10 +283,13 @@ class TestEnvBlock:
         down, or since the pilot-damage merge an unconscious pilot): it cannot
         move, so the predicted-reply block predicts nothing (its hex is known,
         as in a moves-second round) while the auxiliary head still has its
-        target (seed 146 has such a round since the skid rule, 2026-11-28: the
-        board is BattleForce 2, whose paved road now rolls, so every seeded
-        game here is a new trajectory; seed 112 after the herding merge,
-        2026-11-27, seed 56 before)."""
+        target (on the merged sim-fix batch, 2026-11-28, seed 152 of the
+        window 146-155 has such a round: the skid rule alone had it in seed
+        146, the unmoved-enemy estimate alone in seeds 172-181 (none in
+        112-171); seed 112 after the herding merge, 2026-11-27, seed 56
+        before. The board is BattleForce 2, whose paved road now rolls, and
+        Princess's moves changed with the unmoved-enemy estimate, so every
+        seeded game here is a new trajectory)."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
@@ -312,7 +315,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 146)
+        assert n_immobile >= 1          # the exception was exercised (seed 152)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -623,8 +626,10 @@ class TestOracleHex:
                         n_clean_hit += info["pred_reply_hit"]
         e.close()
         # decisions checked (the RL unit moves first, a reply predicted), on
-        # seeds 41-100
-        assert n_first == 285, n_first
+        # seeds 41-100: 335 on the merged sim-fix batch (2026-11-28; 285 with
+        # the skid rule alone: Princess's moves changed with the unmoved-enemy
+        # estimate, so the seeded games are new trajectories)
+        assert n_first == 335, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -632,15 +637,17 @@ class TestOracleHex:
         # she meant to be), so such a round is a miss by construction, not a
         # predictor error. Before 2026-11-28 falls were rare on this board
         # (BattleForce 2); since the skid rule a run that turns on its paved
-        # road rolls, and a fall round is ~8 % of valid rounds. The bound on
-        # all valid rounds would read 254 / 283 = 0.898 here. Pinned: seeds
-        # 41-100 (60 games, wide enough that the bound is not a miss or two
-        # from failing; seeds 41-46 alone hold 21 rounds without a fall, 19
-        # hits; 245 of 260 here: eleven more misses would fail it).
-        assert (n_valid, n_fell) == (283, 23) and n_clean + n_fell == n_valid
+        # road rolls, and a fall round is ~7-8 % of valid rounds. The bound on
+        # all valid rounds would read 320 / 335 = 0.955 on the merged batch
+        # (254 / 283 = 0.898 with the skid rule alone). Pinned: seeds 41-100
+        # (60 games, wide enough that the bound is not a miss or two from
+        # failing; seeds 41-46 alone hold 32 rounds without a fall, 32 hits;
+        # 305 of 312 here (skid rule alone: 245 of 260)).
+        assert (n_valid, n_fell) == (335, 23) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
-        # 6807ddc, seeds 41-100; 15 of 260 rounds without a fall here)
+        # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
+        # batch, 15 of 260 with the skid rule alone)
         assert n_clean_hit / n_clean > 0.9
 
 

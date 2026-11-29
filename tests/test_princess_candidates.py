@@ -152,7 +152,8 @@ def _tie_case(rec: dict) -> bool | None:
     as_moved = d["rl_moved"] or d["rl_immobile"]
     reach, ends = set(), None
     if not as_moved:
-        rl_moves = enumerate_moves(rl, g.board, [opp])
+        # the RL unit's potential end positions (Game._princess_context)
+        rl_moves = pp.candidate_paths(rl, g.board, [opp])
         reach = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_moves}
     obs = opp.to_obs_dict()
@@ -406,13 +407,18 @@ class TestAgainstJava:
                 continue
             n[r["id"][0]] += 1
             assert res, r["id"]
-        # (Downtown 12 and BattleForce 15 before the skid roll was in the path
-        # success probability: the fall term of the rank; Downtown 18 before
-        # the no-jump-from-depth-2 rule, movement.jump_mp_with_terrain: in
-        # UrbanMech seed 0 rounds 16 and 36 the RL UrbanMech stands in the
-        # depth-2 (7, 8), and with its jumps gone from its legal moves her
-        # estimate of where it can be is Java's and the tied paths agree)
-        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 20, "BattleForce": 20}
+        # Re-pinned on the merged batch (skid rule + no jump from depth-2 water
+        # + water cover + unmoved-enemy estimate, 2026-11-28): each branch
+        # alone gave 172 / 91 / 20 / 20 (skid + deep water) and 219 / 157 /
+        # 22 / 17 (unmoved-enemy estimate + facing term), 172 / 91 / 12 / 15
+        # on master before them. The skid roll is in the path success
+        # probability (the fall term of the rank); in UrbanMech seed 0 rounds
+        # 16 and 36 the RL UrbanMech stands in the depth-2 (7, 8), and with its
+        # jumps gone her estimate of where it can be is Java's; the
+        # unmoved-enemy estimate and the facing term on Java's Coords.direction
+        # make the rankers agree on the tie in more decisions (213 / 153 / 22 /
+        # 17 on that branch before the facing term)
+        assert n == {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 23}
 
 
 # ---------------------------------------------------------------------------
