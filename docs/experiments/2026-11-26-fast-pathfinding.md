@@ -413,8 +413,8 @@ Deployment steps (second review):
 1. **Once, in the new image, before the first compiled run:** run the gate in the box image on
    both references and both forms — the references were recorded with Python 3.10 on the
    workstation and the box runs 3.12 (the workstation's checks never ran under 3.12):
-   `docker compose run --rm queue sh -c 'python tools/build_pathfind.py --build-lib /tmp/pathfind
-   && for f in game_hashes game_hashes_long; do for p in 0 1; do MEGAMEK_PURE_PYTHON_PATHFIND=$p
+   `docker compose run --rm queue sh -c 'python tools/build_pathfind.py --build-lib /tmp/pathfind &&
+   for f in game_hashes game_hashes_long; do for p in 0 1; do MEGAMEK_PURE_PYTHON_PATHFIND=$p
    python tools/validation/game_hash.py check tests/data/$f.json --jobs 8 --megamek-dir /megamek;
    done; done'` (single quotes: `$f` / `$p` expand in the container) — four `IDENTICAL` lines (each prints `pathfinder: compiled` / `python` in its header). Not
    IDENTICAL under 3.12 in the Python form too means the reference does not carry over to 3.12
