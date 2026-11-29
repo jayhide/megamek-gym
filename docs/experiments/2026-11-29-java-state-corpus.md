@@ -302,7 +302,19 @@ cause verified in Java source, four are partly verified, the rest are leads and 
 
 ## Suite
 
-SUITE-PLACEHOLDER
+- Unit suite on the branch (worktree, main checkout's virtualenv, compiled pathfinder of this tree,
+  `-n 8`): **1,866 passed, 17 failed** in 431 s. Base `batch-integration`: 1,822 passed, 16 failed (the
+  expected game-hash and start-zone failures of the unrecorded sim-fix batch); the same 16 fail here. The
+  17th, `tests/test_telemetry.py::test_no_warnings_under_normal_conditions`, asserted no pressure warning
+  and got "System RAM ..." while other jobs held 18 of 27 GB; it passes alone (6 of 6 in the file) and
+  reads no file of this branch. 45 tests added, 1 + 45 − 1 accounts for the rest.
+- `tests/test_java_corpus.py` alone: 45 passed, 7.5 s at `-n 8`, compiled and pure-Python pathfinder
+  (`MEGAMEK_PURE_PYTHON_PATHFIND=1`) alike.
+- Validation suite: not run. The branch adds files only (`tests/sim_validation/corpus.py` is imported by
+  the new unit test, not collected); nothing the validation suite runs is changed.
+- `tools/validation/test_delta.py batch-integration validation-corpus`: removed 0, added 14, changed 0,
+  flagged 0, new floors 3 — the three are preconditions of controls (`assert len(states) >= 3 / 5`: the
+  control has states to run on), not comparisons with Java.
 
 ## Not done (rest of plan item 2)
 
