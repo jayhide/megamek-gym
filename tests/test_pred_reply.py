@@ -630,8 +630,11 @@ class TestOracleHex:
         # seeds 41-100: 335 on the merged sim-fix batch (2026-11-28; 285 with
         # the skid rule alone: Princess's moves changed with the unmoved-enemy
         # estimate, so the seeded games are new trajectories)
-        # 287 with the MoveToContact port (2026-11-28: her moves change again)
-        assert n_first == 287, n_first
+        # 287 with the MoveToContact port (2026-11-28: her moves change again);
+        # 289 on batch-final (2026-11-29: MoveToContact merged with the RL
+        # legal-list fixes, new trajectories again; 335 on either of the two
+        # without MoveToContact)
+        assert n_first == 289, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -645,8 +648,9 @@ class TestOracleHex:
         # (60 games, wide enough that the bound is not a miss or two from
         # failing; seeds 41-46 alone hold 32 rounds without a fall, 32 hits;
         # 305 of 312 here (skid rule alone: 245 of 260)).
-        # with the MoveToContact port (2026-11-28, new trajectories): 285 valid, 25 with a fall
-        assert (n_valid, n_fell) == (285, 25) and n_clean + n_fell == n_valid
+        # with the MoveToContact port (2026-11-28, new trajectories): 285 valid, 25 with a fall;
+        # batch-final (2026-11-29): 286 valid, 25 with a fall, 257 of the 261 without one hit
+        assert (n_valid, n_fell) == (286, 25) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
