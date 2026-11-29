@@ -16,9 +16,11 @@ units fire with Princess's fire control). What Java does, and the sim must:
 ``test_exchange_replays`` runs the six duels without underwater combat through
 the exchange replay (every to-hit number, the hit table of every hit, final
 unit states, on Java's dice). ``test_reports`` compares every weapon of every
-firing report of all eight (to-hit number, cover, line of sight); the two
-underwater-combat duels have weapons Java rules out for being underwater
-(not in the sim), which are skipped and counted.
+firing report of all eight (to-hit number, cover, line of sight): every weapon
+Java rules out the sim rules out too, except the weapons pinned in
+``SIM_ONLY`` -- Java's underwater weapon rules in the two underwater-combat
+duels (``Compute.java:1426-1466``, not ported: the sim fires every weapon at
+full range there; ``docs/sim-status.md``).
 
 Usage:
     poetry run pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_water_cover.py -v
@@ -30,6 +32,30 @@ import pytest
 from tests.sim_validation.fire_exchange import WATER_FIXTURES, WATER_REPLAYED
 
 pytestmark = pytest.mark.validation
+
+# Weapons Java rules out and the sim fires, per duel: (weapon, Java's reason)
+# -> firing reports. Exact. All are Java's underwater weapon rules
+# (Compute.java:1426-1466: a weapon in a submerged location fires only with an
+# underwater range and only at a submerged / partly submerged target; one above
+# water cannot fire at a submerged target), which the sim does not port.
+_UW_NO_RANGE = "Weapon cannot fire underwater."       # Compute.java:1446-1449
+_UW_TARGET = "Target underwater, but not weapon."     # Compute.java:1465-1466
+SIM_ONLY: dict[str, dict[tuple[str, str], int]] = {
+    "water_prone_pond": {("Machine Gun", _UW_TARGET): 4, ("SRM 4", _UW_NO_RANGE): 4},
+    "water_depth2_depth1": {("Machine Gun", _UW_NO_RANGE): 8, ("Medium Laser", _UW_TARGET): 16,
+                            ("SRM 4", _UW_TARGET): 4},
+}
+# Not an underwater weapon rule, cause not established (proposed BACKLOG row
+# "prone-in-water arc report"): in water_prone_pond the prone Locust (4,14),
+# reported facing 4, against the Jenner at (2,14) -- 30 degrees right of
+# facing 4, inside the forward and left-arm arcs (FacingArc.java) -- Java
+# reports its left-arm Machine Gun and centre-torso Medium Laser "Target not
+# in arc." in all four rounds while its right-arm Machine Gun fires: the arc
+# check sees another facing than the report's. Pinned so that any change shows.
+SIM_ONLY_UNEXPLAINED: dict[str, dict[tuple[str, str], int]] = {
+    "water_prone_pond": {("Machine Gun", "Target not in arc."): 4,
+                         ("Medium Laser", "Target not in arc."): 4},
+}
 
 
 @lru_cache(maxsize=None)
@@ -85,6 +111,8 @@ class TestWaterCover:
     def test_reports(self, reports, name):
         res = reports[name]
         assert not res.errors, f"{len(res.errors)} differences:\n" + "\n".join(res.errors[:12])
+        want = {**SIM_ONLY.get(name, {}), **SIM_ONLY_UNEXPLAINED.get(name, {})}
+        assert dict(res.sim_only) == want, dict(res.sim_only)
 
     def test_coverage(self, exchanges, reports, water_traces):
         """The duels contain what the rules are about (pinned seed)."""
@@ -108,7 +136,7 @@ class TestWaterCover:
         for name in ("water_prone_bank", "water_depth2_street"):
             r = reports[name]
             assert r.counts["no_los"] >= 10 and r.counts["to_hit"] == 0, (name, r.counts)
-        # Underwater combat: weapons compared, the underwater-only ones skipped
+        # Underwater combat: weapons compared, the underwater weapon rules pinned
         for name in ("water_prone_pond", "water_depth2_depth1"):
             r = reports[name]
-            assert r.counts["to_hit"] >= 4 and r.counts["underwater_skipped"] >= 8, (name, r.counts)
+            assert r.counts["to_hit"] >= 4 and sum(SIM_ONLY[name].values()) >= 8, (name, r.counts)

@@ -880,13 +880,16 @@ def los_height(board: Board, x: int, y: int, prone: bool) -> int:
     stands beneath one in the sim: ``Board.on_bridge_deck``), minus the depth
     in water, 0 elsewhere.
 
-    Not ported: a mek on a building roof (Java: the roof height) is drawn at
-    the hex surface, as the precomputed table always did.
+    Not ported: a mek on a building hex (Java: on the roof, its own height
+    there) is drawn as the precomputed table always drew it, standing on the
+    hex surface (level + 1) whether it stands or lies prone -- master's
+    behaviour, unchanged here (roofs are out of scope of the water / prone
+    port; ``tests/test_water_cover.py::TestRoofUnchanged``).
     """
     if board.on_bridge_deck(x, y):
         elev = board.bridge_elev(x, y)
     elif board.has_building(x, y):
-        elev = 0
+        return board.elevation(x, y) + 1
     else:
         elev = -board.water_depth(x, y)
     return board.elevation(x, y) + elev + (0 if prone else 1)

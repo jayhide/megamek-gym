@@ -124,6 +124,46 @@ class TestCoverRules:
         assert len(los._state_cache) == cached
 
 
+class TestRoofUnchanged:
+    """A mek on a building hex (Java: on the roof) is out of scope of this port:
+    the sim draws it as master did, standing on the hex surface whether it
+    stands or lies prone, so its line, terrain modifier and cover are master's
+    table values (cover only for a standing target, master's
+    ``not target.prone and has_partial_cover``), and no water cover."""
+
+    def test_roof_hex_as_master(self):
+        board, los = _board(DOWNTOWN)
+        roofs = [(x, y) for x in range(board.width) for y in range(board.height)
+                 if board.has_building(x, y)]
+        ground = [(x, y) for x in range(board.width) for y in range(board.height)
+                  if not board.has_building(x, y) and not board.water_depth(x, y)
+                  and not board.on_bridge_deck(x, y)][::3]
+        assert len(roofs) > 100 and len(ground) > 30
+        seen_cover = seen_mod = seen_los = 0
+        out = []
+        for rx, ry in roofs:
+            assert los_height(board, rx, ry, False) == board.elevation(rx, ry) + 1
+            assert los_height(board, rx, ry, True) == board.elevation(rx, ry) + 1
+            for gx, gy in ground:
+                for (ax, ay), (tx, ty), roof_is_target in (((gx, gy), (rx, ry), True),
+                                                           ((rx, ry), (gx, gy), False)):
+                    for prone in (False, True):
+                        a = _unit(ax, ay, prone=prone and not roof_is_target, eid=1)
+                        t = _unit(tx, ty, prone=prone and roof_is_target, eid=2)
+                        want = (los.has_los(ax, ay, tx, ty), los.terrain_modifier(ax, ay, tx, ty),
+                                not t.prone and los.has_partial_cover(ax, ay, tx, ty))
+                        got = firing.unit_los(a, t, board, los)
+                        if got != want:
+                            out.append(f"{(ax, ay, a.prone)} -> {(tx, ty, t.prone)}: {got} != {want}")
+                        seen_los += want[0]
+                        seen_mod += want[1] > 0
+                        seen_cover += want[2]
+                        if roof_is_target and not t.prone:
+                            assert not firing.water_partial_cover(t, board)
+        assert not out, f"{len(out)} pairs differ from master:\n" + "\n".join(out[:20])
+        assert seen_los and seen_mod and seen_cover, (seen_los, seen_mod, seen_cover)
+
+
 @lru_cache(maxsize=1)
 def _fixture():
     with gzip.open(FIXTURE, "rt") as f:
