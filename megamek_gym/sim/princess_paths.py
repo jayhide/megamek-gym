@@ -56,60 +56,36 @@ FALL_TOLERANCE = 0.75   # Princess.java: getFallShameIndex() / 20d + 0.50d, inde
 
 
 def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
-                   stand_cost: int = 0, seed: tuple | None = None,
-                   max_mp: int | None = None) -> list[dict]:
+                   stand_cost: int = 0) -> list[dict]:
     """One pass of ``PathEnumerator.computeLongestPaths``: the last path of each
     Java node's deque, if legal. *stand_cost* > 0: a prone unit, whose paths
-    start with the get-up step (free turns until the first hex step).
-
-    *seed*, *max_mp*: ``PathDecorator.generatePossiblePaths`` instead
-    (PathDecorator.java:171-178): the same pathfinder started from a path
-    under way (``movement._facing_bfs_deque``'s *seed*, its MP counted from
-    the start of the move, the get-up included) with *max_mp* as its MP limit,
-    read back the same way but **not** filtered: a path that is no legal move
-    (beyond run MP: the sprint-MP search; run-prohibited beyond walk MP) stays
-    in the list with ``"illegal": True`` (``PathRanker.validatePaths`` drops
-    it, PathRanker.java:218-220)."""
-    if seed is not None:
-        walk_mp = unit.walk_mp
-        accepted = {}
-        _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max_mp,
-                          unit.base_piloting_target(), blocked_hex=enemy_xy,
-                          has_just_stood=unit.prone, java_search=True, accepted_out=accepted,
-                          seed=seed)
-        stand_cost = 0
-        just_stood = unit.prone
-    else:
-        walk_mp = unit.walk_mp - stand_cost
-        run_mp = unit.run_mp - stand_cost
-        if (walk_mp if backward else run_mp) < 0:
-            return []       # the get-up step alone is over the pass's MP limit
-        walk_mp = max(0, walk_mp)
-        accepted = {}
-        _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max(walk_mp, run_mp),
-                          unit.base_piloting_target(), backward=backward, blocked_hex=enemy_xy,
-                          has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
-                          prone_stand_cost=stand_cost)
-        just_stood = stand_cost > 0
+    start with the get-up step (free turns until the first hex step)."""
+    walk_mp = unit.walk_mp - stand_cost
+    run_mp = unit.run_mp - stand_cost
+    if (walk_mp if backward else run_mp) < 0:
+        return []       # the get-up step alone is over the pass's MP limit
+    walk_mp = max(0, walk_mp)
+    accepted: dict = {}
+    _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max(walk_mp, run_mp),
+                      unit.base_piloting_target(), backward=backward, blocked_hex=enemy_xy,
+                      has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
+                      prone_stand_cost=stand_cost)
     sx, sy, sf = unit.x, unit.y, unit.facing
     first_cost = None
     fx, _fy = board.neighbor_table[sx][sy][sf]
-    if fx >= 0 and not just_stood:
+    if fx >= 0 and not stand_cost:
         first_cost = board.mp_cost_table[sx][sy][sf]
     bfs_pass = "backward" if backward else "forward"
     out = []
     skid = paved = None
     for jkey in _java_node_order(accepted):
         x, y, f, mp, hm, psr, path, bmask, run_blocked = accepted[jkey][-1]
-        illegal = False
-        if (run_blocked and mp > walk_mp) or (seed is not None and mp > unit.run_mp):
-            # MoveStep: a run-prohibited step beyond walk MP (and any step
-            # beyond run MP) is illegal, but for the path's first step when it
-            # is a forward step (the amnesty; not for a unit that starts prone)
+        if run_blocked and mp > walk_mp:
+            # MoveStep: a run-prohibited step beyond walk MP is illegal, but for
+            # the path's first step when it is a forward step (the amnesty; not
+            # for a unit that starts prone)
             if not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost):
-                if seed is None:
-                    continue
-                illegal = True
+                continue
         if mp > walk_mp and not backward and board.has_any_pavement:
             # a run: the skid checks of turning on pavement (movement.skid_checks;
             # PathRanker.getMovePathSuccessProbability reads SharedUtility.getPSRList),
@@ -119,15 +95,12 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
                 paved = {(px, py) for px in range(board.width) for py in range(board.height)
                          if board.has_pavement(px, py)}
                 skid = _SkidFactors(board, sx, sy, sf, unit.base_piloting_target(),
-                                    just_stood, paved)
+                                    stand_cost > 0, paved)
             if (sx, sy) in paved or not paved.isdisjoint(path):
                 psr *= skid(path, bmask)
-        m = {"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp + stand_cost,
-             "hexes_moved": hm, "success_probability": psr, "path": path,
-             "backward_mask": bmask, "bfs_pass": bfs_pass}
-        if illegal:
-            m["illegal"] = True
-        out.append(m)
+        out.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp + stand_cost,
+                    "hexes_moved": hm, "success_probability": psr, "path": path,
+                    "backward_mask": bmask, "bfs_pass": bfs_pass})
     return out
 
 
@@ -363,24 +336,36 @@ def _crosses_weak_bridge(move: dict, board: Board, tonnage: float) -> bool:
     return False
 
 
+def _path_key(m: dict) -> tuple:
+    """``MovePath.getKey()``: end hex, facing and prone / jumping / other."""
+    return (m["dest_x"], m["dest_y"], m["facing"],
+            0 if m.get("prone") else 1 if m.get("is_jump") else 2)
+
+
 def validate_paths(moves: list[dict], unit: Unit, board: Board,
                    enemy_xy: tuple[int, int] | None,
                    max_range: int | None = None,
-                   long_range: bool = False) -> list[dict]:
+                   long_range: bool = False,
+                   reached: list | None = None) -> list[dict]:
     """``PathRanker.validatePaths``: the candidates Princess ranks. *enemy_xy*:
     the closest enemy's hex (``findClosestEnemy``; the sim's Princess has one
     enemy), None with no enemy on the board.
 
     *long_range*: *moves* is her long-range list (``princess_longrange``).
     Its paths may be no legal move (``"illegal"``: dropped first,
-    PathRanker.java:218-220); a path found by the long-range search starts
-    with a ``CLIMB_MODE_ON`` step, a step on her start hex, so the collapse
-    rule reads the start hex's building too, with her own mass in it
-    (``willBuildingCollapse`` walks every step, PathRanker.java:558-571;
-    ``BotClient.getMassOfAllInBuilding``); and the success-probability cache,
-    cleared for this ranking (PathRanker.java:110), is filled in this list's
-    order from the paths that reach the check: the returned dicts are copies
-    where the probability is not the path's stored one."""
+    PathRanker.java:218-220); a path of the ground long-range search
+    (``"climb_start"``) starts with a ``CLIMB_MODE_ON`` step, a step on her
+    start hex, so the collapse rule reads the start hex's building too, with
+    her own mass in it (``willBuildingCollapse`` walks every step,
+    PathRanker.java:558-571; ``BotClient.getMassOfAllInBuilding``); and the
+    success-probability cache, cleared for this ranking (PathRanker.java:110),
+    is filled in this list's order from the paths that reach the check: the
+    returned dicts are copies where the probability is not the path's stored
+    one.
+
+    *reached*: receives the paths that reach the fall-tolerance check (legal,
+    the range rule and the collapse rule passed), in order: the ones whose
+    success probability Java has cached when the validation ends."""
     if max_range is None:
         max_range = max_weapon_range(unit)
     tonnage = unit.template.tonnage + 10
@@ -403,15 +388,15 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
         if _crosses_weak_bridge(m, board, tonnage):
             continue
         if long_range:
-            if m.get("long_range") and not m.get("is_jump"):
+            if m.get("climb_start"):
                 cf = board._bldg_cf[unit.x][unit.y] or board._bridge_cf[unit.x][unit.y]
                 if cf > 0 and tonnage + unit.template.tonnage > cf:
                     continue
-            key = (m["dest_x"], m["dest_y"], m["facing"],
-                   0 if m.get("prone") else 1 if m.get("is_jump") else 2)
-            p = cached.setdefault(key, m.get("psr_raw", m["success_probability"]))
+            p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
             if p != m["success_probability"]:
                 m = dict(m, success_probability=p)
+        if reached is not None:
+            reached.append(m)
         if m.get("success_probability", 1.0) < FALL_TOLERANCE:
             continue
         out.append(m)

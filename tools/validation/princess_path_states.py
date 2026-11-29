@@ -455,7 +455,8 @@ def sim_path_key(move: dict, unit, unit_obs: dict) -> int:
 
 
 def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | None,
-            board_games: dict[str, int] | None = None, slim: bool = False) -> list[dict]:
+            board_games: dict[str, int] | None = None, slim: bool = False,
+            heatmap: bool = True) -> list[dict]:
     """Fixture records: per decision the units, Java's path list as packed
     integers (``pack_path``; sorted and delta-coded: the list's order is kept
     only in the collected file), which of them she ranked (``valid``: indices
@@ -466,7 +467,9 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
     earlier state: Java's path enumerator had not caught up), and the
     friendly heat-map / morale dump (``HEATMAP_KEYS``; ``herd`` for the first
     ``TOP_RANKED`` ranked paths). *slim*: without the path list (``paths``,
-    ``valid``, ``other``) — the herding fixture. Read back with
+    ``valid``, ``other``) — the herding fixture; *heatmap* false: without the
+    heat-map / morale dump — the long-range fixture, which adds the
+    long-range dump (``lr``: ``compact_long_range``). Read back with
     ``load_fixture``."""
     from megamek_gym.config import MegaMekConfig
     from megamek_gym.sim.env import MegaMekSimEnv
@@ -510,13 +513,43 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
         rec["java"] = dict(r["java"], best=pack_path(r["java"]["best"]), best_record=r["java"]["best"])
         rec.update(stale=stale, paths=packed, valid=valid, other=other,
                    top=[[pack_path(p), p[10], p[11]] for p in r["ranked"][:TOP_RANKED]])
-        for k in HEATMAP_KEYS:
+        for k in HEATMAP_KEYS if heatmap else ():
             if k in r:
                 rec[k] = r[k][:TOP_RANKED] if k == "herd" else r[k]
+        if "lr" in r:
+            rec["lr"] = compact_long_range(r)
         if slim:
             for k in ("paths", "valid", "other"):
                 del rec[k]
         out.append(rec)
+    return out
+
+
+def compact_long_range(r: dict) -> dict:
+    """The long-range dump of a decision for the fixture: ``calc``, the last
+    ``updateLongRangePaths`` record of the decision's round that searched
+    (None: none logged in this round — her lists are an earlier state's);
+    ``passes`` (``[list size, valid, any damage, behaviour]`` per
+    ``rankPaths`` pass), ``novalid`` (times ``validatePaths`` fell back to
+    the long-range list), and ``list``, the last
+    ``getMovePathsAndSetNecessaryTargets`` record: per long-range path the
+    clipped path's record and its decorations / similar unit paths as packed
+    path integers (``pack_path``, sorted, delta-coded)."""
+    lr = r["lr"]
+    calc = next((c for c in reversed(lr["calc"])
+                 if not c.get("skip") and c["round"] == r["round"]), None)
+    out = {"calc": calc,
+           "passes": [[p["n_in"], p["n_valid"], p["damage"], p["behavior"]] for p in lr["passes"]],
+           "novalid": len(lr["novalid"]), "list": None}
+    if lr["lists"]:
+        li = lr["lists"][-1]
+        out["list"] = {"result": li["result"], "level": li["level"], "force": li.get("force"),
+                       "los": [[*x["pruned"][:3], x["sees"]] for x in li["los"]],
+                       "sorted": li["sorted"],
+                       "groups": [{"pruned": g["pruned"],
+                                   "deco": _delta(sorted(pack_path(p) for p in g["deco"])),
+                                   "similar": _delta(sorted(pack_path(p) for p in g["similar"]))}
+                                  for g in li["pruned"]]}
     return out
 
 
@@ -545,6 +578,11 @@ def load_fixture(path: Path) -> tuple[dict, list[dict]]:
         if "paths" in d:
             d["paths"] = _undelta(d["paths"])
             d["valid"] = _undelta(d["valid"])
+        li = (d.get("lr") or {}).get("list")
+        if li:
+            for g in li["groups"]:
+                g["deco"] = _undelta(g["deco"])
+                g["similar"] = _undelta(g["similar"])
     return data["meta"], data["decisions"]
 
 
@@ -569,6 +607,9 @@ def main(argv=None) -> int:
                     help="with --compact: seeds kept for boards whose name contains BOARD")
     ap.add_argument("--slim", action="store_true",
                     help="with --compact: leave out the path lists (the herding fixture)")
+    ap.add_argument("--no-heatmap", action="store_true",
+                    help="with --compact: leave out the heat-map / morale dump (the long-range "
+                         "fixture, tests/data/princess_longrange_states.json.gz)")
     ap.add_argument("--units", nargs="+", default=["Jenner JR7-D"])
     ap.add_argument("--games", type=int, default=10)
     ap.add_argument("--seed0", type=int, default=0)
@@ -590,7 +631,8 @@ def main(argv=None) -> int:
             rows += raw["decisions"]
             meta = raw["meta"]
         caps = {k: int(v) for k, v in (a.split("=") for a in args.board_games)}
-        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps, slim=args.slim)
+        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps, slim=args.slim,
+                       heatmap=not args.no_heatmap)
         recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
         meta = dict(meta, move_types=list(MOVE_TYPES), top_ranked=TOP_RANKED,
                     compact_of=[Path(f).name for f in args.compact])

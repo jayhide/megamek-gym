@@ -825,6 +825,11 @@ class MovementPhaseMixin:
                 self._record_princess_move(orig_idx, opp, opp_moves[opp_action])
             opp_move_info = self._execute_move(opp, opp_moves, opp_action,
                                                enemy_xy=rl_xy)
+            rec = getattr(self, "_princess_choice", None)
+            if rec is not None and opp_move_info is not None and perturbed is None:
+                # her behaviour when she picked (UnitBehavior.BehaviorType; the
+                # round log's record of the MoveToContact switch)
+                opp_move_info["princess_behavior"] = rec[0].behavior
             opp_move_infos[orig_idx] = opp_move_info
             # Update the hex set: remove pre-move position, add post-move
             all_opp_hexes.discard(pre_move_pos)
@@ -889,7 +894,7 @@ class MovementPhaseMixin:
 
         choice = ranked_list(opp, self.board, cands, rl_xy,
                              lambda: paths.long_paths(rl_xy, damage_at_1, crippled),
-                             keys_fn, damage_at_1)
+                             keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy))
         self._princess_choice = (choice, ctx, opp_obs, rl_obs)
         return choice.paths
 

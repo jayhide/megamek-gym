@@ -428,6 +428,13 @@ def tie_break_key(move: dict, ctx: TieBreak | None) -> int:
     ident = (ctx.seed, ctx.round, ctx.unit, move["dest_x"], move["dest_y"], move["facing"],
              move["mp_used"], move.get("hexes_moved", 0), bool(move.get("is_jump")),
              bool(move.get("is_sprint")), move.get("bfs_pass"))
+    # Her long-range list (princess_longrange) holds the same end state several
+    # times (the clipped path, its decorations at each MP, the similar unit
+    # path): each entry is a path of Java's ranked set, so each gets its own
+    # hash ("copy": its number among the entries of the same identity). Other
+    # lists carry no such key and hash as before.
+    if move.get("copy"):
+        ident += (move["copy"],)
     digest = hashlib.blake2b(repr(ident).encode(), digest_size=8).digest()
     return int.from_bytes(digest, "big")
 

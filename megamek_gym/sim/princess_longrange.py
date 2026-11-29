@@ -214,6 +214,17 @@ class _Search:
         self.walk_mp, self.run_mp = unit.walk_mp, unit.run_mp
         self.tonnage = unit.template.tonnage
         self.clusters = clusters
+        # CachedEntityState.getJumpMP (getAnyTypeMaxJumpMP: wherever she
+        # stands) and MoveStep's getAvailableJumpMP (getJumpMPWithTerrain)
+        self.jump_avail = 0
+        self.torso_jets = 0
+        if jump:
+            from megamek_gym.sim.movement import jump_mp_with_terrain
+            from megamek_gym.sim.unit import Location
+            self.jump_avail = jump_mp_with_terrain(unit, board)
+            self.torso_jets = sum(k for loc, k in unit.jump_jets_remaining.items()
+                                  if loc in (Location.CT, Location.LT, Location.RT))
+        self.start_abs = board._elev[unit.x][unit.y] + unit_elevation(board, unit.x, unit.y)
         b = board
         cx, cy = closest
         self.dest_level = b._elev[cx][cy]
@@ -286,6 +297,11 @@ class _Search:
              "lev_total": 0, "add_total": 0, "to_level": (), "elev": unit_elevation(b, u.x, u.y),
              "run_blocked": False, "legal": True, "stood": False, "moved": False}
         if self.jump:
+            # a jump path only for a unit that can jump from where it stands
+            # (getJumpMPWithTerrain) and is not prone (:79-88)
+            if self.jump_avail <= 0 or u.prone:
+                return None
+            self._jump_water(n, u.x, u.y)       # addStep(START_JUMP) on the start hex
             return n
         if u.prone:
             # GET_UP: 2 MP, 1 for a unit with 1 run MP (MoveStep GetUpStep);
@@ -313,7 +329,8 @@ class _Search:
                 mp += 1                 # a turn: 1 MP; free in a jump and just after standing up
             n["mp"], n["facing"] = mp, facing
             if self.jump:
-                legal = mp <= self.jump_mp
+                # a turn in the air: the movement type of the step before
+                legal = step_legal[-1] if step_legal else mp <= self.jump_avail
             else:
                 legal = self._mp_legal(mp, n["run_blocked"], False)
                 # a turn in the enemy's hex is no legal end (stacking)
@@ -327,7 +344,7 @@ class _Search:
             return None                 # MoveLegalityIndicator.outOfBounds
         d = facing
         cost = b.mp_cost_table[x][y][d]
-        src_abs = b._elev[x][y] + p["elev"]
+        src_abs = b._elev[x][y] + p["elev"]     # where a unit stands in the hex it leaves
         dest_rel = unit_elevation(b, nx, ny)
         dest_abs = b._elev[nx][ny] + dest_rel
         change = dest_abs - src_abs
@@ -335,9 +352,22 @@ class _Search:
         weak = (bldg_cf > 0 and bldg_cf < self.tonnage) or (bridge_cf > 0 and bridge_cf < self.tonnage)
         if self.jump:
             mp += 1
-            step_ok = True
-            legal = mp <= self.jump_mp
             run_blocked = False
+            dest_rel = self._jump_elevation(nx, ny)
+            dest_abs = b._elev[nx][ny] + dest_rel
+            change = dest_abs - src_abs
+            hexes = p["hexes"] + 1
+            # MoveStep: a jump step while MP used <= getAvailableJumpMP
+            # (MoveStep.java:1923-1933); MovePath.performIllegalCheck
+            # (:486-507): not more steps than the distance from the start hex
+            # to this one, no building higher than start altitude + jump MP;
+            # MoveStep.isMovementPossible (:3524-3539): no hex above start
+            # altitude + available jump MP
+            legal = (mp <= self.jump_avail
+                     and hexes <= b.hex_distance(self.unit.x, self.unit.y, nx, ny)
+                     and b._elev[nx][ny] + b._bldg_elev[nx][ny] <= self.start_abs + self.jump_mp
+                     and dest_abs <= self.start_abs + self.jump_avail)
+            step_ok = True
         else:
             if cost < 0:
                 # elevation change over 2 either way (Mek.getMaxElevationChange):
@@ -355,19 +385,7 @@ class _Search:
                  step_legal=step_legal + (legal,), elev=dest_rel, run_blocked=run_blocked,
                  legal=legal, stood=False, moved=True)
         if self.jump:
-            # a jump that comes down in water loses jump MP next turn
-            # (BulldozerMovePath.addStep :140-158), not over a bridge hex
-            if bridge_cf <= 0:
-                depth = b._depth[nx][ny]
-                extra = None
-                if depth == 1:
-                    extra = self.jump_mp - self.torso_jets
-                elif depth > 1:
-                    extra = self.jump_mp
-                if extra is not None and n["add"].get((nx, ny)) != extra:
-                    n["add"] = dict(n["add"])
-                    n["add"][(nx, ny)] = extra
-                    n["add_total"] = sum(n["add"].values())
+            self._jump_water(n, nx, ny)
             n["mli"] = (change, weak)
             return n
         if not legal:
@@ -375,7 +393,47 @@ class _Search:
         n["mli"] = (change, weak)
         return n
 
-    torso_jets = 0
+    def _jump_water(self, n: dict, x: int, y: int) -> None:
+        """``BulldozerMovePath.addStep`` (:140-158) for a jumping path: a hex
+        of water that is not a bridge hex costs the jump MP it would take
+        away next turn — all of it deeper than 1, all but the torso jets' in
+        depth 1."""
+        b = self.board
+        if b._bridge_cf[x][y] > 0:
+            return
+        depth = b._depth[x][y]
+        if depth == 1:
+            extra = self.jump_mp - self.torso_jets
+        elif depth > 1:
+            extra = self.jump_mp
+        else:
+            return
+        n["add"] = {**n["add"], (x, y): extra}
+        n["add_total"] = sum(n["add"].values())
+
+    def _jump_elevation(self, x: int, y: int) -> int:
+        """A jumping step's elevation in a hex (MoveStep.java:532-603): the
+        roof, the bottom of the water, the bridge deck when the jump reaches
+        it."""
+        return jump_elevation(self.board, x, y, self.start_abs + self.jump_avail)
+
+    def _share_cluster(self, ch: dict) -> bool:
+        """``BoardClusterTracker.coordinatesShareCluster`` of the child's hex
+        and the closest destination, each at the elevation a unit stands at
+        there (DestructionAwareDestinationPathfinder.java:258-274)."""
+        b = self.board
+        first = (ch["x"], ch["y"])
+        second = (self.cx, self.cy)
+        e1 = b._elev[first[0]][first[1]] + ch["elev"]
+        e2 = standing_level(b, self.cx, self.cy, b._bridge_cf[self.cx][self.cy] > 0)
+        if self.clusters is None:
+            self.clusters = [board_clusters(self.unit, b, self.damage_at_1, aware, bridges)
+                             for bridges in (True, False) for aware in (False, True)]
+        for cl in self.clusters:
+            c = cl.get(first)
+            if c is not None and c.get(first) == e1 and second in c and c[second] == e2:
+                return True
+        return False
 
     def run(self) -> LongPath | None:
         start = self.start()
@@ -421,9 +479,6 @@ class _Search:
                         tuple(best["lev"].items()), tuple(best["add"].items()),
                         best["to_level"], (self.cx, self.cy), self.jump, best["elev"])
 
-    def _share_cluster(self, ch: dict) -> bool:
-        raise NotImplementedError
-
 
 def find_path(unit: Unit, board: Board, dests: list[tuple[int, int]],
               enemy_xy: tuple[int, int] | None, damage_at_1: float,
@@ -432,7 +487,88 @@ def find_path(unit: Unit, board: Board, dests: list[tuple[int, int]],
     closest = closest_coords(dests, unit, board, damage_at_1)
     if closest is None:
         return None
-    return _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump, 0).run()
+    return _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump,
+                   unit.jump_mp if jump else 0).run()
+
+
+def jump_elevation(board: Board, x: int, y: int, max_abs: int) -> int:
+    """A jumping step's elevation in a hex (MoveStep.java:532-603): the roof
+    of a building, else the bottom of the water (``Math.max(depth,
+    building)``: a hex without a building has no ``BLDG_ELEV`` level), and
+    the bridge deck when the jump can reach it (*max_abs*: start altitude +
+    available jump MP)."""
+    elev = board._bldg_elev[x][y] if board._bldg_cf[x][y] > 0 else -board._depth[x][y]
+    if board._bridge_cf[x][y] > 0 and max_abs - board._elev[x][y] >= board._bridge_elev[x][y]:
+        elev = max(elev, board._bridge_elev[x][y])
+    return elev
+
+
+def standing_level(board: Board, x: int, y: int, bridge_top: bool) -> int:
+    """``BoardEdgePathFinder.calculateUnitElevationInHex`` for a mek
+    (BoardEdgePathFinder.java:710-737), an absolute level: the bridge deck
+    when *bridge_top*, a building's roof, the bottom of water that has no
+    bridge over it, else the hex level."""
+    if bridge_top and board._bridge_cf[x][y] > 0:
+        return board._elev[x][y] + max(board._bridge_elev[x][y], board._bldg_elev[x][y])
+    if board._bldg_cf[x][y] > 0:
+        return board._elev[x][y] + board._bldg_elev[x][y]
+    if board._depth[x][y] > 0 and board._bridge_cf[x][y] <= 0:
+        return board._elev[x][y] - board._depth[x][y]
+    return board._elev[x][y]
+
+
+def board_clusters(unit: Unit, board: Board, damage_at_1: float, destruction_aware: bool,
+                   use_bridge_top: bool) -> dict:
+    """``BoardClusterTracker.generateClusters`` for a walker
+    (BoardClusterTracker.java:227-310): hex -> its cluster (hex -> the level a
+    unit stands at). Hexes are joined to the largest cluster among their
+    already-visited neighbours within 2 levels, and the others merged into
+    it; a building too weak for the unit (``buildingPlowThroughRequired``:
+    weight > CF) is left out, or kept when the search may level it."""
+    weight = unit.template.tonnage
+    clusters: dict = {}
+
+    def plow(x: int, y: int) -> bool:
+        cf = board._bldg_cf[x][y]
+        return cf > 0 and weight > cf
+
+    def level(x: int, y: int) -> int:
+        if (use_bridge_top and board._bridge_cf[x][y] > 0
+                and weight <= board._bridge_cf[x][y]):
+            return board._elev[x][y] + max(board._bridge_elev[x][y], board._bldg_elev[x][y])
+        return standing_level(board, x, y, False)
+
+    for x in range(board.width):
+        for y in range(board.height):
+            if plow(x, y) and not (destruction_aware and leveling_cost(
+                    board, x, y, damage_at_1, unit.run_mp) > CANNOT_LEVEL):
+                continue
+            mine = level(x, y)
+            join = []
+            biggest = None
+            for d in range(6):
+                nb = translated(x, y, d)
+                c = clusters.get(nb)
+                if c is None:
+                    continue
+                if abs(level(*nb) - mine) > 2 or plow(*nb):
+                    continue
+                join.append(nb)
+                if biggest is None or len(c) > len(biggest):
+                    biggest = c
+            if biggest is None:
+                clusters[(x, y)] = {(x, y): mine}
+            else:
+                biggest[(x, y)] = mine
+                clusters[(x, y)] = biggest
+                for nb in join:
+                    old = clusters[nb]
+                    if old is biggest:
+                        continue
+                    for member, lv in list(old.items()):
+                        biggest[member] = lv
+                        clusters[member] = biggest
+    return clusters
 
 
 # ---------------------------------------------------------------------------
@@ -446,17 +582,42 @@ def sort_long_paths(paths: list[LongPath]) -> list[LongPath]:
     return sorted(paths, key=lambda p: (p.mp + p.leveling_cost + p.additional_cost, p.hexes))
 
 
-def clip_to_possible(lp: LongPath) -> int:
+def clip_to_possible(lp: LongPath, unit: Unit | None = None,
+                     enemy_xy: tuple[int, int] | None = None) -> int:
     """``MovePath.clipToPossible`` (MovePath.java:1130-1149): the number of
-    leading steps kept, up to the first step whose movement type is illegal.
-    (The last step of the whole path is also judged as an end position,
-    ``getMovementType(isEndStep)``: a ground path's last step is illegal
-    already when it ends on the enemy's hex.)"""
+    leading steps kept, up to the first step whose
+    ``getMovementType(isEndStep(step))`` is illegal. A step is an end step
+    when every step after it is illegal, judged as an end itself
+    (``MoveStep.isEndPos``, MoveStep.java:1285-1316), and an end step must be
+    a legal end position (``isLegalEndPos``, :1216-1241): so the path is cut
+    back to the last step that is both of a legal movement type and a legal
+    place to stop. For a ground path that is the last step of a legal type
+    (a step onto the enemy's hex is not one). A jump path's steps over the
+    enemy's hex are jump steps but no place to land, and neither is the hex
+    it starts from ("can't jump zero hexes"): a jump path cut back to its
+    ``START_JUMP`` step is cut to nothing (*unit*, *enemy_xy*: her state and
+    the enemy's hex when the path was found; needed for a jump path)."""
     n = 0
     for ok in lp.step_legal:
         if not ok:
             break
         n += 1
+    if lp.jumping:
+        x, y = unit.x, unit.y
+        f = unit.facing
+        ends = []
+        hexes = 0
+        for c in lp.steps[:n]:
+            if c == "R":
+                f = (f + 1) % 6
+            elif c == "L":
+                f = (f + 5) % 6
+            else:
+                x, y = translated(x, y, f)
+                hexes += 1
+            ends.append(hexes > 0 and (x, y) != enemy_xy)
+        while n > 0 and not ends[n - 1]:
+            n -= 1
     return n
 
 
@@ -490,44 +651,31 @@ def _water_psr(unit: Unit, board: Board, path: tuple) -> tuple[float, bool]:
     return p, wet_any
 
 
-def _seed(unit: Unit, board: Board, lp: LongPath, n: int) -> tuple:
-    """The first *n* steps of *lp* as a ``movement._facing_bfs_deque`` seed."""
-    from megamek_gym.sim.movement import (
-        _STEP_FORWARD, _STEP_JS_TURN_LEFT, _STEP_JS_TURN_RIGHT, _STEP_NONE,
-        _STEP_TURN_LEFT, _STEP_TURN_RIGHT,
-    )
-    steps = lp.steps[:n]
-    x, y, f, path = _replay(unit, steps)
-    mp = lp.step_mp[n - 1] if n else 0
-    psr, wet = _water_psr(unit, board, path)
-    # the trailing turns (MovePath.getEndStepCount) and whether the path is
-    # still in the free turns after the get-up (no hex step yet)
-    k = 0
-    while k < len(steps) and steps[-1 - k] in "LR" and steps[-1 - k] == steps[-1]:
-        k += 1
-    just_stood = steps.startswith("U") and "F" not in steps
-    if not steps:
-        last = _STEP_NONE
-    elif steps[-1] == "R":
-        last = _STEP_JS_TURN_RIGHT if just_stood else _STEP_TURN_RIGHT
-    elif steps[-1] == "L":
-        last = _STEP_JS_TURN_LEFT if just_stood else _STEP_TURN_LEFT
-    else:
-        last = _STEP_FORWARD        # a hex step, or the get-up (movement: GET_UP as forward)
-    return (mp, len(path), x, y, f, psr, last, k, path, wet, False, 0)
+def _mp_legal(unit: Unit, mp: int, run_blocked: bool, first_forward: bool) -> bool:
+    """The MP side of a ground step's movement type (MoveStep.compileIllegal,
+    MoveStep.java:2060-2130, :2329-2338): within walk MP; within run MP
+    unless running is prohibited (water entered); or the amnesty for the
+    path's first step when it is a forward step of a unit that is not
+    prone."""
+    if mp <= unit.walk_mp:
+        return True
+    if mp <= unit.run_mp and not run_blocked:
+        return True
+    return first_forward and unit.walk_mp > 0 and not unit.prone
 
 
-def path_move(unit: Unit, board: Board, lp: LongPath, n: int) -> dict:
-    """The first *n* steps of a long-range path as a move dict of
-    ``princess_paths.candidate_paths``' shape (``"long_range": True``). Its
-    success probability: the water-entry rolls and, for a run over pavement,
-    the skid rolls, as her other paths (``princess_paths._longest_paths``);
-    the roll for running with a damaged gyro / hip is the caller's
+def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool,
+               tag: dict) -> dict:
+    """A ground path given by its steps (after ``CLIMB_MODE_ON``; ``U`` get
+    up, ``L`` / ``R`` turn, ``F`` forward) and the MP used after each, as a
+    move dict of ``princess_paths.candidate_paths``' shape. Its success
+    probability: the water-entry rolls and, for a run over pavement, the skid
+    rolls, as her other paths (``princess_paths._longest_paths``); the roll
+    for running with a damaged gyro / hip is the caller's
     (``long_range_list``)."""
     from megamek_gym.sim.movement import _SkidFactors
-    steps = lp.steps[:n]
     x, y, f, path = _replay(unit, steps)
-    mp = lp.step_mp[n - 1] if n else 0
+    mp = step_mp[-1] if step_mp else 0
     psr, _wet = _water_psr(unit, board, path)
     if mp > unit.walk_mp and board.has_any_pavement and path:
         paved = {(px, py) for px in range(board.width) for py in range(board.height)
@@ -537,10 +685,265 @@ def path_move(unit: Unit, board: Board, lp: LongPath, n: int) -> dict:
                                 unit.prone, paved)(path, 0)
     m = {"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp, "hexes_moved": len(path),
          "success_probability": psr, "path": path, "backward_mask": 0, "bfs_pass": "forward",
-         "long_range": True, "steps": steps}
-    if n and not lp.step_legal[n - 1]:
+         "long_range": True, "steps": steps, "step_mp": tuple(step_mp), **tag}
+    if not legal:
         m["illegal"] = True
     return m
+
+
+def path_move(unit: Unit, board: Board, lp: LongPath, n: int) -> dict:
+    """The first *n* steps of a long-range path as a move dict
+    (``steps_move``). A ground long-range path starts with a
+    ``CLIMB_MODE_ON`` step on her start hex (``"climb_start"``); a jump path
+    clipped to nothing is the empty path."""
+    legal = not n or lp.step_legal[n - 1]
+    return steps_move(unit, board, lp.steps[:n], lp.step_mp[:n], legal,
+                      {} if lp.jumping else {"climb_start": True})
+
+
+def _decoration_search(unit: Unit, board: Board, enemy_xy, steps: str, step_mp: tuple,
+                       max_mp: int) -> list[tuple]:
+    """``PathDecorator.generatePossiblePaths`` (PathDecorator.java:171-178):
+    a forward ``LongestPathFinder`` within *max_mp* started from the path
+    *steps* (MP after each step: *step_mp*) instead of the empty path, read
+    back with ``getLongestComputedPaths``: per node (hex, facing) the last
+    path of its deque, in the path-cost map's order, as ``(steps, step_mp,
+    run_blocked at each step)``.
+
+    The same search as ``movement._facing_bfs_deque(java_search=True)``,
+    which starts from the unit's state only (``princess_paths
+    ._longest_paths``; its notes on Java's queue order, the relaxation and
+    the run-prohibited paths apply): candidates leave Java's
+    ``PriorityQueue`` by (MP, most hexes), are relaxed against the top of
+    their node's deque (``candidateIsWorseThanTopOfStack``), and an accepted
+    path queues a turn right, a turn left (never back, at most three one
+    way; free until the first hex step after a get-up) and a forward step
+    (``movement._step_target``). Here each path also carries its steps, which
+    ``MovePath.clipToPossible`` needs when a path that is no legal move is
+    ranked (``clip_move``)."""
+    from megamek_gym.sim.movement import (
+        _MAX_CONSEC_TURNS, _PSR_PROBS, _java_node_order, _java_pq_pop, _java_pq_push,
+        _step_target,
+    )
+    b = board
+    x, y, f, path = _replay(unit, steps)
+    _psr, wet = _water_psr(unit, b, path)
+    wets = []
+    seen_wet = False
+    px, py, pf = unit.x, unit.y, unit.facing
+    for c in steps:
+        if c == "F":
+            px, py = translated(px, py, pf)
+            if b._depth[px][py] > 0 and not b.on_bridge_deck(px, py):
+                seen_wet = True
+        elif c == "R":
+            pf = (pf + 1) % 6
+        elif c == "L":
+            pf = (pf + 5) % 6
+        wets.append(seen_wet)
+    last, consec = "", 0
+    if steps:
+        last = steps[-1]
+        if last in "LR":
+            while consec < len(steps) and steps[-1 - consec] == last:
+                consec += 1
+    just_stood = steps.startswith("U") and "F" not in steps
+    mp0 = step_mp[-1] if step_mp else 0
+    piloting = unit.base_piloting_target()
+    nb, cost_t, ediff = b.neighbor_table, b.mp_cost_table, b.elev_diff_table
+    heap: list = []
+    # entry: (mp, -hexes, x, y, facing, last step, turns in a row, just stood,
+    #         steps, step_mp, wet flags)
+    _java_pq_push(heap, (mp0, -len(path), x, y, f, last, consec, just_stood, steps,
+                         tuple(step_mp), tuple(wets)))
+    tops: dict = {}
+    accepted: dict = {}
+    while heap:
+        e = _java_pq_pop(heap)
+        mp, nhm, cx, cy, cf, lst, cons, js, st, smp, sw = e
+        hm = -nhm
+        node = (cx, cy, cf)
+        top = tops.get(node)
+        if top is not None:
+            top_mp, top_hm = top
+            if top_mp > mp or top_hm > hm or top_hm == hm or top_mp == mp:
+                continue
+        tops[node] = (mp, hm)
+        accepted[node] = e
+        t_mp = mp if js else mp + 1
+        if lst != "L" and not (lst == "R" and cons >= _MAX_CONSEC_TURNS) and t_mp <= max_mp:
+            _java_pq_push(heap, (t_mp, nhm, cx, cy, (cf + 1) % 6, "R",
+                                 cons + 1 if lst == "R" else 1, js, st + "R", smp + (t_mp,),
+                                 sw + (sw[-1] if sw else False,)))
+        if lst != "R" and not (lst == "L" and cons >= _MAX_CONSEC_TURNS) and t_mp <= max_mp:
+            _java_pq_push(heap, (t_mp, nhm, cx, cy, (cf + 5) % 6, "L",
+                                 cons + 1 if lst == "L" else 1, js, st + "L", smp + (t_mp,),
+                                 sw + (sw[-1] if sw else False,)))
+        step = _step_target(b, nb, cost_t, ediff, b._bridge_cf, b._bldg_cf, b._depth,
+                            cx, cy, cf, False, enemy_xy, unit.x, unit.y, 0, piloting,
+                            _PSR_PROBS)
+        if step:
+            nx, ny, cost, wet_step, _mult, _back = step
+            if mp + cost <= max_mp:
+                _java_pq_push(heap, (mp + cost, nhm - 1, nx, ny, cf, "F", 0, False, st + "F",
+                                     smp + (mp + cost,),
+                                     sw + ((sw[-1] if sw else False) or wet_step,)))
+    return [(accepted[k][8], accepted[k][9], accepted[k][10]) for k in _java_node_order(accepted)]
+
+
+def _ground_step_legal(unit: Unit, steps: str, step_mp: tuple, wets: tuple) -> tuple:
+    """Per step of a ground path: is its movement type legal (``_mp_legal``)."""
+    out = []
+    for i, c in enumerate(steps):
+        first_forward = c == "F" and i == 0
+        out.append(_mp_legal(unit, step_mp[i], wets[i], first_forward))
+    return tuple(out)
+
+
+def _jump_psr(unit: Unit, board: Board, x: int, y: int) -> float:
+    """Success probability of a jump's landing rolls, as
+    ``movement._enumerate_jump_moves``: landing with a damaged gyro / leg
+    (``checkLandingWithDamage``) and landing in water."""
+    from megamek_gym.sim.movement import (
+        _PSR_PROBS, landing_roll_needed, terrain_psr_modifier, water_psr_modifier,
+    )
+    base = unit.base_piloting_target()
+    p = 1.0
+    if landing_roll_needed(unit):
+        p = _PSR_PROBS.get(base + terrain_psr_modifier(board, x, y), 0.0)
+    depth = board._depth[x][y]
+    if depth > 0 and not board.on_bridge_deck(x, y):
+        p = p * _PSR_PROBS.get(base + water_psr_modifier(depth), 0.0)
+    return p
+
+
+def _jump_move(unit: Unit, board: Board, x: int, y: int, facing: int, steps: int,
+               legal: bool, tag: dict) -> dict:
+    m = {"dest_x": x, "dest_y": y, "facing": facing, "mp_used": steps, "hexes_moved": steps,
+         "success_probability": _jump_psr(unit, board, x, y),
+         "path": ((unit.x, unit.y), (x, y)), "is_jump": True, "long_range": True, **tag}
+    if not legal:
+        m["illegal"] = True
+    return m
+
+
+def jump_path_move(unit: Unit, board: Board, lp: LongPath, n: int,
+                   enemy_xy: tuple[int, int] | None) -> dict:
+    """The first *n* steps of a jump long-range path as a jump move dict. A
+    legal move when its last step is one (``step_legal``) and its hex a legal
+    end (``MoveStep.isLegalEndPos``): at least one hex jumped, not the
+    enemy's hex (*enemy_xy*: where the enemy stood when the path was
+    found)."""
+    steps = lp.steps[:n]
+    x, y, f, path = _replay(unit, steps)
+    legal = bool(path) and lp.step_legal[n - 1] and (x, y) != enemy_xy
+    m = _jump_move(unit, board, x, y, f, len(path), legal, {"steps": steps})
+    return m
+
+
+def decorate_jump(unit: Unit, board: Board, lp: LongPath, n: int,
+                  enemy_xy: tuple[int, int] | None) -> list[dict]:
+    """``PathDecorator.decorateJumpPath`` (PathDecorator.java:77-106): every
+    path a ``LongestPathFinder`` finds from the clipped jump path within her
+    jump MP (``CachedEntityState.getJumpMP``), unfiltered.
+
+    A jumping path's MP and hexes moved are both its number of hex steps and
+    its turns are free, so the pathfinder's relaxation
+    (``candidateIsWorseThanTopOfStack``) keeps, per hex and facing, one path
+    for every step count that reaches it and reads back the one with the
+    most steps. Such a path is a legal move only when it is as long as the
+    distance from her start hex to its end (``MovePath.performIllegalCheck``,
+    MovePath.java:486-494) — in practice the hexes exactly her jump MP away,
+    or the clipped path's own hex. The search steps through
+    ``MoveStep.isMovementPossible``: a step whose movement type is a jump may
+    not rise above start altitude + available jump MP (:3524-3539); a step
+    that is no legal jump step is held to a walker's two levels, a building
+    hex counting as its ground level for a unit that began the move on the
+    ground (:3172-3178, :3336-3348).
+
+    Not reproduced: which of several equal candidates (same step count, a
+    turn or a hex step) reaches a hex and facing first is Java's queue order;
+    here hex steps come before turns. It decides the path's steps, not its
+    end, MP or legality.
+    """
+    from megamek_gym.sim.movement import jump_mp_with_terrain
+    b = board
+    sx, sy = unit.x, unit.y
+    max_mp = unit.jump_mp
+    avail = jump_mp_with_terrain(unit, b)
+    start_rel = unit_elevation(b, sx, sy)
+    start_abs = b._elev[sx][sy] + start_rel
+    on_ground = start_rel == 0
+    steps0 = lp.steps[:n]
+    x0, y0, f0, path0 = _replay(unit, steps0)
+    k = len(path0)
+
+    def jelev(x, y):
+        return jump_elevation(b, x, y, start_abs + avail)
+
+    def typed_jump(x, y, s) -> bool:
+        return (0 < s <= avail and s <= b.hex_distance(sx, sy, x, y)
+                and b._elev[x][y] + b._bldg_elev[x][y] <= start_abs + unit.jump_mp
+                and b._elev[x][y] + jelev(x, y) <= start_abs + avail)
+
+    def dest_alt(x, y):
+        if b._bldg_cf[x][y] > 0 and on_ground and b._bridge_cf[x][y] <= 0:
+            return b._elev[x][y] - b._depth[x][y]
+        return b._elev[x][y] + jelev(x, y)
+
+    def possible(px, py, x, y, typed: bool) -> bool:
+        da = dest_alt(x, y)
+        if typed:
+            return da <= start_abs + avail
+        sa = b._elev[px][py] + jelev(px, py) if (px, py) != (sx, sy) or k else start_abs
+        return abs(sa - da) <= 2
+
+    # trailing turns of the start path (the turn limits of NextStepsAdjacencyMap)
+    last, consec = "", 0
+    if steps0 and steps0[-1] in "LR":
+        last = steps0[-1]
+        while consec < len(steps0) and steps0[-1 - consec] == last:
+            consec += 1
+    seed_typed = bool(path0) and lp.step_legal[n - 1]
+    # node -> (steps, typed) of its longest path so far
+    best: dict[tuple[int, int, int], tuple[int, bool]] = {}
+    layer: dict[tuple[int, int, int], tuple[str, int, bool]] = {(x0, y0, f0): (last, consec, seed_typed)}
+    s = k
+    while layer:
+        # turns in the hex (free; never back, at most three one way)
+        queue = list(layer.items())
+        i = 0
+        while i < len(queue):
+            (x, y, f), (lst, cons, typed) = queue[i]
+            i += 1
+            for t, df in (("R", 1), ("L", 5)):
+                if lst and lst != t and lst in "LR":
+                    continue
+                if lst == t and cons >= 3:
+                    continue
+                node = (x, y, (f + df) % 6)
+                if node in layer or not possible(x, y, x, y, typed):
+                    continue
+                layer[node] = (t, cons + 1 if lst == t else 1, typed)
+                queue.append((node, layer[node]))
+        for node, (_l, _c, typed) in layer.items():
+            best[node] = (s, typed)
+        nxt: dict = {}
+        if s < max_mp:
+            for (x, y, f), (_l, _c, _typed) in layer.items():
+                nx, ny = translated(x, y, f)
+                if not _on_board(b, nx, ny) or (nx, ny, f) in nxt:
+                    continue
+                typed = typed_jump(nx, ny, s + 1)
+                if possible(x, y, nx, ny, typed):
+                    nxt[(nx, ny, f)] = ("F", 0, typed)
+        layer = nxt
+        s += 1
+    out = []
+    for (x, y, f), (steps, typed) in best.items():
+        legal = typed and steps > 0 and (x, y) != enemy_xy
+        out.append(_jump_move(unit, b, x, y, f, steps, legal, {"decoration": max_mp}))
+    return out
 
 
 def desired_mps(unit: Unit) -> list[int]:
@@ -561,33 +964,77 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
     each MP of ``desired_mps`` the clipped path cut back to that MP
     (``clipToDesiredMP``: last steps removed while it uses more) and every
     path a ``LongestPathFinder`` (forward) finds from there within it
-    (``generatePossiblePaths``), unfiltered. *enemy_xy*: the enemy's hex now
-    (the search compiles its steps on the current game)."""
-    from megamek_gym.sim.princess_paths import _longest_paths
+    (``_decoration_search``), unfiltered: a path that is no legal move (beyond
+    run MP: the sprint-MP search; run-prohibited beyond walk MP) is in the
+    list with ``"illegal": True`` (``PathRanker.validatePaths`` drops it,
+    PathRanker.java:218-220). *enemy_xy*: the enemy's hex now (the search
+    compiles its steps on the current game)."""
     out: list[dict] = []
     seeds_seen: set[int] = set()
+    tag = {} if lp.jumping else {"climb_start": True}
     for mp in desired_mps(unit):
         n = n_clip
         while n > 0 and lp.step_mp[n - 1] > mp:
             n -= 1
-        seed = _seed(unit, board, lp, n)
-        found = _longest_paths(unit, board, enemy_xy, False, seed=seed, max_mp=mp)
-        for m in found:
+        seed = lp.steps[:n]
+        if unit.prone and not seed:
+            # the get-up step alone is over this MP: the search starts from
+            # the prone unit, which can stay down or turn lying down
+            # (NextStepsAdjacencyMap: a prone path's neighbours are its turns
+            # and the get-up; princess_paths._prone_paths)
+            from megamek_gym.sim.princess_paths import _prone_paths
+            for m in _prone_paths(unit):
+                if m["mp_used"] > mp:
+                    continue
+                if m["mp_used"] == 0:
+                    if n in seeds_seen:
+                        continue
+                    seeds_seen.add(n)
+                out.append(dict(m, long_range=True, decoration=mp, **tag))
+            continue
+        for steps, step_mp, wets in _decoration_search(unit, board, enemy_xy, seed,
+                                                       lp.step_mp[:n], mp):
             # The search's start path is one of its results while nothing
             # longer reaches its node. Java collects the results in a
             # HashSet<MovePath>, and two start paths cut to the same step are
             # equal there (MovePath.equals compares the step lists, and the
             # clones share their MoveStep objects, MovePath.copyFields; a path
             # the search extends holds new steps): it is in the set once.
-            if (m["mp_used"] == seed[0] and m["path"] == seed[8] and m["facing"] == seed[4]
-                    and (m["dest_x"], m["dest_y"]) == (seed[2], seed[3])):
+            if steps == seed:
                 if n in seeds_seen:
                     continue
                 seeds_seen.add(n)
-            m["long_range"] = True
-            m["decoration"] = mp
+            legal = _ground_step_legal(unit, steps, step_mp, wets)
+            m = steps_move(unit, board, steps, step_mp, not legal or legal[-1],
+                           {"decoration": mp, "step_legal": legal, **tag})
             out.append(m)
     return out
+
+
+def clip_move(unit: Unit, board: Board, m: dict, run_p: float = 1.0) -> dict | None:
+    """``MovePath.clipToPossible`` on a path of the long-range list that is no
+    legal move, as the ranker does to every path it scores
+    (``SharedUtility.doPSRCheck``, SharedUtility.java:219, on
+    ``BasicPathRanker.rankPath``'s copy, :851): the path up to its first step
+    of an illegal movement type. Only for the paths that carry their steps
+    (the ground decorations); None for another illegal path (``long_range_list``
+    notes which)."""
+    if not m.get("illegal"):
+        return m
+    legal = m.get("step_legal")
+    if legal is None:
+        return None
+    n = 0
+    for ok in legal:
+        if not ok:
+            break
+        n += 1
+    tag = {k: m[k] for k in ("decoration", "climb_start") if k in m}
+    c = steps_move(unit, board, m["steps"][:n], m["step_mp"][:n], True,
+                   {**tag, "clipped_from": (m["dest_x"], m["dest_y"], m["facing"])})
+    if run_p < 1.0 and c["mp_used"] > unit.walk_mp:
+        c["success_probability"] *= run_p     # running with a damaged gyro / hip
+    return c
 
 
 def similar_unit_paths(unit_paths: list[dict], board: Board, destination: tuple[int, int],
@@ -618,13 +1065,18 @@ class LongRange(NamedTuple):
 
 def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
                     unit_paths: list[dict], enemy_xy: tuple[int, int] | None,
-                    sees_target=None) -> LongRange:
+                    sees_target=None,
+                    calc_enemy_xy: tuple[int, int] | None = None) -> LongRange:
     """``Princess.getMovePathsAndSetNecessaryTargets`` for a unit that is not
     engaged (Princess.java:2955-3028). *long_paths*: her long-range paths as
     last computed ([ground, jump], None entries left out). *unit_paths*: her
-    unit paths (``getUnitPaths``). *sees_target(end hex, target hex)*:
-    Java's line-of-sight test from a clipped path's end to the leveling
-    target."""
+    unit paths (``getUnitPaths``). *enemy_xy*: the enemy's hex now (the
+    decorations are searched on the game as it is); *calc_enemy_xy*: its hex
+    when the long-range paths were found (default: the same).
+    *sees_target(end hex, target hex)*: Java's line-of-sight test from a
+    clipped path's end to the leveling target."""
+    if calc_enemy_xy is None:
+        calc_enemy_xy = enemy_xy
     from megamek_gym.sim.movement import run_damage_probability
     if not long_paths:
         return LongRange("nopath", unit_paths, None, [])
@@ -634,15 +1086,24 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
     out: list[dict] = []
     groups = []
     for lp in ordered:
-        n = clip_to_possible(lp)
-        pruned = path_move(unit, board, lp, n)
+        n = clip_to_possible(lp, unit, calc_enemy_xy)
+        # a jump path clipped to nothing has lost its START_JUMP step: an
+        # empty path, decorated as a ground path (PathDecorator.java:59-70)
+        jumping = lp.jumping and n > 0
+        if jumping:
+            pruned = jump_path_move(unit, board, lp, n, calc_enemy_xy)
+        else:
+            pruned = path_move(unit, board, lp, n)
         if level is not None and sees_target is not None \
                 and sees_target((pruned["dest_x"], pruned["dest_y"]), level):
             return LongRange("unitpaths", unit_paths, level, groups)
-        if lp.jumping:
-            raise NotImplementedError("jump long-range path")
-        deco = decorate(unit, board, lp, n, enemy_xy)
-        if run_p < 1.0:
+        dec = decorate_jump if jumping else decorate
+        deco = dec(unit, board, lp, n, enemy_xy)
+        # "if there is a bad guy in the last step, clip to one step short and
+        # see if we can't get around" (PathDecorator.java:95-104, :143-152)
+        if n and enemy_xy is not None and (pruned["dest_x"], pruned["dest_y"]) == enemy_xy:
+            deco += dec(unit, board, lp, n - 1, enemy_xy)
+        if run_p < 1.0 and not jumping:
             for m in [pruned] + deco:
                 if m["mp_used"] > unit.walk_mp:
                     m["success_probability"] *= run_p
@@ -657,6 +1118,39 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
 # ---------------------------------------------------------------------------
 # PathRanker.rankPaths: which list she ranks
 # ---------------------------------------------------------------------------
+
+def unvalidated_list(unit: Unit, board: Board, paths: list[dict], reached: list[dict]) -> list[dict]:
+    """The long-range list as the ranker scores it when ``validatePaths``
+    passed none of the list before it (PathRanker.java:271-273): every path,
+    a path that is no legal move cut to its legal steps (``clip_move``:
+    ``BasicPathRanker.rankPath`` scores a copy that ``SharedUtility
+    .doPSRCheck`` has run ``clipToPossible`` on), each with the success
+    probability the cache gives its key — the first of: a path of the
+    validated list that reached the fall check (*reached*, already cached),
+    then the paths of this list in order (``getMovePathSuccessProbability``:
+    the cache is keyed by the path as listed, and the value is of its clipped
+    copy's rolls).
+
+    Not reproduced: an illegal path that does not carry its steps (a jump
+    decoration: the jump search here does not keep Java's step order) is
+    left out."""
+    from megamek_gym.sim.movement import run_damage_probability
+    from megamek_gym.sim.princess_paths import _path_key
+    run_p = run_damage_probability(unit, board)
+    cached: dict = {}
+    for m in reached:
+        cached.setdefault(_path_key(m), m["success_probability"])
+    out = []
+    for m in paths:
+        c = clip_move(unit, board, m, run_p)
+        if c is None:
+            continue
+        p = cached.setdefault(_path_key(m), c.get("psr_raw", c["success_probability"]))
+        if p != c["success_probability"]:
+            c = dict(c, success_probability=p)
+        out.append(c)
+    return out
+
 
 ENGAGED = "Engaged"
 MOVE_TO_CONTACT = "MoveToContact"
@@ -679,7 +1173,8 @@ class Choice(NamedTuple):
 def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
                 enemy_xy: tuple[int, int] | None, long_paths, keys_fn,
                 damage_at_1: float, max_range: int | None = None,
-                sees_target=None) -> Choice:
+                sees_target=None,
+                calc_enemy_xy: tuple[int, int] | None = None) -> Choice:
     """The list Princess picks her move from (``PathRanker.rankPaths``,
     PathRanker.java:100-185, with ``validatePaths``, :187-276).
 
@@ -695,7 +1190,8 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
 
     *unit_paths*: ``PathEnumerator.getUnitPaths`` for her
     (``princess_paths``); *enemy_xy*: the closest enemy's hex now;
-    *long_paths()*: her long-range paths (``RoundPaths.long_paths``);
+    *long_paths()*: her long-range paths (``RoundPaths.long_paths``), found
+    with the enemy on *calc_enemy_xy* (``RoundPaths.calc_hex``);
     *keys_fn(paths)*: ``(rank, hexes moved, expected damage)`` per path;
     *damage_at_1*: ``FireControl.getMaxDamageAtRange(mover, 1, false,
     false)``.
@@ -705,7 +1201,8 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
 
     def long_list() -> list[dict]:
         # getMovePathsAndSetNecessaryTargets(mover, true)
-        lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target)
+        lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target,
+                             calc_enemy_xy)
         state["lr"] = lr
         if lr.result == "nopath":
             state["behavior"] = NO_PATH
@@ -713,10 +1210,13 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
 
     if not unit_paths:
         return Choice([], [], ENGAGED, False, None)
-    valid = validate_paths(unit_paths, unit, board, enemy_xy, max_range)
+    reached: list = []
+    valid = validate_paths(unit_paths, unit, board, enemy_xy, max_range, reached=reached)
     no_valid = not valid
     if no_valid:
         valid = long_list()
+        if state["lr"].result == "long":
+            valid = unvalidated_list(unit, board, valid, reached)
     keys = keys_fn(valid)
     if (not any(k[2] > 0 for k in keys) and damage_at_1 > 0
             and state["behavior"] == ENGAGED):
@@ -724,9 +1224,32 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
         again = long_list()
         if state["lr"].result == "long":
             # rankPaths(long-range list): validated; none valid: the list as it is
+            reached = []
             valid = validate_paths(again, unit, board, enemy_xy, max_range,
-                                   long_range=True) or again
+                                   long_range=True, reached=reached)
+            if not valid:
+                valid = unvalidated_list(unit, board, again, reached)
             keys = keys_fn(valid)
         # else she got her unit paths back: the same validation and ranking
         # as the first pass, i.e. the list and keys at hand
+    if state["lr"] is not None and state["lr"].result == "long":
+        valid = _number_copies(valid)
     return Choice(valid, keys, state["behavior"], no_valid, state["lr"])
+
+
+def _number_copies(paths: list[dict]) -> list[dict]:
+    """The long-range list with every repeat of an end state numbered
+    (``"copy"``: 1 for the second entry of the same end hex, facing, MP,
+    hexes moved and jump flag, 2 for the third, ...), for the stand-in of the
+    last key of Java's path order (``princess.tie_break_key``): Java ranks
+    each entry as a path of its own. Entries that get a number are copies of
+    the dicts."""
+    seen: dict = {}
+    out = []
+    for m in paths:
+        ident = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m.get("hexes_moved", 0),
+                 bool(m.get("is_jump")), bool(m.get("prone")), m.get("bfs_pass"))
+        k = seen.get(ident, 0)
+        seen[ident] = k + 1
+        out.append(dict(m, copy=k) if k else m)
+    return out
