@@ -681,9 +681,9 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
       at each facing (Java state corpus: an UrbanMech, 2 decisions; the roll
       is at 13 with the leg and the gyro, a certain fall).
     """
-    from megamek_gym.sim.unit import Location
-
     if unit.prone:
+        from megamek_gym.sim.unit import Location
+
         # Can't stand if both arms destroyed + either leg destroyed
         la_dead = unit.loc_destroyed[Location.LA]
         ra_dead = unit.loc_destroyed[Location.RA]
@@ -796,7 +796,7 @@ def enumerate_moves(unit: Unit, board: Board,
             for e in (enemy if isinstance(enemy, list) else [enemy]):
                 if not e.destroyed and e.deployed:
                     others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
-        moves = [m for m in moves if not _rl_will_building_collapse(m, unit, board, others)]
+        moves = _rl_collapse_filter(moves, unit, board, others)
 
     # Running with a damaged gyro or hip rolls piloting (Entity
     # .checkRunningWithDamage: MOVE_RUN / MOVE_SPRINT, a mek that can fall),
@@ -934,20 +934,17 @@ def _rl_will_building_collapse(move: dict, unit: Unit, board: Board,
     unit's facing allows (a turn first). The first hex is the one of the path
     the sim carries (docs/sim-status.md "Skidding": not always Java's path).
     """
-    mass = unit.template.tonnage + 10
+    tons = unit.template.tonnage
+    mass = tons + 10
     bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
     sx, sy = unit.x, unit.y
 
-    def collapses(x: int, y: int, own: bool) -> bool:
-        cf = bldg_cf[x][y] or bridge_cf[x][y]
-        if cf <= 0:
-            return False
-        full = mass + others.get((x, y), 0) + (unit.template.tonnage if own else 0)
-        return full > cf
-
+    # a hex collapses when mass + the units there (+ the mover at its start hex) > CF
     if move.get("is_jump", False):
         x, y = move["dest_x"], move["dest_y"]
-        return collapses(x, y, (x, y) == (sx, sy))
+        cf = bldg_cf[x][y] or bridge_cf[x][y]
+        return cf > 0 and (mass + others.get((x, y), 0)
+                           + (tons if (x, y) == (sx, sy) else 0)) > cf
     if move["mp_used"] == 0:
         return False                    # the empty path: no step
     path = move.get("path", ())
@@ -960,12 +957,78 @@ def _rl_will_building_collapse(move: dict, unit: Unit, board: Board,
             d += 1
         need = (d + 3) % 6 if move.get("backward_mask", 0) & 1 else d
         step_at_start = need != unit.facing
-    if step_at_start and collapses(sx, sy, True):
-        return True
+    if step_at_start:
+        cf = bldg_cf[sx][sy] or bridge_cf[sx][sy]
+        if cf > 0 and mass + others.get((sx, sy), 0) + tons > cf:
+            return True
     for hx, hy in path:
-        if collapses(hx, hy, (hx, hy) == (sx, sy)):
+        cf = bldg_cf[hx][hy] or bridge_cf[hx][hy]
+        if cf > 0 and (mass + others.get((hx, hy), 0)
+                       + (tons if (hx, hy) == (sx, sy) else 0)) > cf:
             return True
     return False
+
+
+def _rl_collapse_filter(moves: list[dict], unit: Unit, board: Board,
+                        others: dict[tuple[int, int], float]) -> list[dict]:
+    """*moves* without those ``_rl_will_building_collapse`` drops: the same
+    verdict per move, from two facts worked out once per list instead of per
+    move and hex -- the hexes that will not carry the unit entering them
+    (*weak*: mass + 10 + the units there > CF) and whether the start hex
+    carries a step made in it (*start_weak*: the mover's own weight on top).
+    Neither on most calls (no move can be dropped: the list comes back as it
+    is); otherwise a move is dropped when its path touches a weak hex, or,
+    on a weak start hex, when it has a step there (GET_UP, turns in place, a
+    turn before the first hex step, a path that comes back through it). A
+    jump is judged at its landing hex, the empty path never.
+
+    A ``_rl_will_building_collapse`` replaced at run time (the tests'
+    controls) is called per move, as before."""
+    if _rl_will_building_collapse is not _RL_WILL_BUILDING_COLLAPSE:
+        return [m for m in moves if not _rl_will_building_collapse(m, unit, board, others)]
+    tons = unit.template.tonnage
+    mass = tons + 10
+    bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
+    sx, sy = unit.x, unit.y
+    start = (sx, sy)
+    weak = set()
+    for x in range(board.width):
+        b_col, d_col = bldg_cf[x], bridge_cf[x]
+        for y in range(board.height):
+            cf = b_col[y] or d_col[y]
+            if cf > 0 and mass + others.get((x, y), 0) > cf:
+                weak.add((x, y))
+    cf = bldg_cf[sx][sy] or bridge_cf[sx][sy]
+    start_weak = cf > 0 and mass + others.get(start, 0) + tons > cf
+    weak.discard(start)                 # the start hex is judged with the mover's weight
+    if not weak and not start_weak:
+        return moves
+    prone, facing = unit.prone, unit.facing
+    row = board.neighbor_table[sx][sy]
+    kept = []
+    for m in moves:
+        if m.get("is_jump", False):
+            dest = (m["dest_x"], m["dest_y"])
+            if start_weak if dest == start else dest in weak:
+                continue
+        elif m["mp_used"] != 0:
+            path = m.get("path", ())
+            if weak and not weak.isdisjoint(path):
+                continue
+            if start_weak:
+                if prone or not path or start in path:
+                    continue
+                first = path[0]
+                d = 0
+                while d < 6 and row[d] != first:
+                    d += 1
+                if ((d + 3) % 6 if m.get("backward_mask", 0) & 1 else d) != facing:
+                    continue
+        kept.append(m)
+    return kept
+
+
+_RL_WILL_BUILDING_COLLAPSE = _rl_will_building_collapse
 
 
 def _is_better_output(new_hm: int, new_psr: float,

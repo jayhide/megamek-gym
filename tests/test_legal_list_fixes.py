@@ -639,6 +639,9 @@ def _old_collapse_rule(st):
 #: deck, the steps of a unit facing off the bridge's exits into the water
 #: ahead, which Java's search does not return within walk MP (unverified).
 STRUCTURE_LEFT = {"on-deck": (30, 630, 33), "on-roof": (288, 329, 380)}       # of 78 / 355 states
+#: test_list_filter_is_the_rule_per_move: moves judged, dropped, and lists no move of
+#: which can be dropped (returned as they are)
+LIST_FILTER_COUNTS = (2603414, 961711, 305)
 STRUCTURE_OLD_SIM_ONLY = {"on-deck": 27787, "on-roof": 16526}
 
 
@@ -704,6 +707,44 @@ class TestStructureMass:
         # and with the start hex checked for every move
         assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (129, 72)
         assert (sum(d[0] for d in seeded.values()), sum(d[1] for d in seeded.values())) == (0, 1409)
+
+    def test_list_filter_is_the_rule_per_move(self):
+        """``_rl_collapse_filter`` (the weak hexes worked out once per list)
+        keeps exactly the moves ``_rl_will_building_collapse`` passes, on every
+        deck / roof decision and on the bridge decisions, with the enemy where
+        it stood, on the unit's own hex's neighbours and on each building /
+        bridge hex of a sample; and it does drop moves (the fast path is
+        exercised)."""
+        rule = movement._RL_WILL_BUILDING_COLLAPSE
+        fx = _fixture()
+        n_states = n_moves = n_dropped = n_untouched = 0
+        for st in fx["structure"] + fx["bridge"][::5]:
+            board = C.board_for(st["board"])
+            me, enemies = _units(st)
+            real = movement._rl_collapse_filter
+            movement._rl_collapse_filter = lambda moves, *a: moves
+            try:
+                moves = enumerate_moves(me, board, enemy=enemies)
+            finally:
+                movement._rl_collapse_filter = real
+            structures = [(x, y) for x in range(board.width) for y in range(board.height)
+                          if board._bldg_cf[x][y] or board._bridge_cf[x][y]]
+            placements = [None, {}] + [{h: 35} for h in structures[::7]] + [
+                {(me.x, me.y): 20}, {h: 100 for h in structures}]
+            for others in placements:
+                if others is None:
+                    others = {}
+                    for e in enemies:
+                        others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+                want = [m for m in moves if not rule(m, me, board, others)]
+                got = movement._rl_collapse_filter(moves, me, board, others)
+                assert got == want and all(a is b for a, b in zip(got, want)), (_sid(st), others)
+                n_moves += len(moves)
+                n_dropped += len(moves) - len(got)
+                n_untouched += got is moves
+            n_states += 1
+        assert n_states == 433 + 102
+        assert (n_moves, n_dropped, n_untouched) == LIST_FILTER_COUNTS
 
     def test_the_rule_step_by_step(self):
         """RLBotClient.willBuildingCollapse on a Locust (20 t) on the
