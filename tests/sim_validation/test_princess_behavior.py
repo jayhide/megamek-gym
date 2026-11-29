@@ -264,7 +264,8 @@ def validate_princess_single_round(
     # PathEnumerator candidates that pass PathRanker.validatePaths, all
     # candidates when none passes
     cands = candidate_paths(sim_opp, board, [sim_rl])
-    opp_moves = validate_paths(cands, sim_opp, board, (sim_rl.x, sim_rl.y)) or cands
+    opp_moves = validate_paths(cands, sim_opp, board, (sim_rl.x, sim_rl.y),
+                               others={(sim_rl.x, sim_rl.y): sim_rl.template.tonnage}) or cands
 
     if not opp_moves:
         return PrincessComparison(

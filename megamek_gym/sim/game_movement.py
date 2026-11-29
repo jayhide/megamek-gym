@@ -874,7 +874,8 @@ class MovementPhaseMixin:
         if rl.destroyed or not rl.deployed:
             # no enemy on the board (Java: her no-enemy ranking; not ported)
             cands = candidate_paths(opp, self.board, [rl], enemy_was=was)
-            return validate_paths(cands, opp, self.board, None) or cands
+            return validate_paths(cands, opp, self.board, None,
+                                  others=self._masses_but(opp)) or cands
         rl_xy = (rl.x, rl.y)
         paths = RoundPaths(opp, self.board, was if was is not None else rl_xy)
         cands = paths.after_enemy_move(rl_xy)
@@ -894,9 +895,21 @@ class MovementPhaseMixin:
 
         choice = ranked_list(opp, self.board, cands, rl_xy,
                              lambda: paths.long_paths(rl_xy, damage_at_1, crippled),
-                             keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy))
+                             keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy),
+                             others=self._masses_but(opp))
         self._princess_choice = (choice, ctx, opp_obs, rl_obs)
         return choice.paths
+
+    def _masses_but(self, unit: Unit) -> dict:
+        """Hex -> total weight of the units standing there, *unit* left out:
+        the other units a building has to carry when she steps into it
+        (``princess_paths.will_building_collapse``)."""
+        out: dict = {}
+        for u in [self.rl_unit] + list(self.opp_units):
+            if u is unit or u.destroyed or not u.deployed:
+                continue
+            out[(u.x, u.y)] = out.get((u.x, u.y), 0) + u.template.tonnage
+        return out
 
     def _opponent_legal_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
         """The RL-bridge legal-move list for an opponent unit: what a scripted

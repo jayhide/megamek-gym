@@ -319,7 +319,8 @@ def _decide(rec: dict):
 
     choice = lr.ranked_list(opp, b, cands, rl_xy,
                             lambda: paths.long_paths(rl_xy, dmg, rl.is_crippled()),
-                            keys_fn, dmg, calc_enemy_xy=paths.calc_hex(rl_xy))
+                            keys_fn, dmg, calc_enemy_xy=paths.calc_hex(rl_xy),
+                            others={rl_xy: rl.template.tonnage})
     return choice, same_units, opp_obs
 
 
@@ -515,11 +516,12 @@ LIST: dict = {('BattleForce', 'Jenner'): (17, 11),
 #   Java's own record of the test); the sim has no such test.
 # - "set: long-range list" / "set: unit paths ranked": the ranked sets differ
 #   with equal unit paths. Cause unverified; candidates are the decoration
-#   search at buildings (test_long_range_list) and the validation gaps on
-#   building boards (collapse mass, cache seeding: docs/sim-status.md items
-#   7-8).
-# - "behavior": the sim's paths have expected damage where Java's have none,
-#   or the reverse. Cause unverified (her damage estimate, not this port).
+#   search at buildings (test_long_range_list) and the cache seeding of
+#   docs/sim-status.md. (Until the collapse rule counted every step and every
+#   unit in the building, ``princess_paths.will_building_collapse``, six more
+#   decisions were here or under "behavior": Downtown Locust seed 0 rounds 7-9
+#   and one more, UrbanMech seed 1 rounds 8 and 11 — her own weight on the
+#   roof she stands on.)
 
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 13, 'unit paths': 81},
  ('BattleForce', 'Preta'): {'ok': 38,
@@ -533,13 +535,13 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 13, 'unit paths': 81},
  ('Desert', 'UrbanMech'): {'ok': 59},
  ('Downtown', 'Hunchback'): {'ok': 44, 'unit paths': 13},
  ('Downtown', 'Jenner'): {'set: unit paths ranked': 2, 'unit paths': 34},
- ('Downtown', 'Locust'): {'behavior': 1, 'set: unit paths ranked': 3, 'unit paths': 35},
+ ('Downtown', 'Locust'): {'ok': 4, 'unit paths': 35},
  ('Downtown', 'Preta'): {'ok': 8,
                          'set: long-range list': 4,
                          'set: unit paths ranked': 4,
                          'unit paths': 34},
  ('Downtown', 'Trebuchet'): {'ok': 63, 'set: long-range list': 1, 'unit paths': 16},
- ('Downtown', 'UrbanMech'): {'ok': 8, 'set: unit paths ranked': 2, 'unit paths': 37},
+ ('Downtown', 'UrbanMech'): {'ok': 10, 'unit paths': 37},
  ('Woodland', 'Hunchback'): {'ok': 28},
  ('Woodland', 'Jenner'): {'ok': 32},
  ('Woodland', 'Locust'): {'ok': 42},
@@ -694,6 +696,64 @@ class TestRules:
                                         - facing_mod(c["dest_x"], c["dest_y"], c["facing"]), abs=1e-9)
             damage_differs += got_dmg != parts(at_clip, False)[1]
         assert damage_differs == 1
+
+    def test_collapse_rule_counts_every_step_and_every_unit(self):
+        """``PathRanker.willBuildingCollapse`` (PathRanker.java:531-573) with
+        ``BotClient.getMassOfAllInBuilding`` (BotClient.java:753-770): every
+        step's hex, her weight + 10 plus the weight of the units in the
+        building — herself on her start hex. A Locust (20 t) on a CF 40 roof
+        (Downtown Locust seed 0 rounds 7-9 of the fixture): 20 + 10 + 20 > 40,
+        so every path with a step on the start hex goes, and what is left
+        starts with a hex step or is the empty path."""
+        b = _board(DOWNTOWN).snapshot()
+        g = Game(rl_unit_name="Locust LCT-1V", opponent_unit_names="Locust LCT-1V", board=b)
+        g.reset(seed=0)
+        opp, rl = g.opp_unit, g.rl_unit
+        opp.x, opp.y, opp.facing = 0, 9, 0
+        rl.x, rl.y = 8, 1
+        assert b._bldg_cf[0][9] == 40
+        cands = pp.candidate_paths(opp, b, [rl])
+        on_start = [m for m in cands if pp._starts_with_a_step_on_the_start_hex(m, opp, b)]
+        assert on_start and len(on_start) < len(cands)
+        valid = pp.validate_paths(cands, opp, b, None, others={})
+        assert valid and not any(m in on_start for m in valid)
+        assert all(m.get("path") for m in valid)                # each starts with a hex step
+        stand = {"dest_x": 0, "dest_y": 9, "facing": 0, "mp_used": 0, "path": ()}
+        assert not pp.will_building_collapse(stand, opp, b, {})    # the empty path has no step
+        # a building that carries her twice over: the same paths pass again
+        b._bldg_cf[0][9] = 50
+        assert any(m in on_start for m in pp.validate_paths(cands, opp, b, None, others={}))
+
+        # the steps on the start hex, read off the move
+        opp.x, opp.y, opp.facing = 8, 16, 0
+        north = b.neighbor_table[8][16][0]
+        fwd = {"dest_x": north[0], "dest_y": north[1], "facing": 0, "mp_used": 1, "path": (north,)}
+        assert not pp._starts_with_a_step_on_the_start_hex(fwd, opp, b)
+        assert pp._starts_with_a_step_on_the_start_hex(dict(fwd, backward_mask=1, facing=3), opp, b)
+        assert pp._starts_with_a_step_on_the_start_hex(
+            {"dest_x": 8, "dest_y": 16, "facing": 1, "mp_used": 1, "path": ()}, opp, b)
+        assert not pp._starts_with_a_step_on_the_start_hex(
+            {"dest_x": 8, "dest_y": 16, "facing": 0, "mp_used": 0, "path": ()}, opp, b)
+        assert pp._starts_with_a_step_on_the_start_hex(dict(fwd, climb_start=True), opp, b)
+        assert pp._starts_with_a_step_on_the_start_hex(dict(fwd, steps="RF"), opp, b)
+        assert not pp._starts_with_a_step_on_the_start_hex(dict(fwd, steps="F"), opp, b)
+
+        # another unit in the building of a hex stepped on
+        b._bldg_cf[north[0]][north[1]] = 40
+        b._bldg_elev[north[0]][north[1]] = 1
+        assert not pp.will_building_collapse(fwd, opp, b, {})                   # 30 <= 40
+        assert pp.will_building_collapse(fwd, opp, b, {north: 20})              # 50 > 40
+        assert not pp.will_building_collapse(fwd, opp, b, {(0, 0): 20})
+        with pytest.raises(ValueError):
+            pp.will_building_collapse(fwd, opp, b, None, enemy_xy=north)
+        # a jump: the landing hex only
+        far = b.neighbor_table[north[0]][north[1]][0]
+        jump = {"dest_x": far[0], "dest_y": far[1], "facing": 0, "mp_used": 2, "is_jump": True,
+                "path": ((8, 16), far)}
+        b._bldg_cf[north[0]][north[1]] = 15
+        assert not pp.will_building_collapse(jump, opp, b, {})
+        b._bldg_cf[far[0]][far[1]] = 25
+        assert pp.will_building_collapse(jump, opp, b, {})                      # 30 > 25
 
     def test_similar_unit_paths_rule(self):
         b = _board(WOODLAND)

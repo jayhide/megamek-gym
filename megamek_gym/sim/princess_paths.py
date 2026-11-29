@@ -19,10 +19,10 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
 * ``validRange``: with the closest enemy inside her maximum weapon range at
   the start, every path that ends out of range; otherwise every path that
   ends further from it than she starts;
-* paths over a building that would collapse (Java: the RL list's rule too,
-  ``RLBotClient.willBuildingCollapse`` is a port of it; the sim's version,
-  ``movement._will_building_collapse``, has no mass of units already in the
-  building and does not check the start hex);
+* paths over a building or bridge that would collapse
+  (``will_building_collapse``: every step's hex, her weight + 10 and the
+  weight of every unit in the building, herself on her start hex; the RL
+  list's own filter is ``movement._will_building_collapse``);
 * paths whose piloting rolls succeed with less than her fall tolerance,
   ``fallShameIndex / 20 + 0.5`` = **0.75** at the default index 5 (the RL
   list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
@@ -47,7 +47,7 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _SkidFactors, _stand_still_moves, _will_building_collapse,
+    _facing_bfs_deque, _SkidFactors, _stand_still_moves,
     run_damage_probability,
 )
 from megamek_gym.sim.unit import Unit
@@ -321,18 +321,77 @@ def max_weapon_range(unit: Unit) -> int:
     return best
 
 
-def _crosses_weak_bridge(move: dict, board: Board, tonnage: float) -> bool:
-    """A bridge is a building to ``PathRanker.willBuildingCollapse``: a path
-    over one (a jump: landing on one) that would not carry the unit's weight
-    plus 10 tons is dropped. (The RL list's search does not enter such a hex;
-    Princess's search does, as Java's, and the path goes here.)"""
-    cf = board._bridge_cf
-    if move.get("is_jump"):
-        c = cf[move["dest_x"]][move["dest_y"]]
-        return c > 0 and tonnage > c
-    for hx, hy in move.get("path", ()):
-        c = cf[hx][hy]
-        if c > 0 and tonnage > c:
+def _starts_with_a_step_on_the_start_hex(m: dict, unit: Unit, board: Board) -> bool:
+    """Does the path of move *m* hold a step on her start hex before its first
+    hex step? Java's steps there: ``CLIMB_MODE_ON`` (a ground long-range path
+    and its decorations, ``"climb_start"``), ``GET_UP``, a turn. A path given
+    by its steps (``"steps"``, ``princess_longrange``) says so itself; a
+    prone unit's path that uses MP stands up or turns lying down; a standing
+    unit's path turns first when its first hex step is not made at her start
+    facing (``backward_mask`` bit 0: that step goes backwards), and a path
+    without a hex step when it ends at another facing."""
+    if m.get("climb_start"):
+        return True
+    steps = m.get("steps")
+    if steps is not None:
+        return bool(steps) and steps[0] != "F"
+    if unit.prone:
+        return m["mp_used"] > 0
+    path = m.get("path", ())
+    if not path:
+        return m["facing"] != unit.facing
+    d = board.neighbor_table[unit.x][unit.y].index(tuple(path[0]))
+    if m.get("backward_mask", 0) & 1:
+        d = (d + 3) % 6
+    return d != unit.facing
+
+
+def will_building_collapse(m: dict, unit: Unit, board: Board,
+                           others: dict | None,
+                           enemy_xy: tuple[int, int] | None = None) -> bool:
+    """``PathRanker.willBuildingCollapse`` (PathRanker.java:531-573) for a
+    Princess path, a bridge being a building (``Board.getBuildingAt``).
+
+    A jumping path: its final hex only (:538-553). Any other path: the hex of
+    every step (:557-571) -- the hex a forward or backward step enters, and
+    her start hex when the path has a step there (a turn, ``GET_UP``, the
+    ``CLIMB_MODE_ON`` of a long-range path:
+    ``_starts_with_a_step_on_the_start_hex``); the empty path has no step. A
+    hex's building collapses when her weight + 10 plus the weight of every
+    unit in or on the building at that hex (``BotClient
+    .getMassOfAllInBuilding``, BotClient.java:753-770: every entity of the
+    hex at or below the roof / the bridge deck, **herself on her start hex**)
+    is above its current CF.
+
+    *others*: hex -> total weight of the units standing there, herself left
+    out. None: unknown, an error when a step is on *enemy_xy* in a building.
+    (In the sim every unit of a building or bridge hex stands on it, so each
+    counts.)"""
+    sx, sy = unit.x, unit.y
+    if m.get("is_jump"):
+        hexes = ((m["dest_x"], m["dest_y"]),)
+    else:
+        hexes = m.get("path", ())
+        if _starts_with_a_step_on_the_start_hex(m, unit, board):
+            hexes = ((sx, sy),) + tuple(hexes)
+    if not hexes:
+        return False
+    bldg, bridge = board._bldg_cf, board._bridge_cf
+    own = unit.template.tonnage
+    for hx, hy in hexes:
+        cf = bldg[hx][hy] or bridge[hx][hy]
+        if cf <= 0:
+            continue
+        mass = own + 10
+        if hx == sx and hy == sy:
+            mass += own
+        if others is None:
+            if (hx, hy) == enemy_xy:
+                raise ValueError("will_building_collapse: a step on the enemy's hex in a "
+                                 "building needs the units' weights (others)")
+        elif others:
+            mass += others.get((hx, hy), 0)
+        if mass > cf:
             return True
     return False
 
@@ -347,29 +406,28 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
                    enemy_xy: tuple[int, int] | None,
                    max_range: int | None = None,
                    long_range: bool = False,
-                   reached: list | None = None) -> list[dict]:
+                   reached: list | None = None,
+                   others: dict | None = None) -> list[dict]:
     """``PathRanker.validatePaths``: the candidates Princess ranks. *enemy_xy*:
     the closest enemy's hex (``findClosestEnemy``; the sim's Princess has one
     enemy), None with no enemy on the board.
 
+    *others*: hex -> total weight of the other units standing there (the
+    collapse rule counts every unit in a building a step is in,
+    ``will_building_collapse``).
+
     *long_range*: *moves* is her long-range list (``princess_longrange``).
     Its paths may be no legal move (``"illegal"``: dropped first,
-    PathRanker.java:218-220); a path of the ground long-range search
-    (``"climb_start"``) starts with a ``CLIMB_MODE_ON`` step, a step on her
-    start hex, so the collapse rule reads the start hex's building too, with
-    her own mass in it (``willBuildingCollapse`` walks every step,
-    PathRanker.java:558-571; ``BotClient.getMassOfAllInBuilding``); and the
-    success-probability cache, cleared for this ranking (PathRanker.java:110),
-    is filled in this list's order from the paths that reach the check: the
-    returned dicts are copies where the probability is not the path's stored
-    one.
+    PathRanker.java:218-220); and the success-probability cache, cleared for
+    this ranking (PathRanker.java:110), is filled in this list's order from
+    the paths that reach the check: the returned dicts are copies where the
+    probability is not the path's stored one.
 
     *reached*: receives the paths that reach the fall-tolerance check (legal,
     the range rule and the collapse rule passed), in order: the ones whose
     success probability Java has cached when the validation ends."""
     if max_range is None:
         max_range = max_weapon_range(unit)
-    tonnage = unit.template.tonnage + 10
     if enemy_xy is not None:
         ex, ey = enemy_xy
         start = board.hex_distance(unit.x, unit.y, ex, ey)
@@ -384,15 +442,9 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
             d = board.hex_distance(m["dest_x"], m["dest_y"], ex, ey)
             if (d > max_range) if in_range else (d > start):
                 continue
-        if _will_building_collapse(m, board, tonnage, start_x=unit.x, start_y=unit.y):
-            continue
-        if _crosses_weak_bridge(m, board, tonnage):
+        if will_building_collapse(m, unit, board, others, enemy_xy):
             continue
         if long_range:
-            if m.get("climb_start"):
-                cf = board._bldg_cf[unit.x][unit.y] or board._bridge_cf[unit.x][unit.y]
-                if cf > 0 and tonnage + unit.template.tonnage > cf:
-                    continue
             p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
             if p != m["success_probability"]:
                 m = dict(m, success_probability=p)

@@ -1195,7 +1195,8 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
                 enemy_xy: tuple[int, int] | None, long_paths, keys_fn,
                 damage_at_1: float, max_range: int | None = None,
                 sees_target=None,
-                calc_enemy_xy: tuple[int, int] | None = None) -> Choice:
+                calc_enemy_xy: tuple[int, int] | None = None,
+                others: dict | None = None) -> Choice:
     """The list Princess picks her move from (``PathRanker.rankPaths``,
     PathRanker.java:100-185, with ``validatePaths``, :187-276).
 
@@ -1215,7 +1216,8 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     with the enemy on *calc_enemy_xy* (``RoundPaths.calc_hex``);
     *keys_fn(paths)*: ``(rank, hexes moved, expected damage)`` per path;
     *damage_at_1*: ``FireControl.getMaxDamageAtRange(mover, 1, false,
-    false)``.
+    false)``; *others*: hex -> total weight of the other units standing there
+    (the collapse rule, ``princess_paths.will_building_collapse``).
     """
     from megamek_gym.sim.princess_paths import validate_paths
     state = {"behavior": ENGAGED, "lr": None}
@@ -1232,7 +1234,8 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     if not unit_paths:
         return Choice([], [], ENGAGED, False, None)
     reached: list = []
-    valid = validate_paths(unit_paths, unit, board, enemy_xy, max_range, reached=reached)
+    valid = validate_paths(unit_paths, unit, board, enemy_xy, max_range, reached=reached,
+                           others=others)
     no_valid = not valid
     if no_valid:
         valid = long_list()
@@ -1247,7 +1250,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
             # rankPaths(long-range list): validated; none valid: the list as it is
             reached = []
             valid = validate_paths(again, unit, board, enemy_xy, max_range,
-                                   long_range=True, reached=reached)
+                                   long_range=True, reached=reached, others=others)
             if not valid:
                 valid = unvalidated_list(unit, board, again, reached)
             keys = keys_fn(valid)
