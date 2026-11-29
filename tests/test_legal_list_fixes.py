@@ -817,6 +817,41 @@ class TestBridgeEntry:
         assert board._paved[nb[1][0]][nb[1][1]] and board._paved[nb[4][0]][nb[4][1]]
         assert not any(board._paved[nb[d][0]][nb[d][1]] for d in (0, 2, 3, 5))
 
+    def test_unchecked_bridge_is_refused(self):
+        """The pavement stand-in (a paved hex leads to every neighbour: the
+        sim keeps no road exits) is checked on the BattleForce 2 bridge only:
+        another bridge over water with a paved hex at or beside it raises,
+        on every supported board the bridges are the checked ones."""
+        from megamek_gym.sim.board import SUPPORTED_BOARDS
+        assert movement._CHECKED_WATER_BRIDGES == {(16, 17) + BRIDGE + ((1 << 1) | (1 << 4),)}
+        for name in SUPPORTED_BOARDS:
+            board = C.board_for(name)
+            assert movement._water_bridges(board) == ({BRIDGE} if name == BF2 else set()), name
+        board = C.board_for(BF2).snapshot()
+        wet = [(x, y) for x in range(board.width) for y in range(board.height)
+               if board._depth[x][y] > 0 and (x, y) != BRIDGE]
+        # a second bridge with no paved hex beside it: nothing for the stand-in to get wrong
+        lone = next(h for h in wet if not any(
+            nx >= 0 and board._paved[nx][ny] for nx, ny in board.neighbor_table[h[0]][h[1]]))
+        board._bridge_cf[lone[0]][lone[1]] = 40
+        assert movement._water_bridges(board) == {BRIDGE, lone}
+        board._bridge_cf[lone[0]][lone[1]] = 0
+        # ... and one beside the road: refused, from the list too
+        x, y = next(h for h in wet if any(
+            nx >= 0 and board._paved[nx][ny] for nx, ny in board.neighbor_table[h[0]][h[1]]))
+        board._bridge_cf[x][y] = 40
+        with pytest.raises(NotImplementedError, match="road exits"):
+            movement._water_bridges(board)
+        st = _fixture()["bridge"][0]
+        me, enemies = _units(st)
+        with pytest.raises(NotImplementedError, match="road exits"):
+            enumerate_moves(me, board, enemy=enemies)
+        # the checked bridge with other exits is another bridge
+        board._bridge_cf[x][y] = 0
+        board._bridge_exits[BRIDGE[0]][BRIDGE[1]] = (1 << 0) | (1 << 3)
+        with pytest.raises(NotImplementedError):
+            movement._water_bridges(board)
+
     def test_javas_paths_over_the_bridge(self):
         """Java's 26,874 legal ground paths over the bridge hex: not one runs
         onto it off the pavement (the rule drops no Java path), and the ones

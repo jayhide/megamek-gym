@@ -420,12 +420,50 @@ def _pavement_step_onto_bridge(board: Board, px: int, py: int, bx: int, by: int,
     The sim's board keeps a hex's paved flag (pavement or a paved road,
     ``Board._paved``), not its road's exits, so a paved-road hex counts as
     leading to every neighbour. On BattleForce 2, the one supported board with
-    a bridge, the two road hexes at the bridge's exits do lead onto it."""
+    a bridge over water, the two road hexes at the bridge's exits do lead
+    onto it; a board with any other such bridge is refused until its roads
+    are checked (``_water_bridges``)."""
     r = (d + 3) % 6
     onto = bool(board._bridge_exits[bx][by] & (1 << r)) or board._paved[bx][by]
     off = board._paved[px][py] or (board._bridge_cf[px][py] > 0
                                   and bool(board._bridge_exits[px][py] & (1 << d)))
     return bool(onto and off)
+
+
+#: Bridges over water whose paved neighbours were checked against the board
+#: file: (board width, height, x, y, exit mask). The stand-in of
+#: ``_pavement_step_onto_bridge`` (a paved hex leads to every neighbour) is
+#: exact there. BattleForce 2: (2, 6), exits 1 and 4, road hexes (3, 5) and
+#: (1, 6) lead onto it and no other neighbour is paved
+#: (tests/test_legal_list_fixes.py ``TestBridgeEntry.test_fixture``).
+_CHECKED_WATER_BRIDGES = frozenset({(16, 17, 2, 6, (1 << 1) | (1 << 4))})
+
+
+def _water_bridges(board: Board) -> set:
+    """The intact bridge hexes over water (the hexes
+    ``_runs_onto_bridge_off_pavement`` rules on). Raises on a bridge the
+    pavement stand-in was not checked on, unless no neighbour of it is paved
+    and it carries no road itself (then the stand-in asserts nothing)."""
+    out = set()
+    for x in range(board.width):
+        cf_col, depth_col = board._bridge_cf[x], board._depth[x]
+        for y in range(board.height):
+            if cf_col[y] > 0 and depth_col[y] > 0:
+                out.add((x, y))
+                exits = board._bridge_exits[x][y]
+                if (board.width, board.height, x, y, exits) in _CHECKED_WATER_BRIDGES:
+                    continue
+                if board._paved[x][y] or any(
+                        nx >= 0 and board._paved[nx][ny]
+                        for nx, ny in board.neighbor_table[x][y]):
+                    raise NotImplementedError(
+                        f"bridge over water at ({x}, {y}) with a paved hex at or beside it: "
+                        "the sim keeps no road exits, and the run-onto-a-bridge rule "
+                        "(_pavement_step_onto_bridge) takes a paved hex to lead to every "
+                        "neighbour -- checked on BattleForce 2 (2, 6) only. Check this "
+                        "board's roads against Compute.canMoveOnPavement and add the bridge "
+                        "to _CHECKED_WATER_BRIDGES, or port the road exits.")
+    return out
 
 
 def _runs_onto_bridge_off_pavement(board: Board, bridges: set, start_x: int, start_y: int,
@@ -551,10 +589,18 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     skid_factor = _SkidFactors(board, start_x, start_y, start_facing, piloting,
                                just_stood, paved)
     # intact bridges over water: a run may enter them only as a pavement step
-    # (_runs_onto_bridge_off_pavement); Java drops such a path after its
-    # search (isMoveLegal), as the run-prohibited ones below
-    bridges = {(x, y) for x in range(board.width) for y in range(board.height)
-               if board._bridge_cf[x][y] > 0 and board._depth[x][y] > 0}
+    # (_runs_onto_bridge_off_pavement). Order, not Java's: Java's search keeps
+    # such a path, lets it compete for its end state (addWalkAndRunPaths,
+    # RLBotClient.java:1643-1674) and drops the end state when it wins
+    # (isMoveLegal, :1527-1575); here the path is ruled out BEFORE the choice,
+    # so the end state keeps the next best path. Measured on the Java state
+    # corpus 2026-11-29 (BattleForce 2, 4,143 decisions) with the rule after
+    # the choice instead: 86 fewer sim-only (hex, facing), 11 more Java-only
+    # (8 states, the path a move carries), mask exact 3,501 -> 3,518; the 12
+    # end states Java rules out and the sim lists (test_legal_list_fixes.py
+    # BRIDGE_RULED_OUT_LISTED) stay 12. Kept before the choice: no Java
+    # destination is lost for it (decision rule of the legal-list review).
+    bridges = _water_bridges(board)
 
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}

@@ -384,3 +384,33 @@ filter, as the fall tolerance already does: 2,462 sim-only, 116 Java-only, the v
 92.73 % → 92.65 %. The Java-only rest are paths the sim routes through an enemy's building hex, which Java's search
 does not take (unit elevation, #1), and end states only a dropped path reaches. Whether the RL list should be Java's
 one path (more Java moves lost) or this superset is decision row 8 of the next steps.
+
+## Addendum 2 (2026-11-29): the collapse filter on one path per end state, as Java (director's decision)
+
+Decision row 8 for the collapse filter is taken: the RL list filters the one path it keeps per end state and has no
+fallback, as Java (`addWalkAndRunPaths`, RLBotClient.java:1643-1674, then legality, collapse and the 0.3 tolerance,
+:1527-1575). The superset commit (`483e3a9`) is reverted: where it fired it offered 1,800 (hex, facing), 297 of them
+Java's and 1,503 not (review), and a sim-only move is the harmful direction for training.
+
+| Mask exact, 18,773 decisions | All | Woodland | Grasslands C | Desert Mountain 2 | BattleForce 2 | Downtown | sim-only (hex, facing) | Java-only |
+|---|---|---|---|---|---|---|---|---|
+| superset (`3ec0066`) | 92.65 % | 99.41 | 98.86 | 96.89 | 84.50 | 86.74 | 17,700 | 17,523 |
+| one path (this addendum) | **92.73 %** | 99.41 | 98.86 | 96.89 | 84.50 | 87.07 | 16,268 | 17,869 |
+| ... with the bridge-run rule after the choice (measured, not adopted) | 92.82 % | 99.41 | 98.86 | 96.89 | 84.91 | 87.07 | 16,182 | 17,880 |
+
+Pins back at their one-path values: slice M-deck 252 → 91, M-roof 158 → 153, M-under-bridge 1,388 → 1,244, M-path
+10,224 → 10,205; `STRUCTURE_LEFT` deck (30 exact, 630 sim-only, 33 Java-only), roof (288, 329, 380). The validation
+tests that hold the list to Java's destinations (`test_val_downtown.py` roof probes, `test_val_skid.py` Downtown) now
+pin the Java destinations lost per probe with the cause verified on each end state
+(`tests/sim_validation/roof_paths.py`): every Java path to it begins with a hex step, the sim's path of the same MP
+and hexes moved begins with a turn in the start hex (Trebuchet 20, Jenner 8 / 68 counted with the movement mode) or
+comes back through it (Trebuchet 1), and is dropped for that step alone. None unexplained.
+
+The bridge-run rule's order (review finding F2). Java's search keeps a path that runs onto the bridge off the
+pavement, lets it compete for its end state and drops the end state when it wins; the sim rules the path out before
+the choice. Moved after the choice, BattleForce 2 reads 86 fewer sim-only (hex, facing) and 11 more Java-only (8
+states: the sim's winning path is the illegal one where Java's is not, path identity again), mask exact 3,501 →
+3,518 of 4,143, corpus entries over the bridge 766 → 692; the 12 ruled-out end states the sim lists
+(`BRIDGE_RULED_OUT_LISTED`) stay 12, so they are not this order's. Not adopted under the review's rule (closer in
+both directions or not at all); the comment that claimed Java's order is corrected. The fall-tolerance fallback
+(`run_floor` / `safe_run`), a stand-in of the same kind that predates the branch, is untouched (BACKLOG).
