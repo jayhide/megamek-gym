@@ -345,3 +345,42 @@ cause verified in Java source, four are partly verified, the rest are leads and 
     the firing report** — rest of plan item 2.
 11. Each fix lowers a mechanism total in `tests/test_java_corpus.py` and re-records
     `java_corpus_expected.json` in the same commit (`java_corpus.py pin`).
+
+## Addendum 2026-11-29: mechanisms 2, 11, 6, 3, 4 fixed in the RL list (branch `legal-list-fixes`)
+
+Six commits on `validation-corpus` `d388110`, one a mechanism and one for the collapse filter's superset, each with its total lowered by hand in
+`tests/test_java_corpus.py` and the slice re-pinned. Fixture of every corpus state of the five state classes:
+`tests/data/legal_list_states.json.gz` (`tools/validation/legal_list_states.py`), tests `tests/test_legal_list_fixes.py`.
+Princess's candidate paths (`princess_paths`) are untouched: no function she calls changed behaviour.
+
+Share of the 18,773 decisions with the action mask exact, full corpus:
+
+| | All | Woodland | Grasslands C | Desert Mountain 2 | BattleForce 2 | Downtown |
+|---|---|---|---|---|---|---|
+| before (`d388110`) | 88.71 % | 99.14 | 97.64 | 95.12 | 81.22 | 75.33 |
+| after | **92.65 %** | 99.41 | 98.86 | 96.89 | 84.50 | 86.74 |
+
+(hex, facing) only one side offers: sim-only 75,394 → 17,700 (states 1,831 → 1,157); Java-only 22,252 → 17,523, of which
+20,420 the unconscious-pilot harness artefact (#12): with the pilot awake 8,116 → 3,387. Success probability on shared
+variants off by a prone start's water roll: 2,300 → 0.
+
+| # | Mechanism | Java rule | Corpus before → after | Left |
+|---|---|---|---|---|
+| 2 | prone unit with jump jets | GET_UP + START_JUMP (RLBotClient.java:1504-1512); the get-up step's MP count in the jump (GetUpStep.java:61, MoveStep.java:1924-1925); no further turn after a failed get-up on a jump path (MovePathHandler.java:1084-1089); jump heat from `delta_distance` (TWGameManager.java:8373) | 13,764 → 6 | one state: the hex of an enemy lying in depth-1 water (#17's rule) |
+| 11 | destroyed gyro, prone | the searches start with GET_UP (RLBotClient.java:1614-1616), illegal under MoveStep.java:2256-2262; legal again at run MP 1 (:2299-2304, after the gyro rule), unless both arms and a leg are gone (:2288-2295) | 623 → 0 | — |
+| 6 | prone start, water roll in the number | `checkWaterMove(step, …)` needs `canFall()` (Entity.java:8598-8617; Mek.java:1365-1367) | 2,300 → 0 | — (the roll is made at execution, on both sides) |
+| 3 | own mass in the collapse filter | RLBotClient.java:1705-1737, BotClient.java:753-770, Board.java:429-435 | deck 46,844 → 2,011; roof 29,878 → 2,261 + 1,878 jumps off a roof (split off, unchanged, unverified); also units inside buildings 39,754 → 12,487 and under the bridge 7,851 → 2,067 | a declared superset (below); steps off the deck into the water ahead (unverified); paths the sim routes through an enemy's building hex |
+| 4 | run onto the bridge off the pavement | cause located: MoveStep.java:3455-3475 with `Compute.canMoveOnPavement` (Compute.java:6204-6243) | 1,093 → 766 | not this rule: end states Java's one path per node loses to a run-prohibited path beside the bridge (#8) |
+
+Side effects on other mechanisms' counts (causes in `tests/test_java_corpus.py` beside each total): prone states of
+classes that are out of scope now list jumps (#1 inside a building; five states whose rebuilt unit has more jump MP than
+Java's, counted under #7); two damaged prone units' runs into depth-2 water no longer fall under the 0.3 filter (#8).
+
+The collapse filter and the path a move carries. Java filters the one path it keeps per end state. With the filter on
+the one path the sim carries (commit `5f06017`) the 433 deck / roof decisions had 959 sim-only ground (hex, facing)
+(44,313 before) and 413 Java-only (0 before), and `test_val_downtown.py` / `test_val_skid.py` failed on the roof probes
+(Java destinations missing). The last commit keeps an end state when another path either search accepted passes the
+filter, as the fall tolerance already does: 2,462 sim-only, 116 Java-only, the validation tests pass, mask-exact share
+92.73 % → 92.65 %. The Java-only rest are paths the sim routes through an enemy's building hex, which Java's search
+does not take (unit elevation, #1), and end states only a dropped path reaches. Whether the RL list should be Java's
+one path (more Java moves lost) or this superset is decision row 8 of the next steps.
