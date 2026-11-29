@@ -102,9 +102,15 @@ class MovementPhaseMixin:
                 move.get("backward_mask", 0), just_stood)}
 
         # Check if any PSR is needed (quick exit for safe paths)
-        # But still walk the path if any hex has a bridge (collapse check)
+        # But still walk the path if any hex has a bridge (collapse check),
+        # or water for a unit that stood up first: the list's success
+        # probability of a prone start has no water-entry roll
+        # (movement._NO_WATER_ROLL: Java's number), and the roll is made
+        # (MovePathHandler: the unit is up when the step is processed).
         if not skids and move.get("success_probability", 1.0) >= 1.0:
-            if not any(self.board.has_bridge(hx, hy) for hx, hy in path):
+            depth = self.board._depth
+            if not any(self.board.has_bridge(hx, hy)
+                       or (just_stood and depth[hx][hy] > 0) for hx, hy in path):
                 return None
 
         start_x, start_y = unit.x, unit.y

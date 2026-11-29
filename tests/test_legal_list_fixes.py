@@ -12,6 +12,9 @@ with its cause.  The whole lists of a stratified sample are compared by
   Java's ``MovePathHandler`` does.
 * ``TestGyroProne`` — mechanism 11: a prone unit with a destroyed gyro is
   offered the stay (and, at run MP 1, the get-up), not a turn lying down.
+* ``TestProneWaterRoll`` — mechanism 6: the success probability of a prone
+  start's path has no water-entry roll (Java's number); the roll is made
+  when the move is executed, as on Java's server.
 """
 from __future__ import annotations
 
@@ -111,6 +114,8 @@ def _game(st: dict):
 #: of an enemy lying at the bottom of depth-1 water (Java's elevation -1), a
 #: hex the sim's stacking rule keeps a jump off -- the corpus entry's mechanism
 #: 17 (jump onto the enemy's hex), cause unverified, not this rule.
+PRONE_WATER_COMPARED = 2323      # of 2,331: 8 on another path in the sim (path identity)
+PRONE_JUMPS_INTO_WATER = 1386
 PRONE_JUMP_JAVA_ONLY = {"topup/downtown_jenner_jenner_s1_6.json.gz:6": [[7, 7, f, 3, 1, 0.916] for f in range(6)]}
 
 
@@ -458,3 +463,134 @@ class TestGyroProne:
         game.rng = _Dice([])
         game._execute_move(me, moves, 0, None)
         assert me.prone and me.standup_attempts == 0 and game.rng.extra == 0
+
+
+# ---------------------------------------------------------------------------
+# Mechanism 6: a prone start's success probability has no water-entry roll
+# ---------------------------------------------------------------------------
+
+def _wet(board, x, y) -> bool:
+    return board._depth[x][y] > 0 and not board.on_bridge_deck(x, y)
+
+
+def _wet_compare(states, enumerate_fn=_sim_moves):
+    """(compared, differing): the Java ground moves through water of prone
+    states that the sim lists with the same (hex, facing, MP, hexes) and the
+    same path, and those of them whose success probability is not Java's
+    ``(state, variant, sim, java)``."""
+    compared, bad = 0, []
+    for st in states:
+        sim = {}
+        for m in enumerate_fn(st):
+            if not m.get("is_jump"):
+                key = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"],
+                       m.get("backward_mask", 0), tuple(c for h in m.get("path", ()) for c in h))
+                sim[key] = round(m["success_probability"], 12)
+        for row in st["wet_moves"]:
+            key = (*row[:5], row[6], tuple(row[7:]))
+            if key in sim:
+                compared += 1
+                if sim[key] != round(row[5], 12):
+                    bad.append((_sid(st), key[:5], sim[key], row[5]))
+    return compared, bad
+
+
+class TestProneWaterRoll:
+    def test_fixture(self):
+        fx = _fixture()
+        states = fx["prone_water"]
+        assert len(states) == 98
+        rows = [r for st in states for r in st["wet_moves"]]
+        assert len(rows) == 2331
+        # Java: not one of them carries a roll in its number (no skid check on them either)
+        assert all(r[5] == 1.0 for r in rows)
+        for st in states:
+            board = C.board_for(st["board"])
+            for r in st["wet_moves"]:
+                assert any(_wet(board, r[k], r[k + 1]) for k in range(7, len(r), 2))
+
+    def test_success_probability_is_javas(self):
+        """Every Java move through water of a prone start that the sim lists
+        on the same path: the same success probability (Java's 1.0)."""
+        compared, bad = _wet_compare(_fixture()["prone_water"])
+        assert bad == []
+        assert compared == PRONE_WATER_COMPARED
+
+    def test_water_roll_in_the_number_is_reported(self):
+        """Control (the rule before 2026-11-29): the water-entry roll counted
+        for a prone start as for a standing one -- the sim's number is lower
+        on every compared move it keeps, and moves drop under the 0.3 filter."""
+        real = movement._NO_WATER_ROLL
+
+        def old_rule(st):
+            me, enemies = _units(st)
+            # the base the searches read for a prone start = the unit's own
+            movement._NO_WATER_ROLL = me.base_piloting_target()
+            try:
+                return enumerate_moves(me, C.board_for(st["board"]), enemies or None)
+            finally:
+                movement._NO_WATER_ROLL = real
+        compared, bad = _wet_compare(_fixture()["prone_water"], old_rule)
+        assert compared <= PRONE_WATER_COMPARED
+        assert len(bad) == compared > 2000
+        assert all(sim < java for _sid_, _key, sim, java in bad)
+
+    def test_standing_start_keeps_the_roll(self):
+        """The same units standing: a path into water has the roll in its
+        number (canFall() is true)."""
+        n = 0
+        for st in _fixture()["prone_water"][:20]:
+            me, enemies = _units(st)
+            me.prone = False
+            board = C.board_for(st["board"])
+            for m in enumerate_moves(me, board, enemies or None):
+                if not m.get("is_jump") and any(_wet(board, *h) for h in m.get("path", ())):
+                    assert m["success_probability"] < 1.0
+                    n += 1
+        assert n == 253
+
+    def test_prone_jump_into_water_keeps_the_roll(self):
+        """A jump's landing asks the two-argument checkWaterMove
+        (SharedUtility.java:639), without canFall(): Java's number for a prone
+        unit's jump into water has the roll (the corpus' jumps into water of
+        prone units: every one below 1.0, and the sim's the same -- the equality
+        is TestProneJump.test_jump_moves_are_javas)."""
+        n = 0
+        for st in _fixture()["prone_jump"]:
+            board = C.board_for(st["board"])
+            for j in st["jumps"]:
+                if _wet(board, j[0], j[1]):
+                    assert j[5] < 1.0
+                    n += 1
+        assert n == PRONE_JUMPS_INTO_WATER
+
+    def test_the_roll_is_made_when_the_move_is_executed(self):
+        """Java's seven water-entry rolls of units that had just got up: the
+        sim rolls at Java's target for a move its list gives 1.0 (one less on
+        the dice is a fall in the water hex, the target is none)."""
+        ex = _fixture()["prone_water_exec"]
+        assert len(ex) == 7
+        for st in ex:
+            get_up, water = st["psrs"][0], next(p for p in st["psrs"] if p["trigger"].startswith("entering"))
+            assert water["trigger"] == "entering Depth 1 Water"
+            game, me, moves = _game(st)
+            board = game.board
+            walk = me.walk_mp
+            cands = [i for i, m in enumerate(moves)
+                     if not m.get("is_jump") and m["mp_used"] <= walk
+                     and sum(_wet(board, *h) for h in m.get("path", ())) == 1
+                     and all(board._depth[h[0]][h[1]] <= 1 for h in m["path"])
+                     and _wet(board, *m["path"][-1])]
+            assert cands, _sid(st)
+            assert all(moves[i]["success_probability"] == 1.0 for i in cands)
+            tn = water["target_number"]
+            for total, falls in ((tn - 1, True), (tn, False)):
+                game, me, moves = _game(st)
+                game.rng = _Dice(_two(max(get_up["target_number"], 2)) + _two(total))
+                info = game._execute_move(me, moves, cands[0], None)
+                assert bool(info.get("fell")) == falls, (_sid(st), total)
+                if falls:
+                    assert info["psr_reason"] == "water_entry" and info["psr_target"] == tn
+                    assert (me.x, me.y) == tuple(moves[cands[0]]["path"][-1])
+                else:
+                    assert not me.prone and not game.rng.dice and game.rng.extra == 0

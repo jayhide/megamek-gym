@@ -219,6 +219,23 @@ def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
     return 0
 
 
+#: A base piloting roll under which every water-entry roll of a search is a
+#: certain pass (target 2 or less: ``_PSR_PROBS`` 1.0 for each depth modifier):
+#: the searches of a unit that starts its move prone. Java's path success
+#: probability (``RLBotClient.getMovePathSuccessProbability`` ->
+#: ``SharedUtility.getPSRList``) asks ``Entity.checkWaterMove(step, ...)`` for
+#: each step, which needs ``canFall()`` (Entity.java:8598-8617), false while
+#: the unit lies prone (Mek.java:1365-1367) -- as it does on the client's copy
+#: for the whole list. So the number the list reports, compares paths by
+#: (``isBetterPath``) and filters at 0.3 has no water-entry roll for a prone
+#: start. The roll is made when the move is executed, on Java's server (the
+#: unit is up by then, MovePathHandler.java:2071) and in the sim
+#: (``Game._resolve_movement_psrs``). The landing of a jump asks the two-
+#: argument ``checkWaterMove`` (SharedUtility.java:639), which has no such
+#: condition: a prone unit's jump into water keeps its roll in the number.
+_NO_WATER_ROLL = -10
+
+
 #: RLBotClient.FALL_TOLERANCE (RLBotClient.java:111): the RL list drops a path
 #: whose success probability is under it (``enumerate_moves``).
 _RL_FALL_TOLERANCE = 0.3
@@ -395,6 +412,7 @@ class _SkidFactors:
 def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     walk_mp: int, run_mp: int, piloting: int,
                     prone_stand_cost: int = 0, run_floor: float = 0.0,
+                    search_piloting: int | None = None,
                     **kw) -> tuple[dict, dict]:
     """``_facing_bfs_deque``'s ``(best_walk, best_run)`` for the RL list's
     forward pass, with the skid checks in the run paths' success probability.
@@ -440,10 +458,16 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     Measured against Java's own paths (``path_steps`` of its legal moves,
     tests/test_val_skid.py): the rule is exact on every Java path; the path
     the sim carries is Java's for most variants, not all.
+
+    *search_piloting*: the base the searches' water-entry rolls are counted
+    from when it is not *piloting* (a prone start: ``_NO_WATER_ROLL``); the
+    skid checks always read *piloting*.
     """
+    if search_piloting is None:
+        search_piloting = piloting
     if not board.has_any_pavement or run_mp <= walk_mp:
         return _facing_bfs_deque(board, start_x, start_y, start_facing,
-                                 walk_mp, run_mp, piloting, **kw)
+                                 walk_mp, run_mp, search_piloting, **kw)
     just_stood = bool(kw.get("has_just_stood"))
     first_cost = None
     fx, _fy = board.neighbor_table[start_x][start_y][start_facing]
@@ -489,11 +513,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
         return best_walk, best_run
 
     accepted: dict = {}
-    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
+    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
                       accepted_out=accepted, **kw)
     walk, run = outputs(accepted, False)
     accepted = {}
-    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
+    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
                       java_search=True, accepted_out=accepted,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
     java_walk, java_run = outputs(accepted, True)
@@ -1942,10 +1966,12 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage, prone_stand_cost=stand_cost,
         run_floor=_RL_FALL_TOLERANCE,
+        # no water-entry roll in a prone start's success probability
+        search_piloting=_NO_WATER_ROLL,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        remaining_walk, eff_run_mp, unit.base_piloting_target(),
+        remaining_walk, eff_run_mp, _NO_WATER_ROLL,
         free_turns=False, backward=True,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,

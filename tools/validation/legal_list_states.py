@@ -18,6 +18,11 @@ Sections (one per mechanism of docs/experiments/2026-11-29-java-state-corpus.md)
   destroyed gyro — the units, Java's whole list ``[x, y, facing, jump, mp,
   hexes, probability]`` and, where the next observation shows a get-up roll
   of the unit, that roll and the unit afterwards.
+* ``prone_water`` (mechanism 6): every decision of a prone unit (outside the
+  classes above and buildings / decks) with a Java ground move whose path
+  enters water — the units and those moves ``[x, y, facing, mp, hexes,
+  probability, backward mask, path...]``; ``prone_water_exec``: the decisions
+  after which Java's record shows a water-entry roll of the unit that got up.
 """
 from __future__ import annotations
 
@@ -122,12 +127,50 @@ def gyro_prone(rel: str, game: dict, board, out: dict, skipped: Counter) -> None
         out["gyro_prone"].append(st)
 
 
-SECTIONS = (prone_jump, gyro_prone)
+def _wet(board, x: int, y: int) -> bool:
+    return board._depth[x][y] > 0 and not board.on_bridge_deck(x, y)
+
+
+def prone_water(rel: str, game: dict, board, out: dict, skipped: Counter) -> None:
+    obs = game["obs"]
+    for i, o in C.move_states(game):
+        u = C.active_unit(o)
+        if (u is None or not u["prone"] or u.get("mp_used", 0) > 0 or u.get("crew_unconscious")
+                or u["crit_state"]["gyro_hits"] >= 2 or C.unit_name(u) not in C.UNIT_TEMPLATES):
+            continue
+        if board._bldg_elev[u["x"]][u["y"]] > 0 or board.has_bridge(u["x"], u["y"]):
+            continue
+        m = o["moves"]
+        rows = []
+        for k in range(len(m["x"])):
+            flat = m["path"][k]
+            if m["j"][k] or not any(_wet(board, flat[n], flat[n + 1]) for n in range(0, len(flat), 2)):
+                continue
+            rows.append([m["x"][k], m["y"][k], m["f"][k], m["mp"][k], m["hm"][k], m["p"][k], m["bm"][k], *flat])
+        if not rows:
+            continue
+        st = _base(rel, game, i)
+        st["wet_moves"] = sorted(rows)
+        out["prone_water"].append(st)
+        o2 = obs[i + 1] if i + 1 < len(obs) else {}
+        psrs = [p for p in (o2.get("psrs") or []) if p["entity_id"] == u["id"]]
+        u2 = next((x for x in o2.get("units", []) if x["id"] == u["id"]), None)
+        if (u2 is not None and psrs and psrs[0]["trigger"] == "getting up" and psrs[0]["passed"]
+                and any(p["trigger"].startswith("entering Depth") for p in psrs[1:])
+                and u2["mp_used"] != u2["delta_distance"] + (1 if u["mp_run"] == 1 else 2)):
+            ex = _base(rel, game, i)
+            ex["psrs"] = [{k: p[k] for k in ("trigger", "target_number", "roll", "passed")} for p in psrs]
+            ex["after"] = {k: u2[k] for k in _AFTER}
+            out["prone_water_exec"].append(ex)
+
+
+SECTIONS = (prone_jump, gyro_prone, prone_water)
 
 
 def cmd_build(args) -> int:
     root = Path(args.games)
-    out: dict = {"prone_jump": [], "prone_jump_exec": [], "gyro_prone": []}
+    out: dict = {"prone_jump": [], "prone_jump_exec": [], "gyro_prone": [], "prone_water": [],
+                 "prone_water_exec": []}
     skipped: Counter = Counter()
     megamek = set()
     for f in sorted(root.rglob("*.json.gz")):

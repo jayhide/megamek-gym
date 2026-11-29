@@ -12247,8 +12247,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 11,
 "move | value | path | another path, same success probability": 26,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 9,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 10,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 26
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 10
 }
 },
 "move:skid/bf2_locust_1.json.gz:19": {
@@ -12366,8 +12365,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 5,
 "move | value | path | another path, same success probability": 24,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 31,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 24,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 24
 }
 },
 "move:skid/dt_locust_1.json.gz:9": {
@@ -12387,8 +12385,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
 "move | value | path | another path, same success probability": 10,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 8,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 25,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 3
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 25
 }
 },
 "move:skid/dt_locust_3.json.gz:5": {
@@ -12449,8 +12446,7 @@
 "residual": {
 "move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 4,
 "move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: run-prohibited(water)": 2,
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 3
+"move | value | path | another path, same success probability": 1
 }
 },
 "move:skid/dt_preta_2.json.gz:24": {
@@ -12531,8 +12527,7 @@
 "residual": {
 "move | sim-only | mask | prone on dry, run via/to water2+; Java: illegal: run-prohibited(water)": 1,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2
 }
 },
 "move:topup/bf2_hbk_hbk_s0_1.json.gz:14": {
@@ -12715,10 +12710,7 @@
 41,
 40,
 40
-],
-"residual": {
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 6
-}
+]
 },
 "move:topup/bf2_hbk_hbk_s1_4.json.gz:32": {
 "n": [
@@ -12829,8 +12821,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
 "move | value | path | another path, same success probability": 2,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
 }
 },
 "move:topup/bf2_jenner_hbk_s3_1.json.gz:11": {
@@ -13105,8 +13096,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 13,
 "move | value | path | another path, same success probability": 5,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 6,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 38
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4
 }
 },
 "move:topup/bf2_jenner_jenner_s0_3.json.gz:16": {
@@ -13164,8 +13154,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
 "move | value | path | another path, same success probability": 13,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 11,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
 }
 },
 "move:topup/bf2_jenner_jenner_s0_3.json.gz:27": {
@@ -13391,8 +13380,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
 "move | value | path | another path, same success probability": 26,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 20,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 20,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 20
 }
 },
 "move:topup/bf2_jenner_jenner_s0_7.json.gz:29": {
@@ -13720,10 +13708,7 @@
 213,
 186,
 186
-],
-"residual": {
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 4
-}
+]
 },
 "move:topup/bf2_jenner_jenner_s1_6.json.gz:8": {
 "n": [
@@ -13787,8 +13772,7 @@
 "move | sim-only | mode | prone on water1, run via/to dry; Java: illegal: run-prohibited(water)": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
 "move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 37
+"move | value | prob | another path, success probability sim higher (prone start, paved board)": 1
 }
 },
 "move:topup/bf2_locust_jenner_s4_1.json.gz:19": {
@@ -13816,8 +13800,7 @@
 "residual": {
 "move | java-only | mask | prone on dry, run via/to dry": 1,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: cascade | psr": 1,
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 47
+"move | value | path | another path, same success probability": 3
 }
 },
 "move:topup/bf2_locust_jenner_s4_1.json.gz:26": {
@@ -13844,8 +13827,7 @@
 "residual": {
 "move | java-only | mask | prone on dry, run via/to dry": 1,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: cascade | psr": 1,
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 47
+"move | value | path | another path, same success probability": 3
 }
 },
 "move:topup/bf2_locust_jenner_s4_1.json.gz:8": {
@@ -13872,8 +13854,7 @@
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: cascade": 4,
 "move | sim-only | mode | prone on water1, run via/to dry; Java: illegal: cascade": 13,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 12,
-"move | value | path | another path, same success probability": 16,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 61
+"move | value | path | another path, same success probability": 16
 }
 },
 "move:topup/bf2_locust_jenner_s4_2.json.gz:37": {
@@ -14063,10 +14044,9 @@
 380
 ],
 "residual": {
-"move | value | path | another path, same success probability": 40,
+"move | value | path | another path, same success probability": 41,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 12,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 11,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 21
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 10
 }
 },
 "move:topup/bf2_locust_locust_s0_1.json.gz:13": {
@@ -14117,17 +14097,15 @@
 "move:topup/bf2_locust_locust_s0_3.json.gz:28": {
 "n": [
 321,
+322,
 321,
-320,
 180,
 181
 ],
 "residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 1,
 "move | sim-only | mask | prone on dry, run via/to bridge; Java: illegal: isMovementPossible": 1,
-"move | value | path | another path, same success probability": 6,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 22
+"move | value | path | another path, same success probability": 7,
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 7
 }
 },
 "move:topup/bf2_locust_locust_s0_3.json.gz:33": {
@@ -14142,8 +14120,7 @@
 "move | sim-only | mask | prone on dry, run via/to bridge; Java: illegal: cascade": 5,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 5,
 "move | value | path | another path, same success probability": 9,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 22
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4
 }
 },
 "move:topup/bf2_locust_locust_s0_3.json.gz:36": {
@@ -14153,10 +14130,7 @@
 30,
 29,
 29
-],
-"residual": {
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 4
-}
+]
 },
 "move:topup/bf2_locust_locust_s0_5.json.gz:2": {
 "n": [
@@ -14197,24 +14171,21 @@
 128
 ],
 "residual": {
-"move | value | path | another path, same success probability": 22,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 25
+"move | value | path | another path, same success probability": 22
 }
 },
 "move:topup/bf2_locust_locust_s1_0.json.gz:14": {
 "n": [
 158,
-173,
-156,
+175,
+158,
 105,
-109
+111
 ],
 "residual": {
-"move | java-only | mask | prone on water1, walk via/to water1": 2,
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: cascade": 6,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 11,
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 75
+"move | value | path | another path, same success probability": 2
 }
 },
 "move:topup/bf2_locust_locust_s1_0.json.gz:18": {
@@ -14254,10 +14225,9 @@
 "move | sim-only | mask | prone on water1, run via/to bridge; Java: illegal: isMovementPossible": 1,
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: cascade": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 22,
-"move | value | path | another path, same success probability": 28,
+"move | value | path | another path, same success probability": 30,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 50
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 6
 }
 },
 "move:topup/bf2_locust_locust_s1_2.json.gz:4": {
@@ -14351,8 +14321,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
 "move | value | path | another path, same success probability": 23,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 2,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 20
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
 }
 },
 "move:topup/bf2_locust_locust_s1_6.json.gz:18": {
@@ -14411,8 +14380,7 @@
 155
 ],
 "residual": {
-"move | value | path | another path, same success probability": 6,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 2
+"move | value | path | another path, same success probability": 6
 }
 },
 "move:topup/bf2_preta_hbk_s2_1.json.gz:17": {
@@ -14457,8 +14425,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 5,
 "move | value | path | another path, same success probability": 14,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 4,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 2
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4
 }
 },
 "move:topup/bf2_preta_hbk_s2_1.json.gz:25": {
@@ -14531,8 +14498,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
 "move | value | path | another path, same success probability": 12,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 7,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
 }
 },
 "move:topup/bf2_preta_hbk_s2_4.json.gz:13": {
@@ -14587,8 +14553,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
 "move | value | path | another path, same success probability": 13,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 5,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2
 }
 },
 "move:topup/bf2_preta_preta_s0_0.json.gz:25": {
@@ -14673,8 +14638,7 @@
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: cascade": 4,
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: run-prohibited(water)": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 23
+"move | value | path | another path, same success probability": 3
 }
 },
 "move:topup/bf2_preta_preta_s0_5.json.gz:18": {
@@ -14741,8 +14705,7 @@
 ],
 "residual": {
 "move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 9
+"move | value | prob | another path, success probability sim higher (prone start, paved board)": 3
 }
 },
 "move:topup/bf2_preta_preta_s1_0.json.gz:8": {
@@ -14766,8 +14729,7 @@
 208
 ],
 "residual": {
-"move | value | path | another path, same success probability": 8,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 2
+"move | value | path | another path, same success probability": 8
 }
 },
 "move:topup/bf2_preta_preta_s1_2.json.gz:23": {
@@ -14794,8 +14756,7 @@
 "residual": {
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: cascade": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 35
+"move | value | path | another path, same success probability": 2
 }
 },
 "move:topup/bf2_preta_preta_s1_3.json.gz:11": {
@@ -15291,8 +15252,7 @@
 "residual": {
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: cascade": 1,
 "move | sim-only | mask | prone on water1, run via/to dry; Java: illegal: run-prohibited(water)": 1,
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 12
+"move | value | path | another path, same success probability": 2
 }
 },
 "move:topup/bf2_treb_urbie_s5_4.json.gz:21": {
@@ -15502,8 +15462,7 @@
 "residual": {
 "move | value | path | another path, same success probability": 61,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 11,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 18,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 2
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 18
 }
 },
 "move:topup/bf2_urbie_urbie_s0_0.json.gz:12": {
@@ -17499,8 +17458,7 @@
 85
 ],
 "residual": {
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 1,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 1
 }
 },
 "move:topup/downtown_hbk_treb_s6_5.json.gz:6": {
@@ -18123,8 +18081,7 @@
 "move | sim-only | mask | prone on water1, run via/to dry; Java: building_collapse": 1,
 "move | value | path | another path, same success probability": 8,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 4,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 5,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 5
 }
 },
 "move:topup/downtown_jenner_jenner_s1_4.json.gz:22": {
@@ -18184,8 +18141,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 7,
 "move | value | path | another path, same success probability": 3,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 6
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2
 }
 },
 "move:topup/downtown_jenner_jenner_s1_5.json.gz:30": {
@@ -18350,8 +18306,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 11,
 "move | value | path | another path, same success probability": 5,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 5,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 11
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8
 }
 },
 "move:topup/downtown_locust_jenner_s4_1.json.gz:4": {
@@ -18480,8 +18435,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
 "move | value | path | another path, same success probability": 8,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 10,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 11
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8
 }
 },
 "move:topup/downtown_locust_jenner_s4_5.json.gz:5": {
@@ -18651,8 +18605,7 @@
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 7,
 "move | value | path | another path, same success probability": 7,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 11,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 12
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4
 }
 },
 "move:topup/downtown_locust_locust_s1_6.json.gz:10": {
@@ -18848,20 +18801,20 @@
 "move:topup/downtown_preta_hbk_s2_3.json.gz:2": {
 "n": [
 240,
-259,
+260,
 240,
 145,
-157
+158
 ],
 "residual": {
 "move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse": 1,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: cascade | psr": 2,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: run-prohibited(backward) | psr": 4,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: psr": 5,
+"move | sim-only | mask | prone on dry, run via/to water2+; Java: illegal: run-prohibited(water)": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 7,
 "move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 3
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
 }
 },
 "move:topup/downtown_preta_hbk_s2_3.json.gz:8": {
@@ -18955,8 +18908,7 @@
 106
 ],
 "residual": {
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 2,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 3
+"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 2
 }
 },
 "move:topup/downtown_preta_preta_s1_0.json.gz:29": {
@@ -19065,20 +19017,20 @@
 "move:topup/downtown_preta_preta_s1_2.json.gz:3": {
 "n": [
 241,
-260,
+261,
 241,
 145,
-157
+158
 ],
 "residual": {
 "move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse": 1,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: cascade | psr": 2,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: run-prohibited(backward) | psr": 4,
 "move | sim-only | mask | prone on dry, run via/to dry; Java: psr": 5,
+"move | sim-only | mask | prone on dry, run via/to water2+; Java: illegal: run-prohibited(water)": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 7,
 "move | value | path | another path, same success probability": 6,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 3
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
 }
 },
 "move:topup/downtown_preta_preta_s1_2.json.gz:5": {
@@ -19464,8 +19416,7 @@
 95
 ],
 "residual": {
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 1
+"move | value | path | another path, same success probability": 1
 }
 },
 "move:topup/downtown_treb_treb_s1_6.json.gz:8": {
@@ -19724,8 +19675,7 @@
 "residual": {
 "move | value | path | another path, same success probability": 15,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 9,
-"move | value | prob | same path, success probability sim lower (prone start, paved board)": 3
+"move | value | prob | another path, success probability sim lower (prone start, paved board)": 9
 }
 },
 "move:topup/downtown_urbie_locust_s7_4.json.gz:13": {
@@ -23527,9 +23477,9 @@
 "fire weapons": 4726,
 "move java (hex, facing)": 145456,
 "move java variants": 227637,
-"move shared variants": 214995,
-"move sim (hex, facing)": 144549,
-"move sim variants": 228772,
+"move shared variants": 214998,
+"move sim (hex, facing)": 144553,
+"move sim variants": 228777,
 "move states": 953,
 "unit states": 16,
 "unit units": 32
