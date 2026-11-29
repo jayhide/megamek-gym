@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.crew import auto_eject, damage_crew
-from megamek_gym.sim.los import LosTable, _degree, divided_left_better
+from megamek_gym.sim.los import LosTable, _degree, divided_left_better, los_height
 from megamek_gym.sim.unit import (
     TRANSFER_TABLE,
     Location,
@@ -87,8 +87,10 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         # Min range penalty (not impossible, but penalized)
         pass
 
-    # LOS check
-    if not los_table.has_los(attacker.x, attacker.y, target.x, target.y):
+    # LOS check: drawn between the units' own heights (prone, in water, on a
+    # bridge deck; Java LosEffects.calculateLOS)
+    has_los, terrain_mod, line_cover = unit_los(attacker, target, board, los_table)
+    if not has_los:
         return None
 
     # Firing arc check (with torso twist and arm flip)
@@ -144,17 +146,17 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # Heat modifier
     tn += attacker.gunnery_modifier
 
-    # Terrain modifier (cached in LOS table)
-    tn += los_table.terrain_modifier(attacker.x, attacker.y,
-                                     target.x, target.y)
+    # Terrain modifier (intervening and target-hex woods)
+    tn += terrain_mod
 
-    # Partial cover modifier (+1 when intervening hex elevation provides cover)
-    if not target.prone and los_table.has_partial_cover(
-            attacker.x, attacker.y, target.x, target.y):
-        tn += 1
-
-    # Water partial cover: standing in depth 1+ water provides horizontal cover
-    if not target.prone and board.water_depth(target.x, target.y) >= 1:
+    # Partial cover modifier: +1 only for the cover the line gives (an
+    # intervening hex next to a standing target as high as its top,
+    # LosEffects.java:1486-1497, losModifiers :933-947). The water a target
+    # stands in adds no modifier of its own: ComputeTerrainMods.java:167-180
+    # sets its cover bit after the modifiers were taken (ComputeToHit.java:460,
+    # appended at ComputeTerrainMods.java:127), so it changes only the hit
+    # table (target_has_partial_cover); one +1 whatever sets the cover.
+    if line_cover:
         tn += 1
 
     # Attacker prone: leg weapons impossible, arm-destroyed blocks all
@@ -789,15 +791,36 @@ class Volley:
         self.ams_shot: int | None = None
 
 
+def unit_los(attacker: Unit, target: Unit, board: Board,
+             los_table: LosTable) -> tuple[bool, int, bool]:
+    """(line of sight, intervening-terrain modifier, line partial cover) from
+    ``attacker`` to ``target`` at their own heights (``los.los_height``:
+    prone one level lower, in water at the bottom, on a bridge deck)."""
+    return los_table.effects(
+        attacker.x, attacker.y, los_height(board, attacker.x, attacker.y, attacker.prone),
+        target.x, target.y, los_height(board, target.x, target.y, target.prone),
+        not target.prone)
+
+
+def water_partial_cover(target: Unit, board: Board) -> bool:
+    """The water a mek stands in covers its legs (Java
+    ``ComputeTerrainMods.java:167-180``): a water hex of depth exactly 1, the
+    mek's top at the surface (``targEl = relHeight() == 0``: not on a bridge
+    deck above it) and standing (``height() > 0``)."""
+    x, y = target.x, target.y
+    return (not target.prone and board.water_depth(x, y) == 1
+            and los_height(board, x, y, False) == board.elevation(x, y))
+
+
 def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
                              los_table: LosTable) -> bool:
-    """The target stands behind partial cover as seen from the attacker
-    (intervening terrain, or depth 1+ water it stands in): the cases in which
-    ``compute_to_hit`` adds the partial-cover modifier."""
+    """The target has partial cover as seen from the attacker, so leg hits
+    strike the cover (Java ``ComputeTerrainMods.java:183-205``,
+    ``HIT_PARTIAL_COVER``): the line's cover (the one that also adds +1 to
+    hit) or the water it stands in (no modifier of its own)."""
     if target.prone:
         return False
-    return (los_table.has_partial_cover(attacker.x, attacker.y, target.x, target.y)
-            or board.water_depth(target.x, target.y) >= 1)
+    return unit_los(attacker, target, board, los_table)[2] or water_partial_cover(target, board)
 
 
 def declare_fire(attacker: Unit, target: Unit, board: Board,
@@ -905,9 +928,9 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     # Princess.checkForEnhancedTargeting (Princess.java:1586-1640): only
     # against an entity without partial cover (``cover != COVER_NONE &&
     # !allowCoverEnhancedTargeting``, the default false, :1475-1477 / :1597;
-    # the cover is the plan's first shot's real to-hit, set whenever the
-    # to-hit has the partial-cover modifier: intervening terrain or depth-1
-    # water, ComputeTerrainMods.java:167-192 = ``volley.cover``), a mek
+    # the cover is the plan's first shot's real to-hit's ``getCover()``, set
+    # whenever the target has partial cover: the line's or the depth-1 water's,
+    # ComputeTerrainMods.java:167-205 = ``volley.cover``), a mek
     # shooter and a mek target (the default type lists), and an immobile target
     # (no sim unit has a targeting computer; the called-shots option is off).
     if aim and target.immobile and not volley.cover and volley.shots:

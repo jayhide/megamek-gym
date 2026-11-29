@@ -231,6 +231,66 @@ def collect_boundary_trace(megamek_dir: str, port: int, attacker: tuple[int, int
     )
 
 
+# Water, prone and bridge-deck duels (docs/experiments/2026-11-28-water-cover.md):
+# name -> (board, rl unit, rl hex, opp unit, opp hex, prone owners, rounds).
+# Seed 1 each. "deck_*": the Locust (owner 0) starts on the bridge's exit hex
+# (3,5) and walks onto the deck (2,6) in round 1 (Java's fixed deployment on a
+# bridge hex puts a mek in the water beneath it, which the sim never does).
+# ``WATER_REPLAYED``: the duels the exchange replay must reproduce; the other
+# two have attacks between a submerged unit and one in the water, which need
+# Java's underwater weapon rules (not in the sim) -- only their to-hit numbers
+# and lines of sight are compared.
+_BF2 = "Map Set 6/16x17 BattleForce 2"
+_DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+WATER_FIXTURES = {
+    # target standing in depth-1 water, attacker on the bank: no +1, legs on cover
+    "water_from_bank": (_BF2, JR7D, (3, 13), LCT, (7, 13), (), 10),
+    # both in the same water: line cover both ways
+    "water_same_pond": (_BF2, JR7D, (1, 14), LCT, (4, 14), (), 10),
+    # a mek on the bridge deck over depth-1 water: no cover, from the bank / the water
+    "deck_from_bank": (_BF2, LCT, (3, 5), JR7D, (6, 6), (), 10),
+    "deck_from_pond": (_BF2, LCT, (3, 5), JR7D, (2, 9), (), 10),
+    # prone in depth-1 water, the other on the bank: no line either way
+    "water_prone_bank": (_BF2, LCT, (7, 14), JR7D, (4, 14), (1,), 4),
+    # standing in depth-2 water (Downtown), the other on the street: no line
+    "water_depth2_street": (_DOWNTOWN, LCT, (7, 8), JR7D, (7, 11), (), 4),
+    # underwater combat (to-hit numbers and lines only)
+    "water_prone_pond": (_BF2, LCT, (4, 14), JR7D, (2, 14), (1,), 6),
+    "water_depth2_depth1": (_DOWNTOWN, LCT, (7, 8), JR7D, (7, 7), (), 6),
+}
+WATER_REPLAYED = ("water_from_bank", "water_same_pond", "deck_from_bank", "deck_from_pond",
+                  "water_prone_bank", "water_depth2_street")
+_DECK = (2, 6)
+
+
+def collect_water_trace(megamek_dir: str, port: int, name: str, seed: int = 1):
+    """One duel of ``WATER_FIXTURES``: both hold and fire (Princess fire control);
+    prone owners stay down; in a ``deck_*`` duel owner 0 first walks onto the deck."""
+    from tests.sim_validation.dual_collector import (
+        collect_dual_game_trace, make_hold_action,
+    )
+    board, rl, rl_hex, opp, opp_hex, prone, rounds = WATER_FIXTURES[name]
+    hold = make_hold_action(stay_prone=prone)
+
+    def action(obs: dict, owner: int, legal_moves: list[dict]) -> int:
+        me = next((u for u in obs.get("units", []) if u.get("owner") == owner), None)
+        if name.startswith("deck_") and owner == 0 and me and (me["x"], me["y"]) != _DECK:
+            to_deck = [i for i, m in enumerate(legal_moves)
+                       if (m["dest_x"], m["dest_y"]) == _DECK]
+            if to_deck:
+                return to_deck[0]
+        return hold(obs, owner, legal_moves)
+
+    init = {"entities": [{"owner": o, "prone": True} for o in prone]} if prone else None
+    return collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=port, max_rounds=rounds,
+        rl_unit=rl, opponent_unit=opp, board=board,
+        rl_fixed_coords=rl_hex, opponent_fixed_coords=opp_hex,
+        firing_strategy="princess", action_fn=action, rng_seed=seed,
+        initial_state=init,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Java's dice
 # ---------------------------------------------------------------------------
