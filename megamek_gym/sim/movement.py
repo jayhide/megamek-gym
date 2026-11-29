@@ -626,45 +626,77 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # BRIDGE_RULED_OUT_LISTED) stay 12. Kept before the choice: no Java
     # destination is lost for it (decision rule of the legal-list review).
 
+    # A run path's factor, per path object: its skid factor; _NO_PAVEMENT when
+    # it touches no paved hex (the probability is left as it is); _BRIDGE_RUN
+    # for a run onto a bridge off the pavement (the path is ruled out). All
+    # three read the path alone -- start, unit and board are fixed in this
+    # call -- and the records of one path at each facing it ends with share
+    # one tuple, in both forms of the search, so the pavement and bridge
+    # tests are made once per path, not once per record. Both searches'
+    # records live to the end of the call (an id is not reused). A path with
+    # a backward step (none in a forward pass) is worked out by value, as
+    # before, and has no bridge rule.
+    run_factor: dict = {}
+    better = _is_better_output
+    inline = better is _IS_BETTER_OUTPUT    # not replaced at run time (tests do)
+
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}
         best_run: dict = {}
         for jkey in _java_node_order(accepted):
             for cx, cy, cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
+                out_key = (cx, cy, cf)
                 if mp > walk_mp:
                     if java and run_blocked and not (
                             len(path) == 1 and cf == start_facing and bmask == 0
                             and mp == first_cost):
                         continue
-                    if (bridges and not bridges.isdisjoint(path) and not bmask
-                            and _runs_onto_bridge_off_pavement(
-                                board, bridges, start_x, start_y, start_facing, path,
-                                walk_mp, just_stood)):
-                        continue
-                    if start_paved or not paved.isdisjoint(path):
-                        psr *= skid_factor(path, bmask)
+                    if bmask:
+                        if start_paved or not paved.isdisjoint(path):
+                            psr *= skid_factor(path, bmask)
+                    else:
+                        f = run_factor.get(id(path))
+                        if f is None:
+                            if (bridges and not bridges.isdisjoint(path)
+                                    and _runs_onto_bridge_off_pavement(
+                                        board, bridges, start_x, start_y, start_facing, path,
+                                        walk_mp, just_stood)):
+                                f = _BRIDGE_RUN
+                            elif start_paved or not paved.isdisjoint(path):
+                                f = skid_factor(path, 0)
+                            else:
+                                f = _NO_PAVEMENT
+                            run_factor[id(path)] = f
+                        if f < 0.0:
+                            continue
+                        if f <= 1.0:
+                            psr *= f
                     best = best_run
                     if psr >= run_floor:
-                        kept = safe_run.get((cx, cy, cf))
-                        if kept is None or _is_better_output(hm, psr, kept[1], kept[2]):
-                            safe_run[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+                        kept = safe_run.get(out_key)
+                        if kept is None or (
+                                (hm > kept[1] or (hm == kept[1] and psr > kept[2])) if inline
+                                else better(hm, psr, kept[1], kept[2])):
+                            safe_run[out_key] = (mp, hm, psr, path, bmask)
                 else:
                     best = best_walk
-                out_key = (cx, cy, cf)
                 existing = best.get(out_key)
-                if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
+                # isBetterPath (_is_better_output): more hexes, then the higher probability
+                if existing is None or (
+                        (hm > existing[1] or (hm == existing[1] and psr > existing[2])) if inline
+                        else better(hm, psr, existing[1], existing[2])):
                     best[out_key] = (mp, hm, psr, path, bmask)
         return best_walk, best_run
 
-    accepted: dict = {}
+    default_accepted: dict = {}
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
-                      accepted_out=accepted, **kw)
-    walk, run = outputs(accepted, False)
-    accepted = {}
+                      accepted_out=default_accepted, **kw)
+    walk, run = outputs(default_accepted, False)
+    java_accepted: dict = {}
     _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
-                      java_search=True, accepted_out=accepted,
+                      java_search=True, accepted_out=java_accepted,
                       prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
-    java_walk, java_run = outputs(accepted, True)
+    java_walk, java_run = outputs(java_accepted, True)
     walk.update(java_walk)
     for key, data in java_run.items():
         kept = run.get(key)
@@ -677,6 +709,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
         if data[2] < run_floor and key in safe_run:
             run[key] = safe_run[key]
     return walk, run
+
+
+#: ``_search_outputs`` run factors that are not a skid factor (0..1)
+_NO_PAVEMENT = 2.0
+_BRIDGE_RUN = -1.0
 
 
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
@@ -1063,6 +1100,9 @@ def _is_better_output(new_hm: int, new_psr: float,
     if new_hm != e_hm:
         return new_hm > e_hm
     return new_psr > e_psr
+
+
+_IS_BETTER_OUTPUT = _is_better_output
 
 
 def _candidate_is_worse(deque: list[tuple[int, int, float, bool]],

@@ -25,6 +25,7 @@ from __future__ import annotations
 import gzip
 import json
 import random
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
@@ -1058,3 +1059,149 @@ class TestBoardMoveSets:
             finally:
                 movement._board_move_sets = real
 
+
+
+# ---------------------------------------------------------------------------
+# _search_outputs against the plain reading of both searches
+# ---------------------------------------------------------------------------
+
+def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_stand_cost=0,
+                          run_floor=0.0, search_piloting=None, **kw):
+    """``movement._search_outputs`` on a paved board as it was written before
+    its speed-ups (commit ``ddd6828``): both searches' accepted paths read in
+    full, the skid factor and the bridge rule worked out per record, the
+    paths that pass *run_floor* collected from every record."""
+    if search_piloting is None:
+        search_piloting = piloting
+    just_stood = bool(kw.get("has_just_stood"))
+    first_cost = None
+    fx, _fy = board.neighbor_table[sx][sy][sf]
+    if fx >= 0 and not just_stood:
+        first_cost = board.mp_cost_table[sx][sy][sf]
+    safe_run: dict = {}
+    hexes = [(x, y) for x in range(board.width) for y in range(board.height)]
+    paved = {h for h in hexes if board.has_pavement(*h)}
+    bridges = {h for h in hexes if board._bridge_cf[h[0]][h[1]] > 0 and board._depth[h[0]][h[1]] > 0}
+    better = movement._IS_BETTER_OUTPUT
+
+    def outputs(accepted, java):
+        best_walk, best_run = {}, {}
+        for jkey in movement._java_node_order(accepted):
+            for cx, cy, cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
+                if mp > walk_mp:
+                    if java and run_blocked and not (
+                            len(path) == 1 and cf == sf and bmask == 0 and mp == first_cost):
+                        continue
+                    if (bridges and not bridges.isdisjoint(path) and not bmask
+                            and movement._runs_onto_bridge_off_pavement(
+                                board, bridges, sx, sy, sf, path, walk_mp, just_stood)):
+                        continue
+                    if (sx, sy) in paved or not paved.isdisjoint(path):
+                        psr *= movement.skid_probability(board, sx, sy, sf, path, bmask,
+                                                         piloting, just_stood)
+                    best = best_run
+                    if psr >= run_floor:
+                        kept = safe_run.get((cx, cy, cf))
+                        if kept is None or better(hm, psr, kept[1], kept[2]):
+                            safe_run[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+                else:
+                    best = best_walk
+                existing = best.get((cx, cy, cf))
+                if existing is None or better(hm, psr, existing[1], existing[2]):
+                    best[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+        return best_walk, best_run
+
+    accepted: dict = {}
+    movement._facing_bfs_deque(board, sx, sy, sf, walk_mp, run_mp, search_piloting,
+                               accepted_out=accepted, **kw)
+    walk, run = outputs(accepted, False)
+    accepted = {}
+    movement._facing_bfs_deque(board, sx, sy, sf, walk_mp, run_mp, search_piloting,
+                               java_search=True, accepted_out=accepted,
+                               prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
+    java_walk, java_run = outputs(accepted, True)
+    walk.update(java_walk)
+    n_low = n_default_kept = 0
+    for key, data in java_run.items():
+        kept = run.get(key)
+        n_low += data[2] < run_floor
+        if kept is not None and data[2] < run_floor <= kept[2]:
+            n_default_kept += 1
+            continue
+        run[key] = data
+    n_safe = 0
+    for key, data in run.items():
+        if data[2] < run_floor and key in safe_run:
+            run[key] = safe_run[key]
+            n_safe += 1
+    return walk, run, (n_low, n_default_kept, n_safe)
+
+
+#: TestSearchOutputs: calls compared; over them, end states whose Java-order run
+#: path is under the floor, of those the ones that keep the default search's
+#: path, end states given another path that passes the floor; run outputs in all
+SEARCH_OUTPUT_COUNTS = (770, 31697, 1623, 7571, 193340)
+
+
+class TestSearchOutputs:
+    def test_outputs_are_the_plain_reading(self):
+        """The walk / run outputs of ``_search_outputs`` (one pavement / bridge
+        test per path object, the default search read only where the
+        Java-order search leaves an end state open) equal the plain reading of
+        both searches, value for value and path for path: standing and prone
+        starts of the bridge and deck / roof decisions, at the list's own fall
+        tolerance and at floors that put many run paths under it (the
+        ``safe_run`` stand-in at work)."""
+        fx = _fixture()
+        states = fx["bridge"][::6] + [st for st in fx["structure"]][::9] + fx["prone_water"][::5]
+        n = Counter()
+        for st in states:
+            board = C.board_for(st["board"])
+            if not board.has_any_pavement:
+                continue
+            me, enemies = _units(st)
+            blocked = (enemies[0].x, enemies[0].y) if len(enemies) == 1 else None
+            tonnage = me.template.tonnage + 10
+            if me.prone:
+                stand = 1 if me.run_mp == 1 else 2
+                walk_mp, run_mp = me.walk_mp - stand, me.run_mp - stand
+                kw = dict(free_turns=False, backward=False, blocked_hex=blocked,
+                          has_just_stood=True, unit_tonnage=tonnage, prone_stand_cost=stand,
+                          search_piloting=movement._NO_WATER_ROLL)
+            else:
+                walk_mp, run_mp = me.walk_mp, me.run_mp
+                kw = dict(backward=False, blocked_hex=blocked, unit_tonnage=tonnage)
+            if walk_mp <= 0 or run_mp <= walk_mp:
+                continue
+            for floor in (0.0, 0.3, 0.75, 0.95, 1.0):
+                args = (board, me.x, me.y, me.facing, walk_mp, run_mp, me.base_piloting_target())
+                want_w, want_r, (n_low, n_kept, n_safe) = _plain_search_outputs(
+                    *args, run_floor=floor, **kw)
+                got_w, got_r = movement._search_outputs(*args, run_floor=floor, **kw)
+                assert got_w == want_w and got_r == want_r, (_sid(st), floor)
+                assert all(got_r[k][3] == want_r[k][3] for k in want_r)
+                n["calls"] += 1
+                n["low"] += n_low
+                n["kept"] += n_kept
+                n["safe"] += n_safe
+                n["run"] += len(want_r)
+        got = (n["calls"], n["low"], n["kept"], n["safe"], n["run"])
+        assert got == SEARCH_OUTPUT_COUNTS, got
+
+    def test_replaced_output_choice_is_honoured(self, monkeypatch):
+        """``_is_better_output`` replaced at run time (the game-hash gate's
+        tie-break control) decides the outputs here too."""
+        st = _fixture()["bridge"][0]
+        board = C.board_for(st["board"])
+        me, _enemies = _units(st)
+        args = (board, me.x, me.y, me.facing, me.walk_mp, me.run_mp, me.base_piloting_target())
+        kw = dict(backward=False, blocked_hex=None, unit_tonnage=me.template.tonnage + 10)
+        plain = movement._search_outputs(*args, **kw)
+        # (a node's accepted paths differ in hexes moved, so a changed tie rule
+        # alone rarely shows; the fewest hexes instead of the most always does)
+        monkeypatch.setattr(movement, "_is_better_output",
+                            lambda hm, psr, e_hm, e_psr: hm < e_hm)
+        fewest = movement._search_outputs(*args, **kw)
+        assert fewest != plain
+        assert all(fewest[1][k][1] <= plain[1][k][1] for k in plain[1])
+        assert sum(fewest[1][k][1] < plain[1][k][1] for k in plain[1]) > len(plain[1]) // 2
