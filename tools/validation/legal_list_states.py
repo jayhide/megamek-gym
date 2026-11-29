@@ -14,6 +14,10 @@ Sections (one per mechanism of docs/experiments/2026-11-29-java-state-corpus.md)
 * ``prone_jump_exec``: the prone decisions after which Java's record shows the
   unit jumped (MP used = hexes + the get-up step's), or failed to get up and
   got no further turn — the piloting rolls Java made and the unit afterwards.
+* ``gyro_prone`` (mechanism 11): every decision of a prone unit with a
+  destroyed gyro — the units, Java's whole list ``[x, y, facing, jump, mp,
+  hexes, probability]`` and, where the next observation shows a get-up roll
+  of the unit, that roll and the unit afterwards.
 """
 from __future__ import annotations
 
@@ -92,12 +96,38 @@ def prone_jump(rel: str, game: dict, board, out: dict, skipped: Counter) -> None
             out["prone_jump_exec"].append(ex)
 
 
-SECTIONS = (prone_jump,)
+def _all_moves(moves: dict) -> list[list]:
+    return sorted({(x, y, f, j, mp, hm, p) for x, y, f, j, mp, hm, p in zip(
+        moves["x"], moves["y"], moves["f"], moves["j"], moves["mp"], moves["hm"], moves["p"])})
+
+
+def gyro_prone(rel: str, game: dict, board, out: dict, skipped: Counter) -> None:
+    obs = game["obs"]
+    for i, o in C.move_states(game):
+        u = C.active_unit(o)
+        if (u is None or not u["prone"] or u["crit_state"]["gyro_hits"] < 2 or u.get("mp_used", 0) > 0
+                or C.unit_name(u) not in C.UNIT_TEMPLATES):
+            continue
+        if u.get("crew_unconscious"):
+            skipped["gyro_prone: pilot unconscious"] += 1
+            continue
+        st = _base(rel, game, i)
+        st["moves"] = [list(m) for m in _all_moves(o["moves"])]
+        o2 = obs[i + 1] if i + 1 < len(obs) else {}
+        psrs = [p for p in (o2.get("psrs") or []) if p["entity_id"] == u["id"]]
+        u2 = next((x for x in o2.get("units", []) if x["id"] == u["id"]), None)
+        if psrs and psrs[0]["trigger"] == "getting up" and u2 is not None:
+            st["psrs"] = [{k: p[k] for k in ("trigger", "target_number", "roll", "passed")} for p in psrs]
+            st["after"] = {k: u2[k] for k in _AFTER}
+        out["gyro_prone"].append(st)
+
+
+SECTIONS = (prone_jump, gyro_prone)
 
 
 def cmd_build(args) -> int:
     root = Path(args.games)
-    out: dict = {"prone_jump": [], "prone_jump_exec": []}
+    out: dict = {"prone_jump": [], "prone_jump_exec": [], "gyro_prone": []}
     skipped: Counter = Counter()
     megamek = set()
     for f in sorted(root.rglob("*.json.gz")):

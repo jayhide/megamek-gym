@@ -10,6 +10,8 @@ with its cause.  The whole lists of a stratified sample are compared by
 * ``TestProneJump`` — mechanism 2: a prone unit with jump jets is offered
   GET_UP + jump (RLBotClient.java:1504-1512), and the move is executed as
   Java's ``MovePathHandler`` does.
+* ``TestGyroProne`` — mechanism 11: a prone unit with a destroyed gyro is
+  offered the stay (and, at run MP 1, the get-up), not a turn lying down.
 """
 from __future__ import annotations
 
@@ -346,3 +348,113 @@ class TestProneJump:
             game._execute_move(unit, moves, i, None)
             apply_heat(unit, 0)
             assert unit.heat == max(3, hexes) and game.rng.extra == 0
+
+
+# ---------------------------------------------------------------------------
+# Mechanism 11: destroyed gyro, prone
+# ---------------------------------------------------------------------------
+
+def _all_rows(moves: list[dict]) -> list[list]:
+    return sorted({(m["dest_x"], m["dest_y"], m["facing"], int(bool(m.get("is_jump"))), m["mp_used"],
+                    m["hexes_moved"], round(m["success_probability"], 12)) for m in moves})
+
+
+def _list_diff(states, filter_fn=None):
+    """{state: (sim-only, Java-only)} of the states whose whole list (hex,
+    facing, jump, MP, hexes, success probability) is not Java's."""
+    real = movement._apply_move_legality_filter
+    out = {}
+    for st in states:
+        if filter_fn is not None:
+            movement._apply_move_legality_filter = filter_fn
+        try:
+            sim = _all_rows(_sim_moves(st))
+        finally:
+            movement._apply_move_legality_filter = real
+        java = sorted((*m[:6], round(m[6], 12)) for m in st["moves"])
+        if sim != java:
+            out[_sid(st)] = ([r for r in sim if r not in java], [r for r in java if r not in sim])
+    return out
+
+
+class TestGyroProne:
+    def test_fixture(self):
+        states = _fixture()["gyro_prone"]
+        assert len(states) == 110
+        # Java's list: the stay alone in 108, the stay and six get-ups at 1 MP in 2
+        assert sorted(len(st["moves"]) for st in states) == [1] * 108 + [7] * 2
+        assert len({C.unit_name(next(u for u in st["units"] if u["id"] == st["active"]))
+                    for st in states}) == 5
+        for st in states:
+            ju = next(u for u in st["units"] if u["id"] == st["active"])
+            assert [ju["x"], ju["y"], ju["facing"], 0, 0, 0, 1.0] in st["moves"]
+            if len(st["moves"]) == 7:
+                assert ju["mp_run"] == 1
+                assert sorted(m[:6] for m in st["moves"] if m[4]) == [
+                    [ju["x"], ju["y"], f, 0, 1, 0] for f in range(6)]
+
+    def test_list_is_javas(self):
+        """All 110 decisions: the sim's list is Java's, nothing missing,
+        nothing extra."""
+        assert _list_diff(_fixture()["gyro_prone"]) == {}
+
+    def test_turn_lying_down_is_reported(self):
+        """Control, sim-only: the rule before 2026-11-29 (one hexside lying
+        down, MoveStep's own legality without the list's GET_UP start)."""
+        def old(moves, unit):
+            near = {unit.facing, (unit.facing + 1) % 6, (unit.facing + 5) % 6}
+            return [m for m in moves if (m["dest_x"], m["dest_y"]) == (unit.x, unit.y)
+                    and m["facing"] in near]
+        diff = _list_diff(_fixture()["gyro_prone"], old)
+        assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 108
+        # ... and it misses three of the six get-ups of the run-MP-1 states
+        assert sorted(len(java_only) for _, java_only in diff.values() if java_only) == [3, 3]
+
+    def test_get_up_at_one_mp_is_reported(self):
+        """Control, Java-only: the stay alone for every destroyed gyro."""
+        def stay(moves, unit):
+            return [m for m in moves if m["mp_used"] == 0]
+        diff = _list_diff(_fixture()["gyro_prone"], stay)
+        assert sorted(diff) == ["topup/downtown_urbie_urbie_s1_6.json.gz:24",
+                                "topup/downtown_urbie_urbie_s1_6.json.gz:26"]
+        assert all(not sim_only and len(java_only) == 6 for sim_only, java_only in diff.values())
+
+    def test_both_arms_and_a_leg_gone_comes_first(self):
+        """MoveStep.java:2288-2295 returns before the 1-MP rule (:2299-2304):
+        a prone unit at run MP 1 with a destroyed gyro and no arms has the
+        stay only (Java: the Jenner of bf2_jenner_jenner_s1_7, obs 31 / 34)."""
+        states = [st for st in _fixture()["gyro_prone"]
+                  if st["g"] == "topup/bf2_jenner_jenner_s1_7.json.gz" and st["i"] in (31, 34)]
+        assert len(states) == 2
+        for st in states:
+            ju = next(u for u in st["units"] if u["id"] == st["active"])
+            assert ju["mp_run"] == 1 and len(st["moves"]) == 1
+            assert len(_sim_moves(st)) == 1
+
+    def test_get_up_with_a_destroyed_gyro_as_java_rolled_it(self):
+        """The two get-ups Java's record shows (an UrbanMech on one leg, run
+        MP 1): the roll is at Java's 13, the unit falls where it lies with
+        1 MP used (a run: MoveStep.java:2299-2304), one attempt."""
+        states = [st for st in _fixture()["gyro_prone"] if "psrs" in st]
+        assert len(states) == 2
+        for st in states:
+            (p,) = st["psrs"]
+            assert (p["target_number"], p["passed"]) == (13, False)
+            for total in (p["roll"], 12):               # Java's dice; the best roll there is
+                game, me, moves = _game(st)
+                i = next(k for k, m in enumerate(moves) if m["mp_used"] == 1)
+                game.rng = _Dice(_two(total))
+                info = game._execute_move(me, moves, i, None)
+                assert info["fell"] and info["psr_target"] == 13 and not info["stood_up"]
+                after = st["after"]
+                assert (me.x, me.y, me.prone, me.mp_used, me.moved_hexes) == (
+                    after["x"], after["y"], after["prone"], after["mp_used"], after["delta_distance"])
+                assert me.standup_attempts == 1 and me.movement_type == "run"
+
+    def test_stay_rolls_nothing(self):
+        st = next(st for st in _fixture()["gyro_prone"] if len(st["moves"]) == 1)
+        game, me, moves = _game(st)
+        assert len(moves) == 1
+        game.rng = _Dice([])
+        game._execute_move(me, moves, 0, None)
+        assert me.prone and me.standup_attempts == 0 and game.rng.extra == 0

@@ -512,31 +512,35 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
 
 
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
-    """Post-filter matching Java's MoveStep.compileIllegal() edge cases.
+    """The damaged-unit rules of Java's ``MoveStep.compileIllegal`` as they
+    come out in the RL list (``RLBotClient.enumerateLegalMoves``).
 
-    Catches damaged-unit conditions that the pathfinder doesn't model:
-    - Gyro destroyed (2 hits): prone can only turn one hex-side; standing
-      has no non-tracked MP (stand-still only for biped Mechs).
-    - Both arms destroyed + either leg destroyed: can't stand up from prone.
+    Java's searches start a prone unit's path with GET_UP
+    (``computePaths``, RLBotClient.java:1614-1616; the jump search with
+    GET_UP + START_JUMP, :1504-1507), so every move of a prone unit but the
+    empty path (the stay, :1466) begins with that step, and a rule that makes
+    it illegal leaves the stay alone -- an illegal step makes every later one
+    illegal (MoveStep.java:2649-2652). In Java's order:
+
+    - Destroyed gyro (two hits), prone (MoveStep.java:2256-2262): any step but
+      a turn at 1 MP used or less is illegal -- GET_UP too. The turn lying
+      down that the rule allows is a path Java's RL list never builds (it has
+      no path without GET_UP), so the list is the stay. Standing (:2263-2283):
+      no step that costs MP.
+    - Both arms and a leg gone (:2288-2295): GET_UP illegal, the stay only.
+    - A mek with run MP 1 that has spent none may get up, as a run
+      (:2299-2304) -- written after the gyro rule, it makes GET_UP legal
+      again for a prone unit with a destroyed gyro and one leg (run MP 1; not
+      with both arms gone: that rule returns first). The free turns after it
+      (:2225-2227) are turns at 1 MP used, legal under the gyro rule; any
+      other step is not. So such a unit is offered the stay and the get-up
+      at each facing (Java state corpus: an UrbanMech, 2 decisions; the roll
+      is at 13 with the leg and the gyro, a certain fall).
     """
     from megamek_gym.sim.unit import Location
 
-    # Gyro destroyed: 2 crits = destroyed (MoveStep.java:2219-2249)
-    if unit.gyro_hits >= 2:
-        if unit.prone:
-            # Can only change one hex-side (turn once) from current facing
-            allowed_facings = {unit.facing, (unit.facing + 1) % 6,
-                               (unit.facing + 5) % 6}
-            return [m for m in moves
-                    if m["dest_x"] == unit.x and m["dest_y"] == unit.y
-                    and m["facing"] in allowed_facings]
-        else:
-            # Standing with destroyed gyro: no MP for biped Mechs
-            return [m for m in moves if m["mp_used"] == 0]
-
-    # Can't stand if both arms destroyed + either leg destroyed
-    # (MoveStep.java:2251-2259)
     if unit.prone:
+        # Can't stand if both arms destroyed + either leg destroyed
         la_dead = unit.loc_destroyed[Location.LA]
         ra_dead = unit.loc_destroyed[Location.RA]
         rl_dead = unit.loc_destroyed[Location.RL]
@@ -546,6 +550,15 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
             return [m for m in moves
                     if m["dest_x"] == unit.x and m["dest_y"] == unit.y
                     and m["hexes_moved"] == 0 and m["mp_used"] == 0]
+        if unit.gyro_hits >= 2:
+            get_up = 1 if unit.run_mp == 1 else 0       # MP of a get-up that is legal
+            return [m for m in moves
+                    if m["dest_x"] == unit.x and m["dest_y"] == unit.y
+                    and m["hexes_moved"] == 0 and not m.get("is_jump")
+                    and (m["mp_used"] == 0 or m["mp_used"] == get_up)]
+    elif unit.gyro_hits >= 2:
+        # Standing with destroyed gyro: no MP for biped Mechs
+        return [m for m in moves if m["mp_used"] == 0]
 
     return moves
 

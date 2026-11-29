@@ -621,11 +621,14 @@ class MovementPhaseMixin:
         old_x, old_y = unit.x, unit.y
         was_prone = unit.prone
         is_jump = move.get("is_jump", False)
-        # With a destroyed gyro a prone unit cannot stand: its only legal moves
-        # are turns in place, lying down (movement._apply_move_legality_filter,
-        # MoveStep.java:2219-2249). No get-up step, no roll, no fall.
-        # Princess's prone turns (princess_paths, Java PronePathFinder) stay down too.
-        stays_down = was_prone and (unit.gyro_hits >= 2 or bool(move.get("prone")))
+        # A prone unit stays down on Princess's prone turns (princess_paths,
+        # Java PronePathFinder) and, with a destroyed gyro, on any move but
+        # the get-up of a unit with run MP 1 (the only step that spends MP in
+        # the RL list of such a unit: movement._apply_move_legality_filter,
+        # MoveStep.java:2256-2262, 2299-2304), which rolls like any other.
+        stays_down = was_prone and (bool(move.get("prone")) or (
+            unit.gyro_hits >= 2 and not (unit.run_mp == 1 and move["mp_used"] == 1
+                                         and not is_jump)))
         if was_prone and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
             # A jump from prone is GET_UP + START_JUMP (RLBotClient.java:

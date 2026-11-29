@@ -96,9 +96,10 @@ PINNED: dict[str, tuple[str, int]] = {
     # --- RL legal-move list -------------------------------------------------
     # RLBotClient.java:549-552 wakes the client's copy of an unconscious pilot
     "M-pilot-out": ("verified", 10053),
-    # computePaths starts a prone unit with GET_UP (RLBotClient.java:1614-1616),
-    # illegal with a destroyed gyro (MoveStep.java:2256-2262): Java lists the stay only
-    "M-gyro2": ("verified", 143),
+    # M-gyro2 (143 on the slice until 2026-11-29) is gone: computePaths starts a prone unit
+    # with GET_UP (RLBotClient.java:1614-1616), illegal with a destroyed gyro
+    # (MoveStep.java:2256-2262) but for a unit with run MP 1 (:2299-2304); the sim lists
+    # the same (tests/test_legal_list_fixes.py::TestGyroProne). No allowance left.
     # willBuildingCollapse (RLBotClient.java:1705-1737) adds the mass of every unit in
     # the hex, the mover included (BotClient.java:753-770); a bridge is a building
     # (Board.java:429-435)
