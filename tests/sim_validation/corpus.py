@@ -33,7 +33,9 @@ from pathlib import Path
 
 from megamek_gym.sim import firing
 from megamek_gym.sim.board import Board, Terrain
-from megamek_gym.sim.los import LosTable, _degree
+from megamek_gym.sim.los import (
+    LosTable, _degree, compute_los, compute_partial_cover, compute_terrain_modifier, los_effects,
+)
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES
 from tests.sim_validation.fire_plan import _apply_fire_state, java_plan, sim_plan
@@ -180,9 +182,55 @@ def board_for(name: str) -> Board:
     return _BOARDS[name]
 
 
+class LazyLosTable(LosTable):
+    """``LosTable`` filled pair by pair on first use, with the functions the
+    full table is built from (``los.compute_los`` / ``compute_terrain_modifier``
+    / ``compute_partial_cover``): the same values, without the all-pairs build
+    (a minute for the 32x17 board), for comparators that read a few hundred
+    pairs."""
+
+    def __init__(self, board: Board) -> None:    # no super().__init__: no all-pairs build
+        self.board = board
+        self._terrain_generation = board._terrain_generation
+        self._w, self._h = board.width, board.height
+        self._state_cache = {}
+        self._pairs: dict[tuple, tuple[bool, int, bool]] = {}
+
+    def _pair(self, x1, y1, x2, y2):
+        key = (x1, y1, x2, y2)
+        hit = self._pairs.get(key)
+        if hit is None:
+            b = self.board
+            hit = self._pairs[key] = (compute_los(b, x1, y1, x2, y2),
+                                      compute_terrain_modifier(b, x1, y1, x2, y2),
+                                      compute_partial_cover(b, x1, y1, x2, y2))
+        return hit
+
+    def has_los(self, x1, y1, x2, y2):
+        return self._pair(x1, y1, x2, y2)[0]
+
+    def terrain_modifier(self, x1, y1, x2, y2):
+        return self._pair(x1, y1, x2, y2)[1]
+
+    def has_partial_cover(self, x1, y1, x2, y2):
+        return self._pair(x1, y1, x2, y2)[2]
+
+    def effects(self, x1, y1, src_abs, x2, y2, tgt_abs, target_standing=True):
+        board = self.board
+        if (target_standing and src_abs == board.elevation(x1, y1) + 1
+                and tgt_abs == board.elevation(x2, y2) + 1):
+            return self._pair(x1, y1, x2, y2)
+        key = (x1, y1, src_abs, x2, y2, tgt_abs, target_standing)
+        hit = self._state_cache.get(key)
+        if hit is None:
+            hit = self._state_cache[key] = los_effects(board, x1, y1, src_abs, x2, y2, tgt_abs,
+                                                       target_standing)
+        return hit
+
+
 def los_for(name: str) -> LosTable:
     if name not in _LOS:
-        _LOS[name] = LosTable(board_for(name))
+        _LOS[name] = LazyLosTable(board_for(name))
     return _LOS[name]
 
 

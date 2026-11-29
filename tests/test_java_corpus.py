@@ -46,7 +46,7 @@ from megamek_gym.sim.unit import Unit
 from tests.sim_validation import corpus as C
 
 EXPECTED = Path(__file__).parent / "data" / "java_corpus_expected.json"
-N_CHUNKS = 24
+N_CHUNKS = 32
 
 pytestmark = pytest.mark.skipif(
     not C.FIXTURE.exists() or not (C.REPO.parent / "megamek").exists() and not (C.REPO / "megamek").exists(),
@@ -71,8 +71,8 @@ def _chunks() -> list[list[int]]:
     worker builds few line-of-sight tables)."""
     states = _fixture()["states"]
     order = sorted(range(len(states)), key=lambda i: (states[i]["board"], states[i]["k"] != "move", i))
-    # weight: a move state costs far more than a fire state
-    weights = [12 if states[i]["k"] == "move" else 1 for i in order]
+    # weight: a move state costs about its number of moves, a fire state little
+    weights = [50 + len(states[i]["moves"]["x"]) if states[i]["k"] == "move" else 15 for i in order]
     total, per = sum(weights), sum(weights) / N_CHUNKS
     chunks, cur, acc = [], [], 0.0
     for i, w in zip(order, weights):
@@ -92,7 +92,49 @@ def _chunks() -> list[list[int]]:
 # the entry's residual table); "unverified" = a lead; "known" = an open
 # BACKLOG / sim-status row from before this corpus.
 # PINNED-BEGIN
-PINNED: dict[str, tuple[str, int]] = {}
+PINNED: dict[str, tuple[str, int]] = {
+    # --- RL legal-move list -------------------------------------------------
+    # RLBotClient.java:549-552 wakes the client's copy of an unconscious pilot
+    "M-pilot-out": ("verified", 10053),
+    # computePaths starts a prone unit with GET_UP (RLBotClient.java:1614-1616),
+    # illegal with a destroyed gyro (MoveStep.java:2256-2262): Java lists the stay only
+    "M-gyro2": ("verified", 143),
+    # willBuildingCollapse (RLBotClient.java:1705-1737) adds the mass of every unit in
+    # the hex, the mover included (BotClient.java:753-770); a bridge is a building
+    # (Board.java:429-435)
+    "M-deck": ("verified", 5204),
+    "M-roof": ("partly verified (collapse filter as M-deck; jumps off a roof unverified)", 1567),
+    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 3589),
+    "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
+    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 3051),
+    # RLBotClient.java:1504-1512: GET_UP + START_JUMP; movement.py:599 has no jump for a prone unit
+    "M-prone-jump": ("verified", 6414),
+    "M-variant": ("known (path identity, sim-status 'Skidding')", 1107),
+    "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 510),
+    "M-bridge-entry": ("unverified (established on Java's verdicts and step records; Java line not located)", 93),
+    "M-building": ("unverified", 482),
+    "M-enemy-hex": ("unverified", 18),
+    # LongestPathFinder.java:160-232 relaxes on MP and hexes only; run prohibition is
+    # inherited along the path (MoveStep.java:677-706, 900) and makes it illegal past walk MP
+    "M-superset": ("verified", 663),
+    "M-java-only": ("unverified", 24),
+    # Mek.canFall() is false while prone (Mek.java:1365-1367), so checkWaterMove
+    # (Entity.java:8598-8617) adds no roll to a prone unit's path
+    "M-prone-water-roll": ("verified", 660),
+    "M-prob": ("known (path identity, sim-status 'Skidding')", 2497),
+    "M-path": ("known (path identity)", 10291),
+    # --- fire -----------------------------------------------------------------
+    "F-breach": ("unverified attribution (Java's rule: TWGameManager.java:23302-23440; no breach flag in the record)", 160),
+    "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
+    "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
+    "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 73),
+    "F-plan": ("unverified", 1),
+    "F-other": ("unverified", 18),
+    # --- unit -------------------------------------------------------------------
+    "U-doomed": ("partly verified (BipedMek.getWalkMP counts isLocationBad; the record cannot tell doomed from destroyed for the sim)", 6),
+    "U-other": ("unverified", 3),
+}
 # PINNED-END
 
 
