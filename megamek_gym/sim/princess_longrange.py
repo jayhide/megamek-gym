@@ -47,6 +47,7 @@ Where the port stops (docs/sim-status.md "Princess AI Fidelity"):
 from __future__ import annotations
 
 import math
+from heapq import heappop, heappush
 from typing import NamedTuple
 
 from megamek_gym.sim.board import Board
@@ -441,12 +442,16 @@ class _Search:
             return None
         # TreeSet<BulldozerMovePath> under the comparator: one element per
         # key, the first one added; pollFirst = the smallest key
+        # (the keys in a heap beside the map: a key is pushed when it enters
+        # the map, so the heap holds exactly the map's keys and its top is
+        # min(cands))
         cands: dict[tuple, dict] = {self.key(start): start}
+        heap = list(cands)
         shortest: dict[tuple[int, int], tuple] = {(start["x"], start["y"]): self.key(start)}
         best = best_key = None
         maximum = _INT_MAX
         while cands:
-            k = min(cands)
+            k = heappop(heap)
             cur = cands.pop(k)
             for turns in _TURNS:
                 ch = self.child(cur, turns)
@@ -467,7 +472,9 @@ class _Search:
                 if ((seen is None or seen > ck) and accept
                         and ch["mp"] + ch["lev_total"] < maximum):
                     shortest[xy] = ck
-                    cands.setdefault(ck, ch)
+                    if ck not in cands:
+                        cands[ck] = ch
+                        heappush(heap, ck)
             xy = (cur["x"], cur["y"])
             if xy in self.dests and (best is None or best_key > k):
                 best, best_key = cur, k
@@ -637,11 +644,36 @@ def _replay(unit: Unit, steps: str) -> tuple[int, int, int, tuple]:
     return x, y, f, tuple(path)
 
 
-def _water_psr(unit: Unit, board: Board, path: tuple) -> tuple[float, bool]:
+class _ListContext:
+    """Her unit's values every path of one list is built with (walk / run MP,
+    prone, base piloting target, one memo of the skid factors by path): read
+    once per list instead of once per path. The values are the unit's own."""
+    __slots__ = ("unit", "board", "walk", "run", "prone", "piloting", "_skid")
+
+    def __init__(self, unit: Unit, board: Board):
+        self.unit, self.board = unit, board
+        self.walk, self.run, self.prone = unit.walk_mp, unit.run_mp, unit.prone
+        self.piloting = unit.base_piloting_target()
+        self._skid = None
+
+    def skid(self):
+        """``movement._SkidFactors`` for her start state (a memo by path of
+        ``skid_probability``, bit-identical to it)."""
+        if self._skid is None:
+            from megamek_gym.sim.movement import _SkidFactors
+            u = self.unit
+            self._skid = _SkidFactors(self.board, u.x, u.y, u.facing, self.piloting, self.prone,
+                                      _paved_hexes(self.board))
+        return self._skid
+
+
+def _water_psr(unit: Unit, board: Board, path: tuple,
+               piloting: int | None = None) -> tuple[float, bool]:
     """(success probability of the water-entry rolls of the hexes entered,
     whether any is water off a bridge deck) — as ``movement._step_target``."""
     from megamek_gym.sim.movement import _PSR_PROBS, water_psr_modifier
-    piloting = unit.base_piloting_target()
+    if piloting is None:
+        piloting = unit.base_piloting_target()
     p, wet_any = 1.0, False
     for hx, hy in path:
         depth = board._depth[hx][hy]
@@ -677,7 +709,7 @@ def _paved_hexes(board: Board) -> set:
 
 
 def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool,
-               tag: dict) -> dict:
+               tag: dict, ctx: _ListContext | None = None) -> dict:
     """A ground path given by its steps (after ``CLIMB_MODE_ON``; ``U`` get
     up, ``L`` / ``R`` turn, ``F`` forward) and the MP used after each, as a
     move dict of ``princess_paths.candidate_paths``' shape. Its success
@@ -685,15 +717,15 @@ def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool
     rolls, as her other paths (``princess_paths._longest_paths``); the roll
     for running with a damaged gyro / hip is the caller's
     (``long_range_list``)."""
-    from megamek_gym.sim.movement import _SkidFactors
+    if ctx is None:
+        ctx = _ListContext(unit, board)
     x, y, f, path = _replay(unit, steps)
     mp = step_mp[-1] if step_mp else 0
-    psr, _wet = _water_psr(unit, board, path)
-    if board.has_any_pavement and path and mp > unit.walk_mp:
+    psr, _wet = _water_psr(unit, board, path, ctx.piloting)
+    if board.has_any_pavement and path and mp > ctx.walk:
         paved = _paved_hexes(board)
         if (unit.x, unit.y) in paved or not paved.isdisjoint(path):
-            psr *= _SkidFactors(board, unit.x, unit.y, unit.facing, unit.base_piloting_target(),
-                                unit.prone, paved)(path, 0)
+            psr *= ctx.skid()(path, 0)
     m = {"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp, "hexes_moved": len(path),
          "success_probability": psr, "path": path, "backward_mask": 0, "bfs_pass": "forward",
          "long_range": True, "steps": steps, "step_mp": tuple(step_mp), **tag}
@@ -702,14 +734,15 @@ def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool
     return m
 
 
-def path_move(unit: Unit, board: Board, lp: LongPath, n: int) -> dict:
+def path_move(unit: Unit, board: Board, lp: LongPath, n: int,
+              ctx: _ListContext | None = None) -> dict:
     """The first *n* steps of a long-range path as a move dict
     (``steps_move``). A ground long-range path starts with a
     ``CLIMB_MODE_ON`` step on her start hex (``"climb_start"``); a jump path
     clipped to nothing is the empty path."""
     legal = not n or lp.step_legal[n - 1]
     return steps_move(unit, board, lp.steps[:n], lp.step_mp[:n], legal,
-                      {} if lp.jumping else {"climb_start": True})
+                      {} if lp.jumping else {"climb_start": True}, ctx)
 
 
 def _decoration_search(unit: Unit, board: Board, enemy_xy, steps: str, step_mp: tuple,
@@ -802,16 +835,22 @@ def _decoration_search(unit: Unit, board: Board, enemy_xy, steps: str, step_mp: 
     return [(accepted[k][8], accepted[k][9], accepted[k][10]) for k in _java_node_order(accepted)]
 
 
-def _ground_step_legal(unit: Unit, steps: str, step_mp: tuple, wets: tuple) -> tuple:
+def _ground_step_legal(unit: Unit, steps: str, step_mp: tuple, wets: tuple,
+                       ctx: _ListContext | None = None) -> tuple:
     """Per step of a ground path: is its movement type legal (``_mp_legal``)."""
-    walk, run = unit.walk_mp, unit.run_mp
+    if ctx is None:
+        walk, run, prone = unit.walk_mp, unit.run_mp, unit.prone
+    else:
+        walk, run, prone = ctx.walk, ctx.run, ctx.prone
+    # _mp_legal's last clause: the first-step amnesty of a unit that is not prone
+    amnesty = walk > 0 and not prone
     out = []
     for i, c in enumerate(steps):
         mp = step_mp[i]
         if mp <= walk or (mp <= run and not wets[i]):
             out.append(True)
         else:
-            out.append(_mp_legal(unit, mp, wets[i], c == "F" and i == 0))
+            out.append(amnesty and c == "F" and i == 0)
     return tuple(out)
 
 
@@ -974,7 +1013,7 @@ def desired_mps(unit: Unit) -> list[int]:
 
 
 def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
-             enemy_xy: tuple[int, int] | None) -> list[dict]:
+             enemy_xy: tuple[int, int] | None, ctx: _ListContext | None = None) -> list[dict]:
     """``PathDecorator.decorateGroundPath`` (PathDecorator.java:112-153): for
     each MP of ``desired_mps`` the clipped path cut back to that MP
     (``clipToDesiredMP``: last steps removed while it uses more) and every
@@ -984,6 +1023,8 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
     list with ``"illegal": True`` (``PathRanker.validatePaths`` drops it,
     PathRanker.java:218-220). *enemy_xy*: the enemy's hex now (the search
     compiles its steps on the current game)."""
+    if ctx is None:
+        ctx = _ListContext(unit, board)
     out: list[dict] = []
     seeds_seen: set[int] = set()
     tag = {} if lp.jumping else {"climb_start": True}
@@ -1019,14 +1060,15 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
                 if n in seeds_seen:
                     continue
                 seeds_seen.add(n)
-            legal = _ground_step_legal(unit, steps, step_mp, wets)
+            legal = _ground_step_legal(unit, steps, step_mp, wets, ctx)
             m = steps_move(unit, board, steps, step_mp, not legal or legal[-1],
-                           {"decoration": mp, "step_legal": legal, **tag})
+                           {"decoration": mp, "step_legal": legal, **tag}, ctx)
             out.append(m)
     return out
 
 
-def clip_move(unit: Unit, board: Board, m: dict, run_p: float = 1.0) -> dict | None:
+def clip_move(unit: Unit, board: Board, m: dict, run_p: float = 1.0,
+              ctx: _ListContext | None = None) -> dict | None:
     """``MovePath.clipToPossible`` on a path of the long-range list that is no
     legal move, as the ranker does to every path it scores
     (``SharedUtility.doPSRCheck``, SharedUtility.java:219, on
@@ -1052,7 +1094,7 @@ def clip_move(unit: Unit, board: Board, m: dict, run_p: float = 1.0) -> dict | N
         n += 1
     tag = {k: m[k] for k in ("decoration", "climb_start") if k in m}
     c = steps_move(unit, board, m["steps"][:n], m["step_mp"][:n], True,
-                   {**tag, "clipped_from": (m["dest_x"], m["dest_y"], m["facing"])})
+                   {**tag, "clipped_from": (m["dest_x"], m["dest_y"], m["facing"])}, ctx)
     if run_p < 1.0 and c["mp_used"] > unit.walk_mp:
         c["success_probability"] *= run_p     # running with a damaged gyro / hip
     return c
@@ -1104,6 +1146,7 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
     ordered = sort_long_paths(long_paths)
     level = ordered[0].to_level[0] if ordered[0].leveling else None
     run_p = run_damage_probability(unit, board)
+    ctx = _ListContext(unit, board)
     out: list[dict] = []
     groups = []
     for lp in ordered:
@@ -1114,16 +1157,21 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
         if jumping:
             pruned = jump_path_move(unit, board, lp, n, calc_enemy_xy)
         else:
-            pruned = path_move(unit, board, lp, n)
+            pruned = path_move(unit, board, lp, n, ctx)
         if level is not None and sees_target is not None \
                 and sees_target((pruned["dest_x"], pruned["dest_y"]), level):
             return LongRange("unitpaths", unit_paths, level, groups)
-        dec = decorate_jump if jumping else decorate
-        deco = dec(unit, board, lp, n, enemy_xy)
+        if jumping:
+            deco = decorate_jump(unit, board, lp, n, enemy_xy)
+        else:
+            deco = decorate(unit, board, lp, n, enemy_xy, ctx)
         # "if there is a bad guy in the last step, clip to one step short and
         # see if we can't get around" (PathDecorator.java:95-104, :143-152)
         if n and enemy_xy is not None and (pruned["dest_x"], pruned["dest_y"]) == enemy_xy:
-            deco += dec(unit, board, lp, n - 1, enemy_xy)
+            if jumping:
+                deco += decorate_jump(unit, board, lp, n - 1, enemy_xy)
+            else:
+                deco += decorate(unit, board, lp, n - 1, enemy_xy, ctx)
         if run_p < 1.0 and not jumping:
             for m in [pruned] + deco:
                 if m["mp_used"] > unit.walk_mp:
@@ -1158,12 +1206,13 @@ def unvalidated_list(unit: Unit, board: Board, paths: list[dict], reached: list[
     from megamek_gym.sim.movement import run_damage_probability
     from megamek_gym.sim.princess_paths import _path_key
     run_p = run_damage_probability(unit, board)
+    ctx = _ListContext(unit, board)
     cached: dict = {}
     for m in reached:
         cached.setdefault(_path_key(m), m["success_probability"])
     out = []
     for m in paths:
-        c = clip_move(unit, board, m, run_p)
+        c = clip_move(unit, board, m, run_p, ctx)
         if c is None:
             continue
         p = cached.setdefault(_path_key(m), c.get("psr_raw", c["success_probability"]))
@@ -1223,9 +1272,13 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     state = {"behavior": ENGAGED, "lr": None}
 
     def long_list() -> list[dict]:
-        # getMovePathsAndSetNecessaryTargets(mover, true)
-        lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target,
-                             calc_enemy_xy)
+        # getMovePathsAndSetNecessaryTargets(mover, true); the same inputs
+        # give the same list, so it is built once per call of ranked_list
+        # (the dicts are shared: neither validation nor ranking edits them)
+        lr = state["lr"]
+        if lr is None:
+            lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target,
+                                 calc_enemy_xy)
         state["lr"] = lr
         if lr.result == "nopath":
             state["behavior"] = NO_PATH

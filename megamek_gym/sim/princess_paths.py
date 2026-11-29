@@ -434,6 +434,8 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
         in_range = max_range >= start
     out = []
     cached: dict = {}
+    # no building or bridge on the board: the collapse rule has nothing to read
+    structures = any(map(any, board._bldg_cf)) or any(map(any, board._bridge_cf))
     for m in moves:
         if m.get("illegal"):
             continue
@@ -442,7 +444,7 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
             d = board.hex_distance(m["dest_x"], m["dest_y"], ex, ey)
             if (d > max_range) if in_range else (d > start):
                 continue
-        if will_building_collapse(m, unit, board, others, enemy_xy):
+        if structures and will_building_collapse(m, unit, board, others, enemy_xy):
             continue
         if long_range:
             p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))

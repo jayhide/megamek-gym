@@ -91,7 +91,8 @@ def _armor_bias(unit_obs: dict) -> int:
 def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
                  target_x: int, target_y: int,
                  unit_obs: dict | None = None,
-                 board: Board | None = None) -> int:
+                 board: Board | None = None,
+                 bias: int | None = None) -> int:
     """Facing difference after tolerance, Java's ``FacingDiffCalculator``
     (FacingDiffCalculator.java:74-80, 95-105, 154-166).
 
@@ -105,7 +106,10 @@ def _facing_diff(dest_x: int, dest_y: int, dest_facing: int,
     for the callers).
     """
     desired = java_hex_direction(dest_x, dest_y, target_x, target_y)
-    if unit_obs is not None:
+    if bias is not None:
+        # _armor_bias(unit_obs), when the caller has it
+        desired = (desired + bias) % 6
+    elif unit_obs is not None:
         desired = (desired + _armor_bias(unit_obs)) % 6
     diff = abs(dest_facing - desired)
     if diff > 3:
@@ -228,6 +232,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
                      phys: PhysicalContext | None = None,
                      enemy_area: ConvexBoardArea | None = None,
+                     cache: dict | None = None,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -268,7 +273,15 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     enemy_area: The convex area of *enemy_reachable_hexes*
         (``princess_area.ConvexBoardArea``; built here when not given,
         ``_order_keys`` builds it once per decision).
+    cache: The decision's memo (``_order_keys``; same units, enemy and board
+        for every move): ``"bias"`` = ``_armor_bias(unit_obs)``, ``"mine"`` /
+        ``"theirs"`` = ``_sum_weapon_damage`` by range, ``"area"`` = the
+        range to *enemy_area* by hex and her line-of-fire test by hex and
+        facing. The values are the ones computed without it.
     """
+    if cache is None:
+        cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
+    mine, theirs = cache["mine"], cache["theirs"]
     dest_x = move["dest_x"]
     dest_y = move["dest_y"]
     facing = move["facing"]
@@ -313,9 +326,15 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         # Uses actual positions, terrain LOS, discount=0.42
         discount = _QUICK_DAMAGE_DISCOUNT
 
-        my_firing_damage = _max_damage_at_range(
-            unit_obs, dest_x, dest_y, facing, ex, ey, board, los_table,
-        ) * discount
+        # (_max_damage_at_range both ways: line of sight, then the range sum)
+        clipped_dist = board.hex_distance(dest_x, dest_y, ex, ey)
+        my_firing_damage = 0.0
+        if los_table.has_los(dest_x, dest_y, ex, ey):
+            v = mine.get(clipped_dist)
+            if v is None:
+                v = mine[clipped_dist] = _sum_weapon_damage(unit_obs, clipped_dist)
+            my_firing_damage = v
+        my_firing_damage = my_firing_damage * discount
 
         if phys is None:
             phys = physical_context(unit_obs, enemy_obs, board, True)
@@ -323,9 +342,12 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         max_damage_done = my_firing_damage + my_physical_damage
 
-        enemy_firing_damage = _max_damage_at_range(
-            enemy_obs, ex, ey, enemy_facing, dest_x, dest_y, board, los_table,
-        )
+        enemy_firing_damage = 0.0
+        if los_table.has_los(ex, ey, dest_x, dest_y):
+            v = theirs.get(clipped_dist)
+            if v is None:
+                v = theirs[clipped_dist] = _sum_weapon_damage(enemy_obs, clipped_dist)
+            enemy_firing_damage = v
         expected_damage_taken = enemy_firing_damage * discount
 
         # The enemy's kick (calculateKickDamagePotential), when adjacent
@@ -343,12 +365,20 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         if enemy_area is None and enemy_reachable_hexes is not None:
             enemy_area = ConvexBoardArea.of_potential_locations(enemy_reachable_hexes, board)
         if enemy_area is not None:
-            approx_range = closest_range(enemy_area, ux, uy)
+            by_hex = cache.setdefault("area", {})
+            if by_hex.get("of") is not enemy_area:
+                by_hex.clear()
+                by_hex["of"] = enemy_area
+            approx_range = by_hex.get((ux, uy))
+            if approx_range is None:
+                approx_range = by_hex[(ux, uy)] = closest_range(enemy_area, ux, uy)
             # Mek.canChangeSecondaryFacing of her unit as it starts the move:
             # not prone (no unit of the sim has the no-twist quirk; the
             # torso is not yet twisted in the movement phase, Entity.newRound)
-            in_arc = in_my_los(enemy_area, ux, uy, ufacing,
-                               not unit_obs.get("prone", False))
+            in_arc = by_hex.get((ux, uy, ufacing))
+            if in_arc is None:
+                in_arc = by_hex[(ux, uy, ufacing)] = in_my_los(
+                    enemy_area, ux, uy, ufacing, not unit_obs.get("prone", False))
         else:
             enemy_run_mp = enemy_obs.get("mp_run", 0)
             approx_range = _approx_closest_range(ux, uy, ex, ey, enemy_run_mp, board)
@@ -356,15 +386,19 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         my_firing_damage = 0.0
         if in_arc:
-            my_firing_damage = _sum_weapon_damage(
-                unit_obs, approx_range,
-            ) * discount
+            v = mine.get(approx_range)
+            if v is None:
+                v = mine[approx_range] = _sum_weapon_damage(unit_obs, approx_range)
+            my_firing_damage = v * discount
 
         # No own physical damage in evaluateUnmovedEnemy
         max_damage_done = my_firing_damage
 
         # Enemy damage: unconditional (no LOS check), uses closest-reachable range
-        expected_damage_taken = _sum_weapon_damage(enemy_obs, approx_range) * discount
+        v = theirs.get(approx_range)
+        if v is None:
+            v = theirs[approx_range] = _sum_weapon_damage(enemy_obs, approx_range)
+        expected_damage_taken = v * discount
 
         # The enemy flanking and kicking her (canFlankAndKick)
         if enemy_reachable_ends:
@@ -407,7 +441,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         herding_mod = 0.0
 
     # --- facingMod = 50 * facingDiff ---
-    facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs, board)
+    facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
+                                                       board, cache["bias"])
 
     return (-fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod,
             max_damage_done)
@@ -474,11 +509,24 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     area = None
     if not enemy_has_moved and enemy_reachable_hexes is not None:
         area = ConvexBoardArea.of_potential_locations(enemy_reachable_hexes, board)
+    # One score per distinct end state: her long-range list holds the same end
+    # state many times (the clipped path, its decorations at each MP, the
+    # similar unit paths), and the score reads nothing else of a move (end hex,
+    # facing, MP, success probability, sprint / jump / prone, hexes moved, and
+    # for a clipped path the end as listed)
+    cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
+    scored: dict = {}
     for m in moves:
-        rank, dmg = score_move_parts(m, unit_obs, enemy_obs, board, board_hexes, los_table,
-                                     enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                                     enemy_reachable_ends, phys, area)
-        keys.append((rank, m.get("hexes_moved", 0), dmg))
+        hexes = m.get("hexes_moved", 0)
+        ident = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
+                 m.get("success_probability", 1.0), m.get("is_sprint", False),
+                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"))
+        got = scored.get(ident)
+        if got is None:
+            got = scored[ident] = score_move_parts(
+                m, unit_obs, enemy_obs, board, board_hexes, los_table, enemy_has_moved,
+                friends_coords, enemy_reachable_hexes, enemy_reachable_ends, phys, area, cache)
+        keys.append((got[0], hexes, got[1]))
     return keys
 
 
