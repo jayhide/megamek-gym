@@ -1,7 +1,7 @@
 # Princess's `MoveToContact` switch and long-range paths: port, per-decision pins, Downtown re-read
 
-Date: 2026-11-28 · Status: **port written, pins in; whole-game re-read pending** (decision rule below, fixed before it)
-Git: megamek-gym branch `princess-mtc` (on `batch-integration` `55be2c4`: master + skid rule, deep-water jump, water cover, unmoved-enemy estimate); megamek `ce1c938d5f` for the game (main checkout, untouched) and branch `rl-mtc-dump` `4496dba65f` (own worktree, logging only) for the Java collections
+Date: 2026-11-28 → 11-29 · Status: concluded 2026-11-29 — **ported; exact per decision on the boards without buildings; Trebuchet Downtown closed (DRAW +19.2 → +0.1), Preta Downtown moved past Java (DRAW +13.3 → −7.5), pocket stalls gone in both; no cell worse**
+Git: megamek-gym branch `princess-mtc` (sim code final at `5993ada`; on `batch-integration` `55be2c4`: master + skid rule, deep-water jump, water cover, unmoved-enemy estimate); megamek `ce1c938d5f` for the game (main checkout, untouched) and branch `rl-mtc-dump` `4496dba65f` (own worktree, logging only) for the Java collections
 
 ## Question
 
@@ -38,9 +38,10 @@ Two questions: (1) can the sim's Princess be made to rank Java's list, decision 
   at range 1 > 0, behaviour `Engaged` — behaviour becomes `MoveToContact` and the list is ranked,
   validated.
 - **Persistence**: none in practice. The behaviour tracker is cleared when the movement phase begins
-  (Princess.java:3129); the search that precedes her decision runs with `Engaged` again in 1,178 of
-  1,180 fixture searches (the two others: the path-enumerator thread ran before the clearing — the
-  known ~1 % race, not reproduced).
+  (Princess.java:3129); the search that precedes her decision runs with `Engaged` again in 1,182 of the
+  fixture's 1,183 searches (the other, and 6 of 500 follow-up rounds in the full collection: the
+  path-enumerator thread ran before the clearing, and then steers to her *enemy heat map's* hot spots —
+  the known ~1 % race, not reproduced).
 
 ## Port
 
@@ -116,3 +117,107 @@ Predictions (mine, before the run):
   from round 1); direction unknown.
 - Parking cells: BattleForce 2 stays near +15 (the gap there is the RL Jenner's deaths, not her
   position); Woodland within 5 of its −6.4.
+
+## Results
+
+All measured here unless marked. Workstation, ≤ 6 processes.
+
+### Per-decision pins (`tests/test_princess_longrange.py`, fixture of 1,199 decisions)
+
+Left out, by reason (pinned): her second movement turn of a round 18; enumerator thread 12; MP not
+Java's (jet hit) 8; a unit not at the elevation it has in the sim — inside a building or basement after
+a fall / skid on Downtown, under the bridge on BattleForce 2 — 180 (Downtown 176). Compared: 981.
+
+| stage | Woodland + Desert Mountain 2 | BattleForce 2 | City (Downtown) |
+|---|---|---|---|
+| search: destination order, closest, ground path, jump path (steps, MP, costs, elevation) | 399 of 399, + 109 crippled-enemy (no path) | 121 of 121, + 43 | 274 of 274, + 35 |
+| list: order, clipped path, similar unit paths | 38 of 38 | 32 of 32 | 82 of 82 |
+| list: decorations (multiset) | 38 of 38 | 19 of 32 | 72 of 82 |
+| decision, her unit paths Java's: behaviour + ranked set, both ways | **496 of 497** | 72 of 76 | 123 of 140 |
+| decision, unit paths not Java's (existing gaps; not compared) | 11 | 88 | 169 |
+
+The one open-board miss (Desert Mountain 2, Locust, seed 2, round 17): Java's unvalidated list has
+three paths with expected damage against the unmoved RL unit where the sim's estimate is 0 — the
+unmoved-enemy estimate, cause unverified. The trigger on Java's own record of every ranking pass:
+switched exactly when no damage, damage at range 1 > 0 and `Engaged` (268 switched, 931 not; 8 with
+no valid unit path; 22 with no damage at range 1), and the sim's damage at range 1 is Java's on all
+1,181 first decisions of a round. On the building boards the per-decision reach is limited by the
+unit-path gap, not by this port: the Jenner and Locust on Downtown have Java's unit paths in 2 and 4
+decisions.
+
+In the full collection (2,617 decisions): the leveling target exists in 17 of the 339 long-range
+lists of the pocket pair and puts her back on her unit paths in 5; none on the other boards.
+
+### Princess in the pocket (sim port, 400 games a unit, (8,1) / (8,16); Java: the stall entry's 40)
+
+| unit | `MoveToContact` share of her decisions, sim / Java | at (9,12): P(stay) `MoveToContact` sim / Java | P(stay) `Engaged` sim / Java |
+|---|---|---|---|
+| Trebuchet | 26 % / 26 % | 0.55 / 0.51 | 0.93 / 0.84 |
+| Preta | 38 % / 39 % | 0.52 / 0.38 | 0.97 / 1.00 |
+
+(Sim before the port: 0.97 / 0.98 whatever the list.)
+
+### Whole-game re-read (sim `5993ada` and base `55be2c4`, same seeds; Java: stored records)
+
+Sim 2,000 games a Downtown cell (1,000 per start pair), 1,000 a parking cell, 0 errors; compiled
+pathfinder (one build: `movement.py` / `board.py` are the base's). Shares in points, sim − Java:
+base → port (paired change; z of the port against Java).
+
+| cell | WIN | LOSS | DRAW | met-and-stalled | pocket stall |
+|---|---|---|---|---|---|
+| Downtown Trebuchet | −4.4 → +3.6 (+8.0; z +1.3) | −14.8 → −3.7 (+11.1; −1.2) | **+19.2 → +0.1** (−19.1; +0.1) | +15.4 → +1.0 (−14.4; +0.6) | +21.2 → +1.7 |
+| Downtown Preta | −6.1 → +2.4 (+8.5; +1.2) | −7.2 → +5.1 (+12.3; +1.7) | **+13.3 → −7.5** (−20.8; −3.0) | +15.7 → −1.2 (−16.9; −0.6) | +18.3 → −2.4 |
+| Downtown Hunchback | +0.9 → +0.6 | −4.7 → −2.3 | +3.8 → +1.7 | +2.9 → +1.0 | +0.5 → +0.1 |
+| Downtown Jenner | −2.8 → −2.5 | +2.6 → +2.4 | +0.2 → +0.2 | −0.5 → −0.8 | +0.1 → 0.0 |
+| Downtown UrbanMech | −3.1 → −2.8 | +5.0 → +3.5 | −1.9 → −0.8 | −0.4 → +0.3 | +0.2 → +0.3 |
+| Downtown Locust | −8.3 → −1.3 (+7.0; −0.7) | +8.2 → +4.3 (−3.9; +2.1) | +0.1 → −3.1 (−3.1; −2.3) | +1.6 → −1.5 | 0 → 0 |
+| parking Jenner BattleForce 2 (3,13) | +6.5 → +6.8 | −7.9 → −7.8 | +1.4 → +1.0 | +0.1 → 0.0 | — |
+| parking Jenner Woodland (6,5) | −7.1 → −6.9 | +7.1 → +6.5 | 0.0 → +0.4 | −0.3 → 0.0 | — |
+
+(The base gaps are the merged tree's: Trebuchet DRAW +19.2 here against +29.1 in the stall entry, which
+read the skid branch alone.) Full table with every z: session scratchpad `mtc/reread/table.md`; sim
+records `mtc/reread/{base,port}/`.
+
+Speed (single process, 60 Downtown games a unit, compiled pathfinder, ms per round of
+`outcome_parity`'s game loop, base → port; the games differ): Locust 14.6 → 16.0, Trebuchet 5.0 → 8.2,
+Hunchback 5.3 → 5.7. In a profile of 24 Trebuchet games the port's own work (the long-range search,
+the decorations, the second ranking) is about a fifth of the game time; the rest of the Trebuchet's
+rise is that its games are no longer cheap parked rounds. The opt-in reply oracle runs the same
+function once per RL destination and is slower wherever she switches (not measured separately).
+
+## Conclusion
+
+Against the decision rule:
+
+- **Trebuchet Downtown: closed** (DRAW +0.1, met-and-stalled +1.0). Prediction ("moved, +8 to +15")
+  wrong: it closed outright.
+- **Preta Downtown: moved, not closed** — the DRAW gap went through zero to −7.5 (z −3.0): the sim's
+  Preta now draws *less* than Java's; met-and-stalled is level (−1.2). Predicted +3 to +8; the sign is
+  wrong. Its LOSS gap is +5.1 (z +1.7). Candidates, not measured: Java's Preta leaves the pocket less
+  under `MoveToContact` (0.38 against the sim's 0.52), the leveling-target branch, units inside
+  buildings (20–45 % of Java's games there).
+- **The stall is `MoveToContact`**: confirmed in both cells (pocket-stall gap +21.2 → +1.7 and
+  +18.3 → −2.4, under a third of the base's).
+- **No cell worse.** Locust Downtown improves without being targeted (WIN −8.3 → −1.3). Hunchback
+  prediction ("changes most") wrong: it barely moves. Parking cells unchanged, as predicted: their
+  gaps (BattleForce 2 +6.8 WIN, Woodland −6.9) are not this.
+
+**What it changes:** the sim's Princess no longer parks where Java's walks on, and a unit with a gyro
+or hip hit ranks her long-range list as Java's does. The batch retrain's Downtown columns for the
+Trebuchet, Preta and Locust would have been trained against a parked opponent without it.
+
+## Next steps (proposed BACKLOG rows)
+
+1. **Preta Downtown DRAW −7.5 after the port**: split the port's Preta games against Java's by
+   pocket visits and `MoveToContact` exits (stored records + the 40-game Java path collection);
+   cheapest first guess to test is the leveling-target branch (5 of 339 lists) and P(stay) 0.38 vs 0.52.
+2. **Decoration / unit-path search at buildings**: port `MoveStep.isMovementPossible`'s building rule
+   (a building hex counts as its ground level for a unit that began the move on the ground; no turn on
+   a roof above level 2) into the Java-order search. It is the cause of most "unit paths differ" on
+   Downtown (169 of 309 compared decisions) and of the decoration differences; changes the RL list too.
+3. **Leveling target**: Princess fires at the building in her way and returns to her unit paths when
+   it is in sight. Needs fire at building hexes and Java's LOS to a building target.
+4. **Unmoved-enemy estimate, Desert Locust seed 2 round 17** (and the reverse on Downtown Locust seed
+   0 round 7): one path set with damage in Java and none in the sim.
+5. **Passive opponent start hexes** must be re-measured on this sim (she moves inside the pocket
+   now; `test_data_file_reproduces_the_tool` is already deferred to the batch).
