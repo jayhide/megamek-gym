@@ -1,6 +1,6 @@
 {
- "built": "2026-11-28 22:20:07",
- "tool_git": "55be2c46cf",
+ "built": "2026-11-28 22:25:38",
+ "tool_git": "a9368f308f",
  "sources_file": "tools/validation/parity_sources.json",
  "excluded": [
   {

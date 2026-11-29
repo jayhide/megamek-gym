@@ -223,9 +223,13 @@ class TestGateEndToEnd:
         base = ["gate", "--reference", str(rp), "--accepted", str(ap), "--workers", "2"]
         assert op.main(base) == 1                       # no table yet: NEW
         assert "NEW" in capsys.readouterr().out
-        assert op.main(base + ["--record"]) == 0
+        kept = tmp_path / "kept"
+        assert op.main(base + ["--record", "--out", str(kept)]) == 0
         assert op.main(base) == 0                       # same seeds, same games
         assert "GATE: no group moved" in capsys.readouterr().out
+        # a kept run re-read without playing, under the tree it was played on
+        assert op.main(base + ["--sim-records", str(kept)]) == 0
+        assert json.loads((kept / "tree.json").read_text())["commit"] in capsys.readouterr().out
         t = json.loads(ap.read_text())
         (g,) = t["groups"]
         t["groups"][g]["quantities"]["WIN"]["gap"] += 20

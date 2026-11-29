@@ -220,6 +220,18 @@ whole-game re-read as a condition of review. The rest are an hour or two each. W
 no test will is read a fallback and ask whether Java has one; the plan's aim is that the reviewer's time
 goes there and not to counting tests.
 
+## Addendum: item 3 built (2026-11-28, branch `parity-gate`)
+
+`outcome_parity.py gate` / `reference build` (`tools/validation/parity_gate.py`). Departures from the
+plan's wording: the reference is a checked-in summary (`tools/validation/parity_reference.json`, built
+from the stored records under `runs/outcome_parity/` named in `parity_sources.json`) rather than the
+records themselves, so the gate runs on a fresh checkout and on the box; the accepted table is per
+group (arm, units, board, policy, start pairs pooled with equal weights) with WIN / LOSS / DRAW / CAP
+(round cap) gaps; branch A = no quantity flagged, B = a known gap with its cause, printed on every run.
+The scratch parking wrapper is the tool's `--policy park:X,Y`. First table on `batch-integration`
+`55be2c4`: 22 (A), 11 (B); details in the BACKLOG row. The ammunition rows of the panel are left out
+(Java counts bins in destroyed locations).
+
 ## Next steps
 
 BACKLOG rows proposed 2026-11-28, one per plan item (item 9 is the existing row "Validation suite memory:

@@ -541,7 +541,8 @@ def _tree_desc() -> dict:
             "pathfind": movement.pathfind_status().get("form")}
 
 
-def record_accepted(res: dict, old: dict | None, causes: dict, ref_sha: str) -> dict:
+def record_accepted(res: dict, old: dict | None, causes: dict, ref_sha: str,
+                    tree: dict | None = None) -> dict:
     old_g = (old or {}).get("groups", {})
     groups = {}
     for g, r in res.items():
@@ -555,7 +556,8 @@ def record_accepted(res: dict, old: dict | None, causes: dict, ref_sha: str) -> 
             ent["cause"] = c.get("cause", prev.get("cause", "")) if isinstance(c, dict) else c
             ent["ref"] = c.get("ref", prev.get("ref", "")) if isinstance(c, dict) else prev.get("ref", "")
         groups[g] = ent
-    return {"recorded": {"date": time.strftime("%Y-%m-%d"), "tree": _tree_desc(), "reference_sha256": ref_sha},
+    return {"recorded": {"date": time.strftime("%Y-%m-%d"), "tree": tree or _tree_desc(),
+                         "reference_sha256": ref_sha},
             "rule": {"flag": f"|z| >= {Z_FLAG} and |gap| >= {MIN_GAP:g} points",
                      "moved": f"|gap - accepted gap| >= {MOVE_POINTS:g} points",
                      "status": "A = no quantity flagged; B = a known gap, accepted with a cause (printed every run)"},
@@ -574,7 +576,12 @@ def cmd_gate(args) -> int:
     if not cids:
         print("no cell matches", args.only)
         return 2
-    tree = _tree_desc()
+    if args.sim_records:
+        # a kept run (--out): re-read it instead of playing (its tree is the one recorded)
+        src = Path(args.sim_records)
+        tree = json.loads((src / "tree.json").read_text())
+    else:
+        tree = _tree_desc()
     print(f"tree {tree['commit']} ({tree['branch']}{', sim uncommitted' if tree['sim_dirty'] else ''}), pathfinder {tree['pathfind']}; "
           f"{len(cids)} cells, {sum(ref['cells'][c]['sim_games'] for c in cids)} sim games, {args.workers} workers",
           flush=True)
@@ -582,13 +589,28 @@ def cmd_gate(args) -> int:
         print(f"WARNING: the accepted table was recorded on reference {accepted['recorded'].get('reference_sha256')}, "
               f"this reference is {ref_sha}", flush=True)
     t0 = time.time()
-    recs = play_reference(ref, cids, args.workers)
-    elapsed = time.time() - t0
+    if args.sim_records:
+        recs = {}
+        for cid in cids:
+            f = src / f"{cid}__sim.jsonl"
+            if not f.exists():
+                print(f"{f}: missing")
+                return 2
+            recs[cid] = op.load_jsonl(f)
+            if [r["seed"] for r in recs[cid]] != list(range(ref["cells"][cid]["sim_games"])):
+                print(f"{f}: not the reference's seeds")
+                return 2
+        elapsed = float(tree.get("elapsed_s", 0))
+    else:
+        recs = play_reference(ref, cids, args.workers)
+        elapsed = time.time() - t0
     if args.out:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         for cid, rs in recs.items():
             op.write_jsonl(out / f"{cid}__sim.jsonl", rs)
+        (out / "tree.json").write_text(json.dumps({**tree, "elapsed_s": round(elapsed),
+                                                   "workers": args.workers}) + "\n")
     res = evaluate(ref, recs)
     verd = verdicts(res, accepted)
     print(format_gate(res, verd, accepted, verbose=args.verbose))
@@ -601,7 +623,7 @@ def cmd_gate(args) -> int:
             print("--record needs the whole reference (no --only)")
             return 2
         causes = json.loads(Path(args.causes).read_text()) if args.causes else {}
-        table = record_accepted(res, accepted, causes, ref_sha)
+        table = record_accepted(res, accepted, causes, ref_sha, tree)
         Path(args.accepted).write_text(json.dumps(table, indent=1) + "\n")
         miss = [g for g, e in table["groups"].items() if e["status"] == "B" and not e.get("cause")]
         print(f"recorded {args.accepted}" + (f"; {len(miss)} known gaps without a cause: {', '.join(miss)}" if miss else ""))
@@ -635,4 +657,6 @@ def add_parsers(sub) -> None:
                    help="write the accepted table from this run (after review, on the integrated tree); "
                         "causes of known gaps from --causes, else carried over from the old table")
     g.add_argument("--causes", default=None, help="JSON {group: {cause, ref}} for --record")
+    g.add_argument("--sim-records", default=None,
+                   help="re-read a run kept with --out instead of playing (same reference seeds)")
     g.set_defaults(fn=cmd_gate)
