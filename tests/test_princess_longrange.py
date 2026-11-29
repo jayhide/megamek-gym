@@ -304,6 +304,21 @@ def _compare_list(rec: dict) -> dict:
     return out
 
 
+def _deco_diff_terrain(rec: dict) -> tuple:
+    """The terrain of the end hexes of the decorations only one side holds
+    (``bridge`` / ``building`` / ``water`` / ``open``), sorted."""
+    d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
+    _c, _dests, enemy, _dmg = _search_inputs(rec)
+    res = lr.long_range_list(opp, b, _long_paths(rec), [], (rl.x, rl.y), None, enemy)
+    kinds = set()
+    for (_lp, _pruned, deco, _similar), jg in zip(res.groups, d["lr"]["list"]["groups"]):
+        j, s = Counter(_unpacked(v) for v in jg["deco"]), Counter(_skey(m) for m in deco)
+        for x, y, *_rest in list((j - s).keys()) + list((s - j).keys()):
+            kinds.add("bridge" if b._bridge_cf[x][y] > 0 else "building" if b._bldg_cf[x][y] > 0
+                      else "water" if b._depth[x][y] > 0 else "open")
+    return tuple(sorted(kinds))
+
+
 _LOS: dict = {}
 
 
@@ -437,16 +452,29 @@ class TestAgainstJava:
         """``Princess.getMovePathsAndSetNecessaryTargets`` where Java returned
         the long-range list: sorted order, clipped paths and similar unit
         paths exact on every board; the decorations exact on the boards
-        without buildings, and on the others in all but the counted
+        without buildings or water, and on the others in all but the counted
         decisions (``LIST[cell]`` = lists compared, lists with a decoration
-        multiset that differs): Java's decoration search steps into and
-        across buildings where the sim's does not (``MoveStep
-        .isMovementPossible`` reads a building hex as its ground level for a
-        unit that began the move on the ground, MoveStep.java:3172-3178; the
-        same gap as her unit paths', docs/sim-status.md) — verified on
-        Downtown Preta seed 13 round 10 by reading the paths, unverified for
-        the others."""
+        multiset that differs; ``DECO_TERRAIN``: per such list the terrain of
+        the end hexes only one side holds). Three causes, by board:
+
+        * BattleForce 2 Jenner (11 lists): the bridge hex (2,6) — paths the
+          sim holds as legal are illegal in Java's list (the bridge gap of
+          her unit-path search, docs/sim-status.md); in seed 4 round 8 also
+          one path each on an open and a water hex beyond it. Verified by
+          the end hexes.
+        * BattleForce 2 Preta (2 lists, seed 2 rounds 7 and 16): depth-1
+          water hexes, the paths illegal on both sides (they differ in MP /
+          hexes moved / number). Neither bridge nor building; cause
+          unverified.
+        * City (Downtown) (10 lists): building hexes — Java's decoration
+          search steps into and across buildings where the sim's does not
+          (``MoveStep.isMovementPossible`` reads a building hex as its ground
+          level for a unit that began the move on the ground,
+          MoveStep.java:3172-3178; the same gap as her unit paths'). Verified
+          on Downtown Preta seed 13 round 10 of the full collection by
+          reading the paths, unverified for the others."""
         n = Counter()
+        differs = {}
         for rec in _cell(board, unit):
             li = rec["d"]["lr"]["list"]
             if rec["skip"] or li is None or li["result"] != "long":
@@ -455,7 +483,10 @@ class TestAgainstJava:
             assert got["order"] and got["pruned"] and got["similar"], (rec["id"], got)
             n["lists"] += 1
             n["deco differs"] += not got["deco"]
+            if not got["deco"]:
+                differs[rec["id"][2:4]] = _deco_diff_terrain(rec)
         assert (n["lists"], n["deco differs"]) == LIST[(board, unit)]
+        assert differs == DECO_TERRAIN.get((board, unit), {})
         if board in OPEN:
             assert n["deco differs"] == 0
 
@@ -642,6 +673,27 @@ LIST: dict = {('BattleForce', 'Jenner'): (17, 11),
  ('Woodland', 'Preta'): (6, 0),
  ('Woodland', 'Trebuchet'): (4, 0),
  ('Woodland', 'UrbanMech'): (0, 0)}
+# Per cell, (seed, round) of each list with a differing decoration multiset ->
+# the terrain of the end hexes of the decorations only one side holds.
+DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open', 'water'),
+                             (4, 10): ('bridge',),
+                             (4, 12): ('bridge',),
+                             (4, 16): ('bridge',),
+                             (4, 18): ('bridge',),
+                             (4, 20): ('bridge',),
+                             (4, 23): ('bridge',),
+                             (4, 26): ('bridge',),
+                             (4, 28): ('bridge',),
+                             (4, 33): ('bridge',),
+                             (4, 38): ('bridge',)},
+ ('BattleForce', 'Preta'): {(2, 7): ('water',), (2, 16): ('water',)},
+ ('Downtown', 'Jenner'): {(0, 4): ('building',), (2, 4): ('building',), (4, 3): ('building',)},
+ ('Downtown', 'Locust'): {(0, 4): ('building',),
+                          (0, 5): ('building', 'open'),
+                          (3, 5): ('building',),
+                          (4, 4): ('building',),
+                          (4, 5): ('building',)},
+ ('Downtown', 'Preta'): {(1, 5): ('building',), (1, 6): ('building',)}}
 # Outcome counts of the end-to-end comparison per cell. "unit paths": the sim's
 # unit paths are not Java's legal ones (the candidate-path gaps of
 # docs/sim-status.md: bridge hex, buildings, the enumerator thread); not

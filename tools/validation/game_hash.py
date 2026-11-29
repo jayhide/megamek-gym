@@ -12,11 +12,17 @@ for the long-game cells (``LONG_CELLS``) -- and folds into one digest per game:
 - every call of the sim's move enumerations as the game makes it: the RL
   unit's and the enemy's legal moves (``movement.enumerate_moves``, as bound in
   ``game_movement``, ``reach``, ``reply``, ``pred_reply``), Princess's
-  candidate paths (``princess_paths.candidate_paths``,
-  ``RoundPaths.after_enemy_move``, also the reply oracle's) and the list she
-  ranks last with her behaviour (``princess_longrange.ranked_list``: her
-  validated unit paths or her long-range list, since 2026-11-28):
-  each returned move list in full (order, paths, MP, success probability);
+  candidate paths (``RoundPaths.after_enemy_move``, also the reply oracle's)
+  and the list she ranks last with her behaviour
+  (``princess_longrange.ranked_list``: her validated unit paths or her
+  long-range list, since 2026-11-28): each returned move list in full (order,
+  paths, MP, success probability). ``game_movement``'s own
+  ``candidate_paths`` / ``validate_paths`` calls are folded too, but the game
+  makes them only with no enemy on the board. **Not folded since
+  2026-11-28:** her validated unit list in a decision in which she then ranks
+  her long-range list (``MoveToContact``, or none valid) -- it is an
+  intermediate of ``ranked_list``, of which the gate sees the result; her
+  candidate list of that decision is folded (``after_enemy_move``);
 - the finished game's ``round_log`` and outcome.
 
 The hooks only read what the wrapped functions return. ``record`` writes the
@@ -213,6 +219,9 @@ def install_hooks(digest_ref: list) -> None:
         wrapped.__wrapped__ = fn
         return wrapped
 
+    # gm.candidate_paths / gm.validate_paths: the no-enemy branch of
+    # Game._opponent_moves only (with an enemy: after_enemy_move and
+    # ranked_list below)
     targets = [(gm, "enumerate_moves"), (gm, "candidate_paths"), (gm, "validate_paths"),
                (rc, "enumerate_moves"), (rp, "enumerate_moves"), (pr, "enumerate_moves")]
     for mod, name in targets:

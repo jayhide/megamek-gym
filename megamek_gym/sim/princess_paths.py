@@ -26,14 +26,14 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
 * paths whose piloting rolls succeed with less than her fall tolerance,
   ``fallShameIndex / 20 + 0.5`` = **0.75** at the default index 5 (the RL
   list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
-  every roll the path triggers; the sim's has no skid roll (running and
-  turning on pavement, ``Entity.checkSkid``, SharedUtility.java:312): the sim
-  has no skid rule at all (docs/sim-status.md), so on a paved road she keeps
-  run paths Java drops (BattleForce 2 in the fixture).
+  every roll the path triggers, the skid roll of running and turning on
+  pavement among them (``Entity.checkSkid``, SharedUtility.java:312;
+  ``movement.skid_checks`` since 2026-11-28).
 
-If no path passes, Java re-ranks her long-range paths
-(``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:268-270);
-the sim ranks all candidates (``Game._opponent_moves``).
+If no path passes, Java ranks her long-range list as it is
+(``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:271-273),
+and so does the sim (``princess_longrange.ranked_list``, which also holds the
+``MoveToContact`` switch; called by ``Game._opponent_moves``).
 
 The RL unit's legal moves (``movement.enumerate_moves``) are a different
 list (``RLBotClient.enumerateLegalMoves``: walk and run per end state and
