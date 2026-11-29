@@ -981,3 +981,80 @@ class TestBridgeEntry:
         # once on the deck within walk MP the unit may run on
         on = ((1, 5), BRIDGE, board.neighbor_table[2][6][1])
         assert not check(board, spans, 1, 4, 3, on, cost, False)
+
+
+# ---------------------------------------------------------------------------
+# Board facts cached per terrain generation (movement._board_move_sets)
+# ---------------------------------------------------------------------------
+
+DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+
+
+def _fresh_sets(board):
+    hexes = [(x, y) for x in range(board.width) for y in range(board.height)]
+    return (frozenset(h for h in hexes if board.has_pavement(*h)),
+            tuple(h for h in hexes if board._bldg_cf[h[0]][h[1]] or board._bridge_cf[h[0]][h[1]]),
+            frozenset(h for h in hexes if board._bridge_cf[h[0]][h[1]] > 0
+                      and board._depth[h[0]][h[1]] > 0))
+
+
+class TestBoardMoveSets:
+    def test_sets_are_the_board_scans(self):
+        from megamek_gym.sim.board import SUPPORTED_BOARDS
+        for name in SUPPORTED_BOARDS:
+            board = C.board_for(name).snapshot()
+            got = movement._board_move_sets(board)
+            assert got[1:] == _fresh_sets(board), name
+            assert movement._board_move_sets(board) is got          # kept
+        assert len(movement._board_move_sets(C.board_for(BF2))[1]) == 18
+        assert movement._board_move_sets(C.board_for(BF2))[2:] == ((BRIDGE,), {BRIDGE})
+
+    def test_a_collapse_rebuilds_them(self):
+        board = C.board_for(BF2).snapshot()
+        before = movement._board_move_sets(board)
+        board.collapse_bridge(*BRIDGE)
+        after = movement._board_move_sets(board)
+        assert after is not before and after[1:] == _fresh_sets(board)
+        assert BRIDGE in before[1] and BRIDGE not in after[1] and after[2:] == ((), frozenset())
+        board = C.board_for(DOWNTOWN).snapshot()
+        before = movement._board_move_sets(board)
+        x, y = before[2][0]
+        assert not board.damage_building(x, y, 1)                   # damaged, standing
+        assert movement._board_move_sets(board) is before
+        assert board.damage_building(x, y, 10 ** 6)                 # collapsed
+        after = movement._board_move_sets(board)
+        assert (x, y) in before[2] and (x, y) not in after[2] and after[1:] == _fresh_sets(board)
+
+    def test_snapshot_and_clone_have_their_own(self):
+        pristine = C.board_for(DOWNTOWN)
+        kept = movement._board_move_sets(pristine)
+        game = Game(rl_unit_name=JENNER, opponent_unit_names=JENNER, board=pristine)
+        game.reset(seed=3)
+        assert game.board is not pristine and "_move_sets" not in pristine.snapshot().__dict__
+        assert movement._board_move_sets(game.board) is not kept        # its own, built by reset()
+        x, y = kept[2][0]
+        game.board.collapse_building(x, y)
+        live = movement._board_move_sets(game.board)
+        assert (x, y) not in live[2] and live[1:] == _fresh_sets(game.board)
+        clone = game.clone(seed=1)
+        assert "_move_sets" not in clone.board.__dict__
+        assert clone.board._terrain_generation == game.board._terrain_generation
+        x2, y2 = live[2][0]
+        clone.board.collapse_building(x2, y2)
+        cloned = movement._board_move_sets(clone.board)
+        assert (x2, y2) not in cloned[2] and (x, y) not in cloned[2]
+        assert cloned[1:] == _fresh_sets(clone.board)
+        # the live game and the pristine board keep theirs
+        assert movement._board_move_sets(game.board) is live and (x2, y2) in live[2]
+        assert movement._board_move_sets(pristine) is kept and (x, y) in kept[2]
+        # ... and the lists follow: no move of the clone's unit onto a roof that is gone
+        for g in (game, clone):
+            me, enemy = g.rl_unit, g.opp_units[0]
+            moves = enumerate_moves(me, g.board, enemy=enemy)
+            real = movement._board_move_sets
+            movement._board_move_sets = lambda b: (b._terrain_generation,) + _fresh_sets(b)
+            try:
+                assert enumerate_moves(me, g.board, enemy=enemy) == moves
+            finally:
+                movement._board_move_sets = real
+

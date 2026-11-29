@@ -466,6 +466,32 @@ def _water_bridges(board: Board) -> set:
     return out
 
 
+def _board_move_sets(board: Board) -> tuple:
+    """``(terrain generation, paved hexes, structure hexes, bridges over
+    water)`` of *board*: the board facts the RL list reads on every call --
+    the hexes ``Board.has_pavement`` holds for (frozenset), the building and
+    bridge hexes (tuple, in column order; their CF is read when used: damage
+    changes it) and ``_water_bridges`` (frozenset).
+
+    Kept on the board and rebuilt when its terrain generation changes (a
+    collapse: ``Board.collapse_building`` / ``collapse_bridge`` -- the only
+    events that change any of the three). ``Board.snapshot()`` copies no
+    cache, so a snapshot (``Game.clone``, a game's own board) builds its own
+    from its own arrays."""
+    gen = board._terrain_generation
+    cached = board.__dict__.get("_move_sets")
+    if cached is not None and cached[0] == gen:
+        return cached
+    hexes = [(x, y) for x in range(board.width) for y in range(board.height)]
+    bldg_cf, bridge_cf = board._bldg_cf, board._bridge_cf
+    cached = (gen,
+              frozenset(h for h in hexes if board.has_pavement(*h)),
+              tuple(h for h in hexes if bldg_cf[h[0]][h[1]] or bridge_cf[h[0]][h[1]]),
+              frozenset(_water_bridges(board)))
+    board._move_sets = cached
+    return cached
+
+
 def _runs_onto_bridge_off_pavement(board: Board, bridges: set, start_x: int, start_y: int,
                                    start_facing: int, path, walk_mp: int,
                                    just_stood: bool) -> bool:
@@ -583,8 +609,7 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # read at every facing it is accepted at and by both searches, and a path
     # is its parent's plus one hex. A path that neither starts in nor enters a
     # paved hex has no check (factor 1, nothing to look up).
-    paved = {(x, y) for x in range(board.width) for y in range(board.height)
-             if board.has_pavement(x, y)}
+    _gen, paved, _structures, bridges = _board_move_sets(board)
     start_paved = (start_x, start_y) in paved
     skid_factor = _SkidFactors(board, start_x, start_y, start_facing, piloting,
                                just_stood, paved)
@@ -600,7 +625,6 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # end states Java rules out and the sim lists (test_legal_list_fixes.py
     # BRIDGE_RULED_OUT_LISTED) stay 12. Kept before the choice: no Java
     # destination is lost for it (decision rule of the legal-list review).
-    bridges = _water_bridges(board)
 
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}
@@ -790,7 +814,7 @@ def enumerate_moves(unit: Unit, board: Board,
     # units in the building, bridges included: Java's willBuildingCollapse()
     # (RLBotClient.java:1705-1737; ``_rl_will_building_collapse``).
     # (Nothing to check on a board without a building or bridge: every CF is 0.)
-    if any(map(any, board._bldg_cf)) or any(map(any, board._bridge_cf)):
+    if _board_move_sets(board)[2]:
         others = {}
         if enemy is not None:
             for e in (enemy if isinstance(enemy, list) else [enemy]):
@@ -992,12 +1016,10 @@ def _rl_collapse_filter(moves: list[dict], unit: Unit, board: Board,
     sx, sy = unit.x, unit.y
     start = (sx, sy)
     weak = set()
-    for x in range(board.width):
-        b_col, d_col = bldg_cf[x], bridge_cf[x]
-        for y in range(board.height):
-            cf = b_col[y] or d_col[y]
-            if cf > 0 and mass + others.get((x, y), 0) > cf:
-                weak.add((x, y))
+    for h in _board_move_sets(board)[2]:
+        cf = bldg_cf[h[0]][h[1]] or bridge_cf[h[0]][h[1]]
+        if cf > 0 and mass + others.get(h, 0) > cf:
+            weak.add(h)
     cf = bldg_cf[sx][sy] or bridge_cf[sx][sy]
     start_weak = cf > 0 and mass + others.get(start, 0) + tons > cf
     weak.discard(start)                 # the start hex is judged with the mover's weight
