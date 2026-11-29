@@ -52,8 +52,11 @@ from megamek_gym.reward import hit_probability
 from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat,
                                     weapon_damage_at_range)
 from megamek_gym.sim.movement import enumerate_moves
-from megamek_gym.sim.princess import _hex_direction, select_move
-from megamek_gym.sim.princess_paths import RoundPaths, max_weapon_range, validate_paths
+from megamek_gym.sim.princess import (
+    _hex_direction, _order_keys, _sum_weapon_damage, select_move,
+)
+from megamek_gym.sim.princess_longrange import ranked_list
+from megamek_gym.sim.princess_paths import RoundPaths, max_weapon_range
 
 REPLY_CHANNELS = 4  # dist / LOS / expected damage to RL / expected damage to enemy
 DAMAGE_SCALE = 20.0
@@ -182,6 +185,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
             opp_obs = opp.to_obs_dict()
             rl_obs = rl.to_obs_dict()
             max_range = max_weapon_range(opp)
+            damage_at_1 = _sum_weapon_damage(opp_obs, 1)
+            crippled = rl.is_crippled()
             # her herding anchor (Game.princess_anchor; 1v1: no allies' centre)
             anchor = game.princess_anchor(opp) if hasattr(game, "princess_anchor") else None
     # the ghost variant guesses her movement state from her legal moves, as
@@ -194,9 +199,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     for (hx, hy), move in reps.items():
         facing = move["facing"]
         if predict:
-            # as Game._opponent_moves: the validated paths, else all of them
-            free = round_paths.after_enemy_move((hx, hy))
-            cands = validate_paths(free, opp, board, (hx, hy), max_range) or free or opp_moves
+            free = round_paths.after_enemy_move((hx, hy)) or opp_moves
             # the RL unit as Princess sees it after this move (her path score
             # reads its movement type and prone state: princess_physical)
             mg = _ghost(rl, hx, hy, facing, move)
@@ -205,10 +208,20 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
             e_obs = dict(rl_obs, x=hx, y=hy, facing=facing, movement_type=mg.movement_type,
                          mp_used=mg.mp_used, prone=bool(stays_prone),
                          delta_distance=mg.moved_hexes)
+            # as Game._opponent_moves: the list she ranks last (her valid unit
+            # paths, or her long-range list: princess_longrange.ranked_list)
+            choice = ranked_list(
+                opp, board, free, (hx, hy),
+                lambda: round_paths.long_paths((hx, hy), damage_at_1, crippled),
+                lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,
+                                       True, anchor, set(), None),
+                damage_at_1, max_range)
+            cands = choice.paths
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=anchor,
                                    enemy_reachable_hexes=set(),
-                                   tie_break=game.princess_tie_break(opp))]
+                                   tie_break=game.princess_tie_break(opp),
+                                   keys=choice.keys)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
             else:

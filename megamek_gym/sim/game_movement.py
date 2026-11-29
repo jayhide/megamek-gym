@@ -14,9 +14,12 @@ from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
     water_psr_modifier, terrain_psr_modifier,
 )
-from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
+from megamek_gym.sim.princess import (
+    TieBreak, _order_keys, _sum_weapon_damage, rank_moves, select_move,
+)
 from megamek_gym.sim.princess_heatmap import move_weight
-from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
+from megamek_gym.sim.princess_longrange import ranked_list
+from megamek_gym.sim.princess_paths import RoundPaths, candidate_paths, validate_paths
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -808,8 +811,14 @@ class MovementPhaseMixin:
             if perturbed is not None:
                 opp_moves, opp_action = perturbed
             else:
-                opp_action = self._select_opponent_move(
-                    opp, opp_moves, rl_has_moved=rl_has_moved)
+                # the keys _opponent_moves ranked this list with are good for
+                # the pick made right here (nothing has changed in between)
+                self._princess_choice_live = True
+                try:
+                    opp_action = self._select_opponent_move(
+                        opp, opp_moves, rl_has_moved=rl_has_moved)
+                finally:
+                    self._princess_choice_live = False
             pre_move_pos = (opp.x, opp.y)
             rl_xy = (self.rl_unit.x, self.rl_unit.y)
             if opp_moves and opp_action >= 0:
@@ -839,23 +848,50 @@ class MovementPhaseMixin:
         return self.opponent_move_source == "princess"
 
     def _opponent_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
-        """The paths the opponent chooses among this turn: Princess's own
-        candidates (``princess_paths``: Java's ``PathEnumerator`` paths that
-        pass ``PathRanker.validatePaths``), not the RL legal-move list. Tools
-        that script the opponent set ``opponent_move_source = "legal"``
-        (``_opponent_legal_moves``). With no valid path Java's Princess
-        switches to her long-range paths (``getMovePathsAndSetNecessaryTargets
-        (mover, true)``, PathRanker.java:268-270), which the sim does not have:
-        the unvalidated candidates are ranked instead."""
+        """The paths the opponent chooses among this turn: the list Java's
+        Princess ranks last (``princess_longrange.ranked_list``) — her own
+        candidates (``princess_paths``: Java's ``PathEnumerator`` paths) that
+        pass ``PathRanker.validatePaths``, or, when none passes or none has
+        expected damage (``MoveToContact``), her long-range list
+        (``princess_longrange``) — not the RL legal-move list. Tools that
+        script the opponent set ``opponent_move_source = "legal"``
+        (``_opponent_legal_moves``). The decision record (``Choice``, her
+        ranking context) is left in ``_princess_choice`` for the pick that
+        follows (``_select_opponent_move`` from ``_move_all_opponents``) and
+        the round log."""
+        self._princess_choice = None
         if self.opponent_move_source == "legal":
             return self._opponent_legal_moves(opp, rl_has_moved)
         rl = self.rl_unit
         # the hex the RL unit left this round: her paths may still be the ones
         # found around it (princess_paths.candidate_paths)
         was = getattr(self, "_rl_moved_from", None) if rl_has_moved else None
-        cands = candidate_paths(opp, self.board, [rl], enemy_was=was)
-        rl_xy = (rl.x, rl.y) if not rl.destroyed and rl.deployed else None
-        return validate_paths(cands, opp, self.board, rl_xy) or cands
+        if rl.destroyed or not rl.deployed:
+            # no enemy on the board (Java: her no-enemy ranking; not ported)
+            cands = candidate_paths(opp, self.board, [rl], enemy_was=was)
+            return validate_paths(cands, opp, self.board, None) or cands
+        rl_xy = (rl.x, rl.y)
+        paths = RoundPaths(opp, self.board, was if was is not None else rl_xy)
+        cands = paths.after_enemy_move(rl_xy)
+        for i, m in enumerate(cands):
+            m["index"] = i
+        # PathRanker.rankPaths: her valid unit paths, or her long-range list
+        # (princess_longrange.ranked_list)
+        ctx = self._princess_context(opp, rl_has_moved)
+        opp_obs, rl_obs = opp.to_obs_dict(), rl.to_obs_dict()
+        damage_at_1 = _sum_weapon_damage(opp_obs, 1)
+        crippled = rl.is_crippled()
+
+        def keys_fn(moves):
+            return _order_keys(moves, opp_obs, rl_obs, self.board, self.board_hexes,
+                               self.los_table, ctx["enemy_has_moved"], ctx["friends_coords"],
+                               ctx["enemy_reachable_hexes"], ctx["enemy_reachable_ends"])
+
+        choice = ranked_list(opp, self.board, cands, rl_xy,
+                             lambda: paths.long_paths(rl_xy, damage_at_1, crippled),
+                             keys_fn, damage_at_1)
+        self._princess_choice = (choice, ctx, opp_obs, rl_obs)
+        return choice.paths
 
     def _opponent_legal_moves(self, opp: Unit, rl_has_moved: bool = False) -> list[dict]:
         """The RL-bridge legal-move list for an opponent unit: what a scripted
@@ -958,6 +994,12 @@ class MovementPhaseMixin:
         # any target number. Princess.isImmobilized (Princess.java:2526) only
         # orders her moves (2176) and decides ejection while falling back (2624).
 
+        rec = getattr(self, "_princess_choice", None)
+        if (getattr(self, "_princess_choice_live", False) and rec is not None
+                and rec[0].paths is moves):
+            choice, ctx, opp_obs, rl_obs = rec
+            return select_move(moves, opp_obs, rl_obs, self.board, self.board_hexes,
+                               self.los_table, **ctx, keys=choice.keys)
         return select_move(
             moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
             self.board, self.board_hexes, self.los_table,

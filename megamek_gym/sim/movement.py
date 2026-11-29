@@ -824,6 +824,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                       java_search: bool = False,
                       accepted_out: dict | None = None,
                       prone_stand_cost: int = 0,
+                      seed: tuple | None = None,
                       ) -> tuple[dict, dict]:
     """Deque-relaxation pathfinder matching Java's LongestPathFinder.
 
@@ -868,12 +869,19 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     candidates leave it. They are queued here as Java queues them (MP counted
     from the get-up: the prone start is at ``-prone_stand_cost``) and never
     reported.
+    *seed* (with *java_search*): the search starts from a path already under
+    way instead of the unit's start state, as ``LongestPathFinder.run(source)``
+    with a non-empty source path (``PathDecorator.generatePossiblePaths``,
+    PathDecorator.java:171-178): ``(mp, hexes, x, y, facing, success
+    probability, last step type, turns in a row, path, run_blocked, last hex
+    step backwards, backward_mask)``. The start hex arguments stay the unit's.
+    Python body only.
     """
     if start_facings is not None and type(start_facings) not in (list, tuple):
         # a one-shot iterable (a generator) read once, so that the Python body
         # sees the same facings after the compiled form declines
         start_facings = list(start_facings)
-    if _pathfind is not None:
+    if _pathfind is not None and seed is None:
         out = _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp,
                                piloting, free_turns, backward, start_facings, blocked_hex,
                                has_just_stood, unit_tonnage, java_search, accepted_out,
@@ -945,6 +953,9 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # run_blocked, bwd, bmask); bwd = the last hex step went backwards (a turn
     # keeps it: MoveStep.copy), bmask = which hex steps of path went backwards
     heap: list = []
+    if seed is not None:
+        heap.append((seed[0] * 1024 - seed[1],) + tuple(seed))
+        facings = ()
     for sf in facings:
         if prone_search:
             mp0, st0 = -prone_stand_cost, S_PRONE

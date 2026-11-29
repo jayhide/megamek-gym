@@ -27,6 +27,24 @@ A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
 finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
 J start jump).
 
+* her long-range paths (megamek branch ``rl-mtc-dump``; not on
+  megamek main: the lines are absent from a collection made there and the
+  decision then has no ``lr`` key): ``[rl-lr-calc]`` per
+  ``PathEnumerator.updateLongRangePaths`` (her state, behaviour, the
+  destination set in its iteration order, the closest destination, the ground
+  and the jump ``BulldozerMovePath``: path record | destination | leveling
+  cost | additional cost | final elevation | hexes to level; her elevation,
+  the building / bridge hexes whose CF is no longer the board file's, the
+  rubble hexes),
+  ``[rl-mtc-list]`` per non-engaged ``getMovePathsAndSetNecessaryTargets``
+  call (the long-range paths sorted, the leveling target, each line-of-sight
+  test, per path the pruned path, its decorations and the similar unit
+  paths, and what was returned), ``[rl-rank-pass]`` per ``rankPaths`` pass
+  (list size, valid paths, any expected damage, damage at range 1, behaviour
+  before the switch) and ``[rl-rank-novalid]`` (``validatePaths`` fell back
+  to the long-range list) — ``parse_long_range_line``; stored per decision
+  under ``lr`` (``LONG_RANGE_KEYS``).
+
 Each decision is stored with the units of the RL client's observation of the
 same round (her unit put back on the hex / facing / prone state of the dump
 when she moved first, the RL unit on the hex she saw it on), so the sim can
@@ -97,6 +115,10 @@ def parse_log(log_path: Path) -> list[dict]:
                  "armor": int(mb.group(4)), "internal": int(mb.group(5)),
                  "broken": mb.group(6) == "true"})
             continue
+        lr = parse_long_range_line(line)
+        if lr is not None:
+            pending.setdefault("lr", {k: [] for k in LONG_RANGE_KEYS})[lr[0]].append(lr[1])
+            continue
         m = _STATE.search(line)
         if m:
             g = m.groups()
@@ -138,6 +160,78 @@ def parse_log(log_path: Path) -> list[dict]:
             else:
                 cur["hm" if kind == "state" else "hm_" + kind] = rec
     return [d for d in out if d["paths_in"] is not None and d["ranked"] is not None]
+
+
+# her long-range paths (megamek branch rl-mtc-dump): the dump lines of one
+# decision, each kind in log order
+LONG_RANGE_KEYS = ("calc", "lists", "passes", "novalid")
+_LR = re.compile(r"\[rl-(lr-calc|mtc-list|rank-pass|rank-novalid)\] round=(\d+) id=(\d+) (.*)$")
+
+
+def parse_bulldozer(rec: str):
+    """A ``BulldozerMovePath`` record: None for ``-``, else the path record
+    plus ``dest`` (the destination the search steered to), ``leveling`` /
+    ``additional`` cost, ``elevation`` (final) and ``to_level`` hexes."""
+    if rec == "-":
+        return None
+    path, dest, lev, add, elev, level = rec.split("|")
+    return {"path": parse_path(path), "dest": None if dest == "-" else [int(v) for v in dest.split(",")],
+            "leveling": int(lev), "additional": int(add), "elevation": int(elev),
+            "to_level": [[int(v) for v in c.split(",")] for c in level.split("/") if c]}
+
+
+def parse_long_range_line(line: str):
+    """``(kind, record)`` of a long-range path dump line (kinds:
+    ``LONG_RANGE_KEYS``), or None."""
+    m = _LR.search(line)
+    if not m:
+        return None
+    kind, rnd, uid, rest = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4).rstrip("\n")
+    rec: dict = {"round": rnd, "id": uid}
+    if kind == "rank-novalid":
+        rec["n_in"] = int(rest.split("=")[1])
+        return "novalid", rec
+    if kind == "rank-pass":
+        f = dict(kv.split("=", 1) for kv in rest.split())
+        rec.update(n_in=int(f["nIn"]), n_valid=int(f["nValid"]), damage=f["damage"] == "true",
+                   max_damage_1=float(f["maxDamage1"]), behavior=f["behavior"])
+        return "passes", rec
+    if kind == "lr-calc":
+        if rest.startswith("skip"):
+            f = dict(kv.split("=", 1) for kv in rest.split()[1:])
+            rec.update(skip=True, walk=int(f["walk"]), selectable=f["selectable"] == "true")
+            return "calc", rec
+        g = re.match(r"me=\((-?\d+),(-?\d+)\) f=(\d+) prone=(\w+) behavior=(\w+) dests=(\S*) "
+                     r"closest=(\S+) ground=(\S+) jump=(\S+) elev=(-?\d+) cf=(\S*) rubble=(\S*)", rest)
+        rec.update(x=int(g.group(1)), y=int(g.group(2)), facing=int(g.group(3)),
+                   prone=g.group(4) == "true", behavior=g.group(5),
+                   dests=[[int(v) for v in c.split(",")] for c in g.group(6).split(";") if c],
+                   closest=None if g.group(7) == "-" else [int(v) for v in g.group(7).split(",")],
+                   ground=parse_bulldozer(g.group(8)), jump=parse_bulldozer(g.group(9)),
+                   # her elevation; the board as she sees it: [x, y, current CF] of
+                   # building / bridge hexes off the board file's CF, rubble hexes
+                   elevation=int(g.group(10)), cf=_triples(g.group(11)), rubble=_triples(g.group(12)))
+        return "calc", rec
+    # mtc-list: tokens in the order the method appended them
+    rec.update(sorted=[], level=None, los=[], pruned=[], result=None)
+    for tok in rest.split(" "):
+        key, _, val = tok.partition("=")
+        if key == "force":
+            rec["force"] = val == "true"
+        elif key == "sorted":
+            rec["sorted"] = [parse_bulldozer(r) for r in val.split(";") if r]
+        elif key == "level":
+            rec["level"] = [int(v) for v in val.split(",")]
+        elif key == "los":
+            path, sees = val.split("|")
+            rec["los"].append({"pruned": parse_path(path), "sees": sees == "true"})
+        elif key == "pruned":
+            rec["pruned"].append({"pruned": parse_path(val), "deco": [], "similar": []})
+        elif key in ("deco", "similar"):
+            rec["pruned"][-1][key] = [parse_path(r) for r in val.split(";") if r]
+        elif key == "result":
+            rec["result"] = val
+    return "lists", rec
 
 
 _BV_LINE = re.compile(r"\[rl-heatmap-bv\] round=(\d+) id=(\d+) obj=-?\d+ bv=(-?\d+) armor=(-?\d+) "
@@ -275,7 +369,7 @@ def attach_states(trace, decisions: list[dict]) -> tuple[list[dict], int]:
                      "java": {f: d[f] for f in ("wmp", "rmp", "jmp", "anyjmp", "behavior",
                                                 "max_range", "fall_tol", "best")},
                      "opp": opp_d, "rl": rl_d, "paths_in": d["paths_in"], "ranked": d["ranked"],
-                     **{k: d[k] for k in HEATMAP_KEYS if k in d}})
+                     **{k: d[k] for k in HEATMAP_KEYS + ("lr",) if k in d}})
     return rows, missed
 
 

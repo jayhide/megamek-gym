@@ -483,7 +483,8 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 friends_coords: tuple[int, int] | None = ...,
                 enemy_reachable_hexes: set[tuple[int, int]] | None = None,
                 tie_break: TieBreak | None = None,
-                enemy_reachable_ends: set[tuple[int, int, int]] | None = None) -> int:
+                enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
+                keys: list | None = None) -> int:
     """Princess's move: the first path of Java's order (``PathRanker.getBestPath``
     = ``TreeSet.first()`` under ``Collections.reverseOrder()``, PathRanker.java:124,
     286): the highest rank, then the most hexes moved, then the most expected
@@ -495,12 +496,16 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     enemy_reachable_ends: (x, y, facing) of the enemy's potential end
         positions, for the flank-kick term when the enemy hasn't moved
         (``score_move_parts``).
+    keys: the moves' order keys when the caller has them already
+        (``_order_keys`` of the same arguments: ``Game._opponent_moves``
+        computes them to decide which list she ranks).
     """
     if not moves:
         return 0
-    keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
-                       enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                       enemy_reachable_ends)
+    if keys is None:
+        keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
+                           enemy_has_moved, friends_coords, enemy_reachable_hexes,
+                           enemy_reachable_ends)
     best = max(keys)
     tied = [i for i, k in enumerate(keys) if k == best]
     if len(tied) == 1 or tie_break is None:
