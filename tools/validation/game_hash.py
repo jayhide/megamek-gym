@@ -18,7 +18,11 @@ for the long-game cells (``LONG_CELLS``) -- and folds into one digest per game:
   long-range list, since 2026-11-28): each returned move list in full (order,
   paths, MP, success probability). ``game_movement``'s own
   ``candidate_paths`` / ``validate_paths`` calls are folded too, but the game
-  makes them only with no enemy on the board. **Not folded since
+  makes them only with no enemy on the board; and the unmoved RL unit's
+  potential end states as her enumerator finds them
+  (``princess_paths.candidate_end_states`` as bound in ``game_movement``,
+  sorted; until 2026-11-29 that call was a full ``candidate_paths`` list of
+  which the game read only the end states). **Not folded since
   2026-11-28:** her validated unit list in a decision in which she then ranks
   her long-range list (``MoveToContact``, or none valid) -- it is an
   intermediate of ``ranked_list``, of which the gate sees the result; her
@@ -232,6 +236,19 @@ def install_hooks(digest_ref: list) -> None:
         orig = mod.ranked_list
         _HOOKED.append((mod, "ranked_list", orig))
         mod.ranked_list = wrap_ranked(f"{mod.__name__.rsplit('.', 1)[-1]}.ranked_list", orig)
+    # the unmoved RL unit's end states (Game._princess_context): a set, folded sorted
+    orig_ces = gm.candidate_end_states
+    _HOOKED.append((gm, "candidate_end_states", orig_ces))
+
+    def ces(*a, **kw):
+        out = orig_ces(*a, **kw)
+        d = digest_ref[0]
+        if d is not None:
+            d.calls += 1
+            d.add("game_movement.candidate_end_states", sorted(out))
+        return out
+    ces.__wrapped__ = orig_ces
+    gm.candidate_end_states = ces
     orig_aem = pp.RoundPaths.after_enemy_move
     _HOOKED.append((pp.RoundPaths, "after_enemy_move", orig_aem))
 

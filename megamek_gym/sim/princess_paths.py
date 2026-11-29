@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
-    _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
+    _board_move_sets, _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
     _facing_bfs_deque, _SkidFactors, _stand_still_moves,
     run_damage_probability,
 )
@@ -56,10 +56,14 @@ FALL_TOLERANCE = 0.75   # Princess.java: getFallShameIndex() / 20d + 0.50d, inde
 
 
 def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
-                   stand_cost: int = 0) -> list[dict]:
+                   stand_cost: int = 0, ends_only: bool = False) -> list:
     """One pass of ``PathEnumerator.computeLongestPaths``: the last path of each
     Java node's deque, if legal. *stand_cost* > 0: a prone unit, whose paths
-    start with the get-up step (free turns until the first hex step)."""
+    start with the get-up step (free turns until the first hex step).
+
+    *ends_only*: the same paths as ``(x, y, facing, mp_used)`` tuples in no
+    particular order -- no success probability (skid factors), no move dicts,
+    no Java node order (``candidate_end_states``)."""
     walk_mp = unit.walk_mp - stand_cost
     run_mp = unit.run_mp - stand_cost
     if (walk_mp if backward else run_mp) < 0:
@@ -75,6 +79,15 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     fx, _fy = board.neighbor_table[sx][sy][sf]
     if fx >= 0 and not stand_cost:
         first_cost = board.mp_cost_table[sx][sy][sf]
+    if ends_only:
+        ends = []
+        for node in accepted.values():
+            x, y, f, mp, _hm, _psr, path, bmask, run_blocked = node[-1]
+            if (run_blocked and mp > walk_mp
+                    and not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost)):
+                continue        # the legality rule of the loop below
+            ends.append((x, y, f, mp + stand_cost))
+        return ends
     bfs_pass = "backward" if backward else "forward"
     out = []
     skid = paved = None
@@ -92,8 +105,9 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
             # memoised by path (movement._SkidFactors = skid_probability); a path
             # that neither starts in nor enters a paved hex has none
             if skid is None:
-                paved = {(px, py) for px in range(board.width) for py in range(board.height)
-                         if board.has_pavement(px, py)}
+                # the board's cached paved set (movement._board_move_sets: the
+                # hexes Board.has_pavement holds for, per terrain generation)
+                paved = _board_move_sets(board)[1]
                 skid = _SkidFactors(board, sx, sy, sf, unit.base_piloting_target(),
                                     stand_cost > 0, paved)
             if (sx, sy) in paved or not paved.isdisjoint(path):
@@ -155,6 +169,70 @@ def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = 
     for i, m in enumerate(moves):
         m["index"] = i
     return moves
+
+
+# kinds of an end state in candidate_end_states (the path-success cache's key
+# classes of _candidate_paths)
+_END_PRONE, _END_JUMP, _END_OTHER = 0, 1, 2
+
+
+def candidate_end_states(unit: Unit, board: Board,
+                         enemy: Unit | list[Unit] | None = None) -> set[tuple[int, int, int]]:
+    """``{(dest_x, dest_y, facing)}`` of ``candidate_paths(unit, board, enemy)``
+    (no *enemy_was*), without building the paths' move dicts, success
+    probabilities (skid factors, run-damage roll, the probability cache) or
+    Java's list order: what Princess reads of an unmoved enemy's paths
+    (``PathEnumerator.getUnitPotentialLocations``; ``Game._princess_context``).
+    Same enumeration and the same membership filters as ``_candidate_paths``
+    (run-prohibited steps, destroyed gyro, stacking); pinned equal to
+    ``candidate_paths`` in ``tests/test_princess_unmoved.py``."""
+    if unit.destroyed or not unit.deployed:
+        return set()
+    if unit.immobile:
+        return {(unit.x, unit.y, unit.facing)}
+    blocked: set[tuple[int, int]] = set()
+    if enemy is not None:
+        for e in (enemy if isinstance(enemy, list) else [enemy]):
+            if not e.destroyed and e.deployed:
+                blocked.add((e.x, e.y))
+    enemy_xy = next(iter(blocked)) if len(blocked) == 1 else None
+
+    # (x, y, facing, mp_used, kind)
+    ends: list[tuple] = []
+    if unit.prone:
+        stand_cost = 1 if unit.run_mp == 1 else 2
+        if not _cannot_stand(unit):
+            for backward in (False, True):
+                ends += [e + (_END_OTHER,) for e in
+                         _longest_paths(unit, board, enemy_xy, backward, stand_cost, ends_only=True)]
+        ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], _END_PRONE)
+                 for m in _prone_paths(unit)]
+    else:
+        if unit.run_mp > 0:
+            ends += [e + (_END_OTHER,) for e in
+                     _longest_paths(unit, board, enemy_xy, backward=False, ends_only=True)]
+        if unit.walk_mp > 0:
+            ends += [e + (_END_OTHER,) for e in
+                     _longest_paths(unit, board, enemy_xy, backward=True, ends_only=True)]
+        if unit.jump_mp > 0:
+            ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
+                      _END_JUMP if m.get("is_jump") else _END_OTHER)
+                     for m in _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy)]
+    stand_still = (unit.x, unit.y, unit.facing, 0, _END_OTHER)
+    if not ends:
+        ends = [stand_still]
+    if unit.gyro_hits >= 2:
+        if unit.prone:
+            near = {unit.facing, (unit.facing + 1) % 6, (unit.facing + 5) % 6}
+            ends = [e for e in ends if e[4] == _END_PRONE and e[2] in near]
+        else:
+            ends = [e for e in ends if e[3] == 0] or [stand_still]
+    if blocked:
+        ends = [e for e in ends
+                if (e[0], e[1]) not in blocked
+                or _building_allows_stacking(board, unit.x, unit.y, e[0], e[1],
+                                             jumping=e[4] == _END_JUMP)]
+    return {(e[0], e[1], e[2]) for e in ends}
 
 
 class RoundPaths:

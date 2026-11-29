@@ -19,7 +19,9 @@ from megamek_gym.sim.princess import (
 )
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_longrange import ranked_list
-from megamek_gym.sim.princess_paths import RoundPaths, candidate_paths, validate_paths
+from megamek_gym.sim.princess_paths import (
+    RoundPaths, candidate_end_states, candidate_paths, validate_paths,
+)
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -980,8 +982,9 @@ class MovementPhaseMixin:
             # flank-kick term. Java computes them when the movement phase
             # begins (Precognition: every unit dirty on the phase change), i.e.
             # on the state the sim has here.
-            rl_paths = candidate_paths(self.rl_unit, self.board, list(self.opp_units))
-            enemy_ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_paths}
+            # Only the end states are read: candidate_end_states is that set
+            # without the paths' probabilities and move dicts.
+            enemy_ends = candidate_end_states(self.rl_unit, self.board, list(self.opp_units))
             enemy_reachable = {(x, y) for x, y, _f in enemy_ends}
         else:
             enemy_reachable = set()

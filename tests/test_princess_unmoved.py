@@ -404,6 +404,43 @@ class TestGameWiring:
         assert ctx["enemy_reachable_hexes"] == {(x, y) for x, y, _ in ends}
         assert ctx["enemy_has_moved"] is False
 
+    @pytest.mark.parametrize("unit,kw", [
+        ("Jenner JR7-D", {}), ("Trebuchet TBT-5S", {}), ("UrbanMech UM-R60", {}),
+        ("Jenner JR7-D", {"prone": True}), ("Locust LCT-1V", {"prone": True}),
+        ("Trebuchet TBT-5S", {"gyro_hits": 2}),
+        ("Jenner JR7-D", {"prone": True, "gyro_hits": 2}),
+        ("Hunchback HBK-4G", {"gyro_hits": 1}),
+    ])
+    def test_end_states_are_candidate_paths_ends(self, unit, kw):
+        """``candidate_end_states`` (what ``_princess_context`` reads) is the
+        end-state set of ``candidate_paths``: standing, prone, with a damaged
+        and a destroyed gyro, the other unit near (blocking / stacking) and
+        far, on every start facing of a few hexes (default board: BattleForce
+        2 -- pavement, water, a bridge)."""
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.princess_paths import candidate_end_states
+        g = Game(rl_unit_name=unit, opponent_unit_names=unit)
+        g.reset(seed=5)
+        rl, opp = g.rl_unit, g.opp_units[0]
+        for k, v in kw.items():
+            setattr(rl, k, v)
+        n = 0
+        for (x, y) in [(2, 2), (7, 8), (10, 11), (8, 5), (13, 14), (5, 12)]:
+            for f in range(6):
+                rl.x, rl.y, rl.facing = x, y, f
+                for ox, oy in [(x + 1, y), (x + 2, y + 1), (0, 16)]:
+                    if (ox, oy) == (x, y) or not (0 <= ox < g.board.width and 0 <= oy < g.board.height):
+                        continue
+                    opp.x, opp.y = ox, oy
+                    want = _enemy_ends(rl, opp, g.board)
+                    assert candidate_end_states(rl, g.board, [opp]) == want, (x, y, f, ox, oy)
+                    assert candidate_end_states(rl, g.board, opp) == want
+                    n += 1
+        assert n == 6 * 6 * 3
+        rl.shutdown = True
+        if rl.immobile:
+            assert candidate_end_states(rl, g.board, [opp]) == _enemy_ends(rl, opp, g.board)
+
     @pytest.mark.parametrize("seed", [0, 1])
     def test_select_is_rank_moves_first(self, seed):
         """The prebuilt area (``_order_keys``) and the one ``score_move_parts``
