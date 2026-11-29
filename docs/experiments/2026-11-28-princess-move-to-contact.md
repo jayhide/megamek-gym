@@ -185,6 +185,24 @@ the decorations, the second ranking) is about a fifth of the game time; the rest
 rise is that its games are no longer cheap parked rounds. The opt-in reply oracle runs the same
 function once per RL destination and is slower wherever she switches (not measured separately).
 
+### Parity gate (added 2026-11-29; not part of the pre-registered rule)
+
+`tools/validation/outcome_parity.py gate` of branch `parity-gate` (`28f975f`) on a scratch merge of
+this branch (`65b164cae4`, not committed to `princess-mtc`): 61 cells, 25,000 sim games, 848 s at 6
+workers. No group MOVED outside the four it reports as BRANCH, all Downtown `princess` cells:
+
+| group | branch | what the gate reports (sim − Java, its seeds; accepted → now) |
+|---|---|---|
+| Trebuchet Downtown | B → A | DRAW +16.8 → −1.2, CAP +16.8 → −1.8, LOSS −13.0 → −3.2, WIN −3.8 → +4.3 |
+| Hunchback Downtown | B → A | DRAW no longer flagged (+2.0, z +0.9) |
+| Locust Downtown | B → B | WIN −9.8 → −1.8 and DRAW +6.1 → −4.1, CAP +7.2 → −3.1 (toward Java); LOSS now flagged (+5.9, z +3.7) |
+| Preta Downtown | B → B | DRAW +13.0 → −10.7, CAP +13.3 → −10.0, WIN −6.5 → +1.8; **LOSS −6.5 → +8.8 (away from Java, z +2.7)** |
+
+The gate's Preta and Locust LOSS gaps are larger than the re-read's (+5.1, +4.3, on other seeds and
+2,000 games): both say the sim's Princess now beats the scripted side more often than Java's does on
+Downtown, where before she parked. Cause not measured (next steps 1–2). The 7 KNOWN groups are the
+accepted table's, unchanged.
+
 ## Conclusion
 
 Against the decision rule:
