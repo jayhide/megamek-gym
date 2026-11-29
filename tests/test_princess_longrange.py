@@ -5,7 +5,8 @@ The fixture (``tests/data/princess_longrange_states.json.gz``, written by
 ``tools/validation/princess_path_states.py --compact --no-heatmap`` from
 Java games played with the long-range dump of megamek branch ``rl-mtc-dump``)
 holds, per real-Princess move decision: the units, her unit-path list and the
-set she ranked, and the ``lr`` record — the last long-range path search of
+set she ranked, the herding anchor and her armor total as Java logged them at
+the decision, and the ``lr`` record — the last long-range path search of
 the round (destinations in Java's set order, the closest one, the ground and
 the jump path with their costs, the board's building damage), every
 ``rankPaths`` pass, and the list ``getMovePathsAndSetNecessaryTargets``
@@ -319,7 +320,7 @@ def _los(d: dict, board) -> LosTable:
     return _LOS[key]
 
 
-def _decide(rec: dict):
+def _decide(rec: dict, anchor: bool = False):
     """``Game._opponent_moves`` on a stored decision: (the sim's ``Choice``,
     do the sim's unit paths equal Java's legal ones)."""
     d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
@@ -339,8 +340,12 @@ def _decide(rec: dict):
     hexes = b.to_obs_hexes()
     dmg = princess._sum_weapon_damage(opp_obs, 1)
 
+    # anchor: the herding anchor Java logged (else none: the term is the same
+    # for every path of an end hex and does not decide the list she ranks)
+    fc = tuple(d["anchor"]) if anchor and d.get("anchor") else None
+
     def keys_fn(moves):
-        return princess._order_keys(moves, opp_obs, rl_obs, b, hexes, los, as_moved, None,
+        return princess._order_keys(moves, opp_obs, rl_obs, b, hexes, los, as_moved, fc,
                                     reach, ends)
 
     choice = lr.ranked_list(opp, b, cands, rl_xy,
@@ -510,6 +515,65 @@ class TestAgainstJava:
         assert dict(terrain) == {"building": 159, "water": 6, "open": 5}
         assert differs == RL_ELEVATION_BEHAVIOR
 
+    def test_ranks_and_pick_of_the_long_range_list(self):
+        """Her score and pick when she ranks the long-range list
+        (``MoveToContact``, or no valid unit path), with the herding anchor
+        Java logged at the decision (the fixture's ``anchor``): on every
+        compared decision whose unit paths and behaviour are Java's and whose
+        stored first ranked paths (20) are all in the sim's list, the rank and
+        the expected damage of each stored path are the sim's bit for bit (an
+        end state listed several times: Java's values among the sim's
+        entries of that state, as multisets), and Java's pick is first under
+        the sim's whole order (rank, hexes moved, expected damage) up to the
+        tie-break stand-in. ``RANKS``: the counts; ``RANKS_KNOWN``: the
+        decisions that are not exact, with cause."""
+        n = Counter()
+        known = {}
+        for board, unit in CELLS:
+            for rec in _cell(board, unit):
+                if rec["skip"]:
+                    continue
+                d, opp = rec["d"], rec["opp"]
+                choice, same, obs = _decide(rec, anchor=True)
+                if (not same or choice.behavior != d["java"]["behavior"]
+                        or choice.long_range is None or choice.long_range.result != "long"):
+                    continue
+                n["decisions"] += 1
+                sim: dict = {}
+                for m, k in zip(choice.paths, choice.keys):
+                    sim.setdefault(ps.sim_path_key(m, opp, obs), Counter())[(k[0], k[2])] += 1
+                java: dict = {}
+                for v, rank, dmg in d["top"]:
+                    java.setdefault(v, Counter())[(rank, dmg)] += 1
+                if not all(v in sim for v in java):
+                    # the ranked sets differ (test_behaviour_and_ranked_set)
+                    n["a stored path is not in the sim's list"] += 1
+                    if any(cnt - sim[v] for v, cnt in java.items() if v in sim):
+                        known[rec["id"]] = "ranks"
+                    continue
+                if d["armor_logged"] != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
+                                            for a in d["opp"]["armor"]):
+                    known[rec["id"]] = "stored units later than the decision"
+                    continue
+                assert not any(cnt - sim[v] for v, cnt in java.items()), rec["id"]
+                n["exact"] += 1
+                n["stored paths"] += len(d["top"])
+                best = max(choice.keys)
+                first = {ps.sim_path_key(m, opp, obs)
+                         for m, k in zip(choice.paths, choice.keys) if k == best}
+                assert d["java"]["best"] in first, rec["id"]
+                n["no valid unit path"] += choice.no_valid
+        assert dict(n) == RANKS
+        assert known == {k: v[0] for k, v in RANKS_KNOWN.items()}
+        # Downtown Trebuchet seed 2 round 5: Java's record holds the leveling
+        # target, and every stored path with expected damage ends next to it
+        rec = next(r for r in _cell("Downtown", "Trebuchet") if r["id"][2:4] == (2, 5))
+        level = tuple(rec["d"]["lr"]["list"]["level"][:2])
+        assert level == (10, 16)
+        ends = {(v & 31, v >> 5 & 31) for v, _rank, dmg in rec["d"]["top"] if dmg > 0}
+        assert ends and all(rec["b"].hex_distance(*h, *level) == 1 for h in ends)
+        assert not any(k[2] > 0 for k in _decide(rec, anchor=True)[0].keys)
+
     def test_switch_is_javas(self):
         """The trigger itself (PathRanker.java:156-168) on Java's own record
         of each ``rankPaths`` pass: she switches exactly when the first pass
@@ -636,6 +700,33 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
 RL_ELEVATION_BEHAVIOR: dict = {
     ("BattleForce", "Preta", 2, 8, 0): ("MoveToContact", "Engaged"),
     ("Downtown", "Locust", 0, 1, 0): ("MoveToContact", "Engaged"),
+}
+# test_ranks_and_pick_of_the_long_range_list
+# 146 decisions rank the long-range list with Java's unit paths and behaviour:
+# 135 exact (2,574 stored paths; 2 of them lists ranked unvalidated, where a
+# clipped path's terms read the path as listed), her pick first in all 135; in
+# 10 a stored path is not in the sim's list; 1 has stored units that postdate
+# the decision.
+RANKS: dict = {"decisions": 146, "exact": 135, "stored paths": 2574, "no valid unit path": 2,
+               "a stored path is not in the sim's list": 10}
+RANKS_KNOWN: dict = {
+    # Java's record of the list holds a leveling target, (10,16), and the
+    # stored paths that end next to it have expected damage 4.17 / 18.34 where
+    # the sim's have none: ``calcDamageToStrategicTargets``
+    # (BasicPathRanker.java:1334-1374: her best firing plan and kick against
+    # the additional target), not ported (the sim's Princess has no building
+    # target). Verified on the record (the test); 14 of Java's 25 ranked
+    # paths are not in the sim's list either.
+    ("Downtown", "Trebuchet", 2, 5, 0): ("ranks", "leveling target scored: verified"),
+    # prone with a gyro hit: Java ranks the facings of an end hex equal where
+    # the sim's are 50 / 100 apart. The stored units are the round's
+    # observation, taken after her get-up failed: her armor total logged at
+    # the decision is 84, the stored units' 79 (a 50 t unit's fall), and
+    # Java's ranks are the sim's with the armor bias of the facing term at +1
+    # (left side stronger) where the stored armor gives -1 (left 21, right
+    # 24) — the 5 points fell on a left location. Not a port difference.
+    ("Woodland", "Trebuchet", 4, 3, 0): ("stored units later than the decision",
+                                         "verified: logged armor 84 vs stored 79"),
 }
 # open-board decisions that are not "ok": (what differs, cause). None: the one
 # of the first port (Desert Mountain 2, Locust, seed 2, round 17: an

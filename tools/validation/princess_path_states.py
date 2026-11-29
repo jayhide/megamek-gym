@@ -468,7 +468,9 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
     friendly heat-map / morale dump (``HEATMAP_KEYS``; ``herd`` for the first
     ``TOP_RANKED`` ranked paths). *slim*: without the path list (``paths``,
     ``valid``, ``other``) — the herding fixture; *heatmap* false: without the
-    heat-map / morale dump — the long-range fixture, which adds the
+    heat-map / morale dump but for the logged anchor (``anchor``) and her
+    logged armor total (``armor_logged``) — the
+    long-range fixture, which adds the
     long-range dump (``lr``: ``compact_long_range``). Read back with
     ``load_fixture``."""
     from megamek_gym.config import MegaMekConfig
@@ -516,6 +518,18 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
         for k in HEATMAP_KEYS if heatmap else ():
             if k in r:
                 rec[k] = r[k][:TOP_RANKED] if k == "herd" else r[k]
+        if not heatmap and "hm" in r:
+            # the herding anchor Java logged at her decision (the map behind
+            # it is the herding fixture's subject), for the ranks
+            rec["anchor"] = r["hm"]["anchor"]
+        if not heatmap and r.get("hm_bv"):
+            # her armor total as logged for her Battle Value at this round's
+            # decision: the stored units are the round's observation, which
+            # can postdate the decision (a failed get-up's fall damage)
+            logged = [h["armor"] for h in r["hm_bv"]
+                      if h["round"] == r["round"] and h["id"] == o.get("id", 2)]
+            if logged:
+                rec["armor_logged"] = logged[-1]
         if "lr" in r:
             rec["lr"] = compact_long_range(r)
         if slim:
@@ -609,7 +623,7 @@ def main(argv=None) -> int:
     ap.add_argument("--slim", action="store_true",
                     help="with --compact: leave out the path lists (the herding fixture)")
     ap.add_argument("--no-heatmap", action="store_true",
-                    help="with --compact: leave out the heat-map / morale dump (the long-range "
+                    help="with --compact: leave out the heat-map / morale dump but for the anchor (the long-range "
                          "fixture, tests/data/princess_longrange_states.json.gz)")
     ap.add_argument("--units", nargs="+", default=["Jenner JR7-D"])
     ap.add_argument("--games", type=int, default=10)
