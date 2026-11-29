@@ -562,6 +562,30 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             positions=bf2_wet_positions, rng_seed=rng_seed,
             extra_state=({"crit_state": crit, "crit_state_on_server": True} if crit else None))
 
+    # 143-144. urbie_water_* — the UrbanMech (jump 2) in and beside water: no
+    # jump from depth 2 (tests/test_val_water_jump.py; the Jenner's are the
+    # downtown / bf2 Jenner probes). Downtown: every hex within one of its
+    # depth-2 (7,8) and depth-1 (7,7), all six facings; BattleForce 2: every
+    # water hex (the bridge deck included) and every hex beside one. Pinned
+    # seed (no dice are rolled).
+    def _near_water(board, hexes=None, reach=1):
+        wet = hexes or [(x, y) for x in range(board.width) for y in range(board.height)
+                        if board.water_depth(x, y) or board.has_bridge(x, y)]
+        return [(x, y) for y in range(board.height) for x in range(board.width)
+                if any(board.hex_distance(x, y, wx, wy) <= reach for wx, wy in wet)]
+    for off, name, board_name, board, coords, hexes, facings in (
+            (143, "urbie_water_downtown_probes", DOWNTOWN_BOARD, downtown_board,
+             (DT_NORTH, DT_SOUTH), [(7, 8), (7, 7)], range(6)),
+            (144, "urbie_water_bf2_probes", BF2_BOARD, bf2_board,
+             (BF2_NORTH, BF2_SOUTH), None, (3,))):
+        tasks[name] = partial(
+            _collect_probes, megamek_dir=megamek_dir, port=base_port + off,
+            rl_unit="UrbanMech UM-R60", opponent_unit="UrbanMech UM-R60", board=board_name,
+            rl_fixed_coords=coords[0], opponent_fixed_coords=coords[1],
+            positions=[{"x": x, "y": y, "facing": f, "desc": f"({x},{y},f={f})"}
+                       for x, y in _near_water(board, hexes) for f in facings],
+            rng_seed=rng_seed if rng_seed >= 0 else 1)
+
     # 25. mountain_trebuchet_probes — Trebuchet on Desert Mountain 2 (cliffs, rough)
     tasks["mountain_trebuchet_probes"] = lambda: _collect_probes(
         megamek_dir=megamek_dir, port=base_port + 25,
@@ -1663,6 +1687,16 @@ def bf2_preta_probes(_all_traces):
 @pytest.fixture(scope="session")
 def bf2_jenner_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_jenner_probes")
+
+
+@pytest.fixture(scope="session")
+def urbie_water_downtown_probes(_all_traces):
+    return _get_trace(_all_traces, "urbie_water_downtown_probes")
+
+
+@pytest.fixture(scope="session")
+def urbie_water_bf2_probes(_all_traces):
+    return _get_trace(_all_traces, "urbie_water_bf2_probes")
 
 
 @pytest.fixture(scope="session")

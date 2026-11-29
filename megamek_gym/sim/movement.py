@@ -1672,6 +1672,35 @@ def _building_allows_stacking(
     return entering_elev != enemy_elev
 
 
+def jump_mp_with_terrain(unit: Unit, board: Board) -> int:
+    """The jump MP a mek may move with where it stands: Java
+    ``Entity.getJumpMPWithTerrain()`` = ``getJumpMP(DEDUCT_SUBMERGED_JJ)``
+    (Entity.java:3621-3623; Mek.java:1100-1106). Below the hex surface
+    (elevation < 0: standing in water, not on a bridge deck) in water deeper
+    than 1 it is 0; in depth 1 only the working torso jets count
+    (``Mek.torsoJumpJets``, Mek.java:1317-1326).
+
+    ``MoveStep`` reads it for a jump: a step is a jump only while
+    ``getMpUsed() <= getAvailableJumpMP`` (MoveStep.java:1923-1933,
+    :3739-3741), and the altitude cap is elevation + hex level + it
+    (:3524-3532). Every other jump-MP read keeps ``Unit.jump_mp``: the
+    observation's ``mp_jump`` (``ObservationBuilder`` writes ``getJumpMP()``,
+    STANDARD), Princess's path enumerator's search depth and physical-attack
+    estimates (``getAnyTypeMaxJumpMP``), BV and the heat-map weight.
+    """
+    jump = unit.jump_mp
+    if jump <= 0:
+        return 0
+    depth = board._depth[unit.x][unit.y]
+    if depth <= 0 or board.on_bridge_deck(unit.x, unit.y):
+        return jump
+    if depth > 1:
+        return 0
+    from megamek_gym.sim.unit import Location
+    torso = (Location.CT, Location.LT, Location.RT)
+    return sum(n for loc, n in unit.jump_jets_remaining.items() if loc in torso)
+
+
 def _enumerate_jump_moves(unit: Unit, board: Board,
                           enemy_xy: tuple[int, int] | None = None,
                           ) -> list[dict]:
@@ -1688,14 +1717,15 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     jump has different movement type (different heat, different to-hit modifier).
 
     Matches Java's jump move enumeration: any hex within getJumpMPWithTerrain()
-    range, any facing, 1 MP per hex distance.
+    range (``jump_mp_with_terrain``: none from water deeper than 1), any
+    facing, 1 MP per hex distance.
 
     PSR on landing: damage-induced PSR (Java's ``checkLandingWithDamage``) and
     water landing PSR (Java's ``checkWaterMove``).  Both are included in
     ``success_probability`` for PSR fall tolerance filtering, matching Java's
     ``SharedUtility.doPSRCheck()`` which includes both checks.
     """
-    jump_mp = unit.jump_mp
+    jump_mp = jump_mp_with_terrain(unit, board)
     if jump_mp <= 0:
         return []
 
@@ -1718,7 +1748,12 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     # Climb mode: if starting on a building roof, use building-group roof
     # elevation (Java's Building.getHeight() returns group-wide max, not
     # per-hex bldg_elev).
+    # In water (off a bridge deck) the mek stands on the bottom: Java's
+    # entity elevation is -depth (MoveStep.java:3527: entity.getElevation() +
+    # hex level + jump MP).
     start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
+    if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
+        start_elev -= board._depth[sx][sy]
     max_alt = start_elev + jump_mp
 
     # Intermediate hex altitude check: Java compiles each jump step and the
