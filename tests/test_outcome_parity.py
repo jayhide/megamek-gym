@@ -58,6 +58,84 @@ class TestPolicy:
         assert op.policy_move(me, enemy, sim_like, op.PolicyState(0, standoff=1, epsilon=0.0)) == 1
 
 
+def _fortress_move(hx, hy, me, enemy, legal_moves, st):
+    """The scratch wrapper's policy (runs/outcome_parity/parking-e79768e/
+    fortress_parity.py, which made the Java parking records), copied verbatim."""
+    if not legal_moves:
+        return 0
+    cand = list(range(len(legal_moves)))
+    if me.get("prone"):
+        up = [i for i in cand if legal_moves[i].get("mp_used", 0) > 0
+              and not legal_moves[i].get("prone", False)]
+        if not up:
+            up = [i for i in cand if legal_moves[i].get("mp_used", 0) > 0]
+        if up:
+            cand = up
+    if enemy is None:
+        return cand[0]
+    ex, ey = enemy["x"], enemy["y"]
+    st.rng.random(); st.rng.random()
+    hexes = sorted({(legal_moves[i]["dest_x"], legal_moves[i]["dest_y"]) for i in cand})
+    target = min(hexes, key=lambda h: (op.hex_distance(h[0], h[1], hx, hy),
+                                       op.hex_distance(h[0], h[1], ex, ey), h))
+
+    def key(i):
+        m = legal_moves[i]
+        want = (op._hex_direction(m["dest_x"], m["dest_y"], ex, ey)
+                if (m["dest_x"], m["dest_y"]) != (ex, ey) else m["facing"])
+        err = min((m["facing"] - want) % 6, (want - m["facing"]) % 6)
+        return (err, op._is_jump(m), m.get("mp_used", 0), m["facing"])
+
+    at = [i for i in cand if (legal_moves[i]["dest_x"], legal_moves[i]["dest_y"]) == target]
+    return min(at, key=key)
+
+
+class TestParkPolicy:
+    def test_parse(self):
+        assert op.parse_policy(None) is None and op.parse_policy("engage") is None
+        assert op.parse_policy("park:3,13") == (3, 13)
+        for bad in ("park:3", "park:a,b", "hold"):
+            with pytest.raises(ValueError):
+                op.parse_policy(bad)
+        assert op.cell_key(dict(CELL, policy="park:3,13")).endswith("__woodland__park3-13")
+        assert op.cell_key(dict(CELL, policy="engage")) == op.cell_key(CELL)
+
+    def test_same_moves_as_the_wrapper_that_made_the_java_records(self):
+        import random
+        rng = random.Random(5)
+        for trial in range(200):
+            moves = _moves([(rng.randrange(16), rng.randrange(17), rng.randrange(6), rng.randrange(9),
+                             {"jumping": rng.random() < 0.2, "prone": rng.random() < 0.1})
+                            for _ in range(rng.randrange(1, 40))])
+            me = dict(x=5, y=5, facing=0, prone=rng.random() < 0.2)
+            enemy = dict(x=rng.randrange(16), y=rng.randrange(17))
+            hx, hy = rng.randrange(16), rng.randrange(17)
+            a, b = op.PolicyState(trial, park=(hx, hy)), op.PolicyState(trial)
+            assert op.policy_move(me, enemy, moves, a) == _fortress_move(hx, hy, me, enemy, moves, b)
+            assert a.rng.random() == b.rng.random()     # same draws consumed
+
+    def test_goes_to_the_hex_and_stands(self):
+        me, enemy = dict(x=5, y=1, facing=3, prone=False), dict(x=5, y=10)
+        moves = _moves([(5, 1, 3, 0, {}), (3, 3, 2, 3, {}), (3, 3, 3, 3, {}), (5, 9, 3, 8, {})])
+        st = op.PolicyState(0, epsilon=1.0, park=(3, 3))      # epsilon is not used
+        assert all(op.policy_move(me, enemy, moves, st) == 2 for _ in range(20))
+
+    def test_only_the_rl_side_parks(self):
+        st = op.rl_policy_state(dict(CELL, policy="park:6,5"), 7)
+        assert st.park == (6, 5) and st.standoff == op.PolicyState(15).standoff
+        assert op.rl_policy_state(CELL, 7).park is None
+
+    def test_run_cli_takes_the_policy(self, tmp_path):
+        out = tmp_path / "op"
+        assert op.main(["run", "--out", str(out), "--backends", "sim", "--arms", "princess",
+                        "--units", "Jenner", "--policy", "park:6,5", "--max-rounds", "4",
+                        "--sim-games", "3", "--sim-workers", "1"]) == 0
+        recs = op.load_jsonl(out / "princess__jenner_v_jenner__woodland__park6-5__sim__legs-play-on.jsonl")
+        assert len(recs) == 3 and not any("error" in r for r in recs)
+        with pytest.raises(SystemExit):
+            op.main(["run", "--out", str(out), "--backends", "sim", "--policy", "park:x"])
+
+
 def _unit(**over):
     armor = [dict(location=loc, armor=5, armor_max=5, internal=5, internal_max=5)
              for loc in ("HD", "CT", "RT", "LT", "RA", "LA", "RL", "LL")]
