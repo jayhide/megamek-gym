@@ -407,8 +407,12 @@ class TestAgainstJava:
             n[r["id"][0]] += 1
             assert res, r["id"]
         # (Downtown 12 and BattleForce 15 before the skid roll was in the path
-        # success probability: the fall term of the rank)
-        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 18, "BattleForce": 20}
+        # success probability: the fall term of the rank; Downtown 18 before
+        # the no-jump-from-depth-2 rule, movement.jump_mp_with_terrain: in
+        # UrbanMech seed 0 rounds 16 and 36 the RL UrbanMech stands in the
+        # depth-2 (7, 8), and with its jumps gone from its legal moves her
+        # estimate of where it can be is Java's and the tied paths agree)
+        assert n == {"Woodland": 172, "Desert": 91, "Downtown": 20, "BattleForce": 20}
 
 
 # ---------------------------------------------------------------------------

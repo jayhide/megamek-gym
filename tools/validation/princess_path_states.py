@@ -37,6 +37,10 @@ usage:
   python tools/validation/princess_path_states.py --megamek-dir D \\
       --units "Jenner JR7-D" "Preta C-PRT-O Invictus" --games 10 \\
       --out tests/data/princess_path_states.json.gz [--port 52000 --lanes 6 --append]
+      [--board B --rl-start X Y --opp-start X Y --max-rounds N]
+
+``--opp-start`` pins Princess's start hex (e.g. Downtown's depth-2 (7, 8) for
+``tests/data/princess_water_jump_states.json.gz``, ``tests/test_water_jump.py``).
 """
 from __future__ import annotations
 
@@ -208,7 +212,9 @@ def parse_heatmap_line(line: str):
     return kind, rec
 
 
-def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.DEFAULT_BOARD):
+def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.DEFAULT_BOARD,
+             rl_start=op.DEFAULT_RL_START, opp_start=op.DEFAULT_OPP_START,
+             max_rounds: int = op.DEFAULT_MAX_ROUNDS):
     from tests.sim_validation.collector import collect_game_trace
     st = op.PolicyState(seed * 2 + 1, None, op.EPSILON)
 
@@ -221,11 +227,11 @@ def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.
             return 0
         return op.policy_move(me, en, moves, st)
 
-    return collect_game_trace(megamek_dir, port=port, max_rounds=op.DEFAULT_MAX_ROUNDS,
+    return collect_game_trace(megamek_dir, port=port, max_rounds=max_rounds,
                               action_fn=action_fn, rl_unit=unit, opponent_unit=unit,
                               board=board,
-                              rl_fixed_coords=tuple(op.DEFAULT_RL_START),
-                              opponent_fixed_coords=tuple(op.DEFAULT_OPP_START),
+                              rl_fixed_coords=tuple(rl_start),
+                              opponent_fixed_coords=tuple(opp_start),
                               firing_strategy="princess", forced_withdrawal=False)
 
 
@@ -279,7 +285,8 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
         for attempt in range(3):
             port = args.port + i * 10 + attempt
             try:
-                tr = _collect(args.megamek_dir, unit, s, port, args.board)
+                tr = _collect(args.megamek_dir, unit, s, port, args.board,
+                              args.rl_start, args.opp_start, args.max_rounds)
             except Exception as e:  # noqa: BLE001 - a JVM hiccup: retry on the next port
                 print(f"{unit} seed {s} port {port}: {type(e).__name__}: {e}", flush=True)
                 continue
@@ -476,6 +483,11 @@ def main(argv=None) -> int:
     ap.add_argument("--lanes", type=int, default=4)
     ap.add_argument("--append", action="store_true")
     ap.add_argument("--board", default=op.DEFAULT_BOARD)
+    ap.add_argument("--rl-start", type=int, nargs=2, default=list(op.DEFAULT_RL_START),
+                    metavar=("X", "Y"), help="the RL unit's fixed start hex")
+    ap.add_argument("--opp-start", type=int, nargs=2, default=list(op.DEFAULT_OPP_START),
+                    metavar=("X", "Y"), help="Princess's fixed start hex")
+    ap.add_argument("--max-rounds", type=int, default=op.DEFAULT_MAX_ROUNDS)
     args = ap.parse_args(argv)
     if args.compact:
         rows, meta = [], {}
@@ -512,7 +524,8 @@ def main(argv=None) -> int:
     if args.append and out.exists():
         old = json.loads(gzip.decompress(out.read_bytes()))["decisions"]
     meta = {"source": "tools/validation/princess_path_states.py",
-            "rl_start": list(op.DEFAULT_RL_START), "opp_start": list(op.DEFAULT_OPP_START),
+            "rl_start": list(args.rl_start), "opp_start": list(args.opp_start),
+            "max_rounds": args.max_rounds,
             "megamek_git": op._git_head(Path(args.megamek_dir)), "path_fields": list(PATH_FIELDS)}
     out.parent.mkdir(parents=True, exist_ok=True)
     data = {"meta": meta, "decisions": old + rows}
