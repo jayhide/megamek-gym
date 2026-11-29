@@ -240,20 +240,35 @@ def _intervening_split(x1: int, y1: int, x2: int, y2: int,
 
 # -- LOS computation matching Java's LosEffects ------------------------------
 
+def _hex_los_elev(board: Board, hx: int, hy: int, underwater: bool) -> int:
+    """The height an intervening hex is drawn at (Java ``losForCoords``,
+    ``LosEffects.java:1271``): its surface, or its floor (surface minus water
+    depth) in underwater combat."""
+    if underwater:
+        return board.elevation(hx, hy) - board.water_depth(hx, hy)
+    return board.elevation(hx, hy)
+
+
 def _los_hex_score(board: Board, hx: int, hy: int,
                    src_abs_height: float, tgt_abs_height: float,
                    max_unit_height: float,
-                   x1: int, y1: int, x2: int, y2: int) -> tuple[bool, int, int]:
+                   x1: int, y1: int, x2: int, y2: int,
+                   underwater: bool = False) -> tuple[bool, int, int]:
     """Evaluate a single intervening hex for LOS effects.
 
     Uses actual hex distance for adjacency (matching Java's
     LosEffects.losForCoords which checks attackPos.distance(coords) == 1).
     Returns (hard_blocked, light_woods_count, heavy_woods_count).
+
+    ``underwater``: underwater combat (either unit submerged, Java
+    ``ai.underWaterCombat``): hexes are drawn at their floor, a hex without
+    water higher than either unit blocks wherever it is on the line, and woods
+    do not count (``LosEffects.java:1271, 1360-1366, 1368-1369``).
     """
     if not board.in_bounds(hx, hy):
         return False, 0, 0
 
-    hex_elev = board.elevation(hx, hy)
+    hex_elev = _hex_los_elev(board, hx, hy, underwater)
     attacker_adjacent = board.hex_distance(x1, y1, hx, hy) == 1
     target_adjacent = board.hex_distance(x2, y2, hx, hy) == 1
 
@@ -270,6 +285,13 @@ def _los_hex_score(board: Board, hx: int, hy: int,
                 (attacker_adjacent and bldg_top > src_abs_height) or
                 (target_adjacent and bldg_top > tgt_abs_height)):
             return True, 0, 0
+
+    if underwater:
+        top = hex_elev + (board.building_elev(hx, hy) if board.has_building(hx, hy) else 0)
+        if (board.water_depth(hx, hy) <= 0
+                and (top > src_abs_height or top > tgt_abs_height)):
+            return True, 0, 0
+        return False, 0, 0
 
     terrain = board.terrain(hx, hy)
     light = 0
@@ -290,7 +312,8 @@ def _los_hex_score(board: Board, hx: int, hy: int,
 
 def _los_woods_score(board: Board, line: list[tuple[int, int]],
                      src_abs_height: float, tgt_abs_height: float,
-                     x1: int, y1: int, x2: int, y2: int) -> int | None:
+                     x1: int, y1: int, x2: int, y2: int,
+                     underwater: bool = False) -> int | None:
     """Compute accumulated woods score along a straight hex line.
 
     Returns None if hard-blocked by elevation. Otherwise returns the total
@@ -311,7 +334,7 @@ def _los_woods_score(board: Board, line: list[tuple[int, int]],
 
         blocked, lw, hw = _los_hex_score(
             board, hx, hy, src_abs_height, tgt_abs_height,
-            max_unit_height, x1, y1, x2, y2)
+            max_unit_height, x1, y1, x2, y2, underwater)
         if blocked:
             return None
         light_woods += lw
@@ -322,7 +345,8 @@ def _los_woods_score(board: Board, line: list[tuple[int, int]],
 
 def _los_divided(board: Board, triplets: list[tuple[int, int]],
                  src_abs_height: float, tgt_abs_height: float,
-                 x1: int, y1: int, x2: int, y2: int) -> bool:
+                 x1: int, y1: int, x2: int, y2: int,
+                 underwater: bool = False) -> bool:
     """Evaluate divided-line LOS using Java's triplet structure.
 
     Port of LosEffects.losDivided(). The triplet list from
@@ -366,7 +390,7 @@ def _los_divided(board: Board, triplets: list[tuple[int, int]],
 
         blocked, lw, hw = _los_hex_score(
             board, hx, hy, src_abs_height, tgt_abs_height,
-            max_unit_height, x1, y1, x2, y2)
+            max_unit_height, x1, y1, x2, y2, underwater)
         if blocked:
             left_blocked = True
             right_blocked = True
@@ -396,7 +420,7 @@ def _los_divided(board: Board, triplets: list[tuple[int, int]],
             if (lhx, lhy) != (x1, y1) and (lhx, lhy) != (x2, y2):
                 bl, lw, hw = _los_hex_score(
                     board, lhx, lhy, src_abs_height, tgt_abs_height,
-                    max_unit_height, x1, y1, x2, y2)
+                    max_unit_height, x1, y1, x2, y2, underwater)
                 if bl:
                     left_blocked = True
                 else:
@@ -408,7 +432,7 @@ def _los_divided(board: Board, triplets: list[tuple[int, int]],
             if (rhx, rhy) != (x1, y1) and (rhx, rhy) != (x2, y2):
                 bl, lw, hw = _los_hex_score(
                     board, rhx, rhy, src_abs_height, tgt_abs_height,
-                    max_unit_height, x1, y1, x2, y2)
+                    max_unit_height, x1, y1, x2, y2, underwater)
                 if bl:
                     right_blocked = True
                 else:
@@ -476,7 +500,9 @@ def _los_divided(board: Board, triplets: list[tuple[int, int]],
     return max(left_total, right_total) < 3
 
 
-def compute_los(board: Board, x1: int, y1: int, x2: int, y2: int) -> bool:
+def compute_los(board: Board, x1: int, y1: int, x2: int, y2: int,
+                src_abs: int | None = None, tgt_abs: int | None = None,
+                underwater: bool = False) -> bool:
     """Check if there is line of sight between two hexes.
 
     Matches Java MegaMek's LosEffects algorithm using geometric hex-line
@@ -487,24 +513,27 @@ def compute_los(board: Board, x1: int, y1: int, x2: int, y2: int) -> bool:
     3. Otherwise: straight line — trace and accumulate woods score
     4. Block if woods score >= 3 or elevation hard-blocks
 
-    Assumes standing mechs (height = elevation + 1).
+    Without ``src_abs`` / ``tgt_abs``: standing mechs on the hex surface
+    (height = elevation + 1), the precomputed table. The firing path passes
+    the units' own heights (``los_height``) and the underwater-combat flag
+    (``los_effects``).
     """
     if x1 == x2 and y1 == y2:
         return True
 
-    src_abs_height = board.elevation(x1, y1) + 1.0
-    tgt_abs_height = board.elevation(x2, y2) + 1.0
+    src_abs_height = board.elevation(x1, y1) + 1.0 if src_abs is None else src_abs
+    tgt_abs_height = board.elevation(x2, y2) + 1.0 if tgt_abs is None else tgt_abs
 
     nb_table = board.neighbor_table
     deg = _degree(x1, y1, x2, y2)
     if deg % 60 == 30:
         triplets = _intervening_split(x1, y1, x2, y2, nb_table)
         return _los_divided(board, triplets, src_abs_height, tgt_abs_height,
-                            x1, y1, x2, y2)
+                            x1, y1, x2, y2, underwater)
     else:
         line = _intervening(x1, y1, x2, y2, nb_table)
         score = _los_woods_score(board, line, src_abs_height, tgt_abs_height,
-                                  x1, y1, x2, y2)
+                                  x1, y1, x2, y2, underwater)
         if score is None:
             return False
         return score < 3
@@ -623,19 +652,26 @@ def _terrain_modifier_divided(board: Board, triplets: list[tuple[int, int]],
 
 
 def compute_terrain_modifier(board: Board, x1: int, y1: int,
-                              x2: int, y2: int) -> int:
+                              x2: int, y2: int,
+                              src_abs: int | None = None,
+                              tgt_abs: int | None = None,
+                              underwater: bool = False) -> int:
     """Compute terrain to-hit modifier for firing from (x1,y1) to (x2,y2).
 
     Counts intervening and target hex woods along the LOS path.
     Each light woods = +1, heavy woods = +2.
     Skips the attacker hex. Includes the target hex.
     For divided lines, takes the worse (higher) modifier of both paths.
+    Heights as in ``compute_los``; in underwater combat woods do not count
+    (``LosEffects.java:1368-1369``).
     """
     if x1 == x2 and y1 == y2:
         return 0
+    if underwater:
+        return 0
 
-    src_abs_height = board.elevation(x1, y1) + 1.0
-    tgt_abs_height = board.elevation(x2, y2) + 1.0
+    src_abs_height = board.elevation(x1, y1) + 1.0 if src_abs is None else src_abs
+    tgt_abs_height = board.elevation(x2, y2) + 1.0 if tgt_abs is None else tgt_abs
 
     nb_table = board.neighbor_table
     deg = _degree(x1, y1, x2, y2)
@@ -715,15 +751,16 @@ def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int) -> int
 
 def _has_partial_cover_straight(board: Board, line: list[tuple[int, int]],
                                  x1: int, y1: int,
-                                 x2: int, y2: int) -> bool:
+                                 x2: int, y2: int,
+                                 src_abs: int, tgt_abs: int,
+                                 underwater: bool = False) -> bool:
     """Check for partial cover along a straight LOS line.
 
     Returns True if an intervening hex adjacent to the target has elevation
-    equal to target absolute height (target_hex_elev + 1 for standing mech).
+    equal to the target's absolute height (Java ``LosEffects.java:1486-1497``:
+    ``totalEl == targetAbsHeight && attackAbsHeight <= targetAbsHeight``).
     """
-    tgt_elev = board.elevation(x2, y2)
-    atk_elev = board.elevation(x1, y1)
-    if atk_elev > tgt_elev:
+    if src_abs > tgt_abs:
         return False
 
     total_distance = len(line) - 1
@@ -734,24 +771,24 @@ def _has_partial_cover_straight(board: Board, line: list[tuple[int, int]],
             continue
         if board.hex_distance(x2, y2, hx, hy) != 1:
             continue
-        eff_elev = board.elevation(hx, hy)
+        eff_elev = _hex_los_elev(board, hx, hy, underwater)
         if board.has_building(hx, hy):
             eff_elev += board.building_elev(hx, hy)
-        if eff_elev == tgt_elev + 1:
+        if eff_elev == tgt_abs:
             return True
     return False
 
 
 def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
                                 x1: int, y1: int,
-                                x2: int, y2: int) -> bool:
+                                x2: int, y2: int,
+                                src_abs: int, tgt_abs: int,
+                                underwater: bool = False) -> bool:
     """Check for partial cover along a divided LOS line.
 
     Defender's choice: cover applies if EITHER path has a qualifying hex.
     """
-    tgt_elev = board.elevation(x2, y2)
-    atk_elev = board.elevation(x1, y1)
-    if atk_elev > tgt_elev:
+    if src_abs > tgt_abs:
         return False
 
     n = len(triplets)
@@ -759,7 +796,7 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
     if total_steps <= 0:
         return False
 
-    cover_threshold = tgt_elev + 1
+    cover_threshold = tgt_abs
 
     # Non-split hexes (shared by both paths)
     for group_idx in range(total_steps):
@@ -771,7 +808,7 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
             continue
         if not board.in_bounds(hx, hy):
             continue
-        eff_elev = board.elevation(hx, hy)
+        eff_elev = _hex_los_elev(board, hx, hy, underwater)
         if board.has_building(hx, hy):
             eff_elev += board.building_elev(hx, hy)
         if board.hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
@@ -789,7 +826,7 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
                 continue
             if not board.in_bounds(hx, hy):
                 continue
-            eff_elev = board.elevation(hx, hy)
+            eff_elev = _hex_los_elev(board, hx, hy, underwater)
             if board.has_building(hx, hy):
                 eff_elev += board.building_elev(hx, hy)
             if board.hex_distance(x2, y2, hx, hy) == 1 and eff_elev == cover_threshold:
@@ -799,24 +836,102 @@ def _has_partial_cover_divided(board: Board, triplets: list[tuple[int, int]],
 
 
 def compute_partial_cover(board: Board, x1: int, y1: int,
-                           x2: int, y2: int) -> bool:
+                           x2: int, y2: int,
+                           src_abs: int | None = None,
+                           tgt_abs: int | None = None,
+                           underwater: bool = False) -> bool:
     """Check if target at (x2,y2) has partial cover from attacker at (x1,y1).
 
     Matches Java's LosEffects partial cover: an intervening hex adjacent to
-    the target with elevation == target_hex_elev + 1, when attacker elevation
-    <= target elevation. Does not account for target prone (checked separately).
+    the target whose top equals the target's absolute height, when the
+    attacker is no higher than the target. Heights as in ``compute_los``.
+    Does not account for a prone target (``targetHeight > 0``: ``los_effects``
+    and the callers of the table check it).
     """
     if x1 == x2 and y1 == y2:
         return False
+    if src_abs is None:
+        src_abs = board.elevation(x1, y1) + 1
+    if tgt_abs is None:
+        tgt_abs = board.elevation(x2, y2) + 1
 
     nb_table = board.neighbor_table
     deg = _degree(x1, y1, x2, y2)
     if deg % 60 == 30:
         triplets = _intervening_split(x1, y1, x2, y2, nb_table)
-        return _has_partial_cover_divided(board, triplets, x1, y1, x2, y2)
+        return _has_partial_cover_divided(board, triplets, x1, y1, x2, y2,
+                                          src_abs, tgt_abs, underwater)
     else:
         line = _intervening(x1, y1, x2, y2, nb_table)
-        return _has_partial_cover_straight(board, line, x1, y1, x2, y2)
+        return _has_partial_cover_straight(board, line, x1, y1, x2, y2,
+                                           src_abs, tgt_abs, underwater)
+
+
+# -- Unit heights and water (Java LosEffects.calculateLOS) -------------------
+
+LAND, IN_WATER, UNDERWATER = 0, 1, 2
+
+
+def los_height(board: Board, x: int, y: int, prone: bool) -> int:
+    """Absolute height of a mek's top in hex (x, y), as Java's line of sight
+    draws it (``LosEffects.calculateLOS``, ``LosEffects.java:568, 640-652``:
+    hex level + elevation + height, ``Mek.height()`` 1 standing, 0 prone,
+    ``Mek.java:1373``). Elevation: the bridge deck on a bridge hex (a mek never
+    stands beneath one in the sim: ``Board.on_bridge_deck``), minus the depth
+    in water, 0 elsewhere.
+
+    Not ported: a mek on a building hex (Java: on the roof, its own height
+    there) is drawn as the precomputed table always drew it, standing on the
+    hex surface (level + 1) whether it stands or lies prone -- master's
+    behaviour, unchanged here (roofs are out of scope of the water / prone
+    port; ``tests/test_water_cover.py::TestRoofUnchanged``).
+    """
+    if board.on_bridge_deck(x, y):
+        elev = board.bridge_elev(x, y)
+    elif board.has_building(x, y):
+        return board.elevation(x, y) + 1
+    else:
+        elev = -board.water_depth(x, y)
+    return board.elevation(x, y) + elev + (0 if prone else 1)
+
+
+def water_status(board: Board, x: int, y: int, abs_height: int) -> int:
+    """``LAND``, ``IN_WATER`` (top at the surface) or ``UNDERWATER`` (top
+    below it) for a unit whose top is at ``abs_height`` in hex (x, y)
+    (``LosEffects.java:667-683``)."""
+    if board.water_depth(x, y) <= 0:
+        return LAND
+    level = board.elevation(x, y)
+    if abs_height < level:
+        return UNDERWATER
+    return IN_WATER if abs_height == level else LAND
+
+
+def los_effects(board: Board, x1: int, y1: int, src_abs: int,
+                x2: int, y2: int, tgt_abs: int,
+                target_standing: bool = True) -> tuple[bool, int, bool]:
+    """(line of sight, intervening-terrain modifier, target partial cover)
+    from a mek whose top is at ``src_abs`` in (x1, y1) to one at ``tgt_abs``
+    in (x2, y2) -- Java ``LosEffects.calculateLos``:
+
+    * a submerged unit has no line to or from one on land
+      (``LosEffects.java:787-793``);
+    * either submerged: underwater combat, the line drawn on hex floors
+      (``_los_hex_score``);
+    * cover only for a standing target (``targetHeight > 0``,
+      ``LosEffects.java:1491``).
+    """
+    s_att = water_status(board, x1, y1, src_abs)
+    s_tgt = water_status(board, x2, y2, tgt_abs)
+    if ((s_att == LAND and s_tgt == UNDERWATER)
+            or (s_att == UNDERWATER and s_tgt == LAND)):
+        return False, 0, False
+    underwater = s_att == UNDERWATER or s_tgt == UNDERWATER
+    los = compute_los(board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
+    mod = compute_terrain_modifier(board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
+    cover = target_standing and compute_partial_cover(
+        board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
+    return los, mod, cover
 
 
 class LosTable:
@@ -831,6 +946,9 @@ class LosTable:
         self._los = [False] * size
         self._mod = [0] * size
         self._cover = [False] * size
+        # los_effects for units off the hex surface (prone, in water, on a
+        # bridge deck above it), keyed by both heights (LosTable.effects)
+        self._state_cache: dict[tuple, tuple[bool, int, bool]] = {}
         self._w = w
         self._h = h
         self._compute()
@@ -863,6 +981,23 @@ class LosTable:
         idx1 = y1 * self._w + x1
         idx2 = y2 * self._w + x2
         return self._mod[idx1 * self._w * self._h + idx2]
+
+    def effects(self, x1: int, y1: int, src_abs: int, x2: int, y2: int, tgt_abs: int,
+                target_standing: bool = True) -> tuple[bool, int, bool]:
+        """``los_effects`` for units whose tops are at ``src_abs`` / ``tgt_abs``:
+        the precomputed table when both stand on the hex surface (height
+        elevation + 1), else computed once and cached."""
+        board = self.board
+        if (target_standing and src_abs == board.elevation(x1, y1) + 1
+                and tgt_abs == board.elevation(x2, y2) + 1):
+            flat = (y1 * self._w + x1) * self._w * self._h + y2 * self._w + x2
+            return self._los[flat], self._mod[flat], self._cover[flat]
+        key = (x1, y1, src_abs, x2, y2, tgt_abs, target_standing)
+        hit = self._state_cache.get(key)
+        if hit is None:
+            hit = los_effects(board, x1, y1, src_abs, x2, y2, tgt_abs, target_standing)
+            self._state_cache[key] = hit
+        return hit
 
     def has_partial_cover(self, x1: int, y1: int, x2: int, y2: int) -> bool:
         """Cached partial cover check for target at (x2,y2) from attacker at (x1,y1)."""

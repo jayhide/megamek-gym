@@ -974,6 +974,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             spec["rl"], spec["opp"], seed, spec["dist"], spec["rounds"], spec["state"],
             spec.get("facings"))
 
+    # 160-167. water_* / deck_* — hold duels in and next to water, prone in it,
+    # on the bridge deck (tests/test_val_water_cover.py). Seed 1.
+    from tests.sim_validation.fire_exchange import WATER_FIXTURES, collect_water_trace
+    for k, name in enumerate(WATER_FIXTURES):
+        tasks[name] = partial(collect_water_trace, megamek_dir, base_port + 160 + k, name)
+
     # 90-96. boundary_* — a Locust firing at a Hunchback that turns through the
     # four facings that put the attacker exactly between two hit tables
     # (tests/test_val_fire_exchange.py::TestHitTableBoundary). Pinned seed.
@@ -1466,6 +1472,9 @@ def _all_traces(request):
             needed.update(k for k in tasks if k in FIRE_EXCHANGE_FIXTURES)
         if "edge_line_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("edge_line_"))
+        if "water_traces" in item.fixturenames:
+            from tests.sim_validation.fire_exchange import WATER_FIXTURES
+            needed.update(k for k in tasks if k in WATER_FIXTURES)
         if "boundary_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("boundary_"))
         if "ultra_rough_probes" in item.fixturenames:
@@ -1915,6 +1924,13 @@ def edge_line_traces(_all_traces):
     """name -> trace for the board-edge hex pairs (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import EDGE_LINE_PAIRS
     return {name: _get_trace(_all_traces, name) for name in EDGE_LINE_PAIRS}
+
+
+@pytest.fixture(scope="session")
+def water_traces(_all_traces):
+    """name -> trace for every water / prone / bridge-deck duel (tests/sim_validation/fire_exchange.py)."""
+    from tests.sim_validation.fire_exchange import WATER_FIXTURES
+    return {name: _get_trace(_all_traces, name) for name in WATER_FIXTURES}
 
 
 @pytest.fixture(scope="session")
