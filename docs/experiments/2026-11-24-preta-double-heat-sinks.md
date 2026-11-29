@@ -471,6 +471,66 @@ Runs:
   (box, deploy `66b3f73`); lanes `cnn-preta-hb-reachreply-dhs__9501__20261128_193340`,
   `__9502__20261128_193342`, `__9503__20261128_193345` running, ~80–86 SPS at update 2 of 616
   (~10 h at that rate; the reach arm took ~6.5 h on this deploy).
+- 2026-11-29 03:50 UTC: queue drained, 9/9 ok (3 runs, 6 chained evals). Runs took 7.9–8.0 h at
+  103–105 SPS, against ~6.5 h for the reach arm.
+
+### Results (closed 2026-11-28)
+
+Every number below comes from the eval records (`runs/<run>/evals/eval_*.json`, read through
+`run_records.load_eval_records`). The reach arm's numbers were recomputed from its records as
+well, not taken from the paragraph above. All 12 records match on the same points: 1000 episodes,
+deterministic, `latest.pt` at step 2,996,224, eval seeds 1 and 2, no `--config`, `megamek_gym`
+`66b3f73` clean, deploy-zone hash `ba2eda63870c` (passive-start cut on, no Woodland hex cut). No
+record names a pathfinder form. The field arrived with the compiled-pathfinder merge `93bc1e6`,
+and `66b3f73` predates it, so both arms ran the Python body.
+
+| Run | Eval seed 1 W / D / L | Eval seed 2 W / D / L | Seed mean W / D / L | Rounds |
+|---|---|---|---|---|
+| oracle `cnn-preta-hb-reachreply-dhs__9501__20261128_193340` | 90.8 / 5.1 / 4.1 | 89.7 / 4.8 / 5.5 | 90.25 / 4.95 / 4.8 | 19.6 / 19.5 |
+| oracle `…__9502__20261128_193342` | 88.9 / 5.4 / 5.7 | 88.8 / 5.8 / 5.4 | 88.85 / 5.6 / 5.55 | 19.6 / 19.4 |
+| oracle `…__9503__20261128_193345` | 92.0 / 4.6 / 3.4 | 91.0 / 4.6 / 4.4 | 91.5 / 4.6 / 3.9 | 19.2 / 19.4 |
+| **oracle, three-seed mean** | | | **90.2 / 5.05 / 4.75** | 19.5 |
+| reach `cnn-preta-hb-reach-sb1125__9501__20261127_042739` | 77.9 / 10.0 / 12.1 | 80.9 / 9.7 / 9.4 | 79.4 / 9.85 / 10.75 | 22.0 / 21.6 |
+| reach `…__9502__20261127_111429` | 81.9 / 9.3 / 8.8 | 79.9 / 10.5 / 9.6 | 80.9 / 9.9 / 9.2 | 22.8 / 22.5 |
+| reach `…__9503__20261127_042742` | 79.1 / 10.8 / 10.1 | 80.7 / 8.2 / 11.1 | 79.9 / 9.5 / 10.6 | 22.5 / 21.0 |
+| **reach, three-seed mean** | | | **80.07 / 9.75 / 10.18** | 22.1 |
+
+**G = 90.2 − 80.07 = +10.1 wins.** The lowest oracle seed (88.85) is 7.95 above the highest
+reach seed (80.9). The lowest oracle eval (88.8) is above the highest reach eval (81.9).
+**Branch that fires: "G ≥ 5 and every oracle seed above every reach seed": the ceiling is worth
+chasing on this pairing, and the predicted-reply arm becomes an experiment, with its own same-sim
+reach arm.**
+
+Against the prediction:
+- **Wins: wrong, too low.** The prediction was 84–86 and the result is 90.2. G is twice the
+  predicted ~5.
+- **Draws: near.** Predicted ≤ 5 %, measured 5.05 %, so 9.75 → 5.05 (−4.7).
+- **Losses: wrong.** Predicted unchanged at ~10 %, measured 10.18 → 4.75 (−5.4). The mechanism
+  in the prediction, a gain made entirely from converted draws, explains less than half of G. The
+  rule calls for stating this: the larger share of the gain comes from losses that the oracle
+  policies no longer suffer. With Princess's reply in view, the Preta stops losing the
+  close-range trades that the reach arm loses (see the wave-A reading above: "they close and
+  trade"). It also finishes games faster, 19.5 rounds against 22.1. Which positions those are
+  was not measured. A replay split of the reach arm's losses by range and round would answer
+  it, but nothing here needed it.
+
+**Reading under the design rule.** `princess_reply_channels` hands the policy Princess's own
+deterministic reply. It is an opponent-specific oracle, so this result is a ceiling and not a
+recipe candidate: knowing exactly where this opponent will be at the firing phase is worth about
++10 wins on Preta vs Hunchback / Woodland at 3M steps on sim `632bfc5`. That is above the
+noise, and it shows how much opponent information a generalizable source (reach + a learned
+predictor, the predicted-reply block) could recover at most. On the old double-heat-sink sim,
+frozen policies recovered about half of the gap. This measurement does not say whether a
+retrained predicted-reply arm recovers half of the +10 again.
+
+**Not run, and why.** Under the rule, the next arm is predicted reply plus a same-sim reach arm.
+The user decided on 2026-11-28 that a batch of sim fixes (skid rule, Princess's unmoved-enemy
+estimate and `MoveToContact`, water cover / LOS, deep-water jump) lands first, followed by a full
+scoreboard retrain, before any further arms. So the predicted-reply arm is a proposed BACKLOG row
+for after that retrain. It needs its reach arm and, by the same reading, its oracle arm on the new
+sim, because both reply blocks' planes change with the Princess ports
+(`reply.predict_replies` ranks with her herding anchor; `MoveToContact` and the unmoved-enemy
+estimate will change her replies again).
 
 ## Next steps
 
