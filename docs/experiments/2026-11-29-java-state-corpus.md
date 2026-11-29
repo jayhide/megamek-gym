@@ -403,8 +403,10 @@ Pins back at their one-path values: slice M-deck 252 → 91, M-roof 158 → 153,
 tests that hold the list to Java's destinations (`test_val_downtown.py` roof probes, `test_val_skid.py` Downtown) now
 pin the Java destinations lost per probe with the cause verified on each end state
 (`tests/sim_validation/roof_paths.py`): every Java path to it begins with a hex step, the sim's path of the same MP
-and hexes moved begins with a turn in the start hex (Trebuchet 20, Jenner 8 / 68 counted with the movement mode) or
-comes back through it (Trebuchet 1), and is dropped for that step alone. None unexplained.
+and hexes moved begins with a turn in the start hex (Trebuchet 20, Jenner 8 / 65–68 counted with the movement mode) or
+comes back through it (Trebuchet 1), and is dropped for that step alone. None unexplained. The harness seats the probed
+unit on either side from run to run (the other unit at (1, 15) or (13, 1)), which moves two of the per-probe counts;
+both seatings are pinned.
 
 The bridge-run rule's order (review finding F2). Java's search keeps a path that runs onto the bridge off the
 pavement, lets it compete for its end state and drops the end state when it wins; the sim rules the path out before

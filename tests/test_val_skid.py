@@ -115,28 +115,56 @@ def check_probes(probes, megamek_dir, unit, java_only=None):
 #: filter (``tests/sim_validation/roof_paths.py``; ``tests/test_val_downtown.py``
 #: ``ROOF_PATH_IDENTITY`` counts the same residual by (hex, facing) over ground
 #: moves and jumps together, so a ground end state the Jenner can also jump to
-#: is counted here only). Exact. Trebuchet: 21 in 8 probes; Jenner: 68 in 9.
+#: is counted here only). Exact, keyed by the other unit's hex (the harness
+#: seats the probed unit on either side from run to run). Trebuchet: 21 in 8
+#: probes / 21 in 9; Jenner: 65 in 9 / 68 in 9.
 DOWNTOWN_ROOF_JAVA_ONLY = {
     "Trebuchet TBT-5S": {
-        (2, 1, 3): {"turn": 4},
-        (3, 0, 3): {"turn": 4},
-        (3, 11, 3): {"turn": 1},
-        (4, 12, 3): {"return": 1},
-        (5, 11, 3): {"turn": 1},
-        (6, 11, 3): {"turn": 7},
-        (11, 15, 3): {"turn": 1},
-        (13, 3, 3): {"turn": 2},
+        (1, 15): {
+            (2, 1, 3): {"turn": 4},
+            (3, 0, 3): {"turn": 4},
+            (3, 11, 3): {"turn": 1},
+            (4, 12, 3): {"return": 1},
+            (5, 11, 3): {"turn": 1},
+            (6, 11, 3): {"turn": 7},
+            (11, 15, 3): {"turn": 1},
+            (13, 3, 3): {"turn": 2},
+        },
+        (13, 1): {
+            (0, 15, 3): {"turn": 1},
+            (2, 1, 3): {"turn": 4},
+            (3, 0, 3): {"turn": 4},
+            (3, 11, 3): {"turn": 1},
+            (4, 12, 3): {"return": 1},
+            (5, 11, 3): {"turn": 1},
+            (6, 11, 3): {"turn": 7},
+            (11, 15, 3): {"turn": 1},
+            (13, 3, 3): {"turn": 1},
+        },
     },
     "Jenner JR7-D": {
-        (0, 1, 3): {"turn": 2},
-        (0, 11, 3): {"turn": 1},
-        (2, 1, 3): {"turn": 5},
-        (3, 0, 3): {"turn": 3},
-        (3, 11, 3): {"turn": 3},
-        (4, 8, 3): {"turn": 13},
-        (6, 11, 3): {"turn": 29},
-        (12, 4, 3): {"turn": 6},
-        (13, 3, 3): {"turn": 6},
+        (1, 15): {
+            (0, 1, 3): {"turn": 2},
+            (0, 11, 3): {"turn": 1},
+            (2, 1, 3): {"turn": 5},
+            (3, 0, 3): {"turn": 3},
+            (3, 11, 3): {"turn": 3},
+            (4, 8, 3): {"turn": 13},
+            (6, 11, 3): {"turn": 29},
+            (12, 4, 3): {"turn": 1},
+            (13, 3, 3): {"turn": 8},
+        },
+        (13, 1): {
+            (0, 1, 3): {"turn": 2},
+            (0, 11, 3): {"turn": 1},
+            (2, 1, 3): {"turn": 5},
+            (3, 0, 3): {"turn": 3},
+            (3, 11, 3): {"turn": 3},
+            (4, 8, 3): {"turn": 13},
+            (6, 11, 3): {"turn": 29},
+            (12, 4, 3): {"turn": 6},
+            (13, 3, 3): {"turn": 6},
+        },
     },
 }
 
@@ -163,8 +191,9 @@ class TestSkidSuccessProbability:
         assert n["common"] >= 0.99 * n["java_moves"], n
         if roof_pin is not None:
             from tests.conftest import load_board_for_trace
-            from tests.sim_validation.roof_paths import java_only_by_cause
+            from tests.sim_validation.roof_paths import java_only_by_cause, other_unit_hex
             board = load_board_for_trace(probes, megamek_dir)
+            roof_pin = roof_pin[other_unit_hex(probes)]
             got = java_only_by_cause(probes, board, unit, by_mode=True)
             assert got == roof_pin
             # ... and they are every Java end state check_probes found missing

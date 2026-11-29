@@ -90,6 +90,18 @@ def _cause(me, board, others, java_moves, unfiltered, end) -> str:
     return "turn" if "turn" in causes else "return"
 
 
+def other_unit_hex(probes) -> tuple[int, int]:
+    """The hex of the other unit, the same in every probe of a collection.
+    Which side the probed unit is seated on differs from run to run (the
+    Downtown fixtures: the other unit at (1, 15) or at (13, 1)), and Java's
+    lists with it, so the pins are kept per hex."""
+    owner = probes.rl_owner_id
+    hexes = {(u["x"], u["y"]) for probe in probes.probes
+             for u in probe.raw_obs.get("units", []) if u["owner"] != owner}
+    assert len(hexes) == 1, hexes
+    return next(iter(hexes))
+
+
 def java_only_by_cause(probes, board, unit: str, by_mode: bool) -> dict:
     """``{(probe x, y, facing): {cause: count}}`` over the probes with a Java
     end state the sim's list lacks. *by_mode* False: end states are (hex,

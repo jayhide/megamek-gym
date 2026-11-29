@@ -28,21 +28,37 @@ import pytest
 #: there. (The other direction, sim-only, is counted on the Java state corpus:
 #: ``tests/test_legal_list_fixes.py`` ``STRUCTURE_LEFT``.) Exact per probe;
 #: an end state the cause does not explain comes out as ``unverified: ...``
-#: and fails the comparison. Trebuchet: 21 in 8 probes; Jenner: 8 in 2.
+#: and fails the comparison. Keyed by the other unit's hex: the harness seats
+#: the probed unit on either side from run to run (``roof_paths.other_unit_hex``),
+#: and both seatings were collected. Trebuchet: 21 in 8 probes / 21 in 9;
+#: Jenner: 8 in 2 either way.
 ROOF_PATH_IDENTITY = {
     "Trebuchet TBT-5S": {
-        (2, 1, 3): {"turn": 4},
-        (3, 0, 3): {"turn": 4},
-        (3, 11, 3): {"turn": 1},
-        (4, 12, 3): {"return": 1},
-        (5, 11, 3): {"turn": 1},
-        (6, 11, 3): {"turn": 7},
-        (11, 15, 3): {"turn": 1},
-        (13, 3, 3): {"turn": 2},
+        (1, 15): {
+            (2, 1, 3): {"turn": 4},
+            (3, 0, 3): {"turn": 4},
+            (3, 11, 3): {"turn": 1},
+            (4, 12, 3): {"return": 1},
+            (5, 11, 3): {"turn": 1},
+            (6, 11, 3): {"turn": 7},
+            (11, 15, 3): {"turn": 1},
+            (13, 3, 3): {"turn": 2},
+        },
+        (13, 1): {
+            (0, 15, 3): {"turn": 1},
+            (2, 1, 3): {"turn": 4},
+            (3, 0, 3): {"turn": 4},
+            (3, 11, 3): {"turn": 1},
+            (4, 12, 3): {"return": 1},
+            (5, 11, 3): {"turn": 1},
+            (6, 11, 3): {"turn": 7},
+            (11, 15, 3): {"turn": 1},
+            (13, 3, 3): {"turn": 1},
+        },
     },
     "Jenner JR7-D": {
-        (4, 8, 3): {"turn": 4},
-        (6, 11, 3): {"turn": 4},
+        (1, 15): {(4, 8, 3): {"turn": 4}, (6, 11, 3): {"turn": 4}},
+        (13, 1): {(4, 8, 3): {"turn": 4}, (6, 11, 3): {"turn": 4}},
     },
 }
 
@@ -50,14 +66,15 @@ ROOF_PATH_IDENTITY = {
 def _assert_roof_residual(probes, board, unit, validated, failures, diagnostics):
     """Tier 2 on every probe but the pinned roof probes, and on those the
     missing destinations counted by cause."""
-    from tests.sim_validation.roof_paths import java_only_by_cause
+    from tests.sim_validation.roof_paths import java_only_by_cause, other_unit_hex
 
+    pin = ROOF_PATH_IDENTITY[unit][other_unit_hex(probes)]
     got = java_only_by_cause(probes, board, unit, by_mode=False)
     detail = (f"Tier 2: {len(failures)}/{validated} positions have missing destinations.\n"
               + "\n".join(failures[:20])
               + ("\n\nDiagnostics:\n" + "\n\n".join(diagnostics) if diagnostics else ""))
-    assert got == ROOF_PATH_IDENTITY[unit], f"{got}\n{detail}"
-    assert len(failures) == len(ROOF_PATH_IDENTITY[unit]), detail
+    assert got == pin, f"{got}\n{detail}"
+    assert len(failures) == len(pin), detail
 
 
 @pytest.mark.validation
