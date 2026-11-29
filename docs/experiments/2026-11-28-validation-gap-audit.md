@@ -222,6 +222,7 @@ goes there and not to counting tests.
 
 ## Next steps
 
-BACKLOG rows proposed 2026-11-28, one per plan item (1–10). Leads from M2 (A1, A2) are a row of their own:
+BACKLOG rows proposed 2026-11-28, one per plan item (item 9 is the existing row "Validation suite memory:
+one at a time on the workstation", named in item 10's row). Leads from M2 (A1, A2) are a row of their own:
 they are unexplained differences in the RL legal-move list, to be classified with item 2's comparator
 before anything is changed.
