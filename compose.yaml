@@ -19,6 +19,8 @@ services:
       HOME: /tmp
       PYTHONUNBUFFERED: "1"
       PYTHONDONTWRITEBYTECODE: "1"   # no __pycache__ writes into the read-only tree
+      PYTHONPATH: /tmp/pathfind
+      MEGAMEK_EXPECT_COMPILED_PATHFIND: "1"
       USER: "trainer"
       LOGNAME: "trainer"
       MEGAMEK_KEEP_CHECKPOINTS: "5"   # latest.pt + ~5 milestones per run; 0 keeps all
@@ -33,5 +35,6 @@ services:
     mem_limit: ${MEM_LIMIT:-110g}
     pids_limit: 8192
     oom_score_adj: 500
-    command: python train_queue.py --inbox runs/queue_inbox --parallel ${LANES:-2}
+    command: sh -c "python tools/build_pathfind.py --build-lib /tmp/pathfind
+             && exec python train_queue.py --inbox runs/queue_inbox --parallel ${LANES:-2}"
     restart: unless-stopped
