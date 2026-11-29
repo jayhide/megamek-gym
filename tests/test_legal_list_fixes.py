@@ -1,0 +1,348 @@
+"""The RL legal-move list against Java on the state classes fixed 2026-11-29 (no JVM).
+
+``tests/data/legal_list_states.json.gz`` (``tools/validation/legal_list_states.py``)
+holds every state of those classes in the Java state corpus (megamek
+``ce1c938d5f``; docs/experiments/2026-11-29-java-state-corpus.md).  Each class
+is compared in both directions and exactly; an exception is pinned by state
+with its cause.  The whole lists of a stratified sample are compared by
+``tests/test_java_corpus.py``.
+
+* ``TestProneJump`` — mechanism 2: a prone unit with jump jets is offered
+  GET_UP + jump (RLBotClient.java:1504-1512), and the move is executed as
+  Java's ``MovePathHandler`` does.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import random
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+from megamek_gym.sim import movement
+from megamek_gym.sim.game import Game
+from megamek_gym.sim.heat import apply_heat
+from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+from tests.sim_validation import corpus as C
+
+FIXTURE = Path(__file__).parent / "data" / "legal_list_states.json.gz"
+
+pytestmark = pytest.mark.skipif(
+    not FIXTURE.exists() or not (C.REPO.parent / "megamek").exists() and not (C.REPO / "megamek").exists(),
+    reason="fixture or the megamek board files are missing")
+
+JENNER = "Jenner JR7-D"
+
+
+@lru_cache(maxsize=1)
+def _fixture() -> dict:
+    with gzip.open(FIXTURE, "rt") as f:
+        return json.load(f)
+
+
+def _units(st: dict):
+    """(the acting unit, the enemies) of a fixture state, rebuilt as the
+    corpus comparators rebuild them (Java's walk MP imposed)."""
+    ju = next(u for u in st["units"] if u["id"] == st["active"])
+    me = C.rebuild_unit(ju)
+    enemies = [C.rebuild_unit(u) for u in st["units"]
+               if u["id"] != st["active"] and u.get("crit_state") is not None
+               and C.unit_name(u) in UNIT_TEMPLATES]
+    return me, enemies
+
+
+def _sim_moves(st: dict) -> list[dict]:
+    me, enemies = _units(st)
+    return enumerate_moves(me, C.board_for(st["board"]), enemies or None)
+
+
+def _sid(st: dict) -> str:
+    return f"{st['g']}:{st['i']}"
+
+
+class _Dice:
+    """Scripted d6 values, then a seeded stream (the dice of a fall, which
+    the record does not hold); ``scripted_left`` tells whether the scripted
+    part was consumed exactly."""
+
+    def __init__(self, dice):
+        self.dice = list(dice)
+        self.rest = random.Random(0)
+        self.extra = 0
+
+    def randint(self, a, b):
+        if self.dice:
+            return self.dice.pop(0)
+        self.extra += 1
+        return self.rest.randint(a, b)
+
+    def choice(self, items):
+        return self.rest.choice(items)
+
+    def random(self):
+        return self.rest.random()
+
+
+def _two(total: int) -> list[int]:
+    a = min(6, total - 1)
+    return [a, total - a]
+
+
+def _game(st: dict):
+    me, enemies = _units(st)
+    board = C.board_for(st["board"])
+    game = Game(rl_unit_name=C.unit_name(next(u for u in st["units"] if u["id"] == st["active"])),
+                opponent_unit_names=JENNER, board=board)
+    game.reset(seed=1)
+    moves = enumerate_moves(me, game.board, enemies or None)
+    return game, me, moves
+
+
+# ---------------------------------------------------------------------------
+# Mechanism 2: a prone unit with jump jets
+# ---------------------------------------------------------------------------
+
+#: Java-only jump moves left, by state.  One state: the six facings of the hex
+#: of an enemy lying at the bottom of depth-1 water (Java's elevation -1), a
+#: hex the sim's stacking rule keeps a jump off -- the corpus entry's mechanism
+#: 17 (jump onto the enemy's hex), cause unverified, not this rule.
+PRONE_JUMP_JAVA_ONLY = {"topup/downtown_jenner_jenner_s1_6.json.gz:6": [[7, 7, f, 3, 1, 0.916] for f in range(6)]}
+
+
+def _jump_rows(moves: list[dict]) -> list[list]:
+    return sorted([m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"],
+                   round(m["success_probability"], 12)] for m in moves if m.get("is_jump"))
+
+
+def _jump_diff(states, enumerate_fn=_sim_moves):
+    """{state: (sim-only rows, Java-only rows)} of the states whose jump
+    moves (hex, facing, MP, hexes, success probability) are not Java's."""
+    out = {}
+    for st in states:
+        sim = _jump_rows(enumerate_fn(st))
+        java = sorted([*j[:5], round(j[5], 12)] for j in st["jumps"])
+        if sim != java:
+            out[_sid(st)] = ([r for r in sim if r not in java], [r for r in java if r not in sim])
+    return out
+
+
+class TestProneJump:
+    def test_fixture(self):
+        fx = _fixture()
+        assert fx["meta"]["megamek"] == ["ce1c938d5f"]
+        states = fx["prone_jump"]
+        assert len(states) == 312
+        assert sum(bool(st["jumps"]) for st in states) == 93      # the rest: Java offers no jump
+        assert sum(len(st["jumps"]) for st in states) == 13740
+        assert {C.unit_name(next(u for u in st["units"] if u["id"] == st["active"])) for st in states} == {
+            JENNER, "UrbanMech UM-R60"}
+        assert len({st["board"] for st in states}) == 5
+        # states with a roll in Java's number, and with a get-up step of 1 MP: none
+        assert sum(any(j[5] < 1.0 for j in st["jumps"]) for st in states) == 60
+
+    def test_jump_moves_are_javas(self):
+        """Every prone state: the jump moves offered, their MP (get-up step
+        included), hexes and success probability -- nothing missing, nothing
+        extra, but for the pinned state."""
+        diff = _jump_diff(_fixture()["prone_jump"])
+        assert {sid: java_only for sid, (_sim_only, java_only) in diff.items()} == PRONE_JUMP_JAVA_ONLY
+        assert all(not sim_only for sim_only, _java_only in diff.values())
+
+    def test_no_jump_without_the_get_up_mp(self):
+        """Control, sim-only: the get-up step's MP left out of the jump (the
+        jump reaches its whole jump MP) -- states get moves Java does not offer."""
+        real = movement._enumerate_jump_moves
+
+        def no_cost(st):
+            def fn(unit, board, enemy_xy=None, stand_cost=0):
+                return real(unit, board, enemy_xy=enemy_xy, stand_cost=0)
+            movement._enumerate_jump_moves = fn
+            try:
+                return _sim_moves(st)
+            finally:
+                movement._enumerate_jump_moves = real
+        diff = _jump_diff([st for st in _fixture()["prone_jump"] if st["jumps"]], no_cost)
+        assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 93
+
+    def test_jump_missing_under_the_old_rule(self):
+        """Control, Java-only: no jump for a prone unit (the rule before
+        2026-11-29) -- every state Java offers a jump in misses moves, and no
+        state gains one."""
+        real = movement._enumerate_jump_moves
+
+        def old_rule(st):
+            def fn(unit, board, enemy_xy=None, stand_cost=0):
+                return [] if unit.prone else real(unit, board, enemy_xy=enemy_xy)
+            movement._enumerate_jump_moves = fn
+            try:
+                return _sim_moves(st)
+            finally:
+                movement._enumerate_jump_moves = real
+        diff = _jump_diff([st for st in _fixture()["prone_jump"] if st["jumps"]], old_rule)
+        assert sum(bool(java_only) for _, java_only in diff.values()) == 93
+        assert all(not sim_only for sim_only, _ in diff.values())
+
+    def test_get_up_step_must_be_legal(self):
+        """GET_UP is typed by the walk / run MP before START_JUMP makes the
+        path a jump; an illegal GET_UP makes every later step illegal
+        (MoveStep.java:2649-2652): no run MP for it, no jump; a destroyed
+        gyro, or both arms and a leg gone, likewise."""
+        board = C.board_for("Map Set 6/16x17 Woodland")
+        unit = Unit(UNIT_TEMPLATES[JENNER], 0, 0)
+        unit.x, unit.y, unit.facing, unit.prone = 8, 8, 0, True
+        assert any(m.get("is_jump") for m in enumerate_moves(unit, board))
+        unit._mp_walk_override = 0
+        assert unit.run_mp == 0 and unit.jump_mp == 5
+        assert not any(m.get("is_jump") for m in enumerate_moves(unit, board))
+        unit._mp_walk_override = None
+        unit.gyro_hits = 2
+        assert not any(m.get("is_jump") for m in enumerate_moves(unit, board))
+
+    def test_one_mp_get_up(self):
+        """GetUpStep.java:61: the step costs 1 MP for a unit with run MP 1 (a
+        mek on one leg), so the jump reaches one hex further. Such a unit
+        lands on a roll of 10 (+5 for the leg), under the 0.3 tolerance: the
+        list offers none of them."""
+        from megamek_gym.sim.unit import Location
+        board = C.board_for("Map Set 6/16x17 Woodland")
+        unit = Unit(UNIT_TEMPLATES[JENNER], 0, 0)
+        unit.x, unit.y, unit.facing, unit.prone = 8, 8, 0, True
+        unit.loc_destroyed[Location.LL] = True
+        assert (unit.run_mp, unit.jump_mp) == (1, 5)
+        jumps = movement._enumerate_jump_moves(unit, board, stand_cost=1)
+        assert max(m["hexes_moved"] for m in jumps) == 4
+        assert all(m["mp_used"] == m["hexes_moved"] + 1 for m in jumps)
+        assert all(m["success_probability"] < 0.3 for m in jumps)
+        assert not any(m.get("is_jump") for m in enumerate_moves(unit, board))
+
+    # -- execution ---------------------------------------------------------
+
+    def test_fixture_exec(self):
+        ex = _fixture()["prone_jump_exec"]
+        assert [e["kind"] for e in ex].count("jumped") == 8
+        assert [e["kind"] for e in ex].count("failed to get up, no further turn") == 4
+
+    def _run(self, st: dict, dice: list[int], dest=None):
+        game, me, moves = _game(st)
+        after = st["after"]
+        if dest is None:
+            dest = (after["x"], after["y"])
+        cands = [i for i, m in enumerate(moves) if m.get("is_jump")
+                 and (m["dest_x"], m["dest_y"]) == tuple(dest)
+                 and (after["prone"] or m["facing"] == after["facing"] or st["kind"] != "jumped")]
+        assert cands, _sid(st)
+        game.rng = _Dice(dice)
+        info = game._execute_move(me, moves, cands[0], None)
+        return game, me, moves[cands[0]], info
+
+    def test_jumps_as_java_made_them(self):
+        """The eight jumps from prone in Java's record: with Java's dice the
+        unit ends where Java's did (hex, facing unless it fell, prone, MP used
+        = hexes + get-up step, hexes moved), and every roll's target is Java's
+        (one less on the dice fails it, the target passes it)."""
+        for st in _fixture()["prone_jump_exec"]:
+            if st["kind"] != "jumped":
+                continue
+            after, psrs = st["after"], st["psrs"]
+            dice = [d for p in psrs for d in _two(p["roll"])]
+            game, me, move, info = self._run(st, dice)
+            got = {"x": me.x, "y": me.y, "prone": me.prone, "mp_used": me.mp_used,
+                   "delta_distance": me.moved_hexes}
+            assert got == {k: after[k] for k in got}, _sid(st)
+            if not after["prone"]:
+                assert me.facing == after["facing"]
+                assert not game.rng.dice and game.rng.extra == 0, _sid(st)   # Java's rolls, no other
+            assert me.movement_type == "jump" and me.standup_attempts == 1
+            # each roll's target: the dice of the rolls before it as Java's
+            for k, p in enumerate(psrs):
+                before = [d for q in psrs[:k] for d in _two(max(q["roll"], q["target_number"]))]
+                tn = p["target_number"]
+                for total, passes in ((tn - 1, False), (tn, True)):
+                    if not 2 <= total <= 12:
+                        continue
+                    _g, unit, _m, _i = self._run(st, before + _two(total))
+                    fell = unit.prone
+                    assert fell == (not passes), (_sid(st), p["trigger"], total)
+                    if k == 0 and not passes:
+                        # down on the get-up roll: where it lay, the step's MP
+                        assert (unit.x, unit.y, unit.mp_used, unit.moved_hexes) == (
+                            next(u for u in st["units"] if u["id"] == st["active"])["x"],
+                            next(u for u in st["units"] if u["id"] == st["active"])["y"], 2, 0)
+
+    def test_failed_get_up_ends_the_move(self):
+        """Java's four failed get-up rolls after which the unit got no further
+        movement turn (MovePathHandler.java:1084-1089: none when the path's
+        last step is a jump): one attempt, the unit stays down on its hex with
+        the get-up step's MP used, a walk."""
+        for st in _fixture()["prone_jump_exec"]:
+            if st["kind"] == "jumped":
+                continue
+            ju = next(u for u in st["units"] if u["id"] == st["active"])
+            _game_, _me, moves = _game(st)
+            dest = next((m["dest_x"], m["dest_y"]) for m in moves if m.get("is_jump"))
+            (p,) = st["psrs"]
+            game, me, move, info = self._run(st, _two(p["roll"]), dest=dest)
+            after = st["after"]
+            assert (me.x, me.y) == (ju["x"], ju["y"]) == (after["x"], after["y"])
+            assert me.prone and after["prone"]
+            assert (me.mp_used, me.moved_hexes) == (after["mp_used"], after["delta_distance"]) == (2, 0)
+            assert me.standup_attempts == 1 and me.movement_type == "walk"
+            assert info["fell"] and not info["stood_up"]
+            # the target is Java's: the same dice plus enough to reach it stand the unit up
+            _g, unit, _m, _i = self._run(st, _two(p["target_number"]), dest=dest)
+            assert not unit.prone and unit.movement_type == "jump"
+            # a ground move of the same state tries again (the sim plays the
+            # continued turn Java hands back): two attempts with the same dice
+            game2, me2, moves2 = _game(st)
+            ground = next(i for i, m in enumerate(moves2)
+                          if not m.get("is_jump") and m["mp_used"] == 2 and m["facing"] == me2.facing)
+            game2.rng = _Dice(_two(p["roll"]))
+            game2._execute_move(me2, moves2, ground, None)
+            assert me2.standup_attempts >= 2
+
+    def test_heat_of_a_jump_from_prone(self):
+        """Jump heat is that of the hexes jumped (Engine.getJumpHeat of
+        Entity.delta_distance, TWGameManager.java:8373), not of the MP used,
+        plus 1 for the get-up attempt (MovePathHandler.java:2064-2070); a
+        failed get-up builds the walk's heat and the attempt's."""
+        board = C.board_for("Map Set 6/16x17 Woodland")
+
+        def play(dice, hexes):
+            game = Game(rl_unit_name=JENNER, opponent_unit_names=JENNER, board=board)
+            game.reset(seed=1)
+            unit = game.rl_unit
+            unit.x, unit.y, unit.facing, unit.prone, unit.heat = 8, 8, 0, True, 0
+            moves = enumerate_moves(unit, game.board)
+            i = next(k for k, m in enumerate(moves) if m.get("is_jump") and m["hexes_moved"] == hexes)
+            game.rng = _Dice(dice)
+            game._execute_move(unit, moves, i, None)
+            before = unit.heat
+            apply_heat(unit, 0)
+            return unit, unit.heat - before, moves[i]
+
+        for hexes in (1, 2, 3):
+            unit, heat, move = play([3, 3], hexes)
+            assert not unit.prone and unit.mp_used == move["mp_used"] == hexes + 2
+            assert heat == max(3, hexes) + 1
+        unit, heat, _move = play([1, 1], 3)
+        assert unit.prone and unit.movement_type == "walk" and heat == 1 + 1
+
+    def test_standing_jump_heat_unchanged(self):
+        """A standing unit's jump: MP used = hexes jumped, the same heat as before."""
+        board = C.board_for("Map Set 6/16x17 Woodland")
+        game = Game(rl_unit_name=JENNER, opponent_unit_names=JENNER, board=board)
+        game.reset(seed=1)
+        unit = game.rl_unit
+        unit.x, unit.y, unit.facing, unit.heat = 8, 8, 0, 0
+        moves = enumerate_moves(unit, game.board)
+        for hexes in (1, 4, 5):
+            unit.x, unit.y, unit.heat = 8, 8, 0
+            i = next(k for k, m in enumerate(moves) if m.get("is_jump") and m["hexes_moved"] == hexes)
+            assert moves[i]["mp_used"] == hexes
+            game.rng = _Dice([])
+            game._execute_move(unit, moves, i, None)
+            apply_heat(unit, 0)
+            assert unit.heat == max(3, hexes) and game.rng.extra == 0

@@ -104,13 +104,19 @@ PINNED: dict[str, tuple[str, int]] = {
     # (Board.java:429-435)
     "M-deck": ("verified", 5204),
     "M-roof": ("partly verified (collapse filter as M-deck; jumps off a roof unverified)", 1567),
-    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 3589),
+    # 3589 before the prone unit's jump (2026-11-29): a prone unit inside a building is
+    # on the roof to the sim, which now lists its jumps from there (+104 on the slice)
+    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 3693),
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
     "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 3051),
-    # RLBotClient.java:1504-1512: GET_UP + START_JUMP; movement.py:599 has no jump for a prone unit
-    "M-prone-jump": ("verified", 6414),
+    # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
+    # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
+    # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
+    "M-prone-jump": ("unverified (jump onto the enemy's hex, as M-enemy-hex)", 6),
     "M-variant": ("known (path identity, sim-status 'Skidding')", 1107),
-    "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 510),
+    # 510 before the prone unit's jump: +66 in three prone states whose rebuilt unit has more
+    # jump MP than Java's (the unit comparator's mp_jump difference: F-breach / U-other)
+    "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 576),
     "M-bridge-entry": ("unverified (established on Java's verdicts and step records; Java line not located)", 93),
     "M-building": ("unverified", 482),
     "M-enemy-hex": ("unverified", 18),

@@ -593,10 +593,21 @@ def enumerate_moves(unit: Unit, board: Board,
 
     if unit.prone:
         moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy)
+        # A prone unit with jump jets: Java's RL list starts its jump search
+        # from GET_UP + START_JUMP (RLBotClient.java:1504-1512), so the jumps
+        # are offered with the get-up step's MP counted in the jump
+        # (``_enumerate_jump_moves`` *stand_cost*). GET_UP is compiled before
+        # START_JUMP makes the path a jump, so it is typed by the walk / run
+        # MP as in a ground path (MoveStep.java:2074-2077; the unit needs the
+        # run MP for it, ``_enumerate_prone_moves``), and an illegal GET_UP
+        # makes every step after it illegal (:2649-2652).
+        stand_cost = 1 if unit.run_mp == 1 else 2
+        if unit.jump_mp > 0 and unit.run_mp >= stand_cost:
+            moves.extend(_enumerate_jump_moves(
+                unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost))
     else:
         moves = _enumerate_standing_moves(unit, board, enemy_xy=enemy_xy,
                                           sprint_mp=sprint_mp)
-        # Append jump moves (can't jump when prone)
         if unit.jump_mp > 0:
             moves.extend(_enumerate_jump_moves(unit, board,
                                                enemy_xy=enemy_xy))
@@ -1703,6 +1714,7 @@ def jump_mp_with_terrain(unit: Unit, board: Board) -> int:
 
 def _enumerate_jump_moves(unit: Unit, board: Board,
                           enemy_xy: tuple[int, int] | None = None,
+                          stand_cost: int = 0,
                           ) -> list[dict]:
     """Enumerate jump moves for a unit with jump jets.
 
@@ -1726,7 +1738,10 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     ``SharedUtility.doPSRCheck()`` which includes both checks.
     """
     jump_mp = jump_mp_with_terrain(unit, board)
-    if jump_mp <= 0:
+    # hexes the jump may cover: the get-up step's MP are part of the path's
+    # (MoveStep.java:1924-1925: getMpUsed() <= getAvailableJumpMP)
+    reach = jump_mp - stand_cost
+    if reach <= 0:
         return []
 
     sx, sy = unit.x, unit.y
@@ -1770,7 +1785,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     nb = board.neighbor_table
     elev, bldg_elev = board._elev, board._bldg_elev
     layers = [{(sx, sy)}]
-    for d in range(1, jump_mp):
+    for d in range(1, reach):
         nxt = set()
         for cx, cy in layers[-1]:
             for direction in range(6):
@@ -1788,7 +1803,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     for x in range(board.width):
         for y in range(board.height):
             dist = board.hex_distance(sx, sy, x, y)
-            if dist == 0 or dist > jump_mp:
+            if dist == 0 or dist > reach:
                 continue
             # Cannot land on enemy hex — unless building elevation allows
             # stacking (Java Compute.stackingViolation uses calcElevation
@@ -1845,7 +1860,7 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                     "dest_x": x,
                     "dest_y": y,
                     "facing": facing,
-                    "mp_used": dist,
+                    "mp_used": dist + stand_cost,
                     "hexes_moved": dist,
                     "success_probability": success_probability,
                     "path": ((sx, sy), (x, y)),

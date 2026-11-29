@@ -1377,15 +1377,19 @@ def _encode_board_channels(
                     continue
                 idx = dy * board_width + dx
                 mp = m.get("mp_used", 0)
+                # the heat is that of the hexes jumped (Engine.getJumpHeat of
+                # Entity.delta_distance): a jump from prone spends the get-up
+                # step's MP on top of them
+                dist = m.get("hexes_moved", mp)
                 # jump reachable (take first hit per hex)
                 if buf[offset + jb * hw + idx] == 0.0:
                     buf[offset + jb * hw + idx] = 1.0
                     buf[offset + (jb + 1) * hw + idx] = mp / 20.0
-                    buf[offset + (jb + 2) * hw + idx] = max(3, mp) / 20.0
+                    buf[offset + (jb + 2) * hw + idx] = max(3, dist) / 20.0
                 elif mp < buf[offset + (jb + 1) * hw + idx] * 20.0:
                     # Keep lowest MP jump to this hex
                     buf[offset + (jb + 1) * hw + idx] = mp / 20.0
-                    buf[offset + (jb + 2) * hw + idx] = max(3, mp) / 20.0
+                    buf[offset + (jb + 2) * hw + idx] = max(3, dist) / 20.0
 
 
 # ===========================================================================
