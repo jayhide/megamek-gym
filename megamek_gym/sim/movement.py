@@ -477,6 +477,7 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     walk_mp: int, run_mp: int, piloting: int,
                     prone_stand_cost: int = 0, run_floor: float = 0.0,
                     search_piloting: int | None = None,
+                    drop_fn=None,
                     **kw) -> tuple[dict, dict]:
     """``_facing_bfs_deque``'s ``(best_walk, best_run)`` for the RL list's
     forward pass, with the skid checks in the run paths' success probability.
@@ -526,12 +527,26 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     *search_piloting*: the base the searches' water-entry rolls are counted
     from when it is not *piloting* (a prone start: ``_NO_WATER_ROLL``); the
     skid checks always read *piloting*.
+
+    *drop_fn* ``(path, backward_mask) -> bool``: the RL list's collapse filter
+    for a unit whose path's steps decide it (``enumerate_moves``: standing on
+    a roof or deck that will not carry a step of it, or an enemy on a
+    building hex). Java filters the one path it keeps per end state, and which
+    path that is the sim does not always know; as with the fall tolerance
+    above, an end state whose path here would be dropped keeps the best path
+    to it that either search accepted and that passes (the superset again:
+    ``test_val_downtown.py`` holds the list to every Java destination of the
+    roof probes).
     """
     if search_piloting is None:
         search_piloting = piloting
     if not board.has_any_pavement or run_mp <= walk_mp:
-        return _facing_bfs_deque(board, start_x, start_y, start_facing,
-                                 walk_mp, run_mp, search_piloting, **kw)
+        if drop_fn is None:
+            return _facing_bfs_deque(board, start_x, start_y, start_facing,
+                                     walk_mp, run_mp, search_piloting, **kw)
+        return _search_with_collapse_fallback(
+            board, start_x, start_y, start_facing, walk_mp, run_mp, search_piloting,
+            drop_fn, **kw)
     just_stood = bool(kw.get("has_just_stood"))
     first_cost = None
     fx, _fy = board.neighbor_table[start_x][start_y][start_facing]
@@ -555,6 +570,10 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # search (isMoveLegal), as the run-prohibited ones below
     bridges = {(x, y) for x in range(board.width) for y in range(board.height)
                if board._bridge_cf[x][y] > 0 and board._depth[x][y] > 0}
+
+    # end state -> the best walk / run path that passes *drop_fn*
+    kept_walk: dict = {}
+    kept_run: dict = {}
 
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}
@@ -584,6 +603,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                 existing = best.get(out_key)
                 if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
                     best[out_key] = (mp, hm, psr, path, bmask)
+                if drop_fn is not None and not drop_fn(path, bmask):
+                    kept = kept_run if mp > walk_mp else kept_walk
+                    existing = kept.get(out_key)
+                    if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
+                        kept[out_key] = (mp, hm, psr, path, bmask)
         return best_walk, best_run
 
     accepted: dict = {}
@@ -606,6 +630,39 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     for key, data in run.items():
         if data[2] < run_floor and key in safe_run:
             run[key] = safe_run[key]
+    if drop_fn is not None:
+        for chosen, kept in ((walk, kept_walk), (run, kept_run)):
+            for key, data in chosen.items():
+                if key in kept and drop_fn(data[3], data[4]):
+                    chosen[key] = kept[key]
+    return walk, run
+
+
+def _search_with_collapse_fallback(board: Board, start_x: int, start_y: int, start_facing: int,
+                                   walk_mp: int, run_mp: int, piloting: int, drop_fn,
+                                   **kw) -> tuple[dict, dict]:
+    """One ``_facing_bfs_deque`` search whose walk / run output of an end
+    state, when *drop_fn* drops it, is replaced by the best accepted path to
+    that end state that passes (``_search_outputs`` *drop_fn*; the backward
+    pass and boards without pavement)."""
+    accepted: dict = {}
+    walk, run = _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp,
+                                  piloting, accepted_out=accepted, **kw)
+    eff_walk = walk_mp
+    kept_walk: dict = {}
+    kept_run: dict = {}
+    for jkey in _java_node_order(accepted):
+        for cx, cy, cf, mp, hm, psr, path, bmask, _rb in accepted[jkey]:
+            if drop_fn(path, bmask):
+                continue
+            kept = kept_run if mp > eff_walk else kept_walk
+            existing = kept.get((cx, cy, cf))
+            if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
+                kept[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+    for chosen, kept in ((walk, kept_walk), (run, kept_run)):
+        for key, data in chosen.items():
+            if key in kept and drop_fn(data[3], data[4]):
+                chosen[key] = kept[key]
     return walk, run
 
 
@@ -702,6 +759,28 @@ def enumerate_moves(unit: Unit, board: Board,
 
     sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
 
+    # The RL list's collapse filter (below) reads a path's steps. Where they
+    # can decide it for a standing unit -- its own hex will not carry a step
+    # of it, or an enemy stands on a building / bridge hex -- the searches
+    # are told, so that an end state is not lost for the path it happens to
+    # carry (``_search_outputs`` *drop_fn*).
+    structures = any(map(any, board._bldg_cf)) or any(map(any, board._bridge_cf))
+    others: dict[tuple[int, int], float] = {}
+    drop_fn = None
+    if structures:
+        if enemy is not None:
+            for e in (enemy if isinstance(enemy, list) else [enemy]):
+                if not e.destroyed and e.deployed:
+                    others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+        if not unit.prone:
+            turn = {"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 1,
+                    "hexes_moved": 0, "path": ()}
+            if (_rl_will_building_collapse(turn, unit, board, others)
+                    or any(board._bldg_cf[x][y] or board._bridge_cf[x][y] for x, y in others)):
+                def drop_fn(path, bmask):
+                    return _rl_will_building_collapse(
+                        dict(turn, path=path, backward_mask=bmask), unit, board, others)
+
     if unit.prone:
         moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy)
         # A prone unit with jump jets: Java's RL list starts its jump search
@@ -718,7 +797,7 @@ def enumerate_moves(unit: Unit, board: Board,
                 unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost))
     else:
         moves = _enumerate_standing_moves(unit, board, enemy_xy=enemy_xy,
-                                          sprint_mp=sprint_mp)
+                                          sprint_mp=sprint_mp, drop_fn=drop_fn)
         if unit.jump_mp > 0:
             moves.extend(_enumerate_jump_moves(unit, board,
                                                enemy_xy=enemy_xy))
@@ -744,12 +823,7 @@ def enumerate_moves(unit: Unit, board: Board,
     # units in the building, bridges included: Java's willBuildingCollapse()
     # (RLBotClient.java:1705-1737; ``_rl_will_building_collapse``).
     # (Nothing to check on a board without a building or bridge: every CF is 0.)
-    if any(map(any, board._bldg_cf)) or any(map(any, board._bridge_cf)):
-        others = {}
-        if enemy is not None:
-            for e in (enemy if isinstance(enemy, list) else [enemy]):
-                if not e.destroyed and e.deployed:
-                    others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+    if structures:
         moves = [m for m in moves if not _rl_will_building_collapse(m, unit, board, others)]
 
     # Running with a damaged gyro or hip rolls piloting (Entity
@@ -1677,8 +1751,10 @@ def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
 def _enumerate_standing_moves(unit: Unit, board: Board,
                               enemy_xy: tuple[int, int] | None = None,
                               sprint_mp: int | None = None,
+                              drop_fn=None,
                               ) -> list[dict]:
-    """Enumerate moves for a standing mech using deque-based pathfinder."""
+    """Enumerate moves for a standing mech using deque-based pathfinder.
+    *drop_fn*: ``_search_outputs``."""
     walk_mp = unit.walk_mp
     run_mp = unit.run_mp
     # When sprint enabled, pass sprint_mp as run budget to pathfinder,
@@ -1696,13 +1772,22 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
         run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
+        drop_fn=drop_fn,
     )
-    bwd_w, bwd_r = _facing_bfs_deque(
-        board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
-        backward=True, blocked_hex=enemy_xy,
-        unit_tonnage=tonnage,
-    )
+    if drop_fn is None:
+        bwd_w, bwd_r = _facing_bfs_deque(
+            board, unit.x, unit.y, unit.facing,
+            walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
+            backward=True, blocked_hex=enemy_xy,
+            unit_tonnage=tonnage,
+        )
+    else:
+        bwd_w, bwd_r = _search_with_collapse_fallback(
+            board, unit.x, unit.y, unit.facing,
+            walk_mp, pathfinder_run_mp, unit.base_piloting_target(), drop_fn,
+            backward=True, blocked_hex=enemy_xy,
+            unit_tonnage=tonnage,
+        )
     if sprint_mp is not None:
         fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
         bwd_r, bwd_s = _partition_run_sprint(bwd_r, run_mp)
