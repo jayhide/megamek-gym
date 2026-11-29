@@ -47,6 +47,15 @@ Usage
     # sim only (seconds per cell): a regression check after a sim rule change
     # against Java records collected earlier in the same --out directory
     poetry run python tools/validation/outcome_parity.py run --out <dir> --backends sim
+
+    # the parking policy (go to a hex and stand there) instead of engaging
+    ... run ... --units Jenner --board "Map Set 6/16x17 BattleForce 2" --policy park:3,13
+
+    # whole-game parity gate: this tree's sim against every stored Java cell,
+    # read through docs/experiments/parity_accepted.json (parity_gate.py)
+    poetry run python tools/validation/outcome_parity.py gate --workers 4
+    # rebuild the checked-in Java reference from the stored records
+    poetry run python tools/validation/outcome_parity.py reference build
 """
 
 from __future__ import annotations
@@ -95,10 +104,36 @@ LEGS = ("RL", "LL")
 class PolicyState:
     """Per-unit, per-game policy state: a private RNG and the range it holds."""
 
-    def __init__(self, seed: int, standoff: int | None = None, epsilon: float = EPSILON):
+    def __init__(self, seed: int, standoff: int | None = None, epsilon: float = EPSILON,
+                 park: tuple[int, int] | None = None):
         self.rng = random.Random(seed)
         self.standoff = standoff if standoff is not None else self.rng.choice(STANDOFFS)
         self.epsilon = epsilon
+        # ``park:X,Y`` policy: go to hex (X, Y) and stand there (see policy_move)
+        self.park = tuple(park) if park is not None else None
+
+
+ENGAGE = "engage"
+
+
+def parse_policy(spec: str | None) -> tuple[int, int] | None:
+    """``engage`` (or None) -> None; ``park:X,Y`` -> (X, Y)."""
+    if spec is None or spec == ENGAGE:
+        return None
+    if spec.startswith("park:"):
+        try:
+            x, y = (int(v) for v in spec[len("park:"):].split(","))
+        except ValueError:
+            raise ValueError(f"bad policy {spec!r}: want park:X,Y") from None
+        return (x, y)
+    raise ValueError(f"unknown policy {spec!r}: want {ENGAGE} or park:X,Y")
+
+
+def rl_policy_state(cell: dict, seed: int) -> PolicyState:
+    """The RL side's policy state for one game of *cell* (the cell's ``policy``
+    applies to the RL side only; a ``dual`` opponent always engages)."""
+    return PolicyState(seed * 2 + 1, cell.get("standoff"), cell.get("epsilon", EPSILON),
+                       park=parse_policy(cell.get("policy")))
 
 
 def _is_jump(m: dict) -> bool:
@@ -115,6 +150,15 @@ def policy_move(me: dict, enemy: dict | None, legal_moves: list[dict], st: Polic
     tries to stand). Everything is decided from (hex, facing, mode, MP), so two
     backends that enumerate the same destinations in a different order, or
     with extra duplicate paths, take the same move.
+
+    ``st.park = (X, Y)`` (the ``park:X,Y`` policy) replaces the standoff target
+    with the reachable hex nearest (X, Y) (ties: nearer the enemy, then the hex)
+    and never takes the random branch: the unit goes there as directly as its
+    moves allow and stands, facing the enemy (the trained Jenner's style on
+    BattleForce 2 (3,13) / Woodland (6,5); the scratch wrapper
+    ``runs/outcome_parity/parking-e79768e/fortress_parity.py`` the Java parking
+    records were made with). The two draws per decision are kept, so a park
+    game and an engage game of one seed share the stream.
     """
     if not legal_moves:
         return 0
@@ -134,7 +178,12 @@ def policy_move(me: dict, enemy: dict | None, legal_moves: list[dict], st: Polic
     u = st.rng.random()
     pick = st.rng.random()
     hexes = sorted({(legal_moves[i]["dest_x"], legal_moves[i]["dest_y"]) for i in cand})
-    if u < st.epsilon:
+    park = getattr(st, "park", None)
+    if park is not None:
+        px, py = park
+        target = min(hexes, key=lambda h: (hex_distance(h[0], h[1], px, py),
+                                           hex_distance(h[0], h[1], ex, ey), h))
+    elif u < st.epsilon:
         target = hexes[min(int(pick * len(hexes)), len(hexes) - 1)]
     else:
         target = min(hexes, key=lambda h: (abs(hex_distance(h[0], h[1], ex, ey) - st.standoff),
@@ -409,7 +458,7 @@ def play_sim_game(cell: dict, seed: int) -> dict:
         rl_start=tuple(cell["rl_start"]), opp_starts=tuple(cell["opp_start"]),
         max_rounds=cell["max_rounds"], board=_sim_board(cell["board"]),
     )
-    rl_st = PolicyState(seed * 2 + 1, cell.get("standoff"), cell.get("epsilon", EPSILON))
+    rl_st = rl_policy_state(cell, seed)
     opp_st = PolicyState(seed * 2 + 2, cell.get("standoff"), cell.get("epsilon", EPSILON))
     rl, opp = game.rl_unit, game.opp_unit
     if arm == "dual":
@@ -563,7 +612,7 @@ class JavaLane:
             self._send({"type": "reset"})
         self.fresh = False
 
-        rl_st = PolicyState(seed * 2 + 1, c.get("standoff"), c.get("epsilon", EPSILON))
+        rl_st = rl_policy_state(c, seed)
         opp_st = PolicyState(seed * 2 + 2, c.get("standoff"), c.get("epsilon", EPSILON))
         log = GameLog()
         rl_owner = None
@@ -863,6 +912,9 @@ def cell_key(cell: dict) -> str:
         return u.split()[0].lower()
     board = cell["board"].split("/")[-1].replace("16x17 ", "").replace(" ", "").replace("(", "").replace(")", "").lower()
     name = f"{cell['arm']}__{short(cell['rl_unit'])}_v_{short(cell['opp_unit'])}__{board}"
+    park = parse_policy(cell.get("policy"))
+    if park is not None:
+        name += f"__park{park[0]}-{park[1]}"
     return name
 
 
@@ -941,6 +993,7 @@ def build_cells(args) -> list[dict]:
                 "rl_start": list(args.rl_start), "opp_start": list(args.opp_start),
                 "max_rounds": args.max_rounds, "epsilon": args.epsilon,
                 "standoff": args.standoff,
+                "policy": args.policy,
                 "java_fresh_jvm": bool(args.java_fresh_jvm),
                 "java_forced_withdrawal": bool(args.java_forced_withdrawal),
             })
@@ -1086,6 +1139,9 @@ def main(argv=None) -> int:
     r.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS)
     r.add_argument("--epsilon", type=float, default=EPSILON)
     r.add_argument("--standoff", type=int, default=None, help="fixed range to hold (default: 1/4/7 drawn per game)")
+    r.add_argument("--policy", default=ENGAGE,
+                   help="the RL side's scripted policy: 'engage' (hold the standoff range, the default) or "
+                        "'park:X,Y' (go to hex X,Y and stand there facing the enemy); a dual opponent engages")
     r.add_argument("--sim-games", type=int, default=2000)
     r.add_argument("--java-games", type=int, default=400)
     r.add_argument("--sim-workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
@@ -1109,7 +1165,16 @@ def main(argv=None) -> int:
     p.add_argument("--brief", action="store_true", help="one markdown table row per cell and variant")
     p.add_argument("--strict", action="store_true", help="exit 2 when any cell is flagged")
     p.set_defaults(fn=cmd_report)
+    # the whole-game parity gate (tools/validation/parity_gate.py)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import parity_gate
+    parity_gate.add_parsers(sub)
     args = ap.parse_args(argv)
+    if args.cmd == "run":
+        try:
+            parse_policy(args.policy)
+        except ValueError as e:
+            ap.error(str(e))
     if args.cmd == "run" and "java" in args.backends and not args.megamek_dir:
         ap.error("--megamek-dir is required for the java backend")
     return args.fn(args)
