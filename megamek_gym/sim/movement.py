@@ -283,6 +283,17 @@ def skid_checks(board: Board, start_x: int, start_y: int, start_facing: int,
     """
     if not path:
         return []
+    # A check is made only in a hex the path leaves (the start, every hex but
+    # the last) when it is paved: a path that leaves no paved hex has none,
+    # and most paths on a paved board do not (no output change: the loop below
+    # would find none either).
+    has_pavement = board.has_pavement
+    if not has_pavement(start_x, start_y):
+        for j in range(len(path) - 1):
+            if has_pavement(*path[j]):
+                break
+        else:
+            return []
     nb_table = board.neighbor_table
     dists = None
     out = []
@@ -318,6 +329,67 @@ def skid_probability(board: Board, start_x: int, start_y: int, start_facing: int
                                            path, backward_mask, just_stood):
         p *= _PSR_PROBS.get(piloting + mod, 0.0)
     return p
+
+
+class _SkidFactors:
+    """``skid_probability`` of the paths from one start, memoised by path.
+
+    A forward path (no backward step) is its prefix plus one hex step, and
+    its checks are the prefix's plus at most one at the last step (Java's
+    ``distance - 1`` there is the prefix's length when no step went
+    backwards, ``java_step_distances``): so the factor is the prefix's times
+    that step's odds, multiplied in the same order as ``skid_probability``
+    multiplies them (bit-identical). Each memo entry is ``(factor, facing of
+    the last hex step)``; *paved* is the set of hexes ``board.has_pavement``
+    holds for. A path with a backward step goes to ``skid_probability``."""
+
+    __slots__ = ("board", "start", "start_facing", "piloting", "just_stood",
+                 "paved", "memo", "other")
+
+    def __init__(self, board, start_x, start_y, start_facing, piloting, just_stood, paved):
+        self.board = board
+        self.start = (start_x, start_y)
+        self.start_facing = start_facing
+        self.piloting = piloting
+        self.just_stood = just_stood
+        self.paved = paved
+        self.memo: dict = {(): (1.0, start_facing)}
+        self.other: dict = {}
+
+    def __call__(self, path, bmask: int) -> float:
+        if bmask:
+            key = (path, bmask)
+            p = self.other.get(key)
+            if p is None:
+                p = self.other[key] = skid_probability(
+                    self.board, self.start[0], self.start[1], self.start_facing,
+                    path, bmask, self.piloting, self.just_stood)
+            return p
+        memo = self.memo
+        e = memo.get(path)
+        if e is not None:
+            return e[0]
+        k = len(path) - 1
+        while k > 0 and path[:k] not in memo:
+            k -= 1
+        p, pf = memo[path[:k]]
+        nb_table = self.board.neighbor_table
+        paved = self.paved
+        for n in range(k, len(path)):
+            # hex step n: from the hex left (the start or path[n - 1])
+            left = path[n - 1] if n else self.start
+            row = nb_table[left[0]][left[1]]
+            hx = path[n]
+            d = 0
+            while d < 6 and row[d] != hx:
+                d += 1
+            if d < 6:
+                if d != pf and left in paved and not (n == 0 and self.just_stood):
+                    mod = skid_modifier(n) + terrain_psr_modifier(self.board, *left)
+                    p *= _PSR_PROBS.get(self.piloting + mod, 0.0)
+                pf = d
+            memo[path[:n + 1]] = (p, pf)
+        return p
 
 
 def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
@@ -371,6 +443,16 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
 
     # end state -> the best run path that passes *run_floor*, from either search
     safe_run: dict = {}
+    # The skid factor of a run path (skid_probability), computed once per path
+    # within this call (the board does not change during it): the same path is
+    # read at every facing it is accepted at and by both searches, and a path
+    # is its parent's plus one hex. A path that neither starts in nor enters a
+    # paved hex has no check (factor 1, nothing to look up).
+    paved = {(x, y) for x in range(board.width) for y in range(board.height)
+             if board.has_pavement(x, y)}
+    start_paved = (start_x, start_y) in paved
+    skid_factor = _SkidFactors(board, start_x, start_y, start_facing, piloting,
+                               just_stood, paved)
 
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}
@@ -382,8 +464,8 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                             len(path) == 1 and cf == start_facing and bmask == 0
                             and mp == first_cost):
                         continue
-                    psr *= skid_probability(board, start_x, start_y, start_facing, path,
-                                            bmask, piloting, just_stood)
+                    if start_paved or not paved.isdisjoint(path):
+                        psr *= skid_factor(path, bmask)
                     best = best_run
                     if psr >= run_floor:
                         kept = safe_run.get((cx, cy, cf))
@@ -414,23 +496,36 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
         run[key] = data
     # an end state whose run path would be dropped keeps a run path that would
     # not, when either search accepted one (fewer hexes, or the other search's)
+    by_hex = None
     for key, data in run.items():
         if data[2] < run_floor:
             if key in safe_run:
                 run[key] = safe_run[key]
             else:
-                turned = _turned_safe_run(board, start_x, start_y, start_facing, key,
-                                          walk_mp, run_mp, piloting, just_stood,
-                                          run_floor, accepted, java_accepted)
+                if by_hex is None:
+                    by_hex = _nodes_by_hex(accepted, java_accepted)
+                turned = _turned_safe_run(key, walk_mp, run_mp, run_floor,
+                                          by_hex.get(key[:2], ()), skid_factor,
+                                          start_paved, paved)
                 if turned is not None:
                     run[key] = turned
     return walk, run
 
 
-def _turned_safe_run(board: Board, start_x: int, start_y: int, start_facing: int,
-                     key: tuple[int, int, int], walk_mp: int, run_mp: int,
-                     piloting: int, just_stood: bool, run_floor: float,
-                     *accepted_sets: dict):
+def _nodes_by_hex(*accepted_sets: dict) -> dict:
+    """``(x, y) -> [(search index, node's accepted entries), ...]``: the nodes
+    of each search's accepted paths per hex, search by search, each in Java's
+    node order (``_java_node_order``)."""
+    out: dict = {}
+    for java, accepted in enumerate(accepted_sets):
+        for jkey in _java_node_order(accepted):
+            out.setdefault(jkey[:2], []).append((java, jkey[2], accepted[jkey]))
+    return out
+
+
+def _turned_safe_run(key: tuple[int, int, int], walk_mp: int, run_mp: int,
+                     run_floor: float, hex_nodes, skid_factor, start_paved: bool,
+                     paved: set):
     """The last fallback of ``_search_outputs`` for an end state ``(x, y, f)``
     whose run path would fall under *run_floor* and to which neither search
     accepted a run path that passes: a path either search accepted to the
@@ -444,25 +539,26 @@ def _turned_safe_run(board: Board, start_x: int, start_y: int, start_facing: int
     turned path is never accepted there (``test_val_bf2.py``
     ``TestBF2FallToleranceOnTheBase``, damaged gyro). ``None`` when there is
     none. Best by Java's ``isBetterPath`` (more hexes, then the higher
-    probability), ties to the first read (search order, then node order)."""
-    x, y, f = key
+    probability), ties to the first read (search order, then node order:
+    *hex_nodes*, ``_nodes_by_hex``). *skid_factor*: ``_SkidFactors`` of the
+    start (= ``skid_probability``)."""
+    f = key[2]
     best = None
-    for java, accepted in enumerate(accepted_sets):
-        for jkey in _java_node_order(accepted):
-            if jkey[0] != x or jkey[1] != y or jkey[2] == f:
+    for java, cf, entries in hex_nodes:
+        if cf == f:
+            continue
+        d = abs(cf - f)
+        turns = min(d, 6 - d)
+        for _cx, _cy, _cf, mp, hm, psr, path, bmask, run_blocked in entries:
+            total = mp + turns
+            if total <= walk_mp or total > run_mp or (java and run_blocked):
                 continue
-            d = abs(jkey[2] - f)
-            turns = min(d, 6 - d)
-            for _cx, _cy, _cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
-                total = mp + turns
-                if total <= walk_mp or total > run_mp or (java and run_blocked):
-                    continue
-                psr *= skid_probability(board, start_x, start_y, start_facing, path,
-                                        bmask, piloting, just_stood)
-                if psr < run_floor:
-                    continue
-                if best is None or _is_better_output(hm, psr, best[1], best[2]):
-                    best = (total, hm, psr, path, bmask)
+            if start_paved or not paved.isdisjoint(path):
+                psr *= skid_factor(path, bmask)
+            if psr < run_floor:
+                continue
+            if best is None or _is_better_output(hm, psr, best[1], best[2]):
+                best = (total, hm, psr, path, bmask)
     return best
 
 

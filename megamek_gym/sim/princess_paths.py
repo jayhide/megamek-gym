@@ -47,8 +47,8 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _stand_still_moves, _will_building_collapse,
-    run_damage_probability, skid_probability,
+    _facing_bfs_deque, _SkidFactors, _stand_still_moves, _will_building_collapse,
+    run_damage_probability,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -77,6 +77,7 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
         first_cost = board.mp_cost_table[sx][sy][sf]
     bfs_pass = "backward" if backward else "forward"
     out = []
+    skid = paved = None
     for jkey in _java_node_order(accepted):
         x, y, f, mp, hm, psr, path, bmask, run_blocked = accepted[jkey][-1]
         if run_blocked and mp > walk_mp:
@@ -87,9 +88,16 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
                 continue
         if mp > walk_mp and not backward and board.has_any_pavement:
             # a run: the skid checks of turning on pavement (movement.skid_checks;
-            # PathRanker.getMovePathSuccessProbability reads SharedUtility.getPSRList)
-            psr *= skid_probability(board, sx, sy, sf, path, bmask,
-                                    unit.base_piloting_target(), stand_cost > 0)
+            # PathRanker.getMovePathSuccessProbability reads SharedUtility.getPSRList),
+            # memoised by path (movement._SkidFactors = skid_probability); a path
+            # that neither starts in nor enters a paved hex has none
+            if skid is None:
+                paved = {(px, py) for px in range(board.width) for py in range(board.height)
+                         if board.has_pavement(px, py)}
+                skid = _SkidFactors(board, sx, sy, sf, unit.base_piloting_target(),
+                                    stand_cost > 0, paved)
+            if (sx, sy) in paved or not paved.isdisjoint(path):
+                psr *= skid(path, bmask)
         out.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp + stand_cost,
                     "hexes_moved": hm, "success_probability": psr, "path": path,
                     "backward_mask": bmask, "bfs_pass": bfs_pass})
