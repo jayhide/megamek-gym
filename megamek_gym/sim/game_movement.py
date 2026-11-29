@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
+
+from megamek_gym.sim.board import Terrain
 
 from megamek_gym.sim.crew import fall_avoid_target
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 
 from megamek_gym.sim.movement import (
-    enumerate_moves, java_step_distances, landing_roll_needed, water_psr_modifier,
-    terrain_psr_modifier,
+    enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
+    water_psr_modifier, terrain_psr_modifier,
 )
 from megamek_gym.sim.princess import TieBreak, rank_moves, select_move
 from megamek_gym.sim.princess_heatmap import move_weight
@@ -67,7 +70,8 @@ class MovementPhaseMixin:
     """Movement execution, opponent movement ordering, and stacking."""
 
     def _resolve_movement_psrs(self, unit: Unit, move: dict,
-                               enemy_xy: tuple[int, int] | None) -> dict | None:
+                               enemy_xy: tuple[int, int] | None,
+                               just_stood: bool = False) -> dict | None:
         """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
 
         Returns fall info dict if a fall occurred, None if the move succeeds.
@@ -83,9 +87,23 @@ class MovementPhaseMixin:
         if not path:
             return None  # No hexes traversed, no PSR possible
 
+        # Skid checks: a run (or sprint) that turns on pavement rolls piloting
+        # at the step that leaves the hex (movement.skid_checks; the roll is
+        # made whatever its target, so it is looked up here and not read off
+        # the path's success probability). The overall move is a run above
+        # walk MP (MovePath.getLastStepMovementType; for a unit that stood up
+        # first the get-up MP are in mp_used).
+        skids = {}
+        if (self.board.has_any_pavement
+                and (move["mp_used"] > unit.walk_mp or move.get("is_sprint"))
+                and unit.run_mp > 1):
+            skids = {c[0]: c for c in skid_checks(
+                self.board, unit.x, unit.y, unit.facing, path,
+                move.get("backward_mask", 0), just_stood)}
+
         # Check if any PSR is needed (quick exit for safe paths)
         # But still walk the path if any hex has a bridge (collapse check)
-        if move.get("success_probability", 1.0) >= 1.0:
+        if not skids and move.get("success_probability", 1.0) >= 1.0:
             if not any(self.board.has_bridge(hx, hy) for hx, hy in path):
                 return None
 
@@ -112,6 +130,20 @@ class MovementPhaseMixin:
                 # Path contains a non-adjacent hop (shouldn't happen)
                 prev_x, prev_y = hx, hy
                 continue
+
+            if step_i in skids:
+                # Java checks for a skid before anything else happens in the
+                # step (MovePathHandler.java:2547-2550; the hex is not entered
+                # on a failure, :2573).
+                _i, skid_mod, prev_facing, before, step_facing = skids[step_i]
+                start_facing = unit.facing
+                # "falls will happen from the proper facing" (:2556-2558)
+                unit.facing = step_facing
+                passed, skid_target, skid_roll = self._roll_psr(unit, skid_mod)
+                if not passed:
+                    return self._skid(unit, prev_x, prev_y, prev_facing, before,
+                                      step_bwd, skid_target, skid_roll, skid_mod)
+                unit.facing = start_facing      # :2614-2618
 
             cost = mc_table[prev_x][prev_y][step_dir]
             if cost > 0:
@@ -248,6 +280,186 @@ class MovementPhaseMixin:
             prev_x, prev_y = hx, hy
 
         return None  # All PSRs passed
+
+    def _skid(self, unit: Unit, x: int, y: int, prev_facing: int, before: int,
+              backward: bool, psr_target: int, psr_roll: int, psr_modifier: int) -> dict:
+        """A failed skid check: the unit falls in the hex it was leaving and
+        skids on from there. Java ``MovePathHandler`` (MovePathHandler.java:
+        2553-2611) and ``TWGameManager.processSkid`` (TWGameManager.java:
+        4171-4879), for a biped mek under the harness options.
+
+        - The failed roll is a fall roll in place (``doSkillCheckWhileMoving``
+          with source = destination = the hex left, :2559-2560): prone, new
+          facing, fall damage, the pilot's roll (``_apply_fall``).
+        - Skid distance ``round((distance - 1) / 2)`` hexes (half up), in the
+          direction the unit faced before the turn, reversed for a backward
+          step (:2574-2587); ``delta_distance`` = the hexes moved before the
+          step (:2579), the skid uses up the run MP (:2600-2604), the movement
+          type is ``MOVE_SKID`` (:2582, 2607) and the turn is over (no second
+          movement turn, :2609).
+        - Per hex (``processSkid``): off the board, the unit is removed from
+          play (``REMOVE_PUSHED``; option ``push_off_board``, default on,
+          TWGameManager.java:4183-4211). Otherwise the remaining distance drops
+          by 1 + the hex's terrain cost (``Hex.movementCost``: woods level,
+          rough level, rubble 1; :4223). The unit comes to the floor of the
+          next hex, or to a bridge deck whose exit points back at it
+          (:4226-4253). Higher ground stops the skid in the hex before it with
+          (tons + 19) // 20 damage in 5-point groups on the table of the side
+          facing that hex (:4282-4303). A drop of more than 2 levels is a fall
+          into the hex (:4434-4446, ``doEntityFallsInto``; into an empty hex
+          with a rolled direction, ``doEntityFall`` at :9021 → :24911-24913).
+          Water ends the skid in the water hex (:4783-4788).
+        - After the last hex the mek takes ``hexes skidded x ceil(round(tons /
+          10) / 2)`` damage, 5-point groups on the front table
+          (:4855-4877).
+
+        **Not ported (the skid stops in the hex before; ``skid_stop`` in the
+        move info names the case)**: a building in the way at the unit's level
+        (Java drives the unit *into* the building: charge damage to it and to
+        the unit, a basement roll, a unit inside a building, :4350-4356,
+        :4557-4626 — the sim has units on roofs only; here the unit takes
+        Java's collision damage, ``ceil(tons / 10)`` on one location of the
+        side facing the building, and the building Java's charge damage, and
+        the unit stays outside), and a unit in the way (Java, :4459-4654: a
+        unit that has not moved yet rolls piloting to avoid it and, on a
+        success, moves later in the phase; otherwise the skidding unit makes
+        an accidental charge, to-hit rolled; on a hit charge damage and
+        displacement and the skid ends, on an avoid or a miss **the skid goes
+        on through the hex** — the sim has no charge and stops the skid before
+        the hex in every case). A bridge hex entered across its exits (Java:
+        the unit goes under the bridge) is entered on the deck, the only place
+        the sim has.
+
+        **Approximate, not Java-checked**: a drop of more than 2 levels is the
+        sim's ``_apply_fall`` from the unit's altitude to the hex's level, so
+        the fall height leaves out the water depth Java adds (its height runs
+        to the hex's floor, :8976-8979), and Java's check for a unit in the
+        hex fallen into (``getAFFATarget``, :8997) is not made; a building
+        whose roof the skid crosses or ends on is not checked for collapse
+        (``checkForCollapse``, :4740-4745). The in-place fall of the failed
+        roll has height 0; Java's starts at ``lastElevation``
+        (MovePathHandler.java:2559), which is not 0 on a bridge deck.
+        """
+        from types import SimpleNamespace
+        from megamek_gym.sim.firing import determine_hit_side
+
+        board = self.board
+        info = self._apply_fall(unit, x, y, 0, 0, psr_target=psr_target)
+        info.update(skid=True, psr_reason="running & turning on pavement",
+                    psr_modifier=psr_modifier, psr_target=psr_target, psr_roll=psr_roll,
+                    stood_up=False, mp_at_fall=unit.run_mp, mp_spent=unit.run_mp,
+                    hexes_moved=before)
+        distance = (before + 1) // 2        # Math.round(d / 2.0)
+        direction = (prev_facing + 3) % 6 if backward else prev_facing
+        info["skid_direction"] = direction
+        info["skid_distance"] = distance
+        tons = unit.template.tonnage
+        nb_table = board.neighbor_table
+
+        def surface(hx: int, hy: int) -> int:
+            """Elevation of a unit standing in the hex, above the hex level."""
+            if board.on_bridge_deck(hx, hy):
+                return board.bridge_elev(hx, hy)
+            if board._bldg_cf[hx][hy] > 0:
+                return board._bldg_roof[hx][hy]
+            return -board._depth[hx][hy]
+
+        others = {(u.x, u.y): u for u in [self.rl_unit, *self.opp_units]
+                  if u is not unit and not u.destroyed and u.deployed}
+        cx, cy = x, y
+        elevation = surface(cx, cy)
+        skidded = 0
+        stop = None
+        while not unit.destroyed and distance > 0:
+            nx, ny = nb_table[cx][cy][direction]
+            if nx < 0:
+                unit.destroyed = True
+                unit.pushed_off_board = True
+                stop = "off_board"
+                break
+            cost = board._rough_level[nx][ny]
+            terr = board._terr[nx][ny]
+            if terr == int(Terrain.LIGHT_WOODS):
+                cost += 1
+            elif terr == int(Terrain.HEAVY_WOODS):
+                cost += 2
+            elif terr == int(Terrain.RUBBLE):
+                cost += 1
+            distance -= cost + 1
+            cur_alt = elevation + board._elev[cx][cy]
+            level = board._elev[nx][ny]
+            floor = level - board._depth[nx][ny]
+            next_alt = floor
+            bldg_elev = board._bldg_roof[nx][ny] if board._bldg_cf[nx][ny] > 0 else 0
+            if bldg_elev and cur_alt >= floor:
+                next_alt = min(cur_alt, level + bldg_elev)
+            if (board._bridge_cf[nx][ny] > 0
+                    and board._bridge_exits[nx][ny] >> ((direction + 3) % 6) & 1):
+                next_alt = min(cur_alt, max(next_alt, level + board._bridge_elev[nx][ny]))
+            next_elev = next_alt - level
+            side_from = SimpleNamespace(x=nx, y=ny)
+            if cur_alt < next_alt:
+                # skidded into higher terrain: stays, weight / 20 damage
+                self._apply_fall_damage(
+                    unit, (int(tons) + 19) // 20,
+                    determine_hit_side(side_from, unit, board))
+                stop = "terrain"
+                break
+            if cur_alt > next_alt + 2:
+                # off a drop of more than a mek's 2 levels: a fall into the
+                # hex. Java ``doEntityFallsInto`` (TWGameManager.java:4439)
+                # falls into the lower hex with a rolled direction
+                # (``doEntityFall``, :9021 → :24911-24913), as the sim's fall
+                # here; it also checks for a unit below (:8997, not here) and
+                # its height runs to the hex's floor (water depth included,
+                # :8976-8979; the sim's to its level). Not Java-checked
+                # (BattleForce 2 has six such hex pairs).
+                drop = self._apply_fall(unit, nx, ny, cur_alt, max(next_alt, level))
+                info["skid_fall"] = drop
+                stop = "drop"
+                break
+            other = others.get((nx, ny))
+            if other is not None:
+                # in the way unless above or below the skidding (prone, height
+                # 0) unit (:4368-4372)
+                o_elev = surface(nx, ny)
+                o_top = o_elev + (0 if other.prone else 1)
+                if not (o_elev > next_elev or o_top < next_elev):
+                    stop = "unit"
+                    break
+            if bldg_elev and next_elev < bldg_elev:
+                # Java's damage of the collision (ChargeAttackAction
+                # .getDamageFor / getDamageTakenBy, not TacOps): to the
+                # building ceil(tons / 10 x (hexes moved - 1)), 0 hexes
+                # counting as 1; to the unit ceil(tons / 10), one location
+                charge = math.ceil(tons / 10.0 * (max(before, 1) - 1))
+                if charge > 0 and board.damage_building(nx, ny, charge):
+                    self._board_hexes = None
+                side = determine_hit_side(side_from, unit, board)
+                loc, is_tac = roll_hit_location(side, self.rng)
+                apply_damage(unit, loc, math.ceil(tons / 10.0), rear=(side == "rear"),
+                             rng=self.rng, is_tac=is_tac, eject_board=board)
+                stop = "building"
+                break
+            cx, cy, elevation = nx, ny, next_elev
+            unit.x, unit.y = nx, ny
+            skidded += 1
+            if board._bridge_cf[nx][ny] > 0 and next_elev < board._bridge_elev[nx][ny]:
+                info["skid_under_bridge"] = True
+            if board._depth[nx][ny] > 0:
+                # "water ends the skid" (:4783-4788): any hex with water, a
+                # bridge over it or not
+                stop = "water"
+                break
+        info["skid_hexes"] = skidded
+        info["skid_stop"] = stop or "distance"
+        info["recovery_dest"] = (unit.x, unit.y)
+        if not unit.pushed_off_board:
+            damage = skidded * math.ceil(int(tons / 10.0 + 0.5) / 2.0)
+            info["skid_damage"] = damage
+            if damage > 0:
+                self._apply_fall_damage(unit, damage, "front")
+        return info
 
     def _resolve_jump_landing_psr(self, unit: Unit) -> dict | None:
         """Check landing PSR after a jump (Java's checkLandingWithDamage).
@@ -467,12 +679,15 @@ class MovementPhaseMixin:
             return base_info
 
         # Check for mid-movement PSR falls (walk/run/sprint only)
-        fall_result = self._resolve_movement_psrs(unit, move, enemy_xy)
+        fall_result = self._resolve_movement_psrs(
+            unit, move, enemy_xy, just_stood=was_prone and not stays_down)
         if fall_result is not None:
             # Unit state already updated by _resolve_movement_psrs
             unit.mp_used = fall_result["mp_spent"]
             unit.moved_hexes = fall_result["hexes_moved"]
-            unit.movement_type = "walk"  # always walk after fall
+            # always walk after a fall; a skid is its own type (MOVE_SKID,
+            # MovePathHandler.java:2582, 2607)
+            unit.movement_type = "skid" if fall_result.get("skid") else "walk"
             return {
                 "entity_id": unit.entity_id,
                 "owner": unit.owner,

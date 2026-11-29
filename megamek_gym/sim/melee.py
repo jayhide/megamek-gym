@@ -202,6 +202,8 @@ def _common_modifiers(attacker: Unit, target: Unit, board: Board | None) -> int:
         tn -= 4
     tn += target_movement_modifier(target.moved_hexes,
                                    is_jump=(target.movement_type == "jump"))
+    if target.movement_type == "skid":
+        tn += 2     # "target skidded" (Compute.getTargetMovementModifier, Compute.java:2987-2989)
     if target.prone:
         tn -= 2
     # "target has partial cover": a standing mek at elevation -1 in water
@@ -285,8 +287,8 @@ def compute_punch_tn(attacker: Unit, target: Unit, arm_idx: int,
 
 def _attacker_movement_mod(attacker: Unit) -> int:
     """Attacker movement modifier for physical attacks (same as weapons)."""
-    if attacker.movement_type == "jump":
-        return 3
+    if attacker.movement_type in ("jump", "skid"):
+        return 3    # "attacker ran and skidded": +3 (Compute.java:2812-2813)
     elif attacker.movement_type == "run":
         return 2
     elif attacker.movement_type == "walk":

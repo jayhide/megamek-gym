@@ -637,7 +637,10 @@ class Unit:
 
     # Movement tracking (reset each turn)
     moved_hexes: int = 0
-    movement_type: str = "none"  # "none", "walk", "run", "sprint"
+    movement_type: str = "none"  # "none", "walk", "run", "sprint", "jump", "skid"
+    # Java IEntityRemovalConditions.REMOVE_PUSHED: skidded off the board
+    # (game_movement._skid); destroyed is set with it.
+    pushed_off_board: bool = False
     mp_used: int = 0
     # Stand-up attempts this turn: 1 heat each (Java MovePathHandler:
     # heatBuildup += 1 whenever a get-up roll is required, pass or fail).
@@ -770,6 +773,7 @@ class Unit:
         self.crew_log = []
         self.moved_hexes = 0
         self.movement_type = "none"
+        self.pushed_off_board = False
         self.mp_used = 0
         self.standup_attempts = 0
         self.fell = False

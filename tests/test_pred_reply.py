@@ -283,12 +283,14 @@ class TestEnvBlock:
         down, or since the pilot-damage merge an unconscious pilot): it cannot
         move, so the predicted-reply block predicts nothing (its hex is known,
         as in a moves-second round) while the auxiliary head still has its
-        target (seed 112 has such a round since the herding merge, 2026-11-27:
-        Princess's moves changed and seeds 50-59 have none; seed 56 before)."""
+        target (seed 146 has such a round since the skid rule, 2026-11-28: the
+        board is BattleForce 2, whose paved road now rolls, so every seeded
+        game here is a new trajectory; seed 112 after the herding merge,
+        2026-11-27, seed 56 before)."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(112, 122):
+        for s in range(146, 156):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -310,7 +312,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 112)
+        assert n_immobile >= 1          # the exception was exercised (seed 146)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -587,8 +589,8 @@ class TestOracleHex:
         base = pred_reply_channel_base("heuristic", False, True)
         assert e.observation_space.shape == env.observation_space.shape
         rng = np.random.default_rng(4)
-        n_first = n_valid = n_hit = 0
-        for s in range(41, 47):
+        n_first = n_valid = n_hit = n_fell = n_clean = n_clean_hit = 0
+        for s in range(41, 101):
             obs, _ = e.reset(seed=s)
             done = False
             while not done:
@@ -611,9 +613,35 @@ class TestOracleHex:
                 done = te or tr
                 n_valid += info["pred_reply_valid"]
                 n_hit += info["pred_reply_hit"]
+                if info["pred_reply_valid"]:
+                    log = e._game.round_log[-1]
+                    moved = [log["rl_movement"], *log["opp_movements"]]
+                    if any(m and m.get("fell") for m in moved):
+                        n_fell += 1
+                    else:
+                        n_clean += 1
+                        n_clean_hit += info["pred_reply_hit"]
         e.close()
-        assert n_first >= 10 and n_valid >= 10
-        assert n_hit / n_valid > 0.9  # misses only when a unit fell / was redirected
+        # decisions checked (the RL unit moves first, a reply predicted), on
+        # seeds 41-100
+        assert n_first == 285, n_first
+        # Rounds in which a unit fell on its way are left out of the bound: the
+        # reply is computed for the hex the RL unit was to reach and for
+        # Princess's chosen move, and a fall stops a unit short of its move
+        # (the RL unit is not where the reply assumed, or Princess not where
+        # she meant to be), so such a round is a miss by construction, not a
+        # predictor error. Before 2026-11-28 falls were rare on this board
+        # (BattleForce 2); since the skid rule a run that turns on its paved
+        # road rolls, and a fall round is ~8 % of valid rounds. The bound on
+        # all valid rounds would read 254 / 283 = 0.898 here. Pinned: seeds
+        # 41-100 (60 games, wide enough that the bound is not a miss or two
+        # from failing; seeds 41-46 alone hold 21 rounds without a fall, 19
+        # hits; 245 of 260 here: eleven more misses would fail it).
+        assert (n_valid, n_fell) == (283, 23) and n_clean + n_fell == n_valid
+        # The misses left: the reply computed for a hex's representative move,
+        # not the move the env played to it (9 of 285 valid rounds on master
+        # 6807ddc, seeds 41-100; 15 of 260 rounds without a fall here)
+        assert n_clean_hit / n_clean > 0.9
 
 
 class TestCorrectProb:

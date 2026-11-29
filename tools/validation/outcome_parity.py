@@ -197,6 +197,7 @@ def norm_sim(unit) -> dict:
     d["ammo"] = int(sum(unit.ammo_remaining))
     d["crippled"] = bool(unit.is_crippled())
     d["cockpit_hit"] = unit.cockpit_hits > 0
+    d["pushed"] = bool(getattr(unit, "pushed_off_board", False))
     d["ammo_ejected"] = bool(unit.destroyed and getattr(unit, "op_ammo_exploded", False)
                              and unit.template.auto_eject)
     return d
@@ -236,6 +237,11 @@ def end_cause(n: dict, backend: str) -> str:
     / ``both_legs``.)"""
     if n["retreated"] or n["removal"] == 0x0100:
         return "retreat"
+    # Skidded off the board (Java REMOVE_PUSHED 0x0110, TWGameManager.java:
+    # 4183-4190; the sim's ``Unit.pushed_off_board``). Java records made before
+    # 2026-11-28 read it as ``destroyed_other``.
+    if n["removal"] == 0x0110 or n.get("pushed"):
+        return "pushed"
     # Java: an ammo explosion removes the unit as EJECTED (0x210) when the
     # center torso survives it and as DEVASTATED (0x400) when it does not.
     if n["removal"] in (0x0210, 0x0400) or n.get("ammo_ejected"):
@@ -442,6 +448,14 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                 if not moved_first:
                     log.stale_obs[1] += 1
                     log.stale_obs[0] += int((snap[1]["x"], snap[1]["y"]) != seen)
+    # failed skid checks by side and by how the skid ended (game_movement._skid
+    # ``skid_stop``; "unit" and "building" are where the port stops), over the
+    # whole round log (an opponent's opening move that ends the game included)
+    for entry in game.round_log:
+        for side, mv in (("rl", entry.get("rl_movement")),
+                         *(("opp", m) for m in entry.get("opp_movements") or [])):
+            if mv and mv.get("skid"):
+                rolls[f"skid_{side}_{mv.get('skid_stop')}"] += 1
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,

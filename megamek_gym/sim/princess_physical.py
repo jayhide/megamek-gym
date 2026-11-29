@@ -45,10 +45,10 @@ _KICK_GATE = 0.5          # PhysicalInfo: P(hit) <= 0.5 scores nothing
 _FLANK_DISCOUNT = 0.25    # evaluateUnmovedEnemy's damageDiscount
 
 # Compute.getAttackerMovementModifier (no special pilot abilities)
-_ATTACKER_MOVE_MOD = {"none": 0, "walk": 1, "run": 2, "jump": 3}
+_ATTACKER_MOVE_MOD = {"none": 0, "walk": 1, "run": 2, "jump": 3, "skid": 3}
 _JAVA_MOVE_TYPES = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run",
                     "MOVE_JUMP": "jump", "MOVE_SPRINT": "sprint",
-                    "MOVE_CAREFUL_STAND": "walk"}
+                    "MOVE_CAREFUL_STAND": "walk", "MOVE_SKID": "skid"}
 
 
 # ---------------------------------------------------------------------------

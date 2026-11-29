@@ -219,6 +219,298 @@ def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
     return 0
 
 
+#: RLBotClient.FALL_TOLERANCE (RLBotClient.java:111): the RL list drops a path
+#: whose success probability is under it (``enumerate_moves``).
+_RL_FALL_TOLERANCE = 0.3
+
+
+def skid_modifier(hexes_before: int) -> int:
+    """Java ``Entity.getMovementBeforeSkidPSRModifier`` (Entity.java:8937-8960):
+    the piloting modifier of a skid check by the hexes moved before the step
+    (no Maneuvering Ace in the sim)."""
+    if hexes_before > 24:
+        return 6
+    if hexes_before > 17:
+        return 5
+    if hexes_before > 10:
+        return 4
+    if hexes_before > 7:
+        return 2
+    if hexes_before > 4:
+        return 1
+    if hexes_before > 2:
+        return 0
+    return -1
+
+
+def skid_checks(board: Board, start_x: int, start_y: int, start_facing: int,
+                path, backward_mask: int = 0, just_stood: bool = False
+                ) -> list[tuple[int, int, int, int, int]]:
+    """The skid checks of a *running* (or sprinting) ground path, in step
+    order: ``(hex step index, piloting modifier, facing before the turn,
+    hexes moved before the step, facing of the step)``.
+
+    Java ``Entity.checkSkid`` (Entity.java:8468-8530), as called per step by
+    ``SharedUtility.getPSRList`` (SharedUtility.java:312-315: the path's
+    success probability) and ``MovePathHandler`` (MovePathHandler.java:
+    2548-2550: the roll), both with ``distance - 1``:
+
+    - "running & turning on pavement" (Entity.java:8521-8524): the overall
+      move is a run or sprint (the caller's condition), the step enters a new
+      hex with a facing other than the one the unit had when it entered the
+      hex it leaves (``isMoveAndTurn``: ``prevFacing != curFacing`` and a
+      changed position, :8509; ``prevFacing`` is only updated on a hex change,
+      MovePathHandler.java:3725-3727, and starts as the unit's facing, :354),
+      and the previous step was a pavement step. The previous step of such a
+      step is a turn, whose pavement flag is ``Hex.hasPavement`` of the hex it
+      turns in (``TurnStep.preCompilation``, TurnStep.java:67-70 →
+      ``Compute.canMoveOnPavement`` with source = destination,
+      Compute.java:6212-6215): pavement, a bridge, or a paved road, whatever
+      the hex entered.
+    - no check on the first hex step of a unit that has just stood up
+      (``prevStep.isHasJustStood()``, :8480-8482: the get-up step and the turns
+      after it).
+    - modifier: ``getMovementBeforeSkidPSRModifier(distance - 1)``, the hexes
+      moved before the step in the current gear (``MoveStep.getDistance``;
+      ``java_step_distances``), plus the terrain modifier of the hex left when
+      the unit is not travelling along the road (:8486-8490;
+      ``terrain_psr_modifier``, 0 for every supported terrain, so the road's
+      exits are not read). ``adjustDifficultTerrainPSRModifier`` (:8528) reads
+      quirks only (off in the harness).
+
+    Jumps make no check (:8475-8477); the ice branches have no supported
+    terrain.
+    """
+    if not path:
+        return []
+    # A check is made only in a hex the path leaves (the start, every hex but
+    # the last) when it is paved: a path that leaves no paved hex has none,
+    # and most paths on a paved board do not (no output change: the loop below
+    # would find none either).
+    has_pavement = board.has_pavement
+    if not has_pavement(start_x, start_y):
+        for j in range(len(path) - 1):
+            if has_pavement(*path[j]):
+                break
+        else:
+            return []
+    nb_table = board.neighbor_table
+    dists = None
+    out = []
+    px, py, pf = start_x, start_y, start_facing
+    for i, (hx, hy) in enumerate(path):
+        row = nb_table[px][py]
+        d = 0
+        while d < 6 and row[d] != (hx, hy):
+            d += 1
+        if d == 6:          # not adjacent (never from the pathfinders)
+            px, py = hx, hy
+            continue
+        f = (d + 3) % 6 if backward_mask >> i & 1 else d
+        if f != pf and board.has_pavement(px, py) and not (i == 0 and just_stood):
+            if dists is None:
+                dists = java_step_distances(len(path), backward_mask)
+            before = dists[i] - 1
+            out.append((i, skid_modifier(before) + terrain_psr_modifier(board, px, py),
+                        pf, before, f))
+        px, py, pf = hx, hy, f
+    return out
+
+
+def skid_probability(board: Board, start_x: int, start_y: int, start_facing: int,
+                     path, backward_mask: int, piloting: int,
+                     just_stood: bool = False) -> float:
+    """Probability that a running path passes all its skid checks: the factor
+    they add to Java's path success probability (``Compute.oddsAbove`` per
+    roll, as the other rolls: ``_PSR_PROBS``). *piloting*: the unit's base
+    piloting roll (``Unit.base_piloting_target``)."""
+    p = 1.0
+    for _i, mod, _pf, _before, _f in skid_checks(board, start_x, start_y, start_facing,
+                                           path, backward_mask, just_stood):
+        p *= _PSR_PROBS.get(piloting + mod, 0.0)
+    return p
+
+
+class _SkidFactors:
+    """``skid_probability`` of the paths from one start, memoised by path.
+
+    A forward path (no backward step) is its prefix plus one hex step, and
+    its checks are the prefix's plus at most one at the last step (Java's
+    ``distance - 1`` there is the prefix's length when no step went
+    backwards, ``java_step_distances``): so the factor is the prefix's times
+    that step's odds, multiplied in the same order as ``skid_probability``
+    multiplies them (bit-identical). Each memo entry is ``(factor, facing of
+    the last hex step)``; *paved* is the set of hexes ``board.has_pavement``
+    holds for. A path with a backward step goes to ``skid_probability``."""
+
+    __slots__ = ("board", "start", "start_facing", "piloting", "just_stood",
+                 "paved", "memo", "other")
+
+    def __init__(self, board, start_x, start_y, start_facing, piloting, just_stood, paved):
+        self.board = board
+        self.start = (start_x, start_y)
+        self.start_facing = start_facing
+        self.piloting = piloting
+        self.just_stood = just_stood
+        self.paved = paved
+        self.memo: dict = {(): (1.0, start_facing)}
+        self.other: dict = {}
+
+    def __call__(self, path, bmask: int) -> float:
+        if bmask:
+            key = (path, bmask)
+            p = self.other.get(key)
+            if p is None:
+                p = self.other[key] = skid_probability(
+                    self.board, self.start[0], self.start[1], self.start_facing,
+                    path, bmask, self.piloting, self.just_stood)
+            return p
+        memo = self.memo
+        e = memo.get(path)
+        if e is not None:
+            return e[0]
+        k = len(path) - 1
+        while k > 0 and path[:k] not in memo:
+            k -= 1
+        p, pf = memo[path[:k]]
+        nb_table = self.board.neighbor_table
+        paved = self.paved
+        for n in range(k, len(path)):
+            # hex step n: from the hex left (the start or path[n - 1])
+            left = path[n - 1] if n else self.start
+            row = nb_table[left[0]][left[1]]
+            hx = path[n]
+            d = 0
+            while d < 6 and row[d] != hx:
+                d += 1
+            if d < 6:
+                if d != pf and left in paved and not (n == 0 and self.just_stood):
+                    mod = skid_modifier(n) + terrain_psr_modifier(self.board, *left)
+                    p *= _PSR_PROBS.get(self.piloting + mod, 0.0)
+                pf = d
+            memo[path[:n + 1]] = (p, pf)
+        return p
+
+
+def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
+                    walk_mp: int, run_mp: int, piloting: int,
+                    prone_stand_cost: int = 0, run_floor: float = 0.0,
+                    **kw) -> tuple[dict, dict]:
+    """``_facing_bfs_deque``'s ``(best_walk, best_run)`` for the RL list's
+    forward pass, with the skid checks in the run paths' success probability.
+
+    A path above walk MP is a run (``MovePath.getLastStepMovementType``, the
+    ``overallMoveType`` of ``SharedUtility.getPSRList``), and only a run rolls
+    for turning on pavement, so the search (which carries one probability per
+    path, whatever its final MP) is left alone and the outputs are chosen
+    here from its accepted paths with the skid factor in: Java's
+    ``RLBotClient.addWalkAndRunPaths`` / ``isBetterPath`` compare
+    ``getMovePathSuccessProbability`` of the whole path (more hexes, then the
+    higher probability, ties to the first read), in the search's read-back
+    order. A board without pavement has no check and takes the search's own
+    outputs; the backward pass has no run path (walk MP cap) and never comes
+    here.
+
+    Which path a move carries now decides its skid checks, and of two paths
+    with the same MP and hexes the one that leaves the queue first is the one
+    a node keeps. So on a paved board the paths come from the search in Java's
+    own queue order (``java_search``, as Princess's candidate paths), with
+    Java's legality rule on its accepted paths (``MovePath.isMoveLegal``: a
+    run-prohibited path beyond walk MP is illegal but for the first-step
+    amnesty, as ``princess_paths._longest_paths``). That search is not Java's
+    list at every water hex (docs/sim-status.md "Princess's candidate
+    paths"), and the RL list must not lose a Java move, so an end state it
+    does not reach keeps the path of the default search (the superset the RL
+    list was built on). Likewise where the Java-order path of an end state
+    would fall under the caller's fall tolerance (*run_floor*: 0.3 over the
+    probability of the running-with-damage roll) and the default search's
+    path to it would not, the default's is kept, and failing that the best
+    run path to the end state that either search accepted and that passes:
+    with a damaged gyro one skid check decides, and a move Java offers must
+    not be dropped for the path it happens to carry here (``test_val_bf2.py``
+    ``TestBF2FallToleranceOnTheBase``). No other path is made up for an end
+    state neither search accepts a passing run path to: Java's list
+    (``RLBotClient.enumerateLegalMoves``) drops a path under the tolerance and
+    has no fallback, so with a damaged gyro 8 Java end states (5 of the 84
+    probes there) are missing from the sim's list, where Java's path has no
+    skid check and the sim's node holds another path with the same MP and
+    hexes, read first in its queue order (a turned-path fallback, a path to
+    the hex at another facing plus turns in place, was tried and removed on
+    review: not Java's, and it added run variants Java does not offer).
+    Measured against Java's own paths (``path_steps`` of its legal moves,
+    tests/test_val_skid.py): the rule is exact on every Java path; the path
+    the sim carries is Java's for most variants, not all.
+    """
+    if not board.has_any_pavement or run_mp <= walk_mp:
+        return _facing_bfs_deque(board, start_x, start_y, start_facing,
+                                 walk_mp, run_mp, piloting, **kw)
+    just_stood = bool(kw.get("has_just_stood"))
+    first_cost = None
+    fx, _fy = board.neighbor_table[start_x][start_y][start_facing]
+    if fx >= 0 and not just_stood:
+        first_cost = board.mp_cost_table[start_x][start_y][start_facing]
+
+    # end state -> the best run path that passes *run_floor*, from either search
+    safe_run: dict = {}
+    # The skid factor of a run path (skid_probability), computed once per path
+    # within this call (the board does not change during it): the same path is
+    # read at every facing it is accepted at and by both searches, and a path
+    # is its parent's plus one hex. A path that neither starts in nor enters a
+    # paved hex has no check (factor 1, nothing to look up).
+    paved = {(x, y) for x in range(board.width) for y in range(board.height)
+             if board.has_pavement(x, y)}
+    start_paved = (start_x, start_y) in paved
+    skid_factor = _SkidFactors(board, start_x, start_y, start_facing, piloting,
+                               just_stood, paved)
+
+    def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
+        best_walk: dict = {}
+        best_run: dict = {}
+        for jkey in _java_node_order(accepted):
+            for cx, cy, cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
+                if mp > walk_mp:
+                    if java and run_blocked and not (
+                            len(path) == 1 and cf == start_facing and bmask == 0
+                            and mp == first_cost):
+                        continue
+                    if start_paved or not paved.isdisjoint(path):
+                        psr *= skid_factor(path, bmask)
+                    best = best_run
+                    if psr >= run_floor:
+                        kept = safe_run.get((cx, cy, cf))
+                        if kept is None or _is_better_output(hm, psr, kept[1], kept[2]):
+                            safe_run[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+                else:
+                    best = best_walk
+                out_key = (cx, cy, cf)
+                existing = best.get(out_key)
+                if existing is None or _is_better_output(hm, psr, existing[1], existing[2]):
+                    best[out_key] = (mp, hm, psr, path, bmask)
+        return best_walk, best_run
+
+    accepted: dict = {}
+    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
+                      accepted_out=accepted, **kw)
+    walk, run = outputs(accepted, False)
+    accepted = {}
+    _facing_bfs_deque(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
+                      java_search=True, accepted_out=accepted,
+                      prone_stand_cost=prone_stand_cost if just_stood else 0, **kw)
+    java_walk, java_run = outputs(accepted, True)
+    walk.update(java_walk)
+    for key, data in java_run.items():
+        kept = run.get(key)
+        if kept is not None and data[2] < run_floor <= kept[2]:
+            continue
+        run[key] = data
+    # an end state whose run path would be dropped keeps a run path that would
+    # not, when either search accepted one (fewer hexes, or the other search's)
+    for key, data in run.items():
+        if data[2] < run_floor and key in safe_run:
+            run[key] = safe_run[key]
+    return walk, run
+
+
 def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
     """Post-filter matching Java's MoveStep.compileIllegal() edge cases.
 
@@ -353,7 +645,7 @@ def enumerate_moves(unit: Unit, board: Board,
     # matching Java's getMovePathSuccessProbability() < FALL_TOLERANCE (0.3).
     # Java skips the GET_UP PSR in this calculation; Python matches naturally
     # since stand-up PSR is never computed in the pathfinders.
-    moves = [m for m in moves if m.get("success_probability", 1.0) >= 0.3]
+    moves = [m for m in moves if m.get("success_probability", 1.0) >= _RL_FALL_TOLERANCE]
 
     for i, m in enumerate(moves):
         m["index"] = i
@@ -1200,11 +1492,13 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
         return _stand_still_moves(unit)
 
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
-    fwd_w, fwd_r = _facing_bfs_deque(
+    run_p = run_damage_probability(unit, board)
+    fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
+        run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
@@ -1578,12 +1872,13 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     # free-turn chain explore other facings organically, with proper turn
     # constraints (no opposite turn, max 3 consecutive).
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
-    fwd_w, fwd_r = _facing_bfs_deque(
+    fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         remaining_walk, eff_run_mp, unit.base_piloting_target(),
         free_turns=False, backward=False,
         blocked_hex=enemy_xy, has_just_stood=True,
-        unit_tonnage=tonnage,
+        unit_tonnage=tonnage, prone_stand_cost=stand_cost,
+        run_floor=_RL_FALL_TOLERANCE,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
