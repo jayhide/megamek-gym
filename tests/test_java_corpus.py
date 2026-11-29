@@ -108,12 +108,9 @@ PINNED: dict[str, tuple[str, int]] = {
     # exits, which Java's search does not return within walk MP (unverified), and the path
     # a move carries (Java filters the one path it keeps per end state: a turn first in the
     # start hex drops the end state on one side and not the other, both ways).
-    # 91 / 153 with the filter on the one path the sim carries per end state; that lost Java
-    # destinations (test_val_downtown.py, roof probes), so an end state keeps another accepted
-    # path that passes (the RL list's superset, _search_outputs drop_fn): 252 / 158, fewer
-    # Java-only, more sim-only (tests/test_legal_list_fixes.py STRUCTURE_LEFT / _ONE_PATH)
-    "M-deck": ("partly verified (mass ported; steps off the deck unverified; superset declared)", 252),
-    "M-roof": ("known (superset under the ported collapse filter; paths through an enemy's building hex)", 158),
+    "M-deck": ("partly verified (mass ported; steps off the deck unverified; path identity known)", 91),
+    # Left on a roof: the path a move carries, as on the deck
+    "M-roof": ("known (path identity under the ported collapse filter)", 153),
     # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
     # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
     "M-roof-jump": ("unverified", 84),
@@ -123,7 +120,7 @@ PINNED: dict[str, tuple[str, int]] = {
     "M-inside": ("known (declared boundary: no unit elevation in the sim)", 2405),
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
     # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
-    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1388),  # 1244 one-path
+    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1244),
     # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
     # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
     # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
@@ -157,7 +154,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
     # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
     "M-prob": ("known (path identity, sim-status 'Skidding')", 2491),      # 2493 before the bridge rule
-    "M-path": ("known (path identity)", 10224),   # 10295 before the collapse filter's mass term
+    "M-path": ("known (path identity)", 10205),   # 10295 before the collapse filter's mass term
     # --- fire -----------------------------------------------------------------
     "F-breach": ("unverified attribution (Java's rule: TWGameManager.java:23302-23440; no breach flag in the record)", 160),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),

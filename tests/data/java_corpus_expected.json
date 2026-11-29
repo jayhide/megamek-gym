@@ -11953,13 +11953,13 @@
 "move:probe/Jenner_2.json.gz:97": {
 "n": [
 415,
-436,
+429,
 415,
 415,
 415
 ],
 "residual": {
-"move | sim-only | mode | state on-deck": 21
+"move | sim-only | mode | state on-deck": 14
 }
 },
 "move:probe/Jenner_Downtown.json.gz:134": {
@@ -12376,16 +12376,15 @@
 "move:skid/dt_locust_3.json.gz:5": {
 "n": [
 205,
-222,
-202,
+203,
+196,
 150,
-160
+147
 ],
 "residual": {
-"move | java-only | mask | state on-roof": 2,
-"move | java-only | variant | state on-roof": 1,
-"move | sim-only | mask | state on-roof": 12,
-"move | sim-only | variant | state on-roof": 8,
+"move | java-only | mask | state on-roof": 9,
+"move | sim-only | mask | state on-roof": 6,
+"move | sim-only | variant | state on-roof": 1,
 "move | value | path | another path, same success probability": 4,
 "move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 10,
 "move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
@@ -14225,25 +14224,25 @@
 "move:topup/bf2_locust_locust_s1_3.json.gz:18": {
 "n": [
 1,
-43,
+19,
 1,
 1,
-43
+19
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 42
+"move | sim-only | mask | state on-deck": 18
 }
 },
 "move:topup/bf2_locust_locust_s1_3.json.gz:27": {
 "n": [
 1,
-43,
+19,
 1,
 1,
-43
+19
 ],
 "residual": {
-"move | sim-only | mask | state on-deck": 42
+"move | sim-only | mask | state on-deck": 18
 }
 },
 "move:topup/bf2_locust_locust_s1_3.json.gz:6": {
@@ -15244,16 +15243,16 @@
 "move:topup/bf2_urbie_locust_s7_0.json.gz:16": {
 "n": [
 241,
-297,
 239,
+235,
 205,
-232
+202
 ],
 "residual": {
-"move | java-only | mask | state on-deck": 1,
+"move | java-only | mask | state on-deck": 5,
 "move | java-only | variant | state on-deck": 1,
-"move | sim-only | mask | state on-deck": 30,
-"move | sim-only | variant | state on-deck": 28,
+"move | sim-only | mask | state on-deck": 2,
+"move | sim-only | variant | state on-deck": 2,
 "move | value | path | another path, same success probability": 38,
 "move | value | prob | another path, success probability sim higher (standing start, state on-deck)": 2,
 "move | value | prob | another path, success probability sim lower (standing start, state on-deck)": 2
@@ -15398,16 +15397,17 @@
 "move:topup/bf2_urbie_locust_s7_5.json.gz:2": {
 "n": [
 311,
-378,
-310,
+316,
+307,
 276,
-313
+279
 ],
 "residual": {
+"move | java-only | mask | state on-deck": 3,
 "move | java-only | variant | state on-deck": 1,
-"move | sim-only | mask | state on-deck": 39,
-"move | sim-only | variant | state on-deck": 29,
-"move | value | path | another path, same success probability": 46,
+"move | sim-only | mask | state on-deck": 6,
+"move | sim-only | variant | state on-deck": 3,
+"move | value | path | another path, same success probability": 45,
 "move | value | prob | another path, success probability sim higher (standing start, state on-deck)": 6,
 "move | value | prob | another path, success probability sim lower (standing start, state on-deck)": 2
 }
@@ -18495,36 +18495,34 @@
 "move:topup/downtown_locust_locust_s1_5.json.gz:14": {
 "n": [
 186,
-188,
-159,
+140,
+134,
 141,
-132
+114
 ],
 "residual": {
-"move | java-only | mask | state on-roof": 16,
-"move | java-only | variant | state on-roof": 11,
-"move | sim-only | mask | state on-roof": 8,
-"move | sim-only | variant | state on-roof": 21,
-"move | value | path | another path, same success probability": 39,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 1,
+"move | java-only | mask | state on-roof": 34,
+"move | java-only | variant | state on-roof": 18,
+"move | sim-only | mask | state on-roof": 4,
+"move | sim-only | variant | state on-roof": 2,
+"move | value | path | another path, same success probability": 30,
 "move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
 }
 },
 "move:topup/downtown_locust_locust_s1_5.json.gz:18": {
 "n": [
 186,
-188,
-159,
+140,
+134,
 141,
-132
+114
 ],
 "residual": {
-"move | java-only | mask | state on-roof": 16,
-"move | java-only | variant | state on-roof": 11,
-"move | sim-only | mask | state on-roof": 8,
-"move | sim-only | variant | state on-roof": 21,
-"move | value | path | another path, same success probability": 39,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 1,
+"move | java-only | mask | state on-roof": 34,
+"move | java-only | variant | state on-roof": 18,
+"move | sim-only | mask | state on-roof": 4,
+"move | sim-only | variant | state on-roof": 2,
+"move | value | path | another path, same success probability": 30,
 "move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
 }
 },
@@ -23132,31 +23130,31 @@
 "move:water/bridge_deck.json.gz:0": {
 "n": [
 309,
-382,
+310,
 1,
 242,
-319
+276
 ],
 "residual": {
-"move | java-only | mask | state under-bridge": 42,
-"move | java-only | variant | state under-bridge": 266,
-"move | sim-only | mask | state under-bridge": 115,
-"move | sim-only | variant | state under-bridge": 266
+"move | java-only | mask | state under-bridge": 92,
+"move | java-only | variant | state under-bridge": 216,
+"move | sim-only | mask | state under-bridge": 108,
+"move | sim-only | variant | state under-bridge": 201
 }
 },
 "move:water/bridge_deck.json.gz:2": {
 "n": [
 309,
-382,
+310,
 1,
 242,
-319
+276
 ],
 "residual": {
-"move | java-only | mask | state under-bridge": 42,
-"move | java-only | variant | state under-bridge": 266,
-"move | sim-only | mask | state under-bridge": 115,
-"move | sim-only | variant | state under-bridge": 266
+"move | java-only | mask | state under-bridge": 92,
+"move | java-only | variant | state under-bridge": 216,
+"move | sim-only | mask | state under-bridge": 108,
+"move | sim-only | variant | state under-bridge": 201
 }
 },
 "move:water/bridge_deck.json.gz:3": {
@@ -23368,9 +23366,9 @@
 "fire weapons": 4726,
 "move java (hex, facing)": 145456,
 "move java variants": 227637,
-"move shared variants": 214957,
-"move sim (hex, facing)": 139572,
-"move sim variants": 219467,
+"move shared variants": 214894,
+"move sim (hex, facing)": 139325,
+"move sim variants": 219033,
 "move states": 953,
 "unit states": 16,
 "unit units": 32

@@ -633,17 +633,12 @@ def _old_collapse_rule(st):
 
 #: What is left on the 433 deck / roof decisions, ground moves (hex, facing):
 #: (states exact, sim-only, Java-only). Causes (docs/sim-status.md "Building
-#: movement + collapse"): Java filters the one path it keeps per end state, and
-#: the sim, which does not always carry that path, keeps an end state that any
-#: path either search accepted reaches past the filter (the RL list's superset:
-#: sim-only); the Java-only rest are paths the sim routes through an enemy's
-#: building hex, and end states only a dropped path reaches here; and, on the
+#: movement + collapse"): which path a move carries -- Java filters the one path
+#: it keeps per end state, so a first step that is a turn in the start hex
+#: drops the end state on one side and not the other, both ways; and, on the
 #: deck, the steps of a unit facing off the bridge's exits into the water
 #: ahead, which Java's search does not return within walk MP (unverified).
-STRUCTURE_LEFT = {"on-deck": (30, 1658, 12), "on-roof": (273, 804, 104)}       # of 78 / 355 states
-#: ... and with the filter on the one path each end state carries (no other
-#: path looked for): closer to Java in sim-only, and Java destinations lost
-STRUCTURE_ONE_PATH = {"on-deck": (30, 630, 33), "on-roof": (288, 329, 380)}
+STRUCTURE_LEFT = {"on-deck": (30, 630, 33), "on-roof": (288, 329, 380)}       # of 78 / 355 states
 STRUCTURE_OLD_SIM_ONLY = {"on-deck": 27787, "on-roof": 16526}
 
 
@@ -666,26 +661,6 @@ class TestStructureMass:
         got = (sum(d == (0, 0) for d in diff.values()), sum(d[0] for d in diff.values()),
                sum(d[1] for d in diff.values()))
         assert got == STRUCTURE_LEFT[where]
-
-    @pytest.mark.parametrize("where", ["on-deck", "on-roof"])
-    def test_one_path_per_end_state_loses_java_moves(self, where):
-        """Control for the superset: the filter applied to the one path the
-        sim carries per end state drops (hex, facing) Java offers
-        (``test_val_downtown.py`` holds the list to Java's destinations)."""
-        real = movement._enumerate_standing_moves
-
-        def one_path(st):
-            movement._enumerate_standing_moves = lambda *a, drop_fn=None, **k: real(*a, **k)
-            try:
-                return _sim_moves(st)
-            finally:
-                movement._enumerate_standing_moves = real
-        states = [st for st in _fixture()["structure"] if st["where"] == where]
-        diff = _ground_diff(states, one_path)
-        got = (sum(d == (0, 0) for d in diff.values()), sum(d[0] for d in diff.values()),
-               sum(d[1] for d in diff.values()))
-        assert got == STRUCTURE_ONE_PATH[where]
-        assert got[2] > STRUCTURE_LEFT[where][2] and got[1] < STRUCTURE_LEFT[where][1]
 
     def test_prone_on_the_deck_has_the_stay(self):
         states = [st for st in _fixture()["structure"] if st["where"] == "on-deck"
@@ -725,9 +700,10 @@ class TestStructureMass:
         assert len(states) == 80
         base = _ground_diff(states)
         seeded = _ground_diff(states, always)
-        assert sum(d[1] for d in base.values()) == 0
-        assert sum(d[1] for d in seeded.values()) > 1000
-        assert sum(d[0] for d in seeded.values()) <= sum(d[0] for d in base.values())
+        # (sim-only, Java-only) ground (hex, facing) on the 80 states: as the list is,
+        # and with the start hex checked for every move
+        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (129, 72)
+        assert (sum(d[0] for d in seeded.values()), sum(d[1] for d in seeded.values())) == (0, 1409)
 
     def test_the_rule_step_by_step(self):
         """RLBotClient.willBuildingCollapse on a Locust (20 t) on the
