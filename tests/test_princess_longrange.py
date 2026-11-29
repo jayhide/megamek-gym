@@ -528,7 +528,7 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 13, 'unit paths': 81},
                             'unit paths': 5},
  ('BattleForce', 'Trebuchet'): {'ok': 21, 'unit paths': 2},
  ('Desert', 'Jenner'): {'ok': 30, 'unit paths': 7},
- ('Desert', 'Locust'): {'behavior': 1, 'ok': 89, 'unit paths': 2},
+ ('Desert', 'Locust'): {'ok': 90, 'unit paths': 2},
  ('Desert', 'Trebuchet'): {'ok': 47},
  ('Desert', 'UrbanMech'): {'ok': 59},
  ('Downtown', 'Hunchback'): {'ok': 44, 'unit paths': 13},
@@ -546,15 +546,13 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 13, 'unit paths': 81},
  ('Woodland', 'Preta'): {'ok': 45},
  ('Woodland', 'Trebuchet'): {'ok': 36},
  ('Woodland', 'UrbanMech'): {'ok': 88, 'unit paths': 2}}
-# open-board decisions that are not "ok": (what differs, cause)
-KNOWN: dict = {
-    # Java ranks the unvalidated long-range list (no valid unit path) and three
-    # of its 917 paths have expected damage 1.25 / 2.25 against the unmoved RL
-    # unit, where the sim's estimate is 0 for the same paths: she stays
-    # Engaged, the sim switches. Unverified (the unmoved-enemy estimate's
-    # area, not this port; test_princess_unmoved.py has no such decision).
-    ("Desert", "Locust", 2, 17, 0): ("behavior", "unverified: unmoved-enemy estimate"),
-}
+# open-board decisions that are not "ok": (what differs, cause). None: the one
+# of the first port (Desert Mountain 2, Locust, seed 2, round 17: an
+# unvalidated list in which three paths have expected damage against the
+# unmoved RL unit at their end as listed and none at their clipped end) was the
+# port scoring the unmoved-enemy estimate at the clipped end
+# (``TestRules.test_clipped_path_is_scored_where_java_reads_the_path_as_listed``).
+KNOWN: dict = {}
 
 
 class TestRules:
@@ -643,6 +641,59 @@ class TestRules:
         clipped = [lr.clip_move(opp, g.board, m) for m in deco if m.get("illegal")]
         assert all(c is not None and not c.get("illegal") and c["mp_used"] <= opp.run_mp
                    for c in clipped)
+
+    def test_clipped_path_is_scored_where_java_reads_the_path_as_listed(self):
+        """A path cut to its legal steps in a list ranked unvalidated
+        (``clip_move``, ``"clipped_from"``): Java cuts the copy it stores
+        (``BasicPathRanker.rankPath``: ``pathCopy``, :833, clipped by
+        ``calculateMovePathPSRDamage`` at :851) and still reads the path as
+        listed for the unmoved-enemy estimate (:891: end hex and facing) and
+        for the distance of the aggression term (:974). Against a moved enemy
+        only the aggression term differs from the clipped end's score;
+        against an unmoved one the damage estimates are those of the end as
+        listed, the facing term the clipped end's."""
+        g = _game("Trebuchet TBT-5S", WOODLAND)
+        opp, rl = g.opp_unit, g.rl_unit
+        b = g.board
+        rl_xy = (rl.x, rl.y)
+        paths = pp.RoundPaths(opp, b, rl_xy)
+        oo, ro = opp.to_obs_dict(), rl.to_obs_dict()
+        dmg = princess._sum_weapon_damage(oo, 1)
+        raw = lr.long_range_list(opp, b, paths.long_paths(rl_xy, dmg, False), paths.base, rl_xy)
+        cut = [c for c in lr.unvalidated_list(opp, b, raw.paths, [])
+               if c.get("clipped_from") and c["clipped_from"][:2] != (c["dest_x"], c["dest_y"])]
+        assert len(cut) == 2
+        ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in pp.candidate_paths(rl, b, [opp])}
+        reach = {(x, y) for x, y, _f in ends}
+
+        def parts(m, moved):
+            return princess.score_move_parts(m, oo, ro, b, g.board_hexes, g.los_table, moved,
+                                             None, reach, ends)
+
+        def facing_mod(x, y, f):
+            return princess._FACING_MOD_MULTIPLIER * princess._facing_diff(x, y, f, *rl_xy, oo, b)
+
+        damage_differs = 0
+        for c in cut:
+            ux, uy, uf = c["clipped_from"]
+            at_clip = {k: v for k, v in c.items() if k != "clipped_from"}
+            as_listed = dict(at_clip, dest_x=ux, dest_y=uy, facing=uf)
+            d_clip = b.hex_distance(c["dest_x"], c["dest_y"], *rl_xy)
+            d_list = b.hex_distance(ux, uy, *rl_xy)
+            assert d_clip != d_list and min(d_clip, d_list) > 0
+            # a moved enemy: evaluateMovedEnemy reads the clipped copy
+            got, got_dmg = parts(c, True)
+            want, want_dmg = parts(at_clip, True)
+            assert got_dmg == want_dmg
+            assert got == pytest.approx(want - (d_list - d_clip) * princess._HYPER_AGGRESSION, abs=1e-9)
+            # an unmoved enemy: the estimate of the end as listed
+            got, got_dmg = parts(c, False)
+            want, want_dmg = parts(as_listed, False)
+            assert got_dmg == want_dmg
+            assert got == pytest.approx(want + facing_mod(ux, uy, uf)
+                                        - facing_mod(c["dest_x"], c["dest_y"], c["facing"]), abs=1e-9)
+            damage_differs += got_dmg != parts(at_clip, False)[1]
+        assert damage_differs == 1
 
     def test_similar_unit_paths_rule(self):
         b = _board(WOODLAND)

@@ -284,6 +284,21 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
     enemy_facing = enemy_obs.get("facing", 0)
 
+    # A path of a list ranked unvalidated that is no legal move is cut to its
+    # legal steps (``princess_longrange.clip_move``; "clipped_from": the end
+    # hex and facing of the path as listed). Java cuts only the copy it
+    # stores: ``BasicPathRanker.rankPath`` clones the path (:833) and
+    # ``calculateMovePathPSRDamage(movingUnit, pathCopy)`` (:851) runs
+    # ``clipToPossible`` on the clone (SharedUtility.java:219). Three terms
+    # still read the path as listed: ``evaluateUnmovedEnemy(enemy, path, ...)``
+    # (:891: end hex and facing, the flank kick included), the aggression
+    # term's ``distanceToClosestEnemy(movingUnit, path.getFinalCoords(), game)``
+    # (:974) and the enemies' median for the facing term (:1001-1002; with one
+    # enemy the median is its hex whatever the position). Everything else
+    # (``evaluateMovedEnemy``, herding, the facing term's own hex and facing,
+    # hexes moved) reads the clipped copy.
+    ux, uy, ufacing = move.get("clipped_from") or (dest_x, dest_y, facing)
+
     # --- fallMod ---
     if success_prob <= 0.0:
         fall_mod = _UNIT_DESTRUCTION_FACTOR
@@ -291,7 +306,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         fall_mod = (1.0 - success_prob) * _FALL_SHAME
 
     # --- braveryMod = successProb * maxDamageDone * bravery - expectedDamageTaken ---
-    dist_to_enemy = board.hex_distance(dest_x, dest_y, ex, ey)
+    dist_to_enemy = board.hex_distance(ux, uy, ex, ey)
 
     if enemy_has_moved:
         # === evaluateMovedEnemy path ===
@@ -328,15 +343,15 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         if enemy_area is None and enemy_reachable_hexes is not None:
             enemy_area = ConvexBoardArea.of_potential_locations(enemy_reachable_hexes, board)
         if enemy_area is not None:
-            approx_range = closest_range(enemy_area, dest_x, dest_y)
+            approx_range = closest_range(enemy_area, ux, uy)
             # Mek.canChangeSecondaryFacing of her unit as it starts the move:
             # not prone (no unit of the sim has the no-twist quirk; the
             # torso is not yet twisted in the movement phase, Entity.newRound)
-            in_arc = in_my_los(enemy_area, dest_x, dest_y, facing,
+            in_arc = in_my_los(enemy_area, ux, uy, ufacing,
                                not unit_obs.get("prone", False))
         else:
             enemy_run_mp = enemy_obs.get("mp_run", 0)
-            approx_range = _approx_closest_range(dest_x, dest_y, ex, ey, enemy_run_mp, board)
+            approx_range = _approx_closest_range(ux, uy, ex, ey, enemy_run_mp, board)
             in_arc = True
 
         my_firing_damage = 0.0
@@ -356,7 +371,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             if phys is None:
                 phys = physical_context(unit_obs, enemy_obs, board, False,
                                         enemy_reachable_ends)
-            expected_damage_taken += flank_kick_damage(move, phys)
+            flank_from = move
+            if (ux, uy, ufacing) != (dest_x, dest_y, facing):
+                flank_from = {"dest_x": ux, "dest_y": uy, "facing": ufacing}
+            expected_damage_taken += flank_kick_damage(flank_from, phys)
 
     # Sprint: cannot fire or kick — own damage output is zero
     if is_sprint:

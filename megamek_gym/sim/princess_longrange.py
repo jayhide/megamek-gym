@@ -1033,7 +1033,13 @@ def clip_move(unit: Unit, board: Board, m: dict, run_p: float = 1.0) -> dict | N
     ``BasicPathRanker.rankPath``'s copy, :851): the path up to its first step
     of an illegal movement type. Only for the paths that carry their steps
     (the ground decorations); None for another illegal path (``long_range_list``
-    notes which)."""
+    notes which).
+
+    Java cuts the copy only (``pathCopy``, BasicPathRanker.java:833; the
+    ``RankedPath`` holds it, :1086) and scores three terms on the path as
+    listed: the unmoved-enemy estimate (:891), the distance of the aggression
+    term (:974) and the enemies' median (:1001). ``"clipped_from"`` keeps the
+    listed path's end hex and facing for them (``princess.score_move_parts``)."""
     if not m.get("illegal"):
         return m
     legal = m.get("step_legal")
