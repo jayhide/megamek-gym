@@ -4,11 +4,14 @@ Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech 
 
 ## Project Goal
 
-**Long-term: a generalized BattleTech policy** — an agent that plays the tabletop rules well against *any* opponent (other bots, copies of itself in self-play, eventually humans), across units, boards and, over time, more of the decision space (movement first, then firing, melee, multi-unit).
+**Long-term: a generalized BattleTech policy** — an agent that plays the tabletop rules well against *any* opponent (other bots, copies of itself in self-play, eventually humans), across units, boards and, over time, more of the decision space (movement first, then firing, melee, self-play, multi-unit, generalization, fog of war).
 
 **Short-term: beat Princess at 1v1 movement in the sim.** MegaMek's built-in Princess AI is the only opponent available today, so it is the training opponent, the benchmark and the validation oracle. Beating it is the stepping stone, not the goal. **Sequencing (decided 2026-11-10):** saturate
 vs-Princess performance first — generalizable observation features, then firing control and
-the other Future Goals — before introducing other opponents (scripted bots, self-play). The same
+the other Future Goals — before introducing other opponents (scripted bots, self-play). **Order
+(decided 2026-11-28; "Future Goals" below):** firing control → melee + sprint → self-play →
+1 vs N opponents → agent-controlled lance → one generalist model across units / boards → fog of
+war; charge / DFA, jump-as-action, path choice and optional equipment are deferred. The same
 ordering applies to boards (decided 2026-11-20): close the remaining win margin with single-board
 specialists, firing control included, before multi-board / generalist training; `board_pool` stays
 opt-in and no pooled BASELINES column is run until then. The
@@ -421,16 +424,27 @@ Scripts for performance testing, memory benchmarking, sim profiling, feature pre
 
 ## Future Goals
 
-In approximate priority order. Sim rules-coverage subsets of these goals (pathing choice, sprinting, firing control, melee, charge/DFA) are tracked with per-feature status in `docs/sim-status.md`:
+In priority order (user decision 2026-11-28). Before item 1: the sim-fidelity batch in progress (skid rule, Princess's unmoved-enemy estimate, water cover, `MoveToContact`, deep-water jump fix) and one full scoreboard retrain after it. Sim rules-coverage subsets of these goals are tracked with per-feature status in `docs/sim-status.md`:
 
-1. **Pathing decisions** — The current CNN architecture selects a (hex, facing) destination but only one path per hex is available. Multiple paths to the same hex can differ strategically (e.g., more hexes moved = higher TMM, different terrain traversed = different fall risk). Expose path choice to the agent, likely as a third action dimension in the hierarchical/spatial action space.
+1. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess's fire control (or `naive`/`none` strategies). Weapon selection, target choice and torso twist as agent actions; `firing_mode="agent_target"` (agent picks the target) is the first step. The largest part of the 1v1 decision space the agent does not control. Its original motivating case (Preta vs Hunchback drawing ~50 %) was a sim heat error (`docs/experiments/2026-11-24-preta-double-heat-sinks.md`); the BACKLOG row "Re-derive the motivation for firing control" holds the current evidence (`docs/experiments/2026-11-25-firing-headroom.md`, `2026-11-28-heat-tolerance-all-units.md`).
 
-2. **Starting location variety** — Training currently uses fixed or narrow deployment zones. Varying starting positions across episodes would improve generalization and prevent the agent from overfitting to a specific opening. The same applies to **boards**: the 2026-11-14 cross-board transfer eval showed the recipe learns the training board (own-board mean 69.6 vs 47.3 greedy on the other four boards, every unit −17 to −26), so sampling the board per episode / per env from a pool is the recipe change on the path to a general policy (`docs/experiments/2026-11-14-cross-board-transfer.md`). `board_pool` (per-env board assignment) is the first implementation; its 6M result is replicated (2026-11-20); a pooled BASELINES column is deferred until specialist performance is saturated, firing control included (user decision 2026-11-20).
+2. **Melee for the RL agent** — kick / punch as an action when adjacent. Princess already kicks and punches in the sim's physical phase (Java-exact); the agent cannot. Charge / DFA are not part of this item (deferred, below).
 
-3. **Sprinting** — An additional movement mode (beyond walk/run) that is currently disabled. Sprinting trades all ability to fire for maximum movement speed.
+3. **Sprinting in training** — the mechanics are in the sim (`allow_sprint`, off by default: 2× walk MP, +3 heat, no firing); enable it for the agent and evaluate. Goes with or right after melee.
 
-4. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess AI (or `naive`/`none` strategies). Giving the agent control over weapon selection, target choice, and torso twist would be a major capability expansion. Motivating case: Preta vs Hunchback draws ~50% under every objective tried (`docs/experiments/2026-10-20-preta-objective.md`) — the remaining headroom there is per-round damage rate, not movement. *(2026-11-25: that draw plateau was a sim error — the Preta sank 11 heat instead of 22 and fired one PPC per round; the same policies draw 10–24 % on the corrected sim, so this pairing no longer motivates firing control; `docs/experiments/2026-11-24-preta-double-heat-sinks.md`.)*
+4. **Self-play (1v1)** — the first opponent other than Princess: the agent trains against copies of itself (shared policy, perspective-flipped observations; `docs/self-play-plan.md`), in or alongside Princess games. Comes after 1–3, so the policy that meets itself controls movement, fire, melee and sprint.
 
-5. **Melee for RL agent** — Princess AI now executes kicks/punches in the sim's physical phase, but the RL agent does not yet have a melee action space. Adding melee as an action dimension would let the agent choose to kick/punch when adjacent. Charge and DFA attacks are still unimplemented.
+5. **Multiple opponents (1 vs N)** — the agent's one mech against several Princess units. Mostly in place: `num_opponents` / comma-separated `opponent_unit`, and the sim's Princess already coordinates several units (move order, friends centre; `docs/sim-status.md` "Multi-unit coordination"). The work is observation / reward / eval support for N enemies and the reply / reach blocks beyond 1v1.
 
-6. **Self-play** — Train the agent against copies of itself instead of (or in addition to) Princess AI. A significant milestone to pursue once performance against Princess plateaus and gives diminishing returns.
+6. **Multiple allies (agent-controlled lance)** — the agent controls every unit on its side (N vs N). Needs an action-space redesign (per-unit turns in initiative order or a joint action) and a multi-unit observation. Princess-run teammates under one agent mech is not the plan (the agent would never learn coordination).
+
+7. **Generalization** — one model that plays any supported unit on any board (and, after 5–6, any lineup) instead of one specialist per pairing. Needs a unit-agnostic unit encoding (weapons, armor, MP, heat as features rather than learned identity), variable board sizes, and unit / board / start sampling during training. Subsumes the former "starting location variety" goal: `randomize_start` and `board_pool` (per-env board assignment, opt-in) are the first pieces; the 2026-11-14 cross-board transfer eval (own-board 69.6 vs 47.3 off-board) and the 2026-11-18 pool-vs-budget replication are the evidence so far. Specialists stay the recipe until here (user decisions 2026-11-20, 2026-11-28): no pooled BASELINES column before this item.
+
+8. **Fog of war (double-blind)** — enemy units hidden without line of sight / sensors, as MegaMek's double-blind option. Last: it matters most against humans and needs memory (last-seen positions or a recurrent policy). Until then, design new observation features so that an unseen enemy can be represented later (e.g. an enemy block that can be absent or stale) rather than assuming the enemy is always visible.
+
+**Deferred (no position yet; revisit with evidence):**
+
+- **Charge / DFA** — relevant to few mechs; unimplemented in the sim (Princess does not use them there either).
+- **Jump as an agent decision by default** — `jump_mode="action"` exists; matters only for jump-capable units (today the Jenner). `"heuristic"` stays the default.
+- **Path choice** (several paths per (hex, facing) as a third action dimension) — probably little impact today: the pathfinder already picks the longest path per destination, which is usually the best for TMM. Revisit if a diagnostic shows a path-dependent loss (fall risk, terrain).
+- **Optional equipment and rules** (MASC, TSM, ECM, C3, targeting computers, other optional mech equipment) — add with the units that carry them; most naturally alongside Generalization (7), when the unit roster grows.

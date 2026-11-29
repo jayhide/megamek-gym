@@ -128,7 +128,7 @@ poetry run pytest -m validation --megamek-dir ../megamek       # sim vs Java, ex
 
 ## Status and roadmap
 
-Scope today is the movement phase, 1v1, one mech per side, six supported units. Next, in order: close the remaining rules gaps against MegaMek (the pavement skid rule first), give the agent control of firing (the largest part of the decision space it does not yet control), then path choice, varied deployment, melee, and self-play. The backlog with status per idea is in [docs/experiments/BACKLOG.md](docs/experiments/BACKLOG.md).
+Scope today is the movement phase, 1v1, one mech per side, six supported units. Next, in order: close the remaining rules gaps against MegaMek (the pavement skid rule first) and retrain; give the agent control of firing (the largest part of the decision space it does not yet control); melee and sprinting; self-play; several opponents, then the agent commanding a whole lance; one model that generalizes across units and boards; and finally fog of war. Charge / death-from-above attacks, jump as an explicit choice, path choice and optional equipment are deferred. The backlog with status per idea is in [docs/experiments/BACKLOG.md](docs/experiments/BACKLOG.md).
 
 ## How this was built
 

@@ -8,6 +8,8 @@ Add a row when an idea is first taken seriously enough to plan an experiment, an
 
 **User decision 2026-11-28:** the 2026-11-27 implementation hold is lifted in full ("please remove that entire hold. That was just for that day."). Rows that were *on hold (2026-11-27)* are proposed again (the Skid rule port is running).
 
+**User decision 2026-11-28 (roadmap order; `CLAUDE.md` "Future Goals"):** after the sim-fix batch and retrain: firing control → melee (kick / punch) + sprint → self-play (1v1) → 1 vs N opponents → agent-controlled lance → one generalist model across units / boards → fog of war. Deferred: charge / DFA, jump as an agent action by default, path choice, optional equipment. Rows for the deferred items are not proposed ahead of the ordered ones.
+
 **State 2026-11-28 (director):** the scoreboard retrain is closed out (BASELINES column for sim `632bfc5`). The hold is lifted (above): the Skid rule port is started on branch `skid-rule`. On the box (deploy `66b3f73`, sim `632bfc5`): the wave-B oracle arm (3 runs) is dispatched. On the workstation, three measurements are running: the retrain-drop replays, the both-scripted residual top-up and the RL-side heat tolerance. Awaiting the user: whether Downtown cells stay out of recipe comparisons until the skid port lands (recommended) and the `time_cost 0.2` arm (recommended against while the skid gap stands). Measurements that need no implementation are dispatched by the director without asking.
 
 | Idea | Rationale / evidence | Status | Result | File |
