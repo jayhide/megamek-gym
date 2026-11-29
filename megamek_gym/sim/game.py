@@ -299,6 +299,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c._pending_opp_move_infos = list(self._pending_opp_move_infos)
         c._fire_target = None
         c.princess_heatmap = self.princess_heatmap.copy()
+        # the decision record of the pick under way is not state: Princess's
+        # behaviour is decided anew at every decision (the tracker is cleared
+        # when a movement phase begins, Princess.java:3129)
+        c._princess_choice = None
+        c._princess_choice_live = False
         c.princess_broken = set(self.princess_broken)
         c.princess_round_bv = dict(self.princess_round_bv)
         return c

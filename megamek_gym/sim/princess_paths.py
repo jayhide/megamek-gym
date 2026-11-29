@@ -19,21 +19,21 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
 * ``validRange``: with the closest enemy inside her maximum weapon range at
   the start, every path that ends out of range; otherwise every path that
   ends further from it than she starts;
-* paths over a building that would collapse (Java: the RL list's rule too,
-  ``RLBotClient.willBuildingCollapse`` is a port of it; the sim's version,
-  ``movement._will_building_collapse``, has no mass of units already in the
-  building and does not check the start hex);
+* paths over a building or bridge that would collapse
+  (``will_building_collapse``: every step's hex, her weight + 10 and the
+  weight of every unit in the building, herself on her start hex; the RL
+  list's own filter is ``movement._will_building_collapse``);
 * paths whose piloting rolls succeed with less than her fall tolerance,
   ``fallShameIndex / 20 + 0.5`` = **0.75** at the default index 5 (the RL
   list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
-  every roll the path triggers; the sim's has no skid roll (running and
-  turning on pavement, ``Entity.checkSkid``, SharedUtility.java:312): the sim
-  has no skid rule at all (docs/sim-status.md), so on a paved road she keeps
-  run paths Java drops (BattleForce 2 in the fixture).
+  every roll the path triggers, the skid roll of running and turning on
+  pavement among them (``Entity.checkSkid``, SharedUtility.java:312;
+  ``movement.skid_checks`` since 2026-11-28).
 
-If no path passes, Java re-ranks her long-range paths
-(``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:268-270);
-the sim ranks all candidates (``Game._opponent_moves``).
+If no path passes, Java ranks her long-range list as it is
+(``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:271-273),
+and so does the sim (``princess_longrange.ranked_list``, which also holds the
+``MoveToContact`` switch; called by ``Game._opponent_moves``).
 
 The RL unit's legal moves (``movement.enumerate_moves``) are a different
 list (``RLBotClient.enumerateLegalMoves``: walk and run per end state and
@@ -47,7 +47,7 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _SkidFactors, _stand_still_moves, _will_building_collapse,
+    _facing_bfs_deque, _SkidFactors, _stand_still_moves,
     run_damage_probability,
 )
 from megamek_gym.sim.unit import Unit
@@ -174,6 +174,7 @@ class RoundPaths:
         # PathEnumerator.getEntitiesWithLocation: "for (facing = 0; facing < 5; ...)"
         self.ends = {(m["dest_x"], m["dest_y"]) for m in self.base if m["facing"] < 5}
         self._fresh: dict[tuple[int, int], list[dict]] = {}
+        self._long: dict[tuple, list] = {}
 
     def after_enemy_move(self, xy: tuple[int, int]) -> list[dict]:
         """Her paths once the enemy stands on *xy* (lists are shared between
@@ -189,6 +190,40 @@ class RoundPaths:
         # only would still be in Java's list; it is no legal move (stacking)
         # and the sim leaves it out.
         return [m for m in self.base if (m["dest_x"], m["dest_y"]) != xy]
+
+    def calc_hex(self, xy: tuple[int, int]) -> tuple[int, int]:
+        """The enemy hex her lists were last found around once the enemy
+        stands on *xy*: *xy* when they were found again (``after_enemy_move``),
+        else the hex it stood on when the phase began."""
+        if xy != self.enemy_xy and not self.unit.immobile and self.base and xy in self.ends:
+            return xy
+        return self.enemy_xy
+
+    def long_paths(self, xy: tuple[int, int], damage_at_1: float,
+                   enemy_crippled: bool) -> list:
+        """Her long-range paths once the enemy stands on *xy*
+        (``PathEnumerator.updateLongRangePaths``, PathEnumerator.java:381-446,
+        called from the same ``recalculateMovesForWorker`` as her unit paths,
+        :329, so found around the same enemy hex, ``calc_hex``): none for a
+        unit without walk MP (:385) or against a crippled enemy (no
+        destination, :418-420); else the ground path and the jump path
+        (``princess_longrange.find_path``), those that exist."""
+        from megamek_gym.sim import princess_longrange as lr
+        at = self.calc_hex(xy)
+        key = (at, damage_at_1, enemy_crippled)
+        got = self._long.get(key)
+        if got is None:
+            got = []
+            u = self.unit
+            if not (u.destroyed or not u.deployed or u.immobile or u.walk_mp == 0
+                    or enemy_crippled):
+                dests = lr.destinations([at])
+                for jump in (False, True):
+                    lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump)
+                    if lp is not None:
+                        got.append(lp)
+            self._long[key] = got
+        return got
 
 
 def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[dict]:
@@ -231,10 +266,14 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[d
     # sim seeds it from every candidate. The range rule reads the end hex,
     # part of the key, so only the collapse rule can tell them apart (a path
     # dropped there seeds the sim's cache, not Java's): boards with buildings.
+    # ``psr_raw`` keeps the path's own probability: when she ranks her
+    # long-range list instead (``princess_longrange``), the cache is filled
+    # again in that list's order (``validate_paths(long_range=True)``).
     cached: dict = {}
     for m in moves:
         key = (m["dest_x"], m["dest_y"], m["facing"],
                0 if m.get("prone") else 1 if m.get("is_jump") else 2)
+        m["psr_raw"] = m["success_probability"]
         m["success_probability"] = cached.setdefault(key, m["success_probability"])
 
     if unit.gyro_hits >= 2:
@@ -282,46 +321,137 @@ def max_weapon_range(unit: Unit) -> int:
     return best
 
 
-def _crosses_weak_bridge(move: dict, board: Board, tonnage: float) -> bool:
-    """A bridge is a building to ``PathRanker.willBuildingCollapse``: a path
-    over one (a jump: landing on one) that would not carry the unit's weight
-    plus 10 tons is dropped. (The RL list's search does not enter such a hex;
-    Princess's search does, as Java's, and the path goes here.)"""
-    cf = board._bridge_cf
-    if move.get("is_jump"):
-        c = cf[move["dest_x"]][move["dest_y"]]
-        return c > 0 and tonnage > c
-    for hx, hy in move.get("path", ()):
-        c = cf[hx][hy]
-        if c > 0 and tonnage > c:
+def _starts_with_a_step_on_the_start_hex(m: dict, unit: Unit, board: Board) -> bool:
+    """Does the path of move *m* hold a step on her start hex before its first
+    hex step? Java's steps there: ``CLIMB_MODE_ON`` (a ground long-range path
+    and its decorations, ``"climb_start"``), ``GET_UP``, a turn. A path given
+    by its steps (``"steps"``, ``princess_longrange``) says so itself; a
+    prone unit's path that uses MP stands up or turns lying down; a standing
+    unit's path turns first when its first hex step is not made at her start
+    facing (``backward_mask`` bit 0: that step goes backwards), and a path
+    without a hex step when it ends at another facing."""
+    if m.get("climb_start"):
+        return True
+    steps = m.get("steps")
+    if steps is not None:
+        return bool(steps) and steps[0] != "F"
+    if unit.prone:
+        return m["mp_used"] > 0
+    path = m.get("path", ())
+    if not path:
+        return m["facing"] != unit.facing
+    d = board.neighbor_table[unit.x][unit.y].index(tuple(path[0]))
+    if m.get("backward_mask", 0) & 1:
+        d = (d + 3) % 6
+    return d != unit.facing
+
+
+def will_building_collapse(m: dict, unit: Unit, board: Board,
+                           others: dict | None,
+                           enemy_xy: tuple[int, int] | None = None) -> bool:
+    """``PathRanker.willBuildingCollapse`` (PathRanker.java:531-573) for a
+    Princess path, a bridge being a building (``Board.getBuildingAt``).
+
+    A jumping path: its final hex only (:538-553). Any other path: the hex of
+    every step (:557-571) -- the hex a forward or backward step enters, and
+    her start hex when the path has a step there (a turn, ``GET_UP``, the
+    ``CLIMB_MODE_ON`` of a long-range path:
+    ``_starts_with_a_step_on_the_start_hex``); the empty path has no step. A
+    hex's building collapses when her weight + 10 plus the weight of every
+    unit in or on the building at that hex (``BotClient
+    .getMassOfAllInBuilding``, BotClient.java:753-770: every entity of the
+    hex at or below the roof / the bridge deck, **herself on her start hex**)
+    is above its current CF.
+
+    *others*: hex -> total weight of the units standing there, herself left
+    out. None: unknown, an error when a step is on *enemy_xy* in a building.
+    (In the sim every unit of a building or bridge hex stands on it, so each
+    counts.)"""
+    sx, sy = unit.x, unit.y
+    if m.get("is_jump"):
+        hexes = ((m["dest_x"], m["dest_y"]),)
+    else:
+        hexes = m.get("path", ())
+        if _starts_with_a_step_on_the_start_hex(m, unit, board):
+            hexes = ((sx, sy),) + tuple(hexes)
+    if not hexes:
+        return False
+    bldg, bridge = board._bldg_cf, board._bridge_cf
+    own = unit.template.tonnage
+    for hx, hy in hexes:
+        cf = bldg[hx][hy] or bridge[hx][hy]
+        if cf <= 0:
+            continue
+        mass = own + 10
+        if hx == sx and hy == sy:
+            mass += own
+        if others is None:
+            if (hx, hy) == enemy_xy:
+                raise ValueError("will_building_collapse: a step on the enemy's hex in a "
+                                 "building needs the units' weights (others)")
+        elif others:
+            mass += others.get((hx, hy), 0)
+        if mass > cf:
             return True
     return False
 
 
+def _path_key(m: dict) -> tuple:
+    """``MovePath.getKey()``: end hex, facing and prone / jumping / other."""
+    return (m["dest_x"], m["dest_y"], m["facing"],
+            0 if m.get("prone") else 1 if m.get("is_jump") else 2)
+
+
 def validate_paths(moves: list[dict], unit: Unit, board: Board,
                    enemy_xy: tuple[int, int] | None,
-                   max_range: int | None = None) -> list[dict]:
+                   max_range: int | None = None,
+                   long_range: bool = False,
+                   reached: list | None = None,
+                   others: dict | None = None) -> list[dict]:
     """``PathRanker.validatePaths``: the candidates Princess ranks. *enemy_xy*:
     the closest enemy's hex (``findClosestEnemy``; the sim's Princess has one
-    enemy), None with no enemy on the board."""
+    enemy), None with no enemy on the board.
+
+    *others*: hex -> total weight of the other units standing there (the
+    collapse rule counts every unit in a building a step is in,
+    ``will_building_collapse``).
+
+    *long_range*: *moves* is her long-range list (``princess_longrange``).
+    Its paths may be no legal move (``"illegal"``: dropped first,
+    PathRanker.java:218-220); and the success-probability cache, cleared for
+    this ranking (PathRanker.java:110), is filled in this list's order from
+    the paths that reach the check: the returned dicts are copies where the
+    probability is not the path's stored one.
+
+    *reached*: receives the paths that reach the fall-tolerance check (legal,
+    the range rule and the collapse rule passed), in order: the ones whose
+    success probability Java has cached when the validation ends."""
     if max_range is None:
         max_range = max_weapon_range(unit)
-    tonnage = unit.template.tonnage + 10
     if enemy_xy is not None:
         ex, ey = enemy_xy
         start = board.hex_distance(unit.x, unit.y, ex, ey)
         in_range = max_range >= start
     out = []
+    cached: dict = {}
+    # no building or bridge on the board: the collapse rule has nothing to read
+    structures = any(map(any, board._bldg_cf)) or any(map(any, board._bridge_cf))
     for m in moves:
+        if m.get("illegal"):
+            continue
         if enemy_xy is not None:
             # validRange: in range, stay in range; out of range, do not back off
             d = board.hex_distance(m["dest_x"], m["dest_y"], ex, ey)
             if (d > max_range) if in_range else (d > start):
                 continue
-        if _will_building_collapse(m, board, tonnage, start_x=unit.x, start_y=unit.y):
+        if structures and will_building_collapse(m, unit, board, others, enemy_xy):
             continue
-        if _crosses_weak_bridge(m, board, tonnage):
-            continue
+        if long_range:
+            p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
+            if p != m["success_probability"]:
+                m = dict(m, success_probability=p)
+        if reached is not None:
+            reached.append(m)
         if m.get("success_probability", 1.0) < FALL_TOLERANCE:
             continue
         out.append(m)

@@ -27,6 +27,24 @@ A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
 finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
 J start jump).
 
+* her long-range paths (megamek branch ``rl-mtc-dump``; not on
+  megamek main: the lines are absent from a collection made there and the
+  decision then has no ``lr`` key): ``[rl-lr-calc]`` per
+  ``PathEnumerator.updateLongRangePaths`` (her state, behaviour, the
+  destination set in its iteration order, the closest destination, the ground
+  and the jump ``BulldozerMovePath``: path record | destination | leveling
+  cost | additional cost | final elevation | hexes to level; her elevation,
+  the building / bridge hexes whose CF is no longer the board file's, the
+  rubble hexes),
+  ``[rl-mtc-list]`` per non-engaged ``getMovePathsAndSetNecessaryTargets``
+  call (the long-range paths sorted, the leveling target, each line-of-sight
+  test, per path the pruned path, its decorations and the similar unit
+  paths, and what was returned), ``[rl-rank-pass]`` per ``rankPaths`` pass
+  (list size, valid paths, any expected damage, damage at range 1, behaviour
+  before the switch) and ``[rl-rank-novalid]`` (``validatePaths`` fell back
+  to the long-range list) — ``parse_long_range_line``; stored per decision
+  under ``lr`` (``LONG_RANGE_KEYS``).
+
 Each decision is stored with the units of the RL client's observation of the
 same round (her unit put back on the hex / facing / prone state of the dump
 when she moved first, the RL unit on the hex she saw it on), so the sim can
@@ -97,6 +115,10 @@ def parse_log(log_path: Path) -> list[dict]:
                  "armor": int(mb.group(4)), "internal": int(mb.group(5)),
                  "broken": mb.group(6) == "true"})
             continue
+        lr = parse_long_range_line(line)
+        if lr is not None:
+            pending.setdefault("lr", {k: [] for k in LONG_RANGE_KEYS})[lr[0]].append(lr[1])
+            continue
         m = _STATE.search(line)
         if m:
             g = m.groups()
@@ -138,6 +160,78 @@ def parse_log(log_path: Path) -> list[dict]:
             else:
                 cur["hm" if kind == "state" else "hm_" + kind] = rec
     return [d for d in out if d["paths_in"] is not None and d["ranked"] is not None]
+
+
+# her long-range paths (megamek branch rl-mtc-dump): the dump lines of one
+# decision, each kind in log order
+LONG_RANGE_KEYS = ("calc", "lists", "passes", "novalid")
+_LR = re.compile(r"\[rl-(lr-calc|mtc-list|rank-pass|rank-novalid)\] round=(\d+) id=(\d+) (.*)$")
+
+
+def parse_bulldozer(rec: str):
+    """A ``BulldozerMovePath`` record: None for ``-``, else the path record
+    plus ``dest`` (the destination the search steered to), ``leveling`` /
+    ``additional`` cost, ``elevation`` (final) and ``to_level`` hexes."""
+    if rec == "-":
+        return None
+    path, dest, lev, add, elev, level = rec.split("|")
+    return {"path": parse_path(path), "dest": None if dest == "-" else [int(v) for v in dest.split(",")],
+            "leveling": int(lev), "additional": int(add), "elevation": int(elev),
+            "to_level": [[int(v) for v in c.split(",")] for c in level.split("/") if c]}
+
+
+def parse_long_range_line(line: str):
+    """``(kind, record)`` of a long-range path dump line (kinds:
+    ``LONG_RANGE_KEYS``), or None."""
+    m = _LR.search(line)
+    if not m:
+        return None
+    kind, rnd, uid, rest = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4).rstrip("\n")
+    rec: dict = {"round": rnd, "id": uid}
+    if kind == "rank-novalid":
+        rec["n_in"] = int(rest.split("=")[1])
+        return "novalid", rec
+    if kind == "rank-pass":
+        f = dict(kv.split("=", 1) for kv in rest.split())
+        rec.update(n_in=int(f["nIn"]), n_valid=int(f["nValid"]), damage=f["damage"] == "true",
+                   max_damage_1=float(f["maxDamage1"]), behavior=f["behavior"])
+        return "passes", rec
+    if kind == "lr-calc":
+        if rest.startswith("skip"):
+            f = dict(kv.split("=", 1) for kv in rest.split()[1:])
+            rec.update(skip=True, walk=int(f["walk"]), selectable=f["selectable"] == "true")
+            return "calc", rec
+        g = re.match(r"me=\((-?\d+),(-?\d+)\) f=(\d+) prone=(\w+) behavior=(\w+) dests=(\S*) "
+                     r"closest=(\S+) ground=(\S+) jump=(\S+) elev=(-?\d+) cf=(\S*) rubble=(\S*)", rest)
+        rec.update(x=int(g.group(1)), y=int(g.group(2)), facing=int(g.group(3)),
+                   prone=g.group(4) == "true", behavior=g.group(5),
+                   dests=[[int(v) for v in c.split(",")] for c in g.group(6).split(";") if c],
+                   closest=None if g.group(7) == "-" else [int(v) for v in g.group(7).split(",")],
+                   ground=parse_bulldozer(g.group(8)), jump=parse_bulldozer(g.group(9)),
+                   # her elevation; the board as she sees it: [x, y, current CF] of
+                   # building / bridge hexes off the board file's CF, rubble hexes
+                   elevation=int(g.group(10)), cf=_triples(g.group(11)), rubble=_triples(g.group(12)))
+        return "calc", rec
+    # mtc-list: tokens in the order the method appended them
+    rec.update(sorted=[], level=None, los=[], pruned=[], result=None)
+    for tok in rest.split(" "):
+        key, _, val = tok.partition("=")
+        if key == "force":
+            rec["force"] = val == "true"
+        elif key == "sorted":
+            rec["sorted"] = [parse_bulldozer(r) for r in val.split(";") if r]
+        elif key == "level":
+            rec["level"] = [int(v) for v in val.split(",")]
+        elif key == "los":
+            path, sees = val.split("|")
+            rec["los"].append({"pruned": parse_path(path), "sees": sees == "true"})
+        elif key == "pruned":
+            rec["pruned"].append({"pruned": parse_path(val), "deco": [], "similar": []})
+        elif key in ("deco", "similar"):
+            rec["pruned"][-1][key] = [parse_path(r) for r in val.split(";") if r]
+        elif key == "result":
+            rec["result"] = val
+    return "lists", rec
 
 
 _BV_LINE = re.compile(r"\[rl-heatmap-bv\] round=(\d+) id=(\d+) obj=-?\d+ bv=(-?\d+) armor=(-?\d+) "
@@ -275,7 +369,7 @@ def attach_states(trace, decisions: list[dict]) -> tuple[list[dict], int]:
                      "java": {f: d[f] for f in ("wmp", "rmp", "jmp", "anyjmp", "behavior",
                                                 "max_range", "fall_tol", "best")},
                      "opp": opp_d, "rl": rl_d, "paths_in": d["paths_in"], "ranked": d["ranked"],
-                     **{k: d[k] for k in HEATMAP_KEYS if k in d}})
+                     **{k: d[k] for k in HEATMAP_KEYS + ("lr",) if k in d}})
     return rows, missed
 
 
@@ -361,7 +455,8 @@ def sim_path_key(move: dict, unit, unit_obs: dict) -> int:
 
 
 def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | None,
-            board_games: dict[str, int] | None = None, slim: bool = False) -> list[dict]:
+            board_games: dict[str, int] | None = None, slim: bool = False,
+            heatmap: bool = True) -> list[dict]:
     """Fixture records: per decision the units, Java's path list as packed
     integers (``pack_path``; sorted and delta-coded: the list's order is kept
     only in the collected file), which of them she ranked (``valid``: indices
@@ -372,7 +467,11 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
     earlier state: Java's path enumerator had not caught up), and the
     friendly heat-map / morale dump (``HEATMAP_KEYS``; ``herd`` for the first
     ``TOP_RANKED`` ranked paths). *slim*: without the path list (``paths``,
-    ``valid``, ``other``) — the herding fixture. Read back with
+    ``valid``, ``other``) — the herding fixture; *heatmap* false: without the
+    heat-map / morale dump but for the logged anchor (``anchor``) and her
+    logged armor total (``armor_logged``) — the
+    long-range fixture, which adds the
+    long-range dump (``lr``: ``compact_long_range``). Read back with
     ``load_fixture``."""
     from megamek_gym.config import MegaMekConfig
     from megamek_gym.sim.env import MegaMekSimEnv
@@ -416,13 +515,56 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
         rec["java"] = dict(r["java"], best=pack_path(r["java"]["best"]), best_record=r["java"]["best"])
         rec.update(stale=stale, paths=packed, valid=valid, other=other,
                    top=[[pack_path(p), p[10], p[11]] for p in r["ranked"][:TOP_RANKED]])
-        for k in HEATMAP_KEYS:
+        for k in HEATMAP_KEYS if heatmap else ():
             if k in r:
                 rec[k] = r[k][:TOP_RANKED] if k == "herd" else r[k]
+        if not heatmap and "hm" in r:
+            # the herding anchor Java logged at her decision (the map behind
+            # it is the herding fixture's subject), for the ranks
+            rec["anchor"] = r["hm"]["anchor"]
+        if not heatmap and r.get("hm_bv"):
+            # her armor total as logged for her Battle Value at this round's
+            # decision: the stored units are the round's observation, which
+            # can postdate the decision (a failed get-up's fall damage)
+            logged = [h["armor"] for h in r["hm_bv"]
+                      if h["round"] == r["round"] and h["id"] == o.get("id", 2)]
+            if logged:
+                rec["armor_logged"] = logged[-1]
+        if "lr" in r:
+            rec["lr"] = compact_long_range(r)
         if slim:
             for k in ("paths", "valid", "other"):
                 del rec[k]
         out.append(rec)
+    return out
+
+
+def compact_long_range(r: dict) -> dict:
+    """The long-range dump of a decision for the fixture: ``calc``, the last
+    ``updateLongRangePaths`` record of the decision's round that searched
+    (None: none logged in this round — her lists are an earlier state's);
+    ``passes`` (``[list size, valid, any damage, behaviour, damage at range
+    1]`` per ``rankPaths`` pass), ``novalid`` (times ``validatePaths`` fell back to
+    the long-range list), and ``list``, the last
+    ``getMovePathsAndSetNecessaryTargets`` record: per long-range path the
+    clipped path's record and its decorations / similar unit paths as packed
+    path integers (``pack_path``, sorted, delta-coded)."""
+    lr = r["lr"]
+    calc = next((c for c in reversed(lr["calc"])
+                 if not c.get("skip") and c["round"] == r["round"]), None)
+    out = {"calc": calc,
+           "passes": [[p["n_in"], p["n_valid"], p["damage"], p["behavior"], p["max_damage_1"]]
+                      for p in lr["passes"]],
+           "novalid": len(lr["novalid"]), "list": None}
+    if lr["lists"]:
+        li = lr["lists"][-1]
+        out["list"] = {"result": li["result"], "level": li["level"], "force": li.get("force"),
+                       "los": [[*x["pruned"][:3], x["sees"]] for x in li["los"]],
+                       "sorted": li["sorted"],
+                       "groups": [{"pruned": g["pruned"],
+                                   "deco": _delta(sorted(pack_path(p) for p in g["deco"])),
+                                   "similar": _delta(sorted(pack_path(p) for p in g["similar"]))}
+                                  for g in li["pruned"]]}
     return out
 
 
@@ -451,6 +593,11 @@ def load_fixture(path: Path) -> tuple[dict, list[dict]]:
         if "paths" in d:
             d["paths"] = _undelta(d["paths"])
             d["valid"] = _undelta(d["valid"])
+        li = (d.get("lr") or {}).get("list")
+        if li:
+            for g in li["groups"]:
+                g["deco"] = _undelta(g["deco"])
+                g["similar"] = _undelta(g["similar"])
     return data["meta"], data["decisions"]
 
 
@@ -475,6 +622,9 @@ def main(argv=None) -> int:
                     help="with --compact: seeds kept for boards whose name contains BOARD")
     ap.add_argument("--slim", action="store_true",
                     help="with --compact: leave out the path lists (the herding fixture)")
+    ap.add_argument("--no-heatmap", action="store_true",
+                    help="with --compact: leave out the heat-map / morale dump but for the anchor (the long-range "
+                         "fixture, tests/data/princess_longrange_states.json.gz)")
     ap.add_argument("--units", nargs="+", default=["Jenner JR7-D"])
     ap.add_argument("--games", type=int, default=10)
     ap.add_argument("--seed0", type=int, default=0)
@@ -496,7 +646,8 @@ def main(argv=None) -> int:
             rows += raw["decisions"]
             meta = raw["meta"]
         caps = {k: int(v) for k, v in (a.split("=") for a in args.board_games)}
-        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps, slim=args.slim)
+        recs = compact(rows, args.megamek_dir, args.games_per_cell, caps, slim=args.slim,
+                       heatmap=not args.no_heatmap)
         recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
         meta = dict(meta, move_types=list(MOVE_TYPES), top_ranked=TOP_RANKED,
                     compact_of=[Path(f).name for f in args.compact])

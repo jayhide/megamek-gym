@@ -90,7 +90,8 @@ def _sim_lists(d: dict, fresh: bool = False):
     was = tuple(d["rl_was"]) if d["rl_moved"] and not fresh else None
     cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
     # the sim's own maximum weapon range (test_max_weapon_range_is_javas)
-    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y)) or cands
+    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y),
+                               others={(rl.x, rl.y): rl.template.tonnage}) or cands
     return opp, rl, cands, ranked
 
 

@@ -310,7 +310,9 @@ class TestMeasurement:
         board, _, _ = load_board(DOWNTOWN)
         g = play(board, HBK, (12, 15), (8, 0), max_rounds=40, seed=1)
         assert g["first_los"] is None and g["rounds"] >= 40 and g["outcome"] == "DRAW"
-        assert tuple(g["opp_end"]) in {(9, 12), (10, 12)}
+        # (10, 13) since the MoveToContact port (2026-11-28): she keeps moving
+        # inside the pocket; (9, 12) or (10, 12) before
+        assert tuple(g["opp_end"]) == (10, 13)
 
     def test_normal_start_comes_into_sight(self):
         from tools.analysis.princess_start_hexes import load_board, play
