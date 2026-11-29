@@ -409,6 +409,70 @@ class _SkidFactors:
         return p
 
 
+def _pavement_step_onto_bridge(board: Board, px: int, py: int, bx: int, by: int,
+                               d: int) -> bool:
+    """Java ``Compute.canMoveOnPavement`` (Compute.java:6204-6243) for a ground
+    step from (px, py) in direction *d* onto the bridge hex (bx, by), climb
+    mode on: the source is pavement, or has a paved road or a bridge deck
+    leading to the destination, and the destination has a bridge exit (or a
+    paved road) toward the source or is pavement.
+
+    The sim's board keeps a hex's paved flag (pavement or a paved road,
+    ``Board._paved``), not its road's exits, so a paved-road hex counts as
+    leading to every neighbour. On BattleForce 2, the one supported board with
+    a bridge, the two road hexes at the bridge's exits do lead onto it."""
+    r = (d + 3) % 6
+    onto = bool(board._bridge_exits[bx][by] & (1 << r)) or board._paved[bx][by]
+    off = board._paved[px][py] or (board._bridge_cf[px][py] > 0
+                                  and bool(board._bridge_exits[px][py] & (1 << d)))
+    return bool(onto and off)
+
+
+def _runs_onto_bridge_off_pavement(board: Board, bridges: set, start_x: int, start_y: int,
+                                   start_facing: int, path, walk_mp: int,
+                                   just_stood: bool) -> bool:
+    """True when a forward path makes a step Java rules out with "can't run
+    into water unless hovering, naval, first step, using a bridge, or fly"
+    (``MoveStep.isMovementPossible``, MoveStep.java:3455-3475) at a bridge:
+    a step whose movement type is a run (MP used through the step above walk
+    MP; a sprint likewise) into a hex with water that is not the unit's own
+    hex, not the first step of the path and not a pavement step. A step onto
+    a bridge over water is a pavement step only from the pavement, road or
+    deck at one of the bridge's exits (``_pavement_step_onto_bridge``); from
+    any other side the unit still climbs onto the deck (the sim's and Java's
+    climb mode), so the run prohibition of a water hex does not apply
+    (MoveStep.java:690-706: not at the deck's elevation) -- within walk MP
+    the step is legal, and the unit may run on -- but as a run the step
+    itself is illegal, and every step after it (:2649-2652).
+
+    (A step into open water is the search's own business: it stops a run
+    there, ``_facing_bfs_deque`` "wet".) *bridges*: the intact bridge hexes
+    over water. *walk_mp* and the MP counted here are the search's (after the
+    get-up step of a prone start, whose turns before the first hex step are
+    free and whose first hex step is never the path's first step)."""
+    nb = board.neighbor_table
+    cost = board.mp_cost_table
+    px, py, pf = start_x, start_y, start_facing
+    mp = 0
+    for k, (hx, hy) in enumerate(path):
+        row = nb[px][py]
+        d = 0
+        while d < 6 and row[d] != (hx, hy):
+            d += 1
+        if d == 6:                      # not adjacent (never from the search)
+            return False
+        turns = min((d - pf) % 6, (pf - d) % 6)
+        if not (k == 0 and just_stood):
+            mp += turns
+        mp += cost[px][py][d]
+        if ((hx, hy) in bridges and mp > walk_mp and (hx, hy) != (start_x, start_y)
+                and not (k == 0 and turns == 0 and not just_stood)
+                and not _pavement_step_onto_bridge(board, px, py, hx, hy, d)):
+            return True
+        px, py, pf = hx, hy, d
+    return False
+
+
 def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     walk_mp: int, run_mp: int, piloting: int,
                     prone_stand_cost: int = 0, run_floor: float = 0.0,
@@ -486,6 +550,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     start_paved = (start_x, start_y) in paved
     skid_factor = _SkidFactors(board, start_x, start_y, start_facing, piloting,
                                just_stood, paved)
+    # intact bridges over water: a run may enter them only as a pavement step
+    # (_runs_onto_bridge_off_pavement); Java drops such a path after its
+    # search (isMoveLegal), as the run-prohibited ones below
+    bridges = {(x, y) for x in range(board.width) for y in range(board.height)
+               if board._bridge_cf[x][y] > 0 and board._depth[x][y] > 0}
 
     def outputs(accepted: dict, java: bool) -> tuple[dict, dict]:
         best_walk: dict = {}
@@ -496,6 +565,11 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                     if java and run_blocked and not (
                             len(path) == 1 and cf == start_facing and bmask == 0
                             and mp == first_cost):
+                        continue
+                    if (bridges and not bridges.isdisjoint(path) and not bmask
+                            and _runs_onto_bridge_off_pavement(
+                                board, bridges, start_x, start_y, start_facing, path,
+                                walk_mp, just_stood)):
                         continue
                     if start_paved or not paved.isdisjoint(path):
                         psr *= skid_factor(path, bmask)

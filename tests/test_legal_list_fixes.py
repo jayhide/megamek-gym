@@ -17,6 +17,8 @@ with its cause.  The whole lists of a stratified sample are compared by
   when the move is executed, as on Java's server.
 * ``TestStructureMass`` — mechanism 3: Java's collapse filter counts the mass
   of the units on the roof / bridge deck, the mover's own at its start hex.
+* ``TestBridgeEntry`` — mechanism 4: no run onto a bridge over water but as a
+  pavement step (MoveStep.java:3455-3475).
 """
 from __future__ import annotations
 
@@ -116,6 +118,8 @@ def _game(st: dict):
 #: of an enemy lying at the bottom of depth-1 water (Java's elevation -1), a
 #: hex the sim's stacking rule keeps a jump off -- the corpus entry's mechanism
 #: 17 (jump onto the enemy's hex), cause unverified, not this rule.
+BRIDGE_JAVA_OFF_PAVEMENT = (2877, 111)     # paths; of them as the first step
+BRIDGE_RULED_OUT_LISTED = (12, 128)
 PRONE_WATER_COMPARED = 2323      # of 2,331: 8 on another path in the sim (path identity)
 PRONE_JUMPS_INTO_WATER = 1386
 PRONE_JUMP_JAVA_ONLY = {"topup/downtown_jenner_jenner_s1_6.json.gz:6": [[7, 7, f, 3, 1, 0.916] for f in range(6)]}
@@ -743,3 +747,159 @@ class TestStructureMass:
         assert not check(onto, urbie, board, {})
         urbie.x, urbie.y = 2, 6
         assert check(turn, urbie, board, {})
+
+
+# ---------------------------------------------------------------------------
+# Mechanism 4: a run onto the bridge from a side without an exit
+# ---------------------------------------------------------------------------
+
+BF2 = "Map Set 6/16x17 BattleForce 2"
+BRIDGE = (2, 6)                  # exits 1 and 4: the road hexes (3, 5) and (1, 6)
+
+
+def _off_pavement_entries(board, start, path):
+    """Indices of the hex steps of *path* that enter the bridge from a hex
+    that is not at one of its exits."""
+    out = []
+    prev = start
+    for k, h in enumerate(path):
+        if h == BRIDGE:
+            d = board.neighbor_table[prev[0]][prev[1]].index(h)
+            if not movement._pavement_step_onto_bridge(board, prev[0], prev[1], h[0], h[1], d):
+                out.append(k)
+        prev = h
+    return out
+
+
+def _bridge_mask_diff(states, off=False):
+    """(sim-only, Java-only) ground (hex, facing) totals over *states*; *off*:
+    the rule switched off."""
+    real = movement._runs_onto_bridge_off_pavement
+    if off:
+        movement._runs_onto_bridge_off_pavement = lambda *a, **k: False
+    try:
+        so = jo = 0
+        for st in states:
+            board = C.board_for(st["board"])
+            java = int(st["mask"], 16)
+            sim = 0
+            for m in _sim_moves(st):
+                if not m.get("is_jump"):
+                    sim |= 1 << ((m["dest_x"] * board.height + m["dest_y"]) * 6 + m["facing"])
+            so += bin(sim & ~java).count("1")
+            jo += bin(java & ~sim).count("1")
+        return so, jo
+    finally:
+        movement._runs_onto_bridge_off_pavement = real
+
+
+#: Ground (hex, facing) differences on the 510 bridge decisions (sim-only,
+#: Java-only), with the rule and without. What is left is not this rule: end
+#: states Java's one path per node loses to a run-prohibited path through the
+#: water beside the bridge (corpus mechanism 8, the RL list's declared
+#: superset) and steps off the deck into the water (unverified).
+BRIDGE_MASK = (1994, 2)
+BRIDGE_MASK_RULE_OFF = (2309, 2)
+
+
+class TestBridgeEntry:
+    def test_fixture(self):
+        states = _fixture()["bridge"]
+        assert len(states) == 510 and {st["board"] for st in states} == {BF2}
+        assert sum(len(st["over"]) for st in states) == 26874
+        assert sum(len(st["ruled_out"]) for st in states) == 128
+        board = C.board_for(BF2)
+        assert board._bridge_cf[2][6] == 40 and board._depth[2][6] == 1
+        assert board._bridge_exits[2][6] == (1 << 1) | (1 << 4)
+        nb = board.neighbor_table[2][6]
+        assert board._paved[nb[1][0]][nb[1][1]] and board._paved[nb[4][0]][nb[4][1]]
+        assert not any(board._paved[nb[d][0]][nb[d][1]] for d in (0, 2, 3, 5))
+
+    def test_javas_paths_over_the_bridge(self):
+        """Java's 26,874 legal ground paths over the bridge hex: not one runs
+        onto it off the pavement (the rule drops no Java path), and the ones
+        that enter it from a side without an exit do so within walk MP or as
+        the path's first step."""
+        board = C.board_for(BF2)
+        spans = {BRIDGE}
+        n_off = n_first = 0
+        for st in _fixture()["bridge"]:
+            ju = next(u for u in st["units"] if u["id"] == st["active"])
+            stand = (1 if ju["mp_run"] == 1 else 2) if ju["prone"] else 0
+            walk = max(0, ju["mp_walk"] - stand)
+            for row in st["over"]:
+                mp, _hm, bm, flat = row[0], row[1], row[2], row[3:]
+                path = tuple(zip(flat[0::2], flat[1::2]))
+                if bm:
+                    continue             # backward pass: walk MP only, no run
+                entries = _off_pavement_entries(board, (ju["x"], ju["y"]), path)
+                if not entries:
+                    continue
+                n_off += 1
+                assert not movement._runs_onto_bridge_off_pavement(
+                    board, spans, ju["x"], ju["y"], ju["facing"], path, walk, bool(ju["prone"])), (
+                    _sid(st), path)
+                # the same path with one MP less to walk: where the entry is the last
+                # thing within walk MP, it is a run now -- unless it is the first step
+                first = entries[0] == 0 and not ju["prone"] and (
+                    board.neighbor_table[ju["x"]][ju["y"]].index(path[0]) == ju["facing"])
+                n_first += first
+        assert (n_off, n_first) == BRIDGE_JAVA_OFF_PAVEMENT
+
+    def test_ruled_out_end_states(self):
+        """The 128 end states at the bridge hex Java enumerated and ruled out
+        with ``isMovementPossible`` (its path ran onto the deck off the
+        pavement): the sim lists them, with those MP and hexes, in
+        BRIDGE_RULED_OUT_LISTED[0] cases with the rule (another path, by
+        the road) and in [1] without it."""
+        def listed(off):
+            real = movement._runs_onto_bridge_off_pavement
+            if off:
+                movement._runs_onto_bridge_off_pavement = lambda *a, **k: False
+            try:
+                n = 0
+                for st in _fixture()["bridge"]:
+                    if not st["ruled_out"]:
+                        continue
+                    sim = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"])
+                           for m in _sim_moves(st) if not m.get("is_jump")}
+                    n += sum(tuple(r) in sim for r in st["ruled_out"])
+                return n
+            finally:
+                movement._runs_onto_bridge_off_pavement = real
+        assert (listed(False), listed(True)) == BRIDGE_RULED_OUT_LISTED
+
+    def test_mask_against_java(self):
+        assert _bridge_mask_diff(_fixture()["bridge"]) == BRIDGE_MASK
+
+    def test_rule_off_is_reported(self):
+        """Control, sim-only: without the rule the sim offers (hex, facing)
+        Java does not, and loses none."""
+        got = _bridge_mask_diff(_fixture()["bridge"], off=True)
+        assert got == BRIDGE_MASK_RULE_OFF
+        assert got[0] > BRIDGE_MASK[0] and got[1] <= BRIDGE_MASK[1]
+
+    def test_the_rule_step_by_step(self):
+        """A Locust (walk 8) two hexes north of the bridge, at (1, 4) facing
+        3: (1, 5) is beside the bridge, off its exits."""
+        board = C.board_for(BF2)
+        spans = {BRIDGE}
+        check = movement._runs_onto_bridge_off_pavement
+        path = ((1, 5), BRIDGE)
+        d = board.neighbor_table[1][5].index(BRIDGE)
+        assert not movement._pavement_step_onto_bridge(board, 1, 5, 2, 6, d)
+        cost = board.mp_cost_table[1][4][3] + 1 + board.mp_cost_table[1][5][d]   # one turn at (1, 5)
+        assert not check(board, spans, 1, 4, 3, path, cost, False)       # within walk MP
+        assert check(board, spans, 1, 4, 3, path, cost - 1, False)       # a run at that step
+        # the first step of the path may run in (MoveStep "!isFirstStep()")
+        assert not check(board, spans, 1, 5, d, (BRIDGE,), 0, False)
+        assert check(board, spans, 1, 5, (d + 1) % 6, (BRIDGE,), 0, False)   # a turn first
+        assert check(board, spans, 1, 5, d, (BRIDGE,), 0, True)              # GET_UP first
+        # from the road at an exit: a pavement step at any speed
+        rx, ry = board.neighbor_table[2][6][4]
+        dr = board.neighbor_table[rx][ry].index(BRIDGE)
+        assert movement._pavement_step_onto_bridge(board, rx, ry, 2, 6, dr)
+        assert not check(board, spans, rx, ry, (dr + 1) % 6, (BRIDGE,), 0, False)
+        # once on the deck within walk MP the unit may run on
+        on = ((1, 5), BRIDGE, board.neighbor_table[2][6][1])
+        assert not check(board, spans, 1, 4, 3, on, cost, False)

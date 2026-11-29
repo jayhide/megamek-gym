@@ -26,6 +26,13 @@ Sections (one per mechanism of docs/experiments/2026-11-29-java-state-corpus.md)
 * ``structure`` (mechanism 3): every decision of a unit on a bridge deck or
   a roof (Java's elevation = the deck's / the roof's) — the units and Java's
   ground (hex, facing) set ``[x, y, facing]``.
+* ``bridge`` (mechanism 4): every decision of a unit off the bridge whose
+  Java search reached the bridge hex over water and that is light enough to
+  cross it — the units, Java's ground (hex, facing) set as a bit mask
+  (``mask``: bit ``(x * height + y) * 6 + facing``, hex string), its legal
+  ground moves over the bridge hex ``[mp, hexes, backward mask, path...]``
+  and the end states at the bridge hex it ruled out with
+  ``isMovementPossible`` ``[x, y, facing, mp, hexes]``.
 """
 from __future__ import annotations
 
@@ -185,13 +192,49 @@ def structure(rel: str, game: dict, board, out: dict, skipped: Counter) -> None:
         out["structure"].append(st)
 
 
-SECTIONS = (prone_jump, gyro_prone, prone_water, structure)
+def bridge(rel: str, game: dict, board, out: dict, skipped: Counter) -> None:
+    spans = {(x, y) for x in range(board.width) for y in range(board.height)
+             if board._bridge_cf[x][y] > 0 and board._depth[x][y] > 0}
+    if not spans:
+        return
+    for i, o in C.move_states(game):
+        u = C.active_unit(o)
+        if (u is None or u.get("mp_used", 0) > 0 or u.get("crew_unconscious")
+                or C.unit_name(u) not in C.UNIT_TEMPLATES or (u["x"], u["y"]) in spans):
+            continue
+        if C.level_tag(u, board) or u["crit_state"]["gyro_hits"] >= 2:
+            continue
+        if any(u["weight"] + 10 > board._bridge_cf[x][y] for x, y in spans):
+            continue
+        pre, m = o.get("pre"), o["moves"]
+        if not pre or not any((x, y) in spans for x, y in zip(pre["x"], pre["y"])):
+            continue
+        st = _base(rel, game, i)
+        bits = 0
+        for x, y, f, j in zip(m["x"], m["y"], m["f"], m["j"]):
+            if not j:
+                bits |= 1 << ((x * board.height + y) * 6 + f)
+        st["mask"] = "%x" % bits
+        over = []
+        for k in range(len(m["x"])):
+            flat = m["path"][k]
+            if not m["j"][k] and any((flat[n], flat[n + 1]) in spans for n in range(0, len(flat), 2)):
+                over.append([m["mp"][k], m["hm"][k], m["bm"][k], *flat])
+        st["over"] = sorted(over)
+        t = pre["verdicts"]
+        st["ruled_out"] = sorted([x, y, f, mp, hm] for x, y, f, j, mp, hm, v in zip(
+            pre["x"], pre["y"], pre["f"], pre["j"], pre["mp"], pre["hm"], pre["s"])
+            if (x, y) in spans and not j and t[v] == "illegal: isMovementPossible")
+        out["bridge"].append(st)
+
+
+SECTIONS = (prone_jump, gyro_prone, prone_water, structure, bridge)
 
 
 def cmd_build(args) -> int:
     root = Path(args.games)
     out: dict = {"prone_jump": [], "prone_jump_exec": [], "gyro_prone": [], "prone_water": [],
-                 "prone_water_exec": [], "structure": []}
+                 "prone_water_exec": [], "structure": [], "bridge": []}
     skipped: Counter = Counter()
     megamek = set()
     for f in sorted(root.rglob("*.json.gz")):

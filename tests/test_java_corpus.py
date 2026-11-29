@@ -125,18 +125,26 @@ PINNED: dict[str, tuple[str, int]] = {
     # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
     # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
     "M-prone-jump": ("unverified (jump onto the enemy's hex, as M-enemy-hex)", 6),
-    "M-variant": ("known (path identity, sim-status 'Skidding')", 1106),
+    "M-variant": ("known (path identity, sim-status 'Skidding')", 1107),   # 1106 before the bridge rule
     # 510 before the prone unit's jump: +66 in three prone states whose rebuilt unit has more
     # jump MP than Java's (the unit comparator's mp_jump difference: F-breach / U-other)
     "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 576),
-    "M-bridge-entry": ("unverified (established on Java's verdicts and step records; Java line not located)", 93),
+    # The rule: "can't run into water unless ... first step, using a bridge" (MoveStep.java:
+    # 3455-3475) -- a step onto the bridge hex is a pavement step only from the road at one of
+    # its exits (Compute.canMoveOnPavement, Compute.java:6204-6243), so from any other side a
+    # run may not make it. Ported 2026-11-29 (movement._runs_onto_bridge_off_pavement;
+    # tests/test_legal_list_fixes.py::TestBridgeEntry); 93 before. Left under this class
+    # label ("via/to bridge"): end states Java's one path per node loses to a run-prohibited
+    # path through the water beside the bridge (the M-superset cause), steps off the deck
+    "M-bridge-entry": ("verified and ported; the rest is M-superset's cause on paths over the bridge", 79),
     "M-building": ("unverified", 470),          # 482 before the collapse filter's mass term
     "M-enemy-hex": ("unverified", 18),
     # LongestPathFinder.java:160-232 relaxes on MP and hexes only; run prohibition is
     # inherited along the path (MoveStep.java:677-706, 900) and makes it illegal past walk MP
     # 663 before the prone start's success probability (below): +2, a damaged prone unit's
     # run into depth-2 water that the sim's 0.3 filter dropped and Java's run prohibition drops
-    "M-superset": ("verified", 665),
+    # ... 668 with the bridge rule (+3: other paths of states it changed)
+    "M-superset": ("verified", 668),
     # 24 before it: -2, moves through water Java keeps for a damaged prone unit
     "M-java-only": ("unverified", 22),
     # M-prone-water-roll (660 on the slice until 2026-11-29) is gone: Mek.canFall() is false
@@ -145,7 +153,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # (tests/test_legal_list_fixes.py::TestProneWaterRoll). No allowance left.
     # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
     # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
-    "M-prob": ("known (path identity, sim-status 'Skidding')", 2493),
+    "M-prob": ("known (path identity, sim-status 'Skidding')", 2491),      # 2493 before the bridge rule
     "M-path": ("known (path identity)", 10205),   # 10295 before the collapse filter's mass term
     # --- fire -----------------------------------------------------------------
     "F-breach": ("unverified attribution (Java's rule: TWGameManager.java:23302-23440; no breach flag in the record)", 160),
