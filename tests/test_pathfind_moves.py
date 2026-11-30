@@ -303,6 +303,13 @@ def _odd_board(bd, what):
         b._dist_table[(8 * b.width + 7) * b._wh + 8 * b.width + 7] = 1
     elif what == "another stride":
         b._wh = b._wh - 1
+    elif what in ("negative distance", "huge distance"):
+        b._dist_table = list(b._dist_table)
+        b._dist_table[(8 * b.width + 7) * b._wh + 8 * b.width + 8] = (
+            -1 if what == "negative distance" else 1 << 30)
+    elif what == "float elev beside":
+        b._elev = [col[:] for col in b._elev]
+        b._elev[8][8] = float(b._elev[8][8])
     return b
 
 
@@ -311,7 +318,8 @@ def _odd_board(bd, what):
     ("float elev", [0, 0]), ("huge elev", [0, 1]), ("neighbour lists", [0, 1]),
     ("neighbour off the grid", [0, 1]), ("distance tuple", [0, 1]),
     ("distance floats", [0, 1]), ("short distance table", [0, 1]),
-    ("start at a distance", [0, 1]), ("another stride", [0, 1])])
+    ("start at a distance", [0, 1]), ("another stride", [0, 1]),
+    ("negative distance", [0, 1]), ("huge distance", [0, 1]), ("float elev beside", [0, 1])])
 def test_board_tables_the_compiled_form_does_not_reproduce(boards, c_calls, what, calls):
     """A table the module does not read as the Python loop does makes it
     decline (no exception of its own; *calls*: [answered, declined]): same
@@ -398,7 +406,11 @@ def test_direct_calls_with_bad_arguments_raise(boards, compiled_pathfind):
     for over in (dict(sx=-1), dict(sy=bd.height), dict(W=0), dict(W=1 << 12, H=1 << 12),
                  dict(reach=-1), dict(reach=1 << 21), dict(stand_cost=1 << 21),
                  dict(max_alt=1 << 40), dict(tonnage=1 << 21), dict(ex=3, ey=-1),
-                 dict(ex=bd.width, ey=0), dict(wh=-1), dict(wh=1 << 21)):
+                 dict(ex=bd.width, ey=0), dict(wh=-1), dict(wh=1 << 21),
+                 # each condition of the argument checks on its own
+                 dict(H=0), dict(sx=bd.width), dict(sy=-1), dict(stand_cost=-(1 << 21)),
+                 dict(max_alt=-(1 << 40)), dict(tonnage=-(1 << 21)), dict(ex=-1, ey=3),
+                 dict(ex=0, ey=-1), dict(ex=0, ey=bd.height), dict(ex=-2, ey=-1)):
         with pytest.raises((ValueError, OverflowError)):
             call(**over)
     with pytest.raises(TypeError):
@@ -520,6 +532,9 @@ def _one(bd, **kw):
     return u, fw, fr, bw, br
 
 
+_Key = __import__("collections").namedtuple("_Key", "x y f")
+
+
 def test_result_dicts_of_another_shape_run_the_python_body(boards, b_calls):
     import collections
     import numpy as np
@@ -548,6 +563,11 @@ def test_result_dicts_of_another_shape_run_the_python_body(boards, b_calls):
         "numpy mp": (swap(fw, key, (np.int64(fw[key][0]),) + fw[key][1:]), fr, bw, br),
         "huge mp": (swap(fw, key, (1 << 70,) + fw[key][1:]), fr, bw, br),
         "none result": (fw, fr, swap(bw, key, None), br),
+        "namedtuple key": ({_Key(*k): v for k, v in fw.items()}, fr, bw, br),
+        "negative y": (swap(fw, (3, -1, 0), fw[key]), fr, bw, br),
+        "far y": (swap(fw, (3, 5000, 0), fw[key]), fr, bw, br),
+        "negative facing": (swap(fw, (3, 3, -1), fw[key]), fr, bw, br),
+        "wide grid": (swap(fw, (300, 300, 0), fw[key]), fr, bw, br),   # > 2**16 hexes
     }
     for label, dicts in cases.items():
         before = list(b_calls)
@@ -602,3 +622,96 @@ def test_build_moves_direct_calls(boards, compiled_pathfind):
         compiled_pathfind.build_moves(still, "7", 8, 2, fw, fr, {}, bw, br, {})
     with pytest.raises(TypeError):
         compiled_pathfind.build_moves(still, 7, 8, 2, fw, fr)
+
+
+# ---- branches the exhaustive enumeration does not reach --------------------
+# (tests/test_pathfind_exhaustive.py, ``-m exhaustive``: every start state of
+# the supported boards and units; C branch coverage in the
+# 2026-11-26-fast-pathfinding entry, "Exhaustive equivalence")
+
+def test_move_dict_decision_table_every_slot_combination(b_calls):
+    """Every combination of the six result slots of one end state -- each
+    walk slot absent or (mp 0 / 1, hexes 0 / 1 / 2), each run / sprint slot
+    absent or (hexes 0 / 1 / 2) -- with the unit on that end state, on
+    another facing of its hex, and at start states off the keys' grid: the
+    per-end-state rules of ``_build_moves_deque`` (the stand-still drop, run
+    only for more hexes than the walk, sprint only for more than the walk and
+    the run kept). The real searches never put a run and a sprint result on
+    one end state of one pass (``_partition_run_sprint`` splits one result)
+    nor a sprint with no more hexes than the walk: only this test takes
+    those branches."""
+    from types import SimpleNamespace
+    key = (3, 4, 2)
+    walks = [None] + [(mp, hm) for mp in (0, 1) for hm in (0, 1, 2)]
+    others = [None] + [(2, hm) for hm in (0, 1, 2)]
+
+    def result(slot, v):
+        return {} if v is None else {key: (v[0], v[1], 0.5 + slot / 64, ((3, 4), (slot, 0)), slot)}
+    passes = [(w, r, s) for w in walks for r in others for s in others]
+    starts = [(3, 4, 2), (3, 4, 5), (-1, 4, 2), (3, -1, 2), (9, 4, 2), (3, 40, 2), (3, 4, 6),
+              (3, 4, -1)]
+    n = sprints = 0
+    for sx, sy, sf in starts:
+        u = SimpleNamespace(x=sx, y=sy, facing=sf)
+        for fw, fr, fs in passes:
+            for bw, br, bs in passes:
+                dicts = [result(i, v) for i, v in enumerate((fw, fr, bw, br, fs, bs))]
+                kw = dict(fwd_s=dicts[4], bwd_s=dicts[5])
+                compiled = mv._build_moves_deque(u, *dicts[:4], **kw)
+                python = _python_form(mv._build_moves_deque, u, *dicts[:4], **kw)
+                _assert_same_moves(compiled, python)
+                n += 1
+                sprints += sum(1 for m in python if m.get("is_sprint"))
+    assert b_calls == [n, 0] and n == len(starts) * len(passes) ** 2 and sprints > n // 4
+
+
+def _ringed(bd, x, y, dists, height=40):
+    b = bd.snapshot()
+    b._elev = [col[:] for col in b._elev]
+    for hx in range(b.width):
+        for hy in range(b.height):
+            if b.hex_distance(x, y, hx, hy) in dists:
+                b._elev[hx][hy] = height
+    return b
+
+
+@pytest.mark.parametrize("dists,landings", [((1,), 0), ((2,), 6), ((1, 2), 0), ((3,), 18)])
+def test_jump_layers_that_run_out_before_the_reach(boards, c_calls, dists, landings):
+    """A ring of hexes higher than the jump clears around the start: the
+    layers beyond it are empty (the compiled loop stops early, the Python
+    loop builds empty sets) and only the hexes inside the ring are landings."""
+    bd = _ringed(boards["Grasslands BattleMats/32x17 Grasslands C BattleMat"], 10, 8, dists)
+    u = _jenner(bd, 10, 8)
+    compiled, python = _both(u, bd)
+    _assert_same(compiled, python)
+    assert len({(m["dest_x"], m["dest_y"]) for m in python}) == landings
+    assert c_calls == [1, 0]
+
+
+def _at_distance(bd, x, y, d):
+    """The first hex at distance *d* without a building or bridge (one the
+    landing loop reads past the collapse test)."""
+    return next((hx, hy) for hx in range(bd.width) for hy in range(bd.height)
+                if bd.hex_distance(x, y, hx, hy) == d
+                and not bd._bldg_cf[hx][hy] and not bd._bridge_cf[hx][hy])
+
+
+@pytest.mark.parametrize("table,where,value", [
+    ("_elev", 1, 1 << 30), ("_elev", 1, -(1 << 30)), ("_bldg_elev", 1, 1 << 30),
+    ("_elev", 5, 1 << 30), ("_elev", 5, -(1 << 30)), ("_bldg_elev", 5, 1 << 30),
+    ("_bldg_elev", 5, -(1 << 30)), ("neighbor_table", 5, (99, 0))])
+def test_values_out_of_range_where_each_loop_reads_them(boards, c_calls, table, where, value):
+    """An exact int outside +-2**20 (or a neighbour off the grid) at a hex the
+    layers read first (distance 1 of a reach-5 start) or the landing loop reads
+    first (distance 5): the module declines there, the Python loop runs."""
+    bd = boards[BF2]
+    hx, hy = _at_distance(bd, 7, 8, where)
+    b = bd.snapshot()
+    if table == "neighbor_table":
+        b.neighbor_table = [[list(row) for row in col] for col in b.neighbor_table]
+        b.neighbor_table[hx][hy][0] = value
+    else:
+        setattr(b, table, [col[:] for col in getattr(b, table)])
+        getattr(b, table)[hx][hy] = value
+    _assert_same(*_both(_jenner(b), b))
+    assert c_calls == [0, 1]

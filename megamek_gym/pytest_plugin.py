@@ -98,6 +98,10 @@ def pytest_configure(config):
         "markers",
         "stochastic: non-deterministic tests with combat RNG (run with -m stochastic)",
     )
+    config.addinivalue_line(
+        "markers",
+        "exhaustive: long exhaustive equivalence enumerations, no JVM (run with -m exhaustive)",
+    )
     # Disable xdist for integration/validation/stochastic — all self-parallelize
     # via ThreadPoolExecutor and must not be distributed across workers.
     try:
@@ -109,7 +113,8 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Auto-exclude integration and validation tests unless explicitly requested.
+    """Auto-exclude integration, validation, stochastic and exhaustive tests
+    unless explicitly requested.
 
     A bare ``pytest`` run executes only unit tests (fast, no JVM).
     Use ``-m integration`` or ``-m validation`` to include those suites.
@@ -129,6 +134,8 @@ def pytest_collection_modifyitems(config, items):
         exclude_markers.add("validation")
     if "stochastic" not in markexpr:
         exclude_markers.add("stochastic")
+    if "exhaustive" not in markexpr:
+        exclude_markers.add("exhaustive")
 
     if not exclude_markers:
         return

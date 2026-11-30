@@ -34,6 +34,7 @@ markers = [
     "integration: smoke tests requiring a live JVM",
     "validation: sim-vs-Java cross-validation requiring a live JVM",
     "stochastic: non-deterministic tests with combat RNG (run with -m stochastic)",
+    "exhaustive: long exhaustive equivalence enumerations, no JVM (run with -m exhaustive)",
 ]
 
 [build-system]

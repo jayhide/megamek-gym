@@ -178,6 +178,10 @@ to remove).
   each function, answered and declined alternately: resident set 46.1 → 46.5 MB in the first 8,000,
   flat after.
 
+- **Exhaustive equivalence (2026-11-30):** both functions over the whole input space of the
+  supported boards and units, C branch coverage, eight seeded-error controls:
+  [2026-11-26-fast-pathfinding.md](2026-11-26-fast-pathfinding.md) "Exhaustive equivalence".
+
 - **Suites:** unit suite (`-n 4`, session-built module) 2,075 passed, 1 failed
   (`test_passive_starts::TestMeasurement::test_data_file_reproduces_the_tool`, failing on the base
   too); validation suite (`-n0 -m validation --trace-workers 4`, compiled form) 204 passed.
