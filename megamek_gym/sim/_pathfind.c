@@ -323,7 +323,8 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         PyErr_SetString(PyExc_TypeError, "facings must be a list");
         return NULL;
     }
-    /* movement._compiled_search never passes these (it runs the Python body) */
+    /* movement._compiled_search never passes these: it runs the Python body for a
+     * board outside 1..2**20 hexes and for an off-board start */
     if (W <= 0 || H <= 0 || (int64_t)W * H > (1 << 20)) {
         PyErr_SetString(PyExc_ValueError, "board size out of range");
         return NULL;
@@ -892,6 +893,9 @@ static int scan_results(PyObject *d, int *W, int *H) {
     return 0;
 }
 
+/* The slots and keys hold new references (released by build_moves): they live
+ * across the allocations of emit_move, so no finalizer that changes a result
+ * dict can leave one dangling. */
 static void place_results(PyObject *d, int which, int H, PyObject **slots,
                           PyObject **key_of) {
     Py_ssize_t pos = 0;
@@ -901,8 +905,10 @@ static void place_results(PyObject *d, int which, int H, PyObject **slots,
         long y = PyLong_AsLong(PyTuple_GET_ITEM(k, 1));
         long f = PyLong_AsLong(PyTuple_GET_ITEM(k, 2));
         Py_ssize_t node = ((Py_ssize_t)x * H + y) * 6 + f;
-        slots[node * 6 + which] = v;
-        key_of[node] = k;
+        Py_INCREF(v);
+        Py_XSETREF(slots[node * 6 + which], v);
+        Py_INCREF(k);
+        Py_XSETREF(key_of[node], k);
     }
 }
 
@@ -967,7 +973,8 @@ static PyObject *build_moves(PyObject *self, PyObject *args) {
     if (!PyArg_ParseTuple(args, "OiiiOOOOOO", &still, &sx, &sy, &sf,
                           &d[0], &d[1], &d[2], &d[3], &d[4], &d[5]))
         return NULL;
-    PyObject **slots = NULL, **key_of = NULL;       /* borrowed references */
+    PyObject **slots = NULL, **key_of = NULL;       /* new references (place_results) */
+    Py_ssize_t n_nodes = 0;                         /* key_of's length; slots' / 6 */
     PyObject *list = NULL, *result = NULL;
     PyObject *tmpl[2][2] = {{NULL, NULL}, {NULL, NULL}};    /* [pass][sprint] */
     int W = 1, H = 1;                               /* the grid that holds every key */
@@ -979,15 +986,15 @@ static PyObject *build_moves(PyObject *self, PyObject *args) {
         }
         if (r < 0) goto done;
     }
-    Py_ssize_t n_nodes = (Py_ssize_t)W * H * 6;
+    n_nodes = (Py_ssize_t)W * H * 6;
     slots = calloc((size_t)n_nodes * 6, sizeof(PyObject *));
     key_of = calloc((size_t)n_nodes, sizeof(PyObject *));
     if (!slots || !key_of) { PyErr_NoMemory(); goto done; }
     for (int which = 0; which < 6; which++) place_results(d[which], which, H, slots, key_of);
     list = PyList_New(0);
     if (!list || PyList_Append(list, still) < 0) goto done;
-    Py_ssize_t start = ((Py_ssize_t)sx * H + sy) * 6 + sf;
     int start_on_board = sx >= 0 && sx < W && sy >= 0 && sy < H && sf >= 0 && sf < 6;
+    Py_ssize_t start = start_on_board ? ((Py_ssize_t)sx * H + sy) * 6 + sf : -1;
     for (Py_ssize_t node = 0; node < n_nodes; node++) {
         PyObject *key = key_of[node];
         if (!key) continue;
@@ -1013,6 +1020,11 @@ static PyObject *build_moves(PyObject *self, PyObject *args) {
 done:
     Py_XDECREF(list);
     for (int i = 0; i < 4; i++) Py_XDECREF(tmpl[i / 2][i % 2]);
+    if (slots && key_of)
+        for (Py_ssize_t node = 0; node < n_nodes; node++) {
+            for (int i = 0; i < 6; i++) Py_XDECREF(slots[node * 6 + i]);
+            Py_XDECREF(key_of[node]);
+        }
     free(slots); free(key_of);
     return result;
 }

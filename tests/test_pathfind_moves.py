@@ -420,6 +420,37 @@ def test_direct_calls_with_bad_arguments_raise(boards, compiled_pathfind):
     assert call(sx=bd.width + 1, W=bd.width + 3, H=bd.height) is None
 
 
+def test_a_board_of_more_than_2_20_hexes_declines_instead_of_raising(
+        boards, compiled_pathfind, monkeypatch):
+    """The modules raise on a board of more than 2**20 hexes (direct calls,
+    above); both wrappers decline it before calling, so the Python body runs."""
+    import copy
+    big = copy.copy(boards[BF2])
+    big.width, big.height = 1025, 1024          # _wh and the tables unchanged
+    with pytest.raises(ValueError, match="board size"):
+        compiled_pathfind.enumerate_jump_moves(
+            big.neighbor_table, big._elev, big._bldg_elev, big._bldg_cf, big._bridge_cf,
+            big._depth, big._dist_table, big.width, big.height, big._wh, 7, 8, 5, 0, 5, 45,
+            -1, -1, False, 1.0, 1.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="board size"):
+        compiled_pathfind.facing_bfs_deque(
+            big.neighbor_table, [], [], [], [], big._depth, big.width, big.height, 7, 8,
+            [2], 0, 5, 8, 0, 0, -1, -1, 45, 0, 0, 0, 0, 0, 1.0, 1.0, 1.0)
+    called = []
+
+    class Refuses:
+        SOURCE_HASH = compiled_pathfind.SOURCE_HASH
+
+        def __getattr__(self, name):
+            called.append(name)
+            return getattr(compiled_pathfind, name)
+    monkeypatch.setattr(mv, "_pathfind", Refuses())
+    assert mv._compiled_search(big, 7, 8, 2, 5, 8, 5, False, False, None, None, False,
+                               45, False, None, 0) is None
+    assert mv._compiled_jump_moves(big, 7, 8, 5, 0, 5, 45, None, 5, False) is None
+    assert called == []
+
+
 # ---- ground move dicts (build_moves) ---------------------------------------
 
 @pytest.fixture

@@ -1611,7 +1611,8 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
 
     It is called only with inputs the compiled form reproduces exactly: exact
     ints (no float tonnage, no numpy ints: the output tuples would carry other
-    types), the start hex on the board, facings 0..5, a blocked hex that is None
+    types), a board of at most 2**20 hexes, the start hex on the board, facings
+    0..5, a blocked hex that is None
     or a tuple of two ints, the module's mirrored helpers not replaced at run
     time (a monkeypatched ``_step_target``, ``_is_better_output``,
     ``_java_node_order``, ``water_psr_modifier``, a changed step constant or
@@ -1626,6 +1627,7 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
         return None
     width, height = board.width, board.height
     if not (type(width) is int and type(height) is int and width > 0 and height > 0
+            and width * height <= 1 << 20
             and type(start_x) is int and 0 <= start_x < width
             and type(start_y) is int and 0 <= start_y < height
             and _c_int(walk_mp) and _c_int(run_mp) and _c_int(unit_tonnage)
@@ -2290,8 +2292,9 @@ def _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt, effective_to
     module; None when it declines, and the Python loop runs instead.
 
     As ``_compiled_search``: called only with what the compiled form
-    reproduces exactly -- exact ints, the start hex on the board, an enemy hex
-    that is None or a tuple of two ints, float probabilities, and nothing it
+    reproduces exactly -- exact ints, a board of at most 2**20 hexes, the start
+    hex on the board, an enemy hex that is None or a tuple of two ints, float
+    probabilities, and nothing it
     mirrors replaced at run time (``_mirrors_replaced``;
     ``terrain_psr_modifier``, which it takes as 0 for every hex;
     ``Board.hex_distance``, which it reads from the board's distance table as
@@ -2305,6 +2308,7 @@ def _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt, effective_to
     width, height = board.width, board.height
     wh = getattr(board, "_wh", None)
     if not (type(width) is int and type(height) is int and width > 0 and height > 0
+            and width * height <= 1 << 20
             and type(wh) is int and 0 <= wh <= _C_INT_LIMIT
             and type(sx) is int and 0 <= sx < width
             and type(sy) is int and 0 <= sy < height

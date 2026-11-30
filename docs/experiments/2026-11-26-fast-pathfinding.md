@@ -452,6 +452,15 @@ wrapper's declines are complete (`_compiled_jump_moves`: replaced mirrors, odd b
 `game_hash.py check` IDENTICAL on `game_hashes.json` (296) and `game_hashes_long.json` (64), compiled
 and `MEGAMEK_PURE_PYTHON_PATHFIND=1`. Unit suite (`-n 4`): 2,095 passed, 1 failed (`test_passive_starts::TestMeasurement::test_data_file_reproduces_the_tool`, the known failure of the base).
 
+**Review (2026-11-30, read-only, no defect found) and its fixes:** the `exhaustive` marker is
+registered by `megamek_gym/pytest_plugin.py` alone (the `pyproject.toml` line dropped); both
+wrappers (`_compiled_search`, `_compiled_jump_moves`) decline a board of more than 2^20 hexes
+instead of letting the module raise (`test_a_board_of_more_than_2_20_hexes_declines_instead_of_raising`);
+`build_moves` holds new references to the result tuples and keys it places (released on every exit
+path), and computes the start node only for a start on the grid. On the rebuilt module: the exhaustive tests 68 passed
+(3 min 20 s at `-n 4`), `game_hash.py check` IDENTICAL on both references in both forms, reference
+counts unchanged under the review's probe, unit suite 2,096 passed with the known failure.
+
 ## Adoption on the box (proposed; the user writes Docker changes)
 
 The box mounts the repo read-only at `/app`, so the image's own copy of the sources is shadowed
