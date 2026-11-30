@@ -128,6 +128,68 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     return unit
 
 
+def breached_locations(java_unit_dict: dict) -> list[str]:
+    """Location abbreviations Java's record shows as hull-breached
+    (``armor[].breached``, megamek branch ``rl-building-fields``); [] for a
+    record without the field."""
+    return [a["location"] for a in java_unit_dict.get("armor", []) if a.get("breached")]
+
+
+def has_breach_fields(java_unit_dict: dict) -> bool:
+    """Whether the Java unit dict carries the hull-breach fields at all."""
+    return any("breached" in a for a in java_unit_dict.get("armor", []))
+
+
+def apply_breach(unit: Unit, java_unit_dict: dict, bins: bool = True) -> list[str]:
+    """Put Java's hull-breach state on a reconstructed unit, with the sim's
+    existing state only (the sim has no breach rule): what Java's
+    ``Mounted.isBreached()`` rules out is treated as out.
+
+    * a weapon in a breached location cannot fire (``Mounted.canFire``) and
+      is no viable weapon (``Mek.isCrippled``): ``weapon_destroyed``;
+    * a heat sink in a breached location sinks nothing
+      (``Mek.getHeatCapacity``): ``heat_sinks_destroyed`` grows by
+      ``crit_state.heat_sinks_breached`` (sinks breached and not destroyed);
+    * a jump jet in a breached location gives no MP (``Mek.getJumpMP``):
+      ``jump_jets_remaining`` of the location drops by the record's breached
+      jets (``jj_br`` in a slim corpus unit, else counted from ``crit_slots``);
+    * an ammunition bin in a breached location feeds nothing
+      (``ammo[].breached``): its count is 0, so a weapon elsewhere that it
+      alone feeds is no viable weapon (a Jenner's SRM 4 in the centre torso
+      with its bin in a breached side torso).  Added after the first reading
+      of the 2026-11-29 collection; ``bins=False`` gives the emulation as it
+      was pre-registered.
+
+    Returns the breached locations.  A reconstruction for cross-validation
+    readers; nothing in the sim calls it."""
+    locs = breached_locations(java_unit_dict)
+    if not locs:
+        return locs
+    idx = {LOC_NAMES.index(name) for name in locs if name in LOC_NAMES}
+    for i, w in enumerate(unit.template.weapons):
+        if int(w.location) in idx:
+            unit.weapon_destroyed[i] = True
+    crit = java_unit_dict.get("crit_state") or {}
+    unit.heat_sinks_destroyed += crit.get("heat_sinks_breached", 0)
+    jj = java_unit_dict.get("jj_br")
+    if jj is None:
+        jj = {}
+        for loc, slots in (crit.get("crit_slots") or {}).items():
+            n = sum(1 for s in slots if s.get("name") == "Jump Jet" and s.get("breached")
+                    and s.get("hittable", True))
+            if n:
+                jj[loc] = n
+    for loc, n in jj.items():
+        key = Location(LOC_NAMES.index(loc))
+        if key in unit.jump_jets_remaining:
+            unit.jump_jets_remaining[key] = max(0, unit.jump_jets_remaining[key] - n)
+    if bins:
+        for i, ja in enumerate(java_unit_dict.get("ammo", [])):
+            if ja.get("breached") and i < len(unit.ammo_remaining):
+                unit.ammo_remaining[i] = 0
+    return locs
+
+
 _JAVA_MOVED_TO_PYTHON = {
     "MOVE_WALK": "walk",
     "MOVE_RUN": "run",
