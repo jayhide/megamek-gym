@@ -453,3 +453,90 @@ game-hash records `hazard/hash8/wt_{c,p}{,_long}.json`.
    the committed references the cells that differ are `hash8`'s 17 + 4 (the hull-breach port's) and no other.
 
 BattleForce 2's readiness reading of the follow-up ("not a retrain blocker") stands iff rule 2 holds.
+
+### Results of the review fixes (measured on `dc910b4` = sim of this branch's head; compiled pathfinder unless said)
+
+**Unit suite** (`-n 4`): 2,186 passed, 5 failed — the same 5 as on `03bc64e` (four `test_game_hash` reference cells
+and `test_passive_starts::test_data_file_reproduces_the_tool`: the hull-breach port's, awaiting the re-record after
+review); +4 = the tests added here.
+
+**Game hash** (8 games per cell, `game_hash.py record`, both forms; scratch `hazard-fix/hash`):
+
+| Comparison | random (37 cells) | long (8 cells) |
+|---|---|---|
+| compiled vs pure Python | IDENTICAL | IDENTICAL |
+| `78fa3ab` (`hash8/wt_*`) vs head, each form | 5 cells, 1 game each: `jenner_bf2` 1004, `preta_bf2` 1002, `preta_downtown` 1001, `treb_downtown` 1003, `jenner_bf2_reply` 1004 | 3 cells: `locust_bf2_long` 1006, `jenner_bf2_jumpaction_long` 1001 / 1003 / 1007, `locust_downtown_long` 1004 |
+| committed references vs head, each form | the same 17 cells as `78fa3ab` and no other (per-cell counts `preta_bf2` 3 → 4, `preta_downtown` 2 → 3, `treb_downtown` 2 → 3) | the same 4 cells (`jenner_bf2_jumpaction_long` 6 → 7) |
+
+Every Woodland / Desert Mountain 2 / Grasslands cell IDENTICAL to both. Each of the 10 changed games replayed with
+class B reverted (scratch patch, one process pool per variant) gives its `78fa3ab` digest; with F1 reverted, the new
+one: **all 10 are class B, none F1**. `jenner_bf2_reply` 1004 is the reply block moving with her picks (below).
+
+**Gate** (`outcome_parity.py gate --workers 4`, 61 cells, 25,000 games, 391 s, exit 1 on the same 9 BRANCH groups;
+records `hazard-fix/gate_out`) against `hazard/gate_out` game for game:
+
+| Arm, board | games | differ | outcome differs |
+|---|---|---|---|
+| both scripted, every board | 10,400 | 0 | 0 |
+| Princess, Woodland (incl. its cells of the park layout) | 5,200 | 0 | 0 |
+| Princess, BattleForce 2 | 4,000 | **41** | 15 |
+| Princess, Downtown | 5,400 | **7** | 2 |
+
+Cells: BattleForce 2 Trebuchet corner pair 17 (7 outcomes) / centre 1 (1), park cell (Jenner) 15 (3), Locust centre
+4 (2) / corner 2 (1), Jenner centre 1 (1), Preta centre 1 (0); Downtown Locust (13,0)/(5,15) 3 (1) / (8,1)/(8,16) 2
+(0), Trebuchet (13,0)/(5,15) 2 (1). **Attribution** (`hazard-fix/attr.py`: each changed game replayed with F1
+reverted, with B reverted, and as is): all 48 are class B (B reverted → the old record, F1 reverted → the new one,
+as is → the new one); **F1 changes no gate game**. Against the follow-up's sizing of B on unit paths alone (32
+BattleForce 2 games: park 15, Trebuchet 10, Locust 6, Jenner 1): park 15, Locust 6, Jenner 1 the same; Trebuchet
+18 and Preta 1 — the long-range half of the rule, which that patch did not have.
+
+Groups whose numbers moved (gap = sim − Java; * flagged; verdict against the accepted table, unchanged in class):
+
+| Group | WIN | LOSS | DRAW | CAP | verdict |
+|---|---|---|---|---|---|
+| Princess, Trebuchet, BattleForce 2 | +5.5 → +4.5 | −5.8 → −4.8 | +0.3 → +0.3 | +0.7 → +0.7 | ok → ok |
+| Princess, Locust, BattleForce 2 | −3.8 → −3.7 | +4.3 → +4.5 | −0.5 → −0.8 | −0.8 → −1.2 | ok → ok |
+| Princess, Jenner, BattleForce 2 | −3.7 → −3.5 | +3.7 → +3.5 | 0 → 0 | +0.3 → +0.3 | ok → ok |
+| Princess, Jenner park cell, BattleForce 2 | +2.5 → +1.75 | −3.0 → −2.5 | +0.5 → +0.75 | −1.5 → −1.5 | BRANCH → BRANCH |
+| Princess, Locust, Downtown | −2.2 → −2.2 | +4.9* → +4.9* | −2.7 → −2.75 | −1.9 → −1.9 | BRANCH → BRANCH |
+| Princess, Trebuchet, Downtown | +3.8 → +4.0 | −1.8 → −2.0 | −2.0 → −2.0 | −2.5 → −2.5 | BRANCH → BRANCH |
+
+Every other group: every gap identical. The 9 BRANCH groups are the same 9 with the same flags as on `78fa3ab` (the
+hull-breach port's and master's drift, named in the hull-breach entry); every MOVED / BRANCH message the gate prints
+for the three changed BRANCH groups is the same comparison against the accepted table as before; the class B games
+move the park cell by ≤ 0.75 points (toward Java) and the Downtown groups by ≤ 0.2.
+
+**Decision rule:**
+
+1. Woodland and both-scripted identical game for game: **holds** (0 of 5,200 Woodland Princess games and 0 of 10,400 both-scripted games differ).
+2. BattleForce 2 Princess: 41 changed games (predicted 25-60), 15 outcomes (predicted ≤ 15: at the bound), largest
+   gap move 1.0 point (Trebuchet; predicted within 1), no new flag in the six mirror groups (all `ok`, largest gap
+   now |4.8|, Trebuchet LOSS): **holds**, at the edge of the outcome and gap bounds. Trebuchet and Jenner move toward
+   Java, Locust by ≤ 0.33 away on three of its four quantities.
+3. Downtown and the park cell keep their verdict classes: **holds** (7 Downtown games, 2 outcomes).
+4. Every changed game attributed: **holds** — 48 of 48 class B, F1 none.
+5. Hash: compiled = Python; open-board cells IDENTICAL; only BattleForce 2 / Downtown cells moved (10 games, all B);
+   against the references the same 17 + 4 cells: **holds**.
+
+So the follow-up's reading stands: BattleForce 2's Princess moves mostly toward Java with B, no group near a flag; B is not
+a retrain blocker and is now in the sim. F1 is exact and moves no measured game (a side torso lost with its arm
+armored, on a water path, did not occur in these games).
+
+**`princess_reply_channels` and the other reply blocks**: `reply.predict_replies` ranks her paths through
+`princess_paths` and the hazard, so the `princess_reply_channels` block, `princess_reply_ghost`,
+`predicted_reply_oracle_hex` and `predicted_reply_correct_prob` change on BattleForce 2 and City (Downtown) wherever
+her unit is prone with a path into water (B: her success probability) or has lost a side torso with an armored arm
+and a path through water (F1); on Woodland, Desert Mountain 2 and Grasslands nothing changes (no water). Seen in
+the hash: `jenner_bf2_reply` game 1004.
+
+**Test delta** (`tools/validation/test_delta.py 78fa3ab HEAD`, `hazard-fix/test_delta.txt`): no test removed, renamed
+or shadowed. Added in `test_princess_hazard.py`: `TestRules::test_the_arm_of_a_destroyed_side_torso_is_bare` (F1;
+its one flagged floor, `u.armor[LA][0] > 0 and [2] > 0`, states the precondition — the arm still holds armor — not a
+loosened pin), `TestRules::test_a_water_hex_left_and_entered_again_counts_twice` (F3),
+`TestProneStartWaterRoll::test_javas_ranks_on_the_stored_decisions` and `::test_rule` (B), new pin
+`PRONE_WATER_DECISIONS` (exact readings per decision, with and without the rule). Changed pin `SIM_DECISIONS`:
+BattleForce 2 "decisions with every rank exact" 80 → 86 (A) → 88 (B), "end states with a hazard" 2,244 → 2,246 and
+"… rank exact" 2,129 → 2,233 → 2,239, "end states without a hazard" 20,325 → 20,337 and "… rank exact" 19,611 →
+19,918 → 19,993 (B: three ranked sets become Java's, so 14 more end states are compared); Downtown "… with a hazard:
+rank exact" 1,457 → 1,458, "… without a hazard: rank exact" 19,958 → 20,109 (A). Every count rose; none is a
+tolerance. Changed helper: `test_princess_longrange._units` (+ `_match_jets(rl, d["rl"])`, A), asserts unchanged.
