@@ -3,7 +3,11 @@ computes each pair on first read and must equal an eager ``LosTable`` built on
 the same terrain, on every hex pair and every field, after one collapse, after
 a second, and on clones taken before / after; its ``effects`` cache never
 serves an entry of another terrain generation; the pristine shared table is
-never touched by a game whose terrain changed."""
+never touched by a game whose terrain changed.
+
+The reference terrain of every full-pair check is built without the code
+under test's own copy path: a fresh ``Board.from_file`` with the same
+collapses applied (``_fresh``), not ``Board.snapshot()`` of the game's board."""
 
 import random
 from pathlib import Path
@@ -19,14 +23,34 @@ from megamek_gym.sim.los import LazyLosTable, LosTable, compute_los, los_effects
 FIRST, SECOND = (12, 1), None
 
 
-@pytest.fixture(scope="module")
-def downtown(megamek_dir):
+def _board_path(megamek_dir, name: str) -> Path:
     if megamek_dir is None:
         pytest.skip("--megamek-dir not provided")
-    path = Path(megamek_dir) / "megamek/data/boards/Map Set 6/16x17 City (Downtown).board"
+    path = Path(megamek_dir) / "megamek/data/boards/Map Set 6" / name
     if not path.exists():
-        pytest.skip("City (Downtown) board not found")
-    return Board.from_file(path)
+        pytest.skip(f"{name} not found")
+    return path
+
+
+@pytest.fixture(scope="module")
+def downtown_path(megamek_dir):
+    return _board_path(megamek_dir, "16x17 City (Downtown).board")
+
+
+@pytest.fixture(scope="module")
+def downtown(downtown_path):
+    return Board.from_file(downtown_path)
+
+
+def _fresh(path: Path, buildings=(), bridges=()) -> Board:
+    """The terrain after the given collapses, from the board file: independent
+    of ``Board.snapshot()`` and of every board a game holds."""
+    b = Board.from_file(path)
+    for hx in buildings:
+        b.collapse_building(*hx)
+    for hx in bridges:
+        b.collapse_bridge(*hx)
+    return b
 
 
 def _second_building(board: Board) -> tuple[int, int]:
@@ -99,7 +123,7 @@ def _assert_pristine_untouched(game: Game, board: Board, before) -> None:
         assert v == los_effects(board, x1, y1, sa, x2, y2, ta, st)
 
 
-def test_collapse_then_second_collapse_and_clone_after(downtown):
+def test_collapse_then_second_collapse_and_clone_after(downtown, downtown_path):
     game = _game(downtown)
     pristine = game.los_table
     assert type(pristine) is LosTable and pristine is game._pristine_los_table
@@ -112,7 +136,7 @@ def test_collapse_then_second_collapse_and_clone_after(downtown):
     assert t1.board is not game.board          # computes on its own snapshot
     assert t1.has_los(12, 0, 12, 2)
     assert game.los_table is t1                # no rebuild per read
-    terrain1 = game.board.snapshot()
+    terrain1 = _fresh(downtown_path, [FIRST])
     clone = game.clone(seed=3)
     assert clone.los_table is t1               # shared with the clone
 
@@ -120,7 +144,7 @@ def test_collapse_then_second_collapse_and_clone_after(downtown):
     game.board.collapse_building(*second)
     t2 = game.los_table
     assert isinstance(t2, LazyLosTable) and t2 is not t1 and t2._terrain_generation == 2
-    terrain2 = game.board.snapshot()
+    terrain2 = _fresh(downtown_path, [FIRST, second])
     # the clone's table is read after the live board changed again: its
     # entries are still those of generation 1
     assert clone.los_table is t1
@@ -131,7 +155,7 @@ def test_collapse_then_second_collapse_and_clone_after(downtown):
     assert game.los_table is pristine
 
 
-def test_clone_before_collapse_and_clone_own_collapse(downtown):
+def test_clone_before_collapse_and_clone_own_collapse(downtown, downtown_path):
     game = _game(downtown)
     pristine = game.los_table
     before = _pristine_copy(pristine)
@@ -149,11 +173,11 @@ def test_clone_before_collapse_and_clone_own_collapse(downtown):
     assert ct._terrain_generation == game.los_table._terrain_generation == 1
     assert compute_los(clone.board, 12, 0, 12, 2) == ct.has_los(12, 0, 12, 2) is False
     assert game.los_table.has_los(12, 0, 12, 2) is True
-    _assert_full_equal(ct, clone.board.snapshot())
+    _assert_full_equal(ct, _fresh(downtown_path, [second]))
     _assert_pristine_untouched(game, downtown, before)
 
 
-def test_effects_cache_per_generation(downtown):
+def test_effects_cache_per_generation(downtown, downtown_path):
     game = _game(downtown)
     rng = random.Random(7)
     b = game.board
@@ -169,18 +193,18 @@ def test_effects_cache_per_generation(downtown):
                 for st in (True, False):
                     keys.append((x1, y1, b.elevation(x1, y1) + 1 + ds,
                                  x2, y2, b.elevation(x2, y2) + 1 + dt, st))
+    second = _second_building(downtown)
     tables = [game.los_table]
-    terrains = [b.snapshot()]
+    terrains = [_fresh(downtown_path), _fresh(downtown_path, [FIRST]),
+                _fresh(downtown_path, [FIRST, second])]
     for k in keys:                             # warm the pristine cache
         tables[0].effects(*k)
     game.board.collapse_building(*FIRST)
     tables.append(game.los_table)
-    terrains.append(game.board.snapshot())
     for k in keys:
         tables[1].effects(*k)
-    game.board.collapse_building(*_second_building(downtown))
+    game.board.collapse_building(*second)
     tables.append(game.los_table)
-    terrains.append(game.board.snapshot())
     changed = 0
     for k in keys:
         want = [los_effects(t, *k) for t in terrains]
@@ -189,3 +213,64 @@ def test_effects_cache_per_generation(downtown):
         for table, value in reversed(list(zip(tables, want))):
             assert table.effects(*k) == value, k
     assert changed > 0                         # the sample sees the collapse
+
+
+def test_bridge_collapse_full_pairs(megamek_dir):
+    """The same full-pair check after ``collapse_bridge`` (BattleForce 2: its
+    bridge hexes), the other event that changes the terrain generation."""
+    path = _board_path(megamek_dir, "16x17 BattleForce 2.board")
+    board = Board.from_file(path)
+    bridges = [(x, y) for x in range(board.width) for y in range(board.height)
+               if board._bridge_cf[x][y]]
+    assert bridges
+    game = _game(board)
+    pristine = game.los_table
+    before = _pristine_copy(pristine)
+    game.board.collapse_bridge(*bridges[0])
+    t1 = game.los_table
+    assert isinstance(t1, LazyLosTable) and t1._terrain_generation == 1
+    _assert_full_equal(t1, _fresh(path, bridges=bridges[:1]))
+    if len(bridges) > 1:
+        game.board.collapse_bridge(*bridges[-1])
+        t2 = game.los_table
+        assert t2 is not t1 and t2._terrain_generation == 2
+        _assert_full_equal(t2, _fresh(path, bridges=[bridges[0], bridges[-1]]))
+    _assert_pristine_untouched(game, board, before)
+
+
+def test_next_game_reads_the_pristine_table(downtown, downtown_path):
+    """Across games: a collapse in game 1, then ``reset`` -- the next game
+    (and another Game on the same board) reads the shared pristine table,
+    whose board is the pristine board itself and whose entries and effects
+    cache are those of the untouched terrain, also after game 2 has read
+    through it."""
+    game = _game(downtown)
+    pristine = game.los_table
+    before = _pristine_copy(pristine)
+    game.board.collapse_building(*FIRST)
+    lazy = game.los_table
+    assert isinstance(lazy, LazyLosTable) and lazy.has_los(12, 0, 12, 2)
+    for y in range(4):                      # effects off the stored elevations, game 1
+        lazy.effects(12, 0, downtown.elevation(12, 0) + 3, 12, y, downtown.elevation(12, y) + 1, False)
+    game.reset(seed=2)
+    t = game.los_table
+    assert t is pristine and type(t) is LosTable
+    assert t.board is game._pristine_board is downtown
+    assert game.board._terrain_generation == 0 and game.board is not downtown
+    assert not t.has_los(12, 0, 12, 2)       # the building stands again
+    rng = random.Random(11)
+    w, h = downtown.width, downtown.height
+    for _ in range(300):                    # game 2 reads effects through the table
+        x1, y1, x2, y2 = rng.randrange(w), rng.randrange(h), rng.randrange(w), rng.randrange(h)
+        st = rng.random() < 0.5
+        sa = downtown.elevation(x1, y1) + rng.choice((0, 1, 2))
+        ta = downtown.elevation(x2, y2) + rng.choice((0, 1))
+        t.effects(x1, y1, sa, x2, y2, ta, st)
+    assert t._state_cache
+    pristine_ref = _fresh(downtown_path)
+    for (x1, y1, sa, x2, y2, ta, st), v in t._state_cache.items():
+        assert v == los_effects(pristine_ref, x1, y1, sa, x2, y2, ta, st)
+        assert v == los_effects(downtown, x1, y1, sa, x2, y2, ta, st)
+    _assert_pristine_untouched(game, downtown, before)
+    other = _game(downtown)
+    assert other.los_table is pristine and other._pristine_los_table.board is downtown

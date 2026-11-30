@@ -369,11 +369,15 @@ class TestAgainstJava:
         assert ranked == {"BattleForce": self.BF2_RANKED}               # 33 / 35, 78 / 78
         assert self.BF2_RANKED <= self.BF2_ENUM
 
-    def test_move_to_contact_is_not_ported(self):
+    def test_move_to_contact_decisions_and_her_pick_among_unit_paths(self):
         """When no ranked path has expected damage Java's Princess re-ranks her
         long-range paths (``MoveToContact``: 7 % of these decisions, almost all
-        of them with the RL unit yet to move). The sim has no such list and
-        ranks the validated paths. The count is the size of that gap."""
+        of them with the RL unit yet to move). This fixture's lists are her
+        unit paths; her long-range list is ported in ``princess_longrange``
+        and pinned in ``tests/test_princess_longrange.py`` (2026-11-28; until
+        then this test was named ``..._is_not_ported`` and the counts were the
+        size of the gap). The counts: how many such decisions the fixture
+        holds and how often Java's long-range pick is also a unit path."""
         mtc = [r for r in _classified() if r["d"]["java"]["behavior"] == "MoveToContact"]
         assert len(mtc) == 52
         assert sum(bool(r["d"]["other"]) for r in mtc) == 49       # she ranked another list

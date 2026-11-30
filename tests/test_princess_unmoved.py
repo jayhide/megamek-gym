@@ -49,6 +49,7 @@ from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim.princess_area import (  # noqa: E402
     ConvexBoardArea, HexLine, closest_range, in_my_los, java_distance, translated,
 )
+from megamek_gym.sim import princess_paths as pp  # noqa: E402
 from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
 
 # The stored unmoved decisions of the herding fixture (see
@@ -58,36 +59,46 @@ from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
 # Java's Coords.direction, rear armor in the side bias); a test-side port of
 # Java's direction made 137 exact, the other six were the last bit of Math.atan
 # (fdlibm, firing.java_atan; verified on OpenJDK 17)
-HERDING_UNMOVED = {"exact": 805}
+# 821 since 2026-11-29: the 16 decisions of a unit that has lost jump jets are
+# scored too (jets matched to Java's jump MP before her paths are found,
+# _sim_lists; 805 before, those 16 dropped as "MP not Java's")
+HERDING_UNMOVED = {"exact": 821}
 # What _herding_cases keeps of the fixture's 2,212 decisions: the 1,066 with
-# the RL unit unmoved and mobile, less those it cannot score -- not Engaged
-# (MoveToContact: not ported), her unit already moved this turn, a stale list,
-# no logged heat map or test_princess_herding._skip (fell), her MP not Java's
-# (jet damage the reconstruction cannot carry); no decision is dropped for a
-# stored ranked path missing from the sim's validated candidates
-HERDING_FILTER = {"kept": 805, "RL moved or immobile": 1146, "not Engaged": 211,
-                  "moved / stale / no heat map / skipped": 34, "MP not Java's": 16}
+# the RL unit unmoved and mobile, less those it cannot score, by reason -- not
+# Engaged (this test ranks her validated unit paths; her long-range list:
+# tests/test_princess_longrange.py), her unit already moved this turn, a stale
+# list, test_princess_herding._skip (fell); none for a missing heat map, none
+# for her MP (jets matched first), and no decision is dropped for a stored
+# ranked path missing from the sim's validated candidates
+HERDING_FILTER = {"kept": 821, "RL moved or immobile": 1146, "not Engaged": 211,
+                  "her unit already moved": 5, "stale list": 16,
+                  "fell (stored state is after her move)": 13}
 # Java's pick first under the sim's order (rank, hexes moved, expected
-# damage) where every stored rank is exact; not checkable where the best rank's
-# tie is longer than the 20 stored paths. With the facing term off (until
-# 2026-11-28): 566 pick first, 54 ties, 42 with a sim path above Java's stored
-# ranks (the facing term, all of them)
-CHOICE = {"pick first": 750, "tie longer than the stored paths": 55}
+# damage) in every kept decision; in 56 of them the best rank's tie is longer
+# than the 20 stored paths, and Java's pick still has the sim's best key. With
+# the facing term off (until 2026-11-28): 566 pick first, 54 ties, 42 with a
+# sim path above Java's stored ranks (the facing term, all of them)
+CHOICE = {"pick first": 821, "of them: tie longer than the stored paths": 56}
 # Expected damage of every stored path, path fixture, unmoved decisions
 # What test_expected_damage_on_four_boards compares of the path fixture's 727
-# decisions: 376 unmoved decisions (7,253 stored paths); dropped: the RL unit
-# moved or immobile, her unit already moved / a stale list, her MP not Java's
-# (jet damage), and in 35 MoveToContact decisions the 197 stored long-range
-# paths that are not sim candidates (MoveToContact not ported; one decision
+# decisions: 379 unmoved decisions (7,313 stored paths; 376 / 7,253 until
+# 2026-11-29, when the 3 Desert Mountain 2 decisions of a unit that has lost
+# jump jets were dropped as "MP not Java's": jets are matched first now,
+# _sim_lists); dropped: the RL unit moved or immobile, her unit already moved
+# / a stale list, and in 35 MoveToContact decisions the 197 stored long-range
+# paths that are not among her unit paths (this test scores the unit-path
+# list; her long-range list: tests/test_princess_longrange.py; one decision
 # keeps none)
-FOUR_BOARD_FILTER = {"stored paths compared": 7253, "RL moved or immobile": 336,
-                     "her unit moved / stale list": 11, "MP not Java's": 3,
+FOUR_BOARD_FILTER = {"stored paths compared": 7313, "RL moved or immobile": 336,
+                     "her unit moved / stale list": 11,
                      "stored MoveToContact paths not sim candidates": 197,
                      "no stored path a sim candidate": 1}
 # Downtown 47: 25 + the 22 decisions with the RL UrbanMech in the depth-2
 # (7, 8), a class of their own ("Downtown depth-2 water", exact only with its
 # jump MP removed by hand) until the no-jump-from-depth-2-water rule merged
-EXPECTED_DAMAGE = {"Woodland": 188, "Desert": 118, "BattleForce": 23, "Downtown": 47}
+# test_scoring_memos_change_nothing: decisions and ranked paths compared
+SCORING_MEMO_SAMPLE = {"unmoved": 33, "moved": 26, "paths": 17739}
+EXPECTED_DAMAGE = {"Woodland": 188, "Desert": 121, "BattleForce": 23, "Downtown": 47}
 
 
 def _herding():
@@ -115,6 +126,23 @@ def _as_in_the_sim(d: dict, opp, rl) -> None:
                 u.weapon_destroyed[i] = True
 
 
+def _sim_lists(d: dict):
+    """``tests.test_princess_candidates._sim_lists`` with the stored units'
+    jump jets matched to Java's jump MP first (``_match_jets``: the
+    reconstruction carries no jet damage), so a decision of a unit that has
+    lost jets is scored on Java's MP instead of being dropped."""
+    th, tc = _herding(), _cands()
+    g = tc._game(d["unit"], d["board"])
+    opp, rl = tc._units(d)
+    th._match_jets(rl, d["rl"])
+    th._match_jets(opp, d["opp"])
+    was = tuple(d["rl_was"]) if d["rl_moved"] else None
+    cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
+    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y),
+                               others={(rl.x, rl.y): rl.template.tonnage}) or cands
+    return opp, rl, cands, ranked
+
+
 def _enemy_ends(rl, opp, board) -> set[tuple[int, int, int]]:
     """``Game._princess_context``: the RL unit's potential end positions."""
     return {(m["dest_x"], m["dest_y"], m["facing"]) for m in candidate_paths(rl, board, [opp])}
@@ -130,7 +158,8 @@ def _keys(d, opp, rl, ranked, g, anchor, ends):
 @lru_cache(maxsize=1)
 def _herding_filtered():
     """Unmoved-enemy decisions of the herding fixture the sim can score: Engaged,
-    her unit at the start of its move, a logged heat map, her MP Java's, every
+    her unit at the start of its move, a logged heat map, her MP Java's (jump
+    jets matched first, ``_sim_lists``), every
     stored ranked path among the sim's validated candidates; and the count of
     what is dropped, by reason (``HERDING_FILTER``)."""
     th, tc = _herding(), _cands()
@@ -142,10 +171,19 @@ def _herding_filtered():
         if d["java"]["behavior"] != "Engaged":
             drop["not Engaged"] += 1
             continue
-        if d["opp"]["mp_used"] > 0 or d["stale"] or not d.get("hm") or th._skip(d):
-            drop["moved / stale / no heat map / skipped"] += 1
+        if d["opp"]["mp_used"] > 0:
+            drop["her unit already moved"] += 1
             continue
-        opp, rl, _cands_, ranked = tc._sim_lists(d)
+        if d["stale"]:
+            drop["stale list"] += 1
+            continue
+        if not d.get("hm"):
+            drop["no heat map"] += 1
+            continue
+        if th._skip(d):
+            drop["fell (stored state is after her move)"] += 1
+            continue
+        opp, rl, _cands_, ranked = _sim_lists(d)
         if tc._mp(opp) != tc._java_mp(d):
             drop["MP not Java's"] += 1
             continue
@@ -203,11 +241,42 @@ class TestAgainstJava:
                 n["sim path above Java's stored ranks"] += 1
                 continue
             if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
-                n["tie longer than the stored paths"] += 1
-                continue
+                n["of them: tie longer than the stored paths"] += 1
             assert kk[d["java"]["best"]] == max(keys), _herding()._ident(d)
             n["pick first"] += 1
         assert n == CHOICE
+
+    def test_scoring_memos_change_nothing(self):
+        """``_order_keys``' per-decision memos (armor bias, weapon damage by
+        range, the area's range and line-of-fire by hex, one score per
+        distinct end state) against ``score_move_parts`` without them
+        (``cache=None``, area and physical context built per call): every
+        ranked path of every 12th decision of the path fixture, the RL unit
+        moved and unmoved, four boards -- the same floats."""
+        tc = _cands()
+        _meta, decs = tc._fixture()
+        n = Counter()
+        for d in decs[::12]:
+            if d["opp"]["mp_used"] > 0 or d["stale"]:
+                continue
+            opp, rl, _cands_, ranked = _sim_lists(d)
+            _as_in_the_sim(d, opp, rl)
+            g = tc._game(d["unit"], d["board"])
+            moved = bool(d["rl_moved"] or d["rl_immobile"])
+            ends = None if moved else _enemy_ends(rl, opp, g.board)
+            hexes = set() if moved else {(x, y) for x, y, _ in ends}
+            uo, eo = opp.to_obs_dict(), rl.to_obs_dict()
+            for anchor in (None, (opp.x, opp.y)):
+                keys = princess._order_keys(ranked, uo, eo, g.board, g.board_hexes, g.los_table,
+                                            moved, anchor, hexes, ends)
+                assert len(keys) == len(ranked)
+                for m, k in zip(ranked, keys):
+                    assert princess.score_move_parts(
+                        m, uo, eo, g.board, g.board_hexes, g.los_table, moved, anchor,
+                        hexes, ends) == (k[0], k[2]), (tc._ident(d), m["dest_x"], m["dest_y"])
+            n["moved" if moved else "unmoved"] += 1
+            n["paths"] += len(ranked)
+        assert n == SCORING_MEMO_SAMPLE, n
 
     def test_expected_damage_on_four_boards(self):
         """Her own fire estimate on every stored ranked path of the path
@@ -227,7 +296,7 @@ class TestAgainstJava:
             if d["opp"]["mp_used"] > 0 or d["stale"]:
                 drop["her unit moved / stale list"] += 1
                 continue
-            opp, rl, _cands_, ranked = tc._sim_lists(d)
+            opp, rl, _cands_, ranked = _sim_lists(d)
             if tc._mp(opp) != tc._java_mp(d):
                 drop["MP not Java's"] += 1
                 continue
@@ -237,8 +306,8 @@ class TestAgainstJava:
             packed = {ps.sim_path_key(m, opp, obs) for m in ranked}
             top = [t for t in d["top"] if t[0] in packed]
             if len(top) < len(d["top"]):
-                # MoveToContact's long-range paths (not ported): every such
-                # decision is one
+                # MoveToContact's long-range paths (not unit paths): every
+                # such decision is one
                 assert d["java"]["behavior"] == "MoveToContact", tc._ident(d)
                 drop["stored MoveToContact paths not sim candidates"] += len(d["top"]) - len(top)
             drop["stored paths compared"] += len(top)
@@ -378,6 +447,21 @@ class TestRules:
             assert java_hex_direction(*a) == 0
         assert princess._facing_diff(8, 10, 5, 6, 10) == 0
         assert princess._facing_diff(8, 10, 3, 6, 10) == 1
+
+    def test_java_direction_hash(self):
+        """``firing.java_hex_direction`` on every ordered pair of distinct
+        hexes of a 32 x 34 board against Java's ``Coords.direction`` (OpenJDK
+        17, megamek ``ce1c938d5f``), as one hash: ``h = h * 31 + direction``
+        in Java ``long`` arithmetic from 0, loops x1, y1, x2, y2."""
+        from megamek_gym.sim.firing import java_hex_direction
+        h = 0
+        for x1 in range(32):
+            for y1 in range(34):
+                for x2 in range(32):
+                    for y2 in range(34):
+                        if (x1, y1) != (x2, y2):
+                            h = (h * 31 + java_hex_direction(x1, y1, x2, y2)) & 0xFFFFFFFFFFFFFFFF
+        assert (h - (1 << 64) if h >= 1 << 63 else h) == -3304920309987269860
 
     def test_armor_bias_front_only_destroyed_minus_three(self):
         """``getBiasTowardsFacing`` sums ``getArmor(loc)``: the front armor,
