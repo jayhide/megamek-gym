@@ -720,6 +720,24 @@ class TestRules:
         assert any(m["path"] and tuple(m["path"][0]) == (5, 11) and ph.path_hazard(m, ctx) == 0
                    for m in moves)
 
+    def test_a_water_hex_left_and_entered_again_counts_twice(self):
+        """BasicPathRanker.java:1423-1442 skips a step only when its hex is
+        the hex of the step *before* it, so a path that leaves a water hex and
+        comes back into it scores the hex twice (a hand-made path: forward
+        into the pond, back out, forward in again)."""
+        bf = _board(BATTLEFORCE)
+        u = _strip(_unit(x=5, y=11, facing=3), Location.LL)        # on land, facing the pond
+        ctx = _ctx(u, bf)
+        assert (5, 11) not in ctx.water and ctx.water[(5, 12)] == 1
+        assert bf.neighbor_table[5][11].index((5, 12)) == 3       # the first step goes forward
+        m = {"path": [(5, 12), (5, 11), (5, 12)], "backward_mask": 0b010,
+             "dest_x": 5, "dest_y": 12, "facing": 3, "mp_used": 3}
+        assert not pp._starts_with_a_step_on_the_start_hex(m, u, bf)
+        assert ph.path_hazard(m, ctx) == 100
+        # one entry: 50; a hex repeated by consecutive entries (a turn in it) once
+        assert ph.path_hazard(dict(m, path=[(5, 12)]), ctx) == 50
+        assert ph.path_hazard(dict(m, path=[(5, 12), (5, 12)]), ctx) == 50
+
     def test_both_legs(self):
         bf = _board(BATTLEFORCE)
         u = _strip(_unit(x=6, y=13, facing=5), Location.LL, Location.RL)
