@@ -164,7 +164,7 @@ copy of the search to keep in step with the Python one.
   addendum, *Adoption on the box*) after the scoreboard retrain drains. A second review gave
   "merge after one small fix"; the fixes are in *Addendum 2*, and the branch is merged into master
   (not deployed: the box keeps `632bfc5` until the retrain queue drains).
-- Compiled jump enumeration and move-dict output (`_enumerate_jump_moves`, `_longest_paths`,
+- *(Done 2026-11-29 for `_enumerate_jump_moves` and `_build_moves_deque`: [2026-11-29-compiled-selection-and-jumps.md](2026-11-29-compiled-selection-and-jumps.md); `_longest_paths` is Princess's and was left.)* Compiled jump enumeration and move-dict output (`_enumerate_jump_moves`, `_longest_paths`,
   `_build_moves_deque` into `_pathfind.c`): the Jenner's remaining 3–4 ms; expected Jenner step
   1.4 → ~1.6×; same gate.
 - After deployment: a paired box timing (one Locust lane, compiled vs `MEGAMEK_PURE_PYTHON_PATHFIND=1`)
