@@ -56,12 +56,16 @@ MTC_CLIMB = 5
 # and front-armor side bias (2026-11-28): rank-exact with the anchor 556 -> 759
 # (exact choice 510 -> 746, sim paths above Java's stored ranks 34 -> 1); the 51
 # left hold the other open terms
-CHOICE = {"exact": 746, "ranks: anchor False, none False": 51,
-          "ranks: anchor True, none False": 525, "ranks: anchor True, none True": 234,
-          "rank-exact UrbanMech": 212, "rank-exact Locust": 121, "rank-exact Hunchback": 99,
+# Since 2026-11-30 (her moved-enemy line of sight at the units' current state,
+# ``princess.los_as_they_stand``): Woodland Hunchback seed 16 round 18 (the RL
+# unit prone) is rank-exact (was anchor False / none False: 51 -> 50, 525 -> 526),
+# and the one decision with a sim path above Java's stored ranks is exact (746 ->
+# 748 with the first).
+CHOICE = {"exact": 748, "ranks: anchor False, none False": 50,
+          "ranks: anchor True, none False": 526, "ranks: anchor True, none True": 234,
+          "rank-exact UrbanMech": 212, "rank-exact Locust": 121, "rank-exact Hunchback": 100,
           "rank-exact Jenner": 81, "rank-exact Trebuchet": 74, "rank-exact Preta": 172,
-          "sim path above Java's stored ranks": 1, "tie longer than the stored paths": 12,
-          "not in the sim's list": 10}
+          "tie longer than the stored paths": 12, "not in the sim's list": 10}
 SKIPS = {None: 2172, "fell": 40}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}
 

@@ -349,7 +349,10 @@ def _compare_decisions(path_hazard=None):
       Java's and whose rank is not is the term's fault.
 
     Returns (counts per board, decisions with a hazard that differs, end
-    states whose rank is the term's fault)."""
+    states whose rank is the term's fault). A decision whose hazard values
+    agree but where Java's list holds an end state more often than the sim's
+    (list composition, not the term) is counted under "end state listed more
+    often in Java's list" and is not a hazard difference."""
     path_hazard = path_hazard or ph.path_hazard
     counts = {"BattleForce": Counter(), "Downtown": Counter()}
     hazard_diff, faults = [], []
@@ -385,8 +388,10 @@ def _compare_decisions(path_hazard=None):
             if building:
                 in_building.add(packed)
         common = (set(sim_h) & set(java_h)) - in_building
-        if any(java_h[k] - sim_h[k] or set(sim_h[k]) != set(java_h[k]) for k in common):
+        if any(set(sim_h[k]) != set(java_h[k]) for k in common):
             hazard_diff.append(_ident(d))
+        elif any(java_h[k] - sim_h[k] for k in common):
+            n["end state listed more often in Java's list"] += 1
         clean = True
         for k in common:
             wet = "with a hazard" if any(java_h[k]) else "without a hazard"
@@ -458,27 +463,38 @@ COVERAGE = {
 # states the older fixtures do not hold -- her unit or the enemy in or at
 # the water, often lying in it (BACKLOG "Princess's ranks below the first 20
 # on water boards"; on Downtown also the building term and her estimates in
-# the depth-2 hex). "behaviour is not Java's": all 26 on BattleForce 2 with
-# her unit prone in the pond (the sim's Engaged against Java's MoveToContact
-# and the like: her fire estimate for a unit lying in water, BACKLOG
-# "Observation / reward line of sight on true heights")
+# the depth-2 hex). Since 2026-11-30 her moved-enemy line of sight is Java's
+# ``getCachedLos`` (``princess.los_as_they_stand``: Java's table of standing
+# meks on hex floors, and the units as they stand;
+# docs/experiments/2026-11-30-princess-los-state.md): before it 26 BattleForce 2
+# and 20 Downtown decisions were "behaviour is not Java's" and 80 / 71 had
+# every rank exact. The 14 still not Java's all have her unit lying in depth-1
+# water: BattleForce 2 13 (pondleg 10 and bridgeleg 1 with a destroyed leg:
+# MoveToContact against NoPathToDestination, her long-range search, not in
+# this dump; pond Hunchback seed 6 round 3: Engaged in Java), Downtown 1
+# (deepleg Trebuchet seed 2 round 4, a destroyed leg). "end state listed more often in Java's list": the
+# hazard values agree, Java's long-range list holds an end state more times
+# than the sim's (BattleForce 2 north Locust seed 4 round 14: (1,12) with its
+# clipped path twice, the sim's list once; the decorations of BattleForce 2
+# are counted by cause in test_princess_longrange)
 SIM_DECISIONS = {
-    "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 27,
-                    "decisions with every rank exact": 80,
-                    "end states with a hazard": 2244,
-                    "end states with a hazard: rank exact": 2129,
-                    "end states without a hazard": 20325,
-                    "end states without a hazard: rank exact": 19611,
-                    "not compared: behaviour is not Java's": 26,
+    "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
+                    "decisions with every rank exact": 91,
+                    "end states with a hazard": 2402,
+                    "end states with a hazard: rank exact": 2290,
+                    "end states without a hazard": 20568,
+                    "end states without a hazard: rank exact": 19926,
+                    "end state listed more often in Java's list": 1,
+                    "not compared: behaviour is not Java's": 13,
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
-    "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 24,
-                 "decisions with every rank exact": 71,
-                 "end states with a hazard": 2924,
-                 "end states with a hazard: rank exact": 1457,
-                 "end states without a hazard": 22098,
-                 "end states without a hazard: rank exact": 19958,
-                 "not compared: behaviour is not Java's": 20,
+    "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 43,
+                 "decisions with every rank exact": 128,
+                 "end states with a hazard": 3108,
+                 "end states with a hazard: rank exact": 3006,
+                 "end states without a hazard": 22116,
+                 "end states without a hazard: rank exact": 20884,
+                 "not compared: behaviour is not Java's": 1,
                  "not compared: her unit has moved": 1},
 }
 

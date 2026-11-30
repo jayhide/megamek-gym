@@ -521,8 +521,10 @@ class TestAgainstJava:
         water hex with elevation 0 6, an open hex below its level 5. Her own
         state is the sim's, and the port's stages hold on them: the search on
         all 170, the long-range list (order, clipped path, similar paths and
-        decorations) on all 79, her behaviour on 168. ``RL_ELEVATION_BEHAVIOR``:
-        the two that differ."""
+        decorations) on all 79, her behaviour on all 170 (since her moved-enemy
+        line of sight reads both units as they stand,
+        ``princess.los_as_they_stand``; ``RL_ELEVATION_BEHAVIOR``: none
+        differ)."""
         n, terrain, differs = Counter(), Counter(), {}
         for board, unit in CELLS:
             for rec in _cell(board, unit):
@@ -712,11 +714,12 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open', 'wa
 #   roof she stands on.) With the RL unit inside a building (compared since
 #   2026-11-29, ``NOTES``): 17 more, Downtown Preta 14 and Trebuchet 3, cause
 #   unverified.
-# - "behavior": BattleForce 2 Preta seed 2 round 8 (``RL_ELEVATION_BEHAVIOR``).
+# - "behavior": none since 2026-11-30 (BattleForce 2 Preta seed 2 round 8 was
+#   one until her moved-enemy line of sight read the RL unit as it lies:
+#   ``RL_ELEVATION_BEHAVIOR``).
 
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
- ('BattleForce', 'Preta'): {'behavior': 1,
-                            'ok': 38,
+ ('BattleForce', 'Preta'): {'ok': 39,
                             'set: long-range list': 2,
                             'set: unit paths ranked': 2,
                             'unit paths': 5},
@@ -743,23 +746,24 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
  ('Woodland', 'Preta'): {'ok': 45},
  ('Woodland', 'Trebuchet'): {'ok': 36},
  ('Woodland', 'UrbanMech'): {'ok': 88, 'unit paths': 2}}
-# RL unit off the sim's elevation: (Java's behaviour, the sim's). Both: the RL
-# unit has moved and lies prone in a depth-1 water hex (stored elevation 0);
-# no path Java ranked has expected damage (she switches), the sim's
-# moved-enemy estimate has (2.1 / 3.78: her fire with line of sight). Cause
-# unverified; reading: Java has no line of sight to a mek lying under water,
-# the sim's line-of-sight table does not know the target's state.
-RL_ELEVATION_BEHAVIOR: dict = {
-    ("BattleForce", "Preta", 2, 8, 0): ("MoveToContact", "Engaged"),
-    ("Downtown", "Locust", 0, 1, 0): ("MoveToContact", "Engaged"),
-}
+# RL unit off the sim's elevation: (Java's behaviour, the sim's). None since
+# 2026-11-30. The two there were (BattleForce 2 Preta seed 2 round 8, Downtown
+# Locust seed 0 round 1: MoveToContact in Java, Engaged in the sim) had the RL
+# unit lying in a depth-1 water hex: Java's moved-enemy line of sight
+# (``BasicPathRanker.getCachedLos``) draws it as it lies, submerged, so no
+# ranked path has expected damage and she switches; the sim read the standing
+# table. Fixed by ``princess.los_as_they_stand`` (docs/experiments/
+# 2026-11-30-princess-los-state.md).
+RL_ELEVATION_BEHAVIOR: dict = {}
 # test_ranks_and_pick_of_the_long_range_list
-# 146 decisions rank the long-range list with Java's unit paths and behaviour:
-# 135 exact (2,574 stored paths; 2 of them lists ranked unvalidated, where a
-# clipped path's terms read the path as listed), her pick first in all 135; in
+# 147 decisions rank the long-range list with Java's unit paths and behaviour:
+# 136 exact (2,594 stored paths; 2 of them lists ranked unvalidated, where a
+# clipped path's terms read the path as listed), her pick first in all 136; in
 # 10 a stored path is not in the sim's list; 1 has stored units that postdate
 # the decision.
-RANKS: dict = {"decisions": 146, "exact": 135, "stored paths": 2574, "no valid unit path": 2,
+# (146 / 135 / 2,574 until 2026-11-30: the decision whose behaviour became Java's
+# with her line of sight at the units' current state is compared since, exact.)
+RANKS: dict = {"decisions": 147, "exact": 136, "stored paths": 2594, "no valid unit path": 2,
                "a stored path is not in the sim's list": 10}
 RANKS_KNOWN: dict = {
     # Java's record of the list holds a leveling target, (10,16), and the

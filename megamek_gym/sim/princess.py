@@ -31,7 +31,7 @@ from typing import NamedTuple
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import java_hex_direction
-from megamek_gym.sim.los import LosTable, compute_terrain_modifier
+from megamek_gym.sim.los import LosTable, compute_los, compute_terrain_modifier, los_height
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
@@ -196,6 +196,69 @@ def _max_damage_at_range(unit_obs: dict, from_x: int, from_y: int,
     return _sum_weapon_damage(unit_obs, dist)
 
 
+def current_rel_height(unit_obs: dict, board: Board) -> int:
+    """The unit's height above its hex level as it stands now: Java
+    ``Entity.getElevation() + getHeight()`` (``relHeight()``; ``Mek.height()``
+    0 prone, 1 standing): minus the water depth in water, the deck on a
+    bridge deck (``los.los_height``; a mek on a building hex is drawn standing
+    on the surface there, as the sim's weapon fire draws it -- the roof
+    elevation is not ported)."""
+    x, y = unit_obs["x"], unit_obs["y"]
+    return los_height(board, x, y, bool(unit_obs.get("prone", False))) - board.elevation(x, y)
+
+
+def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int, ty: int) -> bool:
+    """Java's precomputed line-of-sight table (``LosLookupTable``, built per
+    JVM for Princess, RLPrincess.java:87-92): a standing mek on each hex's
+    *floor* (``LosEffects.prepLosAttackInfo``, LosEffects.java:401-407:
+    ``hex.floor() + 1``, ``Hex.floor() = level - depth()``, the water depth;
+    a basement counts only with ``depth(true)``, Hex.java:396-411), drawn
+    without the water rules (no underwater combat, no land / submerged block:
+    the attack info has none of those flags). The sim's ``LosTable`` draws a
+    standing mek on the hex *surface*; the two differ only where a hex of the
+    pair is water (``compute_los`` at the floor heights, cached on the table)."""
+    if not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
+        return los_table.has_los(ax, ay, tx, ty)
+    cache = los_table.__dict__.get("_java_floor_los")
+    if cache is None:
+        cache = los_table.__dict__["_java_floor_los"] = {}
+    key = (ax, ay, tx, ty)
+    hit = cache.get(key)
+    if hit is None:
+        tb = getattr(los_table, "board", board)
+        hit = cache[key] = compute_los(
+            tb, ax, ay, tx, ty, tb.elevation(ax, ay) - tb.water_depth(ax, ay) + 1,
+            tb.elevation(tx, ty) - tb.water_depth(tx, ty) + 1, False)
+    return hit
+
+
+def los_as_they_stand(los_table: LosTable, board: Board,
+                      ax: int, ay: int, a_rel: int, tx: int, ty: int, t_rel: int) -> bool:
+    """Princess's line of sight in her moved-enemy estimates (Java
+    ``BasicPathRanker.getCachedLos``, BasicPathRanker.java:350-375): Java's
+    precomputed table (``java_table_los``: standing meks on hex floors), and
+    where it has a line ``LosEffects.calculateLOS``
+    with each entity's *current* height and elevation at the given hexes
+    (LosEffects.java:563-631: the attacker's top at ``getHeight() +
+    getElevation() + level``, the target's at ``relHeight() + level``) -- so a
+    prone or submerged unit is scored as it lies at every hex, also on the
+    paths that stand it up. ``a_rel`` / ``t_rel``: ``current_rel_height``.
+
+    Java memoises the result per (attacker hex, target hex) for one
+    ``rankPaths`` call (``PathRankerState.getLosCache``, cleared at its
+    start, PathRanker.java:110); with one enemy the two directions never
+    share a key with different entities (her fire is keyed (her end hex,
+    enemy hex), the enemy's (enemy hex, her end hex); a path onto the enemy's
+    hex shares (P, P), symmetric), so the memo returns what is computed
+    here."""
+    if not java_table_los(los_table, board, ax, ay, tx, ty):
+        return False
+    if a_rel == 1 and t_rel == 1 and not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
+        return True
+    return los_table.effects(ax, ay, board.elevation(ax, ay) + a_rel,
+                             tx, ty, board.elevation(tx, ty) + t_rel)[0]
+
+
 def _approx_closest_range(dest_x: int, dest_y: int,
                           enemy_x: int, enemy_y: int,
                           enemy_run_mp: int,
@@ -247,7 +310,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
     Java uses two code paths depending on whether the enemy has moved:
     - evaluateMovedEnemy (enemy_has_moved=True): Uses actual positions, terrain
-      LOS check, discount=0.42. Includes own physical (kick) damage and the
+      LOS at both units' current height and elevation (``los_as_they_stand``),
+      discount=0.42. Includes own physical (kick) damage and the
       enemy's kick against her when adjacent (``princess_physical``: Java's
       guessed kick to-hit from the path's end state, 0 at P(hit) <= 0.5).
     - evaluateUnmovedEnemy (enemy_has_moved=False): Uses the range to the
@@ -279,7 +343,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         for every move): ``"bias"`` = ``_armor_bias(unit_obs)``, ``"mine"`` /
         ``"theirs"`` = ``_sum_weapon_damage`` by range, ``"area"`` = the
         range to *enemy_area* by hex and her line-of-fire test by hex and
-        facing. The values are the ones computed without it.
+        facing, ``"rel"`` = both units' ``current_rel_height``. The values
+        are the ones computed without it.
     hazard: The path's hazard (Java ``checkPathForHazards``, the first part
         of the damage she expects to take, BasicPathRanker.java:851-852;
         ``princess_hazard.path_hazard``: the water term), when the caller has
@@ -335,8 +400,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         # (_max_damage_at_range both ways: line of sight, then the range sum)
         clipped_dist = board.hex_distance(dest_x, dest_y, ex, ey)
+        # line of sight at both units' current state (getCachedLos)
+        rel = cache.get("rel")
+        if rel is None:
+            rel = cache["rel"] = (current_rel_height(unit_obs, board),
+                                  current_rel_height(enemy_obs, board))
         my_firing_damage = 0.0
-        if los_table.has_los(dest_x, dest_y, ex, ey):
+        if los_as_they_stand(los_table, board, dest_x, dest_y, rel[0], ex, ey, rel[1]):
             v = mine.get(clipped_dist)
             if v is None:
                 v = mine[clipped_dist] = _sum_weapon_damage(unit_obs, clipped_dist)
@@ -350,7 +420,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         max_damage_done = my_firing_damage + my_physical_damage
 
         enemy_firing_damage = 0.0
-        if los_table.has_los(ex, ey, dest_x, dest_y):
+        if los_as_they_stand(los_table, board, ex, ey, rel[1], dest_x, dest_y, rel[0]):
             v = theirs.get(clipped_dist)
             if v is None:
                 v = theirs[clipped_dist] = _sum_weapon_damage(enemy_obs, clipped_dist)

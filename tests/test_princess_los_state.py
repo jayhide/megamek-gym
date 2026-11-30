@@ -1,0 +1,182 @@
+"""Princess's line of sight in her moved-enemy estimates (``princess.los_as_they_stand``) against Java.
+
+Java's ``BasicPathRanker.getCachedLos`` (BasicPathRanker.java:350-375) gives
+her fire estimate and the enemy's (``calculateMyDamagePotential`` /
+``calculateDamagePotential``, :389-398, :464-472) a line only where
+
+* Java's precomputed table (``LosLookupTable``: standing meks on hex *floors*,
+  ``LosEffects.prepLosAttackInfo``, LosEffects.java:401-407) has one, and
+* ``LosEffects.calculateLOS`` with each entity's *current* height and elevation
+  at the given hexes has one (LosEffects.java:563-631),
+
+so a prone or submerged unit is scored as it lies, on every path. The
+water-hazard fixture (``tests/data/princess_hazard_states.json.gz``) stores
+Java's expected damage per ranked path (``RankedPath.getExpectedDamage``: her
+fire + her kick estimate), which pins her direction path by path; the enemy's
+direction shows in the ranks (``test_princess_hazard.SIM_DECISIONS``,
+``test_princess_longrange``, ``test_princess_herding``).
+"""
+from __future__ import annotations
+
+import sys
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_princess_hazard as T  # noqa: E402
+
+from megamek_gym.sim import princess as P  # noqa: E402
+from megamek_gym.sim.los import compute_los  # noqa: E402
+
+ps = T.ps
+_REAL = P.los_as_they_stand
+_REAL_TABLE = P.java_table_los
+
+
+def _expected_damage(variant: str | None = None) -> Counter:
+    """Per stored ranked path of every compared decision with the RL unit
+    moved: Java's expected damage against the sim's, by state class (both
+    units standing on dry ground, or a unit prone / in water). *variant*: a
+    rule changed on purpose (the controls)."""
+    n = Counter()
+    with pytest.MonkeyPatch.context() as mp:
+        if variant is not None:
+            mp.setattr(P, "los_as_they_stand", _VARIANTS[variant])
+        for d in T._fixture()[1]:
+            if not (d["rl_moved"] or d["rl_immobile"]):
+                continue
+            skip, choice, opp, obs, _keys_fn = T._sim_decision(d)
+            if skip:
+                n["not compared"] += 1
+                continue
+            b = T._board(d["board"])
+            rl_obs = T._units(d)[1].to_obs_dict()
+            lying = (P.current_rel_height(obs, b), P.current_rel_height(rl_obs, b)) != (1, 1) or any(
+                b.water_depth(u["x"], u["y"]) for u in (obs, rl_obs))
+            cls = "a unit prone or in water" if lying else "both standing on dry ground"
+            sim: dict = {}
+            for m, k in zip(choice.paths, choice.keys):
+                sim.setdefault(ps.sim_path_key(m, opp, obs), set()).add(k[2])
+            for packed, _steps, _rank, ed, _hz in d["ranked"]:
+                if packed in sim:
+                    hit = any(abs(e - float(ed)) <= 1e-9 for e in sim[packed])
+                    n[f"{cls}: {'exact' if hit else 'off'}"] += 1
+                    if not hit:
+                        n[("off", T._ident(d))] += 1
+    return n
+
+
+def _standing(t, b, ax, ay, ar, tx, ty, tr):
+    """The rule before 2026-11-30: the sim's standing table only."""
+    return t.has_los(ax, ay, tx, ty)
+
+
+_VARIANTS = {
+    "the sim's standing table only": _standing,
+    "the sim's surface table for Java's": lambda t, b, ax, ay, ar, tx, ty, tr: (
+        t.has_los(ax, ay, tx, ty) and (ar == tr == 1 and not (b.water_depth(ax, ay) or b.water_depth(tx, ty))
+                                       or t.effects(ax, ay, b.elevation(ax, ay) + ar,
+                                                    tx, ty, b.elevation(tx, ty) + tr)[0])),
+    "no table, the current state only": lambda t, b, ax, ay, ar, tx, ty, tr: t.effects(
+        ax, ay, b.elevation(ax, ay) + ar, tx, ty, b.elevation(tx, ty) + tr)[0],
+    "attacker and target heights swapped": lambda t, b, ax, ay, ar, tx, ty, tr: _REAL(
+        t, b, ax, ay, tr, tx, ty, ar),
+    "the attacker standing": lambda t, b, ax, ay, ar, tx, ty, tr: _REAL(t, b, ax, ay, 1, tx, ty, tr),
+    "the target standing": lambda t, b, ax, ay, ar, tx, ty, tr: _REAL(t, b, ax, ay, ar, tx, ty, 1),
+}
+
+# Stored ranked paths of the compared moved-enemy decisions (hazard fixture),
+# Java's expected damage against the sim's. The 4 off: BattleForce 2 pondarm
+# Jenner seed 2 round 8 (both units in the pond, Java 12.292 = sim 12.88 -
+# 0.588): off under every variant of the line of sight -- another term (not
+# traced). Before the port (the sim's standing table) 2,541 paths were off
+# (131 of them with both units on dry ground: paths ending in Downtown's
+# depth-2 hex, Java's floor table) and 42 decisions were not compared (their
+# behaviour not Java's); with the surface table in place of Java's floor table
+# 185 (the 131 among them).
+EXPECTED_DAMAGE = {
+    "both standing on dry ground: exact": 21576,
+    "a unit prone or in water: exact": 12531,
+    "a unit prone or in water: off": 4,
+    ("off", ("pondarm", "Jenner", 2, 8, 0)): 4,
+    "not compared": 7,
+}
+
+
+class TestAgainstJava:
+    def test_expected_damage_of_the_stored_paths(self):
+        assert dict(_expected_damage()) == EXPECTED_DAMAGE
+
+    @pytest.mark.parametrize("variant", sorted(_VARIANTS))
+    def test_control(self, variant):
+        """Each rule changed is reported: more stored paths off."""
+        got = _expected_damage(variant)
+        off = sum(v for k, v in got.items() if isinstance(k, str) and k.endswith(": off"))
+        assert off > EXPECTED_DAMAGE["a unit prone or in water: off"], variant
+
+
+def _board(name=T.BATTLEFORCE):
+    return T._board(name)
+
+
+class TestRules:
+    def test_dry_and_standing_is_the_table(self):
+        """Both units standing on dry ground: the sim's standing table, pair
+        for pair (Woodland, every pair from one hex row)."""
+        b, t = T._board(T.WOODLAND), T._los(T.WOODLAND)
+        for ax in range(b.width):
+            for tx in range(b.width):
+                for ty in range(b.height):
+                    assert _REAL(t, b, ax, 8, 1, tx, ty, 1) == t.has_los(ax, 8, tx, ty)
+
+    def test_javas_table_puts_meks_on_hex_floors(self):
+        """Java's table: a standing mek on the floor of a water hex (its top at
+        the surface in depth 1, below it in depth 2), drawn without the water
+        rules; the sim's table on dry pairs."""
+        b, t = T._board(T.DOWNTOWN), T._los(T.DOWNTOWN)
+        n = Counter()
+        for x in range(b.width):
+            for y in range(b.height):
+                if (x, y) == (7, 8):
+                    continue
+                java = _REAL_TABLE(t, b, 7, 8, x, y)
+                assert java == compute_los(b, 7, 8, x, y, b.elevation(7, 8) - 2 + 1,
+                                           b.elevation(x, y) - b.water_depth(x, y) + 1, False)
+                n[(t.has_los(7, 8, x, y), java)] += 1
+                if not b.water_depth(x, y):
+                    assert _REAL_TABLE(t, b, 6, 8, x, y) == t.has_los(6, 8, x, y)
+        # the depth-2 hex: the floor table has fewer lines than the surface one, never more
+        assert n[(False, True)] == 0 and n[(True, False)] > 0
+
+    def test_a_unit_lying_in_water_is_submerged(self):
+        """A mek lying in depth-1 water has its top below the surface: no line
+        to or from a unit on land (LosEffects.java:787-793) on any path,
+        also those that stand her up; standing in it, the line is there."""
+        b, t = _board(), T._los(T.BATTLEFORCE)
+        lying = P.current_rel_height({"x": 4, "y": 14, "prone": True}, b)
+        standing = P.current_rel_height({"x": 4, "y": 14, "prone": False}, b)
+        assert (lying, standing) == (-1, 0)
+        for tx, ty in ((7, 14), (6, 12), (8, 10)):
+            if not t.has_los(4, 14, tx, ty):
+                continue
+            assert not P.los_as_they_stand(t, b, 4, 14, lying, tx, ty, 1)
+            assert not P.los_as_they_stand(t, b, tx, ty, 1, 4, 14, lying)
+            assert P.los_as_they_stand(t, b, 4, 14, standing, tx, ty, 1)
+
+    def test_her_current_state_is_read_at_every_end_hex(self):
+        """Her height above the hex is the one she has now, wherever the path
+        ends: lying on dry ground she is drawn lying at every end hex."""
+        b = _board()
+        her = {"x": 8, "y": 10, "prone": True}
+        assert P.current_rel_height(her, b) == 0
+        assert P.current_rel_height(dict(her, prone=False), b) == 1
+        # ... and the score reads it once per decision (cache "rel")
+        cache = {"bias": 0, "mine": {}, "theirs": {}}
+        move = {"dest_x": 8, "dest_y": 9, "facing": 0, "mp_used": 1}
+        en = {"x": 8, "y": 5, "facing": 3, "weapons": [], "prone": False}
+        P.score_move_parts(move, dict(her, weapons=[], armor=[], facing=0), en, b, b.to_obs_hexes(),
+                           T._los(T.BATTLEFORCE), True, None, cache=cache)
+        assert cache["rel"] == (0, 1)
