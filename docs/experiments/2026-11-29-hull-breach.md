@@ -378,6 +378,67 @@ change seeded games on water boards only.
 | `test_breach_replay.py::TestFixture::test_meta`, `test_what_is_left_out_is_counted` | 1,375 → 1,446 episodes (1,375 kept for the first replay), the record counts, the skip reasons | the fixture is rebuilt with each episode's move and the 71 landing-roll episodes; the pins are by hand as before |
 | `test_breach_replay.py::TestReplay`, `TestControls` | iterate `_episodes()` (the 1,375) instead of the whole fixture | the 71 new episodes hold a roll the first replay has no rule for; every assert unchanged |
 
+### Part B: the piloting roll for running with a damaged hip or gyro (F3) — rule and decision rule
+
+**Java** (`4df46c5cb8`). After the steps of a move and after the unit's position, facing, distance, movement type
+and MP are set (`MovePathHandler.java:470-475`), "if we ran with destroyed hip or gyro, we need a psr"
+(`:516-520`): `Entity.checkRunningWithDamage(overallMoveType)` (`Entity.java:8171-8193`), and, unless it is a
+check-false and the unit cannot fall, `doSkillCheckInPlace` (`TWGameManager.java:8692-8756`).
+
+* **When**: the path's type is run or sprint (`overallMoveType = md.getLastStepMovementType()`, `:384`: fixed
+  before the move), the mek can fall (`Mek.canFall`: not prone, `Mek.java:1365-1367` — so not after a fall earlier
+  in the same path, not after a skid, not for a unit that stays down), and it has a gyro slot that is destroyed or
+  breached (`getBadCriticalSlots`, `Entity.java:5599-5601`; a slot only hit this phase is not) or a hip crit
+  (`Mek.hasHipCrit` / `legHasHipCrit`, `Mek.java:680-703`: a leg that is not destroyed whose hip has no good slot
+  — a flooded leg's hip counts at once). A jump is not a run (its own landing roll, `:776`).
+* **Target**: the base piloting roll for the move's type (`getBasePilotingRoll(overallMoveType)`: +3 gyro, +2 per
+  bad hip, +1 per other actuator, +2 for a sprint) + 0 for the trigger + the terrain modifier of the hex (0 on the
+  sim's terrains).
+* **Place in the order of rolls**: after every step's rolls (get-up, skid checks, water entries and the exposure
+  of each step) and before the exposure of the end of the move (`:1076`) and the rolls of the end of the movement
+  phase. A prone unit that stands and whose move is a run rolls it after its get-up roll; a mek whose leg floods
+  on a step of a run rolls it in the same move.
+* **A failure** is a fall in place (`doEntityFall(entity, roll)`): prone, new facing, fall damage (in water: the
+  water damage and breach rolls of any fall there), the pilot's roll against the failed roll's target. The unit
+  keeps the move's MP, distance and movement type (run). No further turn follows from it (`fellDuringMovement` is
+  not set, `:1087`).
+* **Not ported**: Java makes the roll for a unit a breach destroyed on the last step too (`doSkillCheckInPlace`
+  checks neither `isDoomed` nor `isDestroyed`), dice and a fall of a unit that is out of the game; the sim does not.
+* **Princess**: her moves go through the same server code, so through the same sim function. Her ranking is not
+  changed: the sim's path success probability has carried this roll since the candidate port
+  (`princess_paths.py:327-334`, `movement.run_damage_probability`), as Java's does (`SharedUtility.java:599-601`).
+
+**Java dice evidence**: 108 logs of the stored sets hold the trigger; 81 pass the episode rule (the others: weapon
+fire on the unit in the same log, a skid check in the same move). The gyro case is among them (a gyro hit and no
+hip damage: target 5 + 3).
+
+**Scope warning, stated before any run**: this rule is not a water rule. A gyro or hip critical hit happens on
+every board, so seeded games change on the open boards too wherever such a unit runs. The assignment expects the
+open-board game-hash cells to stay identical and says to stop if one moves; the prediction is that some will.
+
+**Decision rule for the whole-game reading** (written before any gate run of the review fixes; `outcome_parity.py
+gate --workers 4`, compiled pathfinder, same seeds; four trees: the base `4b204c6`, the branch before the fixes
+`d7cdfd5`, Part A `c7666ec`, Part B):
+
+1. **Part A against `d7cdfd5`** (a jump's water-landing fall, the move's type). Groups without water (Woodland):
+   identical to the game. BattleForce 2 / Downtown groups of units that do not jump (Hunchback, Locust, Preta,
+   Trebuchet): may differ only through the move's type (a flooded leg on a walk at full MP); predicted under 1
+   point in every quantity. Jenner and UrbanMech groups: the water landing costs twice the damage; predicted under
+   3 points in every quantity, no direction predicted (both sides jump).
+2. **BattleForce 2, Princess arm, on Part A and on Part B**: *ready* iff none of the six mirror groups has a
+   flagged quantity (|z| ≥ 2.58 and |gap| ≥ 3) — the rule of the first gate, unchanged. A group that becomes
+   flagged blocks, and the entry says what else is needed.
+3. **Part B against Part A**. The roll takes wins from whichever side runs more often with a damaged hip or gyro.
+   The scripted RL policy does not look at a move's success probability (the legal list only drops moves under
+   0.3), Princess does (her fall term): predicted that the scripted side loses 0.5 to 3 points of WIN against
+   Princess on every board, less in the both-scripted groups (symmetric). Since Java makes this roll, a gap that
+   moves must be read against Java: (a) the pooled |WIN gap| of the Princess arm does not grow by more than 1
+   point → consistent with a correct port; (b) it grows by more → the port is exact on the 81 Java episodes but
+   something around it is not Java's (candidates: the scripted side's legal list, Princess's avoidance), named
+   with a BACKLOG row; not a reason to drop the rule.
+4. Every `MOVED` / `BRANCH` verdict of Part A and of Part B is named with the tree that produced it (base →
+   `d7cdfd5` → Part A → Part B) and a cause or a BACKLOG row.
+
 ## Records
 
 * megamek-gym `hull-breach`: `d7cdfd5` (rule, pins, entry with the decision rule), `37862f4` (gate results, the live
