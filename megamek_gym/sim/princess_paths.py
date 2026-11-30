@@ -47,12 +47,29 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _SkidFactors, _stand_still_moves,
+    _facing_bfs_deque, _NO_WATER_ROLL, _SkidFactors, _stand_still_moves,
     run_damage_probability,
 )
 from megamek_gym.sim.unit import Unit
 
 FALL_TOLERANCE = 0.75   # Princess.java: getFallShameIndex() / 20d + 0.50d, index 5
+
+
+def water_roll_piloting(unit: Unit) -> int:
+    """The base the water-entry rolls of her paths' success probability are
+    counted from: her base piloting target, or ``movement._NO_WATER_ROLL``
+    (no roll) while she lies prone. Java's path success probability
+    (``PathRanker.getMovePathSuccessProbability`` -> ``SharedUtility
+    .getPSRList``) asks ``Entity.checkWaterMove(step, ...)`` for each step,
+    which needs ``canFall()`` (Entity.java:8598-8617), false while the unit is
+    prone (Mek.java:1365-1367); the entity her ranker reads is the unmoved
+    one, so a prone start has no water-entry roll on any path of the list,
+    also after its ``GET_UP``. The RL list's rule of 2026-11-29
+    (``movement._NO_WATER_ROLL``; ``tests/test_legal_list_fixes.py``
+    ``TestProneWaterRoll``). Her unit paths (``_longest_paths``) and her
+    long-range paths (``princess_longrange._water_psr``) read it; a jump's
+    landing keeps its roll (the two-argument ``checkWaterMove``)."""
+    return _NO_WATER_ROLL if unit.prone else unit.base_piloting_target()
 
 
 def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
@@ -70,8 +87,10 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
         return []       # the get-up step alone is over the pass's MP limit
     walk_mp = max(0, walk_mp)
     accepted: dict = {}
+    # the water-entry rolls' base (none for a prone start); the skid checks
+    # below read her piloting
     _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max(walk_mp, run_mp),
-                      unit.base_piloting_target(), backward=backward, blocked_hex=enemy_xy,
+                      water_roll_piloting(unit), backward=backward, blocked_hex=enemy_xy,
                       has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
                       prone_stand_cost=stand_cost)
     sx, sy, sf = unit.x, unit.y, unit.facing

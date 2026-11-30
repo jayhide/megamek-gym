@@ -467,14 +467,18 @@ COVERAGE = {
 # potential locations (flank kick, unmoved-enemy area) were the sim's for
 # 5 MP -- BattleForce 2 80 -> 86 decisions with every rank exact (82 of the
 # 97 whose ranked set is Java's), Downtown 71 (one more end state with a
-# hazard and 151 without one exact)
+# hazard and 151 without one exact). And since 2026-11-30 her paths from a
+# prone start have no water-entry roll in their success probability
+# (``princess_paths.water_roll_piloting``; ``TestProneStartWaterRoll``):
+# BattleForce 2 86 -> 88, 14 more end states compared (three decisions
+# whose ranked set becomes Java's), 81 more exact; Downtown unchanged
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 27,
-                    "decisions with every rank exact": 86,
-                    "end states with a hazard": 2244,
-                    "end states with a hazard: rank exact": 2233,
-                    "end states without a hazard": 20325,
-                    "end states without a hazard: rank exact": 19918,
+                    "decisions with every rank exact": 88,
+                    "end states with a hazard": 2246,
+                    "end states with a hazard: rank exact": 2239,
+                    "end states without a hazard": 20337,
+                    "end states without a hazard: rank exact": 19993,
                     "not compared: behaviour is not Java's": 26,
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
@@ -899,3 +903,89 @@ class TestRules:
             return m["facing"], m["mp_used"]
         assert pick(False) == (4, 1)
         assert pick(True) == (3, 0)
+
+
+# ---------------------------------------------------------------------------
+# A prone start: no water-entry roll in her paths' success probability
+# ---------------------------------------------------------------------------
+
+def _decision_reading(d: dict):
+    """(Java's ranked set reproduced, every common rank exact, Java's pick in
+    the sim's set tied for best) of one stored decision, or None when it is
+    not compared (``_sim_decision``)."""
+    skip, choice, opp, obs, _k = _sim_decision(d)
+    if skip:
+        return None
+    sim, java = {}, {}
+    for m, k in zip(choice.paths, choice.keys):
+        sim.setdefault(ps.sim_path_key(m, opp, obs), []).append(k[0])
+    for packed, _steps, rank, _dmg, _hz in d["ranked"]:
+        java.setdefault(packed, []).append(rank)
+    same = Counter({k: len(v) for k, v in sim.items()}) == Counter({k: len(v) for k, v in java.items()})
+    exact = all(sorted(sim[k]) == sorted(java[k]) for k in set(sim) & set(java))
+    best = max(choice.keys)[:3] if choice.keys else None
+    tied = {ps.sim_path_key(m, opp, obs) for m, k in zip(choice.paths, choice.keys) if k[:3] == best}
+    return same, exact, d["java"]["best"] in tied
+
+
+# The BattleForce 2 decisions of the fixture the rule changes (all with her
+# unit lying in the pond): (ranked set Java's, every rank exact, Java's pick
+# in the sim's tied top) with the rule / with the roll counted as before.
+# The ones still not exact have another term off (her line of sight at the
+# units' current state, BACKLOG "Princess's line of sight at the units'
+# current state").
+PRONE_WATER_DECISIONS = {
+    ("pond", "Hunchback", 7, 2, 0): ((True, True, True), (True, False, False)),
+    ("pondlt", "Trebuchet", 1, 2, 0): ((True, True, True), (True, False, False)),
+    ("pondarm", "Trebuchet", 0, 3, 0): ((True, False, True), (True, False, False)),
+    ("pondarm", "Jenner", 2, 8, 0): ((True, False, True), (False, False, True)),
+    ("pondarm", "Preta", 2, 8, 0): ((True, False, True), (False, False, True)),
+    ("pondlt", "Preta", 0, 7, 0): ((True, False, True), (False, False, True)),
+}
+
+
+class TestProneStartWaterRoll:
+    """Java's path success probability asks ``Entity.checkWaterMove(step,
+    ...)`` per step, which needs ``canFall()`` (Entity.java:8598-8617), false
+    while the unit lies prone (Mek.java:1365-1367): a prone start has no
+    water-entry roll on any path of her list, also after its ``GET_UP``
+    (``princess_paths.water_roll_piloting``; the RL list's rule,
+    ``test_legal_list_fixes.TestProneWaterRoll``)."""
+
+    @staticmethod
+    def _readings():
+        return {_ident(d): _decision_reading(d) for d in _fixture()[1]
+                if any(hz for _p, _r, hz, _s, _j, b in _java_paths(d) if not b)}
+
+    def test_javas_ranks_on_the_stored_decisions(self, monkeypatch):
+        """With the rule the decisions of ``PRONE_WATER_DECISIONS`` read as
+        pinned; with the roll put back (the seeded error) they read as before
+        and no other decision of the fixture moves."""
+        now = self._readings()
+        monkeypatch.setattr(pp, "water_roll_piloting", lambda u: u.base_piloting_target())
+        before = self._readings()
+        changed = {k: (now[k], before[k]) for k in now if now[k] != before[k]}
+        assert changed == PRONE_WATER_DECISIONS
+
+    def test_rule(self):
+        """A prone unit at the pond: every unit path and long-range path into
+        water has success probability 1.0 (no other roll on them here); the
+        same unit standing has the roll on every one."""
+        bf = _board(BATTLEFORCE)
+        water = _ctx(_strip(_unit(), Location.LL), bf).water
+        u = _unit(x=5, y=11, facing=3)          # a Trebuchet on land, beside the pond
+        u.prone = True
+        assert pp.water_roll_piloting(u) < 2
+        wet = [m for m in _paths(u, bf) if any(tuple(h) in water for h in m["path"])]
+        assert {tuple(m["path"]) for m in wet} == {((5, 12),), ((4, 12),)}
+        assert all(m["success_probability"] == 1.0 for m in wet)
+        p, w = lr._water_psr(u, bf, ((5, 12), (5, 13)), u.base_piloting_target())
+        assert (p, w) == (1.0, True)
+        lm = lr.steps_move(u, bf, "UF", (2, 5), True, {"climb_start": True})
+        assert lm["path"] == ((5, 12),) and lm["success_probability"] == 1.0
+        u.prone = False
+        assert pp.water_roll_piloting(u) == u.base_piloting_target()
+        wet_up = [m for m in _paths(u, bf) if any(tuple(h) in water for h in m["path"])]
+        assert wet_up and all(m["success_probability"] < 1.0 for m in wet_up)
+        assert lr.steps_move(u, bf, "F", (3,), True, {"climb_start": True})["success_probability"] < 1.0
+        assert lr._water_psr(u, bf, ((5, 12),))[0] < 1.0

@@ -406,3 +406,23 @@ One commit each.
   comparison) and 2 with the RL unit moved (its potential locations not read). The herding and unmoved-estimate
   fixtures matched both units already. Test-only: no game changes.
 
+* **Class B, her prone start's water-entry roll** (this commit). Java's path success probability asks
+  `Entity.checkWaterMove(step, …)` per step, which needs `canFall()` (Entity.java:8598-8617; false while the unit
+  lies prone, `Mek.canFall`, Mek.java:1365-1367), and her ranker reads the unmoved entity, so a prone start has no
+  water-entry roll on any path of her list, also after its `GET_UP`. Ported as the RL list's rule of 2026-11-29
+  (`movement._NO_WATER_ROLL`): one helper, `princess_paths.water_roll_piloting(unit)`, read by her unit paths
+  (`_longest_paths`, the search's piloting base; the skid checks keep her piloting) and her long-range paths
+  (`princess_longrange._water_psr`); a jump's landing keeps its roll (the two-argument `checkWaterMove`, as in the RL
+  list). `movement.py` / `board.py` / `_pathfind.c` untouched (the compiled pathfinder takes the base as an
+  argument; it already gets −10 from the RL list). Pin (`TestProneStartWaterRoll`): with the roll put back (the
+  seeded error) exactly 6 BattleForce 2 decisions of the fixture read differently, all with her unit lying in the
+  pond, and every one moves toward Java with the rule — `pond` Hunchback 7/2 and `pondlt` Trebuchet 1/2 become
+  rank-exact with Java's pick in the sim's tied top; `pondarm` Trebuchet 0/3 gets Java's pick into the tied top;
+  `pondarm` Jenner 2/8, `pondarm` Preta 2/8 and `pondlt` Preta 0/7 get Java's ranked set (still off by her line of
+  sight, class C). The follow-up's counterfactual expected 3 + 1 decisions: the three ranked sets, and the two
+  exact plus one pick — as found. `SIM_DECISIONS`: BattleForce 2 86 → 88 decisions rank-exact; same ranked set
+  97 → 100, of which rank-exact 82 → 84; Downtown unchanged (no prone start in water among its compared
+  decisions). Rule test: a prone Trebuchet beside the pond, every unit path into water at 1.0 and a long-range
+  `UF` path at 1.0; standing, every one below 1.0. Mutation (the helper returns her piloting): 4 tests fail.
+  `test_princess_candidates` / `_longrange` / `_unmoved` / `_herding` / `_physical` / `_tie_break`,
+  `test_water_jump`, `test_legal_list_fixes`: 250 passed, no pin moves.
