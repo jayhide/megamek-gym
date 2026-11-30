@@ -88,18 +88,23 @@ against the set tied for best without it):
 |---|---|---|---|---|---|---|
 | BattleForce 2, six mirrors | 3,600 | 408 | **2** (Locust 1, Trebuchet 1) | 37,414 | 1,749 | 22 (21 in the one Trebuchet game) |
 | BattleForce 2, park cell (Jenner) | 400 | 113 | **0** | 3,004 | 260 | 0 |
-| Downtown, six mirrors | 5,400 | 726 | **9** (Locust 8, Preta 1) | 82,020 | 2,037 | 63 |
+| Downtown, six mirrors | 5,400 | 726 | **9** (Locust 8, Preta 1) | 82,013 | 2,013 | 54 |
+| Woodland, six mirrors + park cell | 5,200 | 0 | **0** | 54,502 | 0 (no water: no context is built) | 0 |
 
 The term is on a ranked path in one game in nine on BattleForce 2 and changes her pick in 2 of 4,000 games (0.05 %):
 a path through water with a bare leg is rarely the best path without the term either. Both BattleForce 2 games are
 the same case: her unit lies in the pond and cannot or does not stand (Locust seed 58 of the corner pair, round 5,
-at (2,4) with a bare left arm; Trebuchet seed 191 of the centre pair, rounds 20-40, at (5,2) with four bare
+at (2,4) with a bare left arm; Trebuchet seed 191 of the centre pair, from round 20 on, at (5,2) with four bare
 locations), and the turn towards the enemy it made lying down is a prone step in water, which the term scores (50
-per bare location, 1000 with the right torso), so she lies still instead. It is not "never", so the term is ported;
-the whole-game effect predicted from this is below the gate's resolution.
+per bare location, 1000 with the right torso), so she lies still instead. On Downtown eight of the nine games are
+that case in the depth-2 hex (7,8), and one is a standing Locust with a bare right torso at (7,11) that no longer
+goes into (7,8). It is not "never", so the term is ported; the whole-game effect predicted from this is below the
+gate's resolution.
 
-(The table was measured before the right-torso reading of point 4 was in the term; the two BattleForce 2 cells with
-a changed pick were measured again with it: same counts.)
+(Measured with the term as ported, `m3` of the scratch directory: the sim's own games with the term, each pick
+compared with the set tied for best without it. A first run before the right-torso reading of point 4 was in the
+term gave the same games on BattleForce 2 and 63 instead of 54 changed decisions on Downtown, in the same nine
+games.)
 
 ## Decision rule for the whole-game reading (pre-registered)
 
@@ -124,3 +129,66 @@ ranked set the sim reproduces.
 
 Game hash, predicted: every Woodland / Desert Mountain 2 / Grasslands cell IDENTICAL to the hull-breach branch in
 both pathfinder forms; BattleForce 2 / Downtown cells may move (few games).
+
+## The port
+
+`megamek_gym/sim/princess_hazard.py` (`hazard_context`, `path_hazard`, `hex_hazard`), added to the damage she expects
+to take in `princess.score_move_parts` (`hazard + enemy estimate`, the order of Java's sum) and computed once per
+path in `princess._order_keys`, whose score cache now also keys on the hazard (two paths to one end state can differ
+in it). No context is built — and nothing else runs — when her unit has no location without front armor or the board
+has no water, so every board without water is untouched. Every consumer of her ranking gets the term:
+`Game._opponent_moves` / `_select_opponent_move`, the `opponent_move_epsilon` top-k pool, and
+`reply.predict_replies`.
+
+## The pin (Java: megamek `rl-hazard-dump` `af5702608a` = `rl-building-fields` `0f4d8ec25c` + the dump)
+
+**Dump.** `rl.debug.paths` gets one more line per decision, `[rl-paths-hazard]`: `damageExpectedPath` of every
+ranked path (`BasicPathRanker.java:854`: the sum of the three parts above, before the enemies' estimates), and the
+armor per location, the elevation and the prone state of the entity object the ranked paths hold. That object is
+not always the game's current one: in 97 of 4,878 collected decisions an entity update had replaced it since the
+paths were found (the first form of the dump logged the current object's armor and disagreed with the ranker in
+exactly those decisions, most of them the round a location was destroyed by `inject_state`).
+
+**Collection** (`tools/validation/princess_hazard_states.py`, 534 Java games against the real Princess, forced
+withdrawal off, the scripted engage policy on the RL side): BattleForce 2 from the two gate start pairs, from a start
+in the pond (4,13) and beside the bridge (2,7); Downtown from starts in and beside its water hexes (7,7) / (7,8).
+The bridge refuses armor for a unit the RL client does not own, so a bare location of hers comes from play, or from
+`destroy_locations` (a destroyed leg, arm, right or left torso: nine scenarios). 4,878 decisions, 581 with a water
+hazard on a ranked path. The fixture (`tests/data/princess_hazard_states.json.gz`, 608 kB) keeps 412: up to 8 of
+those per scenario and unit, spread over the state classes seen, and one per cell with a bare location and no
+hazard.
+
+| Comparison | Fixture (asserted, `tests/test_princess_hazard.py`) | Whole collection (measured once) |
+|---|---|---|
+| **Java's hazard on Java's own steps** (a walk over each stored step list written in the test, `hex_hazard` per hex; paths with a step in a building hex set aside: 36 / 251, each above the water term in Java) | 67,622 paths, 7,161 with a hazard: **0 differences** | 436,798 paths of the 2,702 decisions with a bare location, 12,303 with a hazard: **0 differences** |
+| **`path_hazard` in the sim's own decision** (`ranked_list` as `Game._opponent_moves` calls it — her unit paths or her long-range list — on the stored units; per end state Java ranked) | 320 decisions with a water hazard, 270 compared: 47,591 end states, 5,168 with a hazard: **0 differences** | 581 decisions, 437 compared: 62,486 end states, 6,953 with a hazard: **0 differences** |
+| **Rank of those end states**, bit for bit; else is another term off (the sim's score without the hazard is not Java's rank + hazard either)? | with a hazard: BattleForce 2 **2,129 of 2,244 exact**, Downtown 1,457 of 2,924; the rest another term; **0 the term's fault** | BattleForce 2 3,304 of 3,421, Downtown 1,918 of 3,532; **0 the term's fault** |
+
+Cases the stored paths hold (paths, fixture): a depth-1 hex entered 294, a depth-2 hex entered 30; jump landings in
+depth 1 / 2: 1,921 / 450; the start hex counted for a turn (2,214 standing, 218 lying down), a `GET_UP` (960, scored
+standing) and a long-range path's `CLIMB_MODE_ON` (510 standing, 607 prone); the start hex **not** counted when the
+first step leaves it (857) and for the empty path (201); a bridge deck stepped on with a bare leg (48: nothing for
+the hex); destroyed locations (4,786); every location submerged at 50 each (3,420, the left torso among them in
+1,074); **1000 by the right torso alone** (39 walked or prone steps, 144 jumps into the depth-2 hex), by the center
+torso (2 + 42), by both (6). From source only: a bare head.
+
+Controls (each must be reported, and is): the right torso not deadly; the left torso deadly too; the center torso
+not deadly; depth 2 submerging the legs only; a standing mek's arms in the water; a prone step scored standing; the
+start hex always / never counted; a bridge hex taken for water; a jump scored like a walk; a destroyed location
+left out; an armored leg taken for bare; bare legs taken for armored; on the sim side the start hex left out, a
+jump counting its start hex, the term 0, the term + 50, and the term left out of the score (then every one of the
+3,586 rank-exact end states with a hazard is reported).
+
+**What the comparison also showed** (older than this port, not fixed here; BACKLOG rows):
+
+* *Another term of her score* differs on some path in 38 of 118 compared BattleForce 2 decisions (714 of 20,325 end
+  states without a hazard; in 7 of the 118 Java's pick is not first under the sim's order) and in 81 of 152 on
+  Downtown (building term, the depth-2 hex). The older Princess fixtures store the first 20 ranked paths; this one
+  stores all of them, on states with her unit or the enemy in or at the water.
+* *Her behaviour* is not Java's in 26 of 147 BattleForce 2 decisions of the fixture (86 of 302 in the collection):
+  every one with her unit lying in the pond (the sim Engaged where Java is in MoveToContact, and the reverse) —
+  her fire estimate for a unit lying in water, which reads the standing-height line-of-sight table (BACKLOG
+  "Observation / reward line of sight on true heights").
+
+These states are selected (start hexes in the pond, destroyed legs); how often whole games reach them is what the
+gate measures.
