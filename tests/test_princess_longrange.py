@@ -134,9 +134,12 @@ def _units(d: dict):
         for i, w in enumerate(u.template.weapons):
             if w.location in gone:
                 u.weapon_destroyed[i] = True
-    # a jump jet hit is not in the observation: Java's jump MP
+    # a jump jet hit is not in the observation: Java's jump MP, for both
+    # units (the RL unit's from its observation's ``mp_jump``, Java's
+    # ``getJumpMP()``: its potential locations and area read it)
     opp._jets_matched = opp.jump_mp != d["java"]["jmp"]
     _match_jets(opp, {"mp_jump": d["java"]["jmp"]})
+    _match_jets(rl, d["rl"])
     rl.mp_used = d["rl"]["mp_used"]
     rl.moved_hexes = d["rl"]["delta_distance"]
     rl.movement_type = _JAVA_MOVED_TO_PYTHON.get(d["rl"]["moved"], "none")

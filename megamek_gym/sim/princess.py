@@ -33,6 +33,7 @@ from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import java_hex_direction
 from megamek_gym.sim.los import LosTable, compute_terrain_modifier
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
+from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
     PhysicalContext, flank_kick_damage, my_kick_damage, physical_context, their_kick_damage,
 )
@@ -233,6 +234,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      phys: PhysicalContext | None = None,
                      enemy_area: ConvexBoardArea | None = None,
                      cache: dict | None = None,
+                     hazard: float | None = None,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -278,6 +280,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         ``"theirs"`` = ``_sum_weapon_damage`` by range, ``"area"`` = the
         range to *enemy_area* by hex and her line-of-fire test by hex and
         facing. The values are the ones computed without it.
+    hazard: The path's hazard (Java ``checkPathForHazards``, the first part
+        of the damage she expects to take, BasicPathRanker.java:851-852;
+        ``princess_hazard.path_hazard``: the water term), when the caller has
+        it (``_order_keys``: one context per decision); computed here when
+        not given.
     """
     if cache is None:
         cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
@@ -410,6 +417,14 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                 flank_from = {"dest_x": ux, "dest_y": uy, "facing": ufacing}
             expected_damage_taken += flank_kick_damage(flank_from, phys)
 
+    # The path's own hazard: Java's expectedDamageTaken starts with it
+    # (calculateMovePathPSRDamage, 0 without the leaping option, +
+    # checkPathForHazards, :851-852) and adds the enemy's estimate (:939)
+    if hazard is None:
+        hazard = path_hazard(move, hazard_context(unit_obs, board))
+    if hazard:
+        expected_damage_taken = hazard + expected_damage_taken
+
     # Sprint: cannot fire or kick — own damage output is zero
     if is_sprint:
         max_damage_done = 0.0
@@ -513,19 +528,24 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     # state many times (the clipped path, its decorations at each MP, the
     # similar unit paths), and the score reads nothing else of a move (end hex,
     # facing, MP, success probability, sprint / jump / prone, hexes moved, and
-    # for a clipped path the end as listed)
+    # for a clipped path the end as listed) -- but the path's hazard, which
+    # reads its hexes (0 for every path unless she has a location without
+    # armor on a board with water: ``princess_hazard.hazard_context``)
     cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
+    hctx = hazard_context(unit_obs, board) if moves else None
     scored: dict = {}
     for m in moves:
         hexes = m.get("hexes_moved", 0)
+        hazard = path_hazard(m, hctx) if hctx is not None else 0.0
         ident = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
                  m.get("success_probability", 1.0), m.get("is_sprint", False),
-                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"))
+                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"), hazard)
         got = scored.get(ident)
         if got is None:
             got = scored[ident] = score_move_parts(
                 m, unit_obs, enemy_obs, board, board_hexes, los_table, enemy_has_moved,
-                friends_coords, enemy_reachable_hexes, enemy_reachable_ends, phys, area, cache)
+                friends_coords, enemy_reachable_hexes, enemy_reachable_ends, phys, area, cache,
+                hazard)
         keys.append((got[0], hexes, got[1]))
     return keys
 
