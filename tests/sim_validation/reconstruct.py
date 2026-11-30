@@ -5,11 +5,15 @@ from __future__ import annotations
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit, LOC_NAMES
 
 
-def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5S") -> Unit:
+def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5S",
+                     exposure: bool = True) -> Unit:
     """Create a sim.Unit matching the Java unit's current state.
 
     Reads position, facing, armor, weapon status, heat, and prone flag
-    from the Java observation dict and sets them on a fresh Unit.
+    from the Java observation dict and sets them on a fresh Unit, and the
+    hull-breach state where the record has it (``apply_exposure``;
+    ``exposure=False`` leaves it out: the unit as the sim rebuilt it before
+    it had the rule, for ``apply_breach``'s reference emulation).
     """
     tmpl = UNIT_TEMPLATES[template_name]
     unit = Unit(template=tmpl, entity_id=java_unit_dict["id"],
@@ -125,7 +129,53 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     if java_walk is not None:
         unit._mp_walk_override = java_walk
 
+    # Hull breach (records of megamek rl-building-fields): Java's exposure
+    # status per location, as the sim keeps it (megamek_gym.sim.breach)
+    if exposure and has_breach_fields(java_unit_dict):
+        apply_exposure(unit, [a.get("exposure", 0) for a in java_unit_dict["armor"]
+                              if a["location"] in LOC_NAMES],
+                       (crit or {}).get("heat_sinks_breached", 0))
+
     return unit
+
+
+def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0) -> None:
+    """Put Java's location statuses (``ILocationExposureStatus`` per location,
+    index = location: the unit observation's ``armor[].exposure`` or the
+    firing report's ``exposure``) on a rebuilt unit in the form the sim's own
+    rule leaves them (``megamek_gym.sim.breach.breach_location``):
+
+    * ``Unit.loc_status``; everything the sim reads through it (weapons, bins,
+      the AMS of a breached location) follows;
+    * jump jets still counted in a breached location are breached jets;
+    * *sinks_breached* (Java's count of sinks breached and not destroyed,
+      ``heat_sinks_breached``) is taken as given: a rebuilt unit does not know
+      which sink of a location an earlier critical hit destroyed. No sink slot
+      of a breached location counts for the water bonus.
+
+    The critical-slot flags of a breached location (hip, leg and arm
+    actuators, engine slots) are not touched: Java's ``crit_state`` counts a
+    breached slot already (``getBadCriticalSlots`` / ``getHitCriticalSlots``)
+    and ``reconstruct_unit`` has read them. A state for comparators, not a
+    replay of the breach."""
+    from megamek_gym.sim.breach import BREACHED, WET
+    first = None
+    for loc in Location:
+        st = exposure[loc] if loc < len(exposure) else 0
+        unit.loc_status[loc] = BREACHED if st < 0 else (WET if st == 2 else 0)
+        if st >= 0 or unit.loc_destroyed[loc]:
+            continue
+        jets = unit.jump_jets_remaining.get(loc, 0)
+        if jets:
+            unit.breached_jets[loc] = jets
+            unit.jump_jets_remaining[loc] = 0
+        if unit.heat_sink_slots_remaining.get(loc, 0):
+            unit.heat_sink_slots_remaining[loc] = 0
+            if first is None:
+                first = loc
+    unit.breached_sinks = {}
+    if sinks_breached:
+        unit.breached_sinks[first if first is not None else Location.CT] = sinks_breached
 
 
 def breached_locations(java_unit_dict: dict) -> list[str]:

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from megamek_gym.sim.board import Terrain
 
+from megamek_gym.sim.breach import set_all_normal, set_locations_exposure
 from megamek_gym.sim.crew import fall_avoid_target
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 
@@ -207,11 +208,17 @@ class MovementPhaseMixin:
                     unit, psr_modifier)
 
             if psr_needed and not psr_passed:
-                # Fall at this hex
-                elev_from = self.board.elevation(prev_x, prev_y)
-                elev_to = self.board.elevation(hx, hy)
-                fall_info = self._apply_fall(unit, hx, hy, elev_from, elev_to,
-                                             psr_target=psr_target)
+                # Fall on entering this hex: into the lower of the two hexes,
+                # from where the unit stood to that hex's floor (Java
+                # doEntityFallsInto; ``moving_fall``). Until 2026-11-29 the
+                # height was the difference of the hex levels (0 off a level
+                # bank: half of Java's damage) and the unit always fell into
+                # the hex entered. The step's MP and distance stay counted
+                # when the unit falls back into the hex it left
+                # (MovePathHandler.java:2144-2146, :3651-3657).
+                (hx, hy), to_floor = self.moving_fall((prev_x, prev_y), (hx, hy))
+                fall_info = self._apply_fall(unit, hx, hy, 0, 0,
+                                             psr_target=psr_target, to_floor=to_floor)
                 fall_info["mp_at_fall"] = mp_spent
                 fall_info["psr_reason"] = "water_entry"
                 fall_info["psr_modifier"] = psr_modifier
@@ -249,7 +256,11 @@ class MovementPhaseMixin:
                 # ahead of the new turn), so the stand-up roll's base counts the
                 # slots the fall hit.
                 unit.apply_damage_marks()
-                # Roll stand-up PSR (the attempt builds 1 heat, pass or fail)
+                # Roll stand-up PSR (the attempt builds 1 heat, pass or fail).
+                # The GET_UP step drops the unit's pending piloting triggers
+                # first (``getGame().resetPSRs(entity)``,
+                # MovePathHandler.java:2075): those the fall's damage queued.
+                unit.pending_psrs = []
                 unit.standup_attempts += 1
                 standup_passed, _, _ = self._roll_psr(unit)
                 if not standup_passed:
@@ -287,6 +298,19 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = hexes_moved
 
                 return fall_info
+
+            # The step's exposure, after its water-entry roll (Java
+            # MovePathHandler.java:3019 after :2973-2987): the legs of a mek
+            # walking into depth-1 water, every location in depth 2+, are WET
+            # and breached without dice where they have no armor
+            # (megamek_gym.sim.breach). A unit a breach destroys goes no
+            # further (the step loop stops for a doomed entity, :1518).
+            set_locations_exposure(unit, self._fall_water_depth(hx, hy), prone=False)
+            if unit.destroyed:
+                unit.x, unit.y = hx, hy
+                return {"hull_breach": True, "stood_up": False,
+                        "recovery_dest": (hx, hy), "mp_at_fall": mp_spent,
+                        "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
             prev_x, prev_y = hx, hy
 
@@ -492,9 +516,12 @@ class MovementPhaseMixin:
         # Failed — unit falls at landing hex
         avoid = fall_avoid_target(unit, psr_target)
         unit.prone = True
-        fall_damage, side = self._fall_facing_and_damage(
-            unit, 0, self._fall_water_depth(unit.x, unit.y))
-        loc = self._apply_fall_damage(unit, fall_damage, side)
+        water_depth = self._fall_water_depth(unit.x, unit.y)
+        fall_damage, water_damage, side = self._fall_facing_and_damage(
+            unit, 0, water_depth)
+        loc = self._apply_fall_damage_parts(unit, fall_damage, water_damage, side,
+                                            water_depth)
+        fall_damage += water_damage
         pilot = self._pilot_fall_roll(unit, avoid, 0)
 
         return {
@@ -524,9 +551,12 @@ class MovementPhaseMixin:
         # Failed — unit falls at landing hex (flat fall, no elevation change)
         avoid = fall_avoid_target(unit, target)
         unit.prone = True
-        fall_damage, side = self._fall_facing_and_damage(
-            unit, 0, self._fall_water_depth(unit.x, unit.y))
-        loc = self._apply_fall_damage(unit, fall_damage, side)
+        water_depth = self._fall_water_depth(unit.x, unit.y)
+        fall_damage, water_damage, side = self._fall_facing_and_damage(
+            unit, 0, water_depth)
+        loc = self._apply_fall_damage_parts(unit, fall_damage, water_damage, side,
+                                            water_depth)
+        fall_damage += water_damage
         pilot = self._pilot_fall_roll(unit, avoid, 0)
 
         return {
@@ -574,6 +604,9 @@ class MovementPhaseMixin:
         mp_spent = 0
         falls: list[dict] = []
         while True:
+            # ``getGame().resetPSRs(entity)`` at the GET_UP step
+            # (MovePathHandler.java:2075)
+            unit.pending_psrs = []
             unit.standup_attempts += 1
             mp_spent += stand_cost
             target = (self.piloting_target(unit)
@@ -625,6 +658,19 @@ class MovementPhaseMixin:
 
     def _execute_move(self, unit: Unit, moves: list[dict], action: int,
                       enemy_xy: tuple[int, int] | None = None) -> dict | None:
+        """Execute the unit's move, then set the exposure of its locations for
+        where the move left it (Java MovePathHandler.java:1076, after every
+        processed move: a mek that ends in water, or that a skid carried into
+        it, is checked there for a breach of each location without armor;
+        megamek_gym.sim.breach). A unit pushed off the board is gone
+        (``processSkid`` returns true, :2589-2593)."""
+        info = self._execute_move_steps(unit, moves, action, enemy_xy)
+        if unit.deployed and not unit.pushed_off_board:
+            set_locations_exposure(unit, self._fall_water_depth(unit.x, unit.y))
+        return info
+
+    def _execute_move_steps(self, unit: Unit, moves: list[dict], action: int,
+                            enemy_xy: tuple[int, int] | None = None) -> dict | None:
         if not moves or action < 0:
             return None
 
@@ -670,6 +716,9 @@ class MovementPhaseMixin:
             unit.moved_hexes = move["hexes_moved"]      # Java Entity.delta_distance
             unit.movement_type = "jump"
             unit.prone = False      # a prone unit got up first (above)
+            # a jump's steps set every location NORMAL (doSetLocationsExposure
+            # with isJump, MovePathHandler.java:3019-3021)
+            set_all_normal(unit)
 
             # Check landing PSR (Java's checkLandingWithDamage)
             fall_result = self._resolve_jump_landing_psr(unit)
@@ -724,7 +773,7 @@ class MovementPhaseMixin:
                 "movement_type": unit.movement_type,
                 "prone": unit.prone,
                 "was_prone": was_prone,
-                "fell": True,
+                "fell": not fall_result.get("hull_breach", False),
                 **fall_result,
             }
 
@@ -764,6 +813,28 @@ class MovementPhaseMixin:
             "was_prone": was_prone,
             "fell": False,
         }
+
+    def _resolve_movement_end(self, rl_move_info: dict | None,
+                              opp_move_infos: list) -> None:
+        """The piloting rolls at the end of the movement phase (Java
+        TWPhaseEndManager.java:118-119, MOVEMENT: ``checkForPSRFromDamage``
+        then ``resolvePilotingRolls``): a standing mek that took 20+ damage in
+        the phase, or whose leg a hull breach flooded as it walked into water
+        (``breach.breach_location``: a roll per actuator), rolls here, not at
+        the end of the firing phase. Nothing else queues a roll for a unit
+        that is still standing when the phase ends: a GET_UP step drops what
+        a fall queued (``_stand_up``, ``_resolve_movement_psrs``), and a
+        prone unit does not roll. Falls are recorded in the unit's move
+        record under ``end_phase_falls``."""
+        infos = [rl_move_info, *(opp_move_infos or [])]
+        for k, unit in enumerate([self.rl_unit, *self.opp_units]):
+            if (unit.damage_this_phase >= 20 and not unit.prone
+                    and not unit.destroyed):
+                # checkForPSRFromDamage, TWGameManager.java:17140-17183
+                unit.pending_psrs.append((f"{unit.damage_this_phase} damage", 1))
+            falls = self._resolve_pending_psrs(unit)
+            if falls and k < len(infos) and isinstance(infos[k], dict):
+                infos[k]["end_phase_falls"] = falls
 
     def _move_rl(self, rl_moves: list[dict], action: int) -> tuple[dict, int]:
         """Execute RL unit's movement with stacking validation.

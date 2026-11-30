@@ -297,12 +297,16 @@ def unit_name(u: dict) -> str:
     return f"{u['chassis']} {u['model']}".strip()
 
 
-def rebuild_unit(u: dict, walk_override: bool = True, breach: bool = False, breach_bins: bool = True):
+def rebuild_unit(u: dict, walk_override: bool = True, breach: bool = False, breach_bins: bool = True,
+                 exposure: bool = True):
     """The sim unit of a (slim) Java unit dict.  ``walk_override=False``
-    leaves the walk MP to the sim's own rule (``compare_units``).
-    ``breach=True`` puts Java's hull-breach state on it
-    (``reconstruct.apply_breach``; applied after the destroyed jump jets)."""
-    unit = reconstruct_unit(u, unit_name(u))
+    leaves the walk MP to the sim's own rule (``compare_units``).  The unit
+    carries Java's hull-breach state the way the sim's rule keeps it
+    (``reconstruct.apply_exposure``) unless ``exposure=False``.
+    ``breach=True`` (with ``exposure=False``) puts the breach state on it by
+    the groundwork's reference emulation instead (``reconstruct.apply_breach``;
+    applied after the destroyed jump jets)."""
+    unit = reconstruct_unit(u, unit_name(u), exposure=exposure and not breach)
     if not walk_override:
         unit._mp_walk_override = None
     for loc, n in (u.get("jj_out") or {}).items():
@@ -614,16 +618,21 @@ def compare_units(obs: dict, wet: dict | None = None, breach_bins: bool = True) 
         # value with the breach state, Java's value, differs without it).
         locs = tuple(breached_locations(u)) if has_breach_fields(u) else None
         sb = rebuild_unit(u, walk_override=False, breach=True, breach_bins=breach_bins) if locs else None
-        for field, sim_v in (("mp_walk", s.walk_mp), ("mp_run", s.run_mp), ("mp_jump", s.jump_mp),
-                             ("crippled", s.is_crippled())):
+        # ... and the unit without any breach state (the sim before the rule):
+        # what the ``breach`` entries call "differs without it"
+        s0 = rebuild_unit(u, walk_override=False, exposure=False) if locs else s
+        for field, sim_v, sim_0 in (("mp_walk", s.walk_mp, s0.walk_mp), ("mp_run", s.run_mp, s0.run_mp),
+                                    ("mp_jump", s.jump_mp, s0.jump_mp),
+                                    ("crippled", s.is_crippled(), s0.is_crippled())):
             differs = field in u and u[field] != sim_v
             if differs:
                 doomed = any(a.get("internal") == -2 for a in u.get("armor", []))
                 out["diff"].append((u["id"], field, sim_v, u[field],
                                     ("doomed" if doomed else "") + (" jj" if u.get("jj_out") else ""),
                                     tuple((wet or {}).get(u["owner"], ()))))
+            differs = field in u and u[field] != sim_0
             if locs is not None and field in u and (differs or locs):
-                with_breach = sim_v if sb is None else getattr(sb, {
+                with_breach = sim_0 if sb is None else getattr(sb, {
                     "mp_walk": "walk_mp", "mp_run": "run_mp", "mp_jump": "jump_mp"}.get(field, ""), None)
                 if sb is not None and field == "crippled":
                     with_breach = sb.is_crippled()
@@ -706,7 +715,8 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
         desc = jw.get("to_hit_desc", "") if can else "cannot fire"
         tn = to_hit(me, en, w, board, los_table)
         sim_fires = (gate and tn is not None and not me.weapon_destroyed[wi]
-                     and not me.loc_destroyed[w.location] and me.has_ammo_for(wi))
+                     and not me.loc_destroyed[w.location] and not me.weapon_breached(wi)
+                     and me.has_ammo_for(wi))
         if desc.startswith("LOS blocked"):
             out["n_no_los"] += 1
             if sim_los:
@@ -719,7 +729,10 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
             if "breached" in jw and (jw["breached"] or (sim_fires and not can)):
                 # hull breach (megamek rl-building-fields): Java's flag on the
                 # mount at the volley, and whether the sim fires the weapon
-                out.setdefault("breach", []).append((w.name, bool(jw["breached"]), bool(sim_fires)))
+                # (third field: the sim would fire it but for the breach of its mount)
+                but_for = (gate and tn is not None and not me.weapon_destroyed[wi]
+                           and not me.loc_destroyed[w.location] and me.has_ammo_for(wi))
+                out.setdefault("breach", []).append((w.name, bool(jw["breached"]), bool(but_for)))
             continue
         # Java gives a number
         if not sim_los:
@@ -759,7 +772,8 @@ def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
                 # hull breach: the sim's capacity without the sinks Java shows
                 # as breached at the volley
                 nb = fr["rl_entity"]["heat_sinks_breached"]
-                out["breach"] = (nb, sv - nb * me.template.heat_sink_capacity, jv)
+                # (the rebuilt unit already leaves out the breached sinks it knows of)
+                out["breach"] = (nb, sv - (nb - me.heat_sinks_breached) * me.template.heat_sink_capacity, jv)
     sp, sorder = sim_plan(me, en, board, los_table)
     if sp != jp[0]:
         out["plan"] = (sp, jp[0])
@@ -1045,14 +1059,19 @@ FIXTURE = REPO / "tests" / "data" / "java_corpus_states.json.gz"
 
 _UNIT_KEYS = ("id", "owner", "chassis", "model", "x", "y", "facing", "elevation", "mp_walk", "mp_run",
               "mp_jump", "heat", "mp_used", "delta_distance", "prone", "shutdown", "destroyed",
-              "crippled", "crew_unconscious", "armor", "weapons", "ammo", "crit_state", "jj_out")
+              "crippled", "crew_unconscious", "armor", "weapons", "ammo", "crit_state", "jj_out",
+              "jj_br")
+
+BREACH_FIXTURE = REPO / "tests" / "data" / "java_corpus_breach_states.json.gz"
 
 
 def fixture_unit(u: dict) -> dict:
     out = {k: u[k] for k in _UNIT_KEYS if k in u}
-    out["armor"] = [{k: a[k] for k in ("location", "armor", "rear_armor", "internal", "internal_max")
+    # exposure / breached: the hull-breach fields (megamek rl-building-fields)
+    out["armor"] = [{k: a[k] for k in ("location", "armor", "rear_armor", "internal", "internal_max",
+                                       "exposure", "breached")
                      if k in a} for a in u.get("armor", [])]
-    out["ammo"] = [{k: a[k] for k in ("shots_remaining", "destroyed") if k in a}
+    out["ammo"] = [{k: a[k] for k in ("shots_remaining", "destroyed", "breached") if k in a}
                    for a in u.get("ammo", [])]
     return out
 

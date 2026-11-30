@@ -742,9 +742,31 @@ class Unit:
     weapon_mount_destroyed: list = field(default_factory=list)
     equipment_mount_destroyed: list = field(default_factory=list)
 
+    # Hull breach (megamek_gym.sim.breach). ``loc_status`` is Java's
+    # ``Entity.exposure[]`` per location (ILocationExposureStatus.java:40-45:
+    # -1 breached, 0 normal, 2 wet): set where Java sets it (deployment, every
+    # movement step and the end of a move, a fall) and never changed once
+    # breached (Entity.setLocationStatus, Entity.java:4230-4234). It is state,
+    # not a function of the hex: a unit a skid carries into water keeps the
+    # statuses of the hex it fell in until its next move.
+    loc_status: list = field(default_factory=list)
+    # Heat sinks / jump jets whose mount is breached and not destroyed, per
+    # location (Java ``Mounted.isBreached() && !isDestroyed()``; the bridge's
+    # ``crit_state.heat_sinks_breached`` / ``jump_jets_breached``). They sink
+    # and lift nothing (Mek.getHeatCapacity, Mek.java:1576; Mek.getJumpMP,
+    # Mek.java:1095-1098 ``isOperable``); ``heat_sinks_destroyed`` does not
+    # count them (Mek.damagedHeatSinks).
+    breached_sinks: dict = field(default_factory=dict)
+    breached_jets: dict = field(default_factory=dict)
+    # Breach rolls and breaches, in order (sim-only record, as ``crew_log``):
+    # {"kind": "roll" | "breach", "loc", "cause", "target", "roll", "success"}
+    breach_log: list = field(default_factory=list)
+
     def __post_init__(self) -> None:
         if not self.armor:
             self.reset_state()
+        if not self.loc_status:
+            self.loc_status = [0] * 8
 
     def reset_state(self) -> None:
         """Reset to full health for a new game."""
@@ -807,6 +829,34 @@ class Unit:
         self.blown_off_locs = set()
         self.weapon_mount_destroyed = [False] * len(t.weapons)
         self.equipment_mount_destroyed = [False] * len(t.equipment)
+        self.loc_status = [0] * 8
+        self.breached_sinks = {}
+        self.breached_jets = {}
+        self.breach_log = []
+
+    def loc_breached(self, loc) -> bool:
+        """Java ``getLocationStatus(loc) == ILocationExposureStatus.BREACHED``."""
+        return self.loc_status[loc] < 0
+
+    @property
+    def heat_sinks_breached(self) -> int:
+        """Sinks breached and not destroyed (``breached_sinks``)."""
+        return sum(self.breached_sinks.values())
+
+    def weapon_breached(self, weapon_idx: int) -> bool:
+        """Java ``Mounted.isBreached()`` for a weapon: its location is breached
+        (TWGameManager.breachLocation, TWGameManager.java:23478-23482). It
+        cannot fire (Mounted.canFire, Mounted.java:1212), is not ready
+        (``isReady``: ``!useless``, Mounted.java:594-602), is inoperable and
+        crippled (Mounted.java:678-680, 1242)."""
+        return self.loc_status[self.template.weapons[weapon_idx].location] < 0
+
+    def bin_breached(self, ammo_idx: int) -> bool:
+        """Java ``Mounted.isBreached()`` for an ammunition bin: it feeds
+        nothing (``getUsableShotsLeft`` 0, Mounted.java:787-792;
+        ``isAmmoUsable``, Mounted.java:1264-1266), while its rounds are still
+        there to explode (``getHittableShotsLeft``, Mounted.java:770-775)."""
+        return self.loc_status[self.template.ammo[ammo_idx].location] < 0
 
     def deploy(self, x: int, y: int, facing: int) -> None:
         self.x = x
@@ -1033,14 +1083,16 @@ class Unit:
     @property
     def effective_heat_sinks(self) -> int:
         """Working heat sinks (a count; see ``heat_capacity`` for what they sink)."""
-        return max(0, self.template.heat_sinks - self.heat_sinks_destroyed)
+        return max(0, self.template.heat_sinks - self.heat_sinks_destroyed
+                   - self.heat_sinks_breached)
 
     @property
     def heat_capacity(self) -> int:
         """Heat sunk per turn out of water: working sinks x heat per sink.
 
         Matches Java ``Mek.getHeatCapacity()`` (1 per single sink, 2 per double;
-        a destroyed double sink removes 2).
+        a destroyed double sink removes 2; a sink in a breached location is
+        skipped like a destroyed one, Mek.java:1576).
         """
         return self.effective_heat_sinks * self.template.heat_sink_capacity
 
@@ -1121,6 +1173,7 @@ class Unit:
     def to_obs_dict(self) -> dict:
         """Produce unit dict matching Java's ObservationBuilder format."""
         armor_list = []
+        exposed = any(self.loc_status)
         for loc in Location:
             loc_dict: dict = {
                 "location": LOC_NAMES[loc],
@@ -1133,6 +1186,13 @@ class Unit:
             if rear_max > 0:
                 loc_dict["rear_armor"] = self.armor[loc][1]
                 loc_dict["rear_armor_max"] = rear_max
+            if exposed:
+                # Java ObservationBuilder.writeArmor (megamek rl-building-fields):
+                # ILocationExposureStatus and the hull-breach flag. Written only
+                # for a unit with a location that is not NORMAL, so the record
+                # of a game without water is what it was before the rule.
+                loc_dict["exposure"] = self.loc_status[loc]
+                loc_dict["breached"] = self.loc_status[loc] < 0
             armor_list.append(loc_dict)
 
         weapons_list = []
@@ -1146,7 +1206,12 @@ class Unit:
                 "short_range": w.short_range,
                 "medium_range": w.medium_range,
                 "long_range": w.long_range,
-                "destroyed": self.weapon_destroyed[i],
+                # A weapon in a breached location reads as destroyed (the
+                # observation's weapon-destroyed feature, Princess's damage
+                # estimate and range check, the expected-damage reward: all
+                # of them mean "cannot be used", Java ``isCrippled`` /
+                # ``isReady``); ``breached`` below says which it is.
+                "destroyed": self.weapon_destroyed[i] or self.weapon_breached(i),
                 # Java's Mounted.isDestroyed() (Unit.weapon_mount_destroyed):
                 # False for a missing mount of a blown-off limb
                 "mount_destroyed": self.weapon_mount_destroyed[i],
@@ -1159,6 +1224,8 @@ class Unit:
                 wdict["damage_short"] = w.damage_short
                 wdict["damage_medium"] = w.damage_medium
                 wdict["damage_long"] = w.damage_long
+            if exposed:
+                wdict["breached"] = self.weapon_breached(i)
             weapons_list.append(wdict)
 
         return {
@@ -1198,7 +1265,8 @@ class Unit:
             # it there); Princess's range check counts it as a ready weapon
             # (princess_physical._in_weapon_range). None: no AMS.
             "ams_ready": (not self.ams_destroyed
-                          and not self.loc_destroyed[self.template.ams_location])
+                          and not self.loc_destroyed[self.template.ams_location]
+                          and not self.loc_breached(self.template.ams_location))
                          if self.template.has_ams else None,
             # AMS ammunition left (Princess's damage estimate counts the AMS
             # only then, princess._sum_weapon_damage); None: no AMS
@@ -1244,7 +1312,8 @@ class Unit:
         bins = [i for i, ab in enumerate(self.template.ammo) if ab.weapon_name == w.name]
         if not bins:
             return True
-        return any(self.ammo_remaining[i] > 0 for i in bins)
+        # a bin in a breached location feeds nothing (``bin_breached``)
+        return any(self.ammo_remaining[i] > 0 and not self.bin_breached(i) for i in bins)
 
     def shots_left_for(self, weapon_idx: int) -> int | None:
         """Rounds left across every bin that feeds the weapon; None for energy weapons."""
@@ -1252,13 +1321,17 @@ class Unit:
         bins = [i for i, ab in enumerate(self.template.ammo) if ab.weapon_name == w.name]
         if not bins:
             return None
-        return sum(self.ammo_remaining[i] for i in bins)
+        return sum(self.ammo_remaining[i] for i in bins if not self.bin_breached(i))
 
     def weapon_inoperable(self, weapon_idx: int) -> bool:
-        """Java ``Mounted.isCrippled()`` for a weapon: destroyed, its location gone,
-        or ammo-fed with no round left in any bin of its type."""
+        """Java ``Mounted.isCrippled()`` for a weapon (Mounted.java:1233-1251):
+        destroyed, its location gone or breached (``useless``), or ammo-fed
+        with no usable round left in any bin of its type
+        (``getTotalAmmoOfType`` sums ``getUsableShotsLeft``: nothing from a
+        breached bin)."""
         w = self.template.weapons[weapon_idx]
         return (self.weapon_destroyed[weapon_idx] or self.loc_destroyed[w.location]
+                or self.weapon_breached(weapon_idx)
                 or not self.has_ammo_for(weapon_idx))
 
     def has_viable_weapons(self) -> bool:
@@ -1323,7 +1396,8 @@ class Unit:
         """Consume one shot of ammo for the given weapon."""
         w = self.template.weapons[weapon_idx]
         for i, ab in enumerate(self.template.ammo):
-            if ab.weapon_name == w.name and self.ammo_remaining[i] > 0:
+            if (ab.weapon_name == w.name and self.ammo_remaining[i] > 0
+                    and not self.bin_breached(i)):
                 self.ammo_remaining[i] -= 1
                 return
 
@@ -1336,13 +1410,15 @@ class Unit:
         the checks make the rule explicit."""
         for i, ab in enumerate(self.template.ammo):
             if (ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0
-                    and not self.ammo_slot_hit[i] and not self.loc_destroyed[ab.location]):
+                    and not self.ammo_slot_hit[i] and not self.loc_destroyed[ab.location]
+                    and not self.bin_breached(i)):
                 return True
         return False
 
     def consume_ams_ammo(self) -> None:
         """Consume one shot of AMS ammo."""
         for i, ab in enumerate(self.template.ammo):
-            if ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0:
+            if (ab.weapon_name == "AMS" and self.ammo_remaining[i] > 0
+                    and not self.bin_breached(i)):
                 self.ammo_remaining[i] -= 1
                 return

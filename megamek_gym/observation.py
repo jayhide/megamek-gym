@@ -367,7 +367,10 @@ def _encode_unit(
     weapons = unit.get("weapons", [])
     for w_idx in range(MAX_WEAPONS):
         if w_idx < len(weapons):
-            buf[i] = float(weapons[w_idx].get("destroyed", False))
+            # a weapon in a hull-breached location reads as destroyed (the
+            # sim's unit dict already says so; Java's has a separate flag)
+            buf[i] = float(weapons[w_idx].get("destroyed", False)
+                           or weapons[w_idx].get("breached", False))
         i += 1
 
     # Terrain cover at current hex (1 feature)

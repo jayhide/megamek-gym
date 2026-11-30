@@ -51,8 +51,12 @@ def _weapons_crippled_share(u: Unit) -> float:
     total = len(t.weapons) + (1 if t.has_ams else 0)
     bad = sum(u.weapon_inoperable(i) for i in range(len(t.weapons)))
     if t.has_ams:
-        ammo = sum(n for n, ab in zip(u.ammo_remaining, t.ammo) if ab.weapon_name == "AMS")
-        if u.ams_destroyed or u.loc_destroyed[t.ams_location] or ammo < 1:
+        # usable rounds: none from a breached bin (getTotalAmmoOfType ->
+        # getUsableShotsLeft); a breached AMS is crippled (``useless``)
+        ammo = sum(n for i, (n, ab) in enumerate(zip(u.ammo_remaining, t.ammo))
+                   if ab.weapon_name == "AMS" and not u.bin_breached(i))
+        if (u.ams_destroyed or u.loc_destroyed[t.ams_location]
+                or u.loc_breached(t.ams_location) or ammo < 1):
             bad += 1
     return bad / total if total else 0.0
 
