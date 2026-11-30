@@ -1,14 +1,13 @@
 {
  "recorded": {
-  "date": "2026-11-28",
+  "date": "2026-11-29",
   "tree": {
-   "commit": "55be2c46cf",
-   "branch": "batch-integration",
+   "commit": "87af72c58e",
+   "branch": "batch-final",
    "sim_dirty": false,
    "pathfind": "compiled",
-   "elapsed_s": 1104,
-   "workers": 6,
-   "note": "played 2026-11-28 22:20-22:39 from the parity-gate worktree at 55be2c4 (megamek_gym/ = batch-integration 55be2c4, tools/ uncommitted gate code), compiled pathfinder scratchpad/integ/pf, load average ~20 on 16 cores"
+   "elapsed_s": 395,
+   "workers": 6
   },
   "reference_sha256": "f30aabc4a63d847a"
  },
@@ -22,10 +21,10 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 43.33,
+     "sim": 43.67,
      "java": 50.67,
-     "gap": -7.33,
-     "z": -1.61,
+     "gap": -7.0,
+     "z": -1.54,
      "flagged": false
     },
     "LOSS": {
@@ -36,24 +35,24 @@
      "flagged": false
     },
     "DRAW": {
-     "sim": 10.17,
+     "sim": 9.83,
      "java": 7.33,
-     "gap": 2.83,
-     "z": 1.12,
+     "gap": 2.5,
+     "z": 0.99,
      "flagged": false
     },
     "CAP": {
-     "sim": 8.67,
+     "sim": 8.33,
      "java": 7.33,
-     "gap": 1.33,
-     "z": 0.54,
+     "gap": 1.0,
+     "z": 0.4,
      "flagged": false
     }
    },
    "n_sim": 600,
    "n_java": 150,
    "pairs": 2,
-   "panel_flags": 2
+   "panel_flags": 1
   },
   "dual__hunchback_v_hunchback__citydowntown": {
    "status": "B",
@@ -66,24 +65,24 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 44.0,
+     "sim": 43.83,
      "java": 37.33,
-     "gap": 6.67,
-     "z": 1.5,
+     "gap": 6.5,
+     "z": 1.46,
      "flagged": false
     },
     "DRAW": {
-     "sim": 20.67,
+     "sim": 20.83,
      "java": 30.67,
-     "gap": -10.0,
-     "z": -2.43,
+     "gap": -9.83,
+     "z": -2.39,
      "flagged": false
     },
     "CAP": {
-     "sim": 18.67,
+     "sim": 18.83,
      "java": 30.0,
-     "gap": -11.33,
-     "z": -2.78,
+     "gap": -11.17,
+     "z": -2.74,
      "flagged": true
     }
    },
@@ -91,38 +90,38 @@
    "n_java": 150,
    "pairs": 2,
    "panel_flags": 2,
-   "cause": "open, first read here: both scripted on Downtown the integrated sim stalls less than Java (CAP -11.3); the skid-rule re-read covered the Princess arm only. Candidate: where the skid port stops short of Java (0.29 skid stops per sim game)",
-   "ref": "proposed BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
+   "cause": "open, not measured per game: both scripted on Downtown the sim stalls less than Java (CAP -11.2, DRAW -9.8). Candidate, by the Princess-arm Preta reading: skid into a building / units inside buildings, unported in the sim (skid stops where the port stops short of Java: 0.29 per sim game in this group)",
+   "ref": "docs/experiments/2026-11-28-princess-move-to-contact.md; BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
   },
   "dual__jenner_v_jenner__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 46.17,
+     "sim": 45.67,
      "java": 40.67,
-     "gap": 5.5,
-     "z": 1.22,
+     "gap": 5.0,
+     "z": 1.11,
      "flagged": false
     },
     "LOSS": {
-     "sim": 48.33,
+     "sim": 48.5,
      "java": 56.0,
-     "gap": -7.67,
-     "z": -1.69,
+     "gap": -7.5,
+     "z": -1.65,
      "flagged": false
     },
     "DRAW": {
-     "sim": 5.5,
+     "sim": 5.83,
      "java": 3.33,
-     "gap": 2.17,
-     "z": 1.17,
+     "gap": 2.5,
+     "z": 1.34,
      "flagged": false
     },
     "CAP": {
-     "sim": 3.33,
+     "sim": 3.67,
      "java": 2.67,
-     "gap": 0.67,
-     "z": 0.41,
+     "gap": 1.0,
+     "z": 0.6,
      "flagged": false
     }
    },
@@ -135,17 +134,17 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 41.67,
+     "sim": 41.33,
      "java": 42.67,
-     "gap": -1.0,
-     "z": -0.22,
+     "gap": -1.33,
+     "z": -0.3,
      "flagged": false
     },
     "LOSS": {
-     "sim": 49.33,
+     "sim": 49.67,
      "java": 45.33,
-     "gap": 4.0,
-     "z": 0.88,
+     "gap": 4.33,
+     "z": 0.95,
      "flagged": false
     },
     "DRAW": {
@@ -156,10 +155,10 @@
      "flagged": false
     },
     "CAP": {
-     "sim": 8.5,
+     "sim": 8.67,
      "java": 12.0,
-     "gap": -3.5,
-     "z": -1.19,
+     "gap": -3.33,
+     "z": -1.14,
      "flagged": false
     }
    },
@@ -172,31 +171,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 40.67,
+     "sim": 39.83,
      "java": 37.33,
-     "gap": 3.33,
-     "z": 0.75,
+     "gap": 2.5,
+     "z": 0.56,
      "flagged": false
     },
     "LOSS": {
-     "sim": 45.0,
+     "sim": 47.17,
      "java": 52.0,
-     "gap": -7.0,
-     "z": -1.54,
+     "gap": -4.83,
+     "z": -1.06,
      "flagged": false
     },
     "DRAW": {
-     "sim": 14.33,
+     "sim": 13.0,
      "java": 10.67,
-     "gap": 3.67,
-     "z": 1.24,
+     "gap": 2.33,
+     "z": 0.8,
      "flagged": false
     },
     "CAP": {
-     "sim": 13.83,
+     "sim": 12.33,
      "java": 8.67,
-     "gap": 5.17,
-     "z": 1.88,
+     "gap": 3.67,
+     "z": 1.35,
      "flagged": false
     }
    },
@@ -206,52 +205,50 @@
    "panel_flags": 0
   },
   "dual__locust_v_locust__citydowntown": {
-   "status": "B",
+   "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 42.83,
+     "sim": 39.58,
      "java": 38.17,
-     "gap": 4.67,
-     "z": 1.92,
+     "gap": 1.42,
+     "z": 0.59,
      "flagged": false
     },
     "LOSS": {
-     "sim": 45.42,
+     "sim": 43.5,
      "java": 42.67,
-     "gap": 2.75,
-     "z": 1.11,
+     "gap": 0.83,
+     "z": 0.34,
      "flagged": false
     },
     "DRAW": {
-     "sim": 11.75,
+     "sim": 16.92,
      "java": 19.17,
-     "gap": -7.42,
-     "z": -4.0,
-     "flagged": true
+     "gap": -2.25,
+     "z": -1.17,
+     "flagged": false
     },
     "CAP": {
-     "sim": 11.33,
+     "sim": 16.58,
      "java": 18.17,
-     "gap": -6.83,
-     "z": -3.76,
-     "flagged": true
+     "gap": -1.58,
+     "z": -0.83,
+     "flagged": false
     }
    },
    "n_sim": 1200,
    "n_java": 600,
    "pairs": 4,
-   "panel_flags": 9,
-   "cause": "open, first read here: before the skid port both-scripted Locust Downtown read DRAW +32.6 (skids unported); after it the sign is reversed (DRAW -7.4, CAP -6.8). Candidate: where the skid port stops short of Java (0.87 skid stops per sim game)",
-   "ref": "docs/experiments/2026-11-28-locust-downtown-parity.md; proposed BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
+   "panel_flags": 8
   },
   "dual__preta_v_preta__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 46.17,
+     "sim": 46.25,
      "java": 51.83,
-     "gap": -5.67,
-     "z": -2.27,
+     "gap": -5.58,
+     "z": -2.24,
      "flagged": false
     },
     "LOSS": {
@@ -262,54 +259,54 @@
      "flagged": false
     },
     "DRAW": {
-     "sim": 2.75,
+     "sim": 2.67,
      "java": 2.33,
-     "gap": 0.42,
-     "z": 0.52,
+     "gap": 0.33,
+     "z": 0.42,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.83,
+     "sim": 1.75,
      "java": 1.67,
-     "gap": 0.17,
-     "z": 0.25,
+     "gap": 0.08,
+     "z": 0.12,
      "flagged": false
     }
    },
    "n_sim": 1200,
    "n_java": 600,
    "pairs": 2,
-   "panel_flags": 5
+   "panel_flags": 4
   },
   "dual__preta_v_preta__citydowntown": {
    "status": "B",
    "quantities": {
     "WIN": {
-     "sim": 38.0,
+     "sim": 38.33,
      "java": 22.0,
-     "gap": 16.0,
-     "z": 4.07,
+     "gap": 16.33,
+     "z": 4.15,
      "flagged": true
     },
     "LOSS": {
-     "sim": 51.83,
+     "sim": 51.33,
      "java": 51.33,
-     "gap": 0.5,
-     "z": 0.11,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     },
     "DRAW": {
-     "sim": 10.17,
+     "sim": 10.33,
      "java": 26.67,
-     "gap": -16.5,
-     "z": -4.31,
+     "gap": -16.33,
+     "z": -4.27,
      "flagged": true
     },
     "CAP": {
-     "sim": 9.83,
+     "sim": 10.0,
      "java": 26.67,
-     "gap": -16.83,
-     "z": -4.41,
+     "gap": -16.67,
+     "z": -4.36,
      "flagged": true
     }
    },
@@ -317,38 +314,38 @@
    "n_java": 150,
    "pairs": 2,
    "panel_flags": 6,
-   "cause": "open, first read here: both scripted on Downtown the integrated sim stalls less than Java (CAP -16.8, WIN +16.0); the skid-rule re-read covered the Princess arm only. Candidate: where the skid port stops short of Java (skid into a building or a unit: 1.08 per sim game in this group)",
-   "ref": "proposed BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
+   "cause": "open, not measured per game: both scripted on Downtown the sim stalls less than Java (CAP -16.7, WIN +16.3). Candidate, by the Princess-arm Preta reading (scripted unit inside a building in 31.7 % of Java's games): skid into a building / units inside buildings, unported in the sim (skid stops where the port stops short of Java: 1.08 per sim game in this group)",
+   "ref": "docs/experiments/2026-11-28-princess-move-to-contact.md; BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
   },
   "dual__trebuchet_v_trebuchet__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 49.83,
+     "sim": 49.67,
      "java": 46.67,
-     "gap": 3.17,
-     "z": 0.7,
+     "gap": 3.0,
+     "z": 0.66,
      "flagged": false
     },
     "LOSS": {
-     "sim": 44.5,
+     "sim": 44.33,
      "java": 49.33,
-     "gap": -4.83,
-     "z": -1.06,
+     "gap": -5.0,
+     "z": -1.1,
      "flagged": false
     },
     "DRAW": {
-     "sim": 5.67,
+     "sim": 6.0,
      "java": 4.0,
-     "gap": 1.67,
-     "z": 0.85,
+     "gap": 2.0,
+     "z": 1.02,
      "flagged": false
     },
     "CAP": {
-     "sim": 2.33,
+     "sim": 2.67,
      "java": 2.67,
-     "gap": -0.33,
-     "z": -0.21,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     }
    },
@@ -361,24 +358,24 @@
    "status": "B",
    "quantities": {
     "WIN": {
-     "sim": 37.0,
+     "sim": 36.67,
      "java": 32.0,
-     "gap": 5.0,
-     "z": 1.16,
+     "gap": 4.67,
+     "z": 1.09,
      "flagged": false
     },
     "LOSS": {
-     "sim": 47.17,
+     "sim": 47.33,
      "java": 39.33,
-     "gap": 7.83,
-     "z": 1.75,
+     "gap": 8.0,
+     "z": 1.79,
      "flagged": false
     },
     "DRAW": {
-     "sim": 15.83,
+     "sim": 16.0,
      "java": 28.67,
-     "gap": -12.83,
-     "z": -3.22,
+     "gap": -12.67,
+     "z": -3.17,
      "flagged": true
     },
     "CAP": {
@@ -393,8 +390,8 @@
    "n_java": 150,
    "pairs": 2,
    "panel_flags": 2,
-   "cause": "open, first read here: both scripted on Downtown the integrated sim stalls LESS than Java (CAP -14.8); the skid-rule re-read covered the Princess arm only. Candidate: where the skid port stops short of Java (skid into a building or a unit: 0.56 per sim game in this group)",
-   "ref": "proposed BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
+   "cause": "open, not measured per game: both scripted on Downtown the sim stalls less than Java (CAP -14.8, DRAW -12.7). Candidate, by the Princess-arm Preta reading: skid into a building / units inside buildings, unported in the sim (skid stops where the port stops short of Java: 0.56 per sim game in this group)",
+   "ref": "docs/experiments/2026-11-28-princess-move-to-contact.md; BACKLOG row 'Both-scripted Downtown after the skid port' (2026-11-28)"
   },
   "dual__urbanmech_v_urbanmech__battleforce2": {
    "status": "B",
@@ -407,24 +404,24 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 31.67,
+     "sim": 31.58,
      "java": 33.67,
-     "gap": -2.0,
-     "z": -0.85,
+     "gap": -2.08,
+     "z": -0.89,
      "flagged": false
     },
     "DRAW": {
-     "sim": 40.08,
+     "sim": 40.17,
      "java": 34.0,
-     "gap": 6.08,
-     "z": 2.54,
+     "gap": 6.17,
+     "z": 2.58,
      "flagged": false
     },
     "CAP": {
-     "sim": 39.5,
+     "sim": 39.58,
      "java": 33.33,
-     "gap": 6.17,
-     "z": 2.59,
+     "gap": 6.25,
+     "z": 2.62,
      "flagged": true
     }
    },
@@ -446,42 +443,42 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 25.42,
+     "sim": 24.92,
      "java": 30.83,
-     "gap": -5.42,
-     "z": -2.39,
-     "flagged": false
+     "gap": -5.92,
+     "z": -2.62,
+     "flagged": true
     },
     "DRAW": {
-     "sim": 44.83,
+     "sim": 45.33,
      "java": 39.0,
-     "gap": 5.83,
-     "z": 2.38,
-     "flagged": false
+     "gap": 6.33,
+     "z": 2.58,
+     "flagged": true
     },
     "CAP": {
-     "sim": 44.33,
+     "sim": 44.83,
      "java": 38.0,
-     "gap": 6.33,
-     "z": 2.59,
+     "gap": 6.83,
+     "z": 2.8,
      "flagged": true
     }
    },
    "n_sim": 1200,
    "n_java": 600,
    "pairs": 2,
-   "panel_flags": 1,
-   "cause": "open: both-scripted UrbanMech Downtown residual (stall +6, no water on the board); the AC/10 fire-rate entry put most of the fire-rate gap on the instrument, which does not touch outcome shares",
-   "ref": "docs/experiments/2026-11-28-dual-residual.md; proposed BACKLOG row 'Parity gate first table: unattributed cells' (2026-11-28)"
+   "panel_flags": 2,
+   "cause": "open, unattributed: both-scripted UrbanMech Downtown stalls more than Java (DRAW +6.3, CAP +6.8, LOSS -5.9; DRAW and LOSS cross the flag bar on batch-final, the gaps moved by 0.5 from the first table); no water on the board, so not the BattleForce 2 hull-breach candidate; the opposite sign to the other both-scripted Downtown groups",
+   "ref": "docs/experiments/2026-11-28-dual-residual.md; BACKLOG row 'Parity gate first table: unattributed cells' (2026-11-28)"
   },
   "dual__urbanmech_v_urbanmech__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 28.5,
+     "sim": 28.75,
      "java": 27.75,
-     "gap": 0.75,
-     "z": 0.27,
+     "gap": 1.0,
+     "z": 0.36,
      "flagged": false
     },
     "LOSS": {
@@ -492,17 +489,17 @@
      "flagged": false
     },
     "DRAW": {
-     "sim": 44.88,
+     "sim": 44.62,
      "java": 46.5,
-     "gap": -1.62,
-     "z": -0.53,
+     "gap": -1.88,
+     "z": -0.61,
      "flagged": false
     },
     "CAP": {
-     "sim": 44.38,
+     "sim": 44.12,
      "java": 45.5,
-     "gap": -1.12,
-     "z": -0.37,
+     "gap": -1.38,
+     "z": -0.45,
      "flagged": false
     }
    },
@@ -515,31 +512,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 43.0,
+     "sim": 42.67,
      "java": 44.33,
-     "gap": -1.33,
-     "z": -0.38,
+     "gap": -1.67,
+     "z": -0.48,
      "flagged": false
     },
     "LOSS": {
-     "sim": 52.67,
+     "sim": 53.17,
      "java": 52.33,
-     "gap": 0.33,
-     "z": 0.09,
+     "gap": 0.83,
+     "z": 0.24,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.33,
+     "sim": 4.17,
      "java": 3.33,
-     "gap": 1.0,
-     "z": 0.73,
+     "gap": 0.83,
+     "z": 0.61,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.67,
+     "sim": 1.5,
      "java": 0.67,
-     "gap": 1.0,
-     "z": 1.26,
+     "gap": 0.83,
+     "z": 1.08,
      "flagged": false
     }
    },
@@ -549,73 +546,71 @@
    "panel_flags": 1
   },
   "princess__hunchback_v_hunchback__citydowntown": {
-   "status": "B",
+   "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 26.83,
+     "sim": 26.17,
      "java": 24.67,
-     "gap": 2.17,
-     "z": 0.7,
+     "gap": 1.5,
+     "z": 0.49,
      "flagged": false
     },
     "LOSS": {
-     "sim": 57.0,
+     "sim": 61.83,
      "java": 65.33,
-     "gap": -8.33,
-     "z": -2.45,
+     "gap": -3.5,
+     "z": -1.04,
      "flagged": false
     },
     "DRAW": {
-     "sim": 16.17,
+     "sim": 12.0,
      "java": 10.0,
-     "gap": 6.17,
-     "z": 2.67,
-     "flagged": true
+     "gap": 2.0,
+     "z": 0.91,
+     "flagged": false
     },
     "CAP": {
-     "sim": 12.67,
+     "sim": 8.67,
      "java": 8.0,
-     "gap": 4.67,
-     "z": 2.23,
+     "gap": 0.67,
+     "z": 0.34,
      "flagged": false
     }
    },
    "n_sim": 600,
    "n_java": 300,
    "pairs": 2,
-   "panel_flags": 1,
-   "cause": "open: DRAW +6.2 (z just over the bar; LOSS -8.3 unflagged). The skid-rule re-read read this cell (A) on the skid branch; first read (B) on the integrated tree by this gate. Presumed the MoveToContact pocket stall (same board, same sign), not measured",
-   "ref": "proposed BACKLOG row 'Parity gate first table: unattributed cells' (2026-11-28)"
+   "panel_flags": 1
   },
   "princess__hunchback_v_hunchback__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 32.62,
+     "sim": 32.12,
      "java": 30.25,
-     "gap": 2.38,
-     "z": 0.84,
+     "gap": 1.88,
+     "z": 0.66,
      "flagged": false
     },
     "LOSS": {
-     "sim": 61.5,
+     "sim": 62.25,
      "java": 65.0,
-     "gap": -3.5,
-     "z": -1.19,
+     "gap": -2.75,
+     "z": -0.94,
      "flagged": false
     },
     "DRAW": {
-     "sim": 5.88,
+     "sim": 5.62,
      "java": 4.75,
-     "gap": 1.12,
-     "z": 0.83,
+     "gap": 0.88,
+     "z": 0.65,
      "flagged": false
     },
     "CAP": {
-     "sim": 3.0,
+     "sim": 2.62,
      "java": 2.5,
-     "gap": 0.5,
-     "z": 0.5,
+     "gap": 0.12,
+     "z": 0.13,
      "flagged": false
     }
    },
@@ -628,31 +623,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 29.67,
+     "sim": 27.67,
      "java": 28.67,
-     "gap": 1.0,
-     "z": 0.31,
+     "gap": -1.0,
+     "z": -0.31,
      "flagged": false
     },
     "LOSS": {
-     "sim": 68.17,
+     "sim": 69.33,
      "java": 67.33,
-     "gap": 0.83,
-     "z": 0.25,
+     "gap": 2.0,
+     "z": 0.61,
      "flagged": false
     },
     "DRAW": {
-     "sim": 2.17,
+     "sim": 3.0,
      "java": 4.0,
-     "gap": -1.83,
-     "z": -1.39,
+     "gap": -1.0,
+     "z": -0.73,
      "flagged": false
     },
     "CAP": {
-     "sim": 0.83,
+     "sim": 1.0,
      "java": 2.0,
-     "gap": -1.17,
-     "z": -1.22,
+     "gap": -1.0,
+     "z": -1.03,
      "flagged": false
     }
    },
@@ -672,17 +667,17 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 23.0,
+     "sim": 23.5,
      "java": 35.0,
-     "gap": -12.0,
-     "z": -3.02,
+     "gap": -11.5,
+     "z": -2.88,
      "flagged": true
     },
     "DRAW": {
-     "sim": 7.25,
+     "sim": 6.75,
      "java": 4.0,
-     "gap": 3.25,
-     "z": 1.68,
+     "gap": 2.75,
+     "z": 1.44,
      "flagged": false
     },
     "CAP": {
@@ -704,31 +699,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 19.83,
+     "sim": 18.5,
      "java": 22.33,
-     "gap": -2.5,
-     "z": -0.86,
+     "gap": -3.83,
+     "z": -1.33,
      "flagged": false
     },
     "LOSS": {
-     "sim": 76.67,
+     "sim": 77.17,
      "java": 73.67,
-     "gap": 3.0,
-     "z": 0.98,
+     "gap": 3.5,
+     "z": 1.14,
      "flagged": false
     },
     "DRAW": {
-     "sim": 3.5,
+     "sim": 4.33,
      "java": 4.0,
-     "gap": -0.5,
-     "z": -0.36,
+     "gap": 0.33,
+     "z": 0.23,
      "flagged": false
     },
     "CAP": {
-     "sim": 2.17,
+     "sim": 2.83,
      "java": 3.67,
-     "gap": -1.5,
-     "z": -1.17,
+     "gap": -0.83,
+     "z": -0.63,
      "flagged": false
     }
    },
@@ -741,31 +736,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 25.25,
+     "sim": 25.37,
      "java": 22.12,
-     "gap": 3.13,
-     "z": 1.5,
+     "gap": 3.26,
+     "z": 1.55,
      "flagged": false
     },
     "LOSS": {
-     "sim": 70.5,
+     "sim": 71.62,
      "java": 75.53,
-     "gap": -5.03,
-     "z": -2.3,
+     "gap": -3.9,
+     "z": -1.8,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.25,
+     "sim": 3.0,
      "java": 2.35,
-     "gap": 1.9,
-     "z": 2.13,
+     "gap": 0.65,
+     "z": 0.8,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.38,
+     "sim": 0.88,
      "java": 1.06,
-     "gap": 0.32,
-     "z": 0.57,
+     "gap": -0.18,
+     "z": -0.37,
      "flagged": false
     }
    },
@@ -778,31 +773,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 69.25,
+     "sim": 70.5,
      "java": 75.5,
-     "gap": -6.25,
-     "z": -1.64,
+     "gap": -5.0,
+     "z": -1.31,
      "flagged": false
     },
     "LOSS": {
-     "sim": 29.25,
+     "sim": 27.5,
      "java": 22.5,
-     "gap": 6.75,
-     "z": 1.81,
+     "gap": 5.0,
+     "z": 1.35,
      "flagged": false
     },
     "DRAW": {
-     "sim": 1.5,
+     "sim": 2.0,
      "java": 2.0,
-     "gap": -0.5,
-     "z": -0.41,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     },
     "CAP": {
-     "sim": 0.75,
+     "sim": 1.0,
      "java": 1.0,
-     "gap": -0.25,
-     "z": -0.27,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     }
    },
@@ -818,28 +813,28 @@
      "sim": 13.83,
      "java": 15.0,
      "gap": -1.17,
-     "z": -0.46,
+     "z": -0.47,
      "flagged": false
     },
     "LOSS": {
-     "sim": 82.33,
+     "sim": 82.83,
      "java": 81.67,
-     "gap": 0.67,
-     "z": 0.24,
+     "gap": 1.17,
+     "z": 0.43,
      "flagged": false
     },
     "DRAW": {
-     "sim": 3.83,
+     "sim": 3.33,
      "java": 3.33,
-     "gap": 0.5,
-     "z": 0.37,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     },
     "CAP": {
-     "sim": 3.17,
+     "sim": 2.83,
      "java": 3.33,
-     "gap": -0.17,
-     "z": -0.13,
+     "gap": -0.5,
+     "z": -0.39,
      "flagged": false
     }
    },
@@ -849,73 +844,71 @@
    "panel_flags": 0
   },
   "princess__locust_v_locust__citydowntown": {
-   "status": "B",
+   "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 7.25,
+     "sim": 15.17,
      "java": 17.08,
-     "gap": -9.83,
-     "z": -8.12,
-     "flagged": true
+     "gap": -1.92,
+     "z": -1.46,
+     "flagged": false
     },
     "LOSS": {
      "sim": 72.96,
      "java": 69.25,
      "gap": 3.71,
-     "z": 2.31,
+     "z": 2.3,
      "flagged": false
     },
     "DRAW": {
-     "sim": 19.79,
+     "sim": 11.88,
      "java": 13.67,
-     "gap": 6.13,
-     "z": 4.81,
-     "flagged": true
+     "gap": -1.79,
+     "z": -1.5,
+     "flagged": false
     },
     "CAP": {
-     "sim": 19.71,
+     "sim": 11.5,
      "java": 12.5,
-     "gap": 7.21,
-     "z": 5.8,
-     "flagged": true
+     "gap": -1.0,
+     "z": -0.86,
+     "flagged": false
     }
    },
    "n_sim": 2400,
    "n_java": 1200,
    "pairs": 4,
-   "panel_flags": 29,
-   "cause": "stays (B) after the skid port with the new signature of the skid-rule re-read (the sim's unit falls more and lies prone less than Java's, stall draws); the stall share is presumed the MoveToContact pocket stall measured for Trebuchet / Preta, not measured for the Locust; skid stops where the port stops short (skid into a building / unit) 0.56 per sim game",
-   "ref": "docs/experiments/2026-11-28-skid-rule.md; 2026-11-28-locust-downtown-parity.md; 2026-11-28-downtown-stall-after-skid.md"
+   "panel_flags": 11
   },
   "princess__locust_v_locust__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 11.88,
+     "sim": 11.5,
      "java": 12.24,
-     "gap": -0.36,
-     "z": -0.22,
+     "gap": -0.74,
+     "z": -0.46,
      "flagged": false
     },
     "LOSS": {
-     "sim": 86.5,
+     "sim": 87.75,
      "java": 86.47,
-     "gap": 0.03,
-     "z": 0.02,
+     "gap": 1.28,
+     "z": 0.77,
      "flagged": false
     },
     "DRAW": {
-     "sim": 1.62,
+     "sim": 0.75,
      "java": 1.29,
-     "gap": 0.33,
-     "z": 0.55,
+     "gap": -0.54,
+     "z": -1.07,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.38,
+     "sim": 0.5,
      "java": 1.06,
-     "gap": 0.32,
-     "z": 0.57,
+     "gap": -0.56,
+     "z": -1.25,
      "flagged": false
     }
    },
@@ -928,31 +921,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 32.0,
+     "sim": 35.67,
      "java": 30.33,
-     "gap": 1.67,
-     "z": 0.52,
+     "gap": 5.33,
+     "z": 1.66,
      "flagged": false
     },
     "LOSS": {
-     "sim": 65.33,
+     "sim": 61.5,
      "java": 68.67,
-     "gap": -3.33,
-     "z": -1.03,
+     "gap": -7.17,
+     "z": -2.21,
      "flagged": false
     },
     "DRAW": {
-     "sim": 2.67,
+     "sim": 2.83,
      "java": 1.0,
-     "gap": 1.67,
-     "z": 1.76,
+     "gap": 1.83,
+     "z": 1.91,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.17,
+     "sim": 1.5,
      "java": 0.33,
-     "gap": 0.83,
-     "z": 1.26,
+     "gap": 1.17,
+     "z": 1.66,
      "flagged": false
     }
    },
@@ -965,40 +958,40 @@
    "status": "B",
    "quantities": {
     "WIN": {
-     "sim": 4.17,
+     "sim": 12.5,
      "java": 10.67,
-     "gap": -6.5,
-     "z": -3.31,
-     "flagged": true
-    },
-    "LOSS": {
-     "sim": 55.5,
-     "java": 62.0,
-     "gap": -6.5,
-     "z": -1.98,
+     "gap": 1.83,
+     "z": 0.82,
      "flagged": false
     },
+    "LOSS": {
+     "sim": 71.17,
+     "java": 62.0,
+     "gap": 9.17,
+     "z": 2.8,
+     "flagged": true
+    },
     "DRAW": {
-     "sim": 40.33,
+     "sim": 16.33,
      "java": 27.33,
-     "gap": 13.0,
-     "z": 4.38,
+     "gap": -11.0,
+     "z": -3.89,
      "flagged": true
     },
     "CAP": {
-     "sim": 40.0,
+     "sim": 16.33,
      "java": 26.67,
-     "gap": 13.33,
-     "z": 4.55,
+     "gap": -10.33,
+     "z": -3.7,
      "flagged": true
     }
    },
    "n_sim": 600,
    "n_java": 300,
    "pairs": 2,
-   "panel_flags": 10,
-   "cause": "Princess parks in the (9,12) pocket and stalls: Java's Princess leaves it through MoveToContact, not ported (pocket stalls carry the whole DRAW gap)",
-   "ref": "docs/experiments/2026-11-28-downtown-stall-after-skid.md; BACKLOG MoveToContact row (port in progress on princess-mtc)"
+   "panel_flags": 3,
+   "cause": "after the MoveToContact port (she leaves the (9,12) pocket; the old DRAW +13.0 is gone) the sign is reversed: the sim draws / stalls less than Java (DRAW -11.0, CAP -10.3, LOSS +9.2). Java's scripted RL Preta is inside a building in 31.7 % of Java's games (95 of 300; 58 % of those are draws, 18.3 points of draw share); the sim has no unit-inside-a-building state (skid or fall into a building unported)",
+   "ref": "docs/experiments/2026-11-28-princess-move-to-contact.md (units inside buildings table); BACKLOG row for units inside buildings / skid into a building"
   },
   "princess__preta_v_preta__woodland": {
    "status": "A",
@@ -1011,17 +1004,17 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 81.62,
+     "sim": 81.75,
      "java": 83.0,
-     "gap": -1.38,
-     "z": -0.59,
+     "gap": -1.25,
+     "z": -0.54,
      "flagged": false
     },
     "DRAW": {
-     "sim": 0.88,
+     "sim": 0.75,
      "java": 0.5,
-     "gap": 0.38,
-     "z": 0.72,
+     "gap": 0.25,
+     "z": 0.49,
      "flagged": false
     },
     "CAP": {
@@ -1041,31 +1034,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 48.17,
+     "sim": 50.33,
      "java": 43.0,
-     "gap": 5.17,
-     "z": 1.48,
+     "gap": 7.33,
+     "z": 2.11,
      "flagged": false
     },
     "LOSS": {
-     "sim": 47.5,
+     "sim": 46.0,
      "java": 53.33,
-     "gap": -5.83,
-     "z": -1.67,
+     "gap": -7.33,
+     "z": -2.1,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.33,
+     "sim": 3.67,
      "java": 3.67,
-     "gap": 0.67,
-     "z": 0.47,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     },
     "CAP": {
-     "sim": 0.5,
+     "sim": 0.67,
      "java": 0.33,
-     "gap": 0.17,
-     "z": 0.29,
+     "gap": 0.33,
+     "z": 0.56,
      "flagged": false
     }
    },
@@ -1075,73 +1068,71 @@
    "panel_flags": 1
   },
   "princess__trebuchet_v_trebuchet__citydowntown": {
-   "status": "B",
+   "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 18.5,
+     "sim": 27.0,
      "java": 22.33,
-     "gap": -3.83,
-     "z": -1.33,
+     "gap": 4.67,
+     "z": 1.55,
      "flagged": false
     },
     "LOSS": {
-     "sim": 52.0,
+     "sim": 61.83,
      "java": 65.0,
-     "gap": -13.0,
-     "z": -3.84,
-     "flagged": true
+     "gap": -3.17,
+     "z": -0.93,
+     "flagged": false
     },
     "DRAW": {
-     "sim": 29.5,
+     "sim": 11.17,
      "java": 12.67,
-     "gap": 16.83,
-     "z": 6.52,
-     "flagged": true
+     "gap": -1.5,
+     "z": -0.64,
+     "flagged": false
     },
     "CAP": {
-     "sim": 26.83,
+     "sim": 7.83,
      "java": 10.0,
-     "gap": 16.83,
-     "z": 7.03,
-     "flagged": true
+     "gap": -2.17,
+     "z": -1.05,
+     "flagged": false
     }
    },
    "n_sim": 600,
    "n_java": 300,
    "pairs": 2,
-   "panel_flags": 7,
-   "cause": "Princess parks in the (9,12) pocket and stalls: Java's Princess leaves it through MoveToContact, not ported (pocket stalls carry the whole DRAW gap); the LOSS gap is the same games' other side",
-   "ref": "docs/experiments/2026-11-28-downtown-stall-after-skid.md; BACKLOG MoveToContact row (port in progress on princess-mtc)"
+   "panel_flags": 2
   },
   "princess__trebuchet_v_trebuchet__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 42.12,
+     "sim": 42.62,
      "java": 38.47,
-     "gap": 3.65,
-     "z": 1.51,
+     "gap": 4.15,
+     "z": 1.72,
      "flagged": false
     },
     "LOSS": {
-     "sim": 53.25,
+     "sim": 53.87,
      "java": 58.0,
-     "gap": -4.75,
-     "z": -1.94,
+     "gap": -4.12,
+     "z": -1.69,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.62,
+     "sim": 3.5,
      "java": 3.53,
-     "gap": 1.1,
-     "z": 1.12,
+     "gap": -0.03,
+     "z": -0.03,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.0,
+     "sim": 0.75,
      "java": 0.82,
-     "gap": 0.18,
-     "z": 0.36,
+     "gap": -0.07,
+     "z": -0.16,
      "flagged": false
     }
    },
@@ -1154,31 +1145,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 30.83,
+     "sim": 30.5,
      "java": 27.0,
-     "gap": 3.83,
-     "z": 1.2,
+     "gap": 3.5,
+     "z": 1.1,
      "flagged": false
     },
     "LOSS": {
-     "sim": 56.83,
+     "sim": 56.33,
      "java": 63.0,
-     "gap": -6.17,
-     "z": -1.79,
+     "gap": -6.67,
+     "z": -1.93,
      "flagged": false
     },
     "DRAW": {
-     "sim": 12.33,
+     "sim": 13.17,
      "java": 10.0,
-     "gap": 2.33,
-     "z": 1.06,
+     "gap": 3.17,
+     "z": 1.42,
      "flagged": false
     },
     "CAP": {
-     "sim": 11.17,
+     "sim": 12.0,
      "java": 9.33,
-     "gap": 1.83,
-     "z": 0.86,
+     "gap": 2.67,
+     "z": 1.24,
      "flagged": false
     }
    },
@@ -1191,54 +1182,54 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 33.83,
+     "sim": 33.5,
      "java": 32.67,
-     "gap": 1.17,
-     "z": 0.35,
+     "gap": 0.83,
+     "z": 0.25,
      "flagged": false
     },
     "LOSS": {
-     "sim": 44.67,
+     "sim": 44.5,
      "java": 43.0,
-     "gap": 1.67,
-     "z": 0.48,
+     "gap": 1.5,
+     "z": 0.43,
      "flagged": false
     },
     "DRAW": {
-     "sim": 21.5,
+     "sim": 22.0,
      "java": 24.33,
-     "gap": -2.83,
-     "z": -0.96,
+     "gap": -2.33,
+     "z": -0.78,
      "flagged": false
     },
     "CAP": {
-     "sim": 20.83,
+     "sim": 21.33,
      "java": 23.33,
-     "gap": -2.5,
-     "z": -0.85,
+     "gap": -2.0,
+     "z": -0.68,
      "flagged": false
     }
    },
    "n_sim": 600,
    "n_java": 300,
    "pairs": 2,
-   "panel_flags": 0
+   "panel_flags": 1
   },
   "princess__urbanmech_v_urbanmech__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 29.0,
+     "sim": 29.25,
      "java": 28.0,
-     "gap": 1.0,
-     "z": 0.45,
+     "gap": 1.25,
+     "z": 0.56,
      "flagged": false
     },
     "LOSS": {
-     "sim": 57.63,
+     "sim": 57.38,
      "java": 58.12,
-     "gap": -0.49,
-     "z": -0.2,
+     "gap": -0.74,
+     "z": -0.31,
      "flagged": false
     },
     "DRAW": {
@@ -1249,10 +1240,10 @@
      "flagged": false
     },
     "CAP": {
-     "sim": 12.75,
+     "sim": 12.62,
      "java": 13.29,
-     "gap": -0.54,
-     "z": -0.33,
+     "gap": -0.67,
+     "z": -0.4,
      "flagged": false
     }
    },
