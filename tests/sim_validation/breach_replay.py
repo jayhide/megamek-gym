@@ -79,6 +79,10 @@ RUN_TRIGGER = "running with damaged hip actuator or gyro"
 #: is kept when the unit's move is in the record (``own_move``).
 MOVE_ONLY_TRIGGERS: tuple = (LANDING_TRIGGER,)
 _SIDES = ("front", "right", "right", "rear", "left", "left")
+#: Whether the move replay sets aside the movement type of a failed get-up
+#: (``replay_move``): True while ``MovementPhaseMixin._stand_up`` reads it off
+#: the MP after the fall.
+GET_UP_TYPE_RESIDUAL = True
 _MOVED = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run", "MOVE_JUMP": "jump",
           "MOVE_SPRINT": "sprint", "MOVE_SKID": "skid"}
 _UNIT_KEYS = ("id", "owner", "chassis", "model", "x", "y", "facing", "elevation", "prone", "heat",
@@ -1025,7 +1029,13 @@ def replay_move(ep: dict, board, residual: list[str] | None = None) -> list[str]
                 errors.append(f"{where}: MP used / distance: sim {unit.mp_used, unit.moved_hexes}, "
                               f"Java {mp, dist}")
             if moved is not None and unit.movement_type != _MOVED.get(moved, moved):
-                errors.append(f"{where}: movement type: sim {unit.movement_type}, Java {moved}")
+                if mv.get("any") and GET_UP_TYPE_RESIDUAL:
+                    # a failed get-up whose fall cost MP: the sim reads the
+                    # type off the MP after the fall (as on master; corrected
+                    # on the branch that may change open-board games)
+                    residual.append("movement type after a failed get-up")
+                else:
+                    errors.append(f"{where}: movement type: sim {unit.movement_type}, Java {moved}")
     errors += [f"{where}: {e}" for e in _end_errors(ep, unit, board, lost_before, sinks_before)]
     return errors
 

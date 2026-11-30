@@ -84,9 +84,11 @@ HEIGHTS = {"none": 1276, "moving_fall": 42, "java damage": 57}
 MOVES = {"jump": 682, "walk": 469, "get-up fall": 219, "first step": 38,
          "several paths to the unit's next state": 24,
          "water-entry fall: the hex left is not in the record": 14}
-# Known differences of the sim's fall on a step of a walk that the move replay
-# sets aside (not part of the breach port; BACKLOG rows of 2026-11-30)
-MOVE_RESIDUAL = {"MP at a fall on a step": 20, "movement type after a fall on a step": 1}
+# Known differences that the move replay sets aside, by name (older than the
+# breach port and not water rules: correcting them changes games on every
+# board; BACKLOG rows of 2026-11-30)
+MOVE_RESIDUAL = {"MP at a fall on a step": 20, "movement type after a fall on a step": 1,
+                 "movement type after a failed get-up": 2}
 
 
 @lru_cache(maxsize=1)
@@ -320,9 +322,12 @@ class TestMoveReplay:
         """What the replay sets aside, counted: differences of the sim's fall
         on a step of a walk that are older than the breach port."""
         firsts = [ep for ep in _with_move() if ep["move"].get("first_step")]
-        errors, residual = _replay_moves(firsts)
+        falls = [ep for ep in _with_move() if ep["move"].get("any")]
+        errors, residual = _replay_moves(firsts + falls)
         assert not errors and dict(residual) == MOVE_RESIDUAL
-        assert not _replay_moves([ep for ep in _with_move() if not ep["move"].get("first_step")])[1]
+        assert set(_replay_moves(falls)[1]) == {"movement type after a failed get-up"}
+        assert not _replay_moves([ep for ep in _with_move() if not ep["move"].get("first_step")
+                                  and not ep["move"].get("any")])[1]
 
     def test_fall_height_of_a_step_into_water(self, monkeypatch):
         """The 38 falls on a walk's first step into water, 14 of them off a
@@ -395,14 +400,18 @@ class TestMoveReplay:
         assert len({e.split(" (move)")[0] for e in errors
                     if "Java record the sim did not produce: psrs" in e}) == 14
 
-    def test_movement_type_is_the_paths(self, monkeypatch):
-        """A leg flooded or lost during the move changes the unit's MP, not
-        the type of the move made (walk / run by the MP before it): Java's
-        ``moved`` in the firing report."""
-        from megamek_gym.sim import game_movement
-        assert not _replay_moves(_with_move())[0]
-        orig = game_movement._stand_movement_type
-        monkeypatch.setattr(game_movement, "_stand_movement_type",
-                            lambda unit, mp_spent, mp=None: orig(unit, mp_spent))
-        errors, _ = _replay_moves([ep for ep in _with_move() if ep["move"].get("any")])
-        assert sum("movement type: sim run, Java MOVE_WALK" in e for e in errors) == 2
+    def test_movement_type_is_the_paths(self):
+        """A leg flooded during the move changes the unit's MP, not the type
+        of the move made (walk / run by the MP before it): Java's ``moved``
+        in the firing report. Six stored walks into the pond at an MP the
+        flooded leg no longer covers are walks (they were runs before the
+        correction of 2026-11-30)."""
+        eps = []
+        for ep in _with_move():
+            mv, java = ep["move"], ep["move"].get("java") or [None]
+            flooded = any(k == "breaches" and r["kind"] == "breach" and r["location"] in ("RL", "LL")
+                          for k, r in ep["recs"])
+            if (java[0] == "MOVE_WALK" and flooded and not mv["is_jump"] and not mv.get("any")
+                    and not mv.get("first_step") and mv["mp_used"] > ep["end"]["mp_walk"]):
+                eps.append(ep)
+        assert len(eps) == 6 and not _replay_moves(eps)[0]

@@ -618,8 +618,6 @@ class MovementPhaseMixin:
         mp_spent = 0
         falls: list[dict] = []
         while True:
-            # the MP this turn's path is compiled with (``_stand_movement_type``)
-            mp_before = (unit.walk_mp, unit.run_mp)
             # ``getGame().resetPSRs(entity)`` at the GET_UP step
             # (MovePathHandler.java:2075)
             unit.pending_psrs = []
@@ -643,7 +641,11 @@ class MovementPhaseMixin:
                     or not _can_stand(unit) or not unit.crew_active):
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
-                unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
+                # (the type by the MP after the fall: Java's is the GET_UP
+                # step's, by the MP before it; they differ when the fall cost
+                # MP. Left as on master here, because the correction changes
+                # games on every board: branch hull-breach-run-damage)
+                unit.movement_type = _stand_movement_type(unit, mp_spent)
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
             # Java applies the damage (hit slots -> destroyed) before the unit's
@@ -668,7 +670,7 @@ class MovementPhaseMixin:
             mp_spent += walk_mp
         unit.mp_used = mp_spent
         unit.moved_hexes = hexes_moved
-        unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
+        unit.movement_type = _stand_movement_type(unit, mp_spent)
         return {**falls[-1], "standup_falls": falls, "stood_up": True,
                 "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 

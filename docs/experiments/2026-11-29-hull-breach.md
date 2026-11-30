@@ -312,7 +312,7 @@ the next log; the replay holds the sim to one turn (`_can_stand` False).
 | Move in the record | **1,408**: 682 jumps, 469 walks / runs / turns in place, 219 failed get-ups, 38 falls on a walk's first step into water |
 | Not in the record | 38: 24 with several paths to the end state, 14 water-entry falls further along a path |
 | Exact through `_execute_move` | **1,408 of 1,408**, after the two corrections below; hex, facing, MP used, distance and Java's `moved` compared on top of the unit state |
-| Set aside (older than the port, BACKLOG) | on the 38 first-step falls: MP at the fall (20: the sim leaves out the turns made before the step), movement type (1: a run's fall is "walk" in the sim) ; the facing after such a fall is not compared (the sim falls from the facing the move began with) |
+| Set aside by name (older than the port and not water rules: BACKLOG) | on the 38 first-step falls: MP at the fall (20: the sim leaves out the turns made before the step), movement type (1: a run's fall is "walk" in the sim); the facing after such a fall is not compared (the sim falls from the facing the move began with). On the 219 failed get-ups: movement type (2: the sim reads it off the MP after the fall; corrected on the branch `hull-breach-run-damage`, below) |
 
 * **F1** (`test_fall_height_of_a_step_into_water`): the 38 first-step falls are 14 off a bank (height 1) and 24 from
   one water hex into the next (height 0). All 38 are exact; with the old height forced at the call (`to_floor`
@@ -353,12 +353,21 @@ change seeded games on water boards only.
    exactly, three of them into water.
 2. **The move's type is its path's.** `_execute_move` read the unit's walk MP *after* the move to call it a walk or
    a run. Since the port a leg flooded on the way halves the walk MP, so a walk at full walk MP into the pond
-   became a "run" (run heat 2 instead of 1, +2 instead of +1 on its own shots); a failed get-up whose fall cost
-   MP likewise. Java's type is the last step's, compiled before the move (`MovePathHandler.java:384`, `:472`;
-   `moveType = stepMoveType` at a failed get-up, `:2080`). 8 episodes had `moved` WALK where the sim said run; the
-   type now comes from the MP before the move (`mp_before`, `_stand_movement_type(.., mp)`). Introduced by
-   `d7cdfd5` (before it nothing changed a unit's MP during its own move without ending the move in a fall on a
-   step). It matters for Part B: the roll for running with damage is made for a run.
+   became a "run" (run heat 2 instead of 1, +2 instead of +1 on its own shots). Java's type is the last step's,
+   compiled before the move (`MovePathHandler.java:384`, `:472`). 6 stored walks had `moved` WALK where the sim
+   said run; the type of a move played to its end now comes from the MP before it (`mp_before`,
+   `_stand_movement_type(.., mp)`; `test_movement_type_is_the_paths`, rule test
+   `test_a_flooded_leg_does_not_turn_the_walk_into_a_run`). Introduced by `d7cdfd5`: before it nothing changed a
+   unit's MP during a move that it played to its end. It matters for Part B: the roll for running with damage is
+   made for a run.
+
+   **The same rule for a failed get-up is not corrected on this branch.** `_stand_up` reads the type off the MP
+   after the fall of the failed attempt (Java: `moveType = stepMoveType`, `:2080`, the GET_UP step's); when the
+   fall costs MP (a leg lost, a hip hit) a 2-MP get-up becomes a "run". 2 stored falls show it. That is master's
+   behaviour on every board, not the port's: the first form of this fix (`c7666ec`) changed one open-board
+   game-hash game (`jenner_grass` seed 1007), which this branch must not do while a retrain runs on that sim. So
+   `_stand_up` is as on master here, the replay sets the two episodes aside by name, and the correction is on the
+   branch `hull-breach-run-damage` with Part B.
 
 ### F6, F7
 
