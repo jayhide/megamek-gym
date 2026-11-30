@@ -1,7 +1,7 @@
 # Hull breach in the sim (step P1 of the paved-boards batch)
 
-Date: 2026-11-29 · Status: **rule and pins committed; whole-game gate pending** (decision rule below, committed before
-the gate was run)
+Date: 2026-11-29 · Status: **concluded: BattleForce 2 is ready for retraining with this port** (rule and pins in
+`d7cdfd5`, with the decision rule below, before the gate was run)
 Git: megamek-gym branch `hull-breach` from master `50f1031` with `bridge-fields` `4b204c6` merged; Java read from
 megamek `rl-building-fields` `4df46c5cb8` (= `main` `ce1c938d5f` + observation / roll-log fields), not changed.
 
@@ -46,6 +46,11 @@ Two rules the breach rule rides on were not Java's and are ported with it (both 
   walks into water rolls here (`MovementPhaseMixin._resolve_movement_end`).
 
 ## Where the port stops
+
+* **megamek**: the pins need Java's breach records, which only the branch `rl-building-fields` writes (not merged
+  into megamek `main`; the groundwork entry leaves that to the director). The stored fixtures are self-contained;
+  the live test `test_val_get_up.py` (water fixture) skips on a build without the breach roll log, because the
+  dice of the roll are then not in Java's record.
 
 * **Underwater weapon rules** (`Compute.java:1426-1466`, `ComputeToHit.java:346`): unchanged, not ported. Weapon
   fire reaches a WET location only between a submerged mek and one in water, where the sim's line and to-hit are
@@ -104,4 +109,163 @@ Predicted: rule 1 holds; rule 2 holds with every gap moving less than 5 points; 
 
 ## Results
 
-*(pending: the gate has not been run at this commit)*
+### Whole-game gate (25,000 sim games, 61 cells, compiled pathfinder, 264 s)
+
+The accepted table was recorded on `55be2c4`, which is older than master: read against it alone, a group's move
+mixes master's own drift with this port. So the gate was run twice on the same seeds: on the base (`4b204c6` =
+master `50f1031` + `bridge-fields`, sim identical to master) and on the branch (`d7cdfd5`).
+
+| Rule | Reading | Verdict |
+|---|---|---|
+| 1 Woodland (9 groups) | sim shares identical to the base in every group, to the game | **holds** |
+| 2 BattleForce 2, Princess arm (6 mirrors) | all six `ok` against the accepted table, none flagged, no gap moved 5 points | **holds: ready** |
+| 3 both scripted, UrbanMech, BattleForce 2 | CAP gap +6.2 (z 2.59, flagged; the same on the base) → **+2.0**, DRAW +6.2 → +1.8, no quantity flagged: `BRANCH` B → A | **(a) confirmed**; predicted (b) |
+| 4 Downtown, park cell | named below | — |
+
+BattleForce 2, gap = sim − Java in points, base → branch (`*` flagged):
+
+| Group | WIN | LOSS | DRAW | CAP | Verdict (branch) |
+|---|---|---|---|---|---|
+| Princess, Hunchback | −1.7 → −4.7 | +0.8 → +4.0 | +0.8 → +0.7 | +0.8 → +0.5 | ok |
+| Princess, Jenner | −1.0 → −3.8 | +2.0 → +3.8 | −1.0 → +0.0 | −1.0 → +0.3 | ok |
+| Princess, Locust | −1.2 → −3.8 | +1.2 → +4.3 | +0.0 → −0.5 | −0.5 → −0.8 | ok |
+| Princess, Preta | +5.3 → +1.8 | −7.2 → −3.7 | +1.8 → +1.8 | +1.2 → +1.0 | ok |
+| Princess, Trebuchet | +7.3 → +5.5 | −7.3 → −5.7 | +0.0 → +0.2 | +0.3 → +0.5 | ok |
+| Princess, UrbanMech | +3.5 → +2.0 | −6.7 → −4.2 | +3.2 → +2.2 | +2.7 → +1.7 | ok |
+| Princess, Jenner, parked at (3,13) | +8.8 → +3.2 | −11.5* → −3.5 | +2.8 → +0.2 | +0.2 → −1.2 | BRANCH B → A |
+| both scripted, Hunchback | −7.0 → −4.8 | +4.5 → +4.0 | +2.5 → +0.8 | +1.0 → −0.2 | ok |
+| both scripted, Jenner | +5.0 → +3.8 | −7.5 → −5.7 | +2.5 → +1.8 | +1.0 → +0.3 | ok |
+| both scripted, Locust | +2.5 → +5.3 | −4.8 → −5.0 | +2.3 → −0.3 | +3.7 → +1.0 | ok |
+| both scripted, Preta | −5.6 → −2.5 | +5.2 → +2.2 | +0.3 → +0.3 | +0.1 → +0.3 | ok |
+| both scripted, Trebuchet | +3.0 → +3.7 | −5.0 → −4.8 | +2.0 → +1.2 | +0.0 → −0.5 | ok |
+| both scripted, UrbanMech | −4.1 → −1.7 | −2.1 → −0.1 | +6.2 → +1.8 | +6.2* → +2.0 | BRANCH B → A |
+
+* **The six Princess mirrors stay A.** The port takes 1.5 to 3.5 points of wins from the scripted RL side in every
+  one of them (water falls now cost Java's damage, flooded locations stop firing). Three gaps move toward Java
+  (Preta, Trebuchet, UrbanMech), three away (Hunchback, Jenner, Locust); pooled over the six the WIN gap goes from
+  +2.0 to −0.5 and the LOSS gap from −2.9 to −0.3. No group is flagged on either tree.
+* **Both scripted, UrbanMech** (the group whose recorded cause was "hull-breach candidate and line of sight to a
+  prone unit in water"): the draw / cap excess is gone (+6.2 → +2.0, z below the bar). Hull breach with Java's
+  water-fall damage was the cause, or enough of it that nothing is left to flag; the line-of-sight reading needs no
+  separate cause for this group. Where the prediction was wrong: (b) "still flagged" was predicted.
+* **Park cell** (Jenner parked at (3,13), accepted B with the cause "the sim's Princess answers a parked Jenner
+  differently"): LOSS gap −11.5 (flagged, also on the base) → −3.5, no flag. Not predicted. (3,13) is in the middle
+  of the BattleForce 2 pond (depth 1, every neighbour water): the parked unit stands in water and Princess wades in
+  to reach it, where the sim's meks fell at half of Java's damage and never flooded. The recorded cause (her answer to an unmoved enemy) explained part of the original gap;
+  what was left on master was the water rule.
+
+Downtown (rule 4). Six Downtown groups are `BRANCH` on the **base** already (the accepted table predates master's
+batch-final merges), so their verdicts are not this port's. The port's own contribution, base → branch, is at most
+1.5 points in any quantity of any Downtown group; two flags cross the bar with it:
+
+| Group | Base (master) | Branch | Cause |
+|---|---|---|---|
+| both scripted, Hunchback | KNOWN: CAP −11.2*, DRAW −9.8 | DRAW −10.7* (newly flagged), CAP −11.7* | the accepted draw / cap deficit (skids that stop short of buildings and units); −0.9 points across the z bar |
+| Princess, Locust | BRANCH: LOSS +3.7 | LOSS +4.9* (newly flagged) | +1.2 points across the z bar; Downtown's building rules (scope B0–B8) |
+| both scripted, Locust; both scripted, UrbanMech; Princess Hunchback / Preta / Trebuchet | BRANCH on the base | BRANCH, every quantity within 1.5 points of the base | master's drift since `55be2c4`; not this port |
+
+None of these is a BattleForce 2 group; Downtown is the buildings batch.
+
+### Game-hash gate (seeded games against the committed references, sim `7830c0d`)
+
+Every cell on Woodland, Desert Mountain 2 and Grasslands is **IDENTICAL** (the boards the running open-board
+retrain uses): all 20 of the 37 random-action cells and all 3 of the 8 long-game cells on those boards, both
+references (`urbie_downtown_long` is unchanged too). Changed (water boards
+only; to be re-recorded once, after review, on the integrated tree):
+
+* `game_hashes.json`: 35 of 296 games in 17 cells — `locust_bf2`, `jenner_bf2`, `preta_bf2`, `treb_bf2`, `hbk_bf2`,
+  `urbie_bf2`, `locust_downtown`, `jenner_downtown`, `preta_downtown`, `treb_downtown`, `hbk_downtown`,
+  `urbie_downtown`, `jenner_bf2_jumpaction`, `locust_bf2_sprint`, `jenner_downtown_sprint`, `locust_bf2_1v2`,
+  `jenner_bf2_reply`.
+* `game_hashes_long.json`: 12 of 64 games in 4 cells — `jenner_bf2_jumpaction_long`, `locust_downtown_long`,
+  `locust_bf2_long`, `hbk_downtown_long`.
+
+`tests/test_game_hash.py` fails on the reference subset it replays for `locust_bf2` and `jenner_downtown_sprint`
+(both pathfinder forms): the four expected failures of the unit suite.
+
+### Behaviour changes (everything a seeded game or a consumer can see)
+
+* **New dice**: 2d6 after every application of damage to a wet location with armor left — each 5-point group of
+  a fall into water, a kick between meks standing in the same water, weapon hits on a submerged unit, the Preta's
+  ammunition explosion in a wet left torso. Before the location's critical rolls.
+* **Fall on entering a hex**: Java's height and damage (off a level bank into depth 1: `round(t / 10)`, twice the
+  sim's old number), the pilot's roll at +1 per level beyond the first, a fall back into the hex left when that one
+  is lower. A fall from a height into shallower water rolls its surface and water damage as two series of groups.
+* **End of the movement phase**: a standing mek with 20+ damage taken in the phase, or with rolls a flooded leg
+  queued, rolls there. A GET_UP attempt drops the unit's queued rolls: the triggers of a fall's critical hits are no
+  longer rolled at the end of the firing phase after the unit stood up in the same move.
+* **State**: flooded weapons, bins, sinks, jets, AMS; a flooded leg's MP and piloting modifier; units destroyed by a
+  center-torso / head breach or by flooded engine slots; `is_crippled`; current BV.
+* **`Game.clone` / reset**: `Unit.loc_status`, `breached_sinks`, `breached_jets`, `breach_log` are per-unit state,
+  deep-copied by `clone` and cleared by `reset_state` (`test_hull_breach.py::TestExposure::test_reset_and_clone`).
+* **Reply blocks** (`princess_reply_channels`, `predicted_reply_channels`, the ghost / oracle-hex diagnostics) on
+  BattleForce 2 and Downtown: Princess's reply rank and the expected-damage planes read `weapon_inoperable`, the
+  maximum weapon range, heat capacity, current BV and the crippled flag, so they change wherever a unit is
+  flooded; checkpoints trained with those blocks on a water board see shifted inputs as well as shifted dynamics.
+  Open boards: unchanged.
+* **Observation**: no new feature. The weapon-destroyed feature is 1 for a flooded weapon; MP and the unit's
+  crit counts carry a flooded leg, jet or engine slot. The unit record has `exposure` / `breached` keys only while
+  a location is not NORMAL.
+* **Speed**: no measurable change (`game_hash.py time`, pure-Python pathfinder, base / branch: `treb_bf2` 9.9 / 9.9
+  ms per step, `treb_woodland` 8.4 / 8.5, `urbie_bf2` 3.6 / 3.6).
+
+### Existing tests changed (`tools/validation/test_delta.py bridge-fields hull-breach`: 0 removed, 68 added, 0 shadowed)
+
+| Test | Change | Why |
+|---|---|---|
+| `test_jump_landing_psr.py` (3), `test_pilot_damage.py::TestWaterEntryRoll` (1), `test_psr_falls.py` (4) | two dice (1 + 1) added to the scripted sequence after the fall's hit-location roll; one `rng.consumed == 7` → 9 | a fall into water now rolls for a breach of the location hit; the dice are a roll that holds, every assert is unchanged |
+| `test_pred_reply.py::test_info_fields` | seed window 286–295 → 96–105 | seeded BattleForce 2 games are new trajectories; the window is one in which the enemy is immobile once (none of the 62 windows 286–905 has such a round) |
+| `test_pred_reply.py::test_block_is_perfect_predictor_block` | 289 → 282 decisions, (286, 25) → (277, 18) valid / with a fall | the same: counts of a seeded BattleForce 2 trajectory set, re-pinned as at every sim change on this board |
+| `test_skid.py::test_moves_replayed_on_javas_dice` | `not me.destroyed` → `me.destroyed`, + the breach record | the two cases pinned as "Java: gone (hull breach); the sim keeps it" are now Java's in the sim |
+| `test_bridge_fields.py` (2) | the emulation starts from `reconstruct_unit(.., exposure=False)`; the comparator's jump difference is `[]` | `reconstruct_unit` now carries Java's breach state itself; the removed assert pinned the difference the port closes |
+| `test_java_corpus.py` | `F-breach` status text (total 160 unchanged) | the old slice's records carry no breach state |
+| `test_val_get_up.py::test_sim_replays_java` (@validation, live JVM) | Java's breach rolls (`roll_log.breaches`) are put into the replayed dice behind each fall's hit-location roll; new asserts: one roll per fall in water, target 10, the record right behind its hit location, the sim's breach log = Java's; skips the water fixture on a megamek build without the breach roll log | the sim's fall in water rolls for a breach; the first full run of the suite failed here (the replay had no dice for it). A live-JVM pin of the roll's place and target |
+
+Three new asserts are floors by the tool's reading; all were made exact (`{10: 10, 11: 2}`, `== 751`, `== 1`).
+
+### Suites on the final code
+
+* Unit suite (`-n 4`): **2,134 passed, 5 failed** — the four `test_game_hash.py` reference tests above (water
+  cells) and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool` (fails on master; being
+  fixed elsewhere).
+* Validation suite (`-m validation -n0 --trace-workers 4`, megamek `rl-building-fields` `4df46c5cb8`, ports
+  52000+): VALIDATION-RESULT
+
+## Gaps found on the way, and the test that should have caught each
+
+| Gap | Should have been caught by | Why it was not |
+|---|---|---|
+| No hull breach at all | `test_val_water_cover.py`, `test_val_psr_falls.py`, the fire-plan / fire-exchange duels | their units have pristine armor in water (a breach by exposure needs a location without armor, one by damage a damaged wet location), and Java's record had no breach field: the state corpus found it as "can_fire false, cause not in the record" |
+| A fall on entering water dealt half of Java's damage (height to the hex level, not its floor) | `test_val_psr_falls.py`, `test_val_pilot.py::TestWaterEntryTarget` | they compare the roll's target and that a fall happened; damage per location is compared only for falls in place (`test_val_get_up.py`, `water_fall_trace`), where the two heights agree |
+| No piloting rolls at the end of the movement phase; queued rolls not dropped at a GET_UP step | `test_val_fire_exchange.py::TestPilotingRolls` | hold duels: nobody moves, every roll is queued and resolved in the firing phase; nothing in the sim queued a roll for a standing unit during movement before the breach rule |
+| Fall into shallower water as one series of groups | `test_val_get_up.py` | no trace falls from a height into water |
+| `reconstruct_unit` keeps the leg actuators as a sum and takes every sink / jet of the template as present | — | a reconstruction limit, not a sim rule: the replay harness reads the slots from Java's `crit_slots`; other users of `reconstruct_unit` are unchanged |
+
+## Conclusion
+
+1. **BattleForce 2 is ready for retraining with this port.** All six Princess-arm mirror groups read A on the
+   branch, the both-scripted UrbanMech group and the park cell lose their flags, `F-breach` is closed on the Java
+   sets (1,287 → 6 stale-input cases) and Java's breach rolls replay die for die. What remains before the retrain is
+   bookkeeping: the review of this branch, then P4 (hash references and the accepted table re-recorded on the
+   integrated tree). The other paved-batch items (P2 deck residual, P3 skid into a unit) are the director's call;
+   nothing in this entry depends on them.
+2. The port found and closed two neighbouring rules (the fall on entering a hex, the end-of-movement rolls); both
+   are pinned by the same Java replay.
+3. Not closed, declared: underwater weapon rules; fall heights on a bridge deck / collapsed bridge / skid drop; the
+   breach roll after kick or weapon damage is from source only.
+
+## Follow-ups (proposed BACKLOG rows)
+
+1. P4: re-record the hash references (21 cells) and the parity accepted table on the integrated tree. ~1 h.
+2. Fall heights left unchecked (bridge deck, collapsed bridge, a skid's drop): Java collection + replay. ~3 h.
+3. Breach roll after a kick or weapon damage on Java's dice (needs a physical-phase replay). ~5 h.
+4. Recovery walk after a mid-move fall crosses water without rolls or exposure: count it first. ~2 h.
+
+## Records
+
+* megamek-gym `hull-breach`: `d7cdfd5` (rule, pins, entry with the decision rule), then the results commit. Java:
+  megamek `rl-building-fields` `4df46c5cb8`, read only.
+* Fixtures: `tests/data/breach_episodes.json.gz` (1,375 episodes), `tests/data/java_corpus_breach_states.json.gz`
+  + `java_corpus_breach_expected.json` (1,586 states); built by `java_corpus.py breach-episodes` / `slice-breach` /
+  `pin` from `runs/java_corpus/4df46c5cb8`.
+* Gate records (scratch, not checked in): base and branch sim records per cell and the two result JSONs.

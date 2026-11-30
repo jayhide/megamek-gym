@@ -90,7 +90,7 @@ class TestExposure:
     def test_board_facts(self):
         b = _game().board
         assert b.water_depth(*WATER) == 1 and b.water_depth(*BANK) == 0
-        assert b.on_bridge_deck(*DECK) and b.water_depth(*DECK) > 0
+        assert b.on_bridge_deck(*DECK) and b.water_depth(*DECK) == 1
 
     def test_standing_in_depth_one_legs_only(self):
         u = _unit()

@@ -151,7 +151,8 @@ class TestReplay:
             assert ep["recs"][k + 1][1]["trigger"] in BR._ACTUATOR
         errors, _ = _replay_all(eps)
         assert not errors, errors[:6]
-        assert targets[10] >= 1         # 5 + 2 (hip) + 1 + 1 + 1 + 0
+        # 5 + 2 (the flooded hip) + 1 + 1 + 1 + 0; 11 with another leg's actuator out
+        assert dict(targets) == {10: 10, 11: 2}
 
 
 class TestControls:

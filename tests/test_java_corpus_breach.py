@@ -237,7 +237,7 @@ class TestReferenceEmulation:
                 # ... and Java's own heat capacity
                 assert native.heat_capacity == u["crit_state"]["heat_capacity"], C.state_id(st)
                 n += bool(apply_breach(C.rebuild_unit(u, exposure=False), u))
-        assert n >= 644
+        assert n == 751                 # units with a breached location, of 1,288
 
 
 class TestControls:
