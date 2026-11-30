@@ -581,13 +581,70 @@ master), and two seeded-game pins, re-measured in `91add62` and passing there:
 
 `tools/validation/test_delta.py fac946a hull-breach-run-damage`: 0 removed, 0 renamed, 0 shadowed, 0 new floors.
 
-**Left for the merge** (BACKLOG row "Merge `hull-breach-run-damage`"): the docstring of
-`movement.run_damage_probability` still says the sim does not roll when the unit moves — `movement.py` is one of
-the compiled pathfinder's fingerprinted sources, and this branch does not touch them; correct it with the next
-change that rebuilds. `docs/sim-status.md` gets the roll's row with the merge.
+**Left for the merge** (BACKLOG row "Merge `hull-breach-run-damage`"): ~~the docstring of
+`movement.run_damage_probability`; the `docs/sim-status.md` row~~ — both done in the second review fixes (below).
 
 **Reading.** The rule is Java's on 77 of 77 stored moves, changes no parity verdict and leaves BattleForce 2
 ready. It is not mergeable while the open-board retrain runs: it changes those games.
+
+### Part B: second review fixes (2026-11-30)
+
+A second independent review gave Part B "merge after fixes" (and only after the box retrain drains). Its findings
+and what was done, on this branch after merging `hull-breach` (`e0c9ad4`, the A1 / H1 fixes of Part A):
+
+* **B1 — the run roll in the retry branch had no pin.** `_stand_up`'s retry (up after a failed get-up, then on
+  toward the destination) makes the roll when the whole turn is a run, but the stored Java logs hold one turn each
+  and the replay holds the sim to it (`_can_stand` False), so nothing reached it. Rule tests from source
+  (`MovePathHandler.java:516-520`, `Entity.checkRunningWithDamage` Entity.java:8171-8193, `continueTurnFromFall`
+  :1084-1096): `tests/test_run_damage_roll.py::TestOrder::test_up_after_a_failed_get_up_then_a_run` (a prone
+  Hunchback with a gyro hit fails the first get-up, gets up at the second, walks two hexes: 6 MP, a run; the roll
+  is made, target 5 + 3 = 8, fails, the fall is where it stopped, the get-up's fall stays in `standup_falls`) and
+  its control `test_up_after_a_failed_get_up_in_place_is_no_run` (up in its hex at 4 MP = walk MP: a walk, no
+  die). Mutation: the retry branch's roll removed — the first test fails, the 77-move replay does not notice
+  (as the review said). *From source only.*
+* **Sim-status row** for the roll added (`docs/sim-status.md`, "PSR & Falls"). **Docstring** of
+  `movement.run_damage_probability` corrected (it said the sim does not roll when a unit moves). `movement.py` is
+  a fingerprinted pathfinder source: the compiled pathfinder was rebuilt into scratch with
+  `tools/build_pathfind.py --build-lib` (fingerprint `ec4d16b8497145f7`) and every run of this section used that
+  build; a docstring changes no behaviour.
+* **The three run-trigger logs with no end observation** have their own skip bucket
+  (`breach_replay.RUN_GAME_END`, "the game ended in the log"; 3, and "unit not in both observations" 62 → 59). In
+  all three the game ended in that log, so the units are only in `final_units`: the other unit destroyed
+  (`topup/bf2_jenner_jenner_s0_0`, obs 30), the round cap (`topup/bf2_treb_urbie_s5_3`, obs 39), and the unit's
+  own destruction (`topup/bf2_treb_urbie_s5_4`, obs 15: water entry, a leg breach, the failed run roll, a fall that
+  breaches every torso). Not replayed to the end: that needs a comparison of a post-game state the replay does not
+  have; not straightforward, so a bucket. The fixture was rebuilt from the same raw logs: the 1,523 episodes are
+  identical, only `meta.skipped` changed.
+
+**Behaviour changes of Part B the first write-up did not list** (in addition to "the roll is made" and "the type
+of a failed get-up"):
+
+1. **`fell` / `psr_reason` now also mark a fall at the destination.** A failed run roll sets `fell` True in the
+   move record with `psr_reason` "running with damaged hip actuator or gyro" and `fall_hex` = the hex the unit
+   reached. Every consumer that reads `fell` as "stopped short of its move" now also sees falls at the end of a
+   completed move. Checked: `test_pred_reply.py::TestOracleHex::test_block_is_perfect_predictor_block` leaves
+   "fell" rounds out of its bound because "a fall stops a unit short of its move". On its seeds (41-100, this
+   branch) none of the 20 fall rounds is a run-roll fall (17 get-up falls, 3 water-entry falls), so the pin means
+   what it says today; but its rationale no longer covers every `fell` round: a run-roll fall leaves the unit on
+   the predicted hex (prone, another facing). **Not changed** — reported; a future pin shift there would need
+   the filter to read `psr_reason`.
+2. **Retry branch: the run fall overwrites the move record's fall keys.** Up after a failed get-up, a failed run
+   roll merges its fall into the record (`{**stand_info, **run_fall}`): `psr_reason`, `psr_target`, `psr_roll`,
+   `fall_hex`, `fall_damage`, the pilot's roll are the run fall's; the get-up falls remain in `standup_falls`.
+3. **Every run by a damaged unit spends 2d6, pass or fail.** Any seeded game in which a mek with a gyro or hip hit
+   runs draws two more dice from the game's generator, so it diverges from the old sim even when no one falls
+   (so hash games can differ with no fall in them; how many of the 60 / 19 above are of that kind was not
+   counted).
+
+**Suites (second review fixes)**: on `d267f57` (merged `hull-breach` `e0c9ad4`), compiled pathfinder
+from the scratch rebuild: the new and touched test files (`test_run_damage_roll.py`, `test_breach_replay.py`,
+`test_hull_breach.py`, `test_jump_landing_psr.py`, `test_java_corpus_breach.py`, `test_bridge_fields.py`) `-n0`:
+150 passed. Unit suite `-n 4`: **2,182 passed, 7 failed** — the six `test_game_hash.py` reference tests of the
+first Part B run (`locust_bf2`, `jenner_downtown_sprint`, `jenner_bf2_jumpaction`, both forms: the references, to
+re-record at the merge) and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool` (fails
+on master). No game-hash reference or accepted table re-recorded; no gate or hash run on this round (the fixes
+change no sim behaviour: tests, a skip bucket, a docstring, docs — the Part B numbers above stand, plus A1's two
+gate games carried in by the merge).
 
 ## Records
 
