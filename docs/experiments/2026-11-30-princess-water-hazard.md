@@ -1,7 +1,8 @@
 # Princess's water hazard
 
-Date: 2026-11-30 · Status: **in progress** (rule, first measurement and the decision rule for the whole-game reading
-written before any gate run)
+Date: 2026-11-30 · Status: **concluded: port exact, gate rules 1-3 hold, no verdict changes; the readiness clause
+fails as written on its rank half (21 BattleForce 2 decisions, another term of her score, older than the port)**
+(rule, first measurement and the decision rule written before any gate run; results below)
 Git: megamek-gym branch `princess-water-hazard` from `hull-breach` `85976c2`; Java read from megamek
 `rl-building-fields` `0f4d8ec25c` (source unchanged from `main` `ce1c938d5f` in the files read), dump on megamek
 branch `rl-hazard-dump` `af5702608a` (logging only, inside `rl.debug.paths`).
@@ -192,3 +193,106 @@ jump counting its start hex, the term 0, the term + 50, and the term left out of
 
 These states are selected (start hexes in the pond, destroyed legs); how often whole games reach them is what the
 gate measures.
+
+## Results (measured on `03bc64e`, compiled pathfinder unless said; base = `hull-breach` `85976c2`, sim `641dae5`)
+
+Everything below was measured on this branch, not carried over, except the `gateA2` base column: the hull-breach
+Part A gate records of `641dae5` (scratch `breach-fix/gateA2.json`, records `gateA2_out`), read here, not rerun.
+
+### Game hash (8 games per cell, both pathfinder forms, both trees)
+
+| Comparison | random (37 cells, 296 games) | long (8 cells, 64 games) |
+|---|---|---|
+| branch compiled vs branch pure Python | IDENTICAL | IDENTICAL |
+| base compiled vs base pure Python | IDENTICAL | IDENTICAL |
+| base vs branch, compiled | **IDENTICAL, every cell** | **IDENTICAL, every cell** |
+| base vs branch, pure Python | **IDENTICAL, every cell** | **IDENTICAL, every cell** |
+
+As predicted for Woodland / Desert Mountain 2 / Grasslands; on BattleForce 2 and Downtown the random and scripted
+hash games never reach a Princess decision with a bare location and a water path. The port therefore adds no cell to
+the re-record the hull-breach port needs: against the checked-in references (`7830c0d`) the branch differs in the
+same cells as `85976c2` — random: `locust_bf2` 3, `locust_downtown` 2, `jenner_bf2` 2, `jenner_downtown` 1,
+`preta_bf2` 3, `preta_downtown` 2, `treb_bf2` 3, `treb_downtown` 2, `hbk_bf2` 1, `hbk_downtown` 1, `urbie_bf2` 2,
+`urbie_downtown` 2, `jenner_bf2_jumpaction` 4, `locust_bf2_sprint` 3, `jenner_downtown_sprint` 1, `locust_bf2_1v2` 1,
+`jenner_bf2_reply` 2 (17 cells); long: `locust_bf2_long` 1, `jenner_bf2_jumpaction_long` 6, `hbk_downtown_long` 1,
+`locust_downtown_long` 4 (4 cells). All of them the hull-breach port's (BACKLOG "P4 after the hull-breach review").
+
+### Whole-game gate (`outcome_parity.py gate --workers 4`, 61 cells, 25,000 sim games, 378 s; exit 1 on the 9 BRANCH groups below)
+
+Game for game against `gateA2_out` (same seeds, every record compared): **12 of 25,000 games differ**, all in the
+Princess arm on the two water boards, as many as the first measurement found (2 + 9 + 0; the two BattleForce 2
+games are its Locust seed 58 and Trebuchet seed 191):
+
+| Cell | games | differ | seed: outcome base → branch (rounds) |
+|---|---|---|---|
+| Locust, BattleForce 2, corner pair (0,0)/(7,16) | 300 | 1 | 58: LOSS → LOSS (8 → 13) |
+| Trebuchet, BattleForce 2, centre pair (8,1)/(8,16) | 300 | 1 | 191: WIN → DRAW (23 → 41, the round cap) |
+| Locust, Downtown, (11,1)/(10,15) | 600 | 3 | 171: LOSS → WIN (33 → 19); 181, 363: DRAW → DRAW (41) |
+| Locust, Downtown, (13,0)/(5,15) | 600 | 2 | 107: WIN → DRAW (32 → 41); 192: LOSS → LOSS (14 → 30) |
+| Locust, Downtown, (4,1)/(3,16) | 600 | 1 | 487: DRAW → DRAW (41) |
+| Locust, Downtown, (8,1)/(8,16) | 600 | 2 | 25: WIN → DRAW (16 → 41); 213: WIN → LOSS (20 → 27) |
+| Preta, Downtown, (13,0)/(5,15) | 300 | 1 | 105: WIN → LOSS (26 → 17) |
+| every other cell (both-scripted arm on every board, every Woodland cell, the two park cells, the other BattleForce 2 / Downtown Princess cells) | 23,500 | **0** | — |
+
+Groups (gap = sim − Java, points; * flagged; verdict against the accepted table), only the ones that changed at all:
+
+| Group | WIN | LOSS | DRAW | CAP | verdict A2 → branch |
+|---|---|---|---|---|---|
+| Princess, Trebuchet, BattleForce 2 | +5.7 → +5.5 | −5.8 → −5.8 | +0.2 → +0.3 | +0.5 → +0.7 | ok → ok |
+| Princess, Locust, Downtown | −2.1 → −2.2 | +4.9* → +4.9* | −2.8 → −2.7 | −2.0 → −1.9 | BRANCH → BRANCH |
+| Princess, Preta, Downtown | +1.5 → +1.3 | +8.5* → +8.7* | −10.0* → −10.0* | −9.3* → −9.3* | BRANCH → BRANCH |
+
+Every other group: every gap and verdict identical to `gateA2`. The Locust BattleForce 2 group is unchanged (its one
+game keeps its outcome).
+
+**Decision rule, as pre-registered:**
+
+1. Boards without water: every Woodland record identical game for game (both arms, park cell included). **Holds.**
+2. Both-scripted arm, every board: identical game for game. **Holds.**
+3. BattleForce 2, Princess arm, six mirrors: none flagged (Hunchback, Jenner, Locust, Preta, Trebuchet, UrbanMech all
+   `ok`, the largest gap |5.8|, unflagged as on the base); 1 game differs in Locust, 1 in Trebuchet, none in the
+   other four; largest gap move 0.2 points. **Holds**, as predicted (no `MOVED` against `gateA2`).
+4. Park cell (0 games differ) and Downtown (9 games, Locust 8, Preta 1 — the first measurement's count): every group
+   keeps its `gateA2` verdict class. **Holds.** The 9 `BRANCH` groups against the accepted table are the same 9 as on
+   `gateA2` with the same flags, and the hull-breach entry names them (both scripted: Hunchback / Locust / UrbanMech
+   Downtown, UrbanMech BattleForce 2; Princess: Hunchback / Locust / Preta / Trebuchet Downtown, Jenner park cell
+   BattleForce 2): the hull-breach port's and master's drift since `55be2c4`, none this port's. The two Downtown
+   groups whose numbers moved moved by ≤ 0.2 points.
+
+**Readiness clause** (*rule 3 and* the Java pin exact on BattleForce 2):
+
+* *Java's hazard on every stored ranked path*: **holds** (67,622 paths of the fixture, 436,798 of the collection,
+  0 differences; the sim's own `path_hazard` on every compared end state, 0 differences).
+* *Java's rank on every stored path of the decisions whose ranked set the sim reproduces*: **does not hold as
+  written.** Of the 118 compared BattleForce 2 decisions with a water hazard, the sim's ranked set (end states with
+  their multiplicity) is Java's in 97; in **21** of those 97 some rank is not Java's (76 every rank exact; of the 21
+  differing sets, 3 with every common rank exact). In every such path the cause is another term of her score — the
+  sim's score without the hazard is not Java's rank + hazard either — and in none the hazard (`_compare_decisions`:
+  0 faults; scratch `closeout/rankset.py` for the per-decision split). Those terms are older than this port (they
+  are in her score on `85976c2` with or without the term) and became visible because this fixture is the first to
+  store every ranked path, on states selected for her unit or the enemy at the pond. 26 further BattleForce 2
+  decisions are not compared at all: her behaviour is not Java's (unit lying in the pond).
+
+So by the rule as written **BattleForce 2 is not released by this entry**: the port itself is exact and moves no
+group (the readiness the hull-breach entry declared is untouched), but the pre-registered clause also asked for
+Java's rank on the reproduced decisions, and the new fixture shows that the sim's Princess on pond states is not
+rank-exact for reasons this port does not touch. BACKLOG "Princess's ranks below the first 20 on water boards"
+(classing the differing terms, ~half a day, no games) is what decides whether that residue is a retrain blocker; the
+whole-game reading above (every BattleForce 2 group `ok`, 1 game in 600 per group affected by the term at all)
+suggests it is not large in play.
+
+### Test delta (`tools/validation/test_delta.py 85976c2 03bc64e`)
+
+One file, added: `tests/test_princess_hazard.py` (19 tests). No existing test removed, renamed, shadowed or changed;
+no pin of another test moved. The 5 floors it flags are the controls' own (`> 0` differences under a seeded error:
+`test_control_armor` ×3, `test_control_rule`) and one coverage floor in a rule test (`any(w >= 2 ...)`: a hex entered
+twice exists among the stored paths); the counts themselves are pinned with `==`.
+
+### The reply block
+
+`reply.predict_replies` ranks her replies through `princess._order_keys` / `select_move`, which carry the term, so the
+`princess_reply_channels` block, `princess_reply_ghost`, `predicted_reply_oracle_hex` and
+`predicted_reply_correct_prob` change on **BattleForce 2 and City (Downtown)** only, and there only in decisions
+where her unit has a location without front armor (or a destroyed one) and a candidate path steps in water. On
+Woodland, Desert Mountain 2 and Grasslands no context is built and the block is unchanged; the
+`jenner_bf2_reply` hash cell is IDENTICAL base → branch on its 8 games (none reaches such a state).
