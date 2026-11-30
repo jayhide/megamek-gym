@@ -106,16 +106,28 @@ EXPECTED_DAMAGE = {
 }
 
 
+# Stored paths off (both classes) under each control
+CONTROLS = {
+    "the sim's standing table only": 2541,
+    "the sim's surface table for Java's": 185,
+    "no table, the current state only": 185,
+    "attacker and target heights swapped": 501,
+    "the attacker standing": 2011,
+    "the target standing": 373,
+}
+
+
 class TestAgainstJava:
     def test_expected_damage_of_the_stored_paths(self):
         assert dict(_expected_damage()) == EXPECTED_DAMAGE
 
     @pytest.mark.parametrize("variant", sorted(_VARIANTS))
     def test_control(self, variant):
-        """Each rule changed is reported: more stored paths off."""
+        """Each rule changed is reported: stored paths off (``CONTROLS``;
+        the port: 4)."""
         got = _expected_damage(variant)
         off = sum(v for k, v in got.items() if isinstance(k, str) and k.endswith(": off"))
-        assert off > EXPECTED_DAMAGE["a unit prone or in water: off"], variant
+        assert off == CONTROLS[variant]
 
 
 def _board(name=T.BATTLEFORCE):
@@ -148,8 +160,9 @@ class TestRules:
                 n[(t.has_los(7, 8, x, y), java)] += 1
                 if not b.water_depth(x, y):
                     assert _REAL_TABLE(t, b, 6, 8, x, y) == t.has_los(6, 8, x, y)
-        # the depth-2 hex: the floor table has fewer lines than the surface one, never more
-        assert n[(False, True)] == 0 and n[(True, False)] > 0
+        # the depth-2 hex (271 other hexes): the floor table keeps 6 of the
+        # surface table's 65 lines and adds none
+        assert dict(n) == {(False, False): 206, (True, False): 59, (True, True): 6}
 
     def test_a_unit_lying_in_water_is_submerged(self):
         """A mek lying in depth-1 water has its top below the surface: no line
