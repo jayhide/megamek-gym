@@ -461,23 +461,29 @@ COVERAGE = {
 # the depth-2 hex). "behaviour is not Java's": all 26 on BattleForce 2 with
 # her unit prone in the pond (the sim's Engaged against Java's MoveToContact
 # and the like: her fire estimate for a unit lying in water, BACKLOG
-# "Observation / reward line of sight on true heights")
+# "Observation / reward line of sight on true heights"). Since 2026-11-30 the
+# RL unit's jump jets are Java's too (``test_princess_longrange._units``):
+# before, a Jenner that had lost jets was rebuilt with 5 jump MP, and its
+# potential locations (flank kick, unmoved-enemy area) were the sim's for
+# 5 MP -- BattleForce 2 80 -> 86 decisions with every rank exact (82 of the
+# 97 whose ranked set is Java's), Downtown 71 (one more end state with a
+# hazard and 151 without one exact)
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 27,
-                    "decisions with every rank exact": 80,
+                    "decisions with every rank exact": 86,
                     "end states with a hazard": 2244,
-                    "end states with a hazard: rank exact": 2129,
+                    "end states with a hazard: rank exact": 2233,
                     "end states without a hazard": 20325,
-                    "end states without a hazard: rank exact": 19611,
+                    "end states without a hazard: rank exact": 19918,
                     "not compared: behaviour is not Java's": 26,
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
     "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 24,
                  "decisions with every rank exact": 71,
                  "end states with a hazard": 2924,
-                 "end states with a hazard: rank exact": 1457,
+                 "end states with a hazard: rank exact": 1458,
                  "end states without a hazard": 22098,
-                 "end states without a hazard: rank exact": 19958,
+                 "end states without a hazard: rank exact": 20109,
                  "not compared: behaviour is not Java's": 20,
                  "not compared: her unit has moved": 1},
 }

@@ -373,3 +373,36 @@ artefact (A), and a small unexplained remainder (R1-R4). B and C together move 0
 1 point in every group, mostly toward Java; neither is a reason to hold the retrain. Proposed fixes: BACKLOG rows
 "Princess's prone-start water roll", "Princess's line of sight at the units' current state" and "Hazard / long-range
 fixture harness: the RL unit's jump jets".
+
+## Review fixes and the first two follow-ups (2026-11-30, branch `princess-water-hazard` after `78fa3ab`)
+
+One commit each.
+
+* **F1, the arm of a destroyed side torso** (`357dc4e`). Java blows the dependent arm off with its side torso
+  (`Entity.destroyLocation`, Entity.java:12558-12560; `Mek.getDependentLocation`, Mek.java:2483-2489) and
+  `Mek.getArmor` reads `ARMOR_DESTROYED` for a blown-off location (Mek.java:1771-1776), so the arm is a bare location
+  of the hazard. The sim marks the arm destroyed and blown off (`firing.py` 1767-1774) but keeps its armor and
+  structure, so `bare_locations` missed it: a side torso lost with the arm still armored scored 50 too little per
+  hex that submerges every location (depth 2, a prone step). Fixed in the narrowest place: `bare_locations` also
+  reads the observation's `blown_off` list (the sim's; a Java observation reports −3). The observation's armor
+  fields are not changed here — that changes the agent's observation, the reward and two other Princess terms
+  (BACKLOG "Dependent arm's armor after a side-torso loss: every reader"). Rule test: a Trebuchet's left torso
+  destroyed through `apply_damage` → `bare_locations` = {LT, LA}, depth 2 = 100, and the control without the list
+  (50, the arm missed).
+* **F2** (`427f9be`): the gate moved 11 games, not 12 (above).
+* **F3, a water hex left and entered again** (`eb14930`): Java skips a step only when its hex is the hex of the step
+  before it (BasicPathRanker.java:1423-1442), so a re-entered hex counts twice. Rule test on a hand-made path (into
+  the pond, out, in again: 100 with a bare leg). The mutation "a re-entered hex counted once" fails that test and
+  only that one: the Java fixture does not catch it (Java's own stored paths are walked by the test's own reader,
+  not by `path_hazard`, and none of the sim's own paths compared against Java's re-enters a water hex that scores).
+* **Class A, the fixture harness** (this commit). `test_princess_longrange._units` matched her unit's jump jets to
+  Java's and rebuilt the RL unit with full jets; now both (`_match_jets(rl, d["rl"])`, the observation's `mp_jump`
+  = Java's `getJumpMP()`, which does not deduct submerged jets). Hazard fixture, `SIM_DECISIONS`: BattleForce 2
+  80 → **86** decisions with every rank exact; end states exact 2,129 → 2,233 of 2,244 with a hazard, 19,611 →
+  19,918 of 20,325 without; of the 97 decisions whose ranked set is Java's, **82** rank-exact (was 76: the
+  counterfactual's number); Downtown 71 decisions unchanged, 1,457 → 1,458 and 19,958 → 20,109 end states exact.
+  Hazard and fault lists still empty. `test_princess_longrange`: every pin unchanged; 48 of its 1,199 decisions
+  have an RL unit with lost jets, 2 skipped, 44 with her own unit paths not Java's for another reason (no rank
+  comparison) and 2 with the RL unit moved (its potential locations not read). The herding and unmoved-estimate
+  fixtures matched both units already. Test-only: no game changes.
+
