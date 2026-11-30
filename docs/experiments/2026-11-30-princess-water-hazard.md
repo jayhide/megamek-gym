@@ -219,9 +219,10 @@ same cells as `85976c2` — random: `locust_bf2` 3, `locust_downtown` 2, `jenner
 
 ### Whole-game gate (`outcome_parity.py gate --workers 4`, 61 cells, 25,000 sim games, 378 s; exit 1 on the 9 BRANCH groups below)
 
-Game for game against `gateA2_out` (same seeds, every record compared): **12 of 25,000 games differ**, all in the
+Game for game against `gateA2_out` (same seeds, every record compared): **11 of 25,000 games differ**, all in the
 Princess arm on the two water boards, as many as the first measurement found (2 + 9 + 0; the two BattleForce 2
-games are its Locust seed 58 and Trebuchet seed 191):
+games are its Locust seed 58 and Trebuchet seed 191). (Corrected after review: the first write-up and the commit
+message of `01153ac` said 12; the table below sums to 11, 2 + 9.)
 
 | Cell | games | differ | seed: outcome base → branch (rounds) |
 |---|---|---|---|
