@@ -210,21 +210,39 @@ def current_rel_height(unit_obs: dict, board: Board) -> int:
 def rel_is_table(unit_obs: dict, enemy_obs: dict, board: Board) -> bool:
     """Both units standing on the surface of a dry hex: ``los_as_they_stand``
     from any dry end hex is the sim's standing table (a shortcut of the score;
-    the same value)."""
+    the same value).
+
+    The enemy-water clause is not implied by ``rel == 1``: a mek standing on a
+    bridge deck at elevation 0 over water (BattleForce 2 (2,6), depth 1) has
+    ``current_rel_height`` 1, but Java's table puts it on the hex floor
+    (``java_table_los``), not the sim's surface table. On (2,6) the two tables
+    happen to agree with every dry hex, so the clause changes no value on the
+    supported boards; it keeps the shortcut true wherever they would not. Her
+    own hex needs no such clause: the score tests her end hex for water itself."""
     return (current_rel_height(unit_obs, board) == 1 and current_rel_height(enemy_obs, board) == 1
             and not board.water_depth(enemy_obs["x"], enemy_obs["y"]))
 
 
 def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int, ty: int) -> bool:
-    """Java's precomputed line-of-sight table (``LosLookupTable``, built per
-    JVM for Princess, RLPrincess.java:87-92): a standing mek on each hex's
+    """Java's precomputed line-of-sight table (``LosLookupTable``, built once
+    per Princess at her first ``getLosLookupTable`` call, RLPrincess.java:87-92;
+    a new Princess every game, RLGameRunner.replacePrincess): a standing mek on each hex's
     *floor* (``LosEffects.prepLosAttackInfo``, LosEffects.java:401-407:
     ``hex.floor() + 1``, ``Hex.floor() = level - depth()``, the water depth;
     a basement counts only with ``depth(true)``, Hex.java:396-411), drawn
     without the water rules (no underwater combat, no land / submerged block:
     the attack info has none of those flags). The sim's ``LosTable`` draws a
     standing mek on the hex *surface*; the two differ only where a hex of the
-    pair is water (``compute_los`` at the floor heights, cached on the table)."""
+    pair is water (``compute_los`` at the floor heights, cached on the table).
+
+    Not Java's after a building / bridge collapse: Java's table is never
+    rebuilt (the field is set once, RLPrincess.java:88-91), so for the rest of
+    the game she ANDs ``calculateLOS`` with the terrain as it was when the
+    table was built; this reads *los_table*, the game's table of the current
+    terrain (a ``LazyLosTable`` after a collapse). They differ only on pairs
+    a collapse opened (old table: no line; current: a line). The observation's
+    ``has_los`` has the same caveat (``RLBotClient.getLosTable``, kept across
+    resets). BACKLOG row "Java's LOS tables are not rebuilt after a collapse"."""
     if not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
         return los_table.has_los(ax, ay, tx, ty)
     cache = los_table.__dict__.get("_java_floor_los")
@@ -263,8 +281,8 @@ def los_as_they_stand(los_table: LosTable, board: Board,
         return False
     if a_rel == 1 and t_rel == 1 and not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
         return True
-    return los_table.effects(ax, ay, board.elevation(ax, ay) + a_rel,
-                             tx, ty, board.elevation(tx, ty) + t_rel)[0]
+    return los_table.los_at(ax, ay, board.elevation(ax, ay) + a_rel,
+                            tx, ty, board.elevation(tx, ty) + t_rel)
 
 
 def _approx_closest_range(dest_x: int, dest_y: int,

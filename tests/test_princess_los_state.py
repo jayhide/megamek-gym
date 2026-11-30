@@ -193,3 +193,81 @@ class TestRules:
         P.score_move_parts(move, dict(her, weapons=[], armor=[], facing=0), en, b, b.to_obs_hexes(),
                            T._los(T.BATTLEFORCE), True, None, cache=cache)
         assert cache["rel"] == (0, 1, False)
+
+    def test_each_direction_at_its_own_heights(self):
+        """Her fire and the enemy's, each with each unit's height at its own
+        hex. Java: her direction is ``calculateLOS(attacker = her unit at the
+        end hex, target = the enemy)``, the enemy's ``calculateLOS(attacker =
+        the enemy, target = her unit at the end hex)``; the attacker's top at
+        ``getHeight() + getElevation() + level`` and the target's at
+        ``relHeight() + level`` (LosEffects.java:642-653), the same for a mek
+        (``Entity.getHeight() = height()``, Entity.java:1941). An intervening
+        hill blocks when higher than both tops, or than the top of a unit it is
+        adjacent to (``losForCoords``, LosEffects.java:1345-1347).
+
+        BattleForce 2: her unit lying (top at level + 0) at the end hex (2,0),
+        level 0; the enemy standing at (2,2), level 1 (top 2); between them
+        (2,1), level 1, adjacent to both. Her top 0 < 1 and the hill is
+        adjacent to her: no line either way. With the heights on the wrong
+        hexes (her standing, the enemy lying: tops 1 and 1) the hill blocks
+        nothing and both directions have a line.
+
+        The two directions are equal: for two meks with TacOps partial cover
+        off (``GameOptions``: default false; the harness leaves it) Java's
+        line of sight is symmetric under swapping attacker and target with
+        their heights, and so is the floor table, so ``theirs = mine`` is not a
+        distinguishable mutation; the heights on the wrong hexes are (and the
+        ``"attacker and target heights swapped"`` control)."""
+        b, t = _board(), T._los(T.BATTLEFORCE)
+        assert (b.elevation(2, 0), b.elevation(2, 1), b.elevation(2, 2)) == (0, 1, 1)
+        assert not any(b.water_depth(x, y) for x, y in ((2, 0), (2, 1), (2, 2)))
+        her = {"x": 6, "y": 3, "prone": True, "weapons": [], "armor": [], "facing": 0}
+        en = {"x": 2, "y": 2, "facing": 3, "weapons": [], "prone": False}
+        assert (P.current_rel_height(her, b), P.current_rel_height(en, b)) == (0, 1)
+        cache = {"bias": 0, "mine": {}, "theirs": {}}
+        P.score_move_parts({"dest_x": 2, "dest_y": 0, "facing": 3, "mp_used": 4}, her, en, b,
+                           b.to_obs_hexes(), t, True, None, cache=cache)
+        # (her line, the enemy's line) at the end hex: none, none
+        assert cache["los"][(2, 0)] == (False, False)
+        # the floor table has a line both ways: the heights decide
+        assert P.java_table_los(t, b, 2, 0, 2, 2) and P.java_table_los(t, b, 2, 2, 2, 0)
+        # each direction from Java's rule: attacker / target tops at level + height
+        assert compute_los(b, 2, 0, 2, 2, 0 + 0, 1 + 1) is False
+        assert compute_los(b, 2, 2, 2, 0, 1 + 1, 0 + 0) is False
+        # the heights on the wrong hexes: a line both ways
+        assert P.los_as_they_stand(t, b, 2, 0, 1, 2, 2, 0)
+        assert P.los_as_they_stand(t, b, 2, 2, 0, 2, 0, 1)
+
+    def test_enemy_on_a_deck_over_water_is_not_the_table(self):
+        """``rel_is_table``'s enemy-water clause is not implied by its height:
+        a mek standing on the bridge deck at elevation 0 over depth-1 water
+        (BattleForce 2 (2,6)) stands 1 above the hex level, yet Java's table
+        puts it on the hex floor, so the score must not take the sim's surface
+        table for it."""
+        b = _board()
+        en = {"x": 2, "y": 6, "prone": False}
+        assert b.on_bridge_deck(2, 6) and b.bridge_elev(2, 6) == 0 and b.water_depth(2, 6) == 1
+        assert P.current_rel_height(en, b) == 1
+        assert not P.rel_is_table({"x": 5, "y": 6, "prone": False}, en, b)
+
+    def test_los_at_is_effects(self):
+        """``LosTable.los_at`` (her line of sight, ``los_as_they_stand``) =
+        ``LosTable.effects(...)[0]`` (BattleForce 2, every pair from one hex
+        row, every pair of heights above the level that occur on the board;
+        the whole of the five boards checked once, entry 2026-11-30)."""
+        b, t = _board(), T._los(T.BATTLEFORCE)
+        rels = sorted({P.current_rel_height({"x": x, "y": y, "prone": pr}, b)
+                       for x in range(b.width) for y in range(b.height) for pr in (False, True)})
+        assert rels == [-1, 0, 1]   # prone in depth 1; standing in it or lying on land; standing on land or the deck
+        n = Counter()
+        for ax in range(b.width):
+            for tx in range(b.width):
+                for ty in range(b.height):
+                    for ra in rels:
+                        for rt in rels:
+                            sa, st = b.elevation(ax, 14) + ra, b.elevation(tx, ty) + rt
+                            got = t.los_at(ax, 14, sa, tx, ty, st)
+                            assert got is t.effects(ax, 14, sa, tx, ty, st)[0]
+                            assert got is t.los_at(ax, 14, sa, tx, ty, st)
+                            n[got] += 1
+        assert n[True] and n[False]

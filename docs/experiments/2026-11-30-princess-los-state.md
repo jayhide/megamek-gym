@@ -229,6 +229,44 @@ retrain.
    her state now. Low priority; needs the dump's `same=` / `prone=` / `elev=` (already logged) on decisions where
    they differ from the game's object.
 
+## Review follow-ups (2026-11-30)
+
+An independent review: correct, merge with the next sim batch; follow-ups handled on this branch.
+
+- **F1, Java's table is not rebuilt after a collapse** (verified in source): `RLPrincess.losLookupTable` is set once, at
+  her first `getLosLookupTable` call (`RLPrincess.java:87-92`; called only from `getCachedLos`), and never reset; a new
+  Princess every game (`RLGameRunner.replacePrincess`). The RL client's table (`RLBotClient.getLosTable`, :604-608,
+  observation `has_los`) is built once per JVM and kept across resets. After a building / bridge collapse Java's
+  Princess still ANDs `calculateLOS` with the pre-collapse table; `java_table_los` reads `game.los_table`, the current
+  terrain (`LazyLosTable`). They differ only on pairs a collapse opened. Not changed (caveat in `java_table_los`'s
+  docstring); BACKLOG row "Java's LOS tables are not rebuilt after a collapse" (also the observation `has_los` row).
+- **F3, the enemy's direction.** `theirs = mine` is not a distinguishable mutation: for two meks Java's line of sight is
+  symmetric under swapping attacker and target with their heights (attacker top `getHeight() + getElevation() + level`,
+  target `relHeight() + level`, LosEffects.java:642-653, `Entity.getHeight() = height()`; the hill rule
+  `losForCoords` :1345-1347 symmetric; TacOps partial cover, the only target-specific unblocking, off), and the floor
+  table is too. Checked exhaustively on the sim side: `los_as_they_stand(a, ra, t, rt) == los_as_they_stand(t, rt, a, ra)`
+  on every pair and height pair of BattleForce 2, Downtown and Woodland. The mutation that *is* distinguishable — the
+  enemy's direction with the heights on the wrong hexes — passed every test before (it leaves her fire, the stored
+  pin, unchanged); new rule test `test_each_direction_at_its_own_heights` (BattleForce 2: her unit lying at (2,0),
+  the enemy standing at (2,2), the level-1 hill (2,1) adjacent to both: no line either way; with the heights swapped a
+  line both ways) fails on it; `theirs = mine` passes it, as it must.
+- **F4, `rel_is_table`'s enemy-water clause: kept, not redundant.** A mek standing on the bridge deck at elevation 0
+  over depth-1 water (BattleForce 2 (2,6)) has `current_rel_height` 1 and a water hex; Java's table puts it on the
+  floor. On (2,6) the floor and surface tables agree with every dry hex, so the clause changes no value on the
+  supported boards. Docstring + rule test `test_enemy_on_a_deck_over_water_is_not_the_table`.
+- **F5, speed (output-identical).** `los_as_they_stand` reads `LosTable.los_at` (new: the line of sight alone, the
+  table on the surface, else `los.los_only` = `los_effects`' water rules and `compute_los` call, shared helper
+  `_water_rules`, cached by both heights) instead of `LosTable.effects(...)[0]`. Cold lookup 66.9 → 24.3 µs per pair.
+  Proof: `los_at` = `effects(...)[0]` and the new `los_as_they_stand` = the old one on every ordered hex pair × every
+  pair of heights above the level that occur on the board (prone / standing, depth 0/1/2, deck; read at any hex) on
+  the five boards (eager `LosTable`; `LazyLosTable` too on BattleForce 2 and Downtown): 0 differences in 5.5 M
+  lookups; rule test `test_los_at_is_effects` (one row). Game hash against this branch's own records of `3517cb7`
+  (default 296 + long 64 games, compiled): **IDENTICAL** in both pathfinder forms. `game_hash.py time` (8 games, two
+  alternating runs each): jenner_bf2_reply 226.5 / 220.5 → 212.7 / 214.9 ms per step (≈ −4 %); preta_woodland_reply
+  76.5 / 77.1 → 77.2 / 76.8 (no change).
+- Suites after the follow-ups: `tests/test_princess_los_state.py` + `test_princess_hazard.py` (`-n 4`) 44 passed;
+  unit suite `-n 4` **2,198 passed, 5 failed** (the same five known failures as below).
+
 **Suites.** Unit suite `-n 4` on `af10318`: **2,195 passed, 5 failed** — the base's five (the four
 `test_game_hash.py` reference tests `locust_bf2` / `jenner_downtown_sprint` in both forms, which the base already
 fails against the `7830c0d` references, and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`,

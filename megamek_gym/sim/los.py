@@ -907,6 +907,29 @@ def water_status(board: Board, x: int, y: int, abs_height: int) -> int:
     return IN_WATER if abs_height == level else LAND
 
 
+def _water_rules(board: Board, x1: int, y1: int, src_abs: int,
+                 x2: int, y2: int, tgt_abs: int) -> bool | None:
+    """The water rules of ``los_effects``: None when a submerged unit faces
+    one on land (no line, ``LosEffects.java:787-793``), else whether the line
+    is drawn as underwater combat (either unit submerged)."""
+    s_att = water_status(board, x1, y1, src_abs)
+    s_tgt = water_status(board, x2, y2, tgt_abs)
+    if ((s_att == LAND and s_tgt == UNDERWATER)
+            or (s_att == UNDERWATER and s_tgt == LAND)):
+        return None
+    return s_att == UNDERWATER or s_tgt == UNDERWATER
+
+
+def los_only(board: Board, x1: int, y1: int, src_abs: int,
+             x2: int, y2: int, tgt_abs: int) -> bool:
+    """``los_effects(...)[0]`` without the terrain modifier and partial cover:
+    the same water rules and the same ``compute_los`` call."""
+    underwater = _water_rules(board, x1, y1, src_abs, x2, y2, tgt_abs)
+    if underwater is None:
+        return False
+    return compute_los(board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
+
+
 def los_effects(board: Board, x1: int, y1: int, src_abs: int,
                 x2: int, y2: int, tgt_abs: int,
                 target_standing: bool = True) -> tuple[bool, int, bool]:
@@ -921,12 +944,9 @@ def los_effects(board: Board, x1: int, y1: int, src_abs: int,
     * cover only for a standing target (``targetHeight > 0``,
       ``LosEffects.java:1491``).
     """
-    s_att = water_status(board, x1, y1, src_abs)
-    s_tgt = water_status(board, x2, y2, tgt_abs)
-    if ((s_att == LAND and s_tgt == UNDERWATER)
-            or (s_att == UNDERWATER and s_tgt == LAND)):
+    underwater = _water_rules(board, x1, y1, src_abs, x2, y2, tgt_abs)
+    if underwater is None:
         return False, 0, False
-    underwater = s_att == UNDERWATER or s_tgt == UNDERWATER
     los = compute_los(board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
     mod = compute_terrain_modifier(board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
     cover = target_standing and compute_partial_cover(
@@ -1002,6 +1022,24 @@ class LosTable:
         if hit is None:
             hit = los_effects(board, x1, y1, src_abs, x2, y2, tgt_abs, target_standing)
             self._state_cache[key] = hit
+        return hit
+
+    def los_at(self, x1: int, y1: int, src_abs: int, x2: int, y2: int, tgt_abs: int) -> bool:
+        """``effects(x1, y1, src_abs, x2, y2, tgt_abs)[0]``, the line of sight
+        alone: the table when both stand on the hex surface, else
+        ``los_only`` (no terrain modifier or cover; about a third of
+        ``los_effects``' cost), cached by both heights. Princess's line of
+        sight as the units stand (``princess.los_as_they_stand``)."""
+        board = self.board
+        if src_abs == board.elevation(x1, y1) + 1 and tgt_abs == board.elevation(x2, y2) + 1:
+            return self.has_los(x1, y1, x2, y2)
+        cache = self.__dict__.get("_los_at_cache")
+        if cache is None:
+            cache = self.__dict__["_los_at_cache"] = {}
+        key = (x1, y1, src_abs, x2, y2, tgt_abs)
+        hit = cache.get(key)
+        if hit is None:
+            hit = cache[key] = los_only(board, x1, y1, src_abs, x2, y2, tgt_abs)
         return hit
 
     def has_partial_cover(self, x1: int, y1: int, x2: int, y2: int) -> bool:
