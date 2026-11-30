@@ -77,12 +77,12 @@ LANDING_TRIGGER = "landing with damaged leg actuator or gyro"
 RUN_TRIGGER = "running with damaged hip actuator or gyro"
 #: Triggers only the move replay (``replay_move``) takes: an episode with one
 #: is kept when the unit's move is in the record (``own_move``).
-MOVE_ONLY_TRIGGERS: tuple = (LANDING_TRIGGER,)
+MOVE_ONLY_TRIGGERS: tuple = (LANDING_TRIGGER, RUN_TRIGGER)
 _SIDES = ("front", "right", "right", "rear", "left", "left")
 #: Whether the move replay sets aside the movement type of a failed get-up
 #: (``replay_move``): True while ``MovementPhaseMixin._stand_up`` reads it off
-#: the MP after the fall.
-GET_UP_TYPE_RESIDUAL = True
+#: the MP after the fall (branch ``hull-breach``; corrected here).
+GET_UP_TYPE_RESIDUAL = False
 _MOVED = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run", "MOVE_JUMP": "jump",
           "MOVE_SPRINT": "sprint", "MOVE_SKID": "skid"}
 _UNIT_KEYS = ("id", "owner", "chassis", "model", "x", "y", "facing", "elevation", "prone", "heat",

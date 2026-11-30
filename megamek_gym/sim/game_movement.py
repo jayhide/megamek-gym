@@ -79,8 +79,79 @@ def _stand_movement_type(unit: Unit, mp_spent: int,
     return "walk" if mp_spent <= walk_mp else "run"
 
 
+#: The trigger of the roll for running with damage (Java's description,
+#: Entity.java:8187; the ``psr_reason`` of its fall in the move record)
+RUN_DAMAGE_REASON = "running with damaged hip actuator or gyro"
+
+
+def runs_with_damage(unit: Unit) -> bool:
+    """The damage of Java ``Entity.checkRunningWithDamage`` (Entity.java:
+    8174-8185): a gyro slot that is destroyed or breached
+    (``getBadCriticalSlots``: a slot only hit in this phase is not, until
+    ``Entity.applyDamage``), or a hip crit (``Mek.hasHipCrit`` ->
+    ``legHasHipCrit``, Mek.java:680-703: a leg that is not destroyed whose hip
+    has no good slot; the hip of a flooded leg is bad at once,
+    ``breach.breach_location``). At the start of a unit's move this is the
+    condition of ``movement.run_damage_probability``."""
+    if unit.gyro_hits - unit.gyro_hits_this_phase > 0:
+        return True
+    return any(unit.hip_hits[i] and not unit.hip_hit_this_phase[i] and not unit.leg_bad(i)
+               for i in range(2))
+
+
 class MovementPhaseMixin:
     """Movement execution, opponent movement ordering, and stacking."""
+
+    def _resolve_run_damage_psr(self, unit: Unit) -> dict | None:
+        """The piloting roll for running with a damaged hip or gyro, made
+        when the steps of the move are done (Java MovePathHandler.java:516-520:
+        ``entity.checkRunningWithDamage(overallMoveType)``, then
+        ``doSkillCheckInPlace`` unless it is a check-false or the unit cannot
+        fall). The caller has set the unit's position, MP and movement type
+        (:470-475).
+
+        - Rolled for a run or a sprint (the path's type, fixed before the
+          move) by a mek that can fall (``Mek.canFall``: not prone — so not
+          after a fall earlier in the path, a skid, or a failed get-up) with
+          the damage of ``runs_with_damage``. A jump is not a run.
+        - Target: the base piloting roll (``getBasePilotingRoll(moveType)``:
+          gyro +3, a bad hip +2, +2 for a sprint through ``movement_type``) +
+          the trigger's 0 + the terrain modifier of the hex.
+        - Failure: a fall in place (``doEntityFall(entity, roll)``), the pilot
+          rolling against the failed roll's target. The unit keeps the move's
+          MP, distance and type; no further turn follows (``fellDuringMovement``
+          is not set, :1087).
+
+        After every step's rolls and exposure, before the exposure of the end
+        of the move (:1076; ``_execute_move``) and the rolls of the end of the
+        movement phase. Until 2026-11-30 the sim had this roll only in the
+        path success probabilities (``movement.run_damage_probability``).
+
+        Returns the fall record, or None (no roll, or passed)."""
+        if unit.movement_type not in ("run", "sprint") or unit.prone:
+            return None
+        # The exposure of the last step: Java sets it at every step, a get-up
+        # or a turn in place included ("may or may not be a new hex ... always
+        # set dry if appropriate", MovePathHandler.java:3014-3021), so this
+        # roll, and its fall, find the locations as the hex the unit stands in
+        # leaves them — a mek that got up in water and ran ashore is dry when
+        # it falls there. (``_resolve_movement_psrs`` sets it per step only on
+        # the paths it walks; without a roll here the end of the move does.)
+        set_locations_exposure(unit, self._fall_water_depth(unit.x, unit.y))
+        # (a unit that exposure destroys: Java rolls on, for a unit that is
+        # out of the game; not ported)
+        if unit.destroyed or not runs_with_damage(unit):
+            return None
+        passed, target, roll = self._roll_psr(
+            unit, terrain_psr_modifier(self.board, unit.x, unit.y))
+        if passed:
+            return None
+        elev = self.board.elevation(unit.x, unit.y)
+        fall = self._apply_fall(unit, unit.x, unit.y, elev, elev, psr_target=target)
+        fall["psr_reason"] = RUN_DAMAGE_REASON
+        fall["psr_target"] = target
+        fall["psr_roll"] = roll
+        return fall
 
     def _resolve_movement_psrs(self, unit: Unit, move: dict,
                                enemy_xy: tuple[int, int] | None,
@@ -618,6 +689,8 @@ class MovementPhaseMixin:
         mp_spent = 0
         falls: list[dict] = []
         while True:
+            # the MP this turn's path is compiled with (``_stand_movement_type``)
+            mp_before = (unit.walk_mp, unit.run_mp)
             # ``getGame().resetPSRs(entity)`` at the GET_UP step
             # (MovePathHandler.java:2075)
             unit.pending_psrs = []
@@ -641,11 +714,11 @@ class MovementPhaseMixin:
                     or not _can_stand(unit) or not unit.crew_active):
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
-                # (the type by the MP after the fall: Java's is the GET_UP
-                # step's, by the MP before it; they differ when the fall cost
-                # MP. Left as on master here, because the correction changes
-                # games on every board: branch hull-breach-run-damage)
-                unit.movement_type = _stand_movement_type(unit, mp_spent)
+                # Java: ``moveType = stepMoveType`` (MovePathHandler.java:
+                # 2080), the GET_UP step's, by the MP before the fall. Until
+                # 2026-11-30 the sim read it off the MP after the fall: a
+                # 2-MP get-up whose fall cost a leg became a run.
+                unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
             # Java applies the damage (hit slots -> destroyed) before the unit's
@@ -670,7 +743,7 @@ class MovementPhaseMixin:
             mp_spent += walk_mp
         unit.mp_used = mp_spent
         unit.moved_hexes = hexes_moved
-        unit.movement_type = _stand_movement_type(unit, mp_spent)
+        unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
         return {**falls[-1], "standup_falls": falls, "stood_up": True,
                 "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
@@ -715,6 +788,13 @@ class MovementPhaseMixin:
             # 1504-1507): the same roll and heat, one attempt (``_stand_up``).
             stand_info = self._stand_up(unit, move, enemy_xy, retry=not is_jump)
             if stand_info is not None:
+                # up after a failed attempt (a further turn in Java, its path
+                # a walk or a run by the MP of all the round's turns): the
+                # roll for running with damage ends that turn too. The falls
+                # before it stay in ``standup_falls``.
+                run_fall = self._resolve_run_damage_psr(unit)
+                if run_fall is not None:
+                    stand_info = {**stand_info, **run_fall}
                 return {
                     "entity_id": unit.entity_id,
                     "owner": unit.owner,
@@ -824,7 +904,11 @@ class MovementPhaseMixin:
             unit.prone = False
             unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
 
-        return {
+        # "if we ran with destroyed hip or gyro, we need a psr"
+        # (MovePathHandler.java:516-520), the move's steps being done
+        run_fall = self._resolve_run_damage_psr(unit)
+
+        info = {
             "entity_id": unit.entity_id,
             "owner": unit.owner,
             "name": f"{unit.template.chassis} {unit.template.model}",
@@ -834,8 +918,11 @@ class MovementPhaseMixin:
             "movement_type": unit.movement_type,
             "prone": unit.prone,
             "was_prone": was_prone,
-            "fell": False,
+            "fell": run_fall is not None,
         }
+        if run_fall is not None:
+            info.update(run_fall)
+        return info
 
     def _resolve_movement_end(self, rl_move_info: dict | None,
                               opp_move_infos: list) -> None:
