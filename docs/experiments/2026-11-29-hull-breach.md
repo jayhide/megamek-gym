@@ -269,6 +269,9 @@ Three new asserts are floors by the tool's reading; all were made exact (`{10: 1
 
 ## Conclusion
 
+(Of the first round, `fac946a`. After the review fixes: item 1 stands on `641dae5` — the six Princess mirrors `ok`
+and unflagged, open-board cells identical; see "Part A: gate, game hash, suites".)
+
 1. **BattleForce 2 is ready for retraining with this port.** All six Princess-arm mirror groups read A on the
    branch, the both-scripted UrbanMech group and the park cell lose their flags, `F-breach` is closed on the Java
    sets (1,287 → 6 stale-input cases) and Java's breach rolls replay die for die. What remains before the retrain is
@@ -387,6 +390,53 @@ change seeded games on water boards only.
 | `test_breach_replay.py::TestFixture::test_meta`, `test_what_is_left_out_is_counted` | 1,375 → 1,446 episodes (1,375 kept for the first replay), the record counts, the skip reasons | the fixture is rebuilt with each episode's move and the 71 landing-roll episodes; the pins are by hand as before |
 | `test_breach_replay.py::TestReplay`, `TestControls` | iterate `_episodes()` (the 1,375) instead of the whole fixture | the 71 new episodes hold a roll the first replay has no rule for; every assert unchanged |
 
+| `breach_replay.compare_end` (helper of both replays) | walk / run MP not compared when the episode destroyed a leg, jump MP not when it destroyed a location or hit a jump jet, **and** Java's observation was taken before `Entity.applyDamage` | Java's MP still count a doomed location and a hit jet until the damage is applied, the sim's state has them at once: the same rule the helper had for sinks and actuators (`pending`). Met by two of the 71 new landing-roll episodes, by none of the 1,375 |
+| `breach_replay._Dice`, `extract_episodes`, `_why_not`, `replay_episode` (helpers) | the move replay's fall direction and record of rolls; the move and the landing-roll trigger at extraction; the start of a replay factored out (`start_unit`) | no assert changed; `TestReplay` (the first replay) is exact on the same 1,375 episodes as before |
+
+`tools/validation/test_delta.py fac946a hull-breach`: 0 removed, 13 added, 0 renamed, 0 shadowed, 3 flagged (the
+three number changes of the first two rows), 0 new floors.
+
+### Part A: gate, game hash, suites (measured on `641dae5`)
+
+**Gate** (`outcome_parity.py gate --workers 4`, compiled pathfinder, 25,000 sim games, 487 s on a loaded machine;
+run from a clean export of the commit), read against the branch's own gate before the fixes (`d7cdfd5`) on the same
+seeds:
+
+* Rule 1 holds. 20 of 33 groups are identical to the game: all nine Woodland groups and eleven water-board groups
+  of units that do not jump. The other 13 move by at most 1.3 points in any quantity: four non-jumper groups by
+  0.1 to 0.2 (one or two games: the move's type after a flooded leg), the nine Jenner and UrbanMech groups by at
+  most 1.3 (both scripted, Jenner, BattleForce 2: WIN 44.5 → 45.8). Predicted: under 1 and under 3.
+* Rule 2 holds: **the six BattleForce 2 Princess mirrors are `ok`, none flagged** (gap = sim − Java, `d7cdfd5` →
+  `641dae5`):
+
+  | Group | WIN | LOSS | DRAW | CAP |
+  |---|---|---|---|---|
+  | Princess, Hunchback | −4.7 → −4.7 | +4.0 → +4.0 | +0.7 → +0.7 | +0.5 → +0.5 |
+  | Princess, Jenner | −3.8 → −3.7 | +3.8 → +3.7 | +0.0 → +0.0 | +0.3 → +0.3 |
+  | Princess, Locust | −3.8 → −3.8 | +4.3 → +4.3 | −0.5 → −0.5 | −0.8 → −0.8 |
+  | Princess, Preta | +1.8 → +2.0 | −3.7 → −3.8 | +1.8 → +1.8 | +1.0 → +1.0 |
+  | Princess, Trebuchet | +5.5 → +5.7 | −5.7 → −5.8 | +0.2 → +0.2 | +0.5 → +0.5 |
+  | Princess, UrbanMech | +2.0 → +1.7 | −4.2 → −4.2 | +2.2 → +2.5 | +1.7 → +2.0 |
+
+  Pooled over the six: WIN gap −0.5 → −0.5, LOSS gap −0.2 → −0.3.
+* Rule 4: Part A changes no verdict. The gate lists the same 9 `BRANCH` groups as on `d7cdfd5`, each with the cause
+  named in "Whole-game gate" above (both scripted UrbanMech BattleForce 2 and the park cell: B → A by the port;
+  the seven Downtown groups: master's drift since the accepted table, two flags that cross the bar by about a
+  point), and the 2 `KNOWN` Downtown groups. No `MOVED`, `NEW` or `UNATTRIBUTED`. The both-scripted UrbanMech
+  group stays unflagged (CAP +2.0 → +1.7), the park cell too (LOSS −3.5 → −3.0).
+
+**Game hash** (`game_hash.py check`, both references, compiled and pure-Python forms: the two forms report the same
+differing games): **every cell on Woodland, Desert Mountain 2 and Grasslands is IDENTICAL** to the committed
+references (20 of 37 random cells, 3 of 8 long cells; plus `urbie_downtown_long`). Differing, water boards only:
+35 of 296 games in the same 17 cells as on `d7cdfd5` and 12 of 64 long games in the same 4 cells (the lists in
+"Game-hash gate" above stand; within them the Jenner and UrbanMech cells hold other games than before, by the
+jump's water-landing fall). To be re-recorded once, on the integrated tree.
+
+**Suites**: unit suite `-n 4` on `641dae5`: **2,154 passed, 5 failed** — the same five as before the fixes (the four
+`test_game_hash.py` reference tests on `locust_bf2` and `jenner_downtown_sprint` in both forms, and
+`test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`, which fails on master). The
+validation suite (live JVM) was **not rerun** on the review fixes (217 passed on `37862f4`, above): not measured.
+
 ### Part B: the piloting roll for running with a damaged hip or gyro (F3) — rule and decision rule
 
 **Java** (`4df46c5cb8`). After the steps of a move and after the unit's position, facing, distance, movement type
@@ -421,13 +471,20 @@ check-false and the unit cannot fall, `doSkillCheckInPlace` (`TWGameManager.java
 fire on the unit in the same log, a skid check in the same move). The gyro case is among them (a gyro hit and no
 hip damage: target 5 + 3).
 
+**Where it is**: branch `hull-breach-run-damage`, stacked on this branch — not on `hull-breach`. The prediction
+of the next paragraph held (the rule changes open-board games), which the assignment names as the condition to stop
+and report, a retrain being under way on the open-board sim. This branch therefore carries the rule's description
+and decision rule only; the implementation, its pins and its measurements are on the stacked branch, in the
+section "Part B: results" that this entry has there.
+
 **Scope warning, stated before any run**: this rule is not a water rule. A gyro or hip critical hit happens on
 every board, so seeded games change on the open boards too wherever such a unit runs. The assignment expects the
 open-board game-hash cells to stay identical and says to stop if one moves; the prediction is that some will.
 
 **Decision rule for the whole-game reading** (written before any gate run of the review fixes; `outcome_parity.py
 gate --workers 4`, compiled pathfinder, same seeds; four trees: the base `4b204c6`, the branch before the fixes
-`d7cdfd5`, Part A `c7666ec`, Part B):
+`d7cdfd5`, Part A, Part B; Part A was `c7666ec` when this was written and is read on `641dae5`, which took the
+get-up's movement type back out of this branch):
 
 1. **Part A against `d7cdfd5`** (a jump's water-landing fall, the move's type). Groups without water (Woodland):
    identical to the game. BattleForce 2 / Downtown groups of units that do not jump (Hunchback, Locust, Preta,
@@ -451,9 +508,12 @@ gate --workers 4`, compiled pathfinder, same seeds; four trees: the base `4b204c
 ## Records
 
 * megamek-gym `hull-breach`: `d7cdfd5` (rule, pins, entry with the decision rule), `37862f4` (gate results, the live
-  get-up replay, exact floors, BACKLOG rows), then the suite numbers. Java:
+  get-up replay, exact floors, BACKLOG rows), then the suite numbers. Review fixes: `c7666ec` (Part A), `0183f55`
+  (the decision rule of the fixes' gate), `641dae5` (the get-up's movement type back as on master: the tree the
+  Part A numbers are measured on). Part B: branch `hull-breach-run-damage`. Java:
   megamek `rl-building-fields` `4df46c5cb8`, read only.
 * Fixtures: `tests/data/breach_episodes.json.gz` (1,375 episodes), `tests/data/java_corpus_breach_states.json.gz`
   + `java_corpus_breach_expected.json` (1,586 states); built by `java_corpus.py breach-episodes` / `slice-breach` /
   `pin` from `runs/java_corpus/4df46c5cb8`.
-* Gate records (scratch, not checked in): base and branch sim records per cell and the two result JSONs.
+* Gate records (scratch, not checked in): base and branch sim records per cell and the two result JSONs; for the
+  review fixes the sim records and result JSON of `641dae5` and of the stacked branch.
