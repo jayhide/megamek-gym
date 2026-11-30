@@ -84,9 +84,14 @@ class TestJumpWaterPsrExecution:
 
         assert result["fell"] is True
         assert unit.prone is True
-        # Fall damage = round(35 / 10) = 4, halved in water: 2 (Java trace
-        # 2026-11-25: a Jenner falling in depth-1 water takes 2)
-        assert result["fall_damage"] == 2
+        # A failed water-landing roll is a fall from the surface to the floor
+        # (Java rolls it with the unit at elevation 0, MovePathHandler.java:
+        # 845-853): round(35 / 10) x (1 + 1) / 2 = 4, all of it under water.
+        # Until 2026-11-30 this was 2, the damage of a fall in place in
+        # depth-1 water (the Java trace of 2026-11-25 was a failed get-up);
+        # 47 Java jumps that fail this roll replay on 4
+        # (tests/test_breach_replay.py::TestMoveReplay).
+        assert result["fall_damage"] == 4
         assert result["psr_reason"] == "water_landing"
 
     def test_jump_water_psr_pass(self):

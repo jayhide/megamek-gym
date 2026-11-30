@@ -1,7 +1,9 @@
 # Hull breach in the sim (step P1 of the paved-boards batch)
 
 Date: 2026-11-29 · Status: **concluded: BattleForce 2 is ready for retraining with this port** (rule and pins in
-`d7cdfd5`, with the decision rule below, before the gate was run)
+`d7cdfd5`, with the decision rule below, before the gate was run); **review fixes 2026-11-30** in the section
+"Review fixes" at the end (two more rules of the sim corrected there; its numbers supersede the ones above where it
+says so)
 Git: megamek-gym branch `hull-breach` from master `50f1031` with `bridge-fields` `4b204c6` merged; Java read from
 megamek `rl-building-fields` `4df46c5cb8` (= `main` `ce1c938d5f` + observation / roll-log fields), not changed.
 
@@ -59,7 +61,13 @@ Two rules the breach rule rides on were not Java's and are ported with it (both 
 * **Melee wet-location reads** (`melee._location_wet`: kick / punch damage halved under water) still derive WET
   from the hex, not from `loc_status`; they differ only for a unit a skid carried into water in the same round.
 * **Ammunition explosion**: the sim's explosion stops at the bin's location (no transfer, no critical roll of its
-  own); the breach check is made for that location only.
+  own); the breach check is made for that location only (BACKLOG row, 2026-11-30).
+* **Princess's water hazard** (`BasicPathRanker.calcWaterHazard`, `BasicPathRanker.java:1619-1731`, summed over the
+  path's steps by `checkPathForHazards` and added to her expected damage at `:852`): Java's Princess scores a path
+  through water by the locations it would flood — 50 per submerged location without armor, the unit-destruction
+  factor for a head or center torso — so she keeps a mek with a bare leg out of the pond. Not ported: the sim's
+  Princess ranks water steps by the piloting roll alone and now floods locations Java's would have kept dry
+  (BACKLOG row, 2026-11-30).
 * **In-place falls on a bridge deck** keep height 0 (Java: deck elevation + depth, `:8980-8984`), **bridge collapse**
   and a **skid's drop** keep their previous totals (split into Java's two parts where there are two). Not
   Java-checked, as before.
@@ -192,7 +200,16 @@ only; to be re-recorded once, after review, on the integrated tree):
   ammunition explosion in a wet left torso. Before the location's critical rolls.
 * **Fall on entering a hex**: Java's height and damage (off a level bank into depth 1: `round(t / 10)`, twice the
   sim's old number), the pilot's roll at +1 per level beyond the first, a fall back into the hex left when that one
-  is lower. A fall from a height into shallower water rolls its surface and water damage as two series of groups.
+  is lower (**from source only**: every stored Java fall whose move is in the record falls into the hex entered). A
+  fall from a height into shallower water rolls its surface and water damage as two series of groups (**from source
+  only**: the stored falls have height 0 or 1 into depth 1). The same two series, with every location WET between
+  them, now apply to the falls whose height the port did not touch: a collapsed bridge's and a skid's drop into
+  water.
+* **Move records and the round log**: new keys `end_phase_falls` (a list, on the unit's move record) and
+  `hull_breach` (a move ended by a breach that destroyed the unit); such a move has `fell: False`. `fall_hex` can
+  be the hex left, and `fall_height` is Java's height to the floor of the hex (1 off a level bank, where it was 0).
+* **Weapon fire under water**: a shot that lands on a WET location carries the breach roll, since the roll sits in
+  the shared damage function (on damage the sim's unported underwater rules decide; "Where the port stops").
 * **End of the movement phase**: a standing mek with 20+ damage taken in the phase, or with rolls a flooded leg
   queued, rolls there. A GET_UP attempt drops the unit's queued rolls: the triggers of a fall's critical hits are no
   longer rolled at the end of the firing phase after the unit stood up in the same move.
@@ -208,6 +225,11 @@ only; to be re-recorded once, after review, on the integrated tree):
 * **Observation**: no new feature. The weapon-destroyed feature is 1 for a flooded weapon; MP and the unit's
   crit counts carry a flooded leg, jet or engine slot. The unit record has `exposure` / `breached` keys only while
   a location is not NORMAL.
+* **Range quality** (`reward.range_quality`): it reads the unit record's weapon `destroyed` flag, which
+  `Unit.to_obs_dict` now sets for a flooded weapon (`destroyed or breached`). So the range-shaping reward
+  (`RangeAdvantageReward`, `reward.py:507-514`) and the two range-quality observation features
+  (`observation.py:431-438`) change on water boards wherever a weapon is flooded: a flooded weapon no longer counts
+  toward either side's preferred range.
 * **Speed**: no measurable change (`game_hash.py time`, pure-Python pathfinder, base / branch: `treb_bf2` 9.9 / 9.9
   ms per step, `treb_woodland` 8.4 / 8.5, `urbie_bf2` 3.6 / 3.6).
 
@@ -264,6 +286,97 @@ Three new asserts are floors by the tool's reading; all were made exact (`{10: 1
 2. Fall heights left unchecked (bridge deck, collapsed bridge, a skid's drop): Java collection + replay. ~3 h.
 3. Breach roll after a kick or weapon damage on Java's dice (needs a physical-phase replay). ~5 h.
 4. Recovery walk after a mid-move fall crosses water without rolls or exposure: count it first. ~2 h.
+
+## Review fixes (2026-11-30)
+
+An independent review of `fac946a` gave "merge after fixes". Part A (this section) answers its findings F1, F2, F5,
+F6, F7; Part B (the piloting roll for running with a damaged hip or gyro, F3) has its own section below.
+
+### The move replay (F1, F2, F5)
+
+The review's point: the replay of `d7cdfd5` called the fall, exposure and phase-end functions itself, so three
+things the *game* does were pinned only through the harness's copy of them — the height `_resolve_movement_psrs`
+hands to `_apply_fall` (F1), `set_all_normal` on a jump (F2), and the rolls of the end of the movement phase (F5).
+
+`breach_replay.replay_move` now plays the unit's move through `Game._execute_move` on the real board, and the phase
+end through `Game._resolve_movement_end`, on Java's dice in `seq` order. The move is not stored in the raw
+observations; `breach_replay.own_move` takes it from Java's legal-move list of the decision (with Java's path) by
+Java's later records only: the unit's next observation and its record in the round's firing report (jump or not,
+MP used, `delta_distance`). The one device: the sim plays a unit's further turns after a fall inside the same call
+(the retry of a failed get-up, the recovery after a fall on a step), which in Java are the bot's next decision and
+the next log; the replay holds the sim to one turn (`_can_stand` False).
+
+| | Episodes (measured) |
+|---|---|
+| Fixture | 1,446 (the 1,375 of `d7cdfd5` + 71 with a jump's landing-with-damage roll, which only the move replay takes) |
+| Move in the record | **1,408**: 682 jumps, 469 walks / runs / turns in place, 219 failed get-ups, 38 falls on a walk's first step into water |
+| Not in the record | 38: 24 with several paths to the end state, 14 water-entry falls further along a path |
+| Exact through `_execute_move` | **1,408 of 1,408**, after the two corrections below; hex, facing, MP used, distance and Java's `moved` compared on top of the unit state |
+| Set aside (older than the port, BACKLOG) | on the 38 first-step falls: MP at the fall (20: the sim leaves out the turns made before the step), movement type (1: a run's fall is "walk" in the sim) ; the facing after such a fall is not compared (the sim falls from the facing the move began with) |
+
+* **F1** (`test_fall_height_of_a_step_into_water`): the 38 first-step falls are 14 off a bank (height 1) and 24 from
+  one water hex into the next (height 0). All 38 are exact; with the old height forced at the call (`to_floor`
+  dropped) the 14 fail on armor / structure per location. Correction to the numbers above: of the "42 water-entry
+  falls that take their height from the board" 38 are walks and **4 are one-hex jumps** (the move record says
+  which), whose height is 1 for another reason (next item); and only the 14 + 4 tell the old height from the new.
+  Rule test through the move: `test_hull_breach.py::TestMovement::test_fall_off_a_bank_through_the_move`.
+* **F2** (`test_a_jump_dries_every_location`): pinned on a Java record. A Jenner jumps out of depth-1 water (both
+  legs WET, 6 armor each) onto land and fails its landing roll; the fall hits the right leg; Java rolls no breach
+  (`topup/bf2_jenner_jenner_s1_6`, observation 6). With `set_all_normal` removed the sim rolls for a breach of RL
+  there. One record: of the 29 failed landing-with-damage rolls, 3 start in water and end on land, and one of
+  those hits a leg.
+* **F5** (`test_end_of_movement_through_the_game`): all 14 episodes with rolls of the end of the movement phase (the
+  12 of `d7cdfd5` and 2 after a jump) run through `_resolve_movement_end`; with it switched off each of the 14
+  leaves Java's rolls unproduced. Their targets are compared where the sim assembles them
+  (`assemble_pending_psrs`). **Not driven by Java's records**: the reset of the queued rolls at the GET_UP step of
+  the sim's recovery after a fall on a step (`game_movement.py`, `unit.pending_psrs = []`). The stored logs hold
+  one turn each and the sim's recovery is its own stand-in for the bot's next turn, so there is no Java log to
+  replay through it; it has a rule test from source through `_execute_move` and `_resolve_movement_end`
+  (`TestMovement::test_recovery_get_up_drops_queued_rolls`). The reset in `_stand_up` is on the replayed path (219
+  failed and 206 passed get-ups) but never has anything to drop there: a unit begins its turn with no queued roll.
+
+### Two rules the move replay corrected
+
+Both were found by the first run of the move replay (78 of 1,408 episodes differed) and are fixed with it; both
+change seeded games on water boards only.
+
+1. **A jump's failed water-landing roll falls from the surface, not in place.** Java rolls that check with the unit
+   put at elevation 0 ("For falling elevation, Entity must not on hex surface", `MovePathHandler.java:845-853`), so
+   the in-place fall (`doEntityFall(entity, roll)`, `TWGameManager.java:24934-24958`) has the height elevation +
+   depth = the depth: `round(t / 10) × (depth + 1) / 2` of water damage, as off a level bank. The sim fell 0 (half
+   of that in depth 1: 2 for a Jenner, Java 4). 47 Java jumps fail this roll; all replay exactly now, none with the
+   old height (`test_fall_height_of_a_jump_into_water`). This is the same defect as the fall height of a step into
+   water, in the jump path, which `d7cdfd5` did not touch; the old replay took these 47 for walks and read their
+   height off Java's damage. *Outside the assignment's "a discrepancy becomes a row" rule: fixed because it is
+   this entry's own rule (the fall into water), on Java's dice, and one argument at one call.* The landing-with-
+   damage roll keeps the height 0 (Java rolls it before that elevation change): its 29 failed rolls replay
+   exactly, three of them into water.
+2. **The move's type is its path's.** `_execute_move` read the unit's walk MP *after* the move to call it a walk or
+   a run. Since the port a leg flooded on the way halves the walk MP, so a walk at full walk MP into the pond
+   became a "run" (run heat 2 instead of 1, +2 instead of +1 on its own shots); a failed get-up whose fall cost
+   MP likewise. Java's type is the last step's, compiled before the move (`MovePathHandler.java:384`, `:472`;
+   `moveType = stepMoveType` at a failed get-up, `:2080`). 8 episodes had `moved` WALK where the sim said run; the
+   type now comes from the MP before the move (`mp_before`, `_stand_movement_type(.., mp)`). Introduced by
+   `d7cdfd5` (before it nothing changed a unit's MP during its own move without ending the move in a fall on a
+   step). It matters for Part B: the roll for running with damage is made for a run.
+
+### F6, F7
+
+* **F6**: the two fall branches no stored Java fall reaches (a fall back into the lower hex left; a fall from a
+  height into shallower water as two series) are labelled *from source only* in the behaviour-change list.
+* **F7**: `breach_check` rolled on `rng.randint` with `rng` possibly None (`_apply_critical_choice` and
+  `apply_damage` take an optional generator). Java always rolls there (`Compute.rollD6`,
+  `TWGameManager.java:23395`), so there is no skip: `breach_check` uses the module generator for None, as every
+  roll of `firing` does (`firing.d6`), and says so
+  (`test_hull_breach.py::TestDamagePath::test_the_breach_roll_is_made_without_a_generator`).
+
+### Existing tests changed in Part A
+
+| Test | Change | Why |
+|---|---|---|
+| `test_jump_landing_psr.py::TestJumpWaterPsrExecution::test_jump_water_psr_fail` | `fall_damage == 2` → `== 4` | correction 1; the comment's "Java trace 2026-11-25" was a failed get-up in water, not a jump's landing |
+| `test_breach_replay.py::TestFixture::test_meta`, `test_what_is_left_out_is_counted` | 1,375 → 1,446 episodes (1,375 kept for the first replay), the record counts, the skip reasons | the fixture is rebuilt with each episode's move and the 71 landing-roll episodes; the pins are by hand as before |
+| `test_breach_replay.py::TestReplay`, `TestControls` | iterate `_episodes()` (the 1,375) instead of the whole fixture | the 71 new episodes hold a roll the first replay has no rule for; every assert unchanged |
 
 ## Records
 

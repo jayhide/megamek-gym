@@ -61,15 +61,22 @@ def _can_stand(unit: Unit) -> bool:
     return not (leg_gone and arms_gone)
 
 
-def _stand_movement_type(unit: Unit, mp_spent: int) -> str:
+def _stand_movement_type(unit: Unit, mp_spent: int,
+                         mp: tuple[int, int] | None = None) -> str:
     """Movement type of a prone unit's move that stands up (walk / run by MP).
     Java ``MoveStep.compileIllegal`` (MoveStep.java:2297-2303): the GET_UP step
     of a mek with 1 run MP that has spent no MP is ``MOVE_RUN`` (a mek with
     1 MP may stand, as a run), and the free turns after it keep it
-    (MoveStep.java:2225-2227) — +2 to its own shots, 2 movement heat."""
-    if unit.run_mp == 1:
+    (MoveStep.java:2225-2227) — +2 to its own shots, 2 movement heat.
+
+    *mp*: the unit's (walk, run) MP when the path was compiled, i.e. before
+    the move: a fall or a flooded leg during the move changes the unit's MP,
+    not the type of the steps it had made (``MovePathHandler``: ``moveType =
+    stepMoveType``)."""
+    walk_mp, run_mp = mp if mp is not None else (unit.walk_mp, unit.run_mp)
+    if run_mp == 1:
         return "run"
-    return "walk" if mp_spent <= unit.walk_mp else "run"
+    return "walk" if mp_spent <= walk_mp else "run"
 
 
 class MovementPhaseMixin:
@@ -548,12 +555,19 @@ class MovementPhaseMixin:
         if roll >= target:
             return None  # Passed
 
-        # Failed — unit falls at landing hex (flat fall, no elevation change)
+        # Failed: the unit falls in the landing hex, from the surface of the
+        # water to its floor. Java rolls this check with the unit put at
+        # elevation 0 ("For falling elevation, Entity must not on hex
+        # surface", MovePathHandler.java:845-853), so the fall in place
+        # (``doEntityFall(entity, roll)``, TWGameManager.java:24934-24958) has
+        # the height elevation + depth = the depth: round(t / 10) x (depth +
+        # 1) / 2 of water damage, as a walk off a level bank. Until
+        # 2026-11-30 the sim fell 0 here (half of that in depth 1).
         avoid = fall_avoid_target(unit, target)
         unit.prone = True
         water_depth = self._fall_water_depth(unit.x, unit.y)
         fall_damage, water_damage, side = self._fall_facing_and_damage(
-            unit, 0, water_depth)
+            unit, 0, water_depth, to_floor=water_depth)
         loc = self._apply_fall_damage_parts(unit, fall_damage, water_damage, side,
                                             water_depth)
         fall_damage += water_damage
@@ -604,6 +618,8 @@ class MovementPhaseMixin:
         mp_spent = 0
         falls: list[dict] = []
         while True:
+            # the MP this turn's path is compiled with (``_stand_movement_type``)
+            mp_before = (unit.walk_mp, unit.run_mp)
             # ``getGame().resetPSRs(entity)`` at the GET_UP step
             # (MovePathHandler.java:2075)
             unit.pending_psrs = []
@@ -627,7 +643,7 @@ class MovementPhaseMixin:
                     or not _can_stand(unit) or not unit.crew_active):
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
-                unit.movement_type = _stand_movement_type(unit, mp_spent)
+                unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
             # Java applies the damage (hit slots -> destroyed) before the unit's
@@ -652,7 +668,7 @@ class MovementPhaseMixin:
             mp_spent += walk_mp
         unit.mp_used = mp_spent
         unit.moved_hexes = hexes_moved
-        unit.movement_type = _stand_movement_type(unit, mp_spent)
+        unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
         return {**falls[-1], "standup_falls": falls, "stood_up": True,
                 "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
@@ -678,6 +694,11 @@ class MovementPhaseMixin:
         old_x, old_y = unit.x, unit.y
         was_prone = unit.prone
         is_jump = move.get("is_jump", False)
+        # The MP the path was compiled with: the type of the move (walk / run)
+        # is the type of its steps, fixed before the move (Java
+        # ``MovePath.getLastStepMovementType``, MovePathHandler.java:384, 472),
+        # whatever a leg flooded on the way does to the unit's MP.
+        mp_before = (unit.walk_mp, unit.run_mp)
         # A prone unit stays down on Princess's prone turns (princess_paths,
         # Java PronePathFinder) and, with a destroyed gyro, on any move but
         # the get-up of a unit with run MP 1 (the only step that spends MP in
@@ -787,7 +808,7 @@ class MovementPhaseMixin:
         # movement.java_step_distances), not the displacement
         unit.moved_hexes = move["hexes_moved"]
 
-        walk_mp = unit.walk_mp
+        walk_mp = mp_before[0]
         if unit.mp_used == 0:
             unit.movement_type = "none"
         elif unit.mp_used <= walk_mp:
@@ -799,7 +820,7 @@ class MovementPhaseMixin:
 
         if unit.prone and unit.mp_used > 0 and not stays_down:
             unit.prone = False
-            unit.movement_type = _stand_movement_type(unit, unit.mp_used)
+            unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
 
         return {
             "entity_id": unit.entity_id,

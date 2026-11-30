@@ -305,6 +305,23 @@ class TestDamagePath:
         assert [e["kind"] for e in u.breach_log[before:]][:1] == ["roll"]
         assert u.breach_log[before]["loc"] == "LT"
 
+    def test_the_breach_roll_is_made_without_a_generator(self):
+        """``_apply_critical_choice`` and ``apply_damage`` take an optional
+        generator; the breach roll is made all the same (Java always rolls,
+        TWGameManager.java:23395), on the module generator like the other
+        dice of ``firing``."""
+        u = _wet(_unit(PRETA))
+        u.ammo_remaining[0] = 1
+        _apply_critical_choice(u, L.LT, "ammo", 0)
+        rolls = [e for e in u.breach_log if e["kind"] == "roll"]
+        assert len(rolls) == 1 and rolls[0]["loc"] == "LT" and 2 <= rolls[0]["roll"] <= 12
+        u = _wet(_unit(HBK), L.RL)
+        apply_damage(u, L.RL, 1)
+        assert [e["loc"] for e in u.breach_log if e["kind"] == "roll"] == ["RL"]
+        u = _wet(_unit(HBK), L.RL)
+        assert breach.breach_check(u, L.RL, None, from_damage=True) in (True, False)
+        assert u.breach_log[0]["kind"] == "roll"
+
 
 class TestBreachedLocation:
     def test_weapons_cannot_fire_and_read_as_destroyed(self):
@@ -521,6 +538,83 @@ class TestMovement:
         g.rng = ReplayRng([6, 6])
         g._stand_up(u, {"dest_x": u.x, "dest_y": u.y, "facing": u.facing, "mp_used": 2}, None)
         assert u.pending_psrs == []
+
+    def _step_into_water(self, g, unit=None):
+        moves = g._cached_rl_moves
+        return next(i for i, m in enumerate(moves)
+                    if (m["dest_x"], m["dest_y"]) == WATER and not m.get("is_jump")
+                    and len(m.get("path", ())) == 1)
+
+    def test_fall_off_a_bank_through_the_move(self):
+        """The height ``moving_fall`` gives is the one the move's fall takes
+        (``_resolve_movement_psrs`` -> ``_apply_fall(to_floor=)``): a 50-ton
+        mek stepping off a level bank into depth-1 water takes round(50 / 10)
+        = 5, all of it under water, not the 2 of a fall in place. (On Java's
+        dice: tests/test_breach_replay.py::TestMoveReplay.)"""
+        g = _game(rl=BANK, opp=(12, 14))
+        u = g.rl_unit
+        ct = u.armor[L.CT][0]
+        # entry roll 2 (fails), facing die 0 (front), location 7 (CT), breach
+        # roll 2, pilot's roll 12 (no MP left to stand with)
+        g.rng = rng = ReplayRng([1, 1, 0, 3, 4, 1, 1, 6, 6])
+        info = g._execute_move(u, g._cached_rl_moves, self._step_into_water(g))
+        assert info["fell"] and info["fall_height"] == 1 and info["fall_damage"] == 5
+        assert info["fall_hex"] == WATER and (u.x, u.y) == WATER and u.prone
+        assert u.armor[L.CT][0] == ct - 5 and rng.remaining == 0
+        assert [(e["kind"], e["loc"]) for e in u.breach_log] == [("roll", "CT")]
+
+    def test_recovery_get_up_drops_queued_rolls(self):
+        """``getGame().resetPSRs(entity)`` at the GET_UP step of the turn
+        after a fall on a step (MovePathHandler.java:2075; in the sim the
+        recovery inside ``_resolve_movement_psrs``): what was queued before is
+        not rolled when the movement phase ends. From source: the stored Java
+        logs hold one turn each, and the sim's recovery is its own."""
+        g = _game(TBT, rl=BANK, opp=(12, 14))
+        u = g.rl_unit
+        u.pending_psrs = [("gyro hit", 3)]
+        # entry roll fails; fall (facing, CT, breach roll holds, pilot); the
+        # get-up roll passes
+        g.rng = rng = ReplayRng([1, 1, 0, 3, 4, 1, 1, 6, 6, 6, 6])
+        info = g._execute_move(u, g._cached_rl_moves, self._step_into_water(g))
+        assert info["stood_up"] and not u.prone and u.pending_psrs == []
+        g._resolve_movement_end(info, [None])
+        assert rng.remaining == 0 and "end_phase_falls" not in info and not u.prone
+
+    def test_jump_into_water_falls_from_the_surface(self):
+        """A failed water-landing roll of a jump: Java rolls it with the unit
+        at elevation 0 (MovePathHandler.java:845-853), so the fall is from
+        the surface to the floor: round(35 / 10) x (1 + 1) / 2 = 4 for a
+        Jenner in depth 1, not 2. (On Java's dice: TestMoveReplay.)"""
+        g = _game(JR7D, rl=BANK, opp=(12, 14))
+        u = g.rl_unit
+        moves = g._cached_rl_moves
+        idx = next(i for i, m in enumerate(moves) if m.get("is_jump")
+                   and (m["dest_x"], m["dest_y"]) == WATER)
+        ct = u.armor[L.CT][0]
+        # water-landing roll 2, facing die 0, location 7 (CT), breach roll 2, pilot 12
+        g.rng = ReplayRng([1, 1, 0, 3, 4, 1, 1, 6, 6])
+        info = g._execute_move(u, moves, idx)
+        assert info["fell"] and info["psr_reason"] == "water_landing" and info["fall_damage"] == 4
+        assert u.armor[L.CT][0] == ct - 4 and u.prone
+
+    def test_a_flooded_leg_does_not_turn_the_walk_into_a_run(self):
+        """The move's type is its path's (the MP before the move): a walk at
+        full walk MP stays a walk when a leg floods on the way and halves the
+        MP (Java ``moved``: tests/test_breach_replay.py, the firing report)."""
+        g = _game(rl=BANK, opp=(12, 14))
+        u = g.rl_unit
+        u.armor[L.LL][0] = 0
+        moves = g._cached_rl_moves
+        idx = max((i for i, m in enumerate(moves)
+                   if (m["dest_x"], m["dest_y"]) == WATER and not m.get("is_jump")
+                   and len(m.get("path", ())) == 1 and m["mp_used"] <= u.walk_mp),
+                  key=lambda i: moves[i]["mp_used"])
+        walk = u.walk_mp
+        assert moves[idx]["mp_used"] > walk // 2
+        g.rng = ReplayRng([6, 6])
+        g._execute_move(u, moves, idx)
+        assert u.loc_status[L.LL] == BREACHED and u.walk_mp < moves[idx]["mp_used"]
+        assert u.movement_type == "walk"
 
     def test_fall_height_on_entering(self):
         """doEntityFallsInto: to the floor of the lower hex."""

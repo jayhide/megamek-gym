@@ -65,6 +65,8 @@ How the sim's state carries it (``Unit``):
 
 from __future__ import annotations
 
+import random
+
 from megamek_gym.sim.unit import LOC_NAMES, Location, Unit
 
 # Java ILocationExposureStatus (ILocationExposureStatus.java:40-45)
@@ -172,6 +174,12 @@ def breach_check(unit: Unit, loc: Location, rng=None, from_damage: bool = False)
     is breached in either kind of check.  Nothing happens to a location that
     is not WET (:23341).  Returns whether the location was breached by this
     call.
+
+    *rng*: the dice of the roll.  Java always rolls here (``Compute.rollD6``,
+    :23395), so there is no call without dice: None is the module generator,
+    as for every roll of ``firing`` (``firing.d6``: ``rng or random``) — the
+    callers that take an optional generator themselves (``firing.apply_damage``,
+    ``firing._apply_critical_choice``) pass theirs on as it is.
     """
     loc = Location(loc)
     if unit.loc_status[loc] <= NORMAL:
@@ -179,7 +187,8 @@ def breach_check(unit: Unit, loc: Location, rng=None, from_damage: bool = False)
     armored = _armored(unit, loc)
     roll = 0
     if armored and from_damage:
-        roll = rng.randint(1, 6) + rng.randint(1, 6)        # Compute.rollD6(2), :23395
+        r = rng or random
+        roll = r.randint(1, 6) + r.randint(1, 6)            # Compute.rollD6(2), :23395
         unit.breach_log.append({
             "kind": "roll", "loc": LOC_NAMES[loc], "cause": "damage",
             "target": BREACH_TARGET, "roll": roll, "success": roll >= BREACH_TARGET})
