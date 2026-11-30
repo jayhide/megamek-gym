@@ -195,3 +195,20 @@ def test_inside_probe_positions_cover_every_building_hex():
         if (a["x"], a["y"]) != (b["x"], b["y"]):
             assert {"x": a["x"], "y": a["y"], "basement": "UNKNOWN", "basement_collapsed": False} in b["buildings"]
     assert J.ac10_cells()[0]["max_rounds"] == 40 and len(J.skid_jobs({"downtown"})) == 25
+
+
+def test_breached_ammunition_bin_feeds_nothing():
+    """A weapon outside the breached locations whose only bin is inside one is
+    no viable weapon (the nine crippled differences of the 2026-11-29
+    collection: a Jenner's SRM 4); ``bins=False`` is the pre-registered
+    emulation, which leaves the bin."""
+    u = _java_unit()
+    assert u["ammo"], "the Jenner carries SRM ammunition"
+    u["ammo"][0]["breached"] = True
+    u["armor"][LOC_NAMES.index("RT")].update(exposure=-1, breached=True)
+    unit = reconstruct_unit(u, JENNER)
+    before = list(unit.ammo_remaining)
+    apply_breach(unit, u, bins=False)
+    assert unit.ammo_remaining == before
+    apply_breach(unit, u)
+    assert unit.ammo_remaining[0] == 0 and unit.ammo_remaining[1:] == before[1:]

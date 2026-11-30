@@ -297,7 +297,7 @@ def unit_name(u: dict) -> str:
     return f"{u['chassis']} {u['model']}".strip()
 
 
-def rebuild_unit(u: dict, walk_override: bool = True, breach: bool = False):
+def rebuild_unit(u: dict, walk_override: bool = True, breach: bool = False, breach_bins: bool = True):
     """The sim unit of a (slim) Java unit dict.  ``walk_override=False``
     leaves the walk MP to the sim's own rule (``compare_units``).
     ``breach=True`` puts Java's hull-breach state on it
@@ -311,7 +311,7 @@ def rebuild_unit(u: dict, walk_override: bool = True, breach: bool = False):
         if key in unit.jump_jets_remaining:
             unit.jump_jets_remaining[key] = max(0, unit.jump_jets_remaining[key] - n)
     if breach:
-        apply_breach(unit, u)
+        apply_breach(unit, u, bins=breach_bins)
     return unit
 
 
@@ -589,7 +589,7 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
 # Comparator: MP and crippled flag
 # ---------------------------------------------------------------------------
 
-def compare_units(obs: dict, wet: dict | None = None) -> dict:
+def compare_units(obs: dict, wet: dict | None = None, breach_bins: bool = True) -> dict:
     """Walk / run / jump MP by the sim's own rules and ``is_crippled`` against
     Java's unit fields, for every unit of the observation still in the game.
 
@@ -613,7 +613,7 @@ def compare_units(obs: dict, wet: dict | None = None) -> dict:
         # one ``breach`` entry per field (unit, field, breached locations, sim
         # value with the breach state, Java's value, differs without it).
         locs = tuple(breached_locations(u)) if has_breach_fields(u) else None
-        sb = rebuild_unit(u, walk_override=False, breach=True) if locs else None
+        sb = rebuild_unit(u, walk_override=False, breach=True, breach_bins=breach_bins) if locs else None
         for field, sim_v in (("mp_walk", s.walk_mp), ("mp_run", s.run_mp), ("mp_jump", s.jump_mp),
                              ("crippled", s.is_crippled())):
             differs = field in u and u[field] != sim_v

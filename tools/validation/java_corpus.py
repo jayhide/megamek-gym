@@ -305,6 +305,7 @@ def inside_positions(board) -> list[dict]:
 def cmd_probe(args) -> int:
     from concurrent.futures import ThreadPoolExecutor
     from tests.conftest import _all_board_positions
+    DT_NORTH, DT_SOUTH = (13, 1), (1, 15)       # the Downtown probe fixtures' start hexes
     from tests.sim_validation.dual_collector import collect_position_probes
     megamek_dir = Path(args.megamek_dir).resolve()
     bname = BOARDS["downtown"]
@@ -320,8 +321,8 @@ def cmd_probe(args) -> int:
         if path.exists():
             return f"{u}: exists"
         res = collect_position_probes(megamek_dir=str(megamek_dir), port=args.port + 10 * k, rl_unit=UNITS[u],
-                                      opponent_unit=UNITS[u], board=bname, rl_fixed_coords=(13, 1),
-                                      opponent_fixed_coords=(0, 0), positions=positions, rng_seed=1)
+                                      opponent_unit=UNITS[u], board=bname, rl_fixed_coords=DT_NORTH,
+                                      opponent_fixed_coords=DT_SOUTH, positions=positions, rng_seed=1)
         obs = []
         for pr in res.probes:
             o = C.slim_obs(pr.raw_obs)
@@ -331,7 +332,7 @@ def cmd_probe(args) -> int:
                            driver=("position probes (unit placed on every hex)" if args.kind == "allhex" else
                                    "inside probes (unit placed inside every building hex: "
                                    + ", ".join(v[0] for v in INSIDE_VARIANTS) + ")"),
-                           firing="none", fields=True)
+                           firing="none", fields=True, rl_start=list(DT_NORTH), opp_start=list(DT_SOUTH))
         C.write_game(path, meta, obs)
         return f"{u}: {len(obs)} probes of {len(positions)}"
 
@@ -353,10 +354,13 @@ def _game_files(args) -> list[Path]:
     files = sorted(root.rglob("*.json.gz"))
     if args.sets:
         files = [f for f in files if f.parent.name in args.sets.split(",")]
+    if getattr(args, "match", ""):
+        import re
+        files = [f for f in files if re.search(args.match, f.name)]
     return files
 
 
-def breach_audit(game: dict) -> dict:
+def breach_audit(game: dict, bins: bool = True) -> dict:
     """The four suspected-breach difference classes of one game, each
     difference with what Java's record says (the pre-registered rule of the
     entry).  ``rows``: (class, verdict, board, water history, detail).
@@ -373,7 +377,7 @@ def breach_audit(game: dict) -> dict:
     for i, o in enumerate(game["obs"]):
         if o.get("terminated") or o.get("truncated") or not o.get("units"):
             continue
-        res = C.compare_units(o, wet_at[i])
+        res = C.compare_units(o, wet_at[i], breach_bins=bins)
         for uid, field, sim_v, java_v, _flags, wet in res["diff"]:
             cls = {"crippled": "crippled", "mp_jump": "jump MP"}.get(field)
             b = next((b for b in res.get("breach", []) if b[0] == uid and b[1] == field), None)
@@ -440,9 +444,22 @@ def breach_audit(game: dict) -> dict:
                 extra["heat capacity, record without breach fields"] += 1
                 continue
             nb, with_breach, java = plan["breach"]
-            rows.append(("heat capacity", "no breach" if nb == 0 else
-                         ("explained" if with_breach == java else "breach, not sufficient"),
-                         bt, wtxt, f"sim {sv} java {jv} sinks breached {nb} with-breach {with_breach}"))
+            verdict = ("explained" if (nb > 0 and with_breach == java) else
+                       "no breach" if nb == 0 else "breach, not sufficient")
+            detail = f"sim {sv} java {jv} sinks breached {nb} with-breach {with_breach}"
+            if verdict != "explained":
+                # the sim side's sink count is the pre-volley observation's (before the last
+                # mover's move); the observation holding the report shows the count after
+                owner = fr["rl_entity"]["owner"]
+                d0 = next((u["crit_state"].get("heat_sinks_destroyed") for u in pre
+                           if u.get("owner") == owner and u.get("crit_state")), None)
+                d1 = next((u["crit_state"].get("heat_sinks_destroyed") for u in game["obs"][i].get("units", [])
+                           if u.get("owner") == owner and u.get("crit_state")), None)
+                per = max(1, (sv - with_breach) // nb) if nb else None
+                detail += f"; sinks destroyed before the volley's round-end {d0} -> in the next observation {d1}"
+                if d0 is not None and d1 is not None and d1 > d0:
+                    verdict += " (sinks destroyed after the pre-volley observation)"
+            rows.append(("heat capacity", verdict, bt, wtxt, detail))
     events = Counter()
     for o in game["obs"]:
         for b in o.get("breaches", []):
@@ -451,9 +468,10 @@ def breach_audit(game: dict) -> dict:
     return {"rows": rows, "extra": extra, "n": n, "events": events}
 
 
-def _audit_one(path_str: str):
+def _audit_one(arg):
+    path_str, bins = arg
     game = C.read_game(Path(path_str))
-    return path_str, breach_audit(game)
+    return path_str, breach_audit(game, bins)
 
 
 def cmd_breach(args) -> int:
@@ -462,7 +480,7 @@ def cmd_breach(args) -> int:
     rows, extra, n, events = [], Counter(), Counter(), Counter()
     games_with = 0
     with ProcessPoolExecutor(6) as ex:
-        for f, a in ex.map(_audit_one, files, chunksize=4):
+        for f, a in ex.map(_audit_one, [(f, not args.no_bins) for f in files], chunksize=4):
             rows += [(Path(f).parent.name,) + r for r in a["rows"]]
             extra += a["extra"]
             n += a["n"]
@@ -476,13 +494,17 @@ def cmd_breach(args) -> int:
         print(f"  {v:6d}  {' '.join(k)}")
     print("== the four difference classes (class: explained / breach, not sufficient / no breach)")
     table = {}
-    for cls in BREACH_CLASSES:
-        c = Counter(r[2] for r in rows if r[1] == cls)
-        tot = sum(c.values())
-        share = c["explained"] / tot if tot else float("nan")
-        table[cls] = dict(c, total=tot)
-        print(f"  {cls:18s} total {tot:5d}: explained {c['explained']:5d} ({share:.1%}), "
-              f"breach not sufficient {c['breach, not sufficient']:4d}, no breach {c['no breach']:4d}")
+    for title, keep in (("the corpus's class: unit with a `submerged` water history", True),
+                        ("side reading: the same differences on units never `submerged`", False)):
+        print("  -- " + title)
+        for cls in BREACH_CLASSES:
+            c = Counter(r[2] for r in rows if r[1] == cls and ("submerged" in r[4]) == keep)
+            tot = sum(c.values())
+            share = c["explained"] / tot if tot else float("nan")
+            table[(cls, keep)] = dict(c, total=tot)
+            rest = ", ".join(f"{k} {v}" for k, v in sorted(c.items()) if k != "explained")
+            print(f"  {cls:18s} total {tot:5d}: explained {c['explained']:5d} ({share:.1%})" + (
+                f"; {rest}" if rest else ""))
     print("== by board / water history / set")
     by = Counter((r[1], r[3], r[4], r[0], r[2]) for r in rows)
     for k, v in sorted(by.items(), key=lambda kv: (kv[0][0], kv[0][1], -kv[1])):
@@ -495,7 +517,9 @@ def cmd_breach(args) -> int:
         print(f"  {v:6d}  {k}")
     if args.json:
         json.dump({"games": len(files), "games_with_breach": games_with, "n": dict(n),
-                   "events": [[*k, v] for k, v in events.items()], "classes": table,
+                   "events": [[*k, v] for k, v in events.items()],
+                   "classes": [[cls, "submerged" if keep else "never submerged", v]
+                               for (cls, keep), v in table.items()],
                    "by": [[*k, v] for k, v in by.items()], "extra": dict(extra)},
                   open(args.json, "w"), indent=1)
     return 0
@@ -936,6 +960,9 @@ def main(argv=None) -> int:
         p.add_argument("--sets", default="")
         p.add_argument("--results", default="", help="results of `compare` on the same games")
         p.add_argument("--json", default="")
+        p.add_argument("--match", default="", help="regular expression on the game file name")
+        p.add_argument("--no-bins", action="store_true",
+                       help="breach: the emulation as pre-registered (breached ammunition bins still feed)")
         p.set_defaults(fn=fn)
     p = sub.add_parser("ingest")
     p.add_argument("--src", required=True)

@@ -140,7 +140,7 @@ def has_breach_fields(java_unit_dict: dict) -> bool:
     return any("breached" in a for a in java_unit_dict.get("armor", []))
 
 
-def apply_breach(unit: Unit, java_unit_dict: dict) -> list[str]:
+def apply_breach(unit: Unit, java_unit_dict: dict, bins: bool = True) -> list[str]:
     """Put Java's hull-breach state on a reconstructed unit, with the sim's
     existing state only (the sim has no breach rule): what Java's
     ``Mounted.isBreached()`` rules out is treated as out.
@@ -152,7 +152,13 @@ def apply_breach(unit: Unit, java_unit_dict: dict) -> list[str]:
       ``crit_state.heat_sinks_breached`` (sinks breached and not destroyed);
     * a jump jet in a breached location gives no MP (``Mek.getJumpMP``):
       ``jump_jets_remaining`` of the location drops by the record's breached
-      jets (``jj_br`` in a slim corpus unit, else counted from ``crit_slots``).
+      jets (``jj_br`` in a slim corpus unit, else counted from ``crit_slots``);
+    * an ammunition bin in a breached location feeds nothing
+      (``ammo[].breached``): its count is 0, so a weapon elsewhere that it
+      alone feeds is no viable weapon (a Jenner's SRM 4 in the centre torso
+      with its bin in a breached side torso).  Added after the first reading
+      of the 2026-11-29 collection; ``bins=False`` gives the emulation as it
+      was pre-registered.
 
     Returns the breached locations.  A reconstruction for cross-validation
     readers; nothing in the sim calls it."""
@@ -177,6 +183,10 @@ def apply_breach(unit: Unit, java_unit_dict: dict) -> list[str]:
         key = Location(LOC_NAMES.index(loc))
         if key in unit.jump_jets_remaining:
             unit.jump_jets_remaining[key] = max(0, unit.jump_jets_remaining[key] - n)
+    if bins:
+        for i, ja in enumerate(java_unit_dict.get("ammo", [])):
+            if ja.get("breached") and i < len(unit.ammo_remaining):
+                unit.ammo_remaining[i] = 0
     return locs
 
 
