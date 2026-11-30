@@ -102,6 +102,8 @@ def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
     unit's lists."""
     g = copy.copy(unit)
     g.x, g.y, g.facing = x, y, facing
+    if (x, y) != (unit.x, unit.y):
+        g.elevation_at = None   # elsewhere: where that hex implies (elevation.unit_elevation)
     if move is None:
         g.mp_used, g.moved_hexes, g.movement_type = 0, 0, "none"
         return g
