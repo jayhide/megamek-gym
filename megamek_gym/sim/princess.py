@@ -207,6 +207,14 @@ def current_rel_height(unit_obs: dict, board: Board) -> int:
     return los_height(board, x, y, bool(unit_obs.get("prone", False))) - board.elevation(x, y)
 
 
+def rel_is_table(unit_obs: dict, enemy_obs: dict, board: Board) -> bool:
+    """Both units standing on the surface of a dry hex: ``los_as_they_stand``
+    from any dry end hex is the sim's standing table (a shortcut of the score;
+    the same value)."""
+    return (current_rel_height(unit_obs, board) == 1 and current_rel_height(enemy_obs, board) == 1
+            and not board.water_depth(enemy_obs["x"], enemy_obs["y"]))
+
+
 def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int, ty: int) -> bool:
     """Java's precomputed line-of-sight table (``LosLookupTable``, built per
     JVM for Princess, RLPrincess.java:87-92): a standing mek on each hex's
@@ -343,7 +351,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         for every move): ``"bias"`` = ``_armor_bias(unit_obs)``, ``"mine"`` /
         ``"theirs"`` = ``_sum_weapon_damage`` by range, ``"area"`` = the
         range to *enemy_area* by hex and her line-of-fire test by hex and
-        facing, ``"rel"`` = both units' ``current_rel_height``. The values
+        facing, ``"rel"`` = both units' ``current_rel_height`` and
+        ``rel_is_table``, ``"los"`` = both lines of sight by end hex. The values
         are the ones computed without it.
     hazard: The path's hazard (Java ``checkPathForHazards``, the first part
         of the damage she expects to take, BasicPathRanker.java:851-852;
@@ -400,13 +409,29 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         # (_max_damage_at_range both ways: line of sight, then the range sum)
         clipped_dist = board.hex_distance(dest_x, dest_y, ex, ey)
-        # line of sight at both units' current state (getCachedLos)
-        rel = cache.get("rel")
-        if rel is None:
-            rel = cache["rel"] = (current_rel_height(unit_obs, board),
-                                  current_rel_height(enemy_obs, board))
+        # line of sight at both units' current state (getCachedLos); both
+        # standing on dry ground and a dry end hex: the standing table itself
+        # (memoised per end hex for the decision, as Java's cache)
+        by_end = cache.get("los")
+        if by_end is None:
+            by_end = cache["los"] = {}
+        both = by_end.get((dest_x, dest_y))
+        if both is None:
+            rel = cache.get("rel")
+            if rel is None:
+                rel = cache["rel"] = (current_rel_height(unit_obs, board),
+                                      current_rel_height(enemy_obs, board),
+                                      rel_is_table(unit_obs, enemy_obs, board))
+            if rel[2] and not board.water_depth(dest_x, dest_y):
+                both = (los_table.has_los(dest_x, dest_y, ex, ey),
+                        los_table.has_los(ex, ey, dest_x, dest_y))
+            else:
+                both = (los_as_they_stand(los_table, board, dest_x, dest_y, rel[0], ex, ey, rel[1]),
+                        los_as_they_stand(los_table, board, ex, ey, rel[1], dest_x, dest_y, rel[0]))
+            by_end[(dest_x, dest_y)] = both
+        mine_los, theirs_los = both
         my_firing_damage = 0.0
-        if los_as_they_stand(los_table, board, dest_x, dest_y, rel[0], ex, ey, rel[1]):
+        if mine_los:
             v = mine.get(clipped_dist)
             if v is None:
                 v = mine[clipped_dist] = _sum_weapon_damage(unit_obs, clipped_dist)
@@ -420,7 +445,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         max_damage_done = my_firing_damage + my_physical_damage
 
         enemy_firing_damage = 0.0
-        if los_as_they_stand(los_table, board, ex, ey, rel[1], dest_x, dest_y, rel[0]):
+        if theirs_los:
             v = theirs.get(clipped_dist)
             if v is None:
                 v = theirs[clipped_dist] = _sum_weapon_damage(enemy_obs, clipped_dist)

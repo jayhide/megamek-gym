@@ -192,4 +192,4 @@ class TestRules:
         en = {"x": 8, "y": 5, "facing": 3, "weapons": [], "prone": False}
         P.score_move_parts(move, dict(her, weapons=[], armor=[], facing=0), en, b, b.to_obs_hexes(),
                            T._los(T.BATTLEFORCE), True, None, cache=cache)
-        assert cache["rel"] == (0, 1)
+        assert cache["rel"] == (0, 1, False)
