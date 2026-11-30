@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -39,7 +40,9 @@ from megamek_gym.sim.los import (
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES
 from tests.sim_validation.fire_plan import _apply_fire_state, java_plan, sim_plan
-from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.reconstruct import (
+    apply_breach, breached_locations, has_breach_fields, reconstruct_unit,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -60,15 +63,59 @@ def slim_unit(u: dict) -> dict:
     if cs is not None:
         cs2 = {k: v for k, v in cs.items() if k != "crit_slots"}
         jj: dict[str, int] = {}
+        jj_br: dict[str, int] = {}
+        breach_fields = False
         for loc, slots in (cs.get("crit_slots") or {}).items():
             n = sum(1 for s in slots if s.get("name") == "Jump Jet" and not s.get("hittable", True))
             if n:
                 jj[loc] = n
+            breach_fields = breach_fields or any("breached" in s for s in slots)
+            # hull breach (megamek rl-building-fields): jets breached and not destroyed
+            n = sum(1 for s in slots if s.get("name") == "Jump Jet" and s.get("breached")
+                    and s.get("hittable", True))
+            if n:
+                jj_br[loc] = n
         out["crit_state"] = cs2
         out["jj_out"] = jj
-    out["weapons"] = [{"name": w.get("name"), "location": w.get("location"),
-                       "destroyed": w.get("destroyed", False)} for w in u.get("weapons", [])]
+        if breach_fields:
+            out["jj_br"] = jj_br
+    out["weapons"] = [dict({"name": w.get("name"), "location": w.get("location"),
+                            "destroyed": w.get("destroyed", False)},
+                           **({"breached": w["breached"]} if "breached" in w else {}))
+                      for w in u.get("weapons", [])]
     return out
+
+
+_CF_RE = re.compile(r"bldg_cf\((\d+)")
+_BRIDGE_CF_RE = re.compile(r"bridge_cf\((\d+)")
+
+
+def slim_buildings(board: dict) -> dict | None:
+    """Java's building state of one observation (``board.buildings`` /
+    ``board.rubble``, megamek branch ``rl-building-fields``), cut to what
+    differs from the board file: ``n`` = building hexes standing (bridges
+    included), ``d`` = [x, y, cf, phase_cf, basement, basement_collapsed] of
+    every hex whose current or phase CF is not the hex's ``bldg_cf`` /
+    ``bridge_cf`` terrain value (the board file's), whose basement is rolled
+    or collapsed; ``r`` = [x, y, level] of the rubble hexes; ``src`` = whose
+    board Java read ("server").  None for a record without the fields."""
+    if "buildings" not in board:
+        return None
+    file_cf = {}
+    for h in board.get("hexes", []):
+        m = _CF_RE.search(h.get("terrain", "")) or _BRIDGE_CF_RE.search(h.get("terrain", ""))
+        if m:
+            file_cf[(h["x"], h["y"])] = int(m.group(1))
+    d = []
+    for b in board["buildings"]:
+        cf0 = file_cf.get((b["x"], b["y"]))
+        if (b["cf"] != cf0 or b["phase_cf"] != cf0 or b["basement"] != "UNKNOWN"
+                or b["basement_collapsed"]):
+            d.append([b["x"], b["y"], b["cf"], b["phase_cf"], b["basement"],
+                      int(b["basement_collapsed"])])
+    return {"n": len(board["buildings"]), "d": d,
+            "r": [[r["x"], r["y"], r["level"]] for r in board.get("rubble", [])],
+            "src": board.get("buildings_source", "")}
 
 
 def pack_moves(moves: list[dict]) -> dict:
@@ -141,6 +188,14 @@ def slim_obs(obs: dict) -> dict:
     psrs = (obs.get("roll_log") or {}).get("psrs")
     if psrs:
         out["psrs"] = psrs
+    # megamek rl-building-fields: building state, hull-breach and building records
+    bld = slim_buildings(obs.get("board") or {})
+    if bld is not None:
+        out["bld"] = bld
+    for key, short in (("breaches", "breaches"), ("building_events", "bev")):
+        recs = (obs.get("roll_log") or {}).get(key)
+        if recs:
+            out[short] = recs
     return out
 
 
@@ -242,9 +297,11 @@ def unit_name(u: dict) -> str:
     return f"{u['chassis']} {u['model']}".strip()
 
 
-def rebuild_unit(u: dict, walk_override: bool = True):
+def rebuild_unit(u: dict, walk_override: bool = True, breach: bool = False):
     """The sim unit of a (slim) Java unit dict.  ``walk_override=False``
-    leaves the walk MP to the sim's own rule (``compare_units``)."""
+    leaves the walk MP to the sim's own rule (``compare_units``).
+    ``breach=True`` puts Java's hull-breach state on it
+    (``reconstruct.apply_breach``; applied after the destroyed jump jets)."""
     unit = reconstruct_unit(u, unit_name(u))
     if not walk_override:
         unit._mp_walk_override = None
@@ -253,7 +310,32 @@ def rebuild_unit(u: dict, walk_override: bool = True):
         key = Location(LOC_NAMES.index(loc))
         if key in unit.jump_jets_remaining:
             unit.jump_jets_remaining[key] = max(0, unit.jump_jets_remaining[key] - n)
+    if breach:
+        apply_breach(unit, u)
     return unit
+
+
+def building_state(obs: dict, board: Board) -> dict | None:
+    """Java's building state at a (slim) observation as {(x, y): {"cf",
+    "phase_cf", "basement", "collapsed"}} for the hexes that differ from the
+    board file, plus ``"rubble"``: {(x, y): level}; None for a record without
+    the fields.  A building hex of the board file that is rubble now has
+    collapsed (it is no building hex in Java any more)."""
+    bld = obs.get("bld")
+    if bld is None:
+        return None
+    out = {(x, y): {"cf": cf, "phase_cf": pcf, "basement": bas, "collapsed": bool(col)}
+           for x, y, cf, pcf, bas, col in bld["d"]}
+    out["rubble"] = {(x, y): lvl for x, y, lvl in bld["r"]}
+    return out
+
+
+def collapsed_hexes(obs: dict, board: Board) -> set:
+    """Building hexes of the board file that Java's record shows as rubble."""
+    st = building_state(obs, board)
+    if st is None:
+        return set()
+    return {h for h in st["rubble"] if board.has_building(*h)}
 
 
 def terrain_tag(board: Board, x: int, y: int) -> str:
@@ -276,15 +358,19 @@ def terrain_tag(board: Board, x: int, y: int) -> str:
     return "open"
 
 
-def level_tag(u: dict, board: Board) -> str:
+def level_tag(u: dict, board: Board, collapsed=()) -> str:
     """Where Java's ``elevation`` (above the hex surface) puts a unit on a
     building or bridge hex: ``on-roof`` / ``on-deck`` (where the sim, which
     keeps no unit elevation, takes every unit on such a hex to be), or
     ``in-building`` / ``in-basement`` / ``under-bridge``; '' elsewhere and
-    when Java's record has no elevation."""
+    when Java's record has no elevation.  *collapsed*: the building hexes of
+    the board file that Java's record shows as rubble (``collapsed_hexes``):
+    a unit there is ``on-rubble``, whatever the board file says."""
     if "elevation" not in u or not board.in_bounds(u["x"], u["y"]):
         return ""
     e, x, y = u["elevation"], u["x"], u["y"]
+    if (x, y) in collapsed:
+        return "on-rubble"
     if board.has_bridge(x, y):
         return "on-deck" if e == board.bridge_elev(x, y) else "under-bridge"
     if board.has_building(x, y):
@@ -324,11 +410,12 @@ def damage_tags(u: dict) -> list[str]:
     return tags
 
 
-def unit_tags(u: dict, board: Board) -> tuple[str, ...]:
+def unit_tags(u: dict, board: Board, collapsed=()) -> tuple[str, ...]:
     """State class of a unit: posture, terrain, Java's elevation above the
-    hex surface, damage."""
+    hex surface, damage.  The terrain is the board file's; *collapsed* (see
+    ``level_tag``) marks a unit on a building hex that is rubble in Java."""
     tags = ["prone" if u.get("prone") else "standing", terrain_tag(board, u["x"], u["y"])]
-    lvl = level_tag(u, board)
+    lvl = level_tag(u, board, collapsed)
     if lvl:
         tags.append(lvl)
     tags += damage_tags(u)
@@ -521,13 +608,27 @@ def compare_units(obs: dict, wet: dict | None = None) -> dict:
             continue
         s = rebuild_unit(u, walk_override=False)
         out["n"] += 1
+        # Hull breach (records of megamek rl-building-fields): the same values
+        # with Java's breach state on the unit (``reconstruct.apply_breach``),
+        # one ``breach`` entry per field (unit, field, breached locations, sim
+        # value with the breach state, Java's value, differs without it).
+        locs = tuple(breached_locations(u)) if has_breach_fields(u) else None
+        sb = rebuild_unit(u, walk_override=False, breach=True) if locs else None
         for field, sim_v in (("mp_walk", s.walk_mp), ("mp_run", s.run_mp), ("mp_jump", s.jump_mp),
                              ("crippled", s.is_crippled())):
-            if field in u and u[field] != sim_v:
+            differs = field in u and u[field] != sim_v
+            if differs:
                 doomed = any(a.get("internal") == -2 for a in u.get("armor", []))
                 out["diff"].append((u["id"], field, sim_v, u[field],
                                     ("doomed" if doomed else "") + (" jj" if u.get("jj_out") else ""),
                                     tuple((wet or {}).get(u["owner"], ()))))
+            if locs is not None and field in u and (differs or locs):
+                with_breach = sim_v if sb is None else getattr(sb, {
+                    "mp_walk": "walk_mp", "mp_run": "run_mp", "mp_jump": "jump_mp"}.get(field, ""), None)
+                if sb is not None and field == "crippled":
+                    with_breach = sb.is_crippled()
+                out.setdefault("breach", []).append(
+                    (u["id"], field, locs, with_breach, u[field], differs))
     return out
 
 
@@ -615,6 +716,10 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
             out["n_java_out"] += 1
             if sim_fires:
                 out["sim_only"].append((w.name, _java_reason(desc), tn))
+            if "breached" in jw and (jw["breached"] or (sim_fires and not can)):
+                # hull breach (megamek rl-building-fields): Java's flag on the
+                # mount at the volley, and whether the sim fires the weapon
+                out.setdefault("breach", []).append((w.name, bool(jw["breached"]), bool(sim_fires)))
             continue
         # Java gives a number
         if not sim_los:
@@ -650,6 +755,11 @@ def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
                         ("can_twist", fr["rl_entity"].get("can_twist"), firing.max_torso_twist(me) > 0)):
         if jv is not None and jv != sv:
             out["inputs"].append((key, sv, jv))
+            if key == "heat_capacity" and "heat_sinks_breached" in fr["rl_entity"]:
+                # hull breach: the sim's capacity without the sinks Java shows
+                # as breached at the volley
+                nb = fr["rl_entity"]["heat_sinks_breached"]
+                out["breach"] = (nb, sv - nb * me.template.heat_sink_capacity, jv)
     sp, sorder = sim_plan(me, en, board, los_table)
     if sp != jp[0]:
         out["plan"] = (sp, jp[0])
@@ -662,7 +772,7 @@ def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
 # Every comparator on every state of a game
 # ---------------------------------------------------------------------------
 
-def _fire_tags(pre_units: list[dict], ent: dict, board: Board, elev=None) -> tuple[str, ...]:
+def _fire_tags(pre_units: list[dict], ent: dict, board: Board, elev=None, collapsed=()) -> tuple[str, ...]:
     pu = next((u for u in pre_units if u.get("owner") == ent["owner"]), None) or {}
     u = dict(pu, x=ent["x"], y=ent["y"], prone=ent.get("prone", False),
              shutdown=ent.get("shutdown", False), crew_unconscious=ent.get("crew_unconscious", False),
@@ -670,7 +780,7 @@ def _fire_tags(pre_units: list[dict], ent: dict, board: Board, elev=None) -> tup
     u.pop("elevation", None)        # the pre-volley observation's, not the firing hex's
     if elev is not None:
         u["elevation"] = elev
-    return unit_tags(u, board)
+    return unit_tags(u, board, collapsed)
 
 
 def fire_elevations(fr: dict, *unit_lists) -> list:
@@ -681,6 +791,9 @@ def fire_elevations(fr: dict, *unit_lists) -> list:
     out = []
     for ent in (fr["rl_entity"], fr["opp_entity"]):
         e = None
+        if "elevation" in ent:      # megamek rl-building-fields: the report's own
+            out.append(ent["elevation"])
+            continue
         for units in unit_lists:
             u = next((u for u in units or [] if u.get("owner") == ent["owner"]), None)
             if u is not None and (u["x"], u["y"]) == (ent["x"], ent["y"]) and "elevation" in u:
@@ -694,16 +807,17 @@ def move_record(o: dict, board: Board, i: int = -1) -> dict:
     ju = active_unit(o)
     return {"kind": "move", "i": i, "round": o.get("round"),
             "unit": unit_name(ju) if ju else None,
-            "tags": unit_tags(ju, board) if ju else (),
+            "tags": unit_tags(ju, board, collapsed_hexes(o, board)) if ju else (),
             "res": compare_moves(o, board)}
 
 
 def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, wet=(), i: int = -1,
-                kinds=("fire", "plan"), elev=(None, None)) -> dict:
+                kinds=("fire", "plan"), elev=(None, None), collapsed=()) -> dict:
     a, t = fr["rl_entity"], fr["opp_entity"]
     rec = {"kind": "fire", "i": i, "round": fr.get("round"),
            "unit": next((unit_name(u) for u in pre if u.get("owner") == a["owner"]), None),
-           "tags": _fire_tags(pre, a, board, elev[0]), "ttags": _fire_tags(pre, t, board, elev[1]),
+           "tags": _fire_tags(pre, a, board, elev[0], collapsed),
+           "ttags": _fire_tags(pre, t, board, elev[1], collapsed),
            "dist": board.hex_distance(a["x"], a["y"], t["x"], t["y"]),
            # the line runs along hex boundaries (bearing an odd multiple of 30 degrees)
            "divided": _degree(a["x"], a["y"], t["x"], t["y"]) % 60 == 30,
@@ -756,7 +870,8 @@ def compare_game(game: dict, kinds=("move", "unit", "fire", "plan")) -> list[dic
         los = los_for(name)
         for i, pre, fr in fire_states(game):
             out.append(fire_record(pre, fr, board, los, wet_at[i].get(fr["rl_entity"]["owner"], ()),
-                                   i, kinds, fire_elevations(fr, game["obs"][i].get("units"), pre)))
+                                   i, kinds, fire_elevations(fr, game["obs"][i].get("units"), pre),
+                                   collapsed_hexes(game["obs"][i], board)))
     return out
 
 
@@ -768,7 +883,7 @@ def compare_game(game: dict, kinds=("move", "unit", "fire", "plan")) -> list[dic
 # and along the path), never by a guess at the cause; the causes, checked or
 # not, are in docs/experiments/2026-11-29-java-state-corpus.md.
 
-_SPECIAL = ("pilot-out", "shutdown", "gyro2", "on-roof", "in-building", "in-building-upper",
+_SPECIAL = ("pilot-out", "shutdown", "gyro2", "on-rubble", "on-roof", "in-building", "in-building-upper",
             "in-basement", "under-bridge", "on-deck")
 _DRY = {"open", "pavement", "woods", "rough"}
 
@@ -1075,6 +1190,9 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("M-roof", "unit on a roof: the path a move carries decides Java's collapse filter "
                "(own mass: ported 2026-11-29)",
      (("move |", "state on-roof"),)),
+    ("M-rubble", "unit on a building hex that has collapsed to rubble in Java (records with building "
+                 "state only; the comparator's board is the board file)",
+     (("move |", "state on-rubble"), ("fire |", " on-rubble"))),
     ("M-inside", "unit inside a building or basement (the sim has no such state)",
      (("move |", "state in-b"), ("fire |", " in-b"), ("fire |", "level unknown"))),
     ("F-roof", "fire to or from a roof", (("fire |", " on-roof"),)),
