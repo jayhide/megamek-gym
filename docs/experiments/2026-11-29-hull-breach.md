@@ -437,6 +437,66 @@ jump's water-landing fall). To be re-recorded once, on the integrated tree.
 `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`, which fails on master). The
 validation suite (live JVM) was **not rerun** on the review fixes (217 passed on `37862f4`, above): not measured.
 
+### Part A: second review fixes (2026-11-30): A1, H1
+
+A second independent review gave Part A "merge after one fix" (A1) and found a blind spot in the replay harness
+(H1). Both are on `e0c9ad4`.
+
+* **A1 — the pilot's roll after a jump's failed water-landing roll had height 0.** Java hands the fall's height to
+  `checkPilotAvoidFallDamage(entity, fallHeight, roll)` (`TWGameManager.java:24755`), which adds `fallHeight − 1`
+  when the height is above 1 (`:24844-24846`); the in-place fall of `doSkillCheckInPlace` has the height
+  elevation + `depth(true)` (`:24934-24958`) with the elevation set to 0 for this check (`MovePathHandler.java:
+  845-853`): the depth. The fall damage already used it (correction 1 above); the pilot's roll did not
+  (`_resolve_jump_water_psr` passed 0). Now it passes the depth: **+1 in depth 2, +2 in depth 3**, nothing in
+  depth 1. Rule test `test_jump_landing_psr.py::TestJumpWaterPsrExecution::test_failed_water_landing_pilot_roll_counts_the_depth`
+  (Jenner, depth 1 / 2 / 3: water roll 4 / 5 / 6, avoid roll 4 / 6 / 8; with the old 0 the depth-2 and depth-3 cases
+  fail, 5 and 6). *From source only*: all 47 stored jumps that fail this roll land in depth 1 (fall height 1 at the
+  pilot's roll, no modifier), so no Java record tells the old from the new. Depth 2 is e.g. the Downtown pond at
+  (7, 8). The landing-with-damage roll keeps height 0 (unchanged: Java rolls it before the elevation change).
+* **H1 — the replay compared the pilot's avoid target before the height modifier.** `breach_replay._java_dice`'s
+  wrapper of `pilot_avoid_fall_damage` compared the sim's failed-roll target with Java's recorded `fall_avoid`
+  target, which is `roll.getValue()` after `addModifier(fallHeight − 1)` (`:24844`, logged at `:24891` / `:24899`).
+  A wrong height could not show. It now compares the target the sim's roll was made against (the sim's own
+  composition, height included). Measured on the fixture: the pilot's roll is reached with height 0 (286 falls in
+  the move replay, 262 in the first replay) or 1 (61 / 75), **never above 1**, so the fix changes no replay result.
+  Control on real fixture records, `test_breach_replay.py::TestMoveReplay::test_height_in_the_pilots_avoid_roll`:
+  one level added to the 47 water-landing falls' height at the pilot's roll only — all 47 are reported; with the
+  harness of `85976c2` the same control reports none of them (run: `0 == 47`).
+
+**Prediction, written before the gate run**: A1 changes a game only where a jump into depth ≥ 2 water fails its
+roll and the pilot's roll then comes out differently (a pilot hit, a consciousness roll, dice after it). Groups
+without depth-2 water and groups whose units never jump: identical to the game against `85976c2`'s gate
+(`gateA2_out`). Jenner / UrbanMech groups on BattleForce 2 / Downtown: at most a handful of games, under 1 point in
+any quantity. Decision rule: rules 1, 2 and 4 of "Decision rule for the whole-game reading" below, read against
+`641dae5`; any game that changes outside a jumper's water-board group is a defect to find before commit.
+
+**Results (measured on `e0c9ad4`)**: the prediction held.
+
+* **Gate** (`outcome_parity.py gate --workers 4`, compiled pathfinder, 25,000 sim games, 420 s; read game for game
+  against the sim records of `85976c2`'s tree, `gateA2_out`, same seeds): **2 of 25,000 games differ**, both in
+  the both-scripted UrbanMech Downtown group (`dual__urbanmech_v_urbanmech__citydowntown`, cells `rl8-1_opp8-16`
+  seed 552: DRAW at the cap → WIN in round 37; `rl13-0_opp5-15` seed 326: DRAW → DRAW, another trajectory). Cause
+  checked on both: an UrbanMech jumps into the depth-2 pond, fails the water roll, and its pilot rolls 5 against
+  6 (was 5): a pilot hit where there was none. That group's gaps move by under 0.1 (WIN −1.17 → −1.08, DRAW
+  +5.50 → +5.42, CAP +6.00 → +5.92; still `BRANCH`, nothing flagged). Every other group, the six BattleForce 2
+  Princess mirrors included, is identical to the game (rule 2: still `ok`, unflagged, the gaps of `641dae5`
+  above). Verdicts: 22 `ok`, 9 `BRANCH`, 2 `KNOWN`, as before; no `MOVED`, `NEW` or `UNATTRIBUTED` (rule 4: no
+  new verdict to name).
+* **Game hash** (both references, compiled and pure-Python forms, `--jobs 4`): **every open-board cell IDENTICAL**
+  (Woodland, Desert Mountain 2, Grasslands). The differing games are exactly those of `85976c2`, digest for
+  digest: 35 of 296 random games and 12 of 64 long games, all on water boards — random `hbk_bf2` 1,
+  `hbk_downtown` 1, `jenner_bf2` 2, `jenner_bf2_jumpaction` 4, `jenner_bf2_reply` 2, `jenner_downtown` 1,
+  `jenner_downtown_sprint` 1, `locust_bf2` 3, `locust_bf2_1v2` 1, `locust_bf2_sprint` 3, `locust_downtown` 2,
+  `preta_bf2` 3, `preta_downtown` 2, `treb_bf2` 3, `treb_downtown` 2, `urbie_bf2` 2, `urbie_downtown` 2; long
+  `hbk_downtown_long` 1, `jenner_bf2_jumpaction_long` 6, `locust_bf2_long` 1, `locust_downtown_long` 4. A1 moves
+  no hash game; the two forms report the same games.
+* **Suites**: the hull-breach test files (`test_hull_breach.py`, `test_breach_replay.py`,
+  `test_java_corpus_breach.py`, `test_bridge_fields.py`, `test_jump_landing_psr.py`) `-n0`: 124 passed. Unit suite
+  `-n 4`: **2,158 passed, 5 failed** — the same five as on `641dae5` (four `test_game_hash.py` reference tests on
+  `locust_bf2` / `jenner_downtown_sprint` in both forms, `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`,
+  which fails on master). Validation suite (JVM) not run: not measured.
+* **No reference re-recorded** (game hash, `parity_accepted.json`).
+
 ### Part B: the piloting roll for running with a damaged hip or gyro (F3) — rule and decision rule
 
 **Java** (`4df46c5cb8`). After the steps of a move and after the unit's position, facing, distance, movement type
