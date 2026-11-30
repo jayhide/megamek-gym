@@ -169,6 +169,43 @@ class TestJumpWaterPsrExecution:
         # roll + 2 for the pilot (no water PSR)
         assert rng.consumed == 9          # + the pilot's roll to avoid damage
 
+    @pytest.mark.parametrize("depth, psr, avoid", [(1, 4, 4), (2, 5, 6), (3, 6, 8)])
+    def test_failed_water_landing_pilot_roll_counts_the_depth(self, depth, psr, avoid):
+        """The pilot's roll to avoid damage after a failed water-landing roll
+        has the height of the fall: Java rolls the check with the unit at
+        elevation 0 (MovePathHandler.java:845-853), the in-place fall has the
+        height elevation + depth (``doEntityFall(entity, roll)``,
+        TWGameManager.java:24934-24958) and ``checkPilotAvoidFallDamage``
+        adds height - 1 to the failed roll (:24755, :24844-24846). Jenner
+        (piloting 5): the water roll is 5 - 1 / + 0 / + 1 in depth 1 / 2 / 3,
+        the avoid roll that + 0 / + 1 / + 2. Until 2026-11-30 the sim passed
+        height 0 (avoid 4 / 5 / 6), the review's finding A1; depth 2 is the
+        Downtown pond at (7, 8)."""
+        game = _make_game_with_water(water_hexes={(8, 5): depth})
+        unit = game.rl_unit
+
+        class _Ones:            # every die a 1: the water roll fails (2)
+            def randint(self, a, b):
+                return a
+
+            def random(self):
+                return 0.0
+
+        game.rng = _Ones()
+        move = {
+            "dest_x": 8, "dest_y": 5, "facing": 0,
+            "mp_used": 3, "hexes_moved": 3,
+            "success_probability": 1.0,
+            "path": ((8, 8), (8, 5)),
+            "is_jump": True,
+        }
+        result = game._execute_move(unit, [move], 0)
+
+        assert result["fell"] is True and result["psr_reason"] == "water_landing"
+        assert result["psr_target"] == psr
+        assert result["pilot_avoid_target"] == avoid
+        assert result["pilot_avoid_roll"] == 2 and result["pilot_hit"]
+
     def test_jump_to_dry_hex_no_water_psr(self):
         """Jump to dry hex with water elsewhere on board -> no water PSR."""
         game = _make_game_with_water(water_hexes={(8, 3): 1})

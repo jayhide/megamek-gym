@@ -366,6 +366,25 @@ class TestMoveReplay:
         errors, _ = _replay_moves(eps)
         assert len({e.split(" (move)")[0] for e in errors}) == 47
 
+    def test_height_in_the_pilots_avoid_roll(self, monkeypatch):
+        """The pilot's roll to avoid damage is compared with Java's whole
+        target, the height of the fall included (+height - 1,
+        TWGameManager.java:24844-24846). No stored fall has a height above 1
+        (the 47 water-landing falls are all in depth 1), so the control adds
+        a level to the 47 falls' height at the pilot's roll only: each must be
+        reported. Until 2026-11-30 the harness compared the target before the
+        height modifier, and this control passed (the review's finding H1)."""
+        eps = [ep for ep in _with_move() if ep["move"]["is_jump"]
+               and any(k == "psrs" and not r["passed"] and r["trigger"].startswith("entering")
+                       for k, r in ep["recs"])]
+        assert len(eps) == 47 and not _replay_moves(eps)[0]
+        orig = PsrMixin._pilot_fall_roll
+        monkeypatch.setattr(PsrMixin, "_pilot_fall_roll",
+                            lambda self, unit, avoid, height: orig(self, unit, avoid, height + 1))
+        errors, _ = _replay_moves(eps)
+        flagged = {e.split(" (move)")[0] for e in errors if "pilot's avoid target" in e}
+        assert len(flagged) == 47
+
     def test_a_jump_dries_every_location(self, monkeypatch):
         """A Jenner jumps out of depth-1 water (both legs WET, armor left)
         onto land and fails its landing roll; the fall hits the right leg.

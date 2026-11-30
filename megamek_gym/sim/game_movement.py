@@ -562,7 +562,11 @@ class MovementPhaseMixin:
         # (``doEntityFall(entity, roll)``, TWGameManager.java:24934-24958) has
         # the height elevation + depth = the depth: round(t / 10) x (depth +
         # 1) / 2 of water damage, as a walk off a level bank. Until
-        # 2026-11-30 the sim fell 0 here (half of that in depth 1).
+        # 2026-11-30 the sim fell 0 here (half of that in depth 1). The same
+        # height goes to the pilot's roll to avoid damage
+        # (``checkPilotAvoidFallDamage(entity, fallHeight, roll)``,
+        # TWGameManager.java:24755, +height - 1 at :24844-24846): +1 in
+        # depth 2, +2 in depth 3.
         avoid = fall_avoid_target(unit, target)
         unit.prone = True
         water_depth = self._fall_water_depth(unit.x, unit.y)
@@ -571,7 +575,7 @@ class MovementPhaseMixin:
         loc = self._apply_fall_damage_parts(unit, fall_damage, water_damage, side,
                                             water_depth)
         fall_damage += water_damage
-        pilot = self._pilot_fall_roll(unit, avoid, 0)
+        pilot = self._pilot_fall_roll(unit, avoid, water_depth)
 
         return {
             **pilot,
