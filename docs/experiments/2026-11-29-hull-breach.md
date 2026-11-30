@@ -63,7 +63,9 @@ Two rules the breach rule rides on were not Java's and are ported with it (both 
 * **In-place falls on a bridge deck** keep height 0 (Java: deck elevation + depth, `:8980-8984`), **bridge collapse**
   and a **skid's drop** keep their previous totals (split into Java's two parts where there are two). Not
   Java-checked, as before.
-* **Units inside buildings, drowning, swarmers**: not sim rules. Java has no drowning rule for a mek.
+* **Units inside buildings, swarmers**: not sim rules. **Drowning**: a mek does not drown in Java beyond the pilot's
+  suffocation with a life-support hit under water, which the sim has (`crew.suffocation_check`); a head breach kills
+  the pilot with the unit.
 * **Observation**: no new feature. A weapon in a breached location reads as destroyed in the unit record and in the
   existing weapon-destroyed feature (`observation.py`: `destroyed or breached`); MP, heat-relevant state and the
   crit counts carry the rest. The unit record gets `exposure` / `breached` keys only when a location is not NORMAL,
@@ -225,11 +227,13 @@ Three new asserts are floors by the tool's reading; all were made exact (`{10: 1
 
 ### Suites on the final code
 
-* Unit suite (`-n 4`): **2,134 passed, 5 failed** — the four `test_game_hash.py` reference tests above (water
+* Unit suite (`-n 4`, on `37862f4`): **2,134 passed, 5 failed** — the four `test_game_hash.py` reference tests above (water
   cells) and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool` (fails on master; being
   fixed elsewhere).
 * Validation suite (`-m validation -n0 --trace-workers 4`, megamek `rl-building-fields` `4df46c5cb8`, ports
-  52000+): VALIDATION-RESULT
+  52000+): **217 passed, 0 failed** (583 s) on `37862f4`. The first full run, on `d7cdfd5`, was 216 passed, 1 failed:
+  `test_val_get_up.py::test_sim_replays_java[water_fall_trace]`, whose replayed dice had no breach roll for the
+  sim's fall in water (table above); with Java's breach rolls in the replay it passes.
 
 ## Gaps found on the way, and the test that should have caught each
 
@@ -263,7 +267,8 @@ Three new asserts are floors by the tool's reading; all were made exact (`{10: 1
 
 ## Records
 
-* megamek-gym `hull-breach`: `d7cdfd5` (rule, pins, entry with the decision rule), then the results commit. Java:
+* megamek-gym `hull-breach`: `d7cdfd5` (rule, pins, entry with the decision rule), `37862f4` (gate results, the live
+  get-up replay, exact floors, BACKLOG rows), then the suite numbers. Java:
   megamek `rl-building-fields` `4df46c5cb8`, read only.
 * Fixtures: `tests/data/breach_episodes.json.gz` (1,375 episodes), `tests/data/java_corpus_breach_states.json.gz`
   + `java_corpus_breach_expected.json` (1,586 states); built by `java_corpus.py breach-episodes` / `slice-breach` /
