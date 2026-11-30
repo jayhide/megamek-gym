@@ -426,3 +426,30 @@ One commit each.
   `UF` path at 1.0; standing, every one below 1.0. Mutation (the helper returns her piloting): 4 tests fail.
   `test_princess_candidates` / `_longrange` / `_unmoved` / `_herding` / `_physical` / `_tie_break`,
   `test_water_jump`, `test_legal_list_fixes`: 250 passed, no pin moves.
+
+### Decision rule for the whole-game reading of the review fixes (pre-registered, before any gate / hash run)
+
+Sim changes since `78fa3ab` that can move a game: F1 (the arm of a destroyed side torso scores in the hazard; only on
+the water boards, only once a side torso is gone) and class B (no water-entry roll for her prone start; only where
+her prone unit has a path into water). Class A and F2 / F3 change no game. Measured on this branch's head, compiled
+pathfinder, against this branch's own records of `78fa3ab` (sim = `03bc64e`): gate records `hazard/gate_out`,
+game-hash records `hazard/hash8/wt_{c,p}{,_long}.json`.
+
+1. **Woodland (both arms) and the both-scripted arm on every board**: every gate record identical game for game.
+   Anything else is a bug in this branch.
+2. **BattleForce 2, Princess arm**: predicted 25-60 changed games of 4,000 (the follow-up's B patch on unit paths
+   alone moved 32, Jenner park 15, Trebuchet 10, Locust 6, Jenner 1; the long-range part and F1 add a few), ≤ 15
+   outcome changes, every group's gaps within 1 point of `gate_out`'s, no new flag in the six mirror groups (|z| ≥
+   2.58 and |gap| ≥ 3). A gap move ≥ 2 points or any new flag contradicts the follow-up's sizing and is investigated
+   before anything is read from it.
+3. **Downtown and the park cell, Princess arm**: every group keeps its `gate_out` verdict class; changed games are
+   counted (not predicted beyond "few": B was not sized on Downtown, and her unit lying in the depth-2 hex (7,8) is
+   the hazard's own case there).
+4. **Every changed game is attributed** to F1 or B by replaying it with the other change reverted (scratch patch);
+   a changed game neither explains is a bug.
+5. **Game hash**, both pathfinder forms: compiled = pure Python on every cell; Woodland / Desert Mountain 2 /
+   Grasslands cells IDENTICAL to the committed references and to `hash8` (a difference there is a headline and a
+   bug: no water); BattleForce 2 / Downtown cells may differ from `hash8` in a few games (named with cause); against
+   the committed references the cells that differ are `hash8`'s 17 + 4 (the hull-breach port's) and no other.
+
+BattleForce 2's readiness reading of the follow-up ("not a retrain blocker") stands iff rule 2 holds.
