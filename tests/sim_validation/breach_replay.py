@@ -564,14 +564,24 @@ def _java_dice(stream: _Stream, dice: _Dice, names: set):
         return o_crew(target, damage, dice, source)
 
     def pilot_avoid(unit, avoid_target, fall_height, rng=None):
+        # Java's recorded target is the whole roll of checkPilotAvoidFallDamage,
+        # the height of the fall included (+height - 1, TWGameManager.java:
+        # 24844-24846), so the sim's is compared after its own composition
+        # (the target pilot_avoid_fall_damage rolled against), not before it:
+        # a wrong fall height shows here as well as a wrong failed roll.
         k, r = stream.peek()
+        java = None
         if k != "crew_rolls" or r["kind"] != "fall_avoid":
             if avoid_target < AUTOMATIC_FAIL:
                 errors.append(f"{where}: the pilot's roll to avoid fall damage where Java's "
                               f"next record is {k} {r}")
-        elif avoid_target < AUTOMATIC_FAIL and r["target"] != avoid_target:
-            errors.append(f"{where}: pilot's avoid target: sim {avoid_target}, Java {r['target']}")
-        return o_avoid(unit, avoid_target, fall_height, dice)
+        elif avoid_target < AUTOMATIC_FAIL:
+            java = r["target"]
+        out = o_avoid(unit, avoid_target, fall_height, dice)
+        if java is not None and out["pilot_avoid_target"] != java:
+            errors.append(f"{where}: pilot's avoid target: sim {out['pilot_avoid_target']} "
+                          f"({avoid_target} + fall height {fall_height}), Java {java}")
+        return out
 
     game_psr.roll_hit_location = roll_hit_location
     firing._check_critical, firing._apply_critical = check_critical, apply_critical
