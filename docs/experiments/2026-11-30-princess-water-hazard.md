@@ -296,3 +296,79 @@ twice exists among the stored paths); the counts themselves are pinned with `==`
 where her unit has a location without front armor (or a destroyed one) and a candidate path steps in water. On
 Woodland, Desert Mountain 2 and Grasslands no context is built and the block is unchanged; the
 `jenner_bf2_reply` hash cell is IDENTICAL base → branch on its 8 games (none reaches such a state).
+
+## Follow-up: the BattleForce 2 rank differences classed (2026-11-30, sim `01153ac` = `03bc64e`)
+
+BACKLOG row "Princess's ranks below the first 20 on water boards": which score terms make the ranks of the 21
+reproduced-but-not-rank-exact BattleForce 2 decisions differ, does any change her pick, how many whole games each
+moves, and what is not Java's in the 26 decisions not compared. No JVM, no rule changed: every cause below was tested
+by a counterfactual patch in scratch (`rankres/`), never committed.
+
+**What the fixture stores per ranked path** (dump of megamek `rl-hazard-dump` `af5702608a`): the rank, Java's expected
+damage (`RankedPath.getExpectedDamage` = her firing + physical estimate), `damageExpectedPath` (the hazard) and, in
+the raw collection only, `herdingMod` (`[rl-paths-herd]`), plus the steps. **Not stored**: the success probability /
+fall term, the enemy's damage estimate (fire, kick, flank kick), aggression and facing, and the enemy's potential
+locations. So per path the stored components split a difference into "her expected damage", "herding", "hazard"
+and a remainder; the remainder was then attributed by (a) which single sim term, substituted, gives Java's rank to
+1e-6 (`rankres/an6.py`), and (b) a counterfactual fix that makes Java's rank bit for bit. Herding and the hazard are
+Java's on every path; her expected damage differs only where her line of sight or her kick differs (below).
+
+**Classes over the 21 decisions** (619 Java ranked-path entries whose rank the sim does not hold; a decision can be in
+several classes):
+
+| Class | Java entries | decisions | rank 1 / Java's pick outside the sim's tied top | root cause (Java vs sim) |
+|---|---|---|---|---|
+| A. **Test harness, not the sim**: the RL unit is rebuilt with its full jump MP (5) where Java's observation says 2-4 (jets lost to criticals; the observation has no jet state and `_units` matches her unit's jets only) | 411 | 7 (all Jenner, RL unit unmoved) | 1 (`corner` Jenner seed 1 round 6) | `tests/test_princess_longrange.py:138-139` (her jets matched, the RL unit's not). Its jump ends feed the flank-kick term (sim 1.75 where Java 0) and the unmoved-enemy area (her own fire 0 where Java credits it). With `TL._match_jets(rl, mp_jump)` every one of these paths is Java's; in a whole game the sim reads its own jet state, so no game is affected |
+| B. **Prone start: water-entry roll in her paths' success probability** (her unit lying in or beside the pond; Java 1.0, the sim 0.833 / 0.916) | 45 (36 unit paths, 9 long-range; +16 with C) | 3 (+1 with C) | 2 (+1 with C) | Java `Entity.checkWaterMove` needs `canFall()`, false while prone (Entity.java:8598-8617, Mek.java:1365-1367), for the whole path list — the rule the RL list got on 2026-11-29 (`movement._NO_WATER_ROLL`, movement.py:225-236, 2324-2328). Her candidate paths still pass `unit.base_piloting_target()` (`princess_paths.py:74`), and her long-range paths too (`princess_longrange._water_psr`, :670-683) |
+| C. **Line of sight in her moved-enemy estimates** (her fire and the enemy's, one unit prone or in water; Java 0, the sim a line) | 55 (+16 with B) | 3 (+1) | 0 (+1 with B) | Java `getCachedLos` (BasicPathRanker.java:350-375; used :389-398, :464-472): the standing table **and** `LosEffects.calculateLOS` with each entity's *current* height and elevation at the given hexes (LosEffects.java:563-631: `attacker.getHeight() + attacker.getElevation() + level`, `target.relHeight() + level`) — so a prone / submerged unit is scored at its current state on every path, also those that stand up. The sim reads the standing table only (`princess.py:339`, `:353`) |
+| R1. Line of sight, enemy prone on land (`bridge` Trebuchet seed 4 round 9) | 43 | 1 | 0 (a differing path is tied at the top; Java's pick is in it) | Java 0, sim a line; the class-C stand-in does **not** reproduce it — not found |
+| R2. **Success probability on the paved road by the bridge** (skid rolls of running and turning; NW corner (0..1, 3..9)): the sim's path to an end state takes another route than Java's (46 of the 59 standing paths) or the end-state cache holds another path's number (`princess_paths.py:337-355`) | 24 | 6 | 1 (`north` Locust seed 4 round 10) | With Java's own steps the sim's `skid_probability` gives Java's number on every path checked: the skid rule is right, the **path kept per node** on paved hexes is not Java's. Not traced further (LongestPathFinder tie order on pavement) |
+| R3. Enemy unmoved: its potential locations (`pond` Locust seed 4 round 16: flank kick sim 1.75 / Java 0) and its area (`corner` Jenner seed 2 round 16: her own fire sim 0 / Java 3.5) | 13 + 6 | 1 + 1 | 0 | Java's set not stored. In the Locust decision the RL unit stands where it stood at the previous decision: consistent with Java's position-keyed cache (`Precognition`, the `KNOWN_CACHED` mechanism of `test_princess_physical.py`), not shown; the Jenner one not traced |
+| R4. Long-range jump into water, UrbanMech (`corner` seed 7 round 14): sim 1.0, Java 0.916 | 6 | 1 | 0 | not traced |
+
+(Pure floating-point summation-order differences: none; a first cut that compared re-summed scores saw 32 and was
+wrong.) **Counterfactual check** (`rankres/final.py`, `cf.py`, `lrtest.py`; same-set / rank-exact counts over the 118
+compared decisions):
+
+| Variant | compared | same ranked set | … every rank exact | Java's pick outside the tied top |
+|---|---|---|---|---|
+| branch as is | 118 | 97 | 76 | 9 (5 among the 21) |
+| harness fixed (A) | 118 | 97 | 82 | 8 |
+| + B (unit paths) | 118 | 100 | 83 | 6 |
+| + C | 131 | 109 | 92 | 11 |
+| + B + C | 131 | 112 | 97 | 8 |
+| + B (long-range too) + C | 131 | 112 | **100** | — (`pondlt` Trebuchet: exact, pick Java's) |
+
+**Her pick.** Among the 21, Java's pick is outside the sim's set tied for best in 5: one is the harness (A), three are
+B / B+C (each fixed by the counterfactual), one is R2 (`north` Locust). In the other 16 no differing path is tied at
+the top but in `bridge` Trebuchet (R1), where Java's pick is still in the tied set. So the paths her reply prediction
+(`reply.predict_replies` → `select_move`) and her tie-break read differ in 6 of the 21: 4 by B / C, 1 by R2, 1 by the
+harness.
+
+**Whole games** (`rankres/size_games.py`: every seed of the 13 BattleForce 2 Princess gate cells, 4,000 games,
+replayed with the patch and compared record for record with the stored gate records of this sim; unpatched, all 4,000
+reproduce exactly):
+
+| Patch | games that differ | outcome changes | largest group shift (points) |
+|---|---|---|---|
+| B (unit paths only) | 32 (Jenner park 15, Trebuchet 10, Locust 6, Jenner 1) | 11 | Jenner park WIN −0.75 |
+| C | 63 (Locust 23, Jenner park 12, Jenner 8, Preta 8, Hunchback 5, Trebuchet 4, UrbanMech 3) | 16 | Jenner WIN +0.33, Locust WIN +0.33 |
+| B + C | 93 (2.3 %) | 25 (0.6 %) | ≤ 0.5 per group (Hunchback, Jenner, Locust, Trebuchet and the park cell each toward Java's side of its gap; Preta +0.17 away) |
+
+Every BattleForce 2 group stays far from a flag (gaps ≤ |5.8| before, moves ≤ 0.75). The harness class moves no game.
+R1-R4 have no counterfactual and are unsized; their decisions are 9 of the 118, with one pick (R2).
+
+**The 26 decisions not compared** ("behaviour is not Java's"): 23 with her unit lying in the pond, 3 with her
+standing on land and the enemy prone. With C, 13 of them become Java's behaviour (all three enemy-prone ones) and
+compare with every rank exact or nearly; the other 13 all have her unit prone in the pond, 10 of them in the `pondleg`
+scenario (a leg destroyed by `inject_state`), and are `MoveToContact` in the sim against Java's `NoPathToDestination`
+(10), or the reverse (2), or `Engaged` (1): her long-range destination search for a legged unit lying in water. Its
+record is not in this dump (`rl-hazard-dump` has no long-range lines), so the cause is not classed. How often games
+reach the state: her unit lies in water in 90 of 40,418 Princess decisions, in 13 of the 4,000 gate games (Locust 8,
+Trebuchet 2, Preta, UrbanMech, park cell 1 each); with a destroyed leg as well, fewer.
+
+**Reading.** The rank residue on BattleForce 2 is three sim causes with a known Java source (B, C) plus a harness
+artefact (A), and a small unexplained remainder (R1-R4). B and C together move 0.6 % of BattleForce 2 outcomes, under
+1 point in every group, mostly toward Java; neither is a reason to hold the retrain. Proposed fixes: BACKLOG rows
+"Princess's prone-start water roll", "Princess's line of sight at the units' current state" and "Hazard / long-range
+fixture harness: the RL unit's jump jets".
