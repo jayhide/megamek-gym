@@ -160,6 +160,58 @@ class TestOrder:
         assert info["psr_reason"] == RUN_DAMAGE_REASON and info["psr_roll"] == 7
         assert u.prone and (u.x, u.y) == (move["dest_x"], move["dest_y"]) and rng.remaining == 0
 
+    def test_up_after_a_failed_get_up_then_a_run(self):
+        """The retry branch of ``_stand_up`` (*from source only*: the stored
+        Java logs hold one turn each, so the replay holds the sim to it with
+        ``_can_stand`` False and never reaches this branch). A prone
+        Hunchback with a gyro hit fails its first get-up (2 MP: 2 against
+        5 + 3), falls in place, gets up at the second attempt (4 MP) and walks
+        on with the run MP left: more than its walk MP, a run (Java's further
+        turn after the fall, ``continueTurnFromFall``, MovePathHandler.java:
+        1084-1096, is typed by the round's MP), so the run's roll ends it
+        (:516-520): ``checkRunningWithDamage`` = the base roll 5 + gyro 3 + 0
+        (Entity.java:8171-8193). It fails (2) and the unit falls where it
+        stopped; the get-up's fall stays in ``standup_falls``."""
+        g = _game()
+        u = g.rl_unit
+        u.gyro_hits = 1
+        u.prone = True
+        # the destination two hexes straight ahead (the fall's facing die 0
+        # keeps the facing); the step there costs 1 MP on clear ground
+        b, f = g.board, u.facing
+        ahead = b.neighbor_table[u.x][u.y][f]
+        dest = b.neighbor_table[ahead[0]][ahead[1]][f]
+        assert b.mp_cost_table[u.x][u.y][f] == 1 and b.water_depth(*ahead) == 0
+        move = {"dest_x": dest[0], "dest_y": dest[1], "facing": f, "mp_used": 4,
+                "hexes_moved": 2, "success_probability": 1.0, "path": (ahead, dest)}
+        # get-up 2 (fails at 8), its fall: facing die, location 7 (CT), pilot 12;
+        # get-up 12; the run's roll 2 (fails at 8), its fall: facing die,
+        # location 7, the pilot's roll 12
+        g.rng = rng = ReplayRng([1, 1, 0, 3, 4, 6, 6, 6, 6, 1, 1, 0, 3, 4, 6, 6])
+        info = g._execute_move(u, [move], 0)
+        assert u.standup_attempts == 2 and rng.remaining == 0
+        assert (u.mp_used, u.moved_hexes, u.movement_type) == (6, 2, "run") and u.walk_mp == 4
+        assert info["fell"] and info["psr_reason"] == RUN_DAMAGE_REASON
+        assert (info["psr_target"], info["psr_roll"]) == (8, 2) and info["pilot_avoid_target"] == 8
+        assert u.prone and info["fall_hex"] == (u.x, u.y) == dest
+        assert [f["psr_reason"] for f in info["standup_falls"]] == ["getting up"]
+
+    def test_up_after_a_failed_get_up_in_place_is_no_run(self):
+        """Control of the case above: up at the second attempt (4 MP) in its
+        own hex, the Hunchback has used its walk MP and no more: a walk, no
+        roll (any further die asked for raises)."""
+        g = _game()
+        u = g.rl_unit
+        u.gyro_hits = 1
+        u.prone = True
+        move = {"dest_x": u.x, "dest_y": u.y, "facing": u.facing, "mp_used": 2,
+                "hexes_moved": 0, "success_probability": 1.0, "path": ()}
+        g.rng = rng = ReplayRng([1, 1, 0, 3, 4, 6, 6, 6, 6])
+        info = g._execute_move(u, [move], 0)
+        assert u.standup_attempts == 2 and rng.remaining == 0
+        assert u.mp_used == u.walk_mp == 4 and u.movement_type == "walk" and not u.prone
+        assert info["psr_reason"] == "getting up"
+
     def test_standing_up_can_be_the_run(self):
         """A mek whose walk MP a bad hip halved to 1 gets up for 2 MP: a run
         (13 of the stored Java moves stand up in place and roll)."""

@@ -169,14 +169,23 @@ class TestFixture:
         assert skipped["unit inside a building"] == 15
         # of the 81 logs with the roll for running with damage (and nothing the
         # episode rule excludes) 77 are episodes: one move is not in the record,
-        # three units are not in the next observation
+        # and in three the game ended (the units only in ``final_units``): the
+        # other unit destroyed (topup/bf2_jenner_jenner_s0_0, obs 30), the
+        # round cap (topup/bf2_treb_urbie_s5_3, obs 39), the unit itself
+        # destroyed by its move (topup/bf2_treb_urbie_s5_4, obs 15: water
+        # entry, a leg breach, the failed run roll, a fall that breaches every
+        # torso). Not replayed to the end: the end state of a game-ending log
+        # is not an observation the replay compares (a bucket of its own,
+        # 2026-11-30; it was counted in "unit not in both observations")
         assert skipped["trigger: running with damaged hip actuato: several paths to the "
                        "unit's next state"] == 1
-        assert skipped["unit not in both observations"] == 62
+        assert skipped[BR.RUN_GAME_END] == 3
+        assert skipped["unit not in both observations"] == 59
         assert set(skipped) == {
             "no piloting roll and no breach record", "weapon fire hit the unit in the same log",
             "trigger: running & turning on pavement",
             "trigger: running with damaged hip actuato: several paths to the unit's next state",
+            BR.RUN_GAME_END,
             "trigger: landing with damaged leg actuato: water-entry fall: the hex left is not "
             "in the record", "unit not in both observations",
             "pilot roll: wake_up", "unit inside a building", "trigger: entering Rubble",
