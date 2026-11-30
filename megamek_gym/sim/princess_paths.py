@@ -390,11 +390,16 @@ def max_weapon_range(unit: Unit) -> int:
     best = 0
     t = unit.template
     for i, w in enumerate(t.weapons):
-        if unit.weapon_destroyed[i] or unit.loc_destroyed[w.location]:
+        # isReady(): not destroyed, not missing, not breached (``useless``,
+        # Mounted.java:594-602)
+        if (unit.weapon_destroyed[i] or unit.loc_destroyed[w.location]
+                or unit.weapon_breached(i)):
             continue
         if w.long_range > best:
             best = w.long_range
-    if best < 1 and t.has_ams and not unit.ams_destroyed and not unit.loc_destroyed[t.ams_location]:
+    if (best < 1 and t.has_ams and not unit.ams_destroyed
+            and not unit.loc_destroyed[t.ams_location]
+            and not unit.loc_breached(t.ams_location)):
         best = 1
     return best
 

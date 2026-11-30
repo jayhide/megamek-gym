@@ -11,7 +11,7 @@
 - Heat (1)
 - Status flags (4): prone, destroyed, deployed, retreated
 - Armor per location (32): 8 locations x 4 values
-- Weapon destroyed flags (7)
+- Weapon destroyed flags (7); a weapon in a hull-breached location (flooded: `docs/sim-status.md` "Hull breach") reads as destroyed, as it cannot fire for the rest of the game
 - Terrain cover at current hex (/2.0, 1)
 - Elevation at current hex (/10.0, or /board-max with `elevation_scale: board_max`; 1)
 - Engine hits (/3.0, 1)

@@ -156,7 +156,12 @@ PINNED: dict[str, tuple[str, int]] = {
     "M-prob": ("known (path identity, sim-status 'Skidding')", 2491),      # 2493 before the bridge rule
     "M-path": ("known (path identity)", 10205),   # 10295 before the collapse filter's mass term
     # --- fire -----------------------------------------------------------------
-    "F-breach": ("unverified attribution (Java's rule: TWGameManager.java:23302-23440; no breach flag in the record)", 160),
+    # Hull breach, verified as the cause on the records that carry Java's breach state
+    # (megamek rl-building-fields: docs/experiments/2026-11-29-bridge-fields-and-breach.md) and
+    # ported 2026-11-29 (tests/test_java_corpus_breach.py: 1,125 -> 6 on that slice). This
+    # slice's records (ce1c938d5f) have no breach state, so the rebuilt units cannot carry it
+    # and the 160 stay: an allowance for the record, not for the sim.
+    "F-breach": ("verified cause (hull breach, ported); this slice's records carry no breach state", 160),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
     "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
     "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),

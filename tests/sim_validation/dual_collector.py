@@ -277,7 +277,13 @@ def _resolve_entity_ids(obs: dict, state_spec: dict) -> dict:
         entry["id"] = entity_id
         entities.append(entry)
 
-    return {"type": "inject_state", "entities": entities}
+    msg = {"type": "inject_state", "entities": entities}
+    # Building state (megamek branch rl-building-fields): a top-level list of
+    # {"x", "y", "cf" / "basement" / "basement_collapsed"}, applied to the
+    # server's board and broadcast
+    if state_spec.get("buildings"):
+        msg["buildings"] = state_spec["buildings"]
+    return msg
 
 
 def _send_inject_state(
@@ -586,6 +592,7 @@ def collect_position_probes(
     positions: list[dict] | None = None,
     rng_seed: int = -1,
     extra_state: dict | None = None,
+    retries: int = 3,
 ) -> PositionProbeResult:
     """Probe legal moves at specific board positions via inject_state.
 
@@ -607,6 +614,16 @@ def collect_position_probes(
         extra_state: inject_state fields sent once before the positions (e.g.
             ``{"crit_state": {...}, "crit_state_on_server": True}``: a probe
             unit damaged in an earlier phase, the server's copy included).
+
+    A position may carry more than a hex (megamek branch ``rl-building-fields``):
+    ``elevation`` (above the hex surface; 0 on a building hex = inside, the
+    default without it is the roof), ``prone`` and ``place_on_server`` (the
+    placement goes to the server's copy; needed with ``prone``, which the
+    bridge otherwise sends with an entity update whose echo can replace the
+    client's copy mid-probe), and ``buildings`` (a list of building-hex specs
+    sent with the placement: ``cf``, ``basement``, ``basement_collapsed``).
+    A probe whose re-sent observation does not show the unit where it was put
+    is sent again, up to *retries* times, then raised.
 
     Returns:
         PositionProbeResult with one probe per position.
@@ -732,23 +749,37 @@ def collect_position_probes(
                     "Skipping probe at occupied hex (%d,%d)", pos["x"], pos["y"],
                 )
                 continue
-            inject_msg = {
-                "type": "inject_state",
-                "entities": [{
-                    "id": probe_entity_id,
-                    "x": pos["x"],
-                    "y": pos["y"],
-                    "facing": pos["facing"],
-                }],
-            }
+            entity_spec = {"id": probe_entity_id, "x": pos["x"], "y": pos["y"],
+                           "facing": pos["facing"]}
+            for key in ("elevation", "prone", "place_on_server"):
+                if key in pos:
+                    entity_spec[key] = pos[key]
+            inject_msg = {"type": "inject_state", "entities": [entity_spec]}
+            if pos.get("buildings"):
+                inject_msg["buildings"] = pos["buildings"]
             payload = json.dumps(inject_msg) + "\n"
-            sock.sendall(payload.encode("utf-8"))
-
-            line = reader.readline()
-            if not line:
-                raise ConnectionError(f"Java bridge closed the connection after "
-                                      f"inject_state for position {pos}")
-            probe_obs = raise_if_crash(json.loads(line))
+            for attempt in range(retries + 1):
+                sock.sendall(payload.encode("utf-8"))
+                line = reader.readline()
+                if not line:
+                    raise ConnectionError(f"Java bridge closed the connection after "
+                                          f"inject_state for position {pos}")
+                probe_obs = raise_if_crash(json.loads(line))
+                if probe_obs.get("inject_rejected"):
+                    raise ValueError(f"inject_state refused by the bridge at {pos}: "
+                                     f"{probe_obs['inject_rejected']}")
+                if not any(k in pos for k in ("elevation", "prone", "place_on_server")):
+                    break       # a plain position probe: as before, no read-back
+                pu = next((u for u in probe_obs.get("units", [])
+                           if u["id"] == probe_entity_id), {})
+                want = {"x": pos["x"], "y": pos["y"], "facing": pos["facing"]}
+                want.update({k: pos[k] for k in ("elevation", "prone") if k in pos})
+                if all(pu.get(k) == v for k, v in want.items()):
+                    break
+                if attempt == retries:
+                    raise RuntimeError(f"probe at {pos}: the observation shows "
+                                       f"{ {k: pu.get(k) for k in want} }")
+                time.sleep(0.2)
 
             result.probes.append(PositionProbe(
                 x=pos["x"],

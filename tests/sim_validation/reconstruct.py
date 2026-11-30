@@ -5,11 +5,15 @@ from __future__ import annotations
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit, LOC_NAMES
 
 
-def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5S") -> Unit:
+def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5S",
+                     exposure: bool = True) -> Unit:
     """Create a sim.Unit matching the Java unit's current state.
 
     Reads position, facing, armor, weapon status, heat, and prone flag
-    from the Java observation dict and sets them on a fresh Unit.
+    from the Java observation dict and sets them on a fresh Unit, and the
+    hull-breach state where the record has it (``apply_exposure``;
+    ``exposure=False`` leaves it out: the unit as the sim rebuilt it before
+    it had the rule, for ``apply_breach``'s reference emulation).
     """
     tmpl = UNIT_TEMPLATES[template_name]
     unit = Unit(template=tmpl, entity_id=java_unit_dict["id"],
@@ -125,7 +129,115 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     if java_walk is not None:
         unit._mp_walk_override = java_walk
 
+    # Hull breach (records of megamek rl-building-fields): Java's exposure
+    # status per location, as the sim keeps it (megamek_gym.sim.breach)
+    if exposure and has_breach_fields(java_unit_dict):
+        apply_exposure(unit, [a.get("exposure", 0) for a in java_unit_dict["armor"]
+                              if a["location"] in LOC_NAMES],
+                       (crit or {}).get("heat_sinks_breached", 0))
+
     return unit
+
+
+def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0) -> None:
+    """Put Java's location statuses (``ILocationExposureStatus`` per location,
+    index = location: the unit observation's ``armor[].exposure`` or the
+    firing report's ``exposure``) on a rebuilt unit in the form the sim's own
+    rule leaves them (``megamek_gym.sim.breach.breach_location``):
+
+    * ``Unit.loc_status``; everything the sim reads through it (weapons, bins,
+      the AMS of a breached location) follows;
+    * jump jets still counted in a breached location are breached jets;
+    * *sinks_breached* (Java's count of sinks breached and not destroyed,
+      ``heat_sinks_breached``) is taken as given: a rebuilt unit does not know
+      which sink of a location an earlier critical hit destroyed. No sink slot
+      of a breached location counts for the water bonus.
+
+    The critical-slot flags of a breached location (hip, leg and arm
+    actuators, engine slots) are not touched: Java's ``crit_state`` counts a
+    breached slot already (``getBadCriticalSlots`` / ``getHitCriticalSlots``)
+    and ``reconstruct_unit`` has read them. A state for comparators, not a
+    replay of the breach."""
+    from megamek_gym.sim.breach import BREACHED, WET
+    first = None
+    for loc in Location:
+        st = exposure[loc] if loc < len(exposure) else 0
+        unit.loc_status[loc] = BREACHED if st < 0 else (WET if st == 2 else 0)
+        if st >= 0 or unit.loc_destroyed[loc]:
+            continue
+        jets = unit.jump_jets_remaining.get(loc, 0)
+        if jets:
+            unit.breached_jets[loc] = jets
+            unit.jump_jets_remaining[loc] = 0
+        if unit.heat_sink_slots_remaining.get(loc, 0):
+            unit.heat_sink_slots_remaining[loc] = 0
+            if first is None:
+                first = loc
+    unit.breached_sinks = {}
+    if sinks_breached:
+        unit.breached_sinks[first if first is not None else Location.CT] = sinks_breached
+
+
+def breached_locations(java_unit_dict: dict) -> list[str]:
+    """Location abbreviations Java's record shows as hull-breached
+    (``armor[].breached``, megamek branch ``rl-building-fields``); [] for a
+    record without the field."""
+    return [a["location"] for a in java_unit_dict.get("armor", []) if a.get("breached")]
+
+
+def has_breach_fields(java_unit_dict: dict) -> bool:
+    """Whether the Java unit dict carries the hull-breach fields at all."""
+    return any("breached" in a for a in java_unit_dict.get("armor", []))
+
+
+def apply_breach(unit: Unit, java_unit_dict: dict, bins: bool = True) -> list[str]:
+    """Put Java's hull-breach state on a reconstructed unit, with the sim's
+    existing state only (the sim has no breach rule): what Java's
+    ``Mounted.isBreached()`` rules out is treated as out.
+
+    * a weapon in a breached location cannot fire (``Mounted.canFire``) and
+      is no viable weapon (``Mek.isCrippled``): ``weapon_destroyed``;
+    * a heat sink in a breached location sinks nothing
+      (``Mek.getHeatCapacity``): ``heat_sinks_destroyed`` grows by
+      ``crit_state.heat_sinks_breached`` (sinks breached and not destroyed);
+    * a jump jet in a breached location gives no MP (``Mek.getJumpMP``):
+      ``jump_jets_remaining`` of the location drops by the record's breached
+      jets (``jj_br`` in a slim corpus unit, else counted from ``crit_slots``);
+    * an ammunition bin in a breached location feeds nothing
+      (``ammo[].breached``): its count is 0, so a weapon elsewhere that it
+      alone feeds is no viable weapon (a Jenner's SRM 4 in the centre torso
+      with its bin in a breached side torso).  Added after the first reading
+      of the 2026-11-29 collection; ``bins=False`` gives the emulation as it
+      was pre-registered.
+
+    Returns the breached locations.  A reconstruction for cross-validation
+    readers; nothing in the sim calls it."""
+    locs = breached_locations(java_unit_dict)
+    if not locs:
+        return locs
+    idx = {LOC_NAMES.index(name) for name in locs if name in LOC_NAMES}
+    for i, w in enumerate(unit.template.weapons):
+        if int(w.location) in idx:
+            unit.weapon_destroyed[i] = True
+    crit = java_unit_dict.get("crit_state") or {}
+    unit.heat_sinks_destroyed += crit.get("heat_sinks_breached", 0)
+    jj = java_unit_dict.get("jj_br")
+    if jj is None:
+        jj = {}
+        for loc, slots in (crit.get("crit_slots") or {}).items():
+            n = sum(1 for s in slots if s.get("name") == "Jump Jet" and s.get("breached")
+                    and s.get("hittable", True))
+            if n:
+                jj[loc] = n
+    for loc, n in jj.items():
+        key = Location(LOC_NAMES.index(loc))
+        if key in unit.jump_jets_remaining:
+            unit.jump_jets_remaining[key] = max(0, unit.jump_jets_remaining[key] - n)
+    if bins:
+        for i, ja in enumerate(java_unit_dict.get("ammo", [])):
+            if ja.get("breached") and i < len(unit.ammo_remaining):
+                unit.ammo_remaining[i] = 0
+    return locs
 
 
 _JAVA_MOVED_TO_PYTHON = {

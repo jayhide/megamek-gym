@@ -115,18 +115,25 @@ def _ams_index(u: Unit) -> int:
 
 def _usable_shots(u: Unit, i: int) -> int:
     """``Mounted.getUsableShotsLeft``: 0 once the bin is destroyed (hit, or its
-    location lost)."""
+    location lost) or breached (Mounted.java:787-792)."""
     ab = u.template.ammo[i]
-    if u.ammo_slot_hit[i] or u.loc_destroyed[ab.location]:
+    if u.ammo_slot_hit[i] or u.loc_destroyed[ab.location] or u.bin_breached(i):
         return 0
     return u.ammo_remaining[i]
 
 
 def _weapon_working(u: Unit, i: int) -> bool:
-    """``countAsOffensiveWeapon``: not ``isInoperable()`` (destroyed or missing:
-    its location lost) and not ``isHit()``."""
+    """``countAsOffensiveWeapon`` (BVCalculator.java:926-943): not
+    ``isInoperable()`` (destroyed, missing: its location lost, or breached:
+    Mounted.java:678-680) and not ``isHit()``. The ammunition cap
+    (``assembleAmmo``, BVCalculator.java:1202) and the AMS's own value
+    (``countsAsDefensiveEquipment``, :505) look at ``isDestroyed()`` only, so
+    a breached weapon still caps its ammunition's value and a breached AMS
+    still counts (``weapon_mount_destroyed`` / ``equipment_mount_destroyed``
+    below)."""
     w = u.template.weapons[i]
-    return not u.weapon_destroyed[i] and not u.loc_destroyed[w.location]
+    return (not u.weapon_destroyed[i] and not u.loc_destroyed[w.location]
+            and not u.weapon_breached(i))
 
 
 def current_bv(u: Unit) -> int:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from megamek_gym.sim.breach import set_all_wet, set_locations_exposure
 from megamek_gym.sim.crew import (
     automatic_base_avoid_target, fall_avoid_target, pilot_avoid_fall_damage,
 )
@@ -136,9 +137,43 @@ class PsrMixin:
             return 0
         return self.board.water_depth(x, y)
 
+    def _surface_elevation(self, x: int, y: int) -> int:
+        """Elevation of a unit standing in the hex, relative to the hex level
+        (Java ``Entity.getElevation()`` as the sim places units: the bridge
+        deck, the roof, the bottom of the water)."""
+        b = self.board
+        if b.on_bridge_deck(x, y):
+            return b.bridge_elev(x, y)
+        if b._bldg_cf[x][y] > 0:
+            return b._bldg_roof[x][y]
+        return -b._depth[x][y]
+
+    def moving_fall(self, prev: tuple[int, int], cur: tuple[int, int]) -> tuple[tuple[int, int], int]:
+        """Where a mek falls, and how far, when it fails a piloting roll on
+        the step from *prev* into *cur*: Java ``doSkillCheckWhileMoving`` ->
+        ``doEntityFallsInto(entity, lastElevation, src, dest, ..)``
+        (TWGameManager.java:8885-8891, 8962-8984). It falls into the lower of
+        the two hexes by level (the hex entered when they are level, "TW pg
+        68"), and the fall height runs from where it stood in the hex left to
+        the *floor* of the hex fallen into: a mek stepping off the bank into
+        depth-1 water at the bank's level falls 1, one wading on in the same
+        water 0. ``doEntityFall`` takes the water back out for the surface
+        damage (``_fall_facing_and_damage``, *to_floor*).
+
+        Returns ((x, y) fallen into, fall height to its floor)."""
+        b = self.board
+        src_elev = self._surface_elevation(*prev)       # lastElevation, of the hex left
+        s, d = prev, cur
+        if b.elevation(*s) < b.elevation(*d):
+            s, d = d, s
+        floor_d = b.elevation(*d) - b._depth[d[0]][d[1]]
+        return d, abs(b.elevation(*s) + src_elev - floor_d)
+
     def _fall_facing_and_damage(self, unit: Unit, fall_height: int,
-                                water_depth: int = 0) -> tuple[int, str]:
-        """Turn a falling unit and return (damage, hit-table side).
+                                water_depth: int = 0,
+                                to_floor: int | None = None) -> tuple[int, int, str]:
+        """Turn a falling unit and return (surface damage, water damage,
+        hit-table side).
 
         Java ``TWGameManager.doEntityFall``: one d6 gives the direction of the
         fall relative to the current facing (new facing = facing + d6 - 1) and
@@ -149,21 +184,74 @@ class PsrMixin:
         In water the damage is halved (TWGameManager.java:24572-24589; Java
         trace 2026-11-25: a Trebuchet and a Jenner failing to stand in depth-1
         water take 2 each). Water at least as deep as the fall: the unit falls
-        underwater and takes round(t / 10) x (levels + 1) // 2. Shallower: half
-        the surface damage plus round(t / 10) x (depth + 1) // 2 for the water
-        (Java applies the two parts in turn; here they are one total).
+        underwater and takes round(t / 10) x (levels + 1) // 2, all of it
+        water damage. Shallower: half the surface damage, then round(t / 10) x
+        (depth + 1) // 2 for the water. Java applies the two parts in turn,
+        each in its own 5-point groups, with every location set WET in between
+        (:24690-24719), which is what decides the hull-breach rolls of the
+        groups (``_apply_fall_damage_parts``); until 2026-11-29 the sim
+        applied one total.
+
+        *to_floor*: Java's ``fallHeight`` where the caller has it (a fall on
+        entering a hex, ``moving_fall``): the height to the floor of the hex,
+        from which ``doEntityFall`` derives the height to the surface
+        (``damageHeight = fallHeight - waterDepth``, :24505-24508). Then, in
+        Java's words (:24570-24589): surface damage round(t / 10) x
+        (damageHeight + 1), halved over water; water damage round(t / 10) x
+        (depth + 1) / 2; and "if the waterDepth is larger than the fall
+        height, we fell underwater": no surface damage, water damage
+        round(t / 10) x (fallHeight + 1) / 2. A mek stepping off the bank into
+        depth-1 water takes round(t / 10); until 2026-11-29 the sim gave it
+        the half of a fall in place.
+        Without it *fall_height* is the drop between hex surfaces, as the
+        other callers give it (a fall in place: 0; a collapsed bridge, a
+        skid's drop: not Java-checked, numbers unchanged).
         """
         unit.fell = True  # Java Entity.setFallen(true), cleared at the next round
         offset = self.rng.randint(0, 5)
         unit.facing = (unit.facing + offset) % 6
         side = ("front", "right", "right", "rear", "left", "left")[offset]
         per_level = int(unit.template.tonnage / 10.0 + 0.5)
+        if to_floor is not None:
+            damage_height = to_floor - water_depth if water_depth > 0 else to_floor
+            damage = per_level * (damage_height + 1)
+            water_damage = 0
+            if water_depth > 0:
+                damage //= 2
+                water_damage = per_level * (water_depth + 1) // 2
+            if water_depth >= to_floor and (water_depth != 0 or to_floor != 0):
+                damage = 0
+                water_damage = per_level * (to_floor + 1) // 2
+            return damage, water_damage, side
         damage = per_level * (fall_height + 1)
+        water_damage = 0
         if water_depth > 0:
             damage //= 2
-            if water_depth < fall_height:
-                damage += per_level * (water_depth + 1) // 2
-        return damage, side
+            if water_depth >= fall_height:
+                damage, water_damage = 0, damage        # fell underwater: all of it water damage
+            else:
+                water_damage = per_level * (water_depth + 1) // 2
+        return damage, water_damage, side
+
+    def _apply_fall_damage_parts(self, unit: Unit, damage: int, water_damage: int,
+                                 side: str, water_depth: int) -> "Location":
+        """The damage of a fall and the exposure of the hex fallen in, in Java's
+        order (``doEntityFall``, TWGameManager.java:24690-24723; the unit is
+        already prone in the hex): the surface damage in 5-point groups, with
+        the location statuses the unit had before the fall; every location WET
+        if it fell into water; the water damage in 5-point groups, each group
+        checked for a hull breach of the location it lands on (dice, armor
+        left) like any damage; then the exposure of the hex (a prone mek in
+        water: every location WET and breached without dice where it has no
+        armor; out of water: every location NORMAL).
+
+        Returns the location of the first group."""
+        first = self._apply_fall_damage(unit, damage, side)
+        if water_depth > 0:
+            set_all_wet(unit)
+        second = self._apply_fall_damage(unit, water_damage, side)
+        set_locations_exposure(unit, water_depth)
+        return first if first is not None else second
 
     def _apply_fall_damage(self, unit: Unit, damage: int, side: str) -> Location:
         """Apply fall damage in 5-point groups, each on its own location roll
@@ -195,13 +283,17 @@ class PsrMixin:
     def _apply_fall(self, unit: Unit, fall_x: int, fall_y: int,
                     elev_from: int, elev_to: int,
                     psr_target: int | None = None,
-                    avoid_target: int | None = None) -> dict:
+                    avoid_target: int | None = None,
+                    to_floor: int | None = None) -> dict:
         """Apply fall consequences: prone, random facing, damage, then the
         pilot's roll to avoid damage (``crew.pilot_avoid_fall_damage``, Java
         ``doEntityFall`` -> ``checkPilotAvoidFallDamage`` after the damage)
         against the failed roll's target *psr_target* (None: a fall without a
         roll of its own; ``crew.fall_avoid_target``), or *avoid_target* when
         the caller has assembled Java's roll (``_resolve_pending_psrs``).
+        *to_floor*: Java's fall height for a fall on entering the hex
+        (``moving_fall``; ``_fall_facing_and_damage``), which is also the
+        height of the pilot's roll.
 
         Returns info dict with fall details.
         """
@@ -210,11 +302,13 @@ class PsrMixin:
         unit.x = fall_x
         unit.y = fall_y
         unit.prone = True
-        damage, side = self._fall_facing_and_damage(
-            unit, max(0, elev_from - elev_to),
-            self._fall_water_depth(fall_x, fall_y))
-        fall_height = max(0, elev_from - elev_to)
-        hit_loc = self._apply_fall_damage(unit, damage, side)
+        water_depth = self._fall_water_depth(fall_x, fall_y)
+        damage, water_damage, side = self._fall_facing_and_damage(
+            unit, max(0, elev_from - elev_to), water_depth, to_floor)
+        fall_height = max(0, elev_from - elev_to) if to_floor is None else to_floor
+        hit_loc = self._apply_fall_damage_parts(unit, damage, water_damage, side,
+                                                water_depth)
+        damage += water_damage
         pilot = self._pilot_fall_roll(unit, avoid, fall_height)
 
         return {

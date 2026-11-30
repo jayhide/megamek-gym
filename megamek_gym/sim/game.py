@@ -7,6 +7,7 @@ import hashlib
 import random
 
 from megamek_gym.sim.board import BOARD, Board
+from megamek_gym.sim.breach import set_locations_exposure
 from megamek_gym.sim.firing import d6
 from megamek_gym.sim.game_combat import CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
@@ -239,6 +240,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             self.deploy_hexes.append((opp_pos[0], opp_pos[1]))
             self.deploy_facings.append(opp_facing)
 
+        # Exposure of each unit's locations where it deploys (Java
+        # DeploymentProcessor.java:356 -> doSetLocationsExposure): the legs of
+        # a mek deployed in depth-1 water are WET from the start
+        for u in (self.rl_unit, *self.opp_units):
+            set_locations_exposure(u, self._fall_water_depth(u.x, u.y))
+
         self.round = 1
         self.terminated = False
         self.truncated = False
@@ -379,6 +386,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             rl_move_info, action = self._move_rl(rl_moves, action)
         self._opp_moved = False
         self._pending_opp_move_infos = []
+
+        # End of the movement phase: its piloting rolls (20+ damage, a leg
+        # flooded by a hull breach)
+        self._resolve_movement_end(rl_move_info, opp_move_infos)
 
         # Check if fall damage killed anyone during movement
         if self._check_game_end():

@@ -290,11 +290,15 @@ class TestEnvBlock:
         112-171); seed 112 after the herding merge, 2026-11-27, seed 56
         before. The board is BattleForce 2, whose paved road now rolls, and
         Princess's moves changed with the unmoved-enemy estimate, so every
-        seeded game here is a new trajectory)."""
+        seeded game here is a new trajectory). With the hull-breach port
+        (2026-11-29: breach rolls, Java's damage for a fall on entering water,
+        the piloting rolls at the end of the movement phase: BattleForce 2
+        games are new trajectories again) the window is 96-105; none of the
+        62 windows 286-905 has such a round."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(286, 296):
+        for s in range(96, 106):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -316,7 +320,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 286)
+        assert n_immobile >= 1          # the exception was exercised (window 96-105)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -634,7 +638,9 @@ class TestOracleHex:
         # 289 on batch-final (2026-11-29: MoveToContact merged with the RL
         # legal-list fixes, new trajectories again; 335 on either of the two
         # without MoveToContact)
-        assert n_first == 289, n_first
+        # 282 with the hull-breach port (2026-11-29: BattleForce 2 games with a
+        # fall in water or a flooded location are new trajectories)
+        assert n_first == 282, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -650,7 +656,8 @@ class TestOracleHex:
         # 305 of 312 here (skid rule alone: 245 of 260)).
         # with the MoveToContact port (2026-11-28, new trajectories): 285 valid, 25 with a fall;
         # batch-final (2026-11-29): 286 valid, 25 with a fall, 257 of the 261 without one hit
-        assert (n_valid, n_fell) == (286, 25) and n_clean + n_fell == n_valid
+        # hull-breach port (2026-11-29, new trajectories on this board): 277 valid, 18 with a fall
+        assert (n_valid, n_fell) == (277, 18) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

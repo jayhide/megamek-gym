@@ -76,15 +76,22 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        # Water PSR: 1+2=3 (fail, TN=4), fall direction 0 (front table), hit loc: 3+4=7
-        game.rng = ReplayRng([1, 2, 0, 3, 4, 6, 6])
+        # Water PSR: 1+2=3 (fail, TN=4), fall direction 0 (front table), hit loc: 3+4=7,
+        # the breach roll of that location 1+1 (holds), the pilot's roll 6+6
+        # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+        game.rng = ReplayRng([1, 2, 0, 3, 4, 1, 1, 6, 6])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
         assert unit.prone is True
-        # Fall damage = round(35 / 10) = 4, halved in water: 2 (Java trace
-        # 2026-11-25: a Jenner falling in depth-1 water takes 2)
-        assert result["fall_damage"] == 2
+        # A failed water-landing roll is a fall from the surface to the floor
+        # (Java rolls it with the unit at elevation 0, MovePathHandler.java:
+        # 845-853): round(35 / 10) x (1 + 1) / 2 = 4, all of it under water.
+        # Until 2026-11-30 this was 2, the damage of a fall in place in
+        # depth-1 water (the Java trace of 2026-11-25 was a failed get-up);
+        # 47 Java jumps that fail this roll replay on 4
+        # (tests/test_breach_replay.py::TestMoveReplay).
+        assert result["fall_damage"] == 4
         assert result["psr_reason"] == "water_landing"
 
     def test_jump_water_psr_pass(self):
@@ -122,8 +129,9 @@ class TestJumpWaterPsrExecution:
         }
 
         # Damage PSR: 4+4=8 (pass, TN=8)
-        # Water PSR: 3+3=6 (fail, TN=7), facing=2, hit loc: 3+4=7
-        game.rng = ReplayRng([4, 4, 3, 3, 2, 3, 4, 6, 6])
+        # Water PSR: 3+3=6 (fail, TN=7), facing=2, hit loc: 3+4=7, breach roll 1+1
+        # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+        game.rng = ReplayRng([4, 4, 3, 3, 2, 3, 4, 1, 1, 6, 6])
         result = game._execute_move(unit, [move], 0)
 
         assert result["fell"] is True
@@ -147,7 +155,9 @@ class TestJumpWaterPsrExecution:
 
         # Damage PSR: 3+4=7 (fail, TN=8), facing=1, hit loc: 4+3=7
         # After fall: unit is prone, water PSR should be skipped.
-        rng = ReplayRng([3, 4, 1, 4, 3, 6, 6])
+        # Breach roll 1+1 after the hit location
+        # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+        rng = ReplayRng([3, 4, 1, 4, 3, 1, 1, 6, 6])
         game.rng = rng
         result = game._execute_move(unit, [move], 0)
 
@@ -155,8 +165,46 @@ class TestJumpWaterPsrExecution:
         assert unit.prone is True
         # Should NOT have "water_landing" reason — fell from damage PSR
         assert result.get("psr_reason") is None or result["psr_reason"] != "water_landing"
-        # 2 for damage PSR + 1 facing + 2 for hit location + 2 for the pilot (no water PSR)
-        assert rng.consumed == 7          # + the pilot's roll to avoid damage
+        # 2 for damage PSR + 1 facing + 2 for hit location + 2 for the breach
+        # roll + 2 for the pilot (no water PSR)
+        assert rng.consumed == 9          # + the pilot's roll to avoid damage
+
+    @pytest.mark.parametrize("depth, psr, avoid", [(1, 4, 4), (2, 5, 6), (3, 6, 8)])
+    def test_failed_water_landing_pilot_roll_counts_the_depth(self, depth, psr, avoid):
+        """The pilot's roll to avoid damage after a failed water-landing roll
+        has the height of the fall: Java rolls the check with the unit at
+        elevation 0 (MovePathHandler.java:845-853), the in-place fall has the
+        height elevation + depth (``doEntityFall(entity, roll)``,
+        TWGameManager.java:24934-24958) and ``checkPilotAvoidFallDamage``
+        adds height - 1 to the failed roll (:24755, :24844-24846). Jenner
+        (piloting 5): the water roll is 5 - 1 / + 0 / + 1 in depth 1 / 2 / 3,
+        the avoid roll that + 0 / + 1 / + 2. Until 2026-11-30 the sim passed
+        height 0 (avoid 4 / 5 / 6), the review's finding A1; depth 2 is the
+        Downtown pond at (7, 8)."""
+        game = _make_game_with_water(water_hexes={(8, 5): depth})
+        unit = game.rl_unit
+
+        class _Ones:            # every die a 1: the water roll fails (2)
+            def randint(self, a, b):
+                return a
+
+            def random(self):
+                return 0.0
+
+        game.rng = _Ones()
+        move = {
+            "dest_x": 8, "dest_y": 5, "facing": 0,
+            "mp_used": 3, "hexes_moved": 3,
+            "success_probability": 1.0,
+            "path": ((8, 8), (8, 5)),
+            "is_jump": True,
+        }
+        result = game._execute_move(unit, [move], 0)
+
+        assert result["fell"] is True and result["psr_reason"] == "water_landing"
+        assert result["psr_target"] == psr
+        assert result["pilot_avoid_target"] == avoid
+        assert result["pilot_avoid_roll"] == 2 and result["pilot_hit"]
 
     def test_jump_to_dry_hex_no_water_psr(self):
         """Jump to dry hex with water elsewhere on board -> no water PSR."""
