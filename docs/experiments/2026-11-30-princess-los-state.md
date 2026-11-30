@@ -1,7 +1,8 @@
 # Princess's line of sight at the units' current state
 
-Date: 2026-11-30 · Status: **in progress** (rule from Java's source, the port, its pin and the decision rule for the
-whole-game reading written before any gate or game-hash run)
+Date: 2026-11-30 · Status: **concluded: ported, pinned exactly; gate rules 1 and 3 hold, rule 2's Downtown game-count
+prediction did not (414 games, predicted ≤ 300; group moves ≤ 1.5 points as predicted), no verdict changes**
+(rule, pin and the decision rule written before any gate or game-hash run; results below)
 Git: megamek-gym branch `princess-los-state` from `princess-water-hazard` `eb14930`; Java read from megamek
 `rl-hazard-dump` `af5702608a` (`main` `ce1c938d5f` + bridge fields + logging; the files read are main's).
 
@@ -148,3 +149,93 @@ the compiled and pure-Python forms identical to each other; reported per cell, n
 Speed: her scoring time per step before / after on six cells (`score_move_parts` timed inside seeded games);
 predicted under 1 % of step time (one `effects` lookup per (end hex, decision) where a unit is off its surface,
 cached by heights; the floor table only on pairs with a water hex).
+
+## Results (measured on `af10318`, compiled pathfinder unless said; base = `princess-water-hazard` `eb14930`)
+
+Everything here was measured on this branch and on the base in the same session, not carried over.
+
+**Java's table is the floor table** (measured after the entry above was written; the fixture had shown it on
+Downtown's depth-2 hex): every per-move `has_los` of the raw Java state corpus (`runs/java_corpus/ce1c938d5f`,
+`LosLookupTable(destination, enemy)`, `ObservationBuilder.java:957-960`) on a pair with a water hex — 9,769 distinct
+pairs on BattleForce 2 and Downtown — is `java_table_los`'s value; the sim's surface table has a line where Java has
+none on 105 (BattleForce 2 15, Downtown 90) and never the reverse. So the agent's observation `has_los` is not
+Java's on those pairs either (RL side, not fixed: BACKLOG row below).
+
+**Gate** (`outcome_parity.py gate --workers 4 --out`, 25,000 games each; records kept in scratch `princess-los/gate_port`
+and `gate_base`; the water-hazard records `hazard/gate_out` of `03bc64e` are identical to `gate_base` game for game,
+so F1 of the hazard review changes no gate game):
+
+| Arm / board | games | differ from base | outcome differs |
+|---|---|---|---|
+| both scripted, every board | 10,400 | **0** | 0 |
+| Princess, BattleForce 2 (six mirrors + park cell) | 4,000 | 63 | 14 |
+| Princess, Downtown | 5,400 | 414 (Locust 271 of 2,400) | 178 |
+| Princess, Woodland (six mirrors + park cell) | 5,200 | 30 | 10 |
+
+Rule 1 holds. Rule 2: BattleForce 2 (63, predicted ≤ 150: the stand-in's 63 exactly) and Woodland (30, ≤ 100) as
+predicted; **Downtown 414 against ≤ 300 predicted** — the prediction had no Downtown sizing behind it; every game
+that differs is the current-state half (an attribution run with Java's floor table replaced by the sim's surface
+table, `--only` the BattleForce 2 / Downtown Princess cells, reproduces all 477 differing games of those boards
+exactly: the floor table changes no gate game). Largest group move in any quantity 1.5 points (Trebuchet Downtown
+LOSS 63.2 → 61.7, Java 65.0: away), all others ≤ 0.7: within the predicted 1.5. Directions are mixed and within each
+group's sampling noise (Locust Downtown WIN 14.9 → 15.5 and LOSS 74.2 → 73.5, toward Java; Preta Downtown LOSS 70.7 →
+71.0, away; Trebuchet Downtown WIN 26.2 → 27.0, away). Rule 3: **every verdict class is the base's** — the gate lists
+the same 2 KNOWN and 9 BRANCH groups on the base and on the port (the BRANCHes are against the accepted table and
+older than this branch: both-scripted Downtown / UrbanMech after the skid port, Princess Downtown Hunchback /
+Locust / Preta / Trebuchet, the BattleForce 2 park cell; their numbers move by ≤ 1.5 points between base and port, the Trebuchet Downtown LOSS above).
+
+**Game hash** (both pathfinder forms identical to each other in every cell: the same games differ from the
+reference in both). Against the base's own digests (recorded in scratch, `hrec_base*.json`; the base itself differs
+from the checked-in references of `7830c0d` in 35 + 12 games, the branches merged since): 11 of 296 default games in
+10 cells (locust_downtown, jenner_desert, preta_grass, treb_bf2, treb_downtown 2, hbk_downtown, urbie_desert,
+urbie_grass, jenner_bf2_jumpaction, jenner_bf2_reply) and 4 of 64 long games (jenner_bf2_jumpaction_long,
+locust_downtown_long 3): open boards move, as expected (a random-policy RL unit falls often). References not
+re-recorded.
+
+**Speed** (same states, both rules: in the port's seeded games every `_order_keys` call timed with the port's
+module and the base's side by side, 6 games per cell, on a machine shared with other jobs). Ordinary cells: her
+ranking +0.06 to +0.32 ms per step (locust_bf2_long 2.17 → 2.43, hbk_downtown_long 0.62 → 0.68, treb_woodland_long
+1.47 → 1.80), about 1-2 % of the step. **The `princess_reply_channels` oracle cells pay more**: jenner_bf2_reply
+53.6 → 67.1 ms per step (+25 % of her ranking, ≈ +10-12 % of the step), preta_woodland_reply 65.3 → 84.1 (+29 %):
+the oracle ranks her reply once per RL candidate hex, each with the RL unit's state at that hex, so a prone RL unit
+or a candidate in water takes the slow path (`LosTable.effects` at non-standing heights) in every one of ~20
+decisions a step. Where the time goes (cProfile, jenner_bf2_reply, 3 games): `los_effects` 10,822 cache misses,
+1.05 s of 7.0 s in `_order_keys`; `los_height` 0.28 s. The `effects` cache is per board and process and fills over a
+run, so this is a cold-cache figure. The oracle is off by default (an opponent-specific diagnostic).
+
+**Effect on `princess_reply_channels`.** `reply.predict_replies` ranks her replies through `_order_keys` with the RL
+unit placed at each candidate hex with the prone state it would have there, so the block (and
+`princess_reply_ghost`, `predicted_reply_oracle_hex`, `predicted_reply_correct_prob`) changes wherever her unit or
+the RL unit at the candidate is prone or in water, and for candidates whose pair with her end hexes crosses Java's
+floor table (water). Checkpoints trained with these blocks before this branch see shifted inputs (one of 8
+jenner_bf2_reply hash games differs from the base).
+
+## Reading
+
+The port is Java's rule and makes the stored decisions Java's where they were not (34,107 of 34,111 stored paths'
+expected damage; 13 + 19 more fixture decisions with Java's behaviour; every-rank-exact decisions 80 → 91 on
+BattleForce 2, 71 → 128 on Downtown). Whole games move little: 507 of 25,000 differ, no group by more than 1.5 points,
+no verdict changes. It changes open-board games, so it merges with the next sim batch, not before the running box
+retrain.
+
+## Follow-ups (BACKLOG rows)
+
+1. **Princess's cached enemy weapon range** (class R1, `bridge` Trebuchet seed 4 round 9): `FireControlState.weaponRanges`
+   cleared only in `initFiring`, `getMaxWeaponRange` 0 for a biped with no ready weapon; decide with one collection of
+   the `bridge` scenario with `MEGAMEK_RL_DEBUG=paths,physk` (`erange` against `erange0`). Workstation + JVM, ~2 h.
+2. **Observation `has_los`: Java's floor table** (RL side): 105 of 9,769 water pairs in the corpus differ; changes
+   the observation (batch with the next retrain). Half a day with the corpus as the pin.
+3. **Princess's stale path entity**: her unit's state read from `path.getEntity()` (~2 % of decisions); the sim reads
+   her state now. Low priority; needs the dump's `same=` / `prone=` / `elev=` (already logged) on decisions where
+   they differ from the game's object.
+
+**Suites.** Unit suite `-n 4` on `af10318`: **2,195 passed, 5 failed** — the base's five (the four
+`test_game_hash.py` reference tests `locust_bf2` / `jenner_downtown_sprint` in both forms, which the base already
+fails against the `7830c0d` references, and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`,
+failing on master). `tools/validation/test_delta.py eb14930 HEAD`: one new file (`test_princess_los_state.py`, 6
+tests, controls and the floor table pinned exactly, no floors), pins moved toward Java (`SIM_DECISIONS`, `CHOICE`,
+`DECISIONS`, `RANKS`, `RL_ELEVATION_BEHAVIOR`, each with its cause in a comment), and one helper changed:
+`test_princess_hazard._compare_decisions` counts a decision whose hazard *values* agree but whose end state Java's
+long-range list holds more often than the sim's as "end state listed more often in Java's list" (pinned: 1) instead of
+a hazard difference — newly compared with this port, a list-composition difference, not the hazard term (the value
+check is unchanged; the sim-side controls still report).
