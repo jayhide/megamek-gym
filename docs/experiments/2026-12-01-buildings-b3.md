@@ -1,9 +1,9 @@
 # Units and buildings, step B3: moves out of a building
 
-Date: 2026-12-01 · Status: **concluded: ported; exact on every compared Java list and replay of a unit inside**
+Date: 2026-12-01 · Status: **concluded: ported; exact on every compared Java list and replay of a unit inside**; review fixes in the addendum (F1 clip, Princess's lists from inside 427 / 429 exact)
 (game-hash and gate readings below; nothing re-recorded)
 Git: megamek-gym branch `buildings-b3` from `buildings-b2` (`e33a724`): review follow-ups `63f322a`..`07017a6`, port
-`fe8a436`, corpus re-pin `6cf0c0c`, the gate's crash fix `b706cef`, docs. Java read at megamek main `2514e5fd00` (read only). One Java investigation
+`fe8a436`, corpus re-pin `6cf0c0c`, the gate's crash fix `b706cef` (a tolerance, replaced on review by `9853b6b`: addendum), docs. Java read at megamek main `2514e5fd00` (read only). One Java investigation
 with a logging build: megamek branch `rl-b3-jump-dump` (`44056e11dc`, a worktree; debug prints only, never on main).
 
 Step **B3** of the [buildings and paved-boards scope](2026-11-29-buildings-and-paved-boards-scope.md) (row 9), after
@@ -58,8 +58,10 @@ The B2 flag `unported` on Princess's move out of a building is gone: **`exit_*_u
 counter stays in `outcome_parity` / the gate for a later step).
 
 **Found on the way (Java read and checked with a logging build):** why Java's prone Jenner jumps from inside only
-straight ahead. A turn in the start hex is a jump step in a building hex, and `MovePath.performIllegalCheck`
-(MovePath.java:497-511) makes any jump step into a building taller than jump MP + the entity's elevation illegal --
+straight ahead -- where the start hex's `BLDG_ELEV` exceeds jump MP + the entity's own elevation + the level
+difference (review correction: not from every tall building). A turn in the start hex is a jump step in a building hex, and `MovePath.performIllegalCheck`
+(MovePath.java:497-511) makes a jump step into a hex whose `BLDG_ELEV` > jump MP + the entity's elevation + its hex
+level - the step hex's level illegal --
 after the legality filter, so the illegal path stays in the search and then fails the filter as a ground step. The
 logging build (`rl.debug.b3`: `MoveStep.compile`'s movement type before `performIllegalCheck`, the relax decisions
 of `AbstractPathFinder.run`) showed the turn compiling to MOVE_JUMP and its continuations cascading, and the turned
@@ -173,3 +175,96 @@ and Princess at buildings (B6 / B7), and, from this step, the floor rule for a u
 3. **Jumps as Java's one-path-per-node search with illegal paths competing** for every start (`M-jump-path`,
    `M-roof-jump`).
 4. **Building state in the checked-in corpus slice** (the 662 `M-inside` left).
+
+## Addendum: review fixes (2026-12-01)
+
+Review verdict: mergeable once F1 is fixed. Commits `9853b6b` (F1), `d8b224d` (gate label, F4), docs. Java read at
+megamek main `2514e5fd00` (read only, not recompiled); Java runs on ports 50000-50799 (scratch collectors, no megamek
+change).
+
+**F1 -- `b706cef` was a tolerance; replaced.** Java compiles a step `isMovementPossible` refuses to MOVE_ILLEGAL
+(MoveStep.java:2640-2645; every later step cascades, :2648-2653), and Princess clips each long-range path at its first
+illegal step (`prunedPath.clipToPossible()`, Princess.java:2992; MovePath.java:1130-1149): the refused step is never
+executed. `b706cef` executed it and only costed it. Now:
+
+- `princess_longrange.judged_from_inside`: a ground long-range path of a mek inside a building gets each step judged at
+  the elevation Java compiles it to (`inside.possible_steps`: `path_elevations` + `inside.step`'s terrain side, turns by
+  `inside.turn_possible_at`); a refused step and every step after it are illegal, so `clip_to_possible` cuts the path
+  before it. The pruned path is what she ranks and moves (the ranker scores the clipped copy, as Java).
+- Her decorations from inside come from the default search (not planned with the steps' elevations; B7). Java's
+  `LongestPathFinder` never expands a refused step (`MovePathLegalityFilter`, MovePathLegalityFilter.java:55-95), so a
+  decoration through one is left out (`decorate`).
+- `_inside_move_steps` judges every step again (`inside.step`) and raises on a refused one: nothing executes a step
+  Java refuses. Both rules are needed: with either one switched off the gate's crashed game (`princess__locust`
+  `rl8-1_opp8-16`, seed 128) raises on the step from `(13, 10)` at elevation 12 into `(12, 10)`; with both on it
+  plays out.
+- Tests: `test_a_path_the_search_would_refuse_is_executed` (which pinned the wrong behaviour) is replaced by
+  `test_a_long_range_path_is_clipped_before_a_refused_step` (clip at 1 of 2 steps, the pruned path ends on the first
+  roof; control: unjudged, the clip keeps both steps and the execution refuses the second),
+  `test_the_clip_is_the_floor_rule` (seeded error: the floor rule off changes the verdict; a unit on a roof keeps its
+  path) and `test_decorations_through_a_refused_step_are_left_out` (control: unjudged, some are listed).
+
+**Princess's lists from inside against Java (F2).** New collection: megamek main's `rl.debug.paths` dump
+(`princess_path_states.py` machinery, scratch wrapper storing Java's building state of the round's observation),
+Locust mirror on City (Downtown), the four gate start pairs, 100 games each (2 JVM timeouts retried). Of 1,328
+decisions with her unit on a building hex, 429 have her inside in the observation of her own decision state (411
+prone, 18 standing) and are compared as `tests/test_princess_candidates.py` does (her unit with Java's elevation,
+the board with Java's CF / basements / rubble; paths onto the RL unit's hex compared apart, as the test takes them out
+of Java's sets):
+
+- **Enumerated set exact in 427 of 429**; the paths onto the RL unit's hex equal in 33 of the 35 decisions that have
+  any. **Ranked set exact in 413**: 12 of the 16 others rank the long-range list (`MoveToContact`, B7: not compared).
+- Not explained, 4 decisions (BACKLOG row 'Princess's lists from inside'): one where the sim's paths step onto the
+  roof above the RL unit inside its building hex (7 paths over it, Java none: `isEnemyIn` / the RL unit's height
+  there); two where `validatePaths` keeps 6 fewer of her paths than Java (enumeration exact); one
+  `NoPathToDestination` decision where Java's list is her prone stay alone and the sim's 344 paths.
+- Not checked in as a fixture (scratch `b3fix/f2/`, `f2_compare2.py`); the BACKLOG row proposes one.
+
+**F6 -- the Locust Downtown gate groups.** New Java collection with a per-observation capture (both units' hex,
+elevation, `in_building`, prone; the roll log's piloting rolls) of the four gate start pairs, 150 games per pair and
+arm, against the sim's games of the same cells (300 per pair) with the same capture. Per game:
+
+| | Princess arm Java | sim | dual arm Java | sim |
+|---|---|---|---|---|
+| games capped at 40 rounds | 10.5 % | 16.1 % | 16.0 % | 25.3 % |
+| games with a unit inside at some decision | 32.5 % | 40.1 % | 37.5 % | 41.7 % |
+| capped, given a unit was inside | 26.7 % | 31.4 % | 35.1 % | 48.9 % |
+| capped, no unit ever inside | 2.7 % | 5.8 % | 4.5 % | 10.1 % |
+| failed skid checks per game (RL / Princess-or-2nd) | 1.14 / 0.40 | 1.16 / 0.40 | 0.94 / 1.04 | 1.08 / 0.95 |
+| share of failed skids that end inside a building | 24.2 % | 30.1 % (z +3.3) | 24.6 % | 25.4 % (z +0.5) |
+| decision rounds, games not capped | 11.5 | 14.6 | 9.7 | 10.1 |
+| inside rounds per capped game | 29.2 | 20.6 | 29.4 | 28.0 |
+
+Reading: Java's capped games are lock-ins too (29 of ~40 rounds inside), so the lock-in is Java's; the sim has more of
+it. In the Princess arm the sim's failed skids end inside a building more often (30.1 vs 24.2 %, z +3.3) with the same
+number of skids per game, and its decided games last 3 rounds longer (14.6 vs 11.5); in the dual arm the skid share is
+Java's (25.4 vs 24.6 %) and the excess is in how often a game with a unit inside ends capped (48.9 vs 35.1 %) and in
+caps without any unit inside (10.1 vs 4.5 %). So the reviewer's chain (skid into a building -> collapse-filter
+lock-in -> stand to the cap) is a real path in both backends, but the excess is not one cause: more skids into
+buildings (Princess arm only), longer stays inside (dual), and caps on the street (both). Princess's building attacks
+were ruled out as a cause by the reviewer's counterfactual (the group unchanged to the decimal). No rule changed
+here; BACKLOG row 'Locust Downtown excess caps' with the checks that come next. Scratch: `b3fix/inside_{java,sim,report,more}.py`.
+
+**F3 / F4 / speed.** BACKLOG: the corpus row now says the B3 re-pin added sim-only residual classes and only 3 of the 7
+states are verified; new rows 'Java collection for the rules of moves from inside that only rule tests pin' (wall roll
+at distance > 1 and its damage, the distance modifier, the backward elevation-change fall, the roof collapse check,
+the basement roll on entering, `end_stacking_ok`; a scripted Java collection with walks through ground floors of
+known basements and probes with the enemy adjacent to / inside the building) and 'Speed: mirror `inside.py` in
+`_pathfind.c` before Downtown training' (Locust Downtown 6.0 -> 10.6 ms per step in the hash games, not a clean A/B).
+
+**Corrections to the entry above.** `b706cef` was a tolerance (now replaced). Princess's building attacks are ruled
+out as a Locust cause (the reviewer's counterfactual left the group unchanged to the decimal). The corpus re-pin
+added sim-only residual classes, it did not only lower counts. The straight-ahead jumps from a tall building hold
+only where the start hex's `BLDG_ELEV` > jump MP + own elevation + the level difference (corrected in place). The
+gate's "port stops short" skid line counted skids into buildings, which are ported since B2: they now print on their
+own line ("skids that end against a building (ported, B2)"); the stops-short line counts only the unported parts of
+skids into units (none in this gate).
+
+**Readings on `d8b224d`.** Game hash, both references, compiled and pure Python (`MEGAMEK_CHECK_ELEVATION=stale`):
+default 14 of 296 differ, long 6 of 64, **the same games with the same digests as on `b46ba47`** in both forms;
+BattleForce 2 and every open-board cell IDENTICAL. Parity gate (compiled, 61 cells, 25,000 games, 429 s, no crash):
+exit 1, 6 BRANCH; against the `b46ba47` gate (entry above, tree `6cf0c0c` + the Locust re-run) **one group moved**:
+`princess__locust_v_locust__citydowntown` WIN -3.0 -> -3.0, LOSS -0.4 -> -0.2, DRAW +3.4 -> +3.2, CAP +4.5 -> +4.3
+(the long-range paths from inside now clipped where Java clips; the two formerly crashed games play out); every other
+group identical to the decimal. Unit suite at `-n 5` (compiled): **2,355 passed, 3 failed** -- the known
+`test_passive_starts` and the two `jenner_downtown_sprint` game-hash cases. Nothing re-recorded.
