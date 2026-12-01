@@ -349,7 +349,10 @@ def _compare_decisions(path_hazard=None):
       Java's and whose rank is not is the term's fault.
 
     Returns (counts per board, decisions with a hazard that differs, end
-    states whose rank is the term's fault)."""
+    states whose rank is the term's fault). A decision whose hazard values
+    agree but where Java's list holds an end state more often than the sim's
+    (list composition, not the term) is counted under "end state listed more
+    often in Java's list" and is not a hazard difference."""
     path_hazard = path_hazard or ph.path_hazard
     counts = {"BattleForce": Counter(), "Downtown": Counter()}
     hazard_diff, faults = [], []
@@ -385,8 +388,10 @@ def _compare_decisions(path_hazard=None):
             if building:
                 in_building.add(packed)
         common = (set(sim_h) & set(java_h)) - in_building
-        if any(java_h[k] - sim_h[k] or set(sim_h[k]) != set(java_h[k]) for k in common):
+        if any(set(sim_h[k]) != set(java_h[k]) for k in common):
             hazard_diff.append(_ident(d))
+        elif any(java_h[k] - sim_h[k] for k in common):
+            n["end state listed more often in Java's list"] += 1
         clean = True
         for k in common:
             wet = "with a hazard" if any(java_h[k]) else "without a hazard"
@@ -459,36 +464,48 @@ COVERAGE = {
 # the water, often lying in it (BACKLOG "Princess's ranks below the first 20
 # on water boards"; on Downtown also the building term and her estimates in
 # the depth-2 hex). "behaviour is not Java's": all 26 on BattleForce 2 with
-# her unit prone in the pond (the sim's Engaged against Java's MoveToContact
-# and the like: her fire estimate for a unit lying in water, BACKLOG
-# "Observation / reward line of sight on true heights"). Since 2026-11-30 the
-# RL unit's jump jets are Java's too (``test_princess_longrange._units``):
+# her unit prone in the pond before her line of sight was Java's). Since
+# 2026-11-30 the RL unit's jump jets are Java's too (``test_princess_longrange._units``):
 # before, a Jenner that had lost jets was rebuilt with 5 jump MP, and its
 # potential locations (flank kick, unmoved-enemy area) were the sim's for
-# 5 MP -- BattleForce 2 80 -> 86 decisions with every rank exact (82 of the
-# 97 whose ranked set is Java's), Downtown 71 (one more end state with a
-# hazard and 151 without one exact). And since 2026-11-30 her paths from a
-# prone start have no water-entry roll in their success probability
-# (``princess_paths.water_roll_piloting``; ``TestProneStartWaterRoll``):
-# BattleForce 2 86 -> 88, 14 more end states compared (three decisions
-# whose ranked set becomes Java's), 81 more exact; Downtown unchanged
+# 5 MP -- BattleForce 2 80 -> 86 decisions with every rank exact. Since
+# 2026-11-30 her paths from a prone start have no water-entry roll in their
+# success probability (``princess_paths.water_roll_piloting``;
+# ``TestProneStartWaterRoll``): BattleForce 2 86 -> 88.
+# Since 2026-11-30 her moved-enemy line of sight is Java's
+# ``getCachedLos`` (``princess.los_as_they_stand``: Java's table of standing
+# meks on hex floors, and the units as they stand;
+# docs/experiments/2026-11-30-princess-los-state.md): before it 26 BattleForce 2
+# and 20 Downtown decisions were "behaviour is not Java's". With all three
+# (merged on batch-1201, 2026-12-01) BattleForce 2 has 105 decisions with
+# every rank exact (88 with the jets and the roll alone, 91 with the line of
+# sight alone), Downtown 129 (71 / 128). The 14 still not Java's all have her unit lying in depth-1
+# water: BattleForce 2 13 (pondleg 10 and bridgeleg 1 with a destroyed leg:
+# MoveToContact against NoPathToDestination, her long-range search, not in
+# this dump; pond Hunchback seed 6 round 3: Engaged in Java), Downtown 1
+# (deepleg Trebuchet seed 2 round 4, a destroyed leg). "end state listed more often in Java's list": the
+# hazard values agree, Java's long-range list holds an end state more times
+# than the sim's (BattleForce 2 north Locust seed 4 round 14: (1,12) with its
+# clipped path twice, the sim's list once; the decorations of BattleForce 2
+# are counted by cause in test_princess_longrange)
 SIM_DECISIONS = {
-    "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 27,
-                    "decisions with every rank exact": 88,
-                    "end states with a hazard": 2246,
-                    "end states with a hazard: rank exact": 2239,
-                    "end states without a hazard": 20337,
-                    "end states without a hazard: rank exact": 19993,
-                    "not compared: behaviour is not Java's": 26,
+    "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
+                    "decisions with every rank exact": 105,
+                    "end states with a hazard": 2404,
+                    "end states with a hazard: rank exact": 2402,
+                    "end states without a hazard": 20580,
+                    "end states without a hazard: rank exact": 20376,
+                    "end state listed more often in Java's list": 1,
+                    "not compared: behaviour is not Java's": 13,
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
-    "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 24,
-                 "decisions with every rank exact": 71,
-                 "end states with a hazard": 2924,
-                 "end states with a hazard: rank exact": 1458,
-                 "end states without a hazard": 22098,
-                 "end states without a hazard: rank exact": 20109,
-                 "not compared: behaviour is not Java's": 20,
+    "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 43,
+                 "decisions with every rank exact": 129,
+                 "end states with a hazard": 3108,
+                 "end states with a hazard: rank exact": 3008,
+                 "end states without a hazard": 22116,
+                 "end states without a hazard: rank exact": 21035,
+                 "not compared: behaviour is not Java's": 1,
                  "not compared: her unit has moved": 1},
 }
 
@@ -928,19 +945,24 @@ def _decision_reading(d: dict):
     return same, exact, d["java"]["best"] in tied
 
 
-# The BattleForce 2 decisions of the fixture the rule changes (all with her
-# unit lying in the pond): (ranked set Java's, every rank exact, Java's pick
-# in the sim's tied top) with the rule / with the roll counted as before.
-# The ones still not exact have another term off (her line of sight at the
-# units' current state, BACKLOG "Princess's line of sight at the units'
-# current state").
+# The decisions of the fixture the rule changes (her unit lying in water):
+# (ranked set Java's, every rank exact, Java's pick in the sim's tied top)
+# with the rule / with the roll counted as before. Six on the rule's branch;
+# ten since her line of sight at the units' current state is Java's too
+# (batch-1201, 2026-12-01): the four more were exact neither way before.
+# The one still not exact (pondarm Jenner seed 2 round 8) has another term
+# off (test_princess_los_state.EXPECTED_DAMAGE's 4 paths off).
 PRONE_WATER_DECISIONS = {
+    ("corner", "Preta", 1, 8, 0): ((True, True, True), (True, False, True)),
+    ("deeplt", "Locust", 1, 3, 0): ((True, True, True), (True, False, True)),
     ("pond", "Hunchback", 7, 2, 0): ((True, True, True), (True, False, False)),
-    ("pondlt", "Trebuchet", 1, 2, 0): ((True, True, True), (True, False, False)),
-    ("pondarm", "Trebuchet", 0, 3, 0): ((True, False, True), (True, False, False)),
     ("pondarm", "Jenner", 2, 8, 0): ((True, False, True), (False, False, True)),
-    ("pondarm", "Preta", 2, 8, 0): ((True, False, True), (False, False, True)),
-    ("pondlt", "Preta", 0, 7, 0): ((True, False, True), (False, False, True)),
+    ("pondarm", "Preta", 2, 8, 0): ((True, True, True), (False, False, True)),
+    ("pondarm", "Trebuchet", 0, 3, 0): ((True, True, True), (True, False, False)),
+    ("pondlt", "Hunchback", 2, 4, 0): ((True, True, True), (True, False, False)),
+    ("pondlt", "Preta", 0, 7, 0): ((True, True, True), (False, False, True)),
+    ("pondlt", "Trebuchet", 1, 2, 0): ((True, True, True), (True, False, False)),
+    ("pondrt", "Hunchback", 0, 2, 0): ((True, True, True), (True, False, False)),
 }
 
 
