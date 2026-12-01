@@ -86,8 +86,11 @@ no reward term of its own (its cost arrives through shutdowns, ammo explosions a
 physically when Princess's own physical choice would, (b) a cooler heat rule (the one firing rule
 with a measured gain), (c) both; and how much do Princess's physical attacks cost it today?
 
-**Instrument.** A scratch probe (session scratchpad `fire-melee-scope/melee_probe.py`, not checked
-in) on top of `fire_variants.py`: it replaces `CombatPhaseMixin._resolve_physical` (and wraps
+**Instrument.** A scratch probe (session scratchpad `fire-melee-scope/melee_probe.py`; checked in
+on branch `batch-1201` as `tools/analysis/melee_variants.py` with `tests/test_melee_variants.py`,
+where the phase declares and resolves through `melee.declare_physical_attack` /
+`resolve_declared_attack` of the merged `physical-dice-replay` instead of the probe's frozen to-hit
+and damage patches -- the same rule; the numbers below are the probe's) on top of `fire_variants.py`: it replaces `CombatPhaseMixin._resolve_physical` (and wraps
 `_resolve_firing` to keep the RL unit's firing result) and plays the same seeded greedy games of
 each checkpoint (env seeds 1000–1499, 500 games per arm, paired by seed). Arms:
 
@@ -326,7 +329,8 @@ rows below, in their order.
    kick can be cross-validated and the parity gate gets a melee policy, or keep melee sim-only
    until a learned action exists.
 6. Whether the scratch probe used here should be checked in as a tool (`tools/analysis/
-   melee_variants.py`, with tests) for the follow-up arms.
+   melee_variants.py`, with tests) for the follow-up arms. *Decided 2026-12-01: checked in on
+   `batch-1201`.*
 
 ## Proposed BACKLOG rows
 
