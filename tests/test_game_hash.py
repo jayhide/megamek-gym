@@ -6,7 +6,9 @@ re-recorded on merged master aca1cfc (2026-11-27: Princess's herding anchor
 changes her play) once the compiled and pure-Python forms recorded identical
 digests there, and again on batch-final sim 7830c0d (2026-11-29: the merged
 sim-fix batch -- skid rule, unmoved-enemy estimate, water cover, deep-water
-jump, RL legal-list fixes, Princess's MoveToContact), both forms identical. A
+jump, RL legal-list fixes, Princess's MoveToContact), and again on bf2-release
+sim dba7421 (2026-11-30: hull breach, Princess's water hazard and prone-start
+water roll; BattleForce 2 / Downtown cells only), both forms identical. A
 subset replays here in both forms of the search (the compiled pathfinder, built for
 the session by conftest, and the Python body); the full gate is ``game_hash.py
 check tests/data/game_hashes.json --jobs 12`` (~1 min). The gate must notice a
@@ -19,8 +21,8 @@ inlined.)
 
 ``tests/data/game_hashes_long.json`` holds the long-game cells
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
-on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc
-and on 7830c0d.
+on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
+on 7830c0d and on dba7421.
 """
 
 from __future__ import annotations
@@ -70,7 +72,7 @@ def _replay(cell, reference, n):
 
 
 def test_reference_covers_the_cells(reference):
-    assert reference["sim"] == "7830c0d"
+    assert reference["sim"] == "dba7421"
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -84,7 +86,7 @@ def test_games_match_the_reference(reference, cell, form):
 
 
 def test_long_reference_covers_the_long_cells(long_reference):
-    assert long_reference["sim"] == "7830c0d"
+    assert long_reference["sim"] == "dba7421"
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)

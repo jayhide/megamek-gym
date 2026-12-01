@@ -39,8 +39,10 @@ and their callers), for speed comparisons between two trees.
 Measures the tree it lives in (its repo root goes first on ``sys.path``).
 
 References: ``tests/data/game_hashes.json`` / ``game_hashes_long.json``, 8 games
-per cell, recorded on batch-final sim 7830c0d (2026-11-29, the merged sim-fix
-batch; before that on merged master aca1cfc, 2026-11-27, Princess's herding
+per cell, recorded on bf2-release sim dba7421 (2026-11-30: hull breach,
+Princess's water hazard and prone-start water roll; BattleForce 2 / Downtown cells
+only); before that on batch-final sim 7830c0d (2026-11-29, the merged sim-fix
+batch), on merged master aca1cfc (2026-11-27, Princess's herding
 anchor; first recorded on 632bfc5), where both pathfinder forms (compiled and
 ``MEGAMEK_PURE_PYTHON_PATHFIND=1``) record identical digests. Re-record only
 after an intended behaviour change, from a clean commit, once both forms agree;
