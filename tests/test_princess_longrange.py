@@ -660,7 +660,7 @@ SEARCHED: dict = {('BattleForce', 'Jenner'): (60, 36, 59),
  ('Woodland', 'UrbanMech'): (43, 47, 43)}
 # (long-range lists compared, of them with a differing decoration multiset) per cell
 LIST: dict = {('BattleForce', 'Jenner'): (17, 11),
- ('BattleForce', 'Preta'): (13, 2),
+ ('BattleForce', 'Preta'): (13, 0),   # (13, 2) until the deck-to-water rule (2026-12-01)
  ('BattleForce', 'Trebuchet'): (3, 0),
  ('Desert', 'Jenner'): (3, 0),
  ('Desert', 'Locust'): (8, 0),
@@ -680,7 +680,11 @@ LIST: dict = {('BattleForce', 'Jenner'): (17, 11),
  ('Woodland', 'UrbanMech'): (0, 0)}
 # Per cell, (seed, round) of each list with a differing decoration multiset ->
 # the terrain of the end hexes of the decorations only one side holds.
-DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open', 'water'),
+# Until 2026-12-01 Jenner (4, 8) also held 'water' and Preta (2, 7) / (2, 16)
+# 'water' only: decorations stepping off the deck into the water, which Java's
+# PathDecorator search (LongestPathFinder + MovePathLegalityFilter) never makes
+# (movement._deck_water_steps, princess_longrange._decoration_search).
+DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open'),
                              (4, 10): ('bridge',),
                              (4, 12): ('bridge',),
                              (4, 16): ('bridge',),
@@ -691,7 +695,6 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open', 'wa
                              (4, 28): ('bridge',),
                              (4, 33): ('bridge',),
                              (4, 38): ('bridge',)},
- ('BattleForce', 'Preta'): {(2, 7): ('water',), (2, 16): ('water',)},
  ('Downtown', 'Jenner'): {(0, 4): ('building',), (2, 4): ('building',), (4, 3): ('building',)},
  ('Downtown', 'Locust'): {(0, 4): ('building',),
                           (0, 5): ('building', 'open'),
@@ -720,12 +723,15 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open', 'wa
 # - "behavior": none since 2026-11-30 (BattleForce 2 Preta seed 2 round 8 was
 #   one until her moved-enemy line of sight read the RL unit as it lies:
 #   ``RL_ELEVATION_BEHAVIOR``).
+# BattleForce 2 Preta: 'unit paths' 5 and 'set: unit paths ranked' 2 until
+# 2026-12-01; with the deck-to-water rule (movement._deck_water_steps) three
+# more decisions have Java's unit paths, their ranked sets still differ.
 
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
  ('BattleForce', 'Preta'): {'ok': 39,
                             'set: long-range list': 2,
-                            'set: unit paths ranked': 2,
-                            'unit paths': 5},
+                            'set: unit paths ranked': 5,
+                            'unit paths': 2},
  ('BattleForce', 'Trebuchet'): {'ok': 22, 'unit paths': 2},
  ('Desert', 'Jenner'): {'ok': 34, 'unit paths': 7},
  ('Desert', 'Locust'): {'ok': 90, 'unit paths': 2},

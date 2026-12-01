@@ -827,7 +827,9 @@ class TestWaterEntryRoll:
                     opp_starts=((12, 2),), board=board)
         game.reset(seed=RL_FIRST_SEED)
         u = game.rl_unit
-        u.x, u.y = 5, 11
+        # facing the water (5, 12): a walk (3 MP); at another facing the step is a
+        # run after a turn, which Java refuses (MoveStep.java:2329-2338)
+        u.x, u.y, u.facing = 5, 11, 3
         moves = enumerate_moves(u, game.board, game.opp_unit)
         wet = [m for m in moves if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1
                and len(m.get("path", ())) == 1 and not m.get("is_jump")]
@@ -941,7 +943,7 @@ class TestPathfinderBase:
                     opp_starts=((12, 2),), board=board)
         game.reset(seed=RL_FIRST_SEED)
         u = game.rl_unit
-        u.x, u.y = 5, 11
+        u.x, u.y, u.facing = 5, 11, 3          # facing the water (5, 12): a walk
         setup(u)
         moves = enumerate_moves(u, game.board, game.opp_unit)
         wet = [m for m in moves if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1
@@ -979,6 +981,13 @@ class TestPathfinderBase:
                          game.board.water_depth(x, y) for x, y in m["path"])}
         assert dry_runs == {0.416} and dry_walks == {1.0}
         u.gyro_hits = 0
+        legal = enumerate_moves(u, game.board, game.opp_unit)
+        # pristine, at this facing: no one-hex wet path either -- a turn then the
+        # step into water past walk MP is a run into water, illegal (the amnesty is
+        # the path's first step only, MoveStep.java:824-840 / 2329-2338; 2026-12-01)
+        assert not [m for m in legal if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1
+                    and len(m["path"]) == 1]
+        u.facing = 3                                   # facing the water: a walk
         legal = enumerate_moves(u, game.board, game.opp_unit)
         assert {round(m["success_probability"], 6) for m in legal
                 if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1

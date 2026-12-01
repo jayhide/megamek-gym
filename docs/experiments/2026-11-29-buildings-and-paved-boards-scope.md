@@ -177,10 +177,10 @@ BattleForce 2 verdict in their own gate readings):
 | Mechanism | States | Share | What it is |
 |---|---|---|---|
 | mask exact today | 2,802 | 84.1 % | |
-| `M-superset` (sim-only) | 336 | 10.1 % | end states Java's one path per node loses (its path went through water and may no longer run, or over the bridge); 2,614 (hex, facing), 7.8 per affected decision; **legal moves under the rules**, by design of `_search_outputs` (movement.py:540) |
+| `M-superset` (sim-only) | 336 | 10.1 % | end states Java's one path per node loses (its path went through water and may no longer run, or over the bridge); 2,614 (hex, facing), 7.8 per affected decision; **legal moves under the rules**, by design of `_search_outputs` (movement.py:540) — *corrected 2026-11-30: Java's engine finds 1,239 of the corpus's sim-only `M-superset` moves illegal (runs into water) and 736 `M-bridge-entry` / `M-deck` moves (deck to water); BACKLOG U5 row, docs/sim-status.md* |
 | `M-bridge-entry` rest (sim-only) | 108 | 3.2 % | the bridge-run rule is ported; the rest is the same path-identity cause on paths over the bridge (564 (hex, facing)) |
 | `M-pilot-out` (Java-only) | 46 | 1.4 % | harness artefact: Java enumerates for a woken client copy; not a sim difference |
-| `M-deck` | 41 | 1.2 % | steps off the deck into the water ahead (unverified), path identity |
+| `M-deck` | 41 | 1.2 % | steps off the deck into the water ahead — *verified 2026-11-30: illegal in Java (calcElevation / isElevationValid, MoveStep.java:3726)*, path identity |
 | `M-under-bridge` | 3 | 0.1 % | duel placements only; never reached by a move in 310 played games |
 | exact without `M-pilot-out`, `M-superset`, `M-bridge-entry`, `M-deck` | | 99.6 % | |
 | value level: another success probability on a shared variant (`M-prob`) | 680 | 20.4 % | the path a variant carries (skid checks, water rolls); sim higher and lower equally often |
@@ -329,3 +329,75 @@ B2–B5 follow under the constraint that the BattleForce 2 and open-board hash c
 - `M-inside` is no longer the largest residual of the RL list by decisions: after the own-mass fix it is
   inexact in 98 of 340 inside decisions (63 in play), behind `M-superset` (220) and `M-building` (149) on
   Downtown. Its weight is in the trajectories the sim never reaches (section 1), not in the mask comparison.
+
+## Addendum 2026-12-01: the two illegal classes of the U5 audit fixed (branch `rl-list-legal`)
+
+The legality audit (2026-11-30, `tools/validation/path_legality.py`, megamek `rl-path-judge`) found 1,975 sim-only
+RL-list moves of the Java state corpus illegal in Java's engine. Both causes are fixed, following Java:
+
+- **Run into water** (1,239). Java's first-step amnesty (MoveStep.java:2329-2338) is for the path's first
+  `MoveStep` (`isFirstStep`, :824-840): a turn before the step is a step. The default search gave it to the
+  first *hex* step whatever turns came before (`_facing_bfs_deque`, `not path`), so a turn + a step into water
+  past walk MP was offered (MoveStep.java:692-706 run prohibited, :2137 no RUN). Java drops such a path after
+  its search (`isMoveLegal`), and the Java-order search's records already carried the rule. Fix: the rule on
+  both searches' records in `_search_outputs` (`movement._runs_into_water`; a filter on the outputs, outside the
+  C-mirrored search -- exact there, since no legal run path ends where an illegal one does). Where the best
+  Java-order run path of an end state is such a path (Java would drop the end state, the Java-order search is not
+  Java's queue at every water hex), the default search's best run path is read too (`lost`) so no Java run
+  variant goes missing for it.
+- **Deck to water** (736). From the BattleForce 2 deck (2, 6) into (2, 5) / (2, 7): `Entity.calcElevation`
+  (Entity.java:2459-2476) puts the unit at elevation 0 in the water, `isElevationValid` refuses it
+  (MoveStep.java:3726), and Java's `MovePathLegalityFilter` (MovePathLegalityFilter.java:79-80) drops the step
+  *in the search*, before it is queued -- in the RL list's `LongestPathFinder` (LongestPathFinder.java:87-95), in
+  Princess's candidate paths and in her `PathDecorator` (PathDecorator.java:174-181); her long-range
+  `DestructionAwareDestinationPathfinder` uses `MoveLegalityIndicator` instead and is left alone. Fix: the
+  searches step on `movement._search_cost_table` -- the board's cost table with those steps at -1 (no step),
+  from `_deck_water_steps` (Java's formula, per terrain generation); the board's own table is unchanged.
+  `_pathfind.c` is unchanged (it reads the table it is given), so both forms are identical by construction
+  (rebuild only: movement.py is in the fingerprint). Where: inside the search, because that is where Java's rule
+  acts; a filter after it would let the illegal step claim nodes Java never gives it.
+
+**Checks.**
+- `tests/test_rl_list_legality.py`: illegal totals 1,239 / 736 -> 0 (pinned by hand); every move of every
+  fixture state (RL list, all variants) and every Princess candidate path keeps both rules (new test, seeded
+  controls). The judge re-run on the fixed tree (census / build / run / analyze, both corpus sets): **13,224
+  sim-only moves of `M-superset` / `M-bridge-entry` / `M-deck` in 1,566 states, every one legal in Java** with
+  Java's MP, end state, hexes and probability; every state reproduced, all 608,260 Java control paths accepted,
+  every seeded-illegal control refused.
+- Java's list against the sim's on every paved-board move state of the corpus (24,935: BattleForce 2 13,901,
+  Downtown 11,034; scratch scan, base `9ec7981` vs fix): Java-only (hex, facing) BattleForce 2 11,891 -> 11,838,
+  Downtown unchanged; Java-only variants 18,249 -> 17,712 / 206,104 -> 206,089; shared variants with Java's path
+  and probability +23,854 / +13; sim-only (hex, facing) 9,613 -> 8,600 / 126,558 -> 126,425. **Not every Java
+  move kept**: 15 newly Java-only (hex, facing), all in one state recorded three times
+  (`ce1c938d5f/water/bridge_deck.json.gz` obs 0 / 2 / 5: a Locust on the deck; 5 end states that the sim reached
+  only on sim-only variants before -- the Java-order search's tie at those nodes now keeps a path that turns on
+  the deck first, which the own-mass collapse filter drops; `M-deck`'s path identity), and 5 newly Java-only
+  variants in 2 prone-Locust states (the end state kept at another (MP, hexes), the same tie order). Open:
+  BACKLOG "Java-order search ties at the BattleForce 2 deck".
+- `tests/test_java_corpus.py` (re-pinned, totals by hand): `M-deck` 91 -> 7, `M-superset` 668 -> 608,
+  `M-bridge-entry` 79 -> 65, `M-variant` 1,107 -> 1,033, `M-prob` 2,491 -> 2,256, `M-path` 10,205 -> 9,807;
+  `M-under-bridge` 1,244 -> 1,256 (+12, the declared boundary: the sim's unit on the bridge hex is on the deck,
+  Java's under the bridge wades on; its Java-only (hex, facing) 8 fewer). No class's Java-only mask grew.
+- `tests/test_legal_list_fixes.py`: on-deck states exact 30 -> 71 of 78 (sim-only 630 -> 17, Java-only 33 ->
+  10); bridge mask sim-only 1,994 -> 1,915 (Java-only 2 unchanged); ruled-out bridge end states listed 12 -> 2;
+  the plain reading of `_search_outputs` carries the new rules.
+- Princess (her candidate paths share the search): `test_princess_candidates.py` BattleForce 2 ranked sets all
+  Java's (33 -> 35 of 35), her pick first 23 -> 25; `test_princess_hazard.py` BattleForce 2 decisions with every
+  rank exact 88 -> 99; `test_princess_longrange.py` Preta decorations 2 -> 0 differing, 3 more decisions with
+  Java's unit paths.
+- Game-hash gate (references not re-recorded; both pathfinder forms give the same digests): `game_hashes.json`
+  65 of 296 games differ, in 15 cells -- `hbk_bf2` 5, `hbk_downtown` 2, `jenner_bf2` 4, `jenner_bf2_jumpaction` 4,
+  `jenner_bf2_reply` 4, `jenner_downtown` 1, `jenner_downtown_sprint` 2, `locust_bf2` 8, `locust_bf2_1v2` 6,
+  `locust_bf2_sprint` 8, `locust_downtown` 2, `preta_bf2` 5, `preta_downtown` 4, `treb_bf2` 5, `treb_downtown` 5;
+  `game_hashes_long.json` 20 of 64 in 4 cells -- `locust_bf2_long` 6, `jenner_bf2_jumpaction_long` 6,
+  `hbk_downtown_long` 3, `locust_downtown_long` 5. BattleForce 2 and Downtown only; no open-board cell changes
+  (no water on them: `_runs_into_water` and `_deck_water_steps` have nothing to act on). `test_game_hash.py`'s
+  reference cases and its tie-break controls (they replay `locust_bf2` seed 1000) fail until the references
+  are re-recorded after review.
+- Parity gate (`outcome_parity.py gate --workers 4`, compiled, 25,000 sim games, 386 s; accepted table not
+  re-recorded): no MOVED, NEW or UNATTRIBUTED group; the four KNOWN Downtown groups unchanged within 1 point.
+  **BRANCH (1): `dual__hunchback_v_hunchback__citydowntown`** -- DRAW no longer flagged: gap -10.5 against the
+  accepted -10.7 (+0.2 points, toward Java), z -2.5 against the 2.58 bar. Cause: the group sat on the bar; the
+  water-run rule changes the scripted Hunchbacks' lists at Downtown's two water hexes (the `hbk_downtown`
+  hash cells differ: 2 of 8 short, 3 of 8 long games), new trajectories move the gap by 0.2 points. Not a
+  change of the draw mechanism (the KNOWN Downtown building / skid rows). Re-record after review.

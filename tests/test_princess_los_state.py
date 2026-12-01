@@ -100,9 +100,11 @@ _VARIANTS = {
 # (eb14930); on batch-1201, with the hazard fixture harness's RL jump jets
 # matched to Java's (60a74d5) and her prone-start water roll (dc910b4), 16
 # more prone / in-water paths are exact (12,531 -> 12,547) and the controls
-# report 6 / 6 / 4 more paths off: the same 4 off.
+# report 6 / 6 / 4 more paths off: the same 4 off. With the deck-to-water
+# rule (rl-list-legal, movement._deck_water_steps) 37 more paths of units on
+# dry ground are compared (decisions whose unit paths became Java's), all exact.
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21576,
+    "both standing on dry ground: exact": 21613,
     "a unit prone or in water: exact": 12547,
     "a unit prone or in water: off": 4,
     ("off", ("pondarm", "Jenner", 2, 8, 0)): 4,

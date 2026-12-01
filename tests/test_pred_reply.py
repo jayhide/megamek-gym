@@ -642,6 +642,8 @@ class TestOracleHex:
         # fall in water or a flooded location are new trajectories)
         # 284 with the roll for running with a damaged hip or gyro
         # (2026-11-30: games in which such a unit runs are new trajectories)
+        # 286 with the RL list's water-run / deck-to-water rules alone (2026-12-01: the
+        # random agent's list on BattleForce 2 changes, new trajectories)
         assert n_first == 284, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
@@ -660,6 +662,7 @@ class TestOracleHex:
         # batch-final (2026-11-29): 286 valid, 25 with a fall, 257 of the 261 without one hit
         # hull-breach port (2026-11-29, new trajectories on this board): 277 valid, 18 with a fall
         # the roll for running with damage (2026-11-30): 280 valid, 20 with a fall, 252 of the 260 without one hit
+        # RL list's water-run / deck-to-water rules alone (2026-12-01, new trajectories): 282 valid, 17 with a fall
         assert (n_valid, n_fell) == (280, 20) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master

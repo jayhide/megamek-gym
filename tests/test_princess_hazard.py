@@ -479,7 +479,12 @@ COVERAGE = {
 # and 20 Downtown decisions were "behaviour is not Java's". With all three
 # (merged on batch-1201, 2026-12-01) BattleForce 2 has 105 decisions with
 # every rank exact (88 with the jets and the roll alone, 91 with the line of
-# sight alone), Downtown 129 (71 / 128). The 14 still not Java's all have her unit lying in depth-1
+# sight alone), Downtown 129 (71 / 128). And since 2026-12-01 her searches
+# no longer step off the deck into the water (movement._deck_water_steps;
+# Java's legality filter, Entity.calcElevation + isElevationValid; alone:
+# BattleForce 2 88 -> 99 decisions with every rank exact): with all four
+# BattleForce 2 105 -> 116, 38 more end states compared, 117 more exact;
+# Downtown unchanged. The 14 still not Java's all have her unit lying in depth-1
 # water: BattleForce 2 13 (pondleg 10 and bridgeleg 1 with a destroyed leg:
 # MoveToContact against NoPathToDestination, her long-range search, not in
 # this dump; pond Hunchback seed 6 round 3: Engaged in Java), Downtown 1
@@ -490,11 +495,11 @@ COVERAGE = {
 # are counted by cause in test_princess_longrange)
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
-                    "decisions with every rank exact": 105,
-                    "end states with a hazard": 2404,
-                    "end states with a hazard: rank exact": 2402,
-                    "end states without a hazard": 20580,
-                    "end states without a hazard: rank exact": 20376,
+                    "decisions with every rank exact": 116,
+                    "end states with a hazard": 2405,
+                    "end states with a hazard: rank exact": 2403,
+                    "end states without a hazard": 20617,
+                    "end states without a hazard: rank exact": 20492,
                     "end state listed more often in Java's list": 1,
                     "not compared: behaviour is not Java's": 13,
                     "not compared: her unit has moved": 2,
