@@ -640,7 +640,9 @@ class TestOracleHex:
         # without MoveToContact)
         # 282 with the hull-breach port (2026-11-29: BattleForce 2 games with a
         # fall in water or a flooded location are new trajectories)
-        assert n_first == 282, n_first
+        # 286 with the RL list's water-run / deck-to-water rules (2026-12-01: the
+        # random agent's list on BattleForce 2 changes, new trajectories)
+        assert n_first == 286, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -657,7 +659,8 @@ class TestOracleHex:
         # with the MoveToContact port (2026-11-28, new trajectories): 285 valid, 25 with a fall;
         # batch-final (2026-11-29): 286 valid, 25 with a fall, 257 of the 261 without one hit
         # hull-breach port (2026-11-29, new trajectories on this board): 277 valid, 18 with a fall
-        assert (n_valid, n_fell) == (277, 18) and n_clean + n_fell == n_valid
+        # RL list's water-run / deck-to-water rules (2026-12-01, new trajectories): 282 valid, 17 with a fall
+        assert (n_valid, n_fell) == (282, 17) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

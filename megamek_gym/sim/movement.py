@@ -492,6 +492,112 @@ def _board_move_sets(board: Board) -> tuple:
     return cached
 
 
+#: Mek.getMaxElevationChange (Mek.java:3523-3529) for a biped / quad mek
+_MEK_MAX_ELEVATION_CHANGE = 2
+
+
+def _deck_water_steps(board: Board) -> tuple:
+    """The ground steps ``(x, y, direction)`` from an intact bridge deck into
+    a water hex without a bridge that leave a mek at an invalid elevation, so
+    Java's search never takes them.
+
+    ``MoveStep.compileMove`` sets the step's elevation with
+    ``Entity.calcElevation`` (Entity.java:2317-2479; climb mode on, as the
+    RL bridge and Princess move): from the deck (elevation ``BRIDGE_ELEV``) the
+    deck hex's water depth is added and the next hex's subtracted
+    (:2384-2407), then, the current hex holding a bridge and the next none,
+    the "bridge" is level 0 of the next hex, and when its surface is within
+    ``getMaxElevationChange`` of the deck climb mode puts the unit there,
+    elevation 0 (:2459-2476). A mek in water is valid only on the bottom
+    (``Entity.isElevationValid``, :2670-2774: ``assumedAlt == hex.floor()``),
+    so ``MoveStep.isMovementPossible`` refuses the step (MoveStep.java:3726)
+    and ``MovePathLegalityFilter`` (MovePathLegalityFilter.java:79-80) drops
+    the path in the search, before it can claim a node -- in the
+    ``LongestPathFinder`` of the RL list (``newInstanceOfLongestPath``,
+    LongestPathFinder.java:87-95; RLBotClient.java:1816) and of Princess's
+    candidate paths and her path decorator (PathDecorator.java:174-181).
+    On BattleForce 2: the deck (2, 6) to the water at (2, 5) and (2, 7).
+
+    Kept on the board per terrain generation (a collapse removes a bridge)."""
+    gen = board._terrain_generation
+    cached = board.__dict__.get("_deck_water")
+    if cached is not None and cached[0] == gen:
+        return cached[1]
+    steps = []
+    bridge_cf, depth, elev, belev = board._bridge_cf, board._depth, board._elev, board._bridge_elev
+    for x in range(board.width):
+        for y in range(board.height):
+            if bridge_cf[x][y] <= 0:
+                continue
+            for d, (nx, ny) in enumerate(board.neighbor_table[x][y]):
+                if nx < 0 or bridge_cf[nx][ny] > 0 or depth[nx][ny] <= 0:
+                    continue
+                to_depth = depth[nx][ny]
+                if abs(elev[nx][ny] - (elev[x][y] + belev[x][y])) <= _MEK_MAX_ELEVATION_CHANGE:
+                    e = 0                              # climb mode: onto the "bridge" at 0
+                else:
+                    e = belev[x][y] + depth[x][y] - to_depth
+                if e != -to_depth:                     # not on the bottom
+                    steps.append((x, y, d))
+    steps = tuple(steps)
+    board._deck_water = (gen, steps)
+    return steps
+
+
+def _search_cost_table(board: Board) -> list:
+    """The MP cost table the searches step on: ``board.mp_cost_table`` with
+    the steps Java's legality filter drops in the search
+    (``_deck_water_steps``) set to -1, no step -- the board's own table where
+    there is none (every board without a bridge next to water). A copy of the
+    changed rows only, made per call: the board's table is never changed (it
+    is read elsewhere for MP: ``princess_longrange``'s pathfinder, which has no
+    such filter, the move execution)."""
+    steps = _deck_water_steps(board)
+    table = board.mp_cost_table
+    if not steps:
+        return table
+    table = list(table)
+    for x, y, d in steps:
+        if table[x] is board.mp_cost_table[x]:
+            table[x] = list(table[x])
+        col = table[x]
+        if col[y] is board.mp_cost_table[x][y]:
+            col[y] = list(col[y])
+        col[y][d] = -1
+    return table
+
+
+def _runs_into_water(board: Board, start_facing: int, facing: int, data: tuple,
+                     first_cost: int | None) -> bool:
+    """True when a run output of the search (*data*: ``(mp, hexes, psr, path,
+    backward_mask)``, its MP past walk MP) is illegal by Java's water-run rule.
+
+    A step into a water hex that is not a bridge deck makes the path run
+    prohibited from there on (MoveStep.java:692-706, inherited by every later
+    step, :900), and a step past walk MP while running is prohibited is
+    ``MOVE_ILLEGAL`` (:2137: no RUN), as is every step after it (:2649-2652).
+    The one amnesty is the path's first ``MoveStep`` when it is a forward step
+    (:2329-2338, ``isFirstStep``: the first step of the path, not the first
+    hex step -- a turn before it is a step, :824-840), never for a prone unit
+    (its path starts with GET_UP). So a run past walk MP through water is
+    legal only as a single forward step at the start facing whose MP is the
+    step's cost (*first_cost*: None for a prone start).
+
+    The default search caps a path at walk MP after water, but gives the
+    amnesty to the first hex step whatever turns came before it
+    (``_facing_bfs_deque``, ``not path``), so its outputs hold runs that turn
+    and then step into water past walk MP: illegal (Java's exhaustive step
+    search reaches none of those end states legally,
+    tests/test_rl_list_legality.py). No supported board has pavement or a
+    road in a water hex (Java's pavement exemption, ``isPavementStep``, never
+    applies there; the searches' "wet" ignores it too)."""
+    mp, _hm, _psr, path, bmask = data
+    depth = board._depth
+    if not any(depth[x][y] > 0 and not board.on_bridge_deck(x, y) for x, y in path):
+        return False
+    return not (len(path) == 1 and facing == start_facing and bmask == 0 and mp == first_cost)
+
+
 def _runs_onto_bridge_off_pavement(board: Board, bridges: set, start_x: int, start_y: int,
                                    start_facing: int, path, walk_mp: int,
                                    just_stood: bool) -> bool:
@@ -593,14 +699,24 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     """
     if search_piloting is None:
         search_piloting = piloting
-    if not board.has_any_pavement or run_mp <= walk_mp:
-        return _facing_bfs_deque(board, start_x, start_y, start_facing,
-                                 walk_mp, run_mp, search_piloting, **kw)
     just_stood = bool(kw.get("has_just_stood"))
     first_cost = None
     fx, _fy = board.neighbor_table[start_x][start_y][start_facing]
     if fx >= 0 and not just_stood:
         first_cost = board.mp_cost_table[start_x][start_y][start_facing]
+    if run_mp <= walk_mp:
+        return _facing_bfs_deque(board, start_x, start_y, start_facing,
+                                 walk_mp, run_mp, search_piloting, **kw)
+    if not board.has_any_pavement:
+        walk, run = _facing_bfs_deque(board, start_x, start_y, start_facing,
+                                      walk_mp, run_mp, search_piloting, **kw)
+        # Java's water-run rule on the outputs (_runs_into_water): exact after
+        # the choice, as no legal run path ends where an illegal one does
+        bad = [key for key, data in run.items()
+               if _runs_into_water(board, start_facing, key[2], data, first_cost)]
+        for key in bad:
+            del run[key]
+        return walk, run
 
     # The skid factor of a run path (skid_probability), computed once per path
     # within this call (the board does not change during it): the same path is
@@ -639,13 +755,16 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     inline = better is _IS_BETTER_OUTPUT    # not replaced at run time (tests do)
 
     def outputs(accepted: dict, java: bool, done_walk, done_run,
-                safe: dict | None) -> tuple[dict, dict]:
+                safe: dict | None, lost: set | None = None) -> tuple[dict, dict]:
         """The best walk / run path per end state among *accepted*, read in
         Java's order. *done_walk* / *done_run*: end states whose walk / run
         output is not wanted (their records are passed over). *safe*: takes
-        per end state the best run path that passes *run_floor*."""
+        per end state the best run path that passes *run_floor*. *lost*:
+        takes the end states whose best run path, read with the paths the
+        water-run rule rules out, is one of those."""
         best_walk: dict = {}
         best_run: dict = {}
+        best_any: dict = {}             # (hexes, psr, ruled out) with the ruled-out paths
         for jkey in _java_node_order(accepted):
             # (forward pass: a node is its end state, _facing_bfs_deque "jnode")
             if forward and jkey in done_walk and jkey in done_run:
@@ -655,9 +774,14 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                 if mp > walk_mp:
                     if out_key in done_run:
                         continue
-                    if java and run_blocked and not (
-                            len(path) == 1 and cf == start_facing and bmask == 0
-                            and mp == first_cost):
+                    # Java's water-run rule (MovePath.isMoveLegal): a run-prohibited
+                    # path past walk MP is illegal but for the first-step amnesty --
+                    # on both searches' records (_runs_into_water: the default
+                    # search's amnesty also covers a first hex step after turns)
+                    ruled_out = run_blocked and not (
+                        len(path) == 1 and cf == start_facing and bmask == 0
+                        and mp == first_cost)
+                    if ruled_out and lost is None:
                         continue
                     if bmask:
                         if start_paved or not paved.isdisjoint(path):
@@ -679,6 +803,12 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                             continue
                         if f <= 1.0:
                             psr *= f
+                    if lost is not None:
+                        a = best_any.get(out_key)
+                        if a is None or better(hm, psr, a[0], a[1]):
+                            best_any[out_key] = (hm, psr, ruled_out)
+                        if ruled_out:
+                            continue
                     best = best_run
                     if safe is not None and psr >= run_floor:
                         kept = safe.get(out_key)
@@ -696,6 +826,8 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
                         (hm > existing[1] or (hm == existing[1] and psr > existing[2])) if inline
                         else better(hm, psr, existing[1], existing[2])):
                     best[out_key] = (mp, hm, psr, path, bmask)
+        if lost is not None:
+            lost.update(key for key, a in best_any.items() if a[2])
         return best_walk, best_run
 
     forward = not kw.get("backward")
@@ -714,15 +846,30 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # small part of them. Same outputs as reading both in full: the default's
     # were overwritten everywhere else, and the paths that pass the floor
     # (*safe*) are looked at only for an end state whose run output is under it.
-    java_walk, java_run = outputs(java_accepted, True, _NO_KEYS, _NO_KEYS, None)
+    #
+    # An end state whose best Java-order run path is one the water-run rule
+    # rules out (*lost*) is one Java's own search reaches legally where the
+    # Java-order search does not: Java drops the end state when its best path
+    # is illegal (RLBotClient.addWalkAndRunPaths, then isMoveLegal), and the
+    # Java-order search is not Java's queue at every water hex. There the
+    # default search's best run path is read too and kept unless the
+    # Java-order search's best legal one is better (isBetterPath; the
+    # default's on a tie, read first), so that no Java run variant is lost
+    # (the Java state corpus: Java runs of 5 hexes past the BattleForce 2
+    # bridge that the Java-order search reaches only through the water).
+    lost: set = set()
+    java_walk, java_run = outputs(java_accepted, True, _NO_KEYS, _NO_KEYS, None, lost)
     low = {key for key, data in java_run.items() if data[2] < run_floor}
     safe: dict = {}
+    reread = low | lost if lost else low
     walk, run = outputs(default_accepted, False, java_walk,
-                        java_run.keys() - low if low else java_run, safe)
+                        java_run.keys() - reread if reread else java_run, safe)
     walk.update(java_walk)
     for key, data in java_run.items():
         kept = run.get(key)
         if kept is not None and data[2] < run_floor <= kept[2]:
+            continue
+        if kept is not None and key in lost and not better(data[1], data[2], kept[1], kept[2]):
             continue
         run[key] = data
     # an end state whose run path would be dropped keeps a run path that would
@@ -1307,7 +1454,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     #   the facing and the call's constants: memoised per call in ``fwd_memo``.
     height = board.height
     nb_table = board.neighbor_table
-    cost_table = board.mp_cost_table
+    cost_table = _search_cost_table(board)
     elev_diff = board.elev_diff_table
     bridge_cf = board._bridge_cf
     bldg_cf = board._bldg_cf
@@ -1658,7 +1805,7 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
     # water_psr_modifier is the same for every depth >= 3 (the C side caps there)
     mults = [_PSR_PROBS.get(piloting + water_psr_modifier(d), 0.0) for d in (1, 2, 3)]
     out = _pathfind.facing_bfs_deque(
-        board.neighbor_table, board.mp_cost_table, board.elev_diff_table,
+        board.neighbor_table, _search_cost_table(board), board.elev_diff_table,
         board._bridge_cf, board._bldg_cf, board._depth, width, height,
         start_x, start_y, facings, initial_step, walk_mp, run_mp, bool(free_turns),
         bool(backward), bx, by, unit_tonnage, bool(blocked_ok), bool(has_just_stood),

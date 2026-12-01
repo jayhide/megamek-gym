@@ -324,7 +324,12 @@ class TestAgainstJava:
     # Jenner, and drops such run paths, with the walk paths that share their
     # cached end-state probability. With the roll in the sim's probability
     # those seven ranked sets are Java's.
-    BF2_RANKED = {("BattleForce", "Jenner", 2, 3, 0), ("BattleForce", "Jenner", 2, 7, 0)}
+    # The last two (Jenner seed 2 rounds 3 and 7) are Java's since the
+    # deck-to-water rule (2026-12-01, movement._deck_water_steps: Java's
+    # legality filter never queues a step off the deck into the water,
+    # Entity.calcElevation + isElevationValid, MovePathLegalityFilter.java:79-80;
+    # with those candidates out of the sim's queue too her ranked set is Java's).
+    BF2_RANKED: set = set()
     # City (Downtown): Java's enumerator enters light buildings (CF 15) the
     # UrbanMech's weight would collapse, and validatePaths' collapse rule
     # drops them before ranking; the sim's search does not enter them. Java
@@ -366,7 +371,8 @@ class TestAgainstJava:
         assert n_ranked == {"BattleForce": 35, "Downtown": 78}
         assert enum["BattleForce"] == self.BF2_ENUM                     # 30 / 39 equal
         assert len(enum["Downtown"]) == 39 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
-        assert ranked == {"BattleForce": self.BF2_RANKED}               # 33 / 35, 78 / 78
+        assert ranked.get("BattleForce", set()) == self.BF2_RANKED      # 35 / 35 (33 until 2026-12-01)
+        assert set(ranked) <= {"BattleForce"}                           # Downtown 78 / 78
         assert self.BF2_RANKED <= self.BF2_ENUM
 
     def test_move_to_contact_decisions_and_her_pick_among_unit_paths(self):
@@ -423,7 +429,9 @@ class TestAgainstJava:
         # unmoved-enemy estimate and the facing term on Java's Coords.direction
         # make the rankers agree on the tie in more decisions (213 / 153 / 22 /
         # 17 on that branch before the facing term)
-        assert n == {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 23}
+        # BattleForce 2 23 -> 25 with the deck-to-water rule (2026-12-01): the two
+        # ranked sets above are Java's now
+        assert n == {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 25}
 
 
 # ---------------------------------------------------------------------------

@@ -471,14 +471,18 @@ COVERAGE = {
 # prone start have no water-entry roll in their success probability
 # (``princess_paths.water_roll_piloting``; ``TestProneStartWaterRoll``):
 # BattleForce 2 86 -> 88, 14 more end states compared (three decisions
-# whose ranked set becomes Java's), 81 more exact; Downtown unchanged
+# whose ranked set becomes Java's), 81 more exact; Downtown unchanged. And
+# since 2026-12-01 her searches no longer step off the deck into the water
+# (movement._deck_water_steps; Java's legality filter, Entity.calcElevation +
+# isElevationValid): BattleForce 2 88 -> 99 decisions with every rank exact,
+# 38 more end states compared, 117 more exact; Downtown unchanged
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 27,
-                    "decisions with every rank exact": 88,
-                    "end states with a hazard": 2246,
-                    "end states with a hazard: rank exact": 2239,
-                    "end states without a hazard": 20337,
-                    "end states without a hazard: rank exact": 19993,
+                    "decisions with every rank exact": 99,
+                    "end states with a hazard": 2247,
+                    "end states with a hazard: rank exact": 2240,
+                    "end states without a hazard": 20374,
+                    "end states without a hazard: rank exact": 20109,
                     "not compared: behaviour is not Java's": 26,
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},

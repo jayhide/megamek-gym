@@ -770,7 +770,7 @@ def _decoration_search(unit: Unit, board: Board, enemy_xy, steps: str, step_mp: 
     ranked (``clip_move``)."""
     from megamek_gym.sim.movement import (
         _MAX_CONSEC_TURNS, _PSR_PROBS, _java_node_order, _java_pq_pop, _java_pq_push,
-        _step_target,
+        _search_cost_table, _step_target,
     )
     b = board
     x, y, f, path = _replay(unit, steps)
@@ -797,7 +797,7 @@ def _decoration_search(unit: Unit, board: Board, enemy_xy, steps: str, step_mp: 
     just_stood = steps.startswith("U") and "F" not in steps
     mp0 = step_mp[-1] if step_mp else 0
     piloting = unit.base_piloting_target()
-    nb, cost_t, ediff = b.neighbor_table, b.mp_cost_table, b.elev_diff_table
+    nb, cost_t, ediff = b.neighbor_table, _search_cost_table(b), b.elev_diff_table
     heap: list = []
     # entry: (mp, -hexes, x, y, facing, last step, turns in a row, just stood,
     #         steps, step_mp, wet flags)

@@ -120,8 +120,15 @@ def _game(st: dict):
 #: hex the sim's stacking rule keeps a jump off -- the corpus entry's mechanism
 #: 17 (jump onto the enemy's hex), cause unverified, not this rule.
 BRIDGE_JAVA_OFF_PAVEMENT = (2877, 111)     # paths; of them as the first step
-BRIDGE_RULED_OUT_LISTED = (12, 128)
-PRONE_WATER_COMPARED = 2323      # of 2,331: 8 on another path in the sim (path identity)
+# (12, 128) before the RL list's water-run and deck-to-water rules (2026-12-01,
+# branch rl-list-legal): 10 of those end states had only an illegal run into
+# water left in the sim's list
+BRIDGE_RULED_OUT_LISTED = (2, 128)
+# of 2,331: 10 on another path in the sim (path identity); 8 until 2026-12-01 --
+# two Java variants of skid/bf2_locust_0.json.gz:20 the sim now carries through
+# (3, 7) instead of Java's (2, 8): ties at a node of the Java-order search
+# resolve otherwise once the deck-to-water steps are no longer queued
+PRONE_WATER_COMPARED = 2321
 PRONE_JUMPS_INTO_WATER = 1386
 PRONE_JUMP_JAVA_ONLY = {"topup/downtown_jenner_jenner_s1_6.json.gz:6": [[7, 7, f, 3, 1, 0.916] for f in range(6)]}
 
@@ -554,7 +561,10 @@ class TestProneWaterRoll:
                 if not m.get("is_jump") and any(_wet(board, *h) for h in m.get("path", ())):
                     assert m["success_probability"] < 1.0
                     n += 1
-        assert n == 253
+        # 253 until 2026-12-01: two steps off the BattleForce 2 deck into (2, 5) and
+        # two runs into water after a turn (MoveStep.java:2329-2338: the amnesty is
+        # the path's first step only) are gone
+        assert n == 249
 
     def test_prone_jump_into_water_keeps_the_roll(self):
         """A jump's landing asks the two-argument checkWaterMove
@@ -636,14 +646,17 @@ def _old_collapse_rule(st):
 #: (states exact, sim-only, Java-only). Causes (docs/sim-status.md "Building
 #: movement + collapse"): which path a move carries -- Java filters the one path
 #: it keeps per end state, so a first step that is a turn in the start hex
-#: drops the end state on one side and not the other, both ways; and, on the
-#: deck, the steps of a unit facing off the bridge's exits into the water
-#: ahead, which Java's search does not return within walk MP (unverified).
-STRUCTURE_LEFT = {"on-deck": (30, 630, 33), "on-roof": (288, 329, 380)}       # of 78 / 355 states
+#: drops the end state on one side and not the other, both ways. On the deck
+#: (30, 630, 33) until 2026-12-01: the steps off the deck into the water ahead
+#: were the deck-to-water rule (Entity.calcElevation + isElevationValid,
+#: movement._deck_water_steps), now Java's.
+STRUCTURE_LEFT = {"on-deck": (71, 17, 10), "on-roof": (288, 329, 380)}       # of 78 / 355 states
 #: test_list_filter_is_the_rule_per_move: moves judged, dropped, and lists no move of
 #: which can be dropped (returned as they are)
-LIST_FILTER_COUNTS = (2603414, 961711, 305)
-STRUCTURE_OLD_SIM_ONLY = {"on-deck": 27787, "on-roof": 16526}
+# (2603414, 961711, 305) and on-deck 27787 until 2026-12-01: the deck-to-water
+# steps and runs into water after a turn are no longer enumerated
+LIST_FILTER_COUNTS = (2598829, 960208, 305)
+STRUCTURE_OLD_SIM_ONLY = {"on-deck": 26903, "on-roof": 16526}
 
 
 class TestStructureMass:
@@ -841,9 +854,11 @@ def _bridge_mask_diff(states, off=False):
 #: Java-only), with the rule and without. What is left is not this rule: end
 #: states Java's one path per node loses to a run-prohibited path through the
 #: water beside the bridge (corpus mechanism 8, the RL list's declared
-#: superset) and steps off the deck into the water (unverified).
-BRIDGE_MASK = (1994, 2)
-BRIDGE_MASK_RULE_OFF = (2309, 2)
+#: superset). (1994, 2) / (2309, 2) until 2026-12-01: the runs into water and
+#: the steps off the deck into the water were illegal (movement._runs_into_water,
+#: _deck_water_steps; tests/test_rl_list_legality.py).
+BRIDGE_MASK = (1915, 2)
+BRIDGE_MASK_RULE_OFF = (2231, 2)
 
 
 class TestBridgeEntry:
@@ -1070,7 +1085,10 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
     """``movement._search_outputs`` on a paved board as it was written before
     its speed-ups (commit ``ddd6828``): both searches' accepted paths read in
     full, the skid factor and the bridge rule worked out per record, the
-    paths that pass *run_floor* collected from every record."""
+    paths that pass *run_floor* collected from every record -- with the
+    water-run rule on both searches' records and the default search's best
+    run path for an end state whose best Java-order run path the rule rules
+    out (*lost*, 2026-12-01, branch rl-list-legal)."""
     if search_piloting is None:
         search_piloting = piloting
     just_stood = bool(kw.get("has_just_stood"))
@@ -1084,14 +1102,15 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
     bridges = {h for h in hexes if board._bridge_cf[h[0]][h[1]] > 0 and board._depth[h[0]][h[1]] > 0}
     better = movement._IS_BETTER_OUTPUT
 
+    lost = set()
+
     def outputs(accepted, java):
-        best_walk, best_run = {}, {}
+        best_walk, best_run, best_any = {}, {}, {}
         for jkey in movement._java_node_order(accepted):
             for cx, cy, cf, mp, hm, psr, path, bmask, run_blocked in accepted[jkey]:
                 if mp > walk_mp:
-                    if java and run_blocked and not (
-                            len(path) == 1 and cf == sf and bmask == 0 and mp == first_cost):
-                        continue
+                    ruled_out = run_blocked and not (
+                        len(path) == 1 and cf == sf and bmask == 0 and mp == first_cost)
                     if (bridges and not bridges.isdisjoint(path) and not bmask
                             and movement._runs_onto_bridge_off_pavement(
                                 board, bridges, sx, sy, sf, path, walk_mp, just_stood)):
@@ -1099,6 +1118,12 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
                     if (sx, sy) in paved or not paved.isdisjoint(path):
                         psr *= movement.skid_probability(board, sx, sy, sf, path, bmask,
                                                          piloting, just_stood)
+                    if java:
+                        a = best_any.get((cx, cy, cf))
+                        if a is None or better(hm, psr, a[0], a[1]):
+                            best_any[(cx, cy, cf)] = (hm, psr, ruled_out)
+                    if ruled_out:
+                        continue
                     best = best_run
                     if psr >= run_floor:
                         kept = safe_run.get((cx, cy, cf))
@@ -1109,6 +1134,7 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
                 existing = best.get((cx, cy, cf))
                 if existing is None or better(hm, psr, existing[1], existing[2]):
                     best[(cx, cy, cf)] = (mp, hm, psr, path, bmask)
+        lost.update(k for k, a in best_any.items() if a[2])
         return best_walk, best_run
 
     accepted: dict = {}
@@ -1128,6 +1154,8 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
         if kept is not None and data[2] < run_floor <= kept[2]:
             n_default_kept += 1
             continue
+        if kept is not None and key in lost and not better(data[1], data[2], kept[1], kept[2]):
+            continue
         run[key] = data
     n_safe = 0
     for key, data in run.items():
@@ -1140,7 +1168,10 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
 #: TestSearchOutputs: calls compared; over them, end states whose Java-order run
 #: path is under the floor, of those the ones that keep the default search's
 #: path, end states given another path that passes the floor; run outputs in all
-SEARCH_OUTPUT_COUNTS = (770, 31697, 1623, 7571, 193340)
+#: (770, 31697, 1623, 7571, 193340) until 2026-12-01: the water-run rule on
+#: both searches (20 fewer run outputs) and the default search's path read for
+#: the end states whose best Java-order run path it rules out
+SEARCH_OUTPUT_COUNTS = (770, 31736, 1650, 7617, 193320)
 
 
 class TestSearchOutputs:
