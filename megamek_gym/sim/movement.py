@@ -920,12 +920,14 @@ def run_damage_probability(unit: Unit, board: Board) -> float:
     """Probability of the piloting roll a mek makes for running with a damaged
     gyro or hip (Java ``Entity.checkRunningWithDamage``: the base piloting
     roll plus the terrain modifier of the hex it stands on); 1.0 without such
-    damage. The sim does not roll it when a unit moves (BACKLOG); the path
-    success probability of the RL list (``enumerate_moves``: Java's
-    ``RLBotClient.getMovePathSuccessProbability``, the 0.3 filter) and of
-    Princess's paths (``princess_paths``: validation, her fall term) carry it
-    (``SharedUtility.doPSRCheck`` appends it after the steps' rolls,
-    SharedUtility.java:599-601)."""
+    damage. The path success probability of the RL list (``enumerate_moves``:
+    Java's ``RLBotClient.getMovePathSuccessProbability``, the 0.3 filter) and
+    of Princess's paths (``princess_paths``: validation, her fall term) carry
+    it (``SharedUtility.doPSRCheck`` appends it after the steps' rolls,
+    SharedUtility.java:599-601). The roll itself is made when the move is
+    played (``game_movement.MovementPhaseMixin._resolve_run_damage_psr``,
+    since 2026-11-30); at the start of a move its condition is this one
+    (``game_movement.runs_with_damage``)."""
     if unit.prone:
         # "canFall()": a mek that starts the move prone makes no such roll in
         # the path's success probability (Mek.canFall: !isProne())

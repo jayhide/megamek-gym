@@ -1,7 +1,8 @@
-"""Hull breach on Java's dice (no JVM): 1,446 episodes of 460 stored Java games
-replayed through the sim's fall, exposure and damage code, 1,408 of them a
-second time through the sim's move execution (``Game._execute_move``,
-``_resolve_movement_end``: ``TestMoveReplay``).
+"""Hull breach on Java's dice (no JVM): 1,523 episodes of 460 stored Java games
+replayed through the sim's fall, exposure and damage code (1,375) and through
+the sim's move execution (1,485: ``Game._execute_move``,
+``_resolve_movement_end``; ``TestMoveReplay``), among them the 77 moves with
+Java's roll for running with a damaged hip or gyro (``TestRunningWithDamage``).
 
 ``tests/data/breach_episodes.json.gz`` (``java_corpus.py breach-episodes``;
 megamek ``rl-building-fields`` ``4df46c5cb8``, the raw observations of the sets
@@ -33,7 +34,8 @@ What the stored games cannot pin, and what covers it:
   ``MovementPhaseMixin._execute_move``, rule-tested.
 
 Two replays.  ``breach_replay.replay`` (``TestReplay``, the 1,375 episodes
-without a jump's landing-with-damage roll) calls the sim's fall and exposure
+without a jump's landing-with-damage roll or a run's roll with a damaged hip
+or gyro) calls the sim's fall and exposure
 functions itself, record by record.  ``breach_replay.replay_move``
 (``TestMoveReplay``) hands the unit's move, as Java's legal-move list and
 later records identify it (``breach_replay.own_move``), to
@@ -70,9 +72,9 @@ pytestmark = pytest.mark.skipif(
 
 # What the fixture holds, written by hand (a rebuilt fixture cannot move it)
 RECORDS = {
-    "psrs:fail": 361, "psrs:pass": 1190, "hit_locations": 361,
-    "breaches:roll:damage": 126, "breaches:breach:damage": 41, "breaches:breach:exposure": 90,
-    "crits": 91, "crew_rolls": 524, "crew_damage": 163, "end_of_movement": 14,
+    "psrs:fail": 394, "psrs:pass": 1280, "hit_locations": 394,
+    "breaches:roll:damage": 128, "breaches:breach:damage": 41, "breaches:breach:exposure": 92,
+    "crits": 100, "crew_rolls": 572, "crew_damage": 178, "end_of_movement": 14,
 }
 # How the height of the 99 water-entry falls is had (breach_replay.replay).
 # Of the 42 "moving_fall" episodes 38 are a walk's first step off a bank and 4
@@ -81,14 +83,12 @@ RECORDS = {
 HEIGHTS = {"none": 1276, "moving_fall": 42, "java damage": 57}
 # The unit's move, as Java's records identify it (breach_replay.own_move), or
 # why they do not
-MOVES = {"jump": 682, "walk": 469, "get-up fall": 219, "first step": 38,
+MOVES = {"jump": 682, "walk": 546, "get-up fall": 219, "first step": 38,
          "several paths to the unit's next state": 24,
          "water-entry fall: the hex left is not in the record": 14}
-# Known differences that the move replay sets aside, by name (older than the
-# breach port and not water rules: correcting them changes games on every
-# board; BACKLOG rows of 2026-11-30)
-MOVE_RESIDUAL = {"MP at a fall on a step": 20, "movement type after a fall on a step": 1,
-                 "movement type after a failed get-up": 2}
+# Known differences of the sim's fall on a step of a walk that the move replay
+# sets aside, by name (older than the breach port; BACKLOG row of 2026-11-30)
+MOVE_RESIDUAL = {"MP at a fall on a step": 20, "movement type after a fall on a step": 1}
 
 
 @lru_cache(maxsize=1)
@@ -145,7 +145,7 @@ class TestFixture:
         meta = fx["meta"]
         assert meta["megamek"] == "4df46c5cb8" and meta["sets"] == ["ac10", "skid", "topup"]
         assert all(g["forced_withdrawal"] is False for g in meta["game_meta"].values())
-        assert meta["episodes"] == len(fx["episodes"]) == 1446
+        assert meta["episodes"] == len(fx["episodes"]) == 1523
         assert len(_episodes()) == 1375
         assert meta["records"] == RECORDS
         got: Counter = Counter()
@@ -157,7 +157,7 @@ class TestFixture:
         assert dict(got) == RECORDS
         # two-sided: most episodes have no breach in Java
         assert sum(1 for ep in fx["episodes"]
-                   if not any(k == "breaches" for k, _ in ep["recs"])) == 1299
+                   if not any(k == "breaches" for k, _ in ep["recs"])) == 1374
         assert sum(1 for ep in _episodes()
                    if not any(k == "breaches" for k, _ in ep["recs"])) == 1232
         assert FIXTURE.stat().st_size <= 400_000
@@ -167,10 +167,25 @@ class TestFixture:
         assert skipped["weapon fire hit the unit in the same log"] == 676
         assert skipped["trigger: running & turning on pavement"] == 1781
         assert skipped["unit inside a building"] == 15
-        assert skipped["trigger: running with damaged hip actuato"] == 81
+        # of the 81 logs with the roll for running with damage (and nothing the
+        # episode rule excludes) 77 are episodes: one move is not in the record,
+        # and in three the game ended (the units only in ``final_units``): the
+        # other unit destroyed (topup/bf2_jenner_jenner_s0_0, obs 30), the
+        # round cap (topup/bf2_treb_urbie_s5_3, obs 39), the unit itself
+        # destroyed by its move (topup/bf2_treb_urbie_s5_4, obs 15: water
+        # entry, a leg breach, the failed run roll, a fall that breaches every
+        # torso). Not replayed to the end: the end state of a game-ending log
+        # is not an observation the replay compares (a bucket of its own,
+        # 2026-11-30; it was counted in "unit not in both observations")
+        assert skipped["trigger: running with damaged hip actuato: several paths to the "
+                       "unit's next state"] == 1
+        assert skipped[BR.RUN_GAME_END] == 3
+        assert skipped["unit not in both observations"] == 59
         assert set(skipped) == {
             "no piloting roll and no breach record", "weapon fire hit the unit in the same log",
-            "trigger: running & turning on pavement", "trigger: running with damaged hip actuato",
+            "trigger: running & turning on pavement",
+            "trigger: running with damaged hip actuato: several paths to the unit's next state",
+            BR.RUN_GAME_END,
             "trigger: landing with damaged leg actuato: water-entry fall: the hex left is not "
             "in the record", "unit not in both observations",
             "pilot roll: wake_up", "unit inside a building", "trigger: entering Rubble",
@@ -309,7 +324,7 @@ class TestMoveReplay:
 
     def test_moves_in_the_record(self):
         assert dict(Counter(_move_kind(ep) for ep in _fixture()["episodes"])) == MOVES
-        assert len(_with_move()) == 1408
+        assert len(_with_move()) == 1485
         # every episode with a roll only the move replay knows has its move
         assert all("move" in ep for ep in _fixture()["episodes"] if ep.get("move_only"))
 
@@ -322,12 +337,9 @@ class TestMoveReplay:
         """What the replay sets aside, counted: differences of the sim's fall
         on a step of a walk that are older than the breach port."""
         firsts = [ep for ep in _with_move() if ep["move"].get("first_step")]
-        falls = [ep for ep in _with_move() if ep["move"].get("any")]
-        errors, residual = _replay_moves(firsts + falls)
+        errors, residual = _replay_moves(firsts)
         assert not errors and dict(residual) == MOVE_RESIDUAL
-        assert set(_replay_moves(falls)[1]) == {"movement type after a failed get-up"}
-        assert not _replay_moves([ep for ep in _with_move() if not ep["move"].get("first_step")
-                                  and not ep["move"].get("any")])[1]
+        assert not _replay_moves([ep for ep in _with_move() if not ep["move"].get("first_step")])[1]
 
     def test_fall_height_of_a_step_into_water(self, monkeypatch):
         """The 38 falls on a walk's first step into water, 14 of them off a
@@ -434,3 +446,145 @@ class TestMoveReplay:
                     and not mv.get("first_step") and mv["mp_used"] > ep["end"]["mp_walk"]):
                 eps.append(ep)
         assert len(eps) == 6 and not _replay_moves(eps)[0]
+
+    def test_movement_type_of_a_failed_get_up(self, monkeypatch):
+        """The same for a failed get-up whose fall cost MP (a leg lost, a hip
+        hit): Java's type is the GET_UP step's, by the MP before it
+        (``moveType = stepMoveType``, MovePathHandler.java:2080). Two stored
+        falls; with the MP after the fall the sim calls them runs."""
+        from megamek_gym.sim import game_movement
+        falls = [ep for ep in _with_move() if ep["move"].get("any")]
+        assert len(falls) == 219 and _replay_moves(falls) == ([], Counter())
+        orig = game_movement._stand_movement_type
+        monkeypatch.setattr(game_movement, "_stand_movement_type",
+                            lambda unit, mp_spent, mp=None: orig(unit, mp_spent))
+        errors, _ = _replay_moves(falls)
+        assert sum("movement type: sim run, Java MOVE_WALK" in e for e in errors) == 2
+
+
+class TestRunningWithDamage:
+    """Java's roll for running with a damaged hip or gyro
+    (``Entity.checkRunningWithDamage``, MovePathHandler.java:516-520), in the
+    77 stored moves that hold it, through ``Game._execute_move``: when it is
+    made, its target, its place among the move's rolls, the fall of a failed
+    one (in place, the move still a run)."""
+
+    @staticmethod
+    def _runs() -> list[dict]:
+        return [ep for ep in _with_move()
+                if any(k == "psrs" and r["trigger"] == BR.RUN_TRIGGER for k, r in ep["recs"])]
+
+    def test_what_the_moves_hold(self):
+        eps = self._runs()
+        assert len(eps) == 77 and all(ep.get("move_only") for ep in eps)
+        kinds: Counter = Counter()
+        targets: Counter = Counter()
+        for ep in eps:
+            cs = ep["start"]["crit_state"]
+            gyro = cs["gyro_hits"] > 0
+            hip = bool(cs["right_leg"]["hip_hits"] or cs["left_leg"]["hip_hits"])
+            rec = next(r for k, r in ep["recs"] if k == "psrs" and r["trigger"] == BR.RUN_TRIGGER)
+            kinds[("gyro" if gyro else "") + ("+hip" if hip else "") or "flooded on the way",
+                  "pass" if rec["passed"] else "fail"] += 1
+            targets[rec["target_number"]] += 1
+            assert ep["move"]["java"][0] == "MOVE_RUN" and not ep["move"]["is_jump"]
+        assert dict(kinds) == {("gyro", "pass"): 24, ("gyro", "fail"): 17, ("+hip", "pass"): 19,
+                               ("+hip", "fail"): 15, ("gyro+hip", "pass"): 1,
+                               ("flooded on the way", "fail"): 1}
+        assert dict(targets) == {7: 30, 8: 44, 9: 2, 10: 1}
+        assert sum(1 for ep in eps if ep["start"]["prone"]) == 45       # get up, then the roll
+        assert sum(1 for ep in eps if not ep["move"]["path"]) == 13     # standing up is the run
+
+    def test_exact(self):
+        errors, residual = _replay_moves(self._runs())
+        assert not errors and not residual, errors[:8]
+
+    def test_two_sided(self, monkeypatch):
+        """The moves without Java's roll must not roll: 176 stored runs have
+        none (the unit undamaged, or down at the end of its path); with the
+        damage condition dropped the 96 that end standing roll."""
+        from megamek_gym.sim import game_movement
+        mine = {id(ep) for ep in self._runs()}
+        others = [ep for ep in _with_move() if id(ep) not in mine
+                  and (ep["move"].get("java") or [None])[0] == "MOVE_RUN"]
+        assert len(others) == 176 and not _replay_moves(others)[0]
+        monkeypatch.setattr(game_movement, "runs_with_damage", lambda unit: True)
+        errors, _ = _replay_moves(others)
+        standing = [ep for ep in others if not ep["end"]["prone"] and not ep["end"]["destroyed"]]
+        assert len({e.split(" (move)")[0] for e in errors}) == len(standing) == 96
+
+    def test_no_roll(self, monkeypatch):
+        from megamek_gym.sim.game_movement import MovementPhaseMixin
+        monkeypatch.setattr(MovementPhaseMixin, "_resolve_run_damage_psr", lambda self, unit: None)
+        errors, _ = _replay_moves(self._runs())
+        assert len({e.split(" (move)")[0] for e in errors
+                    if "Java record the sim did not produce: psrs" in e}) == 77
+
+    def test_roll_for_a_walk_too(self, monkeypatch):
+        """Damaged units that walk: Java has no roll (16 stored moves of a
+        unit with a gyro or hip hit that Java calls a walk and that end
+        standing)."""
+        from megamek_gym.sim import game_movement
+        from megamek_gym.sim.game_movement import MovementPhaseMixin
+
+        def damaged(ep):
+            cs = ep["start"]["crit_state"]
+            return (cs["gyro_hits"] > 0 or cs["right_leg"]["hip_hits"] or cs["left_leg"]["hip_hits"])
+        walks = [ep for ep in _with_move() if damaged(ep) and not ep["end"]["prone"]
+                 and not ep["end"]["destroyed"]
+                 and (ep["move"].get("java") or [None])[0] == "MOVE_WALK"]
+        assert len(walks) == 16 and not _replay_moves(walks)[0]
+        orig = MovementPhaseMixin._resolve_run_damage_psr
+
+        def any_type(self, unit):
+            kept, unit.movement_type = unit.movement_type, "run"
+            try:
+                return orig(self, unit)
+            finally:
+                unit.movement_type = kept
+        monkeypatch.setattr(MovementPhaseMixin, "_resolve_run_damage_psr", any_type)
+        errors, _ = _replay_moves(walks)
+        assert len({e.split(" (move)")[0] for e in errors}) == 16
+
+    def test_target(self, monkeypatch):
+        from megamek_gym.sim import game_movement
+        monkeypatch.setattr(game_movement, "terrain_psr_modifier", lambda board, x, y: 1)
+        errors, _ = _replay_moves([ep for ep in self._runs() if not ep["start"]["prone"]])
+        assert sum(BR.RUN_TRIGGER in e and "the sim rolls piloting at +1" in e for e in errors) == 32
+
+    def test_order_after_the_get_up_roll(self):
+        """Java's records with the run's roll before the get-up roll: the sim
+        rolls for getting up first."""
+        swapped = []
+        for ep in self._runs():
+            recs = ep["recs"]
+            if (len(recs) > 1 and recs[0][0] == recs[1][0] == "psrs"
+                    and recs[0][1]["trigger"] == "getting up"
+                    and recs[1][1]["trigger"] == BR.RUN_TRIGGER
+                    and recs[0][1]["target_number"] == recs[1][1]["target_number"]):
+                bad = copy.deepcopy(ep)
+                bad["recs"][0], bad["recs"][1] = bad["recs"][1], bad["recs"][0]
+                swapped.append(bad)
+        assert len(swapped) == 45
+        errors, _ = _replay_moves(swapped)
+        assert len({e.split(" (move)")[0] for e in errors}) == 45
+
+    def test_dry_when_it_falls_ashore(self, monkeypatch):
+        """A Preta lying in depth-1 water (everything WET) gets up, runs one
+        hex onto land and fails the roll there: Java rolls no breach for the
+        fall's hit (the step onto land set every location NORMAL). Without
+        the exposure of the last step the sim rolls one."""
+        from megamek_gym.sim import game_movement
+        ep = next(ep for ep in self._runs() if ep["i"] == 20
+                  and ep["g"] == "topup/bf2_preta_hbk_s2_4.json.gz")
+        assert ep["start"]["prone"] and ep["start"]["elevation"] == -1 and ep["end"]["elevation"] == 0
+        assert not any(k == "breaches" for k, _ in ep["recs"]) and not _replay_moves([ep])[0]
+        orig, calls = game_movement.set_locations_exposure, []
+
+        def skip_first(unit, depth, prone=None):
+            calls.append(depth)
+            if len(calls) > 1:
+                orig(unit, depth, prone)
+        monkeypatch.setattr(game_movement, "set_locations_exposure", skip_first)
+        errors, _ = _replay_moves([ep])
+        assert any("the sim rolls for a breach" in e for e in errors)

@@ -531,11 +531,11 @@ check-false and the unit cannot fall, `doSkillCheckInPlace` (`TWGameManager.java
 fire on the unit in the same log, a skid check in the same move). The gyro case is among them (a gyro hit and no
 hip damage: target 5 + 3).
 
-**Where it is**: branch `hull-breach-run-damage`, stacked on this branch — not on `hull-breach`. The prediction
-of the next paragraph held (the rule changes open-board games), which the assignment names as the condition to stop
-and report, a retrain being under way on the open-board sim. This branch therefore carries the rule's description
-and decision rule only; the implementation, its pins and its measurements are on the stacked branch, in the
-section "Part B: results" that this entry has there.
+**Where it is**: this branch, `hull-breach-run-damage`, stacked on `hull-breach` — not on `hull-breach`. The
+prediction of the next paragraph held (the rule changes open-board games), which the assignment names as the
+condition to stop and report, a retrain being under way on the open-board sim. `hull-breach` therefore carries the
+rule's description and decision rule only; the implementation, its pins and its measurements are here ("Part B:
+results", below).
 
 **Scope warning, stated before any run**: this rule is not a water rule. A gyro or hip critical hit happens on
 every board, so seeded games change on the open boards too wherever such a unit runs. The assignment expects the
@@ -564,6 +564,147 @@ get-up's movement type back out of this branch):
    with a BACKLOG row; not a reason to drop the rule.
 4. Every `MOVED` / `BRANCH` verdict of Part A and of Part B is named with the tree that produced it (base →
    `d7cdfd5` → Part A → Part B) and a cause or a BACKLOG row.
+
+### Part B: results (branch `hull-breach-run-damage`; sim and pins `11603fc`, seeded pins `91add62`)
+
+**The rule on Java's dice.** Of the 81 stored logs with the roll that pass the episode rule, **77 are replayed
+through `Game._execute_move`, all exact** (`tests/test_breach_replay.py::TestRunningWithDamage`); 3 units are not
+in the next observation and one move is not in the record (several paths to its end state). Measured:
+
+| | |
+|---|---|
+| Damage | gyro hit only **41** (24 passed, 17 failed) · a hip 34 (19 / 15) · both 1 · neither at the start, the leg flooded on the way 1 (failed) |
+| Target | 7 (30), 8 (44), 9 (2), 10 (1): the base roll, nothing added |
+| Unit | 45 lie prone at the start: the get-up roll, then this one; 13 of them move no hex (the get-up is the run) |
+| Java's `moved` | `MOVE_RUN` in all 77, also after the fall of a failed roll |
+| Two-sided | 176 stored runs without the roll (unit undamaged, or down at the end of the path) and 16 walks of damaged units that end standing: no roll in the sim either |
+
+Controls, each reported by the replay: no roll (77 of 77), the roll for a walk too (16 of 16), the damage condition
+dropped (96 of 96 standing runs), the target off by one (32 of 32 standing starts), the roll before the get-up roll
+(45 of 45, on Java's records swapped), no exposure of the last step (the Preta of `topup/bf2_preta_hbk_s2_4`,
+observation 20: it lay in the pond, got up, ran ashore and fell there; Java rolls no breach). The gyro case is
+pinned on Java's dice (41 moves); no part of the roll is from source only except the sprint's +2 and the roll of
+the opponent's unit, which goes through the same function (`tests/test_run_damage_roll.py`, 15 rule tests).
+
+**One thing the replay added to the rule**: the exposure of the last step. Java sets the location statuses at
+every step, a get-up or a turn in place included (`MovePathHandler.java:3014-3021`); the sim set them per step
+only on the paths `_resolve_movement_psrs` walks, and at the end of the move. Nothing came between until this roll:
+a mek that lay in water, got up and ran onto land was still WET when the roll failed there, and its fall rolled
+for a breach. `_resolve_run_damage_psr` sets the exposure of the hex first.
+
+**With it on this branch: the movement type of a failed get-up** (`_stand_up`, by the MP before the attempt; Java
+`moveType = stepMoveType`, `MovePathHandler.java:2080`). 2 stored falls, exact here, set aside on `hull-breach`
+(`TestMoveReplay::test_movement_type_of_a_failed_get_up`). Held with Part B for the same reason: it changed one
+open-board hash game on its own.
+
+**Game hash** (both references, both pathfinder forms, from a clean export of `11603fc`; the two forms report the
+same games): **the stop condition is met.** 60 of 296 random games differ in 28 of 37 cells and 19 of 64 long games
+in all 8 long cells. Random — `hbk_bf2`, `hbk_downtown`, `hbk_grass`, `jenner_bf2`,
+`jenner_bf2_jumpaction`, `jenner_bf2_reply`, `jenner_desert`, `jenner_downtown`, `jenner_downtown_sprint`,
+`jenner_grass`, `locust_bf2`, `locust_bf2_1v2`, `locust_bf2_sprint`, `locust_desert`, `locust_downtown`,
+`locust_grass`, `locust_grassew`, `preta_bf2`, `preta_desert`, `preta_downtown`, `treb_bf2`, `treb_desert`,
+`treb_downtown`, `treb_grass`, `treb_woodland`, `urbie_bf2`, `urbie_downtown`, `urbie_grass`; long —
+`hbk_downtown_long`, `jenner_bf2_jumpaction_long`, `jenner_desert_long`, `locust_bf2_long`,
+`locust_downtown_long`, `preta_grass_long`, `treb_woodland_long`, `urbie_downtown_long`. **Open boards: 23 games in
+14 cells** (11 random, 3 long). The sim of this branch differs from `641dae5` in `_resolve_run_damage_psr` and in
+the type of a failed get-up only, so these are games in which a unit with a gyro or hip hit runs, or falls getting
+up with a leg lost. Both references need re-recording at the merge, for every board.
+
+**Gate** (same command and seeds, 502 s; from the export), Part A `641dae5` → Part B:
+
+* **Every one of the 33 groups changes**, the nine Woodland groups included; the largest move of any quantity is
+  1.75 points (Princess, Locust, Woodland: LOSS). **No verdict changes**: the same 9 `BRANCH` and 2 `KNOWN` groups,
+  no `MOVED`, no `NEW`. One quantity newly crosses the flag bar inside a group that is `BRANCH` already: Princess,
+  Locust, Downtown, DRAW −2.8 → −3.2\* (0.4 points; LOSS in that group was flagged before, +4.9\* → +5.4\*): the
+  Downtown building rules' group, moved by this rule by under half a point.
+* Rule 2: **the six BattleForce 2 Princess mirrors stay `ok` and unflagged** (WIN / LOSS gap, Part A → Part B:
+  Hunchback −4.7 / +4.0 → −4.7 / +3.7; Jenner −3.7 / +3.7 → −3.0 / +3.2; Locust −3.8 / +4.3 → −3.7 / +3.5; Preta
+  +2.0 / −3.8 → +1.2 / −3.7; Trebuchet +5.7 / −5.8 → +4.7 / −4.7; UrbanMech +1.7 / −4.2 → +1.2 / −3.2). All six
+  LOSS gaps and five of the six WIN gaps move toward Java (the sixth does not move).
+* Rule 3: **(a)**. Over the 18 Princess-arm groups the pooled WIN gap is +0.42 → +0.43 and the mean |WIN gap| 2.57
+  → 2.47 (BattleForce 2: 3.58 → 3.06; Woodland 2.05 → 2.24; Downtown 2.08 → 2.12). **The prediction was wrong**:
+  the scripted side does not lose 0.5 to 3 points of WIN to the roll. Its sim WIN share moves −0.3 on BattleForce
+  2, +0.4 on Woodland, −0.2 on Downtown — no direction; Princess's units run with damage too (her fall term weighs
+  the roll, it does not forbid the run).
+* Both scripted, UrbanMech, BattleForce 2 stays unflagged (CAP +1.7 → +0.7); the park cell too (LOSS −3.0 → −2.8).
+
+**Suites** (unit, `-n 4`, on `11603fc`): 2,174 passed, 9 failed — six `test_game_hash.py` reference tests (the
+cells `locust_bf2`, `jenner_downtown_sprint`, `jenner_bf2_jumpaction` in both forms: the references, to be
+re-recorded at the merge), `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool` (fails on
+master), and two seeded-game pins, re-measured in `91add62` and passing there:
+
+| Test | Change | Why |
+|---|---|---|
+| `test_pred_reply.py::TestOracleHex::test_block_is_perfect_predictor_block` | 282 → 284 decisions, (277, 18) → (280, 20) valid / with a fall | counts of a seeded BattleForce 2 trajectory set, re-pinned as at every sim change; the bound (> 0.9 of the rounds without a fall hit: 252 of 260) is unchanged and holds |
+| `test_outcome_parity.py::TestSim::test_a_legged_princess_plays_on` | seed 278 (leg lost in round 6 of 8) → seed 120 (round 7 of 9) | the test's rule is "the first game from seed 120 in which her unit loses a leg before the last round"; with the roll that is seed 120 itself. Both asserts kept |
+| `test_breach_replay.py` (`TestFixture`, `MOVES`, `RECORDS`) | 1,446 → 1,523 episodes, 469 → 546 walks, the skip reasons | the 77 episodes with the roll; pins by hand |
+
+`tools/validation/test_delta.py fac946a hull-breach-run-damage`: 0 removed, 0 renamed, 0 shadowed, 0 new floors.
+
+**Left for the merge** (BACKLOG row "Merge `hull-breach-run-damage`"): ~~the docstring of
+`movement.run_damage_probability`; the `docs/sim-status.md` row~~ — both done in the second review fixes (below).
+
+**Reading.** The rule is Java's on 77 of 77 stored moves, changes no parity verdict and leaves BattleForce 2
+ready. It is not mergeable while the open-board retrain runs: it changes those games.
+
+### Part B: second review fixes (2026-11-30)
+
+A second independent review gave Part B "merge after fixes" (and only after the box retrain drains). Its findings
+and what was done, on this branch after merging `hull-breach` (`e0c9ad4`, the A1 / H1 fixes of Part A):
+
+* **B1 — the run roll in the retry branch had no pin.** `_stand_up`'s retry (up after a failed get-up, then on
+  toward the destination) makes the roll when the whole turn is a run, but the stored Java logs hold one turn each
+  and the replay holds the sim to it (`_can_stand` False), so nothing reached it. Rule tests from source
+  (`MovePathHandler.java:516-520`, `Entity.checkRunningWithDamage` Entity.java:8171-8193, `continueTurnFromFall`
+  :1084-1096): `tests/test_run_damage_roll.py::TestOrder::test_up_after_a_failed_get_up_then_a_run` (a prone
+  Hunchback with a gyro hit fails the first get-up, gets up at the second, walks two hexes: 6 MP, a run; the roll
+  is made, target 5 + 3 = 8, fails, the fall is where it stopped, the get-up's fall stays in `standup_falls`) and
+  its control `test_up_after_a_failed_get_up_in_place_is_no_run` (up in its hex at 4 MP = walk MP: a walk, no
+  die). Mutation: the retry branch's roll removed — the first test fails, the 77-move replay does not notice
+  (as the review said). *From source only.*
+* **Sim-status row** for the roll added (`docs/sim-status.md`, "PSR & Falls"). **Docstring** of
+  `movement.run_damage_probability` corrected (it said the sim does not roll when a unit moves). `movement.py` is
+  a fingerprinted pathfinder source: the compiled pathfinder was rebuilt into scratch with
+  `tools/build_pathfind.py --build-lib` (fingerprint `ec4d16b8497145f7`) and every run of this section used that
+  build; a docstring changes no behaviour.
+* **The three run-trigger logs with no end observation** have their own skip bucket
+  (`breach_replay.RUN_GAME_END`, "the game ended in the log"; 3, and "unit not in both observations" 62 → 59). In
+  all three the game ended in that log, so the units are only in `final_units`: the other unit destroyed
+  (`topup/bf2_jenner_jenner_s0_0`, obs 30), the round cap (`topup/bf2_treb_urbie_s5_3`, obs 39), and the unit's
+  own destruction (`topup/bf2_treb_urbie_s5_4`, obs 15: water entry, a leg breach, the failed run roll, a fall that
+  breaches every torso). Not replayed to the end: that needs a comparison of a post-game state the replay does not
+  have; not straightforward, so a bucket. The fixture was rebuilt from the same raw logs: the 1,523 episodes are
+  identical, only `meta.skipped` changed.
+
+**Behaviour changes of Part B the first write-up did not list** (in addition to "the roll is made" and "the type
+of a failed get-up"):
+
+1. **`fell` / `psr_reason` now also mark a fall at the destination.** A failed run roll sets `fell` True in the
+   move record with `psr_reason` "running with damaged hip actuator or gyro" and `fall_hex` = the hex the unit
+   reached. Every consumer that reads `fell` as "stopped short of its move" now also sees falls at the end of a
+   completed move. Checked: `test_pred_reply.py::TestOracleHex::test_block_is_perfect_predictor_block` leaves
+   "fell" rounds out of its bound because "a fall stops a unit short of its move". On its seeds (41-100, this
+   branch) none of the 20 fall rounds is a run-roll fall (17 get-up falls, 3 water-entry falls), so the pin means
+   what it says today; but its rationale no longer covers every `fell` round: a run-roll fall leaves the unit on
+   the predicted hex (prone, another facing). **Not changed** — reported; a future pin shift there would need
+   the filter to read `psr_reason`.
+2. **Retry branch: the run fall overwrites the move record's fall keys.** Up after a failed get-up, a failed run
+   roll merges its fall into the record (`{**stand_info, **run_fall}`): `psr_reason`, `psr_target`, `psr_roll`,
+   `fall_hex`, `fall_damage`, the pilot's roll are the run fall's; the get-up falls remain in `standup_falls`.
+3. **Every run by a damaged unit spends 2d6, pass or fail.** Any seeded game in which a mek with a gyro or hip hit
+   runs draws two more dice from the game's generator, so it diverges from the old sim even when no one falls
+   (so hash games can differ with no fall in them; how many of the 60 / 19 above are of that kind was not
+   counted).
+
+**Suites (second review fixes)**: on `d267f57` (merged `hull-breach` `e0c9ad4`), compiled pathfinder
+from the scratch rebuild: the new and touched test files (`test_run_damage_roll.py`, `test_breach_replay.py`,
+`test_hull_breach.py`, `test_jump_landing_psr.py`, `test_java_corpus_breach.py`, `test_bridge_fields.py`) `-n0`:
+150 passed. Unit suite `-n 4`: **2,182 passed, 7 failed** — the six `test_game_hash.py` reference tests of the
+first Part B run (`locust_bf2`, `jenner_downtown_sprint`, `jenner_bf2_jumpaction`, both forms: the references, to
+re-record at the merge) and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool` (fails
+on master). No game-hash reference or accepted table re-recorded; no gate or hash run on this round (the fixes
+change no sim behaviour: tests, a skip bucket, a docstring, docs — the Part B numbers above stand, plus A1's two
+gate games carried in by the merge).
 
 ## Records
 

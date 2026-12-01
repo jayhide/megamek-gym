@@ -75,14 +75,17 @@ _ACTUATOR = ("hip actuator hit", "leg/foot actuator hit")
 LANDING_TRIGGER = "landing with damaged leg actuator or gyro"
 #: Entity.checkRunningWithDamage (Entity.java:8187)
 RUN_TRIGGER = "running with damaged hip actuator or gyro"
+#: Skip bucket of the logs with that roll in which the game ended
+#: (``extract_episodes``)
+RUN_GAME_END = "trigger: running with damaged hip actuato: the game ended in the log"
 #: Triggers only the move replay (``replay_move``) takes: an episode with one
 #: is kept when the unit's move is in the record (``own_move``).
-MOVE_ONLY_TRIGGERS: tuple = (LANDING_TRIGGER,)
+MOVE_ONLY_TRIGGERS: tuple = (LANDING_TRIGGER, RUN_TRIGGER)
 _SIDES = ("front", "right", "right", "rear", "left", "left")
 #: Whether the move replay sets aside the movement type of a failed get-up
 #: (``replay_move``): True while ``MovementPhaseMixin._stand_up`` reads it off
-#: the MP after the fall.
-GET_UP_TYPE_RESIDUAL = True
+#: the MP after the fall (branch ``hull-breach``; corrected here).
+GET_UP_TYPE_RESIDUAL = False
 _MOVED = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run", "MOVE_JUMP": "jump",
           "MOVE_SPRINT": "sprint", "MOVE_SKID": "skid"}
 _UNIT_KEYS = ("id", "owner", "chassis", "model", "x", "y", "facing", "elevation", "prone", "heat",
@@ -169,6 +172,16 @@ def extract_episodes(game: dict, rel: str) -> tuple[list[dict], Counter]:
             if why is None and (end is None or start.get("crit_state") is None
                                 or start.get("destroyed")):
                 why = "unit not in both observations"
+                if (end is None and "final_units" in obs[i]
+                        and any(k == "psrs" and r["trigger"] == RUN_TRIGGER for k, r in recs)):
+                    # the game ended in this log (the units only in
+                    # ``final_units``, after the end of the game): 3 logs with
+                    # the roll for running with damage, by the other unit's
+                    # destruction, the round cap, and once by this unit's own
+                    # (topup/bf2_treb_urbie_s5_4, observation 15: water entry,
+                    # a leg breach, a failed run roll, a fall that breaches
+                    # every torso)
+                    why = RUN_GAME_END
             if why is None and start.get("crew_unconscious"):
                 why = "pilot unconscious"
             if why is None and (start.get("in_building") or end.get("in_building")):
