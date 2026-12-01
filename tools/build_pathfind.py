@@ -71,10 +71,12 @@ def built_source_hash(path: str | Path) -> str:
 
 def build(build_lib: str | Path | None = None, *, build_temp: str | Path | None = None,
           source: str | Path | None = None, source_hash: str | None = None,
-          quiet: bool = False) -> Path:
+          quiet: bool = False, optimize: str = "-O2") -> Path:
     """Compile *source* (default: this tree's _pathfind.c) into *build_lib*
     (None: in place at the repo root). *source_hash* overrides the compiled-in
-    fingerprint (tests building a perturbed copy). Always compiles; returns the
+    fingerprint (tests building a perturbed copy). *optimize*, the
+    optimisation flag, comes after ``CFLAGS`` (the coverage build of
+    tools/validation/pathfind_coverage.py passes -O0). Always compiles; returns the
     built file after checking that it loads and carries the fingerprint
     (:class:`BuildError` otherwise)."""
     from setuptools import Extension, setup
@@ -101,7 +103,7 @@ def build(build_lib: str | Path | None = None, *, build_temp: str | Path | None 
         setup(
             name="megamek_pathfind",
             ext_modules=[Extension("_megamek_pathfind", [src.name], define_macros=macros,
-                                   extra_compile_args=["-O2"])],
+                                   extra_compile_args=[optimize])],
             script_args=(["-q"] if quiet else []) + ["build_ext", "--force", "--build-temp",
                                                      str(build_temp), *out_args],
             script_name="build_pathfind.py",

@@ -1613,7 +1613,8 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
 
     It is called only with inputs the compiled form reproduces exactly: exact
     ints (no float tonnage, no numpy ints: the output tuples would carry other
-    types), the start hex on the board, facings 0..5, a blocked hex that is None
+    types), a board of at most 2**20 hexes, the start hex on the board, facings
+    0..5, a blocked hex that is None
     or a tuple of two ints, the module's mirrored helpers not replaced at run
     time (a monkeypatched ``_step_target``, ``_is_better_output``,
     ``_java_node_order``, ``water_psr_modifier``, a changed step constant or
@@ -1628,6 +1629,7 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
         return None
     width, height = board.width, board.height
     if not (type(width) is int and type(height) is int and width > 0 and height > 0
+            and width * height <= 1 << 20
             and type(start_x) is int and 0 <= start_x < width
             and type(start_y) is int and 0 <= start_y < height
             and _c_int(walk_mp) and _c_int(run_mp) and _c_int(unit_tonnage)
@@ -1881,6 +1883,9 @@ def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
                        "path": sprint_data[3], "backward_mask": sprint_data[4], "is_sprint": True, "bfs_pass": bfs_pass})
 
 
+_EMIT_WALK_RUN = _emit_walk_run
+
+
 def _enumerate_standing_moves(unit: Unit, board: Board,
                               enemy_xy: tuple[int, int] | None = None,
                               sprint_mp: int | None = None,
@@ -1944,6 +1949,16 @@ def _build_moves_deque(unit: Unit,
     # Java: paths.add(new MovePath(game, entity)) — empty path, original facing
     moves.append({"dest_x": sx, "dest_y": sy, "facing": sf, "mp_used": 0,
                    "hexes_moved": 0, "success_probability": 1.0, "path": ()})
+
+    # The rest through the compiled module when it is there: the same dicts
+    # in the same order (it declines result dicts of any other shape than the
+    # searches', and ``_emit_walk_run`` replaced at run time is honoured here).
+    build = getattr(_pathfind, "build_moves", None)
+    if (build is not None and _emit_walk_run is _EMIT_WALK_RUN
+            and _c_int(sx) and _c_int(sy) and _c_int(sf)):
+        out = build(moves[0], sx, sy, sf, fwd_w, fwd_r, fwd_s, bwd_w, bwd_r, bwd_s)
+        if out is not None:
+            return out
 
     # Collect all keys across both passes
     all_keys = set(fwd_w) | set(fwd_r) | set(bwd_w) | set(bwd_r) | set(fwd_s) | set(bwd_s)
@@ -2175,6 +2190,12 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     # layers[D-1]. (Every hex of a chain that ends next to t is on a geodesic to
     # t -- dist(hi, t) = D - i by the triangle inequality -- so this is the
     # layer-by-layer search toward each landing hex, run once for all of them.)
+    if getattr(_pathfind, "enumerate_jump_moves", None) is not None:
+        out = _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt,
+                                   effective_tonnage, enemy_xy, base_piloting_target,
+                                   has_damage)
+        if out is not None:
+            return out
     nb = board.neighbor_table
     elev, bldg_elev = board._elev, board._bldg_elev
     layers = [{(sx, sy)}]
@@ -2261,6 +2282,72 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                 })
 
     return moves
+
+
+_BOARD_HEX_DISTANCE = Board.hex_distance
+_TERRAIN_PSR_MODIFIER = terrain_psr_modifier
+
+
+def _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt, effective_tonnage,
+                         enemy_xy, base_piloting_target, has_damage):
+    """The landing-hex loop of ``_enumerate_jump_moves`` through the compiled
+    module; None when it declines, and the Python loop runs instead.
+
+    As ``_compiled_search``: called only with what the compiled form
+    reproduces exactly -- exact ints, a board of at most 2**20 hexes, the start
+    hex on the board, an enemy hex that is None or a tuple of two ints, float
+    probabilities, and nothing it
+    mirrors replaced at run time (``_mirrors_replaced``;
+    ``terrain_psr_modifier``, which it takes as 0 for every hex;
+    ``Board.hex_distance``, which it reads from the board's distance table as
+    the method does). The module declines a board table it does not reproduce.
+    """
+    if (_mirrors_replaced(board) or terrain_psr_modifier is not _TERRAIN_PSR_MODIFIER
+            or Board.hex_distance is not _BOARD_HEX_DISTANCE
+            or type(board).hex_distance is not _BOARD_HEX_DISTANCE
+            or "hex_distance" in getattr(board, "__dict__", ())):
+        return None
+    width, height = board.width, board.height
+    wh = getattr(board, "_wh", None)
+    if not (type(width) is int and type(height) is int and width > 0 and height > 0
+            and width * height <= 1 << 20
+            and type(wh) is int and 0 <= wh <= _C_INT_LIMIT
+            and type(sx) is int and 0 <= sx < width
+            and type(sy) is int and 0 <= sy < height
+            and type(reach) is int and 0 < reach <= _C_INT_LIMIT
+            and _c_int(stand_cost) and _c_int(max_alt) and _c_int(effective_tonnage)
+            and type(base_piloting_target) is int):
+        return None
+    ex = ey = -1
+    enemy_ok = False
+    if enemy_xy is not None:
+        if not (type(enemy_xy) is tuple and len(enemy_xy) == 2
+                and type(enemy_xy[0]) is int and type(enemy_xy[1]) is int):
+            return None
+        ex, ey = enemy_xy
+        if 0 <= ex < width and 0 <= ey < height:
+            # the Python loop asks this (with the same arguments) when it comes
+            # to the enemy's hex within reach; asked here for every on-board
+            # enemy hex, so anything it raises is left to the Python loop
+            try:
+                enemy_ok = _building_allows_stacking(board, sx, sy, ex, ey, jumping=True)
+            except Exception:
+                return None
+        else:
+            ex = ey = -1      # never equal to an on-board hex
+    # terrain_psr_modifier is 0 for every hex; water_psr_modifier is the same
+    # for every depth >= 3 (the C side caps there)
+    probs = [_PSR_PROBS.get(base_piloting_target, 0.0) if has_damage else 1.0]
+    probs += [_PSR_PROBS.get(base_piloting_target + water_psr_modifier(d), 0.0)
+              for d in (1, 2, 3)]
+    for p in probs:
+        if type(p) is not float:
+            return None
+    return _pathfind.enumerate_jump_moves(
+        board.neighbor_table, board._elev, board._bldg_elev, board._bldg_cf,
+        board._bridge_cf, board._depth, board._dist_table, width, height, wh,
+        sx, sy, reach, stand_cost, max_alt, effective_tonnage, ex, ey, bool(enemy_ok),
+        *probs)
 
 
 def landing_roll_needed(unit: Unit) -> bool:

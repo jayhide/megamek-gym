@@ -1,5 +1,9 @@
 /*
- * Compiled form of movement._facing_bfs_deque (optional C extension).
+ * Compiled form of movement._facing_bfs_deque, of the landing-hex loop of
+ * movement._enumerate_jump_moves (enumerate_jump_moves, below) and of
+ * movement._build_moves_deque (build_moves, below): optional C extension.
+ *
+ * facing_bfs_deque:
  *
  * The same search as the Python function, step for step: the same queue
  * (heapq order on (mp, -hexes, insertion seq) for the RL list's search, Java's
@@ -24,7 +28,8 @@
  * W x H grid, a value out of range) makes it decline: it returns None with no
  * exception set, and the Python body runs instead (as for a path longer than
  * MAX_PATH or a queue counter that would overflow its key field).
- * tests/test_pathfind_ext.py compares the two on random searches and
+ * tests/test_pathfind_ext.py compares the two on random searches (the jump
+ * loop and the move dicts: tests/test_pathfind_moves.py) and
  * tests/data/game_hashes.json pins whole games; change both together.
  *
  * Build: python tools/build_pathfind.py (setuptools + a C compiler).
@@ -318,7 +323,8 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         PyErr_SetString(PyExc_TypeError, "facings must be a list");
         return NULL;
     }
-    /* movement._compiled_search never passes these (it runs the Python body) */
+    /* movement._compiled_search never passes these: it runs the Python body for a
+     * board outside 1..2**20 hexes and for an off-board start */
     if (W <= 0 || H <= 0 || (int64_t)W * H > (1 << 20)) {
         PyErr_SetString(PyExc_ValueError, "board size out of range");
         return NULL;
@@ -631,11 +637,412 @@ done:
     return result;
 }
 
+/* ---- jump enumeration -------------------------------------------------- */
+
+/* move-dict keys of movement._enumerate_jump_moves, in its insertion order */
+enum { K_DEST_X, K_DEST_Y, K_FACING, K_MP_USED, K_HEXES_MOVED, K_SUCCESS, K_PATH, K_IS_JUMP,
+       N_KEYS,
+       /* the further keys of a ground move (movement._emit_walk_run) and its
+        * bfs_pass values */
+       K_BACKWARD_MASK = N_KEYS, K_BFS_PASS, K_IS_SPRINT, V_FORWARD, V_BACKWARD, N_STRINGS };
+static const char *const key_names[N_STRINGS] = {
+    "dest_x", "dest_y", "facing", "mp_used", "hexes_moved", "success_probability", "path",
+    "is_jump", "backward_mask", "bfs_pass", "is_sprint", "forward", "backward"};
+static PyObject *keys[N_STRINGS];
+
+/* a board value this file reproduces: an exact int within +-VAL_LIMIT */
+static int get2_val(PyObject *lst, int a, int b, long *out) {
+    int r = get2(lst, a, b, out);
+    if (r == 0 && (*out < -VAL_LIMIT || *out > VAL_LIMIT)) return DECLINE;
+    return r;
+}
+
+#define JTRY(expr)                                  \
+    do {                                            \
+        int r_ = (expr);                            \
+        if (r_ == DECLINE) goto decline;            \
+        if (r_ < 0) goto done;                      \
+    } while (0)
+
+/*
+ * Compiled form of the landing-hex loop of movement._enumerate_jump_moves
+ * (the caller works out the jump MP, the altitude cap, the unit's rolls and
+ * whether the enemy's hex may be entered):
+ *
+ * - layers: layer 0 is the start hex; layer d (1 <= d < reach) holds the
+ *   neighbours n of a layer d-1 hex with dist(start, n) == d and
+ *   elev[n] + bldg_elev[n] <= max_alt. A hex is in at most one layer (its
+ *   distance), so the layers are one int per hex.
+ * - landing hexes in column order (x, then y): dist in 1..reach; not the
+ *   enemy's hex unless enemy_ok; bldg_cf, then bridge_cf (cf > 0 and tonnage
+ *   > cf: skipped); elev + bldg_elev <= max_alt; for dist > 1 a neighbour in
+ *   layer dist-1.
+ * - success probability: damage_prob * water factor, the water factor
+ *   mults[depth] (depth 3 for every deeper hex: water_psr_modifier) when
+ *   depth > 0 and the hex has no bridge (Board.on_bridge_deck), else 1.0 --
+ *   one multiplication, as the Python body.
+ * - one dict per landing hex and facing 0..5, keys in the Python body's order.
+ *
+ * Returns the list, or None (no exception) when a table entry is not one this
+ * file reproduces: the Python body runs instead.
+ */
+static PyObject *enumerate_jump_moves(PyObject *self, PyObject *args) {
+    PyObject *nb, *elev, *bldg_elev, *bldg_cf, *bridge_cf, *depth, *dist_t;
+    int W, H, sx, sy, reach, stand_cost, ex, ey, enemy_ok;
+    long wh, max_alt, tonnage;
+    double damage_prob, m1, m2, m3;
+    if (!PyArg_ParseTuple(args, "OOOOOOOiiliiiilliiidddd",
+                          &nb, &elev, &bldg_elev, &bldg_cf, &bridge_cf, &depth, &dist_t,
+                          &W, &H, &wh, &sx, &sy, &reach, &stand_cost, &max_alt, &tonnage,
+                          &ex, &ey, &enemy_ok, &damage_prob, &m1, &m2, &m3))
+        return NULL;
+    if (W <= 0 || H <= 0 || (int64_t)W * H > (1 << 20)) {
+        PyErr_SetString(PyExc_ValueError, "board size out of range");
+        return NULL;
+    }
+    if (sx < 0 || sx >= W || sy < 0 || sy >= H) {
+        PyErr_SetString(PyExc_ValueError, "start hex off the board");
+        return NULL;
+    }
+    if (reach < 0 || reach > VAL_LIMIT || stand_cost < -VAL_LIMIT || stand_cost > VAL_LIMIT
+            || max_alt < -4 * VAL_LIMIT || max_alt > 4 * VAL_LIMIT
+            || tonnage < -VAL_LIMIT || tonnage > VAL_LIMIT) {
+        PyErr_SetString(PyExc_ValueError, "MP, altitude or tonnage out of range");
+        return NULL;
+    }
+    if (!((ex == -1 && ey == -1) || (ex >= 0 && ex < W && ey >= 0 && ey < H))) {
+        PyErr_SetString(PyExc_ValueError, "enemy hex must be on the board or (-1, -1)");
+        return NULL;
+    }
+    if (wh < 0 || wh > (1 << 20)) {
+        PyErr_SetString(PyExc_ValueError, "distance table stride out of range");
+        return NULL;
+    }
+
+    const double mults[4] = {1.0, m1, m2, m3};
+    Py_ssize_t n_hex = (Py_ssize_t)W * H;
+    PyObject *result = NULL, *list = NULL, *start = NULL;
+    PyObject *facing_objs[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+    int *dist = malloc(sizeof(int) * (size_t)n_hex);
+    int *layer = malloc(sizeof(int) * (size_t)n_hex);      /* -1: in no layer */
+    int *frontier = malloc(sizeof(int) * (size_t)n_hex);
+    int *next = malloc(sizeof(int) * (size_t)n_hex);
+    if (!dist || !layer || !frontier || !next) { PyErr_NoMemory(); goto done; }
+
+    /* Board.hex_distance(sx, sy, x, y) = dist_table[(sy * W + sx) * wh + y * W + x] */
+    if (!PyList_CheckExact(dist_t)) goto decline;
+    {
+        int64_t base = ((int64_t)sy * W + sx) * wh;
+        Py_ssize_t size = PyList_GET_SIZE(dist_t);
+        for (int x = 0; x < W; x++) {
+            for (int y = 0; y < H; y++) {
+                int64_t idx = base + (int64_t)y * W + x;
+                long d;
+                if (idx >= size) goto decline;
+                JTRY(as_long(PyList_GET_ITEM(dist_t, (Py_ssize_t)idx), &d));
+                if (d < 0 || d > VAL_LIMIT) goto decline;
+                dist[x * H + y] = (int)d;
+                layer[x * H + y] = -1;
+            }
+        }
+    }
+    if (dist[sx * H + sy] != 0) goto decline;
+
+    /* layers */
+    int n_front = 1;
+    frontier[0] = sx * H + sy;
+    layer[sx * H + sy] = 0;
+    for (int d = 1; d < reach && n_front > 0; d++) {
+        int n_next = 0;
+        for (int i = 0; i < n_front; i++) {
+            int cx = frontier[i] / H, cy = frontier[i] % H;
+            for (int dir = 0; dir < 6; dir++) {
+                int nx, ny;
+                long e, be;
+                JTRY(neighbor(nb, W, H, cx, cy, dir, &nx, &ny));
+                if (nx < 0) continue;
+                int hi = nx * H + ny;
+                if (dist[hi] != d) continue;
+                JTRY(get2_val(elev, nx, ny, &e));
+                JTRY(get2_val(bldg_elev, nx, ny, &be));
+                if (e + be > max_alt) continue;
+                if (layer[hi] != d) {
+                    layer[hi] = d;
+                    next[n_next++] = hi;
+                }
+            }
+        }
+        int *t = frontier; frontier = next; next = t;
+        n_front = n_next;
+    }
+
+    list = PyList_New(0);
+    start = Py_BuildValue("(ii)", sx, sy);
+    if (!list || !start) goto done;
+    for (int f = 0; f < 6; f++) {
+        facing_objs[f] = PyLong_FromLong(f);
+        if (!facing_objs[f]) goto done;
+    }
+    for (int x = 0; x < W; x++) {
+        for (int y = 0; y < H; y++) {
+            int d = dist[x * H + y];
+            if (d == 0 || d > reach) continue;
+            if (x == ex && y == ey && !enemy_ok) continue;
+            long cf, bridge, e, be, dep;
+            JTRY(get2(bldg_cf, x, y, &cf));
+            if (cf > 0 && tonnage > cf) continue;
+            JTRY(get2(bridge_cf, x, y, &bridge));
+            if (bridge > 0 && tonnage > bridge) continue;
+            JTRY(get2_val(elev, x, y, &e));
+            JTRY(get2_val(bldg_elev, x, y, &be));
+            if (e + be > max_alt) continue;
+            if (d > 1) {
+                int found = 0;
+                for (int dir = 0; dir < 6 && !found; dir++) {
+                    int nx, ny;
+                    JTRY(neighbor(nb, W, H, x, y, dir, &nx, &ny));
+                    if (nx >= 0 && layer[nx * H + ny] == d - 1) found = 1;
+                }
+                if (!found) continue;
+            }
+            JTRY(get2(depth, x, y, &dep));
+            double water = (dep > 0 && !(bridge > 0)) ? mults[dep >= 3 ? 3 : dep] : 1.0;
+            double sp = damage_prob * water;
+
+            PyObject *vals[N_KEYS] = {NULL};
+            PyObject *tmpl = NULL;
+            int ok = 0;
+            vals[K_DEST_X] = PyLong_FromLong(x);
+            vals[K_DEST_Y] = PyLong_FromLong(y);
+            vals[K_FACING] = facing_objs[0];
+            Py_INCREF(vals[K_FACING]);
+            vals[K_MP_USED] = PyLong_FromLong((long)d + stand_cost);
+            vals[K_HEXES_MOVED] = PyLong_FromLong(d);
+            vals[K_SUCCESS] = PyFloat_FromDouble(sp);
+            vals[K_PATH] = Py_BuildValue("(O(ii))", start, x, y);
+            vals[K_IS_JUMP] = Py_True;
+            Py_INCREF(Py_True);
+            tmpl = PyDict_New();
+            if (tmpl) {
+                ok = 1;
+                for (int k = 0; k < N_KEYS && ok; k++)
+                    if (!vals[k] || PyDict_SetItem(tmpl, keys[k], vals[k]) < 0) ok = 0;
+            }
+            for (int k = 0; k < N_KEYS; k++) Py_XDECREF(vals[k]);
+            /* facing 0 is the template itself; 1..5 are copies with the facing replaced */
+            if (ok && PyList_Append(list, tmpl) < 0) ok = 0;
+            for (int f = 1; f < 6 && ok; f++) {
+                PyObject *m = PyDict_Copy(tmpl);
+                if (!m || PyDict_SetItem(m, keys[K_FACING], facing_objs[f]) < 0
+                        || PyList_Append(list, m) < 0)
+                    ok = 0;
+                Py_XDECREF(m);
+            }
+            Py_XDECREF(tmpl);
+            if (!ok) goto done;
+        }
+    }
+    result = list;
+    list = NULL;
+    goto done;
+
+decline:
+    if (!PyErr_Occurred()) { Py_INCREF(Py_None); result = Py_None; }
+done:
+    Py_XDECREF(list); Py_XDECREF(start);
+    for (int f = 0; f < 6; f++) Py_XDECREF(facing_objs[f]);
+    free(dist); free(layer); free(frontier); free(next);
+    return result;
+}
+
+
+/* ---- ground move dicts --------------------------------------------------- */
+
+/* A result dict of movement._facing_bfs_deque as this file reads it: an exact
+ * dict of exact 5-tuples (mp, hexes, psr, path, backward_mask), mp and hexes
+ * exact ints, under exact (x, y, facing) keys of exact ints, x and y in
+ * 0..GRID_LIMIT-1, facing 0..5. scan_results checks one and widens the grid
+ * (*W, *H) to hold its keys; place_results puts its results by end state: slot
+ * ((x * H + y) * 6 + f) * 6 + which, which = pass * 3 + tier. Anything else
+ * declines. */
+#define GRID_LIMIT 4096
+
+static int scan_results(PyObject *d, int *W, int *H) {
+    if (!PyDict_CheckExact(d)) return DECLINE;
+    Py_ssize_t pos = 0;
+    PyObject *k, *v;
+    while (PyDict_Next(d, &pos, &k, &v)) {
+        long x, y, f, n;
+        if (!PyTuple_CheckExact(k) || PyTuple_GET_SIZE(k) != 3) return DECLINE;
+        int r = as_long(PyTuple_GET_ITEM(k, 0), &x);
+        if (r < 0) return r;
+        r = as_long(PyTuple_GET_ITEM(k, 1), &y);
+        if (r < 0) return r;
+        r = as_long(PyTuple_GET_ITEM(k, 2), &f);
+        if (r < 0) return r;
+        if (x < 0 || x >= GRID_LIMIT || y < 0 || y >= GRID_LIMIT || f < 0 || f > 5)
+            return DECLINE;
+        if (!PyTuple_CheckExact(v) || PyTuple_GET_SIZE(v) != 5) return DECLINE;
+        r = as_long(PyTuple_GET_ITEM(v, 0), &n);
+        if (r < 0) return r;
+        r = as_long(PyTuple_GET_ITEM(v, 1), &n);
+        if (r < 0) return r;
+        if (x >= *W) *W = (int)x + 1;
+        if (y >= *H) *H = (int)y + 1;
+    }
+    return 0;
+}
+
+/* The slots and keys hold new references (released by build_moves): they live
+ * across the allocations of emit_move, so no finalizer that changes a result
+ * dict can leave one dangling. */
+static void place_results(PyObject *d, int which, int H, PyObject **slots,
+                          PyObject **key_of) {
+    Py_ssize_t pos = 0;
+    PyObject *k, *v;
+    while (PyDict_Next(d, &pos, &k, &v)) {      /* shapes checked by scan_results */
+        long x = PyLong_AsLong(PyTuple_GET_ITEM(k, 0));
+        long y = PyLong_AsLong(PyTuple_GET_ITEM(k, 1));
+        long f = PyLong_AsLong(PyTuple_GET_ITEM(k, 2));
+        Py_ssize_t node = ((Py_ssize_t)x * H + y) * 6 + f;
+        Py_INCREF(v);
+        Py_XSETREF(slots[node * 6 + which], v);
+        Py_INCREF(k);
+        Py_XSETREF(key_of[node], k);
+    }
+}
+
+static long item_long(PyObject *t, int i) {     /* a value place_results checked */
+    return PyLong_AsLong(PyTuple_GET_ITEM(t, i));
+}
+
+/* One move dict of movement._emit_walk_run, appended to list. The dict is a
+ * copy of *tmpl (made on first use: every key of this kind of move, in the
+ * Python body's order, values to be replaced) with its values set: a copy
+ * keeps the key order and replacing a value does not change it. */
+static int emit_move(PyObject *list, PyObject **tmpl, PyObject *key, PyObject *data,
+                     int sprint, int backward) {
+    static const int order[] = {K_DEST_X, K_DEST_Y, K_FACING, K_MP_USED, K_HEXES_MOVED,
+                                K_SUCCESS, K_PATH, K_BACKWARD_MASK};
+    if (!*tmpl) {
+        PyObject *t = PyDict_New();
+        if (!t) return -1;
+        int ok = 1;
+        for (size_t i = 0; i < sizeof(order) / sizeof(order[0]) && ok; i++)
+            ok = PyDict_SetItem(t, keys[order[i]], Py_None) == 0;
+        ok = ok && (!sprint || PyDict_SetItem(t, keys[K_IS_SPRINT], Py_True) == 0)
+            && PyDict_SetItem(t, keys[K_BFS_PASS], keys[backward ? V_BACKWARD : V_FORWARD]) == 0;
+        if (!ok) { Py_DECREF(t); return -1; }
+        *tmpl = t;
+    }
+    PyObject *m = PyDict_Copy(*tmpl);
+    if (!m) return -1;
+    int ok = PyDict_SetItem(m, keys[K_DEST_X], PyTuple_GET_ITEM(key, 0)) == 0
+        && PyDict_SetItem(m, keys[K_DEST_Y], PyTuple_GET_ITEM(key, 1)) == 0
+        && PyDict_SetItem(m, keys[K_FACING], PyTuple_GET_ITEM(key, 2)) == 0
+        && PyDict_SetItem(m, keys[K_MP_USED], PyTuple_GET_ITEM(data, 0)) == 0
+        && PyDict_SetItem(m, keys[K_HEXES_MOVED], PyTuple_GET_ITEM(data, 1)) == 0
+        && PyDict_SetItem(m, keys[K_SUCCESS], PyTuple_GET_ITEM(data, 2)) == 0
+        && PyDict_SetItem(m, keys[K_PATH], PyTuple_GET_ITEM(data, 3)) == 0
+        && PyDict_SetItem(m, keys[K_BACKWARD_MASK], PyTuple_GET_ITEM(data, 4)) == 0
+        && PyList_Append(list, m) == 0;
+    Py_DECREF(m);
+    return ok ? 0 : -1;
+}
+
+/*
+ * Compiled form of movement._build_moves_deque after its first move (the
+ * stand-still dict, which the caller passes): the end states of the six
+ * result dicts in sorted (x, y, facing) order; per end state the forward
+ * pass's moves, then the backward pass's (movement._emit_walk_run):
+ *
+ * - a walk result with mp == 0 at the start hex and facing is dropped (it is
+ *   the stand-still move);
+ * - a run result is dropped when there is a walk result with at least as
+ *   many hexes; a sprint result when the walk or the remaining run result
+ *   has at least as many;
+ * - walk, run, sprint dicts in that order, their values the result tuples'
+ *   own objects and the key's own ints.
+ *
+ * Returns the list (stand-still first), or None (no exception) when a dict,
+ * key or result is not of the exact shape above: the Python body runs.
+ */
+static PyObject *build_moves(PyObject *self, PyObject *args) {
+    PyObject *still, *d[6];
+    int sx, sy, sf;
+    if (!PyArg_ParseTuple(args, "OiiiOOOOOO", &still, &sx, &sy, &sf,
+                          &d[0], &d[1], &d[2], &d[3], &d[4], &d[5]))
+        return NULL;
+    PyObject **slots = NULL, **key_of = NULL;       /* new references (place_results) */
+    Py_ssize_t n_nodes = 0;                         /* key_of's length; slots' / 6 */
+    PyObject *list = NULL, *result = NULL;
+    PyObject *tmpl[2][2] = {{NULL, NULL}, {NULL, NULL}};    /* [pass][sprint] */
+    int W = 1, H = 1;                               /* the grid that holds every key */
+    for (int which = 0; which < 6; which++) {
+        int r = scan_results(d[which], &W, &H);
+        if (r == DECLINE || (r == 0 && (int64_t)W * H > (1 << 16))) {      /* 36 slots a hex */
+            if (!PyErr_Occurred()) { Py_INCREF(Py_None); result = Py_None; }
+            goto done;
+        }
+        if (r < 0) goto done;
+    }
+    n_nodes = (Py_ssize_t)W * H * 6;
+    slots = calloc((size_t)n_nodes * 6, sizeof(PyObject *));
+    key_of = calloc((size_t)n_nodes, sizeof(PyObject *));
+    if (!slots || !key_of) { PyErr_NoMemory(); goto done; }
+    for (int which = 0; which < 6; which++) place_results(d[which], which, H, slots, key_of);
+    list = PyList_New(0);
+    if (!list || PyList_Append(list, still) < 0) goto done;
+    int start_on_board = sx >= 0 && sx < W && sy >= 0 && sy < H && sf >= 0 && sf < 6;
+    Py_ssize_t start = start_on_board ? ((Py_ssize_t)sx * H + sy) * 6 + sf : -1;
+    for (Py_ssize_t node = 0; node < n_nodes; node++) {
+        PyObject *key = key_of[node];
+        if (!key) continue;
+        for (int pass = 0; pass < 2; pass++) {
+            PyObject *walk = slots[node * 6 + pass * 3];
+            PyObject *run = slots[node * 6 + pass * 3 + 1];
+            PyObject *sprint = slots[node * 6 + pass * 3 + 2];
+            if (walk && start_on_board && node == start && item_long(walk, 0) == 0) walk = NULL;
+            if (walk && run && item_long(run, 1) <= item_long(walk, 1)) run = NULL;
+            if (sprint) {
+                long best = walk ? item_long(walk, 1) : -1;
+                long r1 = run ? item_long(run, 1) : -1;
+                if (r1 > best) best = r1;
+                if (item_long(sprint, 1) <= best) sprint = NULL;
+            }
+            if (walk && emit_move(list, &tmpl[pass][0], key, walk, 0, pass) < 0) goto done;
+            if (run && emit_move(list, &tmpl[pass][0], key, run, 0, pass) < 0) goto done;
+            if (sprint && emit_move(list, &tmpl[pass][1], key, sprint, 1, pass) < 0) goto done;
+        }
+    }
+    result = list;
+    list = NULL;
+done:
+    Py_XDECREF(list);
+    for (int i = 0; i < 4; i++) Py_XDECREF(tmpl[i / 2][i % 2]);
+    if (slots && key_of)
+        for (Py_ssize_t node = 0; node < n_nodes; node++) {
+            for (int i = 0; i < 6; i++) Py_XDECREF(slots[node * 6 + i]);
+            Py_XDECREF(key_of[node]);
+        }
+    free(slots); free(key_of);
+    return result;
+}
+
+
 static PyMethodDef methods[] = {
     {"facing_bfs_deque", facing_bfs_deque, METH_VARARGS,
      "Compiled movement._facing_bfs_deque: (best_walk, best_run, accepted or None), "
      "or None when it declines (a path longer than MAX_PATH, a board-table entry it "
      "does not reproduce): the caller then runs the Python body."},
+    {"enumerate_jump_moves", enumerate_jump_moves, METH_VARARGS,
+     "Compiled landing-hex loop of movement._enumerate_jump_moves: the list of move "
+     "dicts, or None when it declines (a board-table entry it does not reproduce): the "
+     "caller then runs the Python body."},
+    {"build_moves", build_moves, METH_VARARGS,
+     "Compiled movement._build_moves_deque: the move list (the given stand-still dict "
+     "first), or None when it declines (a dict, key or result of another shape): the "
+     "caller then runs the Python body."},
     {NULL, NULL, 0, NULL}
 };
 
@@ -649,6 +1056,10 @@ static PyMethodDef methods[] = {
 static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "_megamek_pathfind", NULL, -1, methods};
 
 PyMODINIT_FUNC PyInit__megamek_pathfind(void) {
+    for (int k = 0; k < N_STRINGS; k++) {
+        if (!keys[k]) keys[k] = PyUnicode_InternFromString(key_names[k]);
+        if (!keys[k]) return NULL;
+    }
     PyObject *m = PyModule_Create(&module);
     if (m && (PyModule_AddStringConstant(m, "SOURCE_HASH", PATHFIND_SOURCE_HASH) < 0
               || PyModule_AddStringConstant(m, "BUILD_ROOT", PATHFIND_BUILD_ROOT) < 0)) {

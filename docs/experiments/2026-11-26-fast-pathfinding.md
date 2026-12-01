@@ -164,7 +164,7 @@ copy of the search to keep in step with the Python one.
   addendum, *Adoption on the box*) after the scoreboard retrain drains. A second review gave
   "merge after one small fix"; the fixes are in *Addendum 2*, and the branch is merged into master
   (not deployed: the box keeps `632bfc5` until the retrain queue drains).
-- Compiled jump enumeration and move-dict output (`_enumerate_jump_moves`, `_longest_paths`,
+- *(Done 2026-11-29 for `_enumerate_jump_moves` and `_build_moves_deque`: [2026-11-29-compiled-selection-and-jumps.md](2026-11-29-compiled-selection-and-jumps.md); `_longest_paths` is Princess's and was left.)* Compiled jump enumeration and move-dict output (`_enumerate_jump_moves`, `_longest_paths`,
   `_build_moves_deque` into `_pathfind.c`): the Jenner's remaining 3–4 ms; expected Jenner step
   1.4 → ~1.6×; same gate.
 - After deployment: a paired box timing (one Locust lane, compiled vs `MEGAMEK_PURE_PYTHON_PATHFIND=1`)
@@ -377,6 +377,89 @@ average 10–13, so no timings are taken from it):** unit suite 1,734 passed (`-
 suite (`-m validation --port 12000`, compiled form) 180 passed; gate `game_hashes.json` IDENTICAL
 296 / 296 compiled and Python, `game_hashes_long.json` IDENTICAL 64 / 64 compiled and Python;
 neither reference file changed.
+
+## Exhaustive equivalence of the compiled jump loop and move dicts (2026-11-30)
+
+Evidence for `6c2a568` (rebased to `0fde9dc`: `enumerate_jump_moves` / `build_moves`, entry
+[2026-11-29-compiled-selection-and-jumps.md](2026-11-29-compiled-selection-and-jumps.md)) in place of a
+line-by-line review: the C result equals the Python loop's over the whole finite input space of the
+supported boards and units, plus C branch coverage and seeded-error controls. No C or Python
+behaviour changed; no mismatch found.
+
+**Input space** (`tests/test_pathfind_exhaustive.py`, marker `exhaustive`, excluded from the default
+run). What the compiled jump loop reads after `_enumerate_jump_moves` has worked out the jump MP is
+(board, start hex, reach = jump MP with terrain − get-up cost, get-up cost, altitude cap, tonnage +
+10, enemy hex, landing-roll probabilities); `build_moves` reads the six search result dicts and the
+start state. Enumerated, through the real functions (`_enumerate_jump_moves`,
+`_enumerate_standing_moves` with `_build_moves_deque` checked on every call):
+
+| Product | Axes | Calls |
+|---|---|---|
+| A jumps | 5 boards × every start hex (1,632) × every (jump MP, get-up cost 0 / 1 / 2) with a reach of the two jumpers (Jenner 35 t jump 1–5, UrbanMech 30 t jump 1–2: 15; jets all torso, so also depth-1 water) × enemy none or on every hex within reach + 1 | 983,784 |
+| B landing rolls | same boards, starts, 15 combos × base piloting 2..15, AUTOMATIC_FAIL, IMPOSSIBLE × landing roll or not, no enemy; + BattleForce 2 with its lake at depth 3 and 4 (no supported board is deeper than 2: the C depth-3+ factor) | 1,044,480 |
+| G move dicts | 5 boards × every start hex × facing × the six units at their own MP × sprint off / on, dicts of the real searches | 117,504 (BattleForce 2 alone: 9.0 M move dicts) |
+
+The enemy test precedes the probability in both loops and touches one hex, so A and B are not
+crossed. Each call compares `marshal.dumps(list, 2)` (dict order, key order, value types, float
+bits; both directions at once) and distinct dict objects, and asserts the compiled form answered
+(none declined). **Run time: 2 min 40 s at `-n 4`** (68 items). `MEGAMEK_EXHAUSTIVE_FULL=1` adds every
+board hex as the enemy's (8.9 M jump calls) and every walk MP 1..template × sprint × (pristine, gyro
+hit) plus a hip hit and a lost leg (1.37 M move-dict calls): all 68 items pass, **18 min 54 s at `-n 4`** (timed once).
+
+What the real searches never produce (found from coverage): a run and a sprint result on one end
+state of one pass (`_partition_run_sprint` splits one result), a sprint with no more hexes than the
+walk, a start state off the keys' grid. Those rules are covered by a decision-table test in the
+default run (`test_pathfind_moves.py::test_move_dict_decision_table_every_slot_combination`: every
+combination of the six slots of one end state, 100,352 calls, 1.6 s), with tests for layers that run
+out before the reach, out-of-range values where each loop first reads them, and every condition of
+the argument checks.
+
+**C branch coverage** (`tools/validation/pathfind_coverage.py --exhaustive -n 4`: `--coverage -O0`
+build in a scratch dir, `test_pathfind_moves.py` + `test_pathfind_ext.py` + the exhaustive tests,
+gcov): lines of the seven new functions 231 / 233; branch outcomes 338 / 416 (`get2_val` 6 / 6,
+`build_moves` 70 / 80, `enumerate_jump_moves` 179 / 210, `scan_results` 44 / 52, `emit_move` 33 / 58,
+`place_results` 5 / 8, `item_long` 1 / 2). Every untaken outcome and both unrun lines (837 `ok = 0`
+after a failed `PyDict_Copy` / append; 850 the `done:` label entered only by error) are in one class:
+
+- `assert` inside CPython's `PyTuple_GET_ITEM` / `PyTuple_GET_SIZE` / `PyList_GET_*` macros on
+  objects already type-checked (the coverage build compiles them in; the normal build is `-DNDEBUG`
+  and imports no `__assert_fail`);
+- the `< 0` (CPython error) return of `as_long` on an exact int, behind every `JTRY` / `r < 0` test;
+- allocation or CPython API failure (`malloc`, `PyList_New`, `PyDict_New` / `Copy` / `SetItem`,
+  `PyList_Append`, `Py_BuildValue`, `PyLong_From*`) and the `goto done` after it;
+- `decline` / the `build_moves` decline with an exception already set (`PyErr_Occurred` true there:
+  no path declines with one pending).
+
+None is a branch of the mirrored rules; what a reviewer still reads is the error paths' reference
+counting and memory release (last checked under ASAN / UBSAN in the 2026-11-29 entry) and that the
+wrapper's declines are complete (`_compiled_jump_moves`: replaced mirrors, odd board tables).
+
+**Seeded-error controls** (perturbed copies of `_pathfind.c` built with the tree's fingerprint;
+`-m exhaustive --maxfail=1`, then `test_pathfind_moves.py`):
+
+| Perturbation | Exhaustive | Default run |
+|---|---|---|
+| C1 water factor on a bridge deck | fails (BattleForce 2) | fails (3 tests) |
+| C2 landing altitude `>` → `>=` | fails (BattleForce 2, Desert, Downtown) | fails (3) |
+| C3 stacking exception dropped | fails (Downtown) | fails (2) |
+| C4 depth-3+ factor read as depth 2 | fails (BattleForce 2 deepened to 3 only) | fails (deep-water test) |
+| C5 backward pass before forward | fails (Woodland …) | fails (3) |
+| C6 run dedup `<=` → `<` | fails (BattleForce 2 only) | fails (2) |
+| C7 sprint dedup `<=` → `<` | **passes** (unreachable from real searches, above) | fails (decision table only) |
+| C8 get-up cost left out of `mp_used` | fails | fails (3) |
+
+**Gates on the result** (`0fde9dc` + these tests, module built from it in a scratch dir):
+`game_hash.py check` IDENTICAL on `game_hashes.json` (296) and `game_hashes_long.json` (64), compiled
+and `MEGAMEK_PURE_PYTHON_PATHFIND=1`. Unit suite (`-n 4`): 2,095 passed, 1 failed (`test_passive_starts::TestMeasurement::test_data_file_reproduces_the_tool`, the known failure of the base).
+
+**Review (2026-11-30, read-only, no defect found) and its fixes:** the `exhaustive` marker is
+registered by `megamek_gym/pytest_plugin.py` alone (the `pyproject.toml` line dropped); both
+wrappers (`_compiled_search`, `_compiled_jump_moves`) decline a board of more than 2^20 hexes
+instead of letting the module raise (`test_a_board_of_more_than_2_20_hexes_declines_instead_of_raising`);
+`build_moves` holds new references to the result tuples and keys it places (released on every exit
+path), and computes the start node only for a start on the grid. On the rebuilt module: the exhaustive tests 68 passed
+(3 min 20 s at `-n 4`), `game_hash.py check` IDENTICAL on both references in both forms, reference
+counts unchanged under the review's probe, unit suite 2,096 passed with the known failure.
 
 ## Adoption on the box (proposed; the user writes Docker changes)
 

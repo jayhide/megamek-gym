@@ -212,3 +212,43 @@ def test_gate_notices_a_compiled_tie_break(reference, pathfind_module, pathfind_
     monkeypatch.setattr(mv, "_pathfind", pathfind_module)      # the real build: identical
     got = _replay("locust_bf2", reference, 1)
     assert got[0]["hash"] == reference["cells"]["locust_bf2"][0]["hash"]
+
+
+# The compiled jump enumeration and move-dict output: a copy of _pathfind.c
+# with one rule changed (cell whose first reference game shows it)
+C_MOVE_PERTURBATIONS = {
+    # a run move one hex longer than the walk move is dropped too
+    "run_dedup": ("locust_woodland",
+                  "if (walk && run && item_long(run, 1) <= item_long(walk, 1)) run = NULL;",
+                  "if (walk && run && item_long(run, 1) <= item_long(walk, 1) + 1) run = NULL;"),
+    # the stand-still's walk result is listed a second time
+    "stand_still": ("locust_woodland",
+                    "node == start && item_long(walk, 0) == 0) walk = NULL;",
+                    "node == start && item_long(walk, 0) < 0) walk = NULL;"),
+    # a landing hex needs no neighbour in the layer before it
+    "jump_layer": ("jenner_desert",
+                   "if (nx >= 0 && layer[nx * H + ny] == d - 1) found = 1;",
+                   "if (nx >= 0) found = 1;"),
+    # the farthest landing hexes are left out
+    "jump_reach": ("jenner_desert",
+                   "            int d = dist[x * H + y];\n            if (d == 0 || d > reach) continue;",
+                   "            int d = dist[x * H + y];\n            if (d == 0 || d >= reach) continue;"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(C_MOVE_PERTURBATIONS))
+def test_gate_notices_a_compiled_move_list_change(reference, pathfind_module, pathfind_builder,
+                                                  monkeypatch, tmp_path, name):
+    cell, old, new = C_MOVE_PERTURBATIONS[name]
+    src = (ROOT / "megamek_gym" / "sim" / "_pathfind.c").read_text()
+    assert src.count(old) == 1
+    copy = tmp_path / "_pathfind_perturbed.c"
+    copy.write_text(src.replace(old, new))
+    perturbed = pathfind_builder(source=copy, tag=name)
+    monkeypatch.setattr(mv, "_pathfind", perturbed)
+    got = _replay(cell, reference, 1)
+    assert got[0]["hash"] != reference["cells"][cell][0]["hash"]
+    monkeypatch.setattr(mv, "_pathfind", pathfind_module)      # the real build: identical
+    got = _replay(cell, reference, 1)
+    assert got[0]["hash"] == reference["cells"][cell][0]["hash"]
+
