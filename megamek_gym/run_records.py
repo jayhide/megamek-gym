@@ -461,6 +461,18 @@ def queue_info_from_env():
     index = os.environ.get("MEGAMEK_QUEUE_INDEX")
     info["index"] = int(index) if index is not None and index.isdigit() else None
     info["log_file"] = os.environ.get("MEGAMEK_QUEUE_LOG") or None
+    if os.environ.get("MEGAMEK_QUEUE_AFTER"):
+        # A training entry chained on another queue entry's checkpoint
+        # (train_queue.py `after` + `checkpoint_field`): its provenance.
+        info["after"] = {
+            "name": os.environ["MEGAMEK_QUEUE_AFTER"],
+            "checkpoint_field": os.environ.get("MEGAMEK_QUEUE_CHECKPOINT_FIELD"),
+            "parent_run_dir": os.environ.get("MEGAMEK_QUEUE_PARENT_RUN"),
+            "parent_checkpoint": os.environ.get("MEGAMEK_QUEUE_PARENT_CHECKPOINT"),
+            "parent_checkpoint_source": os.environ.get("MEGAMEK_QUEUE_PARENT_CHECKPOINT_SOURCE"),
+            "parent_checkpoint_sha256": os.environ.get("MEGAMEK_QUEUE_PARENT_SHA256"),
+            "launch_config": os.environ.get("MEGAMEK_QUEUE_LAUNCH_CONFIG"),
+        }
     return info
 
 

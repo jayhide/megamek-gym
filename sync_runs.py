@@ -40,6 +40,10 @@ RESULT_PATTERNS = [
     "daemon.yaml", "daemon.log", "done/*.yaml", "failed/*.yaml",
     "calibration/*.json", "calibration/*.log",  # tune_envs.py / tune_lanes.py reports
     "BOX_ALERT.txt",  # written by the box's mdadm hook on RAID events (docs/remote-compute.md)
+    # A chained training entry's launch config and its immutable copy of the
+    # parent's checkpoint (train_queue.py): the child's run.json, config.yaml
+    # and every eval of it name them.
+    "/queue__*/configs/*.yaml", "/queue__*/checkpoints/*.pt",
 ]
 ALL_CHECKPOINTS_PATTERN = "checkpoints/*.pt"
 

@@ -348,7 +348,8 @@ class MegaMekSimEnv(gymnasium.Env):
                 self._pred_reply_path, self.board_height, self.board_width,
                 expected_channels=board_channels_for_jump_mode(
                     self._jump_mode, self._princess_reply, self._enemy_reach),
-                jump_mode=self._jump_mode)
+                jump_mode=self._jump_mode,
+                expected_sha256=getattr(config, "predicted_reply_channels_sha256", "") or "")
         # Predicted enemy hex per destination of the last observation, and the
         # prediction-vs-actual outcome of the last step (info pred_reply_*).
         self._pred_hex_by_dest: dict = {}

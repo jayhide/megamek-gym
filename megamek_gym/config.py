@@ -153,6 +153,10 @@ class MegaMekConfig:
                                        # head's predicted enemy hex per destination instead of Princess's
                                        # actual reply. Opponent-agnostic (the predictor learned from play).
                                        # See megamek_gym/sim/pred_reply.py. "" = off.
+    predicted_reply_channels_sha256: str = ""  # sha256 the predicted_reply_channels checkpoint must have; the
+                                       # predictor checks it at load and refuses a mismatch. Written by
+                                       # train_queue.py into a chained entry's config copy (the immutable
+                                       # copy of the parent's checkpoint it trains from). "" = not checked.
     predicted_reply_mode: str = "argmax"  # how the predicted-reply block uses the predictor's distribution over
                                        # enemy hexes: "argmax" = the four planes at its most likely hex;
                                        # "expect" = the planes' expectation over its predicted_reply_top_k
@@ -350,6 +354,8 @@ class MegaMekConfig:
                 raise ValueError("predicted_reply_channels cannot be combined with "
                                  "princess_reply_channels (the predictor's input layout is "
                                  "base | jump | reach)")
+        if self.predicted_reply_channels_sha256 and not self.predicted_reply_channels:
+            raise ValueError("predicted_reply_channels_sha256 requires predicted_reply_channels")
         if self.predicted_reply_mode not in ("argmax", "expect", "conf"):
             raise ValueError("predicted_reply_mode must be 'argmax', 'expect' or 'conf', "
                              f"got {self.predicted_reply_mode!r}")

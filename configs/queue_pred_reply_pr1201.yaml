@@ -1,0 +1,52 @@
+# Predicted-reply arm on Preta vs Hunchback (docs/experiments/2026-12-01-pred-reply-arm.md).
+# One file, inbox name 80-pred-reply.yaml; no manual step.
+#
+# The pred runs wait for the predictor run (`after: pr-auxc05`) and train from a copy of their config
+# that train_queue.py writes at launch into the queue dir (<queue_dir>/configs/NN_<name>.yaml) with
+# `predicted_reply_channels` set to pr-auxc05's checkpoints/latest.pt; the parent run dir and the
+# checkpoint's sha256 go into queue_state.yaml and each pred run's run.json (`queue.after`). If the
+# aux run fails, the pred runs and their evals are skipped (and retried with it on a resume).
+#
+# 10 training entries + 18 chained evals = 28 commands. Everything but the pred runs starts at once
+# (7 lanes, 4 without the reach block); the pred runs take free lanes when the aux run finishes (~6 h).
+# Critical path aux ~6 h + pred ~6.5 h + its evals ~0.4 h: ~13 h wall, ~73 lane-h (box, compiled
+# pathfinder). Every arm trains on ONE deploy head.
+runs:
+- name: pr-auxc05
+  config: configs/pred_reply_pr1201/auxc05.yaml
+- name: pr-reachreply-s1
+  config: configs/pred_reply_pr1201/reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach + oracle reply | seed 9501'}
+- name: pr-reachreply-s2
+  config: configs/pred_reply_pr1201/reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach + oracle reply | seed 9502'}
+- name: pr-reachreply-s3
+  config: configs/pred_reply_pr1201/reachreply_s3.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach + oracle reply | seed 9503'}
+# >>> REACH ARM (delete this block only if the deploy head is output-identical on Woodland to the
+# open-board retrain's sim 7830c0d; then cnn-preta-hb-reach-sb1129__950{1,2,3} are the reference)
+- name: pr-reach-s1
+  config: configs/pred_reply_pr1201/reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach | seed 9501'}
+- name: pr-reach-s2
+  config: configs/pred_reply_pr1201/reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach | seed 9502'}
+- name: pr-reach-s3
+  config: configs/pred_reply_pr1201/reach_s3.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach | seed 9503'}
+# <<< REACH ARM
+- name: pr-pred-s1
+  config: configs/pred_reply_pr1201/pred_s1.yaml
+  after: pr-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach + predicted reply | seed 9501'}
+- name: pr-pred-s2
+  config: configs/pred_reply_pr1201/pred_s2.yaml
+  after: pr-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach + predicted reply | seed 9502'}
+- name: pr-pred-s3
+  config: configs/pred_reply_pr1201/pred_s3.yaml
+  after: pr-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach + predicted reply | seed 9503'}
