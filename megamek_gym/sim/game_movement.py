@@ -314,7 +314,7 @@ class MovementPhaseMixin:
             # further (the step loop stops for a doomed entity, :1518).
             set_locations_exposure(unit, self._fall_water_depth(hx, hy), prone=False)
             if unit.destroyed:
-                unit.x, unit.y = hx, hy
+                place_unit(unit, self.board, hx, hy)
                 return {"hull_breach": True, "stood_up": False,
                         "recovery_dest": (hx, hy), "mp_at_fall": mp_spent,
                         "mp_spent": mp_spent, "hexes_moved": hexes_moved}

@@ -59,6 +59,7 @@ value).
 | skid, every hex | `game_movement.py:460` (off the board: the unit stays seated in its last hex, destroyed) |
 | building collapse under a unit (absorbed fire) | `firing.py:1248-1249` (`settle`: left standing on the rubble at 0, as before) |
 | building collapse by a skid's charge, a unit on the roof | `game_movement.py:448-449` (`settle_hex`) |
+| hull breach destroys the unit mid-move (master d7cdfd5; seated in the merge) | `game_movement.py:317` (`place_unit`; `test_unit_elevation.py::test_breach_death_mid_move`; every other `.x` / `.y` write is held to a seat by `TestNoUnseatedPosition`, an AST scan of `megamek_gym/sim` with its exceptions listed) |
 | bridge collapse under the mover | `game_movement.py:165-181` → `_apply_fall` after the collapse (−depth) |
 | `Game.clone` | deep copy of the units (state and its hex) |
 | reply-oracle ghosts | `reply.py:104-106`: elsewhere = that hex's; at the unit's own hex the unit's state |
@@ -98,6 +99,8 @@ Where two subsystems disagree about the same unit, both behaviours are kept.
 | 13 | Collapse leaves the occupant standing | `firing.py:1248-1249`, `game_movement.py:448-449`, `board.py:663` | no fall, no damage; seated at 0 | B5 |
 | 14 | Observation and snapshots | `Unit.to_obs_dict` | no `elevation` key (adding one changes `round_log`, which the hash gate folds) | B2 with the Downtown re-record / U2 |
 | 15 | Reconstruction of Java states | `tests/sim_validation/reconstruct.py:19-20`, `corpus.rebuild_unit` | position assigned; Java's `elevation` not carried (deliberately: the comparator results must not move in B1) | B2 |
+| 16 | **Fall height from a moving fall: the elevation of the hex left** (master, hull-breach port d7cdfd5) | `game_psr.py:141-150` (`_surface_elevation`), used by `moving_fall` `:166` | the building **group's** roof (`Board._bldg_roof`), as row 4; Java's `lastElevation` is the unit's own elevation (`MovePathHandler.java:338`, `entity.getElevation()`), on a roof the hex's own `BLDG_ELEV` (`Entity.java:2410-2412`): differs on the 49 Downtown hexes of row 4. Not fixed in the merge (rule change; proposed BACKLOG row "Moving fall from a roof: the hex's own roof"); the fix is `unit_elevation(unit, board)` at the step's start hex | B2 (with row 4) |
+| 17 | Water depth of a unit's hex, added on master (hull breach, Princess's water hazard) | `breach.py:94-101` (`water_depth_below`), `game_psr.py:134-139` (`_fall_water_depth`, also row 9; callers `game.py:250`, `game_psr.py:305`, `game_movement.py:315`, `:530`, `:576`, `:696`), `princess_hazard.py:109-120` (`_water_hexes`: `board._depth` per hex, a bridge hex left out) and `:84-91` (`hex_hazard(depth, ...)`) | the hex's depth unless a bridge deck, as row 9: not the unit's elevation (a unit under a bridge, or in a basement after B2, would read the hex) | P2 / B2 |
 
 ## Results
 

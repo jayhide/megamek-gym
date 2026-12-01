@@ -9,7 +9,11 @@
   the hex implies): deployment, reset, moves, jumps, skids (also off the
   board), falls (into water, off a level), the walk after a fall, bridge and
   building collapse under a unit, clone, whole seeded games on the boards with
-  buildings / water / a bridge.
+  buildings / water / a bridge, a hull breach that destroys the unit mid-move.
+- ``TestNoUnseatedPosition``: an AST scan of ``megamek_gym/sim``: every
+  ``.x`` / ``.y`` write and ``.deploy()`` call is followed in its function by a
+  seat (``place`` / ``place_unit`` / ``settle`` / ``elevation_at``); the
+  exceptions are listed with their reason (``UNSEATED_OK``).
 - ``TestChecker``: ``MEGAMEK_CHECK_ELEVATION`` (a subprocess: read at import).
 - ``TestJavaBaseline``: the sim's elevation of a unit reconstructed from a Java
   state against Java's, by state class, on the stored Java corpus
@@ -300,6 +304,19 @@ class TestEveryPositionSetter:
             ended.add(u.x == 1)
         assert ended == {True, False}               # lay in the water / walked on
 
+    def test_breach_death_mid_move(self):
+        """A step into depth-2 water breaches a bare center torso and destroys
+        the unit; the move stops there (``hull_breach``) and the unit is
+        seated on the bottom of that hex."""
+        g = _game(rl=LOCUST, rl_start=(4, 6))
+        u = g.rl_unit
+        u.armor[Location.CT] = [0 for _ in u.armor[Location.CT]]
+        u.elevation = 99
+        info = _move_to(g, u, WATER2, jump=False)
+        assert info["hull_breach"] and u.destroyed and (u.x, u.y) == WATER2
+        assert u.elevation == -2
+        assert_seated(g, u)
+
     def test_bridge_collapse_under_the_mover(self):
         g = _game(rl=TREB, rl_start=(6, 3))
         u = g.rl_unit
@@ -385,6 +402,101 @@ class TestEveryPositionSetter:
                 assert_seated(g)
                 seen.update(u.elevation for u in (g.rl_unit, *g.opp_units))
         assert len(seen) > 1                        # not only open ground
+
+
+SEATS = {"place", "place_unit", "settle", "settle_hex"}
+
+# (file, function) that set a position without seating it, each for a reason
+UNSEATED_OK = {
+    ("unit.py", "deploy"): "sets x / y / facing only; every caller (Game.reset) seats "
+                           "the unit with place_unit right after (the .deploy() rule below)",
+    ("unit.py", "place"): "the seat itself",
+    ("movement.py", "reachable_closure"): "a throwaway probe built from the template, read "
+                                          "only by enumerate_moves; unit_elevation reads its "
+                                          "hex while it is stale, the value a seat would give",
+}
+
+
+def unseated_position_writes(source: str, filename: str) -> list[tuple[str, int, str]]:
+    """Writes of a position (``<obj>.x =`` / ``<obj>.y =``, tuple targets
+    included, and ``<obj>.deploy(...)`` calls) not followed, in the same
+    function, by a seat: a call to ``place`` / ``place_unit`` / ``settle`` /
+    ``settle_hex`` (bare or as an attribute) or an ``elevation_at``
+    assignment, at or after the write's line. ``UNSEATED_OK`` functions are
+    skipped."""
+    import ast
+    tree = ast.parse(source)
+    found = []
+
+    def targets(node):
+        tg = (node.targets if isinstance(node, ast.Assign)
+              else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else [])
+        for t in tg:
+            yield from (t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t])
+
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if (filename, fn.name) in UNSEATED_OK:
+            continue
+        writes, seats = [], []
+        for n in ast.walk(fn):
+            for t in targets(n):
+                if isinstance(t, ast.Attribute) and t.attr in ("x", "y"):
+                    writes.append((n.lineno, ast.unparse(t)))
+                if isinstance(t, ast.Attribute) and t.attr == "elevation_at":
+                    seats.append(n.lineno)
+            if isinstance(n, ast.Call):
+                f = n.func
+                name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+                if name in SEATS:
+                    seats.append(n.lineno)
+                elif name == "deploy" and isinstance(f, ast.Attribute):
+                    writes.append((n.lineno, ast.unparse(f) + "()"))
+        for line, what in writes:
+            if not any(s >= line for s in seats):
+                found.append((fn.name, line, what))
+    return found
+
+
+class TestNoUnseatedPosition:
+    """Every position write in ``megamek_gym/sim`` is followed by a seat
+    (the class of the hull-breach ``unit.x, unit.y = hx, hy`` of d7cdfd5,
+    which the merge with master brought in unseated)."""
+
+    def test_sim_sources(self):
+        sim = REPO / "megamek_gym" / "sim"
+        bad = [(p.name, *w) for p in sorted(sim.rglob("*.py"))
+               for w in unseated_position_writes(p.read_text(), p.name)]
+        assert bad == []
+
+    def test_exceptions_still_exist(self):
+        """An exception whose function is gone or no longer writes a
+        position is dropped from ``UNSEATED_OK``."""
+        sim = REPO / "megamek_gym" / "sim"
+        for (fname, func) in UNSEATED_OK:
+            src = (sim / fname).read_text()
+            assert f"def {func}(" in src, (fname, func)
+            seatless = {k: v for k, v in UNSEATED_OK.items() if k != (fname, func)}
+            import unittest.mock as mock
+            with mock.patch.dict(UNSEATED_OK, seatless, clear=True):
+                hits = [w for w in unseated_position_writes(src, fname) if w[0] == func]
+            assert hits or func == "place", (fname, func)
+
+    @pytest.mark.parametrize("body, flagged", [
+        ("u.x, u.y = 1, 2\n    return u", True),
+        ("u.x = 1\n    u.y = 2", True),
+        ("u.deploy(1, 2, 0)", True),
+        ("place(u, b, 1, 2)\n    u.x = 3", True),                 # the seat comes before
+        ("u.x, u.y = 1, 2\n    place_unit(u, b, 1, 2)", False),
+        ("u.x = 1\n    u.place(1, 2, 0)", False),
+        ("u.deploy(1, 2, 0)\n    place_unit(u, b, 1, 2)", False),
+        ("g.x, g.y = 1, 2\n    g.elevation_at = None", False),
+        ("x, y = u.x, u.y", False),                               # a read
+    ])
+    def test_control(self, body, flagged):
+        src = f"def f(u, b, g):\n    {body}\n"
+        assert bool(unseated_position_writes(src, "control.py")) == flagged
 
 
 class TestChecker:
