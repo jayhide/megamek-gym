@@ -858,3 +858,42 @@ class TestLocationWet:
         u.prone = prone
         got = {loc for loc in Location if _location_wet(u, loc, _BOARD)}
         assert got == wet
+
+
+class TestDoublePunchOrder:
+
+    @pytest.mark.xfail(strict=True, reason=(
+        "known difference (tests/test_val_physical_exchange.py, double_punch_order): "
+        "Java resolves both punches left arm first (TWGameManager.resolvePhysicalAttack, "
+        "TWGameManager.java:28600-28607); melee._resolve_double_punch goes right arm "
+        "(index 0) first"))
+    def test_left_arm_resolves_first(self):
+        from megamek_gym.sim.melee import resolve_physical_attack
+        from megamek_gym.sim.replay_rng import ReplayRng
+        att, tgt = _adjacent_pair("Hunchback HBK-4G", "Hunchback HBK-4G")
+        res = resolve_physical_attack(att, tgt, {"attack_type": "double_punch",
+                                                 "arm_or_leg_idx": -1},
+                                      ReplayRng([1, 1, 1, 1]), board=BOARD)
+        assert [p["arm_idx"] for p in res["punches"]] == [1, 0]
+
+    @pytest.mark.xfail(strict=True, reason=(
+        "known difference (tests/test_val_physical_exchange.py, double_punch_order): Java "
+        "builds every physical attack's to-hit number, roll and damage before resolving any "
+        "(TWGameManager.resolvePhysicalAttacks -> preTreatPhysicalAttack, "
+        "TWGameManager.java:11423-11446, 28419-28500); melee._resolve_double_punch computes "
+        "the second punch's to-hit after the first one's damage"))
+    def test_second_punch_to_hit_fixed_at_declaration(self):
+        """The first punch knocks the pilot out (head hit, consciousness roll 2):
+        in Java the second punch keeps the to-hit number it was declared with
+        (Java trace 2026-11-30, physical_hunchback_flat seed 5 round 7: both
+        punches at 8 although the first one hit the head)."""
+        from megamek_gym.sim.melee import resolve_physical_attack
+        from megamek_gym.sim.replay_rng import ReplayRng
+        att, tgt = _adjacent_pair("Hunchback HBK-4G", "Hunchback HBK-4G")
+        # first punch: to-hit 12, location 6 (head); consciousness 1 + 1; second: 12, 1
+        res = resolve_physical_attack(att, tgt, {"attack_type": "double_punch",
+                                                 "arm_or_leg_idx": -1},
+                                      ReplayRng([6, 6, 6, 1, 1, 6, 6, 1]), board=BOARD)
+        assert tgt.unconscious
+        first, second = res["punches"]
+        assert second["tn"] == first["tn"]

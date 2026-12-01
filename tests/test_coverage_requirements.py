@@ -67,3 +67,21 @@ def test_seed_loop_fails_loudly_with_each_seed():
     with pytest.raises(RuntimeError, match=r"1: \['thing'\].*2: \['thing'\]"):
         coverage.collect_until_covered("x", lambda s: SimpleNamespace(), range(1, 3),
                                        requirement=lambda t: ["thing"])
+
+
+def test_physical_fixture_requirement_names_what_is_missing():
+    """tests/sim_validation/physical_exchange.py: three hits, a critical roll and
+    what the fixture is for (a kick one level down lands on the punch table)."""
+    from tests.sim_validation.physical_exchange import physical_requirement
+    kick = lambda seq, hit=True: {"seq": seq, "attack_type": "kick_left", "hit": hit}  # noqa: E731
+    log = {"physical_attacks": [kick(2), kick(4), kick(6)],
+           "hit_locations": [{"seq": s, "table": "punch"} for s in (1, 3, 5)],
+           "crits": [{}]}
+    assert physical_requirement("physical_jenner_pit")(_trace(log)) == []
+    kick_table = {**log, "hit_locations": [{"seq": s, "table": "kick"} for s in (1, 3, 5)]}
+    assert physical_requirement("physical_jenner_pit")(_trace(kick_table)) == [
+        "a kick on the punch table"]
+    missed = {**log, "physical_attacks": [kick(2), kick(4, False)], "crits": []}
+    assert physical_requirement("physical_jenner_flat")(_trace(missed)) == [
+        "three physical hits", "a critical roll"]
+    assert physical_requirement("physical_preta_hunchback")(_trace(log)) == ["a fall"]

@@ -332,6 +332,30 @@ class TestBlownOff:
         if loc in (Location.RL, Location.LL):
             assert ("leg destroyed", None) in u.pending_psrs
 
+    @pytest.mark.xfail(strict=True, reason=(
+        "known difference (tests/test_val_physical_exchange.py, blown_off_heat_sinks): "
+        "Java's Entity.destroyLocation(loc, true) marks a blown-off limb's mounts missing, "
+        "not hit (Entity.java:12518-12527, 12548-12549), and Mek.getHeatCapacity skips "
+        "only destroyed / breached sinks (Mek.java:1576): the limb's sinks keep "
+        "dissipating; firing._destroy_location removes them"))
+    def test_blown_off_leg_keeps_its_heat_sinks(self):
+        """Java trace 2026-11-30 (physical_hunchback_hill): a Hunchback whose left
+        leg (two sinks) a kick's critical 12 blew off reports heat capacity 13
+        in every later observation."""
+        u = _unit(HBK)
+        _check_critical(u, Location.LL, ReplayRng([6, 6]))
+        assert u.loc_destroyed[Location.LL]
+        assert u.heat_capacity == 13
+
+    def test_leg_destroyed_by_damage_loses_its_heat_sinks(self):
+        """The other way to lose a leg: Java marks the mounts hit, destroyed at
+        the phase end (Java trace 2026-11-25: a Trebuchet 18 -> 16)."""
+        u = _unit(HBK)
+        u.armor[Location.LL] = [0, 0, 1]
+        apply_damage(u, Location.LL, 5, rng=ReplayRng([1, 1] * 4))
+        assert u.loc_destroyed[Location.LL] and Location.LL not in u.blown_off_locs
+        assert u.heat_capacity == 11
+
     def test_nothing_transfers_out_of_a_destroyed_head(self):
         """Java Mek.getTransferLocation(head) is LOC_DESTROYED."""
         assert TRANSFER_TABLE[Location.HD] is None

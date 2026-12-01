@@ -988,6 +988,25 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         tasks[name] = partial(collect_boundary_trace, megamek_dir, base_port + 90 + k,
                               attacker, target)
 
+    # 150-157. physical_* — the real Princess, every weapon destroyed, kicks and
+    # punches an RL unit that stands still with thin armor; its physical phases
+    # and falls are replayed through the sim on Java's dice
+    # (tests/sim_validation/physical_exchange.py, tests/test_val_physical_exchange.py).
+    # Single-bot: seeded games on a fixed sequence until the fixture's floor is met.
+    from tests.sim_validation.coverage import collect_until_covered
+    from tests.sim_validation.physical_exchange import (
+        PHYSICAL_FIXTURES, PHYSICAL_PORT, collect_physical_trace, physical_requirement,
+    )
+    for k, name in enumerate(PHYSICAL_FIXTURES):
+        seeded = partial(collect_physical_trace, megamek_dir, base_port + PHYSICAL_PORT + k, name)
+
+        def _physical(name=name, seeded=seeded):
+            start = rng_seed if rng_seed >= 0 else PINNED_SEED
+            return collect_until_covered(name, seeded, range(start, start + COVERAGE_TRIES),
+                                         physical_requirement(name))
+        _physical.collect_seeded = seeded
+        tasks[name] = _physical
+
     # 80-82. uphill_woods_* — Trebuchets holding on hex pairs whose line runs
     # between hexes, through woods, to a higher target (Woodland): the to-hit
     # numbers of both directions (tests/test_val_fire_plan.py::TestToHitNumbers).
@@ -1238,7 +1257,7 @@ def validate_position_probes(probes, board, rl_template, opponent_template,
 
 
 # Every JVM a session starts listens on --port + an offset below PORT_SPAN
-# (trace fixtures: _build_trace_tasks, up to +112 today; test modules: +40..+61;
+# (trace fixtures: _build_trace_tasks, up to +167 today; test modules: +40..+61;
 # smoke tests: +0..+10). Two sessions, or two xdist workers, must therefore be
 # at least PORT_SPAN apart (tests/test_collectors.py checks the fixtures).
 PORT_SPAN = 200
@@ -1477,6 +1496,9 @@ def _all_traces(request):
             needed.update(k for k in tasks if k in WATER_FIXTURES)
         if "boundary_traces" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("boundary_"))
+        if "physical_traces" in item.fixturenames:
+            from tests.sim_validation.physical_exchange import PHYSICAL_FIXTURES
+            needed.update(k for k in tasks if k in PHYSICAL_FIXTURES)
         if "ultra_rough_probes" in item.fixturenames:
             needed.update(k for k in tasks if k.startswith("ultra_rough_"))
         if "uphill_woods_traces" in item.fixturenames:
@@ -1938,6 +1960,13 @@ def boundary_traces(_all_traces):
     """name -> trace for every hit-table boundary duel (tests/sim_validation/fire_exchange.py)."""
     from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in BOUNDARY_FIXTURES}
+
+
+@pytest.fixture(scope="session")
+def physical_traces(_all_traces):
+    """name -> trace for every physical-attack fixture (tests/sim_validation/physical_exchange.py)."""
+    from tests.sim_validation.physical_exchange import PHYSICAL_FIXTURES
+    return {name: _get_trace(_all_traces, name) for name in PHYSICAL_FIXTURES}
 
 
 @pytest.fixture(scope="session")
