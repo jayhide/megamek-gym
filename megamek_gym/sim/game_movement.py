@@ -1565,6 +1565,10 @@ class MovementPhaseMixin:
             if (chosen["dest_x"], chosen["dest_y"]) in opp_hexes:
                 action = _find_stand_still(rl_moves, self.rl_unit)
         self._rl_moved_from = (self.rl_unit.x, self.rl_unit.y)
+        # where the RL unit stood in that hex (its elevation and prone state
+        # at the start of the round), for the paths Princess found around it
+        self._rl_moved_from_occupant = (
+            stacking_occupant(self.rl_unit, self.board) if self.board.has_any_building else None)
         move_info = self._execute_move(self.rl_unit, rl_moves, action,
                                        enemy_xy=None)
         return move_info, action
@@ -1727,13 +1731,15 @@ class MovementPhaseMixin:
             return validate_paths(cands, opp, self.board, None,
                                   others=self._masses_but(opp)) or cands
         rl_xy = (rl.x, rl.y)
-        # the RL unit inside a building: the level-aware stacking check
+        # the RL unit in a building hex: the level-aware stacking check
         # (movement.stacking_occupant / stacking_ok) on its hex. When it has
-        # moved, the paths found around the hex it left saw it where that hex
-        # puts a unit (a unit inside never leaves its hex in B2).
+        # moved, the paths found around the hex it left saw it as it stood
+        # there when the round began (its elevation and prone state then).
         occ = stacking_occupant(rl, self.board) if self.board.has_any_building else None
         base_xy = was if was is not None else rl_xy
-        paths = RoundPaths(opp, self.board, base_xy, occ if base_xy == rl_xy else None)
+        paths = RoundPaths(opp, self.board, base_xy,
+                           occ if base_xy == rl_xy
+                           else getattr(self, "_rl_moved_from_occupant", None))
         cands = paths.after_enemy_move(rl_xy, occ)
         for i, m in enumerate(cands):
             m["index"] = i

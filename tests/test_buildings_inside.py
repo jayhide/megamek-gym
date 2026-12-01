@@ -34,7 +34,7 @@ from megamek_gym.sim.board import (
 from megamek_gym.sim.elevation import calc_elevation, in_building, unit_elevation
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
-from megamek_gym.sim.princess_paths import candidate_paths
+from megamek_gym.sim.princess_paths import RoundPaths, candidate_paths
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.test_skid_unit import _armor, _java_crits, _JavaDice, _split, REMOVE_PUSHED
@@ -884,6 +884,30 @@ class TestStackingLevels:
         me.place(3, 3, 2)
         assert (3, 3) not in self._ends(enumerate_moves(you, b, [me]))
         assert (3, 3) not in self._ends(candidate_paths(you, b, me))
+
+    def test_paths_around_the_hex_the_rl_unit_left(self):
+        """Princess's paths found when the round began around the hex the RL
+        unit has since left (``RoundPaths`` on ``_rl_moved_from``) see it as
+        it stood there then: inside a height-2 building the hex is in her list
+        (the roof above it is free); the roof rule (the unit on the roof)
+        would refuse it. The RL unit's new hex is beyond her reach, so the
+        paths are not found again."""
+        b = _town_exits(width=14, height=14, bldg={(3, 3): (500, 2, 4, 0)})
+        g = Game(rl_unit_name="Hunchback HBK-4G", opponent_unit_names="Hunchback HBK-4G",
+                 board=b, rl_start=(13, 13), opp_starts=(3, 1))
+        g.reset(seed=0)
+        me, you = g.rl_unit, g.opp_units[0]
+        you.place(3, 1, 0)
+        me.place(3, 3, 0)
+        me.prone = False
+        g._move_rl([{"dest_x": 3, "dest_y": 3, "facing": me.facing, "mp_used": 0,
+                     "hexes_moved": 0, "success_probability": 1.0, "path": ()}], 0)
+        assert g._rl_moved_from == (3, 3) and g._rl_moved_from_occupant == (0, False)
+        me.place(3, 9, 0)                   # 8 hexes from her: not found again
+        assert (3, 9) not in RoundPaths(you, b, (3, 3), (0, False)).ends
+        assert (3, 3) in self._ends(g._opponent_moves(you, rl_has_moved=True))
+        g._rl_moved_from_occupant = None                # the roof rule
+        assert (3, 3) not in self._ends(g._opponent_moves(you, rl_has_moved=True))
 
     def test_jump_onto_a_tall_building_with_an_enemy_inside(self):
         """A jump onto a building of height 3 (entering at its ground floor,
