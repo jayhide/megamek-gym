@@ -65,7 +65,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.game_psr import assemble_pending_psrs
 from megamek_gym.sim.movement import water_psr_modifier
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, LOC_NAMES, Location
-from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.reconstruct import SKID_KINDS, reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
 KINDS = ("psrs", "hit_locations", "breaches", "crits", "crew_rolls", "crew_damage")
@@ -127,9 +127,13 @@ def _why_not(log: dict, eid: int, recs: list[list]) -> str | None:
     """Why a unit's records of one log are not an episode (None: they are)."""
     if any(a.get("target_id") == eid and a.get("hit") for a in log.get("weapon_attacks") or []):
         return "weapon fire hit the unit in the same log"
-    if any(p.get("target_id") == eid or p.get("attacker_id") == eid
-           for p in log.get("physical_attacks") or []):
+    mine = [p for p in log.get("physical_attacks") or []
+            if p.get("target_id") == eid or p.get("attacker_id") == eid]
+    if any(p.get("attack_type") not in SKID_KINDS for p in mine):
         return "physical attack in the same log"
+    if mine:
+        # megamek rl-skid-charge-log: an avoid roll or a charge, a displacement
+        return "skid into a unit in the same log"
     if any(h.get("entity_id") == eid and h.get("ammo_exploded") for h in log.get("heat_checks") or []):
         return "ammunition explosion in the heat phase"
     for kind, r in recs:

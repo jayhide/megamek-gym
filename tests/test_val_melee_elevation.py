@@ -33,7 +33,9 @@ from megamek_gym.sim.melee import (
     can_kick, can_punch, compute_kick_tn, compute_punch_tn, physical_hit_table,
 )
 from tests.sim_validation.fire_plan import unit_name
-from tests.sim_validation.reconstruct import reconstruct_unit, set_firing_state
+from tests.sim_validation.reconstruct import (
+    physical_phase_attacks, reconstruct_unit, set_firing_state,
+)
 
 pytestmark = pytest.mark.validation
 
@@ -82,7 +84,7 @@ def _check(trace, forbidden: str) -> tuple[list[str], dict]:
             if forbidden == "punch" and any(can_punch(opp, rl, a, BOARD) for a in (0, 1)):
                 errors.append(f"{where}: sim lets {opp.template.name} punch from "
                               f"({opp.x},{opp.y}) at ({rl.x},{rl.y}), Java forbids it")
-        for pa in log.get("physical_attacks", []):
+        for pa in physical_phase_attacks(log):
             kind, idx = _ATTACKS[pa["attack_type"]]
             if _target_fell(log, rl.entity_id) and not rl.prone:
                 continue  # posture at the physical phase unknown
@@ -118,7 +120,7 @@ def _check(trace, forbidden: str) -> tuple[list[str], dict]:
 
 def _all_attacks(trace):
     return [pa["attack_type"] for s in trace.steps
-            for pa in (s.raw_obs.get("roll_log") or {}).get("physical_attacks", [])]
+            for pa in physical_phase_attacks(s.raw_obs.get("roll_log"))]
 
 
 def test_prone_target_one_level_up(melee_prone_hill_trace):

@@ -1,7 +1,8 @@
 # Skid into a unit (accidental charge)
 
-Date: 2026-11-30 · Status: **concluded: ported; exact on Java's dice on every compared move (163 of 174), the rest
-left out by cause** (gate and game-hash readings below)
+Date: 2026-11-30 · Status: **concluded: ported; exact on Java's dice on every compared move (167 of 174), the rest
+left out by cause, each of them differing from Java when compared** (gate and game-hash readings below; review fixes in
+the addendum)
 Git: megamek-gym branch `skid-into-unit` from master `4365e0f`; Java read from megamek `0f4d8ec25c` (main); roll-log
 records on megamek branch `rl-skid-charge-log` `2514e5fd00` (logging only, from `0f4d8ec25c`).
 
@@ -62,8 +63,11 @@ from the start of their side's turns); `Game._skid_avoiders` (the unit that step
 opponents still to move). The `_skid` loop now reads the units in a hex when it gets there (a unit displaced or
 destroyed earlier in the skid is where it is now). Kept short of Java and flagged in the move record
 (`unported`, `skid_unported`; outcome-parity `rolls["skid_<side>_unported"]`): a displacement over a drop of more
-than one level (the sim's fall, as the skid's own drop), a displacement into a building hex (the unit on the roof;
-Java's wall roll and collapse check belong to B2), a domino, and the turn of an RL unit that stepped aside from an
+than one level (the sim's fall, as the skid's own drop), a displacement into a building hex (**a made-up placement**:
+the sim puts the unit on the roof, which can be several levels up — Downtown only, the one board with buildings —
+where Java puts it inside the building at its own elevation with a wall roll, a collapse check and a basement roll,
+Entity.java:2410-2440, TWGameManager.java:9236-9252, 9289-9296; pinned as not Java's by
+`TestDisplacementRules::test_into_a_building_is_the_roof_stand_in` until B2), a domino, and the turn of an RL unit that stepped aside from an
 opponent's skid while opponents are still to move (1 vs N only). None of them occurs in the Java fixture.
 
 **Java itself fails** when the charge pushes a unit that has not moved off the board: `resolvePilotingRolls` on a
@@ -88,12 +92,13 @@ hits). Fixture `tests/data/skid_unit_states.json.gz`.
 order (skid roll, fall, avoid, charge, hit locations, critical rolls with Java's slots, breach rolls, the target's
 rolls; the end-of-phase rolls when the other unit had moved) and compares both units — hex, facing, prone, armor and
 structure of every location, pilot hits, removal — and the avoid / charge records (target number, roll, result, table,
-side), no die left. **163 exact, 0 different**: 68 avoids, 63 misses (7 after a failed avoid), 32 hits (every one
-displaced; 3 into water with Java's water roll, 2 pushed off the board, 5 targets falling at once), 43 end-of-skid
-displacements (2 off the board), 3 impossible charges. Left out, counted (11): a unit inside a building (5) and a skid
-that goes on into a building (2) — the buildings port, B2; the skidder's fall on the bridge deck (2: the failed
-roll's in-place fall height, Java's from the deck, the sim's 0 — older than this port, BACKLOG "Fall heights the
-hull-breach port left unchecked"); the round cap (2).
+side), no die left. **167 exact, 0 different** (163 before the review; addendum): 70 avoids, 64 misses (7 after a
+failed avoid), 33 hits (every one displaced; 3 into water with Java's water roll, 2 pushed off the board, 5 targets
+falling at once), 44 end-of-skid displacements (2 off the board), 3 impossible charges. Left out, counted (7), each
+differing from Java when compared (`test_skipped_moves_differ`): the unit in the way inside a building (4) and a skid
+that goes on into a building (2) — the buildings port, B2; the skidder's fall on the bridge deck with the skidder
+still on the board (1: the failed roll's in-place fall height, Java's from the deck, the sim's 0 — older than this
+port, BACKLOG "Fall heights the hull-breach port left unchecked").
 
 `TestSeededErrors`: each control must fail on at least one move — charge target number +1: 92 moves fail; charge
 damage +1: 32; every unit counted as moved (no avoid roll): 84; no displacement: 75. `TestRule`: damage, to-hit and
@@ -130,9 +135,56 @@ parts.
 ## Conclusion
 
 The skid into a unit is Java's on every compared move. What stays short of Java is flagged per move and does not occur
-in 280 Java games: displacement falls, displacement into a building (B2), dominoes and the 1 vs N turn order.
+in 280 Java games: displacement falls, displacement into a building (the roof stand-in, Downtown only, B2), dominoes
+and the 1 vs N turn order.
 
 ## Next steps
 
 Proposed BACKLOG rows (this entry): the Java exception on a charge that pushes an unmoved unit off the board
 (harness: the game stalls); the not-ported displacement cases, with B2 and the fall-height row.
+
+## Addendum (2026-12-01): review fixes
+
+Review verdict "merge after fixes"; Java read at megamek `0f4d8ec25c`.
+
+- **F1, a destroyed or pushed-off opponent took its move (1 vs N).** `_move_all_opponents` built its turn list before
+  any opponent moved. Java removes the turn of a doomed target (TWGameManager.java:4609-4614) and of a unit pushed off
+  the board (:9180-9184); now an opponent destroyed or pushed off earlier in the phase is skipped. An opponent made
+  immobile earlier in the phase (the pilot knocked out by a charge) keeps its turn in Java with no path (Princess
+  `getMovePathsAndSetNecessaryTargets` returns none for an immobile mover; MoveStep.java:3146): the sim spends its turn
+  with no move and counts it as moved from there (`moved_this_phase`, Java `isDone`), as an opponent immobile at the
+  start of the phase. Tests `TestTurnsAfterASkid` (1 vs 2: the push off on the dice of the 1 vs 1 rule test, a
+  destroyed unit, a unit knocked out): all three fail on the old code.
+- **F3, skipped moves.** Four of the 11 moves left out replay exactly: both round-cap moves
+  (`dt:Locust-Hunchback:26:22`, `dt:Trebuchet-Locust:5:23`; the round-cap skip is gone), `bf2:Locust-Locust:53:0` (a
+  fall on the bridge deck, but the skid takes the skidder off the board, so the fall height never shows: the skip now
+  needs the skidder on the board) and `dt:Locust-Locust:55:8` (the skidder starts inside a building and leaves it
+  before the skid: the skip now needs the unit *in the way* inside one). Counts: 167 compared, 7 left out; control
+  `test_skipped_moves_differ`: every move still left out differs from Java when compared.
+- **F4, a displacement into deeper water.** `Mek.isLocationProhibited` (Mek.java:4317-4321), called by
+  `isValidDisplacement` at the unit's own elevation (Compute.java:979-986, Entity.java:3753-3755): a mek standing in
+  depth-1 water (elevation −1) may not be displaced into water deeper than 1 unless prone; `getValidDisplacement`
+  tries the next direction. Ported in `_valid_displacement`. Test
+  `TestDisplacementRules::test_standing_mek_in_depth_1_water_not_into_deeper` (Downtown (7, 7) → (7, 8), direction 3;
+  standing: refused, (6, 8) taken; prone: allowed) fails on the old code. No Java fixture move reaches it; a fixture
+  scenario from (7, 7) needs a new collection on megamek `rl-skid-charge-log` (BACKLOG row).
+- **F2, displacement into a building hex** is a made-up placement (the roof, possibly several levels up, Downtown
+  only), not Java's (inside, at the unit's elevation, wall / collapse / basement rolls): kept, flagged `unported`,
+  pinned by `test_into_a_building_is_the_roof_stand_in` as not Java's, named in the B2 row and in
+  docs/sim-status.md.
+- **F5, roll-log readers.** The `skid_avoid` / `skid_charge` records of megamek `rl-skid-charge-log` sit in
+  `physical_attacks`. Readers of kicks and punches now leave them out (`reconstruct.physical_phase_attacks`):
+  `validate_physical_attacks_trace`, outcome-parity's Java `rolls["physical"]` (the sim counts physical-phase attacks
+  only), the melee coverage requirement, `princess_melee_states.py`, `test_val_pilot.py`, `test_val_melee_elevation.py`
+  (which raised on an unknown type), `test_princess_reset.py`; `fire_exchange.py` and `breach_replay.py` still leave a
+  log with a skid out, under its own reason; the aimed-shot attribution in `test_roll_log.py` keeps the charge's
+  record (its clusters' location rolls are its own). Tests `TestRollLogReaders` fail on the old code. The megamek
+  branch is merge-ready once these readers are on master (BACKLOG).
+- **F6**: no hash reference and no parity table re-recorded.
+- **Readings after the fixes.** Game hash (both references, compiled and pure-Python pathfinder): long reference
+  IDENTICAL in both forms; default reference the same 3 Downtown games differ, with the same digests as at `65278dc`
+  (so no further game changes: the hash cells are 1 vs 1, which F1 does not reach, and none meets F4's water case).
+  Unit suite at -n 6: 2,223 passed, 1 failed (the known `test_passive_starts::TestMeasurement::
+  test_data_file_reproduces_the_tool`). Gate not rerun: F1 needs 1 vs N, F4 a displacement out of depth-1 water and
+  F5 only reads Java records; the gate's stored Java counts were collected on megamek main, without skid records.
+

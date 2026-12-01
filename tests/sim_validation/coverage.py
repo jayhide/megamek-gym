@@ -17,6 +17,8 @@ requirement states what the test's floor needs; the test keeps its own asserts.
 
 from __future__ import annotations
 
+from tests.sim_validation.reconstruct import SKID_KINDS
+
 
 def _obs(trace):
     return [s.raw_obs for s in trace.steps]
@@ -155,7 +157,8 @@ def melee_game(trace) -> list[str]:
     """melee_trace: physical attacks and their piloting rolls, hit locations,
     critical rolls (test_val_combat roll-log tests) and a rolled fall-avoid and
     consciousness roll (test_val_pilot._RECORD_FLOORS)."""
-    return _need({"a physical attack": _count(trace, "physical_attacks"),
+    return _need({"a physical attack": _count(trace, "physical_attacks",
+                                              lambda a: a["attack_type"] not in SKID_KINDS),
                   "a piloting roll": _count(trace, "psrs"),
                   "a hit location": _count(trace, "hit_locations"),
                   "a critical roll": _count(trace, "crits"),

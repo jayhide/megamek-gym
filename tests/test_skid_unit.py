@@ -289,19 +289,32 @@ def _fall_hex_on_deck(megamek_dir, rec) -> bool:
     return board.on_bridge_deck(x, y)
 
 
+def _skid_stays_on_board(rec) -> bool:
+    """Is the skidder still on the board after Java's move (not removed:
+    its own state is compared)?"""
+    after = rec["after"]
+    a = after.get(str(rec["before"]["id"]), after.get(rec["before"]["id"]))
+    return a is not None and not a.get("removal_condition", 0)
+
+
 def _skip_reason(rec, megamek_dir):
-    if any(_inside_building(megamek_dir, rec, u) for u in (rec["before"], rec["other"])):
-        return "a unit inside a building"   # the sim has none (buildings port, B2)
+    """Why a stored move is not compared, None when it is. Each reason is a
+    state the sim does not have, and each move left out with it differs from
+    Java when compared (``TestAgainstJava.test_skipped_moves_differ``)."""
+    if _inside_building(megamek_dir, rec, rec["other"]):
+        # the unit in the way stands inside a building: the sim has it on the
+        # roof (buildings port, B2). A skidder that starts inside one and
+        # leaves it before the skid is compared.
+        return "the unit in the way inside a building"
     if any(e["kind"] == "skid_charge" for e in rec["roll_log"]["building_events"]):
         return "skid into a building"       # stops before it in the sim (buildings port, B2)
-    if _fall_hex_on_deck(megamek_dir, rec):
+    if _fall_hex_on_deck(megamek_dir, rec) and _skid_stays_on_board(rec):
         # the failed roll's fall in place from a bridge deck: Java's height runs
         # from the deck (lastElevation), the sim's is 0 (older than this port:
         # docs/sim-status.md "Skidding", BACKLOG "Fall heights the hull-breach
-        # port left unchecked")
+        # port left unchecked"); it shows on the skidder's armor, which is not
+        # compared when the skid takes the skidder off the board
         return "skidder falls on the bridge deck"
-    if rec["truncated"]:
-        return "round cap"
     return None
 
 
@@ -313,10 +326,13 @@ class TestAgainstJava:
         internal structure of every location, pilot hits, removal from play),
         critical hits (Java's roll, the slots Java's record names), no die
         left or missing (the END phase's wake-up rolls of a move that is the
-        last of its round are not played). Left out, counted: moves with a
-        unit inside a building (the sim has none) or whose skid goes on into
-        a building (it stops before it in the sim): the buildings port, B2;
-        and the last move of a game cut at the round cap."""
+        last of its round are not played; the last move of a game cut at the
+        round cap is compared too). Left out, counted, each differing from
+        Java when compared (``test_skipped_moves_differ``): moves whose unit
+        in the way stands inside a building (the sim has none) or whose skid
+        goes on into a building (it stops before it in the sim): the
+        buildings port, B2; and a skidder that falls on a bridge deck and
+        stays on the board (the fall height)."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
@@ -331,10 +347,27 @@ class TestAgainstJava:
             n[kind] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "avoid": 68, "miss": 56, "hit": 23, "no avoid+hit": 9, "no avoid+miss": 7,
-            "skipped: a unit inside a building": 5, "skipped: skid into a building": 2,
-            "skipped: skidder falls on the bridge deck": 2, "skipped: round cap": 2,
+            "avoid": 70, "miss": 57, "hit": 24, "no avoid+hit": 9, "no avoid+miss": 7,
+            "skipped: the unit in the way inside a building": 4,
+            "skipped: skid into a building": 2, "skipped: skidder falls on the bridge deck": 1,
         }, dict(n)
+
+    def test_skipped_moves_differ(self, java_moves):
+        """Control on the skips: every move left out differs from Java when
+        compared (or its replay runs out of Java's dice), so no skip hides a
+        move the sim replays exactly."""
+        megamek_dir, recs = java_moves
+        exact = []
+        for r in recs:
+            if not _skip_reason(r, megamek_dir):
+                continue
+            try:
+                diffs = check(r, megamek_dir)[1]
+            except (IndexError, ValueError, AssertionError):
+                continue
+            if not diffs:
+                exact.append(r["id"])
+        assert not exact, exact
 
     def test_fixture(self, java_moves):
         """174 moves from 279 dual-bot games (one more game stopped on Java's
@@ -542,3 +575,181 @@ class TestRule:
         assert g.rng.remaining == 0
         assert you.destroyed and you.pushed_off_board
         assert (me.x, me.y) == (5, 0) and info["skid_hexes"] == 1
+
+
+class TestTurnsAfterASkid:
+    """1 vs 2: opponent A's skid charges opponent B, which has not moved yet.
+    A B destroyed or pushed off the board loses its turn (Java removes it:
+    TWGameManager.java:4609-4614, 9180-9184); a B knocked unconscious keeps
+    it, with no path (Princess.getMovePathsAndSetNecessaryTargets; MoveStep
+    .java:3146), and counts as moved from then on."""
+
+    def _game(self):
+        g = Game(rl_unit_name=LOCUST, opponent_unit_names=[LOCUST, LOCUST], board=_road(),
+                 rl_start=(8, 3), opp_starts=[(1, 0), (2, 0)])
+        g.reset(seed=1)
+        # A on (1, 0), B on (2, 0), its neighbour in direction 1 (northeast)
+        # and on the board's edge; A, further from the RL unit, moves first
+        for u, xy in zip((g.rl_unit, *g.opp_units), ((8, 3), (1, 0), (2, 0))):
+            u.x, u.y = xy
+            u.facing = 1
+            u.clear_turn_state()
+        return g
+
+    def _play(self, g, monkeypatch, effect):
+        """Opponents' moves stubbed: the first to move applies *effect* to the
+        other; returns the units whose move was asked for or executed."""
+        asked, moved = [], []
+        first = []
+
+        def opponent_moves(unit, rl_has_moved):
+            asked.append(unit.entity_id)
+            return [{"dest_x": unit.x, "dest_y": unit.y}]
+
+        def execute(unit, moves, action, enemy_xy=None):
+            moved.append(unit.entity_id)
+            if not first:
+                first.append(unit)
+                effect(g, unit, next(o for o in g.opp_units if o is not unit))
+            unit.moved_this_phase = True
+            return {}
+
+        monkeypatch.setattr(g, "_opponent_moves", opponent_moves)
+        monkeypatch.setattr(g, "_select_opponent_move", lambda *a, **k: 0)
+        monkeypatch.setattr(g, "_record_princess_move", lambda *a, **k: None)
+        monkeypatch.setattr(g, "_execute_move", execute)
+        g._move_all_opponents(rl_has_moved=True)
+        return first[0], asked, moved
+
+    def test_pushed_off_unit_loses_its_turn(self, monkeypatch):
+        """A skids northeast from (1, 0) into B on (2, 0); B fails its avoid
+        roll, the charge hits and pushes B off the board (the dice of
+        TestRule.test_charge_pushes_an_unmoved_unit_off_the_board, the
+        geometry turned one hex side)."""
+        g = self._game()
+        a_unit, b_unit = g.opp_units
+
+        def skid(g, a, b):
+            assert a is a_unit
+            g.rng = ReplayRng([0, 3, 4, 6, 6, 1, 1, 6, 6, 3, 3, 3, 4])
+            assert g.board.neighbor_table[1][0][1] == (2, 0)
+            assert g.board.neighbor_table[2][0][1][0] < 0
+            g._skid(a, 1, 0, 1, 2, False, 6, 2, 0)
+            assert g.rng.remaining == 0
+
+        a, asked, moved = self._play(g, monkeypatch, skid)
+        assert a is a_unit and b_unit.pushed_off_board
+        assert asked == moved == [a_unit.entity_id]
+
+    def test_destroyed_unit_loses_its_turn(self, monkeypatch):
+        g = self._game()
+
+        def destroy(g, a, b):
+            b.destroyed = True
+        a, asked, moved = self._play(g, monkeypatch, destroy)
+        assert asked == moved == [a.entity_id]
+
+    def test_unit_knocked_out_keeps_its_turn_without_a_move(self, monkeypatch):
+        g = self._game()
+        knocked = []
+
+        def knock_out(g, a, b):
+            b.unconscious = True
+            knocked.append(b)
+        a, asked, moved = self._play(g, monkeypatch, knock_out)
+        assert asked == moved == [a.entity_id]
+        assert knocked[0].moved_this_phase
+
+
+DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+
+
+class TestDisplacementRules:
+
+    def test_standing_mek_in_depth_1_water_not_into_deeper(self, request):
+        """Mek.isLocationProhibited (Mek.java:4317-4321), read at the unit's
+        own elevation (Compute.java:979-986, Entity.java:3753-3755): a mek
+        standing in depth-1 water (elevation -1) may not be displaced into
+        water deeper than 1; a prone one may. Downtown (7, 7) is depth 1, its
+        neighbour (7, 8) in direction 3 depth 2; getValidDisplacement then
+        takes direction 4, (6, 8)."""
+        try:
+            megamek_dir = megamek_dir_for(request.config)
+        except ValueError:
+            megamek_dir = None
+        if not megamek_dir:
+            pytest.skip("needs the megamek tree (board files)")
+        b = _board(megamek_dir, DOWNTOWN)
+        assert b._depth[7][7] == 1 and b._depth[7][8] == 2
+        assert b.neighbor_table[7][7][3] == (7, 8) and b.neighbor_table[7][7][4] == (6, 8)
+        g, me, you = _game(b, (2, 2), (7, 7))
+        assert g._standing_elevation(7, 7) == -1
+        assert not g._valid_displacement(you, (7, 7), (7, 8))
+        assert g._get_valid_displacement(you, (7, 7), 3) == (6, 8)
+        you.prone = True
+        assert g._valid_displacement(you, (7, 7), (7, 8))
+        assert g._get_valid_displacement(you, (7, 7), 3) == (7, 8)
+        # a standing mek out of the water may go into the depth-2 hex
+        you.prone = False
+        assert g._valid_displacement(you, (6, 8), (7, 8))
+
+    def test_into_a_building_is_the_roof_stand_in(self):
+        """NOT Java's, pinned as the sim's stand-in until the buildings port
+        (B2): Java displaces a mek into a building hex inside it, at its own
+        elevation, with a wall roll, a collapse check and a basement roll
+        (Entity.java:2410-2440; TWGameManager.java:9236-9252, 9289-9296).
+        The sim puts it on the roof, whatever the building's height (here 3
+        levels up), and flags the record ``unported``."""
+        b = _road(extra={(5, 4): HexData(0, Terrain.ROAD, bldg_cf=40, bldg_elev=3,
+                                         bldg_type=2)})
+        g, me, you = _game(b, (2, 2), (5, 5))
+        assert g._valid_displacement(you, (5, 5), (5, 4))
+        rec = g._displace(you, (5, 5), (5, 4), None)
+        assert rec["unported"] == "displaced into a building"
+        assert (you.x, you.y) == (5, 4) and g._standing_elevation(5, 4) == 3
+        assert not you.prone and "fall" not in rec
+
+
+class TestRollLogReaders:
+    """megamek branch ``rl-skid-charge-log`` writes a skid's avoid and charge
+    rolls into the roll log's ``physical_attacks``; the readers of kicks and
+    punches leave them out (``reconstruct.physical_phase_attacks``)."""
+
+    SKIDS = [
+        {"seq": 3, "attacker_id": 1, "target_id": 2, "attack_type": "skid_avoid",
+         "to_hit_tn": 5, "to_hit_roll": 4, "hit": False, "hit_location": "8,5", "damage": -1},
+        {"seq": 4, "attacker_id": 1, "target_id": 2, "attack_type": "skid_charge",
+         "to_hit_tn": 8, "to_hit_roll": 9, "hit": True, "hit_location": "0/0@8,5",
+         "damage": 2},
+    ]
+    KICK = {"seq": 9, "attacker_id": 2, "target_id": 1, "attack_type": "kick_left",
+            "to_hit_tn": 7, "to_hit_roll": 5, "hit": False, "hit_location": "", "damage": 0}
+
+    def test_filter(self):
+        from tests.sim_validation.reconstruct import physical_phase_attacks
+        log = {"physical_attacks": [*self.SKIDS, self.KICK]}
+        assert physical_phase_attacks(log) == [self.KICK]
+        assert physical_phase_attacks(None) == [] and physical_phase_attacks({}) == []
+
+    def test_outcome_parity_counts_physical_phase_only(self):
+        from tools.validation.outcome_parity import JavaLane
+        rolls, trig = Counter(), Counter()
+        JavaLane._tally_rolls({"roll_log": {"physical_attacks": [*self.SKIDS, self.KICK]}},
+                              rolls, trig)
+        assert rolls["physical"] == 1 and rolls["physical_hit"] == 0
+
+    def test_physical_attacks_trace_ignores_skids(self):
+        from types import SimpleNamespace
+        from tests.sim_validation.test_roll_log import validate_physical_attacks_trace
+        obs = {"units": [{"id": 1, "chassis": "Locust", "model": "LCT-1V"},
+                         {"id": 2, "chassis": "Locust", "model": "LCT-1V"}],
+               "roll_log": {"physical_attacks": list(self.SKIDS), "psrs": []}}
+        res = validate_physical_attacks_trace([SimpleNamespace(step_idx=0, raw_obs=obs)])
+        assert res.total == 0 and not res.errors
+
+    def test_breach_replay_names_the_skid(self):
+        from tests.sim_validation.breach_replay import _why_not
+        assert _why_not({"physical_attacks": self.SKIDS}, 2, []) == \
+            "skid into a unit in the same log"
+        assert _why_not({"physical_attacks": [*self.SKIDS, self.KICK]}, 2, []) == \
+            "physical attack in the same log"

@@ -47,7 +47,7 @@ from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
 from megamek_gym.sim.los import _degree
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import _apply_fire_state, trace_unit_names
-from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.reconstruct import SKID_KINDS, physical_phase_attacks, reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
 HBK, PRETA, TBT, JR7D = ("Hunchback HBK-4G", "Preta C-PRT-O Invictus",
@@ -856,8 +856,13 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         else:
             continue
         roll_log = after_obs.get("roll_log") or {}
-        if roll_log.get("physical_attacks"):
+        if physical_phase_attacks(roll_log):
             res.skipped.append(f"{where}: physical attacks")
+            continue
+        if any(a.get("attack_type") in SKID_KINDS for a in roll_log.get("physical_attacks") or []):
+            # a skid into a unit (megamek rl-skid-charge-log): a charge, a
+            # displacement, in the movement phase, after the state read above
+            res.skipped.append(f"{where}: a skid into a unit")
             continue
         if any("getting up" in p.get("trigger", "") and p.get("fall_facing", -1) != -1
                for p in roll_log.get("psrs", [])):

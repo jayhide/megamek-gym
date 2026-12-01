@@ -78,6 +78,7 @@ if str(REPO) not in sys.path:
 
 from megamek_gym.reward import hex_distance  # noqa: E402
 from megamek_gym.sim.princess import _hex_direction  # noqa: E402
+from tests.sim_validation.reconstruct import physical_phase_attacks  # noqa: E402
 
 MIRROR_UNITS = [
     "Trebuchet TBT-5S",
@@ -703,7 +704,9 @@ class JavaLane:
         for h in rl.get("heat_checks", []):
             rolls["shutdown"] += int(bool(h.get("shutdown")))
             rolls["ammo_cookoff"] += int(bool(h.get("ammo_exploded")))
-        for a in rl.get("physical_attacks", []):
+        # physical-phase attacks only, as the sim's count (``physical_results``):
+        # a skid's avoid / charge records (megamek rl-skid-charge-log) left out
+        for a in physical_phase_attacks(rl):
             rolls["physical"] += 1
             rolls["physical_hit"] += int(bool(a.get("hit")))
         rolls["weapon_hits"] += len(rl.get("weapon_attacks", []))

@@ -413,6 +413,21 @@ def extract_roll_log(raw_obs: dict) -> dict | None:
     return raw_obs.get("roll_log")
 
 
+#: The roll log's records of a skid into a unit in ``physical_attacks``
+#: (megamek branch ``rl-skid-charge-log``: the avoid roll of an unmoved unit
+#: in the way and the accidental charge's to-hit roll, movement phase). Not
+#: physical-phase attacks: a reader of kicks and punches leaves them out
+#: (``physical_phase_attacks``), a reader that needs them reads them by type.
+SKID_KINDS = ("skid_avoid", "skid_charge")
+
+
+def physical_phase_attacks(roll_log: dict | None) -> list[dict]:
+    """The physical-phase attacks (kicks, punches) of a roll log's
+    ``physical_attacks``: its skid records (``SKID_KINDS``) left out."""
+    return [a for a in (roll_log or {}).get("physical_attacks") or []
+            if a.get("attack_type") not in SKID_KINDS]
+
+
 def extract_raw_rolls(raw_obs: dict) -> list[list[int]] | None:
     """Extract the raw_rolls list from a raw observation.
 

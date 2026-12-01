@@ -636,8 +636,12 @@ class MovementPhaseMixin:
                             dest: tuple[int, int]) -> bool:
         """Java ``Compute.isValidDisplacement`` (Compute.java:953-1014) for a
         mek: off the board is valid (option ``push_off_board``, on); not into
-        prohibited terrain (no supported terrain is: ``Mek.isLocationProhibited``
-        refuses impassable terrain and woods / jungle above level 2); not up
+        prohibited terrain (``entity.isLocationProhibited(dest)``, Compute.java:
+        979-986, read at the unit's own elevation, Entity.java:3753-3755:
+        ``Mek.isLocationProhibited`` refuses impassable terrain and woods /
+        jungle above level 2, which no supported board has, and water deeper
+        than 1 to a mek at elevation -1 that is not prone, Mek.java:4317-4321:
+        a standing mek in depth-1 water); not up
         more than 2 levels from floor to floor (``elevationOccupied`` = the
         hex's floor, buildings left out; the intervening hexes of two adjacent
         hexes are the two); a unit in the destination only if it can be
@@ -645,6 +649,10 @@ class MovementPhaseMixin:
         board = self.board
         if dest[0] < 0:
             return True
+
+        if (not unit.prone and self._standing_elevation(*src) == -1
+                and board._depth[dest[0]][dest[1]] > 1):
+            return False
 
         def floor(x: int, y: int) -> int:
             return board._elev[x][y] - board._depth[x][y]
@@ -1186,6 +1194,19 @@ class MovementPhaseMixin:
                     queue.insert(0, queue.pop(k))
             self._skid_avoiders = []
             _move_idx, orig_idx, opp = queue.pop(0)
+            if opp.destroyed:
+                # destroyed or pushed off the board by an earlier unit's skid
+                # this phase: Java removes its turn (doomed target,
+                # TWGameManager.java:4609-4614; pushed off, :9180-9184)
+                continue
+            if opp.immobile:
+                # immobile since the phase began (a charge's damage: the pilot
+                # knocked out): Java keeps its turn, Princess has no path for
+                # it (Princess.getMovePathsAndSetNecessaryTargets) and the
+                # server compiles any to nothing (MoveStep.java:3146); its
+                # turn is spent here, as an immobile unit's at the start
+                opp.moved_this_phase = True
+                continue
             # Filter out destinations occupied by other opponents (moved or not).
             # The current unit's own hex is excluded from the block set since
             # standing still is always valid.

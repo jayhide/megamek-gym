@@ -47,6 +47,7 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 
 import outcome_parity as op  # noqa: E402
 import princess_tie_states as pts  # noqa: E402
+from tests.sim_validation.reconstruct import physical_phase_attacks  # noqa: E402
 
 _LINE = re.compile(r"\[rl-melee\] (\{.*\})\s*$")
 _UNIT_DROP = ("legal_moves", "crit_slots", "weapons", "ammo")
@@ -81,7 +82,8 @@ def _declared(trace) -> dict[int, list[dict]]:
     for s in trace.steps:
         o = s.raw_obs
         log = o.get("roll_log") or {}
-        pas = log.get("physical_attacks") or []
+        # physical-phase attacks: a skid's records (SKID_KINDS) left out
+        pas = physical_phase_attacks(log)
         if pas and o.get("round") is not None:
             out.setdefault(o["round"] - 1, []).extend(pas)
     return out

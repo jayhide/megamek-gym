@@ -52,7 +52,7 @@ CELLS = (("dt", "locust", "locust", 0, 80), ("dt", "treb", "locust", 0, 40),
 MAX_ROUNDS = 12
 HEX_STEPS = ("FORWARDS", "BACKWARDS")
 SKID_TRIGGER = "running & turning on pavement"
-SKID_KINDS = ("skid_avoid", "skid_charge")
+from tests.sim_validation.reconstruct import SKID_KINDS  # noqa: E402
 
 
 def _odds(tn: int) -> float:
