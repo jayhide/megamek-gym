@@ -151,9 +151,19 @@ class TestGroupQuantities:
         """``exits``: the moves executed without Java's exit rules (the sim
         record's ``exit_<side>_unported`` rolls), apart from the skids."""
         rec = op.play_sim_game(_cell(max_rounds=2), 0)
-        a = dict(rec, rolls={**rec["rolls"], "exit_opp_unported": 2, "skid_rl_unported": 1})
+        a = dict(rec, rolls={**rec["rolls"], "exit_opp_unported": 2, "skid_rl_unported": 1,
+                             "bldg_attack_opp_unported": 3})
         st = pg.cell_stats([a, rec], False)
         assert st["exits"] == 2 and st["skid_stops"] == 1 + 2 * rec["rolls"].get("skid_rl_unported", 0)
+        assert st["bldg_attacks"] == 3
+
+    def test_exits_and_building_attacks_on_separate_lines(self):
+        res = {"g": dict(_res(_q())["g"], exits_per_1000=2.5, bldg_attacks_per_1000=7.0)}
+        text = pg.format_gate(res, pg.verdicts(res, None), None)
+        exit_line = [ln for ln in text.splitlines() if ln.startswith("moves out of a building")]
+        attack_line = [ln for ln in text.splitlines() if ln.startswith("Princess's physical attacks")]
+        assert exit_line and exit_line[0].endswith("g 2.5")
+        assert attack_line and attack_line[0].endswith("g 7")
 
     def test_cap_is_the_round_cap_share(self):
         q = pg.group_quantities([(_stats(0, 0, 100, cap=80), _stats(0, 0, 100, cap=20))])

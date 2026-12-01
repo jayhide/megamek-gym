@@ -116,11 +116,13 @@ def cell_stats(recs: list[dict], merge_crew: bool) -> dict:
     # ._execute_move ``unported``), Princess's attack at the building of the
     # RL unit inside it (B4; melee.attacks_the_building_unported)
     exits = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
-                if k.startswith(("exit_", "bldg_attack_")) and k.endswith("_unported"))
+                if k.startswith("exit_") and k.endswith("_unported"))
+    bldg_attacks = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
+                       if k.startswith("bldg_attack_") and k.endswith("_unported"))
     return {"n": n, "outcome": {o: out.get(o, 0) for o in ("WIN", "LOSS", "DRAW")},
             "cap": sum(1 for r in recs if r["truncated"]),
             "endings": dict(sorted(ends.items())), "scalars": scal, "skid_stops": skid_stops,
-            "exits": exits}
+            "exits": exits, "bldg_attacks": bldg_attacks}
 
 
 def _count(st: dict, q: str) -> int:
@@ -418,7 +420,7 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
     res = {}
     for g, cids in sorted(by_group.items()):
         pairs, cells, errors, panel, skid, n_sim = [], {}, 0, 0, 0, 0
-        exits = 0
+        exits = bldg_attacks = 0
         for cid in sorted(cids):
             c = ref["cells"][cid]
             recs = sim_recs[cid]
@@ -430,6 +432,7 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
             panel += len(pf)
             skid += s["skid_stops"]
             exits += s.get("exits", 0)
+            bldg_attacks += s.get("bldg_attacks", 0)
             n_sim += s["n"]
             cells[cid] = {"quantities": group_quantities([(s, j)]), "panel_flags": pf,
                           "n_sim": s["n"], "n_java": j["n"]}
@@ -437,7 +440,9 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
                   "n_sim": n_sim, "n_java": sum(j["n"] for _, j in pairs), "pairs": len(pairs),
                   "sim_errors": errors, "panel_flags": panel,
                   "skid_stops_per_1000": round(1000 * skid / max(1, n_sim), 1),
-                  "exits_per_1000": round(1000 * exits / max(1, n_sim), 1), "cells": cells}
+                  "exits_per_1000": round(1000 * exits / max(1, n_sim), 1),
+                  "bldg_attacks_per_1000": round(1000 * bldg_attacks / max(1, n_sim), 1),
+                  "cells": cells}
     return res
 
 
@@ -538,10 +543,14 @@ def format_gate(res: dict, verd: dict, accepted: dict | None, verbose: bool = Fa
     info = [(g, r) for g, r in res.items() if r.get("exits_per_1000")]
     if info:
         lines.append("")
-        lines.append("around a unit inside a building, what the port does not follow (a move out "
-                     "of it without Java's exit rules, B3; Princess's attack at the building of the "
-                     "RL unit inside it, B4), per 1000 sim games: "
+        lines.append("moves out of a building without Java's exit rules (B3), per 1000 sim games: "
                      + ", ".join(f"{g} {r['exits_per_1000']:g}" for g, r in info))
+    info = [(g, r) for g, r in res.items() if r.get("bldg_attacks_per_1000")]
+    if info:
+        lines.append("")
+        lines.append("Princess's physical attacks at the building of the RL unit inside it (not "
+                     "ported, B4 / B5), per 1000 sim games: "
+                     + ", ".join(f"{g} {r['bldg_attacks_per_1000']:g}" for g, r in info))
     return "\n".join(lines)
 
 
