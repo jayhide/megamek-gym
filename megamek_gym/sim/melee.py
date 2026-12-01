@@ -663,7 +663,12 @@ def declare_physical_attack(
     (``resolvePhysicalAttacks``, :11423-11446), so nothing one attack does
     (a location destroyed, a limb blown off, a pilot knocked out: immobile −4)
     changes another's numbers. A double punch fixes both arms, left first,
-    and rolls left then right (``pr.roll`` / ``pr.rollRight``)."""
+    and rolls left then right (``pr.roll`` / ``pr.rollRight``).
+
+    Not Java's dice order: Java draws ``pr.rollRight`` for every punch, a
+    single-arm one too, where it goes unused (TWGameManager.java:28531-28537);
+    the sim draws only the rolls it uses. That shifts the order of the dice
+    stream after a single punch, not the odds of any roll."""
     attack_type = attack["attack_type"]
     side = determine_hit_side(attacker, target, board)
     if attack_type == "double_punch":

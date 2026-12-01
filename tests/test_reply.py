@@ -195,8 +195,11 @@ class TestPrediction:
         and one such BattleForce 2 round, seed 37 round 12, read as a miss).
         Against the sim's Princess, as above, not Java's. Seed 37 joined the
         BattleForce 2 set 2026-11-30: with blown-off limbs keeping their heat
-        sinks one of the three games is a round shorter (7 compared rounds,
-        under the floor of 8; 10 with seed 37, all exact, before and after)."""
+        sinks the three games give one compared round fewer (7, under the
+        floor of 8): no game is shorter (seed 53 ends in round 5 on both
+        trees), but one of its rounds no longer qualifies for comparison under
+        the sink rule. 10 compared rounds with seed 37, all exact, before and
+        after."""
         hex_ok, face_ok, n, _second_ok, _second_n, misses = _play_and_compare(board, seeds=seeds)
         assert n >= 8
         assert misses == [] and hex_ok == n and face_ok == n
