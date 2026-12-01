@@ -125,12 +125,21 @@ def step(board: Board, cx: int, cy: int, elev: int, nx: int, ny: int, own: int,
         if board._bldg_cf[cx][cy] <= 0 or c_h < board._bldg_elev[nx][ny]:
             # climbing onto the building from outside or from a lower one
             illegal = n_abs - c_abs > _MAX_CHANGE
-    cost = 1 + board.movement_cost(nx, ny) + abs(n_abs - c_abs)
+    cost = step_cost(board, cx, cy, elev, nx, ny, ne)
     inside = n_bldg and ne < board._bldg_elev[nx][ny]
-    if inside:
-        cost += board._bldg_type[nx][ny]
     wet = board._depth[nx][ny] > 0 and not board.on_bridge_deck(nx, ny)
     return ne, cost, wet, illegal, inside, backward and n_abs != c_abs
+
+
+def step_cost(board: Board, cx: int, cy: int, elev: int, nx: int, ny: int, ne: int) -> int:
+    """MP of a hex step from (cx, cy) at *elev* into (nx, ny) at *ne*
+    (``calcMovementCostFor``, MoveStep.java:2770-3043): 1 + the hex's terrain +
+    the change of absolute height + the building type value when the step
+    ends below the hex's ``BLDG_ELEV``."""
+    cost = 1 + board.movement_cost(nx, ny) + abs(board._elev[nx][ny] + ne - board._elev[cx][cy] - elev)
+    if board._bldg_cf[nx][ny] > 0 and board._bridge_cf[nx][ny] <= 0 and ne < board._bldg_elev[nx][ny]:
+        cost += board._bldg_type[nx][ny]
+    return cost
 
 
 def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_mp: int,

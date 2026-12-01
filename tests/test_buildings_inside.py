@@ -1566,3 +1566,24 @@ class TestMovesThroughBuildings:
                         assert inside.path_elevations(b, x, y, elev, m["path"]) == m["elevations"]
                         n += 1
         assert n > 1000
+
+    def test_a_path_the_search_would_refuse_is_executed(self):
+        """Princess's long-range paths from inside (not the inside search's, B7)
+        may hold a step the search refuses -- here from the roof of a 3-high
+        hex, onto which the first step rose from inside (branch C), to the next
+        hex of the same height: the floor rule puts it 3 levels down. The step
+        is executed, costed (``inside.step_cost``) and not judged; the gate's
+        Princess Locust games crashed on it before (two of 2,400)."""
+        from megamek_gym.sim import inside
+        from megamek_gym.sim.board import BASEMENT_NONE
+        g, b, me, you = self._row(height=3, basement=False)
+        b._bldg_basement[3][6] = BASEMENT_NONE
+        path = ((3, 5), (3, 4))
+        elevs = inside.path_elevations(b, 3, 6, 0, path)
+        assert elevs == (3, 3)
+        assert inside.step(b, 3, 5, 3, 3, 4, 0, False, 1, ()) is None
+        m = {"dest_x": 3, "dest_y": 4, "facing": 0, "mp_used": 6, "hexes_moved": 2,
+             "success_probability": 1.0, "path": path, "backward_mask": 0}
+        g.rng = _Dice([])
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert not info["fell"] and (me.x, me.y) == (3, 4) and unit_elevation(me, b) == 3
