@@ -1256,7 +1256,12 @@ def apply_damage(target: Unit, loc: Location, damage: int,
         absorption = math.ceil(bldg_cf / 10.0)
         absorbed = min(absorption, damage)
         if absorbed > 0:
+            below = unit_elevation(target, board) < 0
             if board.damage_building(target.x, target.y, absorbed):
+                if below:
+                    # a unit in the basement is crushed when the building
+                    # collapses (BuildingCollapseHandler.java:476-483)
+                    target.destroyed = True
                 settle(target, board)   # collapsed: left standing on the rubble
             damage -= absorbed
         if damage <= 0:

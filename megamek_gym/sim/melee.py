@@ -310,9 +310,13 @@ def skid_charge_to_hit(attacker: Unit, target: Unit, board: Board,
       or its top below the target's base, both read against the target hex's
       level (:151-167: the attacker's elevation + the *target* hex's level,
       off a bridge deck the deck's height taken off; a prone mek's height 0).
-      The other checks of the action do not reach the sim's units: no friendly
-      fire test for a skid (:132), adjacent by construction, a mek target
-      (:212 is skipped for a skid), no unit inside a building (:253-260).
+      Impossible too (:253-260) when the target is inside a building
+      (``Compute.isInBuilding``: below its hex's top, at or above its
+      basement's floor) and the attacker is not inside the same building
+      (the attacker's elevation read at its own hex *src*). The other checks
+      of the action do not reach the sim's units: no friendly fire test for a
+      skid (:132), adjacent by construction, a mek target (:212 is skipped for
+      a skid).
     - Base piloting skill, "Charge" +0 (:277-280); attacker movement from
       ``entity.moved`` (:283), which is still MOVE_NONE during the skid: the
       move's type is set after ``processSkid`` returns (MovePathHandler.java:
@@ -351,6 +355,12 @@ def skid_charge_to_hit(attacker: Unit, target: Unit, board: Board,
     if a_base > t_base + _unit_height(target) or a_base + _unit_height(attacker) < t_base:
         # an impossible roll is Java's default ToHitData: full-body table, front
         return None, "normal", "front"
+    from megamek_gym.sim.elevation import in_building_at
+    if in_building_at(board, t_elev, tx, ty):
+        if (not in_building_at(board, att_elevation, sx, sy)
+                or board._bldg_group[sx][sy] != board._bldg_group[tx][ty]):
+            # "Target is inside building" / "... different building" (:253-260)
+            return None, "normal", "front"
     tn = attacker.template.piloting
     # the physical modifiers PhysicalAttackAction shares, without the
     # attacker's movement (MOVE_NONE here, above)

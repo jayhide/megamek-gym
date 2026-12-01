@@ -48,7 +48,7 @@ from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
     _facing_bfs_deque, _NO_WATER_ROLL, _SkidFactors, _stand_still_moves,
-    run_damage_probability,
+    _is_inside, inside_moves, run_damage_probability,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -218,7 +218,12 @@ def candidate_end_states(unit: Unit, board: Board,
 
     # (x, y, facing, mp_used, kind)
     ends: list[tuple] = []
-    if unit.prone:
+    if board.has_any_building and _is_inside(unit, board):
+        # inside a building: the paths that stay in the hex (_candidate_paths)
+        ends = [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
+                 _END_PRONE if m.get("prone") else _END_OTHER)
+                for m in _inside_paths(unit)]
+    elif unit.prone:
         stand_cost = 1 if unit.run_mp == 1 else 2
         if not _cannot_stand(unit):
             for backward in (False, True):
@@ -326,7 +331,9 @@ class RoundPaths:
 def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[dict]:
 
     moves: list[dict] = []
-    if unit.prone:
+    if board.has_any_building and _is_inside(unit, board):
+        moves = _inside_paths(unit)
+    elif unit.prone:
         # GetUpStep: 2 MP (1 for a unit with run MP 1)
         stand_cost = 1 if unit.run_mp == 1 else 2
         if not _cannot_stand(unit):
@@ -386,6 +393,20 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[d
                  if (m["dest_x"], m["dest_y"]) not in blocked
                  or _building_allows_stacking(board, unit.x, unit.y, m["dest_x"], m["dest_y"],
                                               jumping=m.get("is_jump", False))]
+    return moves
+
+
+def _inside_paths(unit: Unit) -> list[dict]:
+    """Her paths from inside a building (buildings step B2): the moves that
+    stay in the hex (``movement.inside_moves``: the stay, getting up to each
+    facing -- not when she cannot stand --, turns in place), and for a prone
+    unit staying down with its turns (``PronePathFinder``, ``_prone_paths``)."""
+    moves = inside_moves(unit)
+    if unit.prone:
+        moves = [m for m in moves if m["mp_used"] == 0] + (
+            [] if _cannot_stand(unit) else [m for m in moves if m["mp_used"] > 0])
+        moves[0]["prone"] = True
+        moves += [m for m in _prone_paths(unit) if m["mp_used"] > 0]
     return moves
 
 

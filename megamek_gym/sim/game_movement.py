@@ -11,7 +11,15 @@ from megamek_gym.sim.breach import set_all_normal, set_locations_exposure
 from megamek_gym.sim.crew import fall_avoid_target
 from megamek_gym.sim.firing import apply_damage, d6, determine_hit_side, roll_hit_location
 from megamek_gym.sim.melee import _At
-from megamek_gym.sim.elevation import place as place_unit, settle_hex
+from megamek_gym.sim.elevation import (
+    calc_elevation, in_building, in_building_at, place as place_unit, settle_hex,
+    unit_elevation,
+)
+from megamek_gym.sim.board import (
+    BASEMENT_DEPTH, BASEMENT_NAMES, BASEMENT_NONE, BASEMENT_ONE_DEEP_FEET,
+    BASEMENT_ONE_DEEP_HEAD, BASEMENT_ONE_DEEP_NORMAL, BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY,
+    BASEMENT_TWO_DEEP_FEET, BASEMENT_TWO_DEEP_HEAD, BASEMENT_UNKNOWN,
+)
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
@@ -363,16 +371,21 @@ class MovementPhaseMixin:
           sharing the skidder's hex is displaced (``_skid_displacement``,
           :4857-4862 → ``processSkidDisplacement`` :4100-4139).
 
-        **Not ported (the skid stops in the hex before; ``skid_stop`` in the
-        move info names the case)**: a building in the way at the unit's level
-        (Java drives the unit *into* the building: charge damage to it and to
-        the unit, a basement roll, a unit inside a building, :4350-4356,
-        :4657-4731 — the sim has units on roofs only; here the unit takes
-        Java's collision damage, ``ceil(tons / 10)`` on one location of the
-        side facing the building, and the building Java's charge damage, and
-        the unit stays outside). A bridge hex entered across its exits (Java:
-        the unit goes under the bridge) is entered on the deck, the only place
-        the sim has.
+        - A building whose top is above the skid's elevation (buildings step
+          B2, :4450-4456, 4657-4731; ``_skid_into_building``): the skid
+          enters it, at ``min(altitude, the hex's own top)`` (:4233-4242) --
+          inside, on the ground floor from the street. Unless a charge hit a
+          unit in the hex first, the building takes the charge damage and the
+          unit ``ceil(tons / 10)`` on one location of the side facing the
+          hex, and is placed inside; a building still standing ends the skid
+          (units at the skidder's level are displaced, the basement is
+          rolled, the building is checked for a collapse under the load); at
+          CF 0 the hex collapses at once on the unit and the skid goes on.
+
+        **Not ported**: a bridge hex entered across its exits (Java: the unit
+        goes under the bridge) is entered on the deck, the only place the sim
+        has; a building whose roof the skid crosses or ends on is not checked
+        for collapse under the load (``checkForCollapse``, :4744-4750).
 
         **Approximate, not Java-checked**: a drop of more than 2 levels is the
         sim's ``_apply_fall`` from the unit's altitude to the hex's level, so
@@ -401,7 +414,10 @@ class MovementPhaseMixin:
         nb_table = board.neighbor_table
 
         cx, cy = x, y
-        elevation = self._standing_elevation(cx, cy)
+        # prevStep.getElevation() (MovePathHandler.java:2589): the unit's
+        # elevation in the hex left (the fall in place keeps it); on a roof
+        # the hex's own top, not the building group's highest
+        elevation = unit_elevation(unit, board)
         skidded = 0
         stop = None
         while not unit.destroyed and distance > 0:
@@ -424,7 +440,8 @@ class MovementPhaseMixin:
             level = board._elev[nx][ny]
             floor = level - board._depth[nx][ny]
             next_alt = floor
-            bldg_elev = board._bldg_roof[nx][ny] if board._bldg_cf[nx][ny] > 0 else 0
+            # the hex's own BLDG_ELEV (nextHex.terrainLevel, :4234-4241)
+            bldg_elev = board._bldg_elev[nx][ny] if board._bldg_cf[nx][ny] > 0 else 0
             if bldg_elev and cur_alt >= floor:
                 next_alt = min(cur_alt, level + bldg_elev)
             if (board._bridge_cf[nx][ny] > 0
@@ -452,34 +469,31 @@ class MovementPhaseMixin:
                 info["skid_fall"] = drop
                 stop = "drop"
                 break
+            # a building at a higher level than the skid (:4450-4456)
+            into_building = bool(bldg_elev) and next_elev < bldg_elev
             stop_here = False
+            charge_hit = False      # bldgSuffered (:4579)
             for other in self._units_in_the_way(unit, nx, ny, next_elev):
                 enc = self._skid_into_unit(unit, other, (cx, cy), (nx, ny), elevation,
                                            direction, before)
                 info.setdefault("skid_units", []).append(enc)
                 stop_here = stop_here or enc["stops_skid"]
+                charge_hit = charge_hit or bool(enc.get("charge", {}).get("hit"))
+            if into_building:
+                rec = self._skid_into_building(unit, (nx, ny), next_elev, direction, before,
+                                               charge_hit, info)
+                info["skid_building"] = rec
+                stop_here = stop_here or rec["stops_skid"]
+                if stop_here:
+                    stop = "building"
+                    break
             if stop_here:
                 stop = "charge"
                 break
-            if bldg_elev and next_elev < bldg_elev:
-                # Java's damage of the collision (ChargeAttackAction
-                # .getDamageFor / getDamageTakenBy, not TacOps): to the
-                # building ceil(tons / 10 x (hexes moved - 1)), 0 hexes
-                # counting as 1; to the unit ceil(tons / 10), one location
-                charge = math.ceil(tons / 10.0 * (max(before, 1) - 1))
-                if charge > 0 and board.damage_building(nx, ny, charge):
-                    self._board_hexes = None
-                    settle_hex((self.rl_unit, *self.opp_units), board, nx, ny)
-                side = determine_hit_side(side_from, unit, board)
-                loc, is_tac = roll_hit_location(side, self.rng)
-                apply_damage(unit, loc, math.ceil(tons / 10.0), rear=(side == "rear"),
-                             rng=self.rng, is_tac=is_tac, eject_board=board)
-                stop = "building"
-                break
             cx, cy, elevation = nx, ny, next_elev
-            # B1: seated where the hex implies (deck, roof, bottom); the skid's
-            # own ``next_elev`` (beneath a bridge it did not enter by an exit) is
-            # not kept
+            # seated where the hex implies (deck, roof, bottom, rubble); the
+            # skid's own ``next_elev`` beneath a bridge it did not enter by an
+            # exit is not kept (the sim has no unit under a bridge)
             place_unit(unit, board, nx, ny)
             skidded += 1
             if board._bridge_cf[nx][ny] > 0 and next_elev < board._bridge_elev[nx][ny]:
@@ -510,16 +524,6 @@ class MovementPhaseMixin:
     # Compute.java:944-1047)
     # ------------------------------------------------------------------
 
-    def _standing_elevation(self, hx: int, hy: int) -> int:
-        """Elevation above the hex level of a unit standing in the hex (Java
-        ``getElevation``): the bridge deck, the roof, the bottom in water."""
-        board = self.board
-        if board.on_bridge_deck(hx, hy):
-            return board.bridge_elev(hx, hy)
-        if board._bldg_cf[hx][hy] > 0:
-            return board._bldg_roof[hx][hy]
-        return -board._depth[hx][hy]
-
     def _units_in_the_way(self, unit: Unit, nx: int, ny: int, next_elev: int) -> list:
         """The units in hex (nx, ny) a skid into it at elevation *next_elev*
         meets (``game.getEntities(nextPos)``, :4461-4472): every other unit
@@ -533,7 +537,7 @@ class MovementPhaseMixin:
                 continue
             if (other.x, other.y) != (nx, ny):
                 continue
-            o_elev = self._standing_elevation(nx, ny)
+            o_elev = unit_elevation(other, self.board)
             if o_elev > next_elev + (0 if unit.prone else 1):
                 continue
             if o_elev + (0 if other.prone else 1) < next_elev:
@@ -589,7 +593,7 @@ class MovementPhaseMixin:
                     self._skid_avoiders.append(other.entity_id)
                     return enc
         tn, table, side = skid_charge_to_hit(unit, other, board, cur, elevation,
-                                             self._standing_elevation(*nxt))
+                                             unit_elevation(other, board))
         roll = d6(2, self.rng)
         hit = tn is not None and roll >= tn
         charge = {"tn": tn, "roll": roll, "hit": hit, "table": table, "side": side}
@@ -617,7 +621,10 @@ class MovementPhaseMixin:
             if self._valid_displacement(other, nxt, tgt_dest):
                 enc["target_displaced"] = self._displace(other, nxt, tgt_dest, ("was charged", 2))
                 enc["attacker_displaced"] = self._displace(unit, cur, nxt, None)
-            place_unit(unit, board, *nxt)
+            if (unit.x, unit.y) != nxt:
+                # "set the entities position to that hex's coords" (:4642-4647):
+                # the position only, the elevation number kept
+                unit.place(nxt[0], nxt[1], unit_elevation(unit, board))
         if not other.moved_this_phase:
             falls = self._resolve_pending_psrs(other)
             other.apply_damage_marks()
@@ -627,13 +634,36 @@ class MovementPhaseMixin:
         return enc
 
     def _stacked_with(self, unit: Unit) -> Unit | None:
-        """Java ``Compute.stackingViolation`` for a mek in the sim: another
-        unit in its hex (the sim has no unit inside a building or under a
-        bridge, where two meks of one hex would be on different levels)."""
-        for other in (self.rl_unit, *self.opp_units):
-            if (other is not unit and not other.destroyed and other.deployed
-                    and (other.x, other.y) == (unit.x, unit.y)):
-                return other
+        """Java ``Compute.stackingViolation(game, entity, its hex, null,
+        false, false)`` for a mek of the sim: another unit in its hex at a
+        level it occupies (``_stacking_violation``)."""
+        return self._stacking_violation(unit, (unit.x, unit.y))
+
+    def _stacking_violation(self, unit: Unit, dest: tuple[int, int]) -> Unit | None:
+        """Java ``Compute.stackingViolation`` (Compute.java:552-680) with
+        climb mode off, for a mek entering *dest* from its hex at its
+        elevation: the first other mek in *dest* whose levels overlap the
+        ones it would occupy (``calcElevation`` of the step; a mek inside a
+        building occupies one level, else its height too). Off building hexes
+        every unit of the sim stands at the one level its hex implies (no
+        unit under a bridge), so any other unit in the hex is the violation,
+        as before buildings step B2."""
+        board = self.board
+        others = [o for o in (self.rl_unit, *self.opp_units)
+                  if o is not unit and not o.destroyed and o.deployed and (o.x, o.y) == dest]
+        if not others:
+            return None
+        src = (unit.x, unit.y)
+        if board._bldg_cf[dest[0]][dest[1]] <= 0 and board._bldg_cf[src[0]][src[1]] <= 0:
+            return others[0]
+        e = unit_elevation(unit, board)
+        low = calc_elevation(board, src, dest, e, False, e)
+        high = low + (0 if in_building_at(board, e, *dest) else (0 if unit.prone else 1))
+        for o in others:
+            o_low = unit_elevation(o, board)
+            o_high = o_low + (0 if in_building(o, board) else (0 if o.prone else 1))
+            if low <= o_high and high >= o_low:
+                return o
         return None
 
     def _valid_displacement(self, unit: Unit, src: tuple[int, int],
@@ -654,7 +684,7 @@ class MovementPhaseMixin:
         if dest[0] < 0:
             return True
 
-        if (not unit.prone and self._standing_elevation(*src) == -1
+        if (not unit.prone and unit_elevation(unit, board) == -1
                 and board._depth[dest[0]][dest[1]] > 1):
             return False
 
@@ -663,12 +693,13 @@ class MovementPhaseMixin:
 
         if floor(*dest) - floor(*src) > 2:
             return False
-        for other in (self.rl_unit, *self.opp_units):
-            if (other is not unit and not other.destroyed and other.deployed
-                    and (other.x, other.y) == dest):
-                direction = board.neighbor_table[src[0]][src[1]].index(dest)
-                return self._valid_displacement(
-                    other, dest, board.neighbor_table[dest[0]][dest[1]][direction])
+        # a unit in the way at the levels the unit would occupy
+        # (Compute.stackingViolation(game, entityId, dest, false), :1006-1010)
+        other = self._stacking_violation(unit, dest)
+        if other is not None:
+            direction = board.neighbor_table[src[0]][src[1]].index(dest)
+            return self._valid_displacement(
+                other, dest, board.neighbor_table[dest[0]][dest[1]][direction])
         return True
 
     def _get_valid_displacement(self, unit: Unit, src: tuple[int, int],
@@ -697,14 +728,21 @@ class MovementPhaseMixin:
           ``doSkillCheckInPlace``, which a prone mek skips, :8697-8699),
           failed: a fall in place.
 
+        - into or out of a building hex (buildings step B2, :9234-9294): the
+          elevation of Java's step with climb mode off (``calcElevation``,
+          ``elevation.calc_elevation``): from the street onto the ground
+          floor. Into a building whose top is above the unit's elevation: the
+          wall (``_pass_building_wall``: a piloting roll, its damage, the CF
+          the wall costs); into any building hex, its collapse check under
+          the load (``_check_for_collapse``); then, on the ground floor, the
+          basement roll (``_roll_basement``).
+
         **Not Java's, flagged in the record**: a drop of more than one level
         (``fallElevation > 1``, :9216-9228: Java's ``doEntityFallsInto``) is
         the sim's fall from the source's height to the hex's level, as the
-        skid's own drop (``_skid``), with no check for a unit below; a
-        displacement into a building hex (Java: through the wall, a wall roll,
-        a collapse check, :9236-9252) puts the unit on the roof as every
-        sim unit in a building hex; a unit in the destination (the domino
-        effect, :9265-9282, :9351-9462) is not moved on.
+        skid's own drop (``_skid``), with no check for a unit below; a unit in
+        the destination (the domino effect, :9265-9282, :9351-9462) is not
+        moved on.
         """
         board = self.board
         rec = {"from": src, "to": dest}
@@ -715,19 +753,34 @@ class MovementPhaseMixin:
             return rec
         sx, sy = src
         dx, dy = dest
-        bldg = board._bldg_roof[dx][dy] if board._bldg_cf[dx][dy] > 0 else 0
-        src_alt = board._elev[sx][sy] + self._standing_elevation(sx, sy)
+        e = unit_elevation(unit, board)
+        # the hex's own BLDG_ELEV (destHex.terrainLevel, :9216)
+        bldg = board._bldg_elev[dx][dy] if board._bldg_cf[dx][dy] > 0 else 0
+        src_alt = board._elev[sx][sy] + e
         fall = src_alt - (board._elev[dx][dy] + bldg)
         if fall > 1:
             rec["unported"] = "displacement fall"
             rec["fall"] = self._apply_fall(unit, dx, dy, src_alt, board._elev[dx][dy])
             return rec
-        place_unit(unit, board, dx, dy)
-        if bldg:
-            rec["unported"] = "displaced into a building"
+        if board._bldg_cf[dx][dy] > 0 or board._bldg_cf[sx][sy] > 0:
+            # entity.setElevation(entity.calcElevation(srcHex, destHex)) (:9235)
+            unit.place(dx, dy, calc_elevation(board, src, dest, e, False, e))
+            if board._bldg_cf[dx][dy] > 0:
+                if board._bldg_elev[dx][dy] > e:
+                    # "whoops, into the building we go" (:9238-9250)
+                    backwards = abs(unit.facing - board.neighbor_table[sx][sy].index(dest)) == 3
+                    rec["wall"] = self._pass_building_wall(unit, dest, backwards)
+                rec["collapse"] = self._check_for_collapse(dx, dy, True)
+        else:
+            place_unit(unit, board, dx, dy)
         if self._stacked_with(unit) is not None:
             rec["unported"] = "domino"
         set_locations_exposure(unit, self._fall_water_depth(dx, dy))
+        if board._bldg_cf[dx][dy] > 0 and unit_elevation(unit, board) == 0:
+            # the basement roll of a unit displaced onto the ground floor (:9286-9294)
+            basement = self._roll_basement(dx, dy)
+            if basement is not None:
+                rec["basement_roll"] = basement
         if psr is not None and not unit.prone:
             unit.pending_psrs.append(psr)
         depth = board._depth[dx][dy]
@@ -738,6 +791,351 @@ class MovementPhaseMixin:
             if roll < target:
                 elev = board.elevation(dx, dy)
                 rec["fall"] = self._apply_fall(unit, dx, dy, elev, elev, psr_target=target)
+        return rec
+
+    # ------------------------------------------------------------------
+    # Buildings: a skid into one, the wall, the basement, collapses
+    # (buildings step B2: TWGameManager.processSkid :4657-4731,
+    # passBuildingWall :27522-27629, checkBuildingCollapseWhileMoving
+    # :27631-27645; Building.rollBasement Building.java:315-346;
+    # BuildingCollapseHandler.java:96-577; megamek 0f4d8ec25c)
+    # ------------------------------------------------------------------
+
+    def _apply_building_damage(self) -> None:
+        """``applyBuildingDamage`` at the end of the movement phase
+        (TWPhaseEndManager.java:117, ahead of the piloting rolls;
+        TWGameManager.java:27799-27870): every building hex at CF 0
+        collapses on whoever is in it (``_collapse_building_hex``: a unit in
+        the basement is crushed); every other hex whose CF changed in the
+        phase takes its current CF as its phase CF and is checked for a
+        collapse under its load (``checkForCollapse(..., false)``). The
+        movement phase's CF changes are a skid into a building, a wall, a
+        basement collapse (buildings step B2); the sim's other phases apply
+        building damage at once (absorption, ``firing.apply_damage``)."""
+        board = self.board
+        if not board.has_any_building:
+            return
+        collapse, update = [], []
+        for x in range(board.width):
+            for y in range(board.height):
+                if board._bldg_group[x][y] < 0:
+                    continue
+                if board._bldg_cf[x][y] == 0:
+                    collapse.append((x, y))
+                elif board._bldg_phase_cf[x][y] != board._bldg_cf[x][y]:
+                    board._bldg_phase_cf[x][y] = board._bldg_cf[x][y]
+                    update.append((x, y))
+        for x, y in collapse:
+            if board._bldg_group[x][y] >= 0:
+                self._collapse_building_hex(x, y)
+        for x, y in update:
+            if board._bldg_group[x][y] >= 0:
+                self._check_for_collapse(x, y, False)
+
+    def _units_in_hex(self, x: int, y: int) -> list:
+        """The units Java's position map holds at (x, y) (removed and
+        destroyed units left out), in the sim's unit order."""
+        return [u for u in (self.rl_unit, *self.opp_units)
+                if not u.destroyed and u.deployed and (u.x, u.y) == (x, y)]
+
+    def _skid_into_building(self, unit: Unit, nxt: tuple[int, int], next_elev: int,
+                            direction: int, before: int, charge_hit: bool,
+                            info: dict) -> dict:
+        """A skid into a building at a level below its top (``processSkid``,
+        TWGameManager.java:4657-4731), after the units in the hex were met:
+
+        1. Unless a charge hit one of them (``bldgSuffered``, :4675): the
+           building takes ``ChargeAttackAction.getDamageFor`` = ceil(tons / 10
+           x (hexes moved - 1)), 0 hexes counting as 1 (``damageBuilding``:
+           the CF only, :27913-27975), and the unit ``getDamageTakenBy`` =
+           ceil(tons / 10) on one location of the side facing the hex
+           (``entity.sideTable(nextPos)``), both halved with a wet centre
+           torso (``melee.charge_damage``); the unit is placed in the hex at
+           the skid's elevation, inside (:4694-4697).
+        2. A building that still has CF ends the skid (:4709-4726): the units
+           at the skidder's level are displaced (``processSkidDisplacement``,
+           :4715), the hex's basement is rolled (:4720), and the hex is
+           checked for a collapse under the load
+           (``checkBuildingCollapseWhileMoving`` -> ``checkForCollapse(bldg,
+           nextPos, true)``, :4726): a load on the ground floor above the CF
+           collapses the basement (``_collapse_basement``).
+        3. At CF 0 the hex collapses at once on whoever is in it
+           (``checkForCollapse``, :4729; ``_collapse_building_hex``) and the
+           skid goes on (no stop)."""
+        from megamek_gym.sim.melee import charge_damage
+        board = self.board
+        nx, ny = nxt
+        rec = {"hex": nxt, "elevation": next_elev, "stops_skid": False}
+        if not charge_hit:
+            to_bldg, to_unit = charge_damage(unit, unit, before)
+            rec["charge"] = to_bldg
+            rec["taken"] = to_unit
+            if to_bldg > 0:
+                board.damage_building(nx, ny, to_bldg, collapse=False)
+            side = determine_hit_side(_At(nx, ny), unit, board)
+            loc, is_tac = roll_hit_location(side, self.rng)
+            apply_damage(unit, loc, to_unit, rear=(side == "rear"),
+                         rng=self.rng, is_tac=is_tac, eject_board=board)
+            unit.place(nx, ny, next_elev)
+        if board._bldg_cf[nx][ny] > 0:
+            rec["stops_skid"] = True
+            self._skid_displacement(unit, direction, info)
+            basement = self._roll_basement(nx, ny)
+            if basement is not None:
+                rec["basement_roll"] = basement
+            rec["collapse"] = self._check_for_collapse(nx, ny, True)
+        else:
+            rec["collapse"] = self._check_for_collapse(nx, ny, True)
+        rec["cf"] = board._bldg_cf[nx][ny]
+        return rec
+
+    def _roll_basement(self, x: int, y: int) -> dict | None:
+        """``Building.rollBasement`` (Building.java:315-346): the first time it
+        is asked for a hex whose basement is UNKNOWN, 2d6: 2 two deep (feet),
+        3 one deep (feet), 4 or 10 one deep, 11 one deep (head), 12 two deep
+        (head), else none. None when it was rolled before (no dice)."""
+        board = self.board
+        if board._bldg_basement[x][y] != BASEMENT_UNKNOWN:
+            return None
+        roll = d6(2, self.rng)
+        kind = {2: BASEMENT_TWO_DEEP_FEET, 3: BASEMENT_ONE_DEEP_FEET,
+                4: BASEMENT_ONE_DEEP_NORMAL, 10: BASEMENT_ONE_DEEP_NORMAL,
+                11: BASEMENT_ONE_DEEP_HEAD, 12: BASEMENT_TWO_DEEP_HEAD}.get(roll, BASEMENT_NONE)
+        board._bldg_basement[x][y] = kind
+        return {"roll": roll, "basement": BASEMENT_NAMES[kind]}
+
+    def _pass_building_wall(self, unit: Unit, dest: tuple[int, int], backwards: bool) -> dict:
+        """``passBuildingWall`` (TWGameManager.java:27542-27629) for a mek
+        entering *dest* (*distance* 1, the call of a displacement): a piloting
+        roll, ``Entity.rollMovementInBuilding`` (Entity.java:8773-8860): the
+        base roll + 0 light / 1 medium / 2 heavy / 5 hardened (no distance
+        modifier at 1 hex), made with no fall (``doSkillCheckWhileMoving``,
+        isFallRoll false); failed: ceil(current CF / 10) to the unit, one
+        location, the front table (the rear moving backwards). The building
+        then takes ceil(tons / 10) off its CF, whatever the roll."""
+        board = self.board
+        dx, dy = dest
+        mod = {1: 0, 2: 1, 3: 2, 4: 5}.get(board._bldg_type[dx][dy], 0)
+        target = self.piloting_target(unit, mod)
+        roll = d6(2, self.rng)
+        rec = {"target": target, "roll": roll, "passed": roll >= target}
+        if roll < target:
+            damage = math.ceil(board._bldg_cf[dx][dy] / 10.0)
+            rec["damage"] = damage
+            if damage > 0:
+                side = "rear" if backwards else "front"
+                loc, is_tac = roll_hit_location(side, self.rng)
+                apply_damage(unit, loc, damage, rear=backwards, rng=self.rng,
+                             is_tac=is_tac, eject_board=board)
+        to_bldg = math.ceil(unit.template.tonnage / 10.0)
+        board.damage_building(dx, dy, to_bldg, collapse=False)
+        rec["cf"] = board._bldg_cf[dx][dy]
+        return rec
+
+    def _check_for_collapse(self, x: int, y: int, because_of_damage: bool) -> dict:
+        """``BuildingCollapseHandler.checkForCollapse`` (:96-269) for a
+        building hex: at CF 0 (*because_of_damage*) the hex collapses.
+        Otherwise the units in the hex load its floors (each at its own
+        elevation, the roof the top floor; units below the ground floor are
+        not counted): a load above the current CF on a floor above the
+        ground collapses the hex; on the ground floor it collapses the
+        basement (``_collapse_basement``) unless that already happened. The
+        check runs twice (``recheckLoop``, :151-247): with the basement
+        flagged in the first pass, the second collapses it again -- every
+        unit in the hex falls a second time and the CF is taken off again,
+        as Java's records show (bridge-fields entry, "Java runs a basement
+        collapse twice"). Returns what happened."""
+        board = self.board
+        rec = {"hex": (x, y)}
+        if board._bldg_group[x][y] < 0:
+            return rec
+        cf = board._bldg_cf[x][y]
+        collapse = because_of_damage and cf <= 0
+        units = self._units_in_hex(x, y)
+        if units:
+            floors = max(0, board._bldg_elev[x][y])
+            basement_collapse = False
+            basement_map = False
+            # the units that may fall into the basement: every unit seen on
+            # the ground floor, in either pass (``basement``, declared outside
+            # the recheck loop, :149): a unit the first pass left on the
+            # ground floor is in it twice in the second
+            basement: list = []
+            recheck = True
+            for _pass in range(2):
+                if not recheck:
+                    break
+                recheck = False
+                loads = [0.0] * (floors + 1)
+                for u in list(units):
+                    if collapse:
+                        break
+                    e = unit_elevation(u, board)
+                    if e > floors:
+                        continue
+                    if e == 0:
+                        basement.append(u)
+                    if e < 0:
+                        continue
+                    loads[e] += u.template.tonnage
+                    if loads[e] > cf:
+                        if e != 0:
+                            collapse = True
+                        elif not board._bldg_basement_collapsed[x][y]:
+                            basement_collapse = True
+                if basement_collapse:
+                    basement_map = True
+                if basement_map and board._bldg_basement[x][y] != BASEMENT_NONE and not collapse:
+                    rec.setdefault("basement_collapses", []).append(
+                        self._collapse_basement(x, y, basement))
+                    if cf == 0:
+                        collapse = True
+                    else:
+                        recheck = True
+        if collapse:
+            rec["collapse"] = self._collapse_building_hex(x, y)
+        return rec
+
+    def _collapse_basement(self, x: int, y: int, units: list) -> dict:
+        """``BuildingCollapseHandler.collapseBasement`` (:290-391), called with
+        ``checkForCollapse``'s basement map: the basement is marked collapsed
+        (``Building.collapseBasement``, a no-op when it already was), every
+        unit of *units* (the units seen on the ground floor) falls in turn
+        (highest first; ``_basement_fall``) and the CF loses round(tons / 10)
+        per fall, twice for a two-deep basement; CF and phase CF are set to
+        what is left (not below 0). A basement rolled none, or for infantry
+        only: no fall, no CF lost."""
+        board = self.board
+        kind = board._bldg_basement[x][y]
+        running = board._bldg_cf[x][y]
+        rec = {"hex": (x, y), "cf_before": running, "falls": []}
+        if kind == BASEMENT_NONE:
+            return rec
+        if kind != BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY:
+            board._bldg_basement_collapsed[x][y] = True
+        units = sorted(units, key=lambda u: -unit_elevation(u, board))
+        for u in units:
+            cf_damage = int(u.template.tonnage / 10.0 + 0.5)       # ceil(Math.round(w / 10))
+            if kind == BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY:
+                continue
+            rec["falls"].append(self._basement_fall(u, x, y))
+            running -= cf_damage * (2 if kind in (BASEMENT_TWO_DEEP_FEET, BASEMENT_TWO_DEEP_HEAD) else 1)
+        board._bldg_cf[x][y] = board._bldg_phase_cf[x][y] = max(0, running)
+        rec["cf"] = board._bldg_cf[x][y]
+        return rec
+
+    def _basement_fall(self, unit: Unit, x: int, y: int) -> dict:
+        """A unit's fall in a basement collapse: ``doEntityFall(entity,
+        coords, 0, Compute.d6(), psr, true, false)`` (BuildingCollapseHandler
+        .java:327-358 -> TWGameManager.java:24424-24818). The direction die is
+        a d6 (1-6, not d6 - 1): 1-2 right side, 3 rear, 4-5 left, 6 front; the
+        unit turns by it. On the ground floor of a collapsed basement it falls
+        to the basement's floor (elevation -depth), the damage height is the
+        depth, and the hit table is the kick table for a "feet" basement, the
+        punch table for a "head" one; anywhere else (in the basement already:
+        the second pass) it stays at its elevation with damage height 0 on the
+        normal table. Damage round(tons /
+        10) x (height + 1) in 5-point groups; the pilot's roll to avoid damage
+        from the base roll (fall height 0); pending piloting rolls dropped
+        (``resetPSRs``). A basement not yet rolled (UNKNOWN: Java's hex has no
+        basement terrain, ``depth(true)`` 0) stops the fall after the die:
+        Java logs an error and returns (:24522-24527)."""
+        from megamek_gym.sim.melee import roll_charge_location
+        from megamek_gym.sim.crew import pilot_avoid_fall_damage
+        board = self.board
+        avoid = fall_avoid_target(unit, None)
+        die = d6(1, self.rng)
+        side = {1: "right", 2: "right", 3: "rear", 4: "left", 5: "left"}.get(die, "front")
+        unit.fell = True
+        # in the basement map every unit was on the ground floor when it was
+        # put there: below the building's top, so it keeps its elevation
+        # (``newElevation = entity.getElevation()``, :24502-24505)
+        e = new_e = unit_elevation(unit, board)
+        rec = {"unit": unit.entity_id, "die": die, "facing_before": unit.facing}
+        height, table = 0, "normal"
+        kind = board._bldg_basement[x][y]
+        if (kind not in (BASEMENT_NONE, BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY) and e == 0
+                and board._bldg_basement_collapsed[x][y]):
+            if board.basement_depth(x, y) + board._depth[x][y] == 0:
+                rec["no_fall"] = "basement not rolled"
+                return rec
+            height = BASEMENT_DEPTH[kind]
+            new_e -= height
+            if kind in (BASEMENT_TWO_DEEP_FEET, BASEMENT_ONE_DEEP_FEET):
+                table = "kick"
+            elif kind in (BASEMENT_ONE_DEEP_HEAD, BASEMENT_TWO_DEEP_HEAD):
+                table = "punch"
+        damage = int(unit.template.tonnage / 10.0 + 0.5) * (height + 1)
+        unit.prone = True
+        unit.place(x, y, new_e)
+        unit.facing = (unit.facing + die) % 6
+        rec.update(elevation=new_e, facing=unit.facing, damage=damage, table=table, side=side)
+        while damage > 0:
+            cluster = min(5, damage)
+            damage -= cluster
+            loc, tac = roll_charge_location(table, side, self.rng)
+            apply_damage(unit, loc, cluster, rear=(side == "rear"), rng=self.rng,
+                         is_tac=tac, eject_board=board)
+        set_locations_exposure(unit, 0)
+        rec.update(pilot_avoid_fall_damage(unit, avoid, 0, self.rng))
+        unit.pending_psrs = []
+        return rec
+
+    def _collapse_building_hex(self, x: int, y: int) -> dict:
+        """``BuildingCollapseHandler.collapseBuilding`` (:405-577) for one
+        building hex: the hex becomes rubble; each unit in it (highest first)
+        -- a unit in the basement is destroyed ("Crushed under building
+        rubble") -- takes ceil(phase CF x (floors - its floor) / 10), the roof
+        counting as the top floor, in 5-point groups on the front side of the
+        normal table on the roof and the punch table below it; a unit above
+        the ground then falls in place (+1 with 20+ damage). When more than
+        half of the building's hexes are gone, every other hex of it
+        collapses the same way.
+
+        Not Java-checked: the fall of a unit above the ground floor is the
+        sim's ``_apply_fall`` from its elevation to the rubble (Java
+        ``doEntityFallsInto`` also looks for a unit below, :8997)."""
+        board = self.board
+        phase_cf = board._bldg_phase_cf[x][y] if board._bldg_group[x][y] >= 0 else 0
+        floors = max(board._bldg_elev[x][y], 0)
+        group = board._bldg_group[x][y]
+        units = sorted(self._units_in_hex(x, y), key=lambda u: -unit_elevation(u, board))
+        if group >= 0:
+            board.collapse_building(x, y)
+            self._board_hexes = None
+        rec = {"hex": (x, y), "phase_cf": phase_cf, "units": []}
+        for u in units:
+            e = unit_elevation(u, board)
+            floor = e
+            urec = {"unit": u.entity_id, "elevation": e}
+            if floor < 0:
+                u.destroyed = True
+                urec["crushed"] = True
+            if floor > floors:
+                rec["units"].append(urec)
+                continue
+            if floor == floors:
+                floor -= 1
+            damage = math.ceil(phase_cf * (floors - floor) / 10.0)
+            table = "normal" if e == floors else "punch"
+            urec["damage"] = damage
+            left = damage
+            from megamek_gym.sim.melee import roll_charge_location
+            while left > 0:
+                cluster = min(5, left)
+                left -= cluster
+                loc, tac = roll_charge_location(table, "front", self.rng)
+                apply_damage(u, loc, cluster, rear=False, rng=self.rng, is_tac=tac,
+                             eject_board=board)
+            if e > 0:
+                target = self.piloting_target(u, 1 if damage >= 20 else 0)
+                urec["fall"] = self._apply_fall(u, x, y, 0, 0, psr_target=target, to_floor=e)
+            rec["units"].append(urec)
+        if group >= 0 and board._bldg_group_collapsed[group] > board._bldg_group_size[group] / 2.0:
+            rest = [(hx, hy) for hx in range(board.width) for hy in range(board.height)
+                    if board._bldg_group[hx][hy] == group]
+            rec["whole_building"] = [self._collapse_building_hex(hx, hy) for hx, hy in rest
+                                     if board._bldg_group[hx][hy] == group]
         return rec
 
     def _skid_displacement(self, unit: Unit, direction: int, info: dict) -> None:
@@ -890,7 +1288,8 @@ class MovementPhaseMixin:
             if roll >= target:
                 break
             fall = self._apply_fall(unit, unit.x, unit.y, elev, elev,
-                                    psr_target=target)
+                                    psr_target=target,
+                                    to_floor=self.in_place_fall_height(unit, moving=True))
             fall["psr_reason"] = "getting up"
             fall["psr_target"] = target
             fall["psr_roll"] = roll
@@ -1062,8 +1461,15 @@ class MovementPhaseMixin:
                 **fall_result,
             }
 
-        # Normal atomic move (no fall)
-        place_unit(unit, self.board, move["dest_x"], move["dest_y"])
+        # Normal atomic move (no fall). A move with no hex step (a stay, turns,
+        # getting up) keeps the unit's elevation: Java computes a step's
+        # elevation only for a step into a hex (MoveStep.moveInDir ->
+        # Entity.calcElevation, MoveStep.java:605-650); a unit inside a
+        # building stays inside.
+        if not move.get("path") and (move["dest_x"], move["dest_y"]) == (unit.x, unit.y):
+            unit.place(unit.x, unit.y, unit_elevation(unit, self.board))
+        else:
+            place_unit(unit, self.board, move["dest_x"], move["dest_y"])
         unit.facing = move["facing"]
         unit.mp_used = move["mp_used"]
         # Java Entity.delta_distance = MovePath.getHexesMoved(): the hex steps
@@ -1111,6 +1517,7 @@ class MovementPhaseMixin:
         prone unit does not roll. Falls are recorded in the unit's move
         record under ``end_phase_falls``."""
         infos = [rl_move_info, *(opp_move_infos or [])]
+        self._apply_building_damage()
         for k, unit in enumerate([self.rl_unit, *self.opp_units]):
             if (unit.damage_this_phase >= 20 and not unit.prone
                     and not unit.destroyed):

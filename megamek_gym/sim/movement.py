@@ -843,7 +843,11 @@ def enumerate_moves(unit: Unit, board: Board,
 
     sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
 
-    if unit.prone:
+    if board.has_any_building and _is_inside(unit, board):
+        # a unit inside a building (buildings step B2): the moves that stay in
+        # the hex (``inside_moves``)
+        moves = inside_moves(unit)
+    elif unit.prone:
         moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy)
         # A prone unit with jump jets: Java's RL list starts its jump search
         # from GET_UP + START_JUMP (RLBotClient.java:1504-1512), so the jumps
@@ -913,6 +917,46 @@ def enumerate_moves(unit: Unit, board: Board,
     for i, m in enumerate(moves):
         m["index"] = i
 
+    return moves
+
+
+def _is_inside(unit: Unit, board: Board) -> bool:
+    from megamek_gym.sim.elevation import in_building
+    return in_building(unit, board)
+
+
+def inside_moves(unit: Unit) -> list[dict]:
+    """The moves the sim offers a unit **inside a building** (below its
+    hex's top, in the basement too: ``elevation.in_building``) until scope
+    step B3: those that stay in its hex without a jump. Prone: the stay
+    and, when it can stand (``GetUpStep``: 2 MP, 1 with run MP 1), getting up
+    to each facing (turns are free after standing); standing: the stay and
+    the turns in place (1 MP a hexside, the shorter way). Java's search from
+    inside (``Entity.calcElevation`` branches B / C with the basement type,
+    the surcharge by building type, the entry roll and wall damage, jumps
+    out, MoveStep.java:3170-3179) is not ported, and the sim's default search
+    plans from the roof: it is not used. The collapse filter then decides
+    what remains (``_rl_collapse_filter``; Princess's
+    ``princess_paths.will_building_collapse``), as Java's harness has it:
+    wherever twice the unit's weight + 10 is above the CF, the stay alone
+    (buildings and paved-boards scope, decision U1 (a)). The moves Java
+    offers beyond these (a unit walking or jumping out) are the declared
+    residue of step B3."""
+    x, y, f0 = unit.x, unit.y, unit.facing
+    moves = [{"dest_x": x, "dest_y": y, "facing": f0, "mp_used": 0,
+              "hexes_moved": 0, "success_probability": 1.0, "path": ()}]
+    if unit.prone:
+        stand_cost = 1 if unit.run_mp == 1 else 2
+        if unit.run_mp >= stand_cost:
+            moves += [{"dest_x": x, "dest_y": y, "facing": f, "mp_used": stand_cost,
+                       "hexes_moved": 0, "success_probability": 1.0, "path": ()}
+                      for f in range(6)]
+        return moves
+    for f in range(6):
+        turns = min((f - f0) % 6, (f0 - f) % 6)
+        if 0 < turns <= unit.run_mp:
+            moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": turns,
+                          "hexes_moved": 0, "success_probability": 1.0, "path": ()})
     return moves
 
 

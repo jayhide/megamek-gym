@@ -411,6 +411,8 @@ UNSEATED_OK = {
     ("unit.py", "deploy"): "sets x / y / facing only; every caller (Game.reset) seats "
                            "the unit with place_unit right after (the .deploy() rule below)",
     ("unit.py", "place"): "the seat itself",
+    ("melee.py", "__init__"): "melee._At: a hex as the attacker's position for "
+                              "determine_hit_side (skid-into-unit), not a unit",
     ("movement.py", "reachable_closure"): "a throwaway probe built from the template, read "
                                           "only by enumerate_moves; unit_elevation reads its "
                                           "hex while it is stale, the value a seat would give",
@@ -611,14 +613,24 @@ class TestJavaBaseline:
             assert java == {"inside": 0, "rubble": 0, "roof": 0, "under-bridge": -1}.get(cls, java)
             assert cls != "basement" or java in (-1, -2)
 
-    def test_reconstructed_unit_is_seated_by_its_hex(self, result):
-        """``reconstruct_unit`` assigns the position (it does not take Java's
-        elevation in B1): the accessor reads the hex."""
+    def test_reconstructed_unit_takes_javas_elevation(self, result):
+        """``reconstruct_unit`` seats the unit at Java's own elevation
+        (buildings step B2, worklist row 15; in B1 it assigned the position
+        and the accessor read the hex). The table above stays B1's: where a
+        move into the hex puts a unit (``elevation_states.sim_elevation``)."""
         from tests.sim_validation import corpus as C
-        from tests.sim_validation import elevation_states as ES
-        st = next(s for s in C.load_fixture()["states"] if s["k"] == "move")
-        board = C.board_for(st["board"])
-        for u in st["units"]:
-            unit = C.rebuild_unit(u)
-            assert unit.elevation_at == ()
-            assert unit_elevation(unit, board) == ES.sim_elevation(board, u["x"], u["y"])
+        n = 0
+        for st in C.load_fixture()["states"]:
+            if st["k"] != "move":
+                continue
+            board = C.board_for(st["board"])
+            for u in st["units"]:
+                if "elevation" not in u:
+                    continue
+                unit = C.rebuild_unit(u)
+                assert unit.elevation_at == (u["x"], u["y"])
+                assert unit_elevation(unit, board) == u["elevation"]
+                n += 1
+            if n > 200:
+                break
+        assert n > 200
