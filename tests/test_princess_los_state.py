@@ -56,7 +56,7 @@ def _expected_damage(variant: str | None = None) -> Counter:
             rl_obs = T._units(d)[1].to_obs_dict()
             lying = (P.current_rel_height(obs, b), P.current_rel_height(rl_obs, b)) != (1, 1) or any(
                 b.water_depth(u["x"], u["y"]) for u in (obs, rl_obs))
-            cls = "a unit prone or in water" if lying else "both standing on dry ground"
+            cls = "a unit prone, in water or above its hex" if lying else "both standing on dry ground"
             sim: dict = {}
             for m, k in zip(choice.paths, choice.keys):
                 sim.setdefault(ps.sim_path_key(m, opp, obs), set()).add(k[2])
@@ -69,23 +69,25 @@ def _expected_damage(variant: str | None = None) -> Counter:
     return n
 
 
-def _standing(t, b, ax, ay, ar, tx, ty, tr):
+def _standing(t, b, ax, ay, ar, tx, ty, tr, *heights):
     """The rule before 2026-11-30: the sim's standing table only."""
     return t.has_los(ax, ay, tx, ty)
 
 
 _VARIANTS = {
     "the sim's standing table only": _standing,
-    "the sim's surface table for Java's": lambda t, b, ax, ay, ar, tx, ty, tr: (
+    "the sim's surface table for Java's": lambda t, b, ax, ay, ar, tx, ty, tr, *h: (
         t.has_los(ax, ay, tx, ty) and (ar == tr == 1 and not (b.water_depth(ax, ay) or b.water_depth(tx, ty))
                                        or t.effects(ax, ay, b.elevation(ax, ay) + ar,
                                                     tx, ty, b.elevation(tx, ty) + tr)[0])),
-    "no table, the current state only": lambda t, b, ax, ay, ar, tx, ty, tr: t.effects(
+    "no table, the current state only": lambda t, b, ax, ay, ar, tx, ty, tr, *h: t.effects(
         ax, ay, b.elevation(ax, ay) + ar, tx, ty, b.elevation(tx, ty) + tr)[0],
-    "attacker and target heights swapped": lambda t, b, ax, ay, ar, tx, ty, tr: _REAL(
-        t, b, ax, ay, tr, tx, ty, ar),
-    "the attacker standing": lambda t, b, ax, ay, ar, tx, ty, tr: _REAL(t, b, ax, ay, 1, tx, ty, tr),
-    "the target standing": lambda t, b, ax, ay, ar, tx, ty, tr: _REAL(t, b, ax, ay, ar, tx, ty, 1),
+    "attacker and target heights swapped": lambda t, b, ax, ay, ar, tx, ty, tr, ah=1, th=1: _REAL(
+        t, b, ax, ay, tr, tx, ty, ar, th, ah),
+    "the attacker standing": lambda t, b, ax, ay, ar, tx, ty, tr, ah=1, th=1: _REAL(
+        t, b, ax, ay, 1, tx, ty, tr, 1, th),
+    "the target standing": lambda t, b, ax, ay, ar, tx, ty, tr, ah=1, th=1: _REAL(
+        t, b, ax, ay, ar, tx, ty, 1, ah, 1),
 }
 
 # Stored ranked paths of the compared moved-enemy decisions (hazard fixture),
@@ -103,10 +105,15 @@ _VARIANTS = {
 # report 6 / 6 / 4 more paths off: the same 4 off. With the deck-to-water
 # rule (rl-list-legal, movement._deck_water_steps) 37 more paths of units on
 # dry ground are compared (decisions whose unit paths became Java's), all exact.
+# With the buildings line merged (buildings-on-batch, 2026-12-01) her line of
+# sight reads each unit's own elevation (``current_rel_height``): a mek on a
+# roof is drawn on it (Java's heights; before, on the hex surface), so 375
+# paths of decisions with a unit on a Downtown roof moved from the first class
+# to the second (rel != 1), all still exact (21,613 / 12,547 before).
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21613,
-    "a unit prone or in water: exact": 12547,
-    "a unit prone or in water: off": 4,
+    "both standing on dry ground: exact": 21238,
+    "a unit prone, in water or above its hex: exact": 12922,
+    "a unit prone, in water or above its hex: off": 4,
     ("off", ("pondarm", "Jenner", 2, 8, 0)): 4,
     "not compared": 7,
 }
@@ -116,7 +123,9 @@ EXPECTED_DAMAGE = {
 CONTROLS = {
     "the sim's standing table only": 2547,
     "the sim's surface table for Java's": 185,
-    "no table, the current state only": 185,
+    # 185 before the buildings line: the variant now draws a unit on a roof at
+    # its roof (no floor table to gate it), 55 more paths off
+    "no table, the current state only": 240,
     "attacker and target heights swapped": 501,
     "the attacker standing": 2017,
     "the target standing": 377,
@@ -198,7 +207,7 @@ class TestRules:
         en = {"x": 8, "y": 5, "facing": 3, "weapons": [], "prone": False}
         P.score_move_parts(move, dict(her, weapons=[], armor=[], facing=0), en, b, b.to_obs_hexes(),
                            T._los(T.BATTLEFORCE), True, None, cache=cache)
-        assert cache["rel"] == (0, 1, False)
+        assert cache["rel"] == (0, 1, False, 0, 1)
 
     def test_each_direction_at_its_own_heights(self):
         """Her fire and the enemy's, each with each unit's height at its own
@@ -277,3 +286,78 @@ class TestRules:
                             assert got is t.los_at(ax, 14, sa, tx, ty, st)
                             n[got] += 1
         assert n[True] and n[False]
+
+
+class TestInsideBuildings:
+    """A unit inside a building (buildings step B2: ground floor, prone,
+    basement) in her line of sight: Java's ``getCachedLos`` ->
+    ``calculateLOS`` draws each unit at ``getElevation() + getHeight()``
+    above the hex level (LosEffects.java:642-653), its own elevation, not the
+    roof; and when both tops are inside a building at the given hexes the
+    line is the one with ``thruBldg`` (``losStraight`` / ``losDivided``,
+    LosEffects.java:962-977, 1016-1031; ``los.java_los``)."""
+
+    @staticmethod
+    def _tall(b, storeys: int):
+        return next((x, y) for x in range(b.width) for y in range(b.height)
+                    if b._bldg_cf[x][y] > 0 and b._bldg_elev[x][y] == storeys)
+
+    def test_rel_height_is_the_units_own_elevation(self):
+        """Downtown, a 4-storey building hex: standing on its ground floor
+        (the observation's ``elevation`` 0) the top is 1 above the level,
+        prone 0, on the roof 5; without an ``elevation`` the hex puts the unit
+        on the roof. Control: the hex reading (``los.los_height``, the rule
+        before 2026-12-01) gives 5 for the unit inside."""
+        from megamek_gym.sim.los import los_height
+        b = T._board(T.DOWNTOWN)
+        x, y = self._tall(b, 4)
+        inside = {"x": x, "y": y, "prone": False, "elevation": 0}
+        assert P.current_rel_height(inside, b) == 1
+        assert P.current_rel_height(dict(inside, prone=True), b) == 0
+        assert P.current_rel_height(dict(inside, elevation=4), b) == 5
+        assert P.current_rel_height({"x": x, "y": y, "prone": False}, b) == 5
+        assert los_height(b, x, y, False) - b.elevation(x, y) == 5        # control
+        # the score reads it (cache "rel"), and the shortcut to the sim's
+        # standing table is off with the enemy inside the building
+        cache = {"bias": 0, "mine": {}, "theirs": {}}
+        her = {"x": 8, "y": 8, "prone": False, "facing": 0, "weapons": [], "armor": []}
+        en = dict(inside, facing=3, weapons=[])
+        assert not b._bldg_cf[8][8]
+        P.score_move_parts({"dest_x": 8, "dest_y": 8, "facing": 0, "mp_used": 0}, her, en, b,
+                           b.to_obs_hexes(), T._los(T.DOWNTOWN), True, None, cache=cache)
+        assert cache["rel"] == (1, 1, False, 1, 1)
+        assert P.rel_is_table(her, dict(inside, x=8, y=8), b)       # control: outside
+
+    def test_both_inside_is_javas_line_through_the_building(self):
+        """Both tops inside a building at the given hexes: her line is
+        ``java_los`` with ``thruBldg`` (``LosTable.effects_inside``), not the
+        plain line at the two heights. On Downtown, units at elevation 0
+        (standing or prone) on every pair of building hexes where both tops are
+        inside: the two rules differ on 44 directed pairs (Java's line sees
+        through its own building where the plain line is blocked), equal on the
+        rest; outside the both-inside case the plain line."""
+        from megamek_gym.sim.los import java_los, los_in_building
+        b, t = T._board(T.DOWNTOWN), T._los(T.DOWNTOWN)
+        hs = [(x, y) for x in range(b.width) for y in range(b.height) if b._bldg_cf[x][y] > 0]
+        n = Counter()
+        for ax, ay in hs:
+            for tx, ty in hs:
+                if (ax, ay) == (tx, ty):
+                    continue
+                for ah in (0, 1):
+                    for th in (0, 1):
+                        got = P.los_as_they_stand(t, b, ax, ay, ah, tx, ty, th, ah, th)
+                        a_abs, t_abs = b.elevation(ax, ay) + ah, b.elevation(tx, ty) + th
+                        plain = (P.java_table_los(t, b, ax, ay, tx, ty)
+                                 and t.los_at(ax, ay, a_abs, tx, ty, t_abs))
+                        if not (los_in_building(b, ax, ay, ah) and los_in_building(b, tx, ty, th)):
+                            assert got == plain
+                            continue
+                        java = (P.java_table_los(t, b, ax, ay, tx, ty) and java_los(
+                            b, ax, ay, a_abs, ah, tx, ty, t_abs, th, both_inside=True).has_los())
+                        assert got == java
+                        n[(got, plain)] += 1
+        # the control: the plain line differs on 44 pairs (so the branch is
+        # what makes these Java's)
+        assert n[(True, False)] == 44 and n[(False, True)] == 0
+        assert n[(True, True)] and n[(False, False)]
