@@ -389,13 +389,11 @@ def roll_melee_hit_location(
     return table[roll]
 
 
-def _roll_physical_location(attack_type: str, attacker: Unit, target: Unit,
-                            side: str, rng: random.Random,
-                            board: Board | None) -> tuple[Location, bool]:
-    """Roll a kick / punch hit on the table ``physical_hit_table`` picks:
-    (location, through-armor critical). Only the full-body table (2d6) has a
-    TAC (a 2); the 1d6 kick / punch tables have none."""
-    table = physical_hit_table(attack_type, attacker, target, board)
+def _roll_physical_location(table: str, side: str,
+                            rng: random.Random) -> tuple[Location, bool]:
+    """Roll a kick / punch hit on *table* (``physical_hit_table``, fixed at
+    declaration): (location, through-armor critical). Only the full-body
+    table (2d6) has a TAC (a 2); the 1d6 kick / punch tables have none."""
     if table == "normal":
         return roll_hit_location(side, rng)
     return roll_melee_hit_location(table, side, rng), False
@@ -642,136 +640,96 @@ def resolve_physical_attack(
     attack: dict, rng: random.Random,
     board: Board | None = None,
 ) -> dict:
-    """Resolve a physical attack chosen by select_best_physical().
+    """Declare and resolve one physical attack chosen by select_best_physical()
+    (``declare_physical_attack`` then ``resolve_declared_attack``).
 
     Returns a result dict with attack details and outcome.
     If *board* is provided, building damage absorption applies to the target.
     """
+    return resolve_declared_attack(
+        declare_physical_attack(attacker, target, attack, rng, board=board),
+        rng, board=board)
+
+
+def declare_physical_attack(
+    attacker: Unit, target: Unit,
+    attack: dict, rng: random.Random,
+    board: Board | None = None,
+) -> dict:
+    """Java ``TWGameManager.preTreatPhysicalAttack`` (TWGameManager.java:28419-28500):
+    the attack's side and hit tables, to-hit number(s), damage and to-hit
+    roll(s) are
+    fixed for every declared attack before any of them resolves
+    (``resolvePhysicalAttacks``, :11423-11446), so nothing one attack does
+    (a location destroyed, a limb blown off, a pilot knocked out: immobile −4)
+    changes another's numbers. A double punch fixes both arms, left first,
+    and rolls left then right (``pr.roll`` / ``pr.rollRight``).
+
+    Not Java's dice order: Java draws ``pr.rollRight`` for every punch, a
+    single-arm one too, where it goes unused (TWGameManager.java:28531-28537);
+    the sim draws only the rolls it uses. That shifts the order of the dice
+    stream after a single punch, not the odds of any roll."""
     attack_type = attack["attack_type"]
     side = determine_hit_side(attacker, target, board)
-    is_rear = (side == "rear")
-
     if attack_type == "double_punch":
-        return _resolve_double_punch(attacker, target, side, is_rear, rng,
-                                     board=board)
-    elif attack_type == "kick":
-        return _resolve_kick(attacker, target, attack["arm_or_leg_idx"],
-                             side, is_rear, rng, board=board)
-    else:  # punch
-        return _resolve_punch(attacker, target, attack["arm_or_leg_idx"],
-                              side, is_rear, rng, board=board)
-
-
-def _resolve_kick(
-    attacker: Unit, target: Unit, leg_idx: int,
-    side: str, is_rear: bool, rng: random.Random,
-    board: "Board | None" = None,
-) -> dict:
-    tn = compute_kick_tn(attacker, target, leg_idx, board)
-    dmg = kick_damage(attacker, leg_idx, board)
-    roll = d6(2, rng)
-    hit = roll >= tn
-
-    result = {
-        "attacker": attacker.entity_id,
-        "target": target.entity_id,
-        "attack_type": "kick",
-        "leg_idx": leg_idx,
-        "roll": roll,
-        "tn": tn,
-        "hit": hit,
-        "damage": 0,
-        "location": None,
-    }
-
-    if hit:
-        loc, is_tac = _roll_physical_location("kick", attacker, target, side, rng, board)
-        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                  is_tac=is_tac, board=board)
-        result["damage"] = actual_dmg
-        result["location"] = loc
-        # Successful kick forces target PSR (modifier 0)
-        if not target.destroyed and not target.prone:
-            target.pending_psrs.append(("kicked", 0))
+        limbs = [(1, "punch"), (0, "punch")]          # LA, RA: Java's order
     else:
-        # Missed kick forces attacker PSR (modifier 0)
-        if not attacker.destroyed and not attacker.prone:
-            attacker.pending_psrs.append(("missed kick", 0))
+        limbs = [(attack["arm_or_leg_idx"], attack_type)]
+    parts = []
+    for idx, kind in limbs:
+        if kind == "kick":
+            tn = compute_kick_tn(attacker, target, idx, board)
+            dmg = kick_damage(attacker, idx, board)
+        else:
+            tn = compute_punch_tn(attacker, target, idx, board)
+            dmg = punch_damage(attacker, idx, board)
+        parts.append({"kind": kind, "idx": idx, "tn": tn, "damage": dmg,
+                      "table": physical_hit_table(kind, attacker, target, board)})
+    for p in parts:
+        p["roll"] = d6(2, rng)
+    return {"attacker": attacker, "target": target, "attack_type": attack_type,
+            "side": side, "parts": parts}
 
-    return result
+
+def resolve_declared_attack(decl: dict, rng: random.Random,
+                            board: Board | None = None) -> dict:
+    """Java ``resolvePhysicalAttack`` on a declared attack (a double punch:
+    the left arm, then the right, TWGameManager.java:28600-28607)."""
+    attacker, target = decl["attacker"], decl["target"]
+    side = decl["side"]
+    subs = [(p, _resolve_part(attacker, target, p, side, rng, board))
+            for p in decl["parts"]]
+
+    head = {"attacker": attacker.entity_id, "target": target.entity_id}
+    if decl["attack_type"] == "double_punch":
+        punches = [{"arm_idx": p["idx"], **sub} for p, sub in subs]
+        return {**head, "attack_type": "double_punch", "punches": punches,
+                "damage": sum(s["damage"] for s in punches)}
+    (p, sub), = subs
+    key = "leg_idx" if p["kind"] == "kick" else "arm_idx"
+    return {**head, "attack_type": p["kind"], key: p["idx"], "roll": sub["roll"],
+            "tn": sub["tn"], "hit": sub["hit"], "damage": sub["damage"],
+            "location": sub["location"]}
 
 
-def _resolve_punch(
-    attacker: Unit, target: Unit, arm_idx: int,
-    side: str, is_rear: bool, rng: random.Random,
-    board: "Board | None" = None,
-) -> dict:
-    tn = compute_punch_tn(attacker, target, arm_idx, board)
-    dmg = punch_damage(attacker, arm_idx, board)
-    roll = d6(2, rng)
-    hit = roll >= tn
-
-    result = {
-        "attacker": attacker.entity_id,
-        "target": target.entity_id,
-        "attack_type": "punch",
-        "arm_idx": arm_idx,
-        "roll": roll,
-        "tn": tn,
-        "hit": hit,
-        "damage": 0,
-        "location": None,
-    }
-
+def _resolve_part(attacker: Unit, target: Unit, part: dict, side: str,
+                  rng: random.Random, board: Board | None) -> dict:
+    """One kick or punch of a declared attack, on its declared to-hit number,
+    roll and damage (Java ``resolveKickAttack`` / ``resolvePunchAttack``)."""
+    hit = part["roll"] >= part["tn"]
+    sub = {"roll": part["roll"], "tn": part["tn"], "hit": hit, "damage": 0, "location": None}
     if hit:
-        loc, is_tac = _roll_physical_location("punch", attacker, target, side, rng, board)
-        actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                  is_tac=is_tac, board=board)
-        result["damage"] = actual_dmg
-        result["location"] = loc
-    # No PSR for missed punches or hit punches (standard rules)
-
-    return result
-
-
-def _resolve_double_punch(
-    attacker: Unit, target: Unit,
-    side: str, is_rear: bool, rng: random.Random,
-    board: "Board | None" = None,
-) -> dict:
-    """Resolve a double punch (both arms attack)."""
-    results = []
-    total_damage = 0
-
-    for arm_idx in (0, 1):  # RA, LA
-        tn = compute_punch_tn(attacker, target, arm_idx, board)
-        dmg = punch_damage(attacker, arm_idx, board)
-        roll = d6(2, rng)
-        hit = roll >= tn
-
-        sub = {
-            "arm_idx": arm_idx,
-            "roll": roll,
-            "tn": tn,
-            "hit": hit,
-            "damage": 0,
-            "location": None,
-        }
-
+        loc, is_tac = _roll_physical_location(part["table"], side, rng)
+        sub["damage"] = apply_damage(target, loc, part["damage"], rear=side == "rear",
+                                     rng=rng, is_tac=is_tac, board=board)
+        sub["location"] = loc
+    if part["kind"] == "kick":
         if hit:
-            loc, is_tac = _roll_physical_location("punch", attacker, target, side, rng, board)
-            actual_dmg = apply_damage(target, loc, dmg, rear=is_rear, rng=rng,
-                                      is_tac=is_tac, board=board)
-            sub["damage"] = actual_dmg
-            sub["location"] = loc
-            total_damage += actual_dmg
-
-        results.append(sub)
-
-    return {
-        "attacker": attacker.entity_id,
-        "target": target.entity_id,
-        "attack_type": "double_punch",
-        "punches": results,
-        "damage": total_damage,
-    }
+            # Successful kick forces target PSR (modifier 0)
+            if not target.destroyed and not target.prone:
+                target.pending_psrs.append(("kicked", 0))
+        # Missed kick forces attacker PSR (modifier 0)
+        elif not attacker.destroyed and not attacker.prone:
+            attacker.pending_psrs.append(("missed kick", 0))
+    # No PSR for missed punches or hit punches (standard rules)
+    return sub

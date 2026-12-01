@@ -315,3 +315,61 @@ that way; hits per unit and game.
   a roll); they reach an empty location only after several critical hits.
 - Not measured: the Princess arm, the other three mirrors, frozen policies. The Hunchback
   (left torso: two slots) and the UrbanMech after dry bins are where else the rule acts.
+
+## Addendum 2026-11-30: two rules from the physical-phase dice replay (branch `physical-dice-replay`)
+
+The kick / punch / fall replay (`tests/sim_validation/physical_exchange.py`, `92129c3`) pinned two
+differences as strict xfails. Both are ported, from the Java source, and the replay now compares
+those rounds exactly (its `known` filing is gone).
+
+1. **Physical attacks are declared before any resolves; a double punch goes left arm first.**
+   `TWGameManager.resolvePhysicalAttacks` runs `preTreatPhysicalAttack` on every declared attack
+   (to-hit number and hit / side tables, damage, the to-hit roll; for a punch both arms, `pr.roll`
+   then `pr.rollRight`, TWGameManager.java:11423-11446, 28419-28500) and only then resolves each
+   (`resolvePhysicalAttack`: a double punch left, then right, :28600-28607). The sim now does the
+   same: `melee.declare_physical_attack` / `resolve_declared_attack`, and `Game._resolve_physical`
+   chooses and declares every opponent's attack before the first resolves. What changes: a double
+   punch's dice order (left roll, right roll, then locations), its resolution order and its second
+   to-hit (no −4 for a pilot the first punch knocked out); in 1 v N the second Princess chooses and
+   rolls before the first one's damage, and a second attack still resolves after the first killed
+   the RL unit (Java does not check; the game is over either way). Not ported: Java draws an unused
+   right-arm roll for a single punch (`pr.rollRight` is always drawn); it changes nothing but the
+   dice stream. Not checked: the order of several Princess units' physical turns (the sim keeps its
+   unit order).
+2. **A blown-off limb keeps its heat sinks.** `Entity.destroyLocation(loc, true)` marks the mounts
+   missing (Entity.java:12518-12527, 12548-12549), and `Mek.getHeatCapacity` /
+   `Mek.sinksUnderwater` skip only destroyed or breached sinks (Mek.java:1576, 1650):
+   `Unit.blown_off_sinks`. Capacity feeds the heat phase, Princess's heat budget and Battle Value
+   (`MekBVCalculator.java:323` reads `getHeatCapacity`), so all follow; a blown-off leg's sinks
+   count toward the depth-1 bonus. Applies to a limb blown off by a 12 and to the arm a destroyed
+   side torso takes (Java's dependent location is blown off). Left as it was after reading the
+   source: the limb's jump jets are lost (`Mek.getJumpMP` counts `isOperable`, and missing is
+   inoperable) and its slots are not hittable.
+
+**Replay** (stored 40 games of `92129c3`'s collection, no JVM): 366 attacks, 96 double punches (23
+with both landing), 1 limb with sinks blown off, 0 differences (before: 124 messages filed as
+`double_punch_order`, 1 as `blown_off_heat_sinks`). One round reads differently and is now Java's:
+`physical_trebuchet_jenner` round 2, where the left punch blew the Jenner's right leg off and the
+right punch, landing on the leg that was gone, went to the right torso and set off its ammunition
+(Java: Jenner destroyed; the sim used to make the fall that Java never rolled). Live session
+(`-m validation`, 8 new games): 13 double punches, 2 Hunchback legs blown off with their sinks, all
+exact; seeded controls catch the old punch order and the old sink rule.
+
+**Game-hash gate** (both references, compiled and pure-Python pathfinder identical, references not
+re-recorded): 6 of 360 games change, every one with a cause found by replaying the reference games
+on the parent tree with the events logged — `locust_bf2_1v2` seeds 1000, 1001, 1002, 1004, 1005
+(both Princesses attack in one physical phase with the first one hitting: the second attack's roll
+now comes before the first's location; seeds 1003, 1006, 1007 have such phases only with the first
+attack missing, so the dice are drawn in the same order) and `treb_woodland_long` 1002 (a
+Trebuchet leg blown off in round 10 keeps its two sinks). Four other reference games blow off a limb
+with sinks (`locust_grass` 1000, 1004, `locust_woodland` 1001, `treb_grass` 1001) and do not
+change (the unit never runs hotter than its smaller capacity afterwards). No reference game has a
+double punch.
+
+**Whole-game parity gate** (`gate --workers 4`, 25,000 sim games): every Princess group within 0.3
+points of the accepted table, every both-scripted group 0.0 but one: `dual__urbanmech_v_urbanmech__battleforce2`
+**BRANCH** (DRAW move +0.1 to +6.2, z 2.6: crosses the flag bar; one game of 1,200 changed, by the
+sink rule — RL start (0, 0) seed 45: the RL UrbanMech loses a leg in round 9 (blown off: both sides scripted make no physical attack, so the sink rule is the only change that acts here), its two leg
+sinks now stay, heat peaks at 18 instead of 25, and the ammunition explosion that ended the game as
+a LOSS in round 38 no longer happens: a DRAW at the round cap). Toward Java's rule, a one-game move
+across the bar; the accepted table is not re-recorded here.

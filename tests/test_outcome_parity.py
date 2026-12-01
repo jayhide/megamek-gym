@@ -205,7 +205,7 @@ class TestSim:
     def test_dual_arm_has_no_kicks_and_uses_the_policy(self, monkeypatch):
         from megamek_gym.sim import game_combat
         calls = []
-        monkeypatch.setattr(game_combat, "resolve_physical_attack",
+        monkeypatch.setattr(game_combat, "resolve_declared_attack",
                             lambda *a, **k: calls.append(1))
         from megamek_gym.sim import game_movement
         monkeypatch.setattr(game_movement, "select_move",

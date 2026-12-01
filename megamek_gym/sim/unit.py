@@ -729,6 +729,12 @@ class Unit:
     # *missing*, not hit (Entity.java:12519-12553), so they keep the
     # ``*_mount_destroyed`` state they had
     blown_off_locs: set = field(default_factory=set)
+    # Working heat sinks of a blown-off location, per location: missing, not
+    # destroyed, so they keep dissipating (``Mek.getHeatCapacity`` and
+    # ``sinksUnderwater`` skip only destroyed / breached sinks, Mek.java:1576,
+    # 1650; a Hunchback whose left leg a kick's 12 blew off reports 13, Java
+    # trace 2026-11-30). Not hittable: the location's slots are gone.
+    blown_off_sinks: dict = field(default_factory=dict)
     # Java ``Mounted.isDestroyed()`` per weapon / equipment mount (parallel to
     # template.weapons / template.equipment): hit by a critical slot, or its
     # location destroyed by damage (``destroyLocation(loc, false)`` sets the
@@ -827,6 +833,7 @@ class Unit:
         self.engine_slot_hits = {}
         self.spent_slots = {}
         self.blown_off_locs = set()
+        self.blown_off_sinks = {}
         self.weapon_mount_destroyed = [False] * len(t.weapons)
         self.equipment_mount_destroyed = [False] * len(t.equipment)
         self.loc_status = [0] * 8

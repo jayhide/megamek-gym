@@ -15,7 +15,9 @@ from megamek_gym.sim.heat import (
 from megamek_gym.sim.crew import (
     life_support_heat_damage, suffocation_check, wake_up_roll,
 )
-from megamek_gym.sim.melee import resolve_physical_attack, select_best_physical
+from megamek_gym.sim.melee import (
+    declare_physical_attack, resolve_declared_attack, select_best_physical,
+)
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -378,12 +380,12 @@ class CombatPhaseMixin:
         if not all_alive:
             return results
 
-        # Each opponent tries to melee the RL unit
+        # Each opponent declares its attack on the RL unit (Princess decides on
+        # her physical turn; nothing resolves before every turn is taken)
+        chosen = []
         for i, opp in enumerate(self.opp_units):
             if opp.destroyed or opp.prone or opp.shutdown:
                 continue
-            if self.rl_unit.destroyed:
-                break
             opp_fr = opp_firing_results[i] if i < len(opp_firing_results) else {}
             arms_fired = opp_fr.get("arms_fired", set())
             sf, flipped = self._torso_after_firing(opp, self.rl_unit)
@@ -392,11 +394,15 @@ class CombatPhaseMixin:
                 board=self.board, secondary_facing=sf, arms_flipped=flipped,
             )
             if attack is not None:
-                result = resolve_physical_attack(
-                    opp, self.rl_unit, attack, self.rng,
-                    board=self.board,
-                )
-                results.append(result)
+                chosen.append((opp, attack))
+        # Java resolvePhysicalAttacks (TWGameManager.java:11423-11446): every
+        # declared attack's to-hit number, damage and to-hit roll first
+        # (preTreatPhysicalAttack), then each resolves in declaration order
+        declared = [declare_physical_attack(opp, self.rl_unit, attack, self.rng,
+                                            board=self.board)
+                    for opp, attack in chosen]
+        for decl in declared:
+            results.append(resolve_declared_attack(decl, self.rng, board=self.board))
 
         # Check 20+ damage PSR triggers from physical attacks
         all_units = [self.rl_unit, *self.opp_units]
