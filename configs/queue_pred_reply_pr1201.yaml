@@ -1,0 +1,31 @@
+# Predicted-reply arm on Preta vs Hunchback, file A of two
+# (docs/experiments/2026-12-01-pred-reply-arm.md). Inbox name: 80-pred-reply.yaml.
+#
+# File A trains the predictor and the reach reference; file B (configs/queue_pred_reply_pr1201_b.yaml,
+# inbox 85-pred-reply-b.yaml) trains the oracle and predicted-reply arms. Two files because
+# train_queue.py cannot chain a TRAINING entry on another run's checkpoint (`after:` is for
+# eval / oracle entries only); the one-file form needs the plumbing in the entry, "Queue".
+#
+# Between the files (dispatcher, once the aux run has finished, BEFORE dropping file B):
+#   ssh box 'cd megamek-gym && mkdir -p runs/predictors && cp runs/cnn-preta-hb-auxc05-pr1201__9503__*/checkpoints/latest.pt runs/predictors/preta-hb-auxc05-pr1201.pt && sha256sum runs/predictors/preta-hb-auxc05-pr1201.pt'
+# and write the source run dir and the sha256 under the entry's Runs. File B's pred configs read
+# that path (runs/ is git-ignored, so the records stay dirty: false).
+#
+# 4 training entries + 6 chained evals = 10 commands, 4 of 8 lanes. Estimate (box, compiled
+# pathfinder): aux ~6 h, reach ~5 h each; ~21 training lane-h + ~0.6 eval lane-h; ~6 h wall.
+# Every arm trains on ONE deploy head (files A and B): no push between the two files.
+runs:
+- name: pr-auxc05
+  config: configs/pred_reply_pr1201/auxc05.yaml
+# >>> REACH ARM (delete this block only if the deploy head is output-identical on Woodland to the
+# open-board retrain's sim 7830c0d; then cnn-preta-hb-reach-sb1129__950{1,2,3} are the reference)
+- name: pr-reach-s1
+  config: configs/pred_reply_pr1201/reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach | seed 9501'}
+- name: pr-reach-s2
+  config: configs/pred_reply_pr1201/reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach | seed 9502'}
+- name: pr-reach-s3
+  config: configs/pred_reply_pr1201/reach_s3.yaml
+  evals: {seeds: [1, 2], label: 'pred-reply 2026-12 | preta-hb reach | seed 9503'}
+# <<< REACH ARM
