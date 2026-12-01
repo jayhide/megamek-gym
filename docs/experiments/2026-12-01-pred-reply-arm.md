@@ -5,8 +5,13 @@ branch `pred-reply-arm` + `queue-train-after`; the user drops the file after the
 `70-…`, "Dispatch" below)
 Git: prepared on megamek-gym `4365e0f` (sim = last commit under `megamek_gym/`: `dba7421`), megamek
 unchanged (no Java in this experiment);
-**deploy head: `TODO (dispatcher)`**, **sim commit: `TODO (last commit under
-megamek_gym/ of the deploy head)`**. Every counted record carries `git.megamek_gym.commit` = the deploy
+**deploy head: the head of branch `batch-1201` (the commit that fills these two fields; its sim is the
+verified tree `fa23907`, the commits on top are docs / records only)**, **sim commit: `39f3d84`** (last
+commit under `megamek_gym/` of the deploy head; game-hash references recorded on it). **The `# >>> REACH ARM`
+block stays**: the batch changes Woodland games against the open-board retrain's sim `7830c0d` (game hash:
+`treb_woodland` 2 / 8 and `treb_woodland_long` 3 / 8 differ, from the run-damage roll and the physical-attack
+fixes; the parity gate's Woodland Princess cells move by up to 1.8 points), so the `sb1129` reach
+runs are not a same-sim reference. Every counted record carries `git.megamek_gym.commit` = the deploy
 head, `dirty: false`, `pathfind` compiled.
 
 ## Question
