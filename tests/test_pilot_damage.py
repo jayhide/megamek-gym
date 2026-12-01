@@ -835,7 +835,9 @@ class TestWaterEntryRoll:
         game.rng = ReplayRng([1, 3])                     # 4 >= 5 - 1: passes
         assert game._resolve_movement_psrs(u, wet[0], None) is None
         assert game.rng.remaining == 0
-        game.rng = ReplayRng([1, 2, 0, 3, 4, 6, 6])      # 3 < 4: falls (CT, avoid 12)
+        # 3 < 4: falls (CT; its breach roll 1+1 holds; avoid 12)
+        # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+        game.rng = ReplayRng([1, 2, 0, 3, 4, 1, 1, 6, 6])
         info = game._resolve_movement_psrs(u, wet[0], None)
         assert info["psr_target"] == 4 and info["pilot_avoid_target"] == 4
 

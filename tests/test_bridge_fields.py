@@ -68,7 +68,10 @@ def test_apply_breach_rules_out_weapons_sinks_and_jets():
     jet_locs = [LOC_NAMES[int(loc)] for loc, n in t.jump_jet_locations.items() if n]
     loc = jet_locs[0]
     u = _breach(_java_unit(), loc, sinks=1)
-    unit = reconstruct_unit(u, JENNER)
+    # the reference emulation starts from the unit without any breach state
+    # (``exposure=False``: since the hull-breach port, 2026-11-29,
+    # ``reconstruct_unit`` puts Java's breach state on the unit itself)
+    unit = reconstruct_unit(u, JENNER, exposure=False)
     base_jump, base_cap = unit.jump_mp, unit.heat_capacity
     assert apply_breach(unit, u) == [loc]
     li = LOC_NAMES.index(loc)
@@ -76,9 +79,14 @@ def test_apply_breach_rules_out_weapons_sinks_and_jets():
     assert unit.jump_mp == base_jump - t.jump_jet_locations[Location(li)]
     assert unit.heat_capacity == base_cap - t.heat_sink_capacity
     # nothing breached: nothing changed
-    plain = reconstruct_unit(_java_unit(), JENNER)
+    plain = reconstruct_unit(_java_unit(), JENNER, exposure=False)
     assert apply_breach(plain, _java_unit()) == []
     assert (plain.jump_mp, plain.heat_capacity, any(plain.weapon_destroyed)) == (base_jump, base_cap, False)
+    # the sim's own breach state on the rebuilt unit gives what the emulation gives
+    native = reconstruct_unit(u, JENNER)
+    assert native.loc_breached(li) and not any(native.weapon_destroyed)
+    assert [native.weapon_breached(i) for i in range(len(t.weapons))] == [bool(d) for d in unit.weapon_destroyed]
+    assert (native.jump_mp, native.heat_capacity) == (unit.jump_mp, unit.heat_capacity)
 
 
 def test_compare_units_attributes_a_jump_difference_to_the_breach():
@@ -88,7 +96,13 @@ def test_compare_units_attributes_a_jump_difference_to_the_breach():
     u = _breach(_java_unit(), loc)
     u["mp_jump"] = t.jump_mp - lost                  # Java: the breached jets give no MP
     res = C.compare_units({"units": [u]}, {0: ("submerged",)})
-    assert [(d[1], d[2], d[3], d[5]) for d in res["diff"]] == [("mp_jump", t.jump_mp, t.jump_mp - lost, ("submerged",))]
+    # Until the hull-breach port (2026-11-29) the sim's jump MP was the full
+    # count here and this was a difference ("mp_jump", 5, 3, submerged); the
+    # sim's rule now leaves out the breached jets, as Java does. The breach
+    # attribution still says what the unit gives without any breach state.
+    assert res["diff"] == []
+    s0 = C.rebuild_unit(u, walk_override=False, exposure=False)
+    assert s0.jump_mp == t.jump_mp
     by_field = {b[1]: b for b in res["breach"]}
     assert by_field["mp_jump"][2:] == ((loc,), t.jump_mp - lost, t.jump_mp - lost, True)
     # the same difference on a unit Java shows no breach on: not attributed

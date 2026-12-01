@@ -62,6 +62,17 @@ def _collect(trace, owner):
     return entity_id, start, before, attempts, hits, turns, final, crew
 
 
+def _breach_records(trace, entity_id):
+    """Java's hull-breach records of one entity (megamek ``rl-building-fields``:
+    ``roll_log.breaches``, every breach roll and breach with its ``seq``), or
+    None when the build's roll log has no such list."""
+    logs = [st.raw_obs.get("roll_log") or {} for st in trace.steps]
+    if not any("breaches" in log for log in logs):
+        return None
+    return sorted((b for log in logs for b in log.get("breaches", [])
+                   if b["entity_id"] == entity_id), key=lambda b: b["seq"])
+
+
 @pytest.mark.validation
 class TestGetUpRoll:
     @pytest.mark.parametrize("fixture,unit_name,owner,expected_falls,fall_damage", [
@@ -117,13 +128,33 @@ class TestGetUpRoll:
         chosen = next(i for i, m in enumerate(moves)
                       if (m["dest_x"], m["dest_y"]) == (unit.x, unit.y)
                       and m["mp_used"] > 0 and m["facing"] == after["facing"])
+        # A fall into water makes every location wet: the group's location
+        # rolls for a hull breach (2d6, 10+) after its hit-location roll and
+        # before the pilot's roll (sim since 2026-11-29; Java's rolls are in
+        # the roll log of megamek rl-building-fields). On land there is none.
+        breaches = _breach_records(trace, entity_id)
+        if fixture == "water_fall_trace":
+            if breaches is None:
+                pytest.skip("this megamek build's roll log has no breach rolls "
+                            "(branch rl-building-fields): the fall's dice cannot be replayed")
+            assert [(b["kind"], b["cause"], b["target"], b["exposure"]) for b in breaches] == \
+                [("roll", "damage", 10, 2)] * len(falls)
+            assert not any(b["breached"] for b in breaches)
+        else:
+            assert not breaches
         dice, facing = [], before["facing"]
         fall_iter = iter(hits)
         for k, a in enumerate(attempts):
             dice += _split(a["roll"])
             if not a["passed"]:
-                dice += [(a["fall_facing"] - facing) % 6] + _split(next(fall_iter)["roll"])
+                hit = next(fall_iter)
+                dice += [(a["fall_facing"] - facing) % 6] + _split(hit["roll"])
                 nxt = attempts[k + 1]["seq"] if k + 1 < len(attempts) else None
+                for b in breaches or []:
+                    if a["seq"] < b["seq"] and (nxt is None or b["seq"] < nxt):
+                        # ... right behind the hit location it is rolled for
+                        assert b["seq"] == hit["seq"] + 1 and b["location"] == hit["location"]
+                        dice += _split(b["roll"])
                 dice += pilot_dice_after_fall(crew, a, nxt)
                 facing = a["fall_facing"]
         rng = ReplayRng(dice)
@@ -142,6 +173,9 @@ class TestGetUpRoll:
         for loc in Location:
             assert tuple(unit.armor[loc]) == java_armor[LOC_NAMES[loc]], LOC_NAMES[loc]
         assert rng.remaining == 0
+        # the sim's breach rolls are Java's, location and dice
+        assert [(e["kind"], e["loc"], e["roll"], e["success"]) for e in unit.breach_log] == \
+            [("roll", b["location"], b["roll"], b["breached"]) for b in breaches or []]
         # every pilot roll Java made between the first attempt and the stand-up
         # belongs to one of the falls replayed above
         span = [c for c in crew if attempts[0]["seq"] < c["seq"] < attempts[-1]["seq"]]

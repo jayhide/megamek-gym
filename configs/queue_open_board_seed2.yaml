@@ -1,0 +1,58 @@
+# Open-board retrain, seed-2 file (docs/experiments/2026-11-29-open-board-retrain.md, "Seed-2 file, prepared").
+# REPLICATION, not a new experiment: seed 9402 of every open-board mirror cell that the retrain's two
+# files leave with one seed (the Jenner file's filler already has seed 9402 for Woodland / Desert of the
+# Preta, Trebuchet, Hunchback, UrbanMech and Grasslands N/S of the Preta, Trebuchet). With it every one
+# of the 24 open-board mirror cells has a 9401 / 9402 pair, so the decision rule's noise band and
+# two-seed means cover every cell. Same recipe and exp_name (*-sb1129) as the seed-9401 runs; configs
+# configs/open_board_retrain/<unit>_<board>_s9402.yaml = <unit>_<board>.yaml with seed 9402, nothing else.
+# Inbox name 60-open-board-seed2.yaml (behind 50- and 55-). Dispatch only if the box would otherwise idle,
+# or on the user's word. Same deploy as the retrain (no code change needed).
+#
+# 14 training entries + 28 chained evals = 42 commands. Evals: 2 x 1000 deterministic greedy episodes
+# (eval seeds 1, 2), own config.
+# Order: longest first by estimated sb1129 duration (Locust and Preta E/W: projections of the running
+# sb1129 runs at 2026-11-30 04:43 UTC; others sb1125 x 0.85 (Jenner) / x 0.88). Estimate (8 lanes):
+# ~105 lane-h, ~14.4 h wall (lower bound 13.1); ~13 h if the GC tuning (eaf8021) gains 10 %.
+runs:
+- name: ob-jenner-grassew-9402
+  config: configs/open_board_retrain/jenner_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | jenner grassew | seed 9402'}
+- name: ob-locust-grassew-9402
+  config: configs/open_board_retrain/locust_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | locust grassew | seed 9402'}
+- name: ob-jenner-grass-9402
+  config: configs/open_board_retrain/jenner_grass_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | jenner grass | seed 9402'}
+- name: ob-locust-grass-9402
+  config: configs/open_board_retrain/locust_grass_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | locust grass | seed 9402'}
+- name: ob-preta-grassew-9402
+  config: configs/open_board_retrain/preta_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | preta grassew | seed 9402'}
+- name: ob-locust-woodland-9402
+  config: configs/open_board_retrain/locust_woodland_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | locust woodland | seed 9402'}
+- name: ob-jenner-woodland-9402
+  config: configs/open_board_retrain/jenner_woodland_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | jenner woodland | seed 9402'}
+- name: ob-jenner-desert-9402
+  config: configs/open_board_retrain/jenner_desert_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | jenner desert | seed 9402'}
+- name: ob-locust-desert-9402
+  config: configs/open_board_retrain/locust_desert_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | locust desert | seed 9402'}
+- name: ob-treb-grassew-9402
+  config: configs/open_board_retrain/treb_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | treb grassew | seed 9402'}
+- name: ob-hbk-grass-9402
+  config: configs/open_board_retrain/hbk_grass_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | hbk grass | seed 9402'}
+- name: ob-hbk-grassew-9402
+  config: configs/open_board_retrain/hbk_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | hbk grassew | seed 9402'}
+- name: ob-urbie-grass-9402
+  config: configs/open_board_retrain/urbie_grass_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | urbie grass | seed 9402'}
+- name: ob-urbie-grassew-9402
+  config: configs/open_board_retrain/urbie_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'open-board retrain 2026-11 | urbie grassew | seed 9402'}

@@ -666,10 +666,13 @@ class _ListContext:
 def _water_psr(unit: Unit, board: Board, path: tuple,
                piloting: int | None = None) -> tuple[float, bool]:
     """(success probability of the water-entry rolls of the hexes entered,
-    whether any is water off a bridge deck) — as ``movement._step_target``."""
+    whether any is water off a bridge deck) — as ``movement._step_target``.
+    A unit that starts prone makes none (``princess_paths
+    .water_roll_piloting``: Java's ``checkWaterMove`` needs ``canFall()``)."""
     from megamek_gym.sim.movement import _PSR_PROBS, water_psr_modifier
-    if piloting is None:
-        piloting = unit.base_piloting_target()
+    from megamek_gym.sim.princess_paths import water_roll_piloting
+    if unit.prone or piloting is None:
+        piloting = water_roll_piloting(unit)
     p, wet_any = 1.0, False
     for hx, hy in path:
         depth = board._depth[hx][hy]

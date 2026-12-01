@@ -290,8 +290,10 @@ class TestRecoveryAfterFall:
             }
 
             # RNG: movement PSR fail [1,1]=2 < TN 4, fall facing=3,
-            # hit_loc [3,4]=7→CT (5 dmg absorbed), stand-up PSR pass [3,3]=6>=5
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 3, 3])
+            # hit_loc [3,4]=7→CT (5 dmg absorbed), its breach roll [1,1] holds,
+            # stand-up PSR pass [3,3]=6>=5
+            # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6, 3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
@@ -317,10 +319,11 @@ class TestRecoveryAfterFall:
             }
 
             # RNG: movement PSR fail [1,1]=2 < TN 4+2(hip)=6, fall facing=3,
-            # hit_loc [3,4]=7→CT (5 dmg absorbed),
+            # hit_loc [3,4]=7→CT (5 dmg absorbed), its breach roll [1,1] holds,
             # stand-up PSR pass [4,4]=8 >= TN 7 (hip adds +2)
             # remaining_mp = 3 - 1(fall) - 2(stand) = 0, no walking
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 4, 4])
+            # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6, 4, 4])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert result is not None
             assert result.get("stood_up") is True
@@ -1221,8 +1224,10 @@ class TestRecoveryAfterFallDamage:
         orig = game.board._depth[nx][ny]
         try:
             game.board._depth[nx][ny] = 1
-            # water PSR 2 < 4: falls; facing 3; CT; avoid 12; stand-up 6 < 5 + 2
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6, 3, 3])
+            # water PSR 2 < 4: falls; facing 3; CT; breach roll 2 (holds); avoid 12;
+            # stand-up 6 < 5 + 2
+            # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6, 3, 3])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert game.rng.remaining == 0
             assert unit.hip_hits[0] and not unit.hip_hit_this_phase[0]
@@ -1238,7 +1243,9 @@ class TestRecoveryAfterFallDamage:
         orig = game.board._depth[nx][ny]
         try:
             game.board._depth[nx][ny] = 1
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 6, 6])
+            # ... the breach roll of the fall's group (1+1) before the pilot's
+            # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert game.rng.remaining == 0 and unit.gyro_hits == 2
             assert result["stood_up"] is False and unit.prone

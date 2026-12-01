@@ -250,3 +250,43 @@ the filler (its seed-spread reading assumes identical games).
    (compiled pathfinder). Spot-check one `runs/cnn-mir-locust-grass-sb1129__9401__*/run.json` after the
    next sync: `git.megamek_gym.commit` = deploy head, `dirty: false`, `pathfind` compiled. Write the queue
    dir and time under Runs, then monitor per the runbook (single-wake `box_watch.py --until-event`).
+
+## Seed-2 file, prepared
+
+**What.** `configs/queue_open_board_seed2.yaml`: seed 9402 of the 14 open-board mirror cells that the
+two files above leave with one seed — all four Locust and all four Jenner cells, Grasslands E/W for the
+Preta and Trebuchet, Grasslands N/S and E/W for the Hunchback and UrbanMech. Configs
+`configs/open_board_retrain/<unit>_<board>_s9402.yaml` = the seed-9401 config with `seed: 9402` and
+nothing else (same `exp_name` `*-sb1129`, same recipe, same chained evals: 2 × 1,000 deterministic
+games, eval seeds 1 and 2, labels `… | seed 9402`). **14 training entries + 28 evals = 42 commands**
+(`train_queue.py … --dry-run` → `42 runs`; all 14 configs load with no warning). With the Jenner file's
+filler, every one of the 24 open-board mirror cells then has a 9401 / 9402 pair.
+
+**Replication, not a new experiment.** No question of its own and no prediction: it widens the
+decision rule's seed measurement from 10 pairs to all 24. Once it lands, **T** is computed from the
+RMS of all 24 (9401 − 9402) differences instead of the filler's ten; every cell is classified on its
+**two-seed mean** (the rule's "moved" clause already uses the mean where a pair exists, so with
+24 pairs it applies everywhere), and a pair with |9401 − 9402| > 10 is marked seed-sensitive as above.
+The BASELINES section lists both seeds per cell. Until it lands, the rule runs as written (T from the
+filler, seed 9401 per cell); a close-out that does not wait for it says so.
+
+**Order and time.** Longest first by estimated `sb1129` duration: the running seed-9401 runs'
+projections (sync of 2026-11-30 04:43 UTC: Locust Grasslands N/S 9.8 h, E/W 10.3, Woodland 8.4, Desert
+6.3, Preta E/W 8.4 — × 0.75–0.88 of `sb1125`, Preta E/W × 1.10) and `sb1125` × 0.85 (Jenner) / × 0.88
+(others) elsewhere. First 8 lanes: Jenner Grasslands E/W, Locust Grasslands E/W, Jenner Grasslands N/S,
+Locust Grasslands N/S, Preta Grasslands E/W, Locust Woodland, Jenner Woodland, Jenner Desert; then Locust
+Desert, Trebuchet E/W, Hunchback N/S, E/W, UrbanMech N/S, E/W as lanes free (7.5–10.3 h). Scheduler
+simulation: ~105 lane-h, **~14.4 h wall** (lower bound 13.1 h; ~13 h if the GC tuning gives 10 %).
+
+**Inbox file `60-open-board-seed2.yaml`** (behind `50-` and `55-`, dotted copy then `mv`, as in
+Dispatch step 5). **Dispatch only if the box would otherwise idle after the Jenner file, or on the
+user's word**; any real experiment the user picks goes ahead of it (drop it with a lower number, or
+remove `60-` while pending). Needs no code change: `git diff eaf8021..` of `megamek_gym/`, `train_ppo.py`,
+`eval.py`, `train_queue.py` is empty at the preparing commit, so its records train on the retrain's sim
+(`7830c0d` + the output-identical GC tuning). **But the configs must be in the box checkout**: the box
+is at `5e153e9`, which lacks the 14 `_s9402` configs, so a `git push box master` of a docs / configs-only
+head is needed first (refused while `active/` is non-empty — at the latest, push in the gap before
+the file starts; never `scp` the configs in, untracked files make records `dirty: true`). The counted
+records then carry that head as `git.megamek_gym.commit`; the commit check reads `git diff 7830c0d..<record
+commit> -- megamek_gym/` = the GC tuning only. Generator: a shell loop + `<scratchpad>/sched.py` (lane
+scheduler, chained evals first); not checked in.

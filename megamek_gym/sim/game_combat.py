@@ -54,8 +54,14 @@ class CombatPhaseMixin:
                 "destroyed": attacker.weapon_destroyed[i],
             }
             # Check basic fireability (not destroyed, location intact, has ammo, not sprinting)
+            if attacker.weapon_breached(i):
+                # Java's firing report (megamek rl-building-fields): the
+                # mount's hull-breach flag; only written when set, so reports
+                # of games without a breach are unchanged
+                entry["breached"] = True
             if (attacker.weapon_destroyed[i]
                     or attacker.loc_destroyed[w.location]
+                    or attacker.weapon_breached(i)   # Mounted.canFire, Mounted.java:1212
                     or not attacker.has_ammo_for(i)
                     or attacker.shutdown
                     or not attacker.crew_active

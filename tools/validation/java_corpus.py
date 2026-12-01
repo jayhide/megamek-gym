@@ -900,6 +900,109 @@ def cmd_slice(args) -> int:
 
 
 # ---------------------------------------------------------------------------
+# slice-breach (tests/data/java_corpus_breach_states.json.gz)
+# ---------------------------------------------------------------------------
+
+def cmd_slice_breach(args) -> int:
+    """The hull-breach slice (docs/experiments/2026-11-29-hull-breach.md):
+    every fire state whose attacker Java shows with a breached location at
+    the volley, and every unit state with a breached unit whose content
+    (units without position) is not in the slice yet.  No sampling: the
+    choice does not look at what the sim makes of a state."""
+    import gzip
+    import hashlib
+    root = Path(args.games)
+    files = sorted(p for p in root.rglob("*.json.gz")
+                   if not args.sets or p.parent.name in args.sets.split(","))
+    states, games, seen = [], {}, set()
+    n = Counter()
+    for p in files:
+        rel = str(p.relative_to(root))
+        game = C.read_game(p)
+        board = C.board_for(game["meta"]["board"])
+        wet = C.water_history(game, board)
+        picked = False
+        for i, pre, fr in C.fire_states(game):
+            if -1 in fr["rl_entity"].get("exposure", ()):
+                states.append(C.fixture_state("fire", rel, game, i,
+                                              wet[i].get(fr["rl_entity"]["owner"], ())))
+                n["fire"] += 1
+                picked = True
+        for i, o in enumerate(game["obs"]):
+            if o.get("terminated") or o.get("truncated") or not o.get("units"):
+                continue
+            if not any(C.breached_locations(u) and not u.get("destroyed") for u in o["units"]):
+                continue
+            st = C.fixture_state("unit", rel, game, i, wet[i])
+            sig = hashlib.sha1(json.dumps(
+                [[{k: v for k, v in u.items() if k not in ("x", "y", "facing", "mp_used", "delta_distance")}
+                  for u in st["units"]], st["wet"]], sort_keys=True).encode()).hexdigest()
+            if sig in seen:
+                n["unit states with the same content"] += 1
+                continue
+            seen.add(sig)
+            states.append(st)
+            n["unit"] += 1
+            picked = True
+        if picked:
+            games[rel] = {k: game["meta"].get(k) for k in ("set", "driver", "firing", "forced_withdrawal",
+                                                           "rl_unit", "opp_unit", "seed")}
+    meta = {"megamek": root.parent.name, "sets": sorted({s["g"].split("/")[0] for s in states}),
+            "built_by": "tools/validation/java_corpus.py slice-breach",
+            "n": dict(Counter(s["k"] for s in states)), "game_meta": games}
+    out = Path(args.out)
+    with gzip.open(out, "wt", compresslevel=9) as f:
+        json.dump({"meta": meta, "states": states}, f, separators=(",", ":"))
+    print(f"{len(states)} states {meta['n']} from {len(games)} of {len(files)} games -> {out} "
+          f"({out.stat().st_size / 1e6:.2f} MB); {dict(n)}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# breach-episodes (tests/data/breach_episodes.json.gz)
+# ---------------------------------------------------------------------------
+
+def cmd_breach_episodes(args) -> int:
+    """Falls and water entries of the raw observations as replayable episodes
+    (``tests/sim_validation/breach_replay.py``): every one the extraction
+    rule takes, none chosen by what the sim makes of it."""
+    import gzip
+    from tests.sim_validation import breach_replay as BR
+    root = Path(args.raw)
+    files = sorted(p for p in root.rglob("*.json.gz")
+                   if not args.sets or p.parent.name in args.sets.split(","))
+    episodes, skipped, per_game = [], Counter(), {}
+    for p in files:
+        rel = str(p.relative_to(root))
+        with gzip.open(p, "rt") as f:
+            game = json.load(f)
+        eps, sk = BR.extract_episodes(game, rel)
+        episodes += eps
+        skipped.update(sk)
+        if eps:
+            per_game[rel] = {k: game["meta"].get(k) for k in ("set", "driver", "firing", "forced_withdrawal",
+                                                              "rl_unit", "opp_unit", "seed")}
+    kinds = Counter()
+    for ep in episodes:
+        for k, r in ep["recs"]:
+            kinds[k if k not in ("breaches", "psrs") else
+                  (f"{k}:{r['kind']}:{r['cause']}" if k == "breaches" else
+                   f"psrs:{'pass' if r['passed'] else 'fail'}")] += 1
+    meta = {"megamek": root.parent.name, "sets": sorted({e["g"].split("/")[0] for e in episodes}),
+            "built_by": "tools/validation/java_corpus.py breach-episodes",
+            "episodes": len(episodes), "records": dict(sorted(kinds.items())),
+            "skipped": dict(sorted(skipped.items())), "game_meta": per_game}
+    out = Path(args.out)
+    with gzip.open(out, "wt", compresslevel=9) as f:
+        json.dump({"meta": meta, "episodes": episodes}, f, separators=(",", ":"))
+    print(f"{len(episodes)} episodes from {len(per_game)} of {len(files)} games -> {out} "
+          f"({out.stat().st_size / 1e6:.2f} MB)")
+    print("records:", dict(sorted(kinds.items())))
+    print("skipped:", dict(sorted(skipped.items(), key=lambda kv: -kv[1])))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # pin (the per-state record of the fixture: tests/data/java_corpus_expected.json)
 # ---------------------------------------------------------------------------
 
@@ -987,6 +1090,16 @@ def main(argv=None) -> int:
     p.add_argument("--per-stratum-fire", type=int, default=1)
     p.add_argument("--per-class", type=int, default=2)
     p.set_defaults(fn=cmd_slice)
+    p = sub.add_parser("breach-episodes")
+    p.add_argument("--raw", required=True)
+    p.add_argument("--sets", default="ac10,topup,skid")
+    p.add_argument("--out", default=str(REPO / "tests" / "data" / "breach_episodes.json.gz"))
+    p.set_defaults(fn=cmd_breach_episodes)
+    p = sub.add_parser("slice-breach")
+    p.add_argument("--games", required=True)
+    p.add_argument("--sets", default="ac10,topup,skid")
+    p.add_argument("--out", default=str(C.BREACH_FIXTURE))
+    p.set_defaults(fn=cmd_slice_breach)
     p = sub.add_parser("pin")
     p.add_argument("--fixture", default=str(C.FIXTURE))
     p.add_argument("--out", default=str(C.FIXTURE.with_name("java_corpus_expected.json")))

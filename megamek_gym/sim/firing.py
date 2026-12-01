@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.breach import breach_check, on_breached_slot_hit, on_location_destroyed
 from megamek_gym.sim.crew import auto_eject, damage_crew
 from megamek_gym.sim.los import LosTable, _degree, divided_left_better
 from megamek_gym.sim.elevation import legacy_los_height, settle, unit_elevation
@@ -425,14 +426,15 @@ def _target_potential_damage_multiplier(target: Unit) -> float:
     dmg = 0.0
     tmpl = target.template
     for i, w in enumerate(tmpl.weapons):
-        if (target.weapon_destroyed[i] or target.loc_destroyed[w.location]
-                or not target.has_ammo_for(i)):
+        # weapon.isCrippled() (FireControl.java:2771): destroyed, breached, dry
+        if target.weapon_inoperable(i):
             continue
         if w.damage_short > 0:
             continue
         dmg += w.cluster_size if w.is_cluster else w.damage
     if (tmpl.has_ams and not target.ams_destroyed
-            and not target.loc_destroyed[tmpl.ams_location] and target.has_ams_ammo()):
+            and not target.loc_destroyed[tmpl.ams_location]
+            and not target.loc_breached(tmpl.ams_location) and target.has_ams_ammo()):
         dmg += 2
     if dmg == 0.0:
         return 1.0
@@ -638,7 +640,10 @@ def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
         shots = []
         for wi in attacker.template.weapon_fire_order:
             w = attacker.template.weapons[wi]
+            # weapon.canFire() (FireControl.java:762, 1137, 2102): a weapon
+            # in a breached location cannot (Mounted.java:1212)
             if (attacker.weapon_destroyed[wi] or attacker.loc_destroyed[w.location]
+                    or attacker.weapon_breached(wi)
                     or not attacker.has_ammo_for(wi)):
                 continue
             shot = _make_shot(attacker, target, wi, board, los_table, facing,
@@ -788,7 +793,10 @@ def aimed_shot_location(target: Unit, weapons: list[WeaponData], rear: bool) -> 
         return None
     ranked: list[Location] = []
     for wi, w in enumerate(target.template.weapons):
+        # ``w.isOperable() && isBigGun(w)`` (Princess.java:1783): not
+        # destroyed, missing or breached
         if (target.weapon_destroyed[wi] or target.loc_destroyed[w.location]
+                or target.weapon_breached(wi)
                 or weapon_damage_at_range(w, _BIG_GUN_TYPICAL_RANGE) < _BIG_GUN_MIN_DAMAGE):
             continue
         for arm in (Location.RA, Location.LA):
@@ -942,6 +950,8 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
                 continue
             if attacker.loc_destroyed[w.location]:
                 continue
+            if attacker.weapon_breached(i):
+                continue
             if not attacker.has_ammo_for(i):
                 continue
             fireable.append(i)
@@ -1028,6 +1038,7 @@ def ams_active(unit: Unit) -> bool:
     """The unit's anti-missile system can engage (Java Entity.getActiveAMS)."""
     return (unit.template.has_ams
             and not unit.loc_destroyed[unit.template.ams_location]
+            and not unit.loc_breached(unit.template.ams_location)   # isReady(): !useless
             and not unit.ams_destroyed
             and unit.has_ams_ammo()
             and not unit.shutdown)
@@ -1293,6 +1304,12 @@ def apply_damage(target: Unit, loc: Location, damage: int,
             total_applied += absorbed
             crits += 1
 
+        # Hull breach check of a location under water: after the damage is
+        # marked off, before the location's critical-hit rolls (Java
+        # TWDamageManager.java:1146-1152; megamek_gym.sim.breach)
+        if target.loc_status[current_loc] > 0:
+            breach_check(target, current_loc, r, from_damage=True)
+
         # Critical hit checks, before the location is marked destroyed
         for _ in range(crits):
             _check_critical(target, current_loc, r, eject_board)
@@ -1541,6 +1558,9 @@ def _apply_critical_choice(target: Unit, loc: Location,
     target.crit_locs_this_phase.add(loc)
     if crit_type == "spent":
         target.spent_slots[loc].remove(crit_idx)
+        if crit_idx.startswith("breached:"):
+            # a slot of a breached location that no critical hit had landed on
+            on_breached_slot_hit(target, loc, crit_idx)
     elif crit_type == "weapon":
         target.weapon_destroyed[crit_idx] = True
         target.weapon_mount_destroyed[crit_idx] = True
@@ -1566,6 +1586,13 @@ def _apply_critical_choice(target: Unit, loc: Location,
             # Apply to the location's internals directly
             internal = target.armor[loc][2]
             target.armor[loc][2] = max(0, internal - explosion_damage)
+            # The explosion's damage goes through the same loop as any other
+            # (damageEntity with damageIS), so a bin's location under water
+            # is checked for a breach after it (TWDamageManager.java:1149).
+            # The sim's explosion stops at the bin's location (no transfer,
+            # no critical roll of its own): so does the check.
+            if target.loc_status[loc] > 0:
+                breach_check(target, loc, rng, from_damage=True)
             if target.armor[loc][2] <= 0:
                 target.loc_destroyed[loc] = True
                 _destroy_location(target, loc)
@@ -1718,6 +1745,7 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     target.heat_sink_slots_remaining[loc] = 0
     target.jump_jets_remaining[loc] = 0
     target.spent_slots[loc] = []
+    on_location_destroyed(target, loc)      # breached sinks / jets of the location
 
     # A side torso takes its engine slots with it: each unhit one is an engine
     # hit (Java trace 2026-11-25: the Preta's light engine goes 0 -> 2 hits when

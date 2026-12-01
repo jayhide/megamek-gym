@@ -267,6 +267,10 @@ def _apply_fire_state(unit, state: dict) -> None:
             unit.armor[loc] = [max(0, front[loc]), max(0, rear[loc]), max(0, internal[loc])]
             if internal[loc] <= 0:
                 unit.loc_destroyed[loc] = True
+    if "exposure" in state:
+        # hull breach at the volley (megamek rl-building-fields)
+        from tests.sim_validation.reconstruct import apply_exposure
+        apply_exposure(unit, state["exposure"], state.get("heat_sinks_breached", 0))
 
 
 def _compare_to_hit(result: PlanResult, where: str, fr: dict, me, en, board, los_table) -> None:

@@ -187,9 +187,11 @@ class TestAgainstJava:
         into a building ends inside it in Java and in the hex before it in the
         sim, with Java's damage on Java's dice while the building carries the
         unit (a building too weak for it collapses on it in Java: not in the
-        sim); a unit whose rear centre torso
-        armor the fall took and which then skids into water is gone in Java
-        (a hull breach: the sim has no breach rule)."""
+        sim). A unit whose rear centre torso armor the fall took and which
+        then skids into water is gone in Java: a hull breach by exposure when
+        its move is over (MovePathHandler.java:1076), which the sim has too
+        since 2026-11-29 (until then this case was pinned as a difference:
+        the sim kept the unit)."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
@@ -214,8 +216,10 @@ class TestAgainstJava:
                 assert dice_left == 0, (r["id"], dice_left)
                 if stop == "water":
                     # Java: gone after sliding into the water with no rear
-                    # centre torso armor left (breach); the sim keeps it
-                    assert not me.destroyed and me.armor[Location.CT][1] == 0, r["id"]
+                    # centre torso armor left (breach); so is the sim's unit
+                    assert me.destroyed and not me.pushed_off_board, r["id"]
+                    assert me.armor[Location.CT][1] == 0, r["id"]
+                    assert {"kind": "breach", "loc": "CT", "cause": "exposure"} in me.breach_log, r["id"]
                     assert reconstruct_unit(r["before"], r["unit"]).armor[Location.CT][1] > 0
                     n["java breach in water"] += 1
                     continue

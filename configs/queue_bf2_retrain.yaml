@@ -1,0 +1,53 @@
+# BattleForce 2 scoreboard retrain (docs/experiments/2026-11-30-bf2-retrain.md).
+# The six BattleForce 2 mirror cells under the current default recipe, on the sim of branch
+# bf2-release (hull breach + Princess's water hazard + her prone-start water roll on top of the
+# open-board retrain's sim). Held from the open-board retrain (2026-11-29) for those three water rules.
+# Runs on the commit named in the entry's "retrain commit" field (TODO at dispatch).
+#
+# 12 training entries + 24 chained evals = 36 commands: six units x seeds 9401 and 9402 (the open-board
+# cells' two seeds: retrain + seed-2 / filler files). Configs: configs/bf2_retrain/<unit>_bf2.yaml =
+# configs/scoreboard_retrain/<unit>_bf2.yaml with exp_name *-sb1130 (was *-sb1125), nothing else;
+# *_s9402.yaml = the same with seed 9402. Evals: 2 x 1000 deterministic greedy episodes per run
+# (eval seeds 1, 2), own config.
+#
+# Order: longest first by estimated sb1130 duration (sb1125 BattleForce 2 durations x the sb1129 /
+# sb1125 ratio of the same unit on the 16x17 open boards: Locust 7.9 h, Jenner 5.4, Trebuchet 3.7,
+# Preta 3.6, Hunchback 2.9, UrbanMech 2.5). Estimate (box, 8 lanes): ~52 training lane-h + ~2.4 eval
+# lane-h, ~8 h wall (the two Locust runs set it).
+runs:
+- name: bf2-locust
+  config: configs/bf2_retrain/locust_bf2.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | locust bf2 | seed 9401'}
+- name: bf2-locust-9402
+  config: configs/bf2_retrain/locust_bf2_s9402.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | locust bf2 | seed 9402'}
+- name: bf2-jenner
+  config: configs/bf2_retrain/jenner_bf2.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | jenner bf2 | seed 9401'}
+- name: bf2-jenner-9402
+  config: configs/bf2_retrain/jenner_bf2_s9402.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | jenner bf2 | seed 9402'}
+- name: bf2-treb
+  config: configs/bf2_retrain/treb_bf2.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | treb bf2 | seed 9401'}
+- name: bf2-treb-9402
+  config: configs/bf2_retrain/treb_bf2_s9402.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | treb bf2 | seed 9402'}
+- name: bf2-preta
+  config: configs/bf2_retrain/preta_bf2.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | preta bf2 | seed 9401'}
+- name: bf2-preta-9402
+  config: configs/bf2_retrain/preta_bf2_s9402.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | preta bf2 | seed 9402'}
+- name: bf2-hbk
+  config: configs/bf2_retrain/hbk_bf2.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | hbk bf2 | seed 9401'}
+- name: bf2-hbk-9402
+  config: configs/bf2_retrain/hbk_bf2_s9402.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | hbk bf2 | seed 9402'}
+- name: bf2-urbie
+  config: configs/bf2_retrain/urbie_bf2.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | urbie bf2 | seed 9401'}
+- name: bf2-urbie-9402
+  config: configs/bf2_retrain/urbie_bf2_s9402.yaml
+  evals: {seeds: [1, 2], label: 'bf2 retrain 2026-11 | urbie bf2 | seed 9402'}
