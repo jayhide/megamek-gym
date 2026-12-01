@@ -143,6 +143,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # (_open_round); step() then only moves the RL unit.
         self._opp_moved: bool = False
         self._pending_opp_move_infos: list[dict | None] = []
+        # Units (entity ids) that stepped aside from a skid this movement
+        # phase and move next (game_movement._skid_into_unit)
+        self._skid_avoiders: list[int] = []
 
         # Deployment hexes and facings of the current game, RL unit first.
         # After reset() an opponent that moves first in round 1 is no longer
@@ -304,6 +307,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c.prev_round_enemy_facing = list(self.prev_round_enemy_facing)
         c._last_initiative = dict(self._last_initiative)
         c._pending_opp_move_infos = list(self._pending_opp_move_infos)
+        c._skid_avoiders = list(self._skid_avoiders)
         c._fire_target = None
         c.princess_heatmap = self.princess_heatmap.copy()
         # the decision record of the pick under way is not state: Princess's
@@ -479,6 +483,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         self._opp_moved = False
         self._pending_opp_move_infos = []
+        # units that stepped aside from a skid this phase and move next
+        # (game_movement._skid_into_unit / _move_all_opponents)
+        self._skid_avoiders = []
         # Java's movement phase begins: Princess's morale check (initMovement);
         # a scripted opponent (opponent_move_source "legal": Java's dual-bot
         # games) has no Princess and rolls no morale dice

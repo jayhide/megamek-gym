@@ -110,7 +110,7 @@ def cell_stats(recs: list[dict], merge_crew: bool) -> dict:
         m, sd, k = op._mean_sd([fn(r) for r in recs])
         scal[name] = [k, m, sd]
     skid_stops = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
-                     if k.startswith("skid_") and k.rsplit("_", 1)[-1] in ("unit", "building"))
+                     if k.startswith("skid_") and k.rsplit("_", 1)[-1] in ("building", "unported"))
     return {"n": n, "outcome": {o: out.get(o, 0) for o in ("WIN", "LOSS", "DRAW")},
             "cap": sum(1 for r in recs if r["truncated"]),
             "endings": dict(sorted(ends.items())), "scalars": scal, "skid_stops": skid_stops}
@@ -522,7 +522,8 @@ def format_gate(res: dict, verd: dict, accepted: dict | None, verbose: bool = Fa
     info = [(g, r) for g, r in res.items() if r["skid_stops_per_1000"]]
     if info:
         lines.append("")
-        lines.append("skid stops where the port stops short of Java (a unit or building in the way), per 1000 sim games: "
+        lines.append("skids where the port stops short of Java (a building in the way; a part of a "
+                     "skid into a unit not ported), per 1000 sim games: "
                      + ", ".join(f"{g} {r['skid_stops_per_1000']:g}" for g, r in info))
     return "\n".join(lines)
 

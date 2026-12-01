@@ -9,7 +9,8 @@ from megamek_gym.sim.board import Terrain
 
 from megamek_gym.sim.breach import set_all_normal, set_locations_exposure
 from megamek_gym.sim.crew import fall_avoid_target
-from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
+from megamek_gym.sim.firing import apply_damage, d6, determine_hit_side, roll_hit_location
+from megamek_gym.sim.melee import _At
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
@@ -355,20 +356,21 @@ class MovementPhaseMixin:
           10) / 2)`` damage, 5-point groups on the front table
           (:4855-4877).
 
+        - A unit in the way (``_skid_into_unit``, :4459-4654): an accidental
+          charge, or an avoid by a unit that has not moved; on a hit against a
+          unit that survives it the skid ends there (``skid_stop`` "charge"),
+          otherwise it goes on through the hex. After the last hex a unit
+          sharing the skidder's hex is displaced (``_skid_displacement``,
+          :4857-4862 → ``processSkidDisplacement`` :4100-4139).
+
         **Not ported (the skid stops in the hex before; ``skid_stop`` in the
         move info names the case)**: a building in the way at the unit's level
         (Java drives the unit *into* the building: charge damage to it and to
         the unit, a basement roll, a unit inside a building, :4350-4356,
-        :4557-4626 — the sim has units on roofs only; here the unit takes
+        :4657-4731 — the sim has units on roofs only; here the unit takes
         Java's collision damage, ``ceil(tons / 10)`` on one location of the
         side facing the building, and the building Java's charge damage, and
-        the unit stays outside), and a unit in the way (Java, :4459-4654: a
-        unit that has not moved yet rolls piloting to avoid it and, on a
-        success, moves later in the phase; otherwise the skidding unit makes
-        an accidental charge, to-hit rolled; on a hit charge damage and
-        displacement and the skid ends, on an avoid or a miss **the skid goes
-        on through the hex** — the sim has no charge and stops the skid before
-        the hex in every case). A bridge hex entered across its exits (Java:
+        the unit stays outside). A bridge hex entered across its exits (Java:
         the unit goes under the bridge) is entered on the deck, the only place
         the sim has.
 
@@ -398,18 +400,8 @@ class MovementPhaseMixin:
         tons = unit.template.tonnage
         nb_table = board.neighbor_table
 
-        def surface(hx: int, hy: int) -> int:
-            """Elevation of a unit standing in the hex, above the hex level."""
-            if board.on_bridge_deck(hx, hy):
-                return board.bridge_elev(hx, hy)
-            if board._bldg_cf[hx][hy] > 0:
-                return board._bldg_roof[hx][hy]
-            return -board._depth[hx][hy]
-
-        others = {(u.x, u.y): u for u in [self.rl_unit, *self.opp_units]
-                  if u is not unit and not u.destroyed and u.deployed}
         cx, cy = x, y
-        elevation = surface(cx, cy)
+        elevation = self._standing_elevation(cx, cy)
         skidded = 0
         stop = None
         while not unit.destroyed and distance > 0:
@@ -460,15 +452,15 @@ class MovementPhaseMixin:
                 info["skid_fall"] = drop
                 stop = "drop"
                 break
-            other = others.get((nx, ny))
-            if other is not None:
-                # in the way unless above or below the skidding (prone, height
-                # 0) unit (:4368-4372)
-                o_elev = surface(nx, ny)
-                o_top = o_elev + (0 if other.prone else 1)
-                if not (o_elev > next_elev or o_top < next_elev):
-                    stop = "unit"
-                    break
+            stop_here = False
+            for other in self._units_in_the_way(unit, nx, ny, next_elev):
+                enc = self._skid_into_unit(unit, other, (cx, cy), (nx, ny), elevation,
+                                           direction, before)
+                info.setdefault("skid_units", []).append(enc)
+                stop_here = stop_here or enc["stops_skid"]
+            if stop_here:
+                stop = "charge"
+                break
             if bldg_elev and next_elev < bldg_elev:
                 # Java's damage of the collision (ChargeAttackAction
                 # .getDamageFor / getDamageTakenBy, not TacOps): to the
@@ -493,6 +485,9 @@ class MovementPhaseMixin:
                 # bridge over it or not
                 stop = "water"
                 break
+        if not unit.pushed_off_board:
+            # a unit left in the skidder's hex is pushed out (:4857-4862)
+            self._skid_displacement(unit, direction, info)
         info["skid_hexes"] = skidded
         info["skid_stop"] = stop or "distance"
         info["recovery_dest"] = (unit.x, unit.y)
@@ -502,6 +497,256 @@ class MovementPhaseMixin:
             if damage > 0:
                 self._apply_fall_damage(unit, damage, "front")
         return info
+
+    # ------------------------------------------------------------------
+    # A skid into a unit: the accidental charge and displacement
+    # (TWGameManager.processSkid :4459-4654, resolveChargeDamage
+    # :15290-15594, doEntityDisplacement :9174-9465, processSkidDisplacement
+    # :4100-4139; Compute.isValidDisplacement / getValidDisplacement,
+    # Compute.java:944-1047)
+    # ------------------------------------------------------------------
+
+    def _standing_elevation(self, hx: int, hy: int) -> int:
+        """Elevation above the hex level of a unit standing in the hex (Java
+        ``getElevation``): the bridge deck, the roof, the bottom in water."""
+        board = self.board
+        if board.on_bridge_deck(hx, hy):
+            return board.bridge_elev(hx, hy)
+        if board._bldg_cf[hx][hy] > 0:
+            return board._bldg_roof[hx][hy]
+        return -board._depth[hx][hy]
+
+    def _units_in_the_way(self, unit: Unit, nx: int, ny: int, next_elev: int) -> list:
+        """The units in hex (nx, ny) a skid into it at elevation *next_elev*
+        meets (``game.getEntities(nextPos)``, :4461-4472): every other unit
+        there but one whose base is above the skidder's top (a prone mek's
+        height 0) or whose top is below the skidder's base. Read when the skid
+        reaches the hex: a unit the skid displaced or destroyed earlier is
+        where it is now."""
+        out = []
+        for other in (self.rl_unit, *self.opp_units):
+            if other is unit or other.destroyed or not other.deployed:
+                continue
+            if (other.x, other.y) != (nx, ny):
+                continue
+            o_elev = self._standing_elevation(nx, ny)
+            if o_elev > next_elev + (0 if unit.prone else 1):
+                continue
+            if o_elev + (0 if other.prone else 1) < next_elev:
+                continue
+            out.append(other)
+        return out
+
+    def _skid_into_unit(self, unit: Unit, other: Unit, cur: tuple[int, int],
+                        nxt: tuple[int, int], elevation: int, direction: int,
+                        before: int) -> dict:
+        """One unit in a skid's way (TWGameManager.java:4466-4639), in Java's
+        dice order:
+
+        1. A unit that has not moved this phase (``isDone``, :4475) tries to
+           avoid it: its base piloting roll + 0 "avoiding collision"
+           (:4492-4493), 2d6; at or above, it steps aside: the skid goes on
+           through its hex and its turn comes next (``removeTurnFor`` +
+           ``insertNextTurn``, :4512-4513, :4648-4654; ``_skid_avoiders``).
+           An automatic base (unconscious, shut down, ...) rolls no dice and
+           cannot avoid (:4494-4500).
+        2. Otherwise the accidental charge (:4523-4596): to-hit
+           (``melee.skid_charge_to_hit``), 2d6 rolled whatever the target
+           number (an impossible charge misses, :4531, 4542-4543). On a hit
+           (``resolveChargeDamage``, :15290-15594): the attacker's damage
+           first, 5-point clusters on the charge's hit table and the side of
+           the attacker facing the target (:15371-15419), then the target's
+           (:15470-15542); then, when the target can be displaced one hex on
+           in the skid's direction (``Compute.isValidDisplacement``), the
+           target is displaced there with a +2 "was charged" piloting roll and
+           the attacker into the target's hex with none (a prone attacker has
+           no "charging" roll, :15298-15302; :15576-15584). The attacker ends
+           in the target's hex in any case (:4642-4647).
+        3. A target that has not moved resolves its piloting rolls at once
+           (:4589-4594); one that has keeps them for the end of the phase.
+        4. The skid ends here on a hit on a target still in the game
+           (:4580-4584); after an avoid, a miss, or a target destroyed or
+           pushed off the board it goes on through the hex.
+        """
+        from megamek_gym.sim.game_psr import psr_base_target
+        from megamek_gym.sim.melee import charge_damage, roll_charge_location, skid_charge_to_hit
+        from megamek_gym.sim.unit import AUTOMATIC_FAIL
+        board = self.board
+        enc = {"target": other.entity_id, "hex": nxt, "target_moved": other.moved_this_phase,
+               "stops_skid": False}
+        if not other.moved_this_phase:
+            base = psr_base_target(other)
+            if base >= AUTOMATIC_FAIL:
+                enc["avoid"] = {"target": base, "roll": None, "passed": False}
+            else:
+                roll = d6(2, self.rng)
+                enc["avoid"] = {"target": base, "roll": roll, "passed": roll >= base}
+                if roll >= base:
+                    self._skid_avoiders.append(other.entity_id)
+                    return enc
+        tn, table, side = skid_charge_to_hit(unit, other, board, cur, elevation,
+                                             self._standing_elevation(*nxt))
+        roll = d6(2, self.rng)
+        hit = tn is not None and roll >= tn
+        charge = {"tn": tn, "roll": roll, "hit": hit, "table": table, "side": side}
+        enc["charge"] = charge
+        if hit:
+            to_target, to_attacker = charge_damage(unit, other, before)
+            charge["damage"] = to_target
+            charge["damage_taken"] = to_attacker
+            a_side = determine_hit_side(_At(*nxt), unit, board)
+            dmg = to_attacker
+            while dmg > 0:
+                cluster = min(5, dmg)
+                dmg -= cluster
+                loc, tac = roll_charge_location(table, a_side, self.rng)
+                apply_damage(unit, loc, cluster, rear=(a_side == "rear"), rng=self.rng,
+                             is_tac=tac, eject_board=board)
+            dmg = to_target
+            while dmg > 0:
+                cluster = min(5, dmg)
+                dmg -= cluster
+                loc, tac = roll_charge_location(table, side, self.rng)
+                apply_damage(other, loc, cluster, rear=(side == "rear"), rng=self.rng,
+                             is_tac=tac, eject_board=board)
+            tgt_dest = board.neighbor_table[nxt[0]][nxt[1]][direction]
+            if self._valid_displacement(other, nxt, tgt_dest):
+                enc["target_displaced"] = self._displace(other, nxt, tgt_dest, ("was charged", 2))
+                enc["attacker_displaced"] = self._displace(unit, cur, nxt, None)
+            unit.x, unit.y = nxt
+        if not other.moved_this_phase:
+            falls = self._resolve_pending_psrs(other)
+            other.apply_damage_marks()
+            if falls:
+                enc["target_falls"] = falls
+        enc["stops_skid"] = hit and not other.destroyed
+        return enc
+
+    def _stacked_with(self, unit: Unit) -> Unit | None:
+        """Java ``Compute.stackingViolation`` for a mek in the sim: another
+        unit in its hex (the sim has no unit inside a building or under a
+        bridge, where two meks of one hex would be on different levels)."""
+        for other in (self.rl_unit, *self.opp_units):
+            if (other is not unit and not other.destroyed and other.deployed
+                    and (other.x, other.y) == (unit.x, unit.y)):
+                return other
+        return None
+
+    def _valid_displacement(self, unit: Unit, src: tuple[int, int],
+                            dest: tuple[int, int]) -> bool:
+        """Java ``Compute.isValidDisplacement`` (Compute.java:953-1014) for a
+        mek: off the board is valid (option ``push_off_board``, on); not into
+        prohibited terrain (no supported terrain is: ``Mek.isLocationProhibited``
+        refuses impassable terrain and woods / jungle above level 2); not up
+        more than 2 levels from floor to floor (``elevationOccupied`` = the
+        hex's floor, buildings left out; the intervening hexes of two adjacent
+        hexes are the two); a unit in the destination only if it can be
+        displaced on in the same direction."""
+        board = self.board
+        if dest[0] < 0:
+            return True
+
+        def floor(x: int, y: int) -> int:
+            return board._elev[x][y] - board._depth[x][y]
+
+        if floor(*dest) - floor(*src) > 2:
+            return False
+        for other in (self.rl_unit, *self.opp_units):
+            if (other is not unit and not other.destroyed and other.deployed
+                    and (other.x, other.y) == dest):
+                direction = board.neighbor_table[src[0]][src[1]].index(dest)
+                return self._valid_displacement(
+                    other, dest, board.neighbor_table[dest[0]][dest[1]][direction])
+        return True
+
+    def _get_valid_displacement(self, unit: Unit, src: tuple[int, int],
+                                direction: int) -> tuple[int, int] | None:
+        """Java ``Compute.getValidDisplacement`` (Compute.java:1021-1047): the
+        first valid displacement of the hexes around *src*, the direction
+        first, then +1, -1, +2, -2, back; None if there is none."""
+        nb = self.board.neighbor_table[src[0]][src[1]]
+        for offset in (0, 1, 5, 2, 4, 3):
+            dest = nb[(direction + offset) % 6]
+            if self._valid_displacement(unit, src, dest):
+                return dest
+        return None
+
+    def _displace(self, unit: Unit, src: tuple[int, int], dest: tuple[int, int],
+                  psr: tuple[str, int] | None) -> dict:
+        """Java ``doEntityDisplacement`` (TWGameManager.java:9174-9465) for a
+        mek of the sim:
+
+        - off the board: removed from play (``REMOVE_PUSHED``, :9178-9206);
+        - moved into the hex (:9234-9235), its locations' exposure set
+          (``doSetLocationsExposure``, :9285), *psr* queued when it stands
+          (``game.addPSR``, :9306-9312), and in water (:9341-9346; a bridge
+          deck too: Java reads the hex's water level) an immediate piloting
+          roll, base + the depth's modifier (``checkWaterMove`` →
+          ``doSkillCheckInPlace``, which a prone mek skips, :8697-8699),
+          failed: a fall in place.
+
+        **Not Java's, flagged in the record**: a drop of more than one level
+        (``fallElevation > 1``, :9216-9228: Java's ``doEntityFallsInto``) is
+        the sim's fall from the source's height to the hex's level, as the
+        skid's own drop (``_skid``), with no check for a unit below; a
+        displacement into a building hex (Java: through the wall, a wall roll,
+        a collapse check, :9236-9252) puts the unit on the roof as every
+        sim unit in a building hex; a unit in the destination (the domino
+        effect, :9265-9282, :9351-9462) is not moved on.
+        """
+        board = self.board
+        rec = {"from": src, "to": dest}
+        if dest[0] < 0:
+            unit.destroyed = True
+            unit.pushed_off_board = True
+            rec["pushed_off_board"] = True
+            return rec
+        sx, sy = src
+        dx, dy = dest
+        bldg = board._bldg_roof[dx][dy] if board._bldg_cf[dx][dy] > 0 else 0
+        src_alt = board._elev[sx][sy] + self._standing_elevation(sx, sy)
+        fall = src_alt - (board._elev[dx][dy] + bldg)
+        if fall > 1:
+            rec["unported"] = "displacement fall"
+            rec["fall"] = self._apply_fall(unit, dx, dy, src_alt, board._elev[dx][dy])
+            return rec
+        unit.x, unit.y = dx, dy
+        if bldg:
+            rec["unported"] = "displaced into a building"
+        if self._stacked_with(unit) is not None:
+            rec["unported"] = "domino"
+        set_locations_exposure(unit, self._fall_water_depth(dx, dy))
+        if psr is not None and not unit.prone:
+            unit.pending_psrs.append(psr)
+        depth = board._depth[dx][dy]
+        if depth > 0 and not unit.prone:
+            target = self.piloting_target(unit, water_psr_modifier(depth))
+            roll = d6(2, self.rng)
+            rec["water_psr"] = {"target": target, "roll": roll}
+            if roll < target:
+                elev = board.elevation(dx, dy)
+                rec["fall"] = self._apply_fall(unit, dx, dy, elev, elev, psr_target=target)
+        return rec
+
+    def _skid_displacement(self, unit: Unit, direction: int, info: dict) -> None:
+        """Java ``processSkidDisplacement`` (TWGameManager.java:4100-4139):
+        while another unit shares the skidder's hex, displace it to
+        ``getValidDisplacement`` (its hex, the skid's direction) with no
+        piloting roll; with nowhere to go Java logs an error and leaves both
+        units in the hex (:4116-4124)."""
+        here = (unit.x, unit.y)
+        for _ in range(len(self.opp_units) + 1):
+            other = self._stacked_with(unit)
+            if other is None:
+                return
+            dest = self._get_valid_displacement(other, here, direction)
+            if dest is None:
+                info.setdefault("skid_displaced", []).append(
+                    {"target": other.entity_id, "from": here, "to": None})
+                return
+            rec = self._displace(other, here, dest, None)
+            rec["target"] = other.entity_id
+            info.setdefault("skid_displaced", []).append(rec)
 
     def _resolve_jump_landing_psr(self, unit: Unit) -> dict | None:
         """Check landing PSR after a jump (Java's checkLandingWithDamage).
@@ -687,6 +932,7 @@ class MovementPhaseMixin:
         megamek_gym.sim.breach). A unit pushed off the board is gone
         (``processSkid`` returns true, :2589-2593)."""
         info = self._execute_move_steps(unit, moves, action, enemy_xy)
+        unit.moved_this_phase = True
         if unit.deployed and not unit.pushed_off_board:
             set_locations_exposure(unit, self._fall_water_depth(unit.x, unit.y))
         return info
@@ -921,8 +1167,25 @@ class MovementPhaseMixin:
             (o.x, o.y) for _, _, o in alive_opps
         }
 
+        # Java gives an immobile unit its turn all the same; the sim moves it
+        # not at all and counts it as moved from the start of its side's
+        # turns (whether a skid into it rolls to avoid, when its piloting
+        # rolls resolve: ``_skid_into_unit``)
+        for opp in self.opp_units:
+            if not opp.destroyed and opp.immobile:
+                opp.moved_this_phase = True
         opp_move_infos: list[dict | None] = [None] * len(self.opp_units)
-        for _move_idx, orig_idx, opp in alive_opps:
+        queue = list(alive_opps)
+        while queue:
+            # a unit that stepped aside from a skid moves next (Java
+            # removeTurnFor + insertNextTurn, TWGameManager.java:4512,
+            # 4648-4654; the last one inserted first)
+            for eid in self._skid_avoiders:
+                k = next((j for j, t in enumerate(queue) if t[2].entity_id == eid), None)
+                if k is not None:
+                    queue.insert(0, queue.pop(k))
+            self._skid_avoiders = []
+            _move_idx, orig_idx, opp = queue.pop(0)
             # Filter out destinations occupied by other opponents (moved or not).
             # The current unit's own hex is excluded from the block set since
             # standing still is always valid.
@@ -951,10 +1214,19 @@ class MovementPhaseMixin:
                 # her behaviour when she picked (UnitBehavior.BehaviorType; the
                 # round log's record of the MoveToContact switch)
                 opp_move_info["princess_behavior"] = rec[0].behavior
+            if (opp_move_info is not None and queue and not self.rl_unit.moved_this_phase
+                    and self.rl_unit.entity_id in self._skid_avoiders):
+                # the RL unit stepped aside from this skid and Java moves it
+                # next, before the opponents still to move: the sim's round
+                # asks the RL side after all of them (not ported)
+                opp_move_info["skid_unported"] = "turn order"
             opp_move_infos[orig_idx] = opp_move_info
-            # Update the hex set: remove pre-move position, add post-move
+            # Update the hex set: remove pre-move position, add post-move (a
+            # skid may have pushed another opponent out of its hex)
             all_opp_hexes.discard(pre_move_pos)
             all_opp_hexes.add((opp.x, opp.y))
+            if opp_move_info is not None and opp_move_info.get("skid_units"):
+                all_opp_hexes = {(o.x, o.y) for _, _, o in alive_opps if not o.destroyed}
             if self._check_game_end():
                 return opp_move_infos
         return opp_move_infos
