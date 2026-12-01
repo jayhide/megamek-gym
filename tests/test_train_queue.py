@@ -1041,7 +1041,7 @@ class TestDependentEntries:
         ([{"kind": "eval", "after": "nope"}], "must name exactly one training entry"),
         ([{"config": "configs/a.yaml"},
           {"kind": "eval", "after": "a", "checkpoint": "CKPT"}], "both 'checkpoint' and 'after'"),
-        ([{"config": "configs/a.yaml", "after": "a"}], "'after' is only for eval/oracle"),
+        ([{"config": "configs/a.yaml", "after": "a"}], "takes 'after' and 'checkpoint_field' together"),
         ([{"kind": "eval", "checkpoint": "CKPT", "evals": {"seeds": [1]}}],
          "'evals' belongs on a training entry"),
         ([{"config": "configs/a.yaml", "evals": "s1"}], "'evals' must be a mapping"),
@@ -1168,3 +1168,279 @@ class TestDependencyHardening:
             {"kind": "train", "run_dir": str(tmp_path / "elsewhere")}) is None
         assert train_queue.resume_checkpoint(
             {"kind": "train", "run_dir": "runs/ok__1__x"}) == "runs/ok__1__x/checkpoints/latest.pt"
+
+
+# ---------------------------------------------------------------------------
+# chained training entries: `after` + `checkpoint_field` on a training entry
+# ---------------------------------------------------------------------------
+
+CHAIN_STUB = """\
+import json, os, sys, time, yaml
+from pathlib import Path
+
+cfg = yaml.safe_load(open(sys.argv[1]))
+Path("markers").mkdir(exist_ok=True)
+(Path("markers") / cfg["marker"]).write_text(repr(time.monotonic()))
+(Path("markers") / (cfg["marker"] + ".argv")).write_text(repr(sys.argv[1:]))
+(Path("markers") / (cfg["marker"] + ".env")).write_text(json.dumps(
+    {k: v for k, v in os.environ.items() if k.startswith("MEGAMEK_QUEUE_")}))
+time.sleep(cfg.get("sleep", 0))
+sys.exit(cfg.get("exit_code", 0))
+"""
+
+
+def _chain_build_cmd(stub):
+    """build_cmd stand-in: the stub gets the config the real command would
+    train from (a chained entry's launch copy) or an eval's checkpoint."""
+    def build(run, resume_from=None):
+        if run.get("kind", "train") == "train":
+            config = (run.get("chain") or {}).get("launch_config") or run["config"]
+            return ([sys.executable, str(stub), config]
+                    + (["--resume", str(resume_from)] if resume_from else []))
+        return [sys.executable, str(stub), "configs/ev.yaml", "--checkpoint", str(run["checkpoint"])]
+    return build
+
+
+@pytest.fixture
+def chain_queue(queue_env, monkeypatch):
+    tmp = queue_env
+    (tmp / "chain_stub.py").write_text(CHAIN_STUB)
+    monkeypatch.setattr(train_queue, "build_cmd", _chain_build_cmd(tmp / "chain_stub.py"))
+    return tmp
+
+
+def _pred_entry(name="pred", after="aux", **extra):
+    return {"name": name, "config": f"configs/{name}.yaml", "after": after,
+            "checkpoint_field": "predicted_reply_channels", **extra}
+
+
+def _sha(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class TestChainedTraining:
+    def test_normalize_accepts_and_roundtrips(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        for n in ("aux", "pred"):
+            (tmp_path / "configs" / f"{n}.yaml").write_text(f"exp_name: {n}")
+        runs = train_queue._normalize_runs(
+            [{"name": "aux", "config": "configs/aux.yaml"},
+             _pred_entry(evals={"seeds": [1]})], "q")
+        assert [r["name"] for r in runs] == ["aux", "pred", "eval-pred-s1"]
+        assert runs[1]["kind"] == "train" and runs[1]["after"] == "aux"
+        assert runs[1]["checkpoint_field"] == "predicted_reply_channels"
+        assert runs[2]["after"] == "pred"
+        qdir = tmp_path / "queue"; qdir.mkdir()
+        reloaded = train_queue.load_queue(str(train_queue.write_queue_file(qdir, runs)))
+        assert reloaded[1]["after"] == "aux"
+        assert reloaded[1]["checkpoint_field"] == "predicted_reply_channels"
+        assert "checkpoint" not in reloaded[1] and "chain" not in reloaded[1]
+
+    @pytest.mark.parametrize("entries,msg", [
+        ([{"name": "aux", "config": "configs/aux.yaml"},
+          {"name": "pred", "config": "configs/pred.yaml", "checkpoint_field": "seed"}],
+         "takes 'after' and 'checkpoint_field' together"),
+        ([{"name": "aux", "config": "configs/aux.yaml"},
+          _pred_entry(checkpoint_field="no_such_field")], "is not a MegaMekConfig field"),
+        ([{"name": "aux", "config": "configs/aux.yaml"},
+          {"kind": "eval", "after": "aux", "checkpoint_field": "seed"}],
+         "'checkpoint_field' is for training entries"),
+        ([_pred_entry("aux", after="pred"), _pred_entry("pred", after="aux")], "form a cycle"),
+        ([_pred_entry("pred", after="pred")], "form a cycle"),
+        ([_pred_entry("pred", after="nope")], "must name exactly one training entry"),
+    ])
+    def test_rejects_bad_chains(self, tmp_path, monkeypatch, capsys, entries, msg):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        for n in ("aux", "pred"):
+            (tmp_path / "configs" / f"{n}.yaml").write_text(f"exp_name: {n}")
+        with pytest.raises(SystemExit):
+            train_queue._normalize_runs(entries, "q.yaml")
+        assert msg in capsys.readouterr().out
+
+    def test_blocked_until_parent_succeeds(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        _ckpt(tmp_path, "aux__1__x")
+        runs = [{"name": "aux", "kind": "train", "config": "c.yaml"},
+                {"name": "pred", "kind": "train", "config": "p.yaml", "after": "aux",
+                 "checkpoint_field": "predicted_reply_channels"}]
+        assert train_queue.dependency_status(runs[1], runs, [], [], [0, 1]) == ("wait", None)
+        assert train_queue.dependency_status(
+            runs[1], runs, [], [{"index": 0}], [1]) == ("wait", None)
+        failed = [{"index": 0, "status": "failed", "run_dir": "runs/aux__1__x"}]
+        assert train_queue.dependency_status(runs[1], runs, failed, [], [1]) == (
+            "fail", "parent aux failed")
+        ok = [{"index": 0, "status": "success", "run_dir": "runs/aux__1__x"}]
+        assert train_queue.dependency_status(runs[1], runs, ok, [], [1]) == (
+            "ready", "runs/aux__1__x/checkpoints/latest.pt")
+
+    def test_chain_runs_with_config_copy_and_provenance(self, chain_queue):
+        """[aux (slow), pred after aux + eval, free] at two lanes: free starts
+        while pred waits; pred starts after aux, trains from a copy of its
+        config with the field set to aux's latest.pt; the provenance lands in
+        queue_state.yaml and the child's MEGAMEK_QUEUE_* environment."""
+        tmp = chain_queue
+        make_run(tmp, "aux", sleep=0.5); make_run(tmp, "free"); make_run(tmp, "ev")
+        (tmp / "configs" / "pred.yaml").write_text(yaml.safe_dump(
+            {"marker": "pred", "exp_name": "pred", "seed": 7,
+             "predicted_reply_channels": "placeholder.pt"}, sort_keys=False))
+        queue_dir = Path("runs/queue__chain")
+        _write_run_record(tmp, "runs/aux__1__20261130_000000", queue_dir, 0)
+        aux_ckpt = _ckpt(tmp, "aux__1__20261130_000000")
+        (tmp / aux_ckpt).write_bytes(b"predictor weights")
+        _write_run_record(tmp, "runs/pred__7__20261130_000100", queue_dir, 1)
+        _ckpt(tmp, "pred__7__20261130_000100")
+        qfile = make_queue_yaml(tmp, [
+            {"name": "aux", "config": "configs/aux.yaml"},
+            _pred_entry(evals={"seeds": [1]}),
+            {"name": "free", "config": "configs/free.yaml"}])
+        assert train_queue.main([qfile, "--parallel", "2", "--queue-dir", str(queue_dir)]) == 0
+
+        assert marker_time(tmp, "free") < marker_time(tmp, "pred")
+        assert marker_time(tmp, "aux") < marker_time(tmp, "pred") < marker_time(tmp, "ev")
+        copy = tmp / queue_dir / "configs" / "01_pred.yaml"
+        assert stub_argv(tmp, "pred") == [str(queue_dir / "configs" / "01_pred.yaml")]
+        text = copy.read_text()
+        assert text.startswith("# Written by train_queue.py at launch: configs/pred.yaml")
+        assert _sha(tmp / aux_ckpt) in text
+        cfg = yaml.safe_load(text)
+        assert cfg == {"marker": "pred", "exp_name": "pred", "seed": 7,
+                       "predicted_reply_channels": aux_ckpt}
+        # the source config is untouched
+        assert yaml.safe_load((tmp / "configs" / "pred.yaml").read_text())[
+            "predicted_reply_channels"] == "placeholder.pt"
+
+        state = yaml.safe_load((tmp / queue_dir / "queue_state.yaml").read_text())
+        by_name = {e["name"]: e for e in state["completed"]}
+        pred = by_name["pred"]
+        assert pred["status"] == "success" and "kind" not in pred
+        assert pred["config"] == "configs/pred.yaml"
+        assert {k: pred[k] for k in train_queue.CHAIN_KEYS} == {
+            "after": "aux", "checkpoint_field": "predicted_reply_channels",
+            "launch_config": str(queue_dir / "configs" / "01_pred.yaml"),
+            "parent_run_dir": "runs/aux__1__20261130_000000",
+            "parent_checkpoint": aux_ckpt,
+            "parent_checkpoint_sha256": _sha(tmp / aux_ckpt)}
+        assert pred["run_dir"] == "runs/pred__7__20261130_000100"
+        # the pred run's eval takes the pred run's checkpoint
+        assert by_name["eval-pred-s1"]["checkpoint"] == "runs/pred__7__20261130_000100/checkpoints/latest.pt"
+        # plain entries keep their old state shape
+        assert not set(train_queue.CHAIN_KEYS) & set(by_name["aux"])
+        env = __import__("json").loads((tmp / "markers" / "pred.env").read_text())
+        assert env["MEGAMEK_QUEUE_AFTER"] == "aux"
+        assert env["MEGAMEK_QUEUE_PARENT_SHA256"] == _sha(tmp / aux_ckpt)
+        assert env["MEGAMEK_QUEUE_PARENT_RUN"] == "runs/aux__1__20261130_000000"
+        free_env = __import__("json").loads((tmp / "markers" / "free.env").read_text())
+        assert not set(train_queue.CHAIN_ENV_VARS) & set(free_env)
+
+    def test_queue_info_carries_the_chain(self, monkeypatch):
+        from megamek_gym import run_records
+        for k in train_queue.CHAIN_ENV_VARS:
+            monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv("MEGAMEK_QUEUE_DIR", "runs/queue__x")
+        assert "after" not in run_records.queue_info_from_env()
+        chain = {"after": "aux", "checkpoint_field": "predicted_reply_channels",
+                 "launch_config": "runs/queue__x/configs/01_pred.yaml",
+                 "parent_run_dir": "runs/aux__1__x",
+                 "parent_checkpoint": "runs/aux__1__x/checkpoints/latest.pt",
+                 "parent_checkpoint_sha256": "ab" * 32}
+        for k, v in train_queue.chain_env(chain).items():
+            monkeypatch.setenv(k, v)
+        after = run_records.queue_info_from_env()["after"]
+        assert after == {"name": "aux", **{k: v for k, v in chain.items() if k != "after"}}
+
+    def test_parent_failure_skips_the_chain(self, chain_queue, capsys):
+        tmp = chain_queue
+        make_run(tmp, "aux", exit_code=1); make_run(tmp, "pred"); make_run(tmp, "ev")
+        qfile = make_queue_yaml(tmp, [
+            {"name": "aux", "config": "configs/aux.yaml"},
+            _pred_entry(evals={"seeds": [1]})])
+        assert train_queue.main([qfile]) == 0
+        assert not (tmp / "markers" / "pred").exists()
+        state, state_path = read_state(tmp)
+        by_name = {e["name"]: e for e in state["completed"]}
+        assert by_name["pred"]["status"] == "failed"
+        assert by_name["pred"]["skipped"] == "parent aux failed"
+        assert by_name["pred"]["after"] == "aux"
+        assert by_name["pred"]["checkpoint_field"] == "predicted_reply_channels"
+        assert "parent_checkpoint" not in by_name["pred"]
+        assert by_name["eval-pred-s1"]["skipped"] == "parent pred failed"
+        out = capsys.readouterr().out
+        assert "pred: skipped -- parent aux failed" in out
+        assert not list(tmp.glob("runs/queue__*/configs"))
+        train_queue.main(["--resume", str(state_path), "--dry-run"])
+        assert capsys.readouterr().out.count("(RETRY)") == 3
+
+    def test_resume_relaunches_dead_child_from_its_checkpoint(self, chain_queue):
+        """The runner died with the chained child in flight (daemon restart):
+        the parent stays done, the child resumes from its own latest.pt and
+        trains from a fresh copy of the config pointing at the parent."""
+        tmp = chain_queue
+        runs = [make_run(tmp, "aux"), _pred_entry()]
+        make_run(tmp, "pred")
+        queue_yaml = make_queue_yaml(tmp, runs)
+        queue_dir = Path("runs/queue__prefab")
+        (tmp / queue_dir).mkdir(parents=True)
+        aux_ckpt = _ckpt(tmp, "aux__1__20261130_000000")
+        _write_run_record(tmp, "runs/pred__1__20261130_000100", queue_dir, 1)
+        pred_ckpt = make_checkpoint_dir(tmp, "runs/pred__1__20261130_000100")
+        launch_config = str(queue_dir / "configs" / "01_pred.yaml")
+        state_path = tmp / queue_dir / "queue_state.yaml"
+        state_path.write_text(yaml.safe_dump({
+            "queue_file": queue_yaml, "started_at": "2026-11-30T00:00:00", "status": "running",
+            "completed": [make_entry(0, "aux", run_dir="runs/aux__1__20261130_000000")],
+            "lanes": [{"index": 1, "name": "pred", "config": "configs/pred.yaml",
+                       "pid": _dead_pid(), "started_at": "2026-11-30T00:01:00",
+                       "after": "aux", "checkpoint_field": "predicted_reply_channels",
+                       "launch_config": launch_config,
+                       "parent_run_dir": "runs/aux__1__20261130_000000",
+                       "parent_checkpoint": aux_ckpt,
+                       "parent_checkpoint_sha256": _sha(tmp / aux_ckpt)}]}))
+
+        train_queue.main(["--resume", str(state_path)])
+
+        assert not (tmp / "markers" / "aux").exists()
+        # --resume names the state file absolutely, so the copy's path is absolute
+        assert stub_argv(tmp, "pred") == [str(tmp / launch_config), "--resume", pred_ckpt]
+        assert yaml.safe_load((tmp / launch_config).read_text())[
+            "predicted_reply_channels"] == aux_ckpt
+        final = yaml.safe_load(state_path.read_text())
+        pred = next(e for e in final["completed"] if e["index"] == 1)
+        assert pred["status"] == "success" and pred["resumed_from"] == pred_ckpt
+        assert pred["parent_checkpoint_sha256"] == _sha(tmp / aux_ckpt)
+
+    def test_resume_launches_child_whose_parent_finished_earlier(self, chain_queue):
+        tmp = chain_queue
+        runs = [make_run(tmp, "aux"), _pred_entry()]
+        make_run(tmp, "pred")
+        queue_yaml = make_queue_yaml(tmp, runs)
+        queue_dir = tmp / "runs" / "queue__prefab"
+        queue_dir.mkdir(parents=True)
+        aux_ckpt = _ckpt(tmp, "aux__1__20261130_000000")
+        state_path = queue_dir / "queue_state.yaml"
+        state_path.write_text(yaml.safe_dump({
+            "queue_file": queue_yaml, "started_at": "2026-11-30T00:00:00", "status": "running",
+            "completed": [make_entry(0, "aux", run_dir="runs/aux__1__20261130_000000")],
+            "lanes": []}))
+        train_queue.main(["--resume", str(state_path)])
+        assert not (tmp / "markers" / "aux").exists()
+        assert yaml.safe_load((tmp / stub_argv(tmp, "pred")[0]).read_text())[
+            "predicted_reply_channels"] == aux_ckpt
+
+    def test_dry_run_shows_the_chain(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "configs").mkdir()
+        for n in ("aux", "pred"):
+            (tmp_path / "configs" / f"{n}.yaml").write_text(f"exp_name: {n}")
+        qfile = tmp_path / "q.yaml"
+        qfile.write_text(yaml.safe_dump({"runs": [
+            {"name": "aux", "config": "configs/aux.yaml"}, _pred_entry(evals={"seeds": [1]})]}))
+        assert train_queue.main([str(qfile), "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "[2/3] pred (PENDING)" in out
+        assert ("after aux: trains from a copy of configs/pred.yaml with "
+                "predicted_reply_channels: <aux>/checkpoints/latest.pt") in out
+        assert "[3/3] eval-pred-s1 (PENDING)" in out and "<pred>/checkpoints/latest.pt" in out
+        assert not list(tmp_path.glob("runs/queue__*"))

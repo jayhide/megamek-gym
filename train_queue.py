@@ -53,6 +53,9 @@ Queue YAML format:
       - kind: eval                    # eval/oracle of a run in this queue, by name
         after: lr-low
         args: {seed: 1}
+      - config: configs/pred.yaml     # training entry that reads lr-low's checkpoint
+        after: lr-low
+        checkpoint_field: predicted_reply_channels
 
 Dependent entries (`evals:` on a training entry, or `kind: eval` / `kind:
 oracle` with `after: <training entry name>` instead of `checkpoint:`) are
@@ -63,6 +66,16 @@ training entries further down the queue. If the parent fails they are
 recorded as failed (`skipped: <reason>`) and retried together with it on
 --resume. Put the longest runs first in a queue: lanes stay busy to the end
 and the short follow-ups fill in behind them.
+
+A training entry may also wait for another training entry: `after: <name>`
+together with `checkpoint_field: <config key>`. It is not ready until the
+parent succeeds; at launch the runner writes a copy of the entry's config to
+<queue_dir>/configs/<NN>_<name>.yaml with that key set to the parent's
+checkpoints/latest.pt and trains from the copy (the copy is the record of
+what ran; the source config stays the source of truth). The parent's run
+dir, checkpoint and its sha256 go into queue_state.yaml and, through the
+MEGAMEK_QUEUE_* environment, into the child's run.json `queue.after`. A
+failed parent skips the child exactly as it skips eval dependents.
 """
 
 import argparse
@@ -144,7 +157,11 @@ def parse_args(argv=None):
 JOB_KINDS = ("train", "eval", "oracle")
 JOB_SCRIPTS = {"eval": "eval.py", "oracle": "search_oracle.py"}
 EVAL_DEFAULT_ARGS = {"num-episodes": 1000, "deterministic": True}
-RUN_KEYS = ("name", "kind", "config", "checkpoint", "after", "args", "extra_args")
+RUN_KEYS = ("name", "kind", "config", "checkpoint", "after", "checkpoint_field",
+            "args", "extra_args")
+# Queue-state keys of a chained training entry (`after` + `checkpoint_field`).
+CHAIN_KEYS = ("after", "checkpoint_field", "launch_config", "parent_run_dir",
+              "parent_checkpoint", "parent_checkpoint_sha256")
 
 
 def _fail(msg):
@@ -213,9 +230,17 @@ def _normalize_runs(runs, source):
         if kind == "train":
             if "config" not in run:
                 _fail(f"{source} run {i} missing 'config' field")
-            if run.get("after") is not None:
-                _fail(f"{source} run {i}: 'after' is only for eval/oracle entries")
+            after, field = run.get("after"), run.get("checkpoint_field")
+            if (after is None) != (field is None):
+                _fail(f"{source} run {i}: a training entry takes 'after' and "
+                      f"'checkpoint_field' together (the config key set to the parent's "
+                      f"checkpoint), or neither")
+            if field is not None and field not in _config_fields():
+                _fail(f"{source} run {i}: checkpoint_field {field!r} is not a "
+                      f"MegaMekConfig field")
         else:
+            if run.get("checkpoint_field") is not None:
+                _fail(f"{source} run {i} ({kind}): 'checkpoint_field' is for training entries")
             if run.get("after") is not None:
                 if run.get("checkpoint") is not None:
                     _fail(f"{source} run {i} ({kind}) has both 'checkpoint' and 'after'; use one")
@@ -259,7 +284,27 @@ def _normalize_runs(runs, source):
         if after is not None and train_names.get(after, 0) != 1:
             _fail(f"{source} run {i} ({run['name']}): 'after: {after}' must name exactly one "
                   f"training entry of the same queue (found {train_names.get(after, 0)})")
+    # Training entries chained on each other must not form a cycle (it would
+    # wait forever). Train names that are `after` targets are unique here.
+    parent_of = {r["name"]: r["after"] for r in runs
+                 if r["kind"] == "train" and r.get("after") is not None}
+    for name in parent_of:
+        seen, cur = {name}, parent_of[name]
+        while cur in parent_of:
+            if cur in seen:
+                _fail(f"{source}: training entries chained with 'after' form a cycle "
+                      f"through {name!r}")
+            seen.add(cur)
+            cur = parent_of[cur]
     return runs
+
+
+def _config_fields():
+    """Names of the MegaMekConfig fields (what `checkpoint_field` may name)."""
+    import dataclasses
+
+    from megamek_gym.config import MegaMekConfig
+    return {f.name for f in dataclasses.fields(MegaMekConfig)}
 
 
 def _plain_name(name):
@@ -540,7 +585,9 @@ def build_cmd(run, resume_from=None):
     Docker image (no Poetry venv there)."""
     kind = run.get("kind", "train")
     if kind == "train":
-        cmd = [sys.executable, "train_ppo.py", "--config", run["config"]]
+        # A chained entry trains from the copy written at launch (prepare_chained_config).
+        config = (run.get("chain") or {}).get("launch_config") or run["config"]
+        cmd = [sys.executable, "train_ppo.py", "--config", config]
         if resume_from:
             cmd += ["--resume", str(resume_from)]
         return cmd
@@ -566,6 +613,61 @@ def resume_checkpoint(entry):
         return None
     ckpt = Path(run_dir) / "checkpoints" / "latest.pt"
     return str(ckpt) if ckpt.exists() else None
+
+
+def sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def chained_config_path(queue_dir, index, run):
+    return Path(queue_dir) / "configs" / f"{index:02d}_{run['name']}.yaml"
+
+
+def prepare_chained_config(run, index, queue_dir, checkpoint):
+    """Write the config a chained training entry trains from: a copy of its
+    config with `checkpoint_field` set to the parent's checkpoint. Returns the
+    provenance dict kept on the run (`chain`) and in queue_state.yaml."""
+    with open(run["config"]) as f:
+        cfg = yaml.safe_load(f)
+    if not isinstance(cfg, dict):
+        raise ValueError(f"{run['config']} is not a mapping")
+    parent_run_dir = str(checkpoint_run_dir(checkpoint))
+    sha = sha256_file(checkpoint)
+    cfg[run["checkpoint_field"]] = str(checkpoint)
+    path = chained_config_path(queue_dir, index, run)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = (f"# Written by train_queue.py at launch: {run['config']} with\n"
+              f"# {run['checkpoint_field']} = the checkpoint of queue entry {run['after']!r}\n"
+              f"# ({parent_run_dir}, sha256 {sha}).\n")
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(header + yaml.safe_dump(cfg, default_flow_style=False, sort_keys=False))
+    os.replace(tmp, path)
+    return {"after": run["after"], "checkpoint_field": run["checkpoint_field"],
+            "launch_config": str(path), "parent_run_dir": parent_run_dir,
+            "parent_checkpoint": str(checkpoint), "parent_checkpoint_sha256": sha}
+
+
+CHAIN_ENV_VARS = ("MEGAMEK_QUEUE_AFTER", "MEGAMEK_QUEUE_CHECKPOINT_FIELD",
+                  "MEGAMEK_QUEUE_PARENT_RUN", "MEGAMEK_QUEUE_PARENT_CHECKPOINT",
+                  "MEGAMEK_QUEUE_PARENT_SHA256", "MEGAMEK_QUEUE_LAUNCH_CONFIG")
+
+
+def chain_env(chain):
+    """Environment that carries a chained entry's provenance into its run.json
+    (run_records.queue_info_from_env)."""
+    if not chain:
+        return {}
+    return {"MEGAMEK_QUEUE_AFTER": chain["after"],
+            "MEGAMEK_QUEUE_CHECKPOINT_FIELD": chain["checkpoint_field"],
+            "MEGAMEK_QUEUE_PARENT_RUN": chain["parent_run_dir"],
+            "MEGAMEK_QUEUE_PARENT_CHECKPOINT": chain["parent_checkpoint"],
+            "MEGAMEK_QUEUE_PARENT_SHA256": chain["parent_checkpoint_sha256"],
+            "MEGAMEK_QUEUE_LAUNCH_CONFIG": chain["launch_config"]}
 
 
 def validate_ports(runs, parallel):
@@ -617,9 +719,13 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
     """Launch one training subprocess; returns its lane dict."""
     env = {**os.environ,
            **(extra_env or {}),
+           **chain_env(run.get("chain")),
            "MEGAMEK_QUEUE_DIR": str(queue_dir),
            "MEGAMEK_QUEUE_NAME": run["name"],
            "MEGAMEK_QUEUE_INDEX": str(index)}
+    if not run.get("chain"):
+        for key in CHAIN_ENV_VARS:  # never inherit another entry's provenance
+            env.pop(key, None)
     log_path = None
     log_file = None
     if lane_logs:
@@ -630,6 +736,11 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
         env["MEGAMEK_QUEUE_LOG"] = str(log_path)
 
     print(f"[{index + 1}/{total}] {run['name']} ({run_target(run)})")
+    if run.get("chain"):
+        c = run["chain"]
+        print(f"  {c['checkpoint_field']} = {c['parent_checkpoint']} "
+              f"(after {c['after']}, sha256 {c['parent_checkpoint_sha256'][:12]}); "
+              f"config {c['launch_config']}")
     if resume_from:
         print(f"  Resuming from {resume_from}")
     print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}"
@@ -648,9 +759,15 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
 
 
 def job_fields(run):
-    """kind/checkpoint for non-train entries (train entries stay as before)."""
+    """kind/checkpoint for non-train entries; for a chained training entry its
+    parent and, once launched, the checkpoint provenance (CHAIN_KEYS). Plain
+    training entries stay as before."""
     if run.get("kind", "train") == "train":
-        return {}
+        if not run.get("after"):
+            return {}
+        fields = {"after": run["after"], "checkpoint_field": run["checkpoint_field"]}
+        fields.update(run.get("chain") or {})
+        return fields
     return {"kind": run["kind"], "checkpoint": run["checkpoint"]}
 
 
@@ -807,6 +924,9 @@ def print_dry_run(runs, done, resume_ckpts):
             status = "PENDING"
         print(f"[{i + 1}/{total_runs}] {run['name']} ({status})")
         print(f"  {' '.join(build_cmd(run, resume_ckpts.get(i)))}")
+        if run.get("kind", "train") == "train" and run.get("after"):
+            print(f"  after {run['after']}: trains from a copy of {run['config']} with "
+                  f"{run['checkpoint_field']}: <{run['after']}>/checkpoints/latest.pt")
 
 
 def adopt_dead_lanes(state, queue_dir):
@@ -843,7 +963,7 @@ def adopt_dead_lanes(state, queue_dir):
             "index": index,
             "name": lane["name"],
             "config": lane.get("config"),
-            **{k: lane[k] for k in ("kind", "checkpoint") if k in lane},
+            **{k: lane[k] for k in ("kind", "checkpoint", *CHAIN_KEYS) if k in lane},
             "status": "failed",
             "exit_code": -1,
             "duration_seconds": duration,
@@ -963,9 +1083,13 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
                     and time.monotonic() - last_launch >= LAUNCH_STAGGER_SECONDS):
                 i, checkpoint = launchable
                 pending.remove(i)
-                if runs[i].get("after"):
-                    runs[i]["checkpoint"] = checkpoint
                 try:
+                    if runs[i].get("after"):
+                        if runs[i]["kind"] == "train":
+                            runs[i]["chain"] = prepare_chained_config(
+                                runs[i], i, queue_dir, checkpoint)
+                        else:
+                            runs[i]["checkpoint"] = checkpoint
                     lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
                                             lane_logs, resume_ckpts.get(i),
                                             extra_env=lane_env))

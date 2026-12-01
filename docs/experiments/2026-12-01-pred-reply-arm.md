@@ -1,10 +1,11 @@
 # Predicted-reply arm on Preta vs Hunchback, retrained on the current sim
 
-Date: 2026-12-01 · Status: **prepared, not dispatched** (configs, two queue files and dry runs ready on
-branch `pred-reply-arm`; the user drops the files after the BattleForce 2 file `70-…`, "Dispatch" below)
+Date: 2026-12-01 · Status: **prepared, not dispatched** (configs, one queue file and dry runs ready on
+branch `pred-reply-arm` + `queue-train-after`; the user drops the file after the BattleForce 2 file
+`70-…`, "Dispatch" below)
 Git: prepared on megamek-gym `4365e0f` (sim = last commit under `megamek_gym/`: `dba7421`), megamek
 unchanged (no Java in this experiment);
-**deploy head: `TODO (dispatcher; one head for both files)`**, **sim commit: `TODO (last commit under
+**deploy head: `TODO (dispatcher)`**, **sim commit: `TODO (last commit under
 megamek_gym/ of the deploy head)`**. Every counted record carries `git.megamek_gym.commit` = the deploy
 head, `dirty: false`, `pathfind` compiled.
 
@@ -46,7 +47,7 @@ Nothing older can be reused:
   is in the file by default.** It may be dropped only if the deploy head is output-identical to
   `7830c0d` on Woodland by the game-hash gate (true for `bf2-release` / `dba7421`, whose re-recorded
   references left the open-board cells IDENTICAL; false once the batch lands); then the `sb1129` cells
-  are the reference and the reach block of file A is deleted (marked in the file).
+  are the reference and the reach block of the queue file is deleted (marked in the file).
 
 ## Hypothesis and prediction
 
@@ -116,7 +117,8 @@ opponent; the pred arm is the candidate.
     2026-11-10 predictor recipe on today's reach recipe). One predictor, as in 2026-11-11.
   - `reach_s{1,2,3}.yaml`: `exp_name cnn-preta-hb-reach-pr1201`, seeds 9501–9503, nothing else.
   - `reachreply_s{1,2,3}.yaml`: `+ princess_reply_channels: true`, `cnn-preta-hb-reachreply-pr1201`.
-  - `pred_s{1,2,3}.yaml`: `+ predicted_reply_channels: runs/predictors/preta-hb-auxc05-pr1201.pt`,
+  - `pred_s{1,2,3}.yaml`: `+ predicted_reply_channels: <placeholder>`, set at launch by `train_queue.py`
+    to the aux run's `checkpoints/latest.pt` ("Queue"),
     `cnn-preta-hb-pred-pr1201`, `predicted_reply_mode` argmax (default), `aux_enemy_coef 0`.
   - All ten load with no warning (`MegaMekConfig.load`, warnings as errors).
 - **Evals**: chained, 2 × `eval.py --deterministic --num-episodes 1000`, eval seeds 1 and 2, own config;
@@ -126,58 +128,24 @@ opponent; the pred arm is the candidate.
 
 ## Queue
 
-`train_queue.py` cannot chain a training entry on another run's checkpoint: `after:` is accepted only on
-`kind: eval` / `kind: oracle` entries (`_normalize_runs`, train_queue.py:216: "'after' is only for
-eval/oracle entries"), and a config can only name a fixed path, while a run dir carries a launch
-timestamp. The scheduler also launches the first *ready* entry, not the first pending one, so no entry
-order can hold the pred runs back until the predictor exists. Hence **two files today**:
+One file, `configs/queue_pred_reply_pr1201.yaml` (inbox name `80-pred-reply.yaml`), no manual step. The
+pred runs are chained training entries (`after: pr-auxc05` + `checkpoint_field: predicted_reply_channels`,
+`train_queue.py`, docs/training.md "Chained training entries"): they are not ready until the aux run has
+succeeded; at launch the runner writes `<queue_dir>/configs/NN_pr-pred-sK.yaml`, the pred config with
+`predicted_reply_channels` set to the aux run's `checkpoints/latest.pt`, and trains from it. The pred
+runs' `config.yaml` names the real predictor path; the aux run dir and the checkpoint's sha256 are in
+`queue_state.yaml` and in each pred run's `run.json` (`queue.after`, `experiments.py show`): copy them
+under Runs at close-out. If the aux run fails, the pred runs and their evals are skipped and retried with
+it on a resume. The predictor is the aux run's own `latest.pt`, which `sync_runs.py` pulls, so a
+workstation eval of a pred checkpoint needs no hand copy.
 
 | File (inbox name) | Entries | Commands | Lanes | Est. lane-h | Est. wall |
 |---|---|---|---|---|---|
-| `configs/queue_pred_reply_pr1201.yaml` (`80-pred-reply.yaml`) | aux predictor, reach × 3 (deletable block) | 4 + 6 evals = 10 | 4 | ~21 + ~0.6 | ~6 h (the aux run) |
-| `configs/queue_pred_reply_pr1201_b.yaml` (`85-pred-reply-b.yaml`) | oracle × 3, pred × 3 (longest first) | 6 + 12 evals = 18 | 6 | ~44 + ~7 | ~9 h (an oracle run + its evals) |
-| total | 10 runs, 18 evals | 28 | | **~73 lane-h** | **~15–16 h + the gap between the files** |
+| `configs/queue_pred_reply_pr1201.yaml` (`80-pred-reply.yaml`) | aux predictor, oracle × 3, reach × 3 (deletable block), pred × 3 (after aux) | 10 + 18 evals = 28 | 7 at once, then the pred runs at ~6 h | **~73** | **~13 h** (aux ~6 h + pred ~6.5 h + its evals) |
 
-Between the files, once `finished: cnn-preta-hb-auxc05-pr1201__9503__…` arrives:
-
-```
-ssh box 'cd megamek-gym && mkdir -p runs/predictors && cp runs/cnn-preta-hb-auxc05-pr1201__9503__*/checkpoints/latest.pt runs/predictors/preta-hb-auxc05-pr1201.pt && sha256sum runs/predictors/preta-hb-auxc05-pr1201.pt'
-```
-
-then drop file B. `runs/` is git-ignored, so the copy keeps the records `dirty: false`; write the source
-run dir and the sha256 under Runs (the pred runs' `config.yaml` names only the alias path). File B
-dropped before the copy fails its pred runs at env construction (`FileNotFoundError` from
-`ReplyPredictor`). File A's reach runs finish before the aux run, so file B never waits on reach evals.
-`sync_runs.py` does not pull `runs/predictors/`; a workstation eval of a pred checkpoint needs the
-predictor copied down by hand (`scp box:megamek-gym/runs/predictors/preta-hb-auxc05-pr1201.pt runs/predictors/`).
-
-Without the reach arm (deploy head ≡ `7830c0d` on Woodland): file A is the aux run alone (~6 h, 1 lane;
-`sed '/^# >>> REACH ARM/,/^# <<< REACH ARM/d'`, dry run → 1 command), total ~58 lane-h.
-
-**Proposed plumbing (not implemented; smallest change for one file).** Let a training entry take
-`after: <training entry>` plus `checkpoint_field: <config key>`. At launch (`dependency_status` already
-resolves the parent's `checkpoints/latest.pt`), `launch_run` writes `<queue_dir>/configs/<name>.yaml` =
-the entry's config with that key set to the resolved path and runs `train_ppo.py --config` on the copy;
-the run dir's `config.yaml` then records the real predictor path (better provenance than the alias). The
-YAML stays the source of truth (no CLI override); `--resume` is unaffected (the trainer resumes from the
-run's saved config); the dry run prints `<parent>/checkpoints/latest.pt`; `_normalize_runs` refuses
-`checkpoint_field` without `after` and vice versa on train entries. About 30–40 lines in `train_queue.py`
-plus tests in `tests/test_train_queue.py` (resolution, dry run, parent failure skips the child, resume).
-With it the experiment is one file:
-
-```yaml
-runs:
-- {name: pr-reachreply-s1, config: configs/pred_reply_pr1201/reachreply_s1.yaml, evals: {seeds: [1, 2]}}
-# ... reachreply s2, s3; reach s1-s3 (block) ...
-- {name: pr-auxc05, config: configs/pred_reply_pr1201/auxc05.yaml}
-- {name: pr-pred-s1, config: configs/pred_reply_pr1201/pred_s1.yaml, after: pr-auxc05,
-   checkpoint_field: predicted_reply_channels, evals: {seeds: [1, 2]}}
-# ... pred s2, s3 the same ...
-```
-
-7 runs start at once, the pred runs take the aux lane and the freed reach lanes at ~6 h: **~13 h wall**
-instead of ~15–16 h plus a manual step. Worth ~2–3 h of wall here; its real value is that every
-predictor-based recipe (and self-play's frozen-opponent snapshots) needs the same chain.
+Everything but the pred runs starts at once (7 of 8 lanes; 4 without the reach block); the pred runs take
+the lanes the aux run and the reach runs free at ~5–6 h. Dry run: 28 commands (19 without the reach block:
+`sed '/^# >>> REACH ARM/,/^# <<< REACH ARM/d'`, ~58 lane-h, wall unchanged).
 
 ## Cost basis
 
@@ -202,10 +170,14 @@ ratio, ~1.35 × reach ≈ 6.5 h, an upper estimate. Evals: reach ~0.1 h, oracle 
 ## Smoke (workstation, 2026-11-30, no JVM, 4 threads)
 
 On a scratch copy of the configs (4 envs, 512 steps): the aux run trained and wrote a checkpoint with
-the auxiliary head; copied to `runs/predictors/preta-hb-auxc05-pr1201.pt`, the pred config built its
-envs from it (`ReplyPredictor`'s layout checks passed), trained 512 steps, and a 4-episode deterministic
-eval recorded `pred_reply_acc` (0.255 over 47 decisions, an untrained predictor). Both queue files dry-run
-clean (10 and 18 commands; file A without the reach block: 1).
+the auxiliary head; copied to `runs/predictors/preta-hb-auxc05-pr1201.pt` (by hand then; the queue
+chains it now), the pred config built its envs from it (`ReplyPredictor`'s layout checks passed), trained 512 steps, and a 4-episode deterministic
+eval recorded `pred_reply_acc` (0.255 over 47 decisions, an untrained predictor). The two queue files of
+that day dry-ran clean (10 and 18 commands). Chained form (2026-11-30, `queue-train-after`): a scratch
+copy of `auxc05` / `pred_s1` (2 envs × 64 steps, 2 updates each) ran as one queue, aux → pred (after
+aux, `checkpoint_field: predicted_reply_channels`) → a 2-episode eval of pred; the pred run's
+`config.yaml` named the aux run's `latest.pt` and its `run.json` the matching sha256. The one-file queue
+dry-runs to 28 commands (19 without the reach block).
 
 ## Dispatch (for the user / dispatcher)
 
@@ -214,10 +186,13 @@ clean (10 and 18 commands; file A without the reach block: 1).
    (keep unless the game-hash gate is IDENTICAL to `7830c0d` on Woodland); `git push box master` with
    this branch merged (the configs must be in the box checkout; never `scp` configs: untracked files make
    records dirty).
-2. Drop file A as `80-pred-reply.yaml` (dotted copy, then `mv`).
-3. On the aux run's `finished:` event: the copy command above, record sha256, drop file B as
-   `85-pred-reply-b.yaml`. No push between the files.
-4. Close-out: three-seed tables per arm from the eval JSON `summary` blocks
+   The daemon must run a `train_queue.py` with chained training entries (`queue-train-after` merged):
+   after the push, `ssh box 'cd megamek-gym && docker compose restart queue'` (docs/remote-compute.md
+   "Deploying code"); a stale daemon rejects the file (`'after' is only for eval/oracle entries`) and
+   moves it to `failed/`.
+2. Drop `configs/queue_pred_reply_pr1201.yaml` as `80-pred-reply.yaml` (dotted copy, then `mv`).
+3. Close-out: the aux run dir and the predictor's sha256 from a pred run's `run.json` (`queue.after`)
+   under Runs; three-seed tables per arm from the eval JSON `summary` blocks
    (`cnn-preta-hb-{reach,reachreply,pred}-pr1201__950*`), the predictor's accuracy from TensorBoard
    (`tb_summary.py`), the rule above.
 

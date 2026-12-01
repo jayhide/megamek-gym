@@ -287,6 +287,10 @@ def cmd_show(args):
         if record.get("queue"):
             q = record["queue"]
             print(f"  Queue:    {q.get('queue_dir')} (run '{q.get('name')}', index {q.get('index')})")
+            if isinstance(q.get("after"), dict):
+                a = q["after"]
+                print(f"  After:    {a.get('name')}: {a.get('checkpoint_field')} = "
+                      f"{a.get('parent_checkpoint')} (sha256 {a.get('parent_checkpoint_sha256')})")
         if record.get("resume"):
             r = record["resume"]
             print(f"  Resumed:  from {r.get('from_checkpoint')} at step {r.get('at_global_step')}")

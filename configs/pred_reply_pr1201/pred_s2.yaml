@@ -70,4 +70,4 @@ normalize_obs: false
 elevation_scale: fixed
 enemy_reach_channels: true
 cover_requires_los: true
-predicted_reply_channels: runs/predictors/preta-hb-auxc05-pr1201.pt
+predicted_reply_channels: <set by train_queue.py to pr-auxc05 checkpoints/latest.pt>

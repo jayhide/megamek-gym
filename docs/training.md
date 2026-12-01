@@ -291,7 +291,7 @@ runs:
     extra_args: ["--save-obs"]
 ```
 
-**Dependent entries (`evals:` / `after:`)** -- the evals and probes of a run that is *in the same queue* do not need a checkpoint path, because none exists yet. A training entry can carry `evals:`, either a mapping `{seeds: [1, 2], <flag>: <value>, ...}` (one eval per seed, the other keys shared) or a list of flag mappings (one eval each); it expands into `kind: eval` entries named `eval-<run>-s<seed>` placed *right after the parent*. Equivalently, any `kind: eval` / `kind: oracle` entry may say `after: <training entry name>` instead of `checkpoint:` (named `eval-<parent>[-s<seed>]` by default). A dependent launches as soon as its parent entry succeeds, into whatever lane is free, with `checkpoint:` resolved to the parent's `checkpoints/latest.pt` -- and because it sits right behind its parent in the list it takes precedence over training entries further down, so a finished run's evals never wait behind the rest of the sweep. If the parent fails, has no run record, or leaves no `latest.pt`, the dependents are recorded as `failed` with a `skipped: <reason>` and are retried together with the parent on `--resume`. `after:` must name exactly one training entry of the same queue; `evals:` on a non-training entry, or `after:` on a training entry, is rejected. Resolved commands are visible with `--dry-run` (`--checkpoint <parent>/checkpoints/latest.pt` until the parent has run).
+**Dependent entries (`evals:` / `after:`)** -- the evals and probes of a run that is *in the same queue* do not need a checkpoint path, because none exists yet. A training entry can carry `evals:`, either a mapping `{seeds: [1, 2], <flag>: <value>, ...}` (one eval per seed, the other keys shared) or a list of flag mappings (one eval each); it expands into `kind: eval` entries named `eval-<run>-s<seed>` placed *right after the parent*. Equivalently, any `kind: eval` / `kind: oracle` entry may say `after: <training entry name>` instead of `checkpoint:` (named `eval-<parent>[-s<seed>]` by default). A dependent launches as soon as its parent entry succeeds, into whatever lane is free, with `checkpoint:` resolved to the parent's `checkpoints/latest.pt` -- and because it sits right behind its parent in the list it takes precedence over training entries further down, so a finished run's evals never wait behind the rest of the sweep. If the parent fails, has no run record, or leaves no `latest.pt`, the dependents are recorded as `failed` with a `skipped: <reason>` and are retried together with the parent on `--resume`. `after:` must name exactly one training entry of the same queue; `evals:` on a non-training entry is rejected, and so is `after:` on a training entry without `checkpoint_field:` (below). Resolved commands are visible with `--dry-run` (`--checkpoint <parent>/checkpoints/latest.pt` until the parent has run).
 ```yaml
 runs:
   - name: reply-desert-on-s1
@@ -300,6 +300,18 @@ runs:
   - kind: oracle
     after: reply-desert-on-s1                                       # oracle-reply-desert-on-s1
     args: {workers: 8, num_games: 40}
+```
+
+**Chained training entries (`after:` + `checkpoint_field:`)** -- a training entry can wait for another training entry of the same queue and read its checkpoint through a config key: `after: <training entry name>` together with `checkpoint_field: <MegaMekConfig field>` (both or neither; the field must exist in `MegaMekConfig`), e.g. a predicted-reply run on the predictor run's checkpoint (`predicted_reply_channels`). The entry is not ready until the parent succeeds (the scheduler launches the first *ready* entry, so the rest of the queue goes ahead meanwhile). At launch the runner writes `<queue_dir>/configs/<NN>_<name>.yaml`, a copy of the entry's config with that key set to the parent's `checkpoints/latest.pt` and a header comment naming the source config, the parent run dir and the checkpoint's sha256, and runs `train_ppo.py --config` on the copy; the run dir's `config.yaml` then names the real checkpoint. The config YAML stays the source of truth (no CLI override): the source config's value for the key is replaced, so give it a placeholder; the copy is the record of what ran. Provenance: the queue state entry carries `after`, `checkpoint_field`, `launch_config`, `parent_run_dir`, `parent_checkpoint` and `parent_checkpoint_sha256`, and the run's `run.json` the same under `queue.after` (`experiments.py show` prints it). A failed parent skips the child and the child's own dependents exactly as for eval dependents (`skipped: parent <name> failed`, retried with the parent on `--resume`); a resumed child continues from its own `latest.pt` with a freshly written copy pointing at the same parent checkpoint. Chains may be several levels deep; a cycle is rejected. `--dry-run` prints, under the child's command, `after <parent>: trains from a copy of <config> with <field>: <parent>/checkpoints/latest.pt`.
+```yaml
+runs:
+  - name: pr-auxc05                                   # the predictor run
+    config: configs/pred_reply_pr1201/auxc05.yaml
+  - name: pr-pred-s1                                  # waits for it, reads its latest.pt
+    config: configs/pred_reply_pr1201/pred_s1.yaml
+    after: pr-auxc05
+    checkpoint_field: predicted_reply_channels
+    evals: {seeds: [1, 2]}
 ```
 
 **Error recovery:** If a run fails (nonzero exit), the queue logs the failure and continues to the next run. A summary table at the end shows which succeeded/failed.
