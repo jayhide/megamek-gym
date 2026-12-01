@@ -147,8 +147,8 @@ building of the RL unit inside it, per 1000 games: Hunchback 221.7, Jenner 80, L
 Unit suite at `-n 6` (tree `b706cef`, compiled pathfinder): **2,352 passed, 3 failed** -- the known
 `test_passive_starts::TestMeasurement::test_data_file_reproduces_the_tool` and
 `test_game_hash.py::test_games_match_the_reference[compiled|python-jenner_downtown_sprint]` (a Downtown cell; the
-references are re-recorded with the Downtown batch at B8, not here). New tests: 51 in `test_buildings_inside.py`
-(58 there in all), 1 in `test_pathfind_ext.py`, 1 in `test_parity_gate.py`; every new rule test and control fails
+references are re-recorded with the Downtown batch at B8, not here). New tests: 23 in `test_buildings_inside.py`
+(58 there in all), 1 in `test_pathfind_ext.py`, 1 in `test_parity_gate.py` (+25 in the three files); every new rule test and control fails
 without its rule (the follow-ups checked on `e33a724`, the B3 controls by construction). The first run of the suite
 on `fe8a436` also failed the 6 corpus slices whose states moved; re-pinned in `6cf0c0c`. Validation suite (JVM) not
 run; the one Java run was the logging probe above (ports 46000-46009).
