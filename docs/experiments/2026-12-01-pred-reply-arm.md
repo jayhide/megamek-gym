@@ -118,7 +118,7 @@ opponent; the pred arm is the candidate.
   - `reach_s{1,2,3}.yaml`: `exp_name cnn-preta-hb-reach-pr1201`, seeds 9501–9503, nothing else.
   - `reachreply_s{1,2,3}.yaml`: `+ princess_reply_channels: true`, `cnn-preta-hb-reachreply-pr1201`.
   - `pred_s{1,2,3}.yaml`: `+ predicted_reply_channels: <placeholder>`, set at launch by `train_queue.py`
-    to the aux run's `checkpoints/latest.pt` ("Queue"),
+    to a queue-dir copy of the aux run's `checkpoints/latest.pt` ("Queue"),
     `cnn-preta-hb-pred-pr1201`, `predicted_reply_mode` argmax (default), `aux_enemy_coef 0`.
   - All ten load with no warning (`MegaMekConfig.load`, warnings as errors).
 - **Evals**: chained, 2 × `eval.py --deterministic --num-episodes 1000`, eval seeds 1 and 2, own config;
@@ -131,13 +131,16 @@ opponent; the pred arm is the candidate.
 One file, `configs/queue_pred_reply_pr1201.yaml` (inbox name `80-pred-reply.yaml`), no manual step. The
 pred runs are chained training entries (`after: pr-auxc05` + `checkpoint_field: predicted_reply_channels`,
 `train_queue.py`, docs/training.md "Chained training entries"): they are not ready until the aux run has
-succeeded; at launch the runner writes `<queue_dir>/configs/NN_pr-pred-sK.yaml`, the pred config with
-`predicted_reply_channels` set to the aux run's `checkpoints/latest.pt`, and trains from it. The pred
-runs' `config.yaml` names the real predictor path; the aux run dir and the checkpoint's sha256 are in
+succeeded; at launch the runner copies the aux run's `checkpoints/latest.pt` to
+`<queue_dir>/checkpoints/NN_pr-auxc05.pt` (one immutable copy per pred run, written atomically), writes
+`<queue_dir>/configs/NN_pr-pred-sK.yaml`, the pred config with `predicted_reply_channels` set to that copy
+and `predicted_reply_channels_sha256` to its hash, and trains from it. Every env (training and every
+later eval of the pred checkpoint) checks the hash when it loads the predictor and refuses a mismatch.
+The pred runs' `config.yaml` names the copy; the aux run dir, the copy, its source and the sha256 are in
 `queue_state.yaml` and in each pred run's `run.json` (`queue.after`, `experiments.py show`): copy them
 under Runs at close-out. If the aux run fails, the pred runs and their evals are skipped and retried with
-it on a resume. The predictor is the aux run's own `latest.pt`, which `sync_runs.py` pulls, so a
-workstation eval of a pred checkpoint needs no hand copy.
+it on a resume. `sync_runs.py` pulls the copies and the launch configs (`queue__*/checkpoints/*.pt`,
+`queue__*/configs/*.yaml`), so a workstation eval of a pred checkpoint needs no hand copy.
 
 | File (inbox name) | Entries | Commands | Lanes | Est. lane-h | Est. wall |
 |---|---|---|---|---|---|
@@ -176,8 +179,18 @@ eval recorded `pred_reply_acc` (0.255 over 47 decisions, an untrained predictor)
 that day dry-ran clean (10 and 18 commands). Chained form (2026-11-30, `queue-train-after`): a scratch
 copy of `auxc05` / `pred_s1` (2 envs × 64 steps, 2 updates each) ran as one queue, aux → pred (after
 aux, `checkpoint_field: predicted_reply_channels`) → a 2-episode eval of pred; the pred run's
-`config.yaml` named the aux run's `latest.pt` and its `run.json` the matching sha256. The one-file queue
+`config.yaml` named the aux run's `latest.pt` and its `run.json` the matching sha256. Re-run after the
+review fixes (2026-12-01, the immutable copy): see "Smoke after the review" below. The one-file queue
 dry-runs to 28 commands (19 without the reach block).
+
+**Smoke after the review (2026-12-01, same scratch configs, 4 threads, no JVM):** aux → pred → a
+2-episode eval of pred, 52 s, 3/3 succeeded. The runner copied the aux run's `latest.pt` to
+`runs/queue__e2e2/checkpoints/01_aux.pt` (sha256 `164c2b28cb59…`, equal to the source), the pred run's
+`config.yaml` names that copy with `predicted_reply_channels_sha256` set, and its `run.json`
+`queue.after` carries the copy, its source, the sha256 and the repo-relative launch config. With one
+byte appended to the copy, `eval.py` on the pred checkpoint stopped at the predictor load
+(`ValueError: … has sha256 1547…, but the config's predicted_reply_channels_sha256 is 164c…`) and wrote
+no eval record.
 
 ## Dispatch (for the user / dispatcher)
 
@@ -191,8 +204,9 @@ dry-runs to 28 commands (19 without the reach block).
    "Deploying code"); a stale daemon rejects the file (`'after' is only for eval/oracle entries`) and
    moves it to `failed/`.
 2. Drop `configs/queue_pred_reply_pr1201.yaml` as `80-pred-reply.yaml` (dotted copy, then `mv`).
-3. Close-out: the aux run dir and the predictor's sha256 from a pred run's `run.json` (`queue.after`)
-   under Runs; three-seed tables per arm from the eval JSON `summary` blocks
+3. Close-out: the aux run dir, the predictor copy (`<queue_dir>/checkpoints/NN_pr-auxc05.pt`) and its
+   sha256 from a pred run's `run.json` (`queue.after`) under Runs (the workstation's `sync_runs.py`
+   must carry this branch to pull the copies); three-seed tables per arm from the eval JSON `summary` blocks
    (`cnn-preta-hb-{reach,reachreply,pred}-pr1201__950*`), the predictor's accuracy from TensorBoard
    (`tb_summary.py`), the rule above.
 

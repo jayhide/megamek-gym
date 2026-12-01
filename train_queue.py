@@ -69,13 +69,18 @@ and the short follow-ups fill in behind them.
 
 A training entry may also wait for another training entry: `after: <name>`
 together with `checkpoint_field: <config key>`. It is not ready until the
-parent succeeds; at launch the runner writes a copy of the entry's config to
-<queue_dir>/configs/<NN>_<name>.yaml with that key set to the parent's
-checkpoints/latest.pt and trains from the copy (the copy is the record of
-what ran; the source config stays the source of truth). The parent's run
-dir, checkpoint and its sha256 go into queue_state.yaml and, through the
+parent succeeds; at launch the runner copies the parent's
+checkpoints/latest.pt to <queue_dir>/checkpoints/<NN>_<parent>.pt (an
+immutable copy: the parent's latest.pt can change later), writes a copy of
+the entry's config to <queue_dir>/configs/<NN>_<name>.yaml with that key set
+to the checkpoint copy (and `<key>_sha256` to its hash, when the config has
+such a field), and trains from the config copy (the record of what ran; the
+source config stays the source of truth). A retry writes `_a<N>` copies of
+the config and reuses the earlier checkpoint copy. The parent's run dir, both
+checkpoint paths and the sha256 go into queue_state.yaml and, through the
 MEGAMEK_QUEUE_* environment, into the child's run.json `queue.after`. A
-failed parent skips the child exactly as it skips eval dependents.
+failed parent skips the child exactly as it skips eval dependents; a parent
+whose trainer outlived a dead runner is waited for.
 """
 
 import argparse
@@ -161,7 +166,7 @@ RUN_KEYS = ("name", "kind", "config", "checkpoint", "after", "checkpoint_field",
             "args", "extra_args")
 # Queue-state keys of a chained training entry (`after` + `checkpoint_field`).
 CHAIN_KEYS = ("after", "checkpoint_field", "launch_config", "parent_run_dir",
-              "parent_checkpoint", "parent_checkpoint_sha256")
+              "parent_checkpoint", "parent_checkpoint_source", "parent_checkpoint_sha256")
 
 
 def _fail(msg):
@@ -329,17 +334,19 @@ def parent_index(run, runs):
                 if r["kind"] == "train" and r["name"] == run["after"])
 
 
-def dependency_status(run, runs, results, lanes, pending):
+def dependency_status(run, runs, results, lanes, pending, alive=()):
     """Can a queue entry launch now? Returns one of
     ('ready', checkpoint) -- launch (checkpoint is the entry's own, or the
                               parent's checkpoints/latest.pt for an `after` entry);
-    ('wait', None)        -- the parent is pending or in a lane;
+    ('wait', None)        -- the parent is pending, in a lane, or (`alive`) a
+                              trainer a dead runner left running;
     ('fail', reason)      -- the parent failed, left no usable run dir /
                               checkpoint, or is not run by this queue at all."""
     if not run.get("after"):
         return "ready", run.get("checkpoint")
     parent = parent_index(run, runs)
-    if parent in pending or any(lane["index"] == parent for lane in lanes):
+    if (parent in pending or parent in alive
+            or any(lane["index"] == parent for lane in lanes)):
         return "wait", None
     # The last entry for the index is the latest outcome: a resumed queue
     # keeps the failed first attempt in front of its successful retry.
@@ -624,36 +631,98 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def chained_config_path(queue_dir, index, run):
-    return Path(queue_dir) / "configs" / f"{index:02d}_{run['name']}.yaml"
+def repo_relative(path):
+    """`path` relative to the working directory (the repo root the queue runs
+    in) when it lies inside it, so records read the same whether the queue
+    dir was named relatively or (--resume with an absolute state path) not."""
+    path = Path(path)
+    try:
+        return str(path.resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
 
 
-def prepare_chained_config(run, index, queue_dir, checkpoint):
-    """Write the config a chained training entry trains from: a copy of its
-    config with `checkpoint_field` set to the parent's checkpoint. Returns the
+def _attempt_suffix(n):
+    return "" if n == 1 else f"_a{n}"
+
+
+def chained_config_path(queue_dir, index, run, attempt=1):
+    return (Path(queue_dir) / "configs"
+            / f"{index:02d}_{run['name']}{_attempt_suffix(attempt)}.yaml")
+
+
+def chained_checkpoint_path(queue_dir, index, run, attempt=1):
+    return (Path(queue_dir) / "checkpoints"
+            / f"{index:02d}_{run['after']}{_attempt_suffix(attempt)}.pt")
+
+
+def _copy_atomic(src, dst):
+    """Copy src to dst through a temp file in dst's directory and a rename,
+    so dst is either absent or complete. Returns the copy's sha256."""
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    shutil.copyfile(src, tmp)
+    sha = sha256_file(tmp)
+    os.replace(tmp, dst)
+    return sha
+
+
+def prepare_chained_config(run, index, queue_dir, checkpoint, prior=None):
+    """Write what a chained training entry trains from: an immutable copy of
+    the parent's checkpoint under <queue_dir>/checkpoints/ and a copy of the
+    entry's config with `checkpoint_field` set to that copy (and
+    `<checkpoint_field>_sha256` to its hash when MegaMekConfig has the field,
+    so the loader verifies it). `prior` is an earlier attempt's provenance
+    (queue_state entry): its checkpoint copy is reused when it is still intact,
+    so a retried child keeps the parent checkpoint it started with. A retry
+    never overwrites an earlier attempt's copies (`_a<N>` suffix). Returns the
     provenance dict kept on the run (`chain`) and in queue_state.yaml."""
     with open(run["config"]) as f:
         cfg = yaml.safe_load(f)
     if not isinstance(cfg, dict):
         raise ValueError(f"{run['config']} is not a mapping")
-    parent_run_dir = str(checkpoint_run_dir(checkpoint))
-    sha = sha256_file(checkpoint)
-    cfg[run["checkpoint_field"]] = str(checkpoint)
-    path = chained_config_path(queue_dir, index, run)
+    attempt = 1
+    while chained_config_path(queue_dir, index, run, attempt).exists():
+        attempt += 1
+    prior = prior or {}
+    reuse = prior.get("parent_checkpoint")
+    copies = (Path(queue_dir) / "checkpoints").resolve()
+    if (reuse and prior.get("parent_checkpoint_sha256") and Path(reuse).is_file()
+            and Path(reuse).resolve().parent == copies  # a copy, not a live latest.pt
+            and sha256_file(reuse) == prior["parent_checkpoint_sha256"]):
+        copy, sha = Path(reuse), prior["parent_checkpoint_sha256"]
+        source = prior.get("parent_checkpoint_source") or str(checkpoint)
+    else:
+        n = attempt
+        while chained_checkpoint_path(queue_dir, index, run, n).exists():
+            n += 1
+        copy = chained_checkpoint_path(queue_dir, index, run, n)
+        sha = _copy_atomic(checkpoint, copy)
+        source = str(checkpoint)
+    copy = repo_relative(copy)
+    parent_run_dir = str(checkpoint_run_dir(source))
+    field = run["checkpoint_field"]
+    cfg[field] = copy
+    if f"{field}_sha256" in _config_fields():
+        cfg[f"{field}_sha256"] = sha
+    path = chained_config_path(queue_dir, index, run, attempt)
     path.parent.mkdir(parents=True, exist_ok=True)
     header = (f"# Written by train_queue.py at launch: {run['config']} with\n"
-              f"# {run['checkpoint_field']} = the checkpoint of queue entry {run['after']!r}\n"
-              f"# ({parent_run_dir}, sha256 {sha}).\n")
-    tmp = Path(str(path) + ".tmp")
+              f"# {field} = a copy of the checkpoint of queue entry {run['after']!r}\n"
+              f"# ({source}, sha256 {sha}).\n")
+    tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(header + yaml.safe_dump(cfg, default_flow_style=False, sort_keys=False))
     os.replace(tmp, path)
-    return {"after": run["after"], "checkpoint_field": run["checkpoint_field"],
-            "launch_config": str(path), "parent_run_dir": parent_run_dir,
-            "parent_checkpoint": str(checkpoint), "parent_checkpoint_sha256": sha}
+    return {"after": run["after"], "checkpoint_field": field,
+            "launch_config": repo_relative(path), "parent_run_dir": parent_run_dir,
+            "parent_checkpoint": copy, "parent_checkpoint_source": source,
+            "parent_checkpoint_sha256": sha}
 
 
 CHAIN_ENV_VARS = ("MEGAMEK_QUEUE_AFTER", "MEGAMEK_QUEUE_CHECKPOINT_FIELD",
                   "MEGAMEK_QUEUE_PARENT_RUN", "MEGAMEK_QUEUE_PARENT_CHECKPOINT",
+                  "MEGAMEK_QUEUE_PARENT_CHECKPOINT_SOURCE",
                   "MEGAMEK_QUEUE_PARENT_SHA256", "MEGAMEK_QUEUE_LAUNCH_CONFIG")
 
 
@@ -666,6 +735,7 @@ def chain_env(chain):
             "MEGAMEK_QUEUE_CHECKPOINT_FIELD": chain["checkpoint_field"],
             "MEGAMEK_QUEUE_PARENT_RUN": chain["parent_run_dir"],
             "MEGAMEK_QUEUE_PARENT_CHECKPOINT": chain["parent_checkpoint"],
+            "MEGAMEK_QUEUE_PARENT_CHECKPOINT_SOURCE": chain["parent_checkpoint_source"],
             "MEGAMEK_QUEUE_PARENT_SHA256": chain["parent_checkpoint_sha256"],
             "MEGAMEK_QUEUE_LAUNCH_CONFIG": chain["launch_config"]}
 
@@ -926,7 +996,16 @@ def print_dry_run(runs, done, resume_ckpts):
         print(f"  {' '.join(build_cmd(run, resume_ckpts.get(i)))}")
         if run.get("kind", "train") == "train" and run.get("after"):
             print(f"  after {run['after']}: trains from a copy of {run['config']} with "
-                  f"{run['checkpoint_field']}: <{run['after']}>/checkpoints/latest.pt")
+                  f"{run['checkpoint_field']}: a copy of <{run['after']}>/checkpoints/latest.pt")
+
+
+def _lane_duration(lane):
+    """Seconds since a queue_state lane entry's started_at (0 if unknown)."""
+    try:
+        started = time.mktime(time.strptime(lane["started_at"], "%Y-%m-%dT%H:%M:%S"))
+        return round(max(time.time() - started, 0.0), 1)
+    except (KeyError, ValueError, OverflowError):
+        return 0.0
 
 
 def adopt_dead_lanes(state, queue_dir):
@@ -936,10 +1015,12 @@ def adopt_dead_lanes(state, queue_dir):
 
     A lane whose training process is still alive on this host (the runner
     alone was killed) is not adopted; its index is returned so the caller
-    skips it rather than launch a second trainer into the same run dir."""
+    skips it rather than launch a second trainer into the same run dir.
+    Returns {index: lane state entry} of those live lanes (run_queue watches
+    them, so an entry chained on one waits for it instead of being skipped)."""
     completed = state.setdefault("completed", [])
     seen = {e["index"] for e in completed}
-    still_alive = set()
+    still_alive = {}
     for lane in state.get("lanes") or []:
         index = lane["index"]
         if index in seen:
@@ -948,17 +1029,13 @@ def adopt_dead_lanes(state, queue_dir):
                 and run_records.is_pid_alive(lane.get("pid"))):
             print(f"  [{index + 1}] {lane['name']}: pid {lane['pid']} still running "
                   f"outside this queue -- not relaunched")
-            still_alive.add(index)
+            still_alive[index] = lane
             continue
         if lane.get("kind", "train") != "train":
             run_dir = str(checkpoint_run_dir(lane["checkpoint"]))
         else:
             run_dir = find_run_dir_by_record(queue_dir, index)
-        try:
-            started = time.mktime(time.strptime(lane["started_at"], "%Y-%m-%dT%H:%M:%S"))
-            duration = round(max(time.time() - started, 0.0), 1)
-        except (KeyError, ValueError, OverflowError):
-            duration = 0.0
+        duration = _lane_duration(lane)
         entry = {
             "index": index,
             "name": lane["name"],
@@ -989,6 +1066,10 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
     lane_env = lane_env_overrides(parallel)
     state_path = queue_dir / "queue_state.yaml"
     still_alive = adopt_dead_lanes(state, queue_dir)
+    # Training processes a dead runner left running: watched until they exit
+    # (their run.json gives the outcome), so entries chained on them wait.
+    watched = {i: lane for i, lane in still_alive.items()
+               if lane.get("kind", "train") == "train"}
     completed = state.get("completed", [])
     total_runs = len(runs)
     # Only successful entries are done. Failed/aborted entries go back into
@@ -1021,7 +1102,7 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
     state["status"] = "running"
     state["pid"] = os.getpid()
     state["hostname"] = socket.gethostname()
-    state["lanes"] = []
+    state["lanes"] = [watched[i] for i in sorted(watched)]
     state.pop("ended_at", None)
     save_state(state_path, state)
 
@@ -1037,7 +1118,8 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
         save_state(state_path, state)
 
     def sync_lanes():
-        state["lanes"] = [lane_state_entry(l) for l in sorted(lanes, key=lambda l: l["index"])]
+        entries = [lane_state_entry(l) for l in lanes] + list(watched.values())
+        state["lanes"] = sorted(entries, key=lambda e: e["index"])
         save_state(state_path, state)
 
     lanes = []
@@ -1053,6 +1135,12 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
                 continue
             lanes.remove(lane)
             record_result(complete_lane(lane, rc, queue_dir, parallel))
+            sync_lanes()
+        for i, lane in list(watched.items()):
+            if run_records.is_pid_alive(lane.get("pid")):
+                continue
+            del watched[i]
+            record_result(outlived_lane_entry(lane, queue_dir))
             sync_lanes()
 
         # Interrupt escalation (act once per stage)
@@ -1071,7 +1159,8 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
         if pending and _interrupt_count == 0:
             launchable = None
             for i in list(pending):
-                verdict, detail = dependency_status(runs[i], runs, results, lanes, pending)
+                verdict, detail = dependency_status(runs[i], runs, results, lanes, pending,
+                                                    alive=watched)
                 if verdict == "fail":
                     pending.remove(i)
                     print(f"[{i + 1}/{total_runs}] {runs[i]['name']}: skipped -- {detail}",
@@ -1087,7 +1176,7 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
                     if runs[i].get("after"):
                         if runs[i]["kind"] == "train":
                             runs[i]["chain"] = prepare_chained_config(
-                                runs[i], i, queue_dir, checkpoint)
+                                runs[i], i, queue_dir, checkpoint, prior=by_index.get(i))
                         else:
                             runs[i]["checkpoint"] = checkpoint
                     lanes.append(launch_run(runs[i], i, total_runs, queue_dir,
@@ -1118,6 +1207,35 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
 
     print_summary(results, total_runs, time.time() - queue_start, state_path)
     return results
+
+
+def outlived_lane_entry(lane, queue_dir):
+    """queue_state entry for a training lane that outlived a dead runner and
+    has now exited: no exit code to read, so its run.json status decides
+    (`completed` = success)."""
+    index = lane["index"]
+    run_dir = find_run_dir_by_record(queue_dir, index)
+    record = run_records.load_record(run_dir) if run_dir else None
+    success = bool(record) and record.get("status") == "completed"
+    print(f"[{index + 1}] {lane['name']}: trainer of the dead runner exited "
+          f"({'SUCCESS' if success else 'FAILED'}, run.json status "
+          f"{(record or {}).get('status')})" + (f"; run dir {run_dir}" if run_dir else ""),
+          flush=True)
+    entry = {
+        "index": index,
+        "name": lane["name"],
+        "config": lane.get("config"),
+        **{k: lane[k] for k in CHAIN_KEYS if k in lane},
+        "status": "success" if success else "failed",
+        "exit_code": 0 if success else -1,
+        "duration_seconds": _lane_duration(lane),
+        "run_dir": run_dir,
+        "stats": load_run_stats(run_dir),
+        "outlived_runner": True,
+    }
+    if lane.get("log_file"):
+        entry["log_file"] = lane["log_file"]
+    return entry
 
 
 def _failed_entry(index, run, reason, by_index):

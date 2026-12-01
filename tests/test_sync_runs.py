@@ -52,6 +52,12 @@ def _make_remote(root):
     (q / "queue_state.yaml").write_text("status: finished")
     (q / "queue.yaml").write_text("runs: []")
     (q / "logs" / "00_exp.log").write_text("log")
+    (q / "configs").mkdir()
+    (q / "configs" / "01_pred.yaml").write_text("predicted_reply_channels: x")  # chained launch config
+    (q / "checkpoints").mkdir()
+    (q / "checkpoints" / "01_aux.pt").write_bytes(b"parent copy")  # its parent checkpoint copy
+    (run / "configs").mkdir()
+    (run / "configs" / "stray.yaml").write_text("x: 1")  # not a queue dir: left behind
     inbox = root / "queue_inbox"
     (inbox / "done").mkdir(parents=True)
     (inbox / "daemon.yaml").write_text("status: running")
@@ -83,6 +89,9 @@ class TestPull:
         assert (dest / "other__2__20261101_130000" / "run.json").exists()
         assert (dest / "queue__20261101_120000" / "queue_state.yaml").exists()
         assert (dest / "queue__20261101_120000" / "logs" / "00_exp.log").exists()
+        assert (dest / "queue__20261101_120000" / "configs" / "01_pred.yaml").exists()
+        assert (dest / "queue__20261101_120000" / "checkpoints" / "01_aux.pt").read_bytes() == b"parent copy"
+        assert not (run / "configs").exists()
         assert (dest / "queue_inbox" / "daemon.yaml").exists()
         assert (dest / "queue_inbox" / "done" / "queue__x_job.yaml").exists()
         assert (dest / "calibration" / "calibration_1.json").exists()

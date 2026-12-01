@@ -173,6 +173,33 @@ class TestPredictorChecks:
         with pytest.raises(FileNotFoundError):
             MegaMekSimEnv(config=_cfg(pred="/nonexistent/latest.pt"))
 
+    def test_sha256_checked_at_load(self, predictor_ckpt):
+        """predicted_reply_channels_sha256 (train_queue.py writes it into a
+        chained entry's config copy): the right hash loads, a wrong one fails
+        loudly in the predictor and through the env."""
+        import hashlib
+        from pathlib import Path
+        sha = hashlib.sha256(Path(predictor_ckpt).read_bytes()).hexdigest()
+        rp = ReplyPredictor(predictor_ckpt, 17, 16, BOARD_CHANNELS + REACH_CHANNELS, "heuristic",
+                            expected_sha256=sha)
+        assert rp.path == predictor_ckpt
+        ReplyPredictor(predictor_ckpt, 17, 16, BOARD_CHANNELS + REACH_CHANNELS, "heuristic",
+                       expected_sha256=sha.upper())
+        with pytest.raises(ValueError, match="has sha256 " + sha):
+            ReplyPredictor(predictor_ckpt, 17, 16, BOARD_CHANNELS + REACH_CHANNELS, "heuristic",
+                           expected_sha256="0" * 64)
+        with pytest.raises(ValueError, match="predicted_reply_channels_sha256"):
+            MegaMekSimEnv(config=_cfg(pred=predictor_ckpt,
+                                      predicted_reply_channels_sha256="0" * 64))
+        e = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, predicted_reply_channels_sha256=sha))
+        assert e._predictor is not None
+        e.close()
+
+    def test_sha256_needs_the_checkpoint(self):
+        assert MegaMekConfig().predicted_reply_channels_sha256 == ""
+        with pytest.raises(ValueError, match="requires predicted_reply_channels"):
+            _cfg(predicted_reply_channels_sha256="ab" * 32)
+
 
 class TestEnvBlock:
     def test_obs_size_and_prefix_is_reach_observation(self, env, reach_env):

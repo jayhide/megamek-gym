@@ -83,6 +83,15 @@ class PredPlanes:
         return self.values
 
 
+def file_sha256(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 class ReplyPredictor:
     """A frozen enemy-hex predictor loaded from a checkpoint with an
     auxiliary head (``aux_enemy_coef > 0``, ``enemy_reach_channels: true``).
@@ -93,10 +102,17 @@ class ReplyPredictor:
     """
 
     def __init__(self, path: str, board_h: int, board_w: int, expected_channels: int,
-                 jump_mode: str):
+                 jump_mode: str, expected_sha256: str = ""):
         from megamek_gym.agent import load_spatial_agent
         if not os.path.exists(path):
             raise FileNotFoundError(f"predicted_reply_channels checkpoint not found: {path}")
+        if expected_sha256:
+            actual = file_sha256(path)
+            if actual != expected_sha256.lower():
+                raise ValueError(
+                    f"predicted_reply_channels checkpoint {path} has sha256 {actual}, but the "
+                    f"config's predicted_reply_channels_sha256 is {expected_sha256}: the file "
+                    "changed since the config was written")
         if multiprocessing.parent_process() is not None:
             # An env worker (AsyncVectorEnv): a tiny forward pass per step must not
             # spin up a per-process intra-op thread pool next to the trainer's.

@@ -469,6 +469,7 @@ def queue_info_from_env():
             "checkpoint_field": os.environ.get("MEGAMEK_QUEUE_CHECKPOINT_FIELD"),
             "parent_run_dir": os.environ.get("MEGAMEK_QUEUE_PARENT_RUN"),
             "parent_checkpoint": os.environ.get("MEGAMEK_QUEUE_PARENT_CHECKPOINT"),
+            "parent_checkpoint_source": os.environ.get("MEGAMEK_QUEUE_PARENT_CHECKPOINT_SOURCE"),
             "parent_checkpoint_sha256": os.environ.get("MEGAMEK_QUEUE_PARENT_SHA256"),
             "launch_config": os.environ.get("MEGAMEK_QUEUE_LAUNCH_CONFIG"),
         }
