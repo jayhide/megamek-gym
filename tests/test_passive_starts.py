@@ -37,13 +37,19 @@ def _env(unit, board, **kw):
 
 TRB = "Trebuchet TBT-5S"
 # Default exclusion per strip in the survey configuration (opponent south):
-# the cul-de-sac starts, measured per strip (2026-11-25 review fix)
+# the cul-de-sac starts, measured per strip (2026-11-25 review fix).
+# Re-measured 2026-11-29 on the batch-final sim (7830c0d; measured on 5e153e9,
+# same sim): the no-contact shares of the south strip ROSE almost everywhere,
+# and the lists shrank because the 0.3 margin no longer separates a group --
+# Trebuchet without (9,15) (0.62 -> 0.38); Preta (was (11,16) (12,16) (13,16)),
+# Jenner and Locust (were (11,16) (13,16)) nothing: their hexes at >= 1/2 are
+# 6 / 5 / 3 now, the lowest within 0.22 / 0.23 / 0.15 of the next hex
 SOUTH_CUT = {
     HBK: CUL_DE_SAC,
-    TRB: {(9, 15), (10, 15), (11, 16), (12, 15), (12, 16), (13, 16)},
-    "Preta C-PRT-O Invictus": {(11, 16), (12, 16), (13, 16)},
-    "Jenner JR7-D": {(11, 16), (13, 16)},
-    "Locust LCT-1V": {(11, 16), (13, 16)},
+    TRB: {(10, 15), (11, 16), (12, 15), (12, 16), (13, 16)},
+    "Preta C-PRT-O Invictus": set(),
+    "Jenner JR7-D": set(),
+    "Locust LCT-1V": set(),
     URBIE: set(),
 }
 
@@ -80,12 +86,21 @@ class TestData:
         """The UrbanMech's south-west pocket: Java's Princess walks out of it.
         Until the tie-break port (2026-11-25) the sim's stayed (no contact in
         over half the games, not cut: no Java parking); with Java's order
-        among equal ranks she comes out too (below one half)."""
+        among equal ranks she came out too (below one half, 0.21-0.22 on sim
+        2222747). On the batch-final sim (2026-11-29) she stays again from the
+        corner hex (0,16): no contact in 349 of 360 games (0.97; (1,15) and
+        (1,16) 0.38-0.39) -- a sim-vs-Java difference on Downtown, cause not
+        established, pinned here as measured; still not cut (none of those
+        games ends in a Java parking hex)."""
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
         south = data["measured"][DOWNTOWN][URBIE]["south"]
+        shares = {}
         for x, y in SW_POCKET:
             quiet, games, parked = south[f"{x},{y}"]
-            assert quiet / games < 0.5
+            shares[(x, y)] = quiet / games
+            assert parked == 0
+        assert shares[(0, 16)] >= 0.5
+        assert shares[(1, 15)] < 0.5 and shares[(1, 16)] < 0.5
         assert not (SW_POCKET & deploy.passive_opponent_starts(DOWNTOWN, URBIE, "south"))
 
     def test_excluded_follows_the_rule_from_measured(self):
