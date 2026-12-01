@@ -342,9 +342,10 @@ RL-list moves of the Java state corpus illegal in Java's engine. Both causes are
   its search (`isMoveLegal`), and the Java-order search's records already carried the rule. Fix: the rule on
   both searches' records in `_search_outputs` (`movement._runs_into_water`; a filter on the outputs, outside the
   C-mirrored search -- exact there, since no legal run path ends where an illegal one does). Where the best
-  Java-order run path of an end state is such a path (Java would drop the end state, the Java-order search is not
-  Java's queue at every water hex), the default search's best run path is read too (`lost`) so no Java run
-  variant goes missing for it.
+  Java-order run path of an end state is such a path, the default search's best run path is read too (`lost`)
+  so no Java run variant goes missing for it. This fallback is not a rule of Java's: it compensates for the
+  sim's emulation of Java's queue (the Java-order search), which is not Java's at every water hex, so its best
+  path to an end state Java reaches legally can be an illegal one.
 - **Deck to water** (736). From the BattleForce 2 deck (2, 6) into (2, 5) / (2, 7): `Entity.calcElevation`
   (Entity.java:2459-2476) puts the unit at elevation 0 in the water, `isElevationValid` refuses it
   (MoveStep.java:3726), and Java's `MovePathLegalityFilter` (MovePathLegalityFilter.java:79-80) drops the step
@@ -369,15 +370,17 @@ RL-list moves of the Java state corpus illegal in Java's engine. Both causes are
   Downtown unchanged; Java-only variants 18,249 -> 17,712 / 206,104 -> 206,089; shared variants with Java's path
   and probability +23,854 / +13; sim-only (hex, facing) 9,613 -> 8,600 / 126,558 -> 126,425. **Not every Java
   move kept**: 15 newly Java-only (hex, facing), all in one state recorded three times
-  (`ce1c938d5f/water/bridge_deck.json.gz` obs 0 / 2 / 5: a Locust on the deck; 5 end states that the sim reached
-  only on sim-only variants before -- the Java-order search's tie at those nodes now keeps a path that turns on
-  the deck first, which the own-mass collapse filter drops; `M-deck`'s path identity), and 5 newly Java-only
+  (`ce1c938d5f/water/bridge_deck.json.gz` obs 0 / 2 / 5: a Locust *under* the bridge, (2, 6) at elevation -1,
+  state class `under-bridge`, which the sim seats on the deck; 5 end states that the sim reached only on sim-only
+  variants before -- the Java-order search's tie at those nodes now keeps a path that turns in the start hex
+  first, which the own-mass collapse filter drops; `M-deck`'s path identity), and 5 newly Java-only
   variants in 2 prone-Locust states (the end state kept at another (MP, hexes), the same tie order). Open:
   BACKLOG "Java-order search ties at the BattleForce 2 deck".
 - `tests/test_java_corpus.py` (re-pinned, totals by hand): `M-deck` 91 -> 7, `M-superset` 668 -> 608,
   `M-bridge-entry` 79 -> 65, `M-variant` 1,107 -> 1,033, `M-prob` 2,491 -> 2,256, `M-path` 10,205 -> 9,807;
   `M-under-bridge` 1,244 -> 1,256 (+12, the declared boundary: the sim's unit on the bridge hex is on the deck,
-  Java's under the bridge wades on; its Java-only (hex, facing) 8 fewer). No class's Java-only mask grew.
+  Java's is under the bridge; Java's list there has no step into the water beside it either, the cause is the
+  same tie order plus the collapse filter; its Java-only (hex, facing) 8 fewer). No class's Java-only mask grew.
 - `tests/test_legal_list_fixes.py`: on-deck states exact 30 -> 71 of 78 (sim-only 630 -> 17, Java-only 33 ->
   10); bridge mask sim-only 1,994 -> 1,915 (Java-only 2 unchanged); ruled-out bridge end states listed 12 -> 2;
   the plain reading of `_search_outputs` carries the new rules.

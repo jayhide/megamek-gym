@@ -848,15 +848,15 @@ def _search_outputs(board: Board, start_x: int, start_y: int, start_facing: int,
     # (*safe*) are looked at only for an end state whose run output is under it.
     #
     # An end state whose best Java-order run path is one the water-run rule
-    # rules out (*lost*) is one Java's own search reaches legally where the
-    # Java-order search does not: Java drops the end state when its best path
-    # is illegal (RLBotClient.addWalkAndRunPaths, then isMoveLegal), and the
-    # Java-order search is not Java's queue at every water hex. There the
-    # default search's best run path is read too and kept unless the
-    # Java-order search's best legal one is better (isBetterPath; the
-    # default's on a tie, read first), so that no Java run variant is lost
-    # (the Java state corpus: Java runs of 5 hexes past the BattleForce 2
-    # bridge that the Java-order search reaches only through the water).
+    # rules out (*lost*): there the default search's best run path is read too
+    # and kept unless the Java-order search's best legal one is better
+    # (isBetterPath; the default's on a tie, read first), so that no Java run
+    # variant is lost (the Java state corpus: Java runs of 5 hexes past the
+    # BattleForce 2 bridge that the Java-order search reaches only through the
+    # water). Not a rule of Java's: a compensation for the Java-order search,
+    # the sim's emulation of Java's queue, which is not Java's at every water
+    # hex, so its best path to an end state Java reaches legally can be an
+    # illegal one.
     lost: set = set()
     java_walk, java_run = outputs(java_accepted, True, _NO_KEYS, _NO_KEYS, None, lost)
     low = {key for key, data in java_run.items() if data[2] < run_floor}

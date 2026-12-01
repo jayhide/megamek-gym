@@ -956,11 +956,14 @@ class TestPathfinderBase:
         assert u.base_piloting_target() == 5 and probs == {0.916}
 
     def test_earlier_gyro_hit(self):
-        """Base 8: the water step at 7 (58.3 %); the one-hex wet paths from
-        (5, 11) turn, so they are runs (5-6 MP > walk 4) and carry the
+        """Base 8: the water step at 7 (58.3 %). At the start facing 1 the
+        one-hex wet paths from (5, 11) turn first and cost 5-6 MP > walk 4:
+        runs into water past walk MP after a turn, illegal since 2026-12-01
+        (the amnesty is the path's first step only, MoveStep.java:824-840 /
+        2329-2338), so none is listed, pristine or not. Dry runs carry the
         running-with-damage roll at 8 (41.6 %, checkRunningWithDamage,
-        SharedUtility.java:599-601): 0.2425 < 0.3, so the RL list drops them
-        (the RL list had no running roll until the pilot-damage merge)."""
+        SharedUtility.java:599-601), dry walks none. The wet run with both
+        rolls at a legal facing: ``test_earlier_gyro_hit_wet_run``."""
         from tools.analysis.princess_start_hexes import load_board
         board, _, _ = load_board("Map Set 6/16x17 BattleForce 2")
         game = Game(rl_unit_name=HBK, opponent_unit_names=HBK, rl_start=(5, 11),
@@ -992,6 +995,34 @@ class TestPathfinderBase:
         assert {round(m["success_probability"], 6) for m in legal
                 if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1
                 and len(m["path"]) == 1} == {0.916}
+
+    def test_earlier_gyro_hit_wet_run(self):
+        """The water roll and the running-with-damage roll on one legal path:
+        heat 10 takes the Hunchback's walk MP to 2, so the forward step into
+        the water at the start facing (3 MP) is a run under the first-step
+        amnesty (MoveStep.java:2329-2338). Pristine: the water roll alone
+        (91.6 %), listed as a run; gyro hit: 58.3 % x 41.6 % = 0.2425 < 0.3,
+        dropped by the RL list's filter (RLBotClient
+        .getMovePathSuccessProbability)."""
+        def hot(u):
+            u.heat = 10
+        u, probs = self._one_hex_wet(HBK, hot)
+        assert (u.walk_mp, u.base_piloting_target()) == (2, 5) and probs == {0.916}
+        from tools.analysis.princess_start_hexes import load_board
+        board, _, _ = load_board("Map Set 6/16x17 BattleForce 2")
+        game = Game(rl_unit_name=HBK, opponent_unit_names=HBK, rl_start=(5, 11),
+                    opp_starts=((12, 2),), board=board)
+        game.reset(seed=RL_FIRST_SEED)
+        u = game.rl_unit
+        u.x, u.y, u.facing = 5, 11, 3
+        u.heat = 10
+        moves = enumerate_moves(u, game.board, game.opp_unit)
+        wet = [m for m in moves if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1]
+        assert [(m["mp_used"], len(m["path"])) for m in wet] == [(3, 1)]
+        u.gyro_hits = 1
+        assert u.base_piloting_target() == 8
+        moves = enumerate_moves(u, game.board, game.opp_unit)
+        assert not [m for m in moves if game.board.water_depth(m["dest_x"], m["dest_y"]) == 1]
 
     def test_earlier_actuator_hit(self):
         def foot(u):

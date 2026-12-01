@@ -126,10 +126,12 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
     # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
     # ... 1244 before the deck-to-water rule (2026-12-01): the sim's unit on the bridge
-    # hex is on the deck, so its steps into the water beside it are now refused, where
-    # Java's unit under the bridge wades on (+12: Java-only (hex, facing) 8 fewer, 8
-    # more Java-only and 10 more sim-only variants at shared end states, 2 sim-only
-    # (hex, facing)) -- the declared boundary (no unit elevation)
+    # hex is on the deck, so its steps into the water beside it are now refused; Java's
+    # unit is under the bridge, and Java's list has no step into the water there either:
+    # the cause is the Java-order search's tie order plus the own-mass collapse filter
+    # (+12: Java-only (hex, facing) 8 fewer, 8 more Java-only and 10 more sim-only
+    # variants at shared end states, 2 sim-only (hex, facing)) -- the declared boundary
+    # (no unit elevation)
     "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1256),
     # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
     # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
