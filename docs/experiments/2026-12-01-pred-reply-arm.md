@@ -5,8 +5,8 @@ branch `pred-reply-arm` + `queue-train-after`; the user drops the file after the
 `70-…`, "Dispatch" below)
 Git: prepared on megamek-gym `4365e0f` (sim = last commit under `megamek_gym/`: `dba7421`), megamek
 unchanged (no Java in this experiment);
-**deploy head: the head of branch `batch-1201` (the commit that fills these two fields; its sim is the
-verified tree `fa23907`, the commits on top are docs / records only)**, **sim commit: `39f3d84`** (last
+**deploy head: the head of branch `batch-1201` (the commit that fills these two fields; its parent
+`775aa90` is the verified tree: unit suite, validation suite on megamek `2514e5fd00`, game hash, parity gate)**, **sim commit: `39f3d84`** (last
 commit under `megamek_gym/` of the deploy head; game-hash references recorded on it). **The `# >>> REACH ARM`
 block stays**: the batch changes Woodland games against the open-board retrain's sim `7830c0d` (game hash:
 `treb_woodland` 2 / 8 and `treb_woodland_long` 3 / 8 differ, from the run-damage roll and the physical-attack
