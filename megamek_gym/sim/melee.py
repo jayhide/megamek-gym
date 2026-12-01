@@ -122,15 +122,18 @@ def building_allows_physical(attacker: Unit, target: Unit, board: Board) -> bool
 
 def attacks_the_building_unported(attacker: Unit, target: Unit, board: Board) -> bool:
     """Where Java's Princess would score her physical attacks against the
-    *building* of a target inside it (``PhysicalCalculator
-    .getBestPhysicalAttack``, PhysicalCalculator.java:420-424: a
-    ``BuildingTarget`` on the target's hex, hit automatically, KickAttackAction
-    .java:289-295, the damage to the building, TWGameManager.java:12030-12045)
-    and the sim makes no attack: an attacker that could attack an adjacent
-    unit, refused by ``building_allows_physical``. Not ported (scope step
-    B4); the round log flags it (``Game._resolve_physical``)."""
+    *building* of a target inside it and the sim makes no attack: an attacker
+    able to attack the adjacent unit, which is inside a building.
+    ``PhysicalCalculator.getBestPhysicalAttack0`` (PhysicalCalculator.java:
+    418-424, megamek 2514e5fd00) swaps in a ``BuildingTarget`` on the target's
+    hex whenever ``Compute.isInBuilding(game, to)`` -- wherever the attacker
+    stands, inside the same building too -- which is hit automatically
+    (KickAttackAction.java:289-295) and damages the building
+    (TWGameManager.java:12030-12045). Not ported (scope steps B4 / B5);
+    ``select_best_physical`` refuses the target and the round log flags it
+    (``Game._resolve_physical``)."""
     return (_adjacent_and_able(attacker, target, board, buildings=False)
-            and not building_allows_physical(attacker, target, board))
+            and in_building(target, board))
 
 
 def _adjacent_and_able(attacker: Unit, target: Unit, board: Board,
@@ -759,6 +762,11 @@ def select_best_physical(
         # The game's board: a fallback to the module's Woodland would score
         # a game on another board silently on the wrong terrain.
         raise ValueError("select_best_physical needs the game's board")
+    if in_building(target, board):
+        # Java's Princess targets the building of a unit inside it, from
+        # anywhere (PhysicalCalculator.java:418-424): not ported, no attack on
+        # the unit (``attacks_the_building_unported`` flags it)
+        return None
     best = None
     best_score = 0.0
     for opt in physical_options(attacker, target, board, arms_fired,

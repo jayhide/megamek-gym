@@ -692,6 +692,10 @@ class TestPhysicalIntoBuilding:
         g, b, me, you = self._setup()
         monkeypatch.setattr(melee, "building_allows_physical", lambda a, t, bd: True)
         assert melee.can_kick(you, me, b)
+        # Princess's own refusal of a target inside (PhysicalCalculator.java:
+        # 418-424) still holds; with it off as well she attacks the unit
+        assert melee.select_best_physical(you, me, board=b) is None
+        monkeypatch.setattr(melee, "in_building", lambda u, bd: False)
         assert melee.select_best_physical(you, me, board=b) is not None
         monkeypatch.undo()
         b2 = _town_exits()
@@ -724,6 +728,34 @@ class TestPhysicalIntoBuilding:
         assert in_building(you, b) and in_building(me, b)
         assert not melee.can_kick(you, me, b)
         assert melee.select_best_physical(you, me, board=b) is None
+
+    def test_princess_in_the_same_building_targets_the_building(self):
+        """Inside the same building the kick is possible by the attack's own
+        rule, but Java's Princess scores her attacks against a
+        ``BuildingTarget`` whenever the target is inside a building, wherever
+        she stands (PhysicalCalculator.java:418-424): her choice is no attack
+        on the unit, and the physical phase flags the unported building
+        attack. Control: the same two hexes as one building with the target
+        on the roof (not inside) -- she attacks the unit, no flag."""
+        from megamek_gym.sim import melee
+        same = {(3, 3): (90, 2, 4, 63), (3, 2): (90, 2, 4, 63)}
+        g, b, me, you = self._setup(bldg=same)
+        assert in_building(you, b) and in_building(me, b)
+        assert melee.can_kick(you, me, b)
+        assert melee.select_best_physical(you, me, board=b) is None
+        assert melee.attacks_the_building_unported(you, me, b)
+        assert g._resolve_physical([{}]) == []
+        assert g.physical_unported == [{"attacker": you.entity_id, "target": me.entity_id,
+                                        "unported": "physical attack at the building of a "
+                                                    "unit inside (B4)"}]
+        g, b, me, you = self._setup(bldg={(3, 3): (90, 1, 4, 63), (3, 2): (90, 1, 4, 63)},
+                                    target_elev=1)
+        you.place(3, 2, 1)
+        assert not in_building(me, b)
+        assert melee.select_best_physical(you, me, board=b) is not None
+        assert not melee.attacks_the_building_unported(you, me, b)
+        assert len(g._resolve_physical([{}])) == 1
+        assert not getattr(g, "physical_unported", None)
 
     def test_physical_phase_flags_the_building_attack(self):
         """The game's physical phase: Princess next to the RL unit inside the
