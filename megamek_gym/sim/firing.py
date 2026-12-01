@@ -11,8 +11,8 @@ from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.breach import breach_check, on_breached_slot_hit, on_location_destroyed
 from megamek_gym.sim.crew import auto_eject, damage_crew
-from megamek_gym.sim.los import LosTable, _degree, divided_left_better
-from megamek_gym.sim.elevation import legacy_los_height, settle, unit_elevation
+from megamek_gym.sim.los import LosTable, _degree, divided_left_better, java_los, los_in_building
+from megamek_gym.sim.elevation import in_building, settle, unit_elevation
 from megamek_gym.sim.unit import (
     TRANSFER_TABLE,
     Location,
@@ -166,6 +166,17 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # table (target_has_partial_cover); one +1 whatever sets the cover.
     if line_cover:
         tn += 1
+
+    if board.has_any_building:
+        # "target in a building hex": attacker and target inside the same
+        # building (Compute.getTargetTerrainModifier, Compute.java:3135-3138,
+        # with ComputeToHit's isInSameBuilding, ComputeToHit.java:329)
+        if in_same_building(attacker, target, board):
+            tn += 1
+        # a standing mek on the ground floor of a building: partial cover of
+        # its own, on top of the line's (ComputeToHit.java:693-707)
+        if short_building_cover(target, board):
+            tn += 1
 
     # Attacker prone: leg weapons impossible, arm-destroyed blocks all
     if attacker.prone:
@@ -843,7 +854,8 @@ class Volley:
     """
 
     __slots__ = ("attacker", "target", "twist", "flip_arms", "shots", "heat",
-                 "arms_fired", "dist", "side", "cover", "ams_shot")
+                 "arms_fired", "dist", "side", "cover", "ams_shot", "thru", "table",
+                 "cover_hex")
 
     def __init__(self, attacker: Unit, target: Unit, twist: int, flip_arms: bool,
                  dist: int, side: str, cover: bool = False) -> None:
@@ -861,18 +873,76 @@ class Volley:
         self.cover = cover
         # Index into ``shots`` of the attack the target's AMS engages (or None)
         self.ams_shot: int | None = None
+        # Java's thruBldg of the line (a building id, -1 none): no absorption
+        # by the target's building when the line runs through it
+        self.thru = -1
+        # hit table: "normal" (the side tables), or Java's HIT_ABOVE /
+        # HIT_BELOW for a shot inside a building between different heights
+        self.table = "normal"
+        # the building hex a hit on the partial cover damages (or None)
+        self.cover_hex: tuple[int, int] | None = None
+
+
+def unit_top(unit: Unit, board: Board) -> tuple[int, int]:
+    """(absolute height of the unit's top, its height) as Java's line of sight
+    draws a mek (``LosEffects.calculateLOS``, LosEffects.java:642-653: hex
+    level + ``getElevation()`` + ``Mek.height()``, 1 standing, 0 prone): on a
+    roof, inside a building (prone: at the floor), in a basement, on a bridge
+    deck, at the bottom of water. Until scope step B4 a mek on a building hex
+    was drawn standing on the hex surface whatever it did
+    (``elevation.legacy_los_height``)."""
+    h = 0 if unit.prone else 1
+    return board._elev[unit.x][unit.y] + unit_elevation(unit, board) + h, h
+
+
+def unit_los_full(attacker: Unit, target: Unit, board: Board,
+                  los_table: LosTable) -> tuple[bool, int, bool, int]:
+    """``unit_los`` and Java's ``thruBldg`` (the building id the whole line
+    runs through, -1 for none): when both units are inside a building on the
+    line's terms (``los.los_in_building``: their tops below the roof) the line
+    is Java's ``LosEffects`` with ``thruBldg`` (``los.java_los``; building
+    levels and hexes between them, the attacker's building blocking nothing
+    while the line stays in it), else ``LosTable.effects`` at both heights."""
+    a_abs, a_h = unit_top(attacker, board)
+    t_abs, t_h = unit_top(target, board)
+    ax, ay, tx, ty = attacker.x, attacker.y, target.x, target.y
+    if (board.has_any_building
+            and los_in_building(board, ax, ay, a_abs - board._elev[ax][ay])
+            and los_in_building(board, tx, ty, t_abs - board._elev[tx][ty])):
+        return los_table.effects_inside(ax, ay, a_abs, a_h, tx, ty, t_abs, t_h)
+    los, mod, cover = los_table.effects(ax, ay, a_abs, tx, ty, t_abs, t_h > 0)
+    return los, mod, cover, -1
 
 
 def unit_los(attacker: Unit, target: Unit, board: Board,
              los_table: LosTable) -> tuple[bool, int, bool]:
     """(line of sight, intervening-terrain modifier, line partial cover) from
-    ``attacker`` to ``target`` at their own heights
-    (``elevation.legacy_los_height``: prone one level lower, in water at the
-    bottom, on a bridge deck; on a building hex the surface + 1)."""
-    return los_table.effects(
-        attacker.x, attacker.y, legacy_los_height(attacker, board),
-        target.x, target.y, legacy_los_height(target, board),
-        not target.prone)
+    ``attacker`` to ``target`` at their own heights (``unit_top``: prone one
+    level lower, in water at the bottom, on a bridge deck, on a roof, inside
+    a building; ``unit_los_full``)."""
+    return unit_los_full(attacker, target, board, los_table)[:3]
+
+
+def in_same_building(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Java ``Compute.isInSameBuilding`` (Compute.java:6270-6282): both units
+    inside a building (``isInBuilding`` at the entity's own elevation, not its
+    top: a standing mek on the ground floor of a one-storey building counts)
+    and the two hexes of the same building."""
+    if not (in_building(attacker, board) and in_building(target, board)):
+        return False
+    return board._bldg_group[attacker.x][attacker.y] == board._bldg_group[target.x][target.y]
+
+
+def short_building_cover(target: Unit, board: Board) -> bool:
+    """Java ``WeaponAttackAction.targetInShortCoverBuilding``
+    (WeaponAttackAction.java:764-784): a building in the target's hex, the
+    target standing (``getHeight() > 0``) and its top one level above the hex
+    surface (``relHeight() == 1``: standing on the ground floor of any
+    building). ``ComputeToHit`` adds it as horizontal partial cover whatever
+    the line (ComputeToHit.java:693-707): +1 to hit, the partial-cover table,
+    the target's own building takes a leg hit."""
+    return (not target.prone and board._bldg_cf[target.x][target.y] > 0
+            and unit_elevation(target, board) == 0)
 
 
 def water_partial_cover(target: Unit, board: Board) -> bool:
@@ -882,7 +952,7 @@ def water_partial_cover(target: Unit, board: Board) -> bool:
     deck above it) and standing (``height() > 0``)."""
     x, y = target.x, target.y
     return (not target.prone and board.water_depth(x, y) == 1
-            and legacy_los_height(target, board) == board.elevation(x, y))
+            and unit_top(target, board)[0] == board.elevation(x, y))
 
 
 def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
@@ -890,10 +960,66 @@ def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
     """The target has partial cover as seen from the attacker, so leg hits
     strike the cover (Java ``ComputeTerrainMods.java:183-205``,
     ``HIT_PARTIAL_COVER``): the line's cover (the one that also adds +1 to
-    hit) or the water it stands in (no modifier of its own)."""
+    hit), the water it stands in (no modifier of its own) or the short
+    building it stands in (``short_building_cover``, +1 of its own)."""
     if target.prone:
         return False
-    return unit_los(attacker, target, board, los_table)[2] or water_partial_cover(target, board)
+    return (unit_los(attacker, target, board, los_table)[2] or water_partial_cover(target, board)
+            or short_building_cover(target, board))
+
+
+def cover_building_hex(attacker: Unit, target: Unit, board: Board) -> tuple[int, int] | None:
+    """The building hex a hit on the target's partial cover damages (Java
+    ``ToHitData.getCoverBuildingPrimary`` / ``getCoverLocPrimary`` read by
+    ``WeaponHandler.handlePartialCoverHit``, WeaponHandler.java:1444-1535): the
+    target's own hex when it has short-building cover (that ``LosEffects`` is
+    added last and always takes the damageable cover, ComputeToHit.java:
+    696-706, LosEffects.java:218), else the damageable cover of the line
+    (``los.java_los``: the last hex, in line order, that gave the target --
+    or the attacker -- cover and holds a building), None when that cover is no
+    building (a hill, the water)."""
+    if not board.has_any_building:
+        return None
+    if short_building_cover(target, board):
+        return (target.x, target.y)
+    a_abs, a_h = unit_top(attacker, board)
+    t_abs, t_h = unit_top(target, board)
+    jl = java_los(board, attacker.x, attacker.y, a_abs, a_h, target.x, target.y, t_abs, t_h,
+                  both_inside=(los_in_building(board, attacker.x, attacker.y,
+                                               a_abs - board._elev[attacker.x][attacker.y])
+                               and los_in_building(board, target.x, target.y,
+                                                   t_abs - board._elev[target.x][target.y])))
+    return jl.cover_loc if jl.dmg_cover else None
+
+
+def inside_hit_table(attacker: Unit, target: Unit, board: Board, thru: int) -> str:
+    """The hit table of a shot between two units inside one building
+    (ComputeTerrainMods.java:283-293, "elevation differences inside
+    building"): with the line's ``thruBldg`` and ``aElev != tElev``, Java's
+    hits from above (``aElev > tElev``) or below, else "normal". ``aElev`` is
+    the attacker's weapon firing height (``Entity.getWeaponFiringHeight`` =
+    ``getHeight()``: 1 standing, 0 prone), ``tElev`` the target's elevation
+    (ComputeToHit.java:497-498) -- Java compares the two as they are, so a
+    standing mek fires from above at one on the same ground floor. The
+    short-building cover is added to the line's ``LosEffects`` before this
+    reads it and drops its ``thruBldg`` (``LosEffects.add``; the cover's has
+    none, ComputeToHit.java:696-706): a standing target on a ground floor gets
+    the partial-cover table instead."""
+    if thru < 0 or short_building_cover(target, board):
+        return "normal"
+    a_elev = 0 if attacker.prone else 1
+    t_elev = unit_elevation(target, board)
+    if a_elev == t_elev:
+        return "normal"
+    return "above" if a_elev > t_elev else "below"
+
+
+def miss_hits_building(volley: "Volley", board: Board) -> bool:
+    """A missed shot damages the target's building (WeaponHandler.java:
+    860-864, 531-554: TW p. 171): the target inside a building
+    (``Compute.isInBuilding``), not infantry, the attacker at most one hex
+    away."""
+    return volley.dist <= 1 and in_building(volley.target, board)
 
 
 def declare_fire(attacker: Unit, target: Unit, board: Board,
@@ -963,6 +1089,15 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     volley = Volley(attacker, target, twist, flip_arms, dist,
                     determine_hit_side(attacker, target, board),
                     cover=target_has_partial_cover(attacker, target, board, los_table))
+    if board.has_any_building:
+        volley.thru = unit_los_full(attacker, target, board, los_table)[3]
+        # the short-building cover is added to the line's LosEffects after
+        # ToHitData took its thruBldg (ComputeToHit.java:635 / 705): absorption
+        # still sees the line's, the hit table no building (LosEffects.add
+        # drops thruBldg, the cover's has none)
+        volley.table = inside_hit_table(attacker, target, board, volley.thru)
+        if volley.cover:
+            volley.cover_hex = cover_building_hex(attacker, target, board)
     # Flipped arms cannot punch this round (Java PunchAttackAction: "arms are flipped")
     if flip_arms:
         volley.arms_fired.update((0, 1))
@@ -1094,6 +1229,64 @@ def cluster_group_size(weapon: WeaponData) -> int:
     return 5 if weapon.name.startswith("LRM") else 1
 
 
+_ABOVE = (Location.LA, Location.LT, Location.CT, Location.RT, Location.RA, Location.HD)
+_BELOW = (Location.LL, Location.LL, Location.LT, Location.RT, Location.RL, Location.RL)
+
+
+def _volley_hit_location(volley: Volley, rng) -> tuple[Location, bool]:
+    """A hit's location on the volley's table: the side tables, or Java's
+    hits from above / below (``Mek.rollHitLocation``, Mek.java:2350-2405: one
+    d6; above 1 LA, 2 LT, 3 CT, 4 RT, 5 RA, 6 head; below 1-2 LL, 3 LT, 4 RT,
+    5-6 RL; rear armor from the rear side; no through-armor critical)."""
+    if volley.table == "normal":
+        return roll_hit_location(volley.side, rng)
+    roll = d6(1, rng)
+    return (_ABOVE if volley.table == "above" else _BELOW)[roll - 1], False
+
+
+def building_absorbs(target: Unit, board: Board, thru: int = -1) -> int:
+    """What the target's building takes off each hit (Java
+    ``WeaponHandler.handle`` / ``handleEntityDamage``, WeaponHandler.java:
+    1155-1161, 1617-1628, 1684-1713): ``ceil(phase CF / 10)``
+    (``IBuilding.getAbsorption``, the CF the phase started with) when the
+    target is inside a building (``Compute.isInBuilding`` at its own
+    elevation: ground floor, an upper floor, the basement -- not the roof),
+    the line does not run through that building (``thruBldg``: the attacker
+    inside it with the whole line in it), and the target does not stick out
+    of it (``unitStickingOutOfBuilding``: standing, its base below the hex's
+    ceiling and its top at or above it -- the ceiling is Java's absolute
+    ``Hex.ceiling()``, level + the building's height, against the unit's
+    elevation above the hex: Java's formula, exact on level-0 hexes); else 0."""
+    if thru >= 0 or not in_building(target, board):
+        return 0
+    x, y = target.x, target.y
+    e = unit_elevation(target, board)
+    if not target.prone:
+        ceiling = board._elev[x][y] + board._bldg_elev[x][y]
+        if e < ceiling <= e + 1:
+            return 0
+    return math.ceil(board._bldg_phase_cf[x][y] / 10.0)
+
+
+def damage_building_at(board: Board, x: int, y: int, damage: int, units) -> None:
+    """Java ``TWGameManager.damageBuilding`` on hex (x, y): the CF falls by
+    *damage* (no armor on any supported board's buildings; a damage-to-scale
+    of 1 for their classes, IBuilding.java:315-320). Java collapses a hex at
+    CF 0 only at the end of the phase (``applyBuildingDamage``); the sim's
+    firing phase still collapses it at once (scope step B5): a unit of
+    *units* in the hex is then re-seated on the rubble, crushed in its
+    basement (BuildingCollapseHandler.java:476-483)."""
+    if damage <= 0 or board._bldg_cf[x][y] <= 0:
+        return
+    here = [u for u in units if u is not None and (u.x, u.y) == (x, y)]
+    below = [u for u in here if unit_elevation(u, board) < 0]
+    if board.damage_building(x, y, damage):
+        for u in below:
+            u.destroyed = True
+        for u in here:
+            settle(u, board)
+
+
 def resolve_volley(volley: Volley, board: Board,
                    rng: random.Random | None = None) -> dict:
     """Apply a declared volley to its target, shot by shot. Returns a summary
@@ -1105,6 +1298,15 @@ def resolve_volley(volley: Volley, board: Board,
     marked destroyed only when the phase ends, ``Entity.applyDamage``). The
     target takes damage as it stands when the shot is resolved, and keeps
     taking it once destroyed.
+
+    Buildings (scope step B4): a hit on a target inside a building loses
+    ``building_absorbs`` to the building, cluster group by cluster group; a
+    hit on the partial cover damages the cover's building (``Volley.cover_hex``,
+    ``WeaponHandler.handlePartialCoverHit``: the group's damage); a shot that
+    misses a target inside a building from at most one hex away damages the
+    building instead (WeaponHandler.java:860-864, 1236-1257: TW p. 171), its
+    hits counted as on a hit -- the cluster roll, and the AMS assigned to it,
+    are made (``calcHits`` runs on that miss too).
     """
     r = rng or random
     attacker, target = volley.attacker, volley.target
@@ -1112,6 +1314,29 @@ def resolve_volley(volley: Volley, board: Board,
     defender_ams_heat = 0
     hits: list[dict] = []
     use_rear = (volley.side == "rear")
+    units = (attacker, target)
+
+    def cluster_count(si: int, w) -> tuple[int, bool]:
+        nonlocal defender_ams_heat
+        # Cluster weapon: determine how many missiles hit
+        cluster_roll = d6(2, r)
+        # AMS: -4 to the cluster roll of the one attack it was assigned to
+        ams_mod = 0
+        if volley.ams_shot == si:
+            target.consume_ams_ammo()
+            ams_mod = -4
+            defender_ams_heat += 1
+        return cluster_hits(cluster_roll + ams_mod, w.cluster_size), ams_mod != 0
+
+    def deliver(loc, dmg, is_tac) -> int:
+        absorbs = building_absorbs(target, board, volley.thru) if board.has_any_building else 0
+        if absorbs > 0:
+            to_bldg = min(absorbs, dmg)
+            dmg -= to_bldg
+            damage_building_at(board, target.x, target.y, to_bldg, units)
+            if dmg <= 0:
+                return 0     # the building took the whole shot (no damage, no critical)
+        return apply_damage(target, loc, dmg, use_rear, r, is_tac=is_tac, board=board)
 
     for si, shot in enumerate(volley.shots):
         w = attacker.template.weapons[shot.weapon_index]
@@ -1119,20 +1344,19 @@ def resolve_volley(volley: Volley, board: Board,
 
         if roll < tn:
             hits.append({"weapon": w.name, "roll": roll, "tn": tn, "hit": False})
+            if board.has_any_building and miss_hits_building(volley, board):
+                # TW p. 171: the building takes the shot instead
+                if w.is_cluster:
+                    n_hits, _ = cluster_count(si, w)
+                    dmg = n_hits * w.damage
+                else:
+                    dmg = weapon_damage_at_range(w, volley.dist)
+                damage_building_at(board, target.x, target.y, dmg, units)
+                hits[-1]["building_damage"] = dmg
             continue
 
         if w.is_cluster:
-            # Cluster weapon: determine how many missiles hit
-            cluster_roll = d6(2, r)
-
-            # AMS: -4 to the cluster roll of the one attack it was assigned to
-            ams_mod = 0
-            if volley.ams_shot == si:
-                target.consume_ams_ammo()
-                ams_mod = -4
-                defender_ams_heat += 1
-
-            n_hits = cluster_hits(cluster_roll + ams_mod, w.cluster_size)
+            n_hits, ams_engaged = cluster_count(si, w)
 
             # LRMs land in groups of 5 missiles, SRMs missile by missile, each
             # group on its own location (Java MissileWeaponHandler /
@@ -1143,17 +1367,18 @@ def resolve_volley(volley: Volley, board: Board,
                 group_damage = min(remaining, group) * w.damage
                 remaining -= min(remaining, group)
 
-                loc, is_tac = roll_hit_location(volley.side, r)
+                loc, is_tac = _volley_hit_location(volley, r)
                 if volley.cover and loc in _LEGS:
-                    continue        # strikes the partial cover
-                dmg_dealt = apply_damage(target, loc, group_damage, use_rear, r,
-                                         is_tac=is_tac, board=board)
-                total_damage += dmg_dealt
+                    # strikes the partial cover (and its building)
+                    if volley.cover_hex is not None:
+                        damage_building_at(board, *volley.cover_hex, group_damage, units)
+                    continue
+                total_damage += deliver(loc, group_damage, is_tac)
 
             hits.append({
                 "weapon": w.name, "roll": roll, "tn": tn, "hit": True,
                 "missiles": n_hits, "damage": n_hits * w.damage,
-                "ams_engaged": ams_mod != 0,
+                "ams_engaged": ams_engaged,
             })
         else:
             # Direct fire weapon — use range-dependent damage
@@ -1167,19 +1392,21 @@ def resolve_volley(volley: Volley, board: Board,
                 if 5 < d6(2, r) < 9:
                     loc, is_tac = shot.aimed_loc, False
             if loc is None:
-                loc, is_tac = roll_hit_location(volley.side, r)
+                loc, is_tac = _volley_hit_location(volley, r)
             if volley.cover and loc in _LEGS:
                 # Java WeaponHandler.handleEntityDamage: with horizontal partial
                 # cover a hit located on a leg strikes the cover
-                # (Mek.removePartialCoverHits) and does nothing to the unit.
+                # (Mek.removePartialCoverHits) and does nothing to the unit;
+                # a building that gives the cover takes the shot
+                # (handlePartialCoverHit)
+                if volley.cover_hex is not None:
+                    damage_building_at(board, *volley.cover_hex, actual_damage, units)
                 hits.append({
                     "weapon": w.name, "roll": roll, "tn": tn, "hit": True,
                     "location": loc.name, "damage": 0, "cover": True,
                 })
                 continue
-            dmg_dealt = apply_damage(target, loc, actual_damage, use_rear, r,
-                                     is_tac=is_tac, board=board)
-            total_damage += dmg_dealt
+            total_damage += deliver(loc, actual_damage, is_tac)
 
             hits.append({
                 "weapon": w.name, "roll": roll, "tn": tn, "hit": True,
@@ -1231,9 +1458,10 @@ def apply_damage(target: Unit, loc: Location, damage: int,
     critical chance: one critical-hit roll on the location hit, even when the
     armor absorbs all of the damage.
 
-    If *board* is provided and the target is inside a building, the building
-    absorbs ceil(CF/10) of the incoming damage (reducing building CF) before
-    the remainder reaches the unit.
+    *board*: the board the hit lands on (an automatic ejection's landing).
+    What a building absorbs of a hit on a unit inside it is taken off before
+    this call (``resolve_volley``; scope step B4: until then every unit on a
+    building hex, the roof included, lost ``ceil(current CF / 10)`` here).
 
     A hit on the head costs the pilot a hit (``crew.damage_crew``, with its
     consciousness rolls) after the location's critical rolls, unless the hit
@@ -1243,29 +1471,11 @@ def apply_damage(target: Unit, loc: Location, damage: int,
     terrain modifier); falls pass it without *board*, which would add building
     absorption.
 
-    Returns total damage actually applied to the unit (excludes building
-    absorption).
+    Returns total damage actually applied to the unit.
     """
     r = rng or random
     if eject_board is None:
         eject_board = board
-
-    # Building damage absorption
-    if board is not None and board.has_building(target.x, target.y):
-        bldg_cf = board.building_cf(target.x, target.y)
-        absorption = math.ceil(bldg_cf / 10.0)
-        absorbed = min(absorption, damage)
-        if absorbed > 0:
-            below = unit_elevation(target, board) < 0
-            if board.damage_building(target.x, target.y, absorbed):
-                if below:
-                    # a unit in the basement is crushed when the building
-                    # collapses (BuildingCollapseHandler.java:476-483)
-                    target.destroyed = True
-                settle(target, board)   # collapsed: left standing on the rubble
-            damage -= absorbed
-        if damage <= 0:
-            return 0
 
     total_applied = 0
     remaining = damage

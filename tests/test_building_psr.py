@@ -162,10 +162,13 @@ class TestRoofMoveEnumeration:
 # ---------------------------------------------------------------------------
 
 class TestMeleeBuildingAbsorption:
-    """Physical attack damage absorbed by building when target is inside."""
+    """A kick at a mek on a building's roof: no absorption (buildings step B4).
+    Java absorbs only for a target inside (``Compute.isInBuilding``,
+    TWGameManager.java:12057-12066); a target inside is never kicked by
+    Princess (she attacks the building, ``melee.building_attack_options``).
+    Until B4 the sim absorbed ``ceil(CF / 10)`` on any unit on a building hex."""
 
-    def test_kick_damage_absorbed_by_building(self):
-        """Kick at target in building: building absorbs ceil(CF/10)."""
+    def test_kick_on_a_roof_not_absorbed(self):
         board = _make_building_board({(8, 7): (40, 1, 1)})
 
         attacker = Unit(UNIT_TEMPLATES["Trebuchet TBT-5S"],
@@ -174,26 +177,19 @@ class TestMeleeBuildingAbsorption:
 
         target = Unit(UNIT_TEMPLATES["Trebuchet TBT-5S"],
                       entity_id=1, owner=1)
-        target.x, target.y, target.facing = 8, 7, 3
+        target.x, target.y, target.facing = 8, 7, 3     # on the roof (hex elevation)
 
-        # Kick damage = floor(50/5) = 10
-        # Building absorption = ceil(40/10) = 4
-        # Damage to unit = 10 - 4 = 6
         assert kick_damage(attacker, 0) == 10
-
-        attack = {"attack_type": "kick", "arm_or_leg_idx": 0,
-                  "expected_damage": 10}
-
         rng = ReplayRng([
             3, 4,    # to-hit roll: 7 (hit)
             3,       # melee kick hit loc (1d6): 3 -> RL (front kick table)
         ])
-        rl_armor_before = target.armor[Location.RL][0]  # 15
+        rl_armor_before = target.armor[Location.RL][0]
 
         result = _resolve_kick(attacker, target, 0, "front", False, rng,
                                board=board)
 
         assert result["hit"] is True
-        assert result["damage"] == 6  # 10 - 4 absorbed
-        assert target.armor[Location.RL][0] == rl_armor_before - 6
-        assert board._bldg_cf[8][7] == 36  # 40 - 4
+        assert result["damage"] == 10
+        assert target.armor[Location.RL][0] == rl_armor_before - 10
+        assert board._bldg_cf[8][7] == 40

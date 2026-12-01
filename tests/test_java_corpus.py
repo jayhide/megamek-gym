@@ -129,8 +129,19 @@ PINNED: dict[str, tuple[str, int]] = {
     # (skid/dt_locust_1:15) is exact in tests/data/building_states.json.gz, which
     # carries Java's building state; with it all 286 compared decisions inside and all
     # 2,660 inside probes are exact (tests/test_buildings_inside.py)
-    "M-inside": ("known (the corpus keeps no building state: basements, CF)", 662),
-    "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
+    # 633 since buildings step B4 (2026-12-01): its 662 were 611 move + 51 fire entries;
+    # line of sight from each unit's own elevation (inside, in a basement) took the
+    # fire part to 22 (-41 toward Java, +12 new): the 12 are 4 states whose record lacks
+    # what the comparator needs -- a unit "standing inside" on a hex Java shows as rubble
+    # in its 4df46c5cb8 re-collection (this slice keeps no building state: the sim adds
+    # the short-building cover / same-building +1 Java has not) and one volley elevation
+    # the record does not carry (the unit moved before the next observation: the sim
+    # reads the roof, Java had it inside); every such state of the 4df46c5cb8 corpus,
+    # which carries both, is exact (docs/experiments/2026-12-01-buildings-b4.md)
+    "M-inside": ("known (the corpus keeps no building state: basements, CF, rubble; some volley elevations)", 633),
+    # F-roof (27 on the slice until 2026-12-01) is gone: buildings step B4 draws a mek on
+    # a roof on the roof (firing.unit_top: level + elevation + height, Java's
+    # LosEffects.calculateLOS, LosEffects.java:642-653). No allowance left.
     # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
     # 1244 before B2: the reconstruction seats Java's elevation under the bridge
     # (-1); the line of sight of 2 BattleForce 2 fire states then agrees with
@@ -181,7 +192,8 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
     "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),
     # 73 before B2: the plans of the 2 under-bridge fire states above
-    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 71),
+    # 71 before B4: 23 plans of the roof / inside states above follow Java's now
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 48),
     "F-plan": ("unverified", 1),
     "F-other": ("unverified", 18),
     # --- unit -------------------------------------------------------------------

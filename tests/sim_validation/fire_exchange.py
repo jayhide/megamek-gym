@@ -355,6 +355,7 @@ class _Phase:
     exploded: set = field(default_factory=set)        # entity ids with an ammo explosion
     nested_rolls: int = 0                             # Java rolls inside an explosion's transfer
     cluster: deque = field(default_factory=deque)     # missiles per hitting salvo, current volley
+    misses: dict = field(default_factory=dict)        # attacker id -> missed attack records
     # entity id -> Java's crew_damage / crew_rolls records, roll-log order (seq):
     # the pilot's dice of head hits and ammo explosions (consciousness, ejection)
     crew: dict = field(default_factory=dict)
@@ -521,17 +522,51 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         # Java's roll log carries the missiles that hit, not the cluster roll
         return phase.cluster.popleft() if phase.cluster else orig_cluster(roll, rack_size)
 
+    orig_volley_loc = firing._volley_hit_location
+
+    def volley_hit_location(volley, rng=None):
+        if volley.table == "normal":
+            return orig_volley_loc(volley, rng)
+        # hits from above / below (Java's HIT_ABOVE = 4 / HIT_BELOW = 5): the
+        # roll log keeps the location, not the d6 (Mek.rollHitLocation notes
+        # no roll for these tables)
+        q = phase.hit_locs.get(phase.target_id)
+        want = "4" if volley.table == "above" else "5"
+        if not q:
+            errors.append(f"{where}: the sim rolls a hit location ({volley.table}) on unit "
+                          f"{phase.target_id} Java has no record of")
+            return orig_volley_loc(volley, dice)
+        rec = q.popleft()
+        if rec["table"] != want:
+            errors.append(f"{where}: hit table on unit {phase.target_id}: sim {volley.table}, "
+                          f"Java {rec['table']}")
+        table = firing._ABOVE if volley.table == "above" else firing._BELOW
+        loc = Location[rec["location"]] if rec["location"] in Location.__members__ else table[0]
+        if loc not in table:
+            errors.append(f"{where}: Java hit {rec['location']} on table {rec['table']}")
+        return loc, False
+
     def resolve_volley(volley, board, rng=None):
         phase.target_id = volley.target.entity_id
         phase.cover = volley.cover
         recs = iter(phase.attacks.get(volley.attacker.entity_id, []))
+        missed = list(phase.misses.get(volley.attacker.entity_id, []))
         phase.cluster = deque()
         ams_before = list(volley.target.ammo_remaining)
+        bldg_miss = board.has_any_building and firing.miss_hits_building(volley, board)
         for shot in volley.shots:
             w = volley.attacker.template.weapons[shot.weapon_index]
             if shot.roll >= shot.tn:
                 rec = next(recs)
                 if w.is_cluster:
+                    phase.cluster.append(rec["cluster_hits"])
+            elif w.is_cluster and bldg_miss:
+                # a miss at a unit inside a building from one hex: the salvo's
+                # missiles hit the building (calcHits runs; Java's miss record
+                # carries them)
+                rec = next((m for m in missed if m["weapon_name"] == w.name), None)
+                if rec is not None:
+                    missed.remove(rec)
                     phase.cluster.append(rec["cluster_hits"])
         dice.cluster_roll = True
         res = orig_resolve(volley, board, dice)
@@ -539,6 +574,7 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         res["_ams_shots"] = sum(ams_before) - sum(volley.target.ammo_remaining)
         return res
 
+    firing._volley_hit_location = volley_hit_location
     firing.roll_hit_location, firing._check_critical = roll_hit_location, check_critical
     firing._apply_critical, firing.cluster_hits = apply_critical, cluster_hits
     game_combat.resolve_volley, game_combat.assign_ams = resolve_volley, assign_ams
@@ -549,6 +585,7 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
     try:
         yield
     finally:
+        firing._volley_hit_location = orig_volley_loc
         firing.roll_hit_location, firing._check_critical = orig_loc, orig_check
         firing._apply_critical, firing.cluster_hits = orig_apply, orig_cluster
         game_combat.resolve_volley, game_combat.assign_ams = orig_resolve, orig_ams
@@ -695,6 +732,8 @@ class ExchangeResult:
     # (unit, Java record) per roll; trigger kinds and base terms seen
     psr_rolls: int = 0
     psr_kinds: dict = field(default_factory=dict)
+    buildings_compared: int = 0     # building hexes whose CF was compared after a phase
+    building_events: int = 0        # Java's building events (CF taken) in compared phases
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -830,8 +869,27 @@ def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: 
             res.errors.append(f"{tag}: {len(java)} Java records, the sim's rule makes {want}: {info}")
 
 
-def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
-    """Replay every firing phase of a hold duel through the sim (module docstring)."""
+def _board_at(board, obs: dict):
+    """*board* with Java's building state of *obs* (``board.buildings`` /
+    ``board.rubble``: CF, phase CF, basement, collapsed basement, rubble),
+    a snapshot; *board* itself when the observation has none."""
+    if not (obs.get("board") or {}).get("buildings"):
+        return board
+    from tools.validation.building_states import apply_state, building_diff
+    b = board.snapshot()
+    b._terrain_generation = board._terrain_generation
+    apply_state(b, building_diff(obs, board))
+    return b
+
+
+def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> ExchangeResult:
+    """Replay every firing phase of a hold duel through the sim (module docstring).
+
+    *buildings* (buildings step B4, ``building_fire.py``): every phase on a
+    board with Java's building state when the phase began (``_board_at``),
+    the CF of every building hex compared after it; a phase in which Java
+    collapses a hex is left out (the sim's firing phase collapses a hex at CF
+    0 at once, Java's at the phase end: scope step B5)."""
     res = ExchangeResult()
     steps = trace.steps
     names = trace_unit_names(steps)
@@ -869,6 +927,11 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
             # A fall in the movement phase: its hit locations and critical rolls
             # are in the same roll log, ahead of the weapon fire's.
             res.skipped.append(f"{where}: a unit fell trying to stand before the firing phase")
+            continue
+
+        if buildings and any(e["kind"].startswith("collapse")
+                             for e in roll_log.get("building_events") or []):
+            res.skipped.append(f"{where}: a building hex collapses (scope step B5)")
             continue
 
         # --- both units as the firing phase found them ---
@@ -912,9 +975,12 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         # --- Java's records of the phase ---
         java_after = _java_after(after_obs)
         attacks: dict[int, list[dict]] = {}
+        misses: dict[int, list[dict]] = {}
         for w in roll_log.get("weapon_attacks", []):
             if w["hit"]:
                 attacks.setdefault(w["attacker_id"], []).append(w)
+            else:
+                misses.setdefault(w["attacker_id"], []).append(w)
         psr_units = {p["entity_id"] for p in roll_log.get("psrs", [])
                      if p.get("fall_facing", -1) != -1}
         cooked = {h["entity_id"] for h in roll_log.get("heat_checks", [])
@@ -947,7 +1013,7 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
                           for u in pre["units"]},
             java_units=java_after,
             crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew_recs.items()},
-            crew_unapplied=crew_unapplied)
+            crew_unapplied=crew_unapplied, misses=misses)
         n_hits = sum(len(v) for v in attacks.values())
         if not n_hits:
             continue
@@ -955,7 +1021,12 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
         # --- the sim's firing phase on those dice ---
         game = Game(rl_unit_name=names[0], opponent_unit_names=[names[1]],
                     rl_start=(units[0].x, units[0].y), opp_starts=[(units[1].x, units[1].y)],
-                    board=board)
+                    board=_board_at(board, pre) if buildings else board)
+        if buildings:
+            # a lazy table of this phase's board (an eager one per phase is
+            # seconds on Downtown; the same values)
+            from megamek_gym.sim.los import LazyLosTable
+            game._los_table = LazyLosTable(game.board)
         game.rl_unit, game.opp_units = units[0], [units[1]]
         game.rl_moves_first = first_owner == 0
         game.opponent_aims = False      # dual-bot: both fire through PrincessFireProxy
@@ -1128,6 +1199,16 @@ def validate_fire_exchange_trace(trace, board) -> ExchangeResult:
             if not is_final and lost(unit) != lost(java_unit):
                 res.errors.append(f"{tag}: destroyed weapons sim={unit.weapon_destroyed} "
                                   f"java={java_unit.weapon_destroyed}")
+        if buildings:
+            for b in (after_obs.get("board") or {}).get("buildings") or []:
+                if b.get("bridge"):
+                    continue
+                x, y = b["x"], b["y"]
+                res.buildings_compared += 1
+                if game.board._bldg_cf[x][y] != b["cf"]:
+                    res.errors.append(f"{where}: building ({x}, {y}) CF sim "
+                                      f"{game.board._bldg_cf[x][y]} java {b['cf']}")
+            res.building_events += len(roll_log.get("building_events") or [])
         if len(res.errors) > n_err:
             res.errors.append(f"{where}: ^ plans rl={rl_result.get('hits')} "
                               f"opp={opp_results[0].get('hits')}")

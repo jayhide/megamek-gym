@@ -124,7 +124,7 @@ def cell_stats(recs: list[dict], merge_crew: bool) -> dict:
     # what the port does not follow around a unit inside a building: a move
     # out of it without Java's exit rules (scope step B3; game_movement
     # ._execute_move ``unported``), Princess's attack at the building of the
-    # RL unit inside it (B4; melee.attacks_the_building_unported)
+    # RL unit inside it (ported in B4: the sim makes the attack, nothing flags it; kept for older records)
     exits = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
                 if k.startswith("exit_") and k.endswith("_unported"))
     bldg_attacks = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()

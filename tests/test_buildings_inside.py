@@ -962,7 +962,10 @@ class TestRule:
         g2, me2, _ = _two(b2, (6, 6), (0, 0))
         me2.place(3, 3, -1)
         g2.board._bldg_basement[3][3] = BASEMENT_NAMES.index("ONE_DEEP_NORMAL")
-        apply_damage(me2, Location.CT, 5, board=g2.board, rng=_JavaDice([], {}))
+        # (the firing phase's building damage still collapses a hex at CF 0
+        # at once: scope step B5)
+        from megamek_gym.sim.firing import damage_building_at
+        damage_building_at(g2.board, 3, 3, 5, [me2])
         assert me2.destroyed and g2.board._bldg_group[3][3] == -1
 
 
@@ -1003,7 +1006,8 @@ class TestPhysicalIntoBuilding:
         assert not melee.can_kick(you, me, b)
         assert not any(melee.can_punch(you, me, arm, b) for arm in (0, 1))
         assert melee.physical_options(you, me, b) == []
-        assert melee.select_best_physical(you, me, board=b) is None
+        # Princess attacks the building instead (B4, PhysicalCalculator.java:418-424)
+        assert melee.select_best_physical(you, me, board=b)["building"]
 
     def test_seeded_control_without_the_rule(self, monkeypatch):
         """The same attack with the building rule switched off is possible,
@@ -1013,11 +1017,13 @@ class TestPhysicalIntoBuilding:
         g, b, me, you = self._setup()
         monkeypatch.setattr(melee, "building_allows_physical", lambda a, t, bd: True)
         assert melee.can_kick(you, me, b)
-        # Princess's own refusal of a target inside (PhysicalCalculator.java:
-        # 418-424) still holds; with it off as well she attacks the unit
-        assert melee.select_best_physical(you, me, board=b) is None
+        # Princess's own swap to the building of a target inside
+        # (PhysicalCalculator.java:418-424) still holds; with it off as well
+        # she attacks the unit
+        assert melee.select_best_physical(you, me, board=b)["building"]
         monkeypatch.setattr(melee, "in_building", lambda u, bd: False)
-        assert melee.select_best_physical(you, me, board=b) is not None
+        best = melee.select_best_physical(you, me, board=b)
+        assert best is not None and not best.get("building")
         monkeypatch.undo()
         b2 = _town_exits()
         g2, me2, you2 = _two(b2, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
@@ -1048,47 +1054,48 @@ class TestPhysicalIntoBuilding:
         assert b._bldg_group[3][3] != b._bldg_group[3][2]
         assert in_building(you, b) and in_building(me, b)
         assert not melee.can_kick(you, me, b)
-        assert melee.select_best_physical(you, me, board=b) is None
+        assert melee.select_best_physical(you, me, board=b)["building"]
 
     def test_princess_in_the_same_building_targets_the_building(self):
         """Inside the same building the kick is possible by the attack's own
         rule, but Java's Princess scores her attacks against a
         ``BuildingTarget`` whenever the target is inside a building, wherever
         she stands (PhysicalCalculator.java:418-424): her choice is no attack
-        on the unit, and the physical phase flags the unported building
-        attack. Control: the same two hexes as one building with the target
-        on the roof (not inside) -- she attacks the unit, no flag."""
+        on the unit: she attacks the building (B4). Control: the same two
+        hexes as one building with the target on the roof (not inside) -- she
+        attacks the unit."""
         from megamek_gym.sim import melee
         same = {(3, 3): (90, 2, 4, 63), (3, 2): (90, 2, 4, 63)}
         g, b, me, you = self._setup(bldg=same)
         assert in_building(you, b) and in_building(me, b)
         assert melee.can_kick(you, me, b)
-        assert melee.select_best_physical(you, me, board=b) is None
-        assert melee.attacks_the_building_unported(you, me, b)
-        assert g._resolve_physical([{}]) == []
-        assert g.physical_unported == [{"attacker": you.entity_id, "target": me.entity_id,
-                                        "unported": "physical attack at the building of a "
-                                                    "unit inside (B4)"}]
+        assert melee.select_best_physical(you, me, board=b)["building"]
+        res = g._resolve_physical([{}])
+        assert len(res) == 1 and res[0]["building"] == (3, 3)
+        assert not getattr(g, "physical_unported", None)
         g, b, me, you = self._setup(bldg={(3, 3): (90, 1, 4, 63), (3, 2): (90, 1, 4, 63)},
                                     target_elev=1)
         you.place(3, 2, 1)
         assert not in_building(me, b)
-        assert melee.select_best_physical(you, me, board=b) is not None
-        assert not melee.attacks_the_building_unported(you, me, b)
-        assert len(g._resolve_physical([{}])) == 1
-        assert not getattr(g, "physical_unported", None)
+        best = melee.select_best_physical(you, me, board=b)
+        assert best is not None and not best.get("building")
+        res = g._resolve_physical([{}])
+        assert len(res) == 1 and "building" not in res[0]
 
-    def test_physical_phase_flags_the_building_attack(self):
+    def test_physical_phase_attacks_the_building(self):
         """The game's physical phase: Princess next to the RL unit inside the
-        building makes no attack on it; Java's Princess would attack the
-        building (a BuildingTarget, PhysicalCalculator.java:420-424; not
-        ported, B4), so the round log flags it. Control: the RL unit on the
-        street, attacked as usual, no flag."""
+        building attacks the building (a BuildingTarget, PhysicalCalculator.
+        java:420-424; B4): an automatic hit, the kick's damage off the hex's
+        CF, nothing on the unit. Control: the RL unit on the street, attacked
+        as usual."""
+        from megamek_gym.sim import melee
         g, b, me, you = self._setup()
-        assert g._resolve_physical([{}]) == []
-        assert g.physical_unported == [{"attacker": you.entity_id, "target": me.entity_id,
-                                        "unported": "physical attack at the building of a "
-                                                    "unit inside (B4)"}]
+        armor = [list(a) for a in me.armor]
+        res = g._resolve_physical([{}])
+        assert len(res) == 1 and res[0]["building"] == (3, 3) and res[0]["attack_type"] == "kick"
+        assert g.board._bldg_cf[3][3] == 90 - melee.kick_damage(you, res[0]["leg_idx"], g.board)
+        assert [list(a) for a in me.armor] == armor and not me.pending_psrs
+        assert not getattr(g, "physical_unported", None)
         b2 = _town_exits()
         g2, me2, you2 = _two(b2, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
         me2.place(3, 3, 0)

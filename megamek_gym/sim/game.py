@@ -569,11 +569,6 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             entry["heat_events"] = heat_events
         if physical_results:
             entry["physical_results"] = physical_results
-        # Princess next to the RL unit inside a building: Java attacks the
-        # building, the sim does not (melee.attacks_the_building_unported)
-        unported = self.__dict__.pop("physical_unported", None)
-        if unported:
-            entry["physical_unported"] = unported
         # Princess's heat map past what the port models (a treeified HashMap
         # bucket: princess_heatmap.JavaCoordsMap): her anchor order from then
         # on is not Java's; reported, never raised

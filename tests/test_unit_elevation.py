@@ -32,7 +32,7 @@ import pytest
 from megamek_gym.pytest_plugin import megamek_dir_for
 from megamek_gym.sim import elevation as E
 from megamek_gym.sim.board import Board, HexData, Terrain
-from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation
+from megamek_gym.sim.elevation import hex_elevation, unit_elevation
 from megamek_gym.sim.firing import apply_damage
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.los import los_height
@@ -130,26 +130,35 @@ class TestAccessor:
         t.place(*ROOF, 0)                           # same hex, ground floor
         assert _base_level(t, b) == 0 and kick_elevation_ok(a, t, b)
 
-    def test_line_of_sight_keeps_its_own_building_convention(self):
-        """B1 keeps both readings of a unit on a building hex: melee, movement
-        and Princess put it on the roof, line of sight and fire draw it on the
-        hex surface + 1, standing or prone, whatever its elevation (worklist of
-        scope step B4)."""
+    def test_line_of_sight_reads_the_units_own_elevation(self):
+        """Since scope step B4 line of sight and fire draw a unit where Java
+        does (``firing.unit_top``: level + its elevation + height, 1 standing,
+        0 prone) -- on the roof, inside on the ground floor, in a basement --
+        the convention melee, movement and Princess use; until then a unit on a
+        building hex was drawn on the hex surface + 1 whatever it did. The hex
+        form (``los.los_height``: where a move puts a unit) is the unit's at
+        the elevation a move gives it."""
+        from megamek_gym.sim.firing import unit_top
         b = _board()
         u = Unit(UNIT_TEMPLATES[LOCUST], 1, 0)
-        for elev in (2, 0, -1):
+        roof = b.building_elev(*ROOF)
+        for elev in (roof, 0, -1):
             for prone in (False, True):
                 u.place(*ROOF, elev)
                 u.prone = prone
-                assert legacy_los_height(u, b) == 1 == los_height(b, *ROOF, prone)
-        # everywhere else it is level + elevation + height, the hex form's value
+                assert unit_top(u, b) == (b.elevation(*ROOF) + elev + (0 if prone else 1),
+                                          0 if prone else 1)
+        u.place(*ROOF, roof)
+        for prone in (False, True):
+            u.prone = prone
+            assert unit_top(u, b)[0] == los_height(b, *ROOF, prone)
         for h in ((0, 0), HILL, WATER1, WATER2, BRIDGE):
             for prone in (False, True):
                 u.x, u.y, u.prone = h[0], h[1], prone
-                assert legacy_los_height(u, b) == los_height(b, *h, prone)
+                assert unit_top(u, b)[0] == los_height(b, *h, prone)
         u.prone = False
         u.place(*WATER1, 0)                         # the state is read there
-        assert legacy_los_height(u, b) == 1 and los_height(b, *WATER1, False) == 0
+        assert unit_top(u, b)[0] == 1 and los_height(b, *WATER1, False) == 0
 
     def test_ghost_elsewhere_reads_its_hex_and_in_place_keeps_the_state(self):
         b = _board()
@@ -337,7 +346,10 @@ class TestEveryPositionSetter:
         u = g.rl_unit
         assert u.elevation == 1
         g.board._bldg_cf[LOW_ROOF[0]][LOW_ROOF[1]] = 1
-        apply_damage(u, Location.CT, 5, board=g.board, rng=random.Random(1))
+        # the building's damage of a weapon hit (absorption, a miss, the cover;
+        # firing.damage_building_at: at once in the firing phase, scope step B5)
+        from megamek_gym.sim.firing import damage_building_at
+        damage_building_at(g.board, *LOW_ROOF, 5, [u])
         assert not g.board.has_building(*LOW_ROOF)
         assert u.elevation == 0
         assert_seated(g)

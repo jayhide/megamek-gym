@@ -120,20 +120,64 @@ def building_allows_physical(attacker: Unit, target: Unit, board: Board) -> bool
     return board._bldg_group[attacker.x][attacker.y] == board._bldg_group[target.x][target.y]
 
 
-def attacks_the_building_unported(attacker: Unit, target: Unit, board: Board) -> bool:
-    """Where Java's Princess would score her physical attacks against the
-    *building* of a target inside it and the sim makes no attack: an attacker
-    able to attack the adjacent unit, which is inside a building.
-    ``PhysicalCalculator.getBestPhysicalAttack0`` (PhysicalCalculator.java:
-    418-424, megamek 2514e5fd00) swaps in a ``BuildingTarget`` on the target's
-    hex whenever ``Compute.isInBuilding(game, to)`` -- wherever the attacker
-    stands, inside the same building too -- which is hit automatically
-    (KickAttackAction.java:289-295) and damages the building
-    (TWGameManager.java:12030-12045). Not ported (scope steps B4 / B5);
-    ``select_best_physical`` refuses the target and the round log flags it
-    (``Game._resolve_physical``)."""
-    return (_adjacent_and_able(attacker, target, board, buildings=False)
-            and in_building(target, board))
+def building_target_levels(board: Board, x: int, y: int) -> tuple[int, int]:
+    """(base, top) absolute levels of Java's ``BuildingTarget`` on hex (x, y)
+    (BuildingTarget.java:124-133): elevation ``max(-depth, BRIDGE_ELEV)`` (the
+    water depth; a building hex has no bridge), height ``BLDG_ELEV - 1``
+    ("a height 0 building is a 1-story building")."""
+    base = board._elev[x][y] - board._depth[x][y]
+    return base, base + max(0, board._bldg_elev[x][y] - 1)
+
+
+def can_kick_building(attacker: Unit, x: int, y: int, board: Board) -> bool:
+    """``KickAttackAction.toHit`` against the ``BuildingTarget`` of hex (x, y)
+    (KickAttackAction.java:155-296): one hex away, standing and able
+    (``_adjacent_and_able``'s attacker checks), both legs and hips, the hex in
+    the forward arc of the leg facing, the attacker's base not below the
+    building's base nor above its top ("Target elevation not in range");
+    then "Targeting adjacent building": an automatic hit."""
+    if board.hex_distance(attacker.x, attacker.y, x, y) != 1:
+        return False
+    if attacker.destroyed or attacker.prone or attacker.shutdown or not attacker.crew_active:
+        return False
+    if attacker.loc_destroyed[Location.RL] or attacker.loc_destroyed[Location.LL]:
+        return False
+    if attacker.hip_hits[0] or attacker.hip_hits[1]:
+        return False
+    a = _base_level(attacker, board)
+    base, top = building_target_levels(board, x, y)
+    if a < base or a > top:
+        return False
+    bearing = board.hex_bearing(attacker.x, attacker.y, x, y)
+    return in_firing_arc(attacker.facing, int(Location.CT), bearing)
+
+
+def can_punch_building(attacker: Unit, x: int, y: int, arm_idx: int, board: Board,
+                       arms_fired: set[int] | None = None,
+                       secondary_facing: int | None = None,
+                       arms_flipped: bool = False) -> bool:
+    """``PunchAttackAction.toHit`` against the ``BuildingTarget`` of hex (x, y)
+    (PunchAttackAction.java:137-296): the attacker's checks of ``can_punch``
+    (arms not flipped, the arm present with its shoulder, no weapon fired from
+    it, standing -- a prone mek punches only a tank in its own hex), the arms
+    (base + 1) between the building's base and top, the hex in the arm's arc
+    of the torso facing; then an automatic hit."""
+    if board.hex_distance(attacker.x, attacker.y, x, y) != 1:
+        return False
+    if attacker.destroyed or attacker.prone or attacker.shutdown or not attacker.crew_active:
+        return False
+    if arms_flipped or (arms_fired is not None and arm_idx in arms_fired):
+        return False
+    arm_loc = Location.RA if arm_idx == 0 else Location.LA
+    if attacker.loc_destroyed[arm_loc] or attacker.shoulder_destroyed[arm_idx]:
+        return False
+    arms = _base_level(attacker, board) + 1
+    base, top = building_target_levels(board, x, y)
+    if base > arms or top < arms:
+        return False
+    facing = attacker.facing if secondary_facing is None else secondary_facing
+    bearing = board.hex_bearing(attacker.x, attacker.y, x, y)
+    return in_firing_arc(facing, int(arm_loc), bearing)
 
 
 def _adjacent_and_able(attacker: Unit, target: Unit, board: Board,
@@ -731,6 +775,71 @@ def physical_options(
     return out
 
 
+def building_attack_options(
+    attacker: Unit, target: Unit, board: Board,
+    arms_fired: set[int] | None = None,
+    secondary_facing: int | None = None,
+    arms_flipped: bool = False,
+) -> list[dict]:
+    """Princess's scores when the target is inside a building
+    (``PhysicalCalculator.getBestPhysicalAttack0``, PhysicalCalculator.java:
+    418-602): she scores her attacks against a ``BuildingTarget`` on the
+    target's hex, from anywhere (inside the same building too), with the
+    target unit's armor and fall in the score. Each possible attack hits
+    automatically ("Targeting adjacent building": ``Compute.oddsAbove`` of
+    ``AUTOMATIC_SUCCESS`` is 100 %), so a punch scores damage x
+    ``punchThroughMod``, a kick damage x ``punchThroughMod`` + the target
+    unit's expected fall (P(fail its base piloting roll) x weight x 0.1) and
+    no fall of her own. Both punches need the right arm's to-hit against the
+    *unit* (``odds_a``, :485-486): possible only from inside the same building
+    (``building_allows_physical``), at its real to-hit number. Pushes are
+    impossible against a building (PushAttackAction.java:118-128); no
+    supported unit has a club. ``plain_expected_damage`` is 0: the building
+    takes the damage, not the unit (the expected-damage reward's term).
+    Options carry ``building: True`` and ``tn`` None (an automatic hit)."""
+    out = []
+    x, y = target.x, target.y
+    arc = threat_hit_arc(target, attacker)
+    a_elev = unit_elevation(attacker, board)
+    t_elev = unit_elevation(target, board)
+    if target.prone:
+        punch_table = kick_table = "normal"
+    else:
+        punch_table = "kick" if t_elev == a_elev + 1 else "punch"
+        kick_table = "punch" if t_elev == a_elev - 1 else "kick"
+    able = {arm: can_punch_building(attacker, x, y, arm, board, arms_fired=arms_fired,
+                                    secondary_facing=secondary_facing,
+                                    arms_flipped=arms_flipped) for arm in (0, 1)}
+    for arm in (1, 0):          # Java: LEFT, then RIGHT
+        if not able[arm]:
+            continue
+        dmg = float(punch_damage(attacker, arm, board))
+        dmg *= punch_through_mod(target, punch_table, arc, dmg, dmg)
+        out.append({"attack_type": "punch", "arm_or_leg_idx": arm, "tn": None,
+                    "building": True, "expected_damage": dmg, "plain_expected_damage": 0.0})
+    if able[1] and building_allows_physical(attacker, target, board) and can_punch(
+            attacker, target, 0, board, arms_fired=arms_fired,
+            secondary_facing=secondary_facing, arms_flipped=arms_flipped):
+        tn_a = compute_punch_tn(attacker, target, 0, board)
+        if tn_a is not None:
+            damage = punch_damage(attacker, 1, board)
+            dmg = 1.0 * damage + to_hit_probability(tn_a) * damage
+            dmg *= punch_through_mod(target, punch_table, arc, dmg, dmg / 2.0)
+            out.append({"attack_type": "double_punch", "arm_or_leg_idx": -1, "tn": None,
+                        "building": True, "expected_damage": dmg,
+                        "plain_expected_damage": 0.0})
+    if can_kick_building(attacker, x, y, board):
+        for leg in (1, 0):      # Java: KickAttackAction.LEFT, then RIGHT
+            coll = _falling_damage(1.0, target)
+            dmg = float(kick_damage(attacker, leg, board))
+            dmg *= punch_through_mod(target, kick_table, arc, dmg, dmg)
+            # the attacker's fall on a miss: calculateFallingDamage(0, from) = 0
+            out.append({"attack_type": "kick", "arm_or_leg_idx": leg, "tn": None,
+                        "building": True, "expected_damage": dmg + coll,
+                        "plain_expected_damage": 0.0})
+    return out
+
+
 def select_best_physical(
     attacker: Unit, target: Unit, rng: random.Random | None = None,
     arms_fired: set[int] | None = None,
@@ -762,15 +871,14 @@ def select_best_physical(
         # The game's board: a fallback to the module's Woodland would score
         # a game on another board silently on the wrong terrain.
         raise ValueError("select_best_physical needs the game's board")
-    if in_building(target, board):
-        # Java's Princess targets the building of a unit inside it, from
-        # anywhere (PhysicalCalculator.java:418-424): not ported, no attack on
-        # the unit (``attacks_the_building_unported`` flags it)
-        return None
+    options = (building_attack_options(attacker, target, board, arms_fired,
+                                       secondary_facing, arms_flipped)
+               if in_building(target, board) else
+               physical_options(attacker, target, board, arms_fired,
+                                secondary_facing, arms_flipped))
     best = None
     best_score = 0.0
-    for opt in physical_options(attacker, target, board, arms_fired,
-                                secondary_facing, arms_flipped):
+    for opt in options:
         left_punch = opt["attack_type"] == "punch" and opt["arm_or_leg_idx"] == 1
         # Java's left punch is scored first and sets bestDmg unconditionally;
         # every later attack must beat it (or 0) strictly.
@@ -808,6 +916,41 @@ def resolve_physical_attack(
     else:  # punch
         return _resolve_punch(attacker, target, attack["arm_or_leg_idx"],
                               side, is_rear, rng, board=board)
+
+
+def resolve_building_attack(attacker: Unit, target: Unit, attack: dict,
+                            rng: random.Random, board: Board) -> dict:
+    """Princess's attack on the building of the unit inside it (an option of
+    ``building_attack_options``), as Java's server resolves it:
+    ``preTreatPhysicalAttack`` rolls the attack's 2d6 whatever the to-hit
+    number (TWGameManager.java:28484-28488), a punch also the right arm's
+    (:28595-28599: a single punch rolls twice, both punches use both); the
+    hit is automatic and the building takes the attack's damage
+    (``resolveKickAttack`` / ``resolvePunchAttack``, :12021-12037,
+    :11741-11757: ``damageBuilding``, CF only -- no hit on the unit, no
+    piloting roll for anyone); a hex at CF 0 collapses on the unit inside at
+    the end of the phase (``Game._apply_building_damage``)."""
+    kind = attack["attack_type"]
+    x, y = target.x, target.y
+    result = {"attacker": attacker.entity_id, "target": target.entity_id,
+              "attack_type": kind, "building": (x, y), "hit": True, "damage": 0}
+    if kind == "kick":
+        result["leg_idx"] = attack["arm_or_leg_idx"]
+        result["roll"] = d6(2, rng)
+        dmg = kick_damage(attacker, attack["arm_or_leg_idx"], board)
+    else:
+        rolls = (d6(2, rng), d6(2, rng))
+        result["roll"] = rolls
+        if kind == "punch":
+            result["arm_idx"] = attack["arm_or_leg_idx"]
+            dmg = punch_damage(attacker, attack["arm_or_leg_idx"], board)
+        else:
+            # both arms: the left arm's punch at the building (auto hit), the
+            # right arm's at it too (the declared target is the building)
+            dmg = punch_damage(attacker, 1, board) + punch_damage(attacker, 0, board)
+    board.damage_building(x, y, dmg, collapse=False)
+    result["building_damage"] = dmg
+    return result
 
 
 def _resolve_kick(

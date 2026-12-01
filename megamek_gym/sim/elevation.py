@@ -135,22 +135,6 @@ def base_level(unit, board) -> int:
     return board._elev[unit.x][unit.y] + unit_elevation(unit, board)
 
 
-def legacy_los_height(unit, board) -> int:
-    """Absolute height of *unit*'s top as the sim's line of sight and fire draw
-    it (was ``los.los_height(board, x, y, prone)`` on the unit's hex): hex
-    level + elevation + height (1 standing, 0 prone) -- **except on a building
-    hex, where the unit is drawn standing on the hex surface (level + 1)
-    whether it stands or lies prone and whatever its elevation**. That
-    exception is the LOS / fire subsystem's own convention, kept by B1 (the
-    movement, melee and Princess readers put the same unit on the roof); scope
-    step B4 replaces it with level + elevation + height.
-    ``tests/test_water_cover.py::TestRoofUnchanged`` pins it."""
-    x, y = unit.x, unit.y
-    if board._bldg_cf[x][y] > 0 and board._bridge_cf[x][y] <= 0:
-        return board._elev[x][y] + 1
-    return board._elev[x][y] + unit_elevation(unit, board) + (0 if unit.prone else 1)
-
-
 def in_building_at(board, elevation: int, x: int, y: int) -> bool:
     """Java ``Compute.isInBuilding(game, elevation, coords, boardId)``
     (Compute.java:6328-6346): the hex has a building (``BLDG_ELEV``) and

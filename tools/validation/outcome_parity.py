@@ -493,7 +493,7 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                 rolls["physical_hit"] += int(bool(pr.get("hit")))
             for pu in entry.get("physical_unported", []) or []:
                 # Java's Princess attacks the building of the RL unit inside
-                # it (scope step B4; melee.attacks_the_building_unported)
+                # it (ported in scope step B4: nothing flags it now; older records)
                 rolls["bldg_attack_opp_unported"] += 1
             snap = entry.get("phase_snapshots", {}).get("post_movement")
             if snap:
