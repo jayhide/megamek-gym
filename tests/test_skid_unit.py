@@ -27,6 +27,8 @@ from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 from megamek_gym.sim.movement import skid_checks
 from tools.validation.skid_unit_states import FIXTURE, SKID_KINDS, SKID_TRIGGER, load_fixture
+from tools.validation.building_states import apply_state
+from megamek_gym.sim.elevation import unit_elevation
 
 LOCUST = "Locust LCT-1V"
 #: Java ToHitData.HIT_* / SIDE_* of the skid_charge record
@@ -70,8 +72,21 @@ def _dice(log):
     events += [(c["seq"], "crit", c) for c in log["crits"]]
     # a hull-breach roll (a location without armor in water): 2d6
     events += [(b["seq"], "breach", b) for b in log["breaches"] if b["roll"] >= 0]
+    # buildings (B2): the basement roll (2d6) and the direction die of a fall
+    # into a basement (a d6 read from ``basement_fall``'s facings, 6 = no
+    # turn), placed before that fall's other dice: right after the building
+    # record before it
+    events += [(e["seq"], "bldg", e) for e in log.get("building_events", [])]
     out = []
+    last_bldg = 0
     for _seq, kind, e in sorted(events, key=lambda t: t[0]):
+        if kind == "bldg":
+            if e["kind"] == "basement_roll":
+                out += _split(e["value"])
+            elif e["kind"] == "basement_fall":
+                out.insert(last_bldg, (e["value2"] - e["value"]) % 6 or 6)
+            last_bldg = len(out)
+            continue
         if kind == "crew" and e["roll"] < 0:
             continue                    # an automatic roll: no dice
         if kind == "crew" and e["kind"] == "wake_up":
@@ -157,6 +172,9 @@ def replay(rec, megamek_dir, errors=None):
     game = Game(rl_unit_name=_name(before), opponent_unit_names=_name(other), board=board,
                 rl_start=(before["x"], before["y"]), opp_starts=(other["x"], other["y"]))
     game.reset(seed=0)
+    if rec.get("state"):
+        # Java's building state at the move (CF, phase CF, basements, rubble)
+        apply_state(game.board, rec["state"])
     me = reconstruct_unit(before, _name(before))
     you = reconstruct_unit(other, _name(other))
     you.moved_this_phase = rec["other_done"]
@@ -176,14 +194,14 @@ def replay(rec, megamek_dir, errors=None):
             game._resolve_movement_end(info, [None])
     errors += [f"unit {eid}: Java's criticals {list(q)} not applied in the sim"
                for eid, q in left.items() if q]
-    return me, you, info, rng.remaining
+    return me, you, info, rng.remaining, game
 
 
 #: Java IEntityRemovalConditions.REMOVE_PUSHED
 REMOVE_PUSHED = 0x0110
 
 
-def _state_diffs(unit, after):
+def _state_diffs(unit, after, game=None):
     tag = f"unit {unit.entity_id}"
     if after is None:
         return [] if unit.destroyed else [f"{tag}: gone in Java, not in the sim"]
@@ -192,13 +210,15 @@ def _state_diffs(unit, after):
         if not unit.destroyed or unit.pushed_off_board != (removal == REMOVE_PUSHED):
             return [f"{tag}: removed in Java ({removal:#x}), sim destroyed "
                     f"{unit.destroyed} pushed {unit.pushed_off_board}"]
-        if removal == REMOVE_PUSHED:
-            return []                   # Java's last hex is off the board
+        return []                       # gone: off the board, or crushed / killed
     diffs = []
     if unit.destroyed:
         diffs.append(f"{tag}: destroyed in the sim, not in Java")
     if (unit.x, unit.y) != (after["x"], after["y"]):
         diffs.append(f"{tag} hex sim {(unit.x, unit.y)} java {(after['x'], after['y'])}")
+    elif game is not None and unit_elevation(unit, game.board) != after["elevation"]:
+        diffs.append(f"{tag} elevation sim {unit_elevation(unit, game.board)} "
+                     f"java {after['elevation']}")
     if unit.facing != after["facing"] or unit.prone != after["prone"]:
         diffs.append(f"{tag} facing / prone sim {unit.facing, unit.prone} "
                      f"java {after['facing'], after['prone']}")
@@ -221,7 +241,7 @@ def check(rec, megamek_dir) -> tuple[str, list]:
     """Replay one record; (class, differences). The class names what Java
     did (avoid / charge hit / miss) and how the record compares."""
     diffs = []
-    me, you, info, dice_left = replay(rec, megamek_dir, diffs)
+    me, you, info, dice_left, game = replay(rec, megamek_dir, diffs)
     encs = info.get("skid_units", [])
     java = _java_rolls(rec)
     sim = []
@@ -248,7 +268,7 @@ def check(rec, megamek_dir) -> tuple[str, list]:
         diffs.append(f"rolls sim {sim} java {want}")
     after = rec["after"]
     for unit in (me, you):
-        diffs += _state_diffs(unit, after.get(str(unit.entity_id), after.get(unit.entity_id)))
+        diffs += _state_diffs(unit, after.get(str(unit.entity_id), after.get(unit.entity_id)), game)
     if dice_left:
         diffs.append(f"{dice_left} of Java's dice left")
     kind = "+".join("avoid" if w[0] == "skid_avoid" and w[3] else
@@ -266,12 +286,6 @@ def java_moves(request):
     if not megamek_dir or not FIXTURE.exists():
         pytest.skip("needs the megamek tree (board files) and the skid-into-unit fixture")
     return megamek_dir, load_fixture()
-
-
-def _inside_building(megamek_dir, rec, unit):
-    board = _board(megamek_dir, rec["board"])
-    x, y = unit["x"], unit["y"]
-    return board._bldg_cf[x][y] > 0 and unit["elevation"] < board._bldg_roof[x][y]
 
 
 def _fall_hex_on_deck(megamek_dir, rec) -> bool:
@@ -301,13 +315,6 @@ def _skip_reason(rec, megamek_dir):
     """Why a stored move is not compared, None when it is. Each reason is a
     state the sim does not have, and each move left out with it differs from
     Java when compared (``TestAgainstJava.test_skipped_moves_differ``)."""
-    if _inside_building(megamek_dir, rec, rec["other"]):
-        # the unit in the way stands inside a building: the sim has it on the
-        # roof (buildings port, B2). A skidder that starts inside one and
-        # leaves it before the skid is compared.
-        return "the unit in the way inside a building"
-    if any(e["kind"] == "skid_charge" for e in rec["roll_log"]["building_events"]):
-        return "skid into a building"       # stops before it in the sim (buildings port, B2)
     if _fall_hex_on_deck(megamek_dir, rec) and _skid_stays_on_board(rec):
         # the failed roll's fall in place from a bridge deck: Java's height runs
         # from the deck (lastElevation), the sim's is 0 (older than this port:
@@ -327,12 +334,14 @@ class TestAgainstJava:
         critical hits (Java's roll, the slots Java's record names), no die
         left or missing (the END phase's wake-up rolls of a move that is the
         last of its round are not played; the last move of a game cut at the
-        round cap is compared too). Left out, counted, each differing from
-        Java when compared (``test_skipped_moves_differ``): moves whose unit
-        in the way stands inside a building (the sim has none) or whose skid
-        goes on into a building (it stops before it in the sim): the
-        buildings port, B2; and a skidder that falls on a bridge deck and
-        stays on the board (the fall height)."""
+        round cap is compared too). Since the buildings port (B2) the moves
+        whose unit in the way stands inside a building (4) or whose skid goes
+        on into a building (2) are compared too, on Java's building state at
+        the move (``state``) with the basement roll and the falls into a
+        basement on Java's dice, and the units' elevations. Left out, counted,
+        differing from Java when compared (``test_skipped_moves_differ``): a
+        skidder that falls on a bridge deck and stays on the board (the fall
+        height)."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
@@ -347,9 +356,8 @@ class TestAgainstJava:
             n[kind] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "avoid": 70, "miss": 57, "hit": 24, "no avoid+hit": 9, "no avoid+miss": 7,
-            "skipped: the unit in the way inside a building": 4,
-            "skipped: skid into a building": 2, "skipped: skidder falls on the bridge deck": 1,
+            "avoid": 71, "miss": 62, "hit": 24, "no avoid+hit": 9, "no avoid+miss": 7,
+            "skipped: skidder falls on the bridge deck": 1,
         }, dict(n)
 
     def test_skipped_moves_differ(self, java_moves):
@@ -683,31 +691,37 @@ class TestDisplacementRules:
         assert b._depth[7][7] == 1 and b._depth[7][8] == 2
         assert b.neighbor_table[7][7][3] == (7, 8) and b.neighbor_table[7][7][4] == (6, 8)
         g, me, you = _game(b, (2, 2), (7, 7))
-        assert g._standing_elevation(7, 7) == -1
+        assert unit_elevation(you, g.board) == -1
         assert not g._valid_displacement(you, (7, 7), (7, 8))
         assert g._get_valid_displacement(you, (7, 7), 3) == (6, 8)
         you.prone = True
         assert g._valid_displacement(you, (7, 7), (7, 8))
         assert g._get_valid_displacement(you, (7, 7), 3) == (7, 8)
-        # a standing mek out of the water may go into the depth-2 hex
+        # a standing mek out of the water may go into the depth-2 hex (the
+        # unit's own elevation, read where it stands: B2)
         you.prone = False
+        you.place(6, 8, 0)
         assert g._valid_displacement(you, (6, 8), (7, 8))
 
-    def test_into_a_building_is_the_roof_stand_in(self):
-        """NOT Java's, pinned as the sim's stand-in until the buildings port
-        (B2): Java displaces a mek into a building hex inside it, at its own
-        elevation, with a wall roll, a collapse check and a basement roll
-        (Entity.java:2410-2440; TWGameManager.java:9236-9252, 9289-9296).
-        The sim puts it on the roof, whatever the building's height (here 3
-        levels up), and flags the record ``unported``."""
+    def test_into_a_building(self):
+        """Buildings step B2 (was the roof stand-in): a mek displaced from the
+        street into a building hex goes inside, at its own elevation (Java
+        ``calcElevation`` with climb mode off, TWGameManager.java:9235), passes
+        the wall (a "moving through" piloting roll: base + 1 for a medium
+        building, :9238-9250 -> passBuildingWall; the building loses ceil(tons
+        / 10)), is checked for a collapse under its load (none: 20 tons on CF
+        40) and rolls the basement (:9286-9294), in that order, no flag."""
         b = _road(extra={(5, 4): HexData(0, Terrain.ROAD, bldg_cf=40, bldg_elev=3,
-                                         bldg_type=2)})
+                                         bldg_type=2, bldg_exits=0)})
         g, me, you = _game(b, (2, 2), (5, 5))
         assert g._valid_displacement(you, (5, 5), (5, 4))
+        g.rng = _JavaDice([4, 4, 3, 4], {})      # the wall roll 8 (target 6), basement 7
         rec = g._displace(you, (5, 5), (5, 4), None)
-        assert rec["unported"] == "displaced into a building"
-        assert (you.x, you.y) == (5, 4) and g._standing_elevation(5, 4) == 3
-        assert not you.prone and "fall" not in rec
+        assert "unported" not in rec and "fall" not in rec
+        assert (you.x, you.y) == (5, 4) and unit_elevation(you, g.board) == 0
+        assert rec["wall"] == {"target": 6, "roll": 8, "passed": True, "cf": 38}
+        assert rec["basement_roll"] == {"roll": 7, "basement": "NONE"}
+        assert g.rng.remaining == 0 and not you.prone
 
 
 class TestRollLogReaders:

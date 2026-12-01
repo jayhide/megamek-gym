@@ -132,6 +132,9 @@ def _inject_state_via_env(inner_env, raw_obs: dict, state_spec: dict) -> dict:
         entities.append(entry)
 
     msg = {"type": "inject_state", "entities": entities}
+    # building state (megamek 4df46c5cb8 and later): CF / basement of hexes
+    if state_spec.get("buildings"):
+        msg["buildings"] = state_spec["buildings"]
     logger.info("Sending inject_state via env: %d entities", len(entities))
     payload = json.dumps(msg) + "\n"
     inner_env._sock.sendall(payload.encode("utf-8"))

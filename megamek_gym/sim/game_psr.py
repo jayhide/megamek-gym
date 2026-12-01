@@ -10,7 +10,7 @@ from megamek_gym.sim.crew import (
 )
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
-from megamek_gym.sim.elevation import place as place_unit
+from megamek_gym.sim.elevation import hex_elevation, place as place_unit
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Location, Unit
@@ -124,7 +124,8 @@ class PsrMixin:
                   psr_target: int | None, psr_roll: int | None) -> dict:
         elev = self.board.elevation(unit.x, unit.y)
         fall_info = self._apply_fall(unit, unit.x, unit.y, elev, elev,
-                                     avoid_target=avoid)
+                                     avoid_target=avoid,
+                                     to_floor=self.in_place_fall_height(unit, moving=False))
         fall_info["psr_reason"] = desc
         if psr_target is not None:
             fall_info["psr_target"] = psr_target
@@ -138,16 +139,63 @@ class PsrMixin:
             return 0
         return self.board.water_depth(x, y)
 
-    def _surface_elevation(self, x: int, y: int) -> int:
-        """Elevation of a unit standing in the hex, relative to the hex level
-        (Java ``Entity.getElevation()`` as the sim places units: the bridge
-        deck, the roof, the bottom of the water)."""
+    def in_place_fall_height(self, unit: Unit, moving: bool) -> int | None:
+        """Java's height of a fall in place of a unit **inside a building**
+        (ground floor, upper floor or basement: ``elevation.in_building``);
+        None anywhere else (the sim's own in-place height, 0, which is
+        Java's on the ground, in water and on a roof).
+
+        *moving* (a failed roll in the move, ``doSkillCheckWhileMoving`` with
+        source = destination -> ``doEntityFallsInto``, TWGameManager.java:
+        8962-8991; the "getting up" roll): |elevation| (the height above the
+        floor, no water in a building hex) less the hex's own ``BLDG_ELEV``,
+        or, on the ground floor of a hex whose basement has been rolled, the
+        basement's depth (``Hex.depth(true)``). Inside it is usually negative:
+        ``doEntityFall`` then deals no damage (round(t / 10) x (height + 1) is
+        not above 0) and adds no height to the pilot's roll.
+
+        Not moving (the end-of-phase rolls, ``doEntityFall(entity, roll)``,
+        :24934-24958): elevation + ``Hex.depth(true)`` (the basement once
+        rolled) when the unit is below its hex's building top."""
+        from megamek_gym.sim.elevation import in_building, unit_elevation
         b = self.board
-        if b.on_bridge_deck(x, y):
-            return b.bridge_elev(x, y)
-        if b._bldg_cf[x][y] > 0:
-            return b._bldg_roof[x][y]
-        return -b._depth[x][y]
+        if not in_building(unit, b):
+            return None
+        x, y = unit.x, unit.y
+        e = unit_elevation(unit, b)
+        if moving:
+            h = abs(e) - b._bldg_elev[x][y]
+            if b.has_basement_terrain(x, y) and e == 0:
+                h = b.basement_depth(x, y)
+            return h
+        return e + b.basement_depth(x, y)
+
+    def moving_fall_from(self, prev: tuple[int, int], cur: tuple[int, int], src_elev: int,
+                         elev_now: int) -> tuple[tuple[int, int], int]:
+        """``doEntityFallsInto(entity, lastElevation, prev, cur, ..)``
+        (TWGameManager.java:8990-9017) for a step of a move from inside a
+        building, whose *src_elev* (``lastElevation``, the elevation of the
+        step before) and *elev_now* (``entity.getElevation()``: the step's,
+        set before its rolls, MovePathHandler.java:2457-2458) are the path's,
+        not where the hexes put a unit (``moving_fall``): the lower hex by
+        level (the one entered when level), the height from the source's
+        floor + its elevation (+ its water) to the destination's floor, less
+        the destination's ``BLDG_ELEV``; on the ground floor (elevation 0) of
+        a hex whose basement is known, the basement's depth. Returns ((x, y)
+        fallen into, fall height)."""
+        b = self.board
+        s, d = prev, cur
+        if b.elevation(*s) < b.elevation(*d):
+            s, d = d, s
+        above = src_elev + b._depth[s[0]][s[1]]
+        floor_s = b.elevation(*s) - b._depth[s[0]][s[1]]
+        floor_d = b.elevation(*d) - b._depth[d[0]][d[1]]
+        h = abs(floor_s + above - floor_d)
+        if b._bldg_cf[d[0]][d[1]] > 0:
+            h -= b._bldg_elev[d[0]][d[1]]
+            if b.has_basement_terrain(*d) and elev_now == 0:
+                h = b._depth[d[0]][d[1]] + b.basement_depth(*d)
+        return d, h
 
     def moving_fall(self, prev: tuple[int, int], cur: tuple[int, int]) -> tuple[tuple[int, int], int]:
         """Where a mek falls, and how far, when it fails a piloting roll on
@@ -163,7 +211,11 @@ class PsrMixin:
 
         Returns ((x, y) fallen into, fall height to its floor)."""
         b = self.board
-        src_elev = self._surface_elevation(*prev)       # lastElevation, of the hex left
+        # lastElevation: the unit's elevation in the hex left
+        # (MovePathHandler.java:338, 3729), on a roof the hex's own
+        # ``BLDG_ELEV`` (worklist row 16 of the unit-elevation entry: until
+        # B2 the building group's highest roof, ``_surface_elevation``)
+        src_elev = hex_elevation(b, *prev)
         s, d = prev, cur
         if b.elevation(*s) < b.elevation(*d):
             s, d = d, s
@@ -300,7 +352,7 @@ class PsrMixin:
         """
         avoid = (avoid_target if avoid_target is not None
                  else fall_avoid_target(unit, psr_target))
-        place_unit(unit, self.board, fall_x, fall_y)
+        self._seat_after_fall(unit, fall_x, fall_y)
         unit.prone = True
         water_depth = self._fall_water_depth(fall_x, fall_y)
         damage, water_damage, side = self._fall_facing_and_damage(
@@ -316,10 +368,26 @@ class PsrMixin:
             "fall_facing": unit.facing,
             "fall_height": fall_height,
             "fall_damage": damage,
-            "fall_hit_loc": hit_loc.name,
+            "fall_hit_loc": hit_loc.name if hit_loc is not None else None,  # no damage: no roll
             "fall_side": side,
             **pilot,
         }
+
+    def _seat_after_fall(self, unit: Unit, x: int, y: int) -> None:
+        """Where a fallen mek lies: Java ``doEntityFall``'s ``newElevation``
+        (TWGameManager.java:24485-24511). A fall in the hex the unit is in, on
+        a building hex: at or above the hex's own building top it lies on the
+        roof, below it it keeps its elevation (ground floor, upper floor,
+        basement). Everything else as a move puts a unit in the hex
+        (``elevation.place``: the deck, the roof, the bottom of the water),
+        which is Java's for every other fall the sim has."""
+        b = self.board
+        if ((x, y) == (unit.x, unit.y) and getattr(unit, "elevation_at", None) == (x, y)
+                and b._bldg_cf[x][y] > 0):
+            top = b._bldg_elev[x][y]
+            unit.place(x, y, top if unit.elevation >= top else unit.elevation)
+            return
+        place_unit(unit, b, x, y)
 
     def _pilot_fall_roll(self, unit: Unit, avoid_target: int, fall_height: int) -> dict:
         """The roll to avoid pilot damage after a mek's fall. Java rolls it

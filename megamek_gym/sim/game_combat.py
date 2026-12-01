@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import (
     FirePlan, apply_damage, assign_ams, best_firing_plan, compute_to_hit,
-    declare_fire, resolve_volley,
+    declare_fire, resolve_volley, unit_los,
 )
 from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
@@ -16,7 +16,8 @@ from megamek_gym.sim.crew import (
     life_support_heat_damage, suffocation_check, wake_up_roll,
 )
 from megamek_gym.sim.melee import (
-    declare_physical_attack, resolve_declared_attack, select_best_physical,
+    declare_building_attack, declare_physical_attack, resolve_building_attack_decl,
+    resolve_declared_attack, select_best_physical,
 )
 
 if TYPE_CHECKING:
@@ -108,7 +109,15 @@ class CombatPhaseMixin:
             if opp.destroyed:
                 continue
             dist = self.board.hex_distance(rl_x, rl_y, opp.x, opp.y)
-            if dist < best_dist and self.los_table.has_los(rl_x, rl_y, opp.x, opp.y):
+            if dist < best_dist and (
+                    self.los_table.has_los(rl_x, rl_y, opp.x, opp.y)
+                    # Java's fire proxy plans against every enemy on the real
+                    # line (FireControl.getBestFiringPlan); the standing table
+                    # does not know two units inside one building can see each
+                    # other (thruBldg, scope step B4). On boards without
+                    # buildings the table gate is kept as it was (BACKLOG).
+                    or (self.board.has_any_building
+                        and unit_los(self.rl_unit, opp, self.board, self.los_table)[0])):
                 best_dist = dist
                 best_opp = opp
         return best_opp
@@ -331,6 +340,13 @@ class CombatPhaseMixin:
                 opp_heat += rl_result.get("defender_ams_heat", 0)
             apply_heat(opp, opp_heat)
 
+        # The firing phase's building damage (TWPhaseEndManager.java:155-158:
+        # applyBuildingDamage after the weapon attacks, before the piloting
+        # rolls): phase CF = CF of every hex the phase damaged and its load
+        # checked (a hex at CF 0 the sim's firing phase has already collapsed,
+        # scope step B5)
+        self._apply_building_damage()
+
         # Check 20+ damage PSR triggers
         all_units = [self.rl_unit, *self.opp_units]
         for unit in all_units:
@@ -397,12 +413,27 @@ class CombatPhaseMixin:
                 chosen.append((opp, attack))
         # Java resolvePhysicalAttacks (TWGameManager.java:11423-11446): every
         # declared attack's to-hit number, damage and to-hit roll first
-        # (preTreatPhysicalAttack), then each resolves in declaration order
-        declared = [declare_physical_attack(opp, self.rl_unit, attack, self.rng,
+        # (preTreatPhysicalAttack), then each resolves in declaration order.
+        # Princess's attack on the building of the RL unit inside it
+        # (PhysicalCalculator.java:418-424) is an automatic hit on the
+        # building hex (scope step B4); it rolls its dice in the same pass.
+        declared = [declare_building_attack(opp, self.rl_unit, attack, self.rng)
+                    if attack.get("building") else
+                    declare_physical_attack(opp, self.rl_unit, attack, self.rng,
                                             board=self.board)
                     for opp, attack in chosen]
         for decl in declared:
-            results.append(resolve_declared_attack(decl, self.rng, board=self.board))
+            if decl.get("building"):
+                results.append(resolve_building_attack_decl(decl, self.board))
+            else:
+                results.append(resolve_declared_attack(decl, self.rng, board=self.board))
+
+        # The physical phase's building damage (TWPhaseEndManager.java:182-186:
+        # applyBuildingDamage after the physical attacks, before the piloting
+        # rolls): a hex the attacks took to CF 0 collapses on the units in it,
+        # the others take their CF as phase CF and are checked for a collapse
+        # under their load
+        self._apply_building_damage()
 
         # Check 20+ damage PSR triggers from physical attacks
         all_units = [self.rl_unit, *self.opp_units]
@@ -513,6 +544,9 @@ class CombatPhaseMixin:
         for unit in units:
             if not unit.destroyed and suffocation_check(unit, self.board, self.rng):
                 events.append({"entity_id": unit.entity_id, "type": "suffocation"})
+        # applyBuildingDamage of the end phase (TWPhasePreparationManager.java:
+        # 212, after checkForSuffocation, before resolveCrewWakeUp)
+        self._apply_building_damage()
         for unit in units:
             ev = wake_up_roll(unit, self.rng)
             if ev is not None:

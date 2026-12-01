@@ -178,8 +178,8 @@ class TestProneJump:
         real = movement._enumerate_jump_moves
 
         def no_cost(st):
-            def fn(unit, board, enemy_xy=None, stand_cost=0):
-                return real(unit, board, enemy_xy=enemy_xy, stand_cost=0)
+            def fn(unit, board, enemy_xy=None, stand_cost=0, occupant=None):
+                return real(unit, board, enemy_xy=enemy_xy, stand_cost=0, occupant=occupant)
             movement._enumerate_jump_moves = fn
             try:
                 return _sim_moves(st)
@@ -195,8 +195,9 @@ class TestProneJump:
         real = movement._enumerate_jump_moves
 
         def old_rule(st):
-            def fn(unit, board, enemy_xy=None, stand_cost=0):
-                return [] if unit.prone else real(unit, board, enemy_xy=enemy_xy)
+            def fn(unit, board, enemy_xy=None, stand_cost=0, occupant=None):
+                return [] if unit.prone else real(unit, board, enemy_xy=enemy_xy,
+                                                  occupant=occupant)
             movement._enumerate_jump_moves = fn
             try:
                 return _sim_moves(st)
@@ -650,13 +651,22 @@ def _old_collapse_rule(st):
 #: (30, 630, 33) until 2026-12-01: the steps off the deck into the water ahead
 #: were the deck-to-water rule (Entity.calcElevation + isElevationValid,
 #: movement._deck_water_steps), now Java's.
-STRUCTURE_LEFT = {"on-deck": (71, 17, 10), "on-roof": (288, 329, 380)}       # of 78 / 355 states
+#: On a roof (288, 329, 380) before the level-aware stacking check (buildings B2
+#: review L2, movement.stacking_ok): a step onto a roof another unit stands on is
+#: refused (Compute.isEnemyIn) where the roof rule let it through (a lower roof onto
+#: a building topping level 2): Java-only -150 and sim-only +5, both in two
+#: decisions of topup/downtown_locust_locust_s1_5 (the +5: variants Java drops for
+#: building_collapse on the one path it keeps -- the path a move carries).
+STRUCTURE_LEFT = {"on-deck": (71, 17, 10), "on-roof": (288, 334, 230)}       # of 78 / 355 states
 #: test_list_filter_is_the_rule_per_move: moves judged, dropped, and lists no move of
 #: which can be dropped (returned as they are)
-# (2603414, 961711, 305) and on-deck 27787 until 2026-12-01: the deck-to-water
-# steps and runs into water after a turn are no longer enumerated
-LIST_FILTER_COUNTS = (2598829, 960208, 305)
-STRUCTURE_OLD_SIM_ONLY = {"on-deck": 26903, "on-roof": 16526}
+#: (2603414, 961711, 305) before the deck-to-water steps and runs into water after a
+#: turn were no longer enumerated (2026-12-01; (2598829, 960208, 305) on batch-1201) and
+#: before the level-aware stacking check (B2 review L2; (2601896, 962097, 305) on
+#: buildings-b4): the moves that reach the filter changed with both
+LIST_FILTER_COUNTS = (2597311, 960594, 305)
+#: on-deck 27787 until 2026-12-01 (deck-to-water); on-roof 16526 before B2 review L2
+STRUCTURE_OLD_SIM_ONLY = {"on-deck": 26903, "on-roof": 16489}
 
 
 class TestStructureMass:

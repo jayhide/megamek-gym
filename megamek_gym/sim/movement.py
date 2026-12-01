@@ -975,23 +975,46 @@ def enumerate_moves(unit: Unit, board: Board,
     # (MoveStep.java:3396-3401).  This prevents exploring THROUGH the
     # enemy hex, not just ending there.
     blocked_hexes: set[tuple[int, int]] = set()
+    # the units on each blocked hex (stacking_occupant: None on the roof /
+    # where the hex puts a unit, (elevation, prone) inside a building)
+    occupants: dict[tuple[int, int], list] = {}
     if enemy is not None:
         enemies = enemy if isinstance(enemy, list) else [enemy]
         for e in enemies:
             if not e.destroyed and e.deployed:
                 blocked_hexes.add((e.x, e.y))
+                occupants.setdefault((e.x, e.y), []).append(
+                    stacking_occupant(e, board) if board.has_any_building else None)
 
     # For internal pathfinder API, pass single blocked_hex (first enemy)
     # or None. The pathfinders use blocked_hex for single-hex blocking;
     # we'll also do full stacking filter at output.
     enemy_xy: tuple[int, int] | None = None
+    occupant = None
     if len(blocked_hexes) == 1:
         enemy_xy = next(iter(blocked_hexes))
+        if len(occupants[enemy_xy]) == 1:
+            occupant = occupants[enemy_xy][0]
 
     sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
 
-    if unit.prone:
-        moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy)
+    inside = board.has_any_building and _is_inside(unit, board)
+    if inside:
+        # a unit inside a building (buildings step B3): Java's searches with
+        # the steps' elevations (``megamek_gym.sim.inside``), the end checked
+        # for stacking with them; its jumps (below) start from its elevation
+        from megamek_gym.sim import inside as _inside
+        enemies = ([] if enemy is None else enemy if isinstance(enemy, list) else [enemy])
+        occ_levels = _inside.enemy_levels(board, enemies)
+        moves = [m for m in _inside.rl_moves(unit, board, enemies)
+                 if _inside.end_stacking_ok(board, unit, m, occ_levels)]
+        if unit.jump_mp > 0:
+            stand_cost = (1 if unit.run_mp == 1 else 2) if unit.prone else 0
+            if unit.run_mp >= stand_cost:
+                moves.extend(_inside.jump_moves(unit, board, enemy_xy=enemy_xy,
+                                                stand_cost=stand_cost, occupant=occupant))
+    elif unit.prone:
+        moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant)
         # A prone unit with jump jets: Java's RL list starts its jump search
         # from GET_UP + START_JUMP (RLBotClient.java:1504-1512), so the jumps
         # are offered with the get-up step's MP counted in the jump
@@ -1003,13 +1026,13 @@ def enumerate_moves(unit: Unit, board: Board,
         stand_cost = 1 if unit.run_mp == 1 else 2
         if unit.jump_mp > 0 and unit.run_mp >= stand_cost:
             moves.extend(_enumerate_jump_moves(
-                unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost))
+                unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost, occupant=occupant))
     else:
         moves = _enumerate_standing_moves(unit, board, enemy_xy=enemy_xy,
-                                          sprint_mp=sprint_mp)
+                                          sprint_mp=sprint_mp, occupant=occupant)
         if unit.jump_mp > 0:
             moves.extend(_enumerate_jump_moves(unit, board,
-                                               enemy_xy=enemy_xy))
+                                               enemy_xy=enemy_xy, occupant=occupant))
 
     # compileIllegal() edge cases for damaged units (defense-in-depth)
     moves = _apply_move_legality_filter(moves, unit)
@@ -1019,14 +1042,15 @@ def enumerate_moves(unit: Unit, board: Board,
     # enemy hex during exploration, but this output filter catches all
     # blocked hexes and edge cases.
     # Exception: building hexes where the entering mech would be at a
-    # different elevation than the enemy (see _building_allows_stacking).
+    # different level than every unit there (``stacking_allowed``: the roof
+    # rule, or the level-aware check against a unit inside the building).
     if blocked_hexes:
-        sx, sy = unit.x, unit.y
         moves = [m for m in moves
                  if (m["dest_x"], m["dest_y"]) not in blocked_hexes
-                 or _building_allows_stacking(
-                     board, sx, sy, m["dest_x"], m["dest_y"],
-                     jumping=m.get("is_jump", False))]
+                 or (inside and "elevations" in m)        # checked above
+                 or all(stacking_allowed(board, unit, m["dest_x"], m["dest_y"], occ,
+                                         jumping=m.get("is_jump", False))
+                        for occ in occupants[(m["dest_x"], m["dest_y"])])]
 
     # Building collapse filter with 10-ton safety margin and the mass of the
     # units in the building, bridges included: Java's willBuildingCollapse()
@@ -1061,6 +1085,11 @@ def enumerate_moves(unit: Unit, board: Board,
         m["index"] = i
 
     return moves
+
+
+def _is_inside(unit: Unit, board: Board) -> bool:
+    from megamek_gym.sim.elevation import in_building
+    return in_building(unit, board)
 
 
 def run_damage_probability(unit: Unit, board: Board) -> float:
@@ -1375,6 +1404,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                       java_search: bool = False,
                       accepted_out: dict | None = None,
                       prone_stand_cost: int = 0,
+                      blocked_ok: bool | None = None,
                       ) -> tuple[dict, dict]:
     """Deque-relaxation pathfinder matching Java's LongestPathFinder.
 
@@ -1419,7 +1449,17 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     candidates leave it. They are queued here as Java queues them (MP counted
     from the get-up: the prone start is at ``-prone_stand_cost``) and never
     reported.
+    *blocked_ok*: whether a step may enter *blocked_hex*, decided by the
+    caller (``stacking_ok``: the level-aware check against a unit inside a
+    building); None asks ``_building_allows_stacking`` (a unit where its hex
+    puts it: the roof rule).
     """
+    if blocked_ok is not None and blocked_hex is not None:
+        # decided by the caller: allowed is no blocked hex at all (the step
+        # check reads nothing else of it); refused blocks the hex outright
+        if blocked_ok:
+            blocked_hex = None
+    force_block = blocked_ok is False and blocked_hex is not None
     if start_facings is not None and type(start_facings) not in (list, tuple):
         # a one-shot iterable (a generator) read once, so that the Python body
         # sees the same facings after the compiled form declines
@@ -1428,7 +1468,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         out = _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp,
                                piloting, free_turns, backward, start_facings, blocked_hex,
                                has_just_stood, unit_tonnage, java_search, accepted_out,
-                               prone_stand_cost)
+                               prone_stand_cost, force_block)
         if out is not None:
             return out
     turn_cost = 0 if free_turns else 1
@@ -1666,6 +1706,8 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                     board, nb_table, cost_table, elev_diff, bridge_cf, bldg_cf, depth_t,
                     cx, cy, cf, backward, blocked_hex, start_x, start_y, unit_tonnage,
                     piloting, psr_probs) or _NO_STEP
+                if force_block and step and (step[0], step[1]) == blocked_hex:
+                    step = fwd_memo[mi] = _NO_STEP
             if step:
                 nx, ny, cost, wet, psr_mult, step_backward = step
                 new_run_blocked = run_blocked or wet
@@ -1754,7 +1796,8 @@ def _c_int(v) -> bool:
 
 def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
                      free_turns, backward, start_facings, blocked_hex, has_just_stood,
-                     unit_tonnage, java_search, accepted_out, prone_stand_cost):
+                     unit_tonnage, java_search, accepted_out, prone_stand_cost,
+                     force_block=False):
     """``_facing_bfs_deque`` through the compiled module; None when it declines,
     and the Python body runs instead.
 
@@ -1803,7 +1846,8 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
         if 0 <= bx < width and 0 <= by < height:
             # the Python body asks this (with the same arguments) whenever a
             # step would enter the blocked hex
-            blocked_ok = _building_allows_stacking(board, start_x, start_y, bx, by)
+            blocked_ok = (not force_block
+                          and _building_allows_stacking(board, start_x, start_y, bx, by))
         else:
             bx = by = -1      # never equal to an on-board hex
     # water_psr_modifier is the same for every depth >= 3 (the C side caps there)
@@ -2036,8 +2080,11 @@ _EMIT_WALK_RUN = _emit_walk_run
 def _enumerate_standing_moves(unit: Unit, board: Board,
                               enemy_xy: tuple[int, int] | None = None,
                               sprint_mp: int | None = None,
+                              occupant: tuple[int, bool] | None = None,
                               ) -> list[dict]:
-    """Enumerate moves for a standing mech using deque-based pathfinder."""
+    """Enumerate moves for a standing mech using deque-based pathfinder.
+    *occupant*: the unit on *enemy_xy* when it is inside a building
+    (``stacking_occupant``)."""
     walk_mp = unit.walk_mp
     run_mp = unit.run_mp
     # When sprint enabled, pass sprint_mp as run budget to pathfinder,
@@ -2049,18 +2096,20 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
 
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
     run_p = run_damage_probability(unit, board)
+    blocked_ok = _search_blocked_ok(unit, board, enemy_xy, occupant)
     fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
         run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
+        blocked_ok=blocked_ok,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
         walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
         backward=True, blocked_hex=enemy_xy,
-        unit_tonnage=tonnage,
+        unit_tonnage=tonnage, blocked_ok=blocked_ok,
     )
     if sprint_mp is not None:
         fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
@@ -2238,6 +2287,106 @@ def _building_allows_stacking(
     return entering_elev != enemy_elev
 
 
+def stacking_occupant(unit: Unit, board: Board) -> tuple[int, bool] | None:
+    """``(elevation, prone)`` of *unit* for the level-aware stacking check
+    (``stacking_ok``) when it stands in a building hex -- on the roof or
+    inside it (ground floor, upper floor, basement: buildings step B2) --,
+    else None: off a building the hex is simply blocked
+    (``_building_allows_stacking``)."""
+    from megamek_gym.sim.elevation import unit_elevation
+    if board._bldg_cf[unit.x][unit.y] <= 0:
+        return None
+    return unit_elevation(unit, board), bool(unit.prone)
+
+
+def stacking_step_ok(board: Board, mover: Unit, dest_x: int, dest_y: int,
+                     occupant: tuple[int, bool]) -> bool:
+    """Whether a ground step of *mover* may enter hex (dest_x, dest_y) held by
+    a unit at *occupant* = ``(elevation, prone)`` (``stacking_occupant``):
+    ``MoveStep.isMovementPossible`` refuses a step into a hex with an enemy
+    mek whose levels overlap the step's (``Compute.isEnemyIn``, MoveStep.java:
+    3478-3485, Compute.java:723-745): the step's elevation to it + the mover's
+    height (``getHeight`` of the unit itself: prone 0, standing 1), against
+    the occupant's elevation to it + its height (no building exception). The
+    step's elevation is the roof: every ground step the sim's searches take
+    into a building hex climbs onto its roof (a climb of at most 2 levels,
+    ``calcElevation`` branch A / B; a street step into a taller building is
+    illegal, MoveStep.java:2544-2565). Passing over the hex: the end is
+    ``stacking_ok``."""
+    h = board._bldg_elev[dest_x][dest_y]
+    if h <= 0:
+        return False
+    o_low, o_prone = occupant
+    return not (h <= o_low + (0 if o_prone else 1) and h + (0 if mover.prone else 1) >= o_low)
+
+
+def stacking_ok(board: Board, mover: Unit, dest_x: int, dest_y: int,
+                occupant: tuple[int, bool], jumping: bool = False) -> bool:
+    """Whether *mover* (standing where it is, at its own elevation) may enter
+    and end in hex (dest_x, dest_y) held by a unit at *occupant* =
+    ``(elevation, prone)`` (``stacking_occupant``): Java's two level-aware
+    checks for a mek of the sim.
+
+    - The step into the hex (not a jump): ``stacking_step_ok``
+      (``Compute.isEnemyIn``).
+    - Ending there: ``Compute.stackingViolation`` (MoveStep.java:801,
+      Compute.java:552-680): the entering levels ``calcElevation(start hex,
+      dest, step elevation)`` to it + the mover's height, or + 0 when the
+      mover, at its *current* elevation, is inside the building of *dest*
+      (``isInBuilding(game, entering, coords)`` reads
+      ``entering.getElevation()``); the occupant's elevation to it + its
+      height, or + 0 inside its building. Overlap: a violation.
+
+    The entering elevation is the one the roof rule computes
+    (``_calc_entering_building_elevation`` from the mover's hex with the roof
+    as the step's elevation, as ``_building_allows_stacking``). The mover's
+    height is its current one (``Entity.height()`` of the unit itself, prone
+    at the start of a get-up: 0), as Java's path compile reads it. With an
+    enemy inside a building of height <= 2, a mover from the street climbs
+    onto the roof above it (no overlap); onto a taller building Java's
+    ``calcElevation`` from the start hex gives the hex's level (branch B) --
+    the enemy's floor, a violation (a jump there; a walk passing over the
+    roof may go on, not end)."""
+    from megamek_gym.sim.elevation import in_building_at, unit_elevation
+    dest_bldg = board._bldg_elev[dest_x][dest_y]
+    if dest_bldg <= 0:
+        return False
+    if not jumping and not stacking_step_ok(board, mover, dest_x, dest_y, occupant):
+        return False
+    low = _calc_entering_building_elevation(
+        board, mover.x, mover.y, dest_x, dest_y, dest_bldg, climb=True, jumping=jumping)
+    m_h = 0 if mover.prone else 1
+    o_low, o_prone = occupant
+    high = low + (0 if in_building_at(board, unit_elevation(mover, board), dest_x, dest_y)
+                  else m_h)
+    o_high = o_low + (0 if in_building_at(board, o_low, dest_x, dest_y)
+                      else (0 if o_prone else 1))
+    return not (low <= o_high and high >= o_low)
+
+
+def stacking_allowed(board: Board, mover: Unit, dest_x: int, dest_y: int,
+                     occupant: tuple[int, bool] | None, jumping: bool = False) -> bool:
+    """A move of *mover* ending on an occupied hex is legal: ``stacking_ok``
+    against an occupant inside a building, else the roof rule
+    (``_building_allows_stacking``)."""
+    if occupant is not None:
+        return stacking_ok(board, mover, dest_x, dest_y, occupant, jumping=jumping)
+    return _building_allows_stacking(board, mover.x, mover.y, dest_x, dest_y,
+                                     jumping=jumping)
+
+
+def _search_blocked_ok(unit: Unit, board: Board, enemy_xy, occupant) -> bool | None:
+    """``_facing_bfs_deque``'s *blocked_ok* for a ground search of *unit*
+    with the unit at *occupant* on *enemy_xy*: None (the roof rule) unless
+    the occupant is inside a building, then whether a step may enter the hex
+    (``stacking_step_ok``; ending there is decided by the output filters,
+    ``stacking_allowed``)."""
+    if occupant is None or enemy_xy is None:
+        return None
+    # passing over the hex: the step check; the end is the output filter's
+    return stacking_step_ok(board, unit, enemy_xy[0], enemy_xy[1], occupant)
+
+
 def jump_mp_with_terrain(unit: Unit, board: Board) -> int:
     """The jump MP a mek may move with where it stands: Java
     ``Entity.getJumpMPWithTerrain()`` = ``getJumpMP(DEDUCT_SUBMERGED_JJ)``
@@ -2270,8 +2419,15 @@ def jump_mp_with_terrain(unit: Unit, board: Board) -> int:
 def _enumerate_jump_moves(unit: Unit, board: Board,
                           enemy_xy: tuple[int, int] | None = None,
                           stand_cost: int = 0,
+                          occupant: tuple[int, bool] | None = None,
+                          start_alt: int | None = None,
+                          first_step_ok=None,
                           ) -> list[dict]:
     """Enumerate jump moves for a unit with jump jets.
+
+    *start_alt* / *first_step_ok* (a unit inside a building, ``inside
+    .jump_moves``): the altitude the jump MP count from instead of the start
+    hex's roof, and which hexes the first step may enter.
 
     Jump movement ignores terrain costs — each hex costs 1 MP regardless of
     terrain.  The unit can land on any hex within jump_mp hex distance, choosing
@@ -2324,6 +2480,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
     if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
         start_elev -= board._depth[sx][sy]
+    if start_alt is not None:
+        start_elev = start_alt
     max_alt = start_elev + jump_mp
 
     # Intermediate hex altitude check: Java compiles each jump step and the
@@ -2337,7 +2495,11 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     # layers[D-1]. (Every hex of a chain that ends next to t is on a geodesic to
     # t -- dist(hi, t) = D - i by the triangle inequality -- so this is the
     # layer-by-layer search toward each landing hex, run once for all of them.)
-    if getattr(_pathfind, "enumerate_jump_moves", None) is not None:
+    # (the compiled loop knows neither an occupant inside a building -- it asks
+    # the roof rule, ``_building_allows_stacking`` -- nor a first-step rule of a
+    # jump from inside: those jumps run the Python loop)
+    if (getattr(_pathfind, "enumerate_jump_moves", None) is not None
+            and occupant is None and first_step_ok is None):
         out = _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt,
                                    effective_tonnage, enemy_xy, base_piloting_target,
                                    has_damage)
@@ -2357,6 +2519,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                     continue
                 if elev[nx][ny] + bldg_elev[nx][ny] > max_alt:
                     continue
+                if d == 1 and first_step_ok is not None and not first_step_ok(nx, ny):
+                    continue
                 nxt.add((nx, ny))
         layers.append(nxt)
 
@@ -2372,8 +2536,11 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             # from ground level ends at elev 0 while enemy on roof at
             # bldg_elev — different elevations, no violation).
             if enemy_xy is not None and (x, y) == enemy_xy:
-                if not _building_allows_stacking(board, sx, sy, x, y,
-                                                 jumping=True):
+                # (an occupant inside a building: stacking_ok, *occupant*)
+                if not (stacking_ok(board, unit, x, y, occupant, jumping=True)
+                        if occupant is not None
+                        else _building_allows_stacking(board, sx, sy, x, y,
+                                                       jumping=True)):
                     continue
 
             # Building/bridge collapse: tonnage + 10t margin > CF
@@ -2390,6 +2557,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             # height) must not exceed start elevation + jump MP
             dest_alt = elev[x][y] + bldg_elev[x][y]
             if dest_alt > max_alt:
+                continue
+            if dist == 1 and first_step_ok is not None and not first_step_ok(x, y):
                 continue
 
             if dist > 1:
@@ -2512,8 +2681,10 @@ def landing_roll_needed(unit: Unit) -> bool:
 
 def _enumerate_prone_moves(unit: Unit, board: Board,
                            enemy_xy: tuple[int, int] | None = None,
+                           occupant: tuple[int, bool] | None = None,
                            ) -> list[dict]:
-    """Enumerate moves for a prone mech."""
+    """Enumerate moves for a prone mech (*occupant*: as
+    ``_enumerate_standing_moves``)."""
     moves: list[dict] = []
 
     # Stay prone (stand still) — original facing only, matching Java's empty MovePath
@@ -2549,10 +2720,11 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     # free-turn chain explore other facings organically, with proper turn
     # constraints (no opposite turn, max 3 consecutive).
     tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
+    blocked_ok = _search_blocked_ok(unit, board, enemy_xy, occupant)
     fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         remaining_walk, eff_run_mp, unit.base_piloting_target(),
-        free_turns=False, backward=False,
+        free_turns=False, backward=False, blocked_ok=blocked_ok,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage, prone_stand_cost=stand_cost,
         run_floor=_RL_FALL_TOLERANCE,
@@ -2562,7 +2734,7 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
         remaining_walk, eff_run_mp, _NO_WATER_ROLL,
-        free_turns=False, backward=True,
+        free_turns=False, backward=True, blocked_ok=blocked_ok,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,
     )

@@ -23,6 +23,11 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     unit.x = java_unit_dict["x"]
     unit.y = java_unit_dict["y"]
     unit.facing = java_unit_dict["facing"]
+    if "elevation" in java_unit_dict:
+        # Java's own elevation above the hex (buildings step B2: a unit inside
+        # a building, in a basement; worklist row 15 of the unit-elevation
+        # entry). A record without it reads the hex's (``unit_elevation``).
+        unit.place(unit.x, unit.y, java_unit_dict["elevation"])
 
     # Status
     unit.heat = java_unit_dict.get("heat", 0)

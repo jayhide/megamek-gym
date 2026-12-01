@@ -1,0 +1,786 @@
+"""Moves of a mek that starts below the roof of a building (buildings step B3).
+
+Java plans every ground path with the same search wherever the unit stands
+(``RLBotClient.enumerateLegalMoves`` / ``computePaths``, RLBotClient.java:
+1625-1820: ``LongestPathFinder`` forward and backward from the empty path, or
+from GET_UP for a prone unit; Princess's ``PathEnumerator`` the same): what
+changes inside a building is what each step compiles to, because the step's
+elevation is no longer where its hex puts a unit. ``MoveStep.compileMove``
+(MoveStep.java:605-650, megamek 2514e5fd00) computes it with
+``Entity.calcElevation(previous hex, hex, previous step's elevation, climb
+mode)`` (Entity.java:2317-2480, ``elevation.calc_elevation``), whose branch C
+reads the *entity's own* elevation -- the one it started the move with. From
+there a step's
+
+- MP (``calcMovementCostFor``, MoveStep.java:2770-3043): 1 + the hex's terrain
+  + the change of absolute height between the two steps (level + elevation)
+  + the building's type value (light 1 ... hardened 4) when the step ends
+  below the hex's ``BLDG_ELEV`` (:3019-3043);
+- legality while searching (``MovePathLegalityFilter`` -> ``isMovementPossible``,
+  MoveStep.java:3083-3560): the destination altitude is the hex's *floor* for a
+  building hex when the entity's own elevation is 0 in climb mode (:3170-3179),
+  else the step's elevation + level; up or down more than 2 is impossible
+  (:3333-3346), a backward step must keep the altitude (:3224-3236), and a mek
+  may not step into a hex with an enemy mek whose levels overlap the step's
+  (``Compute.isEnemyIn``, :3478-3485, Compute.java:723-745);
+- legality of the path (``compileIllegal``, kept in the queue and dropped at
+  the end): climbing onto a building from outside or from a lower one more than
+  2 levels of real height (:2544-2566);
+- piloting rolls in the path's success probability (``SharedUtility.doPSRCheck``,
+  SharedUtility.java:194-600): "entering" a building when the step ends below
+  its ``BLDG_ELEV`` (``Entity.checkMovementInBuilding`` bit 2, Entity.java:
+  8686-8770; ``rollMovementInBuilding`` :8773-8858: the base roll + 0 light /
+  1 medium / 2 heavy / 5 hardened + the hexes moved so far, 3-4: +1 ... 25+:
+  +6), "moving backwards over an elevation change" when a backward step changes
+  the absolute height (:533-548, the base roll), and the water-entry roll as in
+  the default search.
+
+The default search (``movement._facing_bfs_deque``, and ``_pathfind.c`` which
+mirrors it) plans from the roof of the start hex and stores no elevation, so it
+is not used from inside; this module is a separate Python search with the
+step's elevation in every queue entry (Java's node is the end hex and facing --
+two paths with different elevations compete for one node, as there), in Java's
+own queue order (``java.util.PriorityQueue`` on (MP, -hexes), as
+``_facing_bfs_deque`` with ``java_search``). Nothing here runs unless a unit is
+inside a building (``elevation.in_building``).
+"""
+from __future__ import annotations
+
+from megamek_gym.sim.board import Board
+from megamek_gym.sim.elevation import _LEVEL_NONE, calc_elevation
+
+#: Mek.getMaxElevationChange()
+_MAX_CHANGE = 2
+
+# Rules of this module that the seeded-error controls of
+# tests/test_buildings_inside.py switch off one at a time (each must make a
+# comparison with Java fail); always True in play.
+_floor_rule = True                  # a building hex's floor as the destination altitude
+_turn_floor_check = True            # the floor rule for a turn
+_jump_start_turn_check = True       # performIllegalCheck's building test on a turn
+_jump_same_building_check = True    # MoveStep.java:3634-3651
+_illegal_jump_ground_limit = True   # an illegal jump step under the ground steps' limit
+
+#: rollMovementInBuilding's modifier by building type (light, medium, heavy,
+#: hardened; Entity.java:8800-8839, no hangars / fortresses on the sim's boards)
+TYPE_ROLL_MOD = {1: 0, 2: 1, 3: 2, 4: 5}
+
+
+def distance_roll_mod(distance: int) -> int:
+    """``rollMovementInBuilding``'s modifier for the hexes moved so far
+    (Entity.java:8844-8856)."""
+    if distance >= 25:
+        return 6
+    if distance >= 18:
+        return 5
+    if distance >= 10:
+        return 4
+    if distance >= 7:
+        return 3
+    if distance >= 5:
+        return 2
+    if distance >= 3:
+        return 1
+    return 0
+
+
+def building_roll_target(board: Board, piloting: int, x: int, y: int, distance: int) -> int:
+    """The target number of the roll for moving into the building at (x, y)
+    after *distance* hexes (``rollMovementInBuilding``)."""
+    return piloting + TYPE_ROLL_MOD.get(board._bldg_type[x][y], 0) + distance_roll_mod(distance)
+
+
+def _bldg_elev(board: Board, x: int, y: int) -> int:
+    """``Hex.terrainLevel(BLDG_ELEV)``: the hex's height, LEVEL_NONE without a
+    building."""
+    return board._bldg_elev[x][y] if board._bldg_cf[x][y] > 0 else _LEVEL_NONE
+
+
+def step(board: Board, cx: int, cy: int, elev: int, nx: int, ny: int, own: int,
+         backward: bool, mover_height: int, occupants) -> tuple | None:
+    """One hex step from (cx, cy) at *elev* into (nx, ny) for a mek whose own
+    elevation is *own* (climb mode on): ``(elevation, MP, enters water, illegal,
+    building roll, backward roll)``, or None when ``isMovementPossible`` refuses
+    it (the search does not expand it). *occupants*: ``(elevation, height)`` of
+    the enemy meks in (nx, ny)."""
+    ne = calc_elevation(board, (cx, cy), (nx, ny), elev, True, own)
+    c_level, n_level = board._elev[cx][cy], board._elev[nx][ny]
+    src_alt = c_level + elev
+    n_bldg = board._bldg_cf[nx][ny] > 0 and board._bridge_cf[nx][ny] <= 0
+    if n_bldg and own == 0 and _floor_rule:
+        dest_alt = n_level - board._depth[nx][ny]           # Hex.floor()
+    else:
+        dest_alt = n_level + ne
+    if backward and dest_alt != src_alt:
+        return None
+    if src_alt - dest_alt > _MAX_CHANGE or dest_alt - src_alt > _MAX_CHANGE:
+        return None
+    for o_low, o_h in occupants:
+        if ne <= o_low + o_h and ne + mover_height >= o_low:
+            return None                                     # Compute.isEnemyIn
+    n_abs, c_abs = n_level + ne, c_level + elev
+    illegal = False
+    if n_bldg:
+        c_h = _bldg_elev(board, cx, cy)
+        if board._bldg_cf[cx][cy] <= 0 or c_h < board._bldg_elev[nx][ny]:
+            # climbing onto the building from outside or from a lower one
+            illegal = n_abs - c_abs > _MAX_CHANGE
+    cost = step_cost(board, cx, cy, elev, nx, ny, ne)
+    inside = n_bldg and ne < board._bldg_elev[nx][ny]
+    wet = board._depth[nx][ny] > 0 and not board.on_bridge_deck(nx, ny)
+    return ne, cost, wet, illegal, inside, backward and n_abs != c_abs
+
+
+def step_cost(board: Board, cx: int, cy: int, elev: int, nx: int, ny: int, ne: int) -> int:
+    """MP of a hex step from (cx, cy) at *elev* into (nx, ny) at *ne*
+    (``calcMovementCostFor``, MoveStep.java:2770-3043): 1 + the hex's terrain +
+    the change of absolute height + the building type value when the step
+    ends below the hex's ``BLDG_ELEV``."""
+    cost = 1 + board.movement_cost(nx, ny) + abs(board._elev[nx][ny] + ne - board._elev[cx][cy] - elev)
+    if board._bldg_cf[nx][ny] > 0 and board._bridge_cf[nx][ny] <= 0 and ne < board._bldg_elev[nx][ny]:
+        cost += board._bldg_type[nx][ny]
+    return cost
+
+
+def turn_possible_at(board: Board, cx: int, cy: int, elev: int, own: int, bwd: bool) -> bool:
+    """``isMovementPossible`` of a turn (source = destination) at *elev* in
+    (cx, cy) for a mek whose own elevation is *own*: with the entity's own
+    elevation 0 the destination altitude of a building hex is its floor
+    (MoveStep.java:3170-3179), so a turn on a roof more than 2 levels up is
+    impossible (the up / down limit, :3333-3346), and after a backward step --
+    a turn keeps the step's ``isThisStepBackwards`` (``MoveStep.copy``) -- any
+    altitude change is (:3224-3236)."""
+    if (own == 0 and board._bldg_cf[cx][cy] > 0 and board._bridge_cf[cx][cy] <= 0
+            and _turn_floor_check):
+        d = elev + board._depth[cx][cy]
+        return d == 0 if bwd else abs(d) <= _MAX_CHANGE
+    return True
+
+
+def judge_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str,
+                occupants: dict | None = None, judge_from: int = 0) -> tuple[int, int]:
+    """How Java compiles the steps of a forward ground path from (sx, sy,
+    facing *sf*) for a mek whose own elevation is *own*: ``(refused,
+    illegal)``, the index of the first step ``isMovementPossible`` refuses
+    (MoveStep.java:2640-2645) and of the first step of movement type
+    MOVE_ILLEGAL -- a refused step or a climb onto a building ``compileIllegal``
+    rejects (:2543-2565) --, ``len(steps)`` for none; every step after an
+    illegal one cascades (:2648-2653). Each hex step is judged at the
+    elevation Java compiles it to (``calc_elevation`` from the step before,
+    as ``path_elevations``) by ``step``, with ``Compute.isEnemyIn`` against
+    *occupants* (``{hex: [(elevation, height), ...]}`` of the enemy meks,
+    ``enemy_levels`` / ``levels_from_occupants``); each turn by
+    ``turn_possible_at``. *steps*: ``U`` get up, ``L`` / ``R`` turn, ``F``
+    forward (``princess_longrange.LongPath.steps``). The steps before
+    *judge_from* are compiled already (a decoration's start path): only
+    walked, not judged."""
+    from megamek_gym.sim.princess_longrange import translated
+    occupants = occupants or {}
+    x, y, f, e = sx, sy, sf, own
+    refused = illegal = len(steps)
+    for i, c in enumerate(steps):
+        if c in "LR":
+            if i >= judge_from and not turn_possible_at(board, x, y, e, own, False):
+                return i, i
+            f = (f + 1) % 6 if c == "R" else (f + 5) % 6
+        elif c == "F":
+            nx, ny = translated(x, y, f)
+            if not (0 <= nx < board.width and 0 <= ny < board.height):
+                return i, i
+            if i < judge_from:
+                e = calc_elevation(board, (x, y), (nx, ny), e, True, own)
+                x, y = nx, ny
+                continue
+            s = step(board, x, y, e, nx, ny, own, False, 1, occupants.get((nx, ny), ()))
+            if s is None:
+                return i, min(illegal, i)
+            if s[3] and illegal == len(steps):
+                illegal = i
+            x, y, e = nx, ny, s[0]
+    return refused, illegal
+
+
+def possible_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str,
+                   occupants: dict | None = None) -> int:
+    """The number of leading steps of a forward ground path that Java
+    compiles to a legal movement type (``judge_steps``' first MOVE_ILLEGAL
+    step: refused by ``isMovementPossible`` or rejected by ``compileIllegal``'s
+    climb check; every step after it cascades) -- where ``clipToPossible``
+    cuts it. For Princess's long-range paths from inside
+    (``princess_longrange.judged_from_inside``), which her searches did not
+    plan with the steps' elevations. *occupants*: as ``judge_steps``."""
+    return judge_steps(board, sx, sy, sf, own, steps, occupants)[1]
+
+
+def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_mp: int,
+           piloting: int, water_piloting: int, backward: bool = False,
+           prone_stand_cost: int = 0, mover_height: int = 1, from_get_up: bool = False,
+           occupants: dict | None = None) -> dict:
+    """One pass of Java's ``LongestPathFinder`` from (sx, sy, sf) for a mek
+    whose own elevation is *own* (below the roof of its hex), in Java's queue
+    order -- ``movement._facing_bfs_deque`` with ``java_search`` step for step
+    (lazy relaxation against the top of each node's deque, a node per end hex
+    and keyed facing, the prone start's turns lying down queued before the
+    get-up), with ``step`` for the board side of a hex step. *walk_mp* /
+    *run_mp* are counted after the get-up step for a prone unit
+    (*prone_stand_cost* > 0: the search starts prone, MP from ``-stand_cost``,
+    turns free after standing); *run_mp* is the pass's MP limit (the RL list's
+    backward pass runs to run MP, RLBotClient.java:1677; Princess's to walk MP,
+    PathEnumerator.java:298), a backward step makes the path run-prohibited.
+
+    Returns the accepted paths per Java node ``(x, y, keyed facing)`` in
+    acceptance order (dict order = first acceptance), each ``(x, y, facing,
+    MP, hexes moved, success probability, path, backward mask, run blocked,
+    illegal, elevations)``: *elevations* the elevation of every hex step,
+    *illegal* a compile-time illegal step on the path (dropped after the
+    choice, as Java's ``isMoveLegal``). The success probability has the
+    water-entry rolls (from *water_piloting*), the building rolls and the
+    backward elevation-change rolls (from *piloting*); the skid checks of a
+    run are the caller's (``movement.skid_probability``)."""
+    from megamek_gym.sim.movement import (
+        _MAX_CONSEC_TURNS as MAXC, _PSR_PROBS as probs, _STEP_FORWARD as S_FWD,
+        _STEP_JS_TURN_LEFT as S_JSL, _STEP_JS_TURN_RIGHT as S_JSR, _STEP_NONE,
+        _STEP_PRONE_START as S_PRONE, _STEP_PRONE_TURN_LEFT as S_PTL,
+        _STEP_PRONE_TURN_RIGHT as S_PTR, _STEP_TURN_LEFT as S_TL, _STEP_TURN_RIGHT as S_TR,
+        water_psr_modifier,
+    )
+    occupants = occupants or {}
+    height = board.height
+    nb_table = board.neighbor_table
+    # the pass's MP limit (Java's maxMP): a backward step prohibits running
+    # (``BackwardStep``: run-prohibited, ``run_blocked`` here), so a backward
+    # path beyond walk MP is illegal but searched and competing up to it
+    eff_run_mp = run_mp
+    has_just_stood = prone_stand_cost > 0
+    initial_step = S_FWD if has_just_stood else _STEP_NONE
+    memo: dict = {}
+
+    def board_step(cx, cy, cf, elev):
+        key = (cx, cy, cf, elev)
+        got = memo.get(key, memo)
+        if got is not memo:
+            return got
+        step_backward = False
+        move_dir = cf
+        if backward:
+            rear = (cf + 3) % 6
+            step_backward = nb_table[cx][cy][rear][0] >= 0
+            move_dir = rear if step_backward else cf
+        nx, ny = nb_table[cx][cy][move_dir]
+        out = None
+        if nx >= 0:
+            s = step(board, cx, cy, elev, nx, ny, own, step_backward, mover_height,
+                     occupants.get((nx, ny), ()))
+            if s is not None:
+                out = (nx, ny, step_backward) + s
+        memo[key] = out
+        return out
+
+    def turn_possible(cx, cy, elev, bwd):
+        return turn_possible_at(board, cx, cy, elev, own, bwd)
+
+    if has_just_stood and from_get_up:
+        mp0, st0 = 0, initial_step          # the search starts from the GET_UP path
+    elif has_just_stood:
+        mp0, st0 = -prone_stand_cost, S_PRONE
+    else:
+        mp0, st0 = 0, _STEP_NONE
+    # (key, mp, hm, x, y, f, psr, last step, consec, path, run blocked,
+    #  last hex step backwards, backward mask, elevation, illegal, elevations)
+    heap: list = [(mp0 * 1024, mp0, 0, sx, sy, sf, 1.0, st0, 0, (), False, False, 0,
+                   own, False, ())]
+    tops: dict = {}
+    prone_top: set = set()
+    accepted: dict = {}
+    pending: list = []
+    while heap:
+        # java.util.PriorityQueue.poll (siftDownUsingComparator)
+        entry = heap[0]
+        item = heap.pop()
+        n = len(heap)
+        if n:
+            xk = item[0]
+            k = 0
+            half = n >> 1
+            while k < half:
+                child = 2 * k + 1
+                c = heap[child]
+                right = child + 1
+                if right < n and c[0] > heap[right][0]:
+                    c = heap[right]
+                    child = right
+                if xk <= c[0]:
+                    break
+                heap[k] = c
+                k = child
+            heap[k] = item
+        (_k, mp, hm, cx, cy, cf, psr, last_step, consec, path, run_blocked, bwd, bmask,
+         elev, illegal, elevs) = entry
+        node = (cx * height + cy) * 6 + ((cf + 3) % 6 if bwd else cf)
+        top = tops.get(node)
+        if last_step >= S_PRONE:
+            if top is not None:
+                continue
+            tops[node] = (mp, hm, bwd)
+            prone_top.add(node)
+            if last_step != S_PTL and not (last_step == S_PTR and consec >= MAXC):
+                if mp + 1 <= eff_run_mp:
+                    pending.append(((mp + 1) * 1024, mp + 1, 0, cx, cy, (cf + 1) % 6, psr, S_PTR,
+                                    consec + 1 if last_step == S_PTR else 1, (), False, False, 0,
+                                    elev, illegal, ()))
+            if last_step != S_PTR and not (last_step == S_PTL and consec >= MAXC):
+                if mp + 1 <= eff_run_mp:
+                    pending.append(((mp + 1) * 1024, mp + 1, 0, cx, cy, (cf + 5) % 6, psr, S_PTL,
+                                    consec + 1 if last_step == S_PTL else 1, (), False, False, 0,
+                                    elev, illegal, ()))
+            if mp + prone_stand_cost <= eff_run_mp:
+                m2 = mp + prone_stand_cost
+                pending.append((m2 * 1024, m2, 0, cx, cy, cf, psr, initial_step, 0, (), False,
+                                False, 0, elev, illegal, ()))
+        else:
+            if top is None:
+                tops[node] = (mp, hm, bwd)
+            elif prone_top and node in prone_top:
+                prone_top.discard(node)
+                tops[node] = (mp, hm, bwd)
+            else:
+                top_mp, top_hm, top_bwd = top
+                if (top_mp > mp or top_hm > hm
+                        or (top_bwd == bwd if top_hm == hm else top_mp == mp)):
+                    continue
+                tops[node] = (mp, hm, bwd)
+            jnode = (cx, cy, (cf + 3) % 6 if bwd else cf)
+            acc = accepted.get(jnode)
+            if acc is None:
+                accepted[jnode] = acc = []
+            acc.append((cx, cy, cf, mp, hm, psr, path, bmask, run_blocked, illegal, elevs))
+
+            if last_step == S_JSL:
+                is_js, eff_last = True, S_TL
+            elif last_step == S_JSR:
+                is_js, eff_last = True, S_TR
+            else:
+                eff_last = last_step
+                is_js = (has_just_stood and last_step == S_FWD
+                         and not path and cx == sx and cy == sy)
+            new_mp_t = mp if is_js else mp + 1
+            # a turn is a step in its hex: ``isMovementPossible`` with the
+            # hex as source and destination (``turn_possible``)
+            t_ok = turn_possible(cx, cy, elev, bwd)
+            if t_ok and eff_last != S_TL and not (eff_last == S_TR and consec >= MAXC):
+                if new_mp_t <= eff_run_mp:
+                    pending.append((new_mp_t * 1024 - hm, new_mp_t, hm, cx, cy, (cf + 1) % 6, psr,
+                                    S_JSR if is_js else S_TR,
+                                    (consec + 1) if eff_last == S_TR else 1,
+                                    path, run_blocked, bwd, bmask, elev, illegal, elevs))
+            if t_ok and eff_last != S_TR and not (eff_last == S_TL and consec >= MAXC):
+                if new_mp_t <= eff_run_mp:
+                    pending.append((new_mp_t * 1024 - hm, new_mp_t, hm, cx, cy, (cf + 5) % 6, psr,
+                                    S_JSL if is_js else S_TL,
+                                    (consec + 1) if eff_last == S_TL else 1,
+                                    path, run_blocked, bwd, bmask, elev, illegal, elevs))
+            st = board_step(cx, cy, cf, elev)
+            if st is not None:
+                nx, ny, step_backward, ne, cost, wet, ill, in_bldg, bwd_roll = st
+                new_mp_f = mp + cost
+                if new_mp_f <= eff_run_mp:
+                    new_hm = hm + 1 if step_backward == bwd else 1
+                    p = psr
+                    if wet:
+                        p *= probs.get(water_piloting + water_psr_modifier(board._depth[nx][ny]), 0.0)
+                    if bwd_roll:
+                        p *= probs.get(piloting, 0.0)
+                    if in_bldg:
+                        p *= probs.get(building_roll_target(board, piloting, nx, ny, new_hm), 0.0)
+                    pending.append((new_mp_f * 1024 - new_hm, new_mp_f, new_hm, nx, ny, cf, p,
+                                    S_FWD, 0, path + ((nx, ny),),
+                                    run_blocked or wet or step_backward,
+                                    step_backward,
+                                    (bmask | (1 << len(path))) if step_backward else bmask,
+                                    ne, illegal or ill, elevs + (ne,)))
+        if pending:
+            # java.util.PriorityQueue.offer (siftUpUsingComparator)
+            for item in pending:
+                xk = item[0]
+                k = len(heap)
+                heap.append(item)
+                while k > 0:
+                    parent = (k - 1) >> 1
+                    e = heap[parent]
+                    if xk >= e[0]:
+                        break
+                    heap[k] = e
+                    k = parent
+                heap[k] = item
+            pending.clear()
+    return accepted
+
+
+def enemy_levels(board: Board, enemies) -> dict:
+    """``{hex: [(elevation, height), ...]}`` of the enemy meks on the board, as
+    ``Compute.isEnemyIn`` reads them (``getElevation()``, ``getHeight()``: 0
+    prone, 1 standing)."""
+    from megamek_gym.sim.elevation import unit_elevation
+    out: dict = {}
+    for e in enemies:
+        if e is not None and not e.destroyed and e.deployed:
+            out.setdefault((e.x, e.y), []).append(
+                (unit_elevation(e, board), 0 if e.prone else 1))
+    return out
+
+
+def best_paths(board: Board, accepted: dict, walk_mp: int, start: tuple, piloting: int,
+               just_stood: bool, first_cost: int | None = None) -> tuple[dict, dict]:
+    """Java's ``RLBotClient.addWalkAndRunPaths`` over one pass's paths
+    (``getAllComputedPathsUnordered``: every node's deque in the path map's
+    ``HashMap`` order, ``movement._java_node_order``): per end hex and facing
+    the walk path (MP <= walk MP) and the run path with the most hexes, then
+    the higher success probability, ties to the first read (``isBetterPath``,
+    RLBotClient.java:1833-1879). Every path competes, the illegal ones too
+    (Java filters ``isMoveLegal`` afterwards, :1710-1730): the caller drops a
+    kept path that is illegal. A run's success probability has its skid
+    checks (``movement.skid_probability``). Values ``(MP, hexes, probability,
+    path, backward mask, illegal, elevations)``. *first_cost*: the MP of the
+    first step straight ahead (the run-prohibition amnesty), None prone."""
+    from megamek_gym.sim.movement import _java_node_order, skid_probability
+    sx, sy, sf = start
+    paved = board.has_any_pavement
+    best_walk: dict = {}
+    best_run: dict = {}
+    for jkey in _java_node_order(accepted):
+        for x, y, f, mp, hm, psr, path, bmask, run_blocked, illegal, elevs in accepted[jkey]:
+            if mp > walk_mp:
+                best = best_run
+                # MoveStep: a run-prohibited step beyond walk MP is illegal (a
+                # step into water), but for the path's first step when it is a
+                # forward step (the amnesty, as movement._search_outputs;
+                # *first_cost*: its MP, None for a unit that starts prone)
+                if run_blocked and not (len(path) == 1 and f == sf and bmask == 0
+                                        and mp == first_cost):
+                    illegal = True
+                if paved and path:
+                    psr *= skid_probability(board, sx, sy, sf, path, bmask, piloting, just_stood)
+            else:
+                best = best_walk
+            key = (x, y, f)
+            kept = best.get(key)
+            if kept is None or hm > kept[1] or (hm == kept[1] and psr > kept[2]):
+                best[key] = (mp, hm, psr, path, bmask, illegal, elevs)
+    return best_walk, best_run
+
+
+def _move(x, y, f, mp, data, bfs_pass) -> dict:
+    hm, psr, path, bmask, elevs = data[1], data[2], data[3], data[4], data[6]
+    m = {"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp, "hexes_moved": hm,
+         "success_probability": psr, "path": path, "backward_mask": bmask,
+         "bfs_pass": bfs_pass, "elevations": elevs}
+    if elevs:
+        m["end_elevation"] = elevs[-1]
+    return m
+
+
+def levels_from_occupants(board: Board, occupants: dict) -> dict:
+    """``enemy_levels`` from ``princess_paths``' occupant table (hex -> the
+    ``movement.stacking_occupant`` value of each unit there: ``(elevation,
+    prone)`` in a building hex, None elsewhere -- a unit where its hex puts
+    it, standing as far as the step test can tell: on open ground a step at
+    the hex's level meets it either way)."""
+    from megamek_gym.sim.elevation import hex_elevation
+    out: dict = {}
+    for h, occs in occupants.items():
+        for occ in occs:
+            if occ is None:
+                out.setdefault(h, []).append((hex_elevation(board, *h), 1))
+            else:
+                out.setdefault(h, []).append((occ[0], 0 if occ[1] else 1))
+    return out
+
+
+def _passes(unit, board: Board, enemies, princess: bool = False, occ: dict | None = None):
+    """The forward and backward passes of a mek inside a building: ``(pass,
+    accepted, walk MP, stand cost, first cost)`` (``search``). Prone: the get-up
+    step's MP come first (2, 1 with run MP 1; ``GetUpStep``); a unit that
+    cannot run that far, or cannot stand, has no pass."""
+    from megamek_gym.sim.elevation import unit_elevation
+    from megamek_gym.sim.movement import _NO_WATER_ROLL
+    own = unit_elevation(unit, board)
+    if occ is None:
+        occ = enemy_levels(board, enemies)
+    piloting = unit.base_piloting_target()
+    height = 0 if unit.prone else 1
+    stand = 0
+    walk, run = unit.walk_mp, unit.run_mp
+    if unit.prone:
+        stand = 1 if unit.run_mp == 1 else 2
+        if unit.run_mp < stand:
+            return []
+        walk = max(0, unit.walk_mp - stand)
+        run = max(walk, unit.run_mp - stand)
+    first_cost = None
+    if not unit.prone:
+        nx, ny = board.neighbor_table[unit.x][unit.y][unit.facing]
+        if nx >= 0:
+            s = step(board, unit.x, unit.y, own, nx, ny, own, False, height,
+                     occ.get((nx, ny), ()))
+            first_cost = s[1] if s is not None else None
+    water = _NO_WATER_ROLL if unit.prone else piloting
+    out = []
+    for backward in (False, True):
+        limit = walk if (backward and princess) else run
+        if limit <= 0 and not unit.prone:
+            continue
+        acc = search(board, unit.x, unit.y, unit.facing, own, walk, limit, piloting, water,
+                     backward=backward, prone_stand_cost=stand, mover_height=height,
+                     from_get_up=not princess,
+                     occupants=occ)
+        out.append(("backward" if backward else "forward", acc, walk, stand, first_cost))
+    return out
+
+
+def rl_moves(unit, board: Board, enemies) -> list[dict]:
+    """The RL list's ground moves of a mek inside a building, before the
+    filters ``movement.enumerate_moves`` applies to every list (damage rules,
+    stacking, the collapse filter, the fall tolerance): the stay (the empty
+    path), then per pass the walk and run paths ``best_paths`` keeps, a run
+    only when it moves more hexes than the walk (``addWalkAndRunPaths``), an
+    illegal kept path dropped (``isMoveLegal``). Each move carries
+    ``elevations`` (of its hex steps) and ``end_elevation``. A prone unit's
+    paths start with the get-up step, whose MP are in ``mp_used``."""
+    moves = [{"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 0,
+              "hexes_moved": 0, "success_probability": 1.0, "path": ()}]
+    piloting = unit.base_piloting_target()
+    start = (unit.x, unit.y, unit.facing)
+    for bfs_pass, acc, walk, stand, first_cost in _passes(unit, board, enemies):
+        w, r = best_paths(board, acc, walk, start, piloting, stand > 0, first_cost)
+        for key in sorted(set(w) | set(r)):
+            x, y, f = key
+            wd, rd = w.get(key), r.get(key)
+            if wd is not None and rd is not None and rd[1] <= wd[1]:
+                rd = None
+            for data in (wd, rd):
+                if data is None or data[5]:
+                    continue
+                mp = data[0] + stand
+                if mp == 0 and key == start:
+                    continue                    # the empty path, listed once
+                moves.append(_move(x, y, f, mp, data, bfs_pass))
+    return moves
+
+
+def princess_moves(unit, board: Board, enemies=None, occupants: dict | None = None) -> list[dict]:
+    """Princess's ground paths of her mek inside a building
+    (``PathEnumerator.computeLongestPaths``, PathEnumerator.java:286-298: the
+    forward pass to run MP, the backward pass to walk MP, a prone unit's from
+    the empty prone path; the last path of each node's deque per pass, if
+    legal, as ``princess_paths._longest_paths``), with the skid checks of a
+    run in its success probability; elevations as ``rl_moves``. *occupants*:
+    ``enemy_levels``' table, else read from *enemies*."""
+    from megamek_gym.sim.movement import _java_node_order, skid_probability
+    out = []
+    piloting = unit.base_piloting_target()
+    sx, sy, sf = unit.x, unit.y, unit.facing
+    for bfs_pass, acc, walk, stand, first_cost in _passes(unit, board, enemies or [], princess=True,
+                                                          occ=occupants):
+        for jkey in _java_node_order(acc):
+            x, y, f, mp, hm, psr, path, bmask, run_blocked, illegal, elevs = acc[jkey][-1]
+            if illegal:
+                continue
+            if run_blocked and mp > walk and not (
+                    len(path) == 1 and f == sf and bmask == 0 and mp == first_cost):
+                continue
+            if mp > walk and bfs_pass == "forward" and board.has_any_pavement and path:
+                psr *= skid_probability(board, sx, sy, sf, path, bmask, piloting, stand > 0)
+            out.append(_move(x, y, f, mp + stand, (mp, hm, psr, path, bmask, False, elevs),
+                             bfs_pass))
+    return out
+
+
+def end_stacking_ok(board: Board, unit, move: dict, occupants: dict) -> bool:
+    """A ground move from inside a building may end on (dest) unless
+    ``Compute.stackingViolation`` (MoveStep.java:801-809, Compute.java:552-680)
+    finds a unit there whose levels overlap the mover's: the mover's low level
+    ``calcElevation(start hex, dest, the step's elevation, climb)`` (the
+    entity's position is its start), its top + its height unless the entity at
+    its own elevation is inside the building of dest (``isInBuilding(game,
+    entering, coords)``); the occupant's elevation, + its height unless it is
+    inside its building. *occupants*: ``enemy_levels``."""
+    from megamek_gym.sim.elevation import in_building_at, unit_elevation
+    dest = (move["dest_x"], move["dest_y"])
+    occ = occupants.get(dest)
+    if not occ:
+        return True
+    own = unit_elevation(unit, board)
+    elev = move.get("end_elevation", own)
+    low = calc_elevation(board, (unit.x, unit.y), dest, elev, True, own)
+    high = low + (0 if in_building_at(board, own, *dest) else (0 if unit.prone else 1))
+    for o_low, o_h in occ:
+        o_high = o_low + (0 if in_building_at(board, o_low, *dest) else o_h)
+        if low <= o_high and high >= o_low:
+            return False
+    return True
+
+
+def _jump_step_elevation(board: Board, x: int, y: int) -> int:
+    """A jump step's elevation (MoveStep.java:532-591, a mek): the roof of a
+    building hex (``max(-depth(true), BLDG_ELEV)``), the bottom of water, 0."""
+    if board._bridge_cf[x][y] > 0:
+        return board._bridge_elev[x][y]
+    if board._bldg_cf[x][y] > 0:
+        return max(-board.basement_depth(x, y), board._bldg_elev[x][y])
+    return -board._depth[x][y]
+
+
+def jump_search(unit, board: Board, stand_cost: int = 0) -> dict:
+    """Java's jump search from inside a building: ``ShortestPathFinder
+    .newInstanceOfOneToAll(jump MP, FORWARDS)`` from GET_UP + START_JUMP or
+    START_JUMP (RLBotClient.java:1683-1693) with the comparator RLBotClient
+    sets (MP, then hexes moved: ``MovePathMinefieldAvoidanceMinMPMaxDistance
+    Comparator``, no minefields), one path per node (end hex, facing), a node's
+    path replaced only by a strictly better one (``MovePathRelaxer``), in
+    ``java.util.PriorityQueue`` order. Turns cost 0 while jumping, a hex step
+    1 (``NextStepsAdjacencyMap``: turn right, turn left, forward; never back,
+    at most three turns the same way). Expanded are the paths
+    ``isMovementPossible`` lets through (``MovePathLengthFilter``,
+    ``MovePathLegalityFilter``): the altitude test (MoveStep.java:3524-3541,
+    the destination altitude of a building hex its floor while the entity's
+    own elevation is 0, :3170-3179) and the same-building rule (:3634-3651);
+    illegal paths are expanded too and compete for their nodes
+    (``MovePath.performIllegalCheck``, MovePath.java:477-511: a step that is
+    not on a shortest line from the start, and a step -- a turn too -- in a
+    building taller than jump MP + the entity's elevation + the level
+    difference). Returns ``{(x, y, facing): (MP, hexes moved, illegal)}``."""
+    from megamek_gym.sim.elevation import unit_elevation
+    from megamek_gym.sim.movement import (
+        _MAX_CONSEC_TURNS as MAXC, _STEP_FORWARD as S_FWD, _STEP_NONE,
+        _STEP_TURN_LEFT as S_TL, _STEP_TURN_RIGHT as S_TR, jump_mp_with_terrain,
+    )
+    sx, sy, sf = unit.x, unit.y, unit.facing
+    own = unit_elevation(unit, board)
+    s_level = board._elev[sx][sy]
+    full_mp = unit.jump_mp                      # Entity.getJumpMP(): the path checks
+    avail = jump_mp_with_terrain(unit, board)   # getAvailableJumpMP: the length / altitude
+    g0 = board._bldg_group[sx][sy]
+    s_bldg = board._bldg_cf[sx][sy] > 0
+    nb = board.neighbor_table
+
+    def too_tall(x, y):                         # performIllegalCheck's building test
+        h = board._bldg_elev[x][y] if board._bldg_cf[x][y] > 0 else 0
+        return h > 0 and h > full_mp + own + s_level - board._elev[x][y]
+
+    def possible(cx, cy, c_el, nx, ny, n_el, illegal) -> bool:
+        """``isMovementPossible`` of the finished step (the filter reads it
+        after ``performIllegalCheck``): a step left MOVE_JUMP has the altitude
+        test, an illegal one the ground steps' up / down limit of 2
+        (MoveStep.java:3333-3346: ``movementType != MOVE_JUMP``)."""
+        if board._bldg_cf[nx][ny] > 0 and board._bridge_cf[nx][ny] <= 0 and own == 0:
+            dest_alt = board._elev[nx][ny] - board._depth[nx][ny]
+        else:
+            dest_alt = board._elev[nx][ny] + n_el
+        if illegal and _illegal_jump_ground_limit:
+            src_alt = board._elev[cx][cy] + c_el
+            if abs(src_alt - dest_alt) > _MAX_CHANGE:
+                return False
+        elif not illegal and dest_alt > own + s_level + avail:
+            return False
+        if (_jump_same_building_check and (nx, ny) != (sx, sy) and s_bldg
+                and board._bldg_cf[nx][ny] > 0
+                and board._bldg_cf[cx][cy] > 0 and c_el < board._bldg_elev[cx][cy]
+                and board._bldg_group[nx][ny] == g0):
+            return False                        # same building, from below the roof
+        return True
+
+    # (key, mp, hm, x, y, f, last step, consec, illegal, elevation)
+    heap = [(stand_cost * 1024, stand_cost, 0, sx, sy, sf, _STEP_NONE, 0, False, own)]
+    best: dict = {}
+    pending: list = []
+    while heap:
+        entry = heap[0]
+        item = heap.pop()
+        n = len(heap)
+        if n:
+            xk = item[0]
+            k = 0
+            half = n >> 1
+            while k < half:
+                child = 2 * k + 1
+                c = heap[child]
+                right = child + 1
+                if right < n and c[0] > heap[right][0]:
+                    c = heap[right]
+                    child = right
+                if xk <= c[0]:
+                    break
+                heap[k] = c
+                k = child
+            heap[k] = item
+        _k, mp, hm, x, y, f, last, consec, illegal, el = entry
+        node = (x, y, f)
+        cur = best.get(node)
+        if cur is not None and not (mp < cur[0] or (mp == cur[0] and hm > cur[1])):
+            continue
+        best[node] = (mp, hm, illegal)
+        turn_ill = illegal or (too_tall(x, y) and (_jump_start_turn_check or (x, y) != (sx, sy)))
+        turn_ok = possible(x, y, el, x, y, el, turn_ill)
+        if turn_ok and last != S_TL and not (last == S_TR and consec >= MAXC):
+            pending.append((mp * 1024 - hm, mp, hm, x, y, (f + 1) % 6, S_TR,
+                            consec + 1 if last == S_TR else 1, turn_ill, el))
+        if turn_ok and last != S_TR and not (last == S_TL and consec >= MAXC):
+            pending.append((mp * 1024 - hm, mp, hm, x, y, (f + 5) % 6, S_TL,
+                            consec + 1 if last == S_TL else 1, turn_ill, el))
+        nx, ny = nb[x][y][f]
+        if nx >= 0 and mp + 1 <= avail:
+            n_el = _jump_step_elevation(board, nx, ny)
+            ill = (illegal or too_tall(nx, ny)
+                   or hm + 1 > board.hex_distance(sx, sy, nx, ny))
+            if possible(x, y, el, nx, ny, n_el, ill):
+                pending.append(((mp + 1) * 1024 - (hm + 1), mp + 1, hm + 1, nx, ny, f, S_FWD, 0,
+                                ill, n_el))
+        for item in pending:
+            xk = item[0]
+            k = len(heap)
+            heap.append(item)
+            while k > 0:
+                parent = (k - 1) >> 1
+                e = heap[parent]
+                if xk >= e[0]:
+                    break
+                heap[k] = e
+                k = parent
+            heap[k] = item
+        pending.clear()
+    return best
+
+
+def jump_moves(unit, board: Board, enemy_xy=None, stand_cost: int = 0, occupant=None) -> list[dict]:
+    """Jumps of a mek inside a building: the legal paths of ``jump_search``
+    that leave the start hex (a jump of no distance is no legal end,
+    ``MoveStep.isLegalEndPos``), with the landing checks of
+    ``movement._enumerate_jump_moves`` (stacking, the collapse margin, the
+    landing piloting rolls) applied to each landing hex."""
+    from megamek_gym.sim.movement import _enumerate_jump_moves
+    nodes = jump_search(unit, board, stand_cost)
+    ok = {(m["dest_x"], m["dest_y"]): m for m in _enumerate_jump_moves(
+        unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost, occupant=occupant,
+        start_alt=10 ** 6) if m["facing"] == 0}
+    out = []
+    for (x, y, f), (mp, hm, illegal) in sorted(nodes.items()):
+        if illegal or hm == 0 or (x, y) not in ok:
+            continue
+        m = dict(ok[(x, y)], facing=f, mp_used=mp, hexes_moved=hm)
+        out.append(m)
+    return out
+
+
+def path_elevations(board: Board, sx: int, sy: int, own: int, path) -> tuple:
+    """The elevation Java compiles each hex step of *path* to, from (sx, sy)
+    for a mek whose own elevation is *own* (``MoveStep.compileMove``,
+    MoveStep.java:605-650: ``Entity.calcElevation(previous hex, hex, previous
+    step's elevation, climb mode on)``) -- for a move from inside a building
+    that does not carry them (Princess's long-range paths)."""
+    out = []
+    px, py, pe = sx, sy, own
+    for hx, hy in path:
+        pe = calc_elevation(board, (px, py), (hx, hy), pe, True, own)
+        out.append(pe)
+        px, py = hx, hy
+    return tuple(out)

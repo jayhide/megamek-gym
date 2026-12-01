@@ -74,7 +74,8 @@ def sim_elevation(board: Board, x: int, y: int) -> int:
 def game_rows(game: dict, check_rebuild: bool = False) -> Counter:
     """Counter of (source, x, y, Java elevation, in_building, collapsed) over a
     slim corpus game. ``check_rebuild``: also reconstruct every unit in full
-    (``corpus.rebuild_unit``) and assert its elevation is ``sim_elevation``'s."""
+    (``corpus.rebuild_unit``) and assert its elevation is Java's (the
+    reconstruction seats Java's elevation since buildings step B2)."""
     from tests.sim_validation import corpus as C
     board = C.board_for(game["meta"]["board"])
     rows: Counter = Counter()
@@ -86,7 +87,7 @@ def game_rows(game: dict, check_rebuild: bool = False) -> Counter:
         rows[(source, x, y, u["elevation"], u.get("in_building"), (x, y) in collapsed)] += 1
         if check_rebuild and full is not None:
             unit = C.rebuild_unit(dict(full, x=x, y=y))
-            assert unit_elevation(unit, board) == sim_elevation(board, x, y)
+            assert unit_elevation(unit, board) == u["elevation"]
 
     for o in game["obs"]:
         collapsed = C.collapsed_hexes(o, board)
