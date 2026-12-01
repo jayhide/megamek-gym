@@ -67,7 +67,9 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-other": ("unverified (to-hit of a prone attacker in water; one range reading)", 7),
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface)", 2),
     "M-inside": ("known (declared boundary: no unit elevation in the sim)", 4),
-    "M-under-bridge": ("partly verified (no unit elevation in the sim)", 2),
+    # M-under-bridge 2 before buildings step B2 (2026-12-01): the reconstruction
+    # seats Java's elevation under the bridge and the state's line of sight
+    # agrees with Java
     "U-other": ("unverified (jump MP of a Jenner with a destroyed jet slot, sim lower)", 1),
 }
 

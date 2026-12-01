@@ -11727,11 +11727,7 @@
 0,
 0,
 5
-],
-"residual": {
-"fire | sim-only | los | A standing pavement -> T prone bridge under-bridge (divided line)": 5,
-"fire | value | fire plan | plan differs with los difference": 1
-}
+]
 },
 "fire:water/bridge_deck.json.gz:11:0": {
 "n": [
@@ -11763,11 +11759,7 @@
 0,
 0,
 5
-],
-"residual": {
-"fire | sim-only | los | A standing pavement -> T prone bridge under-bridge (divided line)": 5,
-"fire | value | fire plan | plan differs with los difference": 1
-}
+]
 },
 "fire:water/deck_from_bank.json.gz:11:1": {
 "n": [
@@ -12294,44 +12286,37 @@
 "move:skid/dt_jenner_1.json.gz:16": {
 "n": [
 79,
-109,
+1,
+1,
 79,
-79,
-109
+1
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 30
+"move | java-only | mask | state in-building": 78
 }
 },
 "move:skid/dt_locust_1.json.gz:13": {
 "n": [
 321,
-63,
-3,
+7,
+7,
 172,
-24
+6
 ],
 "residual": {
-"move | java-only | mask | state in-building": 290,
-"move | java-only | variant | state in-building": 28,
-"move | sim-only | mask | state in-building": 18,
-"move | sim-only | variant | state in-building": 42,
-"move | value | prob | same path, success probability sim higher (prone start, state in-building)": 2
+"move | java-only | mask | state in-building": 314
 }
 },
 "move:skid/dt_locust_1.json.gz:15": {
 "n": [
 425,
-61,
-5,
+6,
+6,
 251,
-24
+6
 ],
 "residual": {
-"move | java-only | mask | state in-building": 404,
-"move | java-only | variant | state in-building": 16,
-"move | sim-only | mask | state in-building": 13,
-"move | sim-only | variant | state in-building": 43
+"move | java-only | mask | state in-building": 419
 }
 },
 "move:skid/dt_locust_1.json.gz:19": {
@@ -17897,25 +17882,25 @@
 "move:topup/downtown_jenner_jenner_s1_0.json.gz:7": {
 "n": [
 79,
-133,
+1,
+1,
 79,
-79,
-133
+1
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 54
+"move | java-only | mask | state in-building": 78
 }
 },
 "move:topup/downtown_jenner_jenner_s1_0.json.gz:9": {
 "n": [
 79,
-133,
+1,
+1,
 79,
-79,
-133
+1
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 54
+"move | java-only | mask | state in-building": 78
 }
 },
 "move:topup/downtown_jenner_jenner_s1_2.json.gz:13": {
@@ -18298,17 +18283,13 @@
 "move:topup/downtown_locust_jenner_s4_3.json.gz:2": {
 "n": [
 325,
-276,
-33,
+7,
+7,
 168,
-195
+6
 ],
 "residual": {
-"move | java-only | mask | state in-building": 58,
-"move | java-only | mode | state in-building": 234,
-"move | sim-only | mask | state in-building": 147,
-"move | sim-only | mode | state in-building": 84,
-"move | sim-only | variant | state in-building": 12
+"move | java-only | mask | state in-building": 318
 }
 },
 "move:topup/downtown_locust_jenner_s4_3.json.gz:7": {
@@ -18387,13 +18368,13 @@
 "move:topup/downtown_locust_jenner_s4_5.json.gz:5": {
 "n": [
 79,
-109,
+1,
+1,
 79,
-79,
-109
+1
 ],
 "residual": {
-"move | sim-only | mask | state in-building": 30
+"move | java-only | mask | state in-building": 78
 }
 },
 "move:topup/downtown_locust_locust_s0_2.json.gz:20": {
@@ -18878,15 +18859,13 @@
 "move:topup/downtown_preta_preta_s1_1.json.gz:7": {
 "n": [
 204,
-78,
+7,
 7,
 125,
-30
+6
 ],
 "residual": {
-"move | java-only | mask | state in-building": 197,
-"move | sim-only | mask | state in-building": 65,
-"move | sim-only | variant | state in-building": 6
+"move | java-only | mask | state in-building": 197
 }
 },
 "move:topup/downtown_preta_preta_s1_2.json.gz:10": {
@@ -23366,9 +23345,9 @@
 "fire weapons": 4726,
 "move java (hex, facing)": 145456,
 "move java variants": 227637,
-"move shared variants": 214894,
-"move sim (hex, facing)": 139325,
-"move sim variants": 219033,
+"move shared variants": 214561,
+"move sim (hex, facing)": 138596,
+"move sim variants": 218102,
 "move states": 953,
 "unit states": 16,
 "unit units": 32

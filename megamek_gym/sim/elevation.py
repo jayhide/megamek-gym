@@ -149,8 +149,11 @@ def in_building_at(board, elevation: int, x: int, y: int) -> bool:
 def in_building(unit, board) -> bool:
     """Java ``Compute.isInBuilding(game, entity)``: *unit* at its own
     elevation inside the building of its hex (ground floor, an upper floor
-    or the basement)."""
-    return in_building_at(board, unit_elevation(unit, board), unit.x, unit.y)
+    or the basement). A unit not seated on its hex (a probe, a ghost) reads
+    the hex's elevation, which is never inside (``hex_elevation``: the roof)."""
+    if getattr(unit, "elevation_at", None) != (unit.x, unit.y):
+        return False
+    return in_building_at(board, unit.elevation, unit.x, unit.y)
 
 
 #: Mek.getMaxElevationChange() for the sim's biped meks

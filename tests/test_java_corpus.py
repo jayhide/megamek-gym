@@ -117,10 +117,17 @@ PINNED: dict[str, tuple[str, int]] = {
     # 3589 before the prone unit's jump (2026-11-29): a prone unit inside a building is
     # on the roof to the sim, which now lists its jumps from there (+104 on the slice)
     # ... and 3693 before the collapse filter's mass term, which applies to a unit inside too
-    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 2405),
+    # 2405 before buildings step B2 (2026-12-01): the reconstruction seats Java's
+    # elevation and a unit inside gets the moves that stay in its hex
+    # (movement.inside_moves): the sim-only roof moves of 8 decisions are gone;
+    # what is left is Java's moves out of the building (B3)
+    "M-inside": ("known (B3: moves out of a building not ported)", 2138),
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
     # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
-    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1244),
+    # 1244 before B2: the reconstruction seats Java's elevation under the bridge
+    # (-1); the line of sight of 2 BattleForce 2 fire states then agrees with
+    # Java (no game puts a unit there: BattleForce 2 game hashes unchanged)
+    "M-under-bridge": ("partly verified (how play gets there unverified)", 1234),
     # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
     # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
     # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
@@ -165,7 +172,8 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
     "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
     "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),
-    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 73),
+    # 73 before B2: the plans of the 2 under-bridge fire states above
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 71),
     "F-plan": ("unverified", 1),
     "F-other": ("unverified", 18),
     # --- unit -------------------------------------------------------------------
