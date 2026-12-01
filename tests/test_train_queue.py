@@ -639,7 +639,8 @@ def _dead_pid():
     return proc.pid
 
 
-def _write_run_record(tmp_path, run_dir, queue_dir, index, status="running", created_at=None):
+def _write_run_record(tmp_path, run_dir, queue_dir, index, status="running", created_at=None,
+                      pid=None):
     """Minimal runs/<run>/run.json claiming a queue slot (what train_ppo.py
     writes from MEGAMEK_QUEUE_DIR/INDEX), so find_run_dir_by_record finds it."""
     import json
@@ -647,6 +648,8 @@ def _write_run_record(tmp_path, run_dir, queue_dir, index, status="running", cre
     rec = {"status": status, "queue": {"queue_dir": str(queue_dir), "index": index}}
     if created_at:
         rec["created_at"] = created_at
+    if pid is not None:
+        rec["pid"] = pid
     (tmp_path / run_dir / "run.json").write_text(json.dumps(rec))
 
 
@@ -875,6 +878,7 @@ def test_adopt_dead_lanes_skips_live_training_process(queue_env):
     tmp = queue_env
     live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
+        _write_run_record(tmp, "runs/a__1__x", Path("runs/queue__x"), 0, pid=live.pid)
         state = {"completed": [], "hostname": __import__("socket").gethostname(),
                  "lanes": [{"index": 0, "name": "a", "config": "configs/a.yaml",
                             "pid": live.pid, "started_at": "2026-11-07T00:00:00"},
@@ -1512,7 +1516,6 @@ class TestChainedTraining:
         (tmp / queue_dir).mkdir(parents=True)
         aux_dir = "runs/aux__1__20261130_000000"
         aux_ckpt = _ckpt(tmp, "aux__1__20261130_000000")
-        _write_run_record(tmp, aux_dir, queue_dir, 0, status="running")
         done_record = json.dumps({"status": "completed",
                                   "queue": {"queue_dir": str(queue_dir), "index": 0}})
         # the parent's trainer: finishes ~1 s into the resumed queue
@@ -1520,6 +1523,7 @@ class TestChainedTraining:
                                    "import sys, time; time.sleep(1.0); "
                                    "open(sys.argv[1], 'w').write(sys.argv[2])",
                                    str(tmp / aux_dir / "run.json"), done_record])
+        _write_run_record(tmp, aux_dir, queue_dir, 0, status="running", pid=parent.pid)
         reaper = threading.Thread(target=parent.wait)  # no zombie: pid really gone
         reaper.start()
         state_path = tmp / queue_dir / "queue_state.yaml"
@@ -1543,6 +1547,93 @@ class TestChainedTraining:
         assert by_name["eval-aux"]["status"] == "success"
         assert by_name["eval-aux"]["checkpoint"] == aux_ckpt
         assert final["lanes"] == []
+
+    @pytest.mark.parametrize("final_status", ["failed", "crashed", "aborted"])
+    def test_outlived_parent_whose_run_json_is_not_completed_is_not_success(
+            self, chain_queue, final_status):
+        """The parent's trainer outlived the dead runner and then wrote a
+        terminal status other than ``completed``: its entry is failed (not
+        counted as success), it is not relaunched in that pass, and its
+        chained child and eval dependent are skipped."""
+        import json
+        import subprocess
+        import threading
+        tmp = chain_queue
+        runs = [make_run(tmp, "aux"), _pred_entry(),
+                {"kind": "eval", "name": "eval-aux", "after": "aux"}]
+        make_run(tmp, "pred"); make_run(tmp, "ev")
+        queue_yaml = make_queue_yaml(tmp, runs)
+        queue_dir = Path("runs/queue__prefab")
+        (tmp / queue_dir).mkdir(parents=True)
+        aux_dir = "runs/aux__1__20261130_000000"
+        _ckpt(tmp, "aux__1__20261130_000000")
+        final = json.dumps({"status": final_status,
+                            "queue": {"queue_dir": str(queue_dir), "index": 0}})
+        # stays alive after writing the terminal status: the watch ends on the
+        # record, not on the pid
+        parent = subprocess.Popen([sys.executable, "-c",
+                                   "import sys, time; time.sleep(1.0); "
+                                   "open(sys.argv[1], 'w').write(sys.argv[2]); time.sleep(30)",
+                                   str(tmp / aux_dir / "run.json"), final])
+        _write_run_record(tmp, aux_dir, queue_dir, 0, status="running", pid=parent.pid)
+        state_path = tmp / queue_dir / "queue_state.yaml"
+        state_path.write_text(yaml.safe_dump({
+            "queue_file": queue_yaml, "started_at": "2026-11-30T00:00:00", "status": "running",
+            "hostname": __import__("socket").gethostname(), "completed": [],
+            "lanes": [{"index": 0, "name": "aux", "config": "configs/aux.yaml",
+                       "pid": parent.pid, "started_at": "2026-11-30T00:00:00"}]}))
+        t0 = time.monotonic()
+        try:
+            train_queue.main(["--resume", str(state_path), "--parallel", "2"])
+            waited = time.monotonic() - t0
+        finally:
+            parent.kill()
+            parent.wait()
+        assert waited < 20       # the terminal record ended the watch, not the pid's exit
+        assert not (tmp / "markers" / "aux").exists()
+        assert not (tmp / "markers" / "pred").exists() and not (tmp / "markers" / "ev").exists()
+        by_name = {e["name"]: e for e in yaml.safe_load(state_path.read_text())["completed"]}
+        assert by_name["aux"]["status"] == "failed" and by_name["aux"]["outlived_runner"]
+        assert by_name["pred"]["status"] == "failed" and by_name["eval-aux"]["status"] == "failed"
+
+    def test_live_pid_that_is_not_the_lanes_trainer_is_adopted(self, tmp_path, monkeypatch):
+        """A live pid whose run.json does not say ``running`` with that pid (a
+        recycled pid, a trainer that already wrote its final status) or a
+        zombie is not watched: the lane is adopted as failed and retried."""
+        import subprocess
+        monkeypatch.chdir(tmp_path)
+        queue_dir = Path("runs/queue__x")
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        zombie = subprocess.Popen([sys.executable, "-c", "pass"])
+        try:
+            import time
+            deadline = time.monotonic() + 10
+            while not train_queue._pid_is_zombie(zombie.pid) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert train_queue._pid_is_zombie(zombie.pid)
+            assert not train_queue._pid_is_zombie(live.pid)
+            host = __import__("socket").gethostname()
+            lanes = [{"index": i, "name": n, "config": f"configs/{n}.yaml", "pid": pid,
+                      "started_at": "2026-11-30T00:00:00"}
+                     for i, (n, pid) in enumerate([("other_pid", live.pid),
+                                                   ("finished", live.pid),
+                                                   ("no_record", live.pid),
+                                                   ("zombie", zombie.pid),
+                                                   ("mine", live.pid)])]
+            _write_run_record(tmp_path, "runs/a__1__x", queue_dir, 0, pid=live.pid + 1)
+            _write_run_record(tmp_path, "runs/b__1__x", queue_dir, 1, status="completed",
+                              pid=live.pid)
+            _write_run_record(tmp_path, "runs/d__1__x", queue_dir, 3, pid=zombie.pid)
+            _write_run_record(tmp_path, "runs/e__1__x", queue_dir, 4, pid=live.pid)
+            state = {"completed": [], "hostname": host, "lanes": lanes}
+            still_alive = train_queue.adopt_dead_lanes(state, queue_dir)
+            assert set(still_alive) == {4}
+            assert sorted(e["index"] for e in state["completed"]) == [0, 1, 2, 3]
+            assert all(e["status"] == "failed" for e in state["completed"])
+        finally:
+            live.kill()
+            live.wait()
+            zombie.wait()
 
     def test_parent_that_outlived_the_runner_and_crashed_skips_children(self):
         runs = [{"name": "aux", "kind": "train", "config": "c.yaml"},

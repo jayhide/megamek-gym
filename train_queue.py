@@ -1008,6 +1008,32 @@ def _lane_duration(lane):
         return 0.0
 
 
+def _pid_is_zombie(pid):
+    """True when *pid* is a zombie (``/proc/<pid>/stat`` state Z): it has
+    exited and waits to be reaped, so ``os.kill(pid, 0)`` still succeeds.
+    False where /proc is not readable (the pid check alone then decides)."""
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+    except (OSError, TypeError, ValueError):
+        return False
+    # "pid (comm) S ...": comm may hold spaces / parentheses, the state
+    # follows the last ")"
+    return stat[stat.rfind(")") + 2:stat.rfind(")") + 3] == "Z"
+
+
+def _trainer_running(lane, queue_dir):
+    """A training lane a dead runner left is still this queue's trainer: its
+    pid is alive and not a zombie, and the run.json claiming the lane's queue
+    slot says ``running`` with that same pid (a recycled pid, or a trainer
+    that already wrote its final status, is not watched)."""
+    pid = lane.get("pid")
+    if not run_records.is_pid_alive(pid) or _pid_is_zombie(pid):
+        return False
+    run_dir = find_run_dir_by_record(queue_dir, lane["index"])
+    record = run_records.load_record(run_dir) if run_dir else None
+    return bool(record) and record.get("status") == "running" and record.get("pid") == pid
+
+
 def adopt_dead_lanes(state, queue_dir):
     """Fold the in-flight `lanes` a killed runner left in queue_state.yaml into
     failed `completed` entries, so run_queue retries them from their run's
@@ -1015,7 +1041,10 @@ def adopt_dead_lanes(state, queue_dir):
 
     A lane whose training process is still alive on this host (the runner
     alone was killed) is not adopted; its index is returned so the caller
-    skips it rather than launch a second trainer into the same run dir.
+    skips it rather than launch a second trainer into the same run dir. A
+    training lane counts as alive only while ``_trainer_running`` holds (its
+    run.json says ``running`` with the lane's pid, the pid not a zombie);
+    another kind only while its pid is alive and not a zombie.
     Returns {index: lane state entry} of those live lanes (run_queue watches
     them, so an entry chained on one waits for it instead of being skipped)."""
     completed = state.setdefault("completed", [])
@@ -1025,8 +1054,12 @@ def adopt_dead_lanes(state, queue_dir):
         index = lane["index"]
         if index in seen:
             continue
-        if (state.get("hostname") in (None, socket.gethostname())
-                and run_records.is_pid_alive(lane.get("pid"))):
+        if lane.get("kind", "train") == "train":
+            alive = _trainer_running(lane, queue_dir)
+        else:
+            alive = (run_records.is_pid_alive(lane.get("pid"))
+                     and not _pid_is_zombie(lane.get("pid")))
+        if state.get("hostname") in (None, socket.gethostname()) and alive:
             print(f"  [{index + 1}] {lane['name']}: pid {lane['pid']} still running "
                   f"outside this queue -- not relaunched")
             still_alive[index] = lane
@@ -1137,7 +1170,9 @@ def run_queue(runs, queue_dir, state, args, *, lane_logs):
             record_result(complete_lane(lane, rc, queue_dir, parallel))
             sync_lanes()
         for i, lane in list(watched.items()):
-            if run_records.is_pid_alive(lane.get("pid")):
+            # watched until its run.json is terminal or the pid is gone /
+            # a zombie (outlived_lane_entry reads the outcome from run.json)
+            if _trainer_running(lane, queue_dir):
                 continue
             del watched[i]
             record_result(outlived_lane_entry(lane, queue_dir))
