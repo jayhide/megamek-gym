@@ -26,14 +26,15 @@ moves — both units, every building hex and every die — on Java's own records
 | `collapseBasement`: each listed unit falls (`doEntityFall(…, Compute.d6(), …, intoBasement)`: direction die 1–6, 6 = no turn; elevation −depth, damage height = depth, kick table for "feet", punch for "head"; second pass: normal table, height 0); CF −round(t/10) × depth per fall; an UNKNOWN basement marks it collapsed, rolls the die and returns before the fall (no basement terrain) | :290-391, :24424-24818 | `_collapse_basement`, `_basement_fall` |
 | `collapseBuilding`: rubble; damage ceil(phaseCF × (floors − floor)/10) in 5-point groups (punch table below the roof); a unit in the basement crushed; units above the ground fall; more than half the building's hexes gone → all collapse | :392-577 | `_collapse_building_hex`, `Board._bldg_group*` |
 | Movement-phase end `applyBuildingDamage`: CF 0 hexes collapse; changed hexes take phase CF = CF and are checked for an overload collapse | TWPhaseEndManager.java:117; :27799-27870 | `_apply_building_damage` (in `_resolve_movement_end`) |
-| Displacement into / out of a building: `calcElevation(src, dest)` with climb mode off (from the street: ground floor; a collapsed known basement: its floor), `passBuildingWall` (piloting + 0/1/2/5 by type, failed: ceil(CF/10) damage; the building −ceil(t/10)), collapse check, basement roll on the ground floor | :9234-9294, :27542-27629, Entity.java:2317-2480, 8773-8860 | `_displace`, `elevation.calc_elevation`, `_pass_building_wall` |
+| Displacement into / out of a building: `calcElevation(src, dest)` with climb mode off (from the street: ground floor; a collapsed known basement: its floor), `passBuildingWall` (piloting + 0/1/2/5 by type, failed: ceil(CF/10) damage; the building −ceil(t/10)), collapse check, basement roll on the ground floor. **Rule tests only** for the wall roll: no Java replay covers a displacement into a building (a seeded wall-modifier error passes every replay) | :9234-9294, :27542-27629, Entity.java:2317-2480, 8773-8860 | `_displace`, `elevation.calc_elevation`, `_pass_building_wall` |
+| Level-aware `stackingViolation` at execution (displacement, skid). **Rule tests only**: a seeded level-blind version passes every replay; `processSkidDisplacement` rechecks with the skidder's climb mode (on) after a displacement (review L4; 1 vs N only) | Compute.java:552-680; :4108, :4135 | `_stacking_violation`, `_skid_displacement` |
 | A skid charge against a unit inside a building from outside it is impossible (the roll is still made) | ChargeAttackAction.java:253-260 | `melee.skid_charge_to_hit` |
 | A unit keeps its elevation through a stay, turns, getting up (Java computes a step's elevation only on a hex step) and a fall in place (`doEntityFall` newElevation: inside keeps it, roof stays roof) | MoveStep.java:605-650; :24485-24511 | `_execute_move_steps`, `_seat_after_fall` |
 | In-place fall heights inside: a failed roll in the move (`doEntityFallsInto`): \|elev\| − BLDG_ELEV, or the basement depth on the ground floor of a rolled hex (usually negative: no damage); end of phase (`doEntityFall(entity, roll)`): elev + depth(true) | :8962-8991, :24934-24958 | `in_place_fall_height` |
 | Worklist row 16: a moving fall's start height is the hex's own roof, not the group's | MovePathHandler.java:338 | `moving_fall` (`hex_elevation`) |
 | A unit in a basement is destroyed when absorbed fire brings the building down | BuildingCollapseHandler.java:476-483 | `firing.apply_damage` |
 
-**Moves of a unit inside** (`movement.inside_moves`, also Princess's `_inside_paths`): until B3 the sim offers the moves
+**Moves of a unit inside** (`movement.inside_moves`, also Princess's `_inside_paths`): until B3 the RL list offers the moves
 that stay in the hex — the stay, getting up to each facing, turns in place (Princess: also staying down and turning
 prone) — and the collapse filter (own mass on the start hex, ported 2026-11-29) decides what remains: where twice the
 weight + 10 exceeds the CF, the stay alone (U1 (a)). The default search plans from the roof and is not used from inside.
@@ -42,11 +43,107 @@ weight + 10 exceeds the CF, the stay alone (U1 (a)). The default search plans fr
 valid, so her validated unit list is not empty; when no path has expected damage she switches to `MoveToContact` and
 ranks her long-range list, which the collapse filter empties (every long-range path starts with a step on her start
 hex) and Java then ranks as it is (:271-273) — the sim does the same. Her long-range paths from inside are computed
-from her elevation (B1) and are not Java-checked (B7).
+from her elevation (B1) and are not Java-checked (B7). **So Princess's long-range move can leave the building**, and
+the sim executes it without Java's exit rules (no `passBuildingWall` roll or CF loss, no per-step collapse check, a
+`moving_fall` from the roof's height): such a move is flagged `unported` (addendum).
 
 Not in B2 (scope B3+): moves out of a building, a skid across a roof checked for collapse (:4744-4750), fire with a
 unit inside (B4), phase-end collapses after the firing phase (the sim still collapses at once there), a moving fall
 into a building hex.
+
+## Addendum: review fixes (2026-12-01, after `05c0c3a`)
+
+Review verdict "merge after F1 and F2"; Java read at megamek main `0f4d8ec25c`.
+
+- **F1, ported: physical attacks at a unit inside a building.** `PhysicalAttackAction.toHitIsImpossible`
+  (PhysicalAttackAction.java:140-151): a target inside a building (`Compute.isInBuilding`) cannot be kicked or punched
+  from outside it ("Target is inside building") or from inside another building ("… different building"); an attacker
+  inside may attack a target outside. `melee.building_allows_physical` in `_adjacent_and_able`, so `can_kick`,
+  `can_punch`, `physical_options` and Princess's choice (`select_best_physical`, which also feeds the
+  expected-damage reward's `opp_melee_expected`) all apply it; the RL side has no melee. **Found reading the Java:**
+  Java's Princess does not then stand idle — `PhysicalCalculator.getBestPhysicalAttack` scores her attacks against a
+  `BuildingTarget` on the target's hex (PhysicalCalculator.java:420-424), which hits automatically
+  (KickAttackAction.java:289-295) and damages the building (TWGameManager.java:12030-12045). Not ported (B4, with the
+  phase-end building damage of B5); where it applies the sim makes no attack and the round log flags it
+  (`physical_unported`, `melee.attacks_the_building_unported`), counted by outcome parity
+  (`rolls["bldg_attack_opp_unported"]`) and the gate. Her path score's physical terms
+  (`princess_physical`, `FireControl.guessToHitModifierPhysical`, FireControl.java:473-575) have no building check in
+  Java and read the units' own elevations (`getElevation()`, :524-527): `physical_context` now reads the observation's
+  `elevation` (Java's observation carries it; the sim's callers add it, `obs_with_elevation`, not in `to_obs_dict`,
+  whose round-log snapshots the game hash folds), the hex's only as a fallback. The guess's woods count still draws
+  the units at their hexes (line of sight to a unit inside: B4). Rule tests `TestPhysicalIntoBuilding` (outside →
+  impossible; seeded control: the rule switched off / the hex without a building → possible; roof not inside; same
+  building possible, other building not; attacker inside → possible; the physical phase flags it) and
+  `TestPrincessPhysicalElevation`; `test_princess_physical.py` feeds Java's logged elevations.
+- **F2, flagged (not ported): Princess walking out of a building.** Chosen: flag, not port — Java's exit path
+  (`passBuildingWall` with its CF loss, the collapse check of every step, `lastElevation` inside) is B3's and not
+  small. `Game._execute_move` marks a move that leaves a building from inside `unported` ("move out of a building
+  (scope step B3)") in the move record; outcome parity counts `rolls["exit_<side>_unported"]`; the gate prints them
+  per 1000 games with the B4 attacks (`exits_per_1000`). The RL list never leaves (only Princess's long-range list
+  can). `TestExitFromABuilding`: from inside she either stays in her hex or the move is flagged (four cases; the far
+  enemy walks her out, as in Java).
+- **L1.** Rule table above: the displacement wall roll and the level-aware `_stacking_violation` are marked rule tests
+  only. Proposed BACKLOG row: a Java collection that captures displacements into buildings.
+- **L2, ported: level-aware stacking in the RL list and Princess's unit paths.** `_building_allows_stacking` assumed
+  the unit in the hex stands on the roof and judged the step and the end alike from the mover's start hex. For a unit
+  in a building hex (`movement.stacking_occupant`: its elevation and prone state, on the roof or inside),
+  `movement.stacking_ok` ports both Java checks: a ground step into the hex is refused when its levels overlap the
+  occupant's (`Compute.isEnemyIn`, MoveStep.java:3478-3485; every ground step of the sim's searches into a building
+  lands on its roof — `stacking_step_ok`; not for a jump), and the end when `Compute.stackingViolation` finds an overlap
+  (MoveStep.java:801: `calcElevation` from the start hex; a mek inside occupies one level). Passing over the hex is the
+  step check alone: it goes into the pathfinders as `blocked_ok` (allowed: no blocked hex; refused: blocked outright,
+  both forms; `_pathfind.c` unchanged); the end check is the output filters' (RL list, `princess_paths` candidates and
+  end states, `RoundPaths` with the RL unit's occupant; a hypothetical enemy hex — the hex the RL unit left, the reply
+  oracle's ghosts — keeps the roof rule). Effects: an enemy inside a building of height 2 — the hex is now in both
+  lists (a mek climbs onto the roof two levels above it; stack.py at (3,3), CF 500); height 1 refused (the roof step
+  overlaps); a jump onto a height-3 building with the enemy on its ground floor refused (`calcElevation` gives the
+  ground floor); a walk over the roof above a prone enemy inside a taller building passes, cannot end there. **And a
+  fix for units on a roof**: the roof rule let a mek step from a lower roof onto an occupied roof of a building topping
+  level 2 (Java's `stackingViolation` reads the hex's level there and finds no overlap, but `isEnemyIn` refuses the
+  step). Pinned: against the roof rule on every Downtown pair the level checks differ only in that class
+  (`TestStackingLevels`). Java state corpus: 2 decisions move (`topup/downtown_locust_locust_s1_5` :14 / :18, Locust
+  on a roof, the enemy on a taller roof two hexes away), toward Java: `M-roof` 153 → 55, `M-path` 10,205 → 10,195,
+  lowered by hand; `TestStructureMass` on-roof Java-only 380 → 230, sim-only 329 → 334 (the +5: variants Java drops
+  for `building_collapse` on the one path it keeps), its two counterfactual controls re-pinned with the cause.
+  **Not threaded**: Princess's long-range search and decorations (`princess_longrange`) keep the roof rule (B7: not
+  Java-exact on building boards).
+- **L3.** `topup/downtown_locust_locust_s1_7:15` is an unconscious pilot (`M-pilot-out`: Java enumerates for the
+  client's woken copy, RLBotClient.java:549-552), not B3 residue: `test_legal_lists` now counts 25 prone + 7 standing B3
+  decisions and 1 `M-pilot-out`. B3's residue: **32 of 286** compared decisions (25 prone, 7 standing).
+- **L4.** `_skid_displacement` rechecks with the skidder's climb mode on (TWGameManager.java:4135; the first check off,
+  :4108) — 1 vs N only (`TestSkidDisplacementClimb` with a seeded climb-off control). The three dice-order
+  differences (applyBuildingDamage's HashMap order, a whole-building collapse's hex order, Java's elevation comparator
+  in collapseBasement / collapseBuilding) matter only when units in several hexes collapse at once: proposed BACKLOG
+  row, not ported.
+- **L5.** BACKLOG rows B4 and U2 say that a unit inside a building is now reachable state.
+
+**Readings after the review fixes** (tree `0e3923d`; scratch `b2/fix/`):
+
+- **Suites.** New rule tests (`TestPhysicalIntoBuilding`, `TestPrincessPhysicalElevation`, `TestStackingLevels`,
+  `TestExitFromABuilding`, `TestSkidDisplacementClimb`, `test_parity_gate.py::…moves_out_of_a_building_counted`): all
+  fail on `05c0c3a` (behaviour: the kick from outside allowed, the height-2 roof above an enemy inside refused, the
+  exit unflagged, the recheck without climb mode; the others also for the new names). Unit suite at `-n 5`
+  (compiled): **2,327 passed, 3 failed** — `test_passive_starts::…test_data_file_reproduces_the_tool` (known) and
+  `test_game_hash.py::test_games_match_the_reference[compiled|python-jenner_downtown_sprint]`, **left red on
+  purpose**: the references are re-recorded with the Downtown batch at integration (B8), not here.
+- **Game hash** (`MEGAMEK_CHECK_ELEVATION=stale`, both references as committed, compiled and pure Python, identical
+  lists in both forms): default **14 of 296** differ (05c0c3a: 12) — `locust_downtown` 1002, 1004, **1005**;
+  `jenner_downtown` 1002; `preta_downtown` 1001, 1002, 1003, 1007; `treb_downtown` 1004; `hbk_downtown` 1000;
+  `jenner_downtown_sprint` 1000, **1001**, 1002, 1004 (bold: new; `locust_downtown` 1002, `preta_downtown` 1002 / 1007,
+  `treb_downtown` 1004, `hbk_downtown` 1000, `jenner_downtown_sprint` 1000 / 1004 have other digests than on 05c0c3a);
+  long **6 of 64**, the same six (five other digests). **BattleForce 2 and every open-board cell IDENTICAL.**
+- **Gate** (compiled, 25,000 games, 302 s, 5 workers): exit 1 with the **same 7 BRANCH + 1 MOVED groups as
+  `05c0c3a`**, all Downtown. Game for game against 05c0c3a's records: 1,168 games differ (402 with another outcome),
+  all Downtown; 844 of them carry the new `bldg_attack_opp_unported` flag (Princess next to the RL unit inside: the
+  kick / punch on it is gone, F1; Java's attack on the building not ported), 27 an exit flag, the other 315 the
+  stacking and physical-guess changes (L2, F1's elevations; 116 in the dual Locust cell). Changes of the group gaps
+  against 05c0c3a's gate: `princess__preta_v_preta__citydowntown` WIN +4.2 → **+7.7\*** (now flagged), LOSS −8.3 →
+  **−11.8\*** (flagged; away from Java) — the RL Preta inside a building is no longer kicked by Princess, who in Java
+  attacks the building instead (B4: the flag fires 1.16 times per game in that group); `princess__jenner_v_jenner`
+  (MOVED) WIN +0.8 → +3.0, LOSS −0.3 → −2.5 (vs the accepted gap: +7.3 / −6.8, toward Java); the others within 0.5
+  point (`princess__locust` LOSS −5.5 → −5.8, DRAW +6.7 → +6.9, CAP +7.8 → +8.0; `dual__locust` CAP +8.9 → +8.8). The
+  new per-1000 line (exits + building attacks): Princess Hunchback 208, Jenner 572, Locust 778, Preta 1,155, Trebuchet
+  312 (100 games with an exit, 942 with a building attack).
 
 ## Validation (Java's dice, no JVM)
 
@@ -65,8 +162,9 @@ skid line, the fall's hit side, `delta_distance`); every candidate must agree on
   the critical record after the explosion's dice; weapon fire in the log; the round cap).
 - **289 decisions of a unit inside**: `TestInsideDecisions::test_legal_lists` — 2 left out (a continued turn after a
   failed get-up: Java's path carries the MP already spent, the sim retries within one move); of the 287 compared, Java's
-  list is the stay alone in 254 (209 ground floor, 45 basement) and the sim's is Java's in **all 254**; in 33 (26 prone,
-  7 standing) Java offers more (walking or jumping out: B3) and the sim's list is a strict subset of in-place moves. `test_moves_replayed_on_javas_dice`: 238 stays and 5 get-up attempts made
+  list is the stay alone in 254 (209 ground floor, 45 basement) and the sim's is Java's in **all 254**; in 32 (25 prone,
+  7 standing) Java offers more (walking or jumping out: B3) and the sim's list is a strict subset of in-place moves;
+  in 1 the pilot is unconscious (`M-pilot-out`, Java lists the woken client copy's moves; reclassified on review, L3). `test_moves_replayed_on_javas_dice`: 238 stays and 5 get-up attempts made
   inside replayed exact (elevation kept, falls inside with Java's heights, end-of-phase rolls); left out: 20 moves out
   of the hex and 1 failed get-up on a jump path (B3), 23 with weapon fire in the log (B4), 2 continued turns.
 - **Skid into a unit** (`tests/data/skid_unit_states.json.gz`, now with Java's building state per record from the stored
@@ -133,12 +231,12 @@ hand with the cause. Validation suite (JVM) not run.
 
 A skid into a building, its basement and a unit lying inside are Java's on every compared Java record: 53 arrivals,
 254 stay-only lists, 243 moves made inside, and the 6 skid-into-unit building cases. What stays short of Java is the
-moves out of a building (B3: 33 of 288 compared decisions offer more in Java), fire at and from a unit inside (B4) and
+moves out of a building (B3: 32 of 287 compared decisions offer more in Java, addendum L3), fire at and from a unit inside (B4) and
 the firing phase's collapses (B5).
 
 ## Next steps (proposed BACKLOG rows)
 
-1. B3 now has its residue counted: 33 decisions (26 prone, 7 standing) and 21 moves out of the hex in the fixture,
+1. B3 now has its residue counted: 32 decisions (25 prone, 7 standing; addendum L3) and 21 moves out of the hex in the fixture,
    and its outcome cost: the Locust and Jenner Downtown groups overshoot Java's draw share by 7–10 points (gate).
 2. A skid across a roof is not checked for collapse under its load (:4744-4750).
 3. Phase-end `applyBuildingDamage` after the firing / physical phases (B5): the sim still collapses a hex the moment
