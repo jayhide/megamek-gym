@@ -485,34 +485,50 @@ class _Search:
 
 def find_path(unit: Unit, board: Board, dests: list[tuple[int, int]],
               enemy_xy: tuple[int, int] | None, damage_at_1: float,
-              jump: bool = False) -> LongPath | None:
-    """``DestructionAwareDestinationPathfinder.findPathToCoords`` (:71-144)."""
+              jump: bool = False, enemy_occupant=None) -> LongPath | None:
+    """``DestructionAwareDestinationPathfinder.findPathToCoords`` (:71-144).
+    *enemy_occupant*: the enemy on *enemy_xy* as ``movement.stacking_occupant``
+    gives it (None: where its hex puts a unit), for ``judged_from_inside``."""
     closest = closest_coords(dests, unit, board, damage_at_1)
     if closest is None:
         return None
     lp = _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump,
                  unit.jump_mp if jump else 0).run()
     if lp is not None and not jump and board.has_any_building:
-        lp = judged_from_inside(unit, board, lp)
+        lp = judged_from_inside(unit, board, lp, _enemy_levels(board, enemy_xy, enemy_occupant))
     return lp
 
 
-def judged_from_inside(unit: Unit, board: Board, lp: LongPath) -> LongPath:
+def _enemy_levels(board: Board, enemy_xy, enemy_occupant) -> dict:
+    """``Compute.isEnemyIn``'s table (``inside.levels_from_occupants``) of the
+    one enemy on *enemy_xy* (``stacking_occupant`` value *enemy_occupant*)."""
+    if enemy_xy is None:
+        return {}
+    from megamek_gym.sim.inside import levels_from_occupants
+    return levels_from_occupants(board, {tuple(enemy_xy): [enemy_occupant]})
+
+
+def judged_from_inside(unit: Unit, board: Board, lp: LongPath,
+                       occupants: dict | None = None) -> LongPath:
     """A ground long-range path of a mek inside a building with each step's
     legality as Java compiles it: a step ``isMovementPossible`` refuses at the
-    elevation Java gives it compiles to MOVE_ILLEGAL (MoveStep.java:2640-2645)
-    and every later step with it (:2648-2653), so ``clip_to_possible``
-    (``MovePath.clipToPossible``, Princess.java:2992) cuts the path before it
-    and the refused step is never executed (``inside.possible_steps``: the
-    steps' elevations by ``inside.path_elevations``, buildings step B3). The
-    search that found the path does not plan with those elevations (its MP,
-    its leveling costs, which path it is: scope step B7); this only judges
-    the steps it found. A unit not inside: the path as found."""
+    elevation Java gives it (``Compute.isEnemyIn`` with it against
+    *occupants*, ``inside.enemy_levels``' table of the enemy where the path was
+    found), or ``compileIllegal``'s climb check rejects, compiles to
+    MOVE_ILLEGAL (MoveStep.java:2543-2565, 2640-2645) and every later step
+    with it (:2648-2653), so ``clip_to_possible`` (``MovePath.clipToPossible``,
+    Princess.java:2992) cuts the path before it and the step is never
+    executed (``inside.possible_steps``: the steps' elevations as
+    ``inside.path_elevations``, buildings step B3). The search that found the
+    path does not plan with those elevations (its MP, its leveling costs,
+    which path it is: scope step B7); this only judges the steps it found. A
+    unit not inside: the path as found."""
     from megamek_gym.sim.elevation import in_building, unit_elevation
     if not in_building(unit, board):
         return lp
     from megamek_gym.sim.inside import possible_steps
-    k = possible_steps(board, unit.x, unit.y, unit.facing, unit_elevation(unit, board), lp.steps)
+    k = possible_steps(board, unit.x, unit.y, unit.facing, unit_elevation(unit, board), lp.steps,
+                       occupants)
     if k >= len(lp.steps):
         return lp
     return lp._replace(step_legal=lp.step_legal[:k] + (False,) * (len(lp.steps) - k))
@@ -1036,7 +1052,8 @@ def desired_mps(unit: Unit) -> list[int]:
 
 
 def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
-             enemy_xy: tuple[int, int] | None, ctx: _ListContext | None = None) -> list[dict]:
+             enemy_xy: tuple[int, int] | None, ctx: _ListContext | None = None,
+             enemy_occupant=None) -> list[dict]:
     """``PathDecorator.decorateGroundPath`` (PathDecorator.java:112-153): for
     each MP of ``desired_mps`` the clipped path cut back to that MP
     (``clipToDesiredMP``: last steps removed while it uses more) and every
@@ -1045,7 +1062,9 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
     run MP: the sprint-MP search; run-prohibited beyond walk MP) is in the
     list with ``"illegal": True`` (``PathRanker.validatePaths`` drops it,
     PathRanker.java:218-220). *enemy_xy*: the enemy's hex now (the search
-    compiles its steps on the current game)."""
+    compiles its steps on the current game); *enemy_occupant*: the enemy
+    there as ``movement.stacking_occupant`` gives it (None: where its hex
+    puts a unit), for ``Compute.isEnemyIn`` on a path from inside."""
     if ctx is None:
         ctx = _ListContext(unit, board)
     out: list[dict] = []
@@ -1056,12 +1075,17 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
     # ``LongestPathFinder`` never expands a step ``isMovementPossible``
     # refuses (``MovePathLegalityFilter``, MovePathLegalityFilter.java:55-95),
     # so a path through one is not in its results: left out here
-    # (``inside.possible_steps`` at Java's elevations).
+    # (``inside.judge_steps`` at Java's elevations, ``Compute.isEnemyIn``
+    # with the enemy where it stands now). A step ``compileIllegal``'s climb
+    # check rejects is expanded (the filter judges ``isMovementPossible``
+    # only) and compiles to MOVE_ILLEGAL with every later step: such a path
+    # is listed as illegal (``validatePaths`` drops it).
     own_inside = None
     if board.has_any_building:
         from megamek_gym.sim.elevation import in_building, unit_elevation
         if in_building(unit, board):
             own_inside = unit_elevation(unit, board)
+            enemy_lv = _enemy_levels(board, enemy_xy, enemy_occupant)
     for mp in desired_mps(unit):
         n = n_clip
         while n > 0 and lp.step_mp[n - 1] > mp:
@@ -1094,12 +1118,18 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
                 if n in seeds_seen:
                     continue
                 seeds_seen.add(n)
+            climb_illegal = len(steps)
             if own_inside is not None:
-                from megamek_gym.sim.inside import possible_steps
-                if possible_steps(board, unit.x, unit.y, unit.facing, own_inside,
-                                  steps) < len(steps):
+                from megamek_gym.sim.inside import judge_steps
+                # the start path's steps are compiled already (with the enemy
+                # where the long-range path was found): only the new ones
+                refused, climb_illegal = judge_steps(board, unit.x, unit.y, unit.facing,
+                                                     own_inside, steps, enemy_lv, n)
+                if refused < len(steps):
                     continue
             legal = _ground_step_legal(unit, steps, step_mp, wets, ctx)
+            if climb_illegal < len(steps):
+                legal = legal[:climb_illegal] + (False,) * (len(steps) - climb_illegal)
             m = steps_move(unit, board, steps, step_mp, not legal or legal[-1],
                            {"decoration": mp, "step_legal": legal, **tag}, ctx)
             out.append(m)
@@ -1168,7 +1198,8 @@ class LongRange(NamedTuple):
 def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
                     unit_paths: list[dict], enemy_xy: tuple[int, int] | None,
                     sees_target=None,
-                    calc_enemy_xy: tuple[int, int] | None = None) -> LongRange:
+                    calc_enemy_xy: tuple[int, int] | None = None,
+                    enemy_occupant=None) -> LongRange:
     """``Princess.getMovePathsAndSetNecessaryTargets`` for a unit that is not
     engaged (Princess.java:2955-3028). *long_paths*: her long-range paths as
     last computed ([ground, jump], None entries left out). *unit_paths*: her
@@ -1176,7 +1207,8 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
     decorations are searched on the game as it is); *calc_enemy_xy*: its hex
     when the long-range paths were found (default: the same).
     *sees_target(end hex, target hex)*: Java's line-of-sight test from a
-    clipped path's end to the leveling target."""
+    clipped path's end to the leveling target. *enemy_occupant*: the enemy on
+    *enemy_xy* (``decorate``)."""
     if calc_enemy_xy is None:
         calc_enemy_xy = enemy_xy
     from megamek_gym.sim.movement import run_damage_probability
@@ -1203,14 +1235,14 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
         if jumping:
             deco = decorate_jump(unit, board, lp, n, enemy_xy)
         else:
-            deco = decorate(unit, board, lp, n, enemy_xy, ctx)
+            deco = decorate(unit, board, lp, n, enemy_xy, ctx, enemy_occupant)
         # "if there is a bad guy in the last step, clip to one step short and
         # see if we can't get around" (PathDecorator.java:95-104, :143-152)
         if n and enemy_xy is not None and (pruned["dest_x"], pruned["dest_y"]) == enemy_xy:
             if jumping:
                 deco += decorate_jump(unit, board, lp, n - 1, enemy_xy)
             else:
-                deco += decorate(unit, board, lp, n - 1, enemy_xy, ctx)
+                deco += decorate(unit, board, lp, n - 1, enemy_xy, ctx, enemy_occupant)
         if run_p < 1.0 and not jumping:
             for m in [pruned] + deco:
                 if m["mp_used"] > unit.walk_mp:
@@ -1284,7 +1316,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
                 damage_at_1: float, max_range: int | None = None,
                 sees_target=None,
                 calc_enemy_xy: tuple[int, int] | None = None,
-                others: dict | None = None) -> Choice:
+                others: dict | None = None, enemy_occupant=None) -> Choice:
     """The list Princess picks her move from (``PathRanker.rankPaths``,
     PathRanker.java:100-185, with ``validatePaths``, :187-276).
 
@@ -1305,7 +1337,9 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     *keys_fn(paths)*: ``(rank, hexes moved, expected damage)`` per path;
     *damage_at_1*: ``FireControl.getMaxDamageAtRange(mover, 1, false,
     false)``; *others*: hex -> total weight of the other units standing there
-    (the collapse rule, ``princess_paths.will_building_collapse``).
+    (the collapse rule, ``princess_paths.will_building_collapse``);
+    *enemy_occupant*: the enemy on *enemy_xy* as
+    ``movement.stacking_occupant`` gives it (``decorate``).
     """
     from megamek_gym.sim.princess_paths import validate_paths
     state = {"behavior": ENGAGED, "lr": None}
@@ -1317,7 +1351,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
         lr = state["lr"]
         if lr is None:
             lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target,
-                                 calc_enemy_xy)
+                                 calc_enemy_xy, enemy_occupant)
         state["lr"] = lr
         if lr.result == "nopath":
             state["behavior"] = NO_PATH

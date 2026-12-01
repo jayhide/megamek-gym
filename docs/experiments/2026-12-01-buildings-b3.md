@@ -268,3 +268,56 @@ exit 1, 6 BRANCH; against the `b46ba47` gate (entry above, tree `6cf0c0c` + the 
 (the long-range paths from inside now clipped where Java clips; the two formerly crashed games play out); every other
 group identical to the decimal. Unit suite at `-n 5` (compiled): **2,355 passed, 3 failed** -- the known
 `test_passive_starts` and the two `jenner_downtown_sprint` game-hash cases. Nothing re-recorded.
+
+**Follow-ups of the re-review of `9853b6b` (verdict: merge).** Java read at megamek main `2514e5fd00` (read only).
+
+- **(a) `find_path`'s judgment covered.** Replacing the `judged_from_inside` call in `find_path` with `pass`
+  passed all of `test_buildings_inside.py` and `test_princess_longrange.py`. New:
+  `test_find_path_from_inside_is_judged` (the row, enemy at (3, 2): `find_path` and `RoundPaths.long_paths` return
+  the path up the row as `(True, False, False)`; without the judgment `(True, True, True)`) and
+  `test_gate_seed_that_crashed_plays_out` (whole game `princess__locust_v_locust__citydowntown`, start pair
+  `rl8-1_opp8-16`, seed 128: no move stopped; without the judgment the game stops a move from (13, 10) at elevation 12
+  before (12, 10)). With the mutation both fail now (2 failed, 138 passed).
+- **(b) `possible_steps` as Java's compile.** `inside.judge_steps` gives the first step `isMovementPossible` refuses
+  and the first MOVE_ILLEGAL step, which includes `compileIllegal`'s climb check (MoveStep.java:2543-2565);
+  `possible_steps` (the clip, `clipToPossible` cuts at any MOVE_ILLEGAL step) cuts at the second.
+  `Compute.isEnemyIn` is applied with the real occupant: `RoundPaths` keeps the enemy occupant it was built with
+  (`long_paths` takes the occupant for a hex found again; Java compiles the long-range path with the enemy where the
+  list was found), through `find_path(enemy_occupant=)` to `judged_from_inside`. Decorations use the enemy now
+  (`ranked_list` / `long_range_list` / `decorate` take `enemy_occupant`, the game passes `stacking_occupant` of the
+  RL unit). They judge only the steps after the start path, which Java compiled already: they drop a path through a
+  refused step and list a path through a climb-rejected step as illegal (Java's `LongestPathFinder` expands it, and
+  `validatePaths` drops it). Rule tests: `test_possible_steps_cuts_on_compile_illegal` (street then a 3-high building:
+  kept 1; 2-high: 2; `isMovementPossible` alone refuses neither) and `test_possible_steps_applies_is_enemy_in`
+  (enemy inside the next hex cuts, on its roof does not; `judged_from_inside` passes occupants on). The reviewer said
+  neither is reachable on current boards, and the hashes confirm it (below).
+- **(c)** BACKLOG row 'B7 note: decorations from inside filtered after the search', under the B6 / B7 row. Filtering
+  after `_decoration_search` can lose a legal path that a refused one beat at its node. The fix is to refuse those
+  steps at expansion time.
+- **(d) A refused step at execution: what Java does.** The server does not reject the path. `receiveMovement`
+  (TWGameManager.java:3996-4032) checks only entity, phase and turn. `MovePathHandler` then compiles the submitted path
+  **without clipping** (`md.compile(getGame(), entity, false)`, MovePathHandler.java:376-378: "Clipping could affect
+  hidden units; illegal steps aren't processed"). `processSteps` **breaks at the first MOVE_ILLEGAL step**
+  (:1512-1514), before it takes that step's position, facing, MP, move type or elevation (:2142-2145, 2445-2458).
+  So the unit ends where the last legal step left it (`entity.setPosition(curPos)` etc., :469-474). Java's own clients
+  never send such a path in the harness (the RL bot sends legal paths, and Princess clips, Princess.java:2992). It can
+  occur there only when a kept list is compiled against a stale state. The sim now does the same: `_inside_move_steps`
+  stops before a step `inside.step` refuses or flags illegal (a long-range move with step records is judged by
+  `judge_steps`, giving exact facing and MP; without step records the MP are the hex steps' and the facing is the last
+  hex step's, as a fall's record). It no longer raises. The move record carries `refused_step`, `outcome_parity`
+  counts it (`refused_<side>`), and the gate fails the group as **REFUSED** (new failing verdict). In play this is a
+  **guard, not a rule the sim relies on**: the searches never expand a refused step, and the long-range paths are
+  clipped before one, so reaching it means a move was planned with other elevations than it is executed with. Still
+  open: the execution judges steps with no occupants (as before; Java's server compile applies `Compute.isEnemyIn`
+  with the enemy where it stands at execution). Tests: `test_execution_stops_before_a_refused_step` (no step records;
+  both causes, with a control) and the reworked control of `test_a_long_range_path_is_clipped_before_a_refused_step`
+  (step records: stops at (3, 5), facing 0, 3 MP); `test_parity_gate.py` (count, REFUSED verdict and line, the
+  failing set).
+
+**Readings on the follow-ups.** Game hash, both references, compiled and pure Python (`MEGAMEK_CHECK_ELEVATION=stale`,
+`--jobs 5`): output **identical to `17dc8d3`'s** (the same 14 of 296 and 6 of 64 games differ from the references,
+with the same digests) in both forms. `test_buildings_inside.py` + `test_princess_longrange.py` + `test_parity_gate.py`:
+166 passed. Unit suite at `-n 5` (compiled): **2,361 passed, 4 failed**: the known `test_passive_starts` and the
+two `jenner_downtown_sprint` game-hash cases. The fourth, `test_checkpoints::test_final_checkpoint_written_off_save_boundary`,
+is an artifact of the run: its subprocess loads the main checkout's stale build while `MEGAMEK_EXPECT_COMPILED_PATHFIND`
+is set. It passes without that variable (18 / 18). Nothing re-recorded; gate not re-run (no digest changed).

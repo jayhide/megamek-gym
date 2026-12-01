@@ -156,6 +156,9 @@ class TestGroupQuantities:
         st = pg.cell_stats([a, rec], False)
         assert st["exits"] == 2 and st["skid_stops"] == 1 + 2 * rec["rolls"].get("skid_rl_unported", 0)
         assert st["bldg_attacks"] == 3
+        assert pg.cell_stats([dict(rec, rolls={**rec["rolls"], "refused_opp": 2, "refused_rl": 1}),
+                              rec], False)["refused_steps"] == 3 + 2 * sum(
+            v for k, v in rec["rolls"].items() if k.startswith("refused_"))
         # a skid that ends against a building is ported (B2): not a stop short of Java
         assert st["skid_buildings"] == 4 + 2 * sum(v for k, v in rec["rolls"].items()
                                                    if k.startswith("skid_") and k.endswith("_building"))
@@ -220,8 +223,19 @@ class TestVerdicts:
         assert pg.verdicts(_res(_q(10.0, ["WIN"])), _acc(_q(10.0, ["WIN"]), "B", ""))["g"][0] == "UNATTRIBUTED"
         assert pg.verdicts(_res(_q(), errors=2), _acc(_q()))["g"][0] == "CRASH"
 
+    def test_refused_steps_fail(self):
+        """A move from inside stopped before a step Java compiles to
+        MOVE_ILLEGAL (``refused_step``, a guard in the sim) fails the group,
+        whatever its quantities; printed under REFUSED."""
+        res = {"g": dict(_res(_q())["g"], refused_steps=3)}
+        v, det = pg.verdicts(res, _acc(_q()))["g"]
+        assert v == "REFUSED" and det[0].startswith("3 moves from inside stopped")
+        text = pg.format_gate(res, pg.verdicts(res, _acc(_q())), _acc(_q()))
+        assert "REFUSED (1):" in text
+        assert pg.verdicts(_res(_q()), _acc(_q()))["g"][0] == "ok"
+
     def test_failing_set(self):
-        assert set(pg.FAILING) == {"CRASH", "NEW", "BRANCH", "MOVED", "UNATTRIBUTED"}
+        assert set(pg.FAILING) == {"CRASH", "REFUSED", "NEW", "BRANCH", "MOVED", "UNATTRIBUTED"}
 
 
 class TestRecord:

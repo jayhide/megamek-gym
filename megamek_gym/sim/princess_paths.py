@@ -310,6 +310,7 @@ class RoundPaths:
         """*occupant*: the enemy on *enemy_xy* when it is inside a building
         (``movement.stacking_occupant``); None: where its hex puts a unit."""
         self.unit, self.board, self.enemy_xy = unit, board, enemy_xy
+        self.occupant = occupant
         if unit.destroyed or not unit.deployed:
             self.base = []
         elif unit.immobile:
@@ -348,17 +349,21 @@ class RoundPaths:
         return self.enemy_xy
 
     def long_paths(self, xy: tuple[int, int], damage_at_1: float,
-                   enemy_crippled: bool) -> list:
+                   enemy_crippled: bool, occupant=None) -> list:
         """Her long-range paths once the enemy stands on *xy*
         (``PathEnumerator.updateLongRangePaths``, PathEnumerator.java:381-446,
         called from the same ``recalculateMovesForWorker`` as her unit paths,
         :329, so found around the same enemy hex, ``calc_hex``): none for a
         unit without walk MP (:385) or against a crippled enemy (no
         destination, :418-420); else the ground path and the jump path
-        (``princess_longrange.find_path``), those that exist."""
+        (``princess_longrange.find_path``), those that exist.
+        *occupant*: the enemy on *xy* as ``after_enemy_move`` takes it; the
+        paths are compiled with the enemy where they were found (its
+        ``Compute.isEnemyIn`` levels: ``__init__``'s occupant on ``enemy_xy``)."""
         from megamek_gym.sim import princess_longrange as lr
         at = self.calc_hex(xy)
-        key = (at, damage_at_1, enemy_crippled)
+        occ = self.occupant if at == self.enemy_xy else occupant
+        key = (at, damage_at_1, enemy_crippled, occ)
         got = self._long.get(key)
         if got is None:
             got = []
@@ -367,7 +372,8 @@ class RoundPaths:
                     or enemy_crippled):
                 dests = lr.destinations([at])
                 for jump in (False, True):
-                    lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump)
+                    lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump,
+                                      enemy_occupant=occ)
                     if lp is not None:
                         got.append(lp)
             self._long[key] = got

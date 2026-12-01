@@ -1589,7 +1589,8 @@ class TestMovesThroughBuildings:
         Princess.java:2992; MovePath.java:1130-1149): the path she ranks and
         moves ends on the first roof, and the refused step is never executed.
         Control: the path as the search found it holds the refused step, and
-        the execution refuses it."""
+        the execution stops before it (Java's server, MovePathHandler.java:
+        1512-1514; ``refused_step`` recorded: the guard)."""
         from megamek_gym.sim import inside, princess_longrange as lr
         g, b, me, you = self._row(height=3, basement=False)
         lp = self._refusing_long_path(g, b, me)
@@ -1606,13 +1607,17 @@ class TestMovesThroughBuildings:
         g.rng = _Dice([])
         info = g._execute_move(me, [m], 0, (you.x, you.y))
         assert not info["fell"] and (me.x, me.y) == (3, 5) and unit_elevation(me, b) == 3
-        # control: unjudged, the clip keeps both steps and the execution refuses the second
+        assert "refused_step" not in info
+        # control: unjudged, the clip keeps both steps and the execution stops
+        # before the second, where the judged path ends
         g2, b2, me2, you2 = self._row(height=3, basement=False)
         lp2 = self._refusing_long_path(g2, b2, me2)
         assert lr.clip_to_possible(lp2, me2, (you2.x, you2.y)) == 2
         g2.rng = _Dice([])
-        with pytest.raises(RuntimeError, match="Java refuses"):
-            g2._execute_move(me2, [lr.path_move(me2, b2, lp2, 2)], 0, (you2.x, you2.y))
+        info2 = g2._execute_move(me2, [lr.path_move(me2, b2, lp2, 2)], 0, (you2.x, you2.y))
+        assert info2["refused_step"]["index"] == 1 and not info2["fell"]
+        assert (me2.x, me2.y, me2.facing) == (3, 5, 0) and unit_elevation(me2, b2) == 3
+        assert me2.mp_used == m["mp_used"] == 3 and me2.moved_hexes == 1
 
     def test_the_clip_is_the_floor_rule(self, monkeypatch):
         """Seeded error: the clip follows ``inside.step``'s rules, it is not a
@@ -1647,13 +1652,162 @@ class TestMovesThroughBuildings:
 
         deco = lr.decorate(me, b, lp, n, (you.x, you.y))
         assert deco and not refused(deco)
-        real = inside.possible_steps
+        real = inside.judge_steps
         calls = []
 
         def everything(*a):
             calls.append(a)
-            return len(a[-1])
-        monkeypatch.setattr(inside, "possible_steps", everything)
+            return len(a[5]), len(a[5])
+        monkeypatch.setattr(inside, "judge_steps", everything)
         unjudged = lr.decorate(me, b, lp, n, (you.x, you.y))
-        monkeypatch.setattr(inside, "possible_steps", real)
+        monkeypatch.setattr(inside, "judge_steps", real)
         assert calls and refused(unjudged)
+
+    def test_find_path_from_inside_is_judged(self, monkeypatch):
+        """``find_path`` -- what ``RoundPaths.long_paths`` hands Princess --
+        returns her ground long-range path from inside judged step by step
+        (``judged_from_inside``): on the row (3-high, no basement under her),
+        enemy north, the search's path up the row is legal throughout as
+        found, and only its first step is legal as Java compiles it (the floor
+        rule refuses the second, every later step cascades). The same through
+        ``RoundPaths.long_paths``. Control (the mutation the review named):
+        without the judgment ``find_path`` returns every step legal."""
+        from megamek_gym.sim import princess_longrange as lr
+        g, b, me, you = self._row(height=3, basement=False)
+        b._bldg_basement[3][6] = BASEMENT_NONE
+        at = (3, 2)
+        dests = lr.destinations([at])
+        lp = lr.find_path(me, b, dests, at, 5.0)
+        assert lp.path == ((3, 5), (3, 4), (3, 3)) and lp.steps == "FFF"
+        assert lp.step_legal == (True, False, False)
+        assert lr.clip_to_possible(lp, me, at) == 1
+        rp = RoundPaths(me, b, at)
+        ground = [p for p in rp.long_paths(at, 5.0, False) if not p.jumping]
+        assert ground and ground[0].step_legal == (True, False, False)
+        monkeypatch.setattr(lr, "judged_from_inside", lambda unit, board, p, occ=None: p)
+        assert lr.find_path(me, b, dests, at, 5.0).step_legal == (True, True, True)
+
+    def test_long_paths_judged_with_the_enemy_where_they_were_found(self, monkeypatch):
+        """``RoundPaths.long_paths`` compiles her long-range paths with the
+        enemy where they were found (``Compute.isEnemyIn`` at the steps'
+        elevations, MoveStep.java:3478-3485): the occupant of the phase's
+        enemy hex given to ``RoundPaths``, else the one ``long_paths`` is
+        given for a hex they were found again around."""
+        from megamek_gym.sim import princess_longrange as lr
+        g, b, me, you = self._row(height=3, basement=False)
+        seen = []
+        real = lr.find_path
+
+        def spy(*a, **k):
+            seen.append((a[3], k.get("enemy_occupant")))
+            return real(*a, **k)
+        monkeypatch.setattr(lr, "find_path", spy)
+        rp = RoundPaths(me, b, (3, 2), (0, False))
+        rp.long_paths((3, 2), 5.0, False, occupant=(2, True))
+        assert seen and all(s == ((3, 2), (0, False)) for s in seen)
+        seen.clear()
+        rp.ends.add((4, 2))
+        rp.base = rp.base or [{}]
+        rp.long_paths((4, 2), 5.0, False, occupant=(1, True))
+        assert seen and all(s == ((4, 2), (1, True)) for s in seen)
+
+    def test_possible_steps_cuts_on_compile_illegal(self):
+        """``compileIllegal``'s climb check (MoveStep.java:2543-2565) makes a
+        step MOVE_ILLEGAL that ``isMovementPossible`` lets through, and
+        ``clipToPossible`` cuts there too (MovePath.java:1130-1149): from the
+        ground floor of a hex without a basement out to the street and on
+        into a 3-high building -- the floor rule (own elevation 0) puts the
+        destination altitude at its floor, so the step is possible, but it
+        compiles onto the roof, a climb of 3 from the street. Control: a
+        2-high building, a climb of 2, keeps both steps; and
+        ``isMovementPossible`` alone (``judge_steps``' first value) refuses
+        neither."""
+        from megamek_gym.sim import inside
+        for h, kept in ((3, 1), (2, 2)):
+            b = _town(bldg={(3, 6): (120, 3, 2), (3, 4): (120, h, 2)})
+            b._bldg_basement[3][6] = BASEMENT_NONE
+            assert inside.path_elevations(b, 3, 6, 0, ((3, 5), (3, 4))) == (0, h)
+            assert inside.judge_steps(b, 3, 6, 0, 0, "FF") == (2, kept)
+            assert inside.possible_steps(b, 3, 6, 0, 0, "FF") == kept
+
+    def test_possible_steps_applies_is_enemy_in(self):
+        """``isMovementPossible`` refuses a step into a hex with an enemy mek
+        whose levels overlap the step's (``Compute.isEnemyIn``, MoveStep.java:
+        3478-3485, Compute.java:723-745) at the elevation Java compiles the
+        step to: through the ground floor of the row an enemy inside the next
+        hex (elevation 0) cuts the path there, one on its roof (8) does not.
+        Control: without occupants both steps are possible."""
+        from megamek_gym.sim import inside
+        g, b, me, you = self._row()
+        assert inside.path_elevations(b, 3, 6, 0, ((3, 5), (3, 4))) == (0, 0)
+        assert inside.possible_steps(b, 3, 6, 0, 0, "FF") == 2
+        assert inside.possible_steps(b, 3, 6, 0, 0, "FF", {(3, 4): [(0, 1)]}) == 1
+        assert inside.possible_steps(b, 3, 6, 0, 0, "FF", {(3, 4): [(8, 1)]}) == 2
+        assert inside.possible_steps(b, 3, 6, 0, 0, "FF", {(3, 5): [(0, 0)]}) == 0
+        # judged_from_inside passes them on
+        from megamek_gym.sim import princess_longrange as lr
+        lp = lr.LongPath("FF", ((3, 5), (3, 4)), 3, 4, 0, 6, 2, (3, 6), (True, True), (), (),
+                         (), (3, 4), False, 0)
+        assert lr.judged_from_inside(me, b, lp).step_legal == (True, True)
+        assert lr.judged_from_inside(me, b, lp, {(3, 4): [(0, 1)]}).step_legal == (True, False)
+
+    def test_execution_stops_before_a_refused_step(self):
+        """A move from inside whose step Java compiles to MOVE_ILLEGAL ends
+        before it: the server compiles the path unclipped and
+        ``processSteps`` breaks at the first such step (MovePathHandler.java:
+        376-378, 1512-1514) before taking its position, facing, MP or
+        elevation; the unit stays where the last legal step left it. Here a
+        move without step records (as the RL list's), so the MP are the hex
+        steps' and the facing the last hex step's; ``refused_step`` records
+        it (the parity gate's REFUSED verdict: in play a guard). Both
+        MOVE_ILLEGAL causes: the floor rule (``isMovementPossible``), and the
+        climb check onto a 3-high building from the street
+        (``compileIllegal``). Control: a 2-high building is entered."""
+        for h, refused in ((3, True), (2, False)):
+            b = _town(bldg={(3, 6): (120, 3, 2), (3, 4): (120, h, 2)})
+            g, me, you = _two(b, (6, 6), (0, 0))
+            b = g.board
+            b._bldg_basement[3][6] = BASEMENT_NONE
+            me.place(3, 6, 0)
+            me.facing, me.prone = 0, False
+            m = {"dest_x": 3, "dest_y": 4, "facing": 0, "mp_used": 4, "hexes_moved": 2,
+                 "success_probability": 1.0, "path": ((3, 5), (3, 4)), "backward_mask": 0}
+            g.rng = _Dice([], rest=6)
+            info = g._execute_move(me, [m], 0, (you.x, you.y))
+            if refused:
+                assert info["refused_step"]["index"] == 1 and not info["fell"]
+                assert (me.x, me.y, me.facing, unit_elevation(me, b)) == (3, 5, 0, 0)
+                assert me.mp_used == 1 and me.moved_hexes == 1 and me.movement_type == "walk"
+            else:
+                assert "refused_step" not in info
+                assert (me.x, me.y, unit_elevation(me, b)) == (3, 4, 2)
+        # the floor rule: the row's second step, a move without step records
+        g, b, me, you = self._row(height=3, basement=False)
+        m = {"dest_x": 3, "dest_y": 4, "facing": 0, "mp_used": 6, "hexes_moved": 2,
+             "success_probability": 1.0, "path": ((3, 5), (3, 4)), "backward_mask": 0}
+        g.rng = _Dice([])
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert info["refused_step"]["index"] == 1
+        assert (me.x, me.y, unit_elevation(me, b)) == (3, 5, 3)
+
+    def test_gate_seed_that_crashed_plays_out(self, monkeypatch):
+        """Whole-game regression: the parity gate's Princess Locust game on
+        City (Downtown) that crashed on the unjudged long-range path
+        (``princess__locust_v_locust__citydowntown``, start pair
+        ``rl8-1_opp8-16``, seed 128) plays out with no move stopped before a
+        refused step. Control (the review's mutation): without
+        ``judged_from_inside`` the game reaches the step from (13, 10) at
+        elevation 12 into (12, 10) and stops a move there."""
+        import json
+        import sys as _sys
+        from megamek_gym.sim import princess_longrange as lr
+        _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
+        import outcome_parity as op
+        ref = json.loads((Path(__file__).resolve().parents[1] / "tools" / "validation"
+                          / "parity_reference.json").read_text())
+        cell = ref["cells"]["princess__locust_v_locust__citydowntown__rl8-1_opp8-16"]["cell"]
+        rec = op.play_sim_game(cell, 128)
+        assert not any(k.startswith("refused_") for k in rec["rolls"])
+        monkeypatch.setattr(lr, "judged_from_inside", lambda unit, board, p, occ=None: p)
+        bad = op.play_sim_game(cell, 128)
+        assert bad["rolls"].get("refused_opp", 0) >= 1

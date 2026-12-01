@@ -157,33 +157,59 @@ def turn_possible_at(board: Board, cx: int, cy: int, elev: int, own: int, bwd: b
     return True
 
 
-def possible_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str) -> int:
-    """The number of leading steps of a forward ground path from (sx, sy,
-    facing *sf*) for a mek whose own elevation is *own* that
-    ``isMovementPossible`` lets through (``MoveStep.compileMove`` ->
-    MoveStep.java:2640-2645: an impossible step compiles to MOVE_ILLEGAL, and
-    every step after it cascades, :2648-2653): each hex step judged at the
-    elevation Java compiles it to (``path_elevations``) by ``step``'s terrain
-    side, each turn by ``turn_possible_at``. *steps*: ``U`` get up, ``L`` /
-    ``R`` turn, ``F`` forward (``princess_longrange.LongPath.steps``). For
-    Princess's long-range paths from inside (``princess_longrange.find_path``),
-    which her searches did not plan with the steps' elevations."""
+def judge_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str,
+                occupants: dict | None = None, judge_from: int = 0) -> tuple[int, int]:
+    """How Java compiles the steps of a forward ground path from (sx, sy,
+    facing *sf*) for a mek whose own elevation is *own*: ``(refused,
+    illegal)``, the index of the first step ``isMovementPossible`` refuses
+    (MoveStep.java:2640-2645) and of the first step of movement type
+    MOVE_ILLEGAL -- a refused step or a climb onto a building ``compileIllegal``
+    rejects (:2543-2565) --, ``len(steps)`` for none; every step after an
+    illegal one cascades (:2648-2653). Each hex step is judged at the
+    elevation Java compiles it to (``calc_elevation`` from the step before,
+    as ``path_elevations``) by ``step``, with ``Compute.isEnemyIn`` against
+    *occupants* (``{hex: [(elevation, height), ...]}`` of the enemy meks,
+    ``enemy_levels`` / ``levels_from_occupants``); each turn by
+    ``turn_possible_at``. *steps*: ``U`` get up, ``L`` / ``R`` turn, ``F``
+    forward (``princess_longrange.LongPath.steps``). The steps before
+    *judge_from* are compiled already (a decoration's start path): only
+    walked, not judged."""
     from megamek_gym.sim.princess_longrange import translated
+    occupants = occupants or {}
     x, y, f, e = sx, sy, sf, own
+    refused = illegal = len(steps)
     for i, c in enumerate(steps):
         if c in "LR":
-            if not turn_possible_at(board, x, y, e, own, False):
-                return i
+            if i >= judge_from and not turn_possible_at(board, x, y, e, own, False):
+                return i, i
             f = (f + 1) % 6 if c == "R" else (f + 5) % 6
         elif c == "F":
             nx, ny = translated(x, y, f)
             if not (0 <= nx < board.width and 0 <= ny < board.height):
-                return i
-            s = step(board, x, y, e, nx, ny, own, False, 1, ())
+                return i, i
+            if i < judge_from:
+                e = calc_elevation(board, (x, y), (nx, ny), e, True, own)
+                x, y = nx, ny
+                continue
+            s = step(board, x, y, e, nx, ny, own, False, 1, occupants.get((nx, ny), ()))
             if s is None:
-                return i
+                return i, min(illegal, i)
+            if s[3] and illegal == len(steps):
+                illegal = i
             x, y, e = nx, ny, s[0]
-    return len(steps)
+    return refused, illegal
+
+
+def possible_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str,
+                   occupants: dict | None = None) -> int:
+    """The number of leading steps of a forward ground path that Java
+    compiles to a legal movement type (``judge_steps``' first MOVE_ILLEGAL
+    step: refused by ``isMovementPossible`` or rejected by ``compileIllegal``'s
+    climb check; every step after it cascades) -- where ``clipToPossible``
+    cuts it. For Princess's long-range paths from inside
+    (``princess_longrange.judged_from_inside``), which her searches did not
+    plan with the steps' elevations. *occupants*: as ``judge_steps``."""
+    return judge_steps(board, sx, sy, sf, own, steps, occupants)[1]
 
 
 def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_mp: int,

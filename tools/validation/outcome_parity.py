@@ -517,6 +517,11 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                     rolls[f"skid_{side}_unit_met"] += 1
                 if skid_unported(mv):
                     rolls[f"skid_{side}_unported"] += 1
+            if mv and mv.get("refused_step"):
+                # a move from inside stopped before a step of MOVE_ILLEGAL
+                # type (game_movement._inside_move_steps: a guard, planned and
+                # executed with different elevations; expected never)
+                rolls[f"refused_{side}"] += 1
             if mv and mv.get("unported"):
                 # a move out of a building without Java's exit rules (scope
                 # step B3; game_movement._execute_move)

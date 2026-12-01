@@ -29,8 +29,13 @@ Verdicts per group (one line each, every run):
                 (B -> A)
   ``NEW``       a group the accepted table does not have
   ``UNATTRIBUTED``  an accepted branch-B group without a cause
-Exit status 1 when any group is MOVED / BRANCH / NEW / UNATTRIBUTED or a sim
-game crashed, else 0. A sim-rule branch names every MOVED / BRANCH group in its
+  ``CRASH``     a sim game raised
+  ``REFUSED``   a move from inside a building stopped before a step Java
+                compiles to MOVE_ILLEGAL (``game_movement._inside_move_steps``,
+                a guard: the sim planned it with other elevations than it
+                executes it with)
+Exit status 1 when any group is MOVED / BRANCH / NEW / UNATTRIBUTED / CRASH /
+REFUSED, else 0. A sim-rule branch names every MOVED / BRANCH group in its
 entry with a cause or a BACKLOG row before review; it does not re-record the
 table to make the gate pass (``--record`` is for after the review, on the
 integrated tree).
@@ -124,10 +129,16 @@ def cell_stats(recs: list[dict], merge_crew: bool) -> dict:
                 if k.startswith("exit_") and k.endswith("_unported"))
     bldg_attacks = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
                        if k.startswith("bldg_attack_") and k.endswith("_unported"))
+    # moves from inside stopped before a step Java compiles to MOVE_ILLEGAL
+    # (game_movement._inside_move_steps ``refused_step``): a guard that the
+    # sim's planning and execution disagree; fails the gate (REFUSED)
+    refused = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
+                  if k.startswith("refused_"))
     return {"n": n, "outcome": {o: out.get(o, 0) for o in ("WIN", "LOSS", "DRAW")},
             "cap": sum(1 for r in recs if r["truncated"]),
             "endings": dict(sorted(ends.items())), "scalars": scal, "skid_stops": skid_stops,
-            "skid_buildings": skid_buildings, "exits": exits, "bldg_attacks": bldg_attacks}
+            "skid_buildings": skid_buildings, "exits": exits, "bldg_attacks": bldg_attacks,
+            "refused_steps": refused}
 
 
 def _count(st: dict, q: str) -> int:
@@ -425,7 +436,7 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
     res = {}
     for g, cids in sorted(by_group.items()):
         pairs, cells, errors, panel, skid, n_sim = [], {}, 0, 0, 0, 0
-        exits = bldg_attacks = skid_bldg = 0
+        exits = bldg_attacks = skid_bldg = refused = 0
         for cid in sorted(cids):
             c = ref["cells"][cid]
             recs = sim_recs[cid]
@@ -439,12 +450,13 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
             exits += s.get("exits", 0)
             skid_bldg += s.get("skid_buildings", 0)
             bldg_attacks += s.get("bldg_attacks", 0)
+            refused += s.get("refused_steps", 0)
             n_sim += s["n"]
             cells[cid] = {"quantities": group_quantities([(s, j)]), "panel_flags": pf,
                           "n_sim": s["n"], "n_java": j["n"]}
         res[g] = {"quantities": group_quantities(pairs) if all(s["n"] for s, _ in pairs) else {},
                   "n_sim": n_sim, "n_java": sum(j["n"] for _, j in pairs), "pairs": len(pairs),
-                  "sim_errors": errors, "panel_flags": panel,
+                  "sim_errors": errors, "refused_steps": refused, "panel_flags": panel,
                   "skid_stops_per_1000": round(1000 * skid / max(1, n_sim), 1),
                   "skid_buildings_per_1000": round(1000 * skid_bldg / max(1, n_sim), 1),
                   "exits_per_1000": round(1000 * exits / max(1, n_sim), 1),
@@ -462,6 +474,11 @@ def verdicts(res: dict, accepted: dict | None) -> dict:
         det = []
         if r["sim_errors"]:
             out[g] = ("CRASH", [f"{r['sim_errors']} sim games raised"])
+            continue
+        if r.get("refused_steps"):
+            out[g] = ("REFUSED", [f"{r['refused_steps']} moves from inside stopped before a step "
+                                  "Java compiles to MOVE_ILLEGAL (game_movement._inside_move_steps: "
+                                  "planned and executed with different elevations)"])
             continue
         q = r["quantities"]
         flagged = {k for k, v in q.items() if v["flagged"]}
@@ -496,7 +513,7 @@ def verdicts(res: dict, accepted: dict | None) -> dict:
     return out
 
 
-FAILING = ("CRASH", "NEW", "BRANCH", "MOVED", "UNATTRIBUTED")
+FAILING = ("CRASH", "REFUSED", "NEW", "BRANCH", "MOVED", "UNATTRIBUTED")
 
 
 def _fmt_q(v: dict, a: dict | None) -> str:
@@ -529,7 +546,7 @@ def format_gate(res: dict, verd: dict, accepted: dict | None, verbose: bool = Fa
     lines.append("")
     lines.append("gap = sim - Java, points, start pairs pooled with equal weights; * = flagged "
                  f"(|z| >= {Z_FLAG}, |gap| >= {MIN_GAP:g}); (move) = gap - accepted gap; MOVED at |move| >= {MOVE_POINTS:g}")
-    for kind in ("KNOWN", "UNATTRIBUTED", "CRASH", "NEW", "BRANCH", "MOVED"):
+    for kind in ("KNOWN", "UNATTRIBUTED", "CRASH", "REFUSED", "NEW", "BRANCH", "MOVED"):
         rows = [(g, det) for g, (v, det) in verd.items() if v == kind]
         if not rows:
             continue

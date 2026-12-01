@@ -369,8 +369,23 @@ class MovementPhaseMixin:
         (``newElevation``: the step's elevation, the roof at most, in a
         building hex). Returns (the fall record or None, the step records:
         walls, collapse checks that did something, basement rolls); without a
-        fall the unit ends where its last step left it (hex, elevation)."""
-        from megamek_gym.sim.inside import path_elevations, step as _step
+        fall the unit ends where its last step left it (hex, elevation).
+
+        A step of MOVE_ILLEGAL movement type -- ``isMovementPossible`` refuses
+        it at its elevation (MoveStep.java:2640-2645) or ``compileIllegal``'s
+        climb check rejects it (:2543-2565), every later step cascading
+        (:2648-2653) -- ends the move before it: the server compiles the
+        submitted path without clipping (``md.compile(game, entity, false)``,
+        MovePathHandler.java:376-378, "illegal steps aren't processed") and
+        ``processSteps`` breaks at the first such step (:1512-1514) before
+        taking its position, facing, MP or elevation (:2142-2145, 2445-2458),
+        so the unit stays where the last legal step left it
+        (``_stopped_at_illegal_step``, recorded as ``refused_step``). The
+        searches never expand a refused step and Princess's long-range paths
+        are clipped before one (``princess_longrange.judged_from_inside``), so
+        in play this is a guard: a move that reaches it was planned with other
+        elevations than it is executed with (counted by the parity gate)."""
+        from megamek_gym.sim.inside import judge_steps, path_elevations, step as _step
         b = self.board
         path = move.get("path", ())
         bmask = move.get("backward_mask", 0)
@@ -387,6 +402,41 @@ class MovementPhaseMixin:
         walls, collapses, basements = [], [], []
         events = {"walls": walls, "collapses": collapses, "basements": basements}
         mp_spent = 0
+        # a move with its step records (Princess's long-range moves): where
+        # Java's compile stops it, as (hex steps processed, steps processed)
+        stop_at = None
+        steps = move.get("steps")
+        if steps is not None:
+            k = judge_steps(b, unit.x, unit.y, start_facing, own, steps)[1]
+            if k < len(steps):
+                stop_at = (steps[:k].count("F"), k)
+
+        start_xy = (unit.x, unit.y)
+
+        def stopped(i, k=None):
+            # the move ends before hex step *i* (step record *k* when known)
+            if k is not None:
+                from megamek_gym.sim.princess_longrange import _replay
+                facing = _replay(unit, steps[:k])[2]
+                mp = move["step_mp"][k - 1] if k else 0
+                stood = "U" in steps[:k]
+            else:
+                # no step records: the facing of the last hex step, the MP of
+                # the hex steps (as a fall's ``mp_at_fall``)
+                facing = start_facing
+                if i:
+                    qx, qy = start_xy if i == 1 else path[i - 2]
+                    d = next(d for d in range(6) if b.neighbor_table[qx][qy][d] == (px, py))
+                    facing = (d + 3) % 6 if bmask >> (i - 1) & 1 else d
+                mp = mp_spent
+                stood = True
+            unit.place(px, py, pe)
+            unit.facing = facing
+            return {"stood_up": False, "recovery_dest": (px, py), "mp_at_fall": mp,
+                    "mp_spent": mp, "hexes_moved": dists[i - 1] if i else 0,
+                    "refused_step": {"index": i, "from": (px, py, pe),
+                                     "to": path[i] if i < len(path) else None,
+                                     "stood": stood}}, events
 
         def fall(fx_fy_h, psr_target, psr_roll, reason, hexes, elev_now):
             (fx, fy), h = fx_fy_h
@@ -399,6 +449,8 @@ class MovementPhaseMixin:
             return info, events
 
         for i, (hx, hy) in enumerate(path):
+            if stop_at is not None and i == stop_at[0]:
+                return stopped(i, stop_at[1])
             e = elevs[i]
             bwd = bool(bmask >> i & 1)
             hexes = dists[i]
@@ -415,14 +467,11 @@ class MovementPhaseMixin:
                     return self._skid(unit, px, py, prev_facing, before, bwd,
                                       skid_target, skid_roll, skid_mod), events
                 unit.facing = start_facing
-            # every step of a move from inside is one isMovementPossible lets
-            # through: the searches never expand a refused step, and Princess's
-            # long-range paths are clipped before one
-            # (princess_longrange.judged_from_inside)
+            # a step of MOVE_ILLEGAL type ends the move before it (Java's
+            # processSteps; a guard in play, see the docstring)
             s = _step(b, px, py, pe, hx, hy, own, bwd, 0 if unit.prone else 1, ())
-            if s is None:
-                raise RuntimeError(f"move from inside {(unit.x, unit.y)} holds a step Java "
-                                   f"refuses: {(px, py, pe)} -> {(hx, hy)}")
+            if s is None or s[3]:
+                return stopped(i)
             mp_spent += s[1]
             depth = b._depth[hx][hy]
             if depth > 0 and not b.on_bridge_deck(hx, hy):
@@ -459,6 +508,8 @@ class MovementPhaseMixin:
                             "hexes_moved": hexes}, events
             set_locations_exposure(unit, self._fall_water_depth(hx, hy), prone=False)
             px, py, pe = hx, hy, e
+        if stop_at is not None:
+            return stopped(len(path), stop_at[1])       # a turn after the last hex step
         unit.place(px, py, pe)
         return None, events
 
@@ -1602,6 +1653,17 @@ class MovementPhaseMixin:
             # always walk after a fall; a skid is its own type (MOVE_SKID,
             # MovePathHandler.java:2582, 2607)
             unit.movement_type = "skid" if fall_result.get("skid") else "walk"
+            refused = fall_result.get("refused_step")
+            if refused is not None:
+                # a move stopped before a step of MOVE_ILLEGAL type
+                # (_inside_move_steps): the last legal step's movement type
+                # (moveType = stepMoveType, MovePathHandler.java:2143)
+                mp = unit.mp_used
+                unit.movement_type = ("none" if mp == 0 else "walk" if mp <= mp_before[0]
+                                      else "run")
+                if unit.prone and refused["stood"] and not stays_down:
+                    unit.prone = False
+                    unit.movement_type = _stand_movement_type(unit, mp, mp_before)
             return {
                 "entity_id": unit.entity_id,
                 "owner": unit.owner,
@@ -1613,7 +1675,8 @@ class MovementPhaseMixin:
                 "prone": unit.prone,
                 "was_prone": was_prone,
                 "fell": not fall_result.get("hull_breach", False)
-                and not fall_result.get("destroyed_by_wall", False),
+                and not fall_result.get("destroyed_by_wall", False)
+                and "refused_step" not in fall_result,
                 **fall_result,
                 **({"building_steps": events} if events and any(events.values()) else {}),
             }
@@ -1892,9 +1955,9 @@ class MovementPhaseMixin:
                                ctx["enemy_reachable_hexes"], ctx["enemy_reachable_ends"])
 
         choice = ranked_list(opp, self.board, cands, rl_xy,
-                             lambda: paths.long_paths(rl_xy, damage_at_1, crippled),
+                             lambda: paths.long_paths(rl_xy, damage_at_1, crippled, occ),
                              keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy),
-                             others=self._masses_but(opp))
+                             others=self._masses_but(opp), enemy_occupant=occ)
         self._princess_choice = (choice, ctx, opp_obs, rl_obs)
         return choice.paths
 
