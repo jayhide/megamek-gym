@@ -75,9 +75,21 @@ DECK_TO_WATER = "deck to water: elevation invalid"
 # rl-path-judge 783cfe9350): every sim-only move of the three mechanisms in
 # the whole corpus, 13,224 in 1,566 states, legal with Java's values; every
 # state reproduced, every control passing.
+#
+# buildings-on-batch (2026-12-01): Downtown legal 1448 -> 1447. One judged move
+# (topup downtown_locust_locust_s1_6 state 20, the Locust's (8,10) facing 2,
+# 11 MP, 6 hexes, path via (6,9), (7,9), probability 0.693889) is now carried
+# on another path with the same end state, MP and hexes (via (6,10), (7,10),
+# probability 0.722; not judged). Cause: buildings B2 -- the reconstruction
+# seats the enemy at Java's elevation 3 on the roof of (0,7) and the RL list's
+# search treats its hex by the level-aware stacking check
+# (movement.stacking_occupant / stacking_ok, B2 review L2) instead of the roof
+# rule; the Java-order queue then resolves the tie at (8,10) to the other
+# path. Without the enemy the path is the judged one. The variant is still
+# offered; only the carried path (and its probability) changed.
 PINNED = {
     ("M-superset", "BattleForce 2", "legal"): 8658,
-    ("M-superset", "City (Downtown)", "legal"): 1448,
+    ("M-superset", "City (Downtown)", "legal"): 1447,
     ("M-superset", "BattleForce 2", RUN_INTO_WATER): 0,
     ("M-superset", "City (Downtown)", RUN_INTO_WATER): 0,
     ("M-bridge-entry", "BattleForce 2", "legal"): 1051,

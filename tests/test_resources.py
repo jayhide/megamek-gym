@@ -82,6 +82,11 @@ class TestGcTuning:
     def gc_state(self):
         import gc
         before = gc.get_threshold()
+        # start from CPython's defaults: a test earlier in the same process
+        # (tests/test_melee_variants.py::test_cli runs the tool's main, which
+        # tunes the GC) may have frozen and raised the threshold already
+        gc.unfreeze()
+        gc.set_threshold(700, *before[1:])
         yield gc
         gc.set_threshold(*before)
         gc.unfreeze()
