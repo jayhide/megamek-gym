@@ -255,8 +255,8 @@ def install_hooks(digest_ref: list) -> None:
     orig_aem = pp.RoundPaths.after_enemy_move
     _HOOKED.append((pp.RoundPaths, "after_enemy_move", orig_aem))
 
-    def aem(self, xy):
-        out = orig_aem(self, xy)
+    def aem(self, xy, occupant=None):
+        out = orig_aem(self, xy, occupant)
         d = digest_ref[0]
         if d is not None:
             d.calls += 1

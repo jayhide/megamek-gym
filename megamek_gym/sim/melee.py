@@ -14,7 +14,7 @@ import random
 from megamek_gym.reward import in_firing_arc
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.los import _degree, _mek_elevation
-from megamek_gym.sim.elevation import base_level as _base_level, unit_elevation
+from megamek_gym.sim.elevation import base_level as _base_level, in_building, unit_elevation
 from megamek_gym.sim.firing import (
     apply_damage, d6, determine_hit_side, roll_hit_location,
     target_movement_modifier, to_hit_probability,
@@ -106,9 +106,39 @@ def physical_hit_table(attack_type: str, attacker: Unit, target: Unit,
     return "punch"
 
 
-def _adjacent_and_able(attacker: Unit, target: Unit, board: Board) -> bool:
+def building_allows_physical(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Java ``PhysicalAttackAction.toHitIsImpossible`` (PhysicalAttackAction.
+    java:140-151): a target inside a building (``Compute.isInBuilding``: below
+    its hex's top, at or above its basement's floor) can be attacked only from
+    inside the same building -- "Target is inside building" from outside it,
+    "Target is inside different building" from inside another. An attacker
+    inside a building may attack a target outside it."""
+    if not in_building(target, board):
+        return True
+    if not in_building(attacker, board):
+        return False
+    return board._bldg_group[attacker.x][attacker.y] == board._bldg_group[target.x][target.y]
+
+
+def attacks_the_building_unported(attacker: Unit, target: Unit, board: Board) -> bool:
+    """Where Java's Princess would score her physical attacks against the
+    *building* of a target inside it (``PhysicalCalculator
+    .getBestPhysicalAttack``, PhysicalCalculator.java:420-424: a
+    ``BuildingTarget`` on the target's hex, hit automatically, KickAttackAction
+    .java:289-295, the damage to the building, TWGameManager.java:12030-12045)
+    and the sim makes no attack: an attacker that could attack an adjacent
+    unit, refused by ``building_allows_physical``. Not ported (scope step
+    B4); the round log flags it (``Game._resolve_physical``)."""
+    return (_adjacent_and_able(attacker, target, board, buildings=False)
+            and not building_allows_physical(attacker, target, board))
+
+
+def _adjacent_and_able(attacker: Unit, target: Unit, board: Board,
+                       buildings: bool = True) -> bool:
     """Checks every physical attack shares: neither unit destroyed, the
-    attacker standing, awake and not after a sprint, the target one hex away."""
+    attacker standing, awake and not after a sprint, the target one hex away,
+    and (*buildings*) not inside a building the attacker is not in
+    (``building_allows_physical``)."""
     # an unconscious pilot makes no physical attack (Entity.isEligibleForPhysical:
     # isActive, skip_ineligible_physical on by default)
     if attacker.destroyed or attacker.prone or attacker.shutdown or not attacker.crew_active:
@@ -117,7 +147,9 @@ def _adjacent_and_able(attacker: Unit, target: Unit, board: Board) -> bool:
         return False
     if attacker.movement_type == "sprint":
         return False   # Compute.getAttackerMovementModifier: AUTOMATIC_FAIL
-    return board.hex_distance(attacker.x, attacker.y, target.x, target.y) == 1
+    if board.hex_distance(attacker.x, attacker.y, target.x, target.y) != 1:
+        return False
+    return not buildings or building_allows_physical(attacker, target, board)
 
 
 def can_kick(attacker: Unit, target: Unit, board: Board) -> bool:

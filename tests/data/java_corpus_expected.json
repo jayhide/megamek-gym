@@ -18476,35 +18476,31 @@
 "move:topup/downtown_locust_locust_s1_5.json.gz:14": {
 "n": [
 186,
-140,
-134,
+195,
+185,
 141,
-114
+145
 ],
 "residual": {
-"move | java-only | mask | state on-roof": 34,
-"move | java-only | variant | state on-roof": 18,
-"move | sim-only | mask | state on-roof": 4,
-"move | sim-only | variant | state on-roof": 2,
-"move | value | path | another path, same success probability": 30,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
+"move | java-only | mask | state on-roof": 1,
+"move | sim-only | mask | state on-roof": 5,
+"move | sim-only | variant | state on-roof": 5,
+"move | value | path | another path, same success probability": 25
 }
 },
 "move:topup/downtown_locust_locust_s1_5.json.gz:18": {
 "n": [
 186,
-140,
-134,
+195,
+185,
 141,
-114
+145
 ],
 "residual": {
-"move | java-only | mask | state on-roof": 34,
-"move | java-only | variant | state on-roof": 18,
-"move | sim-only | mask | state on-roof": 4,
-"move | sim-only | variant | state on-roof": 2,
-"move | value | path | another path, same success probability": 30,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 2
+"move | java-only | mask | state on-roof": 1,
+"move | sim-only | mask | state on-roof": 5,
+"move | sim-only | variant | state on-roof": 5,
+"move | value | path | another path, same success probability": 25
 }
 },
 "move:topup/downtown_locust_locust_s1_5.json.gz:2": {
@@ -23345,9 +23341,9 @@
 "fire weapons": 4726,
 "move java (hex, facing)": 145456,
 "move java variants": 227637,
-"move shared variants": 214561,
-"move sim (hex, facing)": 138596,
-"move sim variants": 218102,
+"move shared variants": 214663,
+"move sim (hex, facing)": 138658,
+"move sim variants": 218212,
 "move states": 953,
 "unit states": 16,
 "unit units": 32

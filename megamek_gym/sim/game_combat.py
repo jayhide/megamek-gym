@@ -15,7 +15,9 @@ from megamek_gym.sim.heat import (
 from megamek_gym.sim.crew import (
     life_support_heat_damage, suffocation_check, wake_up_roll,
 )
-from megamek_gym.sim.melee import resolve_physical_attack, select_best_physical
+from megamek_gym.sim.melee import (
+    attacks_the_building_unported, resolve_physical_attack, select_best_physical,
+)
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -391,6 +393,12 @@ class CombatPhaseMixin:
                 opp, self.rl_unit, self.rng, arms_fired=arms_fired,
                 board=self.board, secondary_facing=sf, arms_flipped=flipped,
             )
+            if attack is None and attacks_the_building_unported(opp, self.rl_unit, self.board):
+                # Java's Princess attacks the building of the RL unit inside
+                # it (scope step B4, not ported): flagged in the round log
+                self.physical_unported = getattr(self, "physical_unported", []) + [
+                    {"attacker": opp.entity_id, "target": self.rl_unit.entity_id,
+                     "unported": "physical attack at the building of a unit inside (B4)"}]
             if attack is not None:
                 result = resolve_physical_attack(
                     opp, self.rl_unit, attack, self.rng,

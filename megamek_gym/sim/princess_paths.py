@@ -46,9 +46,10 @@ from __future__ import annotations
 
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
-    _board_move_sets, _building_allows_stacking, _enumerate_jump_moves, _java_node_order,
+    _board_move_sets, _enumerate_jump_moves, _java_node_order,
     _facing_bfs_deque, _NO_WATER_ROLL, _SkidFactors, _stand_still_moves,
-    _is_inside, inside_moves, run_damage_probability,
+    _is_inside, _search_blocked_ok, inside_moves, run_damage_probability,
+    stacking_allowed, stacking_occupant,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -73,14 +74,15 @@ def water_roll_piloting(unit: Unit) -> int:
 
 
 def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
-                   stand_cost: int = 0, ends_only: bool = False) -> list:
+                   stand_cost: int = 0, ends_only: bool = False, occupant=None) -> list:
     """One pass of ``PathEnumerator.computeLongestPaths``: the last path of each
     Java node's deque, if legal. *stand_cost* > 0: a prone unit, whose paths
     start with the get-up step (free turns until the first hex step).
 
     *ends_only*: the same paths as ``(x, y, facing, mp_used)`` tuples in no
     particular order -- no success probability (skid factors), no move dicts,
-    no Java node order (``candidate_end_states``)."""
+    no Java node order (``candidate_end_states``). *occupant*: the enemy on
+    *enemy_xy* when it is inside a building (``movement.stacking_occupant``)."""
     walk_mp = unit.walk_mp - stand_cost
     run_mp = unit.run_mp - stand_cost
     if (walk_mp if backward else run_mp) < 0:
@@ -92,7 +94,8 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     _facing_bfs_deque(board, unit.x, unit.y, unit.facing, walk_mp, max(walk_mp, run_mp),
                       water_roll_piloting(unit), backward=backward, blocked_hex=enemy_xy,
                       has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
-                      prone_stand_cost=stand_cost)
+                      prone_stand_cost=stand_cost,
+                      blocked_ok=_search_blocked_ok(unit, board, enemy_xy, occupant))
     sx, sy, sf = unit.x, unit.y, unit.facing
     first_cost = None
     fx, _fy = board.neighbor_table[sx][sy][sf]
@@ -175,19 +178,54 @@ def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = 
         # shut down or an unconscious pilot (Entity.isImmobile): every step of
         # a move is illegal (MoveStep.java:3146), so she stands still
         return _stand_still_moves(unit)
+    blocked, occupants = _blocked_hexes(enemy, board)
+    enemy_xy = next(iter(blocked)) if len(blocked) == 1 else None
+    occupant = _single_occupant(occupants, enemy_xy)
+    if enemy_was is not None and enemy_xy is not None and enemy_was != enemy_xy:
+        moves = RoundPaths(unit, board, enemy_was).after_enemy_move(enemy_xy, occupant)
+    else:
+        moves = _candidate_paths(unit, board, blocked, enemy_xy, occupants)
+    for i, m in enumerate(moves):
+        m["index"] = i
+    return moves
+
+
+def _blocked_hexes(enemy, board: Board) -> tuple[set, dict]:
+    """The hexes of the deployed, living units of *enemy* (a unit, a list or
+    None) and, per hex, their ``stacking_occupant`` values."""
     blocked: set[tuple[int, int]] = set()
+    occupants: dict = {}
     if enemy is not None:
         for e in (enemy if isinstance(enemy, list) else [enemy]):
             if not e.destroyed and e.deployed:
                 blocked.add((e.x, e.y))
-    enemy_xy = next(iter(blocked)) if len(blocked) == 1 else None
-    if enemy_was is not None and enemy_xy is not None and enemy_was != enemy_xy:
-        moves = RoundPaths(unit, board, enemy_was).after_enemy_move(enemy_xy)
-    else:
-        moves = _candidate_paths(unit, board, blocked, enemy_xy)
-    for i, m in enumerate(moves):
-        m["index"] = i
-    return moves
+                occupants.setdefault((e.x, e.y), []).append(
+                    stacking_occupant(e, board) if board.has_any_building else None)
+    return blocked, occupants
+
+
+def _single_occupant(occupants: dict, enemy_xy):
+    """The one unit's ``stacking_occupant`` on *enemy_xy* (None: none, or
+    several units there)."""
+    if enemy_xy is None:
+        return None
+    occ = occupants.get(enemy_xy, [None])
+    return occ[0] if len(occ) == 1 else None
+
+
+def _stacking_filter(items, unit: Unit, board: Board, blocked: set, occupants: dict,
+                     xy, jumping):
+    """*items* without those ending on a unit in *blocked* that the stacking
+    rules refuse (``movement.stacking_allowed`` against every unit there;
+    *xy(item)*: the end hex, *jumping(item)*: a jump)."""
+    out = []
+    for it in items:
+        h = xy(it)
+        if h not in blocked or all(
+                stacking_allowed(board, unit, h[0], h[1], occ, jumping=jumping(it))
+                for occ in occupants.get(h, [None])):
+            out.append(it)
+    return out
 
 
 # kinds of an end state in candidate_end_states (the path-success cache's key
@@ -209,12 +247,9 @@ def candidate_end_states(unit: Unit, board: Board,
         return set()
     if unit.immobile:
         return {(unit.x, unit.y, unit.facing)}
-    blocked: set[tuple[int, int]] = set()
-    if enemy is not None:
-        for e in (enemy if isinstance(enemy, list) else [enemy]):
-            if not e.destroyed and e.deployed:
-                blocked.add((e.x, e.y))
+    blocked, occupants = _blocked_hexes(enemy, board)
     enemy_xy = next(iter(blocked)) if len(blocked) == 1 else None
+    occupant = _single_occupant(occupants, enemy_xy)
 
     # (x, y, facing, mp_used, kind)
     ends: list[tuple] = []
@@ -228,20 +263,24 @@ def candidate_end_states(unit: Unit, board: Board,
         if not _cannot_stand(unit):
             for backward in (False, True):
                 ends += [e + (_END_OTHER,) for e in
-                         _longest_paths(unit, board, enemy_xy, backward, stand_cost, ends_only=True)]
+                         _longest_paths(unit, board, enemy_xy, backward, stand_cost, ends_only=True,
+                                        occupant=occupant)]
         ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], _END_PRONE)
                  for m in _prone_paths(unit)]
     else:
         if unit.run_mp > 0:
             ends += [e + (_END_OTHER,) for e in
-                     _longest_paths(unit, board, enemy_xy, backward=False, ends_only=True)]
+                     _longest_paths(unit, board, enemy_xy, backward=False, ends_only=True,
+                                    occupant=occupant)]
         if unit.walk_mp > 0:
             ends += [e + (_END_OTHER,) for e in
-                     _longest_paths(unit, board, enemy_xy, backward=True, ends_only=True)]
+                     _longest_paths(unit, board, enemy_xy, backward=True, ends_only=True,
+                                    occupant=occupant)]
         if unit.jump_mp > 0:
             ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
                       _END_JUMP if m.get("is_jump") else _END_OTHER)
-                     for m in _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy)]
+                     for m in _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy,
+                                                    occupant=occupant)]
     stand_still = (unit.x, unit.y, unit.facing, 0, _END_OTHER)
     if not ends:
         ends = [stand_still]
@@ -252,10 +291,8 @@ def candidate_end_states(unit: Unit, board: Board,
         else:
             ends = [e for e in ends if e[3] == 0] or [stand_still]
     if blocked:
-        ends = [e for e in ends
-                if (e[0], e[1]) not in blocked
-                or _building_allows_stacking(board, unit.x, unit.y, e[0], e[1],
-                                             jumping=e[4] == _END_JUMP)]
+        ends = _stacking_filter(ends, unit, board, blocked, occupants,
+                                lambda e: (e[0], e[1]), lambda e: e[4] == _END_JUMP)
     return {(e[0], e[1], e[2]) for e in ends}
 
 
@@ -265,28 +302,34 @@ class RoundPaths:
     enemy's move either kept or found again (``after_enemy_move``). The reply
     oracle asks for many enemy destinations of the same round."""
 
-    def __init__(self, unit: Unit, board: Board, enemy_xy: tuple[int, int]):
+    def __init__(self, unit: Unit, board: Board, enemy_xy: tuple[int, int],
+                 occupant=None):
+        """*occupant*: the enemy on *enemy_xy* when it is inside a building
+        (``movement.stacking_occupant``); None: where its hex puts a unit."""
         self.unit, self.board, self.enemy_xy = unit, board, enemy_xy
         if unit.destroyed or not unit.deployed:
             self.base = []
         elif unit.immobile:
             self.base = _stand_still_moves(unit)
         else:
-            self.base = _candidate_paths(unit, board, {enemy_xy}, enemy_xy)
+            self.base = _candidate_paths(unit, board, {enemy_xy}, enemy_xy,
+                                         {enemy_xy: [occupant]})
         # PathEnumerator.getEntitiesWithLocation: "for (facing = 0; facing < 5; ...)"
         self.ends = {(m["dest_x"], m["dest_y"]) for m in self.base if m["facing"] < 5}
         self._fresh: dict[tuple[int, int], list[dict]] = {}
         self._long: dict[tuple, list] = {}
 
-    def after_enemy_move(self, xy: tuple[int, int]) -> list[dict]:
+    def after_enemy_move(self, xy: tuple[int, int], occupant=None) -> list[dict]:
         """Her paths once the enemy stands on *xy* (lists are shared between
-        calls: do not edit the move dicts)."""
+        calls: do not edit the move dicts); *occupant*: as ``__init__``, for
+        the enemy on *xy*."""
         if xy == self.enemy_xy or self.unit.immobile or not self.base:
             return self.base
         if xy in self.ends:
-            fresh = self._fresh.get(xy)
+            fresh = self._fresh.get((xy, occupant))
             if fresh is None:
-                fresh = self._fresh[xy] = _candidate_paths(self.unit, self.board, {xy}, xy)
+                fresh = self._fresh[(xy, occupant)] = _candidate_paths(
+                    self.unit, self.board, {xy}, xy, {xy: [occupant]})
             return fresh
         # not found again. A path that ends on the enemy's new hex at facing 5
         # only would still be in Java's list; it is no legal move (stacking)
@@ -328,7 +371,11 @@ class RoundPaths:
         return got
 
 
-def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[dict]:
+def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
+                     occupants: dict | None = None) -> list[dict]:
+    # *occupants*: hex -> the stacking_occupant values of the units there
+    occupants = occupants or {}
+    occupant = _single_occupant(occupants, enemy_xy)
 
     moves: list[dict] = []
     if board.has_any_building and _is_inside(unit, board):
@@ -337,16 +384,16 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[d
         # GetUpStep: 2 MP (1 for a unit with run MP 1)
         stand_cost = 1 if unit.run_mp == 1 else 2
         if not _cannot_stand(unit):
-            moves += _longest_paths(unit, board, enemy_xy, False, stand_cost)
-            moves += _longest_paths(unit, board, enemy_xy, True, stand_cost)
+            moves += _longest_paths(unit, board, enemy_xy, False, stand_cost, occupant=occupant)
+            moves += _longest_paths(unit, board, enemy_xy, True, stand_cost, occupant=occupant)
         moves += _prone_paths(unit)
     else:
         if unit.run_mp > 0:
-            moves += _longest_paths(unit, board, enemy_xy, backward=False)
+            moves += _longest_paths(unit, board, enemy_xy, backward=False, occupant=occupant)
         if unit.walk_mp > 0:
-            moves += _longest_paths(unit, board, enemy_xy, backward=True)
+            moves += _longest_paths(unit, board, enemy_xy, backward=True, occupant=occupant)
         if unit.jump_mp > 0:
-            moves += _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy)
+            moves += _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant)
     if not moves:
         moves = _stand_still_moves(unit)
 
@@ -389,10 +436,9 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy) -> list[d
         else:
             moves = [m for m in moves if m["mp_used"] == 0] or _stand_still_moves(unit)
     if blocked:
-        moves = [m for m in moves
-                 if (m["dest_x"], m["dest_y"]) not in blocked
-                 or _building_allows_stacking(board, unit.x, unit.y, m["dest_x"], m["dest_y"],
-                                              jumping=m.get("is_jump", False))]
+        moves = _stacking_filter(moves, unit, board, blocked, occupants,
+                                 lambda m: (m["dest_x"], m["dest_y"]),
+                                 lambda m: m.get("is_jump", False))
     return moves
 
 

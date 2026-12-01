@@ -379,6 +379,13 @@ class TestInsideDecisions:
             sim = _mask(enumerate_moves(me, game.board, list(game.opp_units)))
             java = sorted({(m[0], m[1], m[2], m[5]) for m in r["legal"]})
             where = "basement" if r["before"]["elevation"] < 0 else "ground floor"
+            if r["before"].get("crew_unconscious") and len(java) > 1:
+                # the harness's M-pilot-out (java_corpus mechanism): Java
+                # enumerates for the client's woken copy (RLBotClient.java:
+                # 549-552); the server's unit, and the sim's, stand still
+                assert sim == [(me.x, me.y, me.facing, False)], r["id"]
+                n["M-pilot-out: unconscious, Java lists the woken copy's moves"] += 1
+                continue
             if len(java) == 1:
                 if sim != java:
                     bad.append((r["id"], sim, java))
@@ -390,7 +397,8 @@ class TestInsideDecisions:
         assert not bad, bad[:5]
         assert dict(n) == {
             "stay only, ground floor": 209, "stay only, basement": 45,
-            "more (prone): B3": 26, "more (standing): B3": 7,
+            "more (prone): B3": 25, "more (standing): B3": 7,
+            "M-pilot-out: unconscious, Java lists the woken copy's moves": 1,
             "skipped: continued turn after a failed get-up": 2,
         }, dict(n)
 
@@ -635,3 +643,346 @@ class TestRule:
         g2.board._bldg_basement[3][3] = BASEMENT_NAMES.index("ONE_DEEP_NORMAL")
         apply_damage(me2, Location.CT, 5, board=g2.board, rng=_JavaDice([], {}))
         assert me2.destroyed and g2.board._bldg_group[3][3] == -1
+
+
+def _town_exits(width=8, height=8, bldg=None):
+    """``_town`` with building hexes {(x, y): (cf, height, type, exits)}."""
+    hexes = {(x, y): HexData(0, Terrain.ROAD, paved=True) for x in range(width) for y in range(height)}
+    for (x, y), (cf, h, t, ex) in (bldg or {}).items():
+        hexes[(x, y)] = HexData(0, Terrain.BUILDING, bldg_cf=cf, bldg_elev=h, bldg_type=t,
+                                bldg_exits=ex)
+    return Board(width, height, hexes)
+
+
+def _facing_towards(board, frm, to):
+    return board.neighbor_table[frm[0]][frm[1]].index(to)
+
+
+class TestPhysicalIntoBuilding:
+    """A kick or punch at a unit inside a building from outside it, or from
+    inside another building, is impossible (PhysicalAttackAction.java:140-151,
+    ``melee.building_allows_physical``): Princess's choice
+    (``select_best_physical``) and the attacks it scores."""
+
+    def _setup(self, height=2, attacker_xy=(3, 2), target_elev=0, bldg=None):
+        b = _town_exits(bldg=bldg or {(3, 3): (90, height, 4, 0)})
+        g, me, you = _two(b, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
+        me.place(3, 3, target_elev)
+        me.prone = False
+        you.place(*attacker_xy, 0)            # the street, or inside on the ground floor
+        you.facing = _facing_towards(b, attacker_xy, (3, 3))
+        return g, b, me, you
+
+    def test_from_outside_impossible(self):
+        from megamek_gym.sim import melee
+        g, b, me, you = self._setup()
+        assert in_building(me, b) and not in_building(you, b)
+        # the levels alone allow both (same base level 0)
+        assert melee.kick_elevation_ok(you, me, b) and melee.punch_elevation_ok(you, me, b)
+        assert not melee.can_kick(you, me, b)
+        assert not any(melee.can_punch(you, me, arm, b) for arm in (0, 1))
+        assert melee.physical_options(you, me, b) == []
+        assert melee.select_best_physical(you, me, board=b) is None
+
+    def test_seeded_control_without_the_rule(self, monkeypatch):
+        """The same attack with the building rule switched off is possible,
+        and so is the same geometry with the target outside the building
+        (its hex without a building): the rule is what refuses it."""
+        from megamek_gym.sim import melee
+        g, b, me, you = self._setup()
+        monkeypatch.setattr(melee, "building_allows_physical", lambda a, t, bd: True)
+        assert melee.can_kick(you, me, b)
+        assert melee.select_best_physical(you, me, board=b) is not None
+        monkeypatch.undo()
+        b2 = _town_exits()
+        g2, me2, you2 = _two(b2, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
+        me2.place(3, 3, 0)
+        you2.place(3, 2, 0)
+        you2.facing = _facing_towards(b2, (3, 2), (3, 3))
+        assert melee.can_kick(you2, me2, b2)
+
+    def test_on_the_roof_is_not_inside(self):
+        """A target on the roof (elevation = the building's height) is not
+        inside: from the street of a 1-level building it can be punched."""
+        from megamek_gym.sim import melee
+        g, b, me, you = self._setup(height=1, target_elev=1)
+        assert not in_building(me, b)
+        assert any(melee.can_punch(you, me, arm, b) for arm in (0, 1))
+
+    def test_same_building_and_another_building(self):
+        """From inside the same building (two connected hexes) the attack is
+        possible; from inside another building it is not."""
+        from megamek_gym.sim import melee
+        same = {(3, 3): (90, 2, 4, 63), (3, 2): (90, 2, 4, 63)}
+        g, b, me, you = self._setup(bldg=same)
+        assert b._bldg_group[3][3] == b._bldg_group[3][2]
+        assert in_building(you, b) and in_building(me, b)
+        assert melee.can_kick(you, me, b)
+        other = {(3, 3): (90, 2, 4, 0), (3, 2): (90, 2, 4, 0)}
+        g, b, me, you = self._setup(bldg=other)
+        assert b._bldg_group[3][3] != b._bldg_group[3][2]
+        assert in_building(you, b) and in_building(me, b)
+        assert not melee.can_kick(you, me, b)
+        assert melee.select_best_physical(you, me, board=b) is None
+
+    def test_physical_phase_flags_the_building_attack(self):
+        """The game's physical phase: Princess next to the RL unit inside the
+        building makes no attack on it; Java's Princess would attack the
+        building (a BuildingTarget, PhysicalCalculator.java:420-424; not
+        ported, B4), so the round log flags it. Control: the RL unit on the
+        street, attacked as usual, no flag."""
+        g, b, me, you = self._setup()
+        assert g._resolve_physical([{}]) == []
+        assert g.physical_unported == [{"attacker": you.entity_id, "target": me.entity_id,
+                                        "unported": "physical attack at the building of a "
+                                                    "unit inside (B4)"}]
+        b2 = _town_exits()
+        g2, me2, you2 = _two(b2, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
+        me2.place(3, 3, 0)
+        you2.place(3, 2, 0)
+        you2.facing = _facing_towards(b2, (3, 2), (3, 3))
+        assert len(g2._resolve_physical([{}])) == 1
+        assert not getattr(g2, "physical_unported", None)
+
+    def test_attacker_inside_target_outside(self):
+        """Java checks the target only: from inside a building a unit may
+        kick one standing on the street."""
+        from megamek_gym.sim import melee
+        b = _town_exits(bldg={(3, 3): (90, 2, 4, 0)})
+        g, me, you = _two(b, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
+        you.place(3, 3, 0)
+        me.place(3, 2, 0)
+        you.facing = _facing_towards(b, (3, 3), (3, 2))
+        assert in_building(you, b) and not in_building(me, b)
+        assert melee.can_kick(you, me, b)
+
+
+class TestPrincessPhysicalElevation:
+    """Princess's physical guess reads the units' own elevations
+    (FireControl.guessToHitModifierPhysical, FireControl.java:524-527:
+    ``getElevation()``), not where a move puts a unit in their hexes."""
+
+    def test_kick_guess_from_inside(self):
+        from megamek_gym.sim import princess_physical as pp
+        b = _town_exits(bldg={(3, 3): (90, 2, 4, 0)})
+        g, me, you = _two(b, (6, 6), (0, 0), me="Hunchback HBK-4G", you="Hunchback HBK-4G")
+        you.place(3, 3, 0)                    # Princess inside, ground floor
+        me.place(3, 2, 0)                     # the enemy on the street
+        f = _facing_towards(b, (3, 3), (3, 2))
+        you.facing = f
+        move = {"dest_x": 3, "dest_y": 3, "facing": f, "mp_used": 0, "hexes_moved": 0}
+        unit_obs = pp.obs_with_elevation(you, b)
+        assert unit_obs["elevation"] == 0
+        ctx = pp.physical_context(unit_obs, pp.obs_with_elevation(me, b), b, True)
+        assert ctx.my_elev == 0
+        assert pp.my_kick_tn(move, unit_obs, ctx, b) is not None
+        # control: without the unit's elevation the guess puts her on the
+        # roof (2), above the enemy's top (1): no kick
+        bare = you.to_obs_dict()
+        ctx0 = pp.physical_context(bare, me.to_obs_dict(), b, True)
+        assert ctx0.my_elev == 2 and pp.my_kick_tn(move, bare, ctx0, b) is None
+
+
+class TestStackingLevels:
+    """Java's level-aware stacking (Compute.stackingViolation, Compute.
+    isEnemyIn) against a unit inside a building, in the RL list and in
+    Princess's paths (``movement.stacking_ok``)."""
+
+    def _setup(self, height, cf=500, mover="Hunchback HBK-4G", mover_xy=(3, 2)):
+        b = _town_exits(bldg={(3, 3): (cf, height, 4, 0)})
+        g = Game(rl_unit_name="Hunchback HBK-4G", opponent_unit_names=mover, board=b,
+                 rl_start=(6, 6), opp_starts=(3, 1))
+        g.reset(seed=0)
+        me, you = g.rl_unit, g.opp_units[0]
+        me.place(3, 3, 0)
+        me.prone = False
+        you.place(*mover_xy, 0)
+        you.facing = _facing_towards(b, mover_xy, (3, 3)) if b.hex_distance(*mover_xy, 3, 3) == 1 else 3
+        return g, b, me, you
+
+    @staticmethod
+    def _ends(moves):
+        return {(m["dest_x"], m["dest_y"]) for m in moves}
+
+    def test_roof_above_an_enemy_inside(self):
+        """Height 2: a mek from the street climbs onto the roof, two levels
+        above the enemy on the ground floor (no overlap): the hex is in both
+        lists. Height 1: the roof step overlaps the enemy's levels
+        (isEnemyIn): refused."""
+        g, b, me, you = self._setup(2)
+        assert (3, 3) in self._ends(enumerate_moves(you, b, [me]))
+        assert (3, 3) in self._ends(candidate_paths(you, b, me))
+        g, b, me, you = self._setup(1)
+        assert (3, 3) not in self._ends(enumerate_moves(you, b, [me]))
+        assert (3, 3) not in self._ends(candidate_paths(you, b, me))
+
+    def test_control_enemy_on_the_roof(self):
+        """The roof rule (``_building_allows_stacking``): an enemy on the roof
+        of a height-2 building blocks it."""
+        g, b, me, you = self._setup(2)
+        me.place(3, 3, 2)
+        assert (3, 3) not in self._ends(enumerate_moves(you, b, [me]))
+        assert (3, 3) not in self._ends(candidate_paths(you, b, me))
+
+    def test_jump_onto_a_tall_building_with_an_enemy_inside(self):
+        """A jump onto a building of height 3 (entering at its ground floor,
+        calcElevation) with an enemy on that floor is a stacking violation;
+        the roof rule alone lets it land."""
+        from megamek_gym.sim import movement
+        g, b, me, you = self._setup(3, mover="Jenner JR7-D", mover_xy=(3, 0))
+        jumps = movement._enumerate_jump_moves(you, b, enemy_xy=(3, 3),
+                                               occupant=movement.stacking_occupant(me, b))
+        assert (3, 3) not in self._ends(jumps)
+        assert (3, 3) not in self._ends(enumerate_moves(you, b, [me]))
+        roof_rule = movement._enumerate_jump_moves(you, b, enemy_xy=(3, 3))
+        assert (3, 3) in self._ends(roof_rule)
+
+    def test_against_the_roof_rule_for_a_unit_on_the_roof(self, fixture):
+        """A unit on the roof: the level checks are the old roof rule
+        (``_building_allows_stacking``) on every building hex of City
+        (Downtown), every mover hex within 6 (a jump) or next to it with a
+        climb of at most 2 levels onto the roof (a step the sim's searches
+        take), standing / prone -- except one class, where the roof rule let
+        a mek walk onto the occupied roof: a step from a lower roof onto a
+        building whose top is above level 2. Java's ``stackingViolation``
+        reads the hex's level there (``calcElevation`` branch B from the start
+        hex: no overlap with the roof), but the step itself overlaps the unit
+        on the roof (``Compute.isEnemyIn`` at the roof) and is refused."""
+        from megamek_gym.sim import movement
+        from megamek_gym.sim.elevation import hex_elevation
+        b = _file_board(fixture[0])
+
+        class _M:
+            def __init__(self, x, y, prone):
+                self.x, self.y, self.prone = x, y, prone
+                self.elevation, self.elevation_at = hex_elevation(b, x, y), (x, y)
+        n = 0
+        differ = set()
+        for dx in range(b.width):
+            for dy in range(b.height):
+                h = b._bldg_elev[dx][dy]
+                if h <= 0:
+                    continue
+                for sx in range(b.width):
+                    for sy in range(b.height):
+                        d = b.hex_distance(sx, sy, dx, dy)
+                        if not 0 < d <= 6:
+                            continue
+                        climb = abs(b._elev[dx][dy] + h
+                                    - b._elev[sx][sy] - hex_elevation(b, sx, sy)) <= 2
+                        for jumping in ((False, True) if d == 1 and climb else (True,)):
+                            want = movement._building_allows_stacking(b, sx, sy, dx, dy,
+                                                                     jumping=jumping)
+                            entering = movement._calc_entering_building_elevation(
+                                b, sx, sy, dx, dy, h, jumping=jumping)
+                            for mp in (False, True):
+                                for op in (False, True):
+                                    got = movement.stacking_ok(
+                                        b, _M(sx, sy, mp), dx, dy,
+                                        (hex_elevation(b, dx, dy), op), jumping=jumping)
+                                    n += 1
+                                    if got != want:
+                                        assert (not jumping and want and not got
+                                                and entering != h
+                                                and b._elev[dx][dy] + h > 2
+                                                and hex_elevation(b, sx, sy) > 0), \
+                                            (sx, sy, dx, dy, mp, op, jumping)
+                                        differ.add((sx, sy, dx, dy))
+        assert n > 10000
+        assert differ          # the class exists on Downtown
+
+
+class TestExitFromABuilding:
+    """Princess's move from inside a building either stays in its hex or is
+    executed flagged ``unported`` (scope step B3: Java's exit rules --
+    passBuildingWall, the per-step collapse check -- are not ported)."""
+
+    @pytest.mark.parametrize("prone", [True, False])
+    @pytest.mark.parametrize("rl_xy", [(0, 0), (8, 14)])
+    def test_stays_or_flagged(self, prone, rl_xy):
+        b = _town(16, 17, bldg={(8, 8): (15, 2, 1)})
+        g = Game(rl_unit_name="Locust LCT-1V", opponent_unit_names="Locust LCT-1V", board=b,
+                 rl_start=rl_xy, opp_starts=(8, 3))
+        g.reset(seed=1)
+        you = g.opp_units[0]
+        you.place(8, 8, 0)
+        you.prone = prone
+        you.facing = 0
+        assert in_building(you, g.board)
+        g.board.begin_phase()
+        info, = g._move_all_opponents(rl_has_moved=True)
+        left = (you.x, you.y) != (8, 8)
+        assert left == bool(info.get("unported")), info
+        if left:
+            assert info["unported"] == "move out of a building (scope step B3)"
+        # the far start (0, 0): MoveToContact walks her out (Java does too,
+        # PathRanker.java:271-273); the near one keeps her inside
+        assert left == (rl_xy == (0, 0))
+
+    def test_outcome_parity_counts_it(self, monkeypatch):
+        """``outcome_parity``'s sim record counts a flagged move
+        (``exit_<side>_unported``; the gate's ``exits``,
+        tests/test_parity_gate.py)."""
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
+        import outcome_parity as op
+        real = game_movement.MovementPhaseMixin._execute_move
+
+        def flagged(self, unit, moves, action, enemy_xy=None):
+            info = real(self, unit, moves, action, enemy_xy)
+            if info is not None and unit is not self.rl_unit:
+                info["unported"] = "move out of a building (scope step B3)"
+            return info
+        monkeypatch.setattr(game_movement.MovementPhaseMixin, "_execute_move", flagged)
+        cell = dict(arm="princess", rl_unit="Locust LCT-1V", opp_unit="Locust LCT-1V",
+                    board=DOWNTOWN, rl_start=[8, 1], opp_start=[8, 16], max_rounds=3,
+                    epsilon=0.2, standoff=None, policy="engage")
+        rec = op.play_sim_game(cell, 0)
+        assert rec["rolls"].get("exit_opp_unported", 0) >= 1
+        assert "exit_rl_unported" not in rec["rolls"]
+
+
+class TestSkidDisplacementClimb:
+    """``processSkidDisplacement`` rechecks stacking after a displacement
+    with the skidder's climb mode (TWGameManager.java:4135; on), the first
+    check with climb mode off (:4108). 1 vs N only."""
+
+    def test_recheck_with_climb_mode(self):
+        b = _town(bldg={(3, 3): (500, 2, 4)})
+        g = Game(rl_unit_name="Locust LCT-1V",
+                 opponent_unit_names=["Locust LCT-1V", "Locust LCT-1V"], board=b,
+                 rl_start=(6, 6), opp_starts=[(0, 0), (0, 7)])
+        g.reset(seed=0)
+        skidder, a, roof = g.rl_unit, g.opp_units[0], g.opp_units[1]
+        g.board._bldg_basement[3][3] = BASEMENT_NONE
+        skidder.place(3, 3, 0)               # skidded in: ground floor
+        a.place(3, 3, 0)                     # in its way on the ground floor
+        roof.place(3, 3, 2)                  # on the roof
+        info = {}
+        g._skid_displacement(skidder, 0, info)
+        moved = {r["target"] for r in info.get("skid_displaced", [])}
+        # climb off: the skidder at 0 meets the unit on the ground floor;
+        # then climb on (calcElevation branch C: at the bottom of its hex in
+        # climb mode -> the roof, 2) meets the unit on the roof
+        assert moved == {a.entity_id, roof.entity_id}
+        assert (roof.x, roof.y) != (3, 3)
+
+    def test_control_climb_off_throughout(self, monkeypatch):
+        b = _town(bldg={(3, 3): (500, 2, 4)})
+        g = Game(rl_unit_name="Locust LCT-1V",
+                 opponent_unit_names=["Locust LCT-1V", "Locust LCT-1V"], board=b,
+                 rl_start=(6, 6), opp_starts=[(0, 0), (0, 7)])
+        g.reset(seed=0)
+        skidder, a, roof = g.rl_unit, g.opp_units[0], g.opp_units[1]
+        g.board._bldg_basement[3][3] = BASEMENT_NONE
+        skidder.place(3, 3, 0)
+        a.place(3, 3, 0)
+        roof.place(3, 3, 2)
+        real = type(g)._stacked_with
+        monkeypatch.setattr(type(g), "_stacked_with",
+                            lambda self, unit, climb=False: real(self, unit, False))
+        info = {}
+        g._skid_displacement(skidder, 0, info)
+        moved = {r["target"] for r in info.get("skid_displaced", [])}
+        assert moved == {a.entity_id}
+        assert (roof.x, roof.y) == (3, 3)

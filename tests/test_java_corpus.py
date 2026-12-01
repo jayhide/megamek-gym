@@ -110,7 +110,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # start hex drops the end state on one side and not the other, both ways).
     "M-deck": ("partly verified (mass ported; steps off the deck unverified; path identity known)", 91),
     # Left on a roof: the path a move carries, as on the deck
-    "M-roof": ("known (path identity under the ported collapse filter)", 153),
+    "M-roof": ("known (path identity under the ported collapse filter)", 55),    # 153 before the level-aware stacking check (B2 review L2: no step onto an occupied roof)
     # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
     # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
     "M-roof-jump": ("unverified", 84),
@@ -161,7 +161,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
     # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
     "M-prob": ("known (path identity, sim-status 'Skidding')", 2491),      # 2493 before the bridge rule
-    "M-path": ("known (path identity)", 10205),   # 10295 before the collapse filter's mass term
+    "M-path": ("known (path identity)", 10195),   # 10295 before the collapse filter's mass term; 10205 before the level-aware stacking check (B2 review L2)
     # --- fire -----------------------------------------------------------------
     # Hull breach, verified as the cause on the records that carry Java's breach state
     # (megamek rl-building-fields: docs/experiments/2026-11-29-bridge-fields-and-breach.md) and

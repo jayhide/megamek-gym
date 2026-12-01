@@ -51,12 +51,13 @@ from dataclasses import dataclass
 from megamek_gym.reward import hit_probability
 from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat,
                                     weapon_damage_at_range)
-from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.movement import enumerate_moves, stacking_occupant
 from megamek_gym.sim.princess import (
     _hex_direction, _order_keys, _sum_weapon_damage, select_move,
 )
 from megamek_gym.sim.princess_longrange import ranked_list
 from megamek_gym.sim.princess_paths import RoundPaths, max_weapon_range
+from megamek_gym.sim.princess_physical import obs_with_elevation
 
 REPLY_CHANNELS = 4  # dist / LOS / expected damage to RL / expected damage to enemy
 DAMAGE_SCALE = 20.0
@@ -179,12 +180,14 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     opp_obs = rl_obs = None
     max_range = 0
     if predict:
-        round_paths = RoundPaths(opp, board, (rl.x, rl.y))
+        # (the RL unit inside a building: the level-aware stacking check)
+        round_paths = RoundPaths(opp, board, (rl.x, rl.y),
+                                 stacking_occupant(rl, board) if board.has_any_building else None)
         opp_moves = round_paths.base
         if not opp_moves:
             predict = False
         else:
-            opp_obs = opp.to_obs_dict()
+            opp_obs = obs_with_elevation(opp, board)     # her own elevation (physical guess)
             rl_obs = rl.to_obs_dict()
             max_range = max_weapon_range(opp)
             damage_at_1 = _sum_weapon_damage(opp_obs, 1)

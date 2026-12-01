@@ -147,6 +147,14 @@ class TestGroupQuantities:
         assert abs(q["WIN"]["z"]) > pg.Z_FLAG and q["WIN"]["gap"] < pg.MIN_GAP
         assert not q["WIN"]["flagged"]
 
+    def test_moves_out_of_a_building_counted(self):
+        """``exits``: the moves executed without Java's exit rules (the sim
+        record's ``exit_<side>_unported`` rolls), apart from the skids."""
+        rec = op.play_sim_game(_cell(max_rounds=2), 0)
+        a = dict(rec, rolls={**rec["rolls"], "exit_opp_unported": 2, "skid_rl_unported": 1})
+        st = pg.cell_stats([a, rec], False)
+        assert st["exits"] == 2 and st["skid_stops"] == 1 + 2 * rec["rolls"].get("skid_rl_unported", 0)
+
     def test_cap_is_the_round_cap_share(self):
         q = pg.group_quantities([(_stats(0, 0, 100, cap=80), _stats(0, 0, 100, cap=20))])
         assert q["CAP"]["gap"] == pytest.approx(60.0) and q["CAP"]["flagged"]

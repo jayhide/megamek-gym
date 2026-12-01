@@ -23,8 +23,9 @@ from megamek_gym.sim.board import (
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
-    water_psr_modifier, terrain_psr_modifier,
+    stacking_occupant, water_psr_modifier, terrain_psr_modifier,
 )
+from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.princess import (
     TieBreak, _order_keys, _sum_weapon_damage, rank_moves, select_move,
 )
@@ -87,6 +88,14 @@ def _stand_movement_type(unit: Unit, mp_spent: int,
     if run_mp == 1:
         return "run"
     return "walk" if mp_spent <= walk_mp else "run"
+
+
+def _leaves_hex(move: dict, x: int, y: int) -> bool:
+    """Does *move* enter a hex other than (x, y) (its end hex or a hex of its
+    path)?"""
+    if (move["dest_x"], move["dest_y"]) != (x, y):
+        return True
+    return any(tuple(h[:2]) != (x, y) for h in move.get("path") or ())
 
 
 class MovementPhaseMixin:
@@ -633,15 +642,16 @@ class MovementPhaseMixin:
         enc["stops_skid"] = hit and not other.destroyed
         return enc
 
-    def _stacked_with(self, unit: Unit) -> Unit | None:
+    def _stacked_with(self, unit: Unit, climb: bool = False) -> Unit | None:
         """Java ``Compute.stackingViolation(game, entity, its hex, null,
-        false, false)`` for a mek of the sim: another unit in its hex at a
+        climb, false)`` for a mek of the sim: another unit in its hex at a
         level it occupies (``_stacking_violation``)."""
-        return self._stacking_violation(unit, (unit.x, unit.y))
+        return self._stacking_violation(unit, (unit.x, unit.y), climb)
 
-    def _stacking_violation(self, unit: Unit, dest: tuple[int, int]) -> Unit | None:
+    def _stacking_violation(self, unit: Unit, dest: tuple[int, int],
+                            climb: bool = False) -> Unit | None:
         """Java ``Compute.stackingViolation`` (Compute.java:552-680) with
-        climb mode off, for a mek entering *dest* from its hex at its
+        climb mode *climb* (off unless asked), for a mek entering *dest* from its hex at its
         elevation: the first other mek in *dest* whose levels overlap the
         ones it would occupy (``calcElevation`` of the step; a mek inside a
         building occupies one level, else its height too). Off building hexes
@@ -657,7 +667,7 @@ class MovementPhaseMixin:
         if board._bldg_cf[dest[0]][dest[1]] <= 0 and board._bldg_cf[src[0]][src[1]] <= 0:
             return others[0]
         e = unit_elevation(unit, board)
-        low = calc_elevation(board, src, dest, e, False, e)
+        low = calc_elevation(board, src, dest, e, climb, e)
         high = low + (0 if in_building_at(board, e, *dest) else (0 if unit.prone else 1))
         for o in others:
             o_low = unit_elevation(o, board)
@@ -1143,10 +1153,12 @@ class MovementPhaseMixin:
         while another unit shares the skidder's hex, displace it to
         ``getValidDisplacement`` (its hex, the skid's direction) with no
         piloting roll; with nowhere to go Java logs an error and leaves both
-        units in the hex (:4116-4124)."""
+        units in the hex (:4116-4124). The first check runs with climb mode
+        off (:4108), each check after a displacement with the skidder's climb
+        mode (:4135, ``climbMode()``: on, the sim's only mode)."""
         here = (unit.x, unit.y)
-        for _ in range(len(self.opp_units) + 1):
-            other = self._stacked_with(unit)
+        for i in range(len(self.opp_units) + 1):
+            other = self._stacked_with(unit, climb=i > 0)
             if other is None:
                 return
             dest = self._get_valid_displacement(other, here, direction)
@@ -1342,8 +1354,22 @@ class MovementPhaseMixin:
         processed move: a mek that ends in water, or that a skid carried into
         it, is checked there for a breach of each location without armor;
         megamek_gym.sim.breach). A unit pushed off the board is gone
-        (``processSkid`` returns true, :2589-2593)."""
+        (``processSkid`` returns true, :2589-2593).
+
+        A move that leaves a building from inside it (scope step B3, not
+        ported) is executed as an ordinary move and flagged in its record
+        (``unported``): Java's exit rules -- ``passBuildingWall`` and the
+        building's CF loss, the collapse check of every step, the fall's
+        ``lastElevation`` inside -- are not applied. The RL list offers no
+        such move (``movement.inside_moves``); Princess's long-range list can
+        (PathRanker.java:271-273: when none of her paths is valid it is ranked
+        as it is)."""
+        exits = (moves and 0 <= action < len(moves) and self.board.has_any_building
+                 and in_building(unit, self.board)
+                 and _leaves_hex(moves[action], unit.x, unit.y))
         info = self._execute_move_steps(unit, moves, action, enemy_xy)
+        if exits and info is not None:
+            info["unported"] = "move out of a building (scope step B3)"
         unit.moved_this_phase = True
         if unit.deployed and not unit.pushed_off_board:
             set_locations_exposure(unit, self._fall_water_depth(unit.x, unit.y))
@@ -1701,14 +1727,20 @@ class MovementPhaseMixin:
             return validate_paths(cands, opp, self.board, None,
                                   others=self._masses_but(opp)) or cands
         rl_xy = (rl.x, rl.y)
-        paths = RoundPaths(opp, self.board, was if was is not None else rl_xy)
-        cands = paths.after_enemy_move(rl_xy)
+        # the RL unit inside a building: the level-aware stacking check
+        # (movement.stacking_occupant / stacking_ok) on its hex. When it has
+        # moved, the paths found around the hex it left saw it where that hex
+        # puts a unit (a unit inside never leaves its hex in B2).
+        occ = stacking_occupant(rl, self.board) if self.board.has_any_building else None
+        base_xy = was if was is not None else rl_xy
+        paths = RoundPaths(opp, self.board, base_xy, occ if base_xy == rl_xy else None)
+        cands = paths.after_enemy_move(rl_xy, occ)
         for i, m in enumerate(cands):
             m["index"] = i
         # PathRanker.rankPaths: her valid unit paths, or her long-range list
         # (princess_longrange.ranked_list)
         ctx = self._princess_context(opp, rl_has_moved)
-        opp_obs, rl_obs = opp.to_obs_dict(), rl.to_obs_dict()
+        opp_obs, rl_obs = obs_with_elevation(opp, self.board), obs_with_elevation(rl, self.board)
         damage_at_1 = _sum_weapon_damage(opp_obs, 1)
         crippled = rl.is_crippled()
 
@@ -1819,7 +1851,8 @@ class MovementPhaseMixin:
         k = getattr(self, "opponent_move_top_k", 0)
         if k <= 0:
             moves = _without_hexes(self._opponent_legal_moves(opp, rl_has_moved), blocked)
-        ranked = rank_moves(moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
+        ranked = rank_moves(moves, obs_with_elevation(opp, self.board),
+                            obs_with_elevation(self.rl_unit, self.board),
                             self.board, self.board_hexes, self.los_table,
                             **self._princess_context(opp, rl_has_moved))
         pool = ranked[:k] if k > 0 else ranked
@@ -1844,7 +1877,8 @@ class MovementPhaseMixin:
             return select_move(moves, opp_obs, rl_obs, self.board, self.board_hexes,
                                self.los_table, **ctx, keys=choice.keys)
         return select_move(
-            moves, opp.to_obs_dict(), self.rl_unit.to_obs_dict(),
+            moves, obs_with_elevation(opp, self.board),
+            obs_with_elevation(self.rl_unit, self.board),
             self.board, self.board_hexes, self.los_table,
             **self._princess_context(opp, rl_has_moved),
         )

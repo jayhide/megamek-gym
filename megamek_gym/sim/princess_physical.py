@@ -26,7 +26,11 @@ between the units' current hexes (``LosEffects.calculateLOS(game, shooter,
 target)``: light + heavy + ultra woods hexes, each 1, on top of the target hex's
 woods level), the moving unit's current elevation above its hex (added to the
 level of the path's end hex) and, for the enemy's kick, her current height
-(prone now: 0).
+(prone now: 0). The elevations are the units' own (``Entity.getElevation()``,
+FireControl.java:524-527): an observation dict's ``elevation`` (Java's
+observation carries it; the sim's callers add it, ``obs_with_elevation``),
+else the elevation a move puts a unit at in its hex. The woods count still
+reads the hex's (line of sight to a unit inside a building: scope step B4).
 """
 
 from __future__ import annotations
@@ -55,6 +59,23 @@ _JAVA_MOVE_TYPES = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run",
 # Unit state read off an observation dict (the sim's ``Unit.to_obs_dict`` or
 # a Java observation, which carry the same fields)
 # ---------------------------------------------------------------------------
+
+def obs_with_elevation(unit, board: Board) -> dict:
+    """``unit.to_obs_dict()`` with the unit's own elevation above its hex
+    (``elevation.unit_elevation``; Java's observation field ``elevation``),
+    which the physical guess reads."""
+    from megamek_gym.sim.elevation import unit_elevation
+    obs = unit.to_obs_dict()
+    obs["elevation"] = unit_elevation(unit, board)
+    return obs
+
+
+def _own_elevation(obs: dict, board: Board) -> int:
+    """The unit's ``Entity.getElevation()``: the observation's ``elevation``,
+    else where a move puts a unit in its hex."""
+    e = obs.get("elevation")
+    return _mek_elevation(board, obs["x"], obs["y"]) if e is None else e
+
 
 def _loc_bad(obs: dict, name: str) -> bool:
     """Java ``isLocationBad`` of a leg: the sim's flag, else no internal
@@ -271,7 +292,7 @@ def physical_context(unit_obs: dict, enemy_obs: dict, board: Board, enemy_has_mo
         my_fixed += _woods_mod(board, ex, ey, los_woods_count(board, ux, uy, u_prone,
                                                               ex, ey, e_prone))
         my_fixed += unit_obs.get("piloting", 5) - 2 + _right_leg_mod(unit_obs)
-    tgt_elev = board.elevation(ex, ey) + _mek_elevation(board, ex, ey)
+    tgt_elev = board.elevation(ex, ey) + _own_elevation(enemy_obs, board)
 
     # the enemy's kick: guessToHitModifierPhysical(enemy, EntityState(enemy), me, path)
     their_fixed: int | None = None
@@ -286,7 +307,7 @@ def physical_context(unit_obs: dict, enemy_obs: dict, board: Board, enemy_has_mo
     return PhysicalContext(
         moved=enemy_has_moved, ex=ex, ey=ey, walk_mp=unit_obs.get("mp_walk", 0),
         my_dmg=int(math.floor(_weight(unit_obs) / 5.0)), my_fixed=my_fixed,
-        my_elev=_mek_elevation(board, ux, uy), tgt_elev=tgt_elev,
+        my_elev=_own_elevation(unit_obs, board), tgt_elev=tgt_elev,
         tgt_top=tgt_elev + (0 if e_prone else 1),
         their_dmg=int(math.floor(_weight(enemy_obs) / 5.0)), their_fixed=their_fixed,
         their_facing=enemy_obs.get("secondary_facing", enemy_obs.get("facing", 0)),
