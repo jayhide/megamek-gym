@@ -292,6 +292,107 @@ def _attacker_movement_mod(attacker: Unit) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Accidental charge of a skid (TWGameManager.processSkid)
+# ---------------------------------------------------------------------------
+
+def skid_charge_to_hit(attacker: Unit, target: Unit, board: Board,
+                       src: tuple[int, int], att_elevation: int,
+                       tgt_elevation: int | None = None,
+                       ) -> tuple[int | None, str, str]:
+    """To-hit of a skid's accidental charge: Java ``ChargeAttackAction.toHit
+    (game, true)`` (ChargeAttackAction.java:87-395) for a mek skidding from
+    hex *src* at elevation *att_elevation* (above *src*'s surface) into
+    *target*'s hex (*tgt_elevation*: the target's elevation above its hex,
+    default ``los._mek_elevation``). Returns (target number, None when impossible; hit table;
+    side table of the target).
+
+    - Impossible (:229-232) when the attacker's base is above the target's top
+      or its top below the target's base, both read against the target hex's
+      level (:151-167: the attacker's elevation + the *target* hex's level,
+      off a bridge deck the deck's height taken off; a prone mek's height 0).
+      The other checks of the action do not reach the sim's units: no friendly
+      fire test for a skid (:132), adjacent by construction, a mek target
+      (:212 is skipped for a skid), no unit inside a building (:253-260).
+    - Base piloting skill, "Charge" +0 (:277-280); attacker movement from
+      ``entity.moved`` (:283), which is still MOVE_NONE during the skid: the
+      move's type is set after ``processSkid`` returns (MovePathHandler.java:
+      2588-2607; reset each round, Entity.java:7193-7194), so +0; target
+      movement (``Compute.getTargetMovementModifier``: hexes moved, +1 jumped,
+      +2 skidded); target terrain (woods; no building modifier: no unit
+      inside); attacker spotting +1; piloting differential; target prone -2;
+      water partial cover +1; target immobile -4 (:286-339); "unintentional
+      charge" +3 (:342-344). Pilot abilities (:346) and evasion are not in the
+      harness.
+    - Side table ``te.sideTable(src)`` (:354). Hit table (:358-365): the punch
+      table against a mek in depth-1 water partial cover, the kick table when
+      the attacker is lower than the target (a prone mek's height 0 against a
+      standing one), else the full-body table.
+    """
+    sx, sy = src
+    tx, ty = target.x, target.y
+    t_level = board.elevation(tx, ty)
+    if board.on_bridge_deck(sx, sy) and att_elevation >= board.bridge_elev(sx, sy):
+        a_base = att_elevation + t_level - board.bridge_elev(sx, sy)
+    else:
+        a_base = att_elevation + t_level
+    t_elev = _mek_elevation(board, tx, ty) if tgt_elevation is None else tgt_elevation
+    if board.on_bridge_deck(tx, ty) and t_elev >= board.bridge_elev(tx, ty):
+        t_base = t_elev + t_level - board.bridge_elev(tx, ty)
+    else:
+        t_base = t_elev + t_level
+    side = determine_hit_side(_At(sx, sy), target, board)
+    partial = (not target.prone and t_elev == -1 and board.water_depth(tx, ty) == 1)
+    if partial:
+        table = "punch"
+    elif _unit_height(attacker) < _unit_height(target):
+        table = "kick"
+    else:
+        table = "normal"
+    if a_base > t_base + _unit_height(target) or a_base + _unit_height(attacker) < t_base:
+        # an impossible roll is Java's default ToHitData: full-body table, front
+        return None, "normal", "front"
+    tn = attacker.template.piloting
+    # the physical modifiers PhysicalAttackAction shares, without the
+    # attacker's movement (MOVE_NONE here, above)
+    tn += _common_modifiers(attacker, target, board) - _attacker_movement_mod(attacker)
+    tn += attacker.template.piloting - target.template.piloting
+    tn += 3                                   # "unintentional charge"
+    return tn, table, side
+
+
+class _At:
+    """A hex as the attacker's position for ``determine_hit_side``."""
+    __slots__ = ("x", "y")
+
+    def __init__(self, x: int, y: int) -> None:
+        self.x, self.y = x, y
+
+
+def charge_damage(attacker: Unit, target: Unit, hexes_moved: int) -> tuple[int, int]:
+    """(damage to the target, damage to the attacker) of a charge that hits,
+    without TacOps charge damage: ``ChargeAttackAction.getDamageFor`` =
+    ceil(attacker tons / 10 x (hexes moved - 1)), 0 hexes counting as 1, and
+    ``getDamageTakenBy`` = ceil(target tons / 10); both halved when the
+    attacker's center torso is WET (ChargeAttackAction.java:507-557). For a
+    skid, hexes moved = ``delta_distance``, the hexes moved before the failed
+    step (MovePathHandler.java:2577-2579)."""
+    from megamek_gym.sim.breach import WET
+    wet = 0.5 if attacker.loc_status[Location.CT] == WET else 1
+    hexes_moved = hexes_moved or 1
+    to_target = math.ceil((attacker.template.tonnage / 10.0) * (hexes_moved - 1) * wet)
+    to_attacker = math.ceil((target.template.tonnage / 10.0) * wet)
+    return int(to_target), int(to_attacker)
+
+
+def roll_charge_location(table: str, side: str, rng: random.Random) -> tuple[Location, bool]:
+    """A charge cluster's hit location on *table* ("normal": 2d6 with its
+    through-armor critical on a 2; "kick" / "punch": 1d6, none)."""
+    if table == "normal":
+        return roll_hit_location(side, rng)
+    return roll_melee_hit_location(table, side, rng), False
+
+
+# ---------------------------------------------------------------------------
 # Damage
 # ---------------------------------------------------------------------------
 

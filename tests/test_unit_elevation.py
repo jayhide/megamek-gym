@@ -414,6 +414,8 @@ UNSEATED_OK = {
     ("movement.py", "reachable_closure"): "a throwaway probe built from the template, read "
                                           "only by enumerate_moves; unit_elevation reads its "
                                           "hex while it is stale, the value a seat would give",
+    ("melee.py", "__init__"): "melee._At, a bare hex standing in as the attacker's position "
+                              "for determine_hit_side (skid into a unit); not a unit",
 }
 
 

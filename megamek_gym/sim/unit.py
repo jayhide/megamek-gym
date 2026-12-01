@@ -649,6 +649,10 @@ class Unit:
     # Java IEntityRemovalConditions.REMOVE_PUSHED: skidded off the board
     # (game_movement._skid); destroyed is set with it.
     pushed_off_board: bool = False
+    # Had its movement turn this phase (Java ``Entity.isDone``): a unit that
+    # has not rolls to avoid a skid into it and resolves the charge's piloting
+    # rolls at once (TWGameManager.processSkid :4475, :4589).
+    moved_this_phase: bool = False
     mp_used: int = 0
     # Stand-up attempts this turn: 1 heat each (Java MovePathHandler:
     # heatBuildup += 1 whenever a get-up roll is required, pass or fail).
@@ -810,6 +814,7 @@ class Unit:
         self.moved_hexes = 0
         self.movement_type = "none"
         self.pushed_off_board = False
+        self.moved_this_phase = False
         self.mp_used = 0
         self.standup_attempts = 0
         self.fell = False
@@ -1151,6 +1156,7 @@ class Unit:
         """Reset per-turn tracking."""
         self.moved_hexes = 0
         self.movement_type = "none"
+        self.moved_this_phase = False
         self.mp_used = 0
         self.standup_attempts = 0
         self.fell = False

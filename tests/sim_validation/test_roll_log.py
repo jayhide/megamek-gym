@@ -37,7 +37,7 @@ from megamek_gym.sim.unit import (
     LOC_NAMES,
     UNIT_TEMPLATES,
 )
-from tests.sim_validation.reconstruct import extract_roll_log
+from tests.sim_validation.reconstruct import extract_roll_log, physical_phase_attacks
 
 # Sim hit tables keyed by (java_table, java_side) — exact lookup targets
 NORMAL_TABLES = {
@@ -597,7 +597,9 @@ def validate_physical_attacks_trace(steps) -> Phase2ValidationResult:
             p["entity_id"] for p in roll_log.get("psrs", [])
             if "kick" in p["trigger"].lower()
         }
-        for i, pa in enumerate(roll_log.get("physical_attacks", [])):
+        # a skid's avoid / charge records (SKID_KINDS) are not physical-phase
+        # attacks: tests/test_skid_unit.py replays them
+        for i, pa in enumerate(physical_phase_attacks(roll_log)):
             result.total += 1
             where = f"Step {step_idx} physical {i}"
             attack_type = pa["attack_type"]
@@ -706,7 +708,9 @@ def validate_aim_decisions(steps, board) -> AimDecisionResult:
             if hl["table"] not in ("normal", "partial_cover"):
                 continue
             # the event this location belongs to: the latest weapon attack at
-            # the target, physical attack at it, or fall of it before the record
+            # the target, physical attack at it (a skid's charge included: its
+            # clusters' location rolls are its own), or fall of it before the
+            # record
             events = ([(a["seq"], "weapon", a) for a in attacks if a["target_id"] == hl["entity_id"]]
                       + [(p["seq"], "physical", p) for p in log.get("physical_attacks", [])
                          if p["target_id"] == hl["entity_id"]]

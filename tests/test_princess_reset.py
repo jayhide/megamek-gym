@@ -32,6 +32,8 @@ import time
 
 import pytest
 
+from tests.sim_validation.reconstruct import physical_phase_attacks
+
 WOODLAND = "Map Set 6/16x17 Woodland"
 TBT = "Trebuchet TBT-5S"
 ROUNDS = 4
@@ -58,7 +60,7 @@ def _play(sock, reader, cripple_rl: bool, rounds: int) -> dict:
         send({"type": "action", "move_index": 0})
         obs = json.loads(reader.readline())
         log = obs.get("roll_log") or {}
-        physical += [p for p in log.get("physical_attacks", []) if p.get("attacker_id") == ids[1]]
+        physical += [p for p in physical_phase_attacks(log) if p.get("attacker_id") == ids[1]]
         weapon_hits += len(log.get("weapon_attacks", []))
         if obs.get("terminated") or obs.get("truncated"):
             break               # she destroyed the unit: a natural VICTORY, same reset path

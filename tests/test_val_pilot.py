@@ -34,6 +34,7 @@ from megamek_gym.sim.game_psr import AUTOMATIC_PILOT_VALUE, assemble_pending_psr
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
 from tests.sim_validation.crew_rolls import crew_rolls_of
 from tests.sim_validation.fire_plan import unit_name
+from tests.sim_validation.reconstruct import physical_phase_attacks
 from tests.sim_validation.reconstruct import reconstruct_unit, set_firing_state
 
 _KICK_LEG = {"kick_right": 0, "kick_left": 1}
@@ -291,7 +292,7 @@ class TestUnconsciousRlUnit:
             for x in log.get("hit_locations", []):
                 if x["entity_id"] == rl_id and x["roll"] == -1:
                     aimed.append((o.get("round"), x, _aimed_shot_errors(o, x)))
-            for a in log.get("physical_attacks", []):
+            for a in physical_phase_attacks(log):
                 if a["attacker_id"] == en_id and a["attack_type"] in _KICK_LEG:
                     # a fall earlier in the round (weapon damage) leaves it prone
                     # by the physical phase: the roll log's order (seq) says so
@@ -335,7 +336,7 @@ class TestUnconsciousPrincess:
             assert st["moved"] == "MOVE_NONE"
             log = o.get("roll_log") or {}
             assert not [a for a in log.get("weapon_attacks", []) if a["attacker_id"] == opp_id]
-            assert not [a for a in log.get("physical_attacks", []) if a["attacker_id"] == opp_id]
+            assert not [a for a in physical_phase_attacks(log) if a["attacker_id"] == opp_id]
             units = _units_by_id(o)
             me = reconstruct_unit(units[rl_id], unit_name(units[rl_id]))
             set_firing_state(me, fr["rl_entity"])

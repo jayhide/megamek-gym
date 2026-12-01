@@ -78,6 +78,7 @@ if str(REPO) not in sys.path:
 
 from megamek_gym.reward import hex_distance  # noqa: E402
 from megamek_gym.sim.princess import _hex_direction  # noqa: E402
+from tests.sim_validation.reconstruct import physical_phase_attacks  # noqa: E402
 
 MIRROR_UNITS = [
     "Trebuchet TBT-5S",
@@ -498,18 +499,36 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                     log.stale_obs[1] += 1
                     log.stale_obs[0] += int((snap[1]["x"], snap[1]["y"]) != seen)
     # failed skid checks by side and by how the skid ended (game_movement._skid
-    # ``skid_stop``; "unit" and "building" are where the port stops), over the
-    # whole round log (an opponent's opening move that ends the game included)
+    # ``skid_stop``; "building" is where the port stops), the skids that met a
+    # unit, and those with a part of a skid into a unit that is not ported
+    # (``skid_unported``: a displacement fall, into a building, a domino), over
+    # the whole round log (an opponent's opening move that ends the game
+    # included)
     for entry in game.round_log:
         for side, mv in (("rl", entry.get("rl_movement")),
                          *(("opp", m) for m in entry.get("opp_movements") or [])):
             if mv and mv.get("skid"):
                 rolls[f"skid_{side}_{mv.get('skid_stop')}"] += 1
+                if mv.get("skid_units"):
+                    rolls[f"skid_{side}_unit_met"] += 1
+                if skid_unported(mv):
+                    rolls[f"skid_{side}_unported"] += 1
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,
                reported_outcome=game.game_outcome, rolls=dict(rolls))
     return rec
+
+
+def skid_unported(mv: dict) -> bool:
+    """Does a move record hold a part of a skid into a unit the sim does not
+    port (``game_movement._displace``: a displacement fall, a displacement
+    into a building, a domino; the turn order of an RL unit that stepped
+    aside with opponents still to move)?"""
+    recs = list(mv.get("skid_displaced") or [])
+    for enc in mv.get("skid_units") or []:
+        recs += [enc[k] for k in ("target_displaced", "attacker_displaced") if k in enc]
+    return bool(mv.get("skid_unported")) or any(r.get("unported") for r in recs)
 
 
 def _sim_worker(args):
@@ -685,7 +704,9 @@ class JavaLane:
         for h in rl.get("heat_checks", []):
             rolls["shutdown"] += int(bool(h.get("shutdown")))
             rolls["ammo_cookoff"] += int(bool(h.get("ammo_exploded")))
-        for a in rl.get("physical_attacks", []):
+        # physical-phase attacks only, as the sim's count (``physical_results``):
+        # a skid's avoid / charge records (megamek rl-skid-charge-log) left out
+        for a in physical_phase_attacks(rl):
             rolls["physical"] += 1
             rolls["physical_hit"] += int(bool(a.get("hit")))
         rolls["weapon_hits"] += len(rl.get("weapon_attacks", []))
