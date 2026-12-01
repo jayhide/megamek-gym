@@ -17,6 +17,7 @@ from megamek_gym.sim.princess_heatmap import FriendlyHeatMap
 from megamek_gym.sim.princess_morale import check_morale
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+from megamek_gym.sim.elevation import place as place_unit
 
 # Pristine LOS tables keyed by id(pristine Board).  A LosTable is a pure
 # function of terrain, built on the pristine board itself (which no Game
@@ -229,6 +230,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         first_opp_pos = opp_positions[0] if opp_positions else rl_pos
         rl_facing = round(self.board.hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
+        place_unit(self.rl_unit, self.board, rl_pos[0], rl_pos[1])
         self.deploy_hexes = [(rl_pos[0], rl_pos[1])]
         self.deploy_facings = [rl_facing]
 
@@ -237,6 +239,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             opp_pos = opp_positions[i] if i < len(opp_positions) else opp_positions[-1]
             opp_facing = round(self.board.hex_bearing(*opp_pos, *rl_pos) / 60) % 6
             opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
+            place_unit(opp, self.board, opp_pos[0], opp_pos[1])
             self.deploy_hexes.append((opp_pos[0], opp_pos[1]))
             self.deploy_facings.append(opp_facing)
 

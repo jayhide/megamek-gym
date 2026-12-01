@@ -14,6 +14,7 @@ import random
 from megamek_gym.reward import in_firing_arc
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.los import _degree, _mek_elevation
+from megamek_gym.sim.elevation import base_level as _base_level, unit_elevation
 from megamek_gym.sim.firing import (
     apply_damage, d6, determine_hit_side, roll_hit_location,
     target_movement_modifier, to_hit_probability,
@@ -41,12 +42,6 @@ RIGHT = 1
 # ---------------------------------------------------------------------------
 # Eligibility
 # ---------------------------------------------------------------------------
-
-def _base_level(unit: Unit, board: Board) -> int:
-    """Absolute level of the unit's base: Java ``hex.getLevel() +
-    entity.getElevation()`` (the roof or the bridge deck, the bottom in water)."""
-    return board.elevation(unit.x, unit.y) + _mek_elevation(board, unit.x, unit.y)
-
 
 def _unit_height(unit: Unit) -> int:
     """Java ``Mek.height()``: 0 for a prone mek, 1 standing."""
@@ -209,7 +204,7 @@ def _common_modifiers(attacker: Unit, target: Unit, board: Board | None) -> int:
     # "target has partial cover": a standing mek at elevation -1 in water
     # whose depth equals its height (depth 1)
     if (board is not None and not target.prone
-            and _mek_elevation(board, target.x, target.y) == -1
+            and unit_elevation(target, board) == -1
             and board.water_depth(target.x, target.y) == 1):
         tn += 1
     return tn
@@ -223,7 +218,7 @@ def _target_woods_modifier(target: Unit, board: Board) -> int:
     terrain = board.terrain(target.x, target.y)
     if terrain not in (Terrain.LIGHT_WOODS, Terrain.HEAVY_WOODS):
         return 0
-    rel_height = _mek_elevation(board, target.x, target.y) + _unit_height(target)
+    rel_height = unit_elevation(target, board) + _unit_height(target)
     if rel_height + 1 > 2:
         return 0
     return 1 if terrain == Terrain.LIGHT_WOODS else 2
@@ -308,6 +303,8 @@ def _location_wet(unit: Unit, loc: Location, board: Board | None) -> bool:
     head too). Not on a bridge deck (above the water)."""
     if board is None:
         return False
+    # the hex's reading, not the unit's elevation: a depth, and a test patches
+    # this name (B-step worklist: a unit in a basement is below 0 and dry)
     depth = -_mek_elevation(board, unit.x, unit.y)
     if depth <= 0:
         return False
@@ -536,8 +533,8 @@ def physical_options(
     fall terms -- what the expected-damage reward reads."""
     out = []
     arc = threat_hit_arc(target, attacker)
-    a_elev = _mek_elevation(board, attacker.x, attacker.y)
-    t_elev = _mek_elevation(board, target.x, target.y)
+    a_elev = unit_elevation(attacker, board)
+    t_elev = unit_elevation(target, board)
     # The location table Princess scores on: from the units' elevations above
     # their hex surfaces (Entity.getElevation), not their absolute levels.
     if target.prone:

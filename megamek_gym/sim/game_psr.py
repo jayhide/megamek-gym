@@ -10,6 +10,7 @@ from megamek_gym.sim.crew import (
 )
 from megamek_gym.sim.firing import apply_damage, d6, roll_hit_location
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
+from megamek_gym.sim.elevation import place as place_unit
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Location, Unit
@@ -299,8 +300,7 @@ class PsrMixin:
         """
         avoid = (avoid_target if avoid_target is not None
                  else fall_avoid_target(unit, psr_target))
-        unit.x = fall_x
-        unit.y = fall_y
+        place_unit(unit, self.board, fall_x, fall_y)
         unit.prone = True
         water_depth = self._fall_water_depth(fall_x, fall_y)
         damage, water_damage, side = self._fall_facing_and_damage(

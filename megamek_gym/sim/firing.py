@@ -11,7 +11,8 @@ from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.breach import breach_check, on_breached_slot_hit, on_location_destroyed
 from megamek_gym.sim.crew import auto_eject, damage_crew
-from megamek_gym.sim.los import LosTable, _degree, divided_left_better, los_height
+from megamek_gym.sim.los import LosTable, _degree, divided_left_better
+from megamek_gym.sim.elevation import legacy_los_height, settle, unit_elevation
 from megamek_gym.sim.unit import (
     TRANSFER_TABLE,
     Location,
@@ -224,7 +225,8 @@ def determine_hit_side(attacker: Unit, target: Unit, board: Board) -> str:
     left_better = 2
     if fa % 30 == 0:
         left_better = divided_left_better(board, attacker.x, attacker.y,
-                                          target.x, target.y)
+                                          target.x, target.y,
+                                          unit_elevation(target, board))
     if fa == 90 and left_better == 1:
         return "right"
     if (fa == 150 and left_better == 1) or (fa == 210 and left_better == 0):
@@ -864,11 +866,12 @@ class Volley:
 def unit_los(attacker: Unit, target: Unit, board: Board,
              los_table: LosTable) -> tuple[bool, int, bool]:
     """(line of sight, intervening-terrain modifier, line partial cover) from
-    ``attacker`` to ``target`` at their own heights (``los.los_height``:
-    prone one level lower, in water at the bottom, on a bridge deck)."""
+    ``attacker`` to ``target`` at their own heights
+    (``elevation.legacy_los_height``: prone one level lower, in water at the
+    bottom, on a bridge deck; on a building hex the surface + 1)."""
     return los_table.effects(
-        attacker.x, attacker.y, los_height(board, attacker.x, attacker.y, attacker.prone),
-        target.x, target.y, los_height(board, target.x, target.y, target.prone),
+        attacker.x, attacker.y, legacy_los_height(attacker, board),
+        target.x, target.y, legacy_los_height(target, board),
         not target.prone)
 
 
@@ -879,7 +882,7 @@ def water_partial_cover(target: Unit, board: Board) -> bool:
     deck above it) and standing (``height() > 0``)."""
     x, y = target.x, target.y
     return (not target.prone and board.water_depth(x, y) == 1
-            and los_height(board, x, y, False) == board.elevation(x, y))
+            and legacy_los_height(target, board) == board.elevation(x, y))
 
 
 def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
@@ -1253,7 +1256,8 @@ def apply_damage(target: Unit, loc: Location, damage: int,
         absorption = math.ceil(bldg_cf / 10.0)
         absorbed = min(absorption, damage)
         if absorbed > 0:
-            board.damage_building(target.x, target.y, absorbed)
+            if board.damage_building(target.x, target.y, absorbed):
+                settle(target, board)   # collapsed: left standing on the rubble
             damage -= absorbed
         if damage <= 0:
             return 0

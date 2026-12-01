@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 
 from megamek_gym.sim.board import Board, Terrain, _EVEN_COL_DIRS, _ODD_COL_DIRS
+from megamek_gym.sim.elevation import hex_elevation
 
 
 # -- Geometric hex primitives (ported from IdealHex.java / Coords.java) ------
@@ -688,18 +689,13 @@ def compute_terrain_modifier(board: Board, x1: int, y1: int,
 _IMPOSSIBLE = 1 << 30
 
 
-def _mek_elevation(board: Board, x: int, y: int) -> int:
-    """Elevation of a mek standing in hex (x, y) relative to the hex surface
-    (Java ``Entity.getElevation``): the bridge deck or the roof (climb mode is
-    always on), the bottom in water, 0 on open ground."""
-    if board.has_bridge(x, y):
-        return board.bridge_elev(x, y)
-    if board.has_building(x, y):
-        return board.building_elev(x, y)
-    return -board.water_depth(x, y)
+# Elevation of a mek a move puts in hex (x, y), relative to the hex surface:
+# ``elevation.hex_elevation`` (for a unit: ``elevation.unit_elevation``).
+_mek_elevation = hex_elevation
 
 
-def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int) -> int:
+def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int,
+                        tgt_elev: int | None = None) -> int:
     """Which side of a divided line is worse for the attacker at (ax, ay)
     shooting at (tx, ty): 1 left, 0 right, 2 neither.
 
@@ -714,11 +710,13 @@ def divided_left_better(board: Board, ax: int, ay: int, tx: int, ty: int) -> int
     water counts two below the surface), and neither end is a mek to it, so no
     cover enters: a side's value is its woods modifier, or impossible when a
     hex blocks the line or the woods add up to more than 2. Hexes of the line
-    that are off the board count as empty.
+    that are off the board count as empty. *tgt_elev*: the target unit's
+    elevation (``elevation.unit_elevation``); None reads its hex's.
     """
+    if tgt_elev is None:        # no unit given: where a move puts one
+        tgt_elev = hex_elevation(board, tx, ty)
     src_abs = board.elevation(ax, ay) - board.water_depth(ax, ay) + 1
-    tgt_abs = (board.elevation(tx, ty) - board.water_depth(tx, ty)
-               + _mek_elevation(board, tx, ty))
+    tgt_abs = board.elevation(tx, ty) - board.water_depth(tx, ty) + tgt_elev
     max_h = max(src_abs, tgt_abs)
     triplets = _intervening_split(ax, ay, tx, ty, board.neighbor_table)
 
@@ -885,6 +883,10 @@ def los_height(board: Board, x: int, y: int, prone: bool) -> int:
     hex surface (level + 1) whether it stands or lies prone -- master's
     behaviour, unchanged here (roofs are out of scope of the water / prone
     port; ``tests/test_water_cover.py::TestRoofUnchanged``).
+
+    The hex form, for a position no unit is in; fire between units reads
+    ``elevation.legacy_los_height(unit, board)``, the same convention on the
+    unit's own elevation.
     """
     if board.on_bridge_deck(x, y):
         elev = board.bridge_elev(x, y)

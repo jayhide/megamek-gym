@@ -597,6 +597,14 @@ class Unit:
     x: int = -1
     y: int = -1
     facing: int = 0  # 0-5
+    # Elevation of the unit's base above the level of its hex (Java
+    # ``Entity.getElevation()``: 0 on the ground, -depth on the bottom of
+    # water, the building's height on a roof, the bridge's elevation on a
+    # deck) and the hex it was set for. Set with ``place`` (``sim/elevation.py``:
+    # ``place`` / ``settle`` seat a unit where its hex implies); read with
+    # ``elevation.unit_elevation(unit, board)``, never directly.
+    elevation: int = 0
+    elevation_at: tuple = ()
 
     # Per-location state: [front_armor, rear_armor, internal]
     armor: list[list[int]] = field(default_factory=list)
@@ -869,6 +877,15 @@ class Unit:
         self.x = x
         self.y = y
         self.facing = facing
+
+    def place(self, x: int, y: int, elevation: int) -> None:
+        """Put the unit in hex (x, y) at *elevation* above the hex level (the
+        one way position and elevation are set together; ``elevation.place``
+        supplies the elevation a move into the hex gives)."""
+        self.x = x
+        self.y = y
+        self.elevation = elevation
+        self.elevation_at = (x, y)
 
     @property
     def immobile(self) -> bool:
