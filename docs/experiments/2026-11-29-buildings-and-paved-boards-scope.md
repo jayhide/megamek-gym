@@ -177,10 +177,10 @@ BattleForce 2 verdict in their own gate readings):
 | Mechanism | States | Share | What it is |
 |---|---|---|---|
 | mask exact today | 2,802 | 84.1 % | |
-| `M-superset` (sim-only) | 336 | 10.1 % | end states Java's one path per node loses (its path went through water and may no longer run, or over the bridge); 2,614 (hex, facing), 7.8 per affected decision; **legal moves under the rules**, by design of `_search_outputs` (movement.py:540) |
+| `M-superset` (sim-only) | 336 | 10.1 % | end states Java's one path per node loses (its path went through water and may no longer run, or over the bridge); 2,614 (hex, facing), 7.8 per affected decision; **legal moves under the rules**, by design of `_search_outputs` (movement.py:540) — *corrected 2026-11-30: Java's engine finds 1,239 of the corpus's sim-only `M-superset` moves illegal (runs into water) and 736 `M-bridge-entry` / `M-deck` moves (deck to water); BACKLOG U5 row, docs/sim-status.md* |
 | `M-bridge-entry` rest (sim-only) | 108 | 3.2 % | the bridge-run rule is ported; the rest is the same path-identity cause on paths over the bridge (564 (hex, facing)) |
 | `M-pilot-out` (Java-only) | 46 | 1.4 % | harness artefact: Java enumerates for a woken client copy; not a sim difference |
-| `M-deck` | 41 | 1.2 % | steps off the deck into the water ahead (unverified), path identity |
+| `M-deck` | 41 | 1.2 % | steps off the deck into the water ahead — *verified 2026-11-30: illegal in Java (calcElevation / isElevationValid, MoveStep.java:3726)*, path identity |
 | `M-under-bridge` | 3 | 0.1 % | duel placements only; never reached by a move in 310 played games |
 | exact without `M-pilot-out`, `M-superset`, `M-bridge-entry`, `M-deck` | | 99.6 % | |
 | value level: another success probability on a shared variant (`M-prob`) | 680 | 20.4 % | the path a variant carries (skid checks, water rolls); sim higher and lower equally often |
