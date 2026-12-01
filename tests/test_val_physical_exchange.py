@@ -14,25 +14,19 @@ piloting rolls (the kicked unit's, the missed kick's, a leg lost), the fall
 damage, consciousness rolls) and the state of both units in Java's next
 observation must be Java's, with every recorded roll used and none invented.
 
-Two differences from Java, each with its cause, are classified by the replay
-(``PhysicalResult.known``) and pinned without a JVM as strict xfails:
+Two rules this replay found are ported and compared exactly here (no
+classified differences left):
 
-* ``double_punch_order``: Java resolves both punches left arm first
-  (``TWGameManager.resolvePhysicalAttack``, TWGameManager.java:28600-28607);
-  the sim right arm first (``melee._resolve_double_punch``: ``for arm_idx in
-  (0, 1)``, 0 = right). With both punches landing the second one meets a
-  different target (a location the first destroyed, a limb blown off). Filed
-  with it, since only a double punch shows it in 1v1: Java fixes every physical
-  attack's to-hit number, roll and damage before resolving any
-  (``preTreatPhysicalAttack``, TWGameManager.java:11423-11446); the sim
-  computes the second punch's to-hit after the first one's damage (a pilot
-  knocked out by it: -4).
-* ``blown_off_heat_sinks``: a limb blown off by a critical roll of 12 keeps
-  its heat sinks dissipating in Java (``Entity.destroyLocation(loc, true)``
-  marks the mounts missing, not hit, Entity.java:12518-12527 / 12548-12549;
-  ``Mek.getHeatCapacity`` skips only destroyed or breached ones, Mek.java:1576;
-  the heat phase reads it, HeatResolver.java:480); the sim removes them with
-  the location (``firing._destroy_location``).
+* a double punch resolves left arm first (``TWGameManager.resolvePhysicalAttack``,
+  TWGameManager.java:28600-28607), and every physical attack's to-hit number,
+  damage and to-hit roll are fixed before any resolves
+  (``resolvePhysicalAttacks`` -> ``preTreatPhysicalAttack``,
+  TWGameManager.java:11423-11446): ``melee.declare_physical_attack`` /
+  ``resolve_declared_attack``;
+* a limb blown off by a critical roll of 12 keeps its heat sinks dissipating
+  (``Entity.destroyLocation(loc, true)`` marks the mounts missing, not hit,
+  Entity.java:12518-12527 / 12548-12549; ``Mek.getHeatCapacity`` skips only
+  destroyed or breached ones, Mek.java:1576): ``Unit.blown_off_sinks``.
 
 Usage:
     poetry run pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_physical_exchange.py -v
@@ -108,20 +102,14 @@ class TestPhysicalExchange:
         assert _total(results, "spot_checked") >= 5
 
 
-def test_known_differences(results):
-    """The known differences are classified, not hidden: each message carries
-    its key (``PhysicalResult.known``; a round whose two punches both landed
-    files what follows from the order under ``double_punch_order``). Both are
-    pinned without a JVM as strict xfails (``test_melee.py::TestDoublePunchOrder``,
-    ``test_damage_resolution.py::TestBlownOff::test_blown_off_leg_keeps_its_heat_sinks``);
-    a fix makes those pass and empties these lists. The double punch shows in
-    the level-ground Hunchback game, which punches every round."""
-    for name, r in results.items():
-        for key, msgs in r.known.items():
-            print(name, key, len(msgs), msgs[:3])
-    assert set(k for r in results.values() for k in r.known) <= {
-        "double_punch_order", "blown_off_heat_sinks"}
-    assert results["physical_hunchback_flat"].known.get("double_punch_order")
+def test_double_punches_compared(results):
+    """The double punches are replayed like every other attack (order, to-hit
+    numbers fixed at declaration, what the first punch did before the second
+    landed); the level-ground Hunchback game punches every round."""
+    flat = results["physical_hunchback_flat"]
+    print({n: (r.double_punches, r.double_both_hit, r.blown_off_sink_limbs)
+           for n, r in results.items()})
+    assert flat.double_punches >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -172,14 +160,48 @@ def _piloting_base_plus_one():
     return _patched(Unit, "base_piloting_target", lambda self: orig(self) + 1)
 
 
+def _double_punch_right_first():
+    """The order before 2026-11-30: right arm first."""
+    from megamek_gym.sim import game_combat
+    orig = game_combat.resolve_declared_attack
+
+    def resolve(decl, *a, **kw):
+        if decl["attack_type"] == "double_punch":
+            decl = dict(decl, parts=decl["parts"][::-1])
+        return orig(decl, *a, **kw)
+    return _patched(game_combat, "resolve_declared_attack", resolve)
+
+
 @pytest.mark.parametrize("seeded, expect", [
     (_kick_damage_plus_one, "damage sim"),
     (_kick_table_never_punch, "sim table kick"),
     (_fall_onto_the_other_side, "fall"),
     (_piloting_base_plus_one, "base roll sim"),
-], ids=["kick_damage", "kick_table", "fall_side", "piloting_base"])
+    (_double_punch_right_first, "attack order sim"),
+], ids=["kick_damage", "kick_table", "fall_side", "piloting_base", "double_punch_order"])
 def test_seeded_error_is_caught(physical_traces, megamek_dir, seeded, expect):
     with seeded():
         out = _replay(physical_traces, megamek_dir)
     errors = [e for r in out.values() for e in r.errors]
     assert any(expect in e for e in errors), errors[:10]
+
+
+def test_seeded_blown_off_sinks_lost_is_caught(physical_traces, megamek_dir):
+    """The rule before 2026-11-30 (a blown-off limb's sinks destroyed) shows as
+    a heat-capacity difference -- when a limb with sinks was blown off in this
+    session's games (about one game in ten: Princess's games differ run to
+    run, so no coverage floor asks for it; the rule is pinned without a JVM in
+    test_damage_resolution.py::TestBlownOff)."""
+    from megamek_gym.sim import firing
+    out = _replay(physical_traces, megamek_dir)
+    if not sum(r.blown_off_sink_limbs for r in out.values()):
+        pytest.skip("no limb with heat sinks blown off in this session's games")
+    orig = firing._destroy_location
+
+    def destroy(target, loc):
+        orig(target, loc)
+        target.heat_sinks_destroyed += target.blown_off_sinks.pop(loc, 0)
+    with _patched(firing, "_destroy_location", destroy):
+        out = _replay(physical_traces, megamek_dir)
+    errors = [e for r in out.values() for e in r.errors]
+    assert any("heat capacity sim" in e for e in errors), errors[:10]

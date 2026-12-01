@@ -1708,9 +1708,21 @@ def _destroy_location(target: Unit, loc: Location) -> None:
 
     # Heat sinks and jump jets mounted in the location go with it (Java trace
     # 2026-11-25: a Trebuchet losing a leg loses its two sinks, capacity 18 ->
-    # 16; a Jenner losing its right torso jumps 3 instead of 5).
+    # 16; a Jenner losing its right torso jumps 3 instead of 5). Not the sinks
+    # of a blown-off location: Java marks them missing, not hit, and
+    # Mek.getHeatCapacity / sinksUnderwater skip only destroyed or breached
+    # sinks (Mek.java:1576, 1650): they keep dissipating, in the heat phase,
+    # Battle Value and Princess's heat budget alike (Java trace 2026-11-30: a
+    # Hunchback whose left leg a kick's 12 blew off stays at 13). Its jump jets
+    # are lost either way (Mek.getJumpMP counts Mounted.isOperable mounts:
+    # missing is inoperable).
     dhs = target.template.dhs_slots
-    target.heat_sinks_destroyed += target.heat_sink_slots_remaining.get(loc, 0) // dhs
+    working = target.heat_sink_slots_remaining.get(loc, 0) // dhs
+    if blown_off:
+        if working:
+            target.blown_off_sinks[loc] = working
+    else:
+        target.heat_sinks_destroyed += working
     target.heat_sink_slots_remaining[loc] = 0
     target.jump_jets_remaining[loc] = 0
     target.spent_slots[loc] = []

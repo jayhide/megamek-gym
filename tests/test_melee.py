@@ -861,12 +861,13 @@ class TestLocationWet:
 
 
 class TestDoublePunchOrder:
+    """Java declares every physical attack before resolving any
+    (``TWGameManager.resolvePhysicalAttacks`` -> ``preTreatPhysicalAttack``,
+    TWGameManager.java:11423-11446, 28419-28500: to-hit numbers, damage and the
+    to-hit rolls, ``pr.roll`` then ``pr.rollRight``) and resolves a double
+    punch left arm first (TWGameManager.java:28600-28607). Found by the
+    physical-phase dice replay (tests/test_val_physical_exchange.py)."""
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "known difference (tests/test_val_physical_exchange.py, double_punch_order): "
-        "Java resolves both punches left arm first (TWGameManager.resolvePhysicalAttack, "
-        "TWGameManager.java:28600-28607); melee._resolve_double_punch goes right arm "
-        "(index 0) first"))
     def test_left_arm_resolves_first(self):
         from megamek_gym.sim.melee import resolve_physical_attack
         from megamek_gym.sim.replay_rng import ReplayRng
@@ -876,12 +877,21 @@ class TestDoublePunchOrder:
                                       ReplayRng([1, 1, 1, 1]), board=BOARD)
         assert [p["arm_idx"] for p in res["punches"]] == [1, 0]
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "known difference (tests/test_val_physical_exchange.py, double_punch_order): Java "
-        "builds every physical attack's to-hit number, roll and damage before resolving any "
-        "(TWGameManager.resolvePhysicalAttacks -> preTreatPhysicalAttack, "
-        "TWGameManager.java:11423-11446, 28419-28500); melee._resolve_double_punch computes "
-        "the second punch's to-hit after the first one's damage"))
+    def test_both_rolls_before_either_location(self):
+        """Dice order: left to-hit roll, right to-hit roll, then the left
+        punch's location, then the right one's."""
+        from megamek_gym.sim.melee import resolve_physical_attack
+        from megamek_gym.sim.replay_rng import ReplayRng
+        att, tgt = _adjacent_pair("Hunchback HBK-4G", "Hunchback HBK-4G")
+        # left 6 + 6 (hit), right 1 + 2 (miss), left's location 3 (CT)
+        rng = ReplayRng([6, 6, 1, 2, 3])
+        res = resolve_physical_attack(att, tgt, {"attack_type": "double_punch",
+                                                 "arm_or_leg_idx": -1}, rng, board=BOARD)
+        left, right = res["punches"]
+        assert (left["roll"], left["hit"], left["location"]) == (12, True, HIT_TABLE_PUNCH_FRONT[3])
+        assert (right["roll"], right["hit"], right["location"]) == (3, False, None)
+        assert rng.index == 5
+
     def test_second_punch_to_hit_fixed_at_declaration(self):
         """The first punch knocks the pilot out (head hit, consciousness roll 2):
         in Java the second punch keeps the to-hit number it was declared with
@@ -890,10 +900,40 @@ class TestDoublePunchOrder:
         from megamek_gym.sim.melee import resolve_physical_attack
         from megamek_gym.sim.replay_rng import ReplayRng
         att, tgt = _adjacent_pair("Hunchback HBK-4G", "Hunchback HBK-4G")
-        # first punch: to-hit 12, location 6 (head); consciousness 1 + 1; second: 12, 1
+        # to-hit left 12, right 12; left's location 6 (head), consciousness
+        # 1 + 1; right's location 1
+        rng = ReplayRng([6, 6, 6, 6, 6, 1, 1, 1])
         res = resolve_physical_attack(att, tgt, {"attack_type": "double_punch",
-                                                 "arm_or_leg_idx": -1},
-                                      ReplayRng([6, 6, 6, 1, 1, 6, 6, 1]), board=BOARD)
-        assert tgt.unconscious
+                                                 "arm_or_leg_idx": -1}, rng, board=BOARD)
+        assert tgt.unconscious and rng.index == 8
         first, second = res["punches"]
+        assert first["location"] == Location.HD
         assert second["tn"] == first["tn"]
+
+    def test_attacks_of_two_units_declared_before_either_resolves(self):
+        """1 v N: the second attacker's to-hit number and roll are taken
+        before the first attack resolves (``resolvePhysicalAttacks``: every
+        ``preTreatPhysicalAttack`` first, in declaration order)."""
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.replay_rng import ReplayRng
+        g = Game(rl_unit_name="Hunchback HBK-4G",
+                 opponent_unit_names=["Hunchback HBK-4G", "Hunchback HBK-4G"])
+        g.reset(seed=0)
+        rl = g.rl_unit
+        rl.x, rl.y, rl.facing = 8, 7, 3
+        a, b = g.opp_units
+        a.x, a.y, a.facing = 8, 8, 0          # south of the RL unit
+        b.x, b.y, b.facing = 9, 7, 5          # south-east, facing it
+        kick = {"attack_type": "kick", "arm_or_leg_idx": 0}
+        import megamek_gym.sim.game_combat as gc
+        orig = gc.select_best_physical
+        gc.select_best_physical = lambda *args, **kw: dict(kick)
+        try:
+            # to-hit rolls of both kicks first (12, 12), then the first kick's
+            # location (1d6) and the second's
+            g.rng = ReplayRng([6, 6, 6, 6, 3, 3] + [1] * 40)
+            res = g._resolve_physical([{}, {}])
+        finally:
+            gc.select_best_physical = orig
+        assert [r["roll"] for r in res] == [12, 12]
+        assert [r["hit"] for r in res] == [True, True]

@@ -243,8 +243,9 @@ class PhysicalResult(ExchangeResult):
     states_compared: int = 0
     partial_states: int = 0         # compared up to the piloting rolls only
     spot_checked: int = 0           # rounds whose report shows Princess's spot action
-    # differences from Java with a known cause (KNOWN_DISCREPANCIES): key -> messages
-    known: dict = field(default_factory=dict)
+    double_punches: int = 0         # double punches replayed (left arm first)
+    double_both_hit: int = 0        # ... with both punches landing
+    blown_off_sink_limbs: int = 0   # limbs blown off with working heat sinks in them
 
     def summary(self) -> str:
         return (f"{self.rounds} physical phases, {self.physical} attacks ({self.physical_hits} hits: "
@@ -255,7 +256,8 @@ class PhysicalResult(ExchangeResult):
                 f"{self.states_compared} unit states exact ({self.partial_states} partial), "
                 f"choice agrees {self.choice_agree} / differs {len(self.choice_differ)}, "
                 f"tables {dict(sorted(self.tables.items()))}, {len(self.skipped)} skipped; "
-                f"known {({k: len(v) for k, v in self.known.items()})}; "
+                f"double punches {self.double_punches} ({self.double_both_hit} both landing), "
+                f"limbs blown off with sinks {self.blown_off_sink_limbs}; "
                 f"{len(self.errors)} errors")
 
 
@@ -267,7 +269,8 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
     orig = dict(select=game_combat.select_best_physical,
                 kick_tn=melee.compute_kick_tn, punch_tn=melee.compute_punch_tn,
                 loc=melee.roll_hit_location, melee_loc=melee.roll_melee_hit_location,
-                fall_loc=game_psr.roll_hit_location, avoid=game_psr.pilot_avoid_fall_damage)
+                fall_loc=game_psr.roll_hit_location, avoid=game_psr.pilot_avoid_fall_damage,
+                part=melee._resolve_part)
     orig_psrs = game._resolve_pending_psrs
     by_key = {_ATTACKS[a["attack_type"]]: a for a in java_attacks}
     state = {"current": None, "resolving": False, "fall_unit": None, "order": []}
@@ -295,8 +298,6 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
                               f"{'left' if idx else 'right'} limb Java did not make")
                 dice.push2d6(2)
                 return tn
-            state["current"] = rec
-            state["order"].append(rec["seq"])
             res.physical += 1
             res.attack_kinds[rec["attack_type"]] += 1
             if tn != rec["to_hit_tn"]:
@@ -306,7 +307,18 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
                 res.physical_hits += 1
                 if dmg != rec["damage"]:
                     errors.append(f"{where}: {rec['attack_type']} damage sim {dmg}, Java {rec['damage']}")
+            # the to-hit roll, drawn at declaration (the sim declares every
+            # attack before resolving any, as Java's preTreatPhysicalAttack)
             dice.push2d6(rec["to_hit_roll"])
+            return tn
+        return wrapper
+
+    def resolve_part(attacker, target, part, *a, **kw):
+        # one kick / punch resolving: its Java record from here on
+        rec = by_key.get((part["kind"], part["idx"]))
+        if rec is not None:
+            state["current"] = rec
+            state["order"].append(rec["seq"])
             if rec["hit"]:
                 # the attack's own critical rolls first (written after the
                 # attack's record, before the next attack's first record),
@@ -315,8 +327,7 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
                        if rec["seq"] < c["seq"] < _next_boundary(rec)]
                 rest = [c for c in phase.crits.get(rec["target_id"], []) if c not in own]
                 phase.crits[rec["target_id"]] = own + rest
-            return tn
-        return wrapper
+        return orig["part"](attacker, target, part, *a, **kw)
 
     def _next_boundary(rec):
         later = [a["seq"] - (1 if a["hit"] else 0) for a in java_attacks if a["seq"] > rec["seq"]]
@@ -426,6 +437,7 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
     game_combat.select_best_physical = select
     melee.compute_kick_tn = tn_hook("kick", orig["kick_tn"])
     melee.compute_punch_tn = tn_hook("punch", orig["punch_tn"])
+    melee._resolve_part = resolve_part
     melee.roll_hit_location, melee.roll_melee_hit_location = normal_loc, melee_loc
     game_psr.roll_hit_location, game_psr.pilot_avoid_fall_damage = fall_loc, avoid
     game._resolve_pending_psrs = resolve_psrs
@@ -434,6 +446,7 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
     finally:
         game_combat.select_best_physical = orig["select"]
         melee.compute_kick_tn, melee.compute_punch_tn = orig["kick_tn"], orig["punch_tn"]
+        melee._resolve_part = orig["part"]
         melee.roll_hit_location, melee.roll_melee_hit_location = orig["loc"], orig["melee_loc"]
         game_psr.roll_hit_location = orig["fall_loc"]
         game_psr.pilot_avoid_fall_damage = orig["avoid"]
@@ -450,8 +463,7 @@ _CRIT_FIELDS = ("engine_hits", "gyro_hits", "sensor_hits", "life_support_hits", 
 
 
 def _compare_state(res: PhysicalResult, tag: str, unit, ju: dict, name: str, is_final: bool,
-                   compare_facing: bool, blown_sinks: int = 0) -> None:
-    """*blown_sinks*: heat sinks in the unit's limbs blown off this phase."""
+                   compare_facing: bool) -> None:
     java = reconstruct_unit(ju, name)
     jarmor = {a["location"]: a for a in ju["armor"]}
     for loc in Location:
@@ -487,15 +499,11 @@ def _compare_state(res: PhysicalResult, tag: str, unit, ju: dict, name: str, is_
             if s != j:
                 res.errors.append(f"{tag}: {f} sim={s} java={j}")
         # heat sinks as what they dissipate (Java's count of destroyed sinks
-        # leaves out the missing ones of a limb blown off; the capacity is what
-        # the heat phase reads)
+        # leaves out the missing ones of a limb blown off, which keep
+        # dissipating; the capacity is what the heat phase reads)
         jcap = ju["crit_state"].get("heat_capacity")
         if jcap is not None and unit.heat_capacity != jcap:
-            msg = f"{tag}: heat capacity sim={unit.heat_capacity} java={jcap}"
-            if blown_sinks and jcap == unit.heat_capacity + blown_sinks * unit.template.heat_sink_capacity:
-                res.known.setdefault("blown_off_heat_sinks", []).append(msg)
-            else:
-                res.errors.append(msg)
+            res.errors.append(f"{tag}: heat capacity sim={unit.heat_capacity} java={jcap}")
     if "mp_jump" in ju and unit.jump_mp != ju["mp_jump"]:
         res.errors.append(f"{tag}: jump MP sim={unit.jump_mp} java={ju['mp_jump']}")
     if "crew_unconscious" in ju and unit.unconscious != java.unconscious:
@@ -624,8 +632,7 @@ def validate_physical_trace(trace, board) -> PhysicalResult:
         game.rng = dice
         n_err = len(res.errors)
         attacks = sorted(now["physical_attacks"], key=lambda a: a["seq"])
-        sinks_before = {uid: {loc: u.heat_sink_slots_remaining.get(loc, 0) // u.template.dhs_slots
-                              for loc in Location} for uid, u in units.items()}
+        sinks_before = {uid: dict(u.heat_sink_slots_remaining) for uid, u in units.items()}
         with _java_dice(phase, dice, res.errors, where), \
                 _java_physical(phase, res, dice, game, attacks, java_psrs, where) as st:
             try:
@@ -633,20 +640,19 @@ def validate_physical_trace(trace, board) -> PhysicalResult:
             except Exception as exc:    # a sim that has left Java's path: an error, not a crash
                 res.errors.append(f"{where}: the replay raised {exc!r}")
         res.rounds += 1
-        order_known = False
         if st["order"] != [a["seq"] for a in attacks]:
             sim_order = [_seq_name(attacks, q) for q in st["order"]]
             java_order = [a["attack_type"] for a in attacks]
-            msg = f"{where}: attack order sim {sim_order}, Java {java_order}"
-            if sim_order == ["punch_right", "punch_left"] and java_order == sim_order[::-1]:
-                order_known = True
-                res.known.setdefault("double_punch_order", []).append(msg)
-            else:
-                res.errors.append(msg)
+            res.errors.append(f"{where}: attack order sim {sim_order}, Java {java_order}")
         res.crit_rolls += len(now["crits"])
         res.tac_rolls += sum(1 for h in now["hit_locations"]
                              if h["roll"] == 2 and h["table"] == "normal")
         res.blown_off += len(phase.blown_off)
+        res.blown_off_sink_limbs += sum(1 for uid, loc in phase.blown_off
+                                        if sinks_before[uid].get(Location[loc]))
+        if sorted(a["attack_type"] for a in attacks) == ["punch_left", "punch_right"]:
+            res.double_punches += 1
+            res.double_both_hit += all(a["hit"] for a in attacks)
         res.pilot_rolls += sum(1 for v in crew.values() for c in v
                                if c["kind"] == "consciousness" and c["roll"] >= 0)
 
@@ -681,14 +687,8 @@ def validate_physical_trace(trace, board) -> PhysicalResult:
                 res.partial_states += 1
                 continue
             res.states_compared += 1
-            blown = sum(sinks_before[uid][Location[loc]] for i, loc in phase.blown_off if i == uid)
             _compare_state(res, tag, unit, ju, names[uid], is_final,
-                           compare_facing=unit is rl or uid in fell, blown_sinks=blown)
-        if order_known and all(a["hit"] for a in attacks) and len(res.errors) > n_err:
-            # both punches landed in the other order: what follows from the
-            # order (critical rolls, transfers) is the same discrepancy
-            res.known["double_punch_order"] += [f"(consequence) {e}" for e in res.errors[n_err:]]
-            del res.errors[n_err:]
+                           compare_facing=unit is rl or uid in fell)
         if len(res.errors) > n_err:
             res.errors.append(f"{where}: ^ java attacks {[(a['attack_type'], a['to_hit_tn'], a['to_hit_roll'], a['hit_location'], a['damage']) for a in attacks]}")
     return res

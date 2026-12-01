@@ -12,7 +12,7 @@ import pytest
 
 from megamek_gym.sim.board import Board, HexData, Terrain
 from megamek_gym.sim.game import Game
-from megamek_gym.sim.melee import _resolve_kick, kick_damage
+from megamek_gym.sim.melee import kick_damage, resolve_physical_attack
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import Location, UNIT_TEMPLATES, Unit
@@ -190,8 +190,7 @@ class TestMeleeBuildingAbsorption:
         ])
         rl_armor_before = target.armor[Location.RL][0]  # 15
 
-        result = _resolve_kick(attacker, target, 0, "front", False, rng,
-                               board=board)
+        result = resolve_physical_attack(attacker, target, attack, rng, board=board)
 
         assert result["hit"] is True
         assert result["damage"] == 6  # 10 - 4 absorbed

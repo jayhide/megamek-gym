@@ -58,11 +58,14 @@ def compute_water_heat_bonus(unit: Unit, water_depth: int) -> int:
     if water_depth >= 2 or unit.prone:
         return min(6, unit.heat_capacity)
     # Standing in depth 1: only leg-mounted heat sinks count
-    # (working ones: a sink lost to a crit or with its leg no longer counts,
-    # Java Mek.sinksUnderwater)
+    # (working ones: a sink lost to a crit or with a leg destroyed by damage
+    # no longer counts; one in a blown-off leg does, Java Mek.sinksUnderwater
+    # skips only destroyed / breached sinks, Mek.java:1650-1652)
     from megamek_gym.sim.unit import Location
-    leg_sinks = sum(unit.heat_sink_slots_remaining.get(loc, 0)
-                    for loc in (Location.RL, Location.LL)) // unit.template.dhs_slots
+    legs = (Location.RL, Location.LL)
+    leg_sinks = (sum(unit.heat_sink_slots_remaining.get(loc, 0) for loc in legs)
+                 // unit.template.dhs_slots
+                 + sum(unit.blown_off_sinks.get(loc, 0) for loc in legs))
     return min(6, leg_sinks * unit.template.heat_sink_capacity)
 
 

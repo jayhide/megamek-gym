@@ -179,7 +179,7 @@ class TestPrediction:
 
     @pytest.mark.parametrize("board, seeds", [
         (DESERT, [25, 44, 46, 53]),
-        (BATTLEFORCE, [22, 27, 53]),
+        (BATTLEFORCE, [22, 27, 37, 53]),
     ])
     def test_former_hex_misses_are_gone(self, board, seeds):
         """Until 2026-11-26 the oracle enumerated her moves once with no hex
@@ -193,7 +193,10 @@ class TestPrediction:
         after the ultra-rough fix, not run here; a round in which the RL unit
         fell trying to stand is not compared -- the filter missed it before,
         and one such BattleForce 2 round, seed 37 round 12, read as a miss).
-        Against the sim's Princess, as above, not Java's."""
+        Against the sim's Princess, as above, not Java's. Seed 37 joined the
+        BattleForce 2 set 2026-11-30: with blown-off limbs keeping their heat
+        sinks one of the three games is a round shorter (7 compared rounds,
+        under the floor of 8; 10 with seed 37, all exact, before and after)."""
         hex_ok, face_ok, n, _second_ok, _second_n, misses = _play_and_compare(board, seeds=seeds)
         assert n >= 8
         assert misses == [] and hex_ok == n and face_ok == n

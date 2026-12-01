@@ -332,20 +332,56 @@ class TestBlownOff:
         if loc in (Location.RL, Location.LL):
             assert ("leg destroyed", None) in u.pending_psrs
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "known difference (tests/test_val_physical_exchange.py, blown_off_heat_sinks): "
-        "Java's Entity.destroyLocation(loc, true) marks a blown-off limb's mounts missing, "
-        "not hit (Entity.java:12518-12527, 12548-12549), and Mek.getHeatCapacity skips "
-        "only destroyed / breached sinks (Mek.java:1576): the limb's sinks keep "
-        "dissipating; firing._destroy_location removes them"))
     def test_blown_off_leg_keeps_its_heat_sinks(self):
         """Java trace 2026-11-30 (physical_hunchback_hill): a Hunchback whose left
         leg (two sinks) a kick's critical 12 blew off reports heat capacity 13
-        in every later observation."""
+        in every later observation. Entity.destroyLocation(loc, true) marks the
+        mounts missing, not hit (Entity.java:12518-12527, 12548-12549), and
+        Mek.getHeatCapacity skips only destroyed / breached sinks (Mek.java:1576).
+        The slots are gone (nothing left to hit) and the leg's jump jets too
+        (Mek.getJumpMP counts operable mounts only)."""
         u = _unit(HBK)
         _check_critical(u, Location.LL, ReplayRng([6, 6]))
-        assert u.loc_destroyed[Location.LL]
-        assert u.heat_capacity == 13
+        assert u.loc_destroyed[Location.LL] and Location.LL in u.blown_off_locs
+        assert u.heat_capacity == 13 and u.heat_sinks_destroyed == 0
+        assert u.heat_sink_slots_remaining[Location.LL] == 0
+        assert u.blown_off_sinks == {Location.LL: 2}
+
+    def test_blown_off_leg_sinks_count_in_depth_one_water(self):
+        """Mek.sinksUnderwater (standing in depth 1) counts the leg sinks that
+        are not destroyed or breached (Mek.java:1650-1652): a missing one
+        counts. Leg destroyed by damage: its sinks do not."""
+        from megamek_gym.sim.heat import compute_water_heat_bonus
+        u = _unit(HBK)
+        _check_critical(u, Location.LL, ReplayRng([6, 6]))
+        assert compute_water_heat_bonus(u, 1) == 4
+        v = _unit(HBK)
+        v.armor[Location.LL] = [0, 0, 1]
+        apply_damage(v, Location.LL, 5, rng=ReplayRng([1, 1] * 4))
+        assert compute_water_heat_bonus(v, 1) == 2
+
+    def test_blown_off_leg_sink_hit_before_stays_destroyed(self):
+        """A sink a critical hit destroyed before the leg was blown off stays
+        destroyed (the mount was destroyed, not missing)."""
+        u = _unit(HBK)
+        u.heat_sink_slots_remaining[Location.LL] = 1
+        u.heat_sinks_destroyed = 1
+        _check_critical(u, Location.LL, ReplayRng([6, 6]))
+        assert u.heat_capacity == 12 and u.blown_off_sinks == {Location.LL: 1}
+
+    def test_arm_taken_by_a_side_torso_keeps_its_heat_sinks(self):
+        """Java blows the arm of a destroyed side torso off
+        (Entity.destroyLocation's dependent location, destroyLocation(dep, true)):
+        sinks mounted in it keep dissipating; the torso's own sinks, destroyed
+        by damage, do not (no sim unit mounts sinks in an arm: the rule on a
+        made-up slot table)."""
+        u = _unit(HBK)
+        u.heat_sink_slots_remaining[Location.LA] = 1      # one sink in the arm
+        u.armor[Location.LT] = [0, 0, 1]
+        apply_damage(u, Location.LT, 5, rng=ReplayRng([1, 1] * 4))
+        assert u.loc_destroyed[Location.LT] and u.loc_destroyed[Location.LA]
+        assert u.blown_off_sinks == {Location.LA: 1}
+        assert u.heat_sinks_destroyed == 0
 
     def test_leg_destroyed_by_damage_loses_its_heat_sinks(self):
         """The other way to lose a leg: Java marks the mounts hit, destroyed at
