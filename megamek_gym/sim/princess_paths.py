@@ -48,7 +48,7 @@ from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _enumerate_jump_moves, _java_node_order,
     _facing_bfs_deque, _NO_WATER_ROLL, _SkidFactors, _stand_still_moves,
-    _is_inside, _search_blocked_ok, inside_moves, run_damage_probability,
+    _is_inside, _search_blocked_ok, run_damage_probability,
     stacking_allowed, stacking_occupant,
 )
 from megamek_gym.sim.unit import Unit
@@ -221,6 +221,9 @@ def _stacking_filter(items, unit: Unit, board: Board, blocked: set, occupants: d
     out = []
     for it in items:
         h = xy(it)
+        if isinstance(it, dict) and "elevations" in it:
+            out.append(it)          # a move from inside: checked with its steps' elevations
+            continue
         if h not in blocked or all(
                 stacking_allowed(board, unit, h[0], h[1], occ, jumping=jumping(it))
                 for occ in occupants.get(h, [None])):
@@ -254,10 +257,10 @@ def candidate_end_states(unit: Unit, board: Board,
     # (x, y, facing, mp_used, kind)
     ends: list[tuple] = []
     if board.has_any_building and _is_inside(unit, board):
-        # inside a building: the paths that stay in the hex (_candidate_paths)
-        ends = [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
-                 _END_PRONE if m.get("prone") else _END_OTHER)
-                for m in _inside_paths(unit)]
+        # inside a building: her paths from there, filtered as _candidate_paths
+        # filters them (the moves carry the steps' elevations the end checks read)
+        return {(m["dest_x"], m["dest_y"], m["facing"])
+                for m in _candidate_paths(unit, board, blocked, enemy_xy, occupants)}
     elif unit.prone:
         stand_cost = 1 if unit.run_mp == 1 else 2
         if not _cannot_stand(unit):
@@ -379,7 +382,7 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
 
     moves: list[dict] = []
     if board.has_any_building and _is_inside(unit, board):
-        moves = _inside_paths(unit)
+        moves = _inside_paths(unit, board, occupants)
     elif unit.prone:
         # GetUpStep: 2 MP (1 for a unit with run MP 1)
         stand_cost = 1 if unit.run_mp == 1 else 2
@@ -442,18 +445,26 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
     return moves
 
 
-def _inside_paths(unit: Unit) -> list[dict]:
-    """Her paths from inside a building (buildings step B2): the moves that
-    stay in the hex (``movement.inside_moves``: the stay, getting up to each
-    facing -- not when she cannot stand --, turns in place), and for a prone
-    unit staying down with its turns (``PronePathFinder``, ``_prone_paths``)."""
-    moves = inside_moves(unit)
+def _inside_paths(unit: Unit, board: Board, occupants: dict | None = None) -> list[dict]:
+    """Her paths from inside a building (buildings step B3; ``PathEnumerator``,
+    PathEnumerator.java:286-313, with each step compiled from her elevation:
+    ``inside.princess_moves``), in her enumerator's order: the forward and
+    backward passes, a prone unit's paths that stay down (``PronePathFinder``,
+    ``_prone_paths``) -- its get-up paths only when she can stand --, and a
+    standing unit's jumps (``inside.jump_moves``: from START_JUMP alone, so a
+    prone unit has none, the jump MP check needs ``!isProne()``, MoveStep.java:
+    1924-1932). A move that ends inside another building hex carries its
+    ``end_elevation``. The end is checked for stacking with the steps'
+    elevations (``inside.end_stacking_ok``)."""
+    from megamek_gym.sim import inside
+    occ = inside.levels_from_occupants(board, occupants or {})
+    moves = [] if unit.prone and _cannot_stand(unit) else inside.princess_moves(
+        unit, board, occupants=occ)
     if unit.prone:
-        moves = [m for m in moves if m["mp_used"] == 0] + (
-            [] if _cannot_stand(unit) else [m for m in moves if m["mp_used"] > 0])
-        moves[0]["prone"] = True
-        moves += [m for m in _prone_paths(unit) if m["mp_used"] > 0]
-    return moves
+        moves += _prone_paths(unit)
+    elif unit.jump_mp > 0:
+        moves += inside.jump_moves(unit, board)
+    return [m for m in moves if m.get("is_jump") or inside.end_stacking_ok(board, unit, m, occ)]
 
 
 def _cannot_stand(unit: Unit) -> bool:

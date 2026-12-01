@@ -24,6 +24,11 @@ Each record carries Java's building state at the decision (``bld``: the hexes
 whose CF, phase CF or basement differ from the board file; ``rubble``).
 
     python tools/validation/building_states.py build [--write]   # tests/data/building_states.json.gz
+    python tools/validation/building_states.py probes [--write]  # tests/data/building_probe_states.json.gz
+
+``probes`` (buildings step B3) keeps the inside probes of the same collection
+(``runs/java_corpus/4df46c5cb8/games/inside``): Java's legal-move list of a
+pristine unit placed inside every Downtown building hex (``build_probes``).
 """
 
 from __future__ import annotations
@@ -277,6 +282,76 @@ def load_fixture() -> dict:
         return json.load(f)
 
 
+# ---------------------------------------------------------------------------
+# inside probes (buildings step B3)
+# ---------------------------------------------------------------------------
+
+PROBES = REPO / "tests" / "data" / "building_probe_states.json.gz"
+PROBE_GAMES = REPO / "runs" / "java_corpus" / "4df46c5cb8" / "games" / "inside"
+PROBE_UNITS = ("Jenner", "Locust", "Trebuchet", "UrbanMech")
+
+
+def path_digest(variants) -> str:
+    """A short digest of a move list's paths: the sorted (end hex, facing,
+    jump, MP, hexes moved, path hexes, backward mask) of every ground move."""
+    import hashlib
+    rows = sorted(set(variants))
+    return hashlib.sha1(repr(rows).encode()).hexdigest()[:16]
+
+
+def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
+    """The inside probes of the bridge-fields collection (``java_corpus.py
+    probe --kind inside``, megamek 4df46c5cb8: a pristine unit placed inside
+    every Downtown building hex, facing 3, in five variants -- standing and
+    prone on the ground floor of a hex without a basement or above a one-deep
+    one, prone in a collapsed one-deep basement --, the other unit standing
+    at (13, 1)) with Java's legal-move list of each: per unit, rows
+    ``[x, y, facing, elevation, prone, basement, collapsed, variants, paths]``,
+    *variants* the sorted (end hex, facing, jump, MP, hexes moved, success
+    probability to 6 places) and *paths* the ``path_digest`` of the ground
+    moves' paths."""
+    sys.path[:0] = [str(REPO)]
+    from tests.sim_validation import corpus as C
+    out = {}
+    n = 0
+    for u in PROBE_UNITS:
+        g = C.read_game(games / f"{u}_Downtown.json.gz")
+        rows = []
+        for o in g["obs"]:
+            if not o.get("moves"):
+                continue
+            ju = C.active_unit(o)
+            others = [x for x in o["units"] if x["id"] != ju["id"]]
+            assert [(x["x"], x["y"], x["prone"]) for x in others] == [(13, 1, False)]
+            assert all(a["armor"] == a["armor_max"] and a["internal"] == a["internal_max"]
+                       for a in ju["armor"]) and ju["mp_used"] == 0
+            (bx, by, _cf, _pcf, basement, collapsed), = o["bld"]["d"]
+            assert (bx, by) == (ju["x"], ju["y"]) and not o["bld"]["r"]
+            jm = o["moves"]
+            v = sorted(set(zip(jm["x"], jm["y"], jm["f"], map(int, jm["j"]), jm["mp"], jm["hm"],
+                               [round(p, 6) for p in jm["p"]])))
+            paths = path_digest(
+                (x, y, f, mp, hm, tuple(fl), bm) for x, y, f, j, mp, hm, fl, bm in
+                zip(jm["x"], jm["y"], jm["f"], jm["j"], jm["mp"], jm["hm"], jm["path"], jm["bm"])
+                if not j)
+            rows.append([ju["x"], ju["y"], ju["facing"], ju["elevation"], int(ju["prone"]),
+                         basement, int(collapsed), v, paths])
+        out[u] = rows
+        n += len(rows)
+    print(f"{n} inside probes: " + ", ".join(f"{u} {len(r)}" for u, r in out.items()))
+    if write:
+        with gzip.open(PROBES, "wt", compresslevel=9) as f:
+            json.dump({"source": "runs/java_corpus/4df46c5cb8/games/inside", "board": DOWNTOWN,
+                       "enemy": [13, 1], "probes": out}, f, separators=(",", ":"))
+        print(f"wrote {PROBES} ({PROBES.stat().st_size} bytes)")
+    return out
+
+
+def load_probes() -> dict:
+    with gzip.open(PROBES, "rt") as f:
+        return json.load(f)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -284,7 +359,14 @@ def main() -> None:
     b.add_argument("--write", action="store_true")
     b.add_argument("--megamek-dir", default=str(REPO.parent / "megamek"))
     b.add_argument("--raw", default=str(RAW), help="the raw sets (a worktree: the main checkout's runs/)")
+    pr = sub.add_parser("probes", help="tests/data/building_probe_states.json.gz (B3)")
+    pr.add_argument("--write", action="store_true")
+    pr.add_argument("--games", default=str(PROBE_GAMES),
+                    help="the inside probe games (a worktree: the main checkout's runs/)")
     args = ap.parse_args()
+    if args.cmd == "probes":
+        build_probes(args.write, Path(args.games))
+        return
     build(args.write, args.megamek_dir, Path(args.raw))
 
 

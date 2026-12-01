@@ -20,6 +20,7 @@ notices a rule changed by one step.
 
 from __future__ import annotations
 
+import random
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -33,12 +34,14 @@ from megamek_gym.sim.board import (
 )
 from megamek_gym.sim.elevation import calc_elevation, in_building, unit_elevation
 from megamek_gym.sim.game import Game
-from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.movement import enumerate_moves, skid_checks
 from megamek_gym.sim.princess_paths import RoundPaths, candidate_paths
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.test_skid_unit import _armor, _java_crits, _JavaDice, _split, REMOVE_PUSHED
-from tools.validation.building_states import DOWNTOWN, FIXTURE, apply_state, load_fixture
+from tools.validation.building_states import (
+    DOWNTOWN, FIXTURE, SKID_TRIGGER, apply_state, load_fixture,
+)
 
 
 @lru_cache(maxsize=None)
@@ -120,6 +123,22 @@ def _dice(log: dict):
     return out
 
 
+def _rebuild(u: dict):
+    """The sim unit of a Java unit dict, with the jump jets a critical hit
+    destroyed taken off (the state corpus's ``rebuild_unit``: ``jj_out``
+    from the slots that are no longer hittable; ``reconstruct_unit`` alone
+    keeps every jet, and a Jenner that lost two would be offered Java's jumps
+    of 5 MP instead of 3)."""
+    from tests.sim_validation.corpus import slim_unit
+    from megamek_gym.sim.unit import LOC_NAMES as _LN
+    unit = reconstruct_unit(u, _name(u))
+    for loc, n in (slim_unit(u).get("jj_out") or {}).items():
+        key = Location(_LN.index(loc))
+        if key in unit.jump_jets_remaining:
+            unit.jump_jets_remaining[key] = max(0, unit.jump_jets_remaining[key] - n)
+    return unit
+
+
 def _game(megamek_dir, rec):
     file_board = _file_board(megamek_dir)
     before, other = rec["before"], rec["other"]
@@ -131,10 +150,10 @@ def _game(megamek_dir, rec):
     game.reset(seed=0)
     apply_state(game.board, rec["state"])
     game._board_hexes = None
-    me = reconstruct_unit(before, _name(before))
+    me = _rebuild(before)
     you = None
     if other is not None:
-        you = reconstruct_unit(other, _name(other))
+        you = _rebuild(other)
         you.moved_this_phase = rec["other_done"]
         you.moved_hexes = other["delta_distance"]
         you.mp_used = other["mp_used"]
@@ -308,32 +327,92 @@ def _inside_skip(rec) -> str | None:
     return None
 
 
+def _variants(moves) -> set:
+    """(end hex, facing, jump, MP, hexes moved) of a move list (Java lists the
+    stay up to three times -- the empty path and each pass's start node --,
+    the sim once: compared as sets, as the state corpus does)."""
+    return {(m["dest_x"], m["dest_y"], m["facing"], bool(m.get("is_jump")), m["mp_used"],
+             m["hexes_moved"]) for m in moves}
+
+
+def _java_variants(rec) -> set:
+    return {(m[0], m[1], m[2], m[5], m[3], m[4]) for m in rec["legal"]}
+
+
+def _skid_targets(rec, eid) -> list:
+    return [(p["target_number"], p["passed"]) for p in sorted(rec["roll_log"]["psrs"],
+                                                               key=lambda p: p["seq"])
+            if p["entity_id"] == eid and p["trigger"] == SKID_TRIGGER]
+
+
 def inside_move(rec, game, me):
-    """The move Java's unit made from inside, as a sim move of the unit's
-    list, or (None, why). From inside the sim offers the moves that stay in
-    the hex (``movement.inside_in_place``); Java's records name which: a
-    "getting up" roll (failed: any get-up of the list, the fall ends the
-    move; passed: the end state's facing), else the stay or a turn to the
-    end state's facing."""
+    """The move Java's unit made from inside, as a move of the sim's list
+    (Java's list, ``test_legal_lists``), or (None, why). The raw observations
+    do not store the action: the move is the one of the list Java's records
+    single out -- the end state (hex, facing, prone, and MP and hexes moved
+    while the round lasts) for a move that did not fall, and for every run the
+    skid checks of its path (``movement.skid_checks``: target numbers in order,
+    up to the failed one); a "getting up" roll that failed ends any get-up of
+    the list in a fall in place. Several candidates whose paths differ before
+    the end (or the failure) leave it out (counted)."""
     eid = me.entity_id
     after = rec["after"].get(str(eid))
     log = rec["roll_log"]
     first_fire = min((w["seq"] for w in log["weapon_attacks"]), default=None)
     psrs = [p for p in log["psrs"] if p["entity_id"] == eid
             and (first_fire is None or p["seq"] < first_fire)]
-    if after is None or (after["x"], after["y"]) != (me.x, me.y):
-        return None, "moved out of the hex (scope step B3)"
-    moves = [m for m in enumerate_moves(me, game.board, list(game.opp_units))]
+    moves = enumerate_moves(me, game.board, list(game.opp_units))
     getup = [p for p in psrs if p["trigger"] == "getting up"]
     if getup and not getup[0]["passed"]:
+        # (a jump of a prone unit starts with GET_UP too: the first get-up
+        # of the list, the fall in place is the same)
         cands = [m for m in moves if m["mp_used"] > 0]
-        return ((cands[0], None) if cands else
-                (None, "a get-up on a move the sim does not offer from inside (scope step B3)"))
-    want_mp = after["mp_used"] if rec["same_round"] else None
-    cands = [m for m in moves if m["facing"] == after["facing"]
-             and (not me.prone or bool(m["mp_used"] > 0) == bool(getup))
-             and (want_mp is None or m["mp_used"] == want_mp)]
-    return (cands[0], None) if cands else (None, "no move of the sim's list ends in Java's state")
+        return ((cands[0], None) if cands else (None, "a failed get-up with no get-up listed"))
+    skids = [(p["target_number"], p["passed"]) for p in psrs if p["trigger"] == SKID_TRIGGER]
+    failed = bool(skids) and not skids[-1][1]
+    base = me.base_piloting_target()
+
+    def skid_ok(m):
+        if m.get("is_jump") or not (m["mp_used"] > me.walk_mp) or me.run_mp <= 1:
+            return not skids
+        checks = skid_checks(game.board, me.x, me.y, me.facing, tuple(map(tuple, m["path"])),
+                             m.get("backward_mask", 0), me.prone)
+        ts = [(base + c[1], None) for c in checks]
+        if failed:
+            return [t for t, _ in ts[:len(skids)]] == [t for t, _ in skids]
+        return [t for t, _ in ts] == [t for t, _ in skids]
+    cands = [m for m in moves if skid_ok(m) and (not me.prone or (m["mp_used"] > 0) == bool(getup))]
+    if not failed:
+        if after is None:
+            return None, "the unit is gone after the move"
+        cands = [m for m in cands if (m["dest_x"], m["dest_y"], m["facing"]) ==
+                 (after["x"], after["y"], after["facing"])]
+        if rec["same_round"]:
+            cands = [m for m in cands if (m["mp_used"], m["hexes_moved"]) ==
+                     (after["mp_used"], after["delta_distance"])]
+        if not cands:
+            return None, "no move of the sim's list ends in Java's state"
+    else:
+        n = len(skids)
+
+        def prefix(m):
+            checks = skid_checks(game.board, me.x, me.y, me.facing, tuple(map(tuple, m["path"])),
+                                 m.get("backward_mask", 0), me.prone)
+            k = checks[n - 1][0]
+            return tuple(map(tuple, m["path"][:k + 1])), m.get("backward_mask", 0) & ((2 << k) - 1)
+        if not cands:
+            return None, "no move of the sim's list has Java's skid checks"
+        groups = {}
+        for m in cands:
+            groups.setdefault(prefix(m), m)
+        if len(groups) > 1:
+            # the paths up to the skid differ: one per prefix, the caller
+            # keeps the one whose skid ends where Java's did
+            return list(groups.values()), None
+    if len({(tuple(map(tuple, m.get("path", ()))), m.get("backward_mask", 0), m["mp_used"],
+             m["hexes_moved"], bool(m.get("is_jump"))) for m in cands}) > 1 and not failed:
+        return None, "several moves end in Java's state"
+    return cands[0], None
 
 
 def check_inside(rec, megamek_dir) -> tuple[str, list]:
@@ -345,10 +424,35 @@ def check_inside(rec, megamek_dir) -> tuple[str, list]:
     move, why = inside_move(rec, game, me)
     if move is None:
         return f"skipped: {why}", []
-    getup = any(p["trigger"] == "getting up" for p in rec["roll_log"]["psrs"]
-                if p["entity_id"] == me.entity_id)
+    if isinstance(move, list):
+        # a skid whose path before the failed check Java's records leave open:
+        # the candidate whose skid ends in Java's state (each replayed on
+        # Java's dice); none or several of them: a difference / left out
+        def replays(m):
+            try:
+                return not check(rec, megamek_dir, move=m, single_attempt=True)[0]
+            except (IndexError, ValueError, AssertionError):
+                return False                # Java's dice ran out or out of step
+        good = [m for m in move if replays(m)]
+        if len(good) != 1:
+            return ("walk / run out, skid (several paths)" if good else "walk / run out, skid",
+                    [] if good else [f"no candidate of {len(move)} replays Java's skid"])
+        move = good[0]
+    psrs = {p["trigger"] for p in rec["roll_log"]["psrs"] if p["entity_id"] == me.entity_id}
+    left = _leaves_hex_of(move, me)
+    kind = ("jump out" if move.get("is_jump") else "walk / run out" if left
+            else "get-up" if "getting up" in psrs else "stay")
+    if SKID_TRIGGER in psrs and any(not p["passed"] for p in rec["roll_log"]["psrs"]
+                                    if p["entity_id"] == me.entity_id
+                                    and p["trigger"] == SKID_TRIGGER):
+        kind += ", skid"
     diffs, _info = check(rec, megamek_dir, move=move, single_attempt=True)
-    return ("get-up" if getup else "stay"), diffs
+    return kind, diffs
+
+
+def _leaves_hex_of(move, unit) -> bool:
+    return ((move["dest_x"], move["dest_y"]) != (unit.x, unit.y)
+            or any(tuple(h) != (unit.x, unit.y) for h in move.get("path", ())))
 
 
 class TestInsideDecisions:
@@ -359,11 +463,11 @@ class TestInsideDecisions:
 
     def test_legal_lists(self, fixture):
         """Every decision of a unit Java has inside a building: the sim's
-        legal-move list (end hex, facing, jump) is Java's wherever Java's is
-        the stay alone -- the collapse filter's lock-in (own mass in the
-        start hex) on the ground floor and in the basement. Where Java offers
-        more, the sim offers the moves that stay in the hex, a subset: the
-        moves out of the building are scope step B3, pinned by count."""
+        legal-move list is Java's -- every (end hex, facing, jump, MP, hexes
+        moved) both ways: the stay alone where the collapse filter locks the
+        unit in (own mass in the start hex), on the ground floor and in the
+        basement; the walks, runs and jumps out of the building where it does
+        not (buildings step B3; the 32 decisions B2 left short)."""
         megamek_dir, fx = fixture
         n = Counter()
         bad = []
@@ -376,38 +480,38 @@ class TestInsideDecisions:
                 continue
             game, me, you = _game(megamek_dir, r)
             assert in_building(me, game.board), r["id"]
-            sim = _mask(enumerate_moves(me, game.board, list(game.opp_units)))
-            java = sorted({(m[0], m[1], m[2], m[5]) for m in r["legal"]})
+            sim = _variants(enumerate_moves(me, game.board, list(game.opp_units)))
+            java = _java_variants(r)
             where = "basement" if r["before"]["elevation"] < 0 else "ground floor"
             if r["before"].get("crew_unconscious") and len(java) > 1:
                 # the harness's M-pilot-out (java_corpus mechanism): Java
                 # enumerates for the client's woken copy (RLBotClient.java:
                 # 549-552); the server's unit, and the sim's, stand still
-                assert sim == [(me.x, me.y, me.facing, False)], r["id"]
+                assert _mask(enumerate_moves(me, game.board, list(game.opp_units))) == \
+                    [(me.x, me.y, me.facing, False)], r["id"]
                 n["M-pilot-out: unconscious, Java lists the woken copy's moves"] += 1
                 continue
-            if len(java) == 1:
-                if sim != java:
-                    bad.append((r["id"], sim, java))
+            if sim != java:
+                bad.append((r["id"], sorted(sim - java)[:4], sorted(java - sim)[:4]))
+            if len({v[:4] for v in java}) == 1:
                 n[f"stay only, {where}"] += 1
             else:
-                assert set(sim) < set(java), r["id"]
-                assert all((x, y) == (me.x, me.y) and not j for x, y, _f, j in sim), r["id"]
-                n[f"more ({'prone' if me.prone else 'standing'}): B3"] += 1
+                n[f"more ({'prone' if me.prone else 'standing'})"] += 1
         assert not bad, bad[:5]
         assert dict(n) == {
             "stay only, ground floor": 209, "stay only, basement": 45,
-            "more (prone): B3": 25, "more (standing): B3": 7,
+            "more (prone)": 25, "more (standing)": 7,
             "M-pilot-out: unconscious, Java lists the woken copy's moves": 1,
             "skipped: continued turn after a failed get-up": 2,
         }, dict(n)
 
     def test_moves_replayed_on_javas_dice(self, fixture):
-        """The moves made from inside (the stay, turns, getting up; a failed
-        "getting up" falls in place: Java's height inside, ``Game
-        .in_place_fall_height``), and the end-of-phase rolls when the round's
-        movement ended with it: both units and the buildings afterwards, the
-        unit's elevation kept, no die left."""
+        """The moves made from inside -- the stay, turns, getting up (a failed
+        "getting up" falls in place: Java's height inside), and the walks,
+        runs and jumps out of the building (buildings step B3), skid checks
+        and skids after leaving included -- and the end-of-phase rolls when
+        the round's movement ended with it: both units and the buildings
+        afterwards, the unit's elevation, no die left."""
         megamek_dir, fx = fixture
         n = Counter()
         bad = []
@@ -423,13 +527,220 @@ class TestInsideDecisions:
                 bad.append((r["id"], kind, diffs))
             n[kind] += 1
         assert not bad, bad[:5]
+        # "several paths": the skid's path before the failed check is open in
+        # Java's records, and more than one candidate replays Java's state
         assert dict(n) == {
-            "stay": 238, "get-up": 5,
-            "skipped: moved out of the hex (scope step B3)": 20,
-            "skipped: a get-up on a move the sim does not offer from inside (scope step B3)": 1,
+            "stay": 238, "get-up": 3, "jump out": 8, "walk / run out": 11,
+            "walk / run out, skid": 2, "walk / run out, skid (several paths)": 2,
             "skipped: continued turn after a failed get-up": 2,
             "skipped: weapon fire in the same log": 23,
         }, dict(n)
+
+
+# ---------------------------------------------------------------------------
+# Inside probes (buildings step B3): every Downtown building hex, five ways
+# ---------------------------------------------------------------------------
+
+_PROBE_UNITS = {"Jenner": "Jenner JR7-D", "Locust": "Locust LCT-1V",
+                "Trebuchet": "Trebuchet TBT-5S", "UrbanMech": "UrbanMech UM-R60"}
+
+
+@pytest.fixture(scope="module")
+def probes(request):
+    from tools.validation.building_states import PROBES, load_probes
+    try:
+        megamek_dir = megamek_dir_for(request.config)
+    except ValueError:
+        megamek_dir = None
+    if not megamek_dir or not PROBES.exists():
+        pytest.skip("needs the megamek tree (board files) and the inside-probe fixture")
+    return megamek_dir, load_probes()
+
+
+def probe_lists(megamek_dir, data, only=None):
+    """Per probe (unit, row index): the sim's list as the fixture stores
+    Java's (variants with the success probability to 6 places; the ground
+    paths' digest)."""
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    from tools.validation.building_states import path_digest
+    base = _file_board(megamek_dir)
+    ex, ey = data["enemy"]
+    for u, rows in data["probes"].items():
+        if only and u not in only:
+            continue
+        for i, (x, y, f, elev, prone, basement, collapsed, _v, _p) in enumerate(rows):
+            b = base.snapshot()
+            b._bldg_basement[x][y] = BASEMENT_NAMES.index(basement)
+            b._bldg_basement_collapsed[x][y] = bool(collapsed)
+            me = Unit(template=UNIT_TEMPLATES[_PROBE_UNITS[u]], entity_id=1, owner=0)
+            you = Unit(template=UNIT_TEMPLATES[_PROBE_UNITS[u]], entity_id=2, owner=1)
+            me.place(x, y, elev)
+            me.facing, me.prone = f, bool(prone)
+            you.place(ex, ey, 0)
+            moves = enumerate_moves(me, b, [you])
+            v = sorted({(m["dest_x"], m["dest_y"], m["facing"], int(bool(m.get("is_jump"))),
+                         m["mp_used"], m["hexes_moved"], round(m["success_probability"], 6))
+                        for m in moves})
+            paths = path_digest(
+                (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"],
+                 tuple(c for h in m.get("path", ()) for c in h), m.get("backward_mask", 0))
+                for m in moves if not m.get("is_jump"))
+            yield u, i, v, paths
+
+
+def probe_failures(megamek_dir, data, only=None) -> list:
+    bad = []
+    for u, i, v, paths in probe_lists(megamek_dir, data, only):
+        row = data["probes"][u][i]
+        java = [tuple(t) for t in row[7]]
+        if v != java or paths != row[8]:
+            bad.append((u, tuple(row[:7]), sorted(set(v) - set(java))[:3],
+                        sorted(set(java) - set(v))[:3], paths == row[8]))
+    return bad
+
+
+class TestInsideProbes:
+    """Java's RL list of a pristine unit inside every Downtown building hex
+    (tests/data/building_probe_states.json.gz: 2,660 probes, a Jenner, a
+    Locust, a Trebuchet and a UrbanMech standing and prone on the ground floor
+    without a basement and above a one-deep one, prone in a collapsed one) --
+    the sim's list is Java's in every probe: each (end hex, facing, jump, MP,
+    hexes moved) both ways, its success probability (building rolls by type
+    and distance, the backward elevation-change roll, skid checks) and the
+    path every ground move carries (``inside.search``, ``inside.jump_search``)."""
+
+    def test_fixture(self, probes):
+        _, data = probes
+        assert {u: len(r) for u, r in data["probes"].items()} == {
+            "Jenner": 665, "Locust": 665, "Trebuchet": 665, "UrbanMech": 665}
+
+    def test_every_probe_exact(self, probes):
+        bad = probe_failures(*probes)
+        assert not bad, (len(bad), bad[:5])
+
+
+class TestInsideSeededErrors:
+    """The inside comparisons notice a rule of buildings step B3 changed by
+    one step (each control fails on at least one probe or decision)."""
+
+    def _fails(self, probes, units=("Locust", "Jenner")):
+        return len(probe_failures(*probes, only=units))
+
+    def test_branch_c_off(self, probes, monkeypatch):
+        """``calcElevation`` branch C (the entity at the bottom of its hex
+        rises onto the next roof) never firing."""
+        from megamek_gym.sim import inside
+        orig = inside.calc_elevation
+        monkeypatch.setattr(inside, "calc_elevation",
+                            lambda b, c, n, a, cl, own: orig(b, c, n, a, cl, own + 99))
+        assert self._fails(probes) > 0
+
+    def test_destination_floor_off(self, probes, monkeypatch):
+        """The destination altitude of a building hex read from the step's
+        elevation instead of the hex's floor (MoveStep.java:3170-3179)."""
+        from megamek_gym.sim import inside
+        monkeypatch.setattr(inside, "_floor_rule", False)
+        assert self._fails(probes) > 0
+
+    def test_no_building_surcharge(self, probes, monkeypatch):
+        from megamek_gym.sim import inside
+        orig = inside.step
+
+        def step(*a):
+            s = orig(*a)
+            if s is not None and s[4]:
+                board, nx, ny = a[0], a[4], a[5]
+                s = (s[0], s[1] - board._bldg_type[nx][ny]) + s[2:]
+            return s
+        monkeypatch.setattr(inside, "step", step)
+        assert self._fails(probes) > 0
+
+    def test_building_roll_distance_modifier(self, monkeypatch):
+        """Rule test (no probe reaches it: around a probed hex the basements
+        are unrolled, so the second step inside rises onto a roof, calcElevation
+        branch C): a Locust walking three hexes through the ground floor of a
+        medium building whose basements are known rolls at base + 1 (medium)
+        for each, + 1 for the third (3-4 hexes moved, Entity.java:8844-8856).
+        Control: without the distance modifier the number changes."""
+        from megamek_gym.sim import inside
+        from megamek_gym.sim.board import BASEMENT_ONE_DEEP_NORMAL
+        from megamek_gym.sim.movement import _PSR_PROBS
+        row = {(3, y): (120, 8, 2) for y in range(0, 8)}
+        b = _town(bldg=row)
+        g, me, you = _two(b, (6, 6), (0, 0))
+        for y in range(8):
+            b._bldg_basement[3][y] = BASEMENT_ONE_DEEP_NORMAL
+        me.place(3, 6, 0)
+        me.facing = 0
+        base = me.base_piloting_target()
+        want = _PSR_PROBS[base + 1] ** 2 * _PSR_PROBS[base + 2]
+
+        def prob():
+            ms = [m for m in enumerate_moves(me, b, [you])
+                  if (m["dest_x"], m["dest_y"], m["facing"]) == (3, 3, 0)]
+            assert len(ms) == 1 and ms[0]["end_elevation"] == 0
+            assert tuple(map(tuple, ms[0]["path"])) == ((3, 5), (3, 4), (3, 3))
+            return ms[0]["success_probability"]
+        assert prob() == pytest.approx(want)
+        monkeypatch.setattr(inside, "distance_roll_mod", lambda d: 0)
+        assert prob() == pytest.approx(_PSR_PROBS[base + 1] ** 3)
+
+    def test_backward_elevation_roll_off(self, probes, monkeypatch):
+        from megamek_gym.sim import inside
+        orig = inside.step
+
+        def step(*a):
+            s = orig(*a)
+            return s if s is None else s[:5] + (False,)
+        monkeypatch.setattr(inside, "step", step)
+        assert self._fails(probes) > 0
+
+    def test_backward_pass_capped_at_walk(self, probes, monkeypatch):
+        """The RL list's backward pass searched to walk MP only (Java: to run
+        MP, the run-prohibited paths competing, RLBotClient.java:1677)."""
+        from megamek_gym.sim import inside
+        orig = inside.search
+
+        def search(board, sx, sy, sf, own, walk, run, *a, backward=False, **kw):
+            return orig(board, sx, sy, sf, own, walk, walk if backward else run, *a,
+                        backward=backward, **kw)
+        monkeypatch.setattr(inside, "search", search)
+        assert self._fails(probes) > 0
+
+    def test_prone_search_from_the_prone_start(self, probes, monkeypatch):
+        """The RL list's prone search started from the empty prone path
+        (Princess's) instead of GET_UP (RLBotClient.java:1811-1821)."""
+        from megamek_gym.sim import inside
+        orig = inside.search
+        monkeypatch.setattr(inside, "search",
+                            lambda *a, **kw: orig(*a, **dict(kw, from_get_up=False)))
+        assert self._fails(probes) > 0
+
+    def test_jump_start_turns_always_legal(self, probes, monkeypatch):
+        """``performIllegalCheck``'s building test off for the start hex: a
+        turn there legal whatever the building's height."""
+        from megamek_gym.sim import inside
+        monkeypatch.setattr(inside, "_jump_start_turn_check", False)
+        assert self._fails(probes, units=("Jenner", "UrbanMech")) > 0
+
+    def test_jump_same_building_allowed(self, probes, monkeypatch):
+        from megamek_gym.sim import inside
+        monkeypatch.setattr(inside, "_jump_same_building_check", False)
+        assert self._fails(probes, units=("Jenner", "UrbanMech")) > 0
+
+    def test_illegal_jump_steps_not_filtered(self, probes, monkeypatch):
+        """An illegal jump step kept in the search without the ground steps'
+        up / down limit (the filter reads the finished step, MOVE_ILLEGAL)."""
+        from megamek_gym.sim import inside
+        monkeypatch.setattr(inside, "_illegal_jump_ground_limit", False)
+        assert self._fails(probes, units=("Jenner", "UrbanMech")) > 0
+
+    def test_turn_on_a_high_roof(self, probes, monkeypatch):
+        """A turn allowed on a roof more than 2 levels up (the floor rule for
+        turns, MoveStep.java:3170-3179, 3333-3346)."""
+        from megamek_gym.sim import inside
+        monkeypatch.setattr(inside, "_turn_floor_check", False)
+        assert self._fails(probes) > 0
 
 
 def _skid_failures(megamek_dir, fx) -> int:
@@ -596,9 +907,13 @@ class TestRule:
         me.prone = True
         g.board._bldg_basement[3][3] = BASEMENT_NONE
         moves = enumerate_moves(me, g.board, [you])
-        assert {(m["dest_x"], m["dest_y"]) for m in moves} == {(3, 3)}
-        assert sorted(m["mp_used"] for m in moves) == [0, 2, 2, 2, 2, 2, 2]
-        up = next(m for m in moves if m["mp_used"] == 2 and m["facing"] == 4)
+        here = [m for m in moves if (m["dest_x"], m["dest_y"]) == (3, 3) and not m.get("path")]
+        # (each pass lists the get-ups, as Java's two searches from GET_UP do)
+        assert {(m["facing"], m["mp_used"]) for m in here} == {(me.facing, 0)} | {
+            (f, 2) for f in range(6)}
+        # (2 x 20 + 10 <= 90: the Locust is not locked in, B3: it can walk out)
+        assert any((m["dest_x"], m["dest_y"]) != (3, 3) for m in moves)
+        up = next(m for m in here if m["mp_used"] == 2 and m["facing"] == 4)
         g.rng = _JavaDice([6, 6], {})            # the get-up roll made
         g._execute_move(me, moves, moves.index(up), (you.x, you.y))
         assert not me.prone and me.facing == 4 and unit_elevation(me, g.board) == 0
@@ -617,11 +932,17 @@ class TestRule:
         you.prone = True
         assert len(enumerate_moves(you, g.board, [me])) == 1
         paths = candidate_paths(you, g.board, me)
-        assert {m["mp_used"] for m in paths} == {0, 1, 2, 3, 2}
+        # her prone paths (stay, turns lying down) and the get-up paths out
+        # (B3), which the collapse rule drops (every one starts with GET_UP)
+        assert {m["mp_used"] for m in paths if m.get("prone")} == {0, 1, 2, 3}
+        assert any(m.get("path") for m in paths)
         valid = validate_paths(paths, you, g.board, (me.x, me.y), others={})
         assert [(m["mp_used"], bool(m.get("prone"))) for m in valid] == [(0, True)]
         you.place(4, 4, 0)
-        assert len(enumerate_moves(you, g.board, [me])) == 7
+        moves = enumerate_moves(you, g.board, [me])
+        assert {(m["facing"], m["mp_used"]) for m in moves if not m.get("path")} == {
+            (you.facing, 0)} | {(f, 2) for f in range(6)}
+        assert any(m.get("path") for m in moves)        # and out of the building (B3)
 
     def test_basement_unit_crushed_by_a_collapse(self):
         """A unit in a basement is destroyed when the building collapses: at
@@ -978,13 +1299,14 @@ class TestStackingLevels:
 
 
 class TestExitFromABuilding:
-    """Princess's move from inside a building either stays in its hex or is
-    executed flagged ``unported`` (scope step B3: Java's exit rules --
-    passBuildingWall, the per-step collapse check -- are not ported)."""
+    """Princess's move from inside a building is executed with Java's exit
+    rules (``_inside_move_steps``, buildings step B3): nothing is flagged
+    ``unported`` any more, and a move that leaves the hex ends on the street
+    at its level (its last step's elevation)."""
 
     @pytest.mark.parametrize("prone", [True, False])
     @pytest.mark.parametrize("rl_xy", [(0, 0), (8, 14)])
-    def test_stays_or_flagged(self, prone, rl_xy):
+    def test_executed_unflagged(self, prone, rl_xy):
         b = _town(16, 17, bldg={(8, 8): (15, 2, 1)})
         g = Game(rl_unit_name="Locust LCT-1V", opponent_unit_names="Locust LCT-1V", board=b,
                  rl_start=rl_xy, opp_starts=(8, 3))
@@ -996,18 +1318,15 @@ class TestExitFromABuilding:
         assert in_building(you, g.board)
         g.board.begin_phase()
         info, = g._move_all_opponents(rl_has_moved=True)
-        left = (you.x, you.y) != (8, 8)
-        assert left == bool(info.get("unported")), info
-        if left:
-            assert info["unported"] == "move out of a building (scope step B3)"
-        # the far start (0, 0): MoveToContact walks her out (Java does too,
-        # PathRanker.java:271-273); the near one keeps her inside
-        assert left == (rl_xy == (0, 0))
+        assert "unported" not in info, info
+        if (you.x, you.y) != (8, 8) and not you.prone:
+            assert unit_elevation(you, g.board) == 0
 
     def test_outcome_parity_counts_it(self, monkeypatch):
-        """``outcome_parity``'s sim record counts a flagged move
+        """``outcome_parity``'s sim record still counts a flagged move
         (``exit_<side>_unported``; the gate's ``exits``,
-        tests/test_parity_gate.py)."""
+        tests/test_parity_gate.py) -- the counter stays for a later step that
+        leaves a case unported; B3 flags none."""
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
         import outcome_parity as op
@@ -1071,3 +1390,179 @@ class TestSkidDisplacementClimb:
         moved = {r["target"] for r in info.get("skid_displaced", [])}
         assert moved == {a.entity_id}
         assert (roof.x, roof.y) == (3, 3)
+
+
+class _Dice(random.Random):
+    """A stand-in rng: ``randint`` returns the next value of *seq* (a 2d6
+    roll is two values), then *rest*."""
+
+    def __new__(cls, *_a, **_k):
+        return super().__new__(cls, 0)
+
+    def __init__(self, seq, rest=4):
+        super().__init__(0)
+        self.seq, self.rest, self.used = list(seq), rest, 0
+
+    def randint(self, a, b):
+        self.used += 1
+        v = self.seq.pop(0) if self.seq else self.rest
+        return min(b, max(a, v))
+
+
+class TestMovesThroughBuildings:
+    """Executing a move from inside a building (``_inside_move_steps``,
+    buildings step B3): rule tests for what Java's records of the inside
+    decisions (all of whose moves went straight out to the street) do not
+    reach, each with a control that the rule changes the result."""
+
+    def _row(self, height=8, btype=2, cf=120, basement=True):
+        from megamek_gym.sim.board import BASEMENT_ONE_DEEP_NORMAL
+        b = _town(bldg={(3, y): (cf, height, btype) for y in range(8)})
+        g, me, you = _two(b, (6, 6), (0, 0))
+        b = g.board
+        if basement:
+            for y in range(8):
+                b._bldg_basement[3][y] = BASEMENT_ONE_DEEP_NORMAL
+        me.place(3, 6, 0)
+        me.facing = 0
+        me.prone = False
+        return g, b, me, you
+
+    def _move(self, me, b, you, dest, path):
+        ms = [m for m in enumerate_moves(me, b, [you])
+              if (m["dest_x"], m["dest_y"]) == dest and tuple(map(tuple, m.get("path", ()))) == path]
+        assert ms, (dest, path)
+        return min(ms, key=lambda m: m["mp_used"])
+
+    def test_wall_rolls_with_the_distance(self):
+        """Two steps through the ground floor of a medium building: a roll at
+        each wall (passBuildingWall, TWGameManager.java:27565-27629; base + 1
+        medium + the distance modifier, none at 1 and 2 hexes): the first
+        passed, the second failed -- ceil(CF / 10) to the unit (front table) --,
+        and each hex loses ceil(20 / 10) = 2 CF whatever the roll. The unit
+        ends inside (elevation 0)."""
+        g, b, me, you = self._row()
+        m = self._move(me, b, you, (3, 4), ((3, 5), (3, 4)))
+        armor = sum(sum(a) for a in me.armor)
+        g.rng = _Dice([6, 6, 1, 1, 3, 4])       # pass, fail, hit location 7 (CT)
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        walls = info["building_steps"]["walls"]
+        base = me.base_piloting_target()
+        assert [(w["hex"], w["target"], w["passed"]) for w in walls] == [
+            ((3, 5), base + 1, True), ((3, 4), base + 1, False)]
+        assert walls[1]["damage"] == 12                          # ceil(120 / 10)
+        assert armor - sum(sum(a) for a in me.armor) == 12
+        assert b._bldg_cf[3][5] == 118 and b._bldg_cf[3][4] == 118
+        assert (me.x, me.y) == (3, 4) and unit_elevation(me, b) == 0 and in_building(me, b)
+
+    def test_no_wall_roll_leaving_or_on_a_roof(self):
+        """Leaving a building for the street and stepping onto a roof roll
+        nothing (checkMovementInBuilding bit 2 only for a step below the hex's
+        BLDG_ELEV, Entity.java:8720-8728): no dice drawn, no CF lost. Control:
+        the step into the ground floor of the next hex does roll."""
+        g, b, me, you = self._row(basement=False)
+        m = next(m for m in enumerate_moves(me, b, [you])
+                 if m.get("path") and m["mp_used"] <= me.walk_mp
+                 and all(b._bldg_cf[x][y] <= 0 for x, y in m["path"]))
+        g.rng = _Dice([])
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert g.rng.used == 0 and "building_steps" not in info
+        assert unit_elevation(me, b) == 0 and not in_building(me, b)
+        g, b, me, you = self._row()
+        m = self._move(me, b, you, (3, 5), ((3, 5),))
+        g.rng = _Dice([6, 6])
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert g.rng.used == 2 and info["building_steps"]["walls"]
+
+    def test_a_backward_step_onto_a_roof_rolls_and_falls_in_the_hex_left(self):
+        """From inside a hex without a basement a backward step into the next
+        hex of the same height rises onto its roof (calcElevation branch C) --
+        legal, the destination altitude is the floor (MoveStep.java:3170-3179)
+        -- and rolls "moving backwards over an elevation change"
+        (MovePathHandler.java:3460-3492). Failed, the unit falls in the hex it
+        left, from its elevation there (lastElevation); ``doEntityFall`` seats
+        it at the step's elevation, the roof at most (TWGameManager.java:
+        24513-24531): on the start hex's roof. Control: passed, it stands on
+        the next roof."""
+        from megamek_gym.sim.board import BASEMENT_NONE
+        g, b, me, you = self._row(height=2, basement=False)
+        b._bldg_basement[3][6] = BASEMENT_NONE
+        me.facing = 3                           # the rear is (3, 5)
+        m = self._move(me, b, you, (3, 5), ((3, 5),))
+        assert m["backward_mask"] == 1 and m["end_elevation"] == 2
+        g.rng = _Dice([1, 1])                   # the roll failed; then 4s
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert info["psr_reason"] == "backwards_elevation_change" and info["fell"]
+        assert (me.x, me.y) == (3, 6) and me.prone and unit_elevation(me, b) == 2
+        g, b, me, you = self._row(height=2, basement=False)
+        b._bldg_basement[3][6] = BASEMENT_NONE
+        me.facing = 3
+        m = self._move(me, b, you, (3, 5), ((3, 5),))
+        g.rng = _Dice([6, 6])
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert not info["fell"] and (me.x, me.y) == (3, 5) and unit_elevation(me, b) == 2
+
+    def test_a_roof_step_checks_the_collapse(self):
+        """A step onto a roof (clearance 0) checks the building under the
+        unit (checkBuildingCollapseWhileMoving, MovePathHandler.java:3555-3566):
+        a roof that carries less than the unit collapses. The RL list never
+        offers such a step (its collapse filter has a 10-ton margin); a move
+        built by hand reaches it. Control: with the check off the roof holds."""
+        from megamek_gym.sim.board import BASEMENT_NONE
+
+        def play(check=True, monkeypatch=None):
+            g, b, me, you = self._row(height=2, basement=False)
+            b._bldg_basement[3][6] = BASEMENT_NONE
+            b._bldg_cf[3][5] = 15                       # less than the Locust's 20 tons
+            m = {"dest_x": 3, "dest_y": 5, "facing": 0, "mp_used": 3, "hexes_moved": 1,
+                 "success_probability": 1.0, "path": ((3, 5),), "backward_mask": 0,
+                 "elevations": (2,), "end_elevation": 2}
+            if not check:
+                g._check_for_collapse = lambda x, y, d: {"hex": (x, y)}
+            g.rng = _Dice([])
+            g._execute_move(me, [m], 0, (you.x, you.y))
+            return b
+        assert play()._bldg_group[3][5] < 0             # rubble
+        assert play(check=False)._bldg_group[3][5] >= 0
+
+    def test_a_step_inside_rolls_an_unknown_basement(self):
+        """A step that ends below a roof in a hex whose basement is unknown
+        rolls it (MovePathHandler.java:2464-2474: ``isOnGround``, elevation
+        below 1): into a building taller than 2 from inside a lower one the
+        step stays on the ground floor (calcElevation branch B)."""
+        from megamek_gym.sim.board import BASEMENT_NONE, BASEMENT_UNKNOWN
+        g, me, you = _two(_town(bldg={(3, 6): (120, 2, 2), (3, 5): (120, 6, 2)}), (6, 6), (0, 0))
+        b = g.board
+        b._bldg_basement[3][6] = BASEMENT_NONE
+        me.place(3, 6, 0)
+        me.facing = 0
+        m = self._move(me, b, you, (3, 5), ((3, 5),))
+        assert m["end_elevation"] == 0
+        g.rng = _Dice([1, 1, 6, 6])             # basement 2 (two deep, feet), the wall passed
+        info = g._execute_move(me, [m], 0, (you.x, you.y))
+        assert info["building_steps"]["basements"][0]["roll"] == 2
+        assert b._bldg_basement[3][5] != BASEMENT_UNKNOWN
+
+    def test_path_elevations_are_the_searches(self, probes):
+        """``inside.path_elevations`` (a path's step elevations worked out
+        from the path alone: Princess's long-range moves from inside) gives
+        the elevations the searches carry, on every move of a sample of the
+        inside probes."""
+        from megamek_gym.sim import inside
+        from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+        megamek_dir, data = probes
+        base = _file_board(megamek_dir)
+        n = 0
+        for u in ("Locust", "Trebuchet"):
+            for x, y, f, elev, prone, basement, collapsed, _v, _p in data["probes"][u][::7]:
+                b = base.snapshot()
+                b._bldg_basement[x][y] = BASEMENT_NAMES.index(basement)
+                b._bldg_basement_collapsed[x][y] = bool(collapsed)
+                me = Unit(template=UNIT_TEMPLATES[_PROBE_UNITS[u]], entity_id=1, owner=0)
+                me.place(x, y, elev)
+                me.facing, me.prone = f, bool(prone)
+                for m in inside.rl_moves(me, b, []):
+                    if m.get("path"):
+                        assert inside.path_elevations(b, x, y, elev, m["path"]) == m["elevations"]
+                        n += 1
+        assert n > 1000

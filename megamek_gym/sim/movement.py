@@ -851,10 +851,21 @@ def enumerate_moves(unit: Unit, board: Board,
 
     sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
 
-    if board.has_any_building and _is_inside(unit, board):
-        # a unit inside a building (buildings step B2): the moves that stay in
-        # the hex (``inside_moves``)
-        moves = inside_moves(unit)
+    inside = board.has_any_building and _is_inside(unit, board)
+    if inside:
+        # a unit inside a building (buildings step B3): Java's searches with
+        # the steps' elevations (``megamek_gym.sim.inside``), the end checked
+        # for stacking with them; its jumps (below) start from its elevation
+        from megamek_gym.sim import inside as _inside
+        enemies = ([] if enemy is None else enemy if isinstance(enemy, list) else [enemy])
+        occ_levels = _inside.enemy_levels(board, enemies)
+        moves = [m for m in _inside.rl_moves(unit, board, enemies)
+                 if _inside.end_stacking_ok(board, unit, m, occ_levels)]
+        if unit.jump_mp > 0:
+            stand_cost = (1 if unit.run_mp == 1 else 2) if unit.prone else 0
+            if unit.run_mp >= stand_cost:
+                moves.extend(_inside.jump_moves(unit, board, enemy_xy=enemy_xy,
+                                                stand_cost=stand_cost, occupant=occupant))
     elif unit.prone:
         moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant)
         # A prone unit with jump jets: Java's RL list starts its jump search
@@ -889,6 +900,7 @@ def enumerate_moves(unit: Unit, board: Board,
     if blocked_hexes:
         moves = [m for m in moves
                  if (m["dest_x"], m["dest_y"]) not in blocked_hexes
+                 or (inside and "elevations" in m)        # checked above
                  or all(stacking_allowed(board, unit, m["dest_x"], m["dest_y"], occ,
                                          jumping=m.get("is_jump", False))
                         for occ in occupants[(m["dest_x"], m["dest_y"])])]
@@ -931,41 +943,6 @@ def enumerate_moves(unit: Unit, board: Board,
 def _is_inside(unit: Unit, board: Board) -> bool:
     from megamek_gym.sim.elevation import in_building
     return in_building(unit, board)
-
-
-def inside_moves(unit: Unit) -> list[dict]:
-    """The moves the sim offers a unit **inside a building** (below its
-    hex's top, in the basement too: ``elevation.in_building``) until scope
-    step B3: those that stay in its hex without a jump. Prone: the stay
-    and, when it can stand (``GetUpStep``: 2 MP, 1 with run MP 1), getting up
-    to each facing (turns are free after standing); standing: the stay and
-    the turns in place (1 MP a hexside, the shorter way). Java's search from
-    inside (``Entity.calcElevation`` branches B / C with the basement type,
-    the surcharge by building type, the entry roll and wall damage, jumps
-    out, MoveStep.java:3170-3179) is not ported, and the sim's default search
-    plans from the roof: it is not used. The collapse filter then decides
-    what remains (``_rl_collapse_filter``; Princess's
-    ``princess_paths.will_building_collapse``), as Java's harness has it:
-    wherever twice the unit's weight + 10 is above the CF, the stay alone
-    (buildings and paved-boards scope, decision U1 (a)). The moves Java
-    offers beyond these (a unit walking or jumping out) are the declared
-    residue of step B3."""
-    x, y, f0 = unit.x, unit.y, unit.facing
-    moves = [{"dest_x": x, "dest_y": y, "facing": f0, "mp_used": 0,
-              "hexes_moved": 0, "success_probability": 1.0, "path": ()}]
-    if unit.prone:
-        stand_cost = 1 if unit.run_mp == 1 else 2
-        if unit.run_mp >= stand_cost:
-            moves += [{"dest_x": x, "dest_y": y, "facing": f, "mp_used": stand_cost,
-                       "hexes_moved": 0, "success_probability": 1.0, "path": ()}
-                      for f in range(6)]
-        return moves
-    for f in range(6):
-        turns = min((f - f0) % 6, (f0 - f) % 6)
-        if 0 < turns <= unit.run_mp:
-            moves.append({"dest_x": x, "dest_y": y, "facing": f, "mp_used": turns,
-                          "hexes_moved": 0, "success_probability": 1.0, "path": ()})
-    return moves
 
 
 def run_damage_probability(unit: Unit, board: Board) -> float:
@@ -2279,8 +2256,14 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                           enemy_xy: tuple[int, int] | None = None,
                           stand_cost: int = 0,
                           occupant: tuple[int, bool] | None = None,
+                          start_alt: int | None = None,
+                          first_step_ok=None,
                           ) -> list[dict]:
     """Enumerate jump moves for a unit with jump jets.
+
+    *start_alt* / *first_step_ok* (a unit inside a building, ``inside
+    .jump_moves``): the altitude the jump MP count from instead of the start
+    hex's roof, and which hexes the first step may enter.
 
     Jump movement ignores terrain costs — each hex costs 1 MP regardless of
     terrain.  The unit can land on any hex within jump_mp hex distance, choosing
@@ -2333,6 +2316,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
     if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
         start_elev -= board._depth[sx][sy]
+    if start_alt is not None:
+        start_elev = start_alt
     max_alt = start_elev + jump_mp
 
     # Intermediate hex altitude check: Java compiles each jump step and the
@@ -2359,6 +2344,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                 if board.hex_distance(sx, sy, nx, ny) != d:
                     continue
                 if elev[nx][ny] + bldg_elev[nx][ny] > max_alt:
+                    continue
+                if d == 1 and first_step_ok is not None and not first_step_ok(nx, ny):
                     continue
                 nxt.add((nx, ny))
         layers.append(nxt)
@@ -2396,6 +2383,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             # height) must not exceed start elevation + jump MP
             dest_alt = elev[x][y] + bldg_elev[x][y]
             if dest_alt > max_alt:
+                continue
+            if dist == 1 and first_step_ok is not None and not first_step_ok(x, y):
                 continue
 
             if dist > 1:

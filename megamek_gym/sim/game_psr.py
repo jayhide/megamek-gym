@@ -170,6 +170,33 @@ class PsrMixin:
             return h
         return e + b.basement_depth(x, y)
 
+    def moving_fall_from(self, prev: tuple[int, int], cur: tuple[int, int], src_elev: int,
+                         elev_now: int) -> tuple[tuple[int, int], int]:
+        """``doEntityFallsInto(entity, lastElevation, prev, cur, ..)``
+        (TWGameManager.java:8990-9017) for a step of a move from inside a
+        building, whose *src_elev* (``lastElevation``, the elevation of the
+        step before) and *elev_now* (``entity.getElevation()``: the step's,
+        set before its rolls, MovePathHandler.java:2457-2458) are the path's,
+        not where the hexes put a unit (``moving_fall``): the lower hex by
+        level (the one entered when level), the height from the source's
+        floor + its elevation (+ its water) to the destination's floor, less
+        the destination's ``BLDG_ELEV``; on the ground floor (elevation 0) of
+        a hex whose basement is known, the basement's depth. Returns ((x, y)
+        fallen into, fall height)."""
+        b = self.board
+        s, d = prev, cur
+        if b.elevation(*s) < b.elevation(*d):
+            s, d = d, s
+        above = src_elev + b._depth[s[0]][s[1]]
+        floor_s = b.elevation(*s) - b._depth[s[0]][s[1]]
+        floor_d = b.elevation(*d) - b._depth[d[0]][d[1]]
+        h = abs(floor_s + above - floor_d)
+        if b._bldg_cf[d[0]][d[1]] > 0:
+            h -= b._bldg_elev[d[0]][d[1]]
+            if b.has_basement_terrain(*d) and elev_now == 0:
+                h = b._depth[d[0]][d[1]] + b.basement_depth(*d)
+        return d, h
+
     def moving_fall(self, prev: tuple[int, int], cur: tuple[int, int]) -> tuple[tuple[int, int], int]:
         """Where a mek falls, and how far, when it fails a piloting roll on
         the step from *prev* into *cur*: Java ``doSkillCheckWhileMoving`` ->
