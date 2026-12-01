@@ -789,6 +789,35 @@ class TestPhysicalIntoBuilding:
         assert melee.can_kick(you, me, b)
 
 
+class TestReplyElevation:
+    """``reply.predict_replies`` hands Princess's ranking the RL unit with its
+    own elevation (``obs_with_elevation``, as ``Game._opponent_moves`` does)
+    and, per destination, the elevation the representative move leaves it at
+    (``elevation.move_end_elevation``): inside its hex it stays inside."""
+
+    def test_rl_unit_inside_keeps_its_elevation(self, monkeypatch):
+        from megamek_gym.sim import reply
+        b = _town_exits(bldg={(3, 3): (120, 3, 4, 0)})
+        g, me, you = _two(b, (6, 6), (3, 5), me="Locust LCT-1V", you="Hunchback HBK-4G")
+        me.place(3, 3, 0)
+        me.prone = False
+        g.rl_moves_first = True
+        assert in_building(me, b)
+        seen = {}
+        orig = reply.select_move
+
+        def spy(cands, opp_obs, e_obs, *a, **kw):
+            seen[(e_obs["x"], e_obs["y"])] = e_obs.get("elevation")
+            return orig(cands, opp_obs, e_obs, *a, **kw)
+        monkeypatch.setattr(reply, "select_move", spy)
+        legal = enumerate_moves(me, b, [you])
+        reply.predict_replies(g, legal)
+        assert seen[(3, 3)] == 0                   # inside, not the roof's 3
+        for (x, y), e in seen.items():
+            if (x, y) != (3, 3):
+                assert e == b._bldg_elev[x][y], (x, y)
+
+
 class TestPrincessPhysicalElevation:
     """Princess's physical guess reads the units' own elevations
     (FireControl.guessToHitModifierPhysical, FireControl.java:524-527:

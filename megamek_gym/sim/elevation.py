@@ -78,6 +78,22 @@ def settle_hex(units, board, x: int, y: int) -> None:
             settle(u, board)
 
 
+def move_end_elevation(unit, board, move: dict) -> int:
+    """The elevation *move* leaves *unit* at: the move's ``end_elevation``
+    when it carries one (a move from inside a building, whose steps' elevations
+    Java computes with ``Entity.calcElevation``), else the unit's own for a
+    ground move that stays in its hex (Java computes a step's elevation only
+    on a hex step: a stay, turns and getting up keep it, MoveStep.java:605-650),
+    else where a move puts a unit in the destination hex (``hex_elevation``)."""
+    e = move.get("end_elevation")
+    if e is not None:
+        return e
+    x, y = move["dest_x"], move["dest_y"]
+    if (x, y) == (unit.x, unit.y) and not (move.get("is_jump") or move.get("jumping")):
+        return unit_elevation(unit, board)
+    return hex_elevation(board, x, y)
+
+
 def unit_elevation(unit, board) -> int:
     """*unit*'s elevation above the level of its hex (Java
     ``Entity.getElevation()``): the stored ``Unit.elevation`` while the unit is
