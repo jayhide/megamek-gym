@@ -39,7 +39,10 @@ and their callers), for speed comparisons between two trees.
 Measures the tree it lives in (its repo root goes first on ``sys.path``).
 
 References: ``tests/data/game_hashes.json`` / ``game_hashes_long.json``, 8 games
-per cell, recorded on bf2-release sim dba7421 (2026-11-30: hull breach,
+per cell, recorded on batch-1201 sim 39f3d84 (2026-12-01: the next sim batch --
+run-damage roll, Princess's line of sight at current heights, physical-attack
+fixes, skid into a unit, RL-list water / deck legality, re-measured Downtown
+zones; every board); before that on bf2-release sim dba7421 (2026-11-30: hull breach,
 Princess's water hazard and prone-start water roll; BattleForce 2 / Downtown cells
 only); before that on batch-final sim 7830c0d (2026-11-29, the merged sim-fix
 batch), on merged master aca1cfc (2026-11-27, Princess's herding

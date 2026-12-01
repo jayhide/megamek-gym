@@ -8,7 +8,11 @@ digests there, and again on batch-final sim 7830c0d (2026-11-29: the merged
 sim-fix batch -- skid rule, unmoved-enemy estimate, water cover, deep-water
 jump, RL legal-list fixes, Princess's MoveToContact), and again on bf2-release
 sim dba7421 (2026-11-30: hull breach, Princess's water hazard and prone-start
-water roll; BattleForce 2 / Downtown cells only), both forms identical. A
+water roll; BattleForce 2 / Downtown cells only), and again on batch-1201 sim
+39f3d84 (2026-12-01: the run-damage roll, Princess's line of sight at current
+heights, the physical-attack fixes, skid into a unit, the RL list's water /
+deck legality, the re-measured Downtown start zones; every board), both forms
+identical. A
 subset replays here in both forms of the search (the compiled pathfinder, built for
 the session by conftest, and the Python body); the full gate is ``game_hash.py
 check tests/data/game_hashes.json --jobs 12`` (~1 min). The gate must notice a
@@ -22,7 +26,7 @@ inlined.)
 ``tests/data/game_hashes_long.json`` holds the long-game cells
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
 on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
-on 7830c0d and on dba7421.
+on 7830c0d, on dba7421 and on 39f3d84.
 """
 
 from __future__ import annotations
@@ -72,7 +76,7 @@ def _replay(cell, reference, n):
 
 
 def test_reference_covers_the_cells(reference):
-    assert reference["sim"] == "dba7421"
+    assert reference["sim"] == "39f3d84"
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -86,7 +90,7 @@ def test_games_match_the_reference(reference, cell, form):
 
 
 def test_long_reference_covers_the_long_cells(long_reference):
-    assert long_reference["sim"] == "dba7421"
+    assert long_reference["sim"] == "39f3d84"
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)
@@ -125,13 +129,20 @@ def test_gate_notices_a_java_order_tie_break(reference, monkeypatch):
     assert got[0]["hash"] != reference["cells"]["locust_bf2"][0]["hash"]
 
 
+# The output tie-break controls replay locust_bf2's second reference game (seed
+# 1001): on the batch-1201 sim (39f3d84) the first game (seed 1000) has no walk /
+# run output tie that decides a move, the flipped tie leaves it identical; seeds
+# 1001 and 1003-1007 differ under it.
+_TIE_GAME = 1
+
+
 def test_gate_notices_an_output_tie_break(reference, monkeypatch):
     """The RL list (equal hexes and success probability: the later path wins)."""
     monkeypatch.setattr(mv, "_pathfind", None)
     monkeypatch.setattr(mv, "_is_better_output",
                         lambda hm, psr, ehm, epsr: hm > ehm if hm != ehm else psr >= epsr)
-    got = _replay("locust_bf2", reference, 1)
-    assert got[0]["hash"] != reference["cells"]["locust_bf2"][0]["hash"]
+    got = _replay("locust_bf2", reference, 2)
+    assert got[_TIE_GAME]["hash"] != reference["cells"]["locust_bf2"][_TIE_GAME]["hash"]
 
 
 # The Python body's inlined java.util.PriorityQueue sifts (Princess's search):
@@ -207,11 +218,11 @@ def test_gate_notices_a_compiled_tie_break(reference, pathfind_module, pathfind_
     copy.write_text(src.replace(old, new))
     perturbed = pathfind_builder(source=copy, tag=name)
     monkeypatch.setattr(mv, "_pathfind", perturbed)
-    got = _replay("locust_bf2", reference, 1)
-    assert got[0]["hash"] != reference["cells"]["locust_bf2"][0]["hash"]
+    got = _replay("locust_bf2", reference, 2)
+    assert got[_TIE_GAME]["hash"] != reference["cells"]["locust_bf2"][_TIE_GAME]["hash"]
     monkeypatch.setattr(mv, "_pathfind", pathfind_module)      # the real build: identical
-    got = _replay("locust_bf2", reference, 1)
-    assert got[0]["hash"] == reference["cells"]["locust_bf2"][0]["hash"]
+    got = _replay("locust_bf2", reference, 2)
+    assert got == reference["cells"]["locust_bf2"][:2]
 
 
 # The compiled jump enumeration and move-dict output: a copy of _pathfind.c
