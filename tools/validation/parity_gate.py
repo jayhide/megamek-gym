@@ -109,8 +109,13 @@ def cell_stats(recs: list[dict], merge_crew: bool) -> dict:
             continue
         m, sd, k = op._mean_sd([fn(r) for r in recs])
         scal[name] = [k, m, sd]
+    # a part of a skid into a unit the port does not follow (outcome_parity
+    # .skid_unported); a skid that ends against a building is ported (B2) and
+    # counted apart
     skid_stops = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
-                     if k.startswith("skid_") and k.rsplit("_", 1)[-1] in ("building", "unported"))
+                     if k.startswith("skid_") and k.endswith("_unported"))
+    skid_buildings = sum(v for r in recs for k, v in (r.get("rolls") or {}).items()
+                         if k.startswith("skid_") and k.endswith("_building"))
     # what the port does not follow around a unit inside a building: a move
     # out of it without Java's exit rules (scope step B3; game_movement
     # ._execute_move ``unported``), Princess's attack at the building of the
@@ -122,7 +127,7 @@ def cell_stats(recs: list[dict], merge_crew: bool) -> dict:
     return {"n": n, "outcome": {o: out.get(o, 0) for o in ("WIN", "LOSS", "DRAW")},
             "cap": sum(1 for r in recs if r["truncated"]),
             "endings": dict(sorted(ends.items())), "scalars": scal, "skid_stops": skid_stops,
-            "exits": exits, "bldg_attacks": bldg_attacks}
+            "skid_buildings": skid_buildings, "exits": exits, "bldg_attacks": bldg_attacks}
 
 
 def _count(st: dict, q: str) -> int:
@@ -420,7 +425,7 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
     res = {}
     for g, cids in sorted(by_group.items()):
         pairs, cells, errors, panel, skid, n_sim = [], {}, 0, 0, 0, 0
-        exits = bldg_attacks = 0
+        exits = bldg_attacks = skid_bldg = 0
         for cid in sorted(cids):
             c = ref["cells"][cid]
             recs = sim_recs[cid]
@@ -432,6 +437,7 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
             panel += len(pf)
             skid += s["skid_stops"]
             exits += s.get("exits", 0)
+            skid_bldg += s.get("skid_buildings", 0)
             bldg_attacks += s.get("bldg_attacks", 0)
             n_sim += s["n"]
             cells[cid] = {"quantities": group_quantities([(s, j)]), "panel_flags": pf,
@@ -440,6 +446,7 @@ def evaluate(ref: dict, sim_recs: dict[str, list[dict]]) -> dict:
                   "n_sim": n_sim, "n_java": sum(j["n"] for _, j in pairs), "pairs": len(pairs),
                   "sim_errors": errors, "panel_flags": panel,
                   "skid_stops_per_1000": round(1000 * skid / max(1, n_sim), 1),
+                  "skid_buildings_per_1000": round(1000 * skid_bldg / max(1, n_sim), 1),
                   "exits_per_1000": round(1000 * exits / max(1, n_sim), 1),
                   "bldg_attacks_per_1000": round(1000 * bldg_attacks / max(1, n_sim), 1),
                   "cells": cells}
@@ -537,9 +544,14 @@ def format_gate(res: dict, verd: dict, accepted: dict | None, verbose: bool = Fa
     info = [(g, r) for g, r in res.items() if r["skid_stops_per_1000"]]
     if info:
         lines.append("")
-        lines.append("skids where the port stops short of Java (a building in the way; a part of a "
-                     "skid into a unit not ported), per 1000 sim games: "
+        lines.append("skids where the port stops short of Java (a part of a skid into a unit "
+                     "not ported), per 1000 sim games: "
                      + ", ".join(f"{g} {r['skid_stops_per_1000']:g}" for g, r in info))
+    info = [(g, r) for g, r in res.items() if r.get("skid_buildings_per_1000")]
+    if info:
+        lines.append("")
+        lines.append("skids that end against a building (ported, B2), per 1000 sim games: "
+                     + ", ".join(f"{g} {r['skid_buildings_per_1000']:g}" for g, r in info))
     info = [(g, r) for g, r in res.items() if r.get("exits_per_1000")]
     if info:
         lines.append("")

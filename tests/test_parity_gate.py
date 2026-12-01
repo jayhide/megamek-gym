@@ -152,10 +152,21 @@ class TestGroupQuantities:
         record's ``exit_<side>_unported`` rolls), apart from the skids."""
         rec = op.play_sim_game(_cell(max_rounds=2), 0)
         a = dict(rec, rolls={**rec["rolls"], "exit_opp_unported": 2, "skid_rl_unported": 1,
-                             "bldg_attack_opp_unported": 3})
+                             "bldg_attack_opp_unported": 3, "skid_opp_building": 4})
         st = pg.cell_stats([a, rec], False)
         assert st["exits"] == 2 and st["skid_stops"] == 1 + 2 * rec["rolls"].get("skid_rl_unported", 0)
         assert st["bldg_attacks"] == 3
+        # a skid that ends against a building is ported (B2): not a stop short of Java
+        assert st["skid_buildings"] == 4 + 2 * sum(v for k, v in rec["rolls"].items()
+                                                   if k.startswith("skid_") and k.endswith("_building"))
+
+    def test_skids_into_buildings_on_their_own_line(self):
+        res = {"g": dict(_res(_q())["g"], skid_stops_per_1000=1.5, skid_buildings_per_1000=9.0)}
+        text = pg.format_gate(res, pg.verdicts(res, None), None)
+        short = [ln for ln in text.splitlines() if ln.startswith("skids where the port stops short")]
+        bldg = [ln for ln in text.splitlines() if ln.startswith("skids that end against a building")]
+        assert short and short[0].endswith("g 1.5") and "building" not in short[0]
+        assert bldg and bldg[0].endswith("g 9")
 
     def test_exits_and_building_attacks_on_separate_lines(self):
         res = {"g": dict(_res(_q())["g"], exits_per_1000=2.5, bldg_attacks_per_1000=7.0)}
