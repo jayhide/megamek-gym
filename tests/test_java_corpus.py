@@ -121,7 +121,15 @@ PINNED: dict[str, tuple[str, int]] = {
     # elevation and a unit inside gets the moves that stay in its hex
     # (movement.inside_moves): the sim-only roof moves of 8 decisions are gone;
     # what is left is Java's moves out of the building (B3)
-    "M-inside": ("known (B3: moves out of a building not ported)", 2138),
+    # 2138 before buildings step B3 (2026-12-01): the moves out of a building are
+    # Java's (megamek_gym.sim.inside); 6 of the 13 states inside are now exact. The 662
+    # left are in 7 states whose list depends on building state this corpus does not
+    # keep (ce1c938d5f: no basement types, no CF; the comparator reads the board file):
+    # 2 fit Java's list exactly with a one-deep basement under the unit, 1
+    # (skid/dt_locust_1:15) is exact in tests/data/building_states.json.gz, which
+    # carries Java's building state; with it all 286 compared decisions inside and all
+    # 2,660 inside probes are exact (tests/test_buildings_inside.py)
+    "M-inside": ("known (the corpus keeps no building state: basements, CF)", 662),
     "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
     # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
     # 1244 before B2: the reconstruction seats Java's elevation under the bridge
@@ -161,7 +169,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
     # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
     "M-prob": ("known (path identity, sim-status 'Skidding')", 2491),      # 2493 before the bridge rule
-    "M-path": ("known (path identity)", 10195),   # 10295 before the collapse filter's mass term; 10205 before the level-aware stacking check (B2 review L2)
+    "M-path": ("known (path identity)", 10229),   # 10295 before the collapse filter's mass term; 10205 before the level-aware stacking check (B2 review L2); 10195 before B3 (+34: variants of the 7 M-inside states above, now shared, on another path under the board file's building state)
     # --- fire -----------------------------------------------------------------
     # Hull breach, verified as the cause on the records that carry Java's breach state
     # (megamek rl-building-fields: docs/experiments/2026-11-29-bridge-fields-and-breach.md) and
