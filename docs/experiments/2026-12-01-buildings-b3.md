@@ -1,0 +1,175 @@
+# Units and buildings, step B3: moves out of a building
+
+Date: 2026-12-01 · Status: **concluded: ported; exact on every compared Java list and replay of a unit inside**
+(game-hash and gate readings below; nothing re-recorded)
+Git: megamek-gym branch `buildings-b3` from `buildings-b2` (`e33a724`): review follow-ups `63f322a`..`07017a6`, port
+`fe8a436`, corpus re-pin `6cf0c0c`, the gate's crash fix `b706cef`, docs. Java read at megamek main `2514e5fd00` (read only). One Java investigation
+with a logging build: megamek branch `rl-b3-jump-dump` (`44056e11dc`, a worktree; debug prints only, never on main).
+
+Step **B3** of the [buildings and paved-boards scope](2026-11-29-buildings-and-paved-boards-scope.md) (row 9), after
+[B2](2026-12-01-buildings-b2.md), whose RL list and Princess's paths offered a unit inside only the moves that stay in
+its hex.
+
+## Question
+
+Does an exact port of Java's moves from inside a building -- the searches with each step's elevation, the jumps out,
+the wall rolls and the collapse check at execution -- reproduce Java's lists and moves for a unit inside, on Java's
+own records: the 32 decisions B2 left short, Java's inside probes, the executed exits?
+
+## Review follow-ups of B2 (separate commits, before the port)
+
+1. `63f322a` **Princess refuses any target inside a building.** `PhysicalCalculator.getBestPhysicalAttack0`
+   (PhysicalCalculator.java:418-424) swaps in a `BuildingTarget` whenever `Compute.isInBuilding(game, to)`, wherever
+   the attacker stands -- inside the same building too. `melee.select_best_physical` returns None for a target inside;
+   `attacks_the_building_unported` flags it (the building attack itself stays B4 / B5). Test:
+   `TestPhysicalIntoBuilding::test_princess_in_the_same_building_targets_the_building` (control: the target on the
+   roof is attacked, no flag); the seeded control of the attack rule now switches both rules off.
+2. `fb6e430` **`reply.predict_replies` reads the RL unit with its elevation** (`obs_with_elevation`, as
+   `Game._opponent_moves`), and per destination the elevation its move leaves (`elevation.move_end_elevation`: the
+   move's `end_elevation`, else the unit's own in its hex, else the hex's); `reply._ghost` seats a move's
+   `end_elevation`. `TestReplyElevation` (fails on `e33a724`).
+3. `ae1c018` **Princess's paths around the hex the RL unit left** see it as it stood there at round start
+   (`Game._rl_moved_from_occupant`: its elevation and prone state), not the roof rule.
+   `TestStackingLevels::test_paths_around_the_hex_the_rl_unit_left` (control: the roof rule refuses the hex).
+4. `21ff4f6` **Compiled-vs-Python equivalence of `blocked_ok` / `force_block`**
+   (`test_pathfind_ext.py::test_blocked_ok_and_force_block_match_the_python_body`): 360 random searches over every
+   board (building hexes blocked, roof starts) and every Downtown roof pair the roof rule lets in, both verdicts
+   checked to differ from the roof rule somewhere; a seeded control (the compiled call given `force_block=False`)
+   fails.
+5. `07017a6` **The gate prints exits and building attacks on separate lines** (`bldg_attacks_per_1000`).
+
+## The rules ported (megamek `2514e5fd00`)
+
+| Rule | Java | Sim |
+|---|---|---|
+| Java's RL list searches a unit inside like any other -- `LongestPathFinder` forward and backward, the jumps by `ShortestPathFinder` -- and each step compiles from the unit's elevation: `calcElevation(previous hex, hex, previous step's elevation, climb)` with branch C reading the entity's own elevation (a hex without a basement pops the next step onto the roof) | RLBotClient.java:1625-1821; MoveStep.java:605-650; Entity.java:2317-2480 | `inside.search` (Java's queue order, the step's elevation in every queue entry: two paths with different elevations compete for one node, as in Java), `inside.step` |
+| Destination altitude of a building hex = its **floor** while the entity's own elevation is 0 in climb mode; up / down limit 2 on it; a backward step must keep it; a turn is a step in its hex (so no turn on a roof more than 2 up, none after a backward step that changed the altitude: the turn keeps `isThisStepBackwards`) | MoveStep.java:3170-3179, 3224-3236, 3333-3346 | `inside.step`, `turn_possible` |
+| Climbing onto a building from outside or a lower one more than 2 levels: illegal, but searched (compile-time) | MoveStep.java:2544-2566 | the path's `illegal` flag |
+| MP: 1 + terrain + change of absolute height + the type value (light 1 ... hardened 4) when the step ends below `BLDG_ELEV` | MoveStep.java:2770-3043 | `inside.step` |
+| Success probability: the building roll (base + 0 / 1 / 2 / 5 by type + 1 ... 6 by hexes moved so far) for a step that ends below the hex's top; "moving backwards over an elevation change" (base roll); water entry; skid checks of a run | SharedUtility.java:194-600, :509-523, :533-548; Entity.java:8686-8858 | `inside.search`, `building_roll_target`, `best_paths` |
+| Enemy in the hex: levels overlap with the step's elevation (`isEnemyIn`); the end: `stackingViolation` from the start hex | MoveStep.java:3478-3485, 801; Compute.java:552-680, 723-745 | `inside.step`, `end_stacking_ok` |
+| RL list: backward pass to **run** MP with its run-prohibited (illegal) paths competing; a prone unit's searches from **GET_UP**; every path competes in `addWalkAndRunPaths`, illegal ones dropped afterwards | RLBotClient.java:1677, 1811-1821, 1833-1879, 1710-1730 | `inside.rl_moves` |
+| Princess: backward pass to walk MP, a prone unit's from the empty prone path, the last path of each deque if legal; her prone turns; jumps (none while prone: START_JUMP alone) | PathEnumerator.java:286-313 | `inside.princess_moves`, `princess_paths._inside_paths` |
+| Jumps: one path per node replaced only by a strictly better one (MP, then hexes); `performIllegalCheck` after the filter -- a step (a turn too) in a building taller than jump MP + own elevation + the level difference, a step off the shortest line -- illegal paths kept and read by the filter as ground steps (up / down 2); the first step may not enter the same building from below its roof | ShortestPathFinder.java:100-105; MovePathRelaxer.java:44-66; MovePath.java:477-511; MoveStep.java:3524-3541, 3620-3651 | `inside.jump_search`, `jump_moves` |
+| Execution of a ground move from inside, per step in `MovePathHandler`'s order: elevation set, basement rolled on the ground in a building hex, skid check, water roll, backward elevation-change roll (failed: falls in the hex left from `lastElevation`), `passBuildingWall` on entering below the top (roll with the distance, damage ceil(CF / 10) on failure, CF - ceil(t / 10) always), the collapse check on a roof step (clearance 0), stop on a fall | MovePathHandler.java:2445-2474, 2547-2611, 2972-2987, 3460-3566, 3651-3658; TWGameManager.java:27565-27629, 27658-27672, 8990-9017, 24490-24531 | `game_movement._inside_move_steps`, `_pass_building_wall(distance)`, `game_psr.moving_fall_from` |
+| Princess's long-range paths from inside (not Java-checked, B7) execute the same way, their elevations from the path | -- | `inside.path_elevations` |
+
+The B2 flag `unported` on Princess's move out of a building is gone: **`exit_*_unported` is 0 by construction** (the
+counter stays in `outcome_parity` / the gate for a later step).
+
+**Found on the way (Java read and checked with a logging build):** why Java's prone Jenner jumps from inside only
+straight ahead. A turn in the start hex is a jump step in a building hex, and `MovePath.performIllegalCheck`
+(MovePath.java:497-511) makes any jump step into a building taller than jump MP + the entity's elevation illegal --
+after the legality filter, so the illegal path stays in the search and then fails the filter as a ground step. The
+logging build (`rl.debug.b3`: `MoveStep.compile`'s movement type before `performIllegalCheck`, the relax decisions
+of `AbstractPathFinder.run`) showed the turn compiling to MOVE_JUMP and its continuations cascading, and the turned
+paths at a tall roof never re-entering the queue.
+
+## Validation (Java's lists and dice, no JVM)
+
+- **Inside probes** (new fixture `tests/data/building_probe_states.json.gz`, `building_states.py probes --write` from
+  `runs/java_corpus/4df46c5cb8/games/inside`): a pristine Jenner, Locust, Trebuchet and UrbanMech inside every one of
+  Downtown's 133 building hexes, facing 3, standing and prone without a basement and above a one-deep one, prone in a
+  collapsed basement: **2,660 probes, every list exact** -- each (end hex, facing, jump, MP, hexes moved) both ways,
+  its success probability to 6 places, and a digest of every ground move's path (`TestInsideProbes`). B2 offered the
+  stay / get-ups only; the first port of the search was exact on 470 of them, the rest closed rule by rule
+  (jump-turn building test, Java's jump search with illegal paths, the floor rule for turns, the turn after a backward
+  step, the RL backward pass to run MP, the RL prone search from GET_UP).
+- **Decisions inside** (`tests/data/building_states.json.gz`): all **286 compared decisions exact** both ways in
+  (end hex, facing, jump, MP, hexes moved) -- 254 stay-only, and the 32 B2 left short (25 prone, 7 standing) --
+  (`TestInsideDecisions::test_legal_lists`); against the raw records also in success probability and path: 279 exact
+  as lists, 7 equal as sets (Java lists the stay three times for a standing unit: the empty path and each pass's start
+  node). Fixture fix: the reconstruction now takes off the jump jets a critical hit destroyed (`_rebuild`, as the
+  state corpus's `jj_out`): a Jenner with 3 jump MP was offered 5.
+- **Moves made inside, on Java's dice** (`test_moves_replayed_on_javas_dice`): 238 stays, 3 get-ups, **8 jumps out,
+  11 walks / runs out, 4 skids after leaving** (2 singled out by their end, 2 where several candidate paths before the
+  failed check replay Java's state) -- both units, elevations, every building hex, no die left; 23 with weapon fire
+  and 2 continued turns left out (as B2). B2 left 21 of these out. No executed exit in the 157 games passes through
+  another building hex (no wall roll in the records): the wall, the backward roll and its fall, the roof collapse
+  check and the basement roll on entering are rule tests (`TestMovesThroughBuildings`, each with a control).
+- **Seeded errors** (`TestInsideSeededErrors`, each fails on the probes): branch C off, the floor rule off, no type
+  surcharge, the backward roll off, the RL backward pass capped at walk MP, the RL prone search from the prone start,
+  the jump start-turn test off, the jump same-building rule off, illegal jump steps without the ground limit, turns on
+  a high roof allowed; and a rule test of the distance modifier (no probe reaches 3 hexes inside: around a probed hex
+  the basements are unrolled, so the second step inside pops onto a roof).
+- **Java state corpus** (ce1c938d5f slice, `java_corpus.py pin`): 13 Downtown decisions inside move, all toward Java
+  (6 now exact; shared variants 214,663 -> 216,222); `M-inside` 2,138 -> **662**, `M-path` 10,195 -> 10,229 (+34:
+  variants of the remaining states now shared, on another path), lowered by hand. The 662 are in 7 decisions whose
+  lists depend on building state the corpus does not keep (no basements, no CF: the comparator reads the board file);
+  2 fit Java's list exactly with a one-deep basement under the unit, 1 (`skid/dt_locust_1:15`) is exact in the
+  building fixture, which has Java's state. BACKLOG row.
+
+Measured here: everything in this section.
+
+## Game hash and gate
+
+**Game hash** (`game_hash.py check`, both references as committed -- sim `dba7421` --, compiled and pure Python,
+`MEGAMEK_CHECK_ELEVATION=stale`, tree `6cf0c0c`'s sim `fe8a436`): default **14 of 296** differ, long **6 of 64**,
+the same lists in both forms -- the same games as B2's review tree (`b2/fix`); **BattleForce 2 and every open-board
+cell IDENTICAL.** Against B2's digests 16 games have new ones: `locust_downtown` 1002, 1004; `preta_downtown` 1001,
+1002, 1003, 1007; `treb_downtown` 1004; `hbk_downtown` 1000; `jenner_downtown_sprint` 1000, 1004; `hbk_downtown_long`
+1001; `locust_downtown_long` 1000, 1001, 1002, 1004, 1005 (`locust_downtown` 1005, `jenner_downtown` 1002,
+`jenner_downtown_sprint` 1001, 1002 unchanged). Attribution (the 16 games played on B2's and B3's trees, round logs compared, B3's
+events logged; scratch `b3/s/attr.py`): in 5 the first differing round is a move out of a building (the RL unit walks
+out in `locust_downtown_long` 1002 and `treb_downtown` 1004 and jumps out in `jenner_downtown_sprint` 1004; Princess
+walks out in `preta_downtown` 1002 and 1007); in the other 11 a unit is inside a building during the game and its
+list from there is the B3 search's -- the RL list, or the paths Princess computes for the RL unit inside (her
+unmoved-enemy estimate, `candidate_end_states`), which now hold the moves out. No reference re-recorded.
+
+**Gate** (`outcome_parity.py gate --workers 4`, compiled, 61 cells, 25,000 sim games, 426 s; tree `6cf0c0c`): the
+first run had **2 crashed games** (`princess__locust_v_locust__citydowntown`, seeds 83 and 128): Princess's long-range
+path from inside -- not the inside search's (B7) -- held a step the search refuses (from a 3-high roof the first step
+rose onto, the floor 3 levels down), and the execution's MP looked the step up in the search's legality. Fixed (the
+step is costed, `inside.step_cost`, not judged; `TestMovesThroughBuildings::test_a_path_the_search_would_refuse_is_executed`)
+and that group re-run (`--only`, 2,400 games, same gaps to the decimal). **BattleForce 2 and Woodland groups
+unchanged.** Exit 1: **5 BRANCH + 1 BRANCH (B -> B)**, all Downtown; against B2's review gate (`b2/fix/gate.txt`:
+7 BRANCH + 1 MOVED) per group, gap = sim - Java:
+
+| Group | B2 review | B3 | Cause |
+|---|---|---|---|
+| `dual__jenner_v_jenner__citydowntown` | BRANCH A -> B: DRAW **+10.3\***, CAP **+10.2\*** | **ok** (A): DRAW -1.8, CAP -2.5, WIN -1.7, LOSS +3.5 | **the Jenner overshoot is gone**: a Jenner inside jumps out as Java's does (`inside.jump_search`; 65 of its 74 locked hexes are not locked for a jump, the B2 entry) |
+| `princess__jenner_v_jenner__citydowntown` | MOVED: WIN +3.0, LOSS -2.5 | **ok**: WIN -3.2, LOSS +3.7 (move +1.2 / -0.7) | same |
+| `dual__locust_v_locust__citydowntown` | BRANCH A -> B: DRAW **+8.2\***, CAP **+8.8\***, WIN -4.1, LOSS -4.1 | BRANCH A -> B: DRAW **+6.5\***, CAP **+7.2\***, WIN -2.8, LOSS -3.8 | the Locust overshoot shrinks by 1.7 / 1.6 points (it walks and runs out now), **still flagged**. Candidates (unverified): fire at and from a unit inside drawn at the hex surface + 1 (B4: a unit inside is shot at, and shoots, as if standing on the street), the backward step onto a roof (BACKLOG row 'the floor rule'), Princess's building attacks (below) |
+| `princess__locust_v_locust__citydowntown` | BRANCH B -> B: DRAW **+6.9\***, CAP **+8.0\***, LOSS **-5.8\*** | BRANCH B -> B: DRAW **+3.4\***, CAP **+4.5\***, LOSS -0.4 (LOSS no longer flagged) | toward Java by 3.5 / 3.5 / 5.4 points; DRAW / CAP still just over the flag bar (same candidates) |
+| `princess__preta_v_preta__citydowntown` | BRANCH B -> A: WIN **+7.7\***, LOSS **-11.8\***, DRAW +4.2, CAP +4.7 | BRANCH B -> A: WIN +2.2, LOSS -6.8, DRAW +4.7, CAP +5.2 (nothing flagged) | toward Java on WIN / LOSS: the RL Preta inside a hardened building is not locked in (2 x 45 + 10 = 100 <= 120) and walks out where Princess cannot kick it (B2's F1 removed the kicks; Java's Princess attacks the building instead, not ported) |
+| `dual__hunchback_v_hunchback__citydowntown` | BRANCH B -> A: DRAW -4.0, CAP -4.8 | BRANCH B -> A: DRAW -4.5, CAP -5.5 | same verdict; within 0.7 point |
+| `dual__preta_v_preta__citydowntown` | BRANCH B -> A: WIN +7.2, LOSS -7.2, DRAW 0.0, CAP -0.5 | BRANCH B -> A: WIN +7.0, LOSS -5.7, DRAW -1.3, CAP -1.8 | same verdict; within 1.5 points |
+| `dual__trebuchet_v_trebuchet__citydowntown` | BRANCH B -> A: DRAW -5.3, CAP -5.8 | BRANCH B -> A: DRAW -6.5, CAP -7.2 | same verdict; 1.2 / 1.4 points away from Java (the Trebuchet now leaves hardened buildings, 2 x 50 + 10 <= 120) |
+
+The other Downtown groups within 1 point of B2's (`princess__hunchback`, `princess__trebuchet`), the UrbanMech groups
+unchanged to the decimal (cause not read). The four "B -> A" verdicts are B2's, still against the accepted table (not re-recorded). The per-1000
+lines (follow-up 5): moves out of a building without Java's rules **0** (the line is gone); Princess's attacks at the
+building of the RL unit inside it, per 1000 games: Hunchback 221.7, Jenner 80, Locust 647.6, Preta 860, Trebuchet
+256.7 (B2 printed exits + attacks together: 208 / 572 / 778 / 1,155 / 312).
+
+## Suites
+
+Unit suite at `-n 6` (tree `b706cef`, compiled pathfinder): **2,352 passed, 3 failed** -- the known
+`test_passive_starts::TestMeasurement::test_data_file_reproduces_the_tool` and
+`test_game_hash.py::test_games_match_the_reference[compiled|python-jenner_downtown_sprint]` (a Downtown cell; the
+references are re-recorded with the Downtown batch at B8, not here). New tests: 51 in `test_buildings_inside.py`
+(58 there in all), 1 in `test_pathfind_ext.py`, 1 in `test_parity_gate.py`; every new rule test and control fails
+without its rule (the follow-ups checked on `e33a724`, the B3 controls by construction). The first run of the suite
+on `fe8a436` also failed the 6 corpus slices whose states moved; re-pinned in `6cf0c0c`. Validation suite (JVM) not
+run; the one Java run was the logging probe above (ports 46000-46009).
+
+## Conclusion
+
+A unit inside a building moves as Java moves it: the lists of the RL unit and of Princess's unit paths, the jumps out
+and the execution of a move out are Java's on every compared Java record -- 2,660 inside probes in every variant,
+probability and path, 286 decisions inside, 264 moves made inside on Java's dice with the 21 exits. What is left of
+the buildings work is fire with a unit inside or on a roof (B4), the firing phase's collapses (B5), the roof residue
+and Princess at buildings (B6 / B7), and, from this step, the floor rule for a unit on the street (below).
+
+## Next steps (BACKLOG rows)
+
+1. **The floor rule for a unit at elevation 0 in the default search**: a backward step from the street onto a roof
+   is Java-legal with the backward elevation-change roll (423 Java legal moves in 119 of 3,199 street decisions of the
+   raw Downtown games, all Java-only in the sim), and a unit on a roof more than 2 levels up cannot step onto another
+   building hex or turn there. Needs a mirrored change of `_pathfind.c` (the roll's factor) and the execution of the
+   roll and its fall.
+2. **The RL list's prone search from GET_UP and backward pass to run MP in the default search** -- both needed for
+   exactness inside; the default search uses Princess's seeding and caps the backward pass (path identity).
+3. **Jumps as Java's one-path-per-node search with illegal paths competing** for every start (`M-jump-path`,
+   `M-roof-jump`).
+4. **Building state in the checked-in corpus slice** (the 662 `M-inside` left).
