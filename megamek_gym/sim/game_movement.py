@@ -11,6 +11,7 @@ from megamek_gym.sim.breach import set_all_normal, set_locations_exposure
 from megamek_gym.sim.crew import fall_avoid_target
 from megamek_gym.sim.firing import apply_damage, d6, determine_hit_side, roll_hit_location
 from megamek_gym.sim.melee import _At
+from megamek_gym.sim.elevation import place as place_unit, settle_hex
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
@@ -291,8 +292,7 @@ class MovementPhaseMixin:
                         unit, dest_x, dest_y, remaining_mp,
                         unit.facing, enemy_xy,
                     )
-                    unit.x = fx
-                    unit.y = fy
+                    place_unit(unit, self.board, fx, fy)
                     unit.facing = ff
                     mp_spent += walk_mp
                     fall_info["recovery_dest"] = (fx, fy)
@@ -315,7 +315,7 @@ class MovementPhaseMixin:
             # further (the step loop stops for a doomed entity, :1518).
             set_locations_exposure(unit, self._fall_water_depth(hx, hy), prone=False)
             if unit.destroyed:
-                unit.x, unit.y = hx, hy
+                place_unit(unit, self.board, hx, hy)
                 return {"hull_breach": True, "stood_up": False,
                         "recovery_dest": (hx, hy), "mp_at_fall": mp_spent,
                         "mp_spent": mp_spent, "hexes_moved": hexes_moved}
@@ -469,6 +469,7 @@ class MovementPhaseMixin:
                 charge = math.ceil(tons / 10.0 * (max(before, 1) - 1))
                 if charge > 0 and board.damage_building(nx, ny, charge):
                     self._board_hexes = None
+                    settle_hex((self.rl_unit, *self.opp_units), board, nx, ny)
                 side = determine_hit_side(side_from, unit, board)
                 loc, is_tac = roll_hit_location(side, self.rng)
                 apply_damage(unit, loc, math.ceil(tons / 10.0), rear=(side == "rear"),
@@ -476,7 +477,10 @@ class MovementPhaseMixin:
                 stop = "building"
                 break
             cx, cy, elevation = nx, ny, next_elev
-            unit.x, unit.y = nx, ny
+            # B1: seated where the hex implies (deck, roof, bottom); the skid's
+            # own ``next_elev`` (beneath a bridge it did not enter by an exit) is
+            # not kept
+            place_unit(unit, board, nx, ny)
             skidded += 1
             if board._bridge_cf[nx][ny] > 0 and next_elev < board._bridge_elev[nx][ny]:
                 info["skid_under_bridge"] = True
@@ -613,7 +617,7 @@ class MovementPhaseMixin:
             if self._valid_displacement(other, nxt, tgt_dest):
                 enc["target_displaced"] = self._displace(other, nxt, tgt_dest, ("was charged", 2))
                 enc["attacker_displaced"] = self._displace(unit, cur, nxt, None)
-            unit.x, unit.y = nxt
+            place_unit(unit, board, *nxt)
         if not other.moved_this_phase:
             falls = self._resolve_pending_psrs(other)
             other.apply_damage_marks()
@@ -718,7 +722,7 @@ class MovementPhaseMixin:
             rec["unported"] = "displacement fall"
             rec["fall"] = self._apply_fall(unit, dx, dy, src_alt, board._elev[dx][dy])
             return rec
-        unit.x, unit.y = dx, dy
+        place_unit(unit, board, dx, dy)
         if bldg:
             rec["unported"] = "displaced into a building"
         if self._stacked_with(unit) is not None:
@@ -923,7 +927,8 @@ class MovementPhaseMixin:
         elif remaining > 0:
             fx, fy, ff, walk_mp, hexes_moved = self._greedy_walk_toward(
                 unit, dest[0], dest[1], remaining, unit.facing, enemy_xy)
-            unit.x, unit.y, unit.facing = fx, fy, ff
+            place_unit(unit, self.board, fx, fy)
+            unit.facing = ff
             mp_spent += walk_mp
         unit.mp_used = mp_spent
         unit.moved_hexes = hexes_moved
@@ -990,8 +995,7 @@ class MovementPhaseMixin:
         if is_jump:
             # Jump moves: no mid-movement PSR (unit flies over terrain).
             # Landing PSR if damaged (gyro/leg actuator damage).
-            unit.x = move["dest_x"]
-            unit.y = move["dest_y"]
+            place_unit(unit, self.board, move["dest_x"], move["dest_y"])
             unit.facing = move["facing"]
             unit.mp_used = move["mp_used"]
             unit.moved_hexes = move["hexes_moved"]      # Java Entity.delta_distance
@@ -1059,8 +1063,7 @@ class MovementPhaseMixin:
             }
 
         # Normal atomic move (no fall)
-        unit.x = move["dest_x"]
-        unit.y = move["dest_y"]
+        place_unit(unit, self.board, move["dest_x"], move["dest_y"])
         unit.facing = move["facing"]
         unit.mp_used = move["mp_used"]
         # Java Entity.delta_distance = MovePath.getHexesMoved(): the hex steps

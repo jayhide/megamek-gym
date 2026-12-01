@@ -51,6 +51,7 @@ from heapq import heappop, heappush
 from typing import NamedTuple
 
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.elevation import hex_elevation, unit_elevation as _own_elevation
 from megamek_gym.sim.firing import _HEX_SIDE, _X_CONST, java_atan
 from megamek_gym.sim.movement import _building_allows_stacking
 from megamek_gym.sim.princess_heatmap import JavaCoordsMap
@@ -189,15 +190,10 @@ class LongPath(NamedTuple):
         return sum(c for _h, c in self.additional)
 
 
-def unit_elevation(board: Board, x: int, y: int) -> int:
-    """A mek's elevation in a hex, relative to the hex level, with climb mode
-    on (the sim's only mode): on the bridge deck, on the roof, on the bottom
-    of the water."""
-    if board._bridge_cf[x][y] > 0:
-        return board._bridge_elev[x][y]
-    if board._bldg_elev[x][y] > 0:
-        return board._bldg_elev[x][y]
-    return -board._depth[x][y]
+# A mek's elevation in a hex a path enters, relative to the hex level, with
+# climb mode on: ``elevation.hex_elevation`` (the searches' own start reads the
+# unit's, ``elevation.unit_elevation``).
+unit_elevation = hex_elevation
 
 
 class _Search:
@@ -225,7 +221,7 @@ class _Search:
             self.jump_avail = jump_mp_with_terrain(unit, board)
             self.torso_jets = sum(k for loc, k in unit.jump_jets_remaining.items()
                                   if loc in (Location.CT, Location.LT, Location.RT))
-        self.start_abs = board._elev[unit.x][unit.y] + unit_elevation(board, unit.x, unit.y)
+        self.start_abs = board._elev[unit.x][unit.y] + _own_elevation(unit, board)
         b = board
         cx, cy = closest
         self.dest_level = b._elev[cx][cy]
@@ -295,7 +291,7 @@ class _Search:
         u, b = self.unit, self.board
         n = {"x": u.x, "y": u.y, "facing": u.facing, "mp": 0, "hexes": 0, "steps": "",
              "path": (), "step_mp": (), "step_legal": (), "lev": {}, "add": {},
-             "lev_total": 0, "add_total": 0, "to_level": (), "elev": unit_elevation(b, u.x, u.y),
+             "lev_total": 0, "add_total": 0, "to_level": (), "elev": _own_elevation(u, b),
              "run_blocked": False, "legal": True, "stood": False, "moved": False}
         if self.jump:
             # a jump path only for a unit that can jump from where it stands
@@ -928,7 +924,7 @@ def decorate_jump(unit: Unit, board: Board, lp: LongPath, n: int,
     sx, sy = unit.x, unit.y
     max_mp = unit.jump_mp
     avail = jump_mp_with_terrain(unit, b)
-    start_rel = unit_elevation(b, sx, sy)
+    start_rel = _own_elevation(unit, b)
     start_abs = b._elev[sx][sy] + start_rel
     on_ground = start_rel == 0
     steps0 = lp.steps[:n]
