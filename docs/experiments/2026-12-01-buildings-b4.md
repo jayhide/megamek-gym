@@ -155,3 +155,36 @@ the roof residue (B6), Princess's lists from inside (B7).
 5. **`reach.py` / `reply.py` planes for units in buildings** (observation, U2 / U3).
 6. Existing row 'Divided lines: woods and cover chosen together': `los.java_los` has Java's rule (the cover of the side
    picked); one Downtown corpus state shows it. Using it for the standing table changes every board's table.
+
+## Addendum: integration onto batch-1201 (branch `buildings-on-batch`, 2026-12-01)
+
+`buildings-b4` (889dc27) merged into `batch-1201` (381d7bc, sim 39f3d84), so B5 onward builds on what the box will run.
+Semantic resolutions: the building attack rides batch-1201's declare-then-resolve physical phase (its dice rolled with
+every declared attack's, damage at resolution; every opponent's choice now sees the phase's starting CF, Java's order);
+the running-with-damage fall inside a building falls from Java's in-place height; speed-c's compiled jump loop is not
+used for a jump with an occupant inside a building or from inside (Python loop). Princess's line of sight
+(`princess.current_rel_height`) reads the unit's own elevation, and both tops inside a building take Java's `thruBldg`
+line (`los_as_they_stand` -> `LosTable.effects_inside`; `test_princess_los_state.py::TestInsideBuildings`).
+
+- **Game hash** against batch-1201's references (sim 39f3d84), compiled and pure Python, identical in both forms: default
+  **14 of 296** differ, long **7 of 64**, all Downtown (`locust_downtown` 1002, 1004, 1005; `preta_downtown` 1001, 1003,
+  1007; `hbk_downtown` 1000, 1004; `jenner_downtown` 1003; `treb_downtown` 1004; `jenner_downtown_sprint` 1000, 1001,
+  1003, 1004; long: `hbk_downtown_long` 1001, `locust_downtown_long` 1000, 1001, 1002, 1004, 1005, 1007); every other
+  cell IDENTICAL. Not re-recorded (B8, at a deploy).
+- **Gate** (compiled, `--workers 6`) against batch-1201's accepted table: the 21 non-Downtown groups identical to the
+  decimal; 12 Downtown groups change, 5 BRANCH, the same five as B4's own gate, all B -> A (flags gone):
+  `dual__hunchback` (DRAW / CAP +6.8 toward Java), `dual__preta` (WIN -9.0, DRAW / CAP +14.3 toward; LOSS -5.3 away),
+  `dual__trebuchet` (LOSS -5.3, DRAW +7.7, CAP +9.3 toward), `princess__locust` (DRAW / LOSS no longer flagged),
+  `princess__preta` (LOSS -12.3, DRAW / CAP +12.7 toward). Cause: the buildings line B2–B4 (units inside buildings,
+  fire and Princess's attack with buildings), as in B4's gate above.
+- **Pins moved by the merge, each with its cause** (no silent re-pin): the Java corpus record re-pinned (every state
+  equal to one side's record; mechanism totals the sum of both sides' changes); `test_legal_list_fixes`
+  `LIST_FILTER_COUNTS` the sum of both; `test_princess_los_state` 375 paths change class (units on roofs, all exact);
+  `test_rl_list_legality` Downtown legal 1448 -> 1447 (one judged move carried on another path, B2's level-aware
+  stacking with the enemy seated on its roof). Water-hazard, long-range and herding pins on Downtown unchanged.
+- **Suites** (tree `ae01a79`): unit suite at -n 6: the expected `test_passive_starts` failure and the Downtown
+  `jenner_downtown_sprint` game-hash cases only (until B8), after two fixes in `ae01a79` (the `rl_list_legality` pin
+  above; `TestGcTuning`'s fixture, which fails on batch-1201 too when `test_melee_variants::test_cli` runs earlier in
+  its process). Validation suite (`-m validation -n0`, megamek main `2514e5fd00`): 233 passed, as batch-1201.
+  Compiled pathfinder: exhaustive equivalence 68 passed, `test_pathfind_ext` / `_moves` passed, coverage 238 / 240
+  lines (the two error-only lines), branch outcomes as batch-1201's classes.
