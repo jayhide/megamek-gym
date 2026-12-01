@@ -1567,23 +1567,93 @@ class TestMovesThroughBuildings:
                         n += 1
         assert n > 1000
 
-    def test_a_path_the_search_would_refuse_is_executed(self):
-        """Princess's long-range paths from inside (not the inside search's, B7)
-        may hold a step the search refuses -- here from the roof of a 3-high
-        hex, onto which the first step rose from inside (branch C), to the next
-        hex of the same height: the floor rule puts it 3 levels down. The step
-        is executed, costed (``inside.step_cost``) and not judged; the gate's
-        Princess Locust games crashed on it before (two of 2,400)."""
-        from megamek_gym.sim import inside
+    def _refusing_long_path(self, g, b, me):
+        """Princess's long-range path from inside of the gate's two crashed
+        Princess Locust games, on the row: from the ground floor of a 3-high
+        hex without a basement the first step rises onto the next hex's roof
+        (branch C), and the second, to the next hex of the same height, is
+        refused -- the floor rule puts its destination 3 levels down
+        (MoveStep.java:3170-3179, 3333-3346). The long-range search plans
+        without the steps' elevations and finds it legal."""
+        from megamek_gym.sim import princess_longrange as lr
         from megamek_gym.sim.board import BASEMENT_NONE
-        g, b, me, you = self._row(height=3, basement=False)
         b._bldg_basement[3][6] = BASEMENT_NONE
         path = ((3, 5), (3, 4))
-        elevs = inside.path_elevations(b, 3, 6, 0, path)
-        assert elevs == (3, 3)
+        return lr.LongPath("FF", path, 3, 4, 0, 6, 2, (3, 6), (True, True), (), (), (),
+                           (3, 4), False, 3)
+
+    def test_a_long_range_path_is_clipped_before_a_refused_step(self):
+        """Java compiles a step ``isMovementPossible`` refuses to MOVE_ILLEGAL
+        (MoveStep.java:2640-2645) and Princess clips her long-range path at
+        the first illegal step (``prunedPath.clipToPossible()``,
+        Princess.java:2992; MovePath.java:1130-1149): the path she ranks and
+        moves ends on the first roof, and the refused step is never executed.
+        Control: the path as the search found it holds the refused step, and
+        the execution refuses it."""
+        from megamek_gym.sim import inside, princess_longrange as lr
+        g, b, me, you = self._row(height=3, basement=False)
+        lp = self._refusing_long_path(g, b, me)
+        assert inside.path_elevations(b, 3, 6, 0, lp.path) == (3, 3)
         assert inside.step(b, 3, 5, 3, 3, 4, 0, False, 1, ()) is None
-        m = {"dest_x": 3, "dest_y": 4, "facing": 0, "mp_used": 6, "hexes_moved": 2,
-             "success_probability": 1.0, "path": path, "backward_mask": 0}
+        assert inside.possible_steps(b, 3, 6, 0, 0, "FF") == 1
+        judged = lr.judged_from_inside(me, b, lp)
+        assert judged.step_legal == (True, False)
+        n = lr.clip_to_possible(judged, me, (you.x, you.y))
+        assert n == 1
+        m = lr.path_move(me, b, judged, n)
+        assert (m["dest_x"], m["dest_y"]) == (3, 5) and m["path"] == ((3, 5),)
+        assert not m.get("illegal")
         g.rng = _Dice([])
         info = g._execute_move(me, [m], 0, (you.x, you.y))
-        assert not info["fell"] and (me.x, me.y) == (3, 4) and unit_elevation(me, b) == 3
+        assert not info["fell"] and (me.x, me.y) == (3, 5) and unit_elevation(me, b) == 3
+        # control: unjudged, the clip keeps both steps and the execution refuses the second
+        g2, b2, me2, you2 = self._row(height=3, basement=False)
+        lp2 = self._refusing_long_path(g2, b2, me2)
+        assert lr.clip_to_possible(lp2, me2, (you2.x, you2.y)) == 2
+        g2.rng = _Dice([])
+        with pytest.raises(RuntimeError, match="Java refuses"):
+            g2._execute_move(me2, [lr.path_move(me2, b2, lp2, 2)], 0, (you2.x, you2.y))
+
+    def test_the_clip_is_the_floor_rule(self, monkeypatch):
+        """Seeded error: the clip follows ``inside.step``'s rules, it is not a
+        blanket cut of a path from inside -- with the floor rule off the
+        destination altitudes are the roofs, the first step climbs 3 and is
+        refused itself. A unit on a roof (not inside): the path as found."""
+        from megamek_gym.sim import inside, princess_longrange as lr
+        g, b, me, you = self._row(height=3, basement=False)
+        lp = self._refusing_long_path(g, b, me)
+        monkeypatch.setattr(inside, "_floor_rule", False)
+        assert lr.judged_from_inside(me, b, lp).step_legal == (False, False)
+        monkeypatch.setattr(inside, "_floor_rule", True)
+        assert lr.judged_from_inside(me, b, lp).step_legal == (True, False)
+        me.place(3, 7, 3)                                 # on a roof: not inside
+        assert lr.judged_from_inside(me, b, lp) is lp
+
+    def test_decorations_through_a_refused_step_are_left_out(self, monkeypatch):
+        """Java's decoration search (``LongestPathFinder``,
+        PathDecorator.java:171-178) never expands a step ``isMovementPossible``
+        refuses (``MovePathLegalityFilter``, MovePathLegalityFilter.java:
+        55-95); the sim's, planned without the steps' elevations (B7), finds
+        such paths from the roof the clipped path ends on. None of them is in
+        the decorations. Control: without the judgment some are."""
+        from megamek_gym.sim import inside, princess_longrange as lr
+        g, b, me, you = self._row(height=3, basement=False)
+        lp = lr.judged_from_inside(me, b, self._refusing_long_path(g, b, me))
+        n = lr.clip_to_possible(lp, me, (you.x, you.y))
+
+        def refused(deco):
+            return [d for d in deco if d.get("steps") is not None
+                    and inside.possible_steps(b, 3, 6, 0, 0, d["steps"]) < len(d["steps"])]
+
+        deco = lr.decorate(me, b, lp, n, (you.x, you.y))
+        assert deco and not refused(deco)
+        real = inside.possible_steps
+        calls = []
+
+        def everything(*a):
+            calls.append(a)
+            return len(a[-1])
+        monkeypatch.setattr(inside, "possible_steps", everything)
+        unjudged = lr.decorate(me, b, lp, n, (you.x, you.y))
+        monkeypatch.setattr(inside, "possible_steps", real)
+        assert calls and refused(unjudged)

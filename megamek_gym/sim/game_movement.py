@@ -370,7 +370,7 @@ class MovementPhaseMixin:
         building hex). Returns (the fall record or None, the step records:
         walls, collapse checks that did something, basement rolls); without a
         fall the unit ends where its last step left it (hex, elevation)."""
-        from megamek_gym.sim.inside import path_elevations, step_cost
+        from megamek_gym.sim.inside import path_elevations, step as _step
         b = self.board
         path = move.get("path", ())
         bmask = move.get("backward_mask", 0)
@@ -415,9 +415,15 @@ class MovementPhaseMixin:
                     return self._skid(unit, px, py, prev_facing, before, bwd,
                                       skid_target, skid_roll, skid_mod), events
                 unit.facing = start_facing
-            # (a long-range path from inside is not the inside search's: its steps
-            # are costed, not judged)
-            mp_spent += step_cost(b, px, py, pe, hx, hy, e)
+            # every step of a move from inside is one isMovementPossible lets
+            # through: the searches never expand a refused step, and Princess's
+            # long-range paths are clipped before one
+            # (princess_longrange.judged_from_inside)
+            s = _step(b, px, py, pe, hx, hy, own, bwd, 0 if unit.prone else 1, ())
+            if s is None:
+                raise RuntimeError(f"move from inside {(unit.x, unit.y)} holds a step Java "
+                                   f"refuses: {(px, py, pe)} -> {(hx, hy)}")
+            mp_spent += s[1]
             depth = b._depth[hx][hy]
             if depth > 0 and not b.on_bridge_deck(hx, hy):
                 passed, target, roll = self._roll_psr(unit, water_psr_modifier(depth))

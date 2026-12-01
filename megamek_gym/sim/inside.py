@@ -142,6 +142,50 @@ def step_cost(board: Board, cx: int, cy: int, elev: int, nx: int, ny: int, ne: i
     return cost
 
 
+def turn_possible_at(board: Board, cx: int, cy: int, elev: int, own: int, bwd: bool) -> bool:
+    """``isMovementPossible`` of a turn (source = destination) at *elev* in
+    (cx, cy) for a mek whose own elevation is *own*: with the entity's own
+    elevation 0 the destination altitude of a building hex is its floor
+    (MoveStep.java:3170-3179), so a turn on a roof more than 2 levels up is
+    impossible (the up / down limit, :3333-3346), and after a backward step --
+    a turn keeps the step's ``isThisStepBackwards`` (``MoveStep.copy``) -- any
+    altitude change is (:3224-3236)."""
+    if (own == 0 and board._bldg_cf[cx][cy] > 0 and board._bridge_cf[cx][cy] <= 0
+            and _turn_floor_check):
+        d = elev + board._depth[cx][cy]
+        return d == 0 if bwd else abs(d) <= _MAX_CHANGE
+    return True
+
+
+def possible_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str) -> int:
+    """The number of leading steps of a forward ground path from (sx, sy,
+    facing *sf*) for a mek whose own elevation is *own* that
+    ``isMovementPossible`` lets through (``MoveStep.compileMove`` ->
+    MoveStep.java:2640-2645: an impossible step compiles to MOVE_ILLEGAL, and
+    every step after it cascades, :2648-2653): each hex step judged at the
+    elevation Java compiles it to (``path_elevations``) by ``step``'s terrain
+    side, each turn by ``turn_possible_at``. *steps*: ``U`` get up, ``L`` /
+    ``R`` turn, ``F`` forward (``princess_longrange.LongPath.steps``). For
+    Princess's long-range paths from inside (``princess_longrange.find_path``),
+    which her searches did not plan with the steps' elevations."""
+    from megamek_gym.sim.princess_longrange import translated
+    x, y, f, e = sx, sy, sf, own
+    for i, c in enumerate(steps):
+        if c in "LR":
+            if not turn_possible_at(board, x, y, e, own, False):
+                return i
+            f = (f + 1) % 6 if c == "R" else (f + 5) % 6
+        elif c == "F":
+            nx, ny = translated(x, y, f)
+            if not (0 <= nx < board.width and 0 <= ny < board.height):
+                return i
+            s = step(board, x, y, e, nx, ny, own, False, 1, ())
+            if s is None:
+                return i
+            x, y, e = nx, ny, s[0]
+    return len(steps)
+
+
 def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_mp: int,
            piloting: int, water_piloting: int, backward: bool = False,
            prone_stand_cost: int = 0, mover_height: int = 1, from_get_up: bool = False,
@@ -207,17 +251,7 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
         return out
 
     def turn_possible(cx, cy, elev, bwd):
-        """``isMovementPossible`` of a turn (source = destination): with the
-        entity's own elevation 0 the destination altitude of a building hex is
-        its floor (MoveStep.java:3170-3179), so a turn on a roof more than 2
-        levels up is impossible (the up / down limit, :3333-3346), and after a
-        backward step -- a turn keeps the step's ``isThisStepBackwards``
-        (``MoveStep.copy``) -- any altitude change is (:3224-3236)."""
-        if (own == 0 and board._bldg_cf[cx][cy] > 0 and board._bridge_cf[cx][cy] <= 0
-                and _turn_floor_check):
-            d = elev + board._depth[cx][cy]
-            return d == 0 if bwd else abs(d) <= _MAX_CHANGE
-        return True
+        return turn_possible_at(board, cx, cy, elev, own, bwd)
 
     if has_just_stood and from_get_up:
         mp0, st0 = 0, initial_step          # the search starts from the GET_UP path

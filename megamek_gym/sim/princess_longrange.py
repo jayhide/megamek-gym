@@ -490,8 +490,32 @@ def find_path(unit: Unit, board: Board, dests: list[tuple[int, int]],
     closest = closest_coords(dests, unit, board, damage_at_1)
     if closest is None:
         return None
-    return _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump,
-                   unit.jump_mp if jump else 0).run()
+    lp = _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump,
+                 unit.jump_mp if jump else 0).run()
+    if lp is not None and not jump and board.has_any_building:
+        lp = judged_from_inside(unit, board, lp)
+    return lp
+
+
+def judged_from_inside(unit: Unit, board: Board, lp: LongPath) -> LongPath:
+    """A ground long-range path of a mek inside a building with each step's
+    legality as Java compiles it: a step ``isMovementPossible`` refuses at the
+    elevation Java gives it compiles to MOVE_ILLEGAL (MoveStep.java:2640-2645)
+    and every later step with it (:2648-2653), so ``clip_to_possible``
+    (``MovePath.clipToPossible``, Princess.java:2992) cuts the path before it
+    and the refused step is never executed (``inside.possible_steps``: the
+    steps' elevations by ``inside.path_elevations``, buildings step B3). The
+    search that found the path does not plan with those elevations (its MP,
+    its leveling costs, which path it is: scope step B7); this only judges
+    the steps it found. A unit not inside: the path as found."""
+    from megamek_gym.sim.elevation import in_building, unit_elevation
+    if not in_building(unit, board):
+        return lp
+    from megamek_gym.sim.inside import possible_steps
+    k = possible_steps(board, unit.x, unit.y, unit.facing, unit_elevation(unit, board), lp.steps)
+    if k >= len(lp.steps):
+        return lp
+    return lp._replace(step_legal=lp.step_legal[:k] + (False,) * (len(lp.steps) - k))
 
 
 def jump_elevation(board: Board, x: int, y: int, max_abs: int) -> int:
@@ -1027,6 +1051,17 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
     out: list[dict] = []
     seeds_seen: set[int] = set()
     tag = {} if lp.jumping else {"climb_start": True}
+    # A mek inside a building: the decoration search is the default one,
+    # planned without the steps' elevations (scope step B7). Java's
+    # ``LongestPathFinder`` never expands a step ``isMovementPossible``
+    # refuses (``MovePathLegalityFilter``, MovePathLegalityFilter.java:55-95),
+    # so a path through one is not in its results: left out here
+    # (``inside.possible_steps`` at Java's elevations).
+    own_inside = None
+    if board.has_any_building:
+        from megamek_gym.sim.elevation import in_building, unit_elevation
+        if in_building(unit, board):
+            own_inside = unit_elevation(unit, board)
     for mp in desired_mps(unit):
         n = n_clip
         while n > 0 and lp.step_mp[n - 1] > mp:
@@ -1059,6 +1094,11 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
                 if n in seeds_seen:
                     continue
                 seeds_seen.add(n)
+            if own_inside is not None:
+                from megamek_gym.sim.inside import possible_steps
+                if possible_steps(board, unit.x, unit.y, unit.facing, own_inside,
+                                  steps) < len(steps):
+                    continue
             legal = _ground_step_legal(unit, steps, step_mp, wets, ctx)
             m = steps_move(unit, board, steps, step_mp, not legal or legal[-1],
                            {"decoration": mp, "step_legal": legal, **tag}, ctx)
