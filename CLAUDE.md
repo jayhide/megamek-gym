@@ -4,16 +4,17 @@ Gymnasium-compatible reinforcement learning environment for MegaMek (BattleTech 
 
 ## Project Goal
 
-**Long-term: a generalized BattleTech policy** — an agent that plays the tabletop rules well against *any* opponent (other bots, copies of itself in self-play, eventually humans), across units, boards and, over time, more of the decision space (movement first, then firing, melee, self-play, multi-unit, generalization, fog of war).
+**Long-term: a generalized BattleTech policy** — an agent that plays the tabletop rules well against *any* opponent (other bots, copies of itself in self-play, eventually humans), across units, boards and, over time, more of the decision space (movement first, then melee, firing, self-play, multi-unit, generalization, fog of war).
 
 **Short-term: beat Princess at 1v1 movement in the sim.** MegaMek's built-in Princess AI is the only opponent available today, so it is the training opponent, the benchmark and the validation oracle. Beating it is the stepping stone, not the goal. **Sequencing (decided 2026-11-10):** saturate
-vs-Princess performance first — generalizable observation features, then firing control and
+vs-Princess performance first — generalizable observation features, then melee, firing control and
 the other Future Goals — before introducing other opponents (scripted bots, self-play). **Order
-(decided 2026-11-28; "Future Goals" below):** firing control → melee + sprint → self-play →
+(decided 2026-11-28, melee moved ahead of firing control 2026-12-01, `docs/experiments/2026-12-01-fire-and-melee-scope.md`; "Future Goals" below):**
+melee (with sprint) → firing control → self-play →
 1 vs N opponents → agent-controlled lance → one generalist model across units / boards → fog of
 war; charge / DFA, jump-as-action, path choice and optional equipment are deferred. The same
 ordering applies to boards (decided 2026-11-20): close the remaining win margin with single-board
-specialists, firing control included, before multi-board / generalist training; `board_pool` stays
+specialists, melee and firing control included, before multi-board / generalist training; `board_pool` stays
 opt-in and no pooled BASELINES column is run until then. The
 design rule below constrains *what the agent sees* while Princess is the only opponent, so that
 the policy carries over when others arrive.
@@ -466,11 +467,11 @@ Scripts for performance testing, memory benchmarking, sim profiling, feature pre
 
 ## Future Goals
 
-In priority order (user decision 2026-11-28). Before item 1: the sim-fidelity batch in progress (skid rule, Princess's unmoved-enemy estimate, water cover, `MoveToContact`, deep-water jump fix) and one full scoreboard retrain after it. Sim rules-coverage subsets of these goals are tracked with per-feature status in `docs/sim-status.md`:
+In priority order (user decision 2026-11-28; melee moved ahead of firing control by user decision 2026-12-01, `docs/experiments/2026-12-01-fire-and-melee-scope.md`). Before item 1: the sim-fidelity batch in progress (skid rule, Princess's unmoved-enemy estimate, water cover, `MoveToContact`, deep-water jump fix) and one full scoreboard retrain after it. Sim rules-coverage subsets of these goals are tracked with per-feature status in `docs/sim-status.md`:
 
-1. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess's fire control (or `naive`/`none` strategies). Weapon selection, target choice and torso twist as agent actions; `firing_mode="agent_target"` (agent picks the target) is the first step. The largest part of the 1v1 decision space the agent does not control. Its original motivating case (Preta vs Hunchback drawing ~50 %) was a sim heat error (`docs/experiments/2026-11-24-preta-double-heat-sinks.md`); the BACKLOG row "Re-derive the motivation for firing control" holds the current evidence (`docs/experiments/2026-11-25-firing-headroom.md`, `2026-11-28-heat-tolerance-all-units.md`).
+1. **Melee for the RL agent** — kick / punch as the agent's own learned decision, a separate decision step after movement (the choice to melee) when an attack is legal; automatic melee on Princess's physical rule is only an optional comparison arm (user decision 2026-12-01, `docs/experiments/2026-12-01-fire-and-melee-scope.md`). Princess already kicks and punches in the sim's physical phase (Java-exact); the agent cannot. Charge / DFA are not part of this item (deferred, below).
 
-2. **Melee for the RL agent** — kick / punch as an action when adjacent. Princess already kicks and punches in the sim's physical phase (Java-exact); the agent cannot. Charge / DFA are not part of this item (deferred, below).
+2. **Firing control** — The agent currently only controls movement; firing is handled automatically by Princess's fire control (or `naive`/`none` strategies). Weapon selection, target choice and torso twist as agent actions; `firing_mode="agent_target"` (agent picks the target) is the first step. The largest part of the 1v1 decision space the agent does not control. Its original motivating case (Preta vs Hunchback drawing ~50 %) was a sim heat error (`docs/experiments/2026-11-24-preta-double-heat-sinks.md`); the BACKLOG row "Re-derive the motivation for firing control" holds the current evidence (`docs/experiments/2026-11-25-firing-headroom.md`, `2026-11-28-heat-tolerance-all-units.md`).
 
 3. **Sprinting in training** — the mechanics are in the sim (`allow_sprint`, off by default: 2× walk MP, +3 heat, no firing); enable it for the agent and evaluate. Goes with or right after melee.
 

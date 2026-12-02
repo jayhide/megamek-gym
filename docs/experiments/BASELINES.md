@@ -53,8 +53,11 @@ predicted-reply arm (Preta vs Hunchback reach 82.15, below) and as the open-boar
 \* **Changed** (|Δ| ≥ T + 3, T = 8 from the open-board seed pairs; 5 from this file's own pairs, same classes):
 the only BattleForce 2 cell that moved. The `632bfc5` cell had been flagged as likely overstated (a parked Jenner
 on the depth-1 water hex (3,13) against a sim Princess that closed nearer than Java's); which of the sim changes
-carries the −18 is not measured — **replays pending** (BACKLOG "Jenner BattleForce 2 cell: replays"). The other
-five hold within ±2.7.
+carries the −18 was **measured by replay (2026-12-02)**. The old checkpoint, unchanged, drops 88.0 → 66.0 on sim
+`39f3d84` (200 games). The water-cover port (no +1 to hit a mek standing in water, Java's rule) accounts for 12 of
+those points and Princess's herding anchor for 8; together they overlap to 14.5. The cell is a correction toward
+Java: the gate's scripted parking cell on (3,13) is now 62.5 vs Java 61.0 ([entry](2026-11-30-bf2-retrain.md),
+"Jenner replays"). The other five hold within ±2.7.
 
 Per pairing (`tools/analysis/survey_table.py --prefix cnn-mir --suffix sb1130 --seed 9401|9402 --boards bf2`):
 
