@@ -724,7 +724,7 @@ class Board:
     def begin_phase(self) -> None:
         """The phase CF of every building hex is its current CF (Java
         ``applyBuildingDamage`` at every phase end, TWGameManager.java:
-        27799-27829, sets ``phaseCF = currentCF``; the sim applies building
+        27826-27856, sets ``phaseCF = currentCF``; the sim applies building
         damage at once, so at a phase start the two agree)."""
         for col_p, col_c in zip(self._bldg_phase_cf, self._bldg_cf):
             col_p[:] = col_c

@@ -147,7 +147,7 @@ class PsrMixin:
 
         *moving* (a failed roll in the move, ``doSkillCheckWhileMoving`` with
         source = destination -> ``doEntityFallsInto``, TWGameManager.java:
-        8962-8991; the "getting up" roll): |elevation| (the height above the
+        8989-9019; the "getting up" roll): |elevation| (the height above the
         floor, no water in a building hex) less the hex's own ``BLDG_ELEV``,
         or, on the ground floor of a hex whose basement has been rolled, the
         basement's depth (``Hex.depth(true)``). Inside it is usually negative:
@@ -155,7 +155,7 @@ class PsrMixin:
         not above 0) and adds no height to the pilot's roll.
 
         Not moving (the end-of-phase rolls, ``doEntityFall(entity, roll)``,
-        :24934-24958): elevation + ``Hex.depth(true)`` (the basement once
+        :24961-24984): elevation + ``Hex.depth(true)`` (the basement once
         rolled) when the unit is below its hex's building top."""
         from megamek_gym.sim.elevation import in_building, unit_elevation
         b = self.board
@@ -173,7 +173,7 @@ class PsrMixin:
     def moving_fall_from(self, prev: tuple[int, int], cur: tuple[int, int], src_elev: int,
                          elev_now: int) -> tuple[tuple[int, int], int]:
         """``doEntityFallsInto(entity, lastElevation, prev, cur, ..)``
-        (TWGameManager.java:8990-9017) for a step of a move from inside a
+        (TWGameManager.java:8989-9019) for a step of a move from inside a
         building, whose *src_elev* (``lastElevation``, the elevation of the
         step before) and *elev_now* (``entity.getElevation()``: the step's,
         set before its rolls, MovePathHandler.java:2457-2458) are the path's,
@@ -375,7 +375,7 @@ class PsrMixin:
 
     def _seat_after_fall(self, unit: Unit, x: int, y: int) -> None:
         """Where a fallen mek lies: Java ``doEntityFall``'s ``newElevation``
-        (TWGameManager.java:24485-24511). A fall in the hex the unit is in, on
+        (TWGameManager.java:24505-24538). A fall in the hex the unit is in, on
         a building hex: at or above the hex's own building top it lies on the
         roof, below it it keeps its elevation (ground floor, upper floor,
         basement). Everything else as a move puts a unit in the hex

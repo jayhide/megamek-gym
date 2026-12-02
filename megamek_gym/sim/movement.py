@@ -2421,13 +2421,11 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                           stand_cost: int = 0,
                           occupant: tuple[int, bool] | None = None,
                           start_alt: int | None = None,
-                          first_step_ok=None,
                           ) -> list[dict]:
     """Enumerate jump moves for a unit with jump jets.
 
-    *start_alt* / *first_step_ok* (a unit inside a building, ``inside
-    .jump_moves``): the altitude the jump MP count from instead of the start
-    hex's roof, and which hexes the first step may enter.
+    *start_alt* (a unit inside a building, ``inside.jump_moves``): the
+    altitude the jump MP count from instead of the start hex's roof.
 
     Jump movement ignores terrain costs — each hex costs 1 MP regardless of
     terrain.  The unit can land on any hex within jump_mp hex distance, choosing
@@ -2495,11 +2493,11 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
     # layers[D-1]. (Every hex of a chain that ends next to t is on a geodesic to
     # t -- dist(hi, t) = D - i by the triangle inequality -- so this is the
     # layer-by-layer search toward each landing hex, run once for all of them.)
-    # (the compiled loop knows neither an occupant inside a building -- it asks
-    # the roof rule, ``_building_allows_stacking`` -- nor a first-step rule of a
-    # jump from inside: those jumps run the Python loop)
+    # (the compiled loop does not know an occupant inside a building -- it asks
+    # the roof rule, ``_building_allows_stacking`` --: those jumps run the
+    # Python loop; *start_alt* reaches it through ``max_alt``)
     if (getattr(_pathfind, "enumerate_jump_moves", None) is not None
-            and occupant is None and first_step_ok is None):
+            and occupant is None):
         out = _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt,
                                    effective_tonnage, enemy_xy, base_piloting_target,
                                    has_damage)
@@ -2518,8 +2516,6 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                 if board.hex_distance(sx, sy, nx, ny) != d:
                     continue
                 if elev[nx][ny] + bldg_elev[nx][ny] > max_alt:
-                    continue
-                if d == 1 and first_step_ok is not None and not first_step_ok(nx, ny):
                     continue
                 nxt.add((nx, ny))
         layers.append(nxt)
@@ -2557,8 +2553,6 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             # height) must not exceed start elevation + jump MP
             dest_alt = elev[x][y] + bldg_elev[x][y]
             if dest_alt > max_alt:
-                continue
-            if dist == 1 and first_step_ok is not None and not first_step_ok(x, y):
                 continue
 
             if dist > 1:

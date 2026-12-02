@@ -953,9 +953,9 @@ def declare_building_attack(attacker: Unit, target: Unit, attack: dict,
     ``building_attack_options``), declared as Java's server pre-treats it:
     ``preTreatPhysicalAttack`` rolls the attack's 2d6 whatever the to-hit
     number (TWGameManager.java:28484-28488), a punch also the right arm's
-    (:28595-28599: a single punch rolls twice, both punches use both), with
+    (:28590-28594: a single punch rolls twice, both punches use both), with
     every other declared attack's rolls, before any of them resolves
-    (``resolvePhysicalAttacks``, :11423-11446)."""
+    (``resolvePhysicalAttacks``, :11429-11473)."""
     kind = attack["attack_type"]
     rolls = d6(2, rng) if kind == "kick" else (d6(2, rng), d6(2, rng))
     return {"attacker": attacker, "target": target, "attack_type": kind,
@@ -964,7 +964,7 @@ def declare_building_attack(attacker: Unit, target: Unit, attack: dict,
 
 def resolve_building_attack_decl(decl: dict, board: Board) -> dict:
     """A declared building attack resolved (``resolveKickAttack`` /
-    ``resolvePunchAttack``, TWGameManager.java:12021-12037, :11741-11757:
+    ``resolvePunchAttack``, TWGameManager.java:12037-12055, :11721-11743:
     ``damageBuilding``): an automatic hit, the building takes the attack's
     damage -- CF only, no hit on the unit, no piloting roll for anyone; a
     hex at CF 0 collapses on the unit inside at the end of the phase
@@ -987,14 +987,6 @@ def resolve_building_attack_decl(decl: dict, board: Board) -> dict:
     board.damage_building(x, y, dmg, collapse=False)
     result["building_damage"] = dmg
     return result
-
-
-def resolve_building_attack(attacker: Unit, target: Unit, attack: dict,
-                            rng: random.Random, board: Board) -> dict:
-    """``declare_building_attack`` then ``resolve_building_attack_decl``: one
-    building attack on its own."""
-    return resolve_building_attack_decl(
-        declare_building_attack(attacker, target, attack, rng), board)
 
 
 def resolve_declared_attack(decl: dict, rng: random.Random,

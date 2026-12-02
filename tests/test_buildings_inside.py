@@ -1443,7 +1443,7 @@ class TestMovesThroughBuildings:
 
     def test_wall_rolls_with_the_distance(self):
         """Two steps through the ground floor of a medium building: a roll at
-        each wall (passBuildingWall, TWGameManager.java:27565-27629; base + 1
+        each wall (passBuildingWall, TWGameManager.java:27565-27647; base + 1
         medium + the distance modifier, none at 1 and 2 hexes): the first
         passed, the second failed -- ceil(CF / 10) to the unit (front table) --,
         and each hex loses ceil(20 / 10) = 2 CF whatever the roll. The unit
@@ -1797,22 +1797,24 @@ class TestMovesThroughBuildings:
         assert info["refused_step"]["index"] == 1
         assert (me.x, me.y, unit_elevation(me, b)) == (3, 5, 3)
 
-    def test_gate_seed_that_crashed_plays_out(self, monkeypatch):
-        """Whole-game regression: the parity gate's Princess Locust game on
-        City (Downtown) that crashed on the unjudged long-range path
-        (``princess__locust_v_locust__citydowntown``, start pair
-        ``rl8-1_opp8-16``, seed 128) plays out with no move stopped before a
-        refused step, and her long-range paths from inside are judged in it
-        (``judged_from_inside`` called).
+    def test_gate_seed_no_crash_regression(self, monkeypatch):
+        """No-crash regression, not a test of the judgment: the parity gate's
+        Princess Locust game on City (Downtown) that crashed on the unjudged
+        long-range path (``princess__locust_v_locust__citydowntown``, start
+        pair ``rl8-1_opp8-16``, seed 128) plays out with no move stopped
+        before a refused step, and ``judged_from_inside`` is called in it (a
+        spy, not a control).
 
-        The whole-game control of buildings-b4 (without ``judged_from_inside``
-        the game reaches the step from (13, 10) at elevation 12 into (12, 10)
-        and stops a move there) does not carry over to buildings-on-batch:
-        batch-1201's Princess fixes change her moves, and in no game of the 14
-        Princess City (Downtown) gate cells x seeds 0-119 (seeds 0-299 for the
-        refused step) does the judgment change one of her paths, nor does its
-        removal make a move stop (scan 2026-12-01). The mutation stays covered
-        at the state level (``test_find_path_from_inside_is_judged``,
+        It does not prove the mutation (``judged_from_inside`` removed): the
+        whole-game control of buildings-b4 (without the judgment the game
+        reaches the step from (13, 10) at elevation 12 into (12, 10) and stops
+        a move there; the B3 entry's ``test_gate_seed_that_crashed_plays_out``)
+        does not carry over to buildings-on-batch: batch-1201's Princess fixes
+        change her moves, and in no game of the 14 Princess City (Downtown)
+        gate cells x seeds 0-119 (seeds 0-299 for the refused step) does the
+        judgment change one of her paths, nor does its removal make a move
+        stop (scan 2026-12-01). The mutation is covered at the state level
+        (``test_find_path_from_inside_is_judged``,
         ``test_a_long_range_path_is_clipped_before_a_refused_step``)."""
         import json
         import sys as _sys

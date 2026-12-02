@@ -159,7 +159,7 @@ class MovementPhaseMixin:
             return None
         elev = self.board.elevation(unit.x, unit.y)
         # doSkillCheckInPlace -> doEntityFall(entity, roll) (TWGameManager.java:
-        # 8719-8762): inside a building the in-place height of the
+        # 8719-8763, 24961-24984): inside a building the in-place height of the
         # end-of-phase rolls (``in_place_fall_height``, not moving)
         fall = self._apply_fall(unit, unit.x, unit.y, elev, elev, psr_target=target,
                                 to_floor=self.in_place_fall_height(unit, moving=False))
@@ -728,7 +728,7 @@ class MovementPhaseMixin:
             # a building at a higher level than the skid (:4450-4456)
             into_building = bool(bldg_elev) and next_elev < bldg_elev
             stop_here = False
-            charge_hit = False      # bldgSuffered (:4579)
+            charge_hit = False      # bldgSuffered (:4606)
             for other in self._units_in_the_way(unit, nx, ny, next_elev):
                 enc = self._skid_into_unit(unit, other, (cx, cy), (nx, ny), elevation,
                                            direction, before)
@@ -985,7 +985,7 @@ class MovementPhaseMixin:
           ``doSkillCheckInPlace``, which a prone mek skips, :8697-8699),
           failed: a fall in place.
 
-        - into or out of a building hex (buildings step B2, :9234-9294): the
+        - into or out of a building hex (buildings step B2, :9261-9321): the
           elevation of Java's step with climb mode off (``calcElevation``,
           ``elevation.calc_elevation``): from the street onto the ground
           floor. Into a building whose top is above the unit's elevation: the
@@ -1052,14 +1052,14 @@ class MovementPhaseMixin:
 
     # ------------------------------------------------------------------
     # Buildings: a skid into one, the wall, the basement, collapses
-    # (buildings step B2: TWGameManager.processSkid :4657-4731,
-    # passBuildingWall :27522-27629, checkBuildingCollapseWhileMoving
-    # :27631-27645; Building.rollBasement Building.java:315-346;
+    # (buildings step B2: TWGameManager.processSkid :4684-4758,
+    # passBuildingWall :27536-27647, checkBuildingCollapseWhileMoving
+    # :27658-27672; Building.rollBasement Building.java:315-346;
     # BuildingCollapseHandler.java:96-577; megamek 0f4d8ec25c)
     # ------------------------------------------------------------------
 
     def _apply_building_damage(self) -> None:
-        """``applyBuildingDamage`` (TWGameManager.java:27799-27870) at the end
+        """``applyBuildingDamage`` (TWGameManager.java:27826-27897) at the end
         of the movement phase (TWPhaseEndManager.java:117, ahead of the
         piloting rolls), the firing phase (:155-158), the physical phase
         (:182-186) and the end phase (TWPhasePreparationManager.java:212):
@@ -1105,25 +1105,25 @@ class MovementPhaseMixin:
                             direction: int, before: int, charge_hit: bool,
                             info: dict) -> dict:
         """A skid into a building at a level below its top (``processSkid``,
-        TWGameManager.java:4657-4731), after the units in the hex were met:
+        TWGameManager.java:4684-4758), after the units in the hex were met:
 
-        1. Unless a charge hit one of them (``bldgSuffered``, :4675): the
+        1. Unless a charge hit one of them (``bldgSuffered``, :4702): the
            building takes ``ChargeAttackAction.getDamageFor`` = ceil(tons / 10
            x (hexes moved - 1)), 0 hexes counting as 1 (``damageBuilding``:
-           the CF only, :27913-27975), and the unit ``getDamageTakenBy`` =
+           the CF only, :27940-28002), and the unit ``getDamageTakenBy`` =
            ceil(tons / 10) on one location of the side facing the hex
            (``entity.sideTable(nextPos)``), both halved with a wet centre
            torso (``melee.charge_damage``); the unit is placed in the hex at
-           the skid's elevation, inside (:4694-4697).
-        2. A building that still has CF ends the skid (:4709-4726): the units
+           the skid's elevation, inside (:4721-4724).
+        2. A building that still has CF ends the skid (:4736-4753): the units
            at the skidder's level are displaced (``processSkidDisplacement``,
-           :4715), the hex's basement is rolled (:4720), and the hex is
+           :4742), the hex's basement is rolled (:4747), and the hex is
            checked for a collapse under the load
            (``checkBuildingCollapseWhileMoving`` -> ``checkForCollapse(bldg,
-           nextPos, true)``, :4726): a load on the ground floor above the CF
+           nextPos, true)``, :4753): a load on the ground floor above the CF
            collapses the basement (``_collapse_basement``).
         3. At CF 0 the hex collapses at once on whoever is in it
-           (``checkForCollapse``, :4729; ``_collapse_building_hex``) and the
+           (``checkForCollapse``, :4756; ``_collapse_building_hex``) and the
            skid goes on (no stop)."""
         from megamek_gym.sim.melee import charge_damage
         board = self.board
@@ -1169,7 +1169,7 @@ class MovementPhaseMixin:
 
     def _pass_building_wall(self, unit: Unit, dest: tuple[int, int], backwards: bool,
                             distance: int = 1) -> dict:
-        """``passBuildingWall`` (TWGameManager.java:27542-27629) for a mek
+        """``passBuildingWall`` (TWGameManager.java:27565-27647) for a mek
         entering *dest* after *distance* hexes this move (1 for a
         displacement; a step of a move: ``MoveStep.getDistance``, the hexes
         moved so far with this one, MovePathHandler.java:3528-3536): a piloting
@@ -1295,7 +1295,7 @@ class MovementPhaseMixin:
     def _basement_fall(self, unit: Unit, x: int, y: int) -> dict:
         """A unit's fall in a basement collapse: ``doEntityFall(entity,
         coords, 0, Compute.d6(), psr, true, false)`` (BuildingCollapseHandler
-        .java:327-358 -> TWGameManager.java:24424-24818). The direction die is
+        .java:327-358 -> TWGameManager.java:24451-24845). The direction die is
         a d6 (1-6, not d6 - 1): 1-2 right side, 3 rear, 4-5 left, 6 front; the
         unit turns by it. On the ground floor of a collapsed basement it falls
         to the basement's floor (elevation -depth), the damage height is the
@@ -1307,7 +1307,7 @@ class MovementPhaseMixin:
         from the base roll (fall height 0); pending piloting rolls dropped
         (``resetPSRs``). A basement not yet rolled (UNKNOWN: Java's hex has no
         basement terrain, ``depth(true)`` 0) stops the fall after the die:
-        Java logs an error and returns (:24522-24527)."""
+        Java logs an error and returns (:24549-24554)."""
         from megamek_gym.sim.melee import roll_charge_location
         from megamek_gym.sim.crew import pilot_avoid_fall_damage
         board = self.board
@@ -1317,7 +1317,7 @@ class MovementPhaseMixin:
         unit.fell = True
         # in the basement map every unit was on the ground floor when it was
         # put there: below the building's top, so it keeps its elevation
-        # (``newElevation = entity.getElevation()``, :24502-24505)
+        # (``newElevation = entity.getElevation()``, :24529-24532)
         e = new_e = unit_elevation(unit, board)
         rec = {"unit": unit.entity_id, "die": die, "facing_before": unit.facing}
         height, table = 0, "normal"

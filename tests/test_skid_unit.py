@@ -706,11 +706,11 @@ class TestDisplacementRules:
     def test_into_a_building(self):
         """Buildings step B2 (was the roof stand-in): a mek displaced from the
         street into a building hex goes inside, at its own elevation (Java
-        ``calcElevation`` with climb mode off, TWGameManager.java:9235), passes
+        ``calcElevation`` with climb mode off, TWGameManager.java:9262), passes
         the wall (a "moving through" piloting roll: base + 1 for a medium
-        building, :9238-9250 -> passBuildingWall; the building loses ceil(tons
+        building, :9265-9277 -> passBuildingWall; the building loses ceil(tons
         / 10)), is checked for a collapse under its load (none: 20 tons on CF
-        40) and rolls the basement (:9286-9294), in that order, no flag."""
+        40) and rolls the basement (:9313-9321), in that order, no flag."""
         b = _road(extra={(5, 4): HexData(0, Terrain.ROAD, bldg_cf=40, bldg_elev=3,
                                          bldg_type=2, bldg_exits=0)})
         g, me, you = _game(b, (2, 2), (5, 5))

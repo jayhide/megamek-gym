@@ -164,7 +164,7 @@ class TestRoofMoveEnumeration:
 class TestMeleeBuildingAbsorption:
     """A kick at a mek on a building's roof: no absorption (buildings step B4).
     Java absorbs only for a target inside (``Compute.isInBuilding``,
-    TWGameManager.java:12057-12066); a target inside is never kicked by
+    TWGameManager.java:12068-12077); a target inside is never kicked by
     Princess (she attacks the building, ``melee.building_attack_options``).
     Until B4 the sim absorbed ``ceil(CF / 10)`` on any unit on a building hex."""
 
