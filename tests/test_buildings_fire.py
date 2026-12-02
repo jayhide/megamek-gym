@@ -396,5 +396,61 @@ class TestPhaseEndBuildingDamage:
         assert g.board._bldg_cf[3][3] < 60
         assert g.board._bldg_phase_cf[3][3] == g.board._bldg_cf[3][3]
 
+    def test_two_opponents_declare_before_either_resolves(self, monkeypatch):
+        """1 v 2: the RL unit lies inside a building hex whose CF (5) is below
+        the first attack's damage, both Princess units adjacent. Java declares
+        every unit's attack on its own physical turn before any resolves
+        (``resolvePhysicalAttacks`` -> ``preTreatPhysicalAttack``,
+        TWGameManager.java:11429-11473, 28473-28594): both choose the
+        building at the phase's starting CF; the 2d6 of each declared attack
+        are drawn in declaration order -- one roll for the kick
+        (:28484-28488), two for the single punch (``roll`` and ``rollRight``,
+        :28590-28594) -- before either resolves; the damage applies at
+        resolution (``damageBuilding``, CF only), the hex collapses at the
+        phase end. Control: with the first attack's damage applied before
+        the second chooses (choose-and-resolve per unit, ``buildings-b4``),
+        the second sees CF 0, no building, and attacks nothing."""
+        from megamek_gym.sim import game_combat
+        from megamek_gym.sim.game import Game
+        from tests.test_buildings_inside import _Dice
+
+        def setup():
+            g = Game(rl_unit_name="Hunchback HBK-4G",
+                     opponent_unit_names=["Hunchback HBK-4G", "Hunchback HBK-4G"],
+                     board=_town({(3, 3): (5, 2, 0)}), rl_start=(6, 6),
+                     opp_starts=[(0, 0), (0, 7)])
+            g.reset(seed=0)
+            me, a, c = g.rl_unit, *g.opp_units
+            me.place(3, 3, 0)
+            me.prone = True
+            a.place(3, 2, 0)
+            a.facing = 3
+            c.place(4, 3, 0)
+            c.facing = 0
+            return g, me, a, c
+
+        g, me, a, c = setup()
+        assert in_building(me, g.board) and melee.kick_damage(a, 1, g.board) == 10 > 5
+        real, seen = game_combat.resolve_building_attack_decl, []
+
+        def spy(decl, board):
+            seen.append((decl["attacker"].entity_id, g.rng.used, board._bldg_cf[3][3]))
+            return real(decl, board)
+        monkeypatch.setattr(game_combat, "resolve_building_attack_decl", spy)
+        g.rng = _Dice([1, 2, 3, 4, 5, 6])
+        res = g._resolve_physical([{}, {}])
+        assert [(r["attacker"], r["attack_type"], r["building"]) for r in res] == [
+            (a.entity_id, "kick", (3, 3)), (c.entity_id, "punch", (3, 3))]
+        # the dice in declaration order: the kick's 1 + 2, the punch's 3 + 4 and 5 + 6
+        assert res[0]["roll"] == 3 and res[1]["roll"] == (7, 11)
+        # every die drawn before the first resolves; the CF falls at resolution
+        assert seen == [(a.entity_id, 6, 5), (c.entity_id, 6, 0)]
+        assert [r["building_damage"] for r in res] == [10, 5]
+        assert not g.board.has_building(3, 3)                 # collapsed at the phase end
+        # control: the first attack resolved before the second chooses
+        g, me, a, c = setup()
+        g.board.damage_building(3, 3, 10, collapse=False)
+        assert melee.select_best_physical(c, me, None, board=g.board) is None
+
     def test_no_building_attack_flag_left(self):
         assert not hasattr(melee, "attacks_the_building_unported")

@@ -56,6 +56,11 @@ pytestmark = pytest.mark.skipif(
 
 RUN_INTO_WATER = "run into water"
 DECK_TO_WATER = "deck to water: elevation invalid"
+#: a judged legal move whose end state, MP and hexes the sim still offers, but
+#: on another path (not judged: its legality and probability are unknown until
+#: re-judged, BACKLOG "RL list legality: re-judge the moves carried on another
+#: path"); counted apart so that a path change does not read as a lost move
+ANOTHER_PATH = "judged end state still offered but on another path"
 
 # (mechanism, board, verdict) -> judged moves the sim offers.  Lower by hand
 # with the fix; never re-pin to pass.
@@ -76,6 +81,11 @@ DECK_TO_WATER = "deck to water: elevation invalid"
 # the whole corpus, 13,224 in 1,566 states, legal with Java's values; every
 # state reproduced, every control passing.
 #
+# 2026-12-02 (buildings-on-batch review): the class ANOTHER_PATH added, the
+# judged legal moves whose (end state, MP, hexes) the sim offers on another
+# path: 164 + 46 on BattleForce 2 (the rl-list-legal fix above), 1 on Downtown
+# (below). The legal totals are unchanged by it.
+#
 # buildings-on-batch (2026-12-01): Downtown legal 1448 -> 1447. One judged move
 # (topup downtown_locust_locust_s1_6 state 20, the Locust's (8,10) facing 2,
 # 11 MP, 6 hexes, path via (6,9), (7,9), probability 0.693889) is now carried
@@ -86,10 +96,15 @@ DECK_TO_WATER = "deck to water: elevation invalid"
 # (movement.stacking_occupant / stacking_ok, B2 review L2) instead of the roof
 # rule; the Java-order queue then resolves the tie at (8,10) to the other
 # path. Without the enemy the path is the judged one. The variant is still
-# offered; only the carried path (and its probability) changed.
+# offered; only the carried path (and its probability) changed: it is the 1 of
+# ANOTHER_PATH on Downtown. Re-judging that path with Java's path judge
+# (path_legality.py, megamek rl-path-judge) is left for buildings step B8.
 PINNED = {
     ("M-superset", "BattleForce 2", "legal"): 8658,
     ("M-superset", "City (Downtown)", "legal"): 1447,
+    ("M-superset", "BattleForce 2", ANOTHER_PATH): 164,
+    ("M-superset", "City (Downtown)", ANOTHER_PATH): 1,
+    ("M-bridge-entry", "BattleForce 2", ANOTHER_PATH): 46,
     ("M-superset", "BattleForce 2", RUN_INTO_WATER): 0,
     ("M-superset", "City (Downtown)", RUN_INTO_WATER): 0,
     ("M-bridge-entry", "BattleForce 2", "legal"): 1051,
@@ -129,14 +144,21 @@ def _all_sim_moves() -> tuple:
 
 def compare(states, sim_lists) -> tuple[Counter, list]:
     """(counts by (mechanism, board, verdict) of the judged moves the sim
-    offers, mismatches of a legal one's value against Java's)."""
+    offers, mismatches of a legal one's value against Java's). A judged move
+    whose (end state, MP, hexes) the sim offers on another path only counts
+    under ``ANOTHER_PATH`` (an illegal one under ``ANOTHER_PATH`` with its
+    cause)."""
     counts: Counter = Counter()
     bad = []
     for st, sim in zip(states, sim_lists):
         board = st["board"].split("/")[-1].replace("16x17 ", "")
+        offered = {k[:5] for k in sim}
         for e in st["judged"]:
             m = sim.get(tuple(e["v"]) + (tuple(e["path"]), e["bm"]))
             if m is None:
+                if tuple(e["v"]) in offered:
+                    counts[(e["m"], board, ANOTHER_PATH if e["legal"]
+                            else f"{ANOTHER_PATH} ({e['reason']})")] += 1
                 continue
             counts[(e["m"], board, "legal" if e["legal"] else e["reason"])] += 1
             if e["legal"]:
@@ -200,6 +222,18 @@ def test_seeded_errors_are_caught():
     ref, _ = compare([states[j]], [sims[j]])
     assert counts - ref == Counter({(e["m"], states[j]["board"].split("/")[-1].replace("16x17 ", ""),
                                      e["reason"]): 1})
+    # a judged legal move carried on another path: counted under ANOTHER_PATH,
+    # not under "legal"
+    k, e = next((i, e) for i, st in enumerate(states) for e in st["judged"]
+                if e["legal"] and tuple(e["v"]) + (tuple(e["path"]), e["bm"]) in sims[i])
+    key = tuple(e["v"]) + (tuple(e["path"]), e["bm"])
+    moved = {kk: m for kk, m in sims[k].items() if kk != key}
+    moved[tuple(e["v"]) + ((-1, -1), e["bm"])] = sims[k][key]
+    counts, _ = compare([states[k]], [moved])
+    ref, _ = compare([states[k]], [sims[k]])
+    board = states[k]["board"].split("/")[-1].replace("16x17 ", "")
+    assert ref - counts == Counter({(e["m"], board, "legal"): 1})
+    assert counts - ref == Counter({(e["m"], board, ANOTHER_PATH): 1})
 
 
 # ---------------------------------------------------------------------------
