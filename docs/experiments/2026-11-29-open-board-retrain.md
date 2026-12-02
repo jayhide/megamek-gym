@@ -1,12 +1,13 @@
 # Open-board scoreboard retrain on the batch-final sim
 
-Date: 2026-11-29 · Status: **prepared, not dispatched** (configs, queue files and dry runs ready; the
-director deploys and drops the two files, "Dispatch" at the end)
+Date: 2026-11-29 · Status: **concluded 2026-12-02 — a record of sim `7830c0d`** (open-board column held on
+average, 73.0 vs 73.2; Desert Mountain 2 fell, two cells *changed*; reverse pairing 96.9 %; "Results"). A retrain on
+sim `39f3d84` is prepared ([2026-12-02-open-board-retrain-1202.md](2026-12-02-open-board-retrain-1202.md)): the
+2026-12-01 deploy changed open-board games
 Git: prepared at megamek-gym master (the commit that adds this entry), configs validated on a scratch
 copy of branch `batch-final` `38fc3b7`;
 **retrain commit: sim `7830c0d`** (last commit under `megamek_gym/`; master `9de3438` = `batch-final`, game-hash references re-recorded on it) ← the sim the runs train on (the `batch-final` merge as deployed);
-**deploy head: `edb8196`** (dispatched 2026-11-29 23:36 UTC, queue file 1, 8 lanes; the first eight runs started on it). **`eaf8021` pushed mid-queue the same evening**: GC tuning of the env workers and eval (`MEGAMEK_GC_TUNING`, output-identical by game hash in both pathfinder forms, no fingerprinted file) — runs and evals that START after the push carry it and step 8–18 % faster on the workstation's measurement; outcomes are comparable, SPS / wall time between the first eight runs and later ones are not; **Jenner file deploy head: `TODO (dispatcher; = deploy head unless a
-speed-up was deployed between the two files)`**.
+**deploy head: `edb8196`** (dispatched 2026-11-29 23:36 UTC, queue file 1, 8 lanes; the first eight runs started on it). **`eaf8021` pushed mid-queue the same evening**: GC tuning of the env workers and eval (`MEGAMEK_GC_TUNING`, output-identical by game hash in both pathfinder forms, no fingerprinted file) — runs and evals that START after the push carry it and step 8–18 % faster on the workstation's measurement; outcomes are comparable, SPS / wall time between the first eight runs and later ones are not; **Jenner file deploy head: `e8a793b`** (sim diff to `7830c0d`: the GC tuning only; "Runs").
 `git diff RETRAIN_COMMIT..<deploy head> -- megamek_gym/` must be empty, and every counted record
 carries `git.megamek_gym.commit` = the deploy head (`dirty: false`) and `pathfind` = compiled.
 
@@ -204,11 +205,122 @@ the filler (its seed-spread reading assumes identical games).
 
 ## Runs
 
-(dispatch times, queue dirs, which file version (with / without the filler), one line per finish)
+Three queue files on the box, all entries `success`; every run 616 / 616 updates, `dirty: false`, `pathfind`
+compiled; 54 runs, 108 eval records (2 per run, own config).
+
+| File (inbox name) | Queue dir | Started → finished (UTC) | Entries | Run commits (`git.megamek_gym.commit`) |
+|---|---|---|---|---|
+| 1, main (`50-open-board-retrain.yaml`) | `runs/queue__20261129_233618` | 11-29 23:36 → 11-30 18:30 | 78 / 78 | first eight runs `edb8196`; the 18 started after the mid-queue push `e8a793b` |
+| 2, Jenner + filler (`55-…`, filler kept) | `runs/queue__20261130_183005` | 11-30 18:30 → 12-01 04:10 | 42 / 42 | `e8a793b` |
+| seed-2 (`60-open-board-seed2.yaml`) | `runs/queue__20261201_041001` | 12-01 04:10 → 18:09 | 42 / 42 | 8 runs `e8a793b`; the 6 started after the BattleForce 2 release push `4365e0f` |
+
+**Commit check.** `edb8196` = sim `7830c0d`. `e8a793b`: `git diff 7830c0d..e8a793b -- megamek_gym/` is
+`megamek_gym/resources.py` only (the GC tuning of `eaf8021`, output-identical by game hash in both pathfinder
+forms); the Jenner file therefore ran on deploy head `e8a793b` (fills "Jenner file deploy head" above), and every
+eval record of file 1 is at `e8a793b`. `4365e0f` (sim `dba7421`: hull breach, Princess's water hazard and prone-start
+water roll) carries six seed-2 runs and their evals — Hunchback Grasslands N/S + E/W, UrbanMech Grasslands N/S + E/W,
+Trebuchet Grasslands E/W, Locust Desert; those rules reach only water, and the [BattleForce 2 entry](2026-11-30-bf2-retrain.md)
+records every Woodland / Desert Mountain 2 / Grasslands game-hash cell IDENTICAL on that tree, so they count as games
+of sim `7830c0d`. Train hours are not comparable across the three commits (GC tuning).
 
 ## Results
 
+Computed here from the eval records (`survey_table.py --prefix cnn-mir --suffix sb1129 --seed 9401|9402 --boards
+woodland,desert,grass,grassew` for the tables; the means, Δ and T by a scratch script over the same `summary`
+blocks). Per cell: greedy win % of seed 9401 / seed 9402 (each the mean of eval seeds 1 and 2), the two-seed mean,
+Δ = two-seed mean − the `632bfc5` cell (seed 9401, `sb1125`), and the rule's class.
+
+**Noise band.** All 24 cells have a 9401 / 9402 pair (filler + seed-2 file), so T comes from 24 differences: RMS
+4.10, s = 2.90, **T = max(5, 2√2 · 2.90) = 8.2 → 8**. One pair dominates it: Locust Desert, +16.4. Without it the
+other 23 give RMS 2.42 and T = 5; read with T = 5, five cells would be *moved* up (Locust Grasslands E/W, Jenner
+Grasslands N/S, Trebuchet Woodland and Grasslands N/S, Preta Woodland, +5.5 to +6.5), none down that is not already
+*changed*. The rule as written (all 24 pairs) is applied below.
+
+| Unit | Woodland | Desert Mtn 2 | Grasslands N/S | Grasslands E/W |
+|---|---|---|---|---|
+| Locust | 76.1 / 77.9 → **77.0** (+2.9, holds) | 56.1 / 39.7 → **47.9**‡ (−24.0, **changed**) | 79.3 / 79.3 → **79.3** (+1.6, holds) | 81.5 / 80.9 → **81.2** (+6.5, holds) |
+| Jenner | 75.4 / 73.4 → **74.4** (−0.8, holds) | 61.6 / 62.4 → **62.0** (+3.9, holds) | 67.6 / 67.1 → **67.3** (+6.0, holds) | 65.0 / 64.5 → **64.8** (+1.8, holds) |
+| Preta | 82.9 / 82.6 → **82.7** (+5.5, holds) | 63.7 / 67.2 → **65.4** (+0.5, holds) | 81.5 / 80.2 → **80.8** (+4.4, holds) | 81.3 / 81.3 → **81.3** (+3.2, holds) |
+| Trebuchet | 85.0 / 88.2 → **86.6** (+5.6, holds) | 75.8 / 73.9 → **74.8** (+2.2, holds) | 82.4 / 81.7 → **82.0** (+6.1, holds) | 84.7 / 79.5 → **82.1** (−0.4, holds) |
+| Hunchback | 77.8 / 78.5 → **78.1** (−2.5, holds) | 56.6 / 60.4 → **58.5** (−2.7, holds) | 79.3 / 76.6 → **77.9** (+1.9, holds) | 78.4 / 78.5 → **78.4** (+0.4, holds) |
+| UrbanMech | 74.4 / 77.0 → **75.7** (−4.3, holds) | 48.3 / 53.2 → **50.7** (−13.7, **changed**) | 69.8 / 73.1 → **71.4** (−3.1, holds) | 71.5 / 73.8 → **72.6** (−4.7, holds) |
+
+‡ seed-sensitive (|9401 − 9402| > 10): two-seed mean shown.
+
+Board means (two-seed) against `632bfc5`: Woodland 79.1 / 78.0, **Desert 59.9 / 65.5**, Grasslands N/S 76.5 / 73.7,
+E/W 76.7 / 75.6; 24-cell open mean **73.0** (9401 alone 73.1, 9402 72.9) against **73.2** — flat. Draws (two-seed
+mean, % of games) rose on Desert in every cell: Locust 7.2 → 39.6, UrbanMech 24.0 → 35.0, Hunchback 20.1 → 22.9,
+Preta 17.9 → 19.6, Trebuchet 3.7 → 5.9; elsewhere within ±1 except the UrbanMech (Woodland 1.9 → 5.0, Grasslands
+6.7 → 10.4, E/W 4.5 → 10.1).
+
+**Asymmetric pairings (three seeds, Woodland, eval seeds 1 / 2 averaged):**
+
+| Pairing | 9501 | 9502 | 9503 | Mean | W / L / D % | Rounds |
+|---|---|---|---|---|---|---|
+| Preta vs Hunchback (`cnn-preta-hb-reach-sb1129`) | 82.15 | 81.65 | 83.45 | **82.42** | 82.4 / 8.8 / 8.8 | 21.3 |
+| Hunchback vs Preta, reverse (`cnn-hb-preta-reach-sb1129`) | 96.80 | 96.95 | 96.85 | **96.87** | 96.9 / 2.8 / 0.4 | 6.3 |
+
+Preta vs Hunchback: Δ +2.35 against 80.07 (≤ 3) → **the anchor holds**; it was re-measured on sim `39f3d84` in the
+[predicted-reply arm](2026-12-01-pred-reply-arm.md) (82.15, Δ −0.3).
+
+**Locust Desert Mountain 2, seed 9402 — outlier.** Greedy 39.7 (eval seeds 40.2 / 39.1; W / L / D 39.7 / 8.6 / 51.8,
+33.8 rounds) against 56.1 for seed 9401 (55.2 / 56.9; 56.1 / 16.5 / 27.4, 28.0 rounds), and the training tail agrees:
+`charts/rolling_win_pct` averaged over the last 10 % of steps **22.8** against **37.5** (computed here from the
+TensorBoard events; the director's reading 22.9 / 37.8 is the same quantity on a slightly different window); the
+cumulative training win rate 9.2 / 15.5 %. Both seeds are far below the `632bfc5` cell (71.85, 7 % draws), so the
+cell fell on this sim and seed 9402 fell further: a draw-dominated policy (half its games reach the 40-round cap).
+It is the only pair beyond 10 points and the only open-board cell below 50 % for a unit other than the UrbanMech.
+Seed 9402 is one of the six runs on `4365e0f`; that tree's Desert Mountain 2 game-hash cells are IDENTICAL to
+`7830c0d`, so the commit is not a candidate cause; a training-seed outcome on a cell that fell for both seeds is.
+
+**Pathology guard / replays.** The rule asks for `mirror_draw_diagnosis.py` replays of every *changed* cell
+(Locust Desert, UrbanMech Desert) and of the Locust Desert cell for the 50 % guard before they enter. **Not run in
+this close-out** (docs and records only): both cells enter the BASELINES section flagged "replays pending". They
+are superseded by the [retrain on sim `39f3d84`](2026-12-02-open-board-retrain-1202.md) anyway; if Desert falls
+again there, the replays run on those checkpoints (BACKLOG row added).
+
+**Predictions** (seed 9401 against `632bfc5`, as written):
+
+| Cell | Prediction | Measured (9401; two-seed mean) | |
+|---|---|---|---|
+| 12 cells: Locust / Trebuchet / Hunchback / UrbanMech on Woodland, Grasslands N/S, E/W | each within ±5 (≤ 2 of 12 outside) | 4 outside: Locust E/W +6.8, Trebuchet N/S +6.4, UrbanMech Woodland −5.7, E/W −5.9 (two-seed: 3 outside, Locust E/W, Trebuchet N/S and Woodland, all up) | missed |
+| Jenner Woodland | +3 to +12 | +0.3 (−0.8) | missed |
+| Jenner Desert / Grasslands N/S / E/W | within ±8 | +3.6 / +6.3 / +2.0 | confirmed |
+| Preta Woodland / Grasslands N/S / E/W | 0 to +6 | +5.6 / +5.1 / +3.2 | confirmed |
+| Desert Preta / Hunchback / UrbanMech | draws −5 or more each, wins +3 to +12 | draws +2.5 / +4.8 / +14.0, wins −1.3 / −4.6 / −16.1 | **missed, all three, opposite sign** |
+| Desert Locust / Trebuchet | within ±5 | −15.8 / +3.1 | missed / confirmed |
+| 24-cell open mean | 73.5–77 | 73.1 (two-seed 73.0) vs 73.2 | missed (flat) |
+| Preta vs Hunchback | 79–85, draws 5–10 % | 82.4, 8.8 % | confirmed |
+| Hunchback vs Preta | 50–72, draws 5–15 % | **96.9**, 0.4 % | **missed: the "surprising ≥ 80" branch** |
+
 ## Conclusion
+
+A record of sim `7830c0d`, superseded before it is used: the 2026-12-01 deploy (sim `39f3d84`: run-damage roll,
+Princess's line of sight at the units' current heights, physical-attack fixes) changes open-board games, so a
+retrain on that sim is prepared ([entry](2026-12-02-open-board-retrain-1202.md), branch `open-board-retrain-1202`,
+`*-sb1202`). What this one says:
+
+- **The open-board column held on average** (73.0 vs 73.2) with every Woodland and Grasslands cell within T. The
+  small rises (Trebuchet, Preta, Locust E/W, Jenner N/S, +4 to +6.5) and the UrbanMech's small falls (−3 to −5) are
+  inside the noise band this sim's 24 seed pairs measure.
+- **Desert Mountain 2 fell** (−5.6 on the board mean): two *changed* cells (Locust −24.0, seed-sensitive; UrbanMech
+  −13.7), and draws rose in all six cells. The `MoveToContact` prediction (her long-range pathing would cut the Desert
+  standoffs) failed in all three cells it named, with the opposite sign. The BACKLOG row "Princess stalls short of
+  line of sight" is **not** answered for Desert; replays of the Desert cells decide whether the extra draws are
+  Princess (stalling out of sight) or the policies (a learned standoff).
+- **The reverse pairing is lopsided**: the RL Hunchback beats Princess's Preta 96.9 % (all three seeds within 0.15)
+  in 6.3-round games, against 82.4 % for the RL Preta against Princess's Hunchback. Per the entry's reading of
+  "≥ 80": the asymmetry is not the units, it is Princess's play — here of the Preta, which the agent beats faster
+  and more surely than her Hunchback (the six-round games suggest she brings the Preta into AC/20 range; not
+  replayed). The rare cap draws (0.4 %) were traced on the workstation (seed 97, 2026-12-01): a policy lock-in, not a
+  sim error (BACKLOG). As an arm anchor the cell has no headroom to read.
+- The seed-2 replication did what it was for: T = 8 on this sim (5 without the Locust Desert pair).
+
+## Next steps
+
+- Retrain on sim `39f3d84` (prepared: [2026-12-02-open-board-retrain-1202.md](2026-12-02-open-board-retrain-1202.md)).
+- Desert Mountain 2 draw rise: `mirror_draw_diagnosis.py` replays of the Desert cells (proposed BACKLOG row), on the
+  `sb1202` checkpoints if the fall repeats there, else on these.
 
 ## Dispatch (for the director)
 

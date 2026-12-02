@@ -1,8 +1,8 @@
 # Predicted-reply arm on Preta vs Hunchback, retrained on the current sim
 
-Date: 2026-12-01 · Status: **prepared, not dispatched** (configs, one queue file and dry runs ready on
-branch `pred-reply-arm` + `queue-train-after`; the user drops the file after the BattleForce 2 file
-`70-…`, "Dispatch" below)
+Date: 2026-12-01 · Status: **concluded 2026-12-02 — confirmed** (S = 0.74, G = 9.0, every predicted-reply seed
+above every reach seed; "Results"). Dispatched on the box 2026-12-02 02:31 UTC as `80-pred-reply.yaml` (queue
+`runs/queue__20261202_023133`, 28 / 28 entries `success`, finished 15:52 UTC)
 Git: prepared on megamek-gym `4365e0f` (sim = last commit under `megamek_gym/`: `dba7421`), megamek
 unchanged (no Java in this experiment);
 **deploy head: the head of branch `batch-1201` (the commit that fills these two fields; its parent
@@ -217,10 +217,107 @@ no eval record.
 
 ## Runs
 
-(not dispatched)
+Box, queue `runs/queue__20261202_023133` (inbox `80-pred-reply.yaml`, the full file: the `# >>> REACH ARM`
+block kept), started 2026-12-02 02:31:33 UTC, finished 15:52:25 UTC (**13.3 h wall**, estimate ~13 h); 28 / 28
+entries `success`. Every run 616 / 616 updates; every run and eval record at `git.megamek_gym.commit` =
+`381d7bc` (the deploy head named above, sim `39f3d84`), `dirty: false`, `pathfind` compiled.
+
+| Arm | Run | Train h | SPS (final) |
+|---|---|---|---|
+| predictor (aux, seed 9503) | `cnn-preta-hb-auxc05-pr1201__9503__20261202_023134` | 5.0 | 167 |
+| reach 9501 / 9502 / 9503 | `cnn-preta-hb-reach-pr1201__9501__20261202_023146`, `…__9502__20261202_023148`, `…__9503__20261202_023151` | 4.7 / 4.8 / 4.9 | 176 / 172 / 169 |
+| oracle (reach + reply) 9501 / 9502 / 9503 | `cnn-preta-hb-reachreply-pr1201__9501__20261202_023136`, `…__9502__20261202_023139`, `…__9503__20261202_023143` | 12.4 / 12.5 / 12.6 | 67 / 66 / 65 |
+| predicted reply 9501 / 9502 / 9503 | `cnn-preta-hb-pred-pr1201__9501__20261202_072917`, `…__9502__20261202_072920`, `…__9503__20261202_072923` | 8.2 / 8.2 / 8.2 | 101 / 100 / 101 |
+
+**Chain provenance.** The three pred runs started 07:29 UTC, the moment the predictor run ended (07:29:14). Each
+trained from its own immutable copy of the predictor run's `checkpoints/latest.pt`:
+`runs/queue__20261202_023133/checkpoints/{19,22,25}_pr-auxc05.pt`, sha256 `34e717e3472a54dd…cd1c26cf7` (prefix
+`34e717e3472a`), the same hash in each pred run's `run.json` (`queue.after.parent_checkpoint_sha256`) and,
+re-hashed on the workstation after sync, for all three copies and the source. Launch configs
+`runs/queue__20261202_023133/configs/{19,22,25}_pr-pred-s{1,2,3}.yaml`.
+
+**Durations against the estimate.** The oracle runs took **12.4–12.6 h** against the ~8 h of the cost basis (the
+`632bfc5` wave-B oracle: 7.9–8.0 h at 103–105 SPS; here 65–67 SPS under 8 busy lanes; not profiled — presumably the Princess ports
+since `632bfc5`, whose reply search the block runs once per candidate hex). The pred runs took 8.2 h against ~6.5 h. Wall time held because the oracle runs ran in
+parallel with the chain (predictor 5.0 h + pred 8.2 h + evals). For the next oracle-arm estimate take ~4.2 lane-h
+per 1M steps on this sim (~12.5 h per 3M run), not the `632bfc5` figure.
 
 ## Results
 
+Greedy win % per eval seed (1,000 deterministic games each, own config, `latest.pt` at update 616), the
+seed mean, and W / L / D over the 2,000 games. Computed from the eval records' `summary` blocks.
+
+| Arm | Seed | Eval 1 / 2 | Seed mean | W / L / D % | Rounds |
+|---|---|---|---|---|---|
+| reach | 9501 | 81.9 / 83.4 | 82.65 | 82.7 / 9.6 / 7.8 | 20.9 |
+| reach | 9502 | 82.2 / 79.4 | 80.80 | 80.8 / 9.0 / 10.2 | 21.6 |
+| reach | 9503 | 82.1 / 83.9 | 83.00 | 83.0 / 9.3 / 7.7 | 21.2 |
+| **reach** | mean | | **82.15** | 82.2 / 9.3 / 8.6 | 21.2 |
+| oracle | 9501 | 90.6 / 90.8 | 90.70 | 90.7 / 4.2 / 5.0 | 18.6 |
+| oracle | 9502 | 90.6 / 90.9 | 90.75 | 90.8 / 4.3 / 5.0 | 18.7 |
+| oracle | 9503 | 91.4 / 92.6 | 92.00 | 92.0 / 4.6 / 3.4 | 18.1 |
+| **oracle** | mean | | **91.15** | 91.2 / 4.4 / 4.5 | 18.5 |
+| predicted reply | 9501 | 88.8 / 88.7 | 88.75 | 88.8 / 5.5 / 5.7 | 19.6 |
+| predicted reply | 9502 | 90.1 / 88.7 | 89.40 | 89.4 / 5.3 / 5.3 | 19.8 |
+| predicted reply | 9503 | 89.3 / 87.4 | 88.35 | 88.3 / 6.5 / 5.2 | 19.3 |
+| **predicted reply** | mean | | **88.83** | 88.8 / 5.8 / 5.4 | 19.6 |
+
+**Rule.**
+
+0. Ceiling gate: G = 91.15 − 82.15 = **9.0 ≥ 5**, and every oracle seed (90.70 / 90.75 / 92.00) is above every
+   reach seed (80.80–83.00) → gate passed.
+1. Share: S = (88.83 − 82.15) / 9.0 = **0.74 ≥ 0.5**, and every pred seed (88.35–89.40) is above every reach seed
+   (max 83.00, a 5.35-point margin) → **confirmed**. Per matched seed (computed here, not part of the rule):
+   P = pred − reach 6.10 / 8.60 / 5.35, G 8.05 / 9.95 / 9.00, S 0.76 / 0.86 / 0.59.
+2. Always reported:
+   - **Where the gain comes from.** pred − reach: +6.7 wins = −3.5 losses and −3.2 draws (about half each, as the
+     oracle's +9.0 = −4.9 losses, −4.1 draws). Games shorten with the information: 21.2 → 19.6 → 18.5 rounds.
+   - **Predictor accuracy: ~0.58–0.59.** Predictor run final `losses/aux_acc` 0.572 (mean of the last 20 updates
+     0.579); pred runs' `charts/pred_reply_acc`, last 20 updates, 0.572 / 0.575 / 0.580; eval
+     `summary.pred_reply_acc` 0.588 / 0.596 (9501), 0.584 / 0.584 (9502), 0.597 / 0.596 (9503) over 9,700–9,800
+     valid decisions per eval. Lower than the 2026-11-11 predictor (0.70–0.74, old sim), yet the share is higher.
+   - **Reach against `sb1129`** (82.4, sim `7830c0d`): 82.15, Δ −0.3 — the batch-1201 sim did not move this cell.
+   - SPS: table under Runs.
+3. Predictions:
+
+| Quantity | Prediction | Measured | |
+|---|---|---|---|
+| reach | 80–85 | 82.15 | confirmed |
+| oracle, G | 88–92, G 6–9 | 91.15, G 9.0 | confirmed (G at the band's top edge) |
+| share S | 0.40–0.70, central 0.55 | 0.74 | **missed, above** |
+| predictor accuracy | 0.65–0.78; aux and pred within 0.05 | 0.57–0.60; within 0.01 | **missed, below** / confirmed |
+| W / D / L | pred between reach and oracle on draws and losses | draws 8.6 / 5.4 / 4.5, losses 9.3 / 5.8 / 4.4 | confirmed |
+
 ## Conclusion
 
+**Confirmed on sim `39f3d84`:** the generalizable source recovers three quarters of the reach → oracle gap on
+Preta vs Hunchback (88.8 vs 82.2 vs 91.2, every seed separated), more than the half it recovered on the old sim
+(54 %, 2026-11-11) and with a less accurate predictor (0.59 against 0.70). The prediction was wrong on both counts
+in the favourable direction: what the planes carry is not proportional to the predictor's top-1 accuracy (its
+misses are probably near-misses — a neighbouring hex gives nearly the same range / line-of-sight / exchange
+planes — not measured here). `predicted_reply_channels` stays the default candidate for the reach +
+predicted-reply recipe.
+
+**Open decision (the user's): make it the checked-in default?** Caveats for that decision:
+
+- **Per-pairing predictor.** The flag is a checkpoint path: every unit pairing (and every new opponent) needs its
+  own predictor run (~5 lane-h on the box) before the policy run, and the pred policy is tied to that file
+  (hash-checked at load). A default would make every scoreboard cell a two-stage chain.
+- **One pairing.** Measured on Preta vs Hunchback, Woodland only, where the oracle gap is 9 points. No mirror
+  cell and no other board has been measured on this sim; on the mirror the 2026-11 oracle gap was small.
+- **Opponent.** The predictor is supervised on what Princess did; it is opponent-agnostic in form (retrained,
+  not redesigned, for another opponent), but its value against a non-deterministic opponent (self-play) is
+  untested.
+- **Cost.** The pred arm trains at ~100 SPS against ~170 for reach on the box (8.2 h vs 4.8 h here).
+
+Recommendation (experimenter): not yet the default; first the cheapest breadth check — the same three arms on one
+mirror cell with an oracle gap ≥ 5 on this sim (the oracle arm sizes the gap first), and the reverse pairing is
+not a candidate (Hunchback vs Preta reach wins 96.9 % on `7830c0d`, nothing left to recover).
+
 ## Next steps
+
+- **Breadth before default** (BACKLOG, proposed): oracle-gap probe on two or three mirror cells (oracle arm only,
+  one seed, box ~12 h each on this sim) to find cells with G ≥ 5; then predictor + pred × 3 there. Answers whether
+  the 0.74 share is a Preta-vs-Hunchback fact.
+- The self-consistent predictor and the predictor-scaling rows stay closed: S ≥ 0.5 at 0.59 accuracy says
+  accuracy is not the binding constraint on this pairing.

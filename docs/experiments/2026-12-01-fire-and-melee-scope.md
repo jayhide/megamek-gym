@@ -332,6 +332,12 @@ rows below, in their order.
    melee_variants.py`, with tests) for the follow-up arms. *Decided 2026-12-01: checked in on
    `batch-1201`.*
 
+**Decided by the user 2026-12-01 (recorded 2026-12-02, BACKLOG decisions paragraph item 11):** (1) melee before
+firing control; (2) automatic RL melee on Princess's rule may be tried as a comparison arm, but the user expects to
+go straight to the learned choice; (3) for melee, a separate decision step after movement (the choice to melee),
+not heads on the move action. Still open: (4) the firing-plan format; (5) RL physical attacks in the Java bridge now
+or sim-only.
+
 ## Proposed BACKLOG rows
 
 Added to [BACKLOG.md](BACKLOG.md) after the firing rows (status *proposed*):
