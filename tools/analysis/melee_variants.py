@@ -12,6 +12,20 @@ seeded greedy games of a frozen checkpoint under each arm (RL fire plan x physic
     nophys     automatic                  nobody attacks physically (what her melee costs)
     cool       fire_variants ``cool``     as base
     coolphys   fire_variants ``cool``     as rlphys
+    search     automatic                  as rlphys, but at every RL physical phase with
+                                          an option the RL unit takes the option (none,
+                                          left / right punch, both, left / right kick)
+                                          whose rollouts score best (``PhysicalSearch``)
+
+``search`` (the learned-melee ceiling): per RL physical phase with at least one option
+(``rl_options``), every option and "none" is played out from clones of the game made
+inside the phase (``Game.clone``, ``finish_round`` = the rest of ``Game.step``), N
+rollouts each on common seeds (``--rollouts``, ``--search-seed``), the frozen mover moving
+and both sides on the automatic physical rule (``rlphys``) for the rest of the rollout,
+capped at ``--max-rollout-rounds`` (scored 0); value = mean wins - losses. The RL unit
+takes the best option, Princess's own choice for it (the ``rlphys`` attack, or none)
+unless another scores strictly higher. A per-state choice with the sim as a perfect model
+of the opponent; no dice of the live game are used (checked).
 
 The phase follows the sim's (Java's ``resolvePhysicalAttacks``): every attack is chosen
 on the state the phase starts with and declared (to-hit number, damage, to-hit roll;
@@ -29,7 +43,9 @@ docs/experiments/2026-12-01-fire-and-melee-scope.md has the scoping reading.
 
 Usage:
     python tools/analysis/melee_variants.py --checkpoint runs/<run>/checkpoints/latest.pt \
-        --arms base,rlphys,nophys --num-games 500 [--seed-base 1000] [--out x.json]
+        --arms base,rlphys,nophys --num-games 500 [--seed-base 1000] [--out x.json] \
+        [--rollouts 48] [--max-rollout-rounds 40] [--search-seed 1]
+docs/experiments/2026-12-02-learned-melee-ceiling.md has the search reading.
 """
 from __future__ import annotations
 
@@ -46,8 +62,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from megamek_gym.agent import OUTCOME_MAP  # noqa: E402
 from megamek_gym.sim import game_combat as gc  # noqa: E402
 from megamek_gym.sim.env import EncodedState  # noqa: E402
+from megamek_gym.oracle import derive_seed  # noqa: E402
+from megamek_gym.sim.firing import to_hit_probability  # noqa: E402
 from megamek_gym.sim.melee import (  # noqa: E402
-    declare_physical_attack, resolve_declared_attack, select_best_physical,
+    declare_physical_attack, physical_options, resolve_declared_attack, select_best_physical,
 )
 
 _spec = importlib.util.spec_from_file_location(
@@ -61,6 +79,7 @@ ARMS = {
     "nophys": ("princess", "none"),
     "cool": ("cool", "opp"),
     "coolphys": ("cool", "both"),
+    "search": ("princess", "search"),
 }
 
 _STATS = ("adj_rounds", "rl_attacks", "rl_kicks", "rl_hits", "rl_pdmg", "opp_attacks",
@@ -80,6 +99,138 @@ def _dist(board, a, b) -> int:
     return board.hex_distance(a.x, a.y, b.x, b.y)
 
 
+def rl_options(rl, tgt, board, arms_fired, secondary_facing, arms_flipped) -> list[dict]:
+    """The RL unit's physical options this phase (``melee.physical_options``: left /
+    right punch, both punches, left / right kick, those its rules allow), less any
+    with a part that cannot hit (to-hit above 12: a sure miss, dominated by not
+    attacking). Not attacking is the search's extra option (None)."""
+    out = []
+    for o in physical_options(rl, tgt, board, arms_fired, secondary_facing, arms_flipped):
+        tns = o["tn"] if isinstance(o["tn"], tuple) else (o["tn"],)
+        if all(to_hit_probability(t) > 0 for t in tns):
+            out.append(o)
+    return out
+
+
+def option_key(o: dict | None) -> tuple:
+    return ("none", -1) if o is None else (o["attack_type"], o["arm_or_leg_idx"])
+
+
+def option_signature(o: dict | None) -> tuple:
+    """What decides an option's outcome: kind, to-hit number(s) and P(hit) x damage."""
+    if o is None:
+        return ("none",)
+    return (o["attack_type"], o["tn"], round(o["plain_expected_damage"], 9))
+
+
+def option_label(o: dict | None) -> str:
+    t, i = option_key(o)
+    side = {1: "L", 0: "R"}.get(i, "")
+    return {"none": "none", "double_punch": "both_punch"}.get(t, f"{side}{t}")
+
+
+def finish_round(game) -> dict:
+    """The rest of ``Game.step`` after its physical phase (heat, end check, end
+    phase, next round up to the RL unit's turn), for a game cloned inside that
+    phase. The round-log entry is not written (nothing in the game reads it).
+    Pinned to ``Game.step``'s own tail by tests/test_melee_variants.py."""
+    game._resolve_heat()
+    if game._check_game_end():
+        return game._build_terminal_observation()
+    game._princess_end_phase()
+    game.rl_unit.clear_turn_state()
+    for opp in game.opp_units:
+        opp.clear_turn_state()
+    game.round += 1
+    if game.round > game.max_rounds:
+        game.truncated = True
+        game.game_outcome = "DRAW"
+        return game._build_terminal_observation()
+    game._roll_initiative()
+    return game._open_round()
+
+
+class PhysicalSearch:
+    """Per RL physical phase with an option: rollouts of each option (and of not
+    attacking) from clones of the game inside the phase, common seeds across
+    options; the rest of each rollout plays the frozen mover with the automatic
+    rule (``rlphys``) on both sides' physical phases. Picks the best mean
+    wins - losses; Princess's own choice for the RL unit (the ``rlphys`` attack, or
+    none) unless another option scores strictly higher. Never draws from the live
+    game's dice (checked)."""
+
+    def __init__(self, runner, rollouts: int = 48, max_rollout_rounds: int = 40,
+                 search_seed: int = 1):
+        self.runner = runner
+        self.rollouts = rollouts
+        self.max_rounds = max_rollout_rounds
+        self.search_seed = search_seed
+        self.game_seed = 0
+        self.decision = 0
+        self.log: list[dict] = []
+
+    def start_game(self, seed: int) -> None:
+        self.game_seed, self.decision, self.log = seed, 0, []
+
+    def values(self, game, opp_firing_results, cands: list) -> list[float]:
+        env, w = self.runner.worker.env, self.runner.worker
+        seeds = [derive_seed(self.search_seed, self.game_seed, self.decision, r)
+                 for r in range(self.rollouts)]
+        score = [0] * len(cands)
+        active = []
+        for ci, cand in enumerate(cands):
+            for s in seeds:
+                c = game.clone(s)
+                c._fire_probe = None
+                c._phys_stats = None
+                c._fire_variant = "princess"
+                c._phys_mode = "forced"
+                c._phys_forced = cand
+                c._resolve_physical(opp_firing_results)
+                c._phys_mode = "both"
+                active.append((ci, c, finish_round(c), 1))
+        while active:
+            still = []
+            for ci, c, obs, r in active:
+                if c.terminated or c.truncated:
+                    score[ci] += {"WIN": 1, "LOSS": -1}.get(c.game_outcome, 0)
+                elif r < self.max_rounds:
+                    still.append((ci, c, obs, r))
+            if not still:
+                break
+            encs = [env.encode_game(c, obs) for _, c, obs, _ in still]
+            acts = w.greedy_actions(encs)
+            active = []
+            for (ci, c, _, r), enc, a in zip(still, encs, acts):
+                mi, ft = env.move_index_for(enc.lookup, a)
+                active.append((ci, c, c.step(mi, fire_target=ft), r + 1))
+        return [v / len(seeds) for v in score]
+
+    def __call__(self, game, opp_firing_results, opts: list[dict], default: dict | None):
+        state = game.rng.getstate()
+        cands = [None, *opts]
+        keys = [option_key(o) for o in cands]
+        d = keys.index(option_key(default)) if option_key(default) in keys else 0
+        # the two kicks (or punches) of a unit with both limbs alike are one attack:
+        # the limb enters only through its to-hit number and damage
+        # (melee._resolve_part), so one rollout set serves both
+        sig = [option_signature(o) for o in cands]
+        reps = sorted({sig.index(x) for x in sig})
+        rep_vals = self.values(game, opp_firing_results, [cands[i] for i in reps])
+        by_sig = {sig[i]: v for i, v in zip(reps, rep_vals)}
+        vals = [by_sig[x] for x in sig]
+        if game.rng.getstate() != state:
+            raise RuntimeError("search touched the live game's RNG")
+        best = max(range(len(cands)), key=lambda i: (vals[i], i == d))
+        if vals[best] <= vals[d]:
+            best = d
+        self.log.append({"round": game.round, "options": [option_label(o) for o in cands],
+                         "values": vals, "evaluated": len(reps), "default": option_label(cands[d]),
+                         "pick": option_label(cands[best])})
+        self.decision += 1
+        return cands[best]
+
+
 def _resolve_physical(self, opp_firing_results):
     """``CombatPhaseMixin._resolve_physical`` with the RL unit's attack per the
     game's ``_phys_mode`` (``opp`` = the game's own phase, ``both``, ``none``)."""
@@ -93,7 +244,7 @@ def _resolve_physical(self, opp_firing_results):
     if rl.destroyed or all(o.destroyed for o in self.opp_units):
         return results
     chosen = []  # (attacker, target, attack, is_rl)
-    if mode in ("opp", "both"):
+    if mode in ("opp", "both", "forced", "search"):
         for i, opp in enumerate(self.opp_units):
             if opp.destroyed or opp.prone or opp.shutdown:
                 continue
@@ -112,14 +263,22 @@ def _resolve_physical(self, opp_firing_results):
         tgt = min(live, key=lambda o: _dist(self.board, rl, o)) if live else None
         if tgt is not None:
             sf, fl = self._torso_after_firing(rl, tgt) if rf else (rl.facing, False)
+            arms_fired = rf.get("arms_fired", set())
             # no dice: computed in every arm for the opportunity count
-            a = select_best_physical(rl, tgt, self.rng, arms_fired=rf.get("arms_fired", set()),
+            a = select_best_physical(rl, tgt, self.rng, arms_fired=arms_fired,
                                      board=self.board, secondary_facing=sf, arms_flipped=fl)
             if a is not None and stats is not None:
                 stats["rl_could"] += 1
                 stats["rl_could_kick"] += a["attack_type"] == "kick"
                 stats["rl_could_xd"] += a.get("plain_expected_damage", 0.0)
-            if a is not None and mode == "both":
+            if mode == "forced":
+                # a search rollout's first phase: the option under test
+                a = self.__dict__.pop("_phys_forced", None)
+            elif mode == "search":
+                opts = rl_options(rl, tgt, self.board, arms_fired, sf, fl)
+                if opts:
+                    a = self._phys_searcher(self, opp_firing_results, opts, a)
+            if a is not None and mode in ("both", "forced", "search"):
                 chosen.append((rl, tgt, a, True))
     # physical turns in initiative order: the side that lost initiative first
     # (a stable sort: Princess's units keep their order)
@@ -165,10 +324,14 @@ def melee_variants():
         yield
 
 
-def play(runner, arm: str, seed: int) -> dict:
+def play(runner, arm: str, seed: int, searcher: PhysicalSearch | None = None) -> dict:
     if arm not in ARMS:
         raise ValueError(f"unknown arm {arm!r} (expected one of {tuple(ARMS)})")
     fire, phys = ARMS[arm]
+    if phys == "search":
+        if searcher is None:
+            searcher = PhysicalSearch(runner)
+        searcher.start_game(seed)
     env, w = runner.worker.env, runner.worker
     obs, info = env.reset(seed=seed)
     stats = {k: 0 for k in _STATS}
@@ -183,20 +346,25 @@ def play(runner, arm: str, seed: int) -> dict:
         g._fire_probe = probe
         g._phys_mode = phys
         g._phys_stats = stats
+        g._phys_searcher = searcher
         obs, _, term, trunc, info = env.step(action)
         done = term or trunc
     game = env._game
     rl_dmg = sum((e.get("rl_firing") or {}).get("total_damage", 0) or 0 for e in game.round_log)
     opp_dmg = sum(sum((f or {}).get("total_damage", 0) or 0 for f in e.get("opp_firings") or [])
                   for e in game.round_log)
-    return dict(seed=seed, outcome=OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW"),
-                rounds=len(game.round_log), fire_phases=probe["phases"], differs=probe["differs"],
-                rl_dmg=rl_dmg, opp_dmg=opp_dmg, rl_heat10_rounds=0, **stats)
+    rec = dict(seed=seed, outcome=OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW"),
+               rounds=len(game.round_log), fire_phases=probe["phases"], differs=probe["differs"],
+               rl_dmg=rl_dmg, opp_dmg=opp_dmg, rl_heat10_rounds=0, **stats)
+    if phys == "search":
+        rec["search"] = list(searcher.log)
+    return rec
 
 
-def run(runner, arm: str, num_games: int, seed_base: int) -> list[dict]:
+def run(runner, arm: str, num_games: int, seed_base: int,
+        searcher: PhysicalSearch | None = None) -> list[dict]:
     with melee_variants():
-        return [play(runner, arm, seed_base + i) for i in range(num_games)]
+        return [play(runner, arm, seed_base + i, searcher) for i in range(num_games)]
 
 
 def main(argv=None) -> int:
@@ -206,31 +374,42 @@ def main(argv=None) -> int:
     ap.add_argument("--arms", default="base,rlphys,nophys")
     ap.add_argument("--num-games", type=int, default=500)
     ap.add_argument("--seed-base", type=int, default=1000)
-    ap.add_argument("--out", default=None)
+    ap.add_argument("--rollouts", type=int, default=48, help="search: rollouts per option")
+    ap.add_argument("--max-rollout-rounds", type=int, default=40,
+                    help="search: rounds a rollout may advance before it is scored 0")
+    ap.add_argument("--search-seed", type=int, default=1)
+    ap.add_argument("--out", default=None, help="JSON record (rewritten after every game)")
     a = ap.parse_args(argv)
     import torch
     torch.set_num_threads(1)
     from megamek_gym import resources
     runner = fv.Runner(a.checkpoint, a.config)
-    out = {"checkpoint": a.checkpoint, "arms": {}}
+    searcher = PhysicalSearch(runner, a.rollouts, a.max_rollout_rounds, a.search_seed)
+    cfg = runner.cfg
+    out = {"checkpoint": a.checkpoint, "rl_unit": cfg.rl_unit, "board": cfg.board,
+           "deploy_axis": cfg.deploy_axis, "seed_base": a.seed_base, "rollouts": a.rollouts,
+           "max_rollout_rounds": a.max_rollout_rounds, "search_seed": a.search_seed, "arms": {}}
     t0 = time.time()
     first = True
     with melee_variants():
         for arm in a.arms.split(","):
-            games = []
+            games = out["arms"].setdefault(arm, [])
             for i in range(a.num_games):
-                games.append(play(runner, arm, a.seed_base + i))
+                games.append(play(runner, arm, a.seed_base + i, searcher))
                 if first:
                     resources.tune_gc()
                     first = False
-            out["arms"][arm] = games
+                if a.out:
+                    Path(a.out).write_text(json.dumps(out, default=list))
             print(arm, fv.summarize(games)["win_pct"], f"{time.time() - t0:.0f}s", flush=True)
     base = out["arms"].get("base")
     out["paired"] = {arm: fv.paired(base, g) for arm, g in out["arms"].items()
                      if base and arm != "base"}
+    if "rlphys" in out["arms"] and "search" in out["arms"]:
+        out["paired"]["search_vs_rlphys"] = fv.paired(out["arms"]["rlphys"], out["arms"]["search"])
     out["summary"] = {arm: fv.summarize(g) for arm, g in out["arms"].items()}
     if a.out:
-        Path(a.out).write_text(json.dumps(out))
+        Path(a.out).write_text(json.dumps(out, default=list))
     print(json.dumps(out["paired"]))
     return 0
 
