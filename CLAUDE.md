@@ -180,6 +180,7 @@ docs/
 ├── remote-compute.md    # Remote CPU box plan: workload profile, cost estimate, Docker usage (Dockerfile + compose.yaml at repo root), operating model
 ├── hybrid-compute-plan.md  # Plan (not implemented): workstation as an opportunistic worker that claims entries from the box's active queue while idle
 ├── self-play-plan.md    # Implementation plan for self-play training
+├── melee-step-design.md # Open design (draft, 2026-12-03) of the learned melee decision step after movement: turn structure, action, network, PPO, reward, evaluation, plumbing map, open questions for the user
 ├── rl-python-side.md    # Original task spec for the Python environment
 └── experiments/         # Curated experiment log (checked in — durable record; runs/ is gitignored)
     ├── README.md        # Index table of experiments
