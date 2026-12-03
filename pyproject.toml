@@ -21,6 +21,7 @@ psutil = "^7.2.2"
 pytest = ">=7.0"
 pytest-xdist = ">=3.0"
 scikit-learn = ">=1.5,<2"
+playwright = "^1.65.2"
 
 [tool.poetry.plugins."gymnasium.envs"]
 __root__ = "megamek_gym:register_envs"

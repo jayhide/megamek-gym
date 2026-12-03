@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training inspector</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f4; --surface-1: #ffffff; --surface-2: #f1f1ef; --border: #dcdcd8;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #e6e6e2;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --mek-line: #55554f; --mek-ok: #d4d4cf; --mek-ok-ink: #191919; --mek-dmg: #f5c518; --mek-dmg-ink: #191919;
+  --mek-crit: #d93a3f; --mek-crit-ink: #ffffff; --mek-gone: #4a4a48; --mek-gone-ink: #e8e8e4;
+  --good: #0aac23; --critical: #dc3c3d; --warning: #fbb315;
+  --hex-empty: #f4f4f2; --hex-stroke: #d0d0cb;
+  --t-woods-l: #cfe3c8; --t-woods-h: #9cc592; --t-water: #bcd6ea; --t-rough: #e6dcc6;
+  --t-bldg: #b9b9b6; --t-road: #e4e4e0; --t-rubble: #d3c7bd; --t-bridge: #d9cfe6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111; --surface-1: #191919; --surface-2: #232323; --border: #383838;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2c2c2c;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --mek-line: #858585; --mek-ok: #6a6a68; --mek-ok-ink: #ffffff; --mek-dmg: #e0b000; --mek-dmg-ink: #111111;
+    --mek-crit: #e0474c; --mek-crit-ink: #ffffff; --mek-gone: #262626; --mek-gone-ink: #8c8c8c;
+    --hex-empty: #202020; --hex-stroke: #3a3a3a;
+    --t-woods-l: #2c3f2a; --t-woods-h: #3d6238; --t-water: #24405a; --t-rough: #453c2a;
+    --t-bldg: #5a5a58; --t-road: #2e2e2c; --t-rubble: #4a3f37; --t-bridge: #3d3350;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text-primary);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1 { font-size: 17px; margin: 0; font-weight: 650; }
+h2 { font-size: 13px; margin: 0 0 8px; font-weight: 650; }
+h3 { font-size: 11px; margin: 12px 0 4px; font-weight: 600; color: var(--text-secondary);
+  text-transform: uppercase; letter-spacing: .05em; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--text-secondary); }
+.wrap { max-width: 1680px; margin: 0 auto; padding: 14px 18px 60px; }
+header { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 10px; }
+select, button { font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; }
+button { cursor: pointer; } button:hover { background: var(--surface-2); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
+.chip b { font-weight: 600; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.stepbar { position: sticky; top: 0; z-index: 5; background: var(--page); padding: 8px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.stepbar input[type=range] { flex: 1; min-width: 200px; }
+.grid3 { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr) minmax(340px, 1.05fr); gap: 12px; margin-top: 4px; }
+.grid2 { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; margin-top: 12px; }
+@media (max-width: 1150px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+svg.map { width: 100%; height: auto; display: block; }
+svg.map polygon.hex { stroke: var(--hex-stroke); stroke-width: .6; }
+svg.map text { font-size: 5.5px; fill: var(--text-primary); text-anchor: middle; dominant-baseline: central;
+  pointer-events: none; paint-order: stroke; stroke: var(--surface-1); stroke-width: 1.6px; stroke-linejoin: round; }
+svg.map text.elev { font-size: 5px; fill: var(--text-secondary); stroke: none; }
+svg.map .mark { fill: none; pointer-events: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--text-secondary); align-items: center; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; border: 1px solid var(--hex-stroke); }
+.legend .line { width: 16px; height: 0; border: 0; border-top: 2px solid; border-radius: 0; vertical-align: 3px; }
+.ramp { display: flex; align-items: center; gap: 6px; }
+.ramp canvas { width: 120px; height: 10px; border-radius: 3px; border: 1px solid var(--hex-stroke); }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 11px; padding: 2px 6px 2px 0; }
+td { padding: 2px 6px 2px 0; vertical-align: middle; }
+td.r, th.r { text-align: right; }
+tr.sel td { background: var(--surface-2); }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface-2); }
+.bar { display: inline-block; height: 8px; background: var(--series-1); border-radius: 0 3px 3px 0; vertical-align: middle; }
+.bar.neg { background: var(--critical); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; }
+.kv dt { color: var(--text-secondary); } .kv dd { margin: 0; }
+.big { font-size: 20px; font-weight: 650; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tile { background: var(--surface-2); border-radius: 8px; padding: 6px 8px; }
+.tile .l { font-size: 11px; color: var(--text-secondary); }
+.tile .v { font-size: 16px; font-weight: 650; }
+.frow { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.fcell { text-align: center; font-size: 10px; border-radius: 3px; padding: 1px 0; border: 1px solid var(--hex-stroke); }
+.fcell.illegal { color: var(--text-secondary); background: repeating-linear-gradient(45deg, transparent 0 3px, var(--grid) 3px 4px); }
+.fcell.chosen { outline: 2px solid var(--text-primary); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.mini { border: 1px solid var(--border); border-radius: 6px; padding: 4px; cursor: pointer; background: var(--surface-1); }
+.mini:hover { border-color: var(--text-secondary); } .mini.sel { outline: 2px solid var(--series-1); }
+.mini canvas { width: 100%; height: auto; display: block; }
+.mini .t { font-size: 10.5px; line-height: 1.25; margin-top: 3px; height: 2.5em; overflow: hidden; }
+.mini .m { font-size: 10px; color: var(--text-secondary); }
+.feat { columns: 3 190px; column-gap: 18px; }
+.feat .f { display: grid; grid-template-columns: 1fr 42px 46px; gap: 4px; align-items: center; break-inside: avoid; font-size: 11.5px; padding: 1px 0; }
+.feat .f .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feat .f.zero { color: var(--text-secondary); }
+.feat .f.chg .n::after { content: " ●"; color: var(--series-2); font-size: 8px; }
+.track { background: var(--surface-2); height: 8px; border-radius: 3px; position: relative; overflow: hidden; }
+.track b { position: absolute; top: 0; bottom: 0; background: var(--series-1); }
+.track b.neg { background: var(--critical); }
+#tip { position: fixed; z-index: 20; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.18); max-width: 300px; display: none; }
+.unit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.ucard { border-left: 3px solid; padding-left: 8px; font-size: 12px; }
+.mek { display: block; width: 100%; max-width: 250px; height: auto; margin-top: 4px; }
+.mek polygon, .mek rect.cell { stroke: var(--mek-line); stroke-width: 1; stroke-linejoin: round; }
+.mek polygon:hover { stroke: var(--text-primary); stroke-width: 1.8; }
+.mek text { text-anchor: middle; dominant-baseline: central; pointer-events: none; font-variant-numeric: tabular-nums; }
+.mek text.cap { text-anchor: start; font-size: 9px; fill: var(--text-secondary); }
+.mek text.n { font-size: 7.5px; opacity: .75; } .mek text.v { font-size: 11px; font-weight: 600; }
+.mek .s-ok { fill: var(--mek-ok); } .mek .s-dmg { fill: var(--mek-dmg); } .mek .s-crit { fill: var(--mek-crit); } .mek .s-gone { fill: var(--mek-gone); }
+.mek text.s-ok { fill: var(--mek-ok-ink); } .mek text.s-dmg { fill: var(--mek-dmg-ink); } .mek text.s-crit { fill: var(--mek-crit-ink); } .mek text.s-gone { fill: var(--mek-gone-ink); }
+.mek rect.cell { fill: var(--surface-2); } .mek rect.cell.on { fill: var(--mek-crit); }
+.ev { font-size: 12px; margin: 0; padding-left: 16px; } .ev li { margin: 1px 0; }
+.hit { color: var(--text-primary); } .miss { color: var(--text-secondary); }
+.note { font-size: 11.5px; color: var(--text-secondary); margin-top: 8px; }
+details summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
+#chart { width: 100%; height: 170px; display: block; }
+#chart text { font-size: 10px; fill: var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Training inspector</h1>
+  <select id="gameSel" title="Game (checkpoint × seed)"></select>
+  <div class="chips" id="meta"></div>
+</header>
+
+<div class="card">
+  <h2>Critic vs. what happened <span class="muted" style="font-weight:400">— value estimate V(s) at each decision, the discounted return that actually followed, and the per-step reward (same units; click a step)</span></h2>
+  <svg id="chart"></svg>
+  <div class="legend">
+    <span><i class="line" style="border-color:var(--series-1)"></i>V(s) — critic output</span>
+    <span><i class="line" style="border-color:var(--series-2)"></i>discounted return from this step (γ = <span id="gam"></span>)</span>
+    <span><i style="background:var(--text-secondary);opacity:.45"></i>reward for the step</span>
+  </div>
+</div>
+
+<div class="stepbar">
+  <button id="prev" title="Previous decision (←)">◀</button>
+  <button id="next" title="Next decision (→)">▶</button>
+  <input type="range" id="slider" min="0" value="0">
+  <span id="stepLabel" class="num"></span>
+</div>
+
+<div class="grid3">
+  <div class="card">
+    <h2>Board <span class="muted" style="font-weight:400">— the game state at this decision</span></h2>
+    <svg id="board" class="map"></svg>
+    <div class="legend">
+      <span><i style="background:var(--series-1)"></i>RL unit</span>
+      <span><i style="background:var(--series-2)"></i>enemy</span>
+      <span><i class="line" style="border-color:var(--series-1)"></i>move chosen now</span>
+      <span><i class="line" style="border-color:var(--series-2);border-top-style:dashed"></i>enemy's move this round (<span id="orderNote"></span>)</span>
+      <span>· = legal destination</span>
+    </div>
+    <div class="legend" id="terrainLegend"></div>
+    <div class="unit" id="units"></div>
+    <div class="legend" id="mekLegend">
+      <span>Points left per location:</span>
+      <span><i style="background:var(--mek-ok)"></i>over 75 %</span>
+      <span><i style="background:var(--mek-dmg)"></i>75 % or less</span>
+      <span><i style="background:var(--mek-crit)"></i>25 % or less</span>
+      <span><i style="background:var(--mek-gone)"></i>none (× = location destroyed)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Network view
+      <select id="overlay" style="margin-left:8px"></select>
+    </h2>
+    <svg id="net" class="map"></svg>
+    <div class="legend">
+      <span class="ramp"><span id="rampLo" class="num"></span><canvas id="ramp" width="120" height="10"></canvas><span id="rampHi" class="num"></span></span>
+      <span><i style="background:none;border:2px solid var(--text-primary)"></i>chosen hex</span>
+      <span id="greedyLegend"><i style="background:none;border:2px dashed var(--text-primary)"></i>greedy (argmax) hex</span>
+      <span><i style="background:none;border:2px solid var(--series-3)"></i>pinned</span>
+    </div>
+    <div class="note" id="overlayDesc"></div>
+    <div class="note">Hover a hex for its values; click to pin it in the inspector.</div>
+  </div>
+
+  <div class="card">
+    <h2>Decision</h2>
+    <div class="tiles" id="tiles"></div>
+    <dl class="kv" id="chosen" style="margin:10px 0 0"></dl>
+    <h3>Most likely destinations <span id="topNote" style="text-transform:none;letter-spacing:0"></span></h3>
+    <table id="top"></table>
+    <h3>Hex inspector <span id="pinNote" style="text-transform:none;letter-spacing:0"></span></h3>
+    <div id="pin"></div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:12px">
+  <h2>Observation: board channels <span class="muted" style="font-weight:400">— every plane of the CNN input at this decision, exactly as the network receives it (click one to show it on the network view; colour scale per channel is fixed over the game)</span></h2>
+  <div id="gallery"></div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h2>Observation: base feature vector <span class="muted" style="font-weight:400">— <span id="nBase"></span> scalars fed to the facing head and the critic; <span style="color:var(--series-2)">●</span> = changed since the previous decision</span></h2>
+    <div id="base"></div>
+  </div>
+  <div class="card">
+    <h2>What happened next <span class="muted" style="font-weight:400">— this round's reward and events</span></h2>
+    <table id="reward"></table>
+    <div id="events"></div>
+  </div>
+</div>
+<p class="note" id="foot"></p>
+</div>
+<div id="tip"></div>
+
+<script>
+"use strict";
+const DATA = /*__DATA__*/null;
+const FAC = DATA.facings, SVGNS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+const el = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+const fmt = (v, d = 3) => (v === undefined || v === null || Number.isNaN(v)) ? "–" : (Math.abs(v) < 5e-4 && v !== 0 ? v.toExponential(1) : v.toFixed(d));
+const sgn = (v, d = 3) => (v >= 0 ? "+" : "") + v.toFixed(d);
+const pct = v => v >= 0.0995 ? (v * 100).toFixed(0) + "%" : (v * 100).toFixed(1) + "%";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function b64(s, T) { const bin = atob(s), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return T === Uint8Array ? u : new T(u.buffer); }
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+
+// ---- colour scales (sequential: one hue; diverging: blue / red around a neutral grey) ----
+const SEQ = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function lerpStops(stops, t) { t = Math.max(0, Math.min(1, t)); const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const a = hex2rgb(stops[i]), b = hex2rgb(stops[i + 1]); return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(",")})`; }
+function seqColor(t) { if (!(t > 0)) return css("--hex-empty"); return lerpStops(dark() ? [...SEQ].reverse() : SEQ, t); }
+function divColor(t) { // t in [-1, 1]
+  const mid = dark() ? "#383838" : "#efefef";
+  return t >= 0 ? lerpStops([mid, "#84b9f3", "#1757ac"], t) : lerpStops([mid, "#f29a9a", "#c12f30"], -t); }
+
+// ---- hex geometry: flat-top hexes, odd columns shifted down (MegaMek) ----
+const S = 10, HH = Math.sqrt(3) * S;
+const cx = x => S + x * 1.5 * S, cy = (x, y) => HH / 2 + (y + (x & 1) * 0.5) * HH;
+function hexPts(x, y, s = S) { const X = cx(x), Y = cy(x, y), p = [];
+  for (let k = 0; k < 6; k++) { const a = Math.PI / 3 * k; p.push((X + s * Math.cos(a)).toFixed(2) + "," + (Y + s * Math.sin(a)).toFixed(2)); } return p.join(" "); }
+function dartPts(x, y, facing, r = S * 0.72) { const X = cx(x), Y = cy(x, y), a = facing * Math.PI / 3;
+  return [[0, -r], [0.62 * r, 0.72 * r], [0, 0.34 * r], [-0.62 * r, 0.72 * r]].map(([px, py]) =>
+    (X + px * Math.cos(a) - py * Math.sin(a)).toFixed(2) + "," + (Y + px * Math.sin(a) + py * Math.cos(a)).toFixed(2)).join(" "); }
+
+// ---- state ----
+let G, W, H, HW, OBS, step = 0, pinned = null, overlay = "policy", cache = {}, chanMax = [];
+const st = () => G.steps[step];
+function dec(t) { if (cache[t]) return cache[t]; const s = G.steps[t];
+  const d = { obs: b64(s.obs, Float32Array), p: b64(s.dest_p, Float32Array), logit: b64(s.dest_logits, Float32Array),
+    fp: b64(s.facing_p, Float32Array), dm: b64(s.dest_mask, Uint8Array), fm: b64(s.facing_mask, Uint8Array) };
+  d.M = d.fp.length / (HW * 6);
+  if (s.mode_p) { d.mp = b64(s.mode_p, Float32Array); d.mm = b64(s.mode_mask, Uint8Array); }
+  if (s.aux_p) d.aux = b64(s.aux_p, Float32Array);
+  d.order = [...Array(HW).keys()].filter(i => d.dm[i]).sort((a, b) => d.p[b] - d.p[a]);
+  d.rank = new Int32Array(HW).fill(-1); d.order.forEach((h, r) => d.rank[h] = r);
+  return cache[t] = d; }
+const chan = (d, c, i) => d.obs[OBS + c * HW + i];
+const actHex = s => s.action[0];
+const actMode = s => G.meta.jump_mode === "action" ? s.action[1] : 0;
+const actFacing = s => s.action[G.meta.jump_mode === "action" ? 2 : 1];
+const xy = i => [i % W, Math.floor(i / W)];
+const modeFor = (d, s, i) => d.M === 1 ? 0 : (i === actHex(s) ? actMode(s) : (d.mp[i * 2 + 1] > d.mp[i * 2] ? 1 : 0));
+
+// ---- terrain ----
+const TERRAIN = [["Building", "--t-bldg", "building"], ["Rubble", "--t-rubble", "rubble"], ["Bridge", "--t-bridge", "bridge"],
+  ["Water", "--t-water", "water"], ["Heavy Woods", "--t-woods-h", "heavy woods"], ["Light Woods", "--t-woods-l", "light woods"],
+  ["Rough", "--t-rough", "rough"], ["Road", "--t-road", "road"]];
+function terrainVar(t) { for (const [k, v] of TERRAIN) if (t.toLowerCase().includes(k.toLowerCase())) return v; return "--hex-empty"; }
+
+// ---- map construction ----
+function buildMap(svg) { svg.innerHTML = ""; svg.setAttribute("viewBox", `0 0 ${(W * 1.5 + 0.5) * S} ${(H + 0.5) * HH}`);
+  const gh = el("g", {}, svg), polys = [];
+  for (let i = 0; i < HW; i++) { const [x, y] = xy(i); const p = el("polygon", { class: "hex", points: hexPts(x, y), "data-i": i }, gh); polys.push(p); }
+  const gt = el("g", {}, svg), gm = el("g", {}, svg);
+  svg.onmousemove = e => { const i = e.target.dataset && e.target.dataset.i; if (i === undefined) return hideTip(); showTip(+i, e); };
+  svg.onmouseleave = hideTip;
+  svg.onclick = e => { const i = e.target.dataset && e.target.dataset.i; if (i !== undefined) { pinned = pinned === +i ? null : +i; render(); } };
+  return { polys, gt, gm }; }
+let board, net;
+
+function drawUnits(g, s, ring) { for (const u of s.units) { if (u.x < 0) continue; const rl = u.owner === G.meta.rl_owner;
+    el("polygon", { points: dartPts(u.x, u.y, u.facing), fill: `var(--series-${rl ? 1 : 2})`, stroke: "var(--surface-1)", "stroke-width": ring,
+      opacity: u.destroyed ? .35 : 1, class: "mark", style: "fill:" + `var(--series-${rl ? 1 : 2})` }, g); } }
+function outline(g, i, color, dash, w = 1.6) { const [x, y] = xy(i);
+  el("polygon", { points: hexPts(x, y, S - 0.9), class: "mark", stroke: color, "stroke-width": w, "stroke-dasharray": dash || "" }, g); }
+
+function renderBoard() { const s = st(), d = dec(step);
+  board.gt.innerHTML = ""; board.gm.innerHTML = "";
+  for (let i = 0; i < HW; i++) { const hx = G.board.hexes[i]; board.polys[i].style.fill = `var(${terrainVar(hx.t)})`;
+    const [x, y] = xy(i);
+    if (hx.e) el("text", { x: cx(x), y: cy(x, y) - S * 0.52, class: "elev" }, board.gt).textContent = hx.e;
+    if (d.dm[i]) el("circle", { cx: cx(x), cy: cy(x, y) + S * 0.5, r: 0.8, fill: "var(--text-secondary)", class: "mark", style: "fill:var(--text-secondary)" }, board.gm); }
+  const me = s.units.find(u => u.owner === G.meta.rl_owner), mv = s.move;
+  if (me && mv) { const pts = [[me.x, me.y], ...mv.path]; if (!pts.some(p => p[0] === mv.x && p[1] === mv.y)) pts.push([mv.x, mv.y]);
+    el("polyline", { points: pts.map(p => cx(p[0]) + "," + cy(p[0], p[1])).join(" "), class: "mark", stroke: "var(--series-1)", "stroke-width": 1.6, "stroke-linejoin": "round", "stroke-linecap": "round" }, board.gm);
+    el("polygon", { points: dartPts(mv.x, mv.y, mv.facing, S * 0.55), class: "mark", stroke: "var(--series-1)", "stroke-width": 1.2 }, board.gm); }
+  for (const om of ((s.events || {}).opp_movements || [])) { if (!om) continue; const a = om.from_pos, b = om.to_pos;
+    el("line", { x1: cx(a[0]), y1: cy(a[0], a[1]), x2: cx(b[0]), y2: cy(b[0], b[1]), class: "mark", stroke: "var(--series-2)", "stroke-width": 1.3, "stroke-dasharray": "2.5 2" }, board.gm);
+    if (s.rl_moves_first) el("polygon", { points: dartPts(b[0], b[1], om.facing, S * 0.55), class: "mark", stroke: "var(--series-2)", "stroke-width": 1.2, "stroke-dasharray": "2 1.5" }, board.gm); }
+  drawUnits(board.gm, s, 1);
+  if (pinned !== null) outline(board.gm, pinned, "var(--series-3)");
+  $("orderNote").textContent = s.rl_moves_first ? "made after ours — not yet known" : "made before ours — already on the board";
+  $("units").innerHTML = s.units.map(u => { const rl = u.owner === G.meta.rl_owner;
+    const flags = [u.prone && "prone", u.shutdown && "shut down", u.destroyed && "destroyed"].filter(Boolean).join(", ");
+    return `<div class="ucard" style="border-color:var(--series-${rl ? 1 : 2})">
+      <b>${esc(u.name)}</b> <span class="muted">${rl ? "RL" : "enemy"} · (${u.x},${u.y}) facing ${FAC[u.facing] ?? "?"}</span>
+      <div class="num">armor ${u.armor}/${u.armor_max} · internal ${u.internal}/${u.internal_max}${flags ? " · " + flags : ""}</div>
+      ${mekDiagram(u)}</div>`; }).join(""); }
+
+// ---- per-location armor diagram ----
+// Body-plan polygons, label anchors, group placement and the heat bar are those of MegaMek's unit display
+// (megamek/src/megamek/client/ui/widget/mapset/MekMapSet.java at 2514e5fd00, GPL-3.0-or-later;
+// Copyright (C) 2000-2002 Ben Mazur, (C) 2013 Edward Cullen, (C) 2003-2025 The MegaMek Team), copied unchanged
+// with each group's translation applied. The four damage steps are MegaMek's thresholds
+// (WidgetUtils.setAreaColor: 0, <= 25 %, <= 75 %, above); the colours are this page's.
+const MEK = {"front":{"HD":{"p":"60,50 78,50 88,40 90,40 90,26 69,18 48,26 48,40 50,40","n":[69,24],"v":[69,40]},"CT":{"p":"55,63 61,103 77,103 83,63 83,54 55,54","n":[69,60],"v":[69,75]},"LT":{"p":"61,100 55,63 55,54 69,54 69,50 60,50 50,40 48,40 48,38 38,43 40,45 40,51 36,55 33,65 54,100","n":[48,70],"v":[45,62]},"RT":{"p":"77,100 83,63 83,54 69,54 69,50 78,50 88,40 90,40 90,38 100,43 98,45 98,51 102,55 105,65 84,100","n":[91,70],"v":[93,62]},"LA":{"p":"25,107 26,105 21,104 17,108 20,112 23,110 25,112 22,115 19,116 12,109 15,99 9,99 7,96 13,71 16,68 19,54 17,51 18,48 20,43 36,41 38,43 38,43 40,45 40,51 36,55 32,69 32,96 29,99 27,99 30,104 27,109 25,107","n":[21,77],"v":[20,90]},"RA":{"p":"113,107 112,105 117,104 121,108 118,112 115,110 113,112 116,115 119,116 126,109 123,99 129,99 131,96 125,71 122,68 119,54 121,51 120,48 118,43 102,41 100,43 100,43 98,45 98,51 102,55 106,69 106,96 109,99 111,99 108,104 111,109 113,107","n":[116,77],"v":[119,90]},"LL":{"p":"25,122 28,122 44,83 54,100 61,100 61,103 68,103 50,121 52,121 52,139 50,139 51,147 26,147 27,140 25,140","n":[43,110],"v":[38,131]},"RL":{"p":"114,122 111,122 95,81 84,100 77,100 77,103 71,103 89,121 87,121 87,139 89,139 88,147 113,147 112,140 114,140","n":[97,110],"v":[101,131]}},"rear":{"CT":{"p":"161,64 167,96 181,96 187,64 187,34 161,34","n":[175,45],"v":[175,59]},"LT":{"p":"161,34 161,63 167,96 158,96 142,64 142,37 161,34","n":[152,59],"v":[151,48]},"RT":{"p":"187,34 187,63 181,96 190,96 206,64 206,37 187,34","n":[197,59],"v":[196,48]}},"internal":{"HD":{"p":"84,191 54,191 54,169 84,169","n":[69,172],"v":[69,184]},"CT":{"p":"81,245 81,191 57,191 57,245","n":[69,210],"v":[69,224]},"LT":{"p":"38,230 38,202 57,202 57,235","n":[48,208],"v":[48,222]},"RT":{"p":"100,230 100,202 81,202 81,235","n":[91,208],"v":[91,222]},"LA":{"p":"23,189 17,212 11,212 11,236 14,236 14,239 27,239 27,236 31,236 31,212 34,199 57,199 57,196 35,196 35,189","n":[20,216],"v":[21,229]},"RA":{"p":"115,189 121,212 127,212 127,236 124,236 124,239 111,239 111,236 107,236 107,212 104,199 81,199 81,196 103,196 103,189","n":[117,216],"v":[117,229]},"LL":{"p":"57,237 57,241 50,241 50,248 53,248 53,272 26,272 26,248 47,248 47,234 50,234 50,237","n":[39,252],"v":[39,265]},"RL":{"p":"81,237 81,241 88,241 88,248 85,248 85,272 112,272 112,248 91,248 91,234 88,234 88,237","n":[99,252],"v":[98,265]}},"heat":{"x":169,"y":152,"w":10,"h":120,"cells":30}};
+const MEK_PART = { front: ["armor", "armor_max", "front armor"], rear: ["rear", "rear_max", "rear armor"], internal: ["internal", "internal_max", "internal structure"] };
+function mekState(cur, max) { const r = cur / max; return r <= 0 ? "gone" : r <= 0.25 ? "crit" : r <= 0.75 ? "dmg" : "ok"; }
+function mekDiagram(u) { const by = {}; u.locs.forEach(l => by[l.loc] = l);
+  if (!Object.keys(MEK.front).every(k => by[k])) return "";   // not a biped mek's location set
+  let h = `<svg class="mek" viewBox="3 4 208 273" data-unit="${u.id}" role="img" aria-label="${esc(u.name)}: armor and internal structure per location">`;
+  h += `<text class="cap" x="7" y="10">Front armor</text><text class="cap" x="142" y="24">Rear armor</text><text class="cap" x="7" y="160">Internal structure</text><text class="cap" x="142" y="143">Heat ${u.heat}</text>`;
+  for (const g of ["front", "rear", "internal"]) { const [ck, mk, what] = MEK_PART[g];
+    for (const loc in MEK[g]) { const a = MEK[g][loc], l = by[loc], cur = l[ck], max = l[mk], dead = l.internal_max > 0 && l.internal <= 0;
+      const st = mekState(cur, max), id = `${g}-${loc}`;
+      h += `<polygon points="${a.p}" class="s-${st}" data-part="${id}" data-state="${st}" data-tip="${esc(`<b>${loc}</b> ${what}<br><span class='num'>${cur} / ${max}</span>${dead ? " · location destroyed" : ""}`)}"/>`
+        + `<text class="n s-${st}" x="${a.n[0]}" y="${a.n[1]}">${loc === "HD" ? "H" : loc}</text>`
+        + `<text class="v s-${st}" data-val="${id}" x="${a.v[0]}" y="${a.v[1]}">${dead ? "×" : cur}</text>`; } }
+  const hb = MEK.heat, ch = hb.h / hb.cells;
+  for (let i = 0; i < hb.cells; i++) h += `<rect class="cell${i < u.heat ? " on" : ""}" x="${hb.x}" y="${hb.y + hb.h - (i + 1) * ch}" width="${hb.w}" height="${ch}"/>`;
+  return h + "</svg>"; }
+$("units").addEventListener("mousemove", e => { const t = e.target.dataset && e.target.dataset.tip; if (!t) return hideTip(); tip(t, e); });
+$("units").addEventListener("mouseleave", hideTip);
+
+// ---- overlays on the network view ----
+function overlayInfo() { const d = dec(step);
+  if (overlay === "policy") { const hi = d.order.length ? d.p[d.order[0]] : 1;
+    return { val: i => d.dm[i] ? d.p[i] : null, lo: 0, hi, color: v => seqColor(Math.max(v / hi, 0.04)), label: v => v >= 0.01 ? (v * 100).toFixed(0) : "",
+      desc: "Destination head output: probability of each legal hex after the action mask (numbers = %, shown from 1%). Illegal hexes are masked to −1e8 before the softmax, exactly as in training.", fmtv: pct }; }
+  if (overlay === "mask") return { val: i => { if (!d.dm[i]) return null; let n = 0; const per = d.fm.length / HW; for (let k = 0; k < per; k++) n += d.fm[i * per + k]; return n; },
+      lo: 0, hi: 6 * d.M, color: v => seqColor(0.15 + 0.6 * v / (6 * d.M)), label: v => v, fmtv: v => v + " legal facings",
+      desc: "Action mask from the env (info[\"action_mask\"]): filled = legal destination; the number is how many facings are legal there." };
+  if (overlay === "logit") { let lo = Infinity, hi = -Infinity; for (let i = 0; i < HW; i++) { lo = Math.min(lo, d.logit[i]); hi = Math.max(hi, d.logit[i]); }
+    const m = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+    return { val: i => d.logit[i], lo: -m, hi: m, signed: true, color: v => divColor(v / m), label: () => "", fmtv: v => fmt(v, 2),
+      desc: "Raw destination logits for every hex before masking — what the 1×1 conv head says about hexes it is not even allowed to pick." }; }
+  if (overlay === "aux") { let hi = 0; for (const v of d.aux) hi = Math.max(hi, v);
+    return { val: i => d.aux[i] > 0 ? d.aux[i] : null, lo: 0, hi, color: v => seqColor(Math.max(v / hi, 0.04)), label: v => v >= 0.05 ? (v * 100).toFixed(0) : "", fmtv: pct,
+      desc: "Auxiliary enemy-position head: predicted enemy hex at the firing phase given the chosen destination (training signal only; not used to act)." }; }
+  const c = +overlay.slice(1), sp = G.channels[c], m = chanMax[c] || 1;
+  return { val: i => chan(d, c, i), lo: sp.signed ? -m : 0, hi: m, signed: sp.signed, color: v => sp.signed ? divColor(v / m) : seqColor(v / m), label: () => "", fmtv: v => fmt(v),
+    desc: `Channel ${c} · ${sp.name}: ${sp.desc}. Values are the network's input, already scaled.` }; }
+
+function renderNet() { const s = st(), d = dec(step), o = overlayInfo();
+  net.gt.innerHTML = ""; net.gm.innerHTML = "";
+  for (let i = 0; i < HW; i++) { const v = o.val(i); net.polys[i].style.fill = v === null ? css("--hex-empty") : o.color(v);
+    const t = v === null ? "" : o.label(v); if (t !== "") { const [x, y] = xy(i); el("text", { x: cx(x), y: cy(x, y) }, net.gt).textContent = t; } }
+  drawUnits(net.gm, s, 1);
+  const g = s.greedy_action[0];
+  if (g !== actHex(s)) outline(net.gm, g, "var(--text-primary)", "2.5 1.8", 1.3);
+  outline(net.gm, actHex(s), "var(--text-primary)");
+  { const [x, y] = xy(actHex(s)); el("polygon", { points: dartPts(x, y, actFacing(s), S * 0.5), class: "mark", stroke: "var(--text-primary)", "stroke-width": 1 }, net.gm); }
+  if (pinned !== null) outline(net.gm, pinned, "var(--series-3)");
+  $("greedyLegend").style.display = g !== actHex(s) ? "" : "none";
+  $("overlayDesc").textContent = o.desc; $("rampLo").textContent = fmt(o.lo, 2); $("rampHi").textContent = overlay === "policy" || overlay === "aux" ? pct(o.hi) : fmt(o.hi, 2);
+  const cv = $("ramp"), c2 = cv.getContext("2d");
+  for (let px = 0; px < 120; px++) { const t = px / 119; c2.fillStyle = o.signed ? divColor(t * 2 - 1) : seqColor(Math.max(t, 0.04)); c2.fillRect(px, 0, 1, 10); } }
+
+// ---- facing row for a hex ----
+function facingRow(d, s, i, mode) { const per = d.M === 2 ? 12 : 6, off = d.M === 2 ? mode * 6 : 0; let h = '<div class="frow">';
+  for (let f = 0; f < 6; f++) { const legal = d.fm[i * per + off + f], p = d.fp[(i * d.M + mode) * 6 + f];
+    const chosen = i === actHex(s) && mode === actMode(s) && f === actFacing(s);
+    h += legal ? `<div class="fcell num${chosen ? " chosen" : ""}" style="background:${seqColor(Math.max(p, 0.04))};color:${(p > 0.45) !== dark() ? "#fff" : "#191919"}" title="p(facing ${FAC[f]} | hex) = ${fmt(p, 4)}">${FAC[f]} ${(p * 100).toFixed(0)}</div>`
+      : `<div class="fcell illegal" title="facing ${FAC[f]} is masked (illegal)">${FAC[f]}</div>`; }
+  return h + "</div>"; }
+function bestFacing(d, i, mode) { let b = 0; for (let f = 1; f < 6; f++) if (d.fp[(i * d.M + mode) * 6 + f] > d.fp[(i * d.M + mode) * 6 + b]) b = f; return b; }
+
+function renderDecision() { const s = st(), d = dec(step), a = actHex(s), [ax, ay] = xy(a), m = G.meta;
+  const tile = (l, v, t) => `<div class="tile" title="${esc(t)}"><div class="l">${l}</div><div class="v num">${v}</div></div>`;
+  $("tiles").innerHTML =
+    tile("V(s)", sgn(s.value), "Critic output for this observation (agent.get_action_and_value)") +
+    tile("Return", sgn(s.return), "Discounted sum of the rewards that actually followed") +
+    tile("Advantage", sgn(s.advantage), `GAE(λ=${m.gae_lambda}) advantage of the chosen action — the weight PPO puts on this action's log-prob`) +
+    tile("Reward", sgn(s.reward), "Reward the env returned for this step");
+  const pa = d.p[a], pf = d.fp[(a * d.M + actMode(s)) * 6 + actFacing(s)], same = s.greedy_action.join() === s.action.join();
+  let rows = `<dt>Chosen</dt><dd><b>hex (${ax},${ay})</b> facing <b>${FAC[actFacing(s)]}</b>${d.M === 2 ? ` by <b>${actMode(s) ? "jump" : "ground"}</b>` : ""}
+      — ${s.move.kind}, ${s.move.mp_used} MP${s.move.success_probability < 1 ? `, piloting success ${pct(s.move.success_probability)}` : ""}</dd>
+    <dt>Probability</dt><dd class="num">p(hex) ${pct(pa)} · rank ${d.rank[a] + 1} of ${d.order.length}${d.M === 2 ? ` · p(mode) ${pct(d.mp[a * 2 + actMode(s)])}` : ""} · p(facing | hex) ${pct(pf)} · log π(a|s) ${fmt(s.logprob, 4)}</dd>
+    <dt>${m.mode === "sample" ? "Sampled" : "Greedy"}</dt><dd>${m.mode === "sample" ? (same ? "the sample is also the greedy (argmax) action" : `greedy would pick (${xy(s.greedy_action[0]).join(",")}) ${FAC[s.greedy_action[s.greedy_action.length - 1]] ?? ""}`) : "argmax at every stage, as eval.py --deterministic"}</dd>
+    <dt>Entropy</dt><dd class="num">destination ${fmt(s.dest_entropy)} nats (uniform over ${d.order.length} legal hexes = ${fmt(Math.log(Math.max(1, d.order.length)))}) · joint ${fmt(s.entropy)}</dd>
+    <dt>Critic</dt><dd class="num">target (GAE return) ${sgn(s.critic_target)} · TD error ${sgn(s.td_error)}</dd>
+    <dt>Legal</dt><dd class="num">${d.order.length} hexes · ${s.n_legal_moves} enumerated moves · ${s.rl_moves_first ? "RL moves first" : "enemy has already moved"}</dd>`;
+  if (m.has_aux) rows += `<dt>Aux head</dt><dd class="num">${s.aux_valid ? `enemy actually ended at (${xy(s.aux_target).join(",")}), predicted p ${pct(d.aux[s.aux_target])}` : "no target this step (enemy moved first or did not move)"}</dd>`;
+  $("chosen").innerHTML = rows;
+  const K = 8, top = d.order.slice(0, K); if (!top.includes(a)) top.push(a);
+  $("topNote").textContent = `— top ${Math.min(K, d.order.length)} of ${d.order.length}, with the facing head's distribution at each`;
+  $("top").innerHTML = `<tr><th>#</th><th>hex</th><th class="r">p</th><th style="width:70px"></th><th class="r">logit</th><th>facing probabilities (%)</th></tr>` +
+    top.map(i => { const md = modeFor(d, s, i), [x, y] = xy(i);
+      return `<tr class="click${i === a ? " sel" : ""}" data-i="${i}"><td class="num">${d.rank[i] + 1}</td><td class="num">(${x},${y})${i === a ? " ★" : ""}${d.M === 2 ? (md ? " jump" : " ground") : ""}</td>
+        <td class="r num">${pct(d.p[i])}</td><td><span class="bar" style="width:${Math.max(1, 66 * d.p[i] / d.p[d.order[0]])}px"></span></td>
+        <td class="r num">${fmt(d.logit[i], 2)}</td><td>${facingRow(d, s, i, md)}</td></tr>`; }).join("");
+  $("top").querySelectorAll("tr.click").forEach(tr => tr.onclick = () => { pinned = +tr.dataset.i; render(); });
+  renderPin(); }
+
+function renderPin() { const s = st(), d = dec(step);
+  if (pinned === null) { $("pinNote").textContent = ""; $("pin").innerHTML = '<span class="muted">Click a hex on either map (or a row above) to list everything the network sees and says about it.</span>'; return; }
+  const i = pinned, [x, y] = xy(i), hx = G.board.hexes[i];
+  $("pinNote").textContent = `— (${x},${y}), flat index ${i}`;
+  let h = `<div class="num">${hx.t ? esc(hx.t) : "clear"}, elevation ${hx.e} · ${d.dm[i] ? `legal · p ${pct(d.p[i])} · rank ${d.rank[i] + 1} of ${d.order.length}` : "not a legal destination (masked)"} · logit ${fmt(d.logit[i], 2)}</div>`;
+  if (d.dm[i]) for (let md = 0; md < d.M; md++) { if (d.M === 2 && !d.mm[i * 2 + md]) continue;
+    h += `<div style="margin:4px 0">${d.M === 2 ? `<span class="muted">${md ? "jump" : "ground"} (p ${pct(d.mp[i * 2 + md])})</span>` : ""}${facingRow(d, s, i, md)}</div>`; }
+  h += '<table style="margin-top:6px"><tr><th>ch</th><th>channel</th><th class="r">value</th><th style="width:70px"></th></tr>';
+  G.channels.forEach((sp, c) => { const v = chan(d, c, i), m = chanMax[c] || 1;
+    h += `<tr title="${esc(sp.desc)}"><td class="num muted">${c}</td><td>${esc(sp.name)}</td><td class="r num${v === 0 ? " muted" : ""}">${fmt(v)}</td>
+      <td><span class="bar${v < 0 ? " neg" : ""}" style="width:${Math.round(66 * Math.min(1, Math.abs(v) / m))}px"></span></td></tr>`; });
+  $("pin").innerHTML = h + "</table>"; }
+
+// ---- channel gallery ----
+let minis = [];
+function buildGallery() { const root = $("gallery"); root.innerHTML = ""; minis = []; const grids = {};
+  const s = 3.4, hh = Math.sqrt(3) * s, cw = Math.ceil((W * 1.5 + 0.5) * s), chh = Math.ceil((H + 0.5) * hh);
+  G.channels.forEach((sp, c) => { if (!grids[sp.group]) { const h = document.createElement("h3"); h.textContent = sp.group; root.appendChild(h);
+      grids[sp.group] = document.createElement("div"); grids[sp.group].className = "gallery"; root.appendChild(grids[sp.group]); }
+    const grid = grids[sp.group];
+    const div = document.createElement("div"); div.className = "mini"; div.title = sp.desc;
+    div.innerHTML = `<canvas width="${cw * 2}" height="${chh * 2}"></canvas><div class="t"><span class="muted num">${c}</span> ${esc(sp.name)}</div><div class="m num"></div>`;
+    div.onclick = () => { overlay = "c" + c; $("overlay").value = overlay; render(); };
+    grid.appendChild(div); minis.push({ div, cv: div.firstChild, m: div.lastChild, s, hh }); }); }
+function renderGallery() { const d = dec(step), empty = css("--hex-empty"), stroke = css("--hex-stroke");
+  minis.forEach((mi, c) => { const ctx = mi.cv.getContext("2d"), sp = G.channels[c], m = chanMax[c] || 1, s = mi.s * 2, hh = mi.hh * 2;
+    ctx.clearRect(0, 0, mi.cv.width, mi.cv.height); let lo = Infinity, hi = -Infinity, nz = 0;
+    for (let i = 0; i < HW; i++) { const v = chan(d, c, i), [x, y] = xy(i), X = s + x * 1.5 * s, Y = hh / 2 + (y + (x & 1) * 0.5) * hh;
+      lo = Math.min(lo, v); hi = Math.max(hi, v); if (v !== 0) nz++;
+      ctx.beginPath(); for (let k = 0; k < 6; k++) { const a = Math.PI / 3 * k; ctx.lineTo(X + s * Math.cos(a), Y + s * Math.sin(a)); } ctx.closePath();
+      ctx.fillStyle = v === 0 ? empty : (sp.signed ? divColor(v / m) : seqColor(Math.max(v / m, 0.06))); ctx.fill(); ctx.strokeStyle = stroke; ctx.lineWidth = 0.5; ctx.stroke(); }
+    mi.m.textContent = nz ? (lo < 0 ? `${fmt(lo, 2)} … ${fmt(hi, 2)}` : `max ${fmt(hi, 2)}`) + ` · ${nz} hex${nz > 1 ? "es" : ""}` : "all zero"; mi.div.style.opacity = nz ? 1 : .55;
+    mi.div.classList.toggle("sel", overlay === "c" + c); }); }
+
+// ---- base features ----
+function renderBase() { const d = dec(step), prev = step > 0 ? dec(step - 1) : null; $("nBase").textContent = OBS;
+  const groups = []; G.base.forEach((sp, k) => { if (!groups.length || groups[groups.length - 1].name !== sp.group) groups.push({ name: sp.group, idx: [] }); groups[groups.length - 1].idx.push(k); });
+  $("base").innerHTML = groups.map(g => { const nz = g.idx.filter(k => d.obs[k] !== 0).length;
+    if (!nz) return `<details><summary>${esc(g.name)} <span class="muted" style="font-weight:400">— all ${g.idx.length} features are zero (no such unit)</span></summary></details>`;
+    return `<details open><summary>${esc(g.name)} <span class="muted" style="font-weight:400">— indices ${g.idx[0]}–${g.idx[g.idx.length - 1]}, ${nz} non-zero</span></summary><div class="feat">` +
+      g.idx.map(k => { const v = d.obs[k], sp = G.base[k], chg = prev && prev.obs[k] !== v, w = Math.min(1, Math.abs(v)) * 100;
+        return `<div class="f${v === 0 ? " zero" : ""}${chg ? " chg" : ""}" title="[${k}] ${esc(sp.name)} — ${esc(sp.desc)}${chg ? `\nprevious decision: ${fmt(prev.obs[k])}` : ""}"><span class="n">${esc(sp.name)}</span><span class="num" style="text-align:right">${fmt(v)}</span><span class="track"><b class="${v < 0 ? "neg" : ""}" style="left:0;width:${w}%"></b></span></div>`; }).join("") + "</div></details>"; }).join(""); }
+
+// ---- reward + events ----
+function mvText(m, who) { if (!m) return `${who}: no move`; return `${who} ${esc(m.movement_type)}s (${m.from_pos.join(",")}) → (${m.to_pos.join(",")}), facing ${FAC[m.facing] ?? "?"}${m.fell ? " — <b>fell</b>" : ""}${m.prone && !m.fell ? " — prone" : ""}`; }
+function fireText(f, who) { if (!f || !f.hits || !f.hits.length) return `<li class="miss">${who}: no weapons fired</li>`;
+  return `<li>${who} fires — ${f.total_damage ?? 0} damage, ${f.heat_generated ?? 0} heat<ul class="ev">` + f.hits.map(h =>
+    `<li class="${h.hit ? "hit" : "miss"} num">${esc(h.weapon)}: rolled ${h.roll ?? "–"} vs ${h.tn ?? "–"} — ${h.hit ? `hit ${esc(h.location ?? "")} for ${h.damage ?? "?"}` : "miss"}</li>`).join("") + "</ul></li>"; }
+function renderRound() { const s = st(), ev = s.events; let cum = 0; for (let t = 0; t <= step; t++) cum += G.steps[t].reward;
+  $("reward").innerHTML = `<tr><th>reward component</th><th class="r">raw</th><th class="r">weighted</th><th style="width:90px"></th></tr>` +
+    s.reward_components.map(c => `<tr class="${c.weighted === 0 ? "muted" : ""}"><td>${esc(c.name)}</td><td class="r num">${sgn(c.raw)}</td><td class="r num">${sgn(c.weighted)}</td>
+      <td><span class="bar${c.weighted < 0 ? " neg" : ""}" style="width:${Math.min(86, Math.abs(c.weighted) * 40)}px"></span></td></tr>`).join("") +
+    `<tr><td><b>step reward</b></td><td></td><td class="r num"><b>${sgn(s.reward)}</b></td><td class="muted num">Σ so far ${sgn(cum, 2)}</td></tr>`;
+  if (!ev) { $("events").innerHTML = ""; return; }
+  let h = `<h3>Round ${ev.round} events</h3><ul class="ev"><li class="num">Initiative: RL ${ev.initiative?.rl_roll ?? "–"} vs enemy ${ev.initiative?.opp_roll ?? "–"} — ${ev.rl_moves_first ? "RL moves first" : "enemy moves first"}</li>`;
+  const moves = [`<li>${mvText(ev.rl_movement, "RL unit")}</li>`, ...(ev.opp_movements || []).map(m => `<li>${mvText(m, "Enemy")}</li>`)];
+  h += (ev.rl_moves_first ? moves : [...moves.slice(1), moves[0]]).join("");
+  h += fireText(ev.rl_firing, "RL unit") + (ev.opp_firings || []).map(f => fireText(f, "Enemy")).join("");
+  for (const p of (ev.physical_results || [])) h += `<li>Physical: <span class="num">${esc(JSON.stringify(p))}</span></li>`;
+  for (const p of (ev.heat_events || [])) h += `<li>Heat: <span class="num">${esc(JSON.stringify(p))}</span></li>`;
+  h += "</ul>";
+  if (ev.units_after && ev.units_after.length) h += `<div class="note num">End of round: ` + ev.units_after.map(u => `${esc(u.name)} armor ${u.armor}/${u.armor_max}, internal ${u.internal}/${u.internal_max}, heat ${u.heat}${u.destroyed ? ", destroyed" : ""}${u.prone ? ", prone" : ""}`).join(" · ") + "</div>";
+  if (s.terminated || s.truncated) h += `<div class="note"><b>Game over: ${G.meta.outcome}</b> (${s.terminated ? "terminated" : "truncated at the round limit"})</div>`;
+  $("events").innerHTML = h; }
+
+// ---- timeline chart ----
+function renderChart() { const svg = $("chart"), n = G.steps.length, Wd = svg.clientWidth || 900, Hd = 170, L = 44, R = 12, T = 10, B = 22;
+  svg.setAttribute("viewBox", `0 0 ${Wd} ${Hd}`); svg.innerHTML = "";
+  const vals = G.steps.flatMap(s => [s.value, s.return, s.reward, 0]); let lo = Math.min(...vals), hi = Math.max(...vals); if (hi - lo < 1e-6) hi = lo + 1;
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const X = t => L + (n === 1 ? (Wd - L - R) / 2 : t * (Wd - L - R) / (n - 1)), Y = v => T + (hi - v) * (Hd - T - B) / (hi - lo);
+  const ticks = 4; for (let k = 0; k <= ticks; k++) { const v = lo + (hi - lo) * k / ticks; el("line", { x1: L, x2: Wd - R, y1: Y(v), y2: Y(v), stroke: "var(--grid)" }, svg);
+    el("text", { x: L - 6, y: Y(v) + 3, "text-anchor": "end" }, svg).textContent = v.toFixed(2); }
+  el("line", { x1: L, x2: Wd - R, y1: Y(0), y2: Y(0), stroke: "var(--text-secondary)", "stroke-width": .8 }, svg);
+  const bw = Math.max(3, Math.min(14, (Wd - L - R) / n * 0.45));
+  G.steps.forEach((s, t) => { const y0 = Y(0), y1 = Y(s.reward); if (Math.abs(y1 - y0) > .3) el("rect", { x: X(t) - bw / 2, width: bw, y: Math.min(y0, y1), height: Math.abs(y1 - y0), rx: 2, fill: "var(--text-secondary)", opacity: .45 }, svg); });
+  const line = (key, color) => { el("polyline", { points: G.steps.map((s, t) => X(t) + "," + Y(s[key])).join(" "), fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+    if (n < 60) G.steps.forEach((s, t) => el("circle", { cx: X(t), cy: Y(s[key]), r: 2.5, fill: color, stroke: "var(--surface-1)", "stroke-width": 1 }, svg)); };
+  line("return", "var(--series-2)"); line("value", "var(--series-1)");
+  const every = Math.ceil(n / 20); G.steps.forEach((s, t) => { if (t % every === 0) el("text", { x: X(t), y: Hd - 6, "text-anchor": "middle" }, svg).textContent = "R" + s.round; });
+  el("line", { x1: X(step), x2: X(step), y1: T, y2: Hd - B, stroke: "var(--text-primary)", "stroke-width": 1.2, "stroke-dasharray": "3 2" }, svg);
+  const tAt = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * Wd / r.width; return Math.max(0, Math.min(n - 1, Math.round((x - L) / ((Wd - L - R) / Math.max(1, n - 1))))); };
+  svg.onclick = e => go(tAt(e));
+  svg.onmousemove = e => { const t = tAt(e), s = G.steps[t]; tip(`<b>Round ${s.round}</b> · decision ${t + 1}<br><span class="num">V(s) ${sgn(s.value)}<br>return ${sgn(s.return)}<br>reward ${sgn(s.reward)}<br>advantage ${sgn(s.advantage)}</span>`, e); };
+  svg.onmouseleave = hideTip; svg.style.cursor = "pointer"; }
+
+// ---- tooltip ----
+function tip(html, e) { const t = $("tip"); t.innerHTML = html; t.style.display = "block";
+  const w = t.offsetWidth, h = t.offsetHeight; t.style.left = Math.min(innerWidth - w - 8, e.clientX + 14) + "px"; t.style.top = Math.min(innerHeight - h - 8, e.clientY + 14) + "px"; }
+function hideTip() { $("tip").style.display = "none"; }
+function showTip(i, e) { const s = st(), d = dec(step), [x, y] = xy(i), hx = G.board.hexes[i], o = overlayInfo(), v = o.val(i);
+  let h = `<b>(${x},${y})</b> <span class="muted">${hx.t ? esc(hx.t) : "clear"}, elev ${hx.e}</span><br>`;
+  h += d.dm[i] ? `<span class="num">legal · p ${pct(d.p[i])} · rank ${d.rank[i] + 1}/${d.order.length} · logit ${fmt(d.logit[i], 2)}</span>${facingRow(d, s, i, modeFor(d, s, i))}`
+    : `<span class="muted num">masked (not a legal destination) · raw logit ${fmt(d.logit[i], 2)}</span>`;
+  if (overlay[0] === "c") h += `<div class="num" style="margin-top:4px">${esc(G.channels[+overlay.slice(1)].name)}: <b>${fmt(v)}</b></div>`;
+  else if (overlay === "aux") h += `<div class="num" style="margin-top:4px">aux p(enemy here): <b>${pct(d.aux[i])}</b></div>`;
+  tip(h, e); }
+
+// ---- wiring ----
+function render() { const s = st(); $("slider").value = step;
+  $("stepLabel").innerHTML = `decision <b>${step + 1}</b> / ${G.steps.length} · round <b>${s.round}</b> · ${s.rl_moves_first ? "RL moves first" : "enemy moved first"}`;
+  renderChart(); renderBoard(); renderNet(); renderDecision(); renderGallery(); renderBase(); renderRound(); }
+function go(t) { step = Math.max(0, Math.min(G.steps.length - 1, t)); render(); }
+function loadGame(k) { G = DATA.games[k]; W = G.board.w; H = G.board.h; HW = W * H; OBS = G.obs_size; cache = {}; step = 0; pinned = null;
+  const m = G.meta; const chip = (l, v) => `<span class="chip">${l} <b>${esc(v)}</b></span>`;
+  $("meta").innerHTML = chip("run", m.run) + chip("step", (m.global_step ?? "?").toLocaleString()) + chip("matchup", `${m.rl_unit} vs ${m.opponent_unit}`) + chip("board", m.board) +
+    chip("seed", m.seed) + chip("actions", m.mode === "sample" ? "sampled (as in training)" : "greedy (as in eval)") + chip("outcome", `${m.outcome} in ${m.rounds} rounds`) + chip("return", sgn(m.episode_return, 2));
+  $("gam").textContent = m.gamma; $("slider").max = Math.max(0, G.steps.length - 1);
+  $("foot").innerHTML = `Every number on this page is read from the tensors of the run: the observation is the env's float32 vector, the masks are <code>info["action_mask"]</code>, and action, log-probability, entropy and value come from <code>agent.get_action_and_value</code> — the trainer's call. The displayed distributions were checked against that log-probability to ${m.consistency_tol} when the page was built. Return, TD error and advantage use γ = ${m.gamma}, λ = ${m.gae_lambda} from the checkpoint's config, bootstrapping 0 after the last step. Reward shaping scale ${m.shaping_scale}${m.shaping_anneal_start < 1 ? ` (this run anneals shaping from ${m.shaping_anneal_start} of training; rewards here use the un-annealed weights)` : ""}. Checkpoint: ${esc(m.checkpoint)}`;
+  const ov = $("overlay"); ov.innerHTML = `<optgroup label="Network outputs"><option value="policy">Policy: destination probability</option><option value="logit">Destination logits (unmasked)</option>${m.has_aux ? '<option value="aux">Aux head: predicted enemy hex</option>' : ""}</optgroup>
+    <optgroup label="Action mask"><option value="mask">Legal destinations / facings</option></optgroup><optgroup label="Observation channels">` + G.channels.map((c, i) => `<option value="c${i}">${i} · ${esc(c.name)}</option>`).join("") + "</optgroup>";
+  if (overlay[0] === "c" && +overlay.slice(1) >= G.channels.length || (overlay === "aux" && !m.has_aux)) overlay = "policy"; ov.value = overlay;
+  chanMax = G.channels.map(() => 0);
+  if (G.steps.length) for (let t = 0; t < G.steps.length; t++) { const o = b64(G.steps[t].obs, Float32Array); for (let c = 0; c < G.channels.length; c++) { let m2 = chanMax[c]; const b = OBS + c * HW; for (let i = 0; i < HW; i++) { const a = Math.abs(o[b + i]); if (a > m2) m2 = a; } chanMax[c] = m2; } }
+  $("terrainLegend").innerHTML = TERRAIN.filter(([k]) => G.board.hexes.some(h => h.t.toLowerCase().includes(k.toLowerCase()))).map(([, v, n]) => `<span><i style="background:var(${v})"></i>${n}</span>`).join("") + "<span>small numbers = elevation</span>";
+  board = buildMap($("board")); net = buildMap($("net")); buildGallery();
+  if (G.steps.length) render(); else $("stepLabel").textContent = "this game ended before the RL unit's first decision"; }
+
+$("gameSel").innerHTML = DATA.games.map((g, k) => `<option value="${k}">${esc(g.meta.run)} @ ${(g.meta.global_step ?? "?").toLocaleString()} · seed ${g.meta.seed} · ${g.meta.outcome}</option>`).join("");
+$("gameSel").onchange = e => loadGame(+e.target.value);
+$("overlay").onchange = e => { overlay = e.target.value; render(); };
+$("slider").oninput = e => go(+e.target.value);
+$("prev").onclick = () => go(step - 1); $("next").onclick = () => go(step + 1);
+addEventListener("keydown", e => { if (e.target.tagName === "SELECT") return; if (e.key === "ArrowLeft") go(step - 1); if (e.key === "ArrowRight") go(step + 1); if (e.key === "Escape") { pinned = null; render(); } });
+addEventListener("resize", () => G.steps.length && renderChart());
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => G.steps.length && render());
+loadGame(0);
+</script>
+</body>
+</html>
