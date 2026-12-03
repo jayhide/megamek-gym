@@ -1,0 +1,70 @@
+# Oracle-gap probe on three mirror cells (docs/experiments/2026-12-02-oracle-gap-probe.md).
+# One file, inbox name 95-oracle-gap-probe.yaml; queues behind 90-open-board-retrain-1202.yaml, whose
+# cnn-mir-{jenner-desert,hbk-woodland,urbie-desert}-sb1202__940{1,2} runs are this experiment's reach arm
+# (same configs but exp_name and the one flag per arm; same sim 39f3d84).
+#
+# Per cell: oracle (reach + princess_reply_channels) x seeds 9401 / 9402, one predictor run
+# (aux_enemy_coef 0.5, seed 9401), predicted reply x seeds 9401 / 9402 chained on it (`after:` +
+# `checkpoint_field: predicted_reply_channels`). 15 training entries + 24 chained evals = 39 commands.
+# The Jenner oracle runs (~16 h, up to ~22 h) set the wall time; everything else fits in the lanes beside
+# them, so the predictor / pred arms cost lane-hours that would otherwise idle, not wall time.
+# Longest first. Estimate ~110 lane-h, ~18 h wall (range 16-24 h). Every arm trains on ONE deploy head.
+runs:
+# --- Jenner Desert Mtn 2: oracle x 2, predictor
+- name: og-jenner-desert-reachreply-s1
+  config: configs/oracle_gap_og1202/jenner_desert_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | jenner desert reach + oracle reply | seed 9401'}
+- name: og-jenner-desert-reachreply-s2
+  config: configs/oracle_gap_og1202/jenner_desert_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | jenner desert reach + oracle reply | seed 9402'}
+- name: og-jenner-desert-auxc05
+  config: configs/oracle_gap_og1202/jenner_desert_auxc05.yaml
+# --- Hunchback Woodland: oracle x 2, predictor
+- name: og-hbk-woodland-reachreply-s1
+  config: configs/oracle_gap_og1202/hbk_woodland_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | hbk woodland reach + oracle reply | seed 9401'}
+- name: og-hbk-woodland-reachreply-s2
+  config: configs/oracle_gap_og1202/hbk_woodland_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | hbk woodland reach + oracle reply | seed 9402'}
+- name: og-hbk-woodland-auxc05
+  config: configs/oracle_gap_og1202/hbk_woodland_auxc05.yaml
+# --- UrbanMech Desert Mtn 2: oracle x 2, predictor
+- name: og-urbie-desert-reachreply-s1
+  config: configs/oracle_gap_og1202/urbie_desert_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | urbie desert reach + oracle reply | seed 9401'}
+- name: og-urbie-desert-reachreply-s2
+  config: configs/oracle_gap_og1202/urbie_desert_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | urbie desert reach + oracle reply | seed 9402'}
+- name: og-urbie-desert-auxc05
+  config: configs/oracle_gap_og1202/urbie_desert_auxc05.yaml
+# --- predicted reply, chained on each cell's predictor (not ready until it succeeds)
+- name: og-jenner-desert-pred-s1
+  config: configs/oracle_gap_og1202/jenner_desert_pred_s1.yaml
+  after: og-jenner-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | jenner desert reach + predicted reply | seed 9401'}
+- name: og-jenner-desert-pred-s2
+  config: configs/oracle_gap_og1202/jenner_desert_pred_s2.yaml
+  after: og-jenner-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | jenner desert reach + predicted reply | seed 9402'}
+- name: og-hbk-woodland-pred-s1
+  config: configs/oracle_gap_og1202/hbk_woodland_pred_s1.yaml
+  after: og-hbk-woodland-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | hbk woodland reach + predicted reply | seed 9401'}
+- name: og-hbk-woodland-pred-s2
+  config: configs/oracle_gap_og1202/hbk_woodland_pred_s2.yaml
+  after: og-hbk-woodland-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | hbk woodland reach + predicted reply | seed 9402'}
+- name: og-urbie-desert-pred-s1
+  config: configs/oracle_gap_og1202/urbie_desert_pred_s1.yaml
+  after: og-urbie-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | urbie desert reach + predicted reply | seed 9401'}
+- name: og-urbie-desert-pred-s2
+  config: configs/oracle_gap_og1202/urbie_desert_pred_s2.yaml
+  after: og-urbie-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap 2026-12 | urbie desert reach + predicted reply | seed 9402'}
