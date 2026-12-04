@@ -308,3 +308,26 @@ deployed to the box in the middle of a run that plays Downtown; for the open-boa
 **Decision (user, 2026-12-01): the 0.3 margin rule stays**, and the re-measured lists go in with the next sim
 batch (branch `batch-1201`, which reverts the `batch-final` revert `355e11c`; the Downtown game-hash cells are
 re-recorded there with the rest of the batch).
+
+## Addendum (2026-12-04): re-measured on sim `39f3d84` — every cut list unchanged
+
+The batch-1201 sim (run-damage roll, Princess's line of sight at current heights, physical-attack fixes) made the
+file's measured counts stale: `tests/test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`
+failed on master (Downtown Jenner (11,16) 132 → 133, (12,16) 109 → 110). Re-measured with the 2026-11-29 design,
+unchanged: clean worktree at megamek-gym `f3ee3f9` (`megamek_gym/` = sim `39f3d84`), compiled pathfinder built for it
+(fingerprint `82d9db2d1d6c7169`), `measure -k 100 --max-rounds 40`, Downtown 10 tie streams per stationary hex and
+Locust / Preta / UrbanMech 20 (`--rep0 10` + `merge`), Woodland / Desert Mountain 2 / BattleForce 2 all six units and
+Grasslands Hunchback / Preta / Trebuchet / UrbanMech one stream, Jenner / Locust Grasslands not run; 4 workers,
+~2 h 50 min wall. `build --write --commit f3ee3f9`; the rule (share ≥ ½, 0.3 margin, Java parking) applied as fixed.
+
+- **`excluded`: identical to the 2026-11-29 file** on every board, unit and strip: Downtown south Hunchback (9,15)
+  (10,15) (11,16) (12,15) (12,16) (13,16), Trebuchet the same without (9,15), nobody else, nothing off Downtown. **No
+  deployment zone changes**; the file can be deployed with any later box deploy.
+- **`measured`: 80 of 3,946 hex counts changed**, all small: Downtown Locust 23, Preta 21, Jenner 17, Trebuchet 3;
+  BattleForce 2 Trebuchet 15 (west strip, shares down by up to 0.18: (0,8) 14 → 8 of 34) and Preta 1. Woodland,
+  Desert Mountain 2 and Grasslands unchanged hex for hex.
+- **Margin cells (south strip, Downtown):** Preta six hexes at 0.64–0.93 vs (6,15) 0.42 (gap 0.22, nothing cut); Jenner
+  five at 0.58–0.74 vs (9,15) 0.35 (0.23); Locust three at 0.62–0.73 vs (12,15) 0.46 (0.15); UrbanMech seven at
+  0.75–1.0 vs (9,16) 0.50; Hunchback lowest cut 0.80 vs 0.38, Trebuchet 0.75 vs 0.38. As on `7830c0d`.
+- `tests/test_passive_starts.py` passes on master `533af4c` (46 passed; master's sim includes the `rl-physical-api`
+  merge, games identical with its default off).
