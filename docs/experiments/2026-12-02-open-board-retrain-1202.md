@@ -1,8 +1,8 @@
 # Open-board scoreboard retrain on the batch-1201 sim
 
-Date: 2026-12-02 · Status: **prepared, not dispatched** (configs, one queue file and dry run ready on branch
-`open-board-retrain-1202`, a fast-forward of master `381d7bc` with no code change; the user pushes and drops the
-file, "Dispatch" at the end)
+Date: 2026-12-02 · Status: **done (2026-12-04)** — 23 of 24 open-board cells hold (T = 4.0), open-board mean 73.9
+(73.0 on `7830c0d`), reverse 96.85; Locust Desert seed-sensitive again (bimodal); Desert draws of the slow units =
+Princess parked at (4,3) behind a ridge ("Results", "Conclusion"). Prepared as below; dispatched 2026-12-02.
 Git: prepared on megamek-gym `381d7bc` (master = the box's deploy head);
 **sim commit: `39f3d84`** (last commit under `megamek_gym/`; game-hash references and the parity gate's accepted
 table recorded on it); **deploy head: the head of this branch once master is fast-forwarded onto it** (configs and
@@ -205,11 +205,125 @@ the low run's draw mode).
 
 ## Runs
 
-(dispatch time, queue dir, one line per finish)
+Box queue `runs/queue__20261202_180125` (inbox `90-open-board-retrain-1202.yaml`), 2026-12-02 18:01 → 2026-12-04
+08:09 (box clock), **38.1 h wall**; `queue_state.yaml` 153 / 153 `success`. Training 288.4 lane-h (2.1–9.8 h a run;
+the estimate was 289 lane-h at the `sb1129` speed, 333 at ×1.15: the batch cost no time per step), evals 7.7 lane-h.
+Every one of the 51 runs 616 / 616 updates, `dirty: false`, compiled pathfinder (fingerprint `82d9db2d1d6c7169`).
+**Two run commits, one sim:** the eight first-fill runs (Locust Grasslands N/S and E/W, Jenner and Preta Grasslands
+E/W, both seeds) on `f4e75bf` (the deploy head this entry was prepared on), the other 43 and all 102 eval records on
+`609ff52` (the oracle-gap probe's configs pushed to the box while this queue ran); `git diff 381d7bc..609ff52 --
+megamek_gym/ train_ppo.py eval.py train_queue.py` is empty, so both count under the rule. 102 eval records, two per
+run (eval seeds 1 and 2, `--deterministic`, 1000 episodes each).
 
 ## Results
 
+Tables: `tools/analysis/survey_table.py --prefix cnn-mir --suffix sb1202 --seed 9401|9402 --boards
+woodland,desert,grass` and `--boards grassew` (in BASELINES); the reverse cell from the eval `summary` blocks.
+
+**Noise band.** 46 seed pairs (24 `sb1129` + 24 `sb1202`, without the two Locust Desert pairs, seed-sensitive in both
+retrains): RMS(9401 − 9402) 2.14, **s = 1.51**, 2.5 s = 3.79 → **T = 4.0** (the floor). The `sb1129` pairs alone gave
+s = 1.7; this retrain's pairs are tighter.
+
+| Cell | 9401 | 9402 | mean | W / L / D % | `sb1129` 9401 / 9402 / mean | Δ | rule | draws % `sb1129` → now |
+|---|---|---|---|---|---|---|---|---|
+| Locust Woodland | 77.50 | 75.70 | 76.60 | 76.6 / 23.0 / 0.4 | 76.05 / 77.90 / 76.97 | −0.38 | holds | 1.3 → 0.4 |
+| Locust Desert | **52.30** | **69.60** | 60.95 | 61.0 / 18.2 / 20.9 | 56.05 / 39.65 / 47.85 | +13.10 | **seed-sensitive** (both retrains; below) | 39.6 → 20.9 |
+| Locust Grasslands N/S | 79.70 | 81.60 | 80.65 | 80.7 / 18.5 / 0.8 | 79.25 / 79.25 / 79.25 | +1.40 | holds | 2.4 → 0.8 |
+| Locust Grasslands E/W | 80.10 | 78.55 | 79.33 | 79.3 / 19.9 / 0.8 | 81.50 / 80.90 / 81.20 | −1.88 | holds | 1.7 → 0.8 |
+| Jenner Woodland | 77.35 | 77.30 | 77.32 | 77.3 / 20.5 / 2.1 | 75.40 / 73.35 / 74.38 | +2.95 | holds | 1.9 → 2.1 |
+| Jenner Desert | 60.30 | 64.35 | 62.32 | 62.3 / 35.7 / 2.0 | 61.60 / 62.35 / 61.97 | +0.35 | holds | 1.6 → 2.0 |
+| Jenner Grasslands N/S | 67.75 | 65.15 | 66.45 | 66.5 / 31.8 / 1.7 | 67.60 / 67.05 / 67.32 | −0.87 | holds | 1.7 → 1.7 |
+| Jenner Grasslands E/W | 62.35 | 66.30 | 64.32 | 64.3 / 33.8 / 1.9 | 65.00 / 64.50 / 64.75 | −0.43 | holds | 2.0 → 1.9 |
+| Preta Woodland | 80.65 | 81.25 | 80.95 | 81.0 / 14.6 / 4.5 | 82.85 / 82.55 / 82.70 | −1.75 | holds | 4.2 → 4.5 |
+| Preta Desert | 63.95 | 64.10 | 64.02 | 64.0 / 15.2 / 20.8 | 63.65 / 67.20 / 65.42 | −1.40 | holds | 19.6 → 20.8 |
+| Preta Grasslands N/S | 81.20 | 80.85 | 81.02 | 81.0 / 15.5 / 3.5 | 81.50 / 80.15 / 80.83 | +0.20 | holds | 4.2 → 3.5 |
+| Preta Grasslands E/W | 80.10 | 82.20 | 81.15 | 81.2 / 15.1 / 3.8 | 81.25 / 81.30 / 81.28 | −0.13 | holds | 4.5 → 3.8 |
+| Trebuchet Woodland | 87.00 | 86.40 | 86.70 | 86.7 / 11.6 / 1.7 | 84.95 / 88.15 / 86.55 | +0.15 | holds | 1.6 → 1.7 |
+| Trebuchet Desert | 75.55 | 75.55 | 75.55 | 75.5 / 18.4 / 6.0 | 75.75 / 73.85 / 74.80 | +0.75 | holds | 5.9 → 6.0 |
+| Trebuchet Grasslands N/S | 81.85 | 80.05 | 80.95 | 81.0 / 16.4 / 2.7 | 82.35 / 81.65 / 82.00 | −1.05 | holds | 2.5 → 2.7 |
+| Trebuchet Grasslands E/W | 84.60 | 84.85 | 84.72 | 84.7 / 12.9 / 2.4 | 84.70 / 79.50 / 82.10 | +2.62 | holds | 2.6 → 2.4 |
+| Hunchback Woodland | 78.35 | 78.45 | 78.40 | 78.4 / 19.2 / 2.4 | 77.75 / 78.45 / 78.10 | +0.30 | holds | 2.5 → 2.4 |
+| Hunchback Desert | 58.30 | 55.00 | 56.65 | 56.6 / 15.4 / 28.0 | 56.55 / 60.35 / 58.45 | −1.80 | holds | **22.9 → 28.0** |
+| Hunchback Grasslands N/S | 78.30 | 79.25 | 78.78 | 78.8 / 19.2 / 2.0 | 79.25 / 76.55 / 77.90 | +0.88 | holds | 2.0 → 2.0 |
+| Hunchback Grasslands E/W | 79.85 | 80.75 | 80.30 | 80.3 / 18.2 / 1.5 | 78.40 / 78.45 / 78.42 | +1.88 | holds | 2.0 → 1.5 |
+| UrbanMech Woodland | 78.05 | 76.90 | 77.47 | 77.5 / 17.3 / 5.2 | 74.35 / 77.00 / 75.67 | +1.80 | holds | 5.0 → 5.2 |
+| UrbanMech Desert | 54.15 | 54.05 | 54.10 | 54.1 / 12.7 / 33.2 | 48.25 / 53.15 / 50.70 | +3.40 | holds | 35.0 → 33.2 |
+| UrbanMech Grasslands N/S | 70.75 | 69.65 | 70.20 | 70.2 / 18.6 / 11.2 | 69.75 / 73.05 / 71.40 | −1.20 | holds | 10.4 → 11.2 |
+| UrbanMech Grasslands E/W | 73.10 | 75.20 | 74.15 | 74.2 / 16.1 / 9.7 | 71.45 / 73.80 / 72.62 | +1.52 | holds | 10.1 → 9.7 |
+
+- **23 of 24 cells hold** (largest |Δ| 2.95, Jenner Woodland); **no cell changed, none moved**; no cell under the 50 %
+  guard (lowest: UrbanMech Desert 54.1, exempt anyway; Locust Desert's low seed 52.3).
+- **Locust Desert is seed-sensitive again** (9401 52.30, 35.8 % draws, training tail 12.6; 9402 69.60, 6.0 % draws),
+  now with the seeds swapped: one run of two lands low in both retrains (four runs: 56.05 / 39.65 / 52.30 / 69.60).
+  Neither of rule 3's two Locust branches fits to the letter: the pair is seed-sensitive (|17.3| > 10, so not "does
+  not repeat"), but the low seed's draws are 35.8 %, under the 40 % the "repeats" clause names. Applied: rule 3's
+  general treatment, which is also the repeat branch's — both seeds shown, marked, out of T, **no single number for
+  the cell in comparisons, not classified**. (Classified on the mean it would read +13.1 with overlapping seeds, i.e.
+  *moved*; against `sb1129` 9401 alone, +4.9 with the seeds straddling it, also *moved*.) The low run's replays (next
+  section) name its draw mode. Read it as **bimodal on this recipe**: 2 of 4 runs low.
+- **Aggregates:** 24-cell mean **73.88** vs 73.03 (+0.85); without Locust Desert 74.44 vs 74.12 (+0.32). Board means
+  Woodland 79.6, Desert 62.3, Grasslands N/S 76.3, E/W 77.3. Draw share moved ≥ 5 points in two cells: Locust Desert
+  (−18.8, the seed swap) and **Hunchback Desert (+5.1, 22.9 → 28.0; win −1.8)**.
+- **Reverse cell (Hunchback vs Preta, three seeds):** 97.15 / 97.25 / 96.15, mean **96.85** vs 96.87 (Δ −0.02), holds.
+  Preta vs Hunchback (`pr1201`, same sim): 82.15 vs 82.42, holds (measured at preparation).
+
+**Predictions:** "most cells in the noise band, ≤ 3 of 24 beyond it" — held (0 changed, 0 moved, one seed-sensitive);
+"24-cell mean within ±2 of 73.0" — held (73.9); "reverse cell 94–98" — held (96.85). The batch did not change what
+the open-board policies exploit, at this resolution. The time estimate's ×1.15 slowdown did not happen (288 lane-h).
+
+### Desert Mountain 2 draw replays (design above; run 2026-12-04)
+
+Worktree `f3ee3f9` (sim `39f3d84`), compiled pathfinder `82d9db2d1d6c7169`, 200 greedy games (seeds 1000–1199) per
+checkpoint, all twelve Desert checkpoints (`<scratchpad>/ob1202close/desert/*.json`, not checked in; the rule's
+classifier `classify.py` beside them). The replays' win rates agree with the evals (e.g. UrbanMech 9401 58 / 11 / 31
+% vs eval 54 / 13 / 33).
+
+| Checkpoint | W / L / D (200) | P parked out of sight | E out of sight, she moves | S in sight | ended early | mode | never-met draws |
+|---|---|---|---|---|---|---|---|
+| Locust 9401 | 99 / 26 / 75 | 10 | 43 | 22 | 0 | mixed (E 57 %) | 27 |
+| Locust 9402 | 135 / 52 / 13 | 3 | 1 | 7 | 2 | (< 10 % draws) | 0 |
+| UrbanMech 9401 | 116 / 22 / 62 | 51 | 2 | 5 | 4 | **P** (82 %) | 45 |
+| UrbanMech 9402 | 110 / 29 / 61 | 50 | 4 | 5 | 2 | **P** (82 %) | 44 |
+| Hunchback 9401 | 103 / 37 / 60 | 41 | 10 | 1 | 8 | **P** (68 %) | 29 |
+| Hunchback 9402 | 109 / 30 / 61 | 41 | 11 | 1 | 8 | **P** (67 %) | 45 |
+| Preta 9401 | 133 / 28 / 39 | 22 | 13 | 3 | 1 | mixed (P 56 %) | 0 |
+| Preta 9402 | 124 / 37 / 39 | 16 | 16 | 6 | 1 | mixed (P 41 %, E 41 %) | 0 |
+| Trebuchet 9401 / 9402 | 146 / 36 / 18, 148 / 42 / 10 | 2, 1 | 2, 1 | 0, 0 | 14, 8 | (< 10 % draws) | 1, 0 |
+| Jenner 9401 / 9402 | 132 / 62 / 6, 120 / 76 / 4 | 1, 3 | 0, 0 | 2, 0 | 3, 1 | (< 10 % draws) | 0, 0 |
+
+**Row verdict: P** — pooled over the seven checkpoints with ≥ 10 % draws, 231 of 397 draws (58 %) are Princess parked
+out of sight (E 99, S 43, ended early 24). Cells of another mode: Locust 9401 and both Preta runs (mixed).
+
+- **It is one parking hex, not a start effect.** In the UrbanMech and Hunchback P draws Princess ends at **(4,3)** in
+  44 / 51, 43 / 50, 27 / 41 and 17 / 41 games (Hunchback 9402 also (4,7), 15), parked from round ~11 (UrbanMech) or
+  ~26–32 (Hunchback) to the cap, mostly never met (UrbanMech 44 / 51); the RL unit sits at (4,0) / (3,0) / (2,1) on
+  the north edge. (4,3) is level 1 directly south of the level-6 ridge (3,2)–(4,2); (4,0) is level 1 north of it:
+  three hexes apart, no line of sight, neither crosses. **None** of the P draws started from an opponent hex with a
+  stationary-target no-contact share ≥ ½ in `passive_opponent_starts.json` (0 / 231; the south strip's highest share
+  is 0.34): she walks up the board from anywhere and stops behind the ridge.
+- **The agent's side is learned.** The fast and mid units reach her when she parks (Preta P draws are all "stalled":
+  both sides took damage first); the slow units' policies settle at the north edge behind the same ridge and take the
+  draw (0 reward) rather than climb or walk round to her. A draw at the cap is 30 % of the UrbanMech's and Hunchback's
+  games on both seeds.
+- **Locust 9401 (the low seed):** mixed, mostly **E** (43 of 75: out of sight while Princess keeps moving; 27
+  never-met) — the Locust out-running a searching Princess, not a parked one. Its 9402 run (6 % draws) does meet her.
+  The Locust's bimodality is an evasion mode of the agent, not Princess parking.
+- **Prediction:** P for Hunchback / UrbanMech — held (both seeds); Preta "P or mixed" — held (mixed); Locust low seed
+  "P" — **wrong** (mixed, mostly E); row verdict P — held.
+- Whether Java's Princess also stops at (4,3) against a unit at (4,0) is not known: the open question of the row
+  "Princess stalls short of line of sight" (Java check, proposed rows below). Until then the Desert draw share of the
+  slow units is the sim's Princess and a policy that accepts it.
+
+No cell is *changed* and none is under the 50 % guard, so rule 2 requires no further replays (close-out step 3: none).
+
 ## Conclusion
+
+**The batch-1201 sim (`39f3d84`) leaves the open-board scoreboard where it was:** 23 of 24 mirror cells hold within
+T = 4.0, the open-board mean is 73.9 (73.0 on `7830c0d`), the reverse pairing 96.85, Preta vs Hunchback 82.15. Locust
+Desert is bimodal on this recipe (two of four runs low across two retrains) and has no single value. The Desert draws
+of the slow units are a mutual stand at one ridge, Princess at (4,3) and the agent at the north edge, from round ~11
+to the cap; the Locust's low mode is evasion instead. BASELINES has the new section ("Reach-on recipe +
+`cover_requires_los`, sim `39f3d84`"); the `7830c0d` section is superseded.
 
 ## Dispatch (for the user)
 
