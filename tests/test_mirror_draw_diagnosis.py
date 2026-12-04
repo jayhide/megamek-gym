@@ -141,3 +141,42 @@ def test_firing_los_reads_the_units_as_they_stand():
     assert mdd.firing_los(board, table, entry((0, 0, False), (1, 3, False), later)) == (True, True)
     # no snapshot (game ended in the movement phase): the end-of-round states
     assert mdd.firing_los(board, table, {"unit_states": later}) == (False, False)
+
+
+def test_round_series_follows_the_round_log(ckpt):
+    """``--rounds``: one record per round, the summed series equal the game's totals."""
+    _, games = mdd.run(str(ckpt), num_games=2, seed_base=7, rounds=True)
+    for g in games:
+        rs = g["round_series"]
+        assert len(rs) == g["rounds"]
+        assert sum(r["dmg"][0] for r in rs) == g["rl_dmg"] and sum(r["dmg"][1] for r in rs) == g["opp_dmg"]
+        assert sum(r["phys"][0] for r in rs) == g["rl_phys_dmg"]
+        assert sum(r["shots"][0] for r in rs) == g["rl_shots"]
+        assert sum(r["sees"][0] for r in rs) == round(g["los_frac"] * g["rounds"])
+        assert all(r["hits"][i] <= r["shots"][i] for r in rs for i in (0, 1))
+        assert rs[0]["rl_static"] is False
+    _, plain = mdd.run(str(ckpt), num_games=1, seed_base=7)
+    assert "round_series" not in plain[0]
+
+
+def test_cap_draw_split_cli(ckpt, tmp_path):
+    """tools/analysis/cap_draw_split.py on two --rounds runs of the same seeds."""
+    import subprocess
+    import sys
+    paths = []
+    for name in ("a", "b"):
+        out = tmp_path / f"{name}.json"
+        assert mdd.main(["--checkpoint", str(ckpt), "--num-games", "3", "--seed-base", "7",
+                         "--rounds", "--out", str(out)]) == 0
+        paths.append(out)
+    split = tmp_path / "split.json"
+    run = subprocess.run([sys.executable, str(ROOT / "tools/analysis/cap_draw_split.py"),
+                          f"x:1={paths[0]}", f"x:2={paths[1]}", "--window", "2", "--out", str(split)],
+                         capture_output=True, text=True, cwd=ROOT)
+    assert run.returncode == 0, run.stderr
+    rep = json.loads(split.read_text())
+    assert rep["games_per_run"] == 3 and set(rep["runs"]) == {"x:1", "x:2"}
+    caps = rep["runs"]["x:1"]["cap_draws"]
+    assert rep["arms"]["x"]["cap_draws"] == caps + rep["runs"]["x:2"]["cap_draws"]
+    if caps:   # a same-policy, same-seed replay draws the same games
+        assert rep["matched"]["x->x"]["draw"] == 1.0

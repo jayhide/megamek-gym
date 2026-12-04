@@ -25,7 +25,11 @@ be rendered with the viewer) and reads the sim's ``round_log`` for each:
 
 Usage:
     poetry run python tools/analysis/mirror_draw_diagnosis.py --checkpoint runs/<run>/checkpoints/latest.pt \
-        --num-games 100 [--seed-base 1000] [--out summary.json]
+        --num-games 100 [--seed-base 1000] [--out summary.json] [--rounds]
+
+``--rounds`` keeps a per-round series in every game record (``round_series``: distance, line of
+sight each way, shots / hits / damage each way, heat, dry weapons, standing still), the input of
+``tools/analysis/cap_draw_split.py``.
 """
 from __future__ import annotations
 
@@ -62,6 +66,45 @@ def firing_los(board, los_table, entry: dict) -> tuple[bool, bool]:
     a, b = _stand_in(snap[0]), _stand_in(snap[1])
     return (bool(firing.unit_los(a, b, board, los_table)[0]),
             bool(firing.unit_los(b, a, board, los_table)[0]))
+
+
+def round_series(game) -> list[dict]:
+    """One record per round of ``game.round_log`` (``--rounds``): ``d`` distance and ``sees``
+    line of sight [RL sees opponent, opponent sees RL] as the units stand to fire
+    (``firing_los``), ``shots`` / ``hits`` / ``dmg`` / ``tn`` (lowest to-hit number fired) of
+    each side's weapon fire, ``phys`` kick / punch damage dealt, ``heat`` after the heat phase,
+    ``dry`` weapons out of ammunition after the round, ``rl_static`` (the RL unit ended the
+    round in the hex it began it in), ``prone`` at fire time, ``pos`` at fire time."""
+    board, table = game.board, game.los_table
+    rl_id = game.rl_unit.entity_id
+    out, last = [], None
+    for e in game.round_log:
+        snap = (e.get("phase_snapshots") or {}).get("post_movement") or e.get("unit_states") or []
+        end = e.get("unit_states") or snap
+        if len(snap) < 2:
+            continue
+        a, b = snap[0], snap[1]
+        placed = a["x"] >= 0 and b["x"] >= 0
+        fires = [e.get("rl_firing") or {}, ((e.get("opp_firings") or [None])[0]) or {}]
+        rec = {"r": e["round"],
+               "d": board.hex_distance(a["x"], a["y"], b["x"], b["y"]) if placed else None,
+               "sees": list(firing_los(board, table, e)) if placed else [False, False],
+               "shots": [len(f.get("hits") or []) for f in fires],
+               "hits": [sum(bool(h.get("hit")) for h in f.get("hits") or []) for f in fires],
+               "dmg": [int(f.get("total_damage", 0) or 0) for f in fires],
+               "tn": [min((h["tn"] for h in f.get("hits") or [] if h.get("tn") is not None), default=None)
+                      for f in fires],
+               "phys": [0, 0],
+               "heat": [end[0].get("heat"), end[1].get("heat")],
+               "dry": [sum(bool(w.get("out_of_ammo")) for w in u.get("weapons") or []) for u in end[:2]],
+               "prone": [bool(a.get("prone")), bool(b.get("prone"))],
+               "pos": [[a["x"], a["y"]], [b["x"], b["y"]]]}
+        for p in e.get("physical_results") or []:
+            rec["phys"][0 if p.get("attacker") == rl_id else 1] += p.get("damage", 0) or 0
+        rec["rl_static"] = last is not None and rec["pos"][0] == last
+        last = rec["pos"][0]
+        out.append(rec)
+    return out
 
 
 def _hp_lost(unit) -> int:
@@ -151,7 +194,8 @@ def analyze_game(game, outcome: str) -> dict:
     )
 
 
-def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None = None):
+def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None = None,
+        rounds: bool = False):
     if config_path:
         cfg = MegaMekConfig.load(config_path)
     else:
@@ -184,6 +228,8 @@ def run(checkpoint: str, num_games: int, seed_base: int, config_path: str | None
                     dry[side] = not u.has_viable_weapons()
         outcome = OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW")
         g = analyze_game(env._game, outcome)
+        if rounds:
+            g["round_series"] = round_series(env._game)
         g["seed"] = seed
         g["rl_start"], g["opp_start"] = starts
         for side in ("rl", "opp"):
@@ -251,8 +297,10 @@ def main(argv=None):
     ap.add_argument("--num-games", type=int, default=100)
     ap.add_argument("--seed-base", type=int, default=1000)
     ap.add_argument("--out", default=None, help="write the summary + per-game records as JSON")
+    ap.add_argument("--rounds", action="store_true",
+                    help="keep a per-round series in each game record (round_series; for --out)")
     args = ap.parse_args(argv)
-    cfg, games = run(args.checkpoint, args.num_games, args.seed_base, args.config)
+    cfg, games = run(args.checkpoint, args.num_games, args.seed_base, args.config, rounds=args.rounds)
     s = summarize(games)
     print(f"{cfg.rl_unit} vs {cfg.opponent_unit[0]} on {cfg.board}: {s['games']} games")
     print("  outcomes:", ", ".join(f"{k} {v}" for k, v in sorted(s["kinds"].items())))
@@ -271,7 +319,8 @@ def main(argv=None):
         print("  draws by opp start:", "  ".join(f"({k}) {d}/{n}" for k, (d, n) in s["draws_by_opp_start"].items()))
     print("  draw seeds:", s["draw_seeds"], " loss seeds:", s["loss_seeds"], " win seeds:", s["win_seeds"])
     if args.out:
-        Path(args.out).write_text(json.dumps({"checkpoint": args.checkpoint, "summary": s, "games": games}, indent=1))
+        Path(args.out).write_text(json.dumps({"checkpoint": args.checkpoint, "max_game_rounds": cfg.max_game_rounds,
+                                              "summary": s, "games": games}, indent=1))
     return 0
 
 
