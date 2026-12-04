@@ -126,3 +126,61 @@ def test_cause(after, expected):
 def test_spent_bin_is_not_an_explosion():
     b, a = _st(ammo=[0]), _st(ammo=[0], ammo_hit=[True], destroyed=True, loc_destroyed=[False, True] + [False] * 6)
     assert la.cause(la.diff(b, a), b, a) == ("ct", None)
+
+
+# ---------------------------------------------------------------------------
+# report
+# ---------------------------------------------------------------------------
+
+def _game(outcome="LOSS", exp=(), phys_recv=0, fire_recv=10, end=None, events=(), seed=1, rounds=10):
+    rs = [{"r": 1, "dmg": [0, fire_recv], "phys": [0, phys_recv], "heat": [0, 0]}]
+    return {"seed": seed, "outcome": outcome, "rounds": rounds, "exp": [list(e) for e in exp],
+            "round_series": rs, "end": end or {}, "events": list(events),
+            "rounds_fire": [{"r": r, "rl_first": r % 2 == 0} for r, *_ in exp]}
+
+
+def test_rho_early_first_contact_rounds():
+    g = _game(exp=[(1, 0, 0), (2, 4, 2), (3, 2, 2), (4, None, 2), (5, 100, 0)])
+    assert la.rho_early(g) == pytest.approx(6 / 6)
+    assert la.rho_class(la.rho_early(g)) == "even"
+    assert la.rho_early(_game(exp=[(1, 0, 0)])) is None
+    assert la.rho_early(_game(exp=[(1, 3, 0)])) == float("inf")
+
+
+def test_melee_rule_and_lever():
+    exp = [(1, 1.0, 4.0)]                                      # unfavourable exchange
+    assert la.lever(_game(exp=exp)) == "unfav"
+    # her kicks 40 % of what it received: M (c)
+    g = _game(exp=exp, phys_recv=4, fire_recv=6)
+    assert la.melee_involved(g, "rl")["c"] and la.lever(g) == "M"
+    # small kick share, but kicked into a fall in the last rounds: M (b)
+    fall = {"r": 9, "side": "rl", "label": "phase:_resolve_physical", "phase": "_resolve_physical", "prone": True}
+    g = _game(exp=[(1, 4.0, 2.0)], phys_recv=1, fire_recv=20, end={"rl": {"r": 10, "label": "fire"}}, events=[fall])
+    assert la.melee_involved(g, "rl")["b"] and la.lever(g) == "M"
+    # the same fall long before the end, a favourable exchange: dice
+    fall_early = dict(fall, r=2)
+    g = _game(exp=[(1, 4.0, 2.0)], phys_recv=1, fire_recv=20, end={"rl": {"r": 10, "label": "fire"}},
+              events=[fall_early])
+    assert not la.melee_involved(g, "rl")["M"] and la.lever(g) == "D"
+    # no physical damage at all: never M
+    g = _game(exp=exp, end={"rl": {"r": 10, "label": "physical"}})
+    assert not la.melee_involved(g, "rl")["M"]
+    # the opponent's lever reads the exchange from its side
+    g = _game(outcome="WIN", exp=[(1, 4.0, 1.0)])
+    assert la.lever(g, "opp") == "unfav"
+
+
+def test_paired_concordance():
+    a = [_game("LOSS", seed=1), _game("WIN", seed=2), _game("LOSS", seed=3), _game("WIN", seed=4)]
+    b = [_game("LOSS", seed=1), _game("LOSS", seed=2), _game("WIN", seed=3), _game("WIN", seed=4)]
+    p = la.paired(a, b)
+    assert p["seeds"] == 4 and p["both_lose"] == 0.25 and p["independent"] == 0.25 and p["discordant"] == 2
+
+
+def test_summarize_on_recorded_games(recorded):
+    _, games = recorded
+    s = la.summarize(games)
+    assert s["W"] + s["L"] + s["D"] == len(games)
+    if s["L"]:
+        assert sum(s["loss_lever"].values()) == pytest.approx(1.0)
+        assert sum(s["loss_cause"].values()) == pytest.approx(1.0)

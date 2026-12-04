@@ -38,9 +38,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
+import statistics as st
 import sys
+from collections import Counter
 from pathlib import Path
 
+import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -296,6 +300,242 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None) -> tu
     return cfg, games
 
 
+# ---------------------------------------------------------------------------
+# report
+# ---------------------------------------------------------------------------
+
+RHO_FAV, RHO_EVEN = 1.2, 0.8
+EARLY_CONTACT = 3
+LAST_ROUNDS = 3
+M_PHYS_SHARE = 0.30
+CAUSES = ("ct", "ammo_explosion", "head", "engine", "pilot", "off_board", "breach", "other")
+LEVERS = ("M", "unfav", "D", "N")
+FALL_PHASES = {"_resolve_physical": "physical", "_resolve_firing": "fire", "_resolve_heat": "heat",
+               "_resolve_end_phase": "end", "_execute_move": "move", "_move_all_opponents": "move",
+               "_resolve_movement_end": "move"}
+
+
+def rho_early(g: dict, k: int = EARLY_CONTACT) -> float | None:
+    """Σ E(RL → opp) / Σ E(opp → RL) over the first ``k`` contact rounds (either expectation > 0);
+    ``None`` without a contact round; ``inf`` when the opponent expected nothing."""
+    rows = [(a or 0.0, b or 0.0) for _, a, b in g["exp"] if (a or 0.0) + (b or 0.0) > 0][:k]
+    if not rows:
+        return None
+    dealt, recv = sum(a for a, _ in rows), sum(b for _, b in rows)
+    return float("inf") if recv == 0 else dealt / recv
+
+
+def rho_class(rho: float | None) -> str:
+    if rho is None:
+        return "N"
+    return "fav" if rho >= RHO_FAV else ("even" if rho >= RHO_EVEN else "unfav")
+
+
+def side_index(side: str) -> int:
+    return SIDES.index(side)
+
+
+def received(g: dict, side: str) -> tuple[int, int]:
+    """(weapon + physical damage received, physical damage received) by ``side`` (round_series)."""
+    i = side_index(side)
+    tot = sum(r["dmg"][i] + r["phys"][i] for r in [_swap(r) for r in g["round_series"]])
+    phys = sum(r["phys"][i] for r in [_swap(r) for r in g["round_series"]])
+    return tot, phys
+
+
+def _swap(r: dict) -> dict:
+    """round_series ``dmg`` / ``phys`` are *dealt* [by RL, by opp]; as received [RL, opp]."""
+    return {"dmg": [r["dmg"][1], r["dmg"][0]], "phys": [r["phys"][1], r["phys"][0]]}
+
+
+def falls(g: dict, side: str) -> list[tuple[int, str]]:
+    """(round, phase class) of every fall of ``side`` (prone set by a phase of the round loop)."""
+    return [(e["r"], FALL_PHASES.get(e["phase"] or "", "other")) for e in g["events"]
+            if e["side"] == side and e["label"].startswith("phase:") and e.get("prone") is True]
+
+
+def melee_involved(g: dict, side: str) -> dict:
+    """The pre-registered M test for the destroyed ``side``: the other side's kicks / punches dealt
+    damage and (a) the destroying call is physical, (b) a fall in a physical phase within the last
+    ``LAST_ROUNDS`` rounds before the end, or (c) physical share of damage received ≥ 30 %."""
+    tot, phys = received(g, side)
+    end = g["end"].get(side) or {}
+    r_end = end.get("r", g["rounds"])
+    a = end.get("label") == "physical"
+    b = any(ph == "physical" and r_end - LAST_ROUNDS < r <= r_end for r, ph in falls(g, side))
+    c = tot > 0 and phys / tot >= M_PHYS_SHARE
+    return {"present": phys > 0, "M": phys > 0 and (a or b or c), "a": a, "b": b, "c": c}
+
+
+def lever(g: dict, side: str = "rl") -> str:
+    """Lever class of a destroyed ``side``'s game: M, else by the early exchange from its view."""
+    if melee_involved(g, side)["M"]:
+        return "M"
+    rho = rho_early(g)
+    if side == "opp" and rho is not None:
+        rho = 0.0 if rho == float("inf") else (float("inf") if rho == 0 else 1.0 / rho)
+    c = rho_class(rho)
+    return {"fav": "D", "even": "D"}.get(c, c)
+
+
+def moved_second_share(g: dict) -> float | None:
+    """Share of contact rounds in which the RL unit moved second."""
+    contact = {r for r, a, b in g["exp"] if (a or 0) + (b or 0) > 0}
+    rows = [not f["rl_first"] for f in g["rounds_fire"] if f["r"] in contact]
+    return sum(rows) / len(rows) if rows else None
+
+
+def last_state(g: dict, side: str, end_r: int) -> dict:
+    """Firing-phase state of the last ``LAST_ROUNDS`` rounds up to ``end_r`` from ``side``'s view."""
+    me, other = ("rl", "opp") if side == "rl" else ("opp", "rl")
+    rows = [f for f in g["rounds_fire"] if end_r - LAST_ROUNDS < f["r"] <= end_r and "d" in f]
+    series = {r["r"]: r for r in g["round_series"]}
+    out = {"n": len(rows), "d": [], "seen": 0, "sees": 0, "second": 0, "prone": 0, "cover_on_me": 0,
+           "cover_on_other": 0, "shots_on_other": 0, "shots_on_me": 0, "side_on_me": Counter(), "heat": []}
+    i = side_index(side)
+    for f in rows:
+        out["d"].append(f["d"])
+        out["seen"] += bool(f["sees"][1 - i])
+        out["sees"] += bool(f["sees"][i])
+        out["second"] += (not f["rl_first"]) if side == "rl" else bool(f["rl_first"])
+        out["prone"] += bool(f[me]["prone"])
+        v_on_me = f["volleys"].get(other)
+        v_on_other = f["volleys"].get(me)
+        if v_on_me and v_on_me["shots"]:
+            out["shots_on_me"] += 1
+            out["cover_on_me"] += bool(v_on_me["cover"])
+            out["side_on_me"][v_on_me["side"]] += 1
+        if v_on_other and v_on_other["shots"]:
+            out["shots_on_other"] += 1
+            out["cover_on_other"] += bool(v_on_other["cover"])
+        if f["r"] in series and series[f["r"]]["heat"][i] is not None:
+            out["heat"].append(series[f["r"]]["heat"][i])
+    return out
+
+
+def summarize(games: list[dict]) -> dict:
+    """The anatomy tables of one set of games (one cell or a pool)."""
+    n = len(games)
+    W = [g for g in games if g["outcome"] == "WIN"]
+    L = [g for g in games if g["outcome"] == "LOSS"]
+    out: dict = {"games": n, "W": len(W), "L": len(L), "D": n - len(W) - len(L)}
+
+    def causes(gs, side):
+        c = Counter((g["end"].get(side) or {}).get("cause", "none") for g in gs)
+        return {k: c[k] / len(gs) for k in c} if gs else {}
+
+    def sources(gs, side):
+        c = Counter((g["end"].get(side) or {}).get("label", "none") for g in gs)
+        return {k: c[k] / len(gs) for k in c} if gs else {}
+    out["loss_cause"], out["win_cause"] = causes(L, "rl"), causes(W, "opp")
+    out["loss_source"], out["win_source"] = sources(L, "rl"), sources(W, "opp")
+    out["engine_via"] = dict(Counter((g["end"].get("rl") or {}).get("via") for g in L
+                                     if (g["end"].get("rl") or {}).get("cause") == "engine"))
+    lv_l = Counter(lever(g, "rl") for g in L)
+    lv_w = Counter(lever(g, "opp") for g in W)
+    out["loss_lever"] = {k: lv_l[k] / len(L) for k in LEVERS} if L else {}
+    out["win_lever_opp"] = {k: lv_w[k] / len(W) for k in LEVERS} if W else {}
+    mi = [melee_involved(g, "rl") for g in L]
+    out["melee_present"] = sum(m["present"] for m in mi) / len(L) if L else None
+    out["melee_M_parts"] = {k: sum(m[k] for m in mi) / len(L) for k in ("a", "b", "c")} if L else {}
+
+    def chain(gs, side):
+        if not gs:
+            return {}
+        fl = [falls(g, side) for g in gs]
+        endr = [(g["end"].get(side) or {}).get("r", g["rounds"]) for g in gs]
+        prone_end = []
+        for g, er in zip(gs, endr):
+            f = [x for x in g["rounds_fire"] if x["r"] == er]
+            prone_end.append(bool(f and f[0]["rl" if side == "rl" else "opp"]["prone"]))
+        fall_cls = Counter(ph for f in fl for _, ph in f)
+        crit = Counter()
+        for g in gs:
+            ev = [e for e in g["events"] if e["side"] == side and not e["label"].startswith("phase:")]
+            crit["gyro"] += any(e.get("gyro") for e in ev)
+            crit["leg_lost"] += any(set(e.get("loc_lost", ())) & {"RL", "LL"} for e in ev)
+            crit["leg_crit"] += any(e.get("leg_crit") for e in ev)
+            crit["engine_hit"] += any(e.get("engine") for e in ev)
+            crit["pilot_hit"] += any(e.get("pilot") for e in g["events"] if e["side"] == side)
+            crit["unconscious"] += any(e.get("unconscious") is True for e in g["events"] if e["side"] == side)
+        return {"any_fall": sum(bool(f) for f in fl) / len(gs),
+                "falls_per_game": sum(len(f) for f in fl) / len(gs),
+                "fall_phase": {k: v / max(sum(fall_cls.values()), 1) for k, v in fall_cls.items()},
+                "prone_at_end": sum(prone_end) / len(gs),
+                **{k: v / len(gs) for k, v in crit.items()}}
+    out["loss_chain"], out["win_chain_opp"] = chain(L, "rl"), chain(W, "opp")
+    out["loss_end_round_median"] = st.median([(g["end"].get("rl") or {}).get("r", g["rounds"]) for g in L]) if L else None
+
+    def states(gs, side):
+        rows = [last_state(g, side, (g["end"].get(side) or {}).get("r", g["rounds"])) for g in gs]
+        m = sum(r["n"] for r in rows)
+        if not m:
+            return {}
+        shots = sum(r["shots_on_me"] for r in rows)
+        sides = Counter()
+        for r in rows:
+            sides.update(r["side_on_me"])
+        ds = [d for r in rows for d in r["d"]]
+        hs = [h for r in rows for h in r["heat"]]
+        return {"rounds": m, "d_mean": float(np.mean(ds)), "d_le1": sum(d <= 1 for d in ds) / m,
+                "seen": sum(r["seen"] for r in rows) / m, "sees": sum(r["sees"] for r in rows) / m,
+                "moved_second": sum(r["second"] for r in rows) / m, "prone": sum(r["prone"] for r in rows) / m,
+                "cover_on_me": sum(r["cover_on_me"] for r in rows) / shots if shots else None,
+                "cover_on_other": (sum(r["cover_on_other"] for r in rows) / so
+                                   if (so := sum(r["shots_on_other"] for r in rows)) else None),
+                "side_on_me": {k: v / shots for k, v in sides.items()} if shots else {},
+                "heat_mean": float(np.mean(hs)) if hs else None}
+    out["state_loss_rl"] = states(L, "rl")
+    out["state_win_opp"] = states(W, "opp")
+    out["state_win_rl"] = states(W, "rl")
+
+    # dice vs position
+    dec = W + L
+    cls = Counter()
+    for g in dec:
+        cls[(rho_class(rho_early(g)), g["outcome"])] += 1
+    out["rho_classes"] = {c: {"games": cls[(c, "WIN")] + cls[(c, "LOSS")],
+                              "loss_rate": (cls[(c, "LOSS")] / (cls[(c, "WIN")] + cls[(c, "LOSS")])
+                                            if cls[(c, "WIN")] + cls[(c, "LOSS")] else None),
+                              "share_of_losses": cls[(c, "LOSS")] / len(L) if L else None}
+                          for c in ("fav", "even", "unfav", "N")}
+    rh = [rho_early(g) for g in dec]
+    out["rho_median"] = {"W": st.median([r for r, g in zip(rh, dec) if r is not None and g["outcome"] == "WIN"] or [0]),
+                         "L": st.median([r for r, g in zip(rh, dec) if r is not None and g["outcome"] == "LOSS"] or [0])}
+    ms = [(moved_second_share(g), g["outcome"]) for g in dec]
+    ms = [(m, o) for m, o in ms if m is not None]
+    out["moved_second"] = {"W": float(np.mean([m for m, o in ms if o == "WIN"])) if W else None,
+                           "L": float(np.mean([m for m, o in ms if o == "LOSS"])) if L else None}
+    if ms:
+        qs = np.quantile([m for m, _ in ms], [1 / 3, 2 / 3])
+        terc = {}
+        for name, lo, hi in (("low", -1, qs[0]), ("mid", qs[0], qs[1]), ("high", qs[1], 2)):
+            sel = [o for m, o in ms if (lo < m <= hi if name != "low" else m <= hi)]
+            terc[name] = {"games": len(sel), "loss_rate": sel.count("LOSS") / len(sel) if sel else None}
+        out["moved_second_tercile"] = terc
+    return out
+
+
+def paired(a: list[dict], b: list[dict]) -> dict:
+    """Two checkpoints of one cell on the same env seeds: concordant losses vs independence, and the
+    early exchange of the loser vs the winner in discordant pairs."""
+    ib = {g["seed"]: g for g in b}
+    pairs = [(g, ib[g["seed"]]) for g in a if g["seed"] in ib]
+    n = len(pairs)
+    la_, lb = (sum(x["outcome"] == "LOSS" for x, _ in pairs) / n, sum(y["outcome"] == "LOSS" for _, y in pairs) / n)
+    both = sum(x["outcome"] == "LOSS" and y["outcome"] == "LOSS" for x, y in pairs) / n
+    disc = [(x, y) if x["outcome"] == "LOSS" else (y, x) for x, y in pairs
+            if {x["outcome"], y["outcome"]} == {"WIN", "LOSS"}]
+    lr = [rho_early(lo) for lo, _ in disc]
+    wr = [rho_early(wi) for _, wi in disc]
+    ok = [(x, y) for x, y in zip(lr, wr) if x is not None and y is not None]
+    return {"seeds": n, "both_lose": both, "independent": la_ * lb,
+            "discordant": len(disc),
+            "loser_rho_lower": sum(x < y for x, y in ok) / len(ok) if ok else None,
+            "loser_rho_median": st.median([x for x, _ in ok]) if ok else None,
+            "winner_rho_median": st.median([y for _, y in ok]) if ok else None}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -306,14 +546,44 @@ def main(argv=None):
     r.add_argument("--seed-base", type=int, default=1)
     r.add_argument("--seed-list", default=None)
     r.add_argument("--out", required=True)
+    p = sub.add_parser("report")
+    p.add_argument("specs", nargs="+", help="GROUP:SEED=path (seeds of one GROUP are pooled and paired)")
+    p.add_argument("--json", default=None)
     args = ap.parse_args(argv)
+    if args.cmd == "report":
+        return report(args.specs, args.json)
     seeds = weapon_loss._seeds(args)
     cfg, games = run(args.checkpoint, seeds, args.config)
     weapon_loss.write_json(args.out, {"checkpoint": args.checkpoint, "cap": cfg.max_game_rounds,
                                       "rl_unit": cfg.rl_unit, "board": cfg.board, "games": games})
-    from collections import Counter
     print(f"{len(games)} games: {dict(Counter(g['outcome'] for g in games))}; RL end causes "
           f"{dict(Counter(g['end'].get('rl', {}).get('cause') for g in games if g['outcome'] == 'LOSS'))}")
+    return 0
+
+
+def report(specs: list[str], json_out: str | None = None) -> int:
+    groups: dict[str, list[tuple[str, list[dict]]]] = {}
+    for spec in specs:
+        label, path = spec.split("=", 1)
+        group, _, seed = label.partition(":")
+        groups.setdefault(group, []).append((seed, weapon_loss.read_json(path)["games"]))
+    out = {}
+    for group, runs in groups.items():
+        pooled = [g for _, gs in runs for g in gs]
+        rec = {"pooled": summarize(pooled), "per_seed": {s: summarize(gs) for s, gs in runs}}
+        if len(runs) == 2:
+            rec["paired"] = paired(runs[0][1], runs[1][1])
+        out[group] = rec
+        P = rec["pooled"]
+        print(f"== {group}: {P['games']} games W {P['W']} L {P['L']} D {P['D']}")
+        for k in ("loss_cause", "win_cause", "loss_source", "loss_lever", "win_lever_opp", "melee_present",
+                  "loss_chain", "win_chain_opp", "state_loss_rl", "state_win_opp", "rho_classes",
+                  "moved_second", "moved_second_tercile"):
+            print(f"  {k}: {json.dumps(P.get(k), default=str)}")
+        if "paired" in rec:
+            print(f"  paired: {json.dumps(rec['paired'])}")
+    if json_out:
+        Path(json_out).write_text(json.dumps(out, indent=1, default=str))
     return 0
 
 
