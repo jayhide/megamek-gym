@@ -29,10 +29,23 @@ writes one JSON record per game:
 ``report`` reads ``run`` records (``LABEL=path`` ...) and prints per label the loss / win anatomy
 (``--json`` for the table rows).
 
+``run --arm`` plays the games under one physical-phase arm (the fixed melee baseline arms of
+docs/experiments/2026-12-04-melee-baseline-arms.md): ``base`` (the RL unit never attacks physically:
+the sim's default), ``rlphys`` (the RL unit declares Princess's own physical choice for it, the
+phase's ``rule_choice`` = ``rl_physical: princess``), ``nophys`` (nobody attacks physically:
+``Game.princess_physical`` off). In every arm a record-only ``rl_physical_policy`` hook lists the
+RL unit's physical turns (``phys_turns``: round, options, the rule's choice and its P(hit) x damage,
+declared or not) and a record-only wrap of ``Game._build_firing_report`` the expected-damage
+reward's melee inputs per round (``xm``: Princess's ``opp_melee_expected`` that the reward charges,
+and the same quantity for the RL unit -- the term the reward does not have); ``phys`` counts the
+physical attacks / hits / damage per side and the adjacent rounds. ``compare`` reads such records
+(``GROUP:ARM:SEED=path``) and prints per group each arm against ``base`` on the same env seeds.
+
 Usage:
     poetry run python tools/analysis/loss_anatomy.py run --checkpoint runs/<run>/checkpoints/latest.pt \\
-        --num-games 1000 --seed-base 1 --out rec.json.gz
+        --num-games 1000 --seed-base 1 --out rec.json.gz [--arm base|rlphys|nophys]
     poetry run python tools/analysis/loss_anatomy.py report cell:9401=rec.json.gz ... [--json out.json]
+    poetry run python tools/analysis/loss_anatomy.py compare cell:base:9401=a.json.gz cell:rlphys:9401=b.json.gz ...
 """
 from __future__ import annotations
 
@@ -58,6 +71,7 @@ import megamek_gym.sim.melee as melee  # noqa: E402
 from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
 from megamek_gym.config import MegaMekConfig  # noqa: E402
 from megamek_gym.sim.game import Game  # noqa: E402
+from megamek_gym.sim.game_combat import _arms_that_will_fire  # noqa: E402
 from megamek_gym.sim.unit import Location  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -149,9 +163,54 @@ class Anatomy:
         self.end: dict = {}
         self.exp: dict[int, list] = {}
         self.phase: str | None = None
+        self.phys_turns: list[list] = []
+        self.xm: list[list] = []
+        self.in_mirror = False
 
     def start(self, game: Game) -> None:
         self.game, self.events, self.end, self.exp, self.phase = game, [], {}, {}, None
+        self.phys_turns, self.xm, self.in_mirror = [], [], False
+
+    def physical_hook(self, arm: str):
+        """The live game's ``rl_physical_policy`` for ``arm``: records the RL unit's physical
+        turn (round, options, the rule's choice, its P(hit) x damage, declared); declares the
+        rule's choice under ``rlphys`` (= ``rl_physical: princess``), nothing otherwise."""
+        def hook(game, phase):
+            rule = phase.rule_choice
+            declare = rule if arm == "rlphys" else None
+            if game is self.game:
+                self.phys_turns.append([
+                    game.round, len(phase.options),
+                    None if rule is None else rule["attack_type"],
+                    0.0 if rule is None else round(float(rule["plain_expected_damage"]), 4),
+                    declare is not None])
+            return declare
+        return hook
+
+    def firing_report(self, game, report: dict) -> None:
+        """The expected-damage reward's melee inputs this round: Princess's ``opp_melee_expected``
+        (charged to the RL side) and the same quantity for the RL unit (``select_best_physical``
+        on the arms its report will fire and its plan's torso, as ``_build_firing_report`` does for
+        her units; 0 when it is destroyed, prone or shut down). Draws no dice."""
+        if game is not self.game:
+            return
+        opp_x = float(sum(report.get("opp_melee_expected") or []))
+        rl, rl_x = game.rl_unit, 0.0
+        if not (rl.destroyed or rl.prone or rl.shutdown):
+            self.in_mirror = True
+            try:
+                for opp in game.opp_units:
+                    if opp.destroyed:
+                        continue
+                    sf, flipped = game._torso_after_firing(rl, opp)
+                    a = melee.select_best_physical(
+                        rl, opp, game.rng, arms_fired=_arms_that_will_fire(report.get("rl_weapons") or []),
+                        board=game.board, secondary_facing=sf, arms_flipped=flipped)
+                    if a is not None:
+                        rl_x = max(rl_x, float(a["plain_expected_damage"]))
+            finally:
+                self.in_mirror = False
+        self.xm.append([game.round, round(opp_x, 4), round(rl_x, 4)])
 
     def side(self, u) -> str | None:
         g = self.game
@@ -213,7 +272,7 @@ class Anatomy:
 
     def fire_plan(self, attacker, plan) -> None:
         s = self.side(attacker)
-        if s is None:
+        if s is None or self.in_mirror:
             return
         rec = self.exp.setdefault(self.game.round, [None, None])
         rec[SIDES.index(s)] = round(float(plan.expected_damage), 3)
@@ -260,6 +319,14 @@ def hooks(rec: Anatomy):
             rec.fire_plan(attacker, plan)
         return plan
     patch(Game, "_fire_plan", fire_plan)
+
+    orig_report = Game._build_firing_report
+
+    def build_firing_report(self, *a, **k):
+        report = orig_report(self, *a, **k)
+        rec.firing_report(self, report)
+        return report
+    patch(Game, "_build_firing_report", build_firing_report)
     try:
         yield
     finally:
@@ -267,7 +334,38 @@ def hooks(rec: Anatomy):
             setattr(obj, name, val)
 
 
-def run(checkpoint: str, seeds: list[int], config_path: str | None = None) -> tuple[MegaMekConfig, list[dict]]:
+ARMS = ("base", "rlphys", "nophys")
+
+
+def physical_counts(game) -> dict:
+    """Physical attacks / kicks / hits / damage per side [RL, opponents] from the round log, and
+    the rounds whose physical phase began with both sides alive and adjacent."""
+    rl_id = game.rl_unit.entity_id
+    out = {k: [0, 0] for k in ("attacks", "kicks", "hits", "dmg")}
+    out["adj_rounds"] = 0
+    for e in game.round_log:
+        snaps = e.get("phase_snapshots") or {}
+        if "post_physical" in snaps:
+            pre = snaps["post_firing"]
+            rl, opps = pre[0], pre[1:]
+            if not rl["destroyed"] and any(not o["destroyed"] for o in opps):
+                out["adj_rounds"] += int(any(
+                    not o["destroyed"] and game.board.hex_distance(rl["x"], rl["y"], o["x"], o["y"]) == 1
+                    for o in opps))
+        for r in e.get("physical_results") or []:
+            i = 0 if r["attacker"] == rl_id else 1
+            out["attacks"][i] += 1
+            out["kicks"][i] += r["attack_type"] == "kick"
+            hit = r.get("hit") if "hit" in r else any(p.get("hit") for p in r.get("punches", []))
+            out["hits"][i] += int(bool(hit))
+            out["dmg"][i] += int(r.get("damage", 0) or 0)
+    return out
+
+
+def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
+        arm: str = "base") -> tuple[MegaMekConfig, list[dict]]:
+    if arm not in ARMS:
+        raise ValueError(f"unknown arm {arm!r} (expected one of {ARMS})")
     cfg = (MegaMekConfig.load(config_path) if config_path
            else MegaMekConfig.from_saved(load_config_from_checkpoint(checkpoint)))
     cfg.env_index = 0
@@ -283,12 +381,18 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None) -> tu
         wrec.start(game)
         arec = Anatomy()
         arec.start(game)
+        game.princess_physical = arm != "nophys"
+        game.rl_physical_policy = arec.physical_hook(arm)
         done = False
-        with weapon_loss.hooks(wrec), hooks(arec):
-            while not done:
-                action = select_action_greedy(agent, obs, info["action_mask"], device)
-                obs, _, term, trunc, info = env.step(action)
-                done = term or trunc
+        try:
+            with weapon_loss.hooks(wrec), hooks(arec):
+                while not done:
+                    action = select_action_greedy(agent, obs, info["action_mask"], device)
+                    obs, _, term, trunc, info = env.step(action)
+                    done = term or trunc
+        finally:
+            game.rl_physical_policy = None
+            game.princess_physical = True
         outcome = OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW")
         hp0 = [int(sum(sum(v) for v in u.template.armor.values())) for u in (game.rl_unit, game.opp_units[0])]
         games.append({"seed": seed, "outcome": outcome, "rounds": len(game.round_log), "hp0": hp0,
@@ -296,7 +400,10 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None) -> tu
                       "exp": [[r, *arec.exp[r]] for r in sorted(arec.exp)],
                       "rounds_fire": [wrec.rounds[r] for r in sorted(wrec.rounds)],
                       "round_series": round_series(game),
-                      "starts": [list(h) for h in game.deploy_hexes[:2]]})
+                      "starts": [list(h) for h in game.deploy_hexes[:2]],
+                      "arm": arm, "phys_turns": arec.phys_turns, "xm": arec.xm,
+                      "phys": physical_counts(game),
+                      "reward": {k: round(float(v), 4) for k, v in (info.get("reward_components") or {}).items()}})
     env.close()
     return cfg, games
 
@@ -588,6 +695,163 @@ def paired(a: list[dict], b: list[dict]) -> dict:
             "winner_rho_median": st.median([y for _, y in ok]) if ok else None}
 
 
+# ---------------------------------------------------------------------------
+# compare (the fixed melee arms on the same env seeds)
+# ---------------------------------------------------------------------------
+
+# The expected-damage reward's divisor and weight (reward.build_reward_fn, reward_mode "expected":
+# ExpectedDamageReward(normalizer=20.0) at weight 1.0); pinned by tests/test_loss_anatomy.py
+EXPECTED_NORMALIZER = 20.0
+EXPECTED_WEIGHT = 1.0
+CAP_WINDOW = 10
+
+
+def cap_class(g: dict, cap: int = 40) -> str | None:
+    """Class of a game drawn at the round cap over its last ``CAP_WINDOW`` rounds (the cap-80
+    entry's classes, docs/experiments/2026-12-04-scoreboard-cap80.md): ``P`` / ``E`` (line of sight
+    in ≤ 20 % of the rounds; Princess still ≥ 80 % / less), ``S-fight`` / ``S-idle`` (in sight; any
+    weapon or physical damage / none). ``None`` for a game decided or drawn before the cap."""
+    if g["outcome"] != "DRAW" or g["rounds"] < cap:
+        return None
+    rs = g["round_series"]
+    w = [r for r in rs if cap - CAP_WINDOW < r["r"] <= cap]
+    if not w:
+        return None
+    prev = {r["r"]: r for r in rs}
+    los = sum(1 for r in w if any(r["sees"])) / len(w)
+    still = [prev.get(r["r"] - 1) is not None and prev[r["r"] - 1]["pos"][1] == r["pos"][1] for r in w]
+    if los <= 0.2:
+        return "P" if sum(still) / len(still) >= 0.8 else "E"
+    return "S-fight" if sum(sum(r["dmg"]) + sum(r["phys"]) for r in w) > 0 else "S-idle"
+
+
+def game_class(g: dict) -> str:
+    """WIN, LOSS:<lever>, DRAW:<cap class> (``DRAW:early`` = drawn before the cap)."""
+    if g["outcome"] == "LOSS":
+        return "LOSS:" + lever(g, "rl")
+    if g["outcome"] == "WIN":
+        return "WIN"
+    return "DRAW:" + (cap_class(g) or "early")
+
+
+def melee_reward_terms(g: dict) -> dict:
+    """Per episode, in reward units (÷ ``EXPECTED_NORMALIZER`` × ``EXPECTED_WEIGHT``): ``charged``
+    = Σ Princess's ``opp_melee_expected`` (in the reward today), ``missing`` = Σ the same quantity
+    for the RL unit at the same moment (not in the reward), ``declared`` = Σ P(hit) x damage of the
+    attacks the RL unit declared in its physical turns, ``rule`` = the same for the rule's choice
+    whether declared or not (its opportunities)."""
+    k = EXPECTED_WEIGHT / EXPECTED_NORMALIZER
+    return {"charged": k * sum(x[1] for x in g.get("xm", [])),
+            "missing": k * sum(x[2] for x in g.get("xm", [])),
+            "declared": k * sum(t[3] for t in g.get("phys_turns", []) if t[4]),
+            "rule": k * sum(t[3] for t in g.get("phys_turns", []) if t[2] is not None)}
+
+
+def _mean(xs):
+    return float(np.mean(xs)) if len(xs) else None
+
+
+def arm_summary(games: list[dict]) -> dict:
+    n = len(games)
+    cls = Counter(game_class(g) for g in games)
+    fl = {s: [falls(g, s) for g in games] for s in SIDES}
+    terms = [melee_reward_terms(g) for g in games]
+    out = {"games": n,
+           "W": 100 * sum(g["outcome"] == "WIN" for g in games) / n,
+           "L": 100 * sum(g["outcome"] == "LOSS" for g in games) / n,
+           "D": 100 * sum(g["outcome"] == "DRAW" for g in games) / n,
+           "classes": {k: 100 * v / n for k, v in sorted(cls.items())},
+           "falls_per_game": {s: sum(len(f) for f in fl[s]) / n for s in SIDES},
+           "phys_falls_per_game": {s: sum(ph == "physical" for f in fl[s] for _, ph in f) / n for s in SIDES},
+           "reward": {k: _mean([t[k] for t in terms]) for k in ("charged", "missing", "declared", "rule")},
+           "expected_term": _mean([(g.get("reward") or {}).get("ExpectedDamageReward", 0.0) for g in games]),
+           "rounds": _mean([g["rounds"] for g in games])}
+    ph = [g.get("phys") for g in games if g.get("phys")]
+    if ph:
+        out["phys_per_game"] = {k: [sum(p[k][i] for p in ph) / len(ph) for i in (0, 1)]
+                                for k in ("attacks", "kicks", "hits", "dmg")}
+        out["adj_rounds_per_game"] = sum(p["adj_rounds"] for p in ph) / len(ph)
+    lost = [g for g in games if g["outcome"] == "LOSS"]
+    out["rl_turns_with_rule_choice_per_game"] = sum(
+        sum(t[2] is not None for t in g.get("phys_turns", [])) for g in games) / n
+    out["loss_lever_counts"] = dict(Counter(lever(g, "rl") for g in lost))
+    return out
+
+
+def paired_arm(base: list[dict], arm: list[dict]) -> dict:
+    """``arm`` against ``base`` on the same env seeds (start hexes and dice stream until the
+    games differ): paired differences in percentage points with their standard error, and where
+    the base's classes go (``moves``: base class -> arm class counts)."""
+    ia = {g["seed"]: g for g in arm}
+    pairs = [(b, ia[b["seed"]]) for b in base if b["seed"] in ia]
+    n = len(pairs)
+
+    def ind(g, what):
+        if what == "W":
+            return g["outcome"] == "WIN"
+        if what == "L":
+            return g["outcome"] == "LOSS"
+        if what == "WmL":
+            return (g["outcome"] == "WIN") - (g["outcome"] == "LOSS")
+        if what == "L_M":
+            return g["outcome"] == "LOSS" and lever(g, "rl") == "M"
+        if what == "L_nonM":
+            return g["outcome"] == "LOSS" and lever(g, "rl") != "M"
+        if what == "S_idle":
+            return cap_class(g) == "S-idle"
+        if what == "cap_draw":
+            return cap_class(g) is not None
+        raise ValueError(what)
+    out = {"pairs": n, "same_outcome_and_length": sum(
+        (b["outcome"], b["rounds"]) == (a["outcome"], a["rounds"]) for b, a in pairs)}
+    for what in ("W", "L", "WmL", "L_M", "L_nonM", "S_idle", "cap_draw"):
+        d = np.array([float(ind(a, what)) - float(ind(b, what)) for b, a in pairs])
+        out["d_" + what] = 100 * float(d.mean())
+        out["se_" + what] = 100 * float(d.std(ddof=1) / np.sqrt(n)) if n > 1 else None
+    out["moves"] = {}
+    for b, a in pairs:
+        out["moves"].setdefault(game_class(b), Counter())[game_class(a)] += 1
+    out["moves"] = {k: dict(v) for k, v in out["moves"].items()}
+    return out
+
+
+def compare(specs: list[str], json_out: str | None = None) -> int:
+    groups: dict[str, dict[str, list[tuple[str, list[dict]]]]] = {}
+    for spec in specs:
+        label, path = spec.split("=", 1)
+        group, arm, seed = label.split(":")
+        groups.setdefault(group, {}).setdefault(arm, []).append((seed, read_json(path)["games"]))
+    out = {}
+    for group, arms in groups.items():
+        rec: dict = {"arms": {}, "per_seed": {}, "vs_base": {}, "vs_base_per_seed": {}}
+        pooled = {arm: [g for _, gs in runs for g in gs] for arm, runs in arms.items()}
+        for arm, gs in pooled.items():
+            rec["arms"][arm] = arm_summary(gs)
+            rec["per_seed"][arm] = {s: {k: arm_summary(gs_)[k] for k in ("W", "L", "D")} for s, gs_ in arms[arm]}
+        if "base" in arms:
+            bseed = dict(arms["base"])
+            for arm, runs in arms.items():
+                if arm == "base":
+                    continue
+                # pair within a checkpoint (seed label), then pool the pairs
+                pb = [dict(x, seed=(s, x["seed"])) for s, _ in runs if s in bseed for x in bseed[s]]
+                pa = [dict(x, seed=(s, x["seed"])) for s, gs in runs if s in bseed for x in gs]
+                rec["vs_base"][arm] = paired_arm(pb, pa)
+                rec["vs_base_per_seed"][arm] = {s: {k: v for k, v in paired_arm(bseed[s], gs).items()
+                                                    if k != "moves"} for s, gs in runs if s in bseed}
+        out[group] = rec
+        print(f"== {group}")
+        for arm, a in rec["arms"].items():
+            print(f"  {arm}: W {a['W']:.1f} L {a['L']:.1f} D {a['D']:.1f} levers {a['loss_lever_counts']} "
+                  f"falls {a['falls_per_game']} reward {json.dumps(a['reward'])}")
+        for arm, p in rec["vs_base"].items():
+            print(f"  {arm} - base: " + " ".join(f"{k[2:]} {p[k]:+.1f}±{p['se_' + k[2:]]:.1f}"
+                                                 for k in p if k.startswith("d_")))
+    if json_out:
+        Path(json_out).write_text(json.dumps(out, indent=1, default=str))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -598,16 +862,23 @@ def main(argv=None):
     r.add_argument("--seed-base", type=int, default=1)
     r.add_argument("--seed-list", default=None)
     r.add_argument("--out", required=True)
+    r.add_argument("--arm", default="base", choices=ARMS)
     p = sub.add_parser("report")
     p.add_argument("specs", nargs="+", help="GROUP:SEED=path (seeds of one GROUP are pooled and paired)")
     p.add_argument("--json", default=None)
+    c = sub.add_parser("compare")
+    c.add_argument("specs", nargs="+", help="GROUP:ARM:SEED=path (each arm paired with base on SEED's games)")
+    c.add_argument("--json", default=None)
     args = ap.parse_args(argv)
     if args.cmd == "report":
         return report(args.specs, args.json)
+    if args.cmd == "compare":
+        return compare(args.specs, args.json)
     seeds = weapon_loss._seeds(args)
-    cfg, games = run(args.checkpoint, seeds, args.config)
+    cfg, games = run(args.checkpoint, seeds, args.config, args.arm)
     weapon_loss.write_json(args.out, {"checkpoint": args.checkpoint, "cap": cfg.max_game_rounds,
-                                      "rl_unit": cfg.rl_unit, "board": cfg.board, "games": games})
+                                      "rl_unit": cfg.rl_unit, "board": cfg.board, "arm": args.arm,
+                                      "games": games})
     print(f"{len(games)} games: {dict(Counter(g['outcome'] for g in games))}; RL end causes "
           f"{dict(Counter(g['end'].get('rl', {}).get('cause') for g in games if g['outcome'] == 'LOSS'))}")
     return 0
