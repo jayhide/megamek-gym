@@ -169,6 +169,40 @@ resumed on the same head (the inbox does that), never replaced by a run on anoth
 3. BASELINES section (above), README index row and BACKLOG rows (this one; "Scoreboard review after all
    retraining" → ready) in the same commit; SUMMARY.md if the column moved.
 
+## Desert Mountain 2 draw replays (design, written 2026-12-04 before any replay)
+
+BACKLOG row "Desert Mountain 2 draw rise: replays". The rise repeats on this sim (draws against the `632bfc5`
+column: UrbanMech 24 → 33 %, Hunchback 20 → 28 %, Preta 18 → 21 %, Locust 7 → 36 % on seed 9401 and 6 % on 9402),
+so the replays run on the **`sb1202` Desert checkpoints**, as the row says. They also serve rule 3 (Locust Desert,
+the low run's draw mode).
+
+- **Arm:** `tools/analysis/mirror_draw_diagnosis.py --rounds`, 200 greedy games (seeds 1000–1199), own config, on
+  all twelve Desert checkpoints (six units × 9401 / 9402). Clean worktree at megamek-gym `f3ee3f9` (sim `39f3d84`,
+  `megamek_gym/` identical to the deploy heads `f4e75bf` / `609ff52`), compiled pathfinder built for it
+  (fingerprint `82d9db2d1d6c7169`, the box's), main checkout's venv interpreter.
+- **Per draw game**, over its last 10 rounds (from `round_series`): `los_w` = share of rounds in which either unit
+  sees the other as they stand to fire; `opp_still_w` / `rl_still_w` = share of rounds each unit ended in the hex
+  it began the round in. Classes:
+  - **P, Princess parked out of sight:** `los_w ≤ 0.2` and `opp_still_w ≥ 0.8`;
+  - **E, out of sight, Princess moving** (the agent keeps out of a searching Princess's sight): `los_w ≤ 0.2` and
+    `opp_still_w < 0.8`;
+  - **S, in sight:** `los_w > 0.2` (a stall with line of sight: a disarmed or long-range standoff);
+  - draws that end before round 40 (both destroyed) are counted apart.
+- **Rule, per cell with draws ≥ 10 % of its 200 games:** a class with ≥ 60 % of the cell's draws names the cell's
+  mode; otherwise the cell is **mixed** (shares reported). **Row verdict** = the class holding the majority of the
+  draws pooled over those cells, with every cell of another mode named:
+  - **P** → the Desert draws are Princess not coming out of a parked position and the agent not going to her: the
+    question is then the row "Princess stalls short of line of sight" (is the parking Java's?), and the agent's
+    side is a learned acceptance of a draw (0 reward) over an approach;
+  - **E** → a learned evasion standoff on the agent's side;
+  - **S** → not an out-of-sight stall at all (as the Preta vs Hunchback cap draws, `2026-12-03-preta-arm-loss-and-cap.md`).
+- **Reported, not deciding:** share of P draws whose opponent start hex has a stationary-target no-contact share ≥ ½ in
+  `megamek_gym/sim/passive_opponent_starts.json` (measured on sim `7830c0d`; start-determined parking); `rl_still_w`
+  of P draws (mutual stand vs the agent circling); the tool's never-met / one-sided / stalled split.
+- **Prediction:** P for the slow units (Hunchback, UrbanMech: the stationary-target measurement found Princess
+  parking short of sight from most Desert starts), P or mixed for the Preta; the Locust 9401 run's draws P as well
+  (a fast unit that could reach her and does not), with its 9402 run reaching her. Row verdict **P** (65 %).
+
 ## Runs
 
 (dispatch time, queue dir, one line per finish)
