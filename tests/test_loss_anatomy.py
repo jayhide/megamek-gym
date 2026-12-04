@@ -184,3 +184,12 @@ def test_summarize_on_recorded_games(recorded):
     if s["L"]:
         assert sum(s["loss_lever"].values()) == pytest.approx(1.0)
         assert sum(s["loss_cause"].values()) == pytest.approx(1.0)
+
+
+def test_read_json_sniffs_gzip(tmp_path):
+    import gzip as _gz
+    import json as _json
+    (tmp_path / "a.json.gz").write_bytes(b'{"games": []}')
+    (tmp_path / "b.json").write_bytes(_gz.compress(_json.dumps({"games": [1]}).encode()))
+    assert la.read_json(str(tmp_path / "a.json.gz")) == {"games": []}
+    assert la.read_json(str(tmp_path / "b.json")) == {"games": [1]}

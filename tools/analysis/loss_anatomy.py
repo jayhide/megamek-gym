@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gzip
 import json
 import statistics as st
 import sys
@@ -325,6 +326,25 @@ def rho_early(g: dict, k: int = EARLY_CONTACT) -> float | None:
     return float("inf") if recv == 0 else dealt / recv
 
 
+def rho_window(g: dict, which: str = "late", k: int = EARLY_CONTACT) -> float | None:
+    """Like ``rho_early`` over the last ``k`` contact rounds (``late``) or every contact round
+    (``all``). Descriptive only: a unit that has lost weapons expects less (endogenous)."""
+    rows = [(a or 0.0, b or 0.0) for _, a, b in g["exp"] if (a or 0.0) + (b or 0.0) > 0]
+    rows = rows[-k:] if which == "late" else rows
+    if not rows:
+        return None
+    dealt, recv = sum(a for a, _ in rows), sum(b for _, b in rows)
+    return float("inf") if recv == 0 else dealt / recv
+
+
+def hp_left(g: dict, side: str, before_round: int | None = None) -> float:
+    """Share of ``side``'s pristine armor + structure left, from the damage calls (before round
+    ``before_round``, or over the game)."""
+    lost = sum(e.get("dmg", 0) for e in g["events"] if e["side"] == side and not e["label"].startswith("phase:")
+               and (before_round is None or e["r"] < before_round))
+    return max(0.0, 1 - lost / g["hp0"][side_index(side)])
+
+
 def rho_class(rho: float | None) -> str:
     if rho is None:
         return "N"
@@ -378,10 +398,15 @@ def lever(g: dict, side: str = "rl") -> str:
     return {"fav": "D", "even": "D"}.get(c, c)
 
 
-def moved_second_share(g: dict) -> float | None:
-    """Share of contact rounds in which the RL unit moved second."""
-    contact = {r for r, a, b in g["exp"] if (a or 0) + (b or 0) > 0}
-    rows = [not f["rl_first"] for f in g["rounds_fire"] if f["r"] in contact]
+def moved_second_share(g: dict, contact_only: bool = False) -> float | None:
+    """Share of rounds in which the RL unit moved second: every round from the first contact round
+    on (initiative is rolled each round whatever the state: exogenous), or only the contact rounds
+    (``contact_only``: descriptive; whether a round has contact depends on who moved last)."""
+    contact = sorted(r for r, a, b in g["exp"] if (a or 0) + (b or 0) > 0)
+    if not contact:
+        return None
+    rows = [not f["rl_first"] for f in g["rounds_fire"]
+            if (f["r"] in set(contact) if contact_only else f["r"] >= contact[0])]
     return sum(rows) / len(rows) if rows else None
 
 
@@ -435,6 +460,14 @@ def summarize(games: list[dict]) -> dict:
     lv_w = Counter(lever(g, "opp") for g in W)
     out["loss_lever"] = {k: lv_l[k] / len(L) for k in LEVERS} if L else {}
     out["win_lever_opp"] = {k: lv_w[k] / len(W) for k in LEVERS} if W else {}
+    out["loss_lever_cause"] = {k: v / len(L) for k, v in Counter(
+        f'{lever(g, "rl")}:{(g["end"].get("rl") or {}).get("cause", "none")}' for g in L).items()} if L else {}
+    out["loss_cause_source"] = {k: v / len(L) for k, v in Counter(
+        f'{(g["end"].get("rl") or {}).get("cause", "none")}:{(g["end"].get("rl") or {}).get("label", "none")}'
+        for g in L).items()} if L else {}
+    out["win_cause_source"] = {k: v / len(W) for k, v in Counter(
+        f'{(g["end"].get("opp") or {}).get("cause", "none")}:{(g["end"].get("opp") or {}).get("label", "none")}'
+        for g in W).items()} if W else {}
     mi = [melee_involved(g, "rl") for g in L]
     out["melee_present"] = sum(m["present"] for m in mi) / len(L) if L else None
     out["melee_M_parts"] = {k: sum(m[k] for m in mi) / len(L) for k in ("a", "b", "c")} if L else {}
@@ -502,10 +535,29 @@ def summarize(games: list[dict]) -> dict:
     rh = [rho_early(g) for g in dec]
     out["rho_median"] = {"W": st.median([r for r, g in zip(rh, dec) if r is not None and g["outcome"] == "WIN"] or [0]),
                          "L": st.median([r for r, g in zip(rh, dec) if r is not None and g["outcome"] == "LOSS"] or [0])}
+    for which in ("late", "all"):
+        vals = [(rho_window(g, which), g["outcome"]) for g in dec]
+        out[f"rho_{which}_median"] = {o[0]: st.median([v for v, oo in vals if oo == o and v is not None] or [0])
+                                      for o in ("WIN", "LOSS")}
+    def hp_stats(gs, dead):
+        alive = "opp" if dead == "rl" else "rl"
+        if not gs:
+            return {}
+        pre = [hp_left(g, dead, (g["end"].get(dead) or {}).get("r", g["rounds"])) for g in gs]
+        oth = [hp_left(g, alive) for g in gs]
+        return {"dead_hp_left_before_last_round_median": st.median(pre),
+                "dead_hp_left_ge_half": sum(x >= 0.5 for x in pre) / len(gs),
+                "survivor_hp_left_median": st.median(oth),
+                "survivor_hp_left_lt_half": sum(x < 0.5 for x in oth) / len(gs)}
+    out["hp_loss_rl"], out["hp_win_opp"] = hp_stats(L, "rl"), hp_stats(W, "opp")
     ms = [(moved_second_share(g), g["outcome"]) for g in dec]
     ms = [(m, o) for m, o in ms if m is not None]
     out["moved_second"] = {"W": float(np.mean([m for m, o in ms if o == "WIN"])) if W else None,
                            "L": float(np.mean([m for m, o in ms if o == "LOSS"])) if L else None}
+    mc = [(moved_second_share(g, True), g["outcome"]) for g in dec]
+    mc = [(m, o) for m, o in mc if m is not None]
+    out["moved_second_contact"] = {"W": float(np.mean([m for m, o in mc if o == "WIN"])) if W else None,
+                                   "L": float(np.mean([m for m, o in mc if o == "LOSS"])) if L else None}
     if ms:
         qs = np.quantile([m for m, _ in ms], [1 / 3, 2 / 3])
         terc = {}
@@ -561,12 +613,18 @@ def main(argv=None):
     return 0
 
 
+def read_json(path: str):
+    """A ``run`` record, gzipped or not (sniffed: the name may not say)."""
+    raw = Path(path).read_bytes()
+    return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+
+
 def report(specs: list[str], json_out: str | None = None) -> int:
     groups: dict[str, list[tuple[str, list[dict]]]] = {}
     for spec in specs:
         label, path = spec.split("=", 1)
         group, _, seed = label.partition(":")
-        groups.setdefault(group, []).append((seed, weapon_loss.read_json(path)["games"]))
+        groups.setdefault(group, []).append((seed, read_json(path)["games"]))
     out = {}
     for group, runs in groups.items():
         pooled = [g for _, gs in runs for g in gs]
@@ -578,7 +636,8 @@ def report(specs: list[str], json_out: str | None = None) -> int:
         print(f"== {group}: {P['games']} games W {P['W']} L {P['L']} D {P['D']}")
         for k in ("loss_cause", "win_cause", "loss_source", "loss_lever", "win_lever_opp", "melee_present",
                   "loss_chain", "win_chain_opp", "state_loss_rl", "state_win_opp", "rho_classes",
-                  "moved_second", "moved_second_tercile"):
+                  "moved_second", "moved_second_contact", "moved_second_tercile", "hp_loss_rl", "hp_win_opp",
+                  "rho_late_median", "rho_all_median", "loss_cause_source", "loss_lever_cause"):
             print(f"  {k}: {json.dumps(P.get(k), default=str)}")
         if "paired" in rec:
             print(f"  paired: {json.dumps(rec['paired'])}")
