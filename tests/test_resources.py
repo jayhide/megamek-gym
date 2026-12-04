@@ -82,6 +82,11 @@ class TestGcTuning:
     def gc_state(self):
         import gc
         before = gc.get_threshold()
+        # Start untuned: an earlier test in this process may have run a tool
+        # that tunes the GC in-process (eval.py, melee_variants.py) and left
+        # it frozen with the raised young threshold.
+        gc.unfreeze()
+        gc.set_threshold(700, *before[1:])
         yield gc
         gc.set_threshold(*before)
         gc.unfreeze()
