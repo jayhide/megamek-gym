@@ -109,8 +109,8 @@ engage_value.py --checkpoint runs/<run>/checkpoints/latest.pt \
 A first launch died before any game (the worktree had no `../megamek` beside it, so the env found no Desert board
 file); rerun with the symlink. Records (gitignored): `runs/analysis/desert_engage_1204/cnn-mir-<unit>-desert-sb1202_<seed>.json`
 (summary + every game), `.txt` (the tool's print), `table.py` → `table_{urbie,hbk}.txt` (per-seed and pooled S tables,
-returns), `park_cut.py` → `park_cut.txt` (the post-hoc parking sub-cut below). Preta / Locust (secondary) queued behind
-in the same script. Every number below is **measured here** unless marked carried over.
+returns), `park_cut.py` → `park_cut.txt` (the post-hoc parking sub-cut below). Preta / Locust (secondary) were queued behind in the
+same script and stopped unread at the reporting point (no record kept): not measured. Every number below is **measured here** unless marked carried over.
 
 ## Results
 
@@ -221,7 +221,7 @@ Proposed as BACKLOG rows (not started), ranked:
 1. **Desert standoff with firing control / melee** (no new arm now): the engaging fight is lost in the exchange, not
    the walk; re-run this tool's `hybrid` arm on the first firing-control and melee checkpoints of these two cells
    (workstation, ~25 min). Prediction: still ≤ −5 unless the new action wins the first exchange at the corner.
-2. **Preta / Locust Desert** (secondary cells of this entry, running behind in the same script): same tool, read when
-   done; no rule attached.
+2. **Preta / Locust Desert** (secondary cells of this entry, not run): `runs/analysis/desert_engage_1204/run.sh <run>`,
+   ~6 min per checkpoint at 6 processes; no rule attached.
 3. Not proposed: a `time_cost` / `draw_penalty` training arm for the Desert cells (the measurement predicts it trades
    W − L for wins: a recipe change whose predicted result is a worse unit).
