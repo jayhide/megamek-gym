@@ -19,6 +19,8 @@ env seeds (one per checkpoint, labelled ``ARM:SEED``) and prints:
   than the window, read at the same point (records with ``ok``);
 * the RL unit's firing in the window: ``holds`` (< 0.5 volleys per round), ``misses`` (fires,
   < 0.3 hits per shot), ``hits`` (the rest);
+* per weapon of the RL unit: the games in which it was lost (destroyed or dry), the median round,
+  the outcome after (``CAP`` = a draw at the round cap) against the games that kept it;
 * matched seeds: for every ordered pair of runs, of the games run A drew at the cap, the share
   run B drew (any draw) / won / lost on the same env seed, averaged per arm pair over the seed
   pairs (same-arm pairs leave out a run against itself);
@@ -44,7 +46,11 @@ import numpy as np
 def load(spec: str) -> tuple[str, str, dict]:
     label, path = spec.split("=", 1)
     arm, seed = label.split(":", 1)
-    data = json.loads(Path(path).read_text())
+    raw = Path(path).read_bytes()
+    if path.endswith(".gz"):
+        import gzip
+        raw = gzip.decompress(raw)
+    data = json.loads(raw)
     games = {g["seed"]: g for g in data["games"]}
     if any("round_series" not in g for g in games.values()):
         raise SystemExit(f"{path}: no per-round series (run mirror_draw_diagnosis.py with --rounds)")
@@ -172,6 +178,31 @@ def main(argv=None) -> int:
                   + ", ".join(f"{k}: {v}" for k, v in entry[f"{side}_weapons_lost"].items())
                   + f"; decided games longer than {args.window} rounds (at the same point) "
                   + ", ".join(f"{k}: {v}" for k, v in entry[f"{side}_weapons_lost_decided_ge{args.window}"].items()))
+
+    print("\nRL weapons lost (destroyed or dry) during the game, per weapon index: games, median round, "
+          "outcome after (CAP = draw at the round cap) vs the games that kept it")
+    for arm, items in by_arm.items():
+        gs = [g for _, d, _ in items for g in d["games"].values()]
+        if not gs or "ok" not in (gs[0]["round_series"] or [{}])[0]:
+            continue
+        cap = items[0][1]["cap"]
+        out_of = lambda g: "CAP" if is_cap_draw(g, cap) else g["outcome"]  # noqa: E731
+        report.setdefault("rl_weapon_loss", {})[arm] = {}
+        for w in sorted({i for g in gs for i in g["round_series"][0]["ok"][0]}):
+            lost, kept, when = defaultdict(int), defaultdict(int), []
+            for g in gs:
+                r = next((r["r"] for r in g["round_series"] if w not in r["ok"][0]), None)
+                if r is None:
+                    kept[out_of(g)] += 1
+                else:
+                    lost[out_of(g)] += 1
+                    when.append(r)
+            nl, nk = sum(lost.values()), sum(kept.values())
+            report["rl_weapon_loss"][arm][w] = {"lost": dict(lost), "kept": dict(kept),
+                                                "median_round": float(np.median(when)) if when else None}
+            fmt = lambda c, n: ", ".join(f"{k} {v} ({100*v/n:.1f} %)" for k, v in sorted(c.items()))  # noqa: E731
+            print(f"  {arm} weapon {w}: lost in {nl} of {len(gs)} games ({100*nl/len(gs):.1f} %), median round "
+                  f"{np.median(when) if when else None}; after: {fmt(lost, nl) if nl else '-'}; kept: {fmt(kept, nk)}")
 
     print("\nMatched seeds: of A's cap draws, share B drew / won / lost (mean over seed pairs)")
     arms = list(by_arm)

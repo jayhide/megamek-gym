@@ -186,5 +186,14 @@ def test_cap_draw_split_cli(ckpt, tmp_path):
     g = {"round_series": [{"ok": [[0, 1], [0]]}, {"ok": [[1], [0]]}, {"ok": [[], [0]]}]}
     assert [cap_draw_split.weapons_lost(g, 0, u) for u in (1, 2, 3)] == [0, 1, 2]
     assert cap_draw_split.weapons_lost(g, 1, 3) == 0
+    w = rep["rl_weapon_loss"]["x"]
+    assert set(w) and all(sum(v["lost"].values()) + sum(v["kept"].values()) == 6 for v in w.values())
+    # gzipped records read the same
+    import gzip
+    gz = tmp_path / "a.json.gz"
+    gz.write_bytes(gzip.compress(paths[0].read_bytes()))
+    again = subprocess.run([sys.executable, str(ROOT / "tools/analysis/cap_draw_split.py"), f"x:1={gz}"],
+                           capture_output=True, text=True, cwd=ROOT)
+    assert again.returncode == 0, again.stderr
     if caps:   # a same-policy, same-seed replay draws the same games
         assert rep["matched"]["x->x"]["draw"] == 1.0
