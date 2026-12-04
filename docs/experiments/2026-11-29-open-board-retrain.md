@@ -1,9 +1,10 @@
 # Open-board scoreboard retrain on the batch-final sim
 
 Date: 2026-11-29 · Status: **concluded 2026-12-02 — a record of sim `7830c0d`** (open-board column held on
-average, 73.0 vs 73.2; Desert Mountain 2 fell, two cells *changed*; reverse pairing 96.9 %; "Results"). A retrain on
-sim `39f3d84` is prepared ([2026-12-02-open-board-retrain-1202.md](2026-12-02-open-board-retrain-1202.md)): the
-2026-12-01 deploy changed open-board games
+average, 73.0 vs 73.2; Desert Mountain 2 fell, two cells *changed*; reverse pairing 96.9 %; "Results"). Superseded by
+the retrain on sim `39f3d84` ([2026-12-02-open-board-retrain-1202.md](2026-12-02-open-board-retrain-1202.md), done
+2026-12-04: every cell held there but Locust Desert, seed-sensitive again; the Desert draw replays of the row this
+entry proposed ran on those checkpoints)
 Git: prepared at megamek-gym master (the commit that adds this entry), configs validated on a scratch
 copy of branch `batch-final` `38fc3b7`;
 **retrain commit: sim `7830c0d`** (last commit under `megamek_gym/`; master `9de3438` = `batch-final`, game-hash references re-recorded on it) ← the sim the runs train on (the `batch-final` merge as deployed);
