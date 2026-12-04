@@ -73,7 +73,8 @@ def round_series(game) -> list[dict]:
     line of sight [RL sees opponent, opponent sees RL] as the units stand to fire
     (``firing_los``), ``shots`` / ``hits`` / ``dmg`` / ``tn`` (lowest to-hit number fired) of
     each side's weapon fire, ``phys`` kick / punch damage dealt, ``heat`` after the heat phase,
-    ``dry`` weapons out of ammunition after the round, ``rl_static`` (the RL unit ended the
+    ``dry`` weapons out of ammunition after the round, ``ok`` the indices of each side's weapons
+    still usable after the round (not destroyed, not dry), ``rl_static`` (the RL unit ended the
     round in the hex it began it in), ``prone`` at fire time, ``pos`` at fire time."""
     board, table = game.board, game.los_table
     rl_id = game.rl_unit.entity_id
@@ -97,6 +98,8 @@ def round_series(game) -> list[dict]:
                "phys": [0, 0],
                "heat": [end[0].get("heat"), end[1].get("heat")],
                "dry": [sum(bool(w.get("out_of_ammo")) for w in u.get("weapons") or []) for u in end[:2]],
+               "ok": [[i for i, w in enumerate(u.get("weapons") or [])
+                       if not w.get("destroyed") and not w.get("out_of_ammo")] for u in end[:2]],
                "prone": [bool(a.get("prone")), bool(b.get("prone"))],
                "pos": [[a["x"], a["y"]], [b["x"], b["y"]]]}
         for p in e.get("physical_results") or []:

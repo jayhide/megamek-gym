@@ -155,6 +155,9 @@ def test_round_series_follows_the_round_log(ckpt):
         assert sum(r["sees"][0] for r in rs) == round(g["los_frac"] * g["rounds"])
         assert all(r["hits"][i] <= r["shots"][i] for r in rs for i in (0, 1))
         assert rs[0]["rl_static"] is False
+        # usable weapons only ever shrink (destroyed / dry stays so)
+        for i in (0, 1):
+            assert all(set(b["ok"][i]) <= set(a["ok"][i]) for a, b in zip(rs, rs[1:]))
     _, plain = mdd.run(str(ckpt), num_games=1, seed_base=7)
     assert "round_series" not in plain[0]
 
@@ -178,5 +181,10 @@ def test_cap_draw_split_cli(ckpt, tmp_path):
     assert rep["games_per_run"] == 3 and set(rep["runs"]) == {"x:1", "x:2"}
     caps = rep["runs"]["x:1"]["cap_draws"]
     assert rep["arms"]["x"]["cap_draws"] == caps + rep["runs"]["x:2"]["cap_draws"]
+    sys.path.insert(0, str(ROOT / "tools/analysis"))
+    import cap_draw_split
+    g = {"round_series": [{"ok": [[0, 1], [0]]}, {"ok": [[1], [0]]}, {"ok": [[], [0]]}]}
+    assert [cap_draw_split.weapons_lost(g, 0, u) for u in (1, 2, 3)] == [0, 1, 2]
+    assert cap_draw_split.weapons_lost(g, 1, 3) == 0
     if caps:   # a same-policy, same-seed replay draws the same games
         assert rep["matched"]["x->x"]["draw"] == 1.0

@@ -14,7 +14,9 @@ env seeds (one per checkpoint, labelled ``ARM:SEED``) and prints:
 
   and, in the window, each side's weapon shots, hits and damage per round, the RL unit's mean
   to-hit number, the share of rounds the RL unit stood still, the round each side's first
-  ammunition-fed weapon ran dry, hit points lost by game end;
+  ammunition-fed weapon ran dry, hit points lost by game end, and how many weapons each side had
+  lost (destroyed or dry) before the window, against the arm's decided games that lasted longer
+  than the window, read at the same point (records with ``ok``);
 * the RL unit's firing in the window: ``holds`` (< 0.5 volleys per round), ``misses`` (fires,
   < 0.3 hits per shot), ``hits`` (the rest);
 * matched seeds: for every ordered pair of runs, of the games run A drew at the cap, the share
@@ -82,7 +84,19 @@ def window_stats(g: dict, window: int) -> dict:
     for i, side in enumerate(("rl", "opp")):
         dry = [r["r"] for r in g["round_series"] if r["dry"][i] > 0]
         out[f"{side}_dry_round"] = dry[0] if dry else None
+        out[f"{side}_weapons_lost"] = weapons_lost(g, i, len(g["round_series"]) - n)
     return out
+
+
+def weapons_lost(g: dict, side: int, upto: int) -> int | None:
+    """Weapons of ``side`` usable after round 1's start but not after round ``upto`` (the
+    round before the window; destroyed or dry). None for a record without ``ok``."""
+    rs = g["round_series"]
+    if not rs or "ok" not in rs[0]:
+        return None
+    start = set(rs[0]["ok"][side]) | {i for r in rs for i in r["ok"][side]}
+    at = set(rs[max(upto, 1) - 1]["ok"][side])
+    return len(start - at)
 
 
 def mean(vals):
@@ -142,6 +156,22 @@ def main(argv=None) -> int:
               + f"; opponent has a dry ammo weapon in {entry['opp_dry']} (median round "
               f"{entry['opp_dry_round_median']}), RL in {entry['rl_dry']}")
         print("      " + "  ".join(f"{k}={v:.2f}" for k, v in means.items() if v is not None))
+        # weapons each side has lost (destroyed or dry) before the window, cap draws vs the
+        # arm's decided games at the same round (games that lasted that long)
+        for i, side in enumerate(("rl", "opp")):
+            lost = [s[f"{side}_weapons_lost"] for s in stats]
+            if any(v is None for v in lost):
+                continue
+            dec = [weapons_lost(g, i, len(g["round_series"]) - args.window)
+                   for _, d, _ in items for g in d["games"].values()
+                   if g["outcome"] != "DRAW" and len(g["round_series"]) > args.window]
+            entry[f"{side}_weapons_lost"] = {k: sum(v == k for v in lost) for k in sorted(set(lost))}
+            entry[f"{side}_weapons_lost_decided_ge{args.window}"] = (
+                {k: sum(v == k for v in dec) for k in sorted(set(dec))} if dec else {})
+            print(f"      {side} weapons lost before the window: cap draws "
+                  + ", ".join(f"{k}: {v}" for k, v in entry[f"{side}_weapons_lost"].items())
+                  + f"; decided games longer than {args.window} rounds (at the same point) "
+                  + ", ".join(f"{k}: {v}" for k, v in entry[f"{side}_weapons_lost_decided_ge{args.window}"].items()))
 
     print("\nMatched seeds: of A's cap draws, share B drew / won / lost (mean over seed pairs)")
     arms = list(by_arm)
