@@ -313,6 +313,8 @@ out of sight (E 99, S 43, ended early 24). Cells of another mode: Locust 9401 an
 - Whether Java's Princess also stops at (4,3) against a unit at (4,0) is not known: the open question of the row
   "Princess stalls short of line of sight" (Java check, proposed rows below). Until then the Desert draw share of the
   slow units is the sim's Princess and a policy that accepts it.
+  *(2026-12-04: answered. Java's Princess parks on the same states: 32 / 32 Java games parked, the sim picks Java's
+  move on 1,246 / 1,246 Java decisions ([parking](2026-12-04-desert-princess-parking.md)).)*
 
 No cell is *changed* and none is under the 50 % guard, so rule 2 requires no further replays (close-out step 3: none).
 

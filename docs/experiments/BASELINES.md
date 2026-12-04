@@ -58,7 +58,8 @@ cell under 50 %. Draw shares ≥ 5 points away from `sb1129`: Locust Desert (the
 → 28.0 %). **Desert Mountain 2 draws of the slow units** (UrbanMech 33 %, Hunchback 28 %) are a mutual stand at one
 ridge: Princess parks at (4,3) south of the level-6 ridge (3,2)–(4,2) from round ~11–30 to the cap, the agent stays
 at the north edge, no line of sight, mostly never met (replays in the entry). Whether Java's Princess parks there too
-is unchecked.
+is unchecked. *(2026-12-04: checked. Java's Princess parks there too: 32 / 32 Java games, and the sim picks
+Java's move on 1,246 / 1,246 Java decisions ([parking](2026-12-04-desert-princess-parking.md)).)*
 
 ### Asymmetric pairings (Woodland, seeds 9501–9503)
 
