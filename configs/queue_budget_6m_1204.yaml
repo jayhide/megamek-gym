@@ -1,0 +1,62 @@
+# Training budget 6M vs 3M on sb1202 cells (docs/experiments/2026-12-04-budget-6m.md).
+# Inbox name 96-budget-6m.yaml. Arm: the sb1202 open-board configs with total_timesteps 6000000 (the learning-rate
+# anneal is linear over the run's updates in train_ppo.py, so it stretches with the budget; no other schedule is
+# active in the recipe: shaping_anneal_start 1.0, ent_coef / clip / target_kl constant). Reference arm = the
+# existing sb1202 3M runs (same sim 39f3d84; master's sim is game-hash identical with rl_physical: none, the default).
+# Configs: configs/budget_6m_1204/ = configs/open_board_retrain_1202/ with total_timesteps 6000000 and exp_name
+# *-b6m (was *-sb1202); locust_desert_s9403 also seed 9403. Evals: 2 x 1000 deterministic greedy episodes per run
+# (eval seeds 1, 2), own config, chained.
+# 17 training entries + 34 chained evals = 51 commands. Order: longest first (2 x the cell's sb1202 mean duration).
+# Estimate (box, 8 lanes): ~171 training lane-h + ~3 eval lane-h, ~24 h wall (scheduler simulation; +15 % margin ~27 h).
+runs:
+- name: b6-locust-grassew
+  config: configs/budget_6m_1204/locust_grassew.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust grassew | seed 9401'}
+- name: b6-locust-grassew-9402
+  config: configs/budget_6m_1204/locust_grassew_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust grassew | seed 9402'}
+- name: b6-urbie-grass
+  config: configs/budget_6m_1204/urbie_grass.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | urbie grass | seed 9401'}
+- name: b6-urbie-grass-9402
+  config: configs/budget_6m_1204/urbie_grass_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | urbie grass | seed 9402'}
+- name: b6-locust-woodland
+  config: configs/budget_6m_1204/locust_woodland.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust woodland | seed 9401'}
+- name: b6-locust-woodland-9402
+  config: configs/budget_6m_1204/locust_woodland_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust woodland | seed 9402'}
+- name: b6-jenner-desert
+  config: configs/budget_6m_1204/jenner_desert.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | jenner desert | seed 9401'}
+- name: b6-jenner-desert-9402
+  config: configs/budget_6m_1204/jenner_desert_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | jenner desert | seed 9402'}
+- name: b6-locust-desert
+  config: configs/budget_6m_1204/locust_desert.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust desert | seed 9401'}
+- name: b6-locust-desert-9402
+  config: configs/budget_6m_1204/locust_desert_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust desert | seed 9402'}
+- name: b6-locust-desert-9403
+  config: configs/budget_6m_1204/locust_desert_s9403.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | locust desert | seed 9403'}
+- name: b6-preta-woodland
+  config: configs/budget_6m_1204/preta_woodland.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | preta woodland | seed 9401'}
+- name: b6-preta-woodland-9402
+  config: configs/budget_6m_1204/preta_woodland_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | preta woodland | seed 9402'}
+- name: b6-hbk-desert
+  config: configs/budget_6m_1204/hbk_desert.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | hbk desert | seed 9401'}
+- name: b6-hbk-desert-9402
+  config: configs/budget_6m_1204/hbk_desert_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | hbk desert | seed 9402'}
+- name: b6-urbie-woodland
+  config: configs/budget_6m_1204/urbie_woodland.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | urbie woodland | seed 9401'}
+- name: b6-urbie-woodland-9402
+  config: configs/budget_6m_1204/urbie_woodland_s9402.yaml
+  evals: {seeds: [1, 2], label: 'budget 6M | urbie woodland | seed 9402'}
