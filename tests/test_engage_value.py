@@ -129,11 +129,27 @@ class _Stub:
     def __init__(self, los):
         unit = type("U", (), {"x": 5, "y": 5})
         self.rl_unit, self.opp_units = unit(), [unit()]
-        self.los_table = type("L", (), {"has_los": lambda _s, *a: los[0]})()
+        self.board = self.los_table = None
+
+
+def test_standoff_reads_the_firing_phase_line(monkeypatch):
+    """The standoff test reads ``firing.unit_los`` on the live units (their current heights:
+    a prone or submerged unit), not the standing-height table."""
+    from megamek_gym.sim import firing
+    d = _driver("hybrid", monkeypatch, [False])
+    seen = []
+    monkeypatch.setattr(firing, "unit_los",
+                        lambda a, b, board, table: seen.append((a, b, board, table)) or (True, 0, False))
+    d.static = 5
+    assert d.standoff() is False
+    g = d.env._game
+    assert seen == [(g.rl_unit, g.opp_units[0], g.board, g.los_table)]
 
 
 def _driver(kind, monkeypatch, los):
+    from megamek_gym.sim import firing
     env = type("E", (), {"_game": _Stub(los)})()
+    monkeypatch.setattr(firing, "unit_los", lambda *a: (los[0], 0, False))
     monkeypatch.setattr(ev, "walk_action", lambda *a, **k: "script")
     monkeypatch.setattr(ev, "select_action_greedy", lambda *a, **k: "policy")
     return ev.Driver(ev.parse_arm(kind), env, None, None, stall_rounds=2)

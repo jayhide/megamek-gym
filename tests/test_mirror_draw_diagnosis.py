@@ -112,3 +112,32 @@ def test_physical_damage_is_counted_apart_from_weapon_fire(ckpt):
     s = mdd.summarize([dict(base, seed=0), dict(g, seed=1)])
     assert s["all"]["opp_phys_dmg"] == 5.0 and s["draws"]["rl_phys_dmg"] == 3.5
     env.close()
+
+
+def test_firing_los_reads_the_units_as_they_stand():
+    """``los_frac`` counts the firing phase's line (``firing.unit_los`` on the post-movement
+    states), not the standing-height table: a prone target behind a hill, a unit submerged."""
+    import warnings
+    from megamek_gym.sim.env import MegaMekSimEnv
+    from megamek_gym.sim.los import LosTable
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        board = MegaMekSimEnv._load_board(MegaMekConfig(board="Map Set 6/16x17 BattleForce 2",
+                                                        backend="sim", megamek_dir="../megamek"))
+    table = LosTable(board)
+
+    def entry(a, b, end=None):
+        s = lambda x, y, p: {"x": x, "y": y, "prone": p}  # noqa: E731
+        snap = [s(*a), s(*b)]
+        return {"phase_snapshots": {"post_movement": snap}, "unit_states": end or snap}
+
+    assert table.has_los(0, 0, 1, 3)                      # standing: a line
+    assert mdd.firing_los(board, table, entry((0, 0, False), (1, 3, False))) == (True, True)
+    assert mdd.firing_los(board, table, entry((0, 0, False), (1, 3, True))) == (False, False)
+    assert mdd.firing_los(board, table, entry((8, 8, False), (3, 13, True))) == (False, False)
+    # the firing-time state counts, not the end of the round (a unit that fell in the
+    # physical phase was standing when the weapons fired)
+    later = [{"x": 0, "y": 0, "prone": False}, {"x": 1, "y": 3, "prone": True}]
+    assert mdd.firing_los(board, table, entry((0, 0, False), (1, 3, False), later)) == (True, True)
+    # no snapshot (game ended in the movement phase): the end-of-round states
+    assert mdd.firing_los(board, table, {"unit_states": later}) == (False, False)

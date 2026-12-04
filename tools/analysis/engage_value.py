@@ -199,7 +199,10 @@ class Driver:
     def standoff(self) -> bool:
         g = self.env._game
         rl, opp = g.rl_unit, g.opp_units[0]
-        return self.static >= self.stall_rounds and not g.los_table.has_los(rl.x, rl.y, opp.x, opp.y)
+        # the line as the firing phase draws it (the units' current heights: prone, in water)
+        from megamek_gym.sim import firing
+        return (self.static >= self.stall_rounds
+                and not firing.unit_los(rl, opp, g.board, g.los_table)[0])
 
     def act(self, obs, info) -> np.ndarray:
         opp = self.env._game.opp_units[0]

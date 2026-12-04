@@ -144,3 +144,76 @@ def test_cover_is_the_sims_terrain_modifier(rec):
     if len(rec["rounds"]) > 1:
         assert game_gif.frame_state(rec, fpr)["cover"] == rec["rounds"][0]["cover"]
         assert game_gif.frame_state(rec, 2 * fpr - 1)["cover"] == rec["rounds"][1]["cover"]
+
+
+# --- line of sight as the firing phase reads it (the units' current state) ----------------
+
+BF2 = "Map Set 6/16x17 BattleForce 2"
+
+
+@pytest.fixture(scope="module")
+def bf2():
+    import warnings
+    from megamek_gym.config import MegaMekConfig
+    from megamek_gym.sim.env import MegaMekSimEnv
+    from megamek_gym.sim.los import LosTable
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        board = MegaMekSimEnv._load_board(MegaMekConfig(board=BF2, backend="sim",
+                                                        megamek_dir="../megamek"))
+    return board, LosTable(board)
+
+
+def _snap(x, y, prone=False):
+    return {"x": x, "y": y, "prone": prone}
+
+
+def _unit(board, x, y, prone=False, eid=1):
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    from megamek_gym.sim.elevation import place
+    u = Unit(UNIT_TEMPLATES["Locust LCT-1V"], entity_id=eid, owner=eid - 1)
+    place(u, board, x, y)
+    u.prone = prone
+    return u
+
+
+# (agent, opponent) states, one per class `firing.unit_los` tells apart: both standing on dry
+# ground, a prone target that the hill hides (standing: line + cover), a prone shooter, one
+# standing in depth-1 water, one prone in it (submerged: no line to land), one on the deck
+CASES = [((0, 0, False), (1, 3, False)), ((0, 0, False), (1, 3, True)),
+         ((1, 3, True), (0, 0, False)), ((0, 0, False), (5, 7, True)),
+         ((8, 8, False), (3, 13, False)), ((8, 8, False), (3, 13, True)),
+         ((8, 8, False), (2, 6, False)), ((8, 8, True), (2, 6, False))]
+
+
+@pytest.mark.parametrize("agent,opp", CASES)
+def test_cover_is_the_firing_phase_reading(bf2, agent, opp):
+    from megamek_gym.sim import firing
+    board, table = bf2
+    cover = game_gif._cover(board, table, _snap(*agent), _snap(*opp))
+    a, o = _unit(board, *agent, eid=1), _unit(board, *opp, eid=2)
+    want = []
+    for src, dst in ((o, a), (a, o)):
+        has_los, mod, line_cover = firing.unit_los(src, dst, board, table)
+        want.append(mod + int(line_cover) if has_los else None)
+    assert cover == (None if want == [None, None] else want)
+
+
+def test_prone_pair_is_not_read_standing(bf2):
+    board, table = bf2
+    # standing: a line with partial cover behind the hill, which the old reading showed
+    assert table.has_los(0, 0, 1, 3) and table.has_partial_cover(0, 0, 1, 3)
+    assert game_gif._cover(board, table, _snap(0, 0), _snap(1, 3))[1] >= 1
+    # the target lies down behind it: no line either way
+    assert game_gif._cover(board, table, _snap(0, 0), _snap(1, 3, True)) is None
+    # submerged in depth-1 water: no line to or from a unit on land
+    assert game_gif._cover(board, table, _snap(8, 8), _snap(3, 13, True)) is None
+
+
+def test_cover_row_draws_a_one_sided_line(rec, tmp_path):
+    """A round in which only one shot has a line renders ("no LOS" on that side)."""
+    one = json.loads(json.dumps(rec))
+    for rnd in one["rounds"]:
+        rnd["cover"] = [None, 2]
+    out = game_gif.render([[one]], ["A"], ["one-sided"], tmp_path / "x.png", still=-1)
+    assert Path(out).exists()

@@ -101,17 +101,29 @@ def hex_color(terrain, elevation):
 # Playing a game -> a compact record
 # ---------------------------------------------------------------------------
 
-def _cover(board, agent, opp):
+def _stand_in(state):
+    """A unit snapshot (``to_obs_dict``) as the object ``firing.unit_los`` reads: hex and
+    prone. Its elevation is the hex's (``elevation.unit_elevation`` without a stored value),
+    which is where every sim unit stands (scope step B1)."""
+    from types import SimpleNamespace
+    return SimpleNamespace(x=state["x"], y=state["y"], prone=bool(state.get("prone")))
+
+
+def _cover(board, los_table, agent, opp):
     """What the terrain adds to the to-hit number of a shot at each side, [at the agent, at the
-    opponent], from where they stand when the round's weapons fire: woods on the line of fire
-    and in the target's hex (light +1, heavy +2 each) plus 1 for partial cover behind a hill.
-    None without line of sight. The sim's own line-of-sight rules."""
-    from megamek_gym.sim import los
-    if not los.compute_los(board, *agent, *opp):
-        return None
-    return [los.compute_terrain_modifier(board, *src, *dst)
-            + int(los.compute_partial_cover(board, *src, *dst))
-            for src, dst in ((opp, agent), (agent, opp))]
+    opponent], with the units as they stand when the round's weapons fire (`agent` / `opp`:
+    their post-movement snapshots): woods on the line of fire and in the target's hex (light
+    +1, heavy +2 each) plus 1 for the partial cover the line gives. The firing phase's own
+    reading (`firing.unit_los`: the line between the units' current heights, so a prone unit,
+    one in water or on a bridge deck is seen as it lies). An entry is None when that shot has
+    no line of sight, the whole value None when neither has."""
+    from megamek_gym.sim import firing
+    a, o = _stand_in(agent), _stand_in(opp)
+    out = []
+    for src, dst in ((o, a), (a, o)):
+        has_los, mod, line_cover = firing.unit_los(src, dst, board, los_table)
+        out.append(mod + int(line_cover) if has_los else None)
+    return None if out == [None, None] else out
 
 
 def _hp(unit_state):
@@ -149,9 +161,12 @@ def record_from_game(game, outcome):
                 for i in range(2)
             ]
         at = [tuple(m["to_pos"]) if m else a for m, a in zip(moves, at)]
+        # the units as they stand when the weapons fire (no snapshot: the game ended in the
+        # movement phase, nothing fires; the end-of-round states stand in)
+        fire_at = (entry.get("phase_snapshots") or {}).get("post_movement") or states
         rounds.append({
             "round": entry["round"],
-            "cover": _cover(game.board, *at),
+            "cover": _cover(game.board, game.los_table, fire_at[0], fire_at[1]),
             "rl_first": bool(entry["rl_moves_first"]),
             "moves": [
                 None if m is None else
@@ -399,8 +414,10 @@ class Panel:
                                     color=th["ink2"], va="center", ha="left"))
             else:
                 for i, (x, name) in enumerate(((0.36, "Agent"), (0.66, "Princess"))):
-                    ahead = st["cover"][i] > st["cover"][1 - i]
-                    self._add(head.text(x, self.TALLY_Y, f"{name} +{st['cover'][i]}",
+                    c, other = st["cover"][i], st["cover"][1 - i]
+                    ahead = c is not None and other is not None and c > other
+                    self._add(head.text(x, self.TALLY_Y,
+                                        f"{name} " + ("no LOS" if c is None else f"+{c}"),
                                         fontsize=8, fontweight="bold" if ahead else "normal",
                                         color=th["good"] if ahead else th["ink2"],
                                         va="center", ha="left"))

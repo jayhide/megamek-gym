@@ -11,7 +11,9 @@ be rendered with the viewer) and reads the sim's ``round_log`` for each:
   with any weapon or physical damage, rounds with no firing at all;
 * hex distance per round (min / mean / at game end), rounds either unit spent in a
   building hex, prone, or shut down, peak heat;
-* line-of-sight rounds, rounds each unit ended in the hex it started the round in, both
+* line-of-sight rounds (``los_frac``: the RL unit can see the opponent, ``opp_los_frac``: the
+  opponent can see it; the firing phase's reading, ``firing.unit_los`` on the units as they
+  stand after movement: a prone unit or one in water is seen at its own height), rounds each unit ended in the hex it started the round in, both
   units' end hexes and remaining ammo, and (from ``run``) both start hexes, so draws can be
   grouped by where the opponent deployed;
 * the first round after which each unit is crippled by Java's rule (``Unit.is_crippled``:
@@ -40,7 +42,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
 from megamek_gym.config import MegaMekConfig  # noqa: E402
+from megamek_gym.sim import firing  # noqa: E402
 from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
+
+
+def _stand_in(state: dict):
+    """A unit snapshot (``to_obs_dict``) as the object ``firing.unit_los`` reads: hex and
+    prone; its elevation is the hex's (where every sim unit stands, scope step B1)."""
+    from types import SimpleNamespace
+    return SimpleNamespace(x=state["x"], y=state["y"], prone=bool(state.get("prone")))
+
+
+def firing_los(board, los_table, entry: dict) -> tuple[bool, bool]:
+    """(the RL unit sees the opponent, the opponent sees the RL unit) in one round-log entry,
+    as the firing phase reads it: ``firing.unit_los`` on the units as they stand when the
+    weapons fire (the ``post_movement`` snapshot: prone, in water, on a bridge deck; without
+    one, the game ended in the movement phase, the end-of-round states)."""
+    snap = (entry.get("phase_snapshots") or {}).get("post_movement") or entry["unit_states"]
+    a, b = _stand_in(snap[0]), _stand_in(snap[1])
+    return (bool(firing.unit_los(a, b, board, los_table)[0]),
+            bool(firing.unit_los(b, a, board, los_table)[0]))
 
 
 def _hp_lost(unit) -> int:
@@ -60,7 +81,7 @@ def analyze_game(game, outcome: str) -> dict:
     dists, rl_bldg, opp_bldg, prone, shut, heat = [], 0, 0, 0, 0, 0
     rl_shots = rl_hits = 0
     tns = []
-    los_rounds = rl_static = opp_static = 0
+    los_rounds = opp_los_rounds = rl_static = opp_static = 0
     prev = None
     for e in log:
         rf, ofs = e.get("rl_firing") or {}, e.get("opp_firings") or []
@@ -92,7 +113,9 @@ def analyze_game(game, outcome: str) -> dict:
                 dists.append(board.hex_distance(a["x"], a["y"], b["x"], b["y"]))
                 rl_bldg += board.has_building(a["x"], a["y"])
                 opp_bldg += board.has_building(b["x"], b["y"])
-                los_rounds += bool(game.los_table.has_los(a["x"], a["y"], b["x"], b["y"]))
+                rl_sees, opp_sees = firing_los(board, game.los_table, e)
+                los_rounds += rl_sees
+                opp_los_rounds += opp_sees
                 pos = ((a["x"], a["y"]), (b["x"], b["y"]))
                 if prev is not None:
                     rl_static += pos[0] == prev[0]
@@ -120,7 +143,7 @@ def analyze_game(game, outcome: str) -> dict:
         prone_rounds=prone, shutdown_rounds=shut, peak_heat=heat,
         rl_shots=rl_shots, rl_hit_rate=(rl_hits / rl_shots) if rl_shots else None,
         rl_tn_mean=float(np.mean(tns)) if tns else None,
-        los_frac=los_rounds / n, rl_static_frac=rl_static / max(n - 1, 1),
+        los_frac=los_rounds / n, opp_los_frac=opp_los_rounds / n, rl_static_frac=rl_static / max(n - 1, 1),
         opp_static_frac=opp_static / max(n - 1, 1),
         rl_end=list(prev[0]) if prev else None, opp_end=list(prev[1]) if prev else None,
         rl_ammo_left=int(sum(game.rl_unit.ammo_remaining)),
@@ -192,7 +215,7 @@ def summarize(games: list[dict]) -> dict:
                                         "first_dmg", "no_fire_rounds",
                                              "dist_min", "dist_mean", "dist_end", "rl_bldg_frac",
                                              "opp_bldg_frac", "prone_rounds", "shutdown_rounds",
-                                             "peak_heat", "los_frac", "rl_static_frac",
+                                             "peak_heat", "los_frac", "opp_los_frac", "rl_static_frac",
                                              "opp_static_frac", "rl_ammo_left", "opp_ammo_left")} if sub else None
     # Draws grouped by the opponent's start hex: "x,y" -> [draws, games], most draws first
     by_start: dict[str, list[int]] = {}
