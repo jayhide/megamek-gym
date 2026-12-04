@@ -282,3 +282,55 @@ def test_walk_only_needs_no_checkpoint_and_cli(ckpt, tmp_path, capsys):
     assert "random deployment, 2 games per arm" in text and "latch" in text
     rec = json.loads(out.read_text())
     assert rec["opp_starts"] is None and len(rec["games"]) == 4 and rec["summary"]["baseline"] == "policy"
+
+
+DESERT = "Map Set 3/16x17 Desert Mountain 2"
+
+
+@pytest.fixture(scope="module")
+def desert_ckpt(tmp_path_factory):
+    cfg = _cfg(board=DESERT, rl_unit="UrbanMech UM-R60", opponent_unit=["UrbanMech UM-R60"],
+               max_game_rounds=10)
+    torch.manual_seed(1)
+    agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
+    path = tmp_path_factory.mktemp("ckpt_desert") / "latest.pt"
+    torch.save({"model": agent.state_dict(), "config": dataclasses.asdict(cfg), "global_step": 0}, path)
+    return path
+
+
+def test_skip_unstalled_copies_exactly_the_games_it_would_play(desert_ckpt):
+    """Desert: a hybrid / latch game whose baseline game never reached a standoff is the baseline
+    game; --skip-unstalled copies it, and the copy equals the replayed game."""
+    arms = ["policy", "hybrid", "latch:2"]
+    kw = dict(games_per_start=8, seed_base=2000, stall_rounds=1)
+    cfg, played = ev.run(str(desert_ckpt), arms, None, **kw)
+    _, skipped = ev.run(str(desert_ckpt), arms, None, skip_unstalled=True, **kw)
+    assert cfg.board == DESERT and len(played) == len(skipped) == 3 * 8
+    base = {g["seed"]: g for g in played if g["arm"] == "policy"}
+    stalled = {s for s, g in base.items() if g["standoff_decisions"]}
+    assert stalled and len(stalled) < len(base)  # both kinds of game occur in this sample
+    for p, k in zip(played, skipped):
+        assert (p["arm"], p["seed"]) == (k["arm"], k["seed"])
+        copied = k.pop("copied", False)
+        assert copied == (k["arm"] != "policy" and k["seed"] not in stalled)
+        assert k == p  # copied or replayed, the record is the game the arm plays
+    with pytest.raises(ValueError):
+        ev.run(str(desert_ckpt), ["hybrid", "policy"], None, skip_unstalled=True, **kw)
+
+    # the standoff subset: only the baseline's stalled games, every arm on the same keys
+    s = ev.summarize(skipped, arms, cfg)
+    sub = s["standoff_subset"]
+    for a in arms:
+        assert sub["arms"][a]["games"] == len(stalled)
+        if a != "policy":
+            assert sub["arms"][a]["vs_baseline"]["pairs"] == len(stalled)
+    assert sum(sub["baseline_standoff_hexes"].values()) == len(stalled)
+    for g in base.values():
+        if g["standoff_decisions"]:
+            (rx, ry), (ox, oy) = g["standoff_hexes"]
+            assert g["street_at_standoff"] is None or g["street_at_standoff"] >= 1
+            assert (rx, ry) != (ox, oy)
+        else:
+            assert g["standoff_hexes"] is None
+    assert "standoff_subset" not in sub  # one level only
+    assert "=== standoff subset" in ev.format_summary(s)

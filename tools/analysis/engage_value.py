@@ -27,6 +27,16 @@ decisions the unit's destination is nearer the enemy by street distance, and the
 stood (against where it was when the standoff began).  For a retrained policy this says whether it never tries the walk, starts it and stops,
 or arrives.
 
+Standoff subset (``summary["standoff_subset"]``): the same summary restricted to the games in
+which the *baseline* reached a standoff.  Until its first standoff decision a ``hybrid`` / ``latch``
+game is the baseline policy's game move for move, so on this subset the arms start from the very
+states the policy stood in.  This is the reading for boards where the parking does not depend on
+the opponent's start (Desert Mountain 2: Princess parks behind the ridge from every start once the
+RL unit stands north of it, docs/experiments/2026-12-04-desert-princess-parking.md): play
+``--opp-starts all`` and read the subset.  ``--skip-unstalled`` (needs ``policy`` as the first
+arm) does not replay a ``hybrid`` / ``latch`` game whose baseline game never reached a standoff:
+it is that game, so the policy's record is copied under the arm's name (``copied: true``).
+
 Sizing: per arm the mean return at ``gamma`` (the config's, 0.99 and 1) and, against the
 baseline arm, the smallest ``time_cost`` and the smallest ``draw_penalty`` at which the arm's
 mean return from round 1 is at least the baseline's (``-`` when no value does it).
@@ -195,6 +205,7 @@ class Driver:
         self.first_standoff_round = None
         self.street_min = None
         self.street_at_standoff = None  # street distance to the enemy at the first standoff decision
+        self.standoff_hexes = None      # (RL unit's hex, enemy's hex) at the first standoff decision
 
     def standoff(self) -> bool:
         g = self.env._game
@@ -239,6 +250,7 @@ class Driver:
         if self.first_standoff_round is None:
             self.first_standoff_round = int(info.get("round", 0))
             self.street_at_standoff = here
+            self.standoff_hexes = [[rl.x, rl.y], list(enemy_hex)]
         w = self.env.board_width
         there = dist.get((int(action[0]) % w, int(action[0]) // w))
         if here is not None and there is not None and there < here:
@@ -290,7 +302,7 @@ def play_game(env: MegaMekSimEnv, agent, arm: Arm, seed: int, stall_rounds: int 
              script_steps=driver.script_steps, first_script_round=driver.first_script_round,
              standoff_decisions=driver.standoff_decisions, standoff_closing=driver.standoff_closing,
              first_standoff_round=driver.first_standoff_round, street_min=driver.street_min,
-             street_at_standoff=driver.street_at_standoff,
+             street_at_standoff=driver.street_at_standoff, standoff_hexes=driver.standoff_hexes,
              components={k: round(float(v), 4) for k, v in info.get("reward_components", {}).items()})
     return g
 
@@ -321,25 +333,37 @@ def run_task(task: dict) -> list[dict]:
         agent, _, _ = load_spatial_agent(task["checkpoint"], board_h=cfg.resolved_board_height,
                                          board_w=cfg.resolved_board_width, device=torch.device("cpu"))
     games = []
+    base: dict[int, dict] = {}
     for arm in arms:
         for seed in task["seeds"]:
-            games.append(play_game(env, agent, arm, seed, task["stall_rounds"], task["avoid_buildings"]))
+            b = base.get(seed)
+            if (task.get("skip_unstalled") and arm.kind in ("hybrid", "latch") and b is not None
+                    and not b["standoff_decisions"]):
+                # never a standoff in the baseline game: the hybrid / latch game is that game
+                games.append(dict(b, arm=arm.name, copied=True))
+                continue
+            g = play_game(env, agent, arm, seed, task["stall_rounds"], task["avoid_buildings"])
+            if arm.kind == "policy" and arm.name == task["arms"][0]:
+                base[seed] = g
+            games.append(g)
     env.close()
     return games
 
 
 def run(checkpoint: str | None, arms: list[str], opp_starts: list[tuple[int, int]] | None,
         games_per_start: int, seed_base: int = 1000, config_path: str | None = None,
-        stall_rounds: int = 3, avoid_buildings: bool = True, workers: int = 1
-        ) -> tuple[MegaMekConfig, list[dict]]:
+        stall_rounds: int = 3, avoid_buildings: bool = True, workers: int = 1,
+        skip_unstalled: bool = False) -> tuple[MegaMekConfig, list[dict]]:
     """Play every arm on the same seeds.  Returns (config, per-game records)."""
     parsed = [parse_arm(a) for a in arms]
+    if skip_unstalled and parsed[0].kind != "policy":
+        raise ValueError("--skip-unstalled needs policy as the first (baseline) arm")
     if checkpoint is None and (config_path is None or any(a.needs_agent for a in parsed)):
         raise ValueError("a checkpoint is required unless every arm is walk[:R] and --config is given")
     cfg = load_config(checkpoint, config_path)
     seeds = list(range(seed_base, seed_base + games_per_start))
     base = dict(checkpoint=checkpoint, config=config_path, arms=arms, stall_rounds=stall_rounds,
-                avoid_buildings=avoid_buildings)
+                avoid_buildings=avoid_buildings, skip_unstalled=skip_unstalled)
     if opp_starts is None:
         n_chunks = max(1, min(workers, len(seeds)))
         tasks = [dict(base, opp_start=None, seeds=seeds[i::n_chunks]) for i in range(n_chunks)]
@@ -451,7 +475,11 @@ def paired_win_diff(games: list[dict], base: list[dict]) -> dict | None:
     return dict(pairs=len(pairs), win_diff=win[0], win_se=win[1], margin_diff=margin[0], margin_se=margin[1])
 
 
-def summarize(games: list[dict], arms: list[str], cfg: MegaMekConfig) -> dict:
+def _key(g: dict) -> tuple:
+    return tuple(g["opp_start"]), g["seed"]
+
+
+def summarize(games: list[dict], arms: list[str], cfg: MegaMekConfig, subset: bool = True) -> dict:
     gammas = list(dict.fromkeys([float(cfg.gamma), 0.99, 1.0]))
     d0 = float(cfg.draw_penalty) * float(getattr(cfg, "win_loss_scale", 1.0))
     by_arm = {a: [g for g in games if g["arm"] == a] for a in arms}
@@ -471,10 +499,33 @@ def summarize(games: list[dict], arms: list[str], cfg: MegaMekConfig) -> dict:
                                                    out["arms"][arms[0]]["terms"][str(gm)], d0)
                                for gm in gammas}
         out["arms"][a] = s
+    if subset:
+        stalled = {_key(g) for g in base if g["standoff_decisions"]}
+        sub = [g for g in games if _key(g) in stalled]
+        out["standoff_subset"] = summarize(sub, arms, cfg, subset=False) if stalled else None
+        if stalled:
+            hexes: dict[str, int] = {}
+            for g in base:
+                if g["standoff_decisions"] and g.get("standoff_hexes"):
+                    k = "{},{} / {},{}".format(*g["standoff_hexes"][0], *g["standoff_hexes"][1])
+                    hexes[k] = hexes.get(k, 0) + 1
+            out["standoff_subset"]["baseline_standoff_hexes"] = dict(
+                sorted(hexes.items(), key=lambda kv: -kv[1]))
     return out
 
 
 def format_summary(s: dict) -> str:
+    text = _format_one(s)
+    sub = s.get("standoff_subset")
+    if sub:
+        n = sub["arms"][sub["baseline"]]["games"]
+        top = ", ".join(f"{k} {v}" for k, v in list(sub.get("baseline_standoff_hexes", {}).items())[:5])
+        text += (f"\n\n=== standoff subset: the {n} games in which {sub['baseline']} reached a standoff "
+                 f"(RL hex / enemy hex at its first: {top}) ===\n" + _format_one(sub))
+    return text
+
+
+def _format_one(s: dict) -> str:
     def f(v, spec="{:.2f}"):
         return "-" if v is None else spec.format(v)
 
@@ -534,11 +585,15 @@ def main(argv=None):
     ap.add_argument("--through-buildings", action="store_true",
                     help="let the walker route through buildings the unit can enter")
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--skip-unstalled", action="store_true",
+                    help="copy the baseline game for hybrid / latch arms whose baseline game never "
+                         "reached a standoff (identical by construction) instead of replaying it")
     ap.add_argument("--out", default=None, help="write the summary + per-game records as JSON")
     args = ap.parse_args(argv)
     starts = parse_starts(args.opp_starts)
     cfg, games = run(args.checkpoint, args.arms, starts, args.games_per_start, args.seed_base,
-                     args.config, args.stall_rounds, not args.through_buildings, args.workers)
+                     args.config, args.stall_rounds, not args.through_buildings, args.workers,
+                     args.skip_unstalled)
     s = summarize(games, args.arms, cfg)
     where = "random deployment" if starts is None else f"{len(starts)} opponent start hexes"
     print(f"{cfg.rl_unit} vs {cfg.opponent_unit[0]} on {cfg.board}: {where}, "
@@ -548,6 +603,7 @@ def main(argv=None):
         Path(args.out).write_text(json.dumps(
             {"checkpoint": args.checkpoint, "config": args.config, "opp_starts": starts,
              "stall_rounds": args.stall_rounds, "seed_base": args.seed_base,
+             "skip_unstalled": args.skip_unstalled,
              "summary": s, "games": games}, indent=1))
     return 0
 
