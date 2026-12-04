@@ -1,6 +1,6 @@
 # Melee baseline follow-ups: the Locust rule gain (movers or tool?) and Jenner Desert's missing RL options
 
-Date: 2026-12-04 · Status: in-progress
+Date: 2026-12-04 · Status: **concluded 2026-12-04** — A: not the movers and not the attack path; the `sb1129` Locust movers gain +5.6 ± 1.1 W − L from the rule on the baseline protocol (`sb1202` +6.2 ± 1.2), the scope's +0.0 was a 500-game-per-cell sample on other seeds, pooled with Desert and quoted in ΔW. B: on Jenner Desert the RL unit has no option in 83 % of her attacks because she stands outside its forward arc after moving second (40 %) or it lies prone (38 %); elevation blocks the kick in 17 %. Contrast: on Woodland elevation is the cause (78 %, she kicks down from one level up)
 Git: megamek-gym entry committed before any game; games played in the clean worktree at `9ebcbce` (compiled pathfinder,
 fingerprint as the [melee baseline arms](2026-12-04-melee-baseline-arms.md)); no file under `megamek_gym/` or `tools/`
 differs between `9ebcbce` and the commit of this entry. No JVM, no megamek change, no training. Workstation, ≤ 6 processes.
@@ -114,6 +114,106 @@ Prediction 2 holds when the main cause is elevation (alone or with the arc) at �
 
 ## Runs
 
+Workstation, 2026-12-04 06:30–06:51 PST, 6 processes, one torch thread each, the clean worktree at `9ebcbce` with its
+compiled pathfinder (`meleebase/wt` + `meleebase/pf` of the baseline arms). 22 jobs, every exit 0: A1 12,000 games, A2
+3,000, B 4,000 (record-only replay). Records, job list and reading scripts (session scratchpad, not checked in):
+`meleefollow/rec/`, `meleefollow/jobs.txt`, `meleefollow/job.sh`, `meleefollow/phys_reasons.py` (B's wrapper),
+`meleefollow/read_a.py` → `read_a.out`, `meleefollow/read_b.py` → `read_b.out`, `read_b2.out`.
+
+**Gates.** B: outcome and length per seed equal to the stored base records on all 4,000 games (0 mismatches). A3 (below)
+doubles as A's gate: 1,600 seed × arm pairs identical to the ceiling's records.
+
 ## Results
 
+### A [M unless marked]
+
+Δ = Δ(W − L) rlphys − base, points, paired SE (ΔW beside it).
+
+| movers | tool / sim | env seeds | per checkpoint Δ(W − L) (Woodland, Grasslands N/S, E/W × 9401 / 9402) | pooled Δ(W − L) | pooled ΔW |
+|---|---|---|---|---|---|
+| `sb1129` (A1) | `9ebcbce` | 1–1,000 | +4.5 / +4.5, +4.1 / +6.6, +4.7 / +9.3 | **+5.6 ± 1.1** | +2.9 |
+| `sb1202` [records C, re-read] | `9ebcbce` | 1–1,000 | +10.0 / +4.7, +4.4 / +2.1, +11.2 / +4.9 | **+6.2 ± 1.2** | +3.2 |
+| `sb1129__9401` (A2) | `9ebcbce` | 1000–1499 | +3.0, +4.0, −1.4 | **+1.9 ± 2.1** | +1.1 |
+| `sb1129__9401` [records C, re-read] | scope probe, `6f107ae` | 1000–1499 | −0.6, +2.0, −1.6 | **−0.1 ± 2.1** | +0.3 |
+
+- **M** = +6.2 − 5.6 = **+0.6 ± 1.6** (T_M 3.2): the movers do not differ.
+- **K** = +1.9 − (−0.1) = **+1.9 ± 3.0** (T_K 6.0): within the threshold. The scope's and A2's games are the same
+  seeds but 66–77 % of them have the same outcome and length (base 360–386 of 500 per cell, rlphys 334–359): the sim
+  changed between `6f107ae` and `39f3d84`, so K is not a paired difference.
+- **A3**: the ceiling's games (`c8c78b2`, `melee_variants.py`, sim `39f3d84`) and A2's (`9ebcbce`, `loss_anatomy.py`
+  through the merged API) agree on **all 1,600** seed × arm pairs (Woodland and Grasslands N/S, seeds 1000–1399, base and
+  rlphys, outcome and length): **same path**.
+- `sb1129__9401` alone on seeds 1–1,000: +4.5 / +4.1 / +4.7, pooled +4.4 ± 1.6, against +1.9 ± 2.1 on seeds 1000–1499
+  (difference 2.5 ± 2.6: the seed draw).
+- Like for like, the BACKLOG row's "+0.0 vs +3.1" compared a four-board ΔW (Desert's −1.0 included) on 500 games per cell
+  with a three-board ΔW on 2,000; the scope's flat-only ΔW is +0.3 [C, re-read].
+
+### B [M]
+
+Per physical phase with both units alive (base arm: Princess's rule, the RL unit never attacks). Her attack phases
+"without an RL rule choice": `rl_physical_phase` has no rule choice for the RL unit (options with no rule: 10 Desert,
+4 Woodland).
+
+| | Jenner Desert | Jenner Woodland (contrast) |
+|---|---|---|
+| her attacks / game | 0.568 (all kicks) | 1.819 (3,619 kicks, 20 punches) |
+| RL rule choices / game (all phases) | 0.162 | 0.966 |
+| her attacks with an RL rule choice / without | 189 / **947** (83 %) | 922 / **2,717** (75 %) |
+| Δh = her base level − RL's, her attacks without | 0: 777, +1: 170 | −1: 20, 0: 412, +1: 2,285 |
+| her damage / game in those phases | 2.09 of 2.31 | 4.95 of 6.22 |
+
+Exclusive classes of her attacks without an RL rule choice (the kick's first blocking set; the punch's state beside it):
+
+| class | Desert | Woodland |
+|---|---|---|
+| **arc only** (she is outside the RL unit's forward leg arc, levels allow the kick) | **381 (40.2 %)**, all Δh 0; RL moved first in 379 | 55 (2.0 %) |
+| **unable: prone** (the RL unit lies prone; she kicks it) | **362 (38.2 %)**; RL stood still in 218 (`none`) | 330 (12.1 %) |
+| **elevation only** (she stands one level up: it cannot kick up) | 96 (10.1 %), Δh +1; 64 after a jump | **2,131 (78.4 %)**, Δh +1; RL stood still in 1,732 |
+| elevation + arc | 64 (6.8 %) | 122 (4.5 %) |
+| legs / hips | 39 (4.1 %) | 71 (2.6 %) |
+| unable: other (shut down, unconscious) | 5 (0.5 %) | 8 (0.3 %) |
+
+- **Punches** do not fill the gap in either cell. Where elevation allows a punch (Δh +1 is the punch window), both arms
+  are out: fired (`fired/fired`, 1,277 of Woodland's elevation-only phases), arms flipped (`flipped/flipped`, 368) or an
+  arm gone; on Δh 0 a punch is never possible (the punch reaches one level up only). The Jenner's four lasers are all in
+  its arms, so a Jenner that fired either pair cannot punch with it.
+- **Her side**: in every Desert phase of the table the RL unit is in her forward arc and her kick window (947 / 947).
+- **Who moved first**: Desert arc only, RL moved first in 379 of 381; all Desert phases without an RL choice 806 of 947
+  (with a choice 181 of 189); Woodland 2,176 of 2,717.
+
+## Predictions against the result
+
+A1. Δ(`sb1129`, A1) between −1 and +3 and M ≥ T_M: **wrong** (+5.6; M +0.6). A2. |K| < T_K: **held** (+1.9 ± 3.0, T_K 6.0;
+underpowered: 500 unpaired games per cell). A3. All 1,600 pairs identical: **held**.
+
+B1. Gate: **held** (0 / 4,000). B2. Desert's main cause elevation at Δh +1 (≥ 50 %): **wrong** — elevation 17 % (alone
+or with the arc); arc only 40 % and prone 38 %; mixed. B3. Woodland elevation < 15 %, arc only the main class: **wrong**
+— elevation only 78 %, arc only 2 %. The prediction had the two boards the wrong way round.
+
 ## Conclusion
+
+**A — neither branch: not the movers (M +0.6 ± 1.6), not the attack path (A3: 1,600 / 1,600 identical).** On the
+baseline arms' protocol the `sb1129` Locust movers gain +5.6 ± 1.1 W − L from the rule, as the `sb1202` movers do
+(+6.2 ± 1.2). The scope's "+0.0" came from the comparison: 500 games per cell on seeds 1000–1499 with one training seed
+(the same checkpoints give +1.9 ± 2.1 there on today's sim and +4.4 ± 1.6 on seeds 1–1,000), pooled with Desert and quoted
+in ΔW against a Δ(W − L). The sim change between `6f107ae` and `39f3d84` (K +1.9 ± 3.0) cannot be separated from the seed
+draw at this size; it is not needed to explain the gap. The scope entry's per-unit Locust `rlphys` value (+0.0 ± 0.9 ΔW)
+should be read as a low draw, not as "the rule gains nothing for the Locust".
+
+**B — Jenner Desert, mixed: arc (40 %) and prone (38 %), not elevation (17 %).** In 83 % of her kicks the RL unit has
+no physical option. In 40 % she stands outside its forward (leg-facing) arc on the same level — it moved first in all but
+two of them, so she picked her hex after its move. In 38 % it lies prone when she kicks it. Elevation blocks the kick in
+17 %. Punches almost never fill in: its four lasers are all in its arms, and wherever the level allows a punch
+(she stands one level up) its arms were fired, flipped or lost (an option without a rule choice in 10 of 947 phases). On Woodland, a board with 38 level-1 hexes, the picture is different. There
+elevation is the cause (78 %): the RL unit mostly stood still (1,732 of 2,131) one level below her, and she kicks it
+down a level where it cannot kick up.
+
+**Facts for the learned step's mask / observation (no design proposed):** among her attacks the RL unit cannot answer,
+the blocking conditions are, by board: forward leg arc after moving first (Desert 40 %); its own prone state (Desert 38 %,
+Woodland 12 %); one level below her (Woodland 78 %, Desert 17 %); arms fired or flipped for every punch the level would
+allow. All four are rules facts `melee.can_kick` / `can_punch` already compute per state.
+
+## Next steps
+
+No new BACKLOG row: A closes as a sampling artefact and B as a description; neither leaves a decision-relevant
+question. The B facts go to the open design ([docs/melee-step-design.md](../melee-step-design.md), not edited here).
