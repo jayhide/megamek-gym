@@ -44,6 +44,8 @@ def runner(ckpt):
 
 def _unpatched(runner, seed):
     env = runner.worker.env
+    env._game.rl_physical_policy = None
+    env._game.princess_physical = True
     obs, info = env.reset(seed=seed)
     done = False
     while not done:
@@ -54,12 +56,22 @@ def _unpatched(runner, seed):
 
 
 def test_hooks_install_and_restore():
+    """Only the fire plan is patched (the ``cool`` arms); the physical phase is the
+    game's own, driven through its API (``rl_physical_policy``, ``princess_physical``)."""
     saved = (CombatPhaseMixin._resolve_physical, CombatPhaseMixin._resolve_firing,
              CombatPhaseMixin._fire_plan)
     with mv.melee_variants():
-        assert CombatPhaseMixin._resolve_physical is mv._resolve_physical
+        assert CombatPhaseMixin._fire_plan is mv.fv._fire_plan_patched
+        assert (CombatPhaseMixin._resolve_physical, CombatPhaseMixin._resolve_firing) == \
+            saved[:2]
     assert (CombatPhaseMixin._resolve_physical, CombatPhaseMixin._resolve_firing,
             CombatPhaseMixin._fire_plan) == saved
+
+
+def test_play_leaves_the_game_unhooked(runner):
+    mv.play(runner, "nophys", 21)
+    g = runner.worker.env._game
+    assert g.rl_physical_policy is None and g.princess_physical is True
 
 
 def test_base_arm_is_the_unpatched_game(runner):
@@ -88,44 +100,34 @@ def test_arms_seeded_and_nophys_has_no_attack(runner):
         mv.play(runner, "melee", 1)
 
 
-@pytest.mark.parametrize("rl_moves_first", [True, False])
-def test_rl_attack_is_declared_in_initiative_order(monkeypatch, rl_moves_first):
-    """Two Jenners adjacent, facing each other: under ``both`` both attack,
-    every attack declared before any resolves, the side that lost initiative
-    (``rl_moves_first``) first; under ``opp`` only Princess's."""
-    from megamek_gym.sim.elevation import place
-    from megamek_gym.sim.game import Game
-    order = []
-    real_decl, real_res = mv.declare_physical_attack, mv.resolve_declared_attack
+def test_arm_hooks_declare_per_arm():
+    """The live game's hook per arm: ``both`` declares the phase's rule choice,
+    ``opp`` / ``none`` never declare, every arm counts the rule's opportunity."""
+    from megamek_gym.sim.game_combat import RLPhysicalPhase
+    rule = {"attack_type": "kick", "arm_or_leg_idx": 0, "plain_expected_damage": 2.5,
+            "can_hit": True}
+    phase = RLPhysicalPhase(options=[rule], rule_choice=rule, rl_firing_result={},
+                            opp_firing_results=[{}])
+    for phys, want in (("both", rule), ("opp", None), ("none", None)):
+        stats = {k: 0 for k in mv._STATS}
+        assert mv.physical_hook(phys, stats)(None, phase) is want
+        assert (stats["rl_could"], stats["rl_could_kick"], stats["rl_could_xd"]) == (1, 1, 2.5)
+    # search: only options that can hit are searched; none -> the rule's choice
+    cant = dict(rule, can_hit=False)
+    phase.options = [cant]
+    assert mv.physical_hook("search", None, searcher=None)(None, phase) is rule
 
-    def decl(att, tgt, a, rng, board=None):
-        order.append(("declare", att.entity_id))
-        return real_decl(att, tgt, a, rng, board=board)
 
-    def res(d, rng, board=None):
-        order.append(("resolve", d["attacker"].entity_id))
-        return real_res(d, rng, board=board)
-
-    monkeypatch.setattr(mv, "declare_physical_attack", decl)
-    monkeypatch.setattr(mv, "resolve_declared_attack", res)
-    for mode, n in (("both", 2), ("opp", 1)):
-        g = Game(rl_unit_name=JENNER, opponent_unit_names=JENNER)
-        g.reset(seed=5)
-        rl, opp = g.rl_unit, g.opp_units[0]
-        place(rl, g.board, 7, 7)
-        place(opp, g.board, 7, 8)
-        rl.facing, opp.facing = 3, 0
-        g.rl_moves_first = rl_moves_first
-        g._phys_mode = mode
-        order.clear()
-        with mv.melee_variants():
-            out = mv._resolve_physical(g, [{}])
-        assert len(out) == n
-        ids = [i for _, i in order]
-        assert [k for k, _ in order] == ["declare"] * n + ["resolve"] * n
-        assert ids[:n] == ids[n:]
-        if n == 2:
-            assert (ids[0] == rl.entity_id) == rl_moves_first
+def test_physical_stats_read_the_round_log(runner):
+    """The per-game physical counts are the round log's: RL attacks = RL results."""
+    for seed in range(21, 27):
+        g = mv.play(runner, "rlphys", seed)
+        game = runner.worker.env._game
+        res = [r for e in game.round_log for r in e.get("physical_results", [])]
+        assert g["rl_attacks"] == sum(r["attacker"] == game.rl_unit.entity_id for r in res)
+        assert g["rl_attacks"] + g["opp_attacks"] == len(res)
+        assert g["rl_attacks"] == sum(1 for e in game.round_log
+                                      if (e.get("rl_physical") or {}).get("declared"))
 
 
 def test_cli(ckpt, tmp_path):
@@ -152,13 +154,12 @@ class _TailCheck:
     def start_game(self, seed):
         self.log = []
 
-    def __call__(self, game, opp_firings, opts, default):
+    def __call__(self, game, phase, opts, default):
         c = game.clone(0)
         c.rng.setstate(game.rng.getstate())
-        c._fire_probe = c._phys_stats = None
-        c._phys_mode, c._phys_forced = "forced", default
-        c._resolve_physical(opp_firings)
-        c._phys_mode = "both"
+        c._fire_probe = None
+        c.rl_physical = "princess"
+        c.resolve_physical_phase(phase, default)
         obs = mv.finish_round(c)
         self.pending.append((c, obs))
         self.decisions += 1
@@ -187,7 +188,7 @@ def test_finish_round_is_step_tail(runner):
                 g = env._game
                 enc = EncodedState(obs=obs, masks=info["action_mask"], lookup=env._hex_move_lookup)
                 g._fire_variant, g._fire_probe = "princess", None
-                g._phys_mode, g._phys_stats, g._phys_searcher = "search", None, stub
+                g.rl_physical_policy = mv.physical_hook("search", None, stub)
                 stub.pending.clear()
                 obs, _, te, tr, info = env.step(w.greedy_actions([enc])[0])
                 done = te or tr
@@ -195,6 +196,7 @@ def test_finish_round_is_step_tail(runner):
                     assert _state(c) == _state(env._game)
             if stub.decisions >= 3:
                 break
+    env._game.rl_physical_policy = None
     assert stub.decisions >= 3
     # the stub returns the default: the game is the rlphys game
     stub2 = _TailCheck()

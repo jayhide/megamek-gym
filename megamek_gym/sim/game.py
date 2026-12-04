@@ -9,7 +9,7 @@ import random
 from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.breach import set_locations_exposure
 from megamek_gym.sim.firing import d6
-from megamek_gym.sim.game_combat import CombatPhaseMixin
+from megamek_gym.sim.game_combat import RL_PHYSICAL_MODES, CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim.los import LazyLosTable, LosTable
@@ -69,6 +69,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         allow_sprint: bool = False,
         opponent_move_epsilon: float = 0.0,
         opponent_move_top_k: int = 0,
+        rl_physical: str = "none",
     ) -> None:
         self._pristine_board: Board = board if board is not None else BOARD
         self.board: Board = self._pristine_board.snapshot()
@@ -87,6 +88,25 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # moves (k = 0: all legal moves) instead of Princess's best.
         self.opponent_move_epsilon = opponent_move_epsilon
         self.opponent_move_top_k = opponent_move_top_k
+        # The RL unit's kick / punch (MegaMekConfig.rl_physical, game_combat
+        # RL_PHYSICAL_MODES): "none" = it never attacks physically; "princess"
+        # = it declares Princess's own choice for it. A caller may set
+        # ``rl_physical_policy``, a hook ``(game, RLPhysicalPhase) -> option |
+        # None`` called in each physical phase in which the RL unit has an
+        # option, which decides instead of the mode. The hook is the caller's,
+        # not game state: ``clone`` leaves it unset.
+        if rl_physical not in RL_PHYSICAL_MODES:
+            raise ValueError(f"rl_physical must be one of {RL_PHYSICAL_MODES}, "
+                             f"got {rl_physical!r}")
+        self.rl_physical = rl_physical
+        self.rl_physical_policy = None
+        # Tools only (melee_variants nophys arm): False = Princess's units
+        # never attack physically
+        self.princess_physical = True
+        # The RL unit's physical turn of the phase just played, for the round
+        # log (options, rule choice, declaration); None when not looked at
+        self._last_rl_physical: dict | None = None
+        self._rl_firing_this_round: dict | None = None
 
         # LOS table: computed once for the pristine board, reused across
         # resets.  Recomputed on-demand if terrain changes (building collapse).
@@ -262,6 +282,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
 
 
         self._last_firing_report = None
+        self._rl_firing_this_round = None
         self.round_log = []
         self._last_initiative = {}
 
@@ -320,6 +341,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c._princess_choice_live = False
         c.princess_broken = set(self.princess_broken)
         c.princess_round_bv = dict(self.princess_round_bv)
+        # the caller's physical-phase hook stays with the caller's game; the
+        # clone answers its RL physical turns on its mode (rl_physical)
+        c.rl_physical_policy = None
         return c
 
     def _all_unit_hexes(self, exclude: Unit | None = None) -> set[tuple[int, int]]:
@@ -429,6 +453,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # wake-up), so a hot killer can still lose its unit: a draw.
 
         # Physical attack phase (after firing, before heat)
+        # the RL unit's fire of this round, read by its physical turn (arms
+        # fired, torso twist); _resolve_physical keeps its one-argument call
+        self._rl_firing_this_round = rl_firing
         physical_results = self._resolve_physical(opp_firings)
         phase_snapshots["post_physical"] = self._snapshot_all_units()
 
@@ -439,13 +466,15 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         if self._check_game_end():
             self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
                                    heat_events, physical_results=physical_results,
-                                   phase_snapshots=phase_snapshots)
+                                   phase_snapshots=phase_snapshots,
+                                   rl_physical=self._last_rl_physical)
             return self._build_terminal_observation()
 
         # Log this round's events before advancing
         self._append_round_log(rl_move_info, opp_move_infos, rl_firing, opp_firings,
                                heat_events, physical_results=physical_results,
-                               phase_snapshots=phase_snapshots)
+                               phase_snapshots=phase_snapshots,
+                               rl_physical=self._last_rl_physical)
 
         # End of round (Java's end phase: Princess ages her heat map)
         self._princess_end_phase()
@@ -539,6 +568,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         heat_events: list[dict] | None = None,
         physical_results: list[dict] | None = None,
         phase_snapshots: dict[str, list[dict]] | None = None,
+        rl_physical: dict | None = None,
     ) -> None:
         # Normalize for backward compat (single opp_move_info / opp_firing)
         if isinstance(opp_move_infos, dict):
@@ -565,6 +595,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             entry["heat_events"] = heat_events
         if physical_results:
             entry["physical_results"] = physical_results
+        if rl_physical is not None:
+            # the RL unit's physical turn, written only when it was looked at
+            # (rl_physical mode, hook or declaration; game_combat._resolve_physical)
+            entry["rl_physical"] = rl_physical
         # Princess's heat map past what the port models (a treeified HashMap
         # bucket: princess_heatmap.JavaCoordsMap): her anchor order from then
         # on is not Java's; reported, never raised

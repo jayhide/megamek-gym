@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import dataclasses
+from typing import TYPE_CHECKING, Callable
 
 from megamek_gym.sim.firing import (
     FirePlan, apply_damage, assign_ams, best_firing_plan, compute_to_hit,
@@ -16,7 +17,8 @@ from megamek_gym.sim.crew import (
     life_support_heat_damage, suffocation_check, wake_up_roll,
 )
 from megamek_gym.sim.melee import (
-    declare_physical_attack, resolve_declared_attack, select_best_physical,
+    declare_physical_attack, physical_option_facts, physical_options,
+    resolve_declared_attack, select_best_physical,
 )
 
 if TYPE_CHECKING:
@@ -39,6 +41,48 @@ def _arms_that_will_fire(weapon_telemetry: list[dict]) -> set[int]:
         elif loc == 5:  # LA
             arms.add(1)
     return arms
+
+
+# Who declares the RL unit's kick / punch in the physical phase
+# (MegaMekConfig.rl_physical): "none" = never (the RL side never attacks
+# physically, as RLBotClient.calculatePhysicalTurn on the Java backend);
+# "princess" = Princess's own choice for it (PhysicalCalculator.getBestPhysical:
+# a comparison arm, never the recipe). A caller's hook (Game.rl_physical_policy)
+# overrides either.
+RL_PHYSICAL_MODES = ("none", "princess")
+
+# _resolve_physical's rl_declaration when the caller gives none
+_FROM_MODE = object()
+
+
+def physical_option_key(option: dict | None) -> tuple | None:
+    """What identifies a physical option across games and clones: (target
+    opponent index, attack type, limb index); None for no attack."""
+    if option is None:
+        return None
+    return (option["target"], option["attack_type"], option["arm_or_leg_idx"])
+
+
+@dataclasses.dataclass
+class RLPhysicalPhase:
+    """The RL unit's physical turn in this physical phase, on the state the
+    phase starts with (after the fire; nothing declared or rolled yet).
+
+    ``options``: every attack the sim's rules allow it -- for each live
+    opponent in order, ``melee.physical_options`` (the same set and legality as
+    Princess's unit gets: left punch, right punch, both punches, left kick,
+    right kick) with ``physical_option_facts`` and ``target`` (opponent index) /
+    ``target_id`` (entity id). Not attacking is always open and is not listed.
+    ``rule_choice``: the option Princess's rule takes for it (Java
+    ``PhysicalCalculator.getBestPhysical``: ``select_best_physical`` per enemy in
+    order, the best kept on a strict ``>``), or None.
+    ``rl_firing_result`` / ``opp_firing_results``: the firing phase's results
+    the phase was built from (arms that fired, the fired plan's torso twist),
+    for ``Game.resolve_physical_phase`` on a clone."""
+    options: list[dict]
+    rule_choice: dict | None
+    rl_firing_result: dict
+    opp_firing_results: list[dict]
 
 
 class CombatPhaseMixin:
@@ -356,17 +400,93 @@ class CombatPhaseMixin:
 
         return rl_result, opp_results
 
-    def _resolve_physical(self, opp_firing_results: list[dict]) -> list[dict]:
+    def rl_physical_phase(self, rl_firing_result: dict | None,
+                          opp_firing_results: list[dict]) -> RLPhysicalPhase | None:
+        """The RL unit's physical turn on the current state (``RLPhysicalPhase``),
+        or None when it has none: it or every opponent is destroyed, or it is
+        prone or shut down (the same tests ``_resolve_physical`` makes for
+        Princess's units). Draws no dice.
+
+        *rl_firing_result*: the RL unit's result of this round's firing phase
+        (``_resolve_firing``; empty when it declared no fire): the arms that
+        fired cannot punch, and the punch arcs are tested on the torso of the
+        plan it fired (``_torso_after_firing`` against the unit it fired at; its
+        own facing when it fired nothing), as for Princess's units."""
+        rl = self.rl_unit
+        if (rl.destroyed or all(o.destroyed for o in self.opp_units)
+                or rl.prone or rl.shutdown):
+            return None
+        rf = rl_firing_result or {}
+        fired_at = next((o for o in self.opp_units
+                         if rf and o.entity_id == rf.get("target")), None)
+        if fired_at is not None:
+            sf, flipped = self._torso_after_firing(rl, fired_at)
+        else:
+            sf, flipped = rl.facing, False
+        arms_fired = rf.get("arms_fired", set())
+        options: list[dict] = []
+        rule = None
+        for i, opp in enumerate(self.opp_units):
+            if opp.destroyed:
+                continue
+            for o in physical_options(rl, opp, self.board, arms_fired, sf, flipped):
+                options.append({"target": i, "target_id": opp.entity_id,
+                                **physical_option_facts(rl, opp, o, self.board)})
+            one = select_best_physical(rl, opp, self.rng, arms_fired=arms_fired,
+                                       board=self.board, secondary_facing=sf,
+                                       arms_flipped=flipped)
+            if one is not None and (rule is None or one["expected_damage"] > rule[1]):
+                rule = ((i, one["attack_type"], one["arm_or_leg_idx"]),
+                        one["expected_damage"])
+        rule_choice = None
+        if rule is not None:
+            rule_choice = next(o for o in options if physical_option_key(o) == rule[0])
+        return RLPhysicalPhase(options=options, rule_choice=rule_choice,
+                               rl_firing_result=rf,
+                               opp_firing_results=list(opp_firing_results))
+
+    def resolve_physical_phase(self, phase: RLPhysicalPhase,
+                               rl_declaration: dict | None) -> list[dict]:
+        """Play this physical phase with the RL unit declaring *rl_declaration*
+        (an option of *phase*, matched by ``physical_option_key``, or None for no
+        attack): every unit's attack declared in physical-turn order, then
+        resolved, then the phase's piloting rolls (``_resolve_physical``).
+
+        For a game cloned inside the phase (``Game.clone`` from a
+        ``rl_physical_policy`` hook): the clone plays the phase as the live
+        game would with that declaration. ``Game.step`` plays the rest of the
+        round."""
+        return self._resolve_physical(phase.opp_firing_results, phase.rl_firing_result,
+                                      rl_declaration=rl_declaration)
+
+    def _resolve_physical(self, opp_firing_results: list[dict],
+                          rl_firing_result: dict | None = None,
+                          rl_declaration=_FROM_MODE) -> list[dict]:
         """Resolve physical attack phase.
 
-        Runs after firing, before heat. Only Princess opponents attack;
-        the RL bot does not make melee attacks (v1 scope).
+        Runs after firing, before heat. Princess's units declare their attack
+        on the RL unit (``select_best_physical``, unless ``princess_physical``
+        is off); the RL unit declares one only when asked to: by
+        *rl_declaration* (an option of ``rl_physical_phase``, or None), else by
+        the caller's hook ``rl_physical_policy`` (called with the game and the
+        ``RLPhysicalPhase`` when the RL unit has at least one option), else by
+        the mode ``rl_physical`` ("none": never, the default; "princess": the
+        phase's ``rule_choice``). With the mode "none", no hook and no
+        declaration the RL unit's turn is not even looked at.
+
+        Every attack is chosen on the state the phase starts with and declared
+        (to-hit number, damage, to-hit roll) before any resolves, in the order
+        of the physical turns: the side that lost initiative first (the RL
+        unit's attack first when ``rl_moves_first``; Princess's units keep
+        their order).
 
         *opp_firing_results*: per-opponent firing result dicts from
         ``_resolve_firing()``, used to determine which arms fired weapons
-        (and therefore cannot punch).
+        (and therefore cannot punch); *rl_firing_result*: the RL unit's (default:
+        the one ``Game.step`` stored for this round, ``_rl_firing_this_round``).
         """
         results = []
+        self._last_rl_physical = None
         # Reset damage tracking for the physical phase (separate from firing):
         # Java's applyDamage after the firing phase (resetEntityPhase), also
         # when one side is gone and the survivors play the round out
@@ -383,25 +503,63 @@ class CombatPhaseMixin:
         # Each opponent declares its attack on the RL unit (Princess decides on
         # her physical turn; nothing resolves before every turn is taken)
         chosen = []
-        for i, opp in enumerate(self.opp_units):
-            if opp.destroyed or opp.prone or opp.shutdown:
-                continue
-            opp_fr = opp_firing_results[i] if i < len(opp_firing_results) else {}
-            arms_fired = opp_fr.get("arms_fired", set())
-            sf, flipped = self._torso_after_firing(opp, self.rl_unit)
-            attack = select_best_physical(
-                opp, self.rl_unit, self.rng, arms_fired=arms_fired,
-                board=self.board, secondary_facing=sf, arms_flipped=flipped,
-            )
-            if attack is not None:
-                chosen.append((opp, attack))
+        if getattr(self, "princess_physical", True):
+            for i, opp in enumerate(self.opp_units):
+                if opp.destroyed or opp.prone or opp.shutdown:
+                    continue
+                opp_fr = opp_firing_results[i] if i < len(opp_firing_results) else {}
+                arms_fired = opp_fr.get("arms_fired", set())
+                sf, flipped = self._torso_after_firing(opp, self.rl_unit)
+                attack = select_best_physical(
+                    opp, self.rl_unit, self.rng, arms_fired=arms_fired,
+                    board=self.board, secondary_facing=sf, arms_flipped=flipped,
+                )
+                if attack is not None:
+                    chosen.append((opp, self.rl_unit, attack))
+
+        # The RL unit's physical turn (only when something can declare for it)
+        policy = getattr(self, "rl_physical_policy", None)
+        mode = getattr(self, "rl_physical", "none")
+        if rl_declaration is not _FROM_MODE or policy is not None or mode != "none":
+            if rl_firing_result is None:
+                rl_firing_result = getattr(self, "_rl_firing_this_round", None)
+            phase = self.rl_physical_phase(rl_firing_result, opp_firing_results)
+            if phase is not None:
+                if rl_declaration is not _FROM_MODE:
+                    choice = rl_declaration
+                elif policy is not None:
+                    choice = policy(self, phase) if phase.options else None
+                elif mode == "princess":
+                    choice = phase.rule_choice
+                else:
+                    choice = None
+                key = physical_option_key(choice)
+                declared = None
+                if key is not None:
+                    declared = next((o for o in phase.options
+                                     if physical_option_key(o) == key), None)
+                    if declared is None:
+                        raise ValueError(f"not a physical option of the RL unit "
+                                         f"this phase: {key}")
+                    rl_attack = (self.rl_unit, self.opp_units[declared["target"]], declared)
+                    # physical turns: the side that lost initiative first
+                    if self.rl_moves_first:
+                        chosen.insert(0, rl_attack)
+                    else:
+                        chosen.append(rl_attack)
+                self._last_rl_physical = {
+                    "options": [list(physical_option_key(o)) for o in phase.options],
+                    "rule_choice": (list(physical_option_key(phase.rule_choice))
+                                    if phase.rule_choice is not None else None),
+                    "declared": list(key) if key is not None else None,
+                }
         # Java resolvePhysicalAttacks (TWGameManager.java:11423-11446): every
         # declared attack's to-hit number, damage and to-hit roll first
         # (preTreatPhysicalAttack), then each resolves in declaration order
-        declared = [declare_physical_attack(opp, self.rl_unit, attack, self.rng,
-                                            board=self.board)
-                    for opp, attack in chosen]
-        for decl in declared:
+        declared_attacks = [declare_physical_attack(att, tgt, attack, self.rng,
+                                                    board=self.board)
+                            for att, tgt, attack in chosen]
+        for decl in declared_attacks:
             results.append(resolve_declared_attack(decl, self.rng, board=self.board))
 
         # Check 20+ damage PSR triggers from physical attacks
