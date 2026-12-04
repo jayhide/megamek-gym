@@ -43,6 +43,23 @@ the attacks resolve in; and the state of both units in the next observation
 support hits, actuators, heat sinks, weapons, ammunition, pilot hits, prone,
 facing, destroyed).
 
+Roles swapped (``swap=True``): the same phases replayed with Java's Princess
+unit as the sim's RL unit and Java's RL unit as the sim's opponent (Princess's
+own attack off, ``Game.princess_physical``): Java's attack is the RL unit's
+declaration through the RL physical API (``Game.rl_physical_phase`` lists the
+options, Java's attack must be one of them, ``Game.resolve_physical_phase``
+declares and resolves it), on the same dice, with the same comparisons. It pins
+the RL side's plumbing on Java's dice -- the declaration, the attribution of the
+attack to the RL unit, the RL unit's to-hit numbers, damage, tables, the piloting
+rolls of a kick it lands or misses and its fall -- not an RL decision Java made
+(the RL client never attacks physically in Java).
+
+The order of the end-of-phase piloting rolls between units: the sim loops the
+RL unit, then the opponents (``_resolve_physical``); Java loops
+``inGameTWEntities`` (TWGameManager.java:17533). Each replay records the order in
+which the sim resolves the units with records and compares it with Java's record
+order (``psr_order_phases`` counts the phases where two units rolled).
+
 Not replayed (skipped and counted): rounds with weapon fire, rounds in which a
 unit fell in the movement phase (its damage is in the same roll log, ahead of
 the physical phase; getting-up falls are replayed in ``test_val_get_up.py``).
@@ -246,6 +263,8 @@ class PhysicalResult(ExchangeResult):
     double_punches: int = 0         # double punches replayed (left arm first)
     double_both_hit: int = 0        # ... with both punches landing
     blown_off_sink_limbs: int = 0   # limbs blown off with working heat sinks in them
+    psr_order_phases: int = 0       # phases in which two units made end-of-phase rolls
+    rl_declared: int = 0            # swap: Java's attack declared by the sim's RL unit
 
     def summary(self) -> str:
         return (f"{self.rounds} physical phases, {self.physical} attacks ({self.physical_hits} hits: "
@@ -263,17 +282,21 @@ class PhysicalResult(ExchangeResult):
 
 @contextmanager
 def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Game,
-                   java_attacks: list[dict], java_psrs: dict[int, list], where: str):
-    """Route the physical phase's dice to Java's records (module docstring)."""
+                   java_attacks: list[dict], java_psrs: dict[int, list], where: str,
+                   swap: bool = False):
+    """Route the physical phase's dice to Java's records (module docstring).
+    *swap*: the attack is the sim RL unit's declaration (``resolve_physical_phase``);
+    the to-hit dice are routed from its declaration on, not from the choice."""
     errors = res.errors
-    orig = dict(select=game_combat.select_best_physical,
+    orig = dict(select=game_combat.select_best_physical, declare=game_combat.declare_physical_attack,
                 kick_tn=melee.compute_kick_tn, punch_tn=melee.compute_punch_tn,
                 loc=melee.roll_hit_location, melee_loc=melee.roll_melee_hit_location,
                 fall_loc=game_psr.roll_hit_location, avoid=game_psr.pilot_avoid_fall_damage,
                 part=melee._resolve_part)
     orig_psrs = game._resolve_pending_psrs
     by_key = {_ATTACKS[a["attack_type"]]: a for a in java_attacks}
-    state = {"current": None, "resolving": False, "fall_unit": None, "order": []}
+    state = {"current": None, "resolving": False, "fall_unit": None, "order": [],
+             "psr_order": []}
 
     def select(attacker, target, rng=None, **kw):
         # the sim's own choice, for the record (not compared: ported and
@@ -284,8 +307,16 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
             res.choice_agree += 1
         else:
             res.choice_differ.append((where, _sim_choice_key(mine), _sim_choice_key(java)))
+        if swap:
+            # the rule choice of the RL unit's phase (no dice): the sim's own
+            return mine
         state["resolving"] = True
         return java
+
+    def declare(attacker, *a, **kw):
+        # swap: the RL unit's declaration fixes its to-hit numbers and rolls
+        state["resolving"] = True
+        return orig["declare"](attacker, *a, **kw)
 
     def tn_hook(kind, fn):
         def wrapper(attacker, target, idx, board=None, *a, **kw):
@@ -413,6 +444,8 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
 
     def resolve_psrs(unit):
         java = java_psrs.get(unit.entity_id, [])
+        if java:
+            state["psr_order"].append(unit.entity_id)
         tag_units = {unit.owner: unit}
         _compare_phase_psrs(res, where, tag_units, {"psrs": java}, phase.exploded)
         for p in java:
@@ -435,6 +468,8 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
         return out
 
     game_combat.select_best_physical = select
+    if swap:
+        game_combat.declare_physical_attack = declare
     melee.compute_kick_tn = tn_hook("kick", orig["kick_tn"])
     melee.compute_punch_tn = tn_hook("punch", orig["punch_tn"])
     melee._resolve_part = resolve_part
@@ -445,6 +480,7 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
         yield state
     finally:
         game_combat.select_best_physical = orig["select"]
+        game_combat.declare_physical_attack = orig["declare"]
         melee.compute_kick_tn, melee.compute_punch_tn = orig["kick_tn"], orig["punch_tn"]
         melee._resolve_part = orig["part"]
         melee.roll_hit_location, melee.roll_melee_hit_location = orig["loc"], orig["melee_loc"]
@@ -526,8 +562,9 @@ _LIMBS = {"hip_hits": _LEGS, "leg_actuator_hits": _LEGS, "shoulder_destroyed": _
           "upper_arm_destroyed": _ARMS, "lower_arm_destroyed": _ARMS}
 
 
-def validate_physical_trace(trace, board) -> PhysicalResult:
-    """Replay every physical phase of a single-bot melee game (module docstring)."""
+def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
+    """Replay every physical phase of a single-bot melee game (module docstring);
+    *swap*: with the roles swapped, Java's attack declared by the sim's RL unit."""
     res = PhysicalResult()
     steps = [s for s in trace.steps if s.raw_obs.get("units") or s.raw_obs.get("final_units")]
     for prev, cur in zip(steps, steps[1:]):
@@ -624,9 +661,18 @@ def validate_physical_trace(trace, board) -> PhysicalResult:
             java_psrs.setdefault(p["entity_id"], []).append(p)
 
         # --- the sim's physical phase on those dice ---
-        game = Game(rl_unit_name=names[rl.entity_id], opponent_unit_names=[names[opp.entity_id]],
-                    rl_start=(rl.x, rl.y), opp_starts=[(opp.x, opp.y)], board=board)
-        game.rl_unit, game.opp_units = rl, [opp]
+        if swap:
+            # Java's Princess unit is the sim's RL unit; Princess's own attack off
+            game = Game(rl_unit_name=names[opp.entity_id],
+                        opponent_unit_names=[names[rl.entity_id]],
+                        rl_start=(opp.x, opp.y), opp_starts=[(rl.x, rl.y)], board=board)
+            game.rl_unit, game.opp_units = opp, [rl]
+            game.princess_physical = False
+        else:
+            game = Game(rl_unit_name=names[rl.entity_id],
+                        opponent_unit_names=[names[opp.entity_id]],
+                        rl_start=(rl.x, rl.y), opp_starts=[(opp.x, opp.y)], board=board)
+            game.rl_unit, game.opp_units = rl, [opp]
         dice = _PhysDice(res.errors, where)
         dice.declaring = False
         game.rng = dice
@@ -634,12 +680,23 @@ def validate_physical_trace(trace, board) -> PhysicalResult:
         attacks = sorted(now["physical_attacks"], key=lambda a: a["seq"])
         sinks_before = {uid: dict(u.heat_sink_slots_remaining) for uid, u in units.items()}
         with _java_dice(phase, dice, res.errors, where), \
-                _java_physical(phase, res, dice, game, attacks, java_psrs, where) as st:
+                _java_physical(phase, res, dice, game, attacks, java_psrs, where, swap) as st:
             try:
-                game._resolve_physical([{}])
+                if swap:
+                    _declare_as_rl(game, res, attacks, where)
+                else:
+                    game._resolve_physical([{}])
             except Exception as exc:    # a sim that has left Java's path: an error, not a crash
                 res.errors.append(f"{where}: the replay raised {exc!r}")
         res.rounds += 1
+        java_psr_order = [uid for uid, _ in sorted(
+            ((uid, min(p["seq"] for p in v)) for uid, v in java_psrs.items() if v),
+            key=lambda t: t[1])]
+        if len(java_psr_order) > 1:
+            res.psr_order_phases += 1
+        if st["psr_order"] != java_psr_order:
+            res.errors.append(f"{where}: end-of-phase piloting rolls by unit: sim order "
+                              f"{st['psr_order']}, Java {java_psr_order}")
         if st["order"] != [a["seq"] for a in attacks]:
             sim_order = [_seq_name(attacks, q) for q in st["order"]]
             java_order = [a["attack_type"] for a in attacks]
@@ -692,6 +749,28 @@ def validate_physical_trace(trace, board) -> PhysicalResult:
         if len(res.errors) > n_err:
             res.errors.append(f"{where}: ^ java attacks {[(a['attack_type'], a['to_hit_tn'], a['to_hit_roll'], a['hit_location'], a['damage']) for a in attacks]}")
     return res
+
+
+def _declare_as_rl(game: Game, res: PhysicalResult, attacks: list[dict], where: str) -> None:
+    """Swap: Java's (Princess's) attack declared as the sim RL unit's through the RL
+    physical API -- it must be one of ``rl_physical_phase``'s options (target 0) --
+    and the phase played (``resolve_physical_phase``), the result attributed to the
+    RL unit."""
+    phase = game.rl_physical_phase({}, [{}])
+    java = _java_choice(attacks)
+    key = (0, java["attack_type"], java["arm_or_leg_idx"])
+    if phase is None or key not in [game_combat.physical_option_key(o) for o in phase.options]:
+        res.errors.append(f"{where}: Java's attack {key} is not an option of the sim's RL "
+                          f"unit: {None if phase is None else [game_combat.physical_option_key(o) for o in phase.options]}")
+        return
+    out = game.resolve_physical_phase(phase, {"target": 0, **java})
+    res.rl_declared += 1
+    rl_id, opp_id = game.rl_unit.entity_id, game.opp_units[0].entity_id
+    if len(out) != 1 or out[0]["attacker"] != rl_id or out[0]["target"] != opp_id:
+        res.errors.append(f"{where}: results {[(r['attacker'], r['target']) for r in out]}, "
+                          f"want one attack by {rl_id} on {opp_id}")
+    if (game._last_rl_physical or {}).get("declared") != list(key):
+        res.errors.append(f"{where}: round-log declaration {game._last_rl_physical}, want {key}")
 
 
 def _sync_sink_and_jet_slots(unit, java_unit: dict) -> None:

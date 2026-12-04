@@ -81,10 +81,10 @@ def _install() -> None:
     orig_pending = Game._resolve_pending_psrs
     orig_roll = Game._roll_psr
 
-    def _resolve_physical(self, opp_firing_results):
+    def _resolve_physical(self, *args, **kwargs):
         _IN_PHYSICAL[0] = True
         try:
-            return orig_phys(self, opp_firing_results)
+            return orig_phys(self, *args, **kwargs)
         finally:
             _IN_PHYSICAL[0] = False
 

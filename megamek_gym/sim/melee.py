@@ -684,6 +684,54 @@ def physical_options(
     return out
 
 
+def attack_parts(attacker: Unit, target: Unit, attack_type: str, arm_or_leg_idx: int,
+                 board: Board | None) -> list[dict]:
+    """The kicks / punches a declared attack is made of, each with the to-hit
+    number, damage and hit table it is declared with (no dice): one part, or
+    two for a double punch (left arm, then right: Java's order).
+    ``declare_physical_attack`` fixes these at declaration."""
+    if attack_type == "double_punch":
+        limbs = [(1, "punch"), (0, "punch")]          # LA, RA: Java's order
+    else:
+        limbs = [(arm_or_leg_idx, attack_type)]
+    parts = []
+    for idx, kind in limbs:
+        if kind == "kick":
+            tn = compute_kick_tn(attacker, target, idx, board)
+            dmg = kick_damage(attacker, idx, board)
+        else:
+            tn = compute_punch_tn(attacker, target, idx, board)
+            dmg = punch_damage(attacker, idx, board)
+        parts.append({"kind": kind, "idx": idx, "tn": tn, "damage": dmg,
+                      "table": physical_hit_table(kind, attacker, target, board)})
+    return parts
+
+
+def physical_option_facts(attacker: Unit, target: Unit, option: dict,
+                          board: Board) -> dict:
+    """One ``physical_options`` entry with the rules facts of the attack as it
+    would be declared on this state (no dice): ``side`` (the hit-table side,
+    ``determine_hit_side``), ``parts`` (each kick / punch: kind, limb, to-hit
+    number, P(hit) (Java's rounded ``Compute.oddsAbove``), damage, hit table),
+    ``can_hit`` (every part's to-hit number is 12 or less), and the piloting
+    rolls the attack forces: ``target_roll_on_hit`` / ``attacker_roll_on_miss``
+    (a kick: the target's roll on a hit unless it is prone -- a prone mek cannot
+    fall, Java ``te.canFall()``, TWGameManager.java:12144 -- and the kicker's on
+    a miss unless it is prone; modifier 0; ``_resolve_part``; a unit the hit
+    destroys rolls nothing). The entry's own keys are kept (``tn``,
+    ``expected_damage`` = Princess's score of the option, ``plain_expected_damage``
+    = P(hit) x damage)."""
+    parts = attack_parts(attacker, target, option["attack_type"],
+                         option["arm_or_leg_idx"], board)
+    for p in parts:
+        p["p_hit"] = to_hit_probability(p["tn"])
+    kick = option["attack_type"] == "kick"
+    return {**option, "side": determine_hit_side(attacker, target, board),
+            "parts": parts, "can_hit": all(p["p_hit"] > 0 for p in parts),
+            "target_roll_on_hit": kick and not target.prone,
+            "attacker_roll_on_miss": kick and not attacker.prone}
+
+
 def select_best_physical(
     attacker: Unit, target: Unit, rng: random.Random | None = None,
     arms_fired: set[int] | None = None,
@@ -769,20 +817,7 @@ def declare_physical_attack(
     stream after a single punch, not the odds of any roll."""
     attack_type = attack["attack_type"]
     side = determine_hit_side(attacker, target, board)
-    if attack_type == "double_punch":
-        limbs = [(1, "punch"), (0, "punch")]          # LA, RA: Java's order
-    else:
-        limbs = [(attack["arm_or_leg_idx"], attack_type)]
-    parts = []
-    for idx, kind in limbs:
-        if kind == "kick":
-            tn = compute_kick_tn(attacker, target, idx, board)
-            dmg = kick_damage(attacker, idx, board)
-        else:
-            tn = compute_punch_tn(attacker, target, idx, board)
-            dmg = punch_damage(attacker, idx, board)
-        parts.append({"kind": kind, "idx": idx, "tn": tn, "damage": dmg,
-                      "table": physical_hit_table(kind, attacker, target, board)})
+    parts = attack_parts(attacker, target, attack_type, attack["arm_or_leg_idx"], board)
     for p in parts:
         p["roll"] = d6(2, rng)
     return {"attacker": attacker, "target": target, "attack_type": attack_type,

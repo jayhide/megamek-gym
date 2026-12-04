@@ -22,6 +22,8 @@ def parse_board_dimensions(board_name: str) -> tuple[int, int] | None:
 # the value a saved config without the key (MegaMekConfig.from_saved) gets.
 LEGACY_DEFAULTS: dict = {
     "exclude_passive_opponent_starts": False,   # added 2026-11-25 (default on)
+    "rl_physical": "none",                      # added 2026-12-03 (default off): a run saved
+                                                # before it never kicked or punched
 }
 
 
@@ -132,6 +134,13 @@ class MegaMekConfig:
                                        # (shaping + time_cost) starts a linear decay to 0 at the end of
                                        # training (1.0 = never anneal, 0.5 = anneal over the last half)
     allow_sprint: bool = False         # TacOps sprint: 2x walk MP, +3 heat, no firing
+    rl_physical: str = "none"          # sim only: the RL unit's kick / punch in the physical phase.
+                                       # "none" = it never attacks physically (as the Java bridge);
+                                       # "princess" = it declares Princess's own choice for it
+                                       # (melee.select_best_physical), declared with hers in initiative
+                                       # order: a baseline / comparison arm only, never the recipe
+                                       # (user decision 2026-12-03). Game.rl_physical_phase /
+                                       # rl_physical_policy are the sim API under it.
     firing_mode: str = "heuristic"     # "heuristic" (closest enemy) or "agent_target" (agent picks target)
     jump_mode: str = "heuristic"       # "heuristic" (auto-pick walk/jump per hex) or "action" (model picks mode)
     princess_reply_channels: bool = False  # sim + CNN + 1v1 only: add 4 per-destination channels with the
@@ -385,6 +394,25 @@ class MegaMekConfig:
             raise ValueError(f"opponent_move_top_k must be a non-negative int, got {self.opponent_move_top_k!r}")
         if self.opponent_move_epsilon > 0 and self.backend != "sim":
             raise ValueError("opponent_move_epsilon requires backend='sim'")
+        if self.rl_physical not in ("none", "princess"):
+            raise ValueError(f"rl_physical must be 'none' or 'princess', got {self.rl_physical!r}")
+        if self.rl_physical != "none" and self.backend != "sim":
+            raise ValueError("rl_physical requires backend='sim' (the Java bridge's RL client "
+                             "never attacks physically)")
+        if self.rl_physical != "none" and self.reward_mode == "expected":
+            # Not refused: the reward is the user's design. The asymmetry is
+            # stated so an arm under this pairing is read with it in mind.
+            warnings.warn(
+                f"rl_physical={self.rl_physical!r} with reward_mode='expected': the "
+                f"expected-damage reward charges Princess's expected kick / punch "
+                f"damage to the RL side (firing report 'opp_melee_expected', "
+                f"reward.ExpectedDamageReward) but has no expected term for the RL "
+                f"unit's own physical attack, so its melee earns nothing in the "
+                f"reward while hers is charged. Compare arms under reward_mode="
+                f"'actual', or read this arm's result with the asymmetry in mind.",
+                UserWarning,
+                stacklevel=2,
+            )
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height

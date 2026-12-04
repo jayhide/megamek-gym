@@ -276,6 +276,7 @@ class MegaMekSimEnv(gymnasium.Env):
                 allow_sprint=config.allow_sprint,
                 opponent_move_epsilon=getattr(config, "opponent_move_epsilon", 0.0),
                 opponent_move_top_k=getattr(config, "opponent_move_top_k", 0),
+                rl_physical=getattr(config, "rl_physical", "none"),
             )
         else:
             # Backwards-compatible kwargs construction

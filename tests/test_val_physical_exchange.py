@@ -28,6 +28,11 @@ classified differences left):
   Entity.java:12518-12527 / 12548-12549; ``Mek.getHeatCapacity`` skips only
   destroyed or breached ones, Mek.java:1576): ``Unit.blown_off_sinks``.
 
+Roles swapped (``TestRoleSwapped``): the same phases with Java's Princess unit
+as the sim's RL unit, her attack declared through the RL physical API
+(``Game.rl_physical_phase`` / ``resolve_physical_phase``), compared the same
+way: the RL side's plumbing on Java's dice.
+
 Usage:
     poetry run pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_physical_exchange.py -v
 """
@@ -205,3 +210,82 @@ def test_seeded_blown_off_sinks_lost_is_caught(physical_traces, megamek_dir):
         out = _replay(physical_traces, megamek_dir)
     errors = [e for r in out.values() for e in r.errors]
     assert any("heat capacity sim" in e for e in errors), errors[:10]
+
+
+# ---------------------------------------------------------------------------
+# Roles swapped: Java's Princess attack declared by the sim's RL unit
+# ---------------------------------------------------------------------------
+
+def _replay_swapped(traces, megamek_dir):
+    return {name: validate_physical_trace(trace, fixture_board(megamek_dir, name), swap=True)
+            for name, trace in traces.items()}
+
+
+@pytest.fixture(scope="module")
+def swapped(physical_traces, megamek_dir):
+    out = _replay_swapped(physical_traces, megamek_dir)
+    for name, res in out.items():
+        print(f"\nswapped {name}: {res.summary()}; RL declarations {res.rl_declared}, "
+              f"two-unit roll phases {res.psr_order_phases}")
+    return out
+
+
+class TestRoleSwapped:
+    """The same Java phases with the roles swapped (physical_exchange module
+    docstring): Java's Princess unit is the sim's RL unit, its attack the RL
+    declaration through ``rl_physical_phase`` / ``resolve_physical_phase``, on
+    Java's dice; both units must end in Java's next observation's state, every
+    roll used, the piloting rolls in Java's order. Pins the RL side's plumbing,
+    not an RL decision Java made."""
+
+    @pytest.mark.parametrize("name", list(PHYSICAL_FIXTURES))
+    def test_rl_declaration_resolves_as_in_java(self, swapped, name):
+        res = swapped[name]
+        assert res.rounds >= 1, f"no physical phase replayed ({res.skipped})"
+        assert res.rl_declared == res.rounds
+        assert not res.errors, f"{len(res.errors)} differences:\n" + "\n".join(res.errors[:12])
+
+    def test_coverage(self, swapped, results):
+        """As many phases, attacks and states as the unswapped replay; kicks, a
+        punch, the kicked unit's roll and a fall among them."""
+        for attr in ("rounds", "physical", "physical_hits", "states_compared", "falls"):
+            assert _total(swapped, attr) == _total(results, attr), attr
+        kinds, psr = {}, {}
+        for r in swapped.values():
+            for k, v in r.attack_kinds.items():
+                kinds[k] = kinds.get(k, 0) + v
+            for k, v in r.psr_kinds.items():
+                psr[k] = psr.get(k, 0) + v
+        # no fixture phase has two units rolling (a kick forces one unit's roll):
+        # the order between units is compared but not exercised
+        print(kinds, psr, _total(swapped, "psr_order_phases"))
+        assert sum(v for k, v in kinds.items() if k.startswith("kick")) >= 15
+        assert sum(v for k, v in kinds.items() if k.startswith("punch")) >= 3
+        assert psr.get("kicked", 0) >= 3 and _total(swapped, "falls") >= 2
+
+
+def _rl_declares_the_other_limb():
+    """The RL unit's declaration resolved with the other arm / leg."""
+    from megamek_gym.sim.game_combat import CombatPhaseMixin
+    orig = CombatPhaseMixin.resolve_physical_phase
+
+    def resolve(self, phase, decl):
+        if decl is not None and decl["attack_type"] in ("kick", "punch"):
+            other = dict(decl, arm_or_leg_idx=1 - decl["arm_or_leg_idx"])
+            keys = [(o["attack_type"], o["arm_or_leg_idx"]) for o in phase.options]
+            if (other["attack_type"], other["arm_or_leg_idx"]) in keys:
+                decl = other
+        return orig(self, phase, decl)
+    return _patched(CombatPhaseMixin, "resolve_physical_phase", resolve)
+
+
+@pytest.mark.parametrize("seeded, expect", [
+    (_kick_damage_plus_one, "damage sim"),
+    (_rl_declares_the_other_limb, "Java did not make"),
+    (_piloting_base_plus_one, "base roll sim"),
+], ids=["kick_damage", "other_limb", "piloting_base"])
+def test_swapped_seeded_error_is_caught(physical_traces, megamek_dir, seeded, expect):
+    with seeded():
+        out = _replay_swapped(physical_traces, megamek_dir)
+    errors = [e for r in out.values() for e in r.errors]
+    assert any(expect in e for e in errors), errors[:10]
