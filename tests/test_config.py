@@ -232,6 +232,20 @@ class TestMegaMekConfig:
         with pytest.raises(ValueError, match="max_bv_ratio"):
             MegaMekConfig(max_bv_ratio=-1)
 
+    def test_rl_physical_with_expected_reward_warns_of_the_asymmetry(self):
+        """rl_physical on under reward_mode='expected': a warning (not a refusal)
+        naming the asymmetry -- Princess's expected melee is charged to the RL side,
+        the RL unit's own attack has no expected term."""
+        with pytest.warns(UserWarning, match=r"rl_physical='princess'.*opp_melee_expected"
+                                             r".*no expected term for the RL"):
+            cfg = MegaMekConfig(rl_physical="princess", reward_mode="expected")
+        assert cfg.rl_physical == "princess"
+        # neither half alone warns
+        for kw in ({"rl_physical": "princess"}, {"reward_mode": "expected"}):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                MegaMekConfig(**kw)
+
     def test_cnn_requires_hierarchical(self):
         with pytest.raises(ValueError, match="use_cnn.*hierarchical"):
             MegaMekConfig(action_space_type="flat", use_cnn=True, backend="java")

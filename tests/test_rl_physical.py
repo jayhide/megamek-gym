@@ -16,12 +16,14 @@ What is pinned:
 """
 from __future__ import annotations
 
+import math
 import random
 
 import pytest
 
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.sim import game_combat as gc
+from megamek_gym.sim import melee as melee_mod
 from megamek_gym.sim.elevation import place
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.melee import (
@@ -152,29 +154,275 @@ def test_no_turn_when_prone_shut_down_or_alone():
     assert g.rl_physical_phase({}, [{}]) is None
 
 
-def test_facts_are_what_the_declaration_fixes():
-    """Per option: side, each part's to-hit number, damage and hit table are the
-    declared attack's (``declare_physical_attack``); P(hit) is the odds table's;
-    ``can_hit`` = every part at 12 or less."""
+def _resolve_forced(g: Game, phase, option: dict, roll: int, monkeypatch) -> dict:
+    """Play the physical phase on a clone of *g* with only the RL unit attacking
+    (Princess's attack off), its declaration *option* and every to-hit roll of it
+    forced to *roll*; record what resolution did: each part's hit, the hit table and
+    side the location was rolled on, the damage applied and its rear flag, and the
+    piloting rolls pending on each unit when the phase's rolls are made."""
+    c = g.clone(17)
+    c.princess_physical = False
+    seen = {"tables": [], "damage": [], "pending": {}}
+    real_decl = gc.declare_physical_attack
+    real_loc = melee_mod._roll_physical_location
+    real_dmg = melee_mod.apply_damage
+    real_psr = type(c)._resolve_pending_psrs
+
+    def decl(att, tgt, a, rng, board=None):
+        d = real_decl(att, tgt, a, rng, board=board)
+        for part in d["parts"]:
+            part["roll"] = roll
+        return d
+
+    def loc(table, side, rng):
+        seen["tables"].append((table, side))
+        return real_loc(table, side, rng)
+
+    def dmg(unit, location, amount, *a, **k):
+        seen["damage"].append((amount, k.get("rear")))
+        return real_dmg(unit, location, amount, *a, **k)
+
+    def psr(self, unit):
+        seen["pending"][unit.entity_id] = list(unit.pending_psrs)
+        return real_psr(self, unit)
+
+    with monkeypatch.context() as m:
+        m.setattr(gc, "declare_physical_attack", decl)
+        m.setattr(melee_mod, "_roll_physical_location", loc)
+        m.setattr(melee_mod, "apply_damage", dmg)
+        m.setattr(type(c), "_resolve_pending_psrs", psr)
+        out = c.resolve_physical_phase(phase, option)
+    (res,) = out
+    seen["hits"] = ([p["hit"] for p in res["punches"]] if "punches" in res
+                    else [res["hit"]])
+    seen["target_destroyed"] = c.opp_units[0].destroyed
+    seen["attacker_destroyed"] = c.rl_unit.destroyed
+    seen["ids"] = (c.rl_unit.entity_id, c.opp_units[0].entity_id)
+    return seen
+
+
+def test_facts_are_what_resolution_does(monkeypatch):
+    """Each fact of an option against *resolution*, not its own formula: the option is
+    declared through ``resolve_physical_phase`` on a clone with every to-hit roll
+    forced, once per roll 2..12. Per part, the rolls that hit are those >= its to-hit
+    number and their odds (Java's truncated table) are its P(hit); ``can_hit`` = a 12
+    hits every part; a hit rolls its location on the fact's hit table and side and
+    applies the fact's damage (rear flag = side); the kick's piloting rolls are those
+    pending when the phase's rolls are made (forced hit: the target's "kicked" roll
+    unless it is prone; forced miss: the kicker's "missed kick" roll), punches none.
+    Targets are prone in about half the states."""
     rng = random.Random(3)
-    checked = 0
-    for _ in range(150):
+    checked = prone_kicks = standing_kicks = misses = 0
+    for _ in range(90):
         a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)
         p, q = _adjacent_pair(Game(rl_unit_name=a_name, opponent_unit_names=b_name), rng)
         g = _setup(a_name, b_name, p, q)
-        for o in g.rl_physical_phase({}, [{}]).options:
-            d = declare_physical_attack(g.rl_unit, g.opp_units[0], o, random.Random(0),
-                                        board=g.board)
-            assert d["side"] == o["side"]
-            assert [{k: v for k, v in part.items() if k != "roll"} for part in d["parts"]] \
-                == [{k: v for k, v in part.items() if k != "p_hit"} for part in o["parts"]]
-            assert o["can_hit"] == all(part["tn"] <= 12 for part in o["parts"])
-            assert o["target_roll_on_hit"] == o["attacker_roll_on_miss"] == (
-                o["attack_type"] == "kick")
+        if rng.random() < 0.5:
+            g.opp_units[0].prone = True
+        phase = g.rl_physical_phase({}, [{}])
+        for o in phase.options:
+            by_roll = {r: _resolve_forced(g, phase, o, r, monkeypatch) for r in range(2, 13)}
+            rl_id, opp_id = by_roll[12]["ids"]
+            for i, part in enumerate(o["parts"]):
+                hit_rolls = [r for r, s in by_roll.items() if s["hits"][i]]
+                assert hit_rolls == [r for r in range(2, 13) if r >= part["tn"]]
+                exact = sum(6 - abs(7 - r) for r in hit_rolls) / 36
+                assert part["p_hit"] == pytest.approx(math.floor(exact * 1000 + 1e-9) / 1000)
+            assert o["can_hit"] == all(by_roll[12]["hits"])
+            # a hit: the fact's table, side and damage
+            for s in by_roll.values():
+                hit_parts = [pt for pt, h in zip(o["parts"], s["hits"]) if h]
+                assert s["tables"][:len(hit_parts)] == [(pt["table"], o["side"])
+                                                        for pt in hit_parts]
+                assert s["damage"][:len(hit_parts)] == [(pt["damage"], o["side"] == "rear")
+                                                        for pt in hit_parts]
+            # the piloting rolls the attack forces
+            hit, miss = by_roll[12], by_roll[2]
+            kicked = ("kicked", 0) in hit["pending"].get(opp_id, [])
+            if not hit["target_destroyed"] and all(hit["hits"]):
+                assert kicked == o["target_roll_on_hit"]
+            if o["attack_type"] == "kick" and all(hit["hits"]):
+                prone_kicks += g.opp_units[0].prone
+                standing_kicks += not g.opp_units[0].prone
+            if not any(miss["hits"]):
+                misses += 1
+                missed = ("missed kick", 0) in miss["pending"].get(rl_id, [])
+                assert missed == o["attacker_roll_on_miss"]
+                assert ("kicked", 0) not in miss["pending"].get(opp_id, [])
+            if o["attack_type"] != "kick":
+                assert not o["target_roll_on_hit"] and not o["attacker_roll_on_miss"]
+                assert ("kicked", 0) not in hit["pending"].get(opp_id, [])
             tns = o["tn"] if isinstance(o["tn"], tuple) else (o["tn"],)
             assert sorted(tns) == sorted(part["tn"] for part in o["parts"])
             checked += 1
-    assert checked > 100
+    assert checked > 60 and prone_kicks >= 5 and standing_kicks >= 10 and misses > 30, (
+        checked, prone_kicks, standing_kicks, misses)
+
+
+def test_kick_facts_prone_target_control():
+    """Seeded-error control both ways: the same kick with the target prone and
+    standing differs exactly in ``target_roll_on_hit``."""
+    g = _setup(JENNER, JENNER, (7, 7, 3), (7, 8, 0))
+    kick = next(o for o in g.rl_physical_phase({}, [{}]).options
+                if o["attack_type"] == "kick")
+    assert kick["target_roll_on_hit"] and kick["attacker_roll_on_miss"]
+    g.opp_units[0].prone = True
+    kick_p = next(o for o in g.rl_physical_phase({}, [{}]).options
+                  if o["attack_type"] == "kick")
+    assert not kick_p["target_roll_on_hit"] and kick_p["attacker_roll_on_miss"]
+
+
+# -- 1 vs 2 ---------------------------------------------------------------------------
+
+def _setup2(rl_name, opp_names, rl_pos, opp_poss, seed=0):
+    """A 1 vs 2 game with the three units placed (x, y, facing), nobody moved."""
+    g = Game(rl_unit_name=rl_name, opponent_unit_names=list(opp_names))
+    g.reset(seed=seed)
+    for u, pos in zip((g.rl_unit, *g.opp_units), (rl_pos, *opp_poss)):
+        u.clear_turn_state()
+        place(u, g.board, pos[0], pos[1])
+        u.facing = pos[2]
+        u.movement_type, u.moved_hexes = "none", 0
+    g._fire_plans = {}
+    return g
+
+
+def _two_neighbours(g: Game, rng: random.Random):
+    """The RL unit's hex and two distinct adjacent hexes, random facings."""
+    w, h = g.board.width, g.board.height
+    while True:
+        x, y = rng.randrange(1, w - 1), rng.randrange(1, h - 1)
+        nbrs = [(nx, ny) for nx in range(x - 1, x + 2) for ny in range(y - 1, y + 2)
+                if (nx, ny) != (x, y) and 0 <= nx < w and 0 <= ny < h
+                and g.board.hex_distance(x, y, nx, ny) == 1]
+        if len(nbrs) >= 2:
+            a, b = rng.sample(nbrs, 2)
+            return ((x, y, rng.randrange(6)), (*a, rng.randrange(6)), (*b, rng.randrange(6)))
+
+
+def _hand_rule(g: Game, strict: bool = True):
+    """Java ``PhysicalCalculator.getBestPhysical`` (PhysicalCalculator.java:271-316)
+    written out: every enemy in entity order (``getEntitiesVector``), its
+    ``getBestPhysicalAttack`` (``select_best_physical``), the best kept on a strict
+    ``>`` (``strict=False``: ``>=``, the seeded-error control). Returns (target index,
+    attack type, limb) or None."""
+    rl = g.rl_unit
+    best = None
+    for opp in sorted(g.opp_units, key=lambda u: u.entity_id):
+        one = select_best_physical(rl, opp, None, arms_fired=set(), board=g.board,
+                                   secondary_facing=rl.facing, arms_flipped=False)
+        if one is None:
+            continue
+        better = (best is None or one["expected_damage"] > best[1] if strict
+                  else best is None or one["expected_damage"] >= best[1])
+        if better:
+            best = ((g.opp_units.index(opp), one["attack_type"], one["arm_or_leg_idx"]),
+                    one["expected_damage"])
+    return None if best is None else best[0]
+
+
+def test_1v2_options_per_target_and_rule_choice_in_entity_order():
+    """1 vs 2, random adjacent placements: the options are each live opponent's
+    ``physical_options`` in opponent order, tagged with its index and entity id; the
+    rule choice is ``getBestPhysical``'s (hand loop, entity order, strict ``>``),
+    ties included: on a tie the first opponent in entity order keeps it (the ``>=``
+    control picks the other)."""
+    rng = random.Random(21)
+    board_game = Game(rl_unit_name=JENNER, opponent_unit_names=[JENNER] * 2)
+    both = ties = 0
+    for k in range(200):
+        same = k % 2 == 0                      # same-unit pairs make ties likely
+        a = rng.choice(UNITS)
+        b = rng.choice(UNITS)
+        names = (b, b) if same else (b, rng.choice(UNITS))
+        p, q, r = _two_neighbours(board_game, rng)
+        g = _setup2(a, names, p, (q, r))
+        phase = g.rl_physical_phase({}, [{}, {}])
+        for i, opp in enumerate(g.opp_units):
+            mine = [o for o in phase.options if o["target"] == i]
+            assert [_strip(o) for o in mine] == physical_options(
+                g.rl_unit, opp, g.board, set(), g.rl_unit.facing, False)
+            assert all(o["target_id"] == opp.entity_id for o in mine)
+        assert [o["target"] for o in phase.options] == sorted(o["target"] for o in phase.options)
+        want = _hand_rule(g)
+        assert gc.physical_option_key(phase.rule_choice) == want
+        if len({o["target"] for o in phase.options}) == 2:
+            both += 1
+        if want is not None and _hand_rule(g, strict=False) != want:
+            ties += 1
+            assert want[0] == 0
+    assert both >= 20 and ties >= 3, (both, ties)
+
+
+def test_1v2_constructed_tie_goes_to_the_first_entity():
+    """A tie built on purpose: two identical opponents on a placement (found by
+    search) where both best attacks score exactly the same. The rule keeps the
+    opponent first in entity order, whichever of the two hexes it stands on (the
+    placements swapped); the ``>=`` control takes the second."""
+    found = None
+    rng = random.Random(5)
+    for _ in range(3000):
+        p, q, r = _two_neighbours(Game(rl_unit_name=JENNER, opponent_unit_names=[JENNER] * 2),
+                                  rng)
+        g = _setup2(JENNER, (JENNER, JENNER), p, (q, r))
+        ph = g.rl_physical_phase({}, [{}, {}])
+        best = [select_best_physical(g.rl_unit, o, None, arms_fired=set(), board=g.board,
+                                     secondary_facing=g.rl_unit.facing)
+                for o in g.opp_units]
+        if all(best) and best[0]["expected_damage"] == best[1]["expected_damage"] > 0:
+            found = (p, q, r)
+            break
+    assert found is not None
+    p, q, r = found
+    for order in ((q, r), (r, q)):
+        g = _setup2(JENNER, (JENNER, JENNER), p, order)
+        ph = g.rl_physical_phase({}, [{}, {}])
+        assert ph.rule_choice["target"] == 0
+        assert ph.rule_choice["target_id"] == min(o.entity_id for o in g.opp_units)
+        assert gc.physical_option_key(ph.rule_choice) == _hand_rule(g)
+        assert _hand_rule(g, strict=False)[0] == 1     # the control sees the tie
+
+
+def test_1v2_declaration_against_the_second_opponent_resolves_on_it(monkeypatch):
+    """A declaration against opponent 1 hits opponent 1: the result names it, its
+    armor takes the declared damage, opponent 0 and the RL unit take none (Princess's
+    attacks off, the to-hit roll forced to 12)."""
+    rng = random.Random(9)
+    done = 0
+    for _ in range(300):
+        p, q, r = _two_neighbours(Game(rl_unit_name=JENNER, opponent_unit_names=[JENNER] * 2),
+                                  rng)
+        g = _setup2(JENNER, (JENNER, JENNER), p, (q, r))
+        ph = g.rl_physical_phase({}, [{}, {}])
+        opt = next((o for o in ph.options if o["target"] == 1 and o["can_hit"]
+                    and o["attack_type"] != "double_punch"), None)
+        if opt is None:
+            continue
+        g.princess_physical = False
+        before = [u.to_obs_dict() for u in (g.rl_unit, *g.opp_units)]
+        hp = [sum(map(sum, u.armor)) for u in g.opp_units]
+        real_decl = gc.declare_physical_attack
+
+        def decl(att, tgt, a, rng_, board=None):
+            d = real_decl(att, tgt, a, rng_, board=board)
+            for part in d["parts"]:
+                part["roll"] = 12
+            return d
+
+        with monkeypatch.context() as m:
+            m.setattr(gc, "declare_physical_attack", decl)
+            (res,) = g.resolve_physical_phase(ph, opt)
+        assert res["attacker"] == g.rl_unit.entity_id
+        assert res["target"] == g.opp_units[1].entity_id and res["hit"]
+        after = [sum(map(sum, u.armor)) for u in g.opp_units]
+        assert after[0] == hp[0]
+        assert hp[1] - after[1] == opt["parts"][0]["damage"]
+        assert g.opp_units[0].to_obs_dict() == before[1]
+        assert g._last_rl_physical["declared"] == list(gc.physical_option_key(opt))
+        done += 1
+        if done >= 10:
+            break
+    assert done >= 10
 
 
 # -- declaration ----------------------------------------------------------------------

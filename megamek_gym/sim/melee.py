@@ -715,8 +715,10 @@ def physical_option_facts(attacker: Unit, target: Unit, option: dict,
     number, P(hit) (Java's rounded ``Compute.oddsAbove``), damage, hit table),
     ``can_hit`` (every part's to-hit number is 12 or less), and the piloting
     rolls the attack forces: ``target_roll_on_hit`` / ``attacker_roll_on_miss``
-    (a kick: the target's roll on a hit, the kicker's on a miss, modifier 0;
-    ``_resolve_part``). The entry's own keys are kept (``tn``,
+    (a kick: the target's roll on a hit unless it is prone -- a prone mek cannot
+    fall, Java ``te.canFall()``, TWGameManager.java:12144 -- and the kicker's on
+    a miss unless it is prone; modifier 0; ``_resolve_part``; a unit the hit
+    destroys rolls nothing). The entry's own keys are kept (``tn``,
     ``expected_damage`` = Princess's score of the option, ``plain_expected_damage``
     = P(hit) x damage)."""
     parts = attack_parts(attacker, target, option["attack_type"],
@@ -726,7 +728,8 @@ def physical_option_facts(attacker: Unit, target: Unit, option: dict,
     kick = option["attack_type"] == "kick"
     return {**option, "side": determine_hit_side(attacker, target, board),
             "parts": parts, "can_hit": all(p["p_hit"] > 0 for p in parts),
-            "target_roll_on_hit": kick, "attacker_roll_on_miss": kick}
+            "target_roll_on_hit": kick and not target.prone,
+            "attacker_roll_on_miss": kick and not attacker.prone}
 
 
 def select_best_physical(

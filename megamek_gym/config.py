@@ -399,6 +399,20 @@ class MegaMekConfig:
         if self.rl_physical != "none" and self.backend != "sim":
             raise ValueError("rl_physical requires backend='sim' (the Java bridge's RL client "
                              "never attacks physically)")
+        if self.rl_physical != "none" and self.reward_mode == "expected":
+            # Not refused: the reward is the user's design. The asymmetry is
+            # stated so an arm under this pairing is read with it in mind.
+            warnings.warn(
+                f"rl_physical={self.rl_physical!r} with reward_mode='expected': the "
+                f"expected-damage reward charges Princess's expected kick / punch "
+                f"damage to the RL side (firing report 'opp_melee_expected', "
+                f"reward.ExpectedDamageReward) but has no expected term for the RL "
+                f"unit's own physical attack, so its melee earns nothing in the "
+                f"reward while hers is charged. Compare arms under reward_mode="
+                f"'actual', or read this arm's result with the asymmetry in mind.",
+                UserWarning,
+                stacklevel=2,
+            )
         # Validate that board dimensions can be resolved
         _ = self.resolved_board_width
         _ = self.resolved_board_height

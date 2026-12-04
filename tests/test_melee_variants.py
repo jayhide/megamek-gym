@@ -12,7 +12,11 @@ import torch
 from megamek_gym.agent import SpatialHierarchicalAgent
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.oracle import EncodedState
+from megamek_gym.sim import game_combat as gc
 from megamek_gym.sim.game_combat import CombatPhaseMixin
+from megamek_gym.sim.melee import (
+    declare_physical_attack, resolve_declared_attack, select_best_physical,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("melee_variants",
@@ -128,6 +132,143 @@ def test_physical_stats_read_the_round_log(runner):
         assert g["rl_attacks"] + g["opp_attacks"] == len(res)
         assert g["rl_attacks"] == sum(1 for e in game.round_log
                                       if (e.get("rl_physical") or {}).get("declared"))
+
+
+# The tool as of b06bbba (before the API): its patch of ``_resolve_physical`` with the
+# statistics counted inline, and its ``play`` loop, verbatim but for the search /
+# forced modes (not compared here). The reference the round-log statistics must equal.
+_OLD_ORIG_FIRING = gc.CombatPhaseMixin._resolve_firing
+
+
+def _old_resolve_firing(self):
+    rl, opps = _OLD_ORIG_FIRING(self)
+    self._probe_rl_firing = rl
+    return rl, opps
+
+
+def _old_dist(board, a, b) -> int:
+    return board.hex_distance(a.x, a.y, b.x, b.y)
+
+
+def _old_resolve_physical(self, opp_firing_results, *_):
+    mode = self.__dict__.get("_phys_mode", "opp")
+    stats = self.__dict__.get("_phys_stats")
+    results = []
+    rl = self.rl_unit
+    rl.start_damage_phase()
+    for opp in self.opp_units:
+        opp.start_damage_phase()
+    if rl.destroyed or all(o.destroyed for o in self.opp_units):
+        return results
+    chosen = []  # (attacker, target, attack, is_rl)
+    if mode in ("opp", "both"):
+        for i, opp in enumerate(self.opp_units):
+            if opp.destroyed or opp.prone or opp.shutdown:
+                continue
+            fr = opp_firing_results[i] if i < len(opp_firing_results) else {}
+            sf, fl = self._torso_after_firing(opp, rl)
+            a = select_best_physical(opp, rl, self.rng, arms_fired=fr.get("arms_fired", set()),
+                                     board=self.board, secondary_facing=sf, arms_flipped=fl)
+            if a is not None:
+                chosen.append((opp, rl, a, False))
+    if stats is not None:
+        stats["adj_rounds"] += int(any(not o.destroyed and _old_dist(self.board, rl, o) == 1
+                                       for o in self.opp_units))
+    if not (rl.destroyed or rl.prone or rl.shutdown):
+        rf = self.__dict__.get("_probe_rl_firing") or {}
+        live = [o for o in self.opp_units if not o.destroyed]
+        tgt = min(live, key=lambda o: _old_dist(self.board, rl, o)) if live else None
+        if tgt is not None:
+            sf, fl = self._torso_after_firing(rl, tgt) if rf else (rl.facing, False)
+            arms_fired = rf.get("arms_fired", set())
+            a = select_best_physical(rl, tgt, self.rng, arms_fired=arms_fired,
+                                     board=self.board, secondary_facing=sf, arms_flipped=fl)
+            if a is not None and stats is not None:
+                stats["rl_could"] += 1
+                stats["rl_could_kick"] += a["attack_type"] == "kick"
+                stats["rl_could_xd"] += a.get("plain_expected_damage", 0.0)
+            if a is not None and mode == "both":
+                chosen.append((rl, tgt, a, True))
+    chosen.sort(key=lambda c: 0 if c[3] == self.rl_moves_first else 1)
+    declared = [declare_physical_attack(att, tgt, a, self.rng, board=self.board)
+                for att, tgt, a, _ in chosen]
+    for (att, tgt, a, is_rl), decl in zip(chosen, declared):
+        r = resolve_declared_attack(decl, self.rng, board=self.board)
+        results.append(r)
+        if stats is not None:
+            k = "rl" if is_rl else "opp"
+            stats[k + "_attacks"] += 1
+            stats[k + "_kicks"] += a["attack_type"] == "kick"
+            hit = r.get("hit") if "hit" in r else any(p.get("hit") for p in r.get("punches", []))
+            stats[k + "_hits"] += int(bool(hit))
+            stats[k + "_pdmg"] += r.get("damage", 0) or 0
+    all_units = [rl, *self.opp_units]
+    for u in all_units:
+        if u.damage_this_phase >= 20 and not u.prone and not u.destroyed:
+            u.pending_psrs.append((f"{u.damage_this_phase} physical damage", 1))
+    for u in all_units:
+        was_prone = u.prone
+        falls = self._resolve_pending_psrs(u)
+        if stats is not None and falls and u.prone and not was_prone:
+            stats["rl_fell" if u is rl else "opp_fell"] += 1
+        if falls:
+            for r in results:
+                if r.get("attacker") == u.entity_id:
+                    r["attacker_falls"] = falls
+                    break
+                if r.get("target") == u.entity_id:
+                    r["target_falls"] = falls
+                    break
+    return results
+
+
+def _old_play(runner, arm: str, seed: int) -> dict:
+    fire, phys = mv.ARMS[arm]
+    env, w = runner.worker.env, runner.worker
+    obs, info = env.reset(seed=seed)
+    stats = {k: 0 for k in mv._STATS}
+    stats["rl_could_xd"] = 0.0
+    probe = {"seen": set(), "phases": 0, "differs": {}}
+    done = False
+    while not done:
+        g = env._game
+        enc = EncodedState(obs=obs, masks=info["action_mask"], lookup=env._hex_move_lookup)
+        action = w.greedy_actions([enc])[0]
+        g._fire_variant = fire
+        g._fire_probe = probe
+        g._phys_mode = phys
+        g._phys_stats = stats
+        obs, _, term, trunc, info = env.step(action)
+        done = term or trunc
+    game = env._game
+    rl_dmg = sum((e.get("rl_firing") or {}).get("total_damage", 0) or 0 for e in game.round_log)
+    opp_dmg = sum(sum((f or {}).get("total_damage", 0) or 0 for f in e.get("opp_firings") or [])
+                  for e in game.round_log)
+    return dict(seed=seed, outcome=mv.OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW"),
+                rounds=len(game.round_log), fire_phases=probe["phases"],
+                differs=probe["differs"], rl_dmg=rl_dmg, opp_dmg=opp_dmg, rl_heat10_rounds=0,
+                **stats)
+
+
+def test_stats_equal_the_old_inline_counting(runner, monkeypatch):
+    """Per game and per field: the record the API-based tool builds from the round log
+    (every ``_STATS`` field, outcome, rounds, damage, fire-plan probe) equals the record
+    of the b06bbba tool, which counted inside its patched phase, on fixed seeds of
+    every non-search arm."""
+    seeds = range(31, 43)
+    totals = {k: 0 for k in mv._STATS}
+    for arm in ("base", "rlphys", "nophys", "cool", "coolphys"):
+        new = mv.run(runner, arm, len(seeds), seeds[0])
+        with mv.melee_variants(), monkeypatch.context() as m:
+            m.setattr(gc.CombatPhaseMixin, "_resolve_physical", _old_resolve_physical)
+            m.setattr(gc.CombatPhaseMixin, "_resolve_firing", _old_resolve_firing)
+            old = [_old_play(runner, arm, s) for s in seeds]
+        for s, a, b in zip(seeds, new, old):
+            assert a == b, (arm, s, {k: (a.get(k), b.get(k)) for k in b if a.get(k) != b.get(k)})
+            for k in mv._STATS:
+                totals[k] += a[k]
+    # the games exercise every count (falls of both sides included)
+    assert all(totals[k] > 0 for k in mv._STATS), totals
 
 
 def test_cli(ckpt, tmp_path):
