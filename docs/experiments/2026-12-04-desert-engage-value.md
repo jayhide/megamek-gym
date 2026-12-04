@@ -1,6 +1,6 @@
 # Desert ridge stand: what is engaging the parked Princess worth?
 
-Date: 2026-12-04 · Status: **running** (design committed before any quoted measurement)
+Date: 2026-12-04 · Status: **concluded 2026-12-04 (UrbanMech, Hunchback)** — **standing is right** for both units by the pre-registered rule: from the policy's own standoff states every go-round arm loses more than it wins against the policy's play (best arm, paired W − L: UrbanMech −9.9 ± 2.0, Hunchback −12.8 ± 2.1, both seeds each), and the reward pays standing more too. Engaging buys scoreboard wins (+16 per 100 standoff games) with more losses. Design committed (`c273040`) before any quoted number.
 Git: megamek-gym: tool change `098f4aa` (`tools/analysis/engage_value.py`: standoff subset, `--skip-unstalled`); this
 entry committed before any quoted number; measurements from a clean worktree at the entry's commit, compiled pathfinder
 built for it, main checkout's venv interpreter. megamek: not used (sim only). Workstation, ≤ 6 processes. No training,
@@ -94,10 +94,134 @@ Seen before writing: one 12-game timing smoke on the UrbanMech 9401 checkpoint (
 
 ## Runs
 
-(filled in after the runs)
+Workstation, 2026-12-04, after the design commit `c273040`. Clean worktree at `c273040` (`megamek_gym/` identical to
+`32d20b7`; last sim commit `48b8cbe`, games identical to the checkpoints' sim `39f3d84` by the cap-80 entry's hash
+check, carried over), compiled pathfinder built for it (fingerprint `82d9db2d1d6c7169`; no fallback warning in any
+worker log), main checkout's venv interpreter, 6 worker processes, ~6 min per checkpoint. One command per checkpoint
+(`runs/analysis/desert_engage_1204/run.sh`):
+
+```bash
+engage_value.py --checkpoint runs/<run>/checkpoints/latest.pt \
+  --arms policy hybrid hybrid:2 hybrid:3 latch latch:2 latch:3 walk walk:2 \
+  --opp-starts all --games-per-start 2000 --seed-base 1000 --workers 6 --skip-unstalled
+```
+
+A first launch died before any game (the worktree had no `../megamek` beside it, so the env found no Desert board
+file); rerun with the symlink. Records (gitignored): `runs/analysis/desert_engage_1204/cnn-mir-<unit>-desert-sb1202_<seed>.json`
+(summary + every game), `.txt` (the tool's print), `table.py` → `table_{urbie,hbk}.txt` (per-seed and pooled S tables,
+returns), `park_cut.py` → `park_cut.txt` (the post-hoc parking sub-cut below). Preta / Locust (secondary) queued behind
+in the same script. Every number below is **measured here** unless marked carried over.
 
 ## Results
 
+### Standoff subset S (decision rule)
+
+S = games in which the policy reached a standoff (out of sight, enemy in one hex for 3 decisions); every arm on the
+same S games, paired with the policy's game. W / L / D on S; differences vs `policy` in points per 100 S games, ± 1 SE.
+
+| Checkpoint | S (of 2,000) | `policy` on S | best arm (by W − L) | its W / L / D | ΔW | Δ(W − L) | latch (all R) Δ(W − L) |
+|---|---|---|---|---|---|---|---|
+| UrbanMech 9401 | 733 (36.6 %) | 110 / 24 / 599 | `hybrid` | 254 / 255 / 224 | +19.6 ± 1.8 | **−11.9 ± 3.0** | −19.8 to −28.9 |
+| UrbanMech 9402 | 719 (36.0 %) | 119 / 25 / 575 | `hybrid:3` | 215 / 173 / 331 | +13.4 ± 1.6 | **−7.2 ± 2.7** | −21.4 to −28.5 |
+| **UrbanMech pooled** | 1,452 | 229 / 49 / 1,174 | `hybrid` | 471 / 435 / 546 | +16.7 ± 1.2 | **−9.9 ± 2.0** | −20.6 to −28.7 |
+| Hunchback 9401 | 977 (48.9 %) | 391 / 75 / 511 | `hybrid` | 546 / 357 / 74 | +15.9 ± 1.8 | **−13.0 ± 3.1** | −18.2 to −19.5 |
+| Hunchback 9402 | 968 (48.4 %) | 378 / 49 / 541 | `hybrid:2` | 524 / 307 / 137 | +15.1 ± 1.8 | **−11.6 ± 2.8** | −19.1 to −29.0 |
+| **Hunchback pooled** | 1,945 | 769 / 124 / 1,052 | `hybrid` | 1,085 / 688 / 172 | +16.2 ± 1.2 | **−12.8 ± 2.1** | −18.7 to −24.3 |
+
+- **Rule: "standing is right" for both units.** Every one of the six hybrid / latch arms has a pooled Δ(W − L) ≤ −5
+  (UrbanMech best −9.9, Hunchback best −12.8), and on each seed separately (worst-case best arm −7.2). Every arm adds
+  wins (+10 to +27 per 100 S games) and more losses than that.
+- Going round is a losing fight: of the games the engaging arms decide on S, the UrbanMech wins 50–55 % with `hybrid`,
+  41–45 % with `latch`; the Hunchback 61 % with `hybrid` (against the policy's own 86 % of decided S games, many of
+  them games where Princess later comes to it). `latch` (the walker fights) is worse than `hybrid` (the policy fights
+  once in sight) on all four checkpoints: the fight goes better when the trained policy plays it.
+- Standing off a little (`:2` / `:3`) does not rescue it (`hybrid:2` / `hybrid:3`: UrbanMech −15.4 / −10.1, Hunchback −14.0 / −16.2).
+- Context, not in the rule (games not from the policy's states): `walk` / `walk:2` from round 1 lose 48–68 W − L
+  points over the whole cell; on S, `walk:2` is −16.2 (UrbanMech) / −38.5 (Hunchback).
+
+**Whole cell** (2,000 games; non-S games are the policy's own): best arm `hybrid` ΔW +7.2 / +4.9 (UrbanMech
+9401 / 9402), +7.8 / +8.1 (Hunchback), Δ(W − L) −4.3 / −2.9, −6.3 / −6.0 (± 1.0–1.5). The policy over 2,000 games:
+UrbanMech 1,095 / 237 / 668 and 1,085 / 272 / 643; Hunchback 1,173 / 291 / 536 and 1,149 / 283 / 568 (scoreboard
+2 × 1,000 on other seeds: 53.5–54.6 / 53.6–58.5 % wins, carried over).
+
+### Where the standoffs are
+
+First-standoff hexes (RL unit / Princess) of the policy's S games: UrbanMech (4,0) / (4,3) 265 + 350, (3,0) / (4,3) 175
+(9401), (2,0) or (2,1) / (4,3) 49 (9401) / 98 (9402) — the parking entry's stand; the rest elsewhere ((8,3) / (11,4), (6,3) / (6,5), …).
+Hunchback: S is broader than the parking: (9,2) / (8,5) 208 and (8,3) / (8,5) 186 are the largest single pairs (east
+side, Princess briefly static, and the policy goes on to win many of those: 40 % of S games are policy wins); the
+parking pairs (0,2) / (1,1) / (2,1) / (4,0) → (4,3) / (4,7) are ~40 %. The rule was written on S, so it stands; the
+post-hoc cut below asks whether the parked states alone read differently.
+
+### Post-hoc: the parked states only (not pre-registered)
+
+S games whose first standoff had Princess on (4,3) or (4,7) (`park_cut.txt`): UrbanMech 495 + 471, Hunchback 375 + 418.
+There the policy draws 99 % (UrbanMech 5 / 6 / 955, Hunchback 16 / 7 / 770, pooled).
+
+| Unit (pooled) | arm | W / L / D | ΔW | Δ(W − L) | return, γ 0.9 (policy ≈ 0.00) |
+|---|---|---|---|---|---|
+| UrbanMech | `hybrid` | 234 / 333 / 399 | +23.7 ± 1.4 | −10.1 ± 2.5 | −0.059 |
+| UrbanMech | `latch:3` | 362 / 567 / 37 | +37.0 ± 1.6 | −21.1 ± 3.1 | −0.211 |
+| Hunchback | `latch:2` (best) | 356 / 397 / 40 | +42.9 ± 1.8 | −6.3 ± 3.5 | −0.320 |
+| Hunchback | `hybrid` | 281 / 435 / 77 | +33.4 ± 1.8 | −20.6 ± 3.3 | −0.388 |
+
+Same reading on the parked states alone: the best arm is −6 (Hunchback `latch:2`, within 2 SE of even; here a latch arm is best) to −10 (UrbanMech); going
+round to a parked Princess wins 41 % (UrbanMech `hybrid`) to 47 % (Hunchback `latch:2`) of the games it decides.
+
+### In the training reward's terms
+
+Pooled S, mean discounted return from round 1 under each checkpoint's own reward (`expected`, `draw_penalty 0.5`,
+`time_cost 0`); break-even = the smallest `time_cost` / `draw_penalty` at which the arm's return reaches the policy's.
+
+| Unit | γ | `policy` | `hybrid` | gap | break-even `time_cost` | break-even `draw_penalty` |
+|---|---|---|---|---|---|---|
+| UrbanMech | 0.9 (trained) | +0.234 | +0.190 | 0.044 | 0.112 | 7.4 |
+| UrbanMech | 0.99 | +0.307 | −0.051 | 0.358 | 0.072 | 1.73 |
+| Hunchback | 0.9 (trained) | +0.747 | +0.498 | 0.249 | 0.319 | 55 |
+| Hunchback | 0.99 | +1.491 | +0.858 | 0.633 | 0.080 | 2.59 |
+
+Every engaging arm's return is below the policy's at every γ (UrbanMech 0.04–0.29 at γ 0.9 over the six arms,
+Hunchback 0.25–0.44). The reward and the outcome agree: standing is both the better-paid and the better-scoring choice
+in W − L. A lever large enough to make the reward prefer engaging (`time_cost` ≥ 0.11 / 0.32 per round at γ 0.9; no
+feasible `draw_penalty`) would pay the agent to trade W − L for wins.
+
+### Against the prediction
+
+| Prediction | Measured | |
+|---|---|---|
+| 1. S 25–35 % of games, policy ≥ 85 % draws on S | UrbanMech 36 %, 81 % draws; Hunchback 48 %, 54 % draws (the trigger also catches transient east-side stalls) | wrong for the Hunchback |
+| 2. UrbanMech *even* | *standing is right* (−9.9 ± 2.0) | wrong |
+| 3. Hunchback *pays* (+10–15 W − L) | *standing is right* (−12.8 ± 2.1) | wrong (sign) |
+| 4. Policy better paid at γ 0.9; `time_cost` 0.05–0.2; no `draw_penalty` ≤ 5 | better paid; `time_cost` 0.11 (UrbanMech) / 0.32 (Hunchback); `draw_penalty` 7.4 / 55 | half (Hunchback's `time_cost` above range) |
+| 5. Latch beats hybrid | hybrid best on W − L in 4 / 4 checkpoints (latch wins more, loses more) | wrong |
+
 ## Conclusion
 
+**Standing is the right call against this Princess, not a reward artifact or an exploration failure** — for the
+UrbanMech and the Hunchback on Desert Mountain 2, as far as scripted go-round arms can measure it. From the very states
+in which the `sb1202` policies chose to stand, going round to the parked Princess (and letting the policy fight once in
+sight, or the script throughout) wins more games (+16 per 100) and loses more than that (Δ(W − L) −10 / −13 pooled,
+every arm, every seed). The training reward agrees with the outcome: standing is also the better-paid choice.
+
+- The draw share of the Desert cells is therefore **not headroom a reward lever should chase**: a `time_cost` large
+  enough to flip the reward (≥ 0.11 / 0.32 per round) would buy scoreboard wins with more losses. The Downtown
+  cul-de-sac was the opposite case (engaging 55 : 45, W − L level, [engage value](2026-11-24-engage-value.md)); the
+  difference is the terrain: here the approach is round a ridge into a bowl Princess holds.
+- What this does not rule out: a policy *trained* to make this approach may fight it better than a walker plus a policy
+  that never trained on it (the arms are lower bounds; `hybrid` already beats `latch`, so the fighter matters). And the
+  standoff remains a Princess-specific equilibrium under the design rule: against an opponent that comes round, the
+  stand would not draw.
+- For the scoreboard review: the BACKLOG row "Scoreboard reading of Princess-blind-spot draws (Desert)" now has its
+  sizing — label, do not change the incentive (its recommendation stands, with this as the evidence).
+
 ## Next steps
+
+Proposed as BACKLOG rows (not started), ranked:
+
+1. **Desert standoff with firing control / melee** (no new arm now): the engaging fight is lost in the exchange, not
+   the walk; re-run this tool's `hybrid` arm on the first firing-control and melee checkpoints of these two cells
+   (workstation, ~25 min). Prediction: still ≤ −5 unless the new action wins the first exchange at the corner.
+2. **Preta / Locust Desert** (secondary cells of this entry, running behind in the same script): same tool, read when
+   done; no rule attached.
+3. Not proposed: a `time_cost` / `draw_penalty` training arm for the Desert cells (the measurement predicts it trades
+   W − L for wins: a recipe change whose predicted result is a worse unit).
