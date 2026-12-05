@@ -1,6 +1,6 @@
 """Where an env step's time goes under the predicted-reply layout (``predicted_reply_channels``).
 
-Plays seeded greedy games of a checkpoint in its own config (the policy's own states) with
+Plays seeded greedy (or ``--policy random``) games of a checkpoint in its own config (the policy's own states) with
 record-only timing wrappers on the pieces of ``MegaMekSimEnv.step`` / ``reset`` and prints, per
 decision, the exclusive milliseconds of each:
 
@@ -144,8 +144,12 @@ def _make(checkpoint: str, config_path: str | None):
     return cfg, env, agent
 
 
-def play(checkpoint: str, seeds: list[int], config_path: str | None = None, timed: bool = True) -> dict:
-    """Greedy games on ``seeds``; with ``timed`` the per-decision profile."""
+def play(checkpoint: str, seeds: list[int], config_path: str | None = None, timed: bool = True,
+         policy: str = "greedy") -> dict:
+    """Games on ``seeds`` (``policy``: ``greedy`` = the checkpoint's argmax actions, ``random`` = a
+    uniformly random legal destination hex, seeded per game: the states of early training); with
+    ``timed`` the per-decision profile."""
+    import numpy as np
     cfg, env, agent = _make(checkpoint, config_path)
     dev = torch.device("cpu")
     clock = Clock()
@@ -162,11 +166,16 @@ def play(checkpoint: str, seeds: list[int], config_path: str | None = None, time
     try:
         for seed in seeds:
             obs, info = env.reset(seed=seed)
+            rng = np.random.default_rng(seed)
             decisions += 1
             done = False
             while not done:
                 t0 = time.perf_counter()
-                action = select_action_greedy(agent, obs, info["action_mask"], dev)
+                if policy == "random":
+                    dest = rng.choice(np.flatnonzero(info["action_mask"]["dest_mask"]))
+                    action = np.array([dest, 0])   # the env takes any available facing
+                else:
+                    action = select_action_greedy(agent, obs, info["action_mask"], dev)
                 policy_s += time.perf_counter() - t0
                 n_plan, clock.plan_keys = clock.calls["plan"], set()
                 obs, _, term, trunc, info = env.step(action)
@@ -185,7 +194,7 @@ def play(checkpoint: str, seeds: list[int], config_path: str | None = None, time
            "layout": {"enemy_reach": bool(cfg.enemy_reach_channels),
                       "predicted_reply": bool(cfg.predicted_reply_channels),
                       "princess_reply": bool(cfg.princess_reply_channels)},
-           "seeds": [seeds[0], seeds[-1]], "games": games, "decisions": decisions,
+           "policy": policy, "seeds": [seeds[0], seeds[-1]], "games": games, "decisions": decisions,
            "compiled_pathfinder": _compiled()}
     if timed:
         ms = {k: 1000.0 * clock.excl.get(k, 0.0) / decisions for k in COMPONENTS}
@@ -210,15 +219,16 @@ def main(argv=None) -> int:
     ap.add_argument("--config")
     ap.add_argument("--num-games", type=int, default=30)
     ap.add_argument("--seed-base", type=int, default=1)
+    ap.add_argument("--policy", choices=("greedy", "random"), default="greedy")
     ap.add_argument("--out")
     ap.add_argument("--check", action="store_true",
                     help="replay the games without wrappers and require the same outcomes / rounds")
     a = ap.parse_args(argv)
     torch.set_num_threads(1)
     seeds = list(range(a.seed_base, a.seed_base + a.num_games))
-    res = play(a.checkpoint, seeds, a.config)
+    res = play(a.checkpoint, seeds, a.config, policy=a.policy)
     if a.check:
-        plain = play(a.checkpoint, seeds, a.config, timed=False)
+        plain = play(a.checkpoint, seeds, a.config, timed=False, policy=a.policy)
         res["check_identical"] = plain["games"] == res["games"]
         if not res["check_identical"]:
             print("CHECK FAILED: timed games differ from plain games", file=sys.stderr)

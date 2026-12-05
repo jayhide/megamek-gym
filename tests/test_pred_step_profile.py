@@ -61,6 +61,12 @@ def test_profile_reaches_every_piece_and_leaves_games_unchanged(policy_ckpt):
     assert abs(timed["env_ms_per_decision"] - sum(ms.values())) < 1e-6
 
 
+def test_random_policy_is_seeded_and_record_only(policy_ckpt):
+    a = psp.play(policy_ckpt, [4, 5], policy="random")
+    b = psp.play(policy_ckpt, [4, 5], timed=False, policy="random")
+    assert a["games"] == b["games"] and a["policy"] == "random"
+
+
 def test_cli(policy_ckpt, tmp_path, capsys):
     out = tmp_path / "p.json"
     assert psp.main(["--checkpoint", policy_ckpt, "--num-games", "1", "--out", str(out), "--check"]) == 0
