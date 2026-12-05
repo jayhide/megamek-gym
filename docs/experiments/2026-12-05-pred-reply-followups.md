@@ -1,6 +1,11 @@
 # Predicted-reply follow-ups: the UrbanMech Desert standoff exit, and the predicted-reply step cost
 
-Date: 2026-12-05 · Status: **in progress** — entry, predictions and decision rules committed before any quoted number.
+Date: 2026-12-05 · Status: **concluded 2026-12-05** — (A) rule 3, pred seed: the oracle block leaves the standoff on
+both seeds, the predicted block on one of two (pred 9401 sits inside the reach-observation group), so the UrbanMech
+Desert P = +6.3 is mostly a seed draw; the exit is "never take the stand", not "take it and leave". (B) rule 1,
+plan-dominated: Princess's fire-control plan search is 66–92 % of the pred-specific step time, the predictor 3–21 %;
+the probe's box ratio 2.5–3× is mostly that queue's box load, not the layout (the predictor runs, whose env step is the
+reach step, trained at the pred runs' speed). Design committed (`08cbaa4`) before any quoted number.
 Git: megamek-gym: this entry and the profiling tool (`tools/bench/pred_step_profile.py`, test
 `tests/test_pred_step_profile.py`) committed before any quoted measurement; every quoted number from a clean worktree at
 that commit (sim = last commit under `megamek_gym/`: `9c85b3c`; `git diff 609ff52..HEAD -- megamek_gym/` changes no rule
@@ -102,10 +107,165 @@ plan inputs are all distinct (each candidate is its own hex), so a per-decision 
 
 No speed-up is implemented here.
 
+## Runs
+
+Workstation, 2026-12-05 06:34–06:52 PST, no JVM, ≤ 6 processes, one torch thread each, clean worktree at `08cbaa4`
+(Part A, Part B greedy) / `cb7f138` (Part B `--policy random`: the tool's only change; no file under `megamek_gym/`
+differs), compiled pathfinder built for it (fingerprint `82d9db2d1d6c7169`), main checkout's venv interpreter.
+Records in the scratch dir `/tmp/claude-1000/s/145658309720/scratchpad/predfollow/rec/` (`anat_<ckpt>.json.gz`,
+`prof_<cell>-<arm>.json`, `rand_<cell>-<arm>.json`); reading `standoff.py` → `standoff.json` beside it.
+
+- A: 9 × 1,000 games, ~6 min wall at 6 processes. **Gate passed**: both `sb1202` records equal the melee-baseline
+  `base` records game for game (1,000 / 1,000 outcomes and lengths each, round series spot-checked).
+- B: 8 × 100 greedy games + 8 × 100 random-policy games, 4 processes at a time; every profile `--check` identical
+  (the timed games = the unwrapped games). `cProfile` of 15 Jenner Desert pred games (shares only: cProfile inflates
+  small calls).
+
+**Added to the protocol after the entry:** `--policy random` (seeded uniformly random legal destination), because the
+greedy reading of rule 3 missed on three cells and training spends its early updates on near-random states; reported
+beside greedy, the rule is scored on greedy as committed.
+
 ## Results
 
-(to be filled)
+### A. UrbanMech Desert standoff (measured; env seeds 1–1,000, greedy, cap 40)
+
+Classes in % of 1,000 games; s = P + E cap draws; "entered" = the RL unit stood ≥ 5 consecutive rounds out of sight on
+one of the reach group's stand hexes; "left" = entered, and the game did not end as a P / E draw.
+
+| Checkpoint | Group | W | L | D | W − L | **s (P+E)** | P | E | S-idle | entered | left | rounds |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `sb1202__9401` | R | 52.0 | 12.5 | 35.5 | +39.5 | **31.2** | 27.0 | 4.2 | 2.7 | 26.2 | 0.0 | 21.3 |
+| `sb1202__9402` | R | 52.7 | 14.3 | 33.0 | +38.4 | **28.2** | 24.5 | 3.7 | 2.4 | 28.1 | 1.2 | 20.6 |
+| `auxc05__9401` | R | 48.0 | 13.9 | 38.1 | +34.1 | **33.7** | 31.6 | 2.1 | 2.3 | 28.1 | 0.0 | 23.2 |
+| `sb1129__9401` | R | 47.5 | 15.1 | 37.4 | +32.4 | **33.5** | 30.6 | 2.9 | 1.7 | 29.9 | 0.4 | 21.6 |
+| `sb1129__9402` | R | 52.7 | 14.9 | 32.4 | +37.8 | **29.0** | 23.9 | 5.1 | 2.1 | 23.6 | 0.6 | 20.6 |
+| `reachreply__9401` | oracle | 57.6 | 17.0 | 25.4 | +40.6 | **22.1** | 16.0 | 6.1 | 1.6 | 15.3 | 0.1 | 17.8 |
+| `reachreply__9402` | oracle | 60.0 | 18.8 | 21.2 | +41.2 | **17.2** | 15.2 | 2.0 | 2.0 | 11.7 | 0.0 | 16.2 |
+| `pred__9401` | pred | 53.3 | 13.1 | 33.6 | +40.2 | **29.2** | 26.1 | 3.1 | 3.2 | 22.9 | 0.2 | 20.8 |
+| `pred__9402` | pred | 60.8 | 18.5 | 20.7 | +42.3 | **15.0** | 10.4 | 4.6 | 3.0 | 12.5 | 0.7 | 17.2 |
+
+(These seeds reproduce the eval records' picture: pred 9402 draws 20.7 here vs 18.45 carried over, pred 9401 33.6 vs
+32.85, reach 35.5 / 33.0 vs 33.3 / 33.2.)
+
+**The standoff.** In the `sb1202` P draws the RL unit stands on (4,0) 47 %, (3,0) 18 %, (2,1) 9 %, (2,0) 7 % of the last
+ten rounds; Princess on (4,3) 85 % — the parking entry's picture. 201 seeds are P draws for both `sb1202` checkpoints
+(the *reach-standoff seeds*). On them: R checkpoints get a non-P/E result in 0–23 (auxc05 5, sb1129 6 / 23); oracle
+81 / 118; **pred 9401 32, pred 9402 124** (61 wins, 55 losses).
+
+**How the exits happen.** Exits are "never enter": the share of games in which the unit takes the stand is 23.6–29.9 %
+in R, 11.7–15.3 % oracle, 12.5 % pred 9402, 22.9 % pred 9401, and a game that entered is left in ≤ 1.2 % of games for
+every checkpoint. The exiting policies hold elsewhere or fight it out; the games they decide instead split about evenly
+(pred 9402 on the reach-standoff seeds: 61 W / 55 L), so W − L moves little: pred 9402 +42.3 and oracle +40.6 / +41.2
+against R +32.4 … +39.5 and pred 9401 +40.2.
+
+**Overlap.** On the 201 reach-standoff seeds the games pred 9402 leaves overlap the oracle checkpoints' at chance
+(47 vs 50.0 expected with oracle 9401, 73 vs 72.8 with oracle 9402); oracle 9401 ∩ 9402 67 vs 47.6 (above chance);
+pred 9402 ∩ pred 9401 23 vs 19.7. The checkpoints leave the standoff on *different* games, not on the subset of games
+where the reply information points to an exit.
+
+**Rule.** R = 28.2 … 33.7 (min − 5 = 23.2). Step 1: no R checkpoint is ≥ 5 below the others (the lowest, 28.2, is 0.8
+below the next). Step 2: not all reply-informed checkpoints below 23.2 (pred 9401 29.2). Step 3: pred 9402 15.0 < 23.2
+and pred 9401 29.2 inside [23.2, 38.7] → **pred seed**; both oracle checkpoints below 23.2 (22.1, 17.2) → the reading
+"**the oracle block exits on both seeds, the predicted block on one of two: the block makes the exit available, the
+training seed decides whether it is learned**". (Oracle 9401 is 1.1 below the cut: the oracle half of the reading is
+not strong.)
+
+**Predictions scored.** s(R) within 25–40 %: confirmed (28.2–33.7). pred 9401 inside R: confirmed. pred 9402 ≥ 10 below
+R's min: confirmed (13.2 below). Oracle 5–12 below R's min: confirmed (6.1, 11.0). Mechanism "never enter": confirmed.
+pred 9402 exits overlap the oracle's beyond chance: **missed** (at chance).
+
+### B. Pred step cost (measured; ms per decision, one process, compiled pathfinder)
+
+Pred-specific = predictor + plan + to-hit + planes_other + pred_other (`tools/bench/pred_step_profile.py` docstring).
+Own-state ratio = pred env ms / reach env ms (each on its own policy's games); same-state = pred env ms / (pred env ms −
+pred-specific). Box = train-hours ratio pred / reach (carried over: oracle-gap probe, pr1201 entry).
+
+**Greedy states (the rule's reading):**
+
+| Cell | reach env | pred env | pred-specific | plan + to-hit | predictor | own-state | same-state | box | plan calls / dec |
+|---|---|---|---|---|---|---|---|---|---|
+| Jenner Desert | 12.25 | 51.14 | 37.15 | **92 %** (33.9 ms) | 3 % (1.06) | 4.18 | 3.66 | 2.9 | 116 |
+| Preta vs Hunchback, Woodland | 6.22 | 25.65 | 18.56 | **87 %** | 5 % (0.88) | 4.12 | 3.62 | 1.7 | 109 |
+| UrbanMech Desert | 5.14 | 6.69 | 1.57 | **66 %** | 21 % (0.33) | 1.30 | 1.31 | 3.0 | 9 |
+| Hunchback Woodland | 3.65 | 9.24 | 5.15 | **84 %** | 9 % (0.44) | 2.53 | 2.26 | 2.5 | 25 |
+
+**Random-policy states (early training):** Jenner 12.19 → 42.55 (own 3.49), Preta 6.90 → 24.62 (3.57), UrbanMech 4.77 →
+6.96 (1.46), Hunchback 4.51 → 12.42 (2.76); plan + to-hit 71–91 % of the pred-specific time, predictor 4–18 %.
+
+The rest of the pred-specific time: planes_other (distance, line of sight, hit probability) 2–3 %, pred_other (ghosts,
+representative / cheapest moves) 4–10 %. The pathfinder and the reach block are not where the time is: enemy moves
+0.04–0.62 ms, reach 0.08–0.20 ms. The policy forward on one observation is ~0.5–0.7 ms in both layouts (the trainer
+batches it).
+
+**Why the plan calls vary 13-fold** (9 UrbanMech, 116 Jenner per decision): `expected_damage` runs the plan only for
+candidates with line of sight to the predicted enemy hex, both ways. The UrbanMech's Desert states are mostly out of
+sight (the standoff), the Jenner's and the Preta's reach sets are large and open.
+
+**Avoidable without changing the observation?**
+
+- *A per-decision cache of the plan*: nothing — within a decision every plan call has distinct inputs (plan keys =
+  calls on every cell: 168,382 / 168,382 on Jenner), as predicted.
+- *The predictor*: ≤ 1.15 ms per decision on every cell; batching it across env workers would save at most that.
+- *The to-hit recompute after the plan* (`reply.expected_damage` recomputes each chosen weapon's to-hit): 1.6 ms of
+  37 on Jenner, 1.1 of 18.6 on Preta (≤ 6 %).
+- *Inside the plan search* (cProfile, Jenner, 15 games, 33.5 s profiled): `best_firing_plan` 16.6 s of it, of which
+  `_best_plan_for_facing` (2.9 facing / twist options per plan) → `full_plan` → `_make_shot` (9.0 s) → `compute_to_hit`
+  (5.8 s, 719 k calls); `los._intervening` 6.1 s (206 k walks), called three times per to-hit pair — once each by
+  `compute_los`, `compute_terrain_modifier` and `compute_partial_cover` — for the ghosted (off-table) positions. The
+  same attacker / target pair is re-walked for every weapon, facing and twist of the plan. A memo of the line-of-sight
+  effects (or of the to-hit modifiers that do not depend on the weapon) per pair inside one plan is the one candidate
+  that keeps the block bit-identical; its saving is not measured here (bounded by ~1/3 of the plan time under
+  cProfile).
+
+**Why the box ratio is larger than the step (carried over, run records):** the og1202 predictor runs have the *reach*
+env step (an auxiliary head changes the loss, not the observation), yet trained at the pred runs' speed on the box:
+SPS predictor / pred / reach (`sb1202`, file 90) = Jenner 126 / 63–66 / 184–193, UrbanMech 127 / 123–125 / 370–376,
+Hunchback 139 / 108 / 263–276. Against the predictor run on the same box load the pred arm costs 1.9× (Jenner), 1.0×
+(UrbanMech), 1.3× (Hunchback) — near the workstation's step ratios for UrbanMech, below them elsewhere (the PPO update,
+unchanged by the layout, dilutes it). The 2.5–3× of the probe is mostly the og1202 queue's box load (eight lanes of
+oracle / pred / predictor runs: the same reach step ran 1.5–2.9× slower than in file 90's lanes), not the layout.
+
+**Rule.** Step 1: plan + to-hit ≥ 50 % of the pred-specific time on 4 of 4 cells → **plan-dominated**. Step 3 (greedy,
+own-state vs box within ±30 %): Hunchback 2.53 vs 2.5 explained; Jenner 4.18 vs 2.9, Preta 4.12 vs 1.7, UrbanMech 1.30
+vs 3.0 not → on three cells the box ratio has another source: box load (above) for the og1202 cells; for Preta
+(pr1201, box 1.7× against 4.1× per step) the box lane mix of that queue is not recorded well enough to say.
+
+**Predictions scored.** Plan ≥ 50 % on every cell: confirmed (66–92 %). Predictor ≤ 25 %: confirmed (3–21 %).
+Same-state 2–4× on Jenner and Preta: confirmed (3.66, 3.62). 1.5–2.5× on UrbanMech and Hunchback: UrbanMech **missed**
+(1.31, lower), Hunchback confirmed (2.26). No within-decision duplicates: confirmed.
 
 ## Conclusion
 
-(to be filled)
+**A.** Leaving the UrbanMech Desert ridge standoff is not a property of the predicted-reply block: one pred seed leaves
+it (s 15 %) and the other stays with the five reach-observation checkpoints (29 % vs 28–34 %). The oracle block leaves
+it on both seeds (22 %, 17 %), so reply information makes the exit easier to learn, but the policies that leave do so on
+different games (overlap at chance) and by never taking the stand rather than by reading a moment to break it, and what
+they gain is mostly decided games, about as many lost as won (W − L +40 to +42 for every reply-informed checkpoint
+against +32 to +40 for reach). For the default question: the UrbanMech Desert cell's P = +6.3 is mostly a seed draw;
+read the cell as "no measurable pred effect on W − L", and the exit, where it is learned, as exploiting less of a
+Princess blind spot — not a carry-over gain.
+
+**B.** The predicted-reply step's extra time is Princess's fire-control plan search, run per candidate destination both
+ways (66–92 % of the extra time), scaling with how many candidates see the predicted enemy hex: +37 ms (×3.7) per step
+on Jenner Desert, +19 ms (×3.6) on Preta vs Hunchback, +5 ms (×2.3) on Hunchback Woodland, +1.6 ms (×1.3) on UrbanMech
+Desert. The predictor forward is ≤ 1.2 ms everywhere. The probe's box ratio 2.5–3× is mostly that queue's box load; a
+pred cell's honest cost is its step ratio (1.3–3.7×) diluted by the PPO update, plus the ~6 h predictor run. The one
+exact saving visible is inside the plan search (line-of-sight walks repeated per weapon / facing / twist for the same
+pair), unmeasured, gate-bound.
+
+## Next steps
+
+Proposed as BACKLOG rows (not started), ranked:
+
+1. **Exact memo inside the reply planes' plan search** (`firing.best_firing_plan` / `compute_to_hit` for ghosted pairs):
+   the line-of-sight / terrain / partial-cover walks (`los._intervening`, three per to-hit call) cached per attacker /
+   target pair within one plan, or across the plan's weapons / facings. Gate: game-hash references IDENTICAL in both
+   pathfinder forms and the pred / oracle blocks bit-identical on recorded states. Workstation, implementation + gate
+   ~half a day; payoff up to ~1/3 of the plan time on Jenner / Preta cells (unmeasured until built). Matters only if
+   the user adopts predicted reply as the recipe.
+2. **Box timing of a pred chain against its own reach arm in one queue** (no new run: read the next scoreboard
+   retrain's records if it carries the pred arm): the cost figure for the default question should be pred vs reach on
+   the same box load; today's 2.5–3× is not that.
+
+Not proposed: a third pred seed on UrbanMech Desert (the reading would be about a Princess blind spot, and W − L does
+not move with the exit).
