@@ -121,6 +121,13 @@ Records in the scratch dir `/tmp/claude-1000/s/145658309720/scratchpad/predfollo
   (the timed games = the unwrapped games). `cProfile` of 15 Jenner Desert pred games (shares only: cProfile inflates
   small calls).
 
+**Test-suite finding (fixed, `5b65c5a`):** the unit suite at `-n 6` failed
+`test_rl_physical.py::test_princess_mode_is_the_patched_rlphys_game` (3 cases) whenever `test_loss_anatomy.py` ran
+earlier in the same worker: `loss_anatomy.hooks` (and `weapon_loss.py`'s hooks, and this entry's first tool version)
+restored a patched mixin method with `setattr(Game, …)`, pinning it on `Game` and hiding the test's later patch of the
+mixin. Restores now delete the override; the hook tests check that nothing is pinned (controls fail on the old tools).
+No record changes (the games under the hooks were already identical to the unhooked games). Unit suite: 2,537 passed.
+
 **Added to the protocol after the entry:** `--policy random` (seeded uniformly random legal destination), because the
 greedy reading of rule 3 missed on three cells and training spends its early updates on near-random states; reported
 beside greedy, the rule is scored on greedy as committed.
