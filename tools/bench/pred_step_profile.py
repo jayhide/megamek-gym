@@ -102,7 +102,8 @@ class Patches:
 
     def _patch(self, obj, name: str, label: str, fn=None):
         orig = getattr(obj, name)
-        self.saved.append((obj, name, orig))
+        # restore an inherited attribute by deleting the override (setattr would pin it on the class)
+        self.saved.append((obj, name, vars(obj).get(name), name in vars(obj)))
         setattr(obj, name, self.clock.wrap(label, fn or orig))
 
     def __enter__(self):
@@ -129,8 +130,11 @@ class Patches:
         return self
 
     def __exit__(self, *exc):
-        for obj, name, orig in reversed(self.saved):
-            setattr(obj, name, orig)
+        for obj, name, orig, own in reversed(self.saved):
+            if own:
+                setattr(obj, name, orig)
+            else:
+                delattr(obj, name)
         self.saved.clear()
 
 

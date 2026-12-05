@@ -14,6 +14,13 @@ from megamek_gym.config import MegaMekConfig
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _pinned(cls) -> set:
+    """Inherited methods that a restore left pinned on ``cls`` itself (setattr of the inherited
+    function): they would hide any later patch of the base class."""
+    return {n for n, v in vars(cls).items()
+            if any(n in vars(b) and vars(b)[n] is v for b in cls.__mro__[1:])}
+
+
 def _load(name, rel):
     spec = importlib.util.spec_from_file_location(name, ROOT / rel)
     mod = importlib.util.module_from_spec(spec)
@@ -50,6 +57,7 @@ def test_hooks_record_only_and_are_restored(ckpt):
               Game._resolve_firing)
     seeds = [3, 4, 5]
     cfg, own_cap, wloc, games = wl.run(str(ckpt), seeds)
+    assert not _pinned(Game)   # inherited methods not pinned on Game
     assert own_cap == 4 and cfg.max_game_rounds == 4 and wloc is not None
     after = (sim_env.flatten_observation_spatial, firing.apply_damage, game_combat.resolve_volley,
              Game._resolve_firing)

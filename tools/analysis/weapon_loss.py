@@ -236,7 +236,10 @@ def hooks(rec: Recorder):
     saved = []
 
     def patch(obj, name, new):
-        saved.append((obj, name, getattr(obj, name)))
+        # the object's own attribute, or None when it is inherited (a mixin's method on Game):
+        # restoring an inherited one by setattr would pin it on the class and hide later patches
+        # of the mixin (tests/test_rl_physical.py after this tool's tests in one worker)
+        saved.append((obj, name, vars(obj).get(name), name in vars(obj)))
         setattr(obj, name, new)
 
     def damage_hook(module, label):
@@ -264,8 +267,11 @@ def hooks(rec: Recorder):
     try:
         yield
     finally:
-        for obj, name, val in reversed(saved):
-            setattr(obj, name, val)
+        for obj, name, val, own in reversed(saved):
+            if own:
+                setattr(obj, name, val)
+            else:
+                delattr(obj, name)
 
 
 # ---------------------------------------------------------------------------

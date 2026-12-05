@@ -24,6 +24,13 @@ spec.loader.exec_module(la)
 SEEDS = [3, 4, 5, 6]
 
 
+def _pinned(cls) -> set:
+    """Inherited methods that a restore left pinned on ``cls`` itself (setattr of the inherited
+    function): they would hide any later patch of the base class."""
+    return {n for n, v in vars(cls).items()
+            if any(n in vars(b) and vars(b)[n] is v for b in cls.__mro__[1:])}
+
+
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
     cfg = MegaMekConfig(backend="sim", max_game_rounds=25, use_cnn=True, randomize_start=True,
@@ -66,6 +73,8 @@ def test_hooks_restored_and_games_unchanged(ckpt, recorded):
     with la.hooks(la.Anatomy()):
         assert any(getattr(o, n) is not b for (o, n), b in zip(names, before))
     assert all(getattr(o, n) is b for (o, n), b in zip(names, before))
+    # inherited phase methods are not pinned on Game (a later patch of the mixin must still apply)
+    assert not _pinned(Game)
     cfg.env_index = 0
     for g in games[:2]:
         outcome, rounds, _ = _plain(ckpt, cfg, g["seed"])

@@ -20,6 +20,13 @@ from tools.bench import pred_step_profile as psp
 WOODLAND = "Map Set 6/16x17 BattleForce 2"
 
 
+def _pinned(cls) -> set:
+    """Inherited methods that a restore left pinned on ``cls`` itself (setattr of the inherited
+    function): they would hide any later patch of the base class."""
+    return {n for n, v in vars(cls).items()
+            if any(n in vars(b) and vars(b)[n] is v for b in cls.__mro__[1:])}
+
+
 def _cfg(pred="", **kw):
     cfg = MegaMekConfig(backend="sim", board=WOODLAND, use_cnn=True, randomize_start=True,
                         rl_unit="Preta C-PRT-O Invictus", opponent_unit=["Hunchback HBK-4G"],
@@ -51,6 +58,7 @@ def test_profile_reaches_every_piece_and_leaves_games_unchanged(policy_ckpt):
     before = [getattr(o, n) for o, n in originals]
     timed = psp.play(policy_ckpt, [1, 2, 3])
     assert [getattr(o, n) for o, n in originals] == before          # wrappers removed
+    assert not _pinned(Game) and not _pinned(MegaMekSimEnv)          # nothing pinned
     plain = psp.play(policy_ckpt, [1, 2, 3], timed=False)
     assert timed["games"] == plain["games"]                           # record-only
     ms = timed["ms_per_decision"]
