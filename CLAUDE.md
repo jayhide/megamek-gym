@@ -154,9 +154,8 @@ megamek_gym/
 ├── env.py               # MegaMekEnv — full Gymnasium.Env implementation
 ├── java_process.py      # JavaProcess — subprocess wrapper for Gradle launcher; MEGAMEK_RL_DEBUG=heat,physk,melee,paths turns on the bridge's cross-validation dumps (-Drl.debug.<name>, megamek RLDebug, off by default)
 ├── observation.py       # Flattens variable JSON observations → fixed float array
-├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns
+├── oracle.py            # Search oracle library: Game cloning rollouts, candidate scoring, regret, situation breakdowns; stored-record readers (read_oracle_record, group_decisions, candidate_action)
 ├── checkpoints.py       # Checkpoint retention: MEGAMEK_KEEP_CHECKPOINTS prunes step_*.pt to newest + milestones (latest.pt untouched)
-├── bc.py                # Behavior cloning from the oracle: obs-carrying datasets (_obs.npz), replay verifier, label rules (best_cand / confirmed-regret), candidate-renormalised CE loss + metrics
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options; resolves --megamek-dir once per session (megamek_dir_for: cwd, this checkout, main checkout) and names a fallback tree in the report header
 ├── resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS; queue derives it from --parallel) and the PPO update chunk size (MEGAMEK_UPDATE_CHUNK; default 64 on CPU); `tune_gc`: a sim process's cyclic GC after its first game (gc.freeze + young threshold 10,000; training env workers and eval.py; MEGAMEK_GC_TUNING=0 off)
 ├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
@@ -220,9 +219,7 @@ tools/bench/bench_sim.py             # Profile sim latency (per-phase breakdown)
 tools/bench/pred_step_profile.py     # Per-piece env-step timing of a checkpoint's seeded games (greedy or `--policy random`): sim, enemy moves, reach, flatten, oracle, predictor forward, reply-plane plan search / to-hit, rest; record-only wrappers (`--check`: games identical unwrapped), plan calls vs distinct inputs per decision (docs/experiments/2026-12-05-pred-reply-followups.md B)
 tools/validation/validate_sim.py          # Cross-validate Python sim against Java MegaMek (tiered tests)
 tools/analysis/diagnose_features.py     # Test if critic features can predict returns (sklearn R² diagnostic)
-search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/; --save-obs adds a BC dataset)
-oracle_replay.py         # Regenerate observations for recorded oracle games by deterministic replay (verified against the record) → oracle_<ts>_obs.npz
-train_bc.py              # Behavior-clone the oracle's hex choice into the dest head (fine-tune / head-only / fresh; use --label-rule confirmed); checkpoints load in eval.py + search_oracle.py
+search_oracle.py         # Greedy 1-ply search oracle: rollout-scored candidates vs the agent's action, per-decision regret (persists to runs/<run>/oracle/; the behaviour-cloning tooling that read its records — train_bc.py, megamek_gym/bc.py, oracle_replay.py, --save-obs — was removed 2026-12-06, assessment batch 8)
 tools/analysis/opponent_displacement.py # Size an `opponent_move_epsilon` probe before running it: plays games with every Princess move perturbed and reports hex displacement / range change vs her deterministic reply
 tools/analysis/survey_table.py          # Rebuild the mirror-survey tables (docs/experiments/BASELINES.md) from runs/*/run.json + own-board evals/ (skips --config evals); marks cells whose evals ran on changed (†), mixed (‡) or unrecorded pooled-list (§) opponent zones
 tools/analysis/transfer_table.py        # Cross-board transfer tables: per unit, trained-on × evaluated-on greedy win % from the survey runs' --config eval records (docs/experiments/2026-11-14-cross-board-transfer.md)
@@ -270,7 +267,6 @@ tests/
 ├── test_reward_expected_damage.py  # Hit probability and ExpectedDamageReward tests
 ├── test_ammo_rules.py        # Sim rules pinned by test_val_ammo.py: ammo conservation thresholds, prone no-twist, Unit.is_crippled, dry weapons in Princess's estimate, empty-bin crit slot; a crippled Princess keeps closing (no forced withdrawal, as the Java harness default)
 ├── test_oracle.py            # Game.clone isolation, greedy/top-k helpers, encode_game, rollouts, search_oracle CLI
-├── test_bc.py                # Oracle obs datasets (--save-obs), replay verifier, aggregation/splits/labels, candidate CE loss, train_bc CLI
 ├── test_reply.py             # Princess-reply channels: config validation, channel layout, reply hex vs the live Princess move, encode_game parity, checkpoint load
 ├── test_reach.py             # Enemy reachable-set channels: config validation, channel layout, mask vs the enemy's live destinations, brute-force values, encode_game parity, checkpoint load
 ├── test_pred_reply.py        # Predicted-reply channels (predicted_reply_channels): config validation, layout, predictor checkpoint checks, block vs oracle geometry / perfect predictor / moves-second, info accuracy fields, encode_game parity, batched head, valid-only aux path, trainer helper, checkpoint load; `predicted_reply_mode` expect / conf blocks vs the argmax path

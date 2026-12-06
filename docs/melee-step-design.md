@@ -491,12 +491,12 @@ config switch that is off by default.
 | `tools/viewer/game_viewer.py`, `tools/viewer/game_gif.py` | `play_game` answers physical steps; optional kick / punch marker in the GIF (physical results already in the round log) | 0.5–1 |
 | `tools/analysis/mirror_draw_diagnosis.py` | step loop; RL physical damage already read from `physical_results` by attacker id | 0.5 |
 | `megamek_gym/oracle.py`, `search_oracle.py` | rollouts answer physical steps with the policy; a decision record per kind; optionally physical candidates scored by rollouts (the ceiling probe's search as an oracle mode) | 2 |
-| `megamek_gym/bc.py`, `oracle_replay.py`, `train_bc.py` | datasets per decision kind (skip physical decisions or label them); replay verifier through split rounds | 1 |
+| ~~`megamek_gym/bc.py`, `oracle_replay.py`, `train_bc.py`~~ | removed 2026-12-06 (architecture-trim batch 8): nothing to carry | 0 |
 | `tools/validation/game_hash.py` | with the switch off nothing may change: same observation shape, **no new `action_mask` keys** (the digest folds every mask key, game_hash.py:296-297), same round log; every existing reference must replay IDENTICAL in both pathfinder forms. With the switch on: new reference cells (random legal physical choices) recorded once the behaviour is intended | 0.5 + 0.5 |
 | `tools/analysis/melee_variants.py` | can keep its patch; or move its injection onto the step (the `rlphys` and `search` arms become policies at the physical step) | 0–1 |
 | `tools/validation/outcome_parity.py` / parity gate | unchanged while the switch is off (scripted policies never attack); an RL-attack parity cell needs the Java bridge | 0 now |
 | Docs | `docs/sim-status.md` row "RL agent physical attacks", `docs/observations-and-rewards.md` (block, reward split), `docs/training.md` (step kinds, budget), `CLAUDE.md` | 0.5–1 |
-| **Total** | | **~3–4.5 weeks** (the scope entry's "~2 weeks with tooling" did not count the inspector, oracle / BC and reward split) |
+| **Total** | | **~3–4.5 weeks** (the scope entry's "~2 weeks with tooling" did not count the inspector, oracle / BC and reward split; less ~1 day since the BC tooling was removed 2026-12-06) |
 
 **Checkpoint compatibility.** `load_spatial_agent` loads strictly (`agent.load_state_dict`,
 agent.py:789): a head built only when the switch is on leaves every existing checkpoint loadable

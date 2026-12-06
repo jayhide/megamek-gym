@@ -117,10 +117,10 @@ poetry run pytest -m validation --megamek-dir ../megamek       # sim vs Java, ex
 
 | Path | Contents |
 |---|---|
-| `megamek_gym/` | The package: Gymnasium envs, agent networks, observation encoding, rewards, oracle and BC libraries |
+| `megamek_gym/` | The package: Gymnasium envs, agent networks, observation encoding, rewards, the search-oracle library |
 | `megamek_gym/sim/` | The Python rules simulator |
 | `train_ppo.py`, `train_queue.py`, `eval.py`, `experiments.py` | Train, queue, evaluate, track |
-| `search_oracle.py`, `oracle_replay.py`, `train_bc.py` | Search oracle and behavior cloning |
+| `search_oracle.py` | Search oracle (per-decision regret) |
 | `tools/` | Supporting scripts: analysis probes, benchmarks, validation runners, the replay viewer |
 | `configs/` | Experiment and queue YAMLs |
 | `docs/` | Design docs, sim status tracker, and the experiment log |

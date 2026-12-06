@@ -8,8 +8,11 @@ either."). Corrections to this assessment found while doing them: `_group_moves_
 done (left as is); `max_destinations` cannot be retired "at its retired value" only, because tracked
 configs carry 100 and 125 — the retired-key table accepts any value for it and for `cnn_embed_dim`
 (no remaining path reads either) and refuses only `use_cnn: false` (the MLP mode). The Java env's
-`action_space_type: flat` stays as a Java-only mode (validation collector, smoke tests). Batches 4-8
-are not done.
+`action_space_type: flat` stays as a Java-only mode (validation collector, smoke tests).
+**Batch 8 done too** (same branch, its own commit; user decision "Yeah, remove that"): the
+behaviour-cloning tooling is gone; `oracle.py` / `search_oracle.py` stay, and the three stored-record
+readers `tools/analysis/princess_reply_probe.py` took from `bc.py` (`read_oracle_record`,
+`group_decisions`, `candidate_action`) moved to `oracle.py`. Batches 4-7 are not done.
 
 Read-only assessment of the options and code branches in the training architecture, to find stale
 branches the project has moved past. **Nothing was changed** (at the time of writing; see the status above). Read at `HEAD` = `330b77e`. Scope:
@@ -229,7 +232,7 @@ before / after, identical W / L / D.
 | 5 | Rejected observation ablations | `normalize_obs` (+ optionally the `obs_rms` resume refusal), `elevation_scale` (`board_max`) | ~45 | ~11 | 3 checkpoints `cnn-desert-rep-elev__9101..9103` (silent `fixed` eval without batch 0; refused with it); `normalize_obs` checkpoints unaffected | game hash; `sb1202` load | **User's call (observation).** Are the three `board_max` desert checkpoints still needed for anything? |
 | 6 | Predicted-reply distribution modes | `predicted_reply_mode` `expect` / `conf`, `predicted_reply_top_k`, `PredPlanes`, `predict_dist`, `PRED_REPLY_CONF_CHANNELS` | ~80 | ~145 | 8 checkpoints `cnn-preta-hb-predexp__950{1,2,3}`, `cnn-preta-hb-predconf__950{1,2,3}`, `smoke-pred{exp,conf}__9501` stop loading (conf) / evaluate on argmax (expect) | `test_pred_reply.py`; load of a current predicted-reply checkpoint (`*-pr1201`, `*-og1206`) and its predictor; game hash has **no** predicted-reply cell, so this path is pinned by the unit tests only | **User's call (observation).** Drop the 8 rejected-arm checkpoints' loadability? |
 | 7 | Concluded eval-only diagnostics | `princess_reply_ghost` (REMOVE-SAFE); `predicted_reply_oracle_hex`, `predicted_reply_correct_prob` (UNCLEAR) | ~30 + ~40 | ~180 | 1 + 6 eval configs; no checkpoint; CLAUDE.md's Princess-port paragraph would stop listing them | `test_reply.py`, `test_pred_reply.py`; game hash cells with the reply block (`*_reply`) | Will the oracle-gap probe want the hex-vs-derivation split (oracle hex under predicted-reply policies) on its new cells? If not, all three go; if yes, only the ghost. |
-| 8 | Behaviour-cloning tooling | `train_bc.py`, `megamek_gym/bc.py`, `oracle_replay.py`, `search_oracle.py --save-obs` (`oracle.py` / `search_oracle.py` stay) | ~1,150 | ~545 (`test_bc.py`) | the BC entry's reproduction; its recorded decision "tooling kept for matchups with real per-decision regret" | `test_oracle.py`; one `search_oracle.py` smoke on an `sb1202` checkpoint | **User's call.** Reverse the 2026-10-22 "tooling kept" decision? Removing it saves ~1 day of the melee plumbing (design 9 row `bc.py`). |
+| 8 **(done 2026-12-06)** | Behaviour-cloning tooling | `train_bc.py`, `megamek_gym/bc.py`, `oracle_replay.py`, `search_oracle.py --save-obs` (`oracle.py` / `search_oracle.py` stay) | ~1,150 | ~545 (`test_bc.py`) | the BC entry's reproduction; its recorded decision "tooling kept for matchups with real per-decision regret" | `test_oracle.py`; one `search_oracle.py` smoke on an `sb1202` checkpoint | **User's call.** Reverse the 2026-10-22 "tooling kept" decision? Removing it saves ~1 day of the melee plumbing (design 9 row `bc.py`). |
 | — | Not proposed (UNCLEAR) | `firing_mode: agent_target` (+ its target head); Java env CNN / training path; `eval.py --override-facing` | | | | | Fire-control format (A vs B / C) decides `agent_target`; whether `--backend java` training must keep working decides the Java env's CNN path. |
 
 Totals if every proposed batch (1-8) were taken: ~2,360 production lines and ~1,800 test lines.

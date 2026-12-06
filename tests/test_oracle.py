@@ -524,3 +524,43 @@ class TestEndToEnd:
         assert all(set(g) == {"game", "seed", "outcome", "rounds"} for g in rec["games"])
         lines = files[1].read_text().splitlines()
         assert len(lines) == rec["summary"]["decisions"]
+
+    def test_record_readers_replay_the_saved_game(self, sim_cfg, tmp_checkpoint, tmp_path):
+        """read_oracle_record / group_decisions / candidate_action (moved from the removed
+        megamek_gym/bc.py; tools/analysis/princess_reply_probe.py reads records with them):
+        the stored game, replayed from its seed with the played candidates' actions, is the
+        recorded game (rounds, outcome); a missing or short decision file is refused."""
+        import search_oracle
+        from megamek_gym.oracle import candidate_action, group_decisions, read_oracle_record
+        rc = search_oracle.main([
+            "--checkpoint", str(tmp_checkpoint), "--num-games", "2", "--k", "1",
+            "--n-random", "1", "--rollouts", "1", "--no-facing-alts", "--no-rescore",
+            "--max-rollout-rounds", "1", "--out", str(tmp_path), "--seed", "6"])
+        assert rc == 0
+        json_path = next((tmp_path / "oracle").glob("oracle_*.json"))
+        record, decisions = read_oracle_record(json_path)
+        by_game = group_decisions(decisions)
+        assert sorted(by_game) == [g["game"] for g in record["games"]] == [0, 1]
+        env = MegaMekSimEnv(config=sim_cfg)
+        try:
+            for game in record["games"]:
+                ds = by_game[game["game"]]
+                assert [d["decision"] for d in ds] == list(range(len(ds)))
+                obs, info = env.reset(seed=int(game["seed"]))
+                for d in ds:
+                    assert d["round"] == env._game.round
+                    played = d["candidates"][d["played_cand"]]
+                    obs, _, term, trunc, info = env.step(candidate_action(played))
+                assert term or trunc
+                outcome = {1: "WIN", -1: "LOSS", 0: "DRAW"}[info.get("game_outcome", 0)]
+                assert outcome == game["outcome"]
+                assert int(info["game_rounds"]) == game["rounds"]
+        finally:
+            env.close()
+        jsonl = json_path.with_name(json_path.stem + "_decisions.jsonl")
+        jsonl.write_text("\n".join(jsonl.read_text().splitlines()[:-1]) + "\n")
+        with pytest.raises(ValueError, match="summary says"):
+            read_oracle_record(json_path)
+        jsonl.unlink()
+        with pytest.raises(FileNotFoundError):
+            read_oracle_record(json_path)

@@ -130,7 +130,8 @@ class TestLoadCheckpoint:
         assert set(loaded["optimizer"]["state"]) == set(saved["optimizer"]["state"])
 
     def test_bc_checkpoint_round_trips(self, tmp_path):
-        """train_bc.py adds a `bc` block of plain scalars/lists/dicts."""
+        """Checkpoints of the removed train_bc.py (runs/bc-*) carry a `bc` block of plain
+        scalars / lists / dicts; they still load."""
         import torch
 
         saved = self._trainer_checkpoint()

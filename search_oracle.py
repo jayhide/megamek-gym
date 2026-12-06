@@ -21,16 +21,9 @@ Usage:
     poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \\
         --num-games 100 --drive oracle --workers 12
 
-    # Behavior-cloning dataset: also store each decision's observation + masks.
-    # Agent-drive (on-policy states) with sharper rescoring of best + agent
-    poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
-        --num-games 200 --drive agent --save-obs --no-facing-alts \
-        --rollouts 32 --rescore-rollouts 128 --workers 12 --seed 3
-
 Results are persisted to runs/<run>/oracle/oracle_<ts>.json (summary) and
-oracle_<ts>_decisions.jsonl (one line per decision) unless --no-save;
---save-obs adds oracle_<ts>_obs.npz (row i = jsonl line i; see
-megamek_gym/bc.py and train_bc.py).  Compare the live win rate against
+oracle_<ts>_decisions.jsonl (one line per decision) unless --no-save.
+Compare the live win rate against
 `eval.py --deterministic` on the same checkpoint: both the live agent and
 the rollouts act greedily here.
 """
@@ -49,7 +42,7 @@ import warnings
 import numpy as np
 import torch
 
-from megamek_gym import bc, run_records
+from megamek_gym import run_records
 from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.agent import load_config_from_checkpoint
 from megamek_gym.config import MegaMekConfig
@@ -85,14 +78,8 @@ def parse_args(argv=None):
     p.add_argument("--out", default=None, help="Write results under DIR/oracle/ (default: the checkpoint's runs/<run>/oracle/)")
     p.add_argument("--label", default=None)
     p.add_argument("--no-save", action="store_true")
-    p.add_argument("--save-obs", action="store_true",
-                   help="Also write oracle_<ts>_obs.npz (each decision's observation + masks) "
-                        "for behavior cloning")
     p.add_argument("--verbose", action="store_true", help="One line per decision (workers=1 only)")
-    args = p.parse_args(argv)
-    if args.save_obs and args.no_save:
-        p.error("--save-obs cannot be combined with --no-save")
-    return args
+    return p.parse_args(argv)
 
 
 def resolve_config(checkpoint_path, config_path=None,
@@ -100,7 +87,7 @@ def resolve_config(checkpoint_path, config_path=None,
     """(MegaMekConfig, raw checkpoint dict) for a spatial sim checkpoint.
 
     The config comes from ``config_path`` when given, else from the
-    checkpoint's stored config.  Shared with oracle_replay.py.
+    checkpoint's stored config.
     """
     checkpoint = load_checkpoint(checkpoint_path)
     if config_path:
@@ -161,7 +148,7 @@ def main(argv=None) -> int:
                        drive=args.drive,
                        max_rollout_rounds=args.max_rollout_rounds,
                        facing_alts=args.facing_alts, forward_chunk=args.forward_chunk,
-                       seed=args.seed, save_obs=args.save_obs)
+                       seed=args.seed)
     print(f"Checkpoint: {args.checkpoint} (global_step={checkpoint.get('global_step')})")
     print(f"Matchup: {mm_cfg.rl_unit} vs {mm_cfg.opponent_unit} on {mm_cfg.board}")
     print(f"Oracle: {dataclasses.asdict(cfg)}; games={args.num_games}, workers={args.workers}")
@@ -201,12 +188,11 @@ def main(argv=None) -> int:
         "args": {**dataclasses.asdict(cfg), "num_games": args.num_games,
                  "workers": args.workers, "config": args.config, "label": args.label},
         "git": run_records.collect_git(args.megamek_dir),
-        "games": [{k: v for k, v in g.items() if k not in ("decisions", "obs_rows")}
+        "games": [{k: v for k, v in g.items() if k != "decisions"}
                   for g in games],
         "summary": summary,
     }
     decisions = [d for g in games for d in g["decisions"]]
-    obs_rows = [r for g in games for r in g.get("obs_rows", [])]
     if args.out:
         out_dir = args.out
     else:
@@ -216,11 +202,6 @@ def main(argv=None) -> int:
             return 0
     json_path, jsonl_path = run_records.append_oracle_record(out_dir, record, decisions)
     print(f"\nOracle record saved: {json_path}\nDecisions: {jsonl_path}")
-    if args.save_obs and decisions:
-        meta = bc.dataset_meta(mm_cfg, record, "live", json_path, jsonl_path)
-        obs_path = bc.write_obs_dataset(bc.obs_path_for(jsonl_path), obs_rows, decisions,
-                                        record["games"], meta)
-        print(f"Observations: {obs_path} ({len(obs_rows)} rows)")
     return 0
 
 
