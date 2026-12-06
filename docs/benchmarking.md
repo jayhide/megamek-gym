@@ -80,7 +80,7 @@ poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../
 poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --games 20 --output moves.png
 
 # Different unit (adjust --walk-mp to match unit's walk MP)
-poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --walk-mp 8 --config configs/locust.yaml
+poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --walk-mp 8 --config configs/scoreboard_retrain/locust_desert.yaml
 ```
 
 Generates an 8-panel PNG visualization (move count histograms, box plots by round, reachable hex % over time, hex category stacked bars, facing coverage scatter, walk vs run scatter, summary stats) plus detailed text statistics to stdout. Separates mobile steps (>10 moves) from immobile steps (prone/fallen) for cleaner analysis.
