@@ -57,9 +57,8 @@ def measure_displacement(cfg: MegaMekConfig, checkpoint: Optional[str], num_game
     captured: dict = {}
     orig_rank = game_movement.rank_moves
     orig_perturb = Game._perturbed_opponent_move
-    # Game's own attribute or inherited (a mixin's method): an inherited one is restored by
-    # delattr, not setattr, which would pin it on Game and hide later patches of the mixin
-    # (tests/test_pred_step_profile.py after this tool's tests in one xdist worker; cf. 5b65c5a)
+    # Game's own attribute or an inherited mixin method: restoring an inherited one by setattr
+    # would pin it on Game and hide later patches of the mixin (as 5b65c5a for three other tools)
     perturb_own = "_perturbed_opponent_move" in vars(Game)
     disp: list[int] = []
     distinct: list[int] = []
