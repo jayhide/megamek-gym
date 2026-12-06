@@ -1,0 +1,113 @@
+# Desert standoff: stall-cost / terminal-price / budget arms on the Desert Mountain 2 cells
+# (docs/experiments/2026-12-06-desert-standoff-scope.md, section 'Prepared box experiment'). Inbox name 98-desert-standoff.yaml.
+# Configs: configs/desert_standoff_1206/ = configs/open_board_retrain_1202/<unit>_desert[_s9402].yaml with one delta per arm:
+#   tc02 time_cost 0.2 | tc01 time_cost 0.1 | tc02x6m time_cost 0.2 + total_timesteps 6000000 |
+#   b6m total_timesteps 6000000 (= the budget-6M arm, exp_name *-b6m) | dl99 draw_penalty 1.0 + gamma 0.99; exp_name *-<arm>-ds1206.
+# Baselines (not run here): the sb1202 3M runs and the b6m Hunchback runs (cnn-mir-hbk-desert-b6m__940*), same sim 39f3d84.
+# Evals: 2 x 1000 deterministic greedy episodes per run (eval seeds 1, 2), own config, chained.
+# 34 training entries + 68 chained evals = 102 commands, longest first.
+# Estimate (box, 8 lanes, measured sb1202 / b6m run times): ~140 training lane-h + ~5 eval lane-h, ~19.4 h wall
+# (scheduler simulation; ~22-23 h with a 15 % margin: time_cost shortens games, so per-step cost may move).
+runs:
+- name: ds-preta-tc02x6m
+  config: configs/desert_standoff_1206/preta_desert_tc02x6m.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert tc02x6m | seed 9401'}
+- name: ds-preta-tc02x6m-9402
+  config: configs/desert_standoff_1206/preta_desert_tc02x6m_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert tc02x6m | seed 9402'}
+- name: ds-preta-b6m
+  config: configs/desert_standoff_1206/preta_desert_b6m.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert b6m | seed 9401'}
+- name: ds-preta-b6m-9402
+  config: configs/desert_standoff_1206/preta_desert_b6m_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert b6m | seed 9402'}
+- name: ds-hbk-tc02x6m
+  config: configs/desert_standoff_1206/hbk_desert_tc02x6m.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert tc02x6m | seed 9401'}
+- name: ds-hbk-tc02x6m-9402
+  config: configs/desert_standoff_1206/hbk_desert_tc02x6m_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert tc02x6m | seed 9402'}
+- name: ds-urbie-tc02x6m
+  config: configs/desert_standoff_1206/urbie_desert_tc02x6m.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert tc02x6m | seed 9401'}
+- name: ds-urbie-tc02x6m-9402
+  config: configs/desert_standoff_1206/urbie_desert_tc02x6m_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert tc02x6m | seed 9402'}
+- name: ds-urbie-b6m
+  config: configs/desert_standoff_1206/urbie_desert_b6m.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert b6m | seed 9401'}
+- name: ds-urbie-b6m-9402
+  config: configs/desert_standoff_1206/urbie_desert_b6m_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert b6m | seed 9402'}
+- name: ds-jenner-tc02
+  config: configs/desert_standoff_1206/jenner_desert_tc02.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | jenner desert tc02 | seed 9401'}
+- name: ds-jenner-tc02-9402
+  config: configs/desert_standoff_1206/jenner_desert_tc02_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | jenner desert tc02 | seed 9402'}
+- name: ds-locust-tc02
+  config: configs/desert_standoff_1206/locust_desert_tc02.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | locust desert tc02 | seed 9401'}
+- name: ds-locust-tc02-9402
+  config: configs/desert_standoff_1206/locust_desert_tc02_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | locust desert tc02 | seed 9402'}
+- name: ds-preta-tc02
+  config: configs/desert_standoff_1206/preta_desert_tc02.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert tc02 | seed 9401'}
+- name: ds-preta-tc02-9402
+  config: configs/desert_standoff_1206/preta_desert_tc02_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert tc02 | seed 9402'}
+- name: ds-preta-tc01
+  config: configs/desert_standoff_1206/preta_desert_tc01.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert tc01 | seed 9401'}
+- name: ds-preta-tc01-9402
+  config: configs/desert_standoff_1206/preta_desert_tc01_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert tc01 | seed 9402'}
+- name: ds-preta-dl99
+  config: configs/desert_standoff_1206/preta_desert_dl99.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert dl99 | seed 9401'}
+- name: ds-preta-dl99-9402
+  config: configs/desert_standoff_1206/preta_desert_dl99_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | preta desert dl99 | seed 9402'}
+- name: ds-treb-tc02
+  config: configs/desert_standoff_1206/treb_desert_tc02.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | treb desert tc02 | seed 9401'}
+- name: ds-treb-tc02-9402
+  config: configs/desert_standoff_1206/treb_desert_tc02_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | treb desert tc02 | seed 9402'}
+- name: ds-hbk-tc02
+  config: configs/desert_standoff_1206/hbk_desert_tc02.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert tc02 | seed 9401'}
+- name: ds-hbk-tc02-9402
+  config: configs/desert_standoff_1206/hbk_desert_tc02_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert tc02 | seed 9402'}
+- name: ds-hbk-tc01
+  config: configs/desert_standoff_1206/hbk_desert_tc01.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert tc01 | seed 9401'}
+- name: ds-hbk-tc01-9402
+  config: configs/desert_standoff_1206/hbk_desert_tc01_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert tc01 | seed 9402'}
+- name: ds-hbk-dl99
+  config: configs/desert_standoff_1206/hbk_desert_dl99.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert dl99 | seed 9401'}
+- name: ds-hbk-dl99-9402
+  config: configs/desert_standoff_1206/hbk_desert_dl99_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | hbk desert dl99 | seed 9402'}
+- name: ds-urbie-tc02
+  config: configs/desert_standoff_1206/urbie_desert_tc02.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert tc02 | seed 9401'}
+- name: ds-urbie-tc02-9402
+  config: configs/desert_standoff_1206/urbie_desert_tc02_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert tc02 | seed 9402'}
+- name: ds-urbie-tc01
+  config: configs/desert_standoff_1206/urbie_desert_tc01.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert tc01 | seed 9401'}
+- name: ds-urbie-tc01-9402
+  config: configs/desert_standoff_1206/urbie_desert_tc01_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert tc01 | seed 9402'}
+- name: ds-urbie-dl99
+  config: configs/desert_standoff_1206/urbie_desert_dl99.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert dl99 | seed 9401'}
+- name: ds-urbie-dl99-9402
+  config: configs/desert_standoff_1206/urbie_desert_dl99_s9402.yaml
+  evals: {seeds: [1, 2], label: 'desert standoff | urbie desert dl99 | seed 9402'}
