@@ -1,0 +1,92 @@
+# Oracle-gap probe, round two (docs/experiments/2026-12-06-oracle-gap-round-two.md).
+# One file, inbox name 97-oracle-gap-round-two.yaml. Reach arm = the cells' existing sb1202 runs
+# (cnn-mir-<cell>-sb1202__940{1,2}, file 90; same sim 39f3d84, game-hash gate IDENTICAL on the deploy head).
+#
+# Full cells (Trebuchet Desert, Preta Desert, Hunchback Desert): oracle (reach + princess_reply_channels)
+# x 9401 / 9402, one predictor (aux_enemy_coef 0.5, 9401), predicted reply x 9401 / 9402 chained on it.
+# Pred-only cells (Jenner Woodland, Preta Woodland; their oracle would cost ~46 / ~27 h per run): predictor +
+# predicted reply x 2. 21 training entries + 32 chained evals = 53 commands.
+# Order: oracle runs longest first; predictors with the longest chain first (Jenner Woodland ~24 h); pred runs in
+# the same order. Estimate ~212 lane-h, ~30 h wall on 8 lanes (range 26-36 h). Every arm trains on ONE deploy head.
+runs:
+# --- oracle (reach + Princess-reply oracle), longest first
+- name: og6-preta-desert-reachreply-s1
+  config: configs/oracle_gap_og1206/preta_desert_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | preta desert reach + oracle reply | seed 9401'}
+- name: og6-preta-desert-reachreply-s2
+  config: configs/oracle_gap_og1206/preta_desert_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | preta desert reach + oracle reply | seed 9402'}
+- name: og6-treb-desert-reachreply-s1
+  config: configs/oracle_gap_og1206/treb_desert_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | treb desert reach + oracle reply | seed 9401'}
+- name: og6-treb-desert-reachreply-s2
+  config: configs/oracle_gap_og1206/treb_desert_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | treb desert reach + oracle reply | seed 9402'}
+- name: og6-hbk-desert-reachreply-s1
+  config: configs/oracle_gap_og1206/hbk_desert_reachreply_s1.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | hbk desert reach + oracle reply | seed 9401'}
+- name: og6-hbk-desert-reachreply-s2
+  config: configs/oracle_gap_og1206/hbk_desert_reachreply_s2.yaml
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | hbk desert reach + oracle reply | seed 9402'}
+# --- predictors (aux_enemy_coef 0.5, seed 9401), longest chain first
+- name: og6-jenner-woodland-auxc05
+  config: configs/oracle_gap_og1206/jenner_woodland_auxc05.yaml
+- name: og6-preta-woodland-auxc05
+  config: configs/oracle_gap_og1206/preta_woodland_auxc05.yaml
+- name: og6-treb-desert-auxc05
+  config: configs/oracle_gap_og1206/treb_desert_auxc05.yaml
+- name: og6-preta-desert-auxc05
+  config: configs/oracle_gap_og1206/preta_desert_auxc05.yaml
+- name: og6-hbk-desert-auxc05
+  config: configs/oracle_gap_og1206/hbk_desert_auxc05.yaml
+# --- predicted reply, chained on each cell's predictor (not ready until it succeeds)
+- name: og6-jenner-woodland-pred-s1
+  config: configs/oracle_gap_og1206/jenner_woodland_pred_s1.yaml
+  after: og6-jenner-woodland-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | jenner woodland reach + predicted reply | seed 9401'}
+- name: og6-jenner-woodland-pred-s2
+  config: configs/oracle_gap_og1206/jenner_woodland_pred_s2.yaml
+  after: og6-jenner-woodland-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | jenner woodland reach + predicted reply | seed 9402'}
+- name: og6-preta-woodland-pred-s1
+  config: configs/oracle_gap_og1206/preta_woodland_pred_s1.yaml
+  after: og6-preta-woodland-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | preta woodland reach + predicted reply | seed 9401'}
+- name: og6-preta-woodland-pred-s2
+  config: configs/oracle_gap_og1206/preta_woodland_pred_s2.yaml
+  after: og6-preta-woodland-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | preta woodland reach + predicted reply | seed 9402'}
+- name: og6-treb-desert-pred-s1
+  config: configs/oracle_gap_og1206/treb_desert_pred_s1.yaml
+  after: og6-treb-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | treb desert reach + predicted reply | seed 9401'}
+- name: og6-treb-desert-pred-s2
+  config: configs/oracle_gap_og1206/treb_desert_pred_s2.yaml
+  after: og6-treb-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | treb desert reach + predicted reply | seed 9402'}
+- name: og6-preta-desert-pred-s1
+  config: configs/oracle_gap_og1206/preta_desert_pred_s1.yaml
+  after: og6-preta-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | preta desert reach + predicted reply | seed 9401'}
+- name: og6-preta-desert-pred-s2
+  config: configs/oracle_gap_og1206/preta_desert_pred_s2.yaml
+  after: og6-preta-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | preta desert reach + predicted reply | seed 9402'}
+- name: og6-hbk-desert-pred-s1
+  config: configs/oracle_gap_og1206/hbk_desert_pred_s1.yaml
+  after: og6-hbk-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | hbk desert reach + predicted reply | seed 9401'}
+- name: og6-hbk-desert-pred-s2
+  config: configs/oracle_gap_og1206/hbk_desert_pred_s2.yaml
+  after: og6-hbk-desert-auxc05
+  checkpoint_field: predicted_reply_channels
+  evals: {seeds: [1, 2], label: 'oracle-gap r2 2026-12 | hbk desert reach + predicted reply | seed 9402'}
