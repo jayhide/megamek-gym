@@ -20,7 +20,11 @@ Measurement protocol (fixed; the numbers are only comparable if it stays fixed):
   (81.2 ± 1.9 over three seeds) plus ~1 point of eval noise.
 - Regenerate the tables from the records with `poetry run python tools/analysis/survey_table.py`
   (reads `runs/cnn-mir-<unit>-<board>-reach__9401__*/`; the checkpoints live on the box and are
-  synced home by `sync_runs.py`).
+  synced home by `sync_runs.py`). Since 2026-12-06 every cell also gives **W − L** (wins minus losses, points
+  of the eval games), and on Desert Mountain 2 the share of the draws in which **Princess is parked** out of sight
+  (class P at the cap, measured on the run's own checkpoint: `--parked <weapon_loss.py run records>`; "parked not
+  measured" without one); `--seed 9401,9402` adds a table pooled over the seeds (user decision 2026-12-06,
+  [entry](2026-12-06-parked-draws-and-sw-corner.md)).
 
 **Opponent start zones changed 2026-11-25** (`exclude_passive_opponent_starts`, default true; corrected the same day to per-strip lists): the opponent no longer deploys on the Downtown south cul-de-sac starts from which the sim's Princess never comes to the fight. Every cell on this page below the `632bfc5` section was trained and measured on the old zones (that section trains and evaluates on the new ones). The start distribution changes for five Downtown cells (opponent zone 19–22 hexes → Hunchback 13, Trebuchet 14, Preta 15, Jenner 20, Locust 17); the UrbanMech Downtown cell and every other cell deploy as before, seed for seed. A checkpoint's own config (no key) evaluates with the switch off; `survey_table.py` marks cells evaluated on changed (†), mixed (‡) or the first, pooled lists (§, evals between `44d9392` and the fix) ([entry](2026-11-25-passive-opponent-starts.md), addendum).
 
@@ -59,7 +63,11 @@ cell under 50 %. Draw shares ≥ 5 points away from `sb1129`: Locust Desert (the
 ridge: Princess parks at (4,3) south of the level-6 ridge (3,2)–(4,2) from round ~11–30 to the cap, the agent stays
 at the north edge, no line of sight, mostly never met (replays in the entry). Whether Java's Princess parks there too
 is unchecked. *(2026-12-04: checked. Java's Princess parks there too: 32 / 32 Java games, and the sim picks
-Java's move on 1,246 / 1,246 Java decisions ([parking](2026-12-04-desert-princess-parking.md)).)*
+Java's move on 1,246 / 1,246 Java decisions ([parking](2026-12-04-desert-princess-parking.md)).)* *(2026-12-06, user
+decision: the tables below label each Desert cell's draws by their measured Princess-parked share — UrbanMech 75 %,
+Hunchback 57 %, Preta 48 % — and give W − L beside every win %; no change to the recipe, the incentives or the round
+cap. Read the Desert cells by W and W − L. The parked standoff is not a success: a real solution is being scoped
+([entry](2026-12-06-parked-draws-and-sw-corner.md)).)*
 
 ### Asymmetric pairings (Woodland, seeds 9501–9503)
 
@@ -71,82 +79,100 @@ Java's move on 1,246 / 1,246 Java decisions ([parking](2026-12-04-desert-princes
 Preta vs Hunchback with opponent information on the same sim: predicted reply 88.8, the Princess-reply oracle 91.2
 (`docs/experiments/2026-12-01-pred-reply-arm.md`).
 
+Tables below regenerated 2026-12-06 with `poetry run python tools/analysis/survey_table.py --suffix sb1202 --seed 9401,9402 --boards woodland,desert,grass,grassew --parked runs/analysis/cap80_1204/rec` (user decision 2026-12-06: W − L beside the win %, the Desert Mountain 2 draws labelled by their measured "Princess parked" share; [entry](2026-12-06-parked-draws-and-sw-corner.md)). Win %, draws and rounds are the tables' of 2026-12-04 unchanged (one row mean: UrbanMech 9402 69.0 → 68.9, the tool's rounding of 68.95).
+
+Seeds 9401 + 9402 (evals pooled):
+
+| Unit \ Board | Woodland | Desert Mtn 2 | Grasslands 32×17 | Grasslands 32×17 E/W | Mean |
+|---|---|---|---|---|---|
+| Locust LCT-1V | **76.6** (0 % d, 13 r; W−L +53.6) | **52.3 / 69.6** (seed-split: per-seed tables) | **80.7** (1 % d, 16 r; W−L +62.1) | **79.3** (1 % d, 17 r; W−L +59.4) | 74.4 |
+| Jenner JR7-D | **77.3** (2 % d, 9 r; W−L +56.8) | **62.3** (2 % d, 24 % parked, 13 r; W−L +26.6) | **66.5** (2 % d, 13 r; W−L +34.6) | **64.3** (2 % d, 13 r; W−L +30.5) | 67.6 |
+| Preta C-PRT-O Invictus | **81.0** (4 % d, 21 r; W−L +66.4) | **64.0** (21 % d, 48 % parked, 20 r; W−L +48.8) | **81.0** (3 % d, 20 r; W−L +65.5) | **81.1** (4 % d, 20 r; W−L +66.1) | 76.8 |
+| Trebuchet TBT-5S | **86.7** (2 % d, 7 r; W−L +75.1) | **75.6** (6 % d, 18 % parked, 9 r; W−L +57.1) | **81.0** (3 % d, 7 r; W−L +64.6) | **84.7** (2 % d, 9 r; W−L +71.8) | 82.0 |
+| Hunchback HBK-4G | **78.4** (2 % d, 7 r; W−L +59.2) | **56.6** (28 % d, 57 % parked, 18 r; W−L +41.3) | **78.8** (2 % d, 9 r; W−L +59.6) | **80.3** (1 % d, 11 r; W−L +62.1) | 73.5 |
+| UrbanMech UM-R60 | **77.5** (5 % d, 13 r; W−L +60.2) | **54.1** (33 % d, 75 % parked, 21 r; W−L +41.5) | **70.2** (11 % d, 17 r; W−L +51.6) | **74.1** (10 % d, 18 r; W−L +58.0) | 69.0 |
+| Mean | 79.6 | 62.3 | 76.3 | 77.3 | 73.9 |
+
 Seed 9401:
 
 | Unit \ Board | Woodland | Desert Mtn 2 | Grasslands 32×17 | Grasslands 32×17 E/W | Mean |
 |---|---|---|---|---|---|
-| Locust LCT-1V | **77.5** (0 % d, 13 r) | **52.3** (36 % d, 30 r) | **79.7** (1 % d, 16 r) | **80.1** (1 % d, 17 r) | 72.4 |
-| Jenner JR7-D | **77.3** (2 % d, 9 r) | **60.3** (2 % d, 13 r) | **67.8** (2 % d, 13 r) | **62.3** (2 % d, 12 r) | 66.9 |
-| Preta C-PRT-O Invictus | **80.7** (5 % d, 21 r) | **63.9** (21 % d, 20 r) | **81.2** (3 % d, 20 r) | **80.1** (4 % d, 20 r) | 76.5 |
-| Trebuchet TBT-5S | **87.0** (2 % d, 7 r) | **75.6** (6 % d, 9 r) | **81.8** (3 % d, 7 r) | **84.6** (2 % d, 10 r) | 82.2 |
-| Hunchback HBK-4G | **78.3** (2 % d, 7 r) | **58.3** (27 % d, 18 r) | **78.3** (2 % d, 9 r) | **79.8** (2 % d, 11 r) | 73.7 |
-| UrbanMech UM-R60 | **78.0** (5 % d, 13 r) | **54.1** (33 % d, 21 r) | **70.8** (11 % d, 17 r) | **73.1** (10 % d, 20 r) | 69.0 |
+| Locust LCT-1V | **77.5** (0 % d, 13 r; W−L +55.5) | **52.3** (36 % d, 9 % parked, 30 r; W−L +40.4) | **79.7** (1 % d, 16 r; W−L +60.3) | **80.1** (1 % d, 17 r; W−L +60.9) | 72.4 |
+| Jenner JR7-D | **77.3** (2 % d, 9 r; W−L +57.2) | **60.3** (2 % d, 24 % parked, 13 r; W−L +22.6) | **67.8** (2 % d, 13 r; W−L +37.2) | **62.3** (2 % d, 12 r; W−L +26.6) | 66.9 |
+| Preta C-PRT-O Invictus | **80.7** (5 % d, 21 r; W−L +66.2) | **63.9** (21 % d, 49 % parked, 20 r; W−L +48.6) | **81.2** (3 % d, 20 r; W−L +65.5) | **80.1** (4 % d, 20 r; W−L +63.9) | 76.5 |
+| Trebuchet TBT-5S | **87.0** (2 % d, 7 r; W−L +75.8) | **75.6** (6 % d, 17 % parked, 9 r; W−L +57.5) | **81.8** (3 % d, 7 r; W−L +66.3) | **84.6** (2 % d, 10 r; W−L +71.7) | 82.2 |
+| Hunchback HBK-4G | **78.3** (2 % d, 7 r; W−L +58.9) | **58.3** (27 % d, 59 % parked, 18 r; W−L +43.7) | **78.3** (2 % d, 9 r; W−L +58.7) | **79.8** (2 % d, 11 r; W−L +61.4) | 73.7 |
+| UrbanMech UM-R60 | **78.0** (5 % d, 13 r; W−L +61.4) | **54.1** (33 % d, 76 % parked, 21 r; W−L +41.6) | **70.8** (11 % d, 17 r; W−L +52.9) | **73.1** (10 % d, 20 r; W−L +56.6) | 69.0 |
 | Mean | 79.8 | 60.8 | 76.6 | 76.7 | 73.5 |
 
 Seed 9402:
 
 | Unit \ Board | Woodland | Desert Mtn 2 | Grasslands 32×17 | Grasslands 32×17 E/W | Mean |
 |---|---|---|---|---|---|
-| Locust LCT-1V | **75.7** (0 % d, 13 r) | **69.6** (6 % d, 22 r) | **81.6** (1 % d, 17 r) | **78.6** (1 % d, 16 r) | 76.4 |
-| Jenner JR7-D | **77.3** (2 % d, 9 r) | **64.3** (2 % d, 13 r) | **65.2** (2 % d, 13 r) | **66.3** (2 % d, 15 r) | 68.3 |
-| Preta C-PRT-O Invictus | **81.2** (4 % d, 21 r) | **64.1** (21 % d, 20 r) | **80.8** (4 % d, 19 r) | **82.2** (4 % d, 21 r) | 77.1 |
-| Trebuchet TBT-5S | **86.4** (2 % d, 7 r) | **75.5** (6 % d, 9 r) | **80.0** (3 % d, 8 r) | **84.8** (2 % d, 9 r) | 81.7 |
-| Hunchback HBK-4G | **78.5** (3 % d, 7 r) | **55.0** (29 % d, 17 r) | **79.2** (2 % d, 9 r) | **80.8** (1 % d, 12 r) | 73.4 |
-| UrbanMech UM-R60 | **76.9** (5 % d, 13 r) | **54.0** (33 % d, 21 r) | **69.7** (11 % d, 17 r) | **75.2** (9 % d, 17 r) | 69.0 |
+| Locust LCT-1V | **75.7** (0 % d, 13 r; W−L +51.8) | **69.6** (6 % d, 19 % parked, 22 r; W−L +45.1) | **81.6** (1 % d, 17 r; W−L +64.0) | **78.6** (1 % d, 16 r; W−L +58.0) | 76.4 |
+| Jenner JR7-D | **77.3** (2 % d, 9 r; W−L +56.4) | **64.3** (2 % d, 25 % parked, 13 r; W−L +30.7) | **65.2** (2 % d, 13 r; W−L +32.0) | **66.3** (2 % d, 15 r; W−L +34.4) | 68.3 |
+| Preta C-PRT-O Invictus | **81.2** (4 % d, 21 r; W−L +66.5) | **64.1** (21 % d, 47 % parked, 20 r; W−L +49.0) | **80.8** (4 % d, 19 r; W−L +65.6) | **82.2** (4 % d, 21 r; W−L +68.3) | 77.1 |
+| Trebuchet TBT-5S | **86.4** (2 % d, 7 r; W−L +74.5) | **75.5** (6 % d, 19 % parked, 9 r; W−L +56.6) | **80.0** (3 % d, 8 r; W−L +62.9) | **84.8** (2 % d, 9 r; W−L +72.0) | 81.7 |
+| Hunchback HBK-4G | **78.5** (3 % d, 7 r; W−L +59.5) | **55.0** (29 % d, 55 % parked, 17 r; W−L +38.9) | **79.2** (2 % d, 9 r; W−L +60.5) | **80.8** (1 % d, 12 r; W−L +62.8) | 73.4 |
+| UrbanMech UM-R60 | **76.9** (5 % d, 13 r; W−L +59.0) | **54.0** (33 % d, 74 % parked, 21 r; W−L +41.3) | **69.7** (11 % d, 17 r; W−L +50.4) | **75.2** (9 % d, 17 r; W−L +59.4) | 68.9 |
 | Mean | 79.3 | 63.8 | 76.1 | 78.0 | 74.3 |
+
+Zones: † every eval on changed opponent zones (exclude_passive_opponent_starts cut hexes); ‡ evals on different zones mixed in the cell; § zones not recorded (eval made with the first, pooled lists, 44d9392 until the per-strip fix). No marker: the pre-filter zones.
+
+W−L: wins minus losses, points of the eval games. Desert Mtn 2 draws: "N % parked" = share of the run's draws in which Princess is parked out of sight (class P at the cap: over rounds 31–40 line of sight in ≤ 20 % of the rounds and her unit ending ≥ 80 % of them on the hex it began on; the cap-80 entry's classes, docs/experiments/2026-12-04-scoreboard-cap80.md), measured on the run's own checkpoint in per-seed greedy games (`weapon_loss.py run`, env seeds 1–1000, not the eval records' games) and pooled over the cell's seeds; "parked not measured": no such record for the run. Java's Princess parks on the same states (docs/experiments/2026-12-04-desert-princess-parking.md).
 
 ### Per pairing (`sb1202`)
 
-| Pairing | Run | Train h | SPS | Train win % | Greedy per eval seed | W / L / D | Rounds | Zones |
-|---|---|---|---|---|---|---|---|---|
-| Locust / Woodland | `cnn-mir-locust-woodland-sb1202__9401__20261203_031059` | 6.5 | 128 | 46.2 | 77.4 / 77.6 | 1550 / 441 / 9 | 12.6 | old / old |
-| Locust / Desert Mtn 2 | `cnn-mir-locust-desert-sb1202__9401__20261203_183039` | 4.1 | 202 | 12.6 | 52.0 / 52.6 | 1046 / 238 / 716 | 30.4 | old / old |
-| Locust / Grasslands 32×17 | `cnn-mir-locust-grass-sb1202__9401__20261202_180132` | 9.7 | 85 | 50.6 | 79.0 / 80.4 | 1594 / 388 / 18 | 16.3 | old / old |
-| Jenner / Woodland | `cnn-mir-jenner-woodland-sb1202__9401__20261203_102719` | 5.1 | 164 | 62.1 | 78.4 / 76.3 | 1547 / 403 / 50 | 8.6 | old / old |
-| Jenner / Desert Mtn 2 | `cnn-mir-jenner-desert-sb1202__9401__20261203_174436` | 4.3 | 193 | 44.9 | 58.9 / 61.7 | 1206 / 755 / 39 | 13.2 | old / old |
-| Jenner / Grasslands 32×17 | `cnn-mir-jenner-grass-sb1202__9401__20261203_020359` | 8.3 | 100 | 49.9 | 67.4 / 68.1 | 1355 / 610 / 35 | 13.2 | old / old |
-| Preta / Woodland | `cnn-mir-preta-woodland-sb1202__9401__20261203_221249` | 3.9 | 211 | 61.7 | 80.0 / 81.3 | 1613 / 288 / 99 | 21.0 | old / old |
-| Preta / Desert Mtn 2 | `cnn-mir-preta-desert-sb1202__9401__20261203_222351` | 3.7 | 226 | 49.2 | 62.3 / 65.6 | 1279 / 307 / 414 | 20.4 | old / old |
-| Preta / Grasslands 32×17 | `cnn-mir-preta-grass-sb1202__9401__20261203_035732` | 6.9 | 120 | 61.5 | 82.1 / 80.3 | 1624 / 315 / 61 | 19.7 | old / old |
-| Trebuchet / Woodland | `cnn-mir-treb-woodland-sb1202__9401__20261204_011357` | 3.7 | 224 | 78.5 | 87.4 / 86.6 | 1740 / 225 / 35 | 6.7 | old / old |
-| Trebuchet / Desert Mtn 2 | `cnn-mir-treb-desert-sb1202__9401__20261204_021650` | 3.6 | 233 | 64.9 | 74.2 / 76.9 | 1511 / 360 / 129 | 9.1 | old / old |
-| Trebuchet / Grasslands 32×17 | `cnn-mir-treb-grass-sb1202__9401__20261203_034615` | 7.1 | 116 | 71.2 | 82.9 / 80.8 | 1637 / 311 / 52 | 7.3 | old / old |
-| Hunchback / Woodland | `cnn-mir-hbk-woodland-sb1202__9401__20261204_024053` | 3.2 | 263 | 71.6 | 79.1 / 77.6 | 1567 / 389 / 44 | 7.2 | old / old |
-| Hunchback / Desert Mtn 2 | `cnn-mir-hbk-desert-sb1202__9401__20261204_023455` | 3.3 | 255 | 52.4 | 58.5 / 58.1 | 1166 / 292 / 542 | 18.0 | old / old |
-| Hunchback / Grasslands 32×17 | `cnn-mir-hbk-grass-sb1202__9401__20261203_110723` | 6.0 | 139 | 68.6 | 76.3 / 80.3 | 1566 / 392 / 42 | 9.0 | old / old |
-| UrbanMech / Woodland | `cnn-mir-urbie-woodland-sb1202__9401__20261204_045908` | 2.3 | 354 | 65.8 | 77.6 / 78.5 | 1561 / 334 / 105 | 12.9 | old / old |
-| UrbanMech / Desert Mtn 2 | `cnn-mir-urbie-desert-sb1202__9401__20261204_055236` | 2.2 | 370 | 39.6 | 53.8 / 54.5 | 1083 / 251 / 666 | 20.6 | old / old |
-| UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-sb1202__9401__20261203_153737` | 6.6 | 125 | 51.1 | 72.6 / 68.9 | 1415 / 357 / 228 | 17.1 | old / old |
-| Locust / Grasslands 32×17 E/W | `cnn-mir-locust-grassew-sb1202__9401__20261202_180126` | 9.7 | 86 | 48.0 | 81.0 / 79.2 | 1602 / 384 / 14 | 16.6 | old / old |
-| Jenner / Grasslands 32×17 E/W | `cnn-mir-jenner-grassew-sb1202__9401__20261202_180135` | 8.9 | 93 | 48.4 | 63.3 / 61.4 | 1247 / 714 / 39 | 12.2 | old / old |
-| Preta / Grasslands 32×17 E/W | `cnn-mir-preta-grassew-sb1202__9401__20261202_180144` | 7.8 | 106 | 61.9 | 79.4 / 80.8 | 1602 / 324 / 74 | 20.4 | old / old |
-| Trebuchet / Grasslands 32×17 E/W | `cnn-mir-treb-grassew-sb1202__9401__20261203_095522` | 7.6 | 109 | 76.1 | 85.4 / 83.8 | 1692 / 258 / 50 | 9.6 | old / old |
-| Hunchback / Grasslands 32×17 E/W | `cnn-mir-hbk-grassew-sb1202__9401__20261203_110357` | 7.3 | 114 | 72.9 | 79.6 / 80.1 | 1597 / 369 / 34 | 10.9 | old / old |
-| UrbanMech / Grasslands 32×17 E/W | `cnn-mir-urbie-grassew-sb1202__9401__20261203_171117` | 7.0 | 119 | 58.2 | 71.5 / 74.7 | 1462 / 329 / 209 | 19.6 | old / old |
-| Locust / Woodland | `cnn-mir-locust-woodland-sb1202__9402__20261203_033235` | 6.7 | 124 | 46.4 | 73.5 / 77.9 | 1514 / 478 / 8 | 13.1 | old / old |
-| Locust / Desert Mtn 2 | `cnn-mir-locust-desert-sb1202__9402__20261203_190247` | 4.0 | 207 | 19.5 | 69.3 / 69.9 | 1392 / 489 / 119 | 21.7 | old / old |
-| Locust / Grasslands 32×17 | `cnn-mir-locust-grass-sb1202__9402__20261202_180135` | 9.2 | 90 | 49.1 | 81.3 / 81.9 | 1632 / 352 / 16 | 16.6 | old / old |
-| Jenner / Woodland | `cnn-mir-jenner-woodland-sb1202__9402__20261203_102740` | 5.1 | 164 | 61.3 | 78.3 / 76.3 | 1546 / 418 / 36 | 8.7 | old / old |
-| Jenner / Desert Mtn 2 | `cnn-mir-jenner-desert-sb1202__9402__20261203_181453` | 4.5 | 184 | 45.7 | 66.7 / 62.0 | 1287 / 673 / 40 | 12.7 | old / old |
-| Jenner / Grasslands 32×17 | `cnn-mir-jenner-grass-sb1202__9402__20261203_020638` | 8.0 | 103 | 49.7 | 65.5 / 64.8 | 1303 / 663 / 34 | 13.4 | old / old |
-| Preta / Woodland | `cnn-mir-preta-woodland-sb1202__9402__20261203_222311` | 4.1 | 204 | 61.5 | 81.4 / 81.1 | 1625 / 295 / 80 | 21.0 | old / old |
-| Preta / Desert Mtn 2 | `cnn-mir-preta-desert-sb1202__9402__20261203_225123` | 3.6 | 228 | 49.0 | 64.1 / 64.1 | 1282 / 301 / 417 | 20.2 | old / old |
-| Preta / Grasslands 32×17 | `cnn-mir-preta-grass-sb1202__9402__20261203_040532` | 6.9 | 120 | 61.5 | 82.3 / 79.4 | 1617 / 305 / 78 | 19.5 | old / old |
-| Trebuchet / Woodland | `cnn-mir-treb-woodland-sb1202__9402__20261204_021419` | 3.6 | 232 | 78.9 | 85.3 / 87.5 | 1728 / 238 / 34 | 6.5 | old / old |
-| Trebuchet / Desert Mtn 2 | `cnn-mir-treb-desert-sb1202__9402__20261204_023409` | 3.3 | 253 | 66.2 | 74.6 / 76.5 | 1511 / 378 / 111 | 8.8 | old / old |
-| Trebuchet / Grasslands 32×17 | `cnn-mir-treb-grass-sb1202__9402__20261203_035659` | 7.4 | 112 | 70.9 | 79.3 / 80.8 | 1601 / 344 / 55 | 7.7 | old / old |
-| Hunchback / Woodland | `cnn-mir-hbk-woodland-sb1202__9402__20261204_035707` | 3.0 | 276 | 71.1 | 78.2 / 78.7 | 1569 / 380 / 51 | 7.3 | old / old |
-| Hunchback / Desert Mtn 2 | `cnn-mir-hbk-desert-sb1202__9402__20261204_023603` | 3.1 | 267 | 52.4 | 53.6 / 56.4 | 1100 / 323 / 577 | 17.3 | old / old |
-| Hunchback / Grasslands 32×17 | `cnn-mir-hbk-grass-sb1202__9402__20261203_112550` | 6.7 | 123 | 66.6 | 78.6 / 79.9 | 1585 / 375 / 40 | 8.8 | old / old |
-| UrbanMech / Woodland | `cnn-mir-urbie-woodland-sb1202__9402__20261204_054733` | 2.1 | 396 | 60.8 | 76.5 / 77.3 | 1538 / 357 / 105 | 12.9 | old / old |
-| UrbanMech / Desert Mtn 2 | `cnn-mir-urbie-desert-sb1202__9402__20261204_055255` | 2.2 | 376 | 40.4 | 53.5 / 54.6 | 1081 / 255 / 664 | 20.8 | old / old |
-| UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-sb1202__9402__20261203_153758` | 6.6 | 125 | 50.7 | 70.5 / 68.8 | 1393 / 386 / 221 | 17.1 | old / old |
-| Locust / Grasslands 32×17 E/W | `cnn-mir-locust-grassew-sb1202__9402__20261202_180129` | 9.5 | 87 | 48.0 | 78.9 / 78.2 | 1571 / 412 / 17 | 16.5 | old / old |
-| Jenner / Grasslands 32×17 E/W | `cnn-mir-jenner-grassew-sb1202__9402__20261202_180141` | 9.2 | 90 | 47.6 | 64.0 / 68.6 | 1326 / 639 / 35 | 14.6 | old / old |
-| Preta / Grasslands 32×17 E/W | `cnn-mir-preta-grassew-sb1202__9402__20261202_180146` | 7.8 | 106 | 61.8 | 82.1 / 82.3 | 1644 / 278 / 78 | 20.5 | old / old |
-| Trebuchet / Grasslands 32×17 E/W | `cnn-mir-treb-grassew-sb1202__9402__20261203_102535` | 7.2 | 116 | 78.0 | 85.2 / 84.5 | 1697 / 257 / 46 | 9.4 | old / old |
-| Hunchback / Grasslands 32×17 E/W | `cnn-mir-hbk-grassew-sb1202__9402__20261203_110528` | 7.8 | 106 | 72.9 | 78.8 / 82.7 | 1615 / 360 / 25 | 11.6 | old / old |
-| UrbanMech / Grasslands 32×17 E/W | `cnn-mir-urbie-grassew-sb1202__9402__20261203_174034` | 7.4 | 113 | 58.0 | 74.6 / 75.8 | 1504 / 317 / 179 | 17.3 | old / old |
+| Pairing | Run | Train h | SPS | Train win % | Greedy per eval seed | W / L / D | W−L | Rounds | Zones |
+|---|---|---|---|---|---|---|---|---|---|
+| Locust / Woodland | `cnn-mir-locust-woodland-sb1202__9401__20261203_031059` | 6.5 | 128 | 46.2 | 77.4 / 77.6 | 1550 / 441 / 9 | +55.5 | 12.6 | old / old |
+| Locust / Desert Mtn 2 | `cnn-mir-locust-desert-sb1202__9401__20261203_183039` | 4.1 | 202 | 12.6 | 52.0 / 52.6 | 1046 / 238 / 716, 9 % parked | +40.4 | 30.4 | old / old |
+| Locust / Grasslands 32×17 | `cnn-mir-locust-grass-sb1202__9401__20261202_180132` | 9.7 | 85 | 50.6 | 79.0 / 80.4 | 1594 / 388 / 18 | +60.3 | 16.3 | old / old |
+| Locust / Grasslands 32×17 E/W | `cnn-mir-locust-grassew-sb1202__9401__20261202_180126` | 9.7 | 86 | 48.0 | 81.0 / 79.2 | 1602 / 384 / 14 | +60.9 | 16.6 | old / old |
+| Jenner / Woodland | `cnn-mir-jenner-woodland-sb1202__9401__20261203_102719` | 5.1 | 164 | 62.1 | 78.4 / 76.3 | 1547 / 403 / 50 | +57.2 | 8.6 | old / old |
+| Jenner / Desert Mtn 2 | `cnn-mir-jenner-desert-sb1202__9401__20261203_174436` | 4.3 | 193 | 44.9 | 58.9 / 61.7 | 1206 / 755 / 39, 24 % parked | +22.6 | 13.2 | old / old |
+| Jenner / Grasslands 32×17 | `cnn-mir-jenner-grass-sb1202__9401__20261203_020359` | 8.3 | 100 | 49.9 | 67.4 / 68.1 | 1355 / 610 / 35 | +37.2 | 13.2 | old / old |
+| Jenner / Grasslands 32×17 E/W | `cnn-mir-jenner-grassew-sb1202__9401__20261202_180135` | 8.9 | 93 | 48.4 | 63.3 / 61.4 | 1247 / 714 / 39 | +26.6 | 12.2 | old / old |
+| Preta / Woodland | `cnn-mir-preta-woodland-sb1202__9401__20261203_221249` | 3.9 | 211 | 61.7 | 80.0 / 81.3 | 1613 / 288 / 99 | +66.2 | 21.0 | old / old |
+| Preta / Desert Mtn 2 | `cnn-mir-preta-desert-sb1202__9401__20261203_222351` | 3.7 | 226 | 49.2 | 62.3 / 65.6 | 1279 / 307 / 414, 49 % parked | +48.6 | 20.4 | old / old |
+| Preta / Grasslands 32×17 | `cnn-mir-preta-grass-sb1202__9401__20261203_035732` | 6.9 | 120 | 61.5 | 82.1 / 80.3 | 1624 / 315 / 61 | +65.5 | 19.7 | old / old |
+| Preta / Grasslands 32×17 E/W | `cnn-mir-preta-grassew-sb1202__9401__20261202_180144` | 7.8 | 106 | 61.9 | 79.4 / 80.8 | 1602 / 324 / 74 | +63.9 | 20.4 | old / old |
+| Trebuchet / Woodland | `cnn-mir-treb-woodland-sb1202__9401__20261204_011357` | 3.7 | 224 | 78.5 | 87.4 / 86.6 | 1740 / 225 / 35 | +75.8 | 6.7 | old / old |
+| Trebuchet / Desert Mtn 2 | `cnn-mir-treb-desert-sb1202__9401__20261204_021650` | 3.6 | 233 | 64.9 | 74.2 / 76.9 | 1511 / 360 / 129, 17 % parked | +57.5 | 9.1 | old / old |
+| Trebuchet / Grasslands 32×17 | `cnn-mir-treb-grass-sb1202__9401__20261203_034615` | 7.1 | 116 | 71.2 | 82.9 / 80.8 | 1637 / 311 / 52 | +66.3 | 7.3 | old / old |
+| Trebuchet / Grasslands 32×17 E/W | `cnn-mir-treb-grassew-sb1202__9401__20261203_095522` | 7.6 | 109 | 76.1 | 85.4 / 83.8 | 1692 / 258 / 50 | +71.7 | 9.6 | old / old |
+| Hunchback / Woodland | `cnn-mir-hbk-woodland-sb1202__9401__20261204_024053` | 3.2 | 263 | 71.6 | 79.1 / 77.6 | 1567 / 389 / 44 | +58.9 | 7.2 | old / old |
+| Hunchback / Desert Mtn 2 | `cnn-mir-hbk-desert-sb1202__9401__20261204_023455` | 3.3 | 255 | 52.4 | 58.5 / 58.1 | 1166 / 292 / 542, 59 % parked | +43.7 | 18.0 | old / old |
+| Hunchback / Grasslands 32×17 | `cnn-mir-hbk-grass-sb1202__9401__20261203_110723` | 6.0 | 139 | 68.6 | 76.3 / 80.3 | 1566 / 392 / 42 | +58.7 | 9.0 | old / old |
+| Hunchback / Grasslands 32×17 E/W | `cnn-mir-hbk-grassew-sb1202__9401__20261203_110357` | 7.3 | 114 | 72.9 | 79.6 / 80.1 | 1597 / 369 / 34 | +61.4 | 10.9 | old / old |
+| UrbanMech / Woodland | `cnn-mir-urbie-woodland-sb1202__9401__20261204_045908` | 2.3 | 354 | 65.8 | 77.6 / 78.5 | 1561 / 334 / 105 | +61.4 | 12.9 | old / old |
+| UrbanMech / Desert Mtn 2 | `cnn-mir-urbie-desert-sb1202__9401__20261204_055236` | 2.2 | 370 | 39.6 | 53.8 / 54.5 | 1083 / 251 / 666, 76 % parked | +41.6 | 20.6 | old / old |
+| UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-sb1202__9401__20261203_153737` | 6.6 | 125 | 51.1 | 72.6 / 68.9 | 1415 / 357 / 228 | +52.9 | 17.1 | old / old |
+| UrbanMech / Grasslands 32×17 E/W | `cnn-mir-urbie-grassew-sb1202__9401__20261203_171117` | 7.0 | 119 | 58.2 | 71.5 / 74.7 | 1462 / 329 / 209 | +56.6 | 19.6 | old / old |
+| Locust / Woodland | `cnn-mir-locust-woodland-sb1202__9402__20261203_033235` | 6.7 | 124 | 46.4 | 73.5 / 77.9 | 1514 / 478 / 8 | +51.8 | 13.1 | old / old |
+| Locust / Desert Mtn 2 | `cnn-mir-locust-desert-sb1202__9402__20261203_190247` | 4.0 | 207 | 19.5 | 69.3 / 69.9 | 1392 / 489 / 119, 19 % parked | +45.1 | 21.7 | old / old |
+| Locust / Grasslands 32×17 | `cnn-mir-locust-grass-sb1202__9402__20261202_180135` | 9.2 | 90 | 49.1 | 81.3 / 81.9 | 1632 / 352 / 16 | +64.0 | 16.6 | old / old |
+| Locust / Grasslands 32×17 E/W | `cnn-mir-locust-grassew-sb1202__9402__20261202_180129` | 9.5 | 87 | 48.0 | 78.9 / 78.2 | 1571 / 412 / 17 | +58.0 | 16.5 | old / old |
+| Jenner / Woodland | `cnn-mir-jenner-woodland-sb1202__9402__20261203_102740` | 5.1 | 164 | 61.3 | 78.3 / 76.3 | 1546 / 418 / 36 | +56.4 | 8.7 | old / old |
+| Jenner / Desert Mtn 2 | `cnn-mir-jenner-desert-sb1202__9402__20261203_181453` | 4.5 | 184 | 45.7 | 66.7 / 62.0 | 1287 / 673 / 40, 25 % parked | +30.7 | 12.7 | old / old |
+| Jenner / Grasslands 32×17 | `cnn-mir-jenner-grass-sb1202__9402__20261203_020638` | 8.0 | 103 | 49.7 | 65.5 / 64.8 | 1303 / 663 / 34 | +32.0 | 13.4 | old / old |
+| Jenner / Grasslands 32×17 E/W | `cnn-mir-jenner-grassew-sb1202__9402__20261202_180141` | 9.2 | 90 | 47.6 | 64.0 / 68.6 | 1326 / 639 / 35 | +34.4 | 14.6 | old / old |
+| Preta / Woodland | `cnn-mir-preta-woodland-sb1202__9402__20261203_222311` | 4.1 | 204 | 61.5 | 81.4 / 81.1 | 1625 / 295 / 80 | +66.5 | 21.0 | old / old |
+| Preta / Desert Mtn 2 | `cnn-mir-preta-desert-sb1202__9402__20261203_225123` | 3.6 | 228 | 49.0 | 64.1 / 64.1 | 1282 / 301 / 417, 47 % parked | +49.0 | 20.2 | old / old |
+| Preta / Grasslands 32×17 | `cnn-mir-preta-grass-sb1202__9402__20261203_040532` | 6.9 | 120 | 61.5 | 82.3 / 79.4 | 1617 / 305 / 78 | +65.6 | 19.5 | old / old |
+| Preta / Grasslands 32×17 E/W | `cnn-mir-preta-grassew-sb1202__9402__20261202_180146` | 7.8 | 106 | 61.8 | 82.1 / 82.3 | 1644 / 278 / 78 | +68.3 | 20.5 | old / old |
+| Trebuchet / Woodland | `cnn-mir-treb-woodland-sb1202__9402__20261204_021419` | 3.6 | 232 | 78.9 | 85.3 / 87.5 | 1728 / 238 / 34 | +74.5 | 6.5 | old / old |
+| Trebuchet / Desert Mtn 2 | `cnn-mir-treb-desert-sb1202__9402__20261204_023409` | 3.3 | 253 | 66.2 | 74.6 / 76.5 | 1511 / 378 / 111, 19 % parked | +56.6 | 8.8 | old / old |
+| Trebuchet / Grasslands 32×17 | `cnn-mir-treb-grass-sb1202__9402__20261203_035659` | 7.4 | 112 | 70.9 | 79.3 / 80.8 | 1601 / 344 / 55 | +62.9 | 7.7 | old / old |
+| Trebuchet / Grasslands 32×17 E/W | `cnn-mir-treb-grassew-sb1202__9402__20261203_102535` | 7.2 | 116 | 78.0 | 85.2 / 84.5 | 1697 / 257 / 46 | +72.0 | 9.4 | old / old |
+| Hunchback / Woodland | `cnn-mir-hbk-woodland-sb1202__9402__20261204_035707` | 3.0 | 276 | 71.1 | 78.2 / 78.7 | 1569 / 380 / 51 | +59.5 | 7.3 | old / old |
+| Hunchback / Desert Mtn 2 | `cnn-mir-hbk-desert-sb1202__9402__20261204_023603` | 3.1 | 267 | 52.4 | 53.6 / 56.4 | 1100 / 323 / 577, 55 % parked | +38.9 | 17.3 | old / old |
+| Hunchback / Grasslands 32×17 | `cnn-mir-hbk-grass-sb1202__9402__20261203_112550` | 6.7 | 123 | 66.6 | 78.6 / 79.9 | 1585 / 375 / 40 | +60.5 | 8.8 | old / old |
+| Hunchback / Grasslands 32×17 E/W | `cnn-mir-hbk-grassew-sb1202__9402__20261203_110528` | 7.8 | 106 | 72.9 | 78.8 / 82.7 | 1615 / 360 / 25 | +62.8 | 11.6 | old / old |
+| UrbanMech / Woodland | `cnn-mir-urbie-woodland-sb1202__9402__20261204_054733` | 2.1 | 396 | 60.8 | 76.5 / 77.3 | 1538 / 357 / 105 | +59.0 | 12.9 | old / old |
+| UrbanMech / Desert Mtn 2 | `cnn-mir-urbie-desert-sb1202__9402__20261204_055255` | 2.2 | 376 | 40.4 | 53.5 / 54.6 | 1081 / 255 / 664, 74 % parked | +41.3 | 20.8 | old / old |
+| UrbanMech / Grasslands 32×17 | `cnn-mir-urbie-grass-sb1202__9402__20261203_153758` | 6.6 | 125 | 50.7 | 70.5 / 68.8 | 1393 / 386 / 221 | +50.4 | 17.1 | old / old |
+| UrbanMech / Grasslands 32×17 E/W | `cnn-mir-urbie-grassew-sb1202__9402__20261203_174034` | 7.4 | 113 | 58.0 | 74.6 / 75.8 | 1504 / 317 / 179 | +59.4 | 17.3 | old / old |
 
 ## BattleForce 2, reach-on recipe + `cover_requires_los`, sim `39f3d84` (2026-12-02, `docs/experiments/2026-11-30-bf2-retrain.md`)
 

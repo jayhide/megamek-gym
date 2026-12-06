@@ -25,9 +25,12 @@ def test_measure_displacement_random_policy_top5():
 
 def test_patches_are_restored():
     rank_before, perturb_before = game_movement.rank_moves, Game._perturbed_opponent_move
+    own_before = "_perturbed_opponent_move" in vars(Game)
     measure_displacement(_cfg(), None, num_games=1, seed=4, top_k=3)
     assert game_movement.rank_moves is rank_before
     assert Game._perturbed_opponent_move is perturb_before
+    # nothing pinned on Game: the mixin's method is still inherited, not copied onto the class
+    assert ("_perturbed_opponent_move" in vars(Game)) == own_before
 
 
 def test_top_k_zero_pool_is_the_legal_list():
