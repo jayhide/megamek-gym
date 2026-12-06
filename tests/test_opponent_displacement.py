@@ -28,6 +28,11 @@ def test_patches_are_restored():
     measure_displacement(_cfg(), None, num_games=1, seed=4, top_k=3)
     assert game_movement.rank_moves is rank_before
     assert Game._perturbed_opponent_move is perturb_before
+    # nothing pinned on Game: an inherited method restored by setattr would hide later
+    # patches of its mixin (tests/test_pred_step_profile.py after this file in one worker)
+    pinned = {n for n, v in vars(Game).items()
+              if any(n in vars(b) and vars(b)[n] is v for b in Game.__mro__[1:])}
+    assert not pinned
 
 
 def test_top_k_zero_pool_is_the_legal_list():
