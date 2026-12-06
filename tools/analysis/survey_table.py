@@ -10,12 +10,19 @@ the mean game length and **W − L** (wins minus losses, points of the eval game
 carries its measured **Princess parked** share (``PARKED_NOTE``) when ``--parked`` names the
 records to read it from, and says "parked not measured" for a run without one.
 
+``--cap80 REC_DIR`` adds an eval-only **cap-80 reading** from the same ``weapon_loss.py run``
+records (cap ≥ 80, ``round_feature: train``): per cell the paired change of the per-seed games
+from cap 40 to cap 80, ΔW and Δ(W − L) in points, in a compact table of its own
+(``cap80_table``), and as a suffix in the main tables only where it moves the cell by
+``CAP80_SHOWN`` points or more (``CAP80_NOTE``). The win % column is unchanged.
+
 Usage:
     poetry run python tools/analysis/survey_table.py                       # the 2026-11-12 survey
     poetry run python tools/analysis/survey_table.py --prefix cnn-mir --suffix reach --seed 9401
     poetry run python tools/analysis/survey_table.py --boards woodland,grassew  # a subset / new boards
     poetry run python tools/analysis/survey_table.py --suffix sb1202 --seed 9401,9402 \
-        --boards woodland,desert,grass,grassew --parked runs/analysis/cap80_1204/rec   # the sb1202 section
+        --boards woodland,desert,grass,grassew --parked runs/analysis/cap80_1204/rec \
+        --cap80 runs/analysis/cap80_1204/rec                                              # the sb1202 section
 """
 from __future__ import annotations
 
@@ -223,13 +230,108 @@ def parked_counts(rec_dir: str, run_names) -> dict:
     return out
 
 
+# A cell's cap-80 reading is shown in the main tables when it moves the cell by at least this
+# many points (ΔW or Δ(W − L)): about a cell's seed-to-seed sd (s = 1.51 from 46 seed pairs,
+# BASELINES "Reach-on recipe ... 39f3d84") plus eval noise; smaller shifts do not change how a
+# cell reads (docs/experiments/2026-12-06-obs-los-gap-and-cap80-column.md, part B).
+CAP80_SHOWN = 2.0
+CAP80_NOTE = (
+    "Cap 80 (eval-only reading, not the recipe): the same checkpoints' per-seed greedy games (`weapon_loss.py run`, "
+    "env seeds 1–1000, played on to round 160 with the round feature at its training scale, `--round-feature train`; "
+    "not the eval records' games) read at a 40- and an 80-round cap: ΔW = win points gained, Δ(W−L) = net change, "
+    "pooled over the cell's seeds (docs/experiments/2026-12-04-scoreboard-cap80.md). In the main tables only where "
+    f"|ΔW| or |Δ(W−L)| ≥ {CAP80_SHOWN:.0f} points (\"cap 80: …\"); every cell in the cap-80 table; \"not measured\": no "
+    "such record for a run of the cell.")
+
+
+def cap80_counts(rec_dir: str, run_names) -> dict:
+    """{run name: {games, w40, l40, w80, l80, d80, source}} from ``weapon_loss.py run --out``
+    records in *rec_dir* of the run's own checkpoint that play at least to round 80 with the
+    round feature at its training scale (``round_feature: train``, own cap 40); the record with
+    the most games per run is used.  Outcomes at each cap by ``_outcome_at``."""
+    out: dict = {}
+    for run in run_names:
+        stem, seed = run.split("__")[:2]
+        best = None
+        for p in sorted(glob.glob(f"{rec_dir}/*_{stem}_{seed}.json.gz")):
+            rec = json.loads(gzip.decompress(Path(p).read_bytes()))
+            if Path(rec.get("checkpoint", "")).parent.parent.name != run:
+                continue
+            if rec.get("own_cap", 40) != 40 or rec.get("cap", 0) < 80 or rec.get("round_feature") != "train":
+                continue
+            if best is None or len(rec["games"]) > len(best[1]["games"]):
+                best = (p, rec)
+        if best is None:
+            continue
+        games = best[1]["games"]
+        at40 = [_outcome_at(g, 40) for g in games]
+        at80 = [_outcome_at(g, 80) for g in games]
+        out[run] = {"games": len(games), "w40": at40.count("WIN"), "l40": at40.count("LOSS"),
+                    "w80": at80.count("WIN"), "l80": at80.count("LOSS"),
+                    "d80": sum(o in ("CAP", "DRAW") for o in at80), "source": best[0]}
+    return out
+
+
+def cap80_delta(names: list[str], cap80: dict | None) -> dict | None:
+    """Pooled cap-80 reading of the runs *names*: {dw, dwl, d80} in points / %, or None when a
+    run has no record."""
+    if cap80 is None:
+        return None
+    recs = [cap80.get(n) for n in names]
+    if not recs or any(r is None for r in recs):
+        return None
+    n = sum(r["games"] for r in recs)
+    dw = sum(r["w80"] - r["w40"] for r in recs)
+    dl = sum(r["l80"] - r["l40"] for r in recs)
+    return {"dw": 100 * dw / n, "dwl": 100 * (dw - dl) / n, "d80": 100 * sum(r["d80"] for r in recs) / n}
+
+
+def cap80_suffix(names: list[str], cap80: dict | None) -> str:
+    """"; cap 80: W +x.x, W−L +y.y" when the cell's reading moves it by ``CAP80_SHOWN`` or more."""
+    c = cap80_delta(names, cap80)
+    if c is None or max(abs(c["dw"]), abs(c["dwl"])) < CAP80_SHOWN:
+        return ""
+    return f"; cap 80: W {c['dw']:+.1f}, W−L {c['dwl']:+.1f}"
+
+
+def cap80_table(R: dict, boards: list[tuple[str, str]], cap80: dict) -> str:
+    """Unit × board: ``ΔW / Δ(W−L)`` and the cap-80 draw share per cell (pooled seeds); a
+    seed-split cell per seed; "not measured" without records."""
+    boards = [b for b in boards if any((u, b[0]) in R for u, _ in UNITS)]
+    units = [u for u in UNITS if any((u[0], b) in R for b, _ in boards)]
+    t = ("| Cap 80 − cap 40 (ΔW / Δ(W−L), points; draws at 80) | " + " | ".join(bn for _, bn in boards) + " |\n|---|"
+         + "---|" * len(boards) + "\n")
+    for u, un in units:
+        cells = []
+        for b, _ in boards:
+            if (u, b) not in R:
+                cells.append("—")
+                continue
+            v = R[(u, b)]
+            names = _names(v)
+            sw = v.get("seed_wins") or []
+            groups = [[n] for n in names] if len(sw) > 1 and max(sw) - min(sw) > SEED_SPLIT else [names]
+            parts = []
+            for g in groups:
+                c = cap80_delta(g, cap80)
+                if c is None:
+                    parts.append("not measured")
+                    continue
+                txt = f"{c['dw']:+.1f} / {c['dwl']:+.1f} ({c['d80']:.0f} % d)"
+                big = max(abs(c["dw"]), abs(c["dwl"])) >= CAP80_SHOWN
+                parts.append(f"**{txt}**" if big else txt)
+            cells.append(" · ".join(parts) + (" (per seed)" if len(groups) > 1 else ""))
+        t += f"| {un} | " + " | ".join(cells) + " |\n"
+    return t
+
+
 ZONES_NOTE = ("Zones: † every eval on changed opponent zones (exclude_passive_opponent_starts cut hexes); "
               "‡ evals on different zones mixed in the cell; § zones not recorded (eval made with the "
               "first, pooled lists, 44d9392 until the per-strip fix). No marker: the pre-filter zones.")
 
 
 def tables(R: dict, boards: list[tuple[str, str]], parked: dict | None = None,
-           detail: bool = True) -> tuple[str, str]:
+           detail: bool = True, cap80: dict | None = None) -> tuple[str, str]:
     boards = [b for b in boards if any((u, b[0]) in R for u, _ in UNITS)]
     units = [u for u in UNITS if any((u[0], b) in R for b, _ in boards)]
     main = "| Unit \\ Board | " + " | ".join(bn for _, bn in boards) + " | Mean |\n|---|" + "---|" * (len(boards) + 1) + "\n"
@@ -249,7 +351,8 @@ def tables(R: dict, boards: list[tuple[str, str]], parked: dict | None = None,
                 cells.append(f"**{win}**{zones_marker(R[(u, b)])} (seed-split: per-seed tables)")
                 continue
             cells.append(f"**{win}**{zones_marker(R[(u, b)])} ({a['draw']:.0f} % d"
-                         f"{parked_text(b, _names(R[(u, b)]), parked)}, {a['rounds']:.0f} r; W−L {a['wl']:+.1f})")
+                         f"{parked_text(b, _names(R[(u, b)]), parked)}, {a['rounds']:.0f} r; W−L {a['wl']:+.1f}"
+                         f"{cap80_suffix(_names(R[(u, b)]), cap80)})")
         main += f"| {un} | " + " | ".join(cells) + (f" | {sum(ws) / len(ws):.1f} |\n" if ws else " | — |\n")
     means = [sum(col[b]) / len(col[b]) if col[b] else None for b, _ in boards]
     main += "| Mean | " + " | ".join(f"{m:.1f}" if m is not None else "—" for m in means) + \
@@ -285,6 +388,9 @@ def main(argv=None) -> int:
     ap.add_argument("--parked", default=None, metavar="REC_DIR",
                     help="weapon_loss.py run records to read the Princess-parked share of the draws from "
                          "(PARKED_BOARDS cells; e.g. runs/analysis/cap80_1204/rec)")
+    ap.add_argument("--cap80", default=None, metavar="REC_DIR",
+                    help="weapon_loss.py run records (cap >= 80, --round-feature train) to read an eval-only "
+                         "cap-80 reading from (e.g. runs/analysis/cap80_1204/rec)")
     args = ap.parse_args(argv)
     boards = BOARDS if not args.boards else [b for b in BOARDS if b[0] in args.boards.split(",")]
     seeds = [int(x) for x in str(args.seed).split(",")]
@@ -297,21 +403,28 @@ def main(argv=None) -> int:
     if args.parked:
         parked = parked_counts(args.parked, [v["name"] for R in per_seed for (u, b), v in R.items()
                                              if b in PARKED_BOARDS and b in keys])
+    cap80 = None
+    if args.cap80:
+        cap80 = cap80_counts(args.cap80, [v["name"] for R in per_seed for (u, b), v in R.items() if b in keys])
     det_all = ""
     if len(seeds) > 1:
-        main_t, _ = tables(merge_seeds(per_seed), boards, parked, detail=False)
+        main_t, _ = tables(merge_seeds(per_seed), boards, parked, detail=False, cap80=cap80)
         print(f"Seeds {' + '.join(map(str, seeds))} (evals pooled):\n")
         print(main_t)
     for sd, R in zip(seeds, per_seed):
         if not R:
             continue
-        main_t, det_t = tables(R, boards, parked)
+        main_t, det_t = tables(R, boards, parked, cap80=cap80)
         if len(seeds) > 1:
             print(f"Seed {sd}:\n")
         print(main_t)
         det_all += det_t if not det_all else det_t.split("\n", 2)[2]
     print(ZONES_NOTE + "\n")
     print(PARKED_NOTE + "\n")
+    if cap80 is not None:
+        pooled = merge_seeds(per_seed) if len(seeds) > 1 else per_seed[0]
+        print(cap80_table(pooled, boards, cap80))
+        print(CAP80_NOTE + "\n")
     print(det_all)
     return 0
 

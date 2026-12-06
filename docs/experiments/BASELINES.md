@@ -79,7 +79,7 @@ cap. Read the Desert cells by W and W − L. The parked standoff is not a succes
 Preta vs Hunchback with opponent information on the same sim: predicted reply 88.8, the Princess-reply oracle 91.2
 (`docs/experiments/2026-12-01-pred-reply-arm.md`).
 
-Tables below regenerated 2026-12-06 with `poetry run python tools/analysis/survey_table.py --suffix sb1202 --seed 9401,9402 --boards woodland,desert,grass,grassew --parked runs/analysis/cap80_1204/rec` (user decision 2026-12-06: W − L beside the win %, the Desert Mountain 2 draws labelled by their measured "Princess parked" share; [entry](2026-12-06-parked-draws-and-sw-corner.md)). Win %, draws and rounds are the tables' of 2026-12-04 unchanged (one row mean: UrbanMech 9402 69.0 → 68.9, the tool's rounding of 68.95).
+Tables below regenerated 2026-12-06 with `poetry run python tools/analysis/survey_table.py --suffix sb1202 --seed 9401,9402 --boards woodland,desert,grass,grassew --parked runs/analysis/cap80_1204/rec --cap80 runs/analysis/cap80_1204/rec` (user decision 2026-12-06: W − L beside the win %, the Desert Mountain 2 draws labelled by their measured "Princess parked" share; [entry](2026-12-06-parked-draws-and-sw-corner.md)). Win %, draws and rounds are the tables' of 2026-12-04 unchanged (one row mean: UrbanMech 9402 69.0 → 68.9, the tool's rounding of 68.95). **Cap-80 reading** (added 2026-12-06, eval-only; the recipe, the training / eval round cap and the win % column are unchanged): the table after the notes gives every cell's change from a 40- to an 80-round cap on the same per-seed games (ΔW / Δ(W−L)), and a cell of the main tables carries "cap 80: …" only where that moves it by ≥ 2 points (a cell's seed-to-seed sd ≈ 1.5) — UrbanMech Grasslands N/S and E/W, Preta Woodland and Grasslands E/W pooled, Locust Desert per seed; the Preta cells' net change is ≈ 0 (the extra decided games split between wins and losses). Measured for all 48 `sb1202` checkpoints and the 12 BattleForce 2 `sb1130` ones (table in that section); not measured: Preta vs Hunchback (`pr1201`; a played-on reading of its draws is in [2026-12-03-preta-arm-loss-and-cap.md](2026-12-03-preta-arm-loss-and-cap.md)), Downtown ([entry](2026-12-06-obs-los-gap-and-cap80-column.md)).
 
 Seeds 9401 + 9402 (evals pooled):
 
@@ -87,39 +87,50 @@ Seeds 9401 + 9402 (evals pooled):
 |---|---|---|---|---|---|
 | Locust LCT-1V | **76.6** (0 % d, 13 r; W−L +53.6) | **52.3 / 69.6** (seed-split: per-seed tables) | **80.7** (1 % d, 16 r; W−L +62.1) | **79.3** (1 % d, 17 r; W−L +59.4) | 74.4 |
 | Jenner JR7-D | **77.3** (2 % d, 9 r; W−L +56.8) | **62.3** (2 % d, 24 % parked, 13 r; W−L +26.6) | **66.5** (2 % d, 13 r; W−L +34.6) | **64.3** (2 % d, 13 r; W−L +30.5) | 67.6 |
-| Preta C-PRT-O Invictus | **81.0** (4 % d, 21 r; W−L +66.4) | **64.0** (21 % d, 48 % parked, 20 r; W−L +48.8) | **81.0** (3 % d, 20 r; W−L +65.5) | **81.1** (4 % d, 20 r; W−L +66.1) | 76.8 |
+| Preta C-PRT-O Invictus | **81.0** (4 % d, 21 r; W−L +66.4; cap 80: W +2.2, W−L -0.1) | **64.0** (21 % d, 48 % parked, 20 r; W−L +48.8) | **81.0** (3 % d, 20 r; W−L +65.5) | **81.1** (4 % d, 20 r; W−L +66.1; cap 80: W +2.1, W−L +0.6) | 76.8 |
 | Trebuchet TBT-5S | **86.7** (2 % d, 7 r; W−L +75.1) | **75.6** (6 % d, 18 % parked, 9 r; W−L +57.1) | **81.0** (3 % d, 7 r; W−L +64.6) | **84.7** (2 % d, 9 r; W−L +71.8) | 82.0 |
 | Hunchback HBK-4G | **78.4** (2 % d, 7 r; W−L +59.2) | **56.6** (28 % d, 57 % parked, 18 r; W−L +41.3) | **78.8** (2 % d, 9 r; W−L +59.6) | **80.3** (1 % d, 11 r; W−L +62.1) | 73.5 |
-| UrbanMech UM-R60 | **77.5** (5 % d, 13 r; W−L +60.2) | **54.1** (33 % d, 75 % parked, 21 r; W−L +41.5) | **70.2** (11 % d, 17 r; W−L +51.6) | **74.1** (10 % d, 18 r; W−L +58.0) | 69.0 |
+| UrbanMech UM-R60 | **77.5** (5 % d, 13 r; W−L +60.2) | **54.1** (33 % d, 75 % parked, 21 r; W−L +41.5) | **70.2** (11 % d, 17 r; W−L +51.6; cap 80: W +4.7, W−L +2.0) | **74.1** (10 % d, 18 r; W−L +58.0; cap 80: W +3.2, W−L +1.1) | 69.0 |
 | Mean | 79.6 | 62.3 | 76.3 | 77.3 | 73.9 |
 
 Seed 9401:
 
 | Unit \ Board | Woodland | Desert Mtn 2 | Grasslands 32×17 | Grasslands 32×17 E/W | Mean |
 |---|---|---|---|---|---|
-| Locust LCT-1V | **77.5** (0 % d, 13 r; W−L +55.5) | **52.3** (36 % d, 9 % parked, 30 r; W−L +40.4) | **79.7** (1 % d, 16 r; W−L +60.3) | **80.1** (1 % d, 17 r; W−L +60.9) | 72.4 |
+| Locust LCT-1V | **77.5** (0 % d, 13 r; W−L +55.5) | **52.3** (36 % d, 9 % parked, 30 r; W−L +40.4; cap 80: W +15.1, W−L +12.2) | **79.7** (1 % d, 16 r; W−L +60.3) | **80.1** (1 % d, 17 r; W−L +60.9) | 72.4 |
 | Jenner JR7-D | **77.3** (2 % d, 9 r; W−L +57.2) | **60.3** (2 % d, 24 % parked, 13 r; W−L +22.6) | **67.8** (2 % d, 13 r; W−L +37.2) | **62.3** (2 % d, 12 r; W−L +26.6) | 66.9 |
-| Preta C-PRT-O Invictus | **80.7** (5 % d, 21 r; W−L +66.2) | **63.9** (21 % d, 49 % parked, 20 r; W−L +48.6) | **81.2** (3 % d, 20 r; W−L +65.5) | **80.1** (4 % d, 20 r; W−L +63.9) | 76.5 |
+| Preta C-PRT-O Invictus | **80.7** (5 % d, 21 r; W−L +66.2; cap 80: W +2.2, W−L -0.7) | **63.9** (21 % d, 49 % parked, 20 r; W−L +48.6) | **81.2** (3 % d, 20 r; W−L +65.5) | **80.1** (4 % d, 20 r; W−L +63.9) | 76.5 |
 | Trebuchet TBT-5S | **87.0** (2 % d, 7 r; W−L +75.8) | **75.6** (6 % d, 17 % parked, 9 r; W−L +57.5) | **81.8** (3 % d, 7 r; W−L +66.3) | **84.6** (2 % d, 10 r; W−L +71.7) | 82.2 |
 | Hunchback HBK-4G | **78.3** (2 % d, 7 r; W−L +58.9) | **58.3** (27 % d, 59 % parked, 18 r; W−L +43.7) | **78.3** (2 % d, 9 r; W−L +58.7) | **79.8** (2 % d, 11 r; W−L +61.4) | 73.7 |
-| UrbanMech UM-R60 | **78.0** (5 % d, 13 r; W−L +61.4) | **54.1** (33 % d, 76 % parked, 21 r; W−L +41.6) | **70.8** (11 % d, 17 r; W−L +52.9) | **73.1** (10 % d, 20 r; W−L +56.6) | 69.0 |
+| UrbanMech UM-R60 | **78.0** (5 % d, 13 r; W−L +61.4) | **54.1** (33 % d, 76 % parked, 21 r; W−L +41.6) | **70.8** (11 % d, 17 r; W−L +52.9; cap 80: W +5.0, W−L +2.5) | **73.1** (10 % d, 20 r; W−L +56.6; cap 80: W +3.8, W−L +1.7) | 69.0 |
 | Mean | 79.8 | 60.8 | 76.6 | 76.7 | 73.5 |
 
 Seed 9402:
 
 | Unit \ Board | Woodland | Desert Mtn 2 | Grasslands 32×17 | Grasslands 32×17 E/W | Mean |
 |---|---|---|---|---|---|
-| Locust LCT-1V | **75.7** (0 % d, 13 r; W−L +51.8) | **69.6** (6 % d, 19 % parked, 22 r; W−L +45.1) | **81.6** (1 % d, 17 r; W−L +64.0) | **78.6** (1 % d, 16 r; W−L +58.0) | 76.4 |
+| Locust LCT-1V | **75.7** (0 % d, 13 r; W−L +51.8) | **69.6** (6 % d, 19 % parked, 22 r; W−L +45.1; cap 80: W +2.7, W−L +2.0) | **81.6** (1 % d, 17 r; W−L +64.0) | **78.6** (1 % d, 16 r; W−L +58.0) | 76.4 |
 | Jenner JR7-D | **77.3** (2 % d, 9 r; W−L +56.4) | **64.3** (2 % d, 25 % parked, 13 r; W−L +30.7) | **65.2** (2 % d, 13 r; W−L +32.0) | **66.3** (2 % d, 15 r; W−L +34.4) | 68.3 |
-| Preta C-PRT-O Invictus | **81.2** (4 % d, 21 r; W−L +66.5) | **64.1** (21 % d, 47 % parked, 20 r; W−L +49.0) | **80.8** (4 % d, 19 r; W−L +65.6) | **82.2** (4 % d, 21 r; W−L +68.3) | 77.1 |
+| Preta C-PRT-O Invictus | **81.2** (4 % d, 21 r; W−L +66.5; cap 80: W +2.2, W−L +0.5) | **64.1** (21 % d, 47 % parked, 20 r; W−L +49.0) | **80.8** (4 % d, 19 r; W−L +65.6) | **82.2** (4 % d, 21 r; W−L +68.3; cap 80: W +2.6, W−L +1.1) | 77.1 |
 | Trebuchet TBT-5S | **86.4** (2 % d, 7 r; W−L +74.5) | **75.5** (6 % d, 19 % parked, 9 r; W−L +56.6) | **80.0** (3 % d, 8 r; W−L +62.9) | **84.8** (2 % d, 9 r; W−L +72.0) | 81.7 |
 | Hunchback HBK-4G | **78.5** (3 % d, 7 r; W−L +59.5) | **55.0** (29 % d, 55 % parked, 17 r; W−L +38.9) | **79.2** (2 % d, 9 r; W−L +60.5) | **80.8** (1 % d, 12 r; W−L +62.8) | 73.4 |
-| UrbanMech UM-R60 | **76.9** (5 % d, 13 r; W−L +59.0) | **54.0** (33 % d, 74 % parked, 21 r; W−L +41.3) | **69.7** (11 % d, 17 r; W−L +50.4) | **75.2** (9 % d, 17 r; W−L +59.4) | 68.9 |
+| UrbanMech UM-R60 | **76.9** (5 % d, 13 r; W−L +59.0) | **54.0** (33 % d, 74 % parked, 21 r; W−L +41.3) | **69.7** (11 % d, 17 r; W−L +50.4; cap 80: W +4.4, W−L +1.5) | **75.2** (9 % d, 17 r; W−L +59.4; cap 80: W +2.7, W−L +0.5) | 68.9 |
 | Mean | 79.3 | 63.8 | 76.1 | 78.0 | 74.3 |
 
 Zones: † every eval on changed opponent zones (exclude_passive_opponent_starts cut hexes); ‡ evals on different zones mixed in the cell; § zones not recorded (eval made with the first, pooled lists, 44d9392 until the per-strip fix). No marker: the pre-filter zones.
 
 W−L: wins minus losses, points of the eval games. Desert Mtn 2 draws: "N % parked" = share of the run's draws in which Princess is parked out of sight (class P at the cap: over rounds 31–40 line of sight in ≤ 20 % of the rounds and her unit ending ≥ 80 % of them on the hex it began on; the cap-80 entry's classes, docs/experiments/2026-12-04-scoreboard-cap80.md), measured on the run's own checkpoint in per-seed greedy games (`weapon_loss.py run`, env seeds 1–1000, not the eval records' games) and pooled over the cell's seeds; "parked not measured": no such record for the run. Java's Princess parks on the same states (docs/experiments/2026-12-04-desert-princess-parking.md).
+
+| Cap 80 − cap 40 (ΔW / Δ(W−L), points; draws at 80) | Woodland | Desert Mtn 2 | Grasslands 32×17 | Grasslands 32×17 E/W |
+|---|---|---|---|---|
+| Locust LCT-1V | +0.1 / +0.1 (1 % d) | **+15.1 / +12.2 (18 % d)** · **+2.7 / +2.0 (2 % d)** (per seed) | +0.4 / +0.2 (0 % d) | +0.5 / +0.1 (0 % d) |
+| Jenner JR7-D | +0.1 / +0.1 (2 % d) | +0.2 / +0.1 (1 % d) | +0.1 / +0.1 (1 % d) | +0.1 / -0.1 (1 % d) |
+| Preta C-PRT-O Invictus | **+2.2 / -0.1 (0 % d)** | +1.1 / +0.6 (20 % d) | +1.7 / +0.2 (0 % d) | **+2.1 / +0.6 (0 % d)** |
+| Trebuchet TBT-5S | +0.1 / +0.1 (2 % d) | +0.1 / +0.0 (7 % d) | +0.1 / +0.0 (3 % d) | +0.0 / +0.0 (3 % d) |
+| Hunchback HBK-4G | +0.1 / +0.1 (2 % d) | +1.3 / +0.8 (28 % d) | +0.1 / +0.1 (2 % d) | +0.0 / +0.0 (1 % d) |
+| UrbanMech UM-R60 | +0.9 / -0.2 (3 % d) | +0.6 / +0.4 (34 % d) | **+4.7 / +2.0 (5 % d)** | **+3.2 / +1.1 (4 % d)** |
+
+Cap 80 (eval-only reading, not the recipe): the same checkpoints' per-seed greedy games (`weapon_loss.py run`, env seeds 1–1000, played on to round 160 with the round feature at its training scale, `--round-feature train`; not the eval records' games) read at a 40- and an 80-round cap: ΔW = win points gained, Δ(W−L) = net change, pooled over the cell's seeds (docs/experiments/2026-12-04-scoreboard-cap80.md). In the main tables only where |ΔW| or |Δ(W−L)| ≥ 2 points ("cap 80: …"); every cell in the cap-80 table; "not measured": no such record for a run of the cell.
 
 ### Per pairing (`sb1202`)
 
@@ -220,6 +231,17 @@ Per pairing (`tools/analysis/survey_table.py --prefix cnn-mir --suffix sb1130 --
 | Trebuchet / BattleForce 2 | `cnn-mir-treb-bf2-sb1130__9402__20261201_181726` | 5.3 | 156 | 78.3 | 89.7 / 89.2 | 1789 / 184 / 27 | 8.8 | old / old |
 | Hunchback / BattleForce 2 | `cnn-mir-hbk-bf2-sb1130__9402__20261201_233233` | 3.0 | 280 | 72.3 | 83.1 / 82.2 | 1653 / 297 / 50 | 9.4 | old / old |
 | UrbanMech / BattleForce 2 | `cnn-mir-urbie-bf2-sb1130__9402__20261201_234118` | 2.8 | 299 | 65.1 | 79.3 / 77.8 | 1571 / 357 / 72 | 12.7 | old / old |
+
+Cap-80 reading (`survey_table.py --suffix sb1130 --seed 9401,9402 --boards bf2 --cap80 runs/analysis/cap80_1204/rec`; eval-only, the note of the `sb1202` section; no cell moves by ≥ 2 points):
+
+| Cap 80 − cap 40 (ΔW / Δ(W−L), points; draws at 80) | BattleForce 2 |
+|---|---|
+| Locust LCT-1V | +0.8 / +0.3 (0 % d) |
+| Jenner JR7-D | +0.1 / -0.1 (2 % d) |
+| Preta C-PRT-O Invictus | +0.3 / -0.1 (1 % d) |
+| Trebuchet TBT-5S | +0.1 / +0.0 (2 % d) |
+| Hunchback HBK-4G | +0.5 / +0.1 (2 % d) |
+| UrbanMech UM-R60 | +0.9 / +0.6 (1 % d) |
 
 ## Reach-on recipe + `cover_requires_los`, sim `7830c0d`, open boards (2026-12-02, `docs/experiments/2026-11-29-open-board-retrain.md`)
 

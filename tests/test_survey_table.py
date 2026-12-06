@@ -137,3 +137,62 @@ def test_pooled_seeds_and_seed_split(runs, capsys):
     assert rc == 0 and "Seeds 9401 + 9402" in out and "Seed 9401:" in out and "Seed 9402:" in out
     assert survey_table.PARKED_NOTE in out and survey_table.ZONES_NOTE in out
     assert out.count("| Pairing | Run |") == 1 and out.count("cnn-mir-urbie-desert-sbX__") == 2
+
+
+def test_cap80_counts_read_the_played_on_record(runs):
+    runs_dir, rec = runs
+    names = [p.name for p in sorted(runs_dir.glob("cnn-mir-urbie-desert-*"))]
+    c = survey_table.cap80_counts(str(rec), names)
+    a, b = names
+    # run a (cap 160, train): at 40 one win (seed 5); at 80 also the fight decided at 60;
+    # the run0 (cap 40) and run2 (clamp) records are not used
+    assert {k: c[a][k] for k in ("games", "w40", "l40", "w80", "l80", "d80")} == \
+        {"games": 6, "w40": 1, "l40": 0, "w80": 2, "l80": 0, "d80": 4}
+    assert c[a]["source"].endswith(f"run1_{a.split('__')[0]}_9401.json.gz")
+    assert (c[b]["w40"], c[b]["w80"], c[b]["d80"]) == (2, 2, 2)
+    # a record that stops at 40, or plays on with the round feature clamped, gives no reading
+    assert "cnn-mir-urbie-woodland-sbX__9401" not in str(c)
+    d = survey_table.cap80_delta([a], c)
+    assert d == pytest.approx({"dw": 100 / 6, "dwl": 100 / 6, "d80": 400 / 6})
+    assert survey_table.cap80_delta([a, b], c) == pytest.approx({"dw": 10.0, "dwl": 10.0, "d80": 60.0})
+    assert survey_table.cap80_delta([a, "missing__9401"], c) is None
+
+
+def test_cap80_suffix_only_beyond_noise_and_win_column_unchanged(runs, monkeypatch):
+    runs_dir, rec = runs
+    per_seed = [survey_table.load(str(runs_dir), "cnn-mir", "sbX", s) for s in (9401, 9402)]
+    names = [v["name"] for R in per_seed for v in R.values()]
+    parked = survey_table.parked_counts(str(rec), names)
+    c80 = survey_table.cap80_counts(str(rec), names)
+    boards = [("woodland", "Woodland"), ("desert", "Desert Mtn 2")]
+    M = survey_table.merge_seeds(per_seed)
+    main, _ = survey_table.tables(M, boards, parked, detail=False, cap80=c80)
+    urbie = next(line for line in main.splitlines() if line.startswith("| UrbanMech"))
+    # the cell as before, with the cap-80 reading appended inside the brackets
+    assert "| **53.0** (30 % d, 43 % parked, 10 r; W−L +36.0; cap 80: W +10.0, W−L +10.0) |" in urbie
+    assert "| **79.0** (1 % d, 10 r; W−L +59.0) |" in urbie            # no record: no suffix
+    main1, _ = survey_table.tables(per_seed[0], boards, parked, cap80=c80)
+    assert "W−L +32.0; cap 80: W +16.7, W−L +16.7)" in main1
+    t = survey_table.cap80_table(M, boards, c80)
+    row = next(line for line in t.splitlines() if line.startswith("| UrbanMech"))
+    assert row == "| UrbanMech UM-R60 | not measured | **+10.0 / +10.0 (60 % d)** |"
+    loc = next(line for line in t.splitlines() if line.startswith("| Locust"))
+    assert "not measured · not measured (per seed)" in loc               # seed-split: per seed
+    monkeypatch.setattr(survey_table, "CAP80_SHOWN", 20.0)               # below the threshold
+    main2, _ = survey_table.tables(M, boards, parked, detail=False, cap80=c80)
+    assert "cap 80" not in main2
+    assert "| +10.0 / +10.0 (60 % d) |" in survey_table.cap80_table(M, boards, c80)
+    # without --cap80 the tables are byte for byte the old ones
+    main3, _ = survey_table.tables(M, boards, parked, detail=False)
+    assert main3 == main2
+
+
+def test_cap80_cli(runs, capsys):
+    runs_dir, rec = runs
+    rc = survey_table.main(["--runs-dir", str(runs_dir), "--suffix", "sbX", "--seed", "9401,9402",
+                            "--boards", "woodland,desert", "--parked", str(rec), "--cap80", str(rec)])
+    out = capsys.readouterr().out
+    assert rc == 0 and survey_table.CAP80_NOTE in out and out.count("| Cap 80 − cap 40") == 1
+    rc = survey_table.main(["--runs-dir", str(runs_dir), "--suffix", "sbX", "--seed", "9401,9402",
+                            "--boards", "woodland,desert", "--parked", str(rec)])
+    assert "Cap 80" not in capsys.readouterr().out
