@@ -20,6 +20,7 @@ prone, in water or on the bridge deck, exact. See
 from __future__ import annotations
 
 import gzip
+from collections import Counter
 import json
 import warnings
 from functools import lru_cache
@@ -28,7 +29,7 @@ from pathlib import Path
 import pytest
 
 from megamek_gym.sim import firing
-from megamek_gym.sim.los import (IN_WATER, LAND, UNDERWATER, LosTable, los_height,
+from megamek_gym.sim.los import (IN_WATER, LAND, UNDERWATER, LosTable, los_effects, los_height,
                                  water_status)
 from megamek_gym.sim.princess import _hex_direction
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
@@ -124,44 +125,52 @@ class TestCoverRules:
         assert len(los._state_cache) == cached
 
 
-class TestRoofUnchanged:
-    """A mek on a building hex (Java: on the roof) is out of scope of this port:
-    the sim draws it as master did, standing on the hex surface whether it
-    stands or lies prone, so its line, terrain modifier and cover are master's
-    table values (cover only for a standing target, master's
-    ``not target.prone and has_partial_cover``), and no water cover."""
+class TestRoofHeights:
+    """A mek on a building hex is drawn where Java draws it (scope step B4,
+    rewritten from ``TestRoofUnchanged``, which pinned the old convention of
+    the hex surface + 1 for every unit on a building hex): on the roof at the
+    hex level + the building's height + its own height (1 standing, 0 prone),
+    so its line, modifier and cover are ``los_effects`` at those heights (the
+    state cache: never the standing table), cover only for a standing target,
+    no water cover. Java-checked on the 4df46c5cb8 corpus's roof fire states
+    (docs/experiments/2026-12-01-buildings-b4.md) and on the ce1c938d5f slice
+    (``F-roof`` 27 -> 0, tests/test_java_corpus.py)."""
 
-    def test_roof_hex_as_master(self):
+    def test_roof_units_at_roof_height(self):
         board, los = _board(DOWNTOWN)
         roofs = [(x, y) for x in range(board.width) for y in range(board.height)
                  if board.has_building(x, y)]
         ground = [(x, y) for x in range(board.width) for y in range(board.height)
                   if not board.has_building(x, y) and not board.water_depth(x, y)
-                  and not board.on_bridge_deck(x, y)][::3]
-        assert len(roofs) > 100 and len(ground) > 30
-        seen_cover = seen_mod = seen_los = 0
+                  and not board.on_bridge_deck(x, y)][::5]
+        assert len(roofs) > 100 and len(ground) > 20
+        seen = Counter()
         out = []
-        for rx, ry in roofs:
-            assert los_height(board, rx, ry, False) == board.elevation(rx, ry) + 1
-            assert los_height(board, rx, ry, True) == board.elevation(rx, ry) + 1
+        for rx, ry in roofs[::2]:
+            top = board.elevation(rx, ry) + board.building_elev(rx, ry)
             for gx, gy in ground:
                 for (ax, ay), (tx, ty), roof_is_target in (((gx, gy), (rx, ry), True),
                                                            ((rx, ry), (gx, gy), False)):
                     for prone in (False, True):
                         a = _unit(ax, ay, prone=prone and not roof_is_target, eid=1)
                         t = _unit(tx, ty, prone=prone and roof_is_target, eid=2)
-                        want = (los.has_los(ax, ay, tx, ty), los.terrain_modifier(ax, ay, tx, ty),
-                                not t.prone and los.has_partial_cover(ax, ay, tx, ty))
+                        roof = t if roof_is_target else a
+                        assert firing.unit_top(roof, board) == (top + (0 if roof.prone else 1),
+                                                                0 if roof.prone else 1)
+                        a_abs = firing.unit_top(a, board)[0]
+                        t_abs = firing.unit_top(t, board)[0]
+                        want = los_effects(board, ax, ay, a_abs, tx, ty, t_abs, not t.prone)
                         got = firing.unit_los(a, t, board, los)
                         if got != want:
                             out.append(f"{(ax, ay, a.prone)} -> {(tx, ty, t.prone)}: {got} != {want}")
-                        seen_los += want[0]
-                        seen_mod += want[1] > 0
-                        seen_cover += want[2]
+                        old = (los.has_los(ax, ay, tx, ty), los.terrain_modifier(ax, ay, tx, ty))
+                        seen["differs from the surface table"] += (got[0], got[1]) != old
+                        seen["line"] += got[0]
+                        seen["cover"] += got[2]
                         if roof_is_target and not t.prone:
                             assert not firing.water_partial_cover(t, board)
-        assert not out, f"{len(out)} pairs differ from master:\n" + "\n".join(out[:20])
-        assert seen_los and seen_mod and seen_cover, (seen_los, seen_mod, seen_cover)
+        assert not out, f"{len(out)} pairs differ:\n" + "\n".join(out[:20])
+        assert seen["line"] and seen["cover"] and seen["differs from the surface table"], seen
 
 
 @lru_cache(maxsize=1)

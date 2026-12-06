@@ -59,15 +59,20 @@ PINNED: dict[str, tuple[str, int]] = {
     # firing report's own numbers close: capacity = total - destroyed - breached)
     "F-breach": ("verified: comparator input older than the volley, not a breach question", 6),
     # 218 without the rule: a plan follows its weapons and heat capacity
-    "F-plan-follows": ("follows from the fireability / line-of-sight difference of the same state", 13),
+    # 13 before buildings step B4 (2026-12-01): 4 plans of the roof / inside states below
+    "F-plan-follows": ("follows from the fireability / line-of-sight difference of the same state", 9),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 10),
     "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 6),
     # 12 without the rule: 5 were "Java: Weapon out of ammo." on a weapon whose
     # only bin is in a breached location
     "F-other": ("unverified (to-hit of a prone attacker in water; one range reading)", 7),
-    "F-roof": ("known (a mek on a building hex is drawn on the hex surface)", 2),
-    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 4),
-    "M-under-bridge": ("partly verified (no unit elevation in the sim)", 2),
+    # F-roof 2 and M-inside 4 before buildings step B4 (2026-12-01): line of sight and
+    # fire from each unit's own elevation (on the roof, inside, in a basement;
+    # firing.unit_top / los.java_los); these records carry Java's elevations and
+    # building state, and every such state is exact now. No allowance left.
+    # M-under-bridge 2 before buildings step B2 (2026-12-01): the reconstruction
+    # seats Java's elevation under the bridge and the state's line of sight
+    # agrees with Java
     "U-other": ("unverified (jump MP of a Jenner with a destroyed jet slot, sim lower)", 1),
 }
 

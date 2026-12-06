@@ -491,6 +491,10 @@ def play_sim_game(cell: dict, seed: int) -> dict:
             for pr in entry.get("physical_results", []) or []:
                 rolls["physical"] += 1
                 rolls["physical_hit"] += int(bool(pr.get("hit")))
+            for pu in entry.get("physical_unported", []) or []:
+                # Java's Princess attacks the building of the RL unit inside
+                # it (ported in scope step B4: nothing flags it now; older records)
+                rolls["bldg_attack_opp_unported"] += 1
             snap = entry.get("phase_snapshots", {}).get("post_movement")
             if snap:
                 log.fire_range[rnd] = hex_distance(snap[0]["x"], snap[0]["y"],
@@ -513,6 +517,15 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                     rolls[f"skid_{side}_unit_met"] += 1
                 if skid_unported(mv):
                     rolls[f"skid_{side}_unported"] += 1
+            if mv and mv.get("refused_step"):
+                # a move from inside stopped before a step of MOVE_ILLEGAL
+                # type (game_movement._inside_move_steps: a guard, planned and
+                # executed with different elevations; expected never)
+                rolls[f"refused_{side}"] += 1
+            if mv and mv.get("unported"):
+                # a move out of a building without Java's exit rules (scope
+                # step B3; game_movement._execute_move)
+                rolls[f"exit_{side}_unported"] += 1
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,

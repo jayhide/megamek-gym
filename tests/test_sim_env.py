@@ -867,115 +867,47 @@ class TestBuildingDamageAbsorption:
         u.x, u.y = x, y
         return u
 
-    def test_weapon_damage_absorbed_by_building(self, downtown_board):
-        """Direct fire damage should be reduced by ceil(CF/10)."""
+    def test_absorption_only_inside(self, downtown_board):
+        """``firing.building_absorbs`` (buildings step B4): ceil(phase CF / 10)
+        for a unit inside a building, nothing on its roof, outside it, when
+        the line runs through the building, or when the unit sticks out of a
+        one-storey building. ``apply_damage`` itself absorbs nothing (until B4
+        it took ceil(current CF / 10) off any unit on a building hex)."""
         import math
-        from megamek_gym.sim.firing import apply_damage
+        from megamek_gym.sim.firing import apply_damage, building_absorbs
         from megamek_gym.sim.unit import Location
         b = downtown_board
-        # Hex (0,0) has bldg_cf=15 (light building)
-        assert b.has_building(0, 0)
-        cf_before = b.building_cf(0, 0)
-        absorption = math.ceil(cf_before / 10.0)  # ceil(15/10) = 2
-
+        assert b.has_building(0, 0) and b.building_elev(0, 0) == 2
         target = self._make_unit_at(b, 0, 0)
+        target.place(0, 0, 0)                      # inside, ground floor
+        assert building_absorbs(target, b) == math.ceil(b._bldg_phase_cf[0][0] / 10.0) == 2
+        assert building_absorbs(target, b, thru=b._bldg_group[0][0]) == 0
+        target.place(0, 0, 2)                      # on the roof
+        assert building_absorbs(target, b) == 0
+        short = next((x, y) for x in range(b.width) for y in range(b.height)
+                     if b.has_building(x, y) and b.building_elev(x, y) == 1)
+        t2 = self._make_unit_at(b, *short)
+        t2.place(*short, 0)
+        assert building_absorbs(t2, b) == 0        # sticks out
+        t2.prone = True
+        assert building_absorbs(t2, b) > 0         # prone: inside
         armor_before = target.armor[Location.CT][0]
-
-        # Apply 10 damage to CT; building should absorb 2, unit takes 8
-        applied = apply_damage(target, Location.CT, 10, board=b)
-        assert applied == 10 - absorption, (
-            f"Unit should take {10 - absorption} damage, got {applied}"
-        )
-        assert target.armor[Location.CT][0] == armor_before - (10 - absorption)
-        assert b.building_cf(0, 0) == cf_before - absorption
-
-    def test_building_absorbs_all_small_damage(self, downtown_board):
-        """If damage <= absorption, building eats it all, unit takes 0."""
-        import math
-        from megamek_gym.sim.firing import apply_damage
-        from megamek_gym.sim.unit import Location
-        b = downtown_board
-        cf_before = b.building_cf(0, 0)
-        absorption = math.ceil(cf_before / 10.0)  # 2
-
-        target = self._make_unit_at(b, 0, 0)
-        armor_before = target.armor[Location.CT][0]
-
-        # Apply 1 damage — fully absorbed
-        applied = apply_damage(target, Location.CT, 1, board=b)
-        assert applied == 0
-        assert target.armor[Location.CT][0] == armor_before
-        assert b.building_cf(0, 0) == cf_before - 1
-
-    def test_no_absorption_outside_building(self, downtown_board):
-        """Units not in a building should take full damage."""
-        from megamek_gym.sim.firing import apply_damage
-        from megamek_gym.sim.unit import Location
-        b = downtown_board
-        # Find a clear hex (no building)
-        clear_x, clear_y = None, None
-        for x in range(b.width):
-            for y in range(b.height):
-                if not b.has_building(x, y):
-                    clear_x, clear_y = x, y
-                    break
-            if clear_x is not None:
-                break
-
-        target = self._make_unit_at(b, clear_x, clear_y)
-        armor_before = target.armor[Location.CT][0]
-
-        applied = apply_damage(target, Location.CT, 10, board=b)
-        assert applied == 10
+        assert apply_damage(target, Location.CT, 10, board=b) == 10
         assert target.armor[Location.CT][0] == armor_before - 10
 
     def test_building_collapse_from_weapon_damage(self, downtown_board):
-        """Repeated weapon hits should reduce CF to 0 and collapse building."""
-        import math
+        """Building damage (``damage_building_at``) brings the hex down at CF
+        0 at once in the firing phase (scope step B5 moves it to the phase
+        end); the unit inside is re-seated on the rubble."""
         from megamek_gym.sim.board import Terrain
-        from megamek_gym.sim.firing import apply_damage
-        from megamek_gym.sim.unit import Location
+        from megamek_gym.sim.firing import damage_building_at
         b = downtown_board
-        # Hex (0,0) has CF=15. Each hit absorbs ceil(CF/10), reducing CF.
-        # Keep hitting until CF reaches 0.
         target = self._make_unit_at(b, 0, 0)
+        target.place(0, 0, 0)
         while b.has_building(0, 0):
-            apply_damage(target, Location.CT, 50, board=b)
+            damage_building_at(b, 0, 0, 2, [target])
         assert b.terrain(0, 0) == Terrain.RUBBLE
-        # Further hits should have no absorption (no building)
-        armor_before = target.armor[Location.LA][0]
-        applied = apply_damage(target, Location.LA, 5, board=b)
-        assert applied == 5
-
-    def test_cluster_absorption_per_group(self, downtown_board):
-        """Each cluster 5-point group should get separate absorption."""
-        import math
-        from megamek_gym.sim.firing import apply_damage
-        from megamek_gym.sim.unit import Location
-        import random as stdlib_random
-        b = downtown_board
-        cf_before = b.building_cf(0, 0)
-        absorption = math.ceil(cf_before / 10.0)  # 2
-
-        target = self._make_unit_at(b, 0, 0)
-        total_armor_before = sum(
-            target.armor[loc][0] for loc in Location
-            if not target.loc_destroyed[loc]
-        )
-
-        # Simulate 3 cluster groups of 5 damage each (like SRM hits)
-        rng = stdlib_random.Random(42)
-        total_applied = 0
-        for _ in range(3):
-            from megamek_gym.sim.firing import roll_hit_location
-            loc, is_tac = roll_hit_location("front", rng)
-            applied = apply_damage(target, loc, 5, board=b)
-            total_applied += applied
-
-        # Each group: 5 damage, 2 absorbed -> 3 to unit. Total: 9 to unit
-        # Building CF reduced by 2 per group -> 15 - 6 = 9
-        assert total_applied == 3 * (5 - absorption)
-        assert b.building_cf(0, 0) == cf_before - 3 * absorption
+        assert target.elevation == 0 and target.elevation_at == (0, 0)
 
 
 class TestPSRAwareJumpHeuristic:

@@ -140,6 +140,71 @@ def test_random_searches_match_the_python_body(boards, c_calls):
     assert c_calls == [400, 0]       # the compiled form answered every one
 
 
+def test_blocked_ok_and_force_block_match_the_python_body(boards, c_calls):
+    """The caller's verdict on the blocked hex (*blocked_ok*, the level-aware
+    stacking check: True = no blocked hex, False = blocked outright, the
+    compiled form's ``force_block``; None = the roof rule) on random searches
+    of every board, half of them with the blocked hex on a building hex (the
+    case the verdict exists for, from a roof half the time: there the roof
+    rule lets a step into a taller building) and the rest anywhere near the
+    start. Each verdict changes the result of some search (the counts)."""
+    rng = random.Random(20261201)
+    names = sorted(boards)
+    n = 0
+    seen = set()
+    differs = {True: 0, False: 0}
+    for _ in range(360):
+        bd = boards[rng.choice(names)]
+        bldg = [(x, y) for x in range(bd.width) for y in range(bd.height) if bd._bldg_cf[x][y] > 0]
+        sx, sy, sf = rng.randrange(bd.width), rng.randrange(bd.height), rng.randrange(6)
+        if bldg and rng.random() < 0.5:
+            sx, sy = rng.choice(bldg)       # on a roof: the roof rule may let it in
+        if bldg and rng.random() < 0.5:
+            near = [h for h in bldg if bd.hex_distance(sx, sy, *h) <= 4]
+            kw = _random_kw(rng, bd, sx, sy, special=near or bldg)
+            kw["blocked_hex"] = rng.choice(near or bldg)
+        else:
+            kw = _random_kw(rng, bd, sx, sy)
+        ok = rng.choice([None, True, False])
+        kw["blocked_ok"] = ok
+        seen.add((ok, kw["blocked_hex"] is not None))
+        walk = rng.randint(1, 8)
+        args = (bd, sx, sy, sf, walk, walk + rng.randint(0, 6), rng.randint(2, 12))
+        a, b = _both(*args, **kw)
+        _assert_same(a, b)
+        n += 1
+        if ok is not None and kw["blocked_hex"] is not None:
+            # the verdict matters here: the roof rule's search differs
+            r, _ = _call(*args, **dict(kw, blocked_ok=None, want_acc=False))
+            differs[ok] += repr(r) != repr(a[0])
+            n += 1
+    # a refused hex the roof rule lets in: from a roof onto a building taller
+    # than 2 (calcElevation puts the step on its ground floor) -- every such
+    # pair of Downtown, a light unit, both verdicts against the roof rule
+    down = boards[DOWNTOWN]
+    for x in range(down.width):
+        for y in range(down.height):
+            if down._bldg_cf[x][y] <= 0:
+                continue
+            for d in range(6):
+                nx, ny = down.neighbor_table[x][y][d]
+                if (nx < 0 or down._bldg_cf[nx][ny] <= 0 or down.mp_cost_table[x][y][d] < 0
+                        or not mv._building_allows_stacking(down, x, y, nx, ny)):
+                    continue
+                for ok in (False, True):
+                    kw = dict(blocked_hex=(nx, ny), blocked_ok=ok, unit_tonnage=20,
+                              java_search=bool(d % 2), backward=False)
+                    args = (down, x, y, d, 4, 6, 5)
+                    a, b = _both(*args, **kw)
+                    _assert_same(a, b)
+                    r, _ = _call(*args, **dict(kw, blocked_ok=None, want_acc=False))
+                    differs[ok] += repr(r) != repr(a[0])
+                    n += 2
+    assert differs[True] > 0 and differs[False] > 0, differs
+    assert seen == {(o, h) for o in (None, True, False) for h in (True, False)}
+    assert c_calls == [n, 0]
+
+
 def _near(bd, hexes, r):
     out = set()
     for x, y in hexes:

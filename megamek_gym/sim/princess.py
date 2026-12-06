@@ -31,11 +31,12 @@ from typing import NamedTuple
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import java_hex_direction
-from megamek_gym.sim.los import LosTable, compute_los, compute_terrain_modifier, los_height
+from megamek_gym.sim.los import LosTable, compute_los, compute_terrain_modifier, los_in_building
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
-    PhysicalContext, flank_kick_damage, my_kick_damage, physical_context, their_kick_damage,
+    PhysicalContext, _own_elevation, flank_kick_damage, my_kick_damage, physical_context,
+    their_kick_damage,
 )
 
 # Java default behavior settings (all index 5)
@@ -196,15 +197,26 @@ def _max_damage_at_range(unit_obs: dict, from_x: int, from_y: int,
     return _sum_weapon_damage(unit_obs, dist)
 
 
+def current_height(unit_obs: dict) -> int:
+    """Java ``Mek.height()`` of the unit as it stands now: 0 prone, 1
+    standing (``getHeight()``, the attacker's ``attackHeight`` in
+    ``LosEffects.calculateLOS``)."""
+    return 0 if unit_obs.get("prone", False) else 1
+
+
 def current_rel_height(unit_obs: dict, board: Board) -> int:
     """The unit's height above its hex level as it stands now: Java
     ``Entity.getElevation() + getHeight()`` (``relHeight()``; ``Mek.height()``
-    0 prone, 1 standing): minus the water depth in water, the deck on a
-    bridge deck (``los.los_height``; a mek on a building hex is drawn standing
-    on the surface there, as the sim's weapon fire draws it -- the roof
-    elevation is not ported)."""
-    x, y = unit_obs["x"], unit_obs["y"]
-    return los_height(board, x, y, bool(unit_obs.get("prone", False))) - board.elevation(x, y)
+    0 prone, 1 standing; LosEffects.java:642-653, the heights ``getCachedLos``
+    -> ``calculateLOS`` draws at any hex). The elevation is the unit's own
+    (the observation's ``elevation``, ``princess_physical._own_elevation``,
+    as the physical guess reads it; where its hex puts a unit when the
+    observation has none): minus the water depth on the bottom, the deck on a
+    bridge deck, the roof on a roof, 0 on the ground floor of a building, below
+    0 in a basement. Until 2026-12-01 it was read off the hex (``los_height``),
+    which after buildings step B4 put a unit inside a building on its roof
+    (a standing mek on the ground floor of a 4-storey building at 5, not 1)."""
+    return _own_elevation(unit_obs, board) + current_height(unit_obs)
 
 
 def rel_is_table(unit_obs: dict, enemy_obs: dict, board: Board) -> bool:
@@ -218,9 +230,14 @@ def rel_is_table(unit_obs: dict, enemy_obs: dict, board: Board) -> bool:
     (``java_table_los``), not the sim's surface table. On (2,6) the two tables
     happen to agree with every dry hex, so the clause changes no value on the
     supported boards; it keeps the shortcut true wherever they would not. Her
-    own hex needs no such clause: the score tests her end hex for water itself."""
+    own hex needs no such clause: the score tests her end hex for water itself.
+    Nor is it the table when the enemy stands inside a building of two or
+    more storeys (``los_in_building`` at top 1): from an end hex inside a
+    building too, Java draws the line with ``thruBldg``
+    (``los_as_they_stand``)."""
+    ex, ey = enemy_obs["x"], enemy_obs["y"]
     return (current_rel_height(unit_obs, board) == 1 and current_rel_height(enemy_obs, board) == 1
-            and not board.water_depth(enemy_obs["x"], enemy_obs["y"]))
+            and not board.water_depth(ex, ey) and not los_in_building(board, ex, ey, 1))
 
 
 def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int, ty: int) -> bool:
@@ -259,7 +276,8 @@ def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int,
 
 
 def los_as_they_stand(los_table: LosTable, board: Board,
-                      ax: int, ay: int, a_rel: int, tx: int, ty: int, t_rel: int) -> bool:
+                      ax: int, ay: int, a_rel: int, tx: int, ty: int, t_rel: int,
+                      a_height: int = 1, t_height: int = 1) -> bool:
     """Princess's line of sight in her moved-enemy estimates (Java
     ``BasicPathRanker.getCachedLos``, BasicPathRanker.java:350-375): Java's
     precomputed table (``java_table_los``: standing meks on hex floors), and
@@ -268,7 +286,15 @@ def los_as_they_stand(los_table: LosTable, board: Board,
     (LosEffects.java:563-631: the attacker's top at ``getHeight() +
     getElevation() + level``, the target's at ``relHeight() + level``) -- so a
     prone or submerged unit is scored as it lies at every hex, also on the
-    paths that stand it up. ``a_rel`` / ``t_rel``: ``current_rel_height``.
+    paths that stand it up. ``a_rel`` / ``t_rel``: ``current_rel_height``;
+    ``a_height`` / ``t_height``: ``current_height``.
+
+    When both tops are inside a building at the given hexes (``los_in_building``
+    of ``abs height - level``, LosEffects.java:962-972 / 1016-1026, decided
+    on the live *board*: a rolled basement) the line is Java's with
+    ``thruBldg`` (``LosTable.effects_inside``, as weapon fire's
+    ``firing.unit_los_full``): the building levels or hexes between them,
+    the difference of the two bases counted as levels.
 
     Java memoises the result per (attacker hex, target hex) for one
     ``rankPaths`` call (``PathRankerState.getLosCache``, cleared at its
@@ -279,10 +305,14 @@ def los_as_they_stand(los_table: LosTable, board: Board,
     here."""
     if not java_table_los(los_table, board, ax, ay, tx, ty):
         return False
+    a_abs, t_abs = board.elevation(ax, ay) + a_rel, board.elevation(tx, ty) + t_rel
+    if (board.has_any_building and (ax, ay) != (tx, ty)
+            and los_in_building(board, ax, ay, a_rel)
+            and los_in_building(board, tx, ty, t_rel)):
+        return los_table.effects_inside(ax, ay, a_abs, a_height, tx, ty, t_abs, t_height)[0]
     if a_rel == 1 and t_rel == 1 and not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
         return True
-    return los_table.los_at(ax, ay, board.elevation(ax, ay) + a_rel,
-                            tx, ty, board.elevation(tx, ty) + t_rel)
+    return los_table.los_at(ax, ay, a_abs, tx, ty, t_abs)
 
 
 def _approx_closest_range(dest_x: int, dest_y: int,
@@ -439,13 +469,16 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             if rel is None:
                 rel = cache["rel"] = (current_rel_height(unit_obs, board),
                                       current_rel_height(enemy_obs, board),
-                                      rel_is_table(unit_obs, enemy_obs, board))
+                                      rel_is_table(unit_obs, enemy_obs, board),
+                                      current_height(unit_obs), current_height(enemy_obs))
             if rel[2] and not board.water_depth(dest_x, dest_y):
                 both = (los_table.has_los(dest_x, dest_y, ex, ey),
                         los_table.has_los(ex, ey, dest_x, dest_y))
             else:
-                both = (los_as_they_stand(los_table, board, dest_x, dest_y, rel[0], ex, ey, rel[1]),
-                        los_as_they_stand(los_table, board, ex, ey, rel[1], dest_x, dest_y, rel[0]))
+                both = (los_as_they_stand(los_table, board, dest_x, dest_y, rel[0], ex, ey, rel[1],
+                                          rel[3], rel[4]),
+                        los_as_they_stand(los_table, board, ex, ey, rel[1], dest_x, dest_y, rel[0],
+                                          rel[4], rel[3]))
             by_end[(dest_x, dest_y)] = both
         mine_los, theirs_los = both
         my_firing_damage = 0.0

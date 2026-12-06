@@ -645,8 +645,11 @@ def compare_units(obs: dict, wet: dict | None = None, breach_bins: bool = True) 
 # Comparator: fire (line of sight, fireability, to-hit, cover) and fire plan
 # ---------------------------------------------------------------------------
 
-def fire_units(pre_units: list[dict], fr: dict):
-    """(attacker, target) sim units at the firing phase of a report, or None."""
+def fire_units(pre_units: list[dict], fr: dict, elev=None):
+    """(attacker, target) sim units at the firing phase of a report, or None.
+    *elev*: Java's elevations of the two at the volley (``fire_elevations``,
+    which the caller reads with the observation holding the report); None
+    reads them off *pre_units*."""
     owner, enemy = fr["rl_entity"]["owner"], fr["opp_entity"]["owner"]
     pm = next((u for u in pre_units if u.get("owner") == owner and u.get("crit_state") is not None), None)
     pe = next((u for u in pre_units if u.get("owner") == enemy and u.get("crit_state") is not None), None)
@@ -655,8 +658,16 @@ def fire_units(pre_units: list[dict], fr: dict):
     if unit_name(pm) not in UNIT_TEMPLATES or unit_name(pe) not in UNIT_TEMPLATES:
         return None
     me, en = rebuild_unit(pm), rebuild_unit(pe)
-    for unit, ent in ((me, fr["rl_entity"]), (en, fr["opp_entity"])):
+    if elev is None:
+        elev = fire_elevations(fr, pre_units)
+    for unit, ent, e in ((me, fr["rl_entity"], elev[0]), (en, fr["opp_entity"], elev[1])):
         _apply_fire_state(unit, ent)
+        if e is not None:
+            # Java's elevation at the volley (the report's own, else the
+            # observation's on the same hex): a unit inside a building, on a
+            # roof, in a basement (buildings step B4: line of sight from it);
+            # without one the unit reads its hex's (``unit_elevation``: the roof)
+            unit.place(unit.x, unit.y, e)
         # two things reconstruct.set_firing_state leaves out: the sim's own
         # movement type of a unit that skidded (firing.compute_to_hit: +3 as
         # attacker, +2 as target), and the pilot's consciousness at the volley
@@ -683,7 +694,7 @@ def _java_reason(desc: str) -> str:
 
 
 def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
-                 to_hit_fn=None, los_fn=None) -> dict:
+                 to_hit_fn=None, los_fn=None, elev=None) -> dict:
     """One firing report against the sim, weapon by weapon.
 
     Java's entry per weapon is the best shot over the torso twists and arm
@@ -694,7 +705,7 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
     ``java_only`` = Java gives a number, the sim rules the weapon out;
     ``los`` = "LOS blocked" on one side only; ``to_hit`` / ``cover`` = values
     differ where both fire."""
-    units = fire_units(pre_units, fr)
+    units = fire_units(pre_units, fr, elev)
     if units is None:
         return {"skip": "unit missing or not in the sim"}
     me, en = units
@@ -751,14 +762,15 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
     return out
 
 
-def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable) -> dict:
+def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
+                 elev=None) -> dict:
     """``firing.best_firing_plan`` against Java's ``fire_plan`` (target,
     twist, arm flip, weapon set; then the firing order), plus the fire-control
     inputs the report carries (heat capacity, can twist / flip)."""
     jp = java_plan(fr)
     if jp is None:
         return {"skip": "no fire plan in the report"}
-    units = fire_units(pre_units, fr)
+    units = fire_units(pre_units, fr, elev)
     if units is None:
         return {"skip": "unit missing or not in the sim"}
     me, en = units
@@ -837,9 +849,9 @@ def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, wet=(), 
            "divided": _degree(a["x"], a["y"], t["x"], t["y"]) % 60 == 30,
            "wet": tuple(wet)}
     if "fire" in kinds:
-        rec["res"] = compare_fire(pre, fr, board, los)
+        rec["res"] = compare_fire(pre, fr, board, los, elev=list(elev))
     if "plan" in kinds:
-        rec["plan"] = compare_plan(pre, fr, board, los)
+        rec["plan"] = compare_plan(pre, fr, board, los, elev=list(elev))
     return rec
 
 

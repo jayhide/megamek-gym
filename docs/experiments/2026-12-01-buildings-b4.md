@@ -1,0 +1,190 @@
+# Units and buildings, step B4: fire with a unit inside a building, Princess's attack on the building
+
+Date: 2026-12-01 · Status: **concluded: ported; exact on every compared Java record** (game-hash, gate and speed readings
+below; nothing re-recorded)
+Git: megamek-gym branch `buildings-b4` from `buildings-b3` (`c71fb9b`); Java read at megamek main `2514e5fd00` (read
+only). One Java collection on a megamek worktree of main at `2514e5fd00` (no change; ports 52000-52480).
+
+Step **B4** of the [buildings and paved-boards scope](2026-11-29-buildings-and-paved-boards-scope.md) (rows 3, 4, 7, 8, 12,
+13), after [B2](2026-12-01-buildings-b2.md) and [B3](2026-12-01-buildings-b3.md). Out of scope (left as they were): the
+firing phase's collapse at CF 0 (B5: the sim still collapses at once, Java at the phase end), Princess's long-range lists
+from inside (B7), observation features for "inside" (U2).
+
+## Question
+
+Does an exact port of Java's line of sight, to-hit, absorption and building damage for a unit inside a building, in its
+basement or on its roof -- and of Princess's attack on the building of a unit inside it -- reproduce Java's fire and her
+physical choice on Java's own records?
+
+## The rules ported (megamek `2514e5fd00`)
+
+| Rule | Java | Sim |
+|---|---|---|
+| A mek is drawn at hex level + its elevation + its height (1 standing, 0 prone): on the roof, inside on the ground floor (prone: at the floor), in a basement; until B4 every unit on a building hex was drawn at the surface + 1 (`legacy_los_height`, removed) | LosEffects.java:642-653 | `firing.unit_top`; `los.los_height` (a position no unit is in) reads the roof |
+| Both units inside a building on the line's terms (their tops below the roof: `isInBuilding(relHeight)`): the line starts through the attacker's building (`thruBldg`), the difference of the units' base levels counts as building levels; a hex of that building blocks nothing while the line stays in it, the first hex that is not (an off-board one too) drops `thruBldg` for the rest of the line; every hex between them counts one level when both are in the same building; more than 2 levels: no line ("LOS blocked by building hexes or levels"); on a divided line `thruBldg` is fixed for both sides after the shared hexes and always none at the end | LosEffects.java:957-1196, 1228-1268, 213-249, 862-863 | `los.java_los` (`JavaLos`, the full port of `losStraight` / `losDivided` / `losForCoords` / `add` / `losModifiers`), `LosTable.effects_inside` (cached in the state cache by both tops and heights; the lazy table's snapshot after a collapse), `firing.unit_los_full` |
+| +1 "target in a building hex": attacker and target inside the same building (`isInSameBuilding`, at the entities' own elevations) | Compute.java:3135-3138, 6270-6282; ComputeToHit.java:329 | `firing.in_same_building` in `compute_to_hit` |
+| Short-building cover: a standing mek at `relHeight() == 1` in a building hex (the ground floor of any building) has horizontal partial cover of its own: +1 on top of the line's, the partial-cover table, a leg hit damages its own hex | WeaponAttackAction.java:764-784; ComputeToHit.java:693-707 | `firing.short_building_cover` |
+| Hits from above / below: the line runs through the building (`thruBldg`) and the attacker's weapon firing height (`getHeight()`: 1 standing, 0 prone) differs from the target's elevation; the short-building cover, added to the line's `LosEffects` before this is read, drops `thruBldg` (so a standing target on a ground floor gets the partial-cover table) | ComputeTerrainMods.java:283-293; ComputeToHit.java:497-498, 635, 705; Mek.java:2350-2405 | `firing.inside_hit_table`, `_volley_hit_location` (one d6) |
+| Absorption: a hit on a unit inside a building (`isInBuilding` at its own elevation: ground floor or basement, not the roof) loses `ceil(phase CF / 10)` per cluster to the building, not when the line runs through it (`toHit.thruBldg`, taken before the short-building cover) and not when the unit sticks out (standing, base below `Hex.ceiling()`, top at or above it: a mek in a one-storey building); the building's CF falls at once (`damageBuilding`), its collapse waits for the phase end. Until B4 the sim absorbed on every unit on a building hex, the roof included, from the current CF, in `apply_damage` | WeaponHandler.java:1155-1161, 1617-1628, 1684-1713; IBuilding.java:325-327; TWGameManager.java:27940-28045 | `firing.building_absorbs`, `damage_building_at`, `resolve_volley` (absorption out of `apply_damage`) |
+| A shot that misses a unit inside a building from one hex damages the building (TW p. 171): its hits counted as on a hit -- a missile salvo's cluster roll and the AMS assigned to it are made | WeaponHandler.java:531-554, 860-864, 1236-1257; MissileWeaponHandler.java:880-920 | `firing.miss_hits_building` |
+| A hit on partial cover damages the building that gives it: the target's own hex (short building), else the line's damageable cover (`coverLocPrimary`: the last hex in line order that gave the target -- or the attacker -- cover and holds a building) | WeaponHandler.java:1444-1535; LosEffects.java:1484-1525, 218-227 | `firing.cover_building_hex`, `Volley.cover_hex` |
+| `applyBuildingDamage` at the end of the firing phase (before its piloting rolls), of the physical phase and in the end phase: a hex at CF 0 collapses on whoever is in it, a changed hex takes its CF as phase CF and is checked under its load (B2's code); the sim's firing phase still collapses a hex at CF 0 at once (B5) | TWPhaseEndManager.java:155-158, 182-186; TWPhasePreparationManager.java:212 | `Game._apply_building_damage` called by `_resolve_firing`, `_resolve_physical`, `_resolve_end_phase` |
+| Princess's physical choice when the target is inside a building: her attacks are scored against a `BuildingTarget` on its hex from anywhere (inside the same building too) -- each possible punch / kick an automatic hit (`oddsAbove(AUTOMATIC_SUCCESS)` = 100 %), the score with the *unit's* armor (`punchThroughMod`) and fall, no fall of her own; both punches need the right arm against the unit (`odds_a`); pushes impossible. Eligibility against the building: punches -- arms flipped, arm, shoulder, fired, prone, arms (base + 1) between the building's base and top (`BLDG_ELEV - 1`), arc; kicks -- legs, hips, the attacker's base between the building's base and top, forward arc | PhysicalCalculator.java:418-602; BuildingTarget.java:124-133; PunchAttackAction.java:137-296; KickAttackAction.java:155-296; PushAttackAction.java:118-128 | `melee.building_attack_options`, `can_kick_building`, `can_punch_building`, `building_target_levels`; `select_best_physical` |
+| Her attack on the building resolved: the attack's 2d6 rolled whatever the number (a single punch rolls twice: `roll` and `rollRight`), automatic hit, the building takes the damage (CF only, no hit on the unit, no piloting roll), its collapse at the phase end on the unit inside | TWGameManager.java:28480-28600, 11741-11757, 12021-12037 | `melee.resolve_building_attack`; `Game._resolve_physical` |
+| The RL unit's target gate on a board with buildings: the standing table **or** the line of sight as the units stand (Java's fire proxy plans against the enemy on the real line; the standing table does not know two units inside one building see each other). Not the real line alone: an enemy the table sees and the real line does not stays a target, and its plan then finds no line. With one enemy the two gates are equivalent (the only enemy is the target either way, and the plan fires nothing without the real line); with several they can pick different targets (correction 2026-12-01, B4 review; buildings-on-batch). On boards without buildings the table gate stays (BACKLOG row) | PrincessFireProxy.java:107-133 | `Game._find_closest_enemy_with_los` |
+| Princess's physical guess: the woods count of her line of sight reads each unit's own elevation on a building hex (and the line through the building when both are inside) | FireControl.java:473-575 | `princess_physical.los_woods_count`, `_abs_height` |
+
+`melee.attacks_the_building_unported` and the round log's `physical_unported` are gone: **the gate's
+`bldg_attack_opp_unported` count is 0 by construction** (the counter stays in `outcome_parity` / the gate).
+
+**Read and left as Java has it, not ported (unreachable):** the absorption of a physical hit on a unit inside (Java:
+`damage -= toBldg; damageBuilding(bldg, damage)`, the building takes the *rest*, TWGameManager.java:12057-12066): Princess
+never attacks a unit inside (she attacks the building), the RL unit has no melee. Infantry rules of the same code
+(`infProtected`, `getInfDmgFromInside`). The same-hex rules (range modifiers, "always attack each other", TW p. 175): two
+meks never share a building hex level in the sim.
+
+## Validation (Java's records, no JVM in the tests)
+
+- **Java state corpus `4df46c5cb8`** (scratch comparator `b4/s/firecmp.py` on all 157 Downtown games and the other
+  sets: units at Java's volley elevation, the board with Java's building state *before* the volley -- the observation
+  holding the report shows the firing phase's collapses already): 3,319 Downtown fire states, 703 of them with a unit
+  inside, in a basement or on a roof. On `c71fb9b` **64 of those differ** (109 weapon entries: 101 line of sight, 8
+  to-hit; 49 fire plans); on `buildings-b4` **0**. Left, street to street (4 states, the same on both trees): a divided
+  line's cover taken from either side (BACKLOG row 'Divided lines: woods and cover chosen together', pre-existing), a
+  weapon Java's record calls `can_fire false` and an UrbanMech in water (`F-breach` / `F-underwater` classes). The
+  line (blocked, woods, building levels, cover) of `los.java_los` against Java's descriptors: every one of 9,513
+  BattleForce 2 / Downtown fire states equal (237 left out: underwater combat; the old functions differ in 1, the
+  divided-line cover above).
+- **Corpus slices** (checked in, re-pinned by hand): `ce1c938d5f` -- `F-roof` 27 -> **0**, `M-inside` fire part 51 ->
+  22 (-41, +12: 4 states whose record lacks what is needed -- a "standing inside" unit on a hex Java's re-collection
+  shows as rubble (no building state in this slice) and one volley elevation of a unit that moved before the next
+  observation; every such state is exact in the `4df46c5cb8` corpus, which carries both), `F-plan-follows` 71 -> 48;
+  the comparator now places each unit at Java's volley elevation (`fire_units(..., elev)`). Breach slice
+  (`4df46c5cb8`): `F-roof` 2 -> **0**, `M-inside` 4 -> **0**, `F-plan-follows` 13 -> 9; no state worse.
+- **New Java collection** (`tools/validation/building_fire_states.py`, fixture `tests/data/building_fire_states.json.gz`,
+  `tests/test_buildings_fire.py`): **7 dual-bot hold duels** on Downtown with one or both units seated inside a
+  building on the server's copy (`inject_state place_on_server`, CF / basement set): prone, standing, in a basement,
+  standing in a one-storey building (sticking out), both inside the same building adjacent / prone / two apart.
+  Replayed phase by phase on Java's dice (`fire_exchange`, new `buildings` mode: Java's building state at the phase
+  start, every building hex's CF compared after the phase; a phase with a collapse left out, B5): **20 phases, 94
+  hits, 65 building events (absorption, misses into the building, leg hits on a building's cover), 2,394 hex CFs --
+  all exact.** **8 real-Princess games** with her beside the RL unit inside (the `rl.debug.melee` dump): **21
+  `getBestPhysicalAttack0` calls (16 with the target inside) -- legality of each punch / kick against the building,
+  the attack she picks and its score exact**; the building's CF falls by her kick's damage (Java's building event)
+  in every kick round.
+- **Seeded errors** (`TestSeededErrors`, each fails the duels): no absorption; absorption inside the same building;
+  absorption when sticking out; no short-building cover; no building damage on a miss; no hits from above; no
+  building levels; no same-building +1. The pre-B4 heights (surface + 1) pass the duels (one hex apart nothing is in
+  between) and fail the slice (22 -> 90 residual entries on its Downtown fire states).
+
+Measured here: everything in this section.
+
+## Game hash, gate, speed
+
+**Game hash** (`game_hash.py check`, both references as committed -- sim `dba7421` --, compiled and pure Python,
+`MEGAMEK_CHECK_ELEVATION=stale`, `--jobs 6`, tree `e8a951b`): default **16 of 296** differ, long **7 of 64**, the same
+games with the same digests in both forms; **BattleForce 2 and every open-board cell IDENTICAL**. Against B3's digests
+(`c71fb9b` = `d8b224d`'s): default -- new digests in `locust_downtown` 1002, 1004, 1005, `preta_downtown` 1001, 1002,
+`hbk_downtown` 1000, `jenner_downtown_sprint` 1000, 1001, 1004, newly differing `jenner_downtown` 1000 and `hbk_downtown`
+1004; unchanged `jenner_downtown` 1002, `preta_downtown` 1003, 1007, `treb_downtown` 1004, `jenner_downtown_sprint` 1002.
+Long -- new digests in `hbk_downtown_long` 1001, `locust_downtown_long` 1000, 1001, 1002, 1004, 1005, newly differing
+`locust_downtown_long` 1007. Not attributed round by round (the B4 rules touch every firing phase with a unit on a
+building hex: roof units no longer absorb, units inside are seen from their own height, Princess attacks the building).
+
+**Gate** (`outcome_parity.py gate --workers 5`, compiled, 61 cells, 25,000 games, tree `e8a951b`, records `b4/s/gate_out`):
+exit 1, **5 BRANCH** (B3's `d8b224d` gate: 6 BRANCH); no MOVED, CRASH or REFUSED; **every BattleForce 2 and Woodland
+group identical to the decimal**. Downtown, gap = sim - Java, B3 -> B4:
+
+| Group | B3 (`d8b224d`) | B4 | |
+|---|---|---|---|
+| `dual__locust_v_locust__citydowntown` | BRANCH: DRAW **+6.5\***, CAP **+7.2\***, WIN -2.8, LOSS -3.8 | **ok**: DRAW +0.8, CAP +1.1, WIN -1.2, LOSS +0.5 | the Locust overshoot B2 / B3 left is gone, every quantity toward Java |
+| `princess__locust_v_locust__citydowntown` | BRANCH: DRAW **+3.2\***, CAP **+4.3\***, WIN -3.0, LOSS -0.2 | BRANCH (B -> A against the accepted table, nothing flagged): DRAW -2.0, CAP -1.2, WIN -0.5, LOSS +2.6 | flags gone; DRAW / CAP / WIN toward Java, LOSS 2.4 away |
+| `princess__preta_v_preta__citydowntown` | BRANCH B -> A: WIN +2.2, LOSS -6.8, DRAW +4.7, CAP +5.2 | same verdict: WIN -0.3, LOSS -3.8, DRAW +4.2, CAP +4.7 | toward Java on every quantity (LOSS by 3.0): Princess attacks the building of the RL Preta inside again (860 per 1000 games in B3's count) |
+| `dual__urbanmech_v_urbanmech__citydowntown` | ok: DRAW +5.5, CAP +6.0, LOSS -4.3 | ok: DRAW +1.4, CAP +1.4, LOSS -1.4 | toward Java |
+| `princess__urbanmech_v_urbanmech__citydowntown` | ok: LOSS +2.3, DRAW -2.3 | ok: LOSS +4.0, DRAW -4.0 | 1.7 away, not flagged |
+| `dual__preta_v_preta__citydowntown` | BRANCH B -> A: WIN +7.0, LOSS -5.7, DRAW -1.3 | same: WIN +6.5, LOSS -4.3, DRAW -2.2 | within 1.4 |
+| `dual__trebuchet_v_trebuchet__citydowntown` | BRANCH B -> A: DRAW -6.5, CAP -7.2 | same: DRAW -5.5, CAP -5.8 | toward Java by 1.0 / 1.4 |
+| `dual__hunchback_v_hunchback__citydowntown` | BRANCH B -> A | same, within 0.2 | |
+| `princess__jenner`, `princess__trebuchet`, `princess__hunchback`, `dual__jenner` | ok | ok, within 1.2 | |
+
+The B2 / B3 line "Princess's physical attacks at the building of the RL unit inside it (not ported)" is gone (0 by
+construction). The scope's Locust Downtown residual (B3 addendum F6, BACKLOG 'Locust Downtown excess caps') is no longer
+flagged in either arm. The "B -> A" verdicts are against the accepted table, not re-recorded.
+
+**Speed** (`game_hash.py time`, the six Downtown cells of the default reference, compiled, 3 jobs per tree, both trees
+at once): ms per step `c71fb9b` -> `e8a951b`: Locust 10.16 -> 8.47, Jenner 9.02 -> 10.06, Preta 5.89 -> 6.19, Trebuchet
+4.77 -> 5.22, Hunchback 4.13 -> 3.75, UrbanMech 4.80 -> 4.84; step-weighted 6.20 -> 6.08. Not a clean A/B (the games
+differ after the first changed firing phase; 8 games per cell) but no regression above that noise: the new line work
+runs only with both units inside (`effects_inside`, cached) and on cover hits; the extra `applyBuildingDamage` scans
+return at once on boards without buildings.
+
+## Suites
+
+Unit suite at `-n 6` (compiled pathfinder, tree `e8a951b` + the docs): **2,385 passed, 3 failed** -- the known
+`test_passive_starts::TestMeasurement::test_data_file_reproduces_the_tool` and
+`test_game_hash.py::test_games_match_the_reference[compiled|python-jenner_downtown_sprint]` (Downtown; references are
+re-recorded at B8). New: `tests/test_buildings_fire.py` (26 tests). Rewritten to the B4 rules: `test_water_cover.py`
+`TestRoofUnchanged` -> `TestRoofHeights`; `test_buildings_inside.py` `TestPhysicalIntoBuilding` (the building attack
+replaces the flag); `test_sim_env.py` `TestBuildingDamageAbsorption` and `test_building_psr.py` `TestMeleeBuildingAbsorption`
+(both pinned the old absorption on a unit on a roof; the first loop of the old suite never ended under B4 -- it waited for
+`apply_damage` to collapse the hex -- and was replaced); `test_unit_elevation.py` (the height convention). Corpus slices
+re-pinned (`java_corpus.py pin`, totals lowered by hand). Validation suite (JVM) not run; the Java runs were the
+collection above.
+
+## Conclusion
+
+Fire with a unit inside a building, in its basement or on its roof, and Princess's attack on the building of a unit
+inside it, are Java's on every compared Java record: every such fire state of the `4df46c5cb8` corpus (line of sight,
+to-hit, cover, fire plan), 20 firing phases replayed on Java's dice with every building hex's CF, and 21 of her physical
+choices. In the gate the Locust Downtown overshoot left by B2 / B3 is gone in both arms and the Preta and UrbanMech groups
+move toward Java. Left for the buildings work: the firing phase's CF-0 collapse at the phase end (B5, one flag now),
+the roof residue (B6), Princess's lists from inside (B7).
+
+## Next steps (BACKLOG rows, proposed)
+
+1. **B5: the firing phase's CF-0 collapse at the phase end** -- `firing.damage_building_at` with `collapse=False`; the
+   phase-end call is in place.
+2. **A single punch rolls two 2d6 in Java** (`preTreatPhysicalAttack`: `roll` and `rollRight`); the sim's punch at a unit
+   rolls once. All boards; read in the source.
+3. **The RL fire's target gate on boards without buildings** reads the standing table, not the line as the units stand.
+4. **princess-los-state x buildings** (merge item): `current_rel_height` reads `los.los_height`, which B4 moved to the
+   roof; it must read the observation's elevation, and `LosTable.los_at` the both-inside line. **Done on
+   `buildings-on-batch` (2026-12-01)**: `current_rel_height` = the observation's `elevation` + height, and
+   `los_as_they_stand` takes `LosTable.effects_inside` (Java's `thruBldg` line) when both tops are inside a building
+   (`tests/test_princess_los_state.py::TestInsideBuildings`).
+5. **`reach.py` / `reply.py` planes for units in buildings** (observation, U2 / U3).
+6. Existing row 'Divided lines: woods and cover chosen together': `los.java_los` has Java's rule (the cover of the side
+   picked); one Downtown corpus state shows it. Using it for the standing table changes every board's table.
+
+## Addendum: integration onto batch-1201 (branch `buildings-on-batch`, 2026-12-01)
+
+`buildings-b4` (889dc27) merged into `batch-1201` (381d7bc, sim 39f3d84), so B5 onward builds on what the box will run.
+Semantic resolutions: the building attack rides batch-1201's declare-then-resolve physical phase (its dice rolled with
+every declared attack's, damage at resolution; every opponent's choice now sees the phase's starting CF, Java's order);
+the running-with-damage fall inside a building falls from Java's in-place height; speed-c's compiled jump loop is not
+used for a jump with an occupant inside a building or from inside (Python loop). Princess's line of sight
+(`princess.current_rel_height`) reads the unit's own elevation, and both tops inside a building take Java's `thruBldg`
+line (`los_as_they_stand` -> `LosTable.effects_inside`; `test_princess_los_state.py::TestInsideBuildings`).
+
+- **Game hash** against batch-1201's references (sim 39f3d84), compiled and pure Python, identical in both forms: default
+  **14 of 296** differ, long **7 of 64**, all Downtown (`locust_downtown` 1002, 1004, 1005; `preta_downtown` 1001, 1003,
+  1007; `hbk_downtown` 1000, 1004; `jenner_downtown` 1003; `treb_downtown` 1004; `jenner_downtown_sprint` 1000, 1001,
+  1003, 1004; long: `hbk_downtown_long` 1001, `locust_downtown_long` 1000, 1001, 1002, 1004, 1005, 1007); every other
+  cell IDENTICAL. Not re-recorded (B8, at a deploy).
+- **Gate** (compiled, `--workers 6`) against batch-1201's accepted table: the 21 non-Downtown groups identical to the
+  decimal; 12 Downtown groups change, 5 BRANCH, the same five as B4's own gate, all B -> A (flags gone):
+  `dual__hunchback` (DRAW / CAP +6.8 toward Java), `dual__preta` (WIN -9.0, DRAW / CAP +14.3 toward; LOSS -5.3 away),
+  `dual__trebuchet` (LOSS -5.3, DRAW +7.7, CAP +9.3 toward), `princess__locust` (DRAW / LOSS no longer flagged),
+  `princess__preta` (LOSS -12.3, DRAW / CAP +12.7 toward). Cause: the buildings line B2–B4 (units inside buildings,
+  fire and Princess's attack with buildings), as in B4's gate above.
+- **Pins moved by the merge, each with its cause** (no silent re-pin): the Java corpus record re-pinned (every state
+  equal to one side's record; mechanism totals the sum of both sides' changes); `test_legal_list_fixes`
+  `LIST_FILTER_COUNTS` the sum of both; `test_princess_los_state` 375 paths change class (units on roofs, all exact);
+  `test_rl_list_legality` Downtown legal 1448 -> 1447 (one judged move carried on another path, B2's level-aware
+  stacking with the enemy seated on its roof). Water-hazard, long-range and herding pins on Downtown unchanged.
+- **Suites** (tree `ae01a79`): unit suite at -n 6: the expected `test_passive_starts` failure and the Downtown
+  `jenner_downtown_sprint` game-hash cases only (until B8), after two fixes in `ae01a79` (the `rl_list_legality` pin
+  above; `TestGcTuning`'s fixture, which fails on batch-1201 too when `test_melee_variants::test_cli` runs earlier in
+  its process). Validation suite (`-m validation -n0`, megamek main `2514e5fd00`): 233 passed, as batch-1201.
+  Compiled pathfinder: exhaustive equivalence 68 passed, `test_pathfind_ext` / `_moves` passed, coverage 238 / 240
+  lines (the two error-only lines), branch outcomes as batch-1201's classes.

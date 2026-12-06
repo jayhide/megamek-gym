@@ -26,7 +26,13 @@ between the units' current hexes (``LosEffects.calculateLOS(game, shooter,
 target)``: light + heavy + ultra woods hexes, each 1, on top of the target hex's
 woods level), the moving unit's current elevation above its hex (added to the
 level of the path's end hex) and, for the enemy's kick, her current height
-(prone now: 0).
+(prone now: 0). The elevations are the units' own (``Entity.getElevation()``,
+FireControl.java:524-527): an observation dict's ``elevation`` (Java's
+observation carries it; the sim's callers add it, ``obs_with_elevation``),
+else the elevation a move puts a unit at in its hex. The woods count draws
+each unit at its own elevation on a building hex too (inside, on the roof, in
+the basement; since buildings step B4), and through the building when both are
+inside it (``los.java_los``).
 """
 
 from __future__ import annotations
@@ -38,7 +44,8 @@ from megamek_gym.reward import hex_distance as _hex_distance_math
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import target_movement_modifier, to_hit_probability
 from megamek_gym.sim.los import (
-    _degree, _intervening, _intervening_split, _mek_elevation, _translated,
+    _degree, _intervening, _intervening_split, _mek_elevation, _translated, java_los,
+    los_in_building,
 )
 
 _KICK_GATE = 0.5          # PhysicalInfo: P(hit) <= 0.5 scores nothing
@@ -55,6 +62,23 @@ _JAVA_MOVE_TYPES = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run",
 # Unit state read off an observation dict (the sim's ``Unit.to_obs_dict`` or
 # a Java observation, which carry the same fields)
 # ---------------------------------------------------------------------------
+
+def obs_with_elevation(unit, board: Board) -> dict:
+    """``unit.to_obs_dict()`` with the unit's own elevation above its hex
+    (``elevation.unit_elevation``; Java's observation field ``elevation``),
+    which the physical guess reads."""
+    from megamek_gym.sim.elevation import unit_elevation
+    obs = unit.to_obs_dict()
+    obs["elevation"] = unit_elevation(unit, board)
+    return obs
+
+
+def _own_elevation(obs: dict, board: Board) -> int:
+    """The unit's ``Entity.getElevation()``: the observation's ``elevation``,
+    else where a move puts a unit in its hex."""
+    e = obs.get("elevation")
+    return _mek_elevation(board, obs["x"], obs["y"]) if e is None else e
+
 
 def _loc_bad(obs: dict, name: str) -> bool:
     """Java ``isLocationBad`` of a leg: the sim's flag, else no internal
@@ -146,9 +170,14 @@ def path_final_prone(move: dict, unit_obs: dict) -> bool:
 # Line of sight: woods counts of LosEffects.calculateLOS
 # ---------------------------------------------------------------------------
 
-def _abs_height(board: Board, x: int, y: int, prone: bool) -> int:
-    """``hex level + entity elevation + height`` (Mek height 1, prone 0)."""
-    return board.elevation(x, y) + _mek_elevation(board, x, y) + (0 if prone else 1)
+def _abs_height(board: Board, x: int, y: int, prone: bool, elev: int | None = None) -> int:
+    """``hex level + entity elevation + height`` (Mek height 1, prone 0); the
+    elevation is the unit's own (*elev*, an observation's) on a building hex
+    (inside it, on its roof, in its basement: buildings step B4), else where
+    a move puts a unit in the hex."""
+    if elev is None or not board.has_building(x, y):
+        elev = _mek_elevation(board, x, y)
+    return board.elevation(x, y) + elev + (0 if prone else 1)
 
 
 def _hex_woods(board: Board, hx: int, hy: int, ax: int, ay: int, tx: int, ty: int,
@@ -174,20 +203,29 @@ def _hex_woods(board: Board, hx: int, hy: int, ax: int, ay: int, tx: int, ty: in
 
 
 def los_woods_count(board: Board, ax: int, ay: int, a_prone: bool,
-                    tx: int, ty: int, t_prone: bool) -> int:
+                    tx: int, ty: int, t_prone: bool,
+                    a_elev: int | None = None, t_elev: int | None = None) -> int:
     """Intervening light + heavy woods hexes on Java's line of sight from the
     attacker's hex to the target's (``LosEffects.calculateLOS``; the counts
     ``guessToHitModifierHelperForAnyAttack`` adds, each hex 1). A divided line
     takes the side with the larger modifier (``losDivided``: light + 2 x heavy,
     impossible when blocked or over 2), the right side on a tie, and stops
     before the split hexes when the shared hexes alone already block the line.
-    No woods when either unit is under water."""
+    No woods when either unit is under water. *a_elev* / *t_elev*: the
+    units' own elevations (``_abs_height``); both units inside a building:
+    Java's line through it (``los.java_los``, ``thruBldg``)."""
     if (ax, ay) == (tx, ty):
         return 0
-    att_h = _abs_height(board, ax, ay, a_prone)
-    tgt_h = _abs_height(board, tx, ty, t_prone)
+    att_h = _abs_height(board, ax, ay, a_prone, a_elev)
+    tgt_h = _abs_height(board, tx, ty, t_prone, t_elev)
     if att_h < board.elevation(ax, ay) or tgt_h < board.elevation(tx, ty):
         return 0        # underwater combat: woods are not checked
+    if (board.has_any_building
+            and los_in_building(board, ax, ay, att_h - board.elevation(ax, ay))
+            and los_in_building(board, tx, ty, tgt_h - board.elevation(tx, ty))):
+        j = java_los(board, ax, ay, att_h, 0 if a_prone else 1, tx, ty, tgt_h,
+                     0 if t_prone else 1, both_inside=True)
+        return j.light + j.heavy
     if _degree(ax, ay, tx, ty) % 60 != 30:
         light = heavy = 0
         for hx, hy in _intervening(ax, ay, tx, ty, board.neighbor_table):
@@ -268,10 +306,11 @@ def physical_context(unit_obs: dict, enemy_obs: dict, board: Board, enemy_has_mo
     my_fixed: int | None = None
     if not _has_hip_crit(unit_obs) and _in_weapon_range(unit_obs):
         my_fixed = -4
-        my_fixed += _woods_mod(board, ex, ey, los_woods_count(board, ux, uy, u_prone,
-                                                              ex, ey, e_prone))
+        my_fixed += _woods_mod(board, ex, ey, los_woods_count(
+            board, ux, uy, u_prone, ex, ey, e_prone,
+            _own_elevation(unit_obs, board), _own_elevation(enemy_obs, board)))
         my_fixed += unit_obs.get("piloting", 5) - 2 + _right_leg_mod(unit_obs)
-    tgt_elev = board.elevation(ex, ey) + _mek_elevation(board, ex, ey)
+    tgt_elev = board.elevation(ex, ey) + _own_elevation(enemy_obs, board)
 
     # the enemy's kick: guessToHitModifierPhysical(enemy, EntityState(enemy), me, path)
     their_fixed: int | None = None
@@ -286,12 +325,14 @@ def physical_context(unit_obs: dict, enemy_obs: dict, board: Board, enemy_has_mo
     return PhysicalContext(
         moved=enemy_has_moved, ex=ex, ey=ey, walk_mp=unit_obs.get("mp_walk", 0),
         my_dmg=int(math.floor(_weight(unit_obs) / 5.0)), my_fixed=my_fixed,
-        my_elev=_mek_elevation(board, ux, uy), tgt_elev=tgt_elev,
+        my_elev=_own_elevation(unit_obs, board), tgt_elev=tgt_elev,
         tgt_top=tgt_elev + (0 if e_prone else 1),
         their_dmg=int(math.floor(_weight(enemy_obs) / 5.0)), their_fixed=their_fixed,
         their_facing=enemy_obs.get("secondary_facing", enemy_obs.get("facing", 0)),
         att_elev=tgt_elev, my_height_now=0 if u_prone else 1,
-        their_woods_los=los_woods_count(board, ex, ey, e_prone, ux, uy, u_prone),
+        their_woods_los=los_woods_count(board, ex, ey, e_prone, ux, uy, u_prone,
+                                        _own_elevation(enemy_obs, board),
+                                        _own_elevation(unit_obs, board)),
         flank_dmg=math.ceil(_weight(enemy_obs) / 5.0) * _FLANK_DISCOUNT,
         enemy_ends=frozenset(enemy_ends) if enemy_ends is not None else None,
     )

@@ -518,6 +518,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # units that stepped aside from a skid this phase and move next
         # (game_movement._skid_into_unit / _move_all_opponents)
         self._skid_avoiders = []
+        # the building CF the movement phase starts with (Java's phase CF:
+        # the collapse damage of a hex reads it; Board.begin_phase)
+        if self.board.has_any_building:
+            self.board.begin_phase()
         # Java's movement phase begins: Princess's morale check (initMovement);
         # a scripted opponent (opponent_move_source "legal": Java's dual-bot
         # games) has no Princess and rolls no morale dice
