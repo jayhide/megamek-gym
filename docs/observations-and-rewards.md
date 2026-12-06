@@ -113,7 +113,6 @@ Per-destination channels are nonzero only at reachable hexes; walk moves are pre
 
 ## Critic Input
 
-- **Flat/hierarchical critics**: receive the 121 base features only (not per-move/per-destination features)
 - **Spatial/CNN critic**: receives 32 global-average-pooled CNN features + 121 base features = 153 dims
 
 This prevents the critic from having to learn to ignore action-space description dims while giving the spatial critic board-level spatial awareness.
