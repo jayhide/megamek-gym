@@ -317,6 +317,7 @@ tests/
 ├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS) and update chunk size (MEGAMEK_UPDATE_CHUNK); GC tuning (`tune_gc`: freeze + threshold, the off switch, cycles still collected, the env wrapper tunes once after the first episode)
 ├── test_update_chunk.py      # Chunked PPO update (train_ppo.ppo_minibatch_backward): gradient and logged stats independent of chunk size and equal to the mean-loss formulation; clip_vloss, auxiliary head, flat agent
 ├── test_train_seeding.py     # A training run is a deterministic function of its config seed: two short train_ppo.py runs of one config give identical weights and logged scalars, another seed differs; per-env streams (`train_ppo.env_stream_seed`, `MegaMekSimEnv.seed_streams`) differ by env index / seed / first update; eval.py's `reset(seed)` semantics unchanged
+├── test_eval_override_facing.py # eval.py `--override-facing` and `--random` in every action layout (jump_mode heuristic / action × firing_mode princess / agent_target) on random-weight checkpoints: the facing slot from the destination's (and mode's) mask, other slots kept, eval.py runs
 ├── test_tune_lanes.py        # tune_lanes.py: grid parsing, derived config, per-lane SPS aggregation, mini end-to-end grid
 ├── test_checkpoints.py       # Checkpoint retention rule (MEGAMEK_KEEP_CHECKPOINTS)
 ├── test_sync_runs.py         # sync_runs.py rsync filters + real local pull
