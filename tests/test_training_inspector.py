@@ -31,7 +31,7 @@ spec.loader.exec_module(ti)
 
 
 def _checkpoint(tmp_path_factory, **overrides) -> Path:
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=4, use_cnn=True, randomize_start=True, **overrides)
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=4, randomize_start=True, **overrides)
     torch.manual_seed(0)
     d = dataclasses.asdict(cfg)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width,
@@ -177,7 +177,7 @@ def test_feature_names_sit_on_the_encoded_indices(insp, game):
     {"princess_reply_channels": True, "enemy_reach_channels": True, "jump_mode": "action"},
 ])
 def test_channel_specs_cover_the_layout(kw):
-    cfg = MegaMekConfig(backend="sim", use_cnn=True, **kw)
+    cfg = MegaMekConfig(backend="sim", **kw)
     specs = ti.channel_specs(cfg)
     assert len(specs) == board_channels_for_jump_mode(
         cfg.jump_mode, cfg.princess_reply_channels, cfg.enemy_reach_channels)

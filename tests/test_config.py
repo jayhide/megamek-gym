@@ -5,6 +5,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+import yaml
 
 from megamek_gym.config import MegaMekConfig, parse_board_dimensions
 
@@ -166,16 +167,23 @@ class TestMegaMekConfig:
         cfg = MegaMekConfig()
         assert cfg.backend == "sim"
         assert cfg.action_space_type == "hierarchical"
-        assert cfg.use_cnn is True
-        assert cfg.max_destinations == 100
+        # retired 2026-12-06 (config.RETIRED_KEYS): no longer fields
+        for key in ("use_cnn", "max_destinations", "cnn_embed_dim"):
+            assert not hasattr(cfg, key)
 
-    def test_flat_mode_warns_deprecation(self):
-        with pytest.warns(DeprecationWarning, match="flat.*deprecated"):
-            MegaMekConfig(action_space_type="flat", use_cnn=False, backend="java")
+    def test_flat_mode_is_java_only(self):
+        """Flat stays as the Java env's mode (the validation collector's), without
+        a deprecation warning; the sim refuses it naming the removal."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            MegaMekConfig(action_space_type="flat", backend="java",
+                          rl_unit="Trebuchet TBT-5S", opponent_unit="Trebuchet TBT-5S")
+        with pytest.raises(ValueError, match="requires action_space_type='hierarchical'.*flat agent was removed"):
+            MegaMekConfig(action_space_type="flat", backend="sim")
 
-    def test_hierarchical_mlp_warns_deprecation(self):
-        with pytest.warns(DeprecationWarning, match="use_cnn=False.*deprecated"):
-            MegaMekConfig(action_space_type="hierarchical", use_cnn=False)
+    def test_unknown_action_space_type_rejected(self):
+        with pytest.raises(ValueError, match="action_space_type must be"):
+            MegaMekConfig(action_space_type="spatial", backend="java")
 
     def test_cnn_mode_no_deprecation_warning(self):
         with warnings.catch_warnings():
@@ -248,7 +256,96 @@ class TestMegaMekConfig:
 
     def test_cnn_requires_hierarchical(self):
         with pytest.raises(ValueError, match="use_cnn.*hierarchical"):
-            MegaMekConfig(action_space_type="flat", use_cnn=True, backend="java")
+            MegaMekConfig.from_dict({"action_space_type": "flat", "use_cnn": True, "backend": "java"})
+
+
+class TestRetiredKeys:
+    """config.RETIRED_KEYS: YAMLs and checkpoint configs that still name a key
+    removed with the MLP / flat agents load when the key carries a value the
+    current code reproduces, and refuse (naming the removal) when it selected a
+    removed mode."""
+
+    @pytest.mark.parametrize("extra", [
+        {"use_cnn": True},
+        {"max_destinations": 100}, {"max_destinations": 125},
+        {"cnn_embed_dim": 64},
+        {"use_cnn": True, "max_destinations": 100, "cnn_embed_dim": 64},
+    ])
+    def test_accepted_and_dropped(self, tmp_path, extra):
+        ref = MegaMekConfig()
+        p = tmp_path / "c.yaml"
+        p.write_text(yaml.safe_dump({"action_space_type": "hierarchical", **extra}))
+        loaded = MegaMekConfig.load(p)
+        assert loaded == ref
+        assert MegaMekConfig.from_saved({**extra}) == MegaMekConfig.from_saved({})
+        for key in extra:
+            assert not hasattr(loaded, key)
+
+    def test_flat_with_use_cnn_false_accepted(self):
+        cfg = MegaMekConfig.from_dict({"backend": "java", "action_space_type": "flat",
+                                       "use_cnn": False, "max_destinations": 100})
+        assert cfg.action_space_type == "flat"
+
+    @pytest.mark.parametrize("loader", ["load", "from_saved"])
+    def test_hierarchical_mlp_refused(self, tmp_path, loader):
+        data = {"action_space_type": "hierarchical", "use_cnn": False, "max_destinations": 100}
+        with pytest.raises(ValueError, match="use_cnn: false.*hierarchical MLP.*removed on 2026-12-06"):
+            if loader == "load":
+                p = tmp_path / "c.yaml"
+                p.write_text(yaml.safe_dump(data))
+                MegaMekConfig.load(p)
+            else:
+                MegaMekConfig.from_saved(data)
+
+    def test_use_cnn_false_without_type_refused(self):
+        """The action-space type defaults to hierarchical, so a bare use_cnn: false
+        is the MLP mode."""
+        with pytest.raises(ValueError, match="hierarchical MLP"):
+            MegaMekConfig.from_dict({"use_cnn": False})
+
+    def test_unknown_key_still_a_type_error(self):
+        with pytest.raises(TypeError):
+            MegaMekConfig.from_dict({"no_such_key": 1})
+
+    def test_drop_retired_keys_leaves_input(self):
+        from megamek_gym.config import drop_retired_keys
+        data = {"use_cnn": True, "board": "x"}
+        assert drop_retired_keys(data) == {"board": "x"}
+        assert data == {"use_cnn": True, "board": "x"}
+
+    def test_every_tracked_config_loads(self):
+        """Every config YAML under configs/ (queue files aside) still loads: the
+        447+ that name cnn_embed_dim / use_cnn / max_destinations included."""
+        root = Path(__file__).resolve().parents[1] / "configs"
+        n = 0
+        for p in sorted(root.rglob("*.yaml")):
+            data = yaml.safe_load(p.read_text())
+            if not isinstance(data, dict) or not ({"rl_unit", "backend"} & set(data)):
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                MegaMekConfig.load(p)
+            n += 1
+        assert n > 400
+
+    @pytest.mark.parametrize("saved,match", [
+        ({"use_cnn": False, "action_space_type": "hierarchical"}, "hierarchical MLP"),
+        ({"use_cnn": False, "action_space_type": "flat", "backend": "java"}, "flat agent was removed"),
+    ])
+    def test_removed_mode_checkpoint_refused(self, tmp_path, saved, match):
+        """load_spatial_agent refuses a checkpoint trained in a removed mode instead
+        of building the CNN agent from its config (no state dict is read)."""
+        import torch
+        from megamek_gym.agent import load_spatial_agent
+        p = tmp_path / "ckpt.pt"
+        torch.save({"model": {}, "config": {**dataclasses_asdict_default(), **saved}}, p)
+        with pytest.raises(ValueError, match=match):
+            load_spatial_agent(p, device=torch.device("cpu"))
+
+
+def dataclasses_asdict_default():
+    import dataclasses
+    return dataclasses.asdict(MegaMekConfig())
 
 
 class TestStrToBool:

@@ -16,18 +16,13 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import (
     UNIT_FEATURES,
     GLOBAL_FEATURES,
-    DEST_FEATURES,
-    FACING_FEATURES,
     MAX_OPPONENTS,
     board_channels_for_jump_mode,
-    flatten_observation_hierarchical,
     flatten_observation_spatial,
-    compute_obs_size_hierarchical,
     compute_obs_size_spatial,
     compute_spatial_masks,
     identify_rl_owner,
     write_pred_reply_block,
-    _group_moves_by_destination,
 )
 from megamek_gym.reward import CompositeReward, build_composite_reward
 from megamek_gym.sim.board import Board
@@ -235,7 +230,6 @@ class MegaMekSimEnv(gymnasium.Env):
         rl_fixed_coords: tuple[int, int] = (14, 1),
         opponent_fixed_coords: tuple[int, int] = (1, 15),
         max_game_rounds: int = 40,
-        max_destinations: int = 125,
         board_width: int = 16,
         board_height: int = 17,
         **kwargs,
@@ -245,7 +239,6 @@ class MegaMekSimEnv(gymnasium.Env):
         if config is not None:
             # Config-based construction (from train_ppo.py)
             self.config = config
-            self.max_destinations = config.max_destinations
             self.board_width = config.resolved_board_width
             self.board_height = config.resolved_board_height
 
@@ -281,7 +274,6 @@ class MegaMekSimEnv(gymnasium.Env):
         else:
             # Backwards-compatible kwargs construction
             self.config = None
-            self.max_destinations = max_destinations
             self.board_width = board_width
             self.board_height = board_height
 
@@ -324,9 +316,6 @@ class MegaMekSimEnv(gymnasium.Env):
                        for y in range(board.height))
             ))
 
-        # Spatial CNN mode
-        self._use_cnn = config.use_cnn if config is not None else False
-
         # Jump mode
         self._jump_mode = config.jump_mode if config is not None else "heuristic"
         self._princess_reply = bool(getattr(config, "princess_reply_channels", False)) if config is not None else False
@@ -363,33 +352,20 @@ class MegaMekSimEnv(gymnasium.Env):
         )
         self._n_fire_targets = MAX_OPPONENTS + 1  # 0=no_fire, 1..N=opponents
 
-        # Observation and action spaces
-        if self._use_cnn:
-            obs_size = compute_obs_size_spatial(
-                self.board_width, self.board_height, jump_mode=self._jump_mode,
-                princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
-                predicted_reply=bool(self._predictor), pred_reply_conf=self._pred_conf,
-            )
-            n_hexes = self.board_height * self.board_width
-            dims = [n_hexes]
-            if self._jump_mode == "action":
-                dims.append(2)  # mode: 0=ground, 1=jump
-            dims.append(6)  # facing
-            if self._agent_firing:
-                dims.append(self._n_fire_targets)
-            self.action_space = gymnasium.spaces.MultiDiscrete(dims)
-        else:
-            obs_size = compute_obs_size_hierarchical(
-                self.board_width, self.board_height, self.max_destinations
-            )
-            if self._agent_firing:
-                self.action_space = gymnasium.spaces.MultiDiscrete(
-                    [self.max_destinations, 6, self._n_fire_targets]
-                )
-            else:
-                self.action_space = gymnasium.spaces.MultiDiscrete(
-                    [self.max_destinations, 6]
-                )
+        # Observation and action spaces (the spatial CNN layout)
+        obs_size = compute_obs_size_spatial(
+            self.board_width, self.board_height, jump_mode=self._jump_mode,
+            princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
+            predicted_reply=bool(self._predictor), pred_reply_conf=self._pred_conf,
+        )
+        n_hexes = self.board_height * self.board_width
+        dims = [n_hexes]
+        if self._jump_mode == "action":
+            dims.append(2)  # mode: 0=ground, 1=jump
+        dims.append(6)  # facing
+        if self._agent_firing:
+            dims.append(self._n_fire_targets)
+        self.action_space = gymnasium.spaces.MultiDiscrete(dims)
         self.observation_space = gymnasium.spaces.Box(
             low=-np.inf, high=np.inf, shape=(obs_size,), dtype=np.float32
         )
@@ -403,9 +379,6 @@ class MegaMekSimEnv(gymnasium.Env):
         self._curr_obs: dict = {}
         self._last_raw_obs: dict | None = None
         self._n_legal_moves: int = 0
-        self._destinations: list = []
-        self._dest_lookup: dict = {}
-        # Spatial CNN state
         # heuristic: (x,y,facing)->move_idx; action: (x,y,facing,mode)->move_idx
         self._hex_move_lookup: dict[tuple, int] = {}
         # Auxiliary enemy-position target for the step just taken (see
@@ -522,20 +495,13 @@ class MegaMekSimEnv(gymnasium.Env):
         return flat_obs, info
 
     def step(self, action):
-        # Decode hierarchical action
-        # Action layout depends on jump_mode:
-        #   heuristic: [dest_idx, facing_idx, (fire_target)]
-        #   action:    [dest_idx, mode_idx, facing_idx, (fire_target)]
-        if self._use_cnn:
-            dest_idx, mode_idx, facing_idx, fire_target = decode_spatial_action(
-                action, self._jump_mode, self._agent_firing)
-        else:
-            dest_idx = int(action[0])
-            mode_idx = None
-            facing_idx = int(action[1])
-            fire_target = int(action[2]) if self._agent_firing else None
+        # Decode the spatial action.  Layout depends on jump_mode:
+        #   heuristic: [hex_idx, facing_idx, (fire_target)]
+        #   action:    [hex_idx, mode_idx, facing_idx, (fire_target)]
+        dest_idx, mode_idx, facing_idx, fire_target = decode_spatial_action(
+            action, self._jump_mode, self._agent_firing)
 
-        # Map hierarchical action to flat move index using the cached
+        # Map the action to a flat move index using the cached
         # legal moves from the observation the agent saw
         move_idx = self._resolve_action(dest_idx, facing_idx, mode_idx=mode_idx)
         pred_hex = self._pred_hex_by_dest.get(divmod(int(dest_idx), self.board_width)[::-1])
@@ -628,30 +594,8 @@ class MegaMekSimEnv(gymnasium.Env):
         return y * self.board_width + x, 1
 
     def _resolve_action(self, dest_idx: int, facing_idx: int, *, mode_idx: int | None = None) -> int:
-        """Map hierarchical (dest, facing) action to a flat move index."""
-        if self._use_cnn:
-            return self._resolve_action_spatial(dest_idx, facing_idx, mode_idx=mode_idx)
-
-        if not self._destinations:
-            return 0
-
-        # Clamp dest_idx
-        dest_idx = min(dest_idx, len(self._destinations) - 1)
-        if dest_idx < 0:
-            return 0
-
-        # Look up the move index for this (dest, facing)
-        flat_idx = self._dest_lookup.get((dest_idx, facing_idx))
-        if flat_idx is not None:
-            return flat_idx
-
-        # Facing not available for this dest — pick any available facing
-        dest = self._destinations[dest_idx]
-        available = dest["facing_options"]
-        if available:
-            return next(iter(available.values()))
-
-        return 0
+        """Map a spatial (hex, facing[, mode]) action to a flat move index."""
+        return self._resolve_action_spatial(dest_idx, facing_idx, mode_idx=mode_idx)
 
     def _resolve_action_spatial(self, hex_idx: int, facing_idx: int, *, mode_idx: int | None = None) -> int:
         """Map spatial (hex_index, facing, [mode]) action to a flat move index."""
@@ -662,31 +606,7 @@ class MegaMekSimEnv(gymnasium.Env):
         """Flatten observation dict to fixed-size array."""
         legal_moves = obs_dict.get("legal_moves", [])
         self._n_legal_moves = len(legal_moves)
-
-        if self._use_cnn:
-            return self._flatten_spatial(obs_dict, legal_moves)
-
-        # Cache destination grouping for _resolve_action and action_masks
-        if legal_moves:
-            walk_mp = self._game.rl_unit.walk_mp
-            self._destinations, self._dest_lookup = _group_moves_by_destination(
-                legal_moves, walk_mp
-            )
-        else:
-            self._destinations = []
-            self._dest_lookup = {}
-
-        return flatten_observation_hierarchical(
-            obs_dict,
-            self._rl_owner,
-            board_width=self.board_width,
-            board_height=self.board_height,
-            legal_moves=legal_moves,
-            max_destinations=self.max_destinations,
-            board_obj=self._game.board,
-            max_game_rounds=self._game.max_rounds,
-            elev_scale=self._elev_scale,
-        )
+        return self._flatten_spatial(obs_dict, legal_moves)
 
     def _flatten_spatial(self, obs_dict: dict, legal_moves: list) -> np.ndarray:
         """Flatten for spatial CNN mode."""
@@ -757,23 +677,8 @@ class MegaMekSimEnv(gymnasium.Env):
         return compute_reach(game, legal_moves, enemy_moves=enemy_moves)
 
     def action_masks(self) -> dict:
-        """Return action masks for hierarchical/spatial action space."""
-        if self._use_cnn:
-            return self._action_masks_spatial()
-
-        max_dest = self.max_destinations
-        dest_mask = np.zeros(max_dest, dtype=bool)
-        facing_mask = np.zeros((max_dest, 6), dtype=bool)
-        n = min(len(self._destinations), max_dest)
-        for i in range(n):
-            dest_mask[i] = True
-            for facing in self._destinations[i]["facing_options"]:
-                facing_mask[i, facing] = True
-
-        masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
-        if self._agent_firing:
-            masks["target_mask"] = self._build_target_mask_hierarchical()
-        return masks
+        """Return the spatial action masks."""
+        return self._action_masks_spatial()
 
     def _action_masks_spatial(self) -> dict:
         """Return spatial action masks indexed by hex position."""
@@ -794,10 +699,8 @@ class MegaMekSimEnv(gymnasium.Env):
         Reads only config-derived fields (board dims, jump mode, elevation
         scale, firing mode); never reads or writes ``self._game``,
         ``self._hex_move_lookup`` or the reward function.  Used by search
-        rollouts that hold many Game snapshots at once.  CNN mode only.
+        rollouts that hold many Game snapshots at once.
         """
-        if not self._use_cnn:
-            raise ValueError("encode_game requires use_cnn=True")
         legal_moves = obs_dict.get("legal_moves", [])
         lookup = build_hex_move_lookup(legal_moves, game.rl_unit.walk_mp, self._jump_mode)
         obs, _ = self._spatial_obs(game, obs_dict, legal_moves)
@@ -810,29 +713,6 @@ class MegaMekSimEnv(gymnasium.Env):
         move_idx = resolve_spatial_move(lookup, hex_idx, facing_idx, self.board_width,
                                         self._jump_mode, mode_idx=mode_idx)
         return move_idx, fire_target
-
-    def _build_target_mask_hierarchical(self) -> np.ndarray:
-        """Build per-destination target mask for hierarchical mode.
-
-        Shape: (max_destinations, MAX_OPPONENTS+1).
-        """
-        max_dest = self.max_destinations
-        n_targets = self._n_fire_targets
-        mask = np.zeros((max_dest, n_targets), dtype=bool)
-
-        game = self._game
-        n = min(len(self._destinations), max_dest)
-        for i in range(n):
-            dest = self._destinations[i]
-            dx, dy = dest["dest_x"], dest["dest_y"]
-            mask[i, 0] = True  # no_fire always valid
-            for j, opp in enumerate(game.opp_units):
-                if j >= MAX_OPPONENTS:
-                    break
-                if not opp.destroyed and game.los_table.has_los(dx, dy, opp.x, opp.y):
-                    mask[i, j + 1] = True
-
-        return mask
 
     def _build_info(self, obs_dict: dict) -> dict:
         """Build info dict (vector-safe types only for AsyncVectorEnv).
@@ -849,12 +729,7 @@ class MegaMekSimEnv(gymnasium.Env):
             outcome_str = obs_dict.get("game_outcome", "UNKNOWN")
             game_outcome = {"WIN": 1, "LOSS": -1, "DRAW": 0}.get(outcome_str, 0)
 
-        if self._use_cnn:
-            n_dest = len({(key[0], key[1]) for key in self._hex_move_lookup})
-            moves_truncated = 0  # spatial mode has no cap
-        else:
-            n_dest = len(self._destinations)
-            moves_truncated = max(0, n_dest - self.max_destinations)
+        n_dest = len({(key[0], key[1]) for key in self._hex_move_lookup})
 
         return {
             "action_mask": self.action_masks(),
@@ -862,7 +737,6 @@ class MegaMekSimEnv(gymnasium.Env):
             "phase": obs_dict.get("phase", "MOVEMENT"),
             "n_legal_moves": self._n_legal_moves,
             "n_destinations": n_dest,
-            "moves_truncated": moves_truncated,
             "game_outcome": game_outcome,
             "game_rounds": game_round,
             "java_crash": 0,

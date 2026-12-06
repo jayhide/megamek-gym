@@ -29,7 +29,7 @@ import gymnasium
 import numpy as np
 
 import megamek_gym  # noqa: F401 — registers the env
-from megamek_gym.agent import load_agent, load_config_from_checkpoint, load_hierarchical_agent, load_spatial_agent, select_action, OUTCOME_MAP
+from megamek_gym.agent import load_config_from_checkpoint, load_spatial_agent, OUTCOME_MAP
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import CompositeReward
 
@@ -80,9 +80,9 @@ def parse_args():
 
 
 def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_random):
-    """Select a (dest, facing) action for hierarchical action space.
+    """Select a spatial action ([hex, (mode), facing, (target)]).
 
-    Returns a numpy array [dest_idx, facing].
+    The random policy returns [hex, facing(, target)].
     """
     import torch
 
@@ -114,17 +114,16 @@ def _select_hierarchical(agent, obs, action_mask, device, deterministic, is_rand
     mm_t = torch.tensor(mode_mask, dtype=torch.bool).unsqueeze(0).to(device) if mode_mask is not None else None
 
     with torch.no_grad():
-        from megamek_gym.agent import SpatialHierarchicalAgent
-        if isinstance(agent, SpatialHierarchicalAgent):
-            action, _, _, _ = agent.get_action_and_value(
-                obs_t, dm_t, fm_t, target_mask=tm_t, mode_mask=mm_t)
-        else:
-            action, _, _, _ = agent.get_action_and_value(obs_t, dm_t, fm_t, target_mask=tm_t)
+        action, _, _, _ = agent.get_action_and_value(
+            obs_t, dm_t, fm_t, target_mask=tm_t, mode_mask=mm_t)
         return action[0].cpu().numpy()
 
 
 def play_game(env, agent, device, deterministic, max_steps, hierarchical=False, seed=None):
     """Play one game, collecting step snapshots and step log simultaneously.
+
+    ``hierarchical``: the env's spatial action space; False only for the Java
+    env's flat mode (``action_space_type: flat``), played by a random policy.
 
     Returns (snapshots, step_log, outcome, game_rounds).
     """
@@ -166,8 +165,6 @@ def play_game(env, agent, device, deterministic, max_steps, hierarchical=False, 
         if hierarchical:
             is_random = agent is None
             action = _select_hierarchical(agent, obs, info["action_mask"], device, deterministic, is_random)
-        elif agent is not None:
-            action = select_action(agent, obs, info["action_mask"], device, deterministic)
         else:
             action = np.random.randint(0, max(n_legal, 1))
 
@@ -175,14 +172,6 @@ def play_game(env, agent, device, deterministic, max_steps, hierarchical=False, 
         prev_raw = env.unwrapped._last_raw_obs
         prev_legal = list(prev_raw.get("legal_moves", []))
         prev_units = copy.deepcopy(prev_raw.get("units", []))
-        if env.unwrapped._use_cnn:
-            prev_hex_map = dict(env.unwrapped._hex_move_lookup)
-        elif hierarchical:
-            # Java env uses _dest_facing_to_move_index, sim env uses _dest_lookup
-            dm = getattr(env.unwrapped, '_dest_facing_to_move_index', None)
-            if dm is None:
-                dm = getattr(env.unwrapped, '_dest_lookup', {})
-            prev_dest_map = dict(dm)
 
         obs, reward, terminated, truncated, info = env.step(action)
         n_legal = info.get("n_legal_moves", 0)
@@ -988,26 +977,13 @@ def main():
     # Load trained policy if provided
     agent = None
     device = None
-    use_cnn = getattr(cfg, "use_cnn", False)
-    hierarchical = getattr(cfg, "action_space_type", "hierarchical") == "hierarchical" or use_cnn
-    if args.sim:
-        hierarchical = True  # sim env is always hierarchical
+    hierarchical = cfg.action_space_type == "hierarchical"  # the sim's is always
     if args.checkpoint:
-        obs_size = env.observation_space.shape[0]
-        if use_cnn:
-            bh = cfg.resolved_board_height
-            bw = cfg.resolved_board_width
-            agent, checkpoint, device = load_spatial_agent(
-                args.checkpoint, board_h=bh, board_w=bw
-            )
-        elif hierarchical:
-            max_dest = getattr(cfg, "max_destinations", 125)
-            agent, checkpoint, device = load_hierarchical_agent(
-                args.checkpoint, obs_size, max_dest
-            )
-        else:
-            action_size = env.action_space.n
-            agent, checkpoint, device = load_agent(args.checkpoint, obs_size, action_size)
+        bh = cfg.resolved_board_height
+        bw = cfg.resolved_board_width
+        agent, checkpoint, device = load_spatial_agent(
+            args.checkpoint, board_h=bh, board_w=bw
+        )
         print(f"Loaded checkpoint: {args.checkpoint}")
         print(f"  global_step={checkpoint.get('global_step', '?')}, "
               f"deterministic={args.deterministic}")

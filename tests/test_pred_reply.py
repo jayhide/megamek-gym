@@ -45,7 +45,7 @@ def _cfg(pred="", reach=True, **kw):
     kw.setdefault("rl_unit", "Preta C-PRT-O Invictus")
     kw.setdefault("opponent_unit", ["Hunchback HBK-4G"])
     kw.setdefault("hidden_size", 64)
-    cfg = MegaMekConfig(backend="sim", board=WOODLAND, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", board=WOODLAND, randomize_start=True,
                         max_game_rounds=30, enemy_reach_channels=reach,
                         predicted_reply_channels=pred, **kw)
     cfg.megamek_dir = "../megamek"
@@ -97,7 +97,7 @@ class TestConfig:
 
     def test_validation(self):
         with pytest.raises(ValueError, match="predicted_reply_channels"):
-            MegaMekConfig(backend="java", use_cnn=True, enemy_reach_channels=False,
+            MegaMekConfig(backend="java", enemy_reach_channels=False,
                           predicted_reply_channels="x.pt")
         with pytest.raises(ValueError, match="enemy_reach_channels"):
             _cfg(pred="x.pt", reach=False)

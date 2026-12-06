@@ -31,7 +31,7 @@ import numpy as np
 import megamek_gym  # noqa: F401 — registers MegaMekGym/MegaMek-v0
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import (
-    compute_obs_size, compute_obs_size_hierarchical, compute_obs_size_spatial,
+    compute_obs_size, compute_obs_size_spatial,
     format_observation,
     MOVE_FEATURES, MOVE_FEATURE_NAMES, UNIT_FEATURES, GLOBAL_FEATURES,
 )
@@ -71,6 +71,8 @@ def base_config(megamek_dir, port, **overrides):
     config.rl_port = port
     config.validate_caches = True
     for k, v in overrides.items():
+        if not hasattr(config, k):  # setattr would add a field the env never reads
+            raise AttributeError(f"MegaMekConfig has no field {k!r}")
         setattr(config, k, v)
     return config
 
@@ -185,10 +187,8 @@ def test_basic_episode(megamek_dir, port, verbose):
 
         bw = config.resolved_board_width
         bh = config.resolved_board_height
-        if config.use_cnn:
+        if config.action_space_type == "hierarchical":
             expected_size = compute_obs_size_spatial(bw, bh)
-        elif config.action_space_type == "hierarchical":
-            expected_size = compute_obs_size_hierarchical(bw, bh, config.max_destinations)
         else:
             expected_size = compute_obs_size(bw, bh, config.max_legal_moves)
         if obs_shape != (expected_size,):
@@ -613,12 +613,10 @@ def test_pilot_stats(megamek_dir, port, verbose):
         env.close()
 
 
-def test_hierarchical_action_space(megamek_dir, port, verbose):
-    """Hierarchical action space: reset + random steps with dest/facing masks."""
+def test_spatial_action_space(megamek_dir, port, verbose):
+    """Spatial action space: reset + random steps with per-hex dest/facing masks."""
     config = base_config(megamek_dir, port,
                          action_space_type="hierarchical",
-                         use_cnn=False,
-                         max_destinations=100,
                          max_game_rounds=10)
 
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
@@ -628,7 +626,7 @@ def test_hierarchical_action_space(megamek_dir, port, verbose):
         # Check obs shape
         bw = config.resolved_board_width
         bh = config.resolved_board_height
-        expected_size = compute_obs_size_hierarchical(bw, bh, config.max_destinations)
+        expected_size = compute_obs_size_spatial(bw, bh)
         if obs.shape != (expected_size,):
             return False, f"obs shape {obs.shape} != expected ({expected_size},)"
 
@@ -638,10 +636,10 @@ def test_hierarchical_action_space(megamek_dir, port, verbose):
             return False, f"Expected action_mask dict, got {type(mask).__name__}"
         if "dest_mask" not in mask or "facing_mask" not in mask:
             return False, f"Missing mask keys: {list(mask.keys())}"
-        if mask["dest_mask"].shape != (config.max_destinations,):
-            return False, f"dest_mask shape {mask['dest_mask'].shape} != ({config.max_destinations},)"
-        if mask["facing_mask"].shape != (config.max_destinations, 6):
-            return False, f"facing_mask shape {mask['facing_mask'].shape} != ({config.max_destinations}, 6)"
+        if mask["dest_mask"].shape != (bw * bh,):
+            return False, f"dest_mask shape {mask['dest_mask'].shape} != ({bw * bh},)"
+        if mask["facing_mask"].shape != (bw * bh, 6):
+            return False, f"facing_mask shape {mask['facing_mask'].shape} != ({bw * bh}, 6)"
 
         n_valid_dests = int(mask["dest_mask"].sum())
         if n_valid_dests == 0:
@@ -767,7 +765,7 @@ TESTS = [
     ("Board Consistency", test_board_consistency, 7),
     ("Pilot Stats", test_pilot_stats, 8),
     ("Feature Distributions", test_feature_distributions, 9),
-    ("Hierarchical Action Space", test_hierarchical_action_space, 10),
+    ("Spatial Action Space", test_spatial_action_space, 10),
 ]
 
 

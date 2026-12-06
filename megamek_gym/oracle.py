@@ -341,8 +341,6 @@ class OracleWorker:
     def create(cls, mm_cfg: MegaMekConfig, checkpoint_path, cfg: OracleConfig) -> "OracleWorker":
         if mm_cfg.backend != "sim":
             raise ValueError("search oracle requires backend='sim'")
-        if not mm_cfg.use_cnn:
-            raise ValueError("search oracle requires use_cnn=True (spatial agent)")
         env = MegaMekSimEnv(config=mm_cfg)
         agent, _, _ = load_spatial_agent(
             checkpoint_path,

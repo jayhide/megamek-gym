@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from megamek_gym.agent import Agent, SpatialHierarchicalAgent, aux_enemy_loss
+from megamek_gym.agent import SpatialHierarchicalAgent, aux_enemy_loss
 from megamek_gym.observation import OBS_SIZE
 from train_ppo import ppo_minibatch_backward
 
@@ -164,23 +164,3 @@ def test_auxiliary_head_without_any_valid_sample(mb_inds):
     batch["aux_valid"] = torch.zeros(N, dtype=torch.bool)
     _, stats = run(agent, make_cfg(aux_enemy_coef=0.5), batch, mb_inds, 16, aux_enemy=True)
     assert stats["aux"] is None
-
-
-def test_flat_agent(mb_inds):
-    torch.manual_seed(0)
-    agent = Agent(20, 7, hidden_size=16, critic_obs_size=20)
-    g = torch.Generator().manual_seed(1)
-    obs = torch.rand(N, 20, generator=g)
-    masks = torch.rand(N, 7, generator=g) < 0.6
-    masks[:, 0] = True
-    with torch.no_grad():
-        actions, logprobs, _, values = agent.get_action_and_value(obs, masks)
-    batch = {"obs": obs, "masks": masks, "actions": actions.float(),
-             "logprobs": logprobs + 0.4 * torch.randn(N, generator=g),
-             "advantages": torch.randn(N, generator=g), "returns": torch.randn(N, generator=g),
-             "values": values.flatten()}
-    cfg = make_cfg()
-    whole_g, whole_s = run(agent, cfg, batch, mb_inds, 0, hierarchical=False)
-    chunk_g, chunk_s = run(agent, cfg, batch, mb_inds, 16, hierarchical=False)
-    assert_same_grads(whole_g, chunk_g)
-    assert_same_stats(whole_s, chunk_s)

@@ -228,7 +228,7 @@ class TestTerminalBeforeTheDecision:
         assert game.step(0)["terminated"] and len(game.round_log) == last["round"]
 
     def test_env_pays_the_terminal_reward_on_that_step(self):
-        cfg = MegaMekConfig(backend="sim", use_cnn=True, max_game_rounds=30)
+        cfg = MegaMekConfig(backend="sim", max_game_rounds=30)
         env = MegaMekSimEnv(config=cfg)
         self._killing_opponents(env._game, 2)
         seed = next(s for s in range(50) if env.reset(seed=s) and env._game.rl_moves_first)
@@ -285,7 +285,7 @@ class TestRewardView:
         """A step is paid for its own round: from one state, the same action
         gives the same reward whether or not the opponent then opens the next
         round with its move."""
-        cfg = MegaMekConfig(backend="sim", use_cnn=True, max_game_rounds=30,
+        cfg = MegaMekConfig(backend="sim", max_game_rounds=30,
                             rl_unit=LCT, opponent_unit=[LCT])
         envs = [MegaMekSimEnv(config=cfg) for _ in range(2)]
         n = n_opened = 0
@@ -325,7 +325,7 @@ class TestRewardView:
     def test_env_rewards_are_the_reward_function_on_round_end_states(self):
         """Every step's reward equals a fresh reward function fed the
         end-of-round views in sequence."""
-        cfg = MegaMekConfig(backend="sim", use_cnn=True, max_game_rounds=30)
+        cfg = MegaMekConfig(backend="sim", max_game_rounds=30)
         env = MegaMekSimEnv(config=cfg)
         ref = build_composite_reward(cfg)
         rng = np.random.default_rng(0)
@@ -377,7 +377,7 @@ class TestBlocks:
         is that hex, and the enemy fires from it."""
         from megamek_gym.observation import OBS_SIZE, reach_channel_base
         from megamek_gym.sim.reply import predict_replies
-        cfg = MegaMekConfig(backend="sim", use_cnn=True, max_game_rounds=30,
+        cfg = MegaMekConfig(backend="sim", max_game_rounds=30,
                             enemy_reach_channels=True, rl_unit="Preta C-PRT-O Invictus",
                             opponent_unit=["Hunchback HBK-4G"])
         env = MegaMekSimEnv(config=cfg)

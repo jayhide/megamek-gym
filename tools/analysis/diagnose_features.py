@@ -26,7 +26,7 @@ import numpy as np
 import torch
 import gymnasium as gym
 
-from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent
+from megamek_gym.agent import SpatialHierarchicalAgent
 from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import OBS_SIZE
@@ -122,20 +122,9 @@ def collect_rollout_data(cfg, checkpoint_path, num_steps, num_envs, gamma=0.99, 
 
     try:
         obs_size = envs.single_observation_space.shape[0]
-        spatial = cfg.use_cnn
-        hierarchical = cfg.action_space_type == "hierarchical"
-        critic_obs_size = OBS_SIZE
-
-        if spatial:
-            agent = SpatialHierarchicalAgent(
-                board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width,
-                hidden_size=cfg.hidden_size)
-        elif hierarchical:
-            agent = HierarchicalAgent(obs_size, cfg.max_destinations,
-                                      hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size)
-        else:
-            agent = Agent(obs_size, envs.single_action_space.n,
-                          hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size)
+        agent = SpatialHierarchicalAgent(
+            board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width,
+            hidden_size=cfg.hidden_size)
 
         if checkpoint_path:
             ckpt = load_checkpoint(checkpoint_path, map_location="cpu")
@@ -153,11 +142,8 @@ def collect_rollout_data(cfg, checkpoint_path, num_steps, num_envs, gamma=0.99, 
         next_obs, info = envs.reset()
         next_obs = torch.Tensor(next_obs)
         next_done = torch.zeros(num_envs)
-        if spatial or hierarchical:
-            next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"]))
-            next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"]))
-        else:
-            next_mask = torch.tensor(np.array(info["action_mask"]))
+        next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"]))
+        next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"]))
 
         episodes = 0
         print(f"Collecting {num_steps} steps across {num_envs} envs...")
@@ -169,11 +155,8 @@ def collect_rollout_data(cfg, checkpoint_path, num_steps, num_envs, gamma=0.99, 
             dones_buf[step] = next_done
 
             with torch.no_grad():
-                if spatial or hierarchical:
-                    action, _, _, value = agent.get_action_and_value(
-                        next_obs, next_dest_mask, next_facing_mask)
-                else:
-                    action, _, _, value = agent.get_action_and_value(next_obs, next_mask)
+                action, _, _, value = agent.get_action_and_value(
+                    next_obs, next_dest_mask, next_facing_mask)
                 values_buf[step] = value.flatten()
 
             next_obs, reward, terminated, truncated, info = envs.step(action.cpu().numpy())
@@ -182,11 +165,8 @@ def collect_rollout_data(cfg, checkpoint_path, num_steps, num_envs, gamma=0.99, 
             next_obs = torch.Tensor(next_obs)
             next_done = torch.Tensor(done)
 
-            if spatial or hierarchical:
-                next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"]))
-                next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"]))
-            else:
-                next_mask = torch.tensor(np.array(info["action_mask"]))
+            next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"]))
+            next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"]))
 
             episodes += int(done.sum())
 
@@ -212,12 +192,10 @@ def collect_rollout_data(cfg, checkpoint_path, num_steps, num_envs, gamma=0.99, 
         rewards_flat = rewards_buf.reshape(-1).numpy()
         values_flat = values_buf.reshape(-1).numpy()
 
-        board_channels = None
-        if spatial:
-            from megamek_gym.observation import BOARD_CHANNELS
-            bh, bw = cfg.resolved_board_height, cfg.resolved_board_width
-            board_channels = obs_buf[:, :, OBS_SIZE:].reshape(
-                -1, BOARD_CHANNELS, bh, bw).numpy()
+        from megamek_gym.observation import BOARD_CHANNELS
+        bh, bw = cfg.resolved_board_height, cfg.resolved_board_width
+        board_channels = obs_buf[:, :, OBS_SIZE:].reshape(
+            -1, BOARD_CHANNELS, bh, bw).numpy()
 
         print(f"Collected {scalar_features.shape[0]} samples ({episodes} episodes)")
         return scalar_features, returns_flat, rewards_flat, values_flat, board_channels

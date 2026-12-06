@@ -25,7 +25,7 @@ from megamek_gym.sim.env import EncodedState, MegaMekSimEnv, decode_spatial_acti
 
 @pytest.fixture(scope="module")
 def sim_cfg():
-    return MegaMekConfig(backend="sim", max_game_rounds=6, use_cnn=True)
+    return MegaMekConfig(backend="sim", max_game_rounds=6)
 
 
 @pytest.fixture(scope="module")
@@ -238,7 +238,7 @@ class TestGreedyHelpers:
         cfg = MegaMekConfig(backend="sim", rl_unit="Jenner JR7-D",
                             opponent_unit="Trebuchet TBT-5S",
                             rl_fixed_coords=(8, 1), opponent_fixed_coords=(8, 15),
-                            use_cnn=True, jump_mode="action", max_game_rounds=6)
+                            jump_mode="action", max_game_rounds=6)
         e = MegaMekSimEnv(config=cfg)
         try:
             torch.manual_seed(1)
@@ -489,7 +489,7 @@ class TestEndToEnd:
         Grasslands evals, 2026-11-13)."""
         import subprocess, sys
         from megamek_gym.agent import checkpoint_board_dims, load_spatial_agent
-        cfg = MegaMekConfig(backend="sim", max_game_rounds=2, use_cnn=True,
+        cfg = MegaMekConfig(backend="sim", max_game_rounds=2,
                             board="Grasslands BattleMats/32x17 Grasslands C BattleMat")
         torch.manual_seed(0)
         agent = SpatialHierarchicalAgent(board_h=17, board_w=32)

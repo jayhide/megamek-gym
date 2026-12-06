@@ -33,7 +33,7 @@ def _pinned(cls) -> set:
 
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=25, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=25, randomize_start=True,
                         board="Map Set 6/16x17 Woodland", rl_unit="Hunchback HBK-4G", opponent_unit="Hunchback HBK-4G")
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
@@ -213,7 +213,7 @@ MELEE_SEEDS = [1, 3, 5]      # a random Locust mirror on Woodland: seeds 3 / 5 h
 
 @pytest.fixture(scope="module")
 def locust_ckpt(tmp_path_factory):
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=25, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=25, randomize_start=True,
                         board="Map Set 6/16x17 Woodland", rl_unit="Locust LCT-1V", opponent_unit="Locust LCT-1V",
                         reward_mode="expected")
     torch.manual_seed(0)

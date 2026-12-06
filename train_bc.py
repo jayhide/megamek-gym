@@ -353,7 +353,6 @@ def main(argv=None) -> int:
             "run_name": run_name,
             "total_games": 0, "total_wins": 0, "total_losses": 0, "total_draws": 0,
             "total_crashes": 0, "total_early_terms": 0,
-            "total_moves_truncated_steps": 0, "total_moves_truncated_count": 0,
             "rolling_outcomes": [],
             "bc": {
                 "source_checkpoint": str(args.checkpoint),

@@ -414,7 +414,7 @@ def find_run_dir_for_checkpoint(checkpoint_path, checkpoint_dict=None, runs_root
 # (shared-setup block in `compare`).
 IMPORTANT_CONFIG_KEYS = [
     "backend", "rl_unit", "opponent_unit", "board",
-    "reward_mode", "action_space_type", "use_cnn", "jump_mode", "firing_mode",
+    "reward_mode", "action_space_type", "jump_mode", "firing_mode",
     "num_envs", "num_steps", "hidden_size",
     "learning_rate", "ent_coef", "gamma", "gae_lambda",
     "total_timesteps", "max_game_rounds",

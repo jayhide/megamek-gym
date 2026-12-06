@@ -22,7 +22,7 @@ from megamek_gym.sim.env import MegaMekSimEnv
 
 @pytest.fixture(scope="module")
 def sim_cfg():
-    return MegaMekConfig(backend="sim", max_game_rounds=6, use_cnn=True)
+    return MegaMekConfig(backend="sim", max_game_rounds=6)
 
 
 @pytest.fixture(scope="module")

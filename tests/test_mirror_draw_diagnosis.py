@@ -22,7 +22,7 @@ KINDS = {"WIN", "LOSS", "DRAW never-met", "DRAW one-sided", "DRAW stalled"}
 
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=3, use_cnn=True, randomize_start=True)
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=3, randomize_start=True)
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
     path = tmp_path_factory.mktemp("ckpt") / "latest.pt"
@@ -80,7 +80,7 @@ def test_summary_and_cli(ckpt, tmp_path, capsys):
 def test_physical_damage_is_counted_apart_from_weapon_fire(ckpt):
     """rl_dmg / opp_dmg are the firing phase only; kicks and punches have their own fields
     and count toward "did the units meet"."""
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=2, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=2, randomize_start=True,
                         rl_unit="Hunchback HBK-4G", opponent_unit=["Hunchback HBK-4G"],
                         board="Map Set 6/16x17 City (Downtown)",
                         # seed 3 deploys the opponent on a cul-de-sac start, which the

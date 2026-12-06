@@ -94,7 +94,6 @@ class TestLoadCheckpoint:
         loss.backward()
         optimizer.step()
         cfg_dict = dataclasses.asdict(MegaMekConfig(rl_fixed_coords=(3, 4)))
-        cfg_dict["critic_obs_size"] = 121
         return {
             "model": agent.state_dict(),
             "optimizer": optimizer.state_dict(),
@@ -104,7 +103,6 @@ class TestLoadCheckpoint:
             "run_name": "unit__1__20261107_000000",
             "total_games": 7, "total_wins": 3, "total_losses": 2, "total_draws": 2,
             "total_crashes": 0, "total_early_terms": 1,
-            "total_moves_truncated_steps": 0, "total_moves_truncated_count": 0,
             "rolling_outcomes": [1, 0, 1, 1, 0, 0, 1],
         }
 
@@ -120,7 +118,6 @@ class TestLoadCheckpoint:
         assert set(loaded) == set(saved)
         for key in ("global_step", "update", "run_name", "total_games", "total_wins",
                     "total_losses", "total_draws", "total_crashes", "total_early_terms",
-                    "total_moves_truncated_steps", "total_moves_truncated_count",
                     "rolling_outcomes"):
             assert loaded[key] == saved[key]
         assert loaded["config"] == saved["config"]           # dataclass dict incl. tuple coords

@@ -362,8 +362,8 @@ class Inspector:
 
         self.checkpoint = str(checkpoint)
         cfg = MegaMekConfig.from_saved(load_config_from_checkpoint(self.checkpoint))
-        if cfg.backend != "sim" or not cfg.use_cnn:
-            raise SystemExit("training_inspector: sim-backend CNN (spatial) checkpoints only")
+        if cfg.backend != "sim":
+            raise SystemExit("training_inspector: sim-backend checkpoints only")
         if cfg.normalize_obs:
             raise SystemExit("training_inspector: normalize_obs checkpoints carry no saved observation "
                              "statistics, so the network's real inputs cannot be reproduced")

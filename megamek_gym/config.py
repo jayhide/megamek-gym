@@ -27,6 +27,59 @@ LEGACY_DEFAULTS: dict = {
 }
 
 
+# Named in the refusals of a removed training mode.
+MLP_REMOVAL = ("removed on 2026-12-06 with the flat agent "
+               "(docs/architecture-trim-assessment.md, batches 2-3)")
+
+
+def _retired_use_cnn(value, data: dict) -> str | None:
+    """``use_cnn`` (retired 2026-12-06): the CNN observation is the only one
+    for ``action_space_type: hierarchical``; ``flat`` (Java env only) never had
+    a CNN.  So the key may only say what the action-space type implies."""
+    flat = data.get("action_space_type", "hierarchical") == "flat"
+    if bool(value) == (not flat):
+        return None
+    if not value:
+        return (f"use_cnn: false selects the hierarchical MLP mode, {MLP_REMOVAL}: a config or "
+                f"checkpoint trained in it no longer loads (use_cnn: true is the only mode)")
+    return "use_cnn: true requires action_space_type: hierarchical (flat has no CNN observation)"
+
+
+def _retired_any(value, data: dict) -> str | None:
+    """A key no current mode reads at any value (``max_destinations`` shaped
+    only the removed MLP observation, whose configs ``use_cnn`` refuses;
+    ``cnn_embed_dim`` was never read): dropped whatever it says."""
+    return None
+
+
+# Config keys that are no longer fields, with their rule: a function of the
+# value (and the whole dict) returning None when the key may be dropped
+# (its value is one the current code reproduces) or the refusal message.
+# Applied by MegaMekConfig.from_dict / load / from_saved before construction,
+# so checked-in YAMLs and checkpoint configs that still name a key keep
+# loading, and one trained in a removed mode refuses instead of silently
+# loading on the CNN layout.
+RETIRED_KEYS: dict = {
+    "use_cnn": _retired_use_cnn,          # 2026-12-06: the CNN is the only hierarchical observation
+    "max_destinations": _retired_any,     # 2026-12-06: read only by the removed MLP observation
+    "cnn_embed_dim": _retired_any,        # 2026-12-06: never read by any code
+}
+
+
+def drop_retired_keys(data: dict) -> dict:
+    """A copy of *data* without the ``RETIRED_KEYS``; raises ``ValueError``
+    (naming the removal) when one of them carries a value that selected a
+    removed mode."""
+    out = dict(data)
+    for key, rule in RETIRED_KEYS.items():
+        if key in out:
+            msg = rule(out[key], data)
+            if msg is not None:
+                raise ValueError(msg)
+            del out[key]
+    return out
+
+
 @dataclasses.dataclass
 class MegaMekConfig:
     """Configuration for a MegaMek RL environment instance."""
@@ -102,10 +155,10 @@ class MegaMekConfig:
     target_kl: float = 0.03
     hidden_size: int = 512
     save_interval: int = 50
-    action_space_type: str = "hierarchical"  # "flat" (deprecated) or "hierarchical"
-    max_destinations: int = 100        # cap for destination list in hierarchical mode
-    use_cnn: bool = True               # enable multi-channel CNN board encoding (recommended)
-    cnn_embed_dim: int = 64            # CNN spatial embedding output dimension
+    action_space_type: str = "hierarchical"  # "hierarchical" = the spatial CNN observation and
+                                       # MultiDiscrete[n_hexes, 6] action (every training run);
+                                       # "flat" = Java env only: one Discrete index into the legal-move
+                                       # list (the validation collector's mode; no agent trains on it)
     randomize_start: bool = False      # randomize deployment hex within starting zone each game
     swap_start_sides: bool = False     # randomly swap which side RL and opponent start on
     deploy_axis: str = "ns"             # "ns" (north/south) or "ew" (east/west) deployment zones
@@ -276,8 +329,13 @@ class MegaMekConfig:
                 f"opponent_fixed_coords has {len(self.opponent_fixed_coords)} entries "
                 f"but num_opponents={self.num_opponents}"
             )
+        if self.action_space_type not in ("hierarchical", "flat"):
+            raise ValueError("action_space_type must be 'hierarchical' or 'flat', "
+                             f"got {self.action_space_type!r}")
         if self.backend == "sim" and self.action_space_type != "hierarchical":
-            raise ValueError("backend='sim' requires action_space_type='hierarchical'")
+            raise ValueError("backend='sim' requires action_space_type='hierarchical' ('flat' is "
+                             "a Java-env-only mode of the validation collector; the flat agent "
+                             "was removed on 2026-12-06)")
         if self.backend == "sim":
             from megamek_gym.sim.board import SUPPORTED_BOARDS
             from megamek_gym.sim.unit import SUPPORTED_UNITS
@@ -321,39 +379,25 @@ class MegaMekConfig:
                     UserWarning,
                     stacklevel=2,
                 )
-        if self.use_cnn and self.action_space_type != "hierarchical":
-            raise ValueError("use_cnn=True requires action_space_type='hierarchical'")
-        if self.action_space_type == "flat":
-            warnings.warn(
-                "action_space_type='flat' is deprecated; use 'hierarchical' with use_cnn=True",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        elif not self.use_cnn:
-            warnings.warn(
-                "Hierarchical MLP mode (use_cnn=False) is deprecated; use use_cnn=True",
-                DeprecationWarning,
-                stacklevel=2,
-            )
         if self.jump_mode not in ("heuristic", "action"):
             raise ValueError(
                 f"jump_mode must be 'heuristic' or 'action', got '{self.jump_mode}'"
             )
         if self.princess_reply_channels:
-            if self.backend != "sim" or not self.use_cnn:
-                raise ValueError("princess_reply_channels requires backend='sim' and use_cnn=True")
+            if self.backend != "sim":
+                raise ValueError("princess_reply_channels requires backend='sim'")
             if self.num_opponents != 1:
                 raise ValueError("princess_reply_channels supports exactly one opponent (1v1)")
         if self.princess_reply_ghost and not self.princess_reply_channels:
             raise ValueError("princess_reply_ghost requires princess_reply_channels=True")
         if self.enemy_reach_channels:
-            if self.backend != "sim" or not self.use_cnn:
-                raise ValueError("enemy_reach_channels requires backend='sim' and use_cnn=True")
+            if self.backend != "sim":
+                raise ValueError("enemy_reach_channels requires backend='sim'")
             if self.num_opponents != 1:
                 raise ValueError("enemy_reach_channels supports exactly one opponent (1v1)")
         if self.predicted_reply_channels:
-            if self.backend != "sim" or not self.use_cnn:
-                raise ValueError("predicted_reply_channels requires backend='sim' and use_cnn=True")
+            if self.backend != "sim":
+                raise ValueError("predicted_reply_channels requires backend='sim'")
             if self.num_opponents != 1:
                 raise ValueError("predicted_reply_channels supports exactly one opponent (1v1)")
             if not self.enemy_reach_channels:
@@ -384,8 +428,8 @@ class MegaMekConfig:
         if self.aux_enemy_coef < 0:
             raise ValueError(f"aux_enemy_coef must be >= 0 (0 disables), got {self.aux_enemy_coef}")
         if self.aux_enemy_coef > 0:
-            if self.backend != "sim" or not self.use_cnn:
-                raise ValueError("aux_enemy_coef requires backend='sim' and use_cnn=True")
+            if self.backend != "sim":
+                raise ValueError("aux_enemy_coef requires backend='sim'")
             if self.num_opponents != 1:
                 raise ValueError("aux_enemy_coef supports exactly one opponent (1v1)")
         if not 0.0 <= self.opponent_move_epsilon <= 1.0:
@@ -497,12 +541,15 @@ class MegaMekConfig:
     def from_saved(cls, data: dict) -> MegaMekConfig:
         """A config stored with a run (a checkpoint's ``config`` dict).
 
-        Keys that are not fields (e.g. ``critic_obs_size``) are dropped, and a
-        field in ``LEGACY_DEFAULTS`` that the dict does not have gets its legacy
-        value instead of the current default: the dict was saved before the
-        field existed, so the run trained without it.  YAML configs written by
-        hand (``load``) get the current defaults.
+        A ``RETIRED_KEYS`` key is dropped, or refused when its value selected
+        a removed mode (a checkpoint trained in it).  Other keys that are not
+        fields (e.g. ``critic_obs_size``) are dropped, and a field in
+        ``LEGACY_DEFAULTS`` that the dict does not have gets its legacy value
+        instead of the current default: the dict was saved before the field
+        existed, so the run trained without it.  YAML configs written by hand
+        (``load``) get the current defaults.
         """
+        data = drop_retired_keys(data)
         valid = {f.name for f in dataclasses.fields(cls)}
         kwargs = {k: v for k, v in data.items() if k in valid}
         for key, legacy in LEGACY_DEFAULTS.items():
@@ -510,7 +557,14 @@ class MegaMekConfig:
         return cls(**kwargs)
 
     @classmethod
+    def from_dict(cls, data: dict) -> MegaMekConfig:
+        """A config from a dict of fields (a YAML file's): ``RETIRED_KEYS``
+        are dropped or refused (``drop_retired_keys``); any other unknown key
+        is a ``TypeError``."""
+        return cls(**drop_retired_keys(data))
+
+    @classmethod
     def load(cls, path: str | Path) -> MegaMekConfig:
         """Load configuration from a YAML file."""
         data = yaml.safe_load(Path(path).read_text())
-        return cls(**data)
+        return cls.from_dict(data)

@@ -112,8 +112,6 @@ def resolve_config(checkpoint_path, config_path=None,
     cfg.env_index = 0
     if cfg.backend != "sim":
         raise SystemExit("search_oracle.py requires backend: sim")
-    if not cfg.use_cnn:
-        raise SystemExit("search_oracle.py requires use_cnn: true (spatial agent)")
     if getattr(cfg, "normalize_obs", False):
         warnings.warn("checkpoint was trained with normalize_obs=true; the oracle feeds "
                       "un-normalized observations, so values may not reflect the trained policy")
