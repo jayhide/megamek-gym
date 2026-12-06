@@ -13,7 +13,7 @@ from typing import NamedTuple
 import gymnasium
 import numpy as np
 
-from megamek_gym.config import MegaMekConfig
+from megamek_gym.config import MegaMekConfig, drop_retired_keys
 from megamek_gym.observation import (
     UNIT_FEATURES,
     GLOBAL_FEATURES,
@@ -236,6 +236,11 @@ class MegaMekSimEnv(gymnasium.Env):
         **kwargs,
     ) -> None:
         super().__init__()
+        # A config.RETIRED_KEYS keyword is dropped (or refused when it selected
+        # a removed mode), as in a YAML; any other is not a parameter here
+        unknown = drop_retired_keys(kwargs)
+        if unknown:
+            raise TypeError(f"MegaMekSimEnv got unexpected keyword arguments: {sorted(unknown)}")
 
         if config is not None:
             # Config-based construction (from train_ppo.py)
