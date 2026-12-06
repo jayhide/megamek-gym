@@ -1,0 +1,391 @@
+"""How often the observation's line of sight / cover is not the rule's (record-only).
+
+The sim's observation reads ``LosTable`` -- the table of standing meks on the hex surface:
+``has_los_per_enemy`` and the two partial-cover fields per legal move (the CNN's LOS and cover
+channels), ``has_los_current`` (base features) and the reach block's LOS planes (``reach.py``,
+``los_block``).  The firing phase draws the line at the units as they stand (``firing.unit_los``:
+prone one level lower, in water at the bottom, on a bridge deck) and gives partial cover by
+``firing.target_has_partial_cover`` (adds the depth-1 water a standing mek stands in, none for a
+prone target).  This tool plays seeded greedy games of a checkpoint (the seeding of
+``mirror_draw_diagnosis.py`` / ``weapon_loss.py``) and at every RL decision compares, without
+touching the game:
+
+* per destination hex of the legal-move list: the table vs the rule for the RL unit at that hex
+  in the state the move leaves it in (standing at ``hex_elevation``; at its own hex while prone:
+  prone, the stay move) and the enemy as it stands now -- ``los`` (dest -> enemy), ``def_cover``
+  (enemy -> dest), ``off_cover`` (dest -> enemy), and the cover pairs again only where the rule
+  has a line (``def_cover_los`` / ``off_cover_los``);
+* ``los_current``: the table vs ``unit_los`` on the current states;
+* the reach block (configs with ``enemy_reach_channels``): channel 3 (LOS fraction) and channel 4
+  (min range with LOS) per candidate hex with the rule's line (the enemy at each reachable hex
+  standing at ``hex_elevation``, at its own hex as it is);
+* whether the chosen destination is a differing hex, per feature;
+* at fire: the table's line each way vs ``unit_los`` on the round log's ``post_movement`` states.
+
+Cause of a differing pair, first match: enemy prone, self prone, water (a unit below the surface),
+deck (a unit on a bridge hex), other.
+
+Usage:
+    python tools/analysis/obs_los_gap.py run --checkpoint runs/<run>/checkpoints/latest.pt \\
+        --num-games 200 --seed-base 1 --out rec/<run>.json.gz
+    python tools/analysis/obs_los_gap.py report rec/*.json.gz        # tables by board / unit
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
+from megamek_gym.config import MegaMekConfig  # noqa: E402
+from megamek_gym.sim import firing  # noqa: E402
+from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation  # noqa: E402
+from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
+from megamek_gym.sim.reach import enemy_reachable_hexes  # noqa: E402
+
+CAUSES = ("enemy prone", "self prone", "water", "deck", "other")
+DEST_FEATURES = ("los", "def_cover", "off_cover", "def_cover_los", "off_cover_los", "def_line", "off_line")
+REACH_FEATURES = ("reach_frac", "reach_dmin")
+
+
+def _ghost(x: int, y: int, prone: bool, elevation: int):
+    """A unit as ``firing.unit_los`` / ``target_has_partial_cover`` read it."""
+    return SimpleNamespace(x=x, y=y, prone=prone, elevation=elevation, elevation_at=(x, y))
+
+
+def cause(a, b, board) -> str:
+    """First-match cause of a table / rule difference between the RL-side unit *a* and the
+    enemy *b* (``CAUSES``)."""
+    if b.prone:
+        return "enemy prone"
+    if a.prone:
+        return "self prone"
+    if unit_elevation(a, board) < 0 or unit_elevation(b, board) < 0:
+        return "water"
+    if board._bridge_cf[a.x][a.y] > 0 or board._bridge_cf[b.x][b.y] > 0:
+        return "deck"
+    return "other"
+
+
+def _worst(causes) -> str | None:
+    cs = set(causes)
+    return next((c for c in CAUSES if c in cs), None)
+
+
+def self_at(game, x: int, y: int):
+    """The RL unit at destination hex (x, y) in the state a move there leaves it in."""
+    rl = game.rl_unit
+    if (x, y) == (rl.x, rl.y) and rl.prone:
+        return _ghost(x, y, True, unit_elevation(rl, game.board))     # the stay move
+    return _ghost(x, y, False, hex_elevation(game.board, x, y))
+
+
+def decision_reading(game, chosen: tuple[int, int], reach_on: bool) -> dict | None:
+    """One RL decision: differing destination hexes per feature with their causes, the chosen
+    destination's verdict per feature, ``los_current`` and the reach planes."""
+    board, table = game.board, game.los_table
+    live = [o for o in game.opp_units if not o.destroyed and o.deployed]
+    if not live or game.rl_unit.x < 0:
+        return None
+    e = live[0]
+    dests = sorted({(m["dest_x"], m["dest_y"]) for m in game._cached_rl_moves})
+    diff = {f: defaultdict(int) for f in DEST_FEATURES}
+    chosen_c = {}
+    for (x, y) in dests:
+        s = self_at(game, x, y)
+        los_rule = firing.unit_los(s, e, board, table)[0]
+        obs = {"los": table.has_los(x, y, e.x, e.y),
+               "def_cover": table.has_partial_cover(e.x, e.y, x, y),
+               "off_cover": table.has_partial_cover(x, y, e.x, e.y)}
+        obs["def_line"], obs["off_line"] = obs["def_cover"], obs["off_cover"]
+        rule = {"los": los_rule,
+                "def_cover": firing.target_has_partial_cover(e, s, board, table),
+                "off_cover": firing.target_has_partial_cover(s, e, board, table),
+                # the line's cover alone (the +1 to hit; no depth-1 water cover)
+                "def_line": firing.unit_los(e, s, board, table)[2],
+                "off_line": firing.unit_los(s, e, board, table)[2]}
+        bad = {f for f in obs if bool(obs[f]) != bool(rule[f])}
+        if los_rule:
+            bad |= {f + "_los" for f in ("def_cover", "off_cover") if f in bad}
+        if bad:
+            c = cause(s, e, board)
+            for f in bad:
+                diff[f][c] += 1
+                if (x, y) == chosen:
+                    chosen_c[f] = c
+    rl = game.rl_unit
+    cur = None
+    if bool(table.has_los(rl.x, rl.y, e.x, e.y)) != bool(firing.unit_los(rl, e, board, table)[0]):
+        cur = cause(rl, e, board)
+    rec = {"r": game.round, "n_dest": len(dests),
+           "diff": {f: dict(v) for f, v in diff.items() if v}, "chosen": chosen_c, "cur": cur}
+    if reach_on:
+        rec.update(reach_reading(game, dests, e, chosen))
+    return rec
+
+
+def reach_reading(game, dests, e, chosen) -> dict:
+    """Reach channels 3 / 4 (LOS fraction, min range with LOS) per candidate hex: the table's
+    (``reach.compute_reach``) vs the rule's line, enemy standing at each reachable hex."""
+    board, table = game.board, game.los_table
+    enemy = sorted(enemy_reachable_hexes(game))
+    W = board.width
+    egh = []
+    for (x, y) in enemy:
+        if (x, y) == (e.x, e.y):
+            egh.append(e)
+        else:
+            egh.append(_ghost(x, y, False, hex_elevation(board, x, y)))
+    e_h = [legacy_los_height(g, board) for g in egh]
+    e_std = [h == board.elevation(g.x, g.y) + 1 for g, h in zip(egh, e_h)]
+    c_idx = np.array([y * W + x for x, y in dests], dtype=np.int64)
+    e_idx = np.array([y * W + x for x, y in enemy], dtype=np.int64)
+    L = table.los_block(c_idx, e_idx)
+    dist = np.array([[board.hex_distance(cx, cy, ex, ey) for ex, ey in enemy] for cx, cy in dests])
+    out = {"n_cand": len(dests), "reach_diff": {}, "reach_chosen": {}}
+    diff = {f: defaultdict(int) for f in REACH_FEATURES}
+    for i, (cx, cy) in enumerate(dests):
+        s = self_at(game, cx, cy)
+        s_h = legacy_los_height(s, board)
+        s_std = s_h == board.elevation(cx, cy) + 1
+        rule = L[i].copy()
+        causes = []
+        for j, g in enumerate(egh):
+            if s_std and e_std[j]:
+                continue      # both on the hex surface: the rule reads the table
+            v = table.los_at(cx, cy, s_h, g.x, g.y, e_h[j])
+            if v != rule[j]:
+                rule[j] = v
+                causes.append(cause(s, g, board))
+        if not causes:
+            continue
+        valid = dist[i] != 0
+        if not valid.any():
+            valid[:] = True
+
+        def planes(los):
+            lv = los & valid
+            n = lv.sum()
+            return n / valid.sum(), (dist[i][lv].min() if n else 0)
+        (f0, d0), (f1, d1) = planes(L[i]), planes(rule)
+        c = _worst(causes)
+        for f, bad in (("reach_frac", f0 != f1), ("reach_dmin", d0 != d1)):
+            if bad:
+                diff[f][c] += 1
+                if (cx, cy) == chosen:
+                    out["reach_chosen"][f] = c
+    out["reach_diff"] = {f: dict(v) for f, v in diff.items() if v}
+    return out
+
+
+def fire_reading(game) -> dict | None:
+    """The table's line each way vs ``unit_los`` on the states the weapons fire from."""
+    if not game.round_log:
+        return None
+    entry = game.round_log[-1]
+    snap = (entry.get("phase_snapshots") or {}).get("post_movement")
+    if not snap or len(snap) < 2:
+        return None
+    a, b = (SimpleNamespace(x=u["x"], y=u["y"], prone=bool(u.get("prone"))) for u in snap[:2])
+    if min(a.x, a.y, b.x, b.y) < 0:
+        return None
+    board, table = game.board, game.los_table
+    out = {"r": entry.get("round")}
+    for key, (s, t), (cs, ct) in (("rl_sees", (a, b), (a, b)), ("opp_sees", (b, a), (a, b))):
+        if bool(table.has_los(s.x, s.y, t.x, t.y)) != bool(firing.unit_los(s, t, board, table)[0]):
+            out[key] = cause(cs, ct, board)
+    return out
+
+
+def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
+        instrument: bool = True) -> tuple[MegaMekConfig, list[dict]]:
+    cfg = (MegaMekConfig.load(config_path) if config_path
+           else MegaMekConfig.from_saved(load_config_from_checkpoint(checkpoint)))
+    cfg.env_index = 0
+    env = MegaMekSimEnv(config=cfg)
+    device = torch.device("cpu")
+    agent, _, _ = load_spatial_agent(checkpoint, board_h=cfg.resolved_board_height,
+                                     board_w=cfg.resolved_board_width, device=device)
+    reach_on = bool(getattr(cfg, "enemy_reach_channels", False))
+    W = cfg.resolved_board_width
+    games = []
+    for seed in seeds:
+        obs, info = env.reset(seed=seed)
+        game = env._game
+        decisions, fires, actions = [], [], []
+        done = False
+        while not done:
+            action = select_action_greedy(agent, obs, info["action_mask"], device)
+            actions.append([int(a) for a in action])
+            if instrument:
+                h = int(action[0])
+                d = decision_reading(game, (h % W, h // W), reach_on)
+                if d is not None:
+                    decisions.append(d)
+            obs, _, term, trunc, info = env.step(action)
+            done = term or trunc
+            if instrument:
+                f = fire_reading(game)
+                if f is not None:
+                    fires.append(f)
+        games.append({"seed": seed, "outcome": OUTCOME_MAP.get(info.get("game_outcome", 0), "DRAW"),
+                      "rounds": len(game.round_log), "actions": actions,
+                      "decisions": decisions, "fires": fires})
+    env.close()
+    return cfg, games
+
+
+# ---------------------------------------------------------------------------
+# report
+# ---------------------------------------------------------------------------
+
+def cell_of(checkpoint: str) -> tuple[str, str, str]:
+    """(unit, board, seed) from ``runs/cnn-mir-<unit>-<board>-<suffix>__<seed>__.../...``."""
+    run_dir = Path(checkpoint).parent.parent.name
+    stem, seed = run_dir.split("__")[:2]
+    parts = stem.split("-")
+    return parts[2], parts[3], seed
+
+
+def aggregate(recs) -> dict:
+    """Pooled counts over records (``run`` outputs): decisions, destination hexes, per-feature
+    differing hexes / decisions with any / chosen, by cause; at-fire per direction."""
+    A = {"decisions": 0, "dest": 0, "cand": 0, "fires": 0, "games": 0,
+         "hex": {f: defaultdict(int) for f in DEST_FEATURES + REACH_FEATURES},
+         "any": {f: 0 for f in DEST_FEATURES + REACH_FEATURES},
+         "chosen": {f: defaultdict(int) for f in DEST_FEATURES + REACH_FEATURES},
+         "cur": defaultdict(int), "fire": {k: defaultdict(int) for k in ("rl_sees", "opp_sees", "either")}}
+    for rec in recs:
+        for g in rec["games"]:
+            A["games"] += 1
+            for d in g["decisions"]:
+                A["decisions"] += 1
+                A["dest"] += d["n_dest"]
+                A["cand"] += d.get("n_cand", 0)
+                for src in ("diff", "reach_diff"):
+                    for f, cs in (d.get(src) or {}).items():
+                        A["any"][f] += 1
+                        for c, n in cs.items():
+                            A["hex"][f][c] += n
+                for src in ("chosen", "reach_chosen"):
+                    for f, c in (d.get(src) or {}).items():
+                        A["chosen"][f][c] += 1
+                if d.get("cur"):
+                    A["cur"][d["cur"]] += 1
+            for f in g["fires"]:
+                A["fires"] += 1
+                for k in ("rl_sees", "opp_sees"):
+                    if f.get(k):
+                        A["fire"][k][f[k]] += 1
+                if f.get("rl_sees") or f.get("opp_sees"):
+                    A["fire"]["either"][f.get("rl_sees") or f.get("opp_sees")] += 1
+    return A
+
+
+def _pct(n, d) -> str:
+    return f"{100 * n / d:.2f}" if d else "—"
+
+
+def _causes(cs: dict) -> str:
+    return ", ".join(f"{c} {cs[c]}" for c in CAUSES if cs.get(c)) or "—"
+
+
+def verdict(A: dict) -> str:
+    """The entry's rule on the LOS features: chosen-destination ``los`` and at-fire (either way)."""
+    if not A["decisions"] or not A["fires"]:
+        return "—"
+    ch = 100 * sum(A["chosen"]["los"].values()) / A["decisions"]
+    fi = 100 * sum(A["fire"]["either"].values()) / A["fires"]
+    if ch >= 3 or fi >= 3:
+        return "worth an arm"
+    if ch < 1 and fi < 1:
+        return "no arm"
+    return "between"
+
+
+def report(paths: list[str]) -> str:
+    recs = [json.loads(gzip.decompress(Path(p).read_bytes())) for p in paths]
+    by_board, by_cell = defaultdict(list), defaultdict(list)
+    for r in recs:
+        u, b, _ = cell_of(r["checkpoint"])
+        by_board[b].append(r)
+        by_cell[(u, b)].append(r)
+    out = ["## By board (pooled over units and seeds)\n",
+           "| Board | games | decisions | dest hexes | `los` hex % | `los` chosen % | `los_current` % | "
+           "`def_cover` hex % | `def_line` hex % | `def_cover_los` chosen % | `off_cover_los` chosen % | reach frac cand % | "
+           "reach frac chosen % | fire either % (n) | verdict |",
+           "|---|" + "---|" * 14]
+    for b in sorted(by_board):
+        A = aggregate(by_board[b])
+        D = A["decisions"]
+        out.append(f"| {b} | {A['games']} | {D} | {A['dest']} | {_pct(sum(A['hex']['los'].values()), A['dest'])} | "
+                   f"{_pct(sum(A['chosen']['los'].values()), D)} | {_pct(sum(A['cur'].values()), D)} | "
+                   f"{_pct(sum(A['hex']['def_cover'].values()), A['dest'])} | "
+                   f"{_pct(sum(A['hex']['def_line'].values()), A['dest'])} | "
+                   f"{_pct(sum(A['chosen']['def_cover_los'].values()), D)} | "
+                   f"{_pct(sum(A['chosen']['off_cover_los'].values()), D)} | "
+                   f"{_pct(sum(A['hex']['reach_frac'].values()), A['cand'])} | "
+                   f"{_pct(sum(A['chosen']['reach_frac'].values()), D)} | "
+                   f"{_pct(sum(A['fire']['either'].values()), A['fires'])} ({A['fires']}) | {verdict(A)} |")
+    out += ["", "## Causes by board (counts)\n", "| Board | feature | differing hexes / candidates | chosen | "
+            "decisions with any |", "|---|---|---|---|---|"]
+    for b in sorted(by_board):
+        A = aggregate(by_board[b])
+        for f in DEST_FEATURES + REACH_FEATURES:
+            if A["hex"][f]:
+                out.append(f"| {b} | {f} | {_causes(A['hex'][f])} | {_causes(A['chosen'][f])} | {A['any'][f]} |")
+        out.append(f"| {b} | los_current | | {_causes(A['cur'])} | |")
+        for k in ("rl_sees", "opp_sees"):
+            out.append(f"| {b} | fire {k} | | {_causes(A['fire'][k])} | |")
+    out += ["", "## By cell (unit × board, pooled seeds)\n",
+            "| Unit | Board | decisions | `los` hex % | `los` chosen % | `def_cover` hex % | reach frac chosen % | "
+            "fire either % | verdict |", "|---|---|" + "---|" * 7]
+    for (u, b) in sorted(by_cell):
+        A = aggregate(by_cell[(u, b)])
+        D = A["decisions"]
+        out.append(f"| {u} | {b} | {D} | {_pct(sum(A['hex']['los'].values()), A['dest'])} | "
+                   f"{_pct(sum(A['chosen']['los'].values()), D)} | "
+                   f"{_pct(sum(A['hex']['def_cover'].values()), A['dest'])} | "
+                   f"{_pct(sum(A['chosen']['reach_frac'].values()), D)} | "
+                   f"{_pct(sum(A['fire']['either'].values()), A['fires'])} | {verdict(A)} |")
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--checkpoint", required=True)
+    r.add_argument("--config", default=None)
+    r.add_argument("--num-games", type=int, default=200)
+    r.add_argument("--seed-base", type=int, default=1)
+    r.add_argument("--out", required=True)
+    p = sub.add_parser("report")
+    p.add_argument("records", nargs="+")
+    args = ap.parse_args(argv)
+    if args.cmd == "run":
+        seeds = list(range(args.seed_base, args.seed_base + args.num_games))
+        cfg, games = run(args.checkpoint, seeds, args.config)
+        rec = {"checkpoint": args.checkpoint, "board": cfg.board, "rl_unit": cfg.rl_unit,
+               "cap": cfg.max_game_rounds, "games": games}
+        raw = json.dumps(rec).encode()
+        Path(args.out).write_bytes(gzip.compress(raw) if args.out.endswith(".gz") else raw)
+        A = aggregate([rec])
+        print(f"{len(games)} games, {A['decisions']} decisions, los hexes differ "
+              f"{sum(A['hex']['los'].values())} / {A['dest']}, fire {sum(A['fire']['either'].values())} / {A['fires']}")
+        return 0
+    print(report(args.records))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
