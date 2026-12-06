@@ -27,7 +27,6 @@ def env_from_config():
         rl_fixed_coords=(8, 1),
         opponent_fixed_coords=(8, 16),
         max_game_rounds=40,
-        max_destinations=125,
     )
     e = MegaMekSimEnv(config=cfg)
     yield e
@@ -45,7 +44,7 @@ class TestReset:
         _, info = env.reset(seed=42)
         expected_keys = {
             "action_mask", "round", "phase", "n_legal_moves",
-            "moves_truncated", "game_outcome", "game_rounds",
+            "n_destinations", "game_outcome", "game_rounds",
             "java_crash", "early_termination", "auto_wake_count",
         }
         assert expected_keys.issubset(info.keys())
@@ -55,8 +54,9 @@ class TestReset:
         mask = info["action_mask"]
         assert "dest_mask" in mask
         assert "facing_mask" in mask
-        assert mask["dest_mask"].shape == (env.max_destinations,)
-        assert mask["facing_mask"].shape == (env.max_destinations, 6)
+        n_hexes = env.board_width * env.board_height
+        assert mask["dest_mask"].shape == (n_hexes,)
+        assert mask["facing_mask"].shape == (n_hexes, 6)
         assert mask["dest_mask"].any(), "At least one destination should be valid"
 
     def test_reset_deterministic_with_seed(self, env):
@@ -96,7 +96,7 @@ class TestStep:
         _, _, _, _, info = env.step(action)
         expected_keys = {
             "action_mask", "round", "phase", "n_legal_moves",
-            "moves_truncated", "game_outcome", "game_rounds",
+            "n_destinations", "game_outcome", "game_rounds",
             "java_crash", "early_termination", "auto_wake_count",
         }
         assert expected_keys.issubset(info.keys())
@@ -207,7 +207,6 @@ class TestJumpModeHeuristic:
             opponent_unit="Trebuchet TBT-5S",
             rl_fixed_coords=(8, 1),
             opponent_fixed_coords=(8, 15),
-            use_cnn=True,
             jump_mode="heuristic",
         )
         e = MegaMekSimEnv(config=cfg)
@@ -251,7 +250,6 @@ class TestJumpModeAction:
             opponent_unit="Trebuchet TBT-5S",
             rl_fixed_coords=(8, 1),
             opponent_fixed_coords=(8, 15),
-            use_cnn=True,
             jump_mode="action",
         )
         e = MegaMekSimEnv(config=cfg)
@@ -312,7 +310,6 @@ class TestJumpModeTrebuchet:
             opponent_unit="Trebuchet TBT-5S",
             rl_fixed_coords=(8, 1),
             opponent_fixed_coords=(8, 15),
-            use_cnn=True,
             jump_mode=request.param,
         )
         e = MegaMekSimEnv(config=cfg)
@@ -528,7 +525,6 @@ class TestLargerBoard:
             board=self.BOARD_32x17,
             rl_unit="Trebuchet TBT-5S",
             opponent_unit="Trebuchet TBT-5S",
-            use_cnn=True,
             action_space_type="hierarchical",
             randomize_start=True,
             megamek_dir=megamek_dir,
@@ -992,7 +988,6 @@ class TestPSRAwareJumpHeuristic:
             backend="sim",
             rl_unit="Jenner JR7-D",
             opponent_unit="Trebuchet TBT-5S",
-            use_cnn=True,
             jump_mode="heuristic",
         )
         e = MegaMekSimEnv(config=cfg)
@@ -1126,7 +1121,6 @@ class TestElevationScale:
     def _make_env(self, elevation_scale):
         cfg = MegaMekConfig(
             backend="sim",
-            use_cnn=True,
             board="Map Set 6/16x17 Woodland",  # max elevation 3
             rl_fixed_coords=(8, 1),
             opponent_fixed_coords=(8, 16),

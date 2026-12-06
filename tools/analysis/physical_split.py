@@ -35,6 +35,7 @@ Run ``sim`` from the worktree whose sim is measured (it imports
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import sys
@@ -73,10 +74,17 @@ _PSR_LOG: list = []
 _IN_PHYSICAL = [False]
 
 
-def _install() -> None:
+_HOOKED = ("_resolve_physical", "_resolve_pending_psrs", "_roll_psr")
+
+
+@contextlib.contextmanager
+def _installed():
+    """The physical-phase hooks on ``Game`` for the duration of the block, removed after:
+    left installed they would hide any later patch of the mixin methods they wrap (an
+    inherited method is deleted again rather than set back, which would pin it on Game;
+    tests/test_rl_physical.py patches ``CombatPhaseMixin._resolve_physical``)."""
     from megamek_gym.sim.game import Game
-    if getattr(Game, "_physical_split_installed", False):
-        return
+    saved = [(n, vars(Game).get(n), n in vars(Game)) for n in _HOOKED]
     orig_phys = Game._resolve_physical
     orig_pending = Game._resolve_pending_psrs
     orig_roll = Game._roll_psr
@@ -107,7 +115,14 @@ def _install() -> None:
     Game._resolve_physical = _resolve_physical
     Game._resolve_pending_psrs = _resolve_pending_psrs
     Game._roll_psr = _roll_psr
-    Game._physical_split_installed = True
+    try:
+        yield
+    finally:
+        for name, val, own in saved:
+            if own:
+                setattr(Game, name, val)
+            else:
+                delattr(Game, name)
 
 
 def _limb(r: dict) -> str:
@@ -118,8 +133,12 @@ def _limb(r: dict) -> str:
 
 def play_sim(cell: dict, seed: int) -> dict:
     """One sim game of the outcome-parity princess arm, with per-round rows."""
+    with _installed():
+        return _play_sim(cell, seed)
+
+
+def _play_sim(cell: dict, seed: int) -> dict:
     from megamek_gym.sim.game import Game
-    _install()
     op._instrument_sim()
     game = Game(rl_unit_name=cell["rl_unit"], opponent_unit_names=cell["opp_unit"],
                 rl_start=tuple(cell["rl_start"]), opp_starts=tuple(cell["opp_start"]),

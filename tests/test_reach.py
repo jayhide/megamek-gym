@@ -31,7 +31,7 @@ WOODLAND = "Map Set 6/16x17 BattleForce 2"
 def _cfg(board=WOODLAND, on=True, **kw):
     kw.setdefault("rl_unit", "Preta C-PRT-O Invictus")
     kw.setdefault("opponent_unit", ["Hunchback HBK-4G"])
-    cfg = MegaMekConfig(backend="sim", board=board, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", board=board, randomize_start=True,
                         max_game_rounds=30, enemy_reach_channels=on, **kw)
     cfg.megamek_dir = "../megamek"
     return cfg
@@ -53,10 +53,7 @@ class TestConfig:
 
     def test_requires_sim_cnn_1v1(self):
         with pytest.raises(ValueError, match="enemy_reach_channels"):
-            MegaMekConfig(backend="java", use_cnn=True, enemy_reach_channels=True)
-        with pytest.raises(ValueError, match="enemy_reach_channels"):
-            MegaMekConfig(backend="sim", use_cnn=False, action_space_type="hierarchical",
-                          enemy_reach_channels=True)
+            MegaMekConfig(backend="java", enemy_reach_channels=True)
         with pytest.raises(ValueError, match="one opponent"):
             MegaMekConfig(backend="sim", num_opponents=2,
                           opponent_unit=["Locust LCT-1V", "Locust LCT-1V"],

@@ -28,7 +28,7 @@ def _pinned(cls) -> set:
 
 
 def _cfg(pred="", **kw):
-    cfg = MegaMekConfig(backend="sim", board=WOODLAND, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", board=WOODLAND, randomize_start=True,
                         rl_unit="Preta C-PRT-O Invictus", opponent_unit=["Hunchback HBK-4G"],
                         hidden_size=64, max_game_rounds=6, enemy_reach_channels=True,
                         predicted_reply_channels=pred, **kw)

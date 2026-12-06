@@ -24,7 +24,7 @@ WOODLAND = "Map Set 6/16x17 BattleForce 2"
 
 
 def _cfg(**kw):
-    cfg = MegaMekConfig(backend="sim", board=WOODLAND, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", board=WOODLAND, randomize_start=True,
                         rl_unit="Preta C-PRT-O Invictus", opponent_unit=["Hunchback HBK-4G"],
                         hidden_size=64, max_game_rounds=20, enemy_reach_channels=True, **kw)
     cfg.megamek_dir = "../megamek"

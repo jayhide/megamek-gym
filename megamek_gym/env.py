@@ -20,13 +20,9 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.java_process import JavaProcess
 from megamek_gym.observation import (
     MAX_OPPONENTS,
-    _group_moves_by_destination,
-    board_channels_for_jump_mode,
     compute_obs_size,
-    compute_obs_size_hierarchical,
     compute_obs_size_spatial,
     flatten_observation,
-    flatten_observation_hierarchical,
     flatten_observation_spatial,
     identify_rl_owner,
 )
@@ -59,13 +55,14 @@ class MegaMekEnv(gymnasium.Env):
 
         self.config = config
         self.reward_fn = reward_fn or build_composite_reward(config)
+        # "hierarchical" = the spatial CNN observation / MultiDiscrete action;
+        # "flat" = a Discrete index into the legal-move list (validation collector)
         self._hierarchical = config.action_space_type == "hierarchical"
-        self._use_cnn = config.use_cnn
         self._jump_mode = config.jump_mode
         self._agent_firing = config.firing_mode == "agent_target"
         self._n_fire_targets = MAX_OPPONENTS + 1
 
-        if self._use_cnn:
+        if self._hierarchical:
             obs_size = compute_obs_size_spatial(
                 config.resolved_board_width, config.resolved_board_height,
                 jump_mode=self._jump_mode,
@@ -78,19 +75,6 @@ class MegaMekEnv(gymnasium.Env):
             if self._agent_firing:
                 dims.append(self._n_fire_targets)
             self.action_space = spaces.MultiDiscrete(dims)
-        elif self._hierarchical:
-            obs_size = compute_obs_size_hierarchical(
-                config.resolved_board_width, config.resolved_board_height,
-                config.max_destinations,
-            )
-            if self._agent_firing:
-                self.action_space = spaces.MultiDiscrete(
-                    [config.max_destinations, 6, self._n_fire_targets]
-                )
-            else:
-                self.action_space = spaces.MultiDiscrete(
-                    [config.max_destinations, 6]
-                )
         else:
             obs_size = compute_obs_size(
                 config.resolved_board_width, config.resolved_board_height,
@@ -109,8 +93,6 @@ class MegaMekEnv(gymnasium.Env):
         self._last_raw_obs: dict | None = None
         self._last_flat_obs: np.ndarray | None = None
         self._legal_moves: list = []
-        self._destinations: list = []
-        self._dest_facing_to_move_index: dict = {}
         # heuristic: (x,y,facing)->move_idx; action: (x,y,facing,mode)->move_idx
         self._hex_move_lookup: dict[tuple, int] = {}
         self._reset_timing: dict | None = None
@@ -356,7 +338,7 @@ class MegaMekEnv(gymnasium.Env):
         if self._java_crashed:
             return self._handle_crash("Java already crashed, awaiting reset")
 
-        if self._use_cnn:
+        if self._hierarchical:
             # Decode action: [hex, (mode), facing, (fire_target)]
             action_idx = 0
             hex_idx = int(action[action_idx]); action_idx += 1
@@ -394,16 +376,6 @@ class MegaMekEnv(gymnasium.Env):
                             break
                     if move_index is None:
                         move_index = 0
-        elif self._hierarchical:
-            dest_idx, facing = int(action[0]), int(action[1])
-            fire_target = int(action[2]) if self._agent_firing else None
-            move_index = self._dest_facing_to_move_index.get((dest_idx, facing))
-            if move_index is None:
-                logger.warning(
-                    "[port:%d] Invalid (dest=%d, facing=%d) — falling back to move 0",
-                    self._port, dest_idx, facing,
-                )
-                move_index = 0
         else:
             fire_target = None
             move_index = int(action)
@@ -481,12 +453,9 @@ class MegaMekEnv(gymnasium.Env):
                 game_outcome = -1
 
         n_legal = len(self._legal_moves)
-        if self._use_cnn:
+        if self._hierarchical:
             n_dest = len({(key[0], key[1]) for key in self._hex_move_lookup})
             moves_truncated = 0
-        elif self._hierarchical:
-            n_dest = len(self._destinations)
-            moves_truncated = max(0, n_dest - self.config.max_destinations)
         else:
             n_dest = 0
             moves_truncated = max(0, n_legal - self.config.max_legal_moves)
@@ -522,10 +491,10 @@ class MegaMekEnv(gymnasium.Env):
         return self._elev_scale_cache
 
     def _flatten_obs(self, raw_obs: dict) -> np.ndarray:
-        """Flatten observation using the appropriate mode (flat, hierarchical, or spatial)."""
+        """Flatten observation using the appropriate mode (spatial, or flat)."""
         cfg = self.config
         elev_scale = self._elev_scale_for(raw_obs)
-        if self._use_cnn:
+        if self._hierarchical:
             # Build hex→move_index lookup
             self._hex_move_lookup = {}
             rl_unit = None
@@ -596,24 +565,6 @@ class MegaMekEnv(gymnasium.Env):
                 max_game_rounds=cfg.max_game_rounds,
                 elev_scale=elev_scale,
             )
-        elif self._hierarchical:
-            # Update destination grouping from current legal moves
-            rl_unit = None
-            for u in raw_obs.get("units", []):
-                if u.get("owner") == self._rl_owner_id:
-                    rl_unit = u
-                    break
-            walk_mp = rl_unit.get("mp_walk", 0) if rl_unit else 0
-            self._destinations, self._dest_facing_to_move_index = \
-                _group_moves_by_destination(self._legal_moves, walk_mp)
-            return flatten_observation_hierarchical(
-                raw_obs, self._rl_owner_id,
-                cfg.resolved_board_width, cfg.resolved_board_height,
-                legal_moves=self._legal_moves,
-                max_destinations=cfg.max_destinations,
-                max_game_rounds=cfg.max_game_rounds,
-                elev_scale=elev_scale,
-            )
         else:
             return flatten_observation(
                 raw_obs, self._rl_owner_id,
@@ -625,10 +576,8 @@ class MegaMekEnv(gymnasium.Env):
             )
 
     def action_masks(self):
-        if self._use_cnn:
-            return self._action_masks_spatial()
         if self._hierarchical:
-            return self._action_masks_hierarchical()
+            return self._action_masks_spatial()
         mask = np.zeros(self.config.max_legal_moves, dtype=bool)
         n = min(len(self._legal_moves), self.config.max_legal_moves)
         if n > 0:
@@ -667,21 +616,6 @@ class MegaMekEnv(gymnasium.Env):
             masks["target_mask"] = self._build_target_mask_spatial(n_hexes)
         return masks
 
-    def _action_masks_hierarchical(self) -> dict:
-        """Return dest_mask and facing_mask for hierarchical action space."""
-        max_dest = self.config.max_destinations
-        dest_mask = np.zeros(max_dest, dtype=bool)
-        facing_mask = np.zeros((max_dest, 6), dtype=bool)
-        n = min(len(self._destinations), max_dest)
-        for i in range(n):
-            dest_mask[i] = True
-            for facing in self._destinations[i]["facing_options"]:
-                facing_mask[i, facing] = True
-        masks = {"dest_mask": dest_mask, "facing_mask": facing_mask}
-        if self._agent_firing:
-            masks["target_mask"] = self._build_target_mask_hierarchical()
-        return masks
-
     def _get_enemy_alive_flags(self) -> list[bool]:
         """Get alive status for each opponent from last raw observation."""
         if not self._last_raw_obs:
@@ -716,27 +650,6 @@ class MegaMekEnv(gymnasium.Env):
             for i in range(min(len(per_enemy_los), MAX_OPPONENTS)):
                 if enemy_alive[i] and per_enemy_los[i]:
                     mask[flat_idx, i + 1] = True
-
-        return mask
-
-    def _build_target_mask_hierarchical(self) -> np.ndarray:
-        """Build per-destination target mask from destination grouping."""
-        max_dest = self.config.max_destinations
-        n_targets = self._n_fire_targets
-        mask = np.zeros((max_dest, n_targets), dtype=bool)
-        enemy_alive = self._get_enemy_alive_flags()
-
-        n = min(len(self._destinations), max_dest)
-        for i in range(n):
-            mask[i, 0] = True  # no_fire always valid
-            dest = self._destinations[i]
-            # Check per-enemy LOS from any move to this destination
-            for move_idx in dest.get("facing_options", {}).values():
-                if move_idx < len(self._legal_moves):
-                    per_enemy_los = self._legal_moves[move_idx].get("has_los_per_enemy", [])
-                    for j in range(min(len(per_enemy_los), MAX_OPPONENTS)):
-                        if enemy_alive[j] and per_enemy_los[j]:
-                            mask[i, j + 1] = True
 
         return mask
 

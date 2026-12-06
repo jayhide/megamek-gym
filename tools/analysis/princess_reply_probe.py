@@ -3,7 +3,7 @@
 information the current per-destination channels do not?
 
 For every decision of a recorded oracle run (replayed deterministically from
-its seed, as ``oracle_replay.py`` does), every scored candidate is applied on
+its seed, as the removed ``oracle_replay.py`` did), every scored candidate is applied on
 a ``Game.clone`` and — when the RL unit moves first — Princess's reply move
 is executed.  The post-movement state gives each candidate a set of
 "reply features" (distance / LOS / expected exchange after the reply) next
@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from megamek_gym.bc import (candidate_action, group_decisions, read_oracle_record)
+from megamek_gym.oracle import candidate_action, group_decisions, read_oracle_record
 from megamek_gym.oracle import derive_seed
 from megamek_gym.sim.env import EncodedState, MegaMekSimEnv
 from megamek_gym.sim.reply import expected_damage

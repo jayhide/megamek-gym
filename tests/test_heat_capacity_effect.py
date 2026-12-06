@@ -24,7 +24,7 @@ PRETA = "Preta C-PRT-O Invictus"
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
     cfg = MegaMekConfig(backend="sim", rl_unit=PRETA, opponent_unit="Hunchback HBK-4G", max_game_rounds=4,
-                        use_cnn=True, randomize_start=True)
+                        randomize_start=True)
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
     path = tmp_path_factory.mktemp("ckpt") / "latest.pt"

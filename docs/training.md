@@ -89,40 +89,9 @@ Each inbox file becomes its own `runs/queue__<ts>/` (with `inbox_source.yaml` an
 
 For the remote box the same commands apply over SSH; the end-to-end procedure (dispatch, event-driven monitoring with `box_watch.py` plus `box_status.py --brief` health ticks, closing out) is the runbook in [remote-compute.md](remote-compute.md#runbook-an-experiment-on-the-box).
 
-## Behavior cloning from the search oracle
+## Behavior cloning from the search oracle (removed)
 
-The search oracle (`search_oracle.py`, `docs/benchmarking.md`) labels each decision of a live game with rollout-scored candidate hexes. `train_bc.py` clones the oracle's chosen hex into the spatial agent's destination head — the diagnostic that splits "PPO cannot learn it" from "the observation cannot express it" ([2026-09-05-behavior-clone-oracle.md](experiments/2026-09-05-behavior-clone-oracle.md)), and the direct route to the measured headroom.
-
-**Datasets** (`megamek_gym/bc.py`): `runs/<run>/oracle/oracle_<ts>_obs.npz`, row *i* = line *i* of the sibling `_decisions.jsonl`. Each row holds the flat observation (8619 floats on 16×17 boards), `dest_mask`/`facing_mask`, every candidate's hex/facing/source/initial and rescored win fractions, `best_cand`/`agent_cand`/`played_cand`, and the live game seed. Produce them live with `search_oracle.py --save-obs` (use `--no-facing-alts`: facing contributed nothing in the oracle experiments, and it halves the candidates) or after the fact with `oracle_replay.py`, which replays each recorded game from its seed and fails loudly if any decision or outcome diverges from the record:
-
-```bash
-poetry run python oracle_replay.py runs/<run>/oracle/oracle_<ts>.json --workers 10
-poetry run python search_oracle.py --checkpoint runs/<run>/checkpoints/latest.pt \
-    --num-games 200 --drive agent --save-obs --no-facing-alts \
-    --rollouts 32 --rescore-rollouts 128 --workers 12 --seed 3
-```
-
-Use a fresh `--seed` per data run: the live game seed is derived from the master seed and the game index, so two runs with the same master seed replay the same game starts.
-
-Collect BC data with `--drive agent`, not `--drive oracle`: the oracle's corrections live on the agent's own trajectory (phase 2b measured ~0.9 genuine improvements per agent-drive game vs ~0.16 per oracle-drive game). `--rescore-rollouts N` sizes the fresh rescoring of best + agent independently of the k-way screen; at 128 the rescored best − agent difference has SE ≈ 0.055, so the confirmed-label threshold of 0.1 is ~2 SE instead of ~1 at 32. It adds 2 × (N − 32) rollouts per decision (~+50% at the defaults).
-
-**Training**:
-
-```bash
-CK=runs/<run>/checkpoints/latest.pt
-DATA='runs/<run>/oracle/oracle_*_obs.npz'
-poetry run python train_bc.py --checkpoint $CK --data $DATA --exp-name bc-ft                     # fine-tune encoder + dest head
-poetry run python train_bc.py --checkpoint $CK --data $DATA --train head --lr 1e-3 --exp-name bc-head   # dest head only (encoder frozen)
-poetry run python train_bc.py --checkpoint $CK --data $DATA --init fresh --lr 3e-4 --exp-name bc-fresh  # same architecture from scratch
-poetry run python eval.py --checkpoint runs/bc-ft__1__*/checkpoints/latest.pt --deterministic --num-episodes 1000 --seed 1   # >= 1000 episodes: SE ~1.4 points
-```
-
-- **Loss**: cross-entropy of the policy's hex distribution *renormalised over the candidate hexes* toward the oracle's best candidate (`--loss-mask candidates`, default). Hexes the oracle never scored get zero gradient — they are unknown, not known-worse. `--loss-mask legal` (plain masked CE over all legal hexes) is the ablation.
-- **Label**: `--label-rule best_cand` (default) is the candidate oracle-drive actually played: the argmax of the *initial* rollout values, ties → earlier candidate. Only ~15% of those labels survive rescoring (the rest are the best-of-k winner's curse plus index-rule ties), so `--label-rule confirmed` keeps the oracle's hex only where rescored best − rescored agent ≥ `--label-threshold` (default 0.1, about one rollout SE) and labels the agent's own hex everywhere else; rows without rescored values are never confirmed. On the desert-9201 data the confirmed share and its estimated precision (1 − count below −t / count above t) are 15% / 0.44 at 0.1, 6% / 0.63 at 0.2 and 2% / 0.94 at 0.3, so the threshold trades label volume for label purity. Do not use the rescored values as an argmax label: only the best and agent candidates are rescored, so a "rescored where present" rule demotes the best below still-optimistic runners-up on ~65% of decisions (`--label-rule mixed` exists to measure that). `train_bc.py` prints a label audit (override / confirmed counts per split) and stores it in the checkpoint's `bc.label_audit`.
-- **Parameters**: `--train dest` (encoder + dest head, default) or `--train head` (the 33-parameter 1×1 conv only). Facing/mode/target heads and the critic stay frozen; `--train-facing` (default on for `--init fresh`, whose random facing head would otherwise be incoherent) adds a facing CE at the target hex. The critic is left stale on purpose — greedy eval never reads it; resume PPO from the clone if it needs re-fitting.
-- **Split**: by game (`--holdout-frac`, `--split-seed`), keyed on the live game seed so a game recorded in two oracle runs never straddles the split. `--max-train-games N` subsamples the training games for a learning curve.
-- **Metrics** (`bc/` in TensorBoard, `bc_val_*` in `run.json`): `ce`; `top1_cand` (argmax over candidates equals the label); `top1_legal` (argmax over all legal hexes equals the label — what greedy eval plays); `agree_agent` (argmax equals the original agent's hex; 1.0 at epoch 0 for a fine-tune); `regret_proxy` (best initial value − initial value at the clone's argmax hex). Labels are noisy (values are quantised to 1/32 and about half the decisions tie at the maximum), so agreement is a training diagnostic only — judge clones on greedy eval win rate against the source checkpoint's baseline and oracle-drive numbers.
-- **Outputs**: `runs/<exp>__<seed>__<ts>/` with `config.yaml`, `run.json`, TensorBoard events and `checkpoints/latest.pt` (best epoch by held-out CE, `--patience` early stopping) in the `train_ppo.py` layout plus a `bc` provenance block, so `eval.py`, `search_oracle.py` (expert iteration: `--checkpoint <clone> --drive agent --save-obs`) and `experiments.py` all accept it.
+The behaviour-cloning tooling (`train_bc.py`, `megamek_gym/bc.py`, `oracle_replay.py`, `search_oracle.py --save-obs`) was removed on 2026-12-06 (user decision, `docs/architecture-trim-assessment.md` batch 8): BC was rejected in [2026-09-05-behavior-clone-oracle.md](experiments/2026-09-05-behavior-clone-oracle.md), whose commands need a commit before the removal. The search oracle itself (`search_oracle.py`, `megamek_gym/oracle.py`) stays; BC checkpoints under `runs/bc-*` still load in `eval.py` and `search_oracle.py`.
 
 ## Run Directory Structure
 
@@ -288,7 +257,7 @@ runs:
   - kind: oracle
     checkpoint: runs/exp__1__20261101_120000/checkpoints/latest.pt
     args: {workers: 8, num_games: 40, rescore_rollouts: 128}
-    extra_args: ["--save-obs"]
+    extra_args: ["--no-facing-alts"]
 ```
 
 **Dependent entries (`evals:` / `after:`)** -- the evals and probes of a run that is *in the same queue* do not need a checkpoint path, because none exists yet. A training entry can carry `evals:`, either a mapping `{seeds: [1, 2], <flag>: <value>, ...}` (one eval per seed, the other keys shared) or a list of flag mappings (one eval each); it expands into `kind: eval` entries named `eval-<run>-s<seed>` placed *right after the parent*. Equivalently, any `kind: eval` / `kind: oracle` entry may say `after: <training entry name>` instead of `checkpoint:` (named `eval-<parent>[-s<seed>]` by default). A dependent launches as soon as its parent entry succeeds, into whatever lane is free, with `checkpoint:` resolved to the parent's `checkpoints/latest.pt` -- and because it sits right behind its parent in the list it takes precedence over training entries further down, so a finished run's evals never wait behind the rest of the sweep. If the parent fails, has no run record, or leaves no `latest.pt`, the dependents are recorded as `failed` with a `skipped: <reason>` and are retried together with the parent on `--resume`. `after:` must name exactly one training entry of the same queue; `evals:` on a non-training entry is rejected, and so is `after:` on a training entry without `checkpoint_field:` (below). Resolved commands are visible with `--dry-run` (`--checkpoint <parent>/checkpoints/latest.pt` until the parent has run).

@@ -26,7 +26,7 @@ DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
 
 
 def _cfg(**kw):
-    base = dict(backend="sim", use_cnn=True, randomize_start=True, max_game_rounds=6,
+    base = dict(backend="sim", randomize_start=True, max_game_rounds=6,
                 rl_unit="Hunchback HBK-4G", opponent_unit=["Hunchback HBK-4G"], board=DOWNTOWN,
                 reward_mode="expected", gamma=0.9)
     base.update(kw)

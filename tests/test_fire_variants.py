@@ -25,7 +25,7 @@ JENNER = "Jenner JR7-D"
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
     cfg = MegaMekConfig(backend="sim", rl_unit=JENNER, opponent_unit=JENNER, max_game_rounds=6,
-                        use_cnn=True, randomize_start=True, board="Map Set 6/16x17 Woodland")
+                        randomize_start=True, board="Map Set 6/16x17 Woodland")
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
     path = tmp_path_factory.mktemp("ckpt") / "latest.pt"

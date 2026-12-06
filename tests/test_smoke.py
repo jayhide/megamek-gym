@@ -29,9 +29,7 @@ import numpy as np
 import megamek_gym  # noqa: F401 — registers env
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import (
-    _board_block_size,
     compute_obs_size,
-    compute_obs_size_hierarchical,
     compute_obs_size_spatial,
     MOVE_FEATURES,
     MOVE_FEATURE_NAMES,
@@ -55,10 +53,8 @@ def _run_basic_episode(megamek_dir, port):
 
         bw = config.resolved_board_width
         bh = config.resolved_board_height
-        if config.use_cnn:
+        if config.action_space_type == "hierarchical":
             expected_size = compute_obs_size_spatial(bw, bh)
-        elif config.action_space_type == "hierarchical":
-            expected_size = compute_obs_size_hierarchical(bw, bh, config.max_destinations)
         else:
             expected_size = compute_obs_size(bw, bh, config.max_legal_moves)
         assert obs_shape == (expected_size,), (
@@ -210,7 +206,7 @@ def _run_fixed_deployment(megamek_dir, port):
             obs, info = env.reset()
 
             # Check RL unit position
-            rl_state_start = _board_block_size(board_w, board_h)
+            rl_state_start = 0  # the RL unit's block opens the observation
             rl_x_norm = obs[rl_state_start]
             rl_y_norm = obs[rl_state_start + 1]
             actual_x = round(rl_x_norm * board_w)
@@ -323,12 +319,10 @@ def _run_pilot_stats(megamek_dir, port):
         env.close()
 
 
-def _run_hierarchical_action_space(megamek_dir, port):
+def _run_spatial_action_space(megamek_dir, port):
     config = base_config(
         megamek_dir, port,
         action_space_type="hierarchical",
-        use_cnn=False,
-        max_destinations=100,
         max_game_rounds=10,
     )
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
@@ -337,7 +331,7 @@ def _run_hierarchical_action_space(megamek_dir, port):
 
         bw = config.resolved_board_width
         bh = config.resolved_board_height
-        expected_size = compute_obs_size_hierarchical(bw, bh, config.max_destinations)
+        expected_size = compute_obs_size_spatial(bw, bh)
         assert obs.shape == (expected_size,), (
             f"obs shape {obs.shape} != expected ({expected_size},)"
         )
@@ -345,8 +339,8 @@ def _run_hierarchical_action_space(megamek_dir, port):
         mask = info["action_mask"]
         assert isinstance(mask, dict), f"Expected dict, got {type(mask).__name__}"
         assert "dest_mask" in mask and "facing_mask" in mask
-        assert mask["dest_mask"].shape == (config.max_destinations,)
-        assert mask["facing_mask"].shape == (config.max_destinations, 6)
+        assert mask["dest_mask"].shape == (bw * bh,)
+        assert mask["facing_mask"].shape == (bw * bh, 6)
         assert int(mask["dest_mask"].sum()) > 0, "No valid destinations after reset"
 
         # Run a few steps
@@ -364,14 +358,14 @@ def _run_hierarchical_action_space(megamek_dir, port):
 def _run_feature_distributions(megamek_dir, port):
     config = base_config(
         megamek_dir, port, max_game_rounds=50,
-        action_space_type="flat", use_cnn=False,
+        action_space_type="flat",
     )
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
 
     board_w = config.resolved_board_width
     board_h = config.resolved_board_height
     max_moves = config.max_legal_moves
-    move_offset = _board_block_size(board_w, board_h) + 2 * UNIT_FEATURES + GLOBAL_FEATURES
+    move_offset = 2 * UNIT_FEATURES + GLOBAL_FEATURES
 
     constant_count = [0] * MOVE_FEATURES
     total_multi_move_steps = 0
@@ -437,7 +431,7 @@ SMOKE_TASKS = {
     "board_consistency":        (_run_board_consistency, 7),
     "pilot_stats":              (_run_pilot_stats, 8),
     "feature_distributions":    (_run_feature_distributions, 9),
-    "hierarchical_action_space": (_run_hierarchical_action_space, 10),
+    "spatial_action_space":     (_run_spatial_action_space, 10),
 }
 
 
@@ -558,9 +552,9 @@ class TestPilotStats:
 
 
 @pytest.mark.integration
-class TestHierarchicalActionSpace:
-    def test_hierarchical_action_space(self, _all_smoke_results):
-        _get_smoke_result(_all_smoke_results, "hierarchical_action_space")
+class TestSpatialActionSpace:
+    def test_spatial_action_space(self, _all_smoke_results):
+        _get_smoke_result(_all_smoke_results, "spatial_action_space")
 
 
 @pytest.mark.integration

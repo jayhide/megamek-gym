@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import random
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from pathlib import Path
 from statistics import mean, median
 
 import numpy as np
@@ -64,7 +66,6 @@ class OracleConfig:
     facing_alts: bool = True      # every other legal facing at the agent's hex
     forward_chunk: int = 64       # policy forward batch size during rollouts
     seed: int = 1
-    save_obs: bool = False        # return each decision's observation + masks ("obs_rows")
 
     def __post_init__(self):
         if self.drive not in ("agent", "oracle"):
@@ -309,16 +310,41 @@ def situation_features(game: Game, move: dict, enemy) -> dict:
     return feats
 
 
-OBS_ROW_MASKS = ("dest_mask", "facing_mask", "mode_mask")
+# ---------------------------------------------------------------------------
+# Reading stored oracle records (runs/<run>/oracle/oracle_<ts>.json + _decisions.jsonl)
+# ---------------------------------------------------------------------------
+
+def candidate_action(c: dict) -> np.ndarray:
+    """Env action array for a candidate dict (same layout as ``Candidate.action``)."""
+    parts = [c["hex"]]
+    if c.get("mode") is not None:
+        parts.append(c["mode"])
+    parts.append(c["facing"])
+    if c.get("target") is not None:
+        parts.append(c["target"])
+    return np.array(parts, dtype=np.int64)
 
 
-def obs_row(enc: EncodedState) -> dict:
-    """Copy of the agent's inputs at one decision: observation + movement masks."""
-    row = {"obs": np.array(enc.obs, dtype=np.float32, copy=True)}
-    for key in OBS_ROW_MASKS:
-        if key in enc.masks:
-            row[key] = np.array(enc.masks[key], dtype=bool, copy=True)
-    return row
+def group_decisions(decisions: list[dict]) -> dict[int, list[dict]]:
+    """Decision dicts grouped by game index, in record order."""
+    by_game: dict[int, list[dict]] = {}
+    for d in decisions:
+        by_game.setdefault(int(d["game"]), []).append(d)
+    return by_game
+
+
+def read_oracle_record(json_path) -> tuple[dict, list[dict]]:
+    """(summary record, decision dicts) for an ``oracle_<ts>.json`` path."""
+    json_path = Path(json_path)
+    record = json.loads(json_path.read_text())
+    jsonl = json_path.with_name(json_path.name[: -len(".json")] + "_decisions.jsonl")
+    if not jsonl.exists():
+        raise FileNotFoundError(f"decision file not found: {jsonl}")
+    decisions = [json.loads(line) for line in jsonl.read_text().splitlines() if line.strip()]
+    expected = record.get("summary", {}).get("decisions")
+    if expected is not None and expected != len(decisions):
+        raise ValueError(f"{jsonl}: {len(decisions)} decisions, summary says {expected}")
+    return record, decisions
 
 
 # ---------------------------------------------------------------------------
@@ -341,8 +367,6 @@ class OracleWorker:
     def create(cls, mm_cfg: MegaMekConfig, checkpoint_path, cfg: OracleConfig) -> "OracleWorker":
         if mm_cfg.backend != "sim":
             raise ValueError("search oracle requires backend='sim'")
-        if not mm_cfg.use_cnn:
-            raise ValueError("search oracle requires use_cnn=True (spatial agent)")
         env = MegaMekSimEnv(config=mm_cfg)
         agent, _, _ = load_spatial_agent(
             checkpoint_path,
@@ -545,25 +569,16 @@ class OracleWorker:
     # -- live game ----------------------------------------------------------
 
     def play_game(self, game_idx: int, on_decision=None) -> dict:
-        """Play one live game; returns a game record with per-decision dicts.
-
-        With ``cfg.save_obs`` the record also carries ``obs_rows`` — one
-        ``{"obs", "dest_mask", "facing_mask"[, "mode_mask"]}`` dict per
-        decision (index-aligned with ``decisions``) — the exact inputs the
-        agent saw, for behavior-cloning datasets (see ``megamek_gym.bc``).
-        """
+        """Play one live game; returns a game record with per-decision dicts."""
         env = self.env
         seed = derive_seed(self.cfg.seed, "live", game_idx)
         obs, info = env.reset(seed=seed)
         decisions: list[DecisionRecord] = []
-        obs_rows: list[dict] = []
         done = False
         while not done:
             enc = EncodedState(obs=obs, masks=info["action_mask"], lookup=env._hex_move_lookup)
             rec = self.score_decision(env._game, enc, game_idx, len(decisions))
             decisions.append(rec)
-            if self.cfg.save_obs:
-                obs_rows.append(obs_row(enc))
             if on_decision is not None:
                 on_decision(rec)
             obs, _, terminated, truncated, info = env.step(rec.candidates[rec.played_cand].action())
@@ -572,8 +587,6 @@ class OracleWorker:
         record = {"game": game_idx, "seed": seed, "outcome": outcome,
                   "rounds": int(info.get("game_rounds", env._game.round)),
                   "decisions": [d.to_dict() for d in decisions]}
-        if self.cfg.save_obs:
-            record["obs_rows"] = obs_rows
         return record
 
 

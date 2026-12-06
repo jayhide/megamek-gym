@@ -3,12 +3,7 @@
 import numpy as np
 import pytest
 
-import torch
-
 from megamek_gym.observation import (
-    BOARD_SIZE,
-    DEST_FEATURES,
-    FACING_FEATURES,
     GLOBAL_FEATURES,
     MAX_OPPONENTS,
     MOVE_FEATURES,
@@ -21,9 +16,7 @@ from megamek_gym.observation import (
     _ECH_LOS,
     _group_moves_by_destination,
     compute_obs_size,
-    compute_obs_size_hierarchical,
     flatten_observation,
-    flatten_observation_hierarchical,
     identify_rl_owner,
 )
 
@@ -105,30 +98,16 @@ class TestFlattenObservation:
         assert flat.shape == (OBS_SIZE,)
         assert flat.dtype == np.float32
 
-    def test_board_elevation(self):
-        """Board elevation block is only populated when INCLUDE_BOARD_ELEVATION is True."""
-        from megamek_gym.observation import INCLUDE_BOARD_ELEVATION
-        hexes = [{"x": 3, "y": 2, "elevation": 5}]
-        obs = _make_obs(hexes=hexes)
-        flat = flatten_observation(obs, rl_owner_id=0)
-        if INCLUDE_BOARD_ELEVATION:
-            idx = 2 * 16 + 3  # row 2, col 3
-            assert flat[idx] == pytest.approx(0.5)  # 5/10
-        else:
-            # Board block is not included; unit features start at index 0
-            assert flat[0] != 0.5  # no board elevation data
-
     def test_unit_position(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
         # RL unit at x=5, y=7
-        offset = BOARD_SIZE
+        offset = 0  # the RL unit's block opens the observation
         assert flat[offset] == pytest.approx(5 / 16)
         assert flat[offset + 1] == pytest.approx(7 / 17)
 
     def test_unit_position_roundtrip(self):
         """Verify unit coords can be round-tripped through flatten → denormalize."""
-        from megamek_gym.observation import _board_block_size
         bw, bh = 16, 17
         for ux, uy in [(8, 2), (0, 0), (15, 16), (8, 14)]:
             obs = _make_obs()
@@ -136,7 +115,7 @@ class TestFlattenObservation:
             obs["units"][0]["y"] = uy
             flat = flatten_observation(obs, rl_owner_id=0)
 
-            offset = _board_block_size(bw, bh)
+            offset = 0
             actual_x = round(flat[offset] * bw)
             actual_y = round(flat[offset + 1] * bh)
             assert (actual_x, actual_y) == (ux, uy), (
@@ -146,7 +125,7 @@ class TestFlattenObservation:
     def test_facing_one_hot(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 2  # after position
+        offset = 2  # after position
         # RL unit facing=2
         expected = [0, 0, 1, 0, 0, 0]
         np.testing.assert_array_equal(flat[offset : offset + 6], expected)
@@ -154,7 +133,7 @@ class TestFlattenObservation:
     def test_movement_points(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 8  # pos(2) + facing(6)
+        offset = 8  # pos(2) + facing(6)
         assert flat[offset] == pytest.approx(6 / 20)  # walk
         assert flat[offset + 1] == pytest.approx(9 / 20)  # run
         assert flat[offset + 2] == pytest.approx(4 / 20)  # jump
@@ -162,13 +141,13 @@ class TestFlattenObservation:
     def test_heat(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 11  # pos + facing + mp
+        offset = 11  # pos + facing + mp
         assert flat[offset] == pytest.approx(5 / 30)
 
     def test_status_flags(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 12
+        offset = 12
         assert flat[offset] == 0.0  # not prone
         assert flat[offset + 1] == 0.0  # not destroyed
         assert flat[offset + 2] == 1.0  # deployed
@@ -177,7 +156,7 @@ class TestFlattenObservation:
     def test_armor_ratios(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 16  # pos(2) + facing(6) + mp(3) + heat(1) + status(4)
+        offset = 16  # pos(2) + facing(6) + mp(3) + heat(1) + status(4)
         # CT: armor 20/30, internal 10/15, rear 8/10, not destroyed
         assert flat[offset] == pytest.approx(20 / 30)
         assert flat[offset + 1] == pytest.approx(10 / 15)
@@ -191,7 +170,7 @@ class TestFlattenObservation:
         obs["units"][0]["armor"][0]["armor"] = -3
         obs["units"][0]["armor"][0]["internal"] = -3
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 16  # armor section for RL unit
+        offset = 16  # armor section for RL unit
         # internal ratio should be clamped to 0.0, not negative
         assert flat[offset + 1] == pytest.approx(0.0)
         # location destroyed flag should be 1.0
@@ -200,7 +179,7 @@ class TestFlattenObservation:
     def test_weapon_destroyed_flags(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 16 + 32  # after armor (8 locs × 4)
+        offset = 16 + 32  # after armor (8 locs × 4)
         assert flat[offset] == 0.0  # Medium Laser not destroyed
         assert flat[offset + 1] == 1.0  # SRM 4 destroyed
         assert flat[offset + 2] == 0.0  # padded
@@ -208,7 +187,7 @@ class TestFlattenObservation:
     def test_enemy_unit_offset(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        enemy_offset = BOARD_SIZE + UNIT_FEATURES
+        enemy_offset = UNIT_FEATURES
         # Enemy at x=10, y=12
         assert flat[enemy_offset] == pytest.approx(10 / 16)
         assert flat[enemy_offset + 1] == pytest.approx(12 / 17)
@@ -216,14 +195,14 @@ class TestFlattenObservation:
     def test_rl_moves_first_false(self):
         obs = _make_obs()
         flat = flatten_observation(obs, rl_owner_id=0)
-        global_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+        global_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES
         assert flat[global_offset] == 0.0
 
     def test_rl_moves_first_true(self):
         obs = _make_obs()
         obs["rl_moves_first"] = True
         flat = flatten_observation(obs, rl_owner_id=0)
-        global_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+        global_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES
         assert flat[global_offset] == 1.0
 
     def test_terminal_empty_obs(self):
@@ -248,7 +227,7 @@ class TestFlattenObservation:
         obs = _make_obs()
         obs["units"][0]["heat"] = 45  # sim heat is uncapped
         flat = flatten_observation(obs, rl_owner_id=0)
-        offset = BOARD_SIZE + 11  # pos + facing + mp
+        offset = 11  # pos + facing + mp
         assert flat[offset] == pytest.approx(1.0)
 
     def test_elev_scale_param(self):
@@ -258,8 +237,8 @@ class TestFlattenObservation:
             {"x": 10, "y": 12, "elevation": 2},  # enemy hex
         ]
         obs = _make_obs(hexes=hexes)
-        elev_offset = BOARD_SIZE + 56  # pos(2)+facing(6)+mp(3)+heat(1)+status(4)+armor(32)+weapons(7)+cover(1)
-        tac_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
+        elev_offset = 56  # pos(2)+facing(6)+mp(3)+heat(1)+status(4)+armor(32)+weapons(7)+cover(1)
+        tac_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
 
         flat = flatten_observation(obs, rl_owner_id=0, elev_scale=6.0)
         assert flat[elev_offset] == pytest.approx(6 / 6)
@@ -273,7 +252,7 @@ class TestFlattenObservation:
     def test_round_normalized_by_max_game_rounds(self):
         obs = _make_obs()
         obs["round"] = 20
-        round_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+        round_offset = ((1 + MAX_OPPONENTS) * UNIT_FEATURES
                         + GLOBAL_FEATURES + 5)
         flat = flatten_observation(obs, rl_owner_id=0, max_game_rounds=40)
         assert flat[round_offset] == pytest.approx(20 / 40)
@@ -300,7 +279,7 @@ class TestMoveFeatures:
 
     def test_obs_size_with_moves(self):
         size = compute_obs_size(16, 17, max_legal_moves=1000)
-        assert size == BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + 1000 * MOVE_FEATURES
+        assert size == (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + 1000 * MOVE_FEATURES
 
     def test_backward_compat_no_moves(self):
         """Without max_legal_moves, obs size is unchanged."""
@@ -314,7 +293,7 @@ class TestMoveFeatures:
 
     def test_kinematic_feature_values(self):
         flat = self._flat_with_moves()
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
 
         # Move 0: dest_x=5, dest_y=6, facing=2, mp_used=1
         assert flat[move_offset] == pytest.approx(5 / 16)
@@ -332,7 +311,7 @@ class TestMoveFeatures:
     def test_padding_zeros(self):
         """Unused move slots should be all zeros."""
         flat = self._flat_with_moves()
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Moves 2..9 should be zeros (only 2 legal moves)
         pad_start = move_offset + 2 * MOVE_FEATURES
         pad_end = move_offset + self.MAX_MOVES * MOVE_FEATURES
@@ -347,7 +326,7 @@ class TestMoveFeatures:
             legal_moves=[],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         move_end = move_offset + self.MAX_MOVES * MOVE_FEATURES
         np.testing.assert_array_equal(flat[move_offset:move_end], 0.0)
 
@@ -362,7 +341,7 @@ class TestMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         assert flat[move_offset] == pytest.approx(3 / 16)
         assert flat[move_offset + 1] == pytest.approx(4 / 17)
         assert flat[move_offset + 2] == pytest.approx(0 / 5.0)
@@ -395,7 +374,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         expected_dist = hex_distance(5, 6, 10, 12)
         max_dim = 16 + 17
         assert flat[move_offset + 4] == pytest.approx(expected_dist / max_dim)
@@ -414,7 +393,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         dist = hex_distance(5, 6, 7, 7)
         raw_rq = range_quality(
             obs["units"][0], dist,
@@ -436,7 +415,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         dist = hex_distance(5, 6, 7, 7)
         raw_rq = range_quality(
             obs["units"][1], dist,
@@ -458,7 +437,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Move 0 dest (5,6) is Light Woods → cover_value=1.0, normalized /2.0 = 0.5
         assert flat[move_offset + 7] == pytest.approx(0.5)
         # Move 1 dest (6,7) has no terrain → 0.0
@@ -477,7 +456,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Move 0 dest (5,6) elev=3, enemy (10,12) elev=1 → diff=2, /10 = 0.2
         assert flat[move_offset + 8] == pytest.approx(0.2)
 
@@ -489,7 +468,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Move 0 has_los=True → 1.0
         assert flat[move_offset + 9] == pytest.approx(1.0)
         # Move 1 has_los=False → 0.0
@@ -508,7 +487,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         assert flat[move_offset + 9] == pytest.approx(0.0)
 
     def test_tactical_features_no_enemy(self):
@@ -520,7 +499,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # All 6 tactical features should be 0.0 (dist, range_quality, enemy_range_quality, cover, elev_diff, has_los)
         for feat_idx in range(4, 10):
             assert flat[move_offset + feat_idx] == 0.0
@@ -533,7 +512,7 @@ class TestTacticalMoveFeatures:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         # Slots 2..9 should be all zeros
         pad_start = move_offset + 2 * MOVE_FEATURES
         pad_end = move_offset + self.MAX_MOVES * MOVE_FEATURES
@@ -563,7 +542,7 @@ class TestFeatureBounds:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         dist_feat = flat[move_offset + 4]
         assert 0.0 < dist_feat <= 1.0, f"dist_to_enemy={dist_feat} exceeds [0, 1]"
 
@@ -577,7 +556,7 @@ class TestFeatureBounds:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         rl_rq = flat[move_offset + 5]
         enemy_rq = flat[move_offset + 6]
         assert 0.0 <= rl_rq <= 1.0, f"rl_range_quality={rl_rq} out of [0, 1]"
@@ -598,7 +577,7 @@ class TestFeatureBounds:
             legal_moves=obs["legal_moves"],
             max_legal_moves=self.MAX_MOVES,
         )
-        move_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
+        move_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
         rl_rq = flat[move_offset + 5]
         # Raw rq is [-0.5, -0.25] (arc penalty on rear weapons), normalized to [0.0, ~0.17]
         assert 0.0 <= rl_rq <= 0.2, f"out-of-range rq should be near 0, got {rl_rq}"
@@ -718,377 +697,6 @@ class TestGroupMovesByDestination:
         assert len(lookup) == 0
 
 
-class TestHierarchicalObservation:
-    """Tests for flatten_observation_hierarchical and compute_obs_size_hierarchical."""
-
-    MAX_DEST = 20  # small cap for tests
-
-    def _make_hierarchical_obs(self, legal_moves=None):
-        """Build a test observation with legal moves for hierarchical flattening."""
-        if legal_moves is None:
-            legal_moves = [
-                _make_move(0, 5, 7, 2, 0),   # stand still
-                _make_move(1, 6, 8, 0, 3),   # walk to (6,8) facing 0
-                _make_move(2, 6, 8, 1, 4),   # walk to (6,8) facing 1
-                _make_move(3, 7, 7, 3, 5),   # walk to (7,7) facing 3
-            ]
-        obs = _make_obs()
-        obs["legal_moves"] = legal_moves
-        return obs
-
-    def test_obs_size(self):
-        """compute_obs_size_hierarchical returns correct size."""
-        size = compute_obs_size_hierarchical(16, 17, self.MAX_DEST)
-        expected = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES + \
-            self.MAX_DEST * DEST_FEATURES + self.MAX_DEST * 6 * FACING_FEATURES
-        assert size == expected
-
-    def test_output_shape(self):
-        """Flattened observation has correct length."""
-        obs = self._make_hierarchical_obs()
-        flat = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        assert flat.shape == (compute_obs_size_hierarchical(16, 17, self.MAX_DEST),)
-        assert flat.dtype == np.float32
-
-    def test_base_blocks_match_flat(self):
-        """Board + unit + global + tactical blocks are identical to flat version."""
-        obs = self._make_hierarchical_obs()
-        flat = flatten_observation(obs, rl_owner_id=0,
-                                  legal_moves=obs["legal_moves"])
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        base_size = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-        np.testing.assert_array_equal(hier[:base_size], flat[:base_size])
-
-    def test_dest_feature_values(self):
-        """Per-destination features have expected values."""
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-
-        # Dest 0: stand-still at (5,7), mp_used=0
-        d0 = hier[base:base + DEST_FEATURES]
-        assert d0[0] == pytest.approx(5 / 16)   # dest_x / W
-        assert d0[1] == pytest.approx(7 / 17)   # dest_y / H
-        assert d0[2] == pytest.approx(0 / 20)   # mp_used / 20
-
-        # Dest 1: walk to (6,8), min mp_used=3
-        d1 = hier[base + DEST_FEATURES:base + 2 * DEST_FEATURES]
-        assert d1[0] == pytest.approx(6 / 16)
-        assert d1[1] == pytest.approx(8 / 17)
-        assert d1[2] == pytest.approx(3 / 20)
-
-        # Dest 2: walk to (7,7), mp_used=5
-        d2 = hier[base + 2 * DEST_FEATURES:base + 3 * DEST_FEATURES]
-        assert d2[0] == pytest.approx(7 / 16)
-        assert d2[1] == pytest.approx(7 / 17)
-        assert d2[2] == pytest.approx(5 / 20)
-
-    def test_unused_dest_slots_zero(self):
-        """Destination slots beyond n_destinations are zero."""
-        obs = self._make_hierarchical_obs()  # 3 destinations
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-        # Slots 3..MAX_DEST-1 should be zero
-        unused_start = base + 3 * DEST_FEATURES
-        unused_end = base + self.MAX_DEST * DEST_FEATURES
-        assert np.all(hier[unused_start:unused_end] == 0.0)
-
-    def test_facing_features_valid_only(self):
-        """Facing features are non-zero only for valid (dest, facing) pairs."""
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-                         + self.MAX_DEST * DEST_FEATURES)
-
-        # Dest 0 (stand-still at (5,7) facing 2): only facing 2 should be filled
-        for f in range(6):
-            f_base = facing_offset + 0 * 6 * FACING_FEATURES + f * FACING_FEATURES
-            f_slice = hier[f_base:f_base + FACING_FEATURES]
-            if f == 2:
-                # facing 2 is valid — at least one feature should be non-zero
-                # (enemy is at (10,12) so range_quality may be non-zero)
-                pass  # don't assert non-zero; range_quality could be 0 at long range
-            else:
-                assert np.all(f_slice == 0.0), f"Facing {f} should be zero for dest 0"
-
-        # Dest 1 (walk to (6,8)): facings 0 and 1 valid, rest zero
-        for f in range(6):
-            f_base = facing_offset + 1 * 6 * FACING_FEATURES + f * FACING_FEATURES
-            f_slice = hier[f_base:f_base + FACING_FEATURES]
-            if f in (0, 1):
-                pass  # valid facing
-            else:
-                assert np.all(f_slice == 0.0), f"Facing {f} should be zero for dest 1"
-
-    def test_unused_facing_slots_zero(self):
-        """Facing slots for unused destinations are all zero."""
-        obs = self._make_hierarchical_obs()  # 3 destinations
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-                         + self.MAX_DEST * DEST_FEATURES)
-        # Destinations 3..MAX_DEST-1 should have all-zero facing features
-        unused_start = facing_offset + 3 * 6 * FACING_FEATURES
-        unused_end = facing_offset + self.MAX_DEST * 6 * FACING_FEATURES
-        assert np.all(hier[unused_start:unused_end] == 0.0)
-
-    def test_no_legal_moves(self):
-        """Empty legal moves produces all-zero move/facing blocks."""
-        obs = self._make_hierarchical_obs(legal_moves=[])
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-        assert np.all(hier[base:] == 0.0)
-
-    def test_facing_head_receives_correct_dest_features(self):
-        """The agent's facing head input matches the selected destination's features.
-
-        Simulates the gather logic from HierarchicalAgent.get_action_and_value
-        and verifies that for each destination index, the sliced features match
-        the dest feature block in the observation.
-        """
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        obs_t = torch.tensor(hier, dtype=torch.float32).unsqueeze(0)  # (1, obs_size)
-
-        dest_block_offset = OBS_SIZE  # 383
-        # 3 destinations in default test obs
-        for dest_idx in range(3):
-            # Simulate the gather logic from HierarchicalAgent
-            dest_action = torch.tensor([dest_idx], dtype=torch.long)
-            dest_start = dest_block_offset + dest_action * DEST_FEATURES
-            idx = dest_start.unsqueeze(1) + torch.arange(DEST_FEATURES)
-            gathered = obs_t.gather(1, idx).squeeze(0).numpy()  # (7,)
-
-            # Direct slice from the flat array
-            direct = hier[
-                dest_block_offset + dest_idx * DEST_FEATURES
-                : dest_block_offset + (dest_idx + 1) * DEST_FEATURES
-            ]
-
-            np.testing.assert_array_equal(gathered, direct,
-                err_msg=f"Gathered features for dest {dest_idx} don't match direct slice")
-
-        # Dest 0 (stand-still at (5,7)): verify actual values
-        d0_gathered = hier[dest_block_offset : dest_block_offset + DEST_FEATURES]
-        assert d0_gathered[0] == pytest.approx(5 / 16)  # x
-        assert d0_gathered[1] == pytest.approx(7 / 17)  # y
-        assert d0_gathered[2] == pytest.approx(0 / 20)  # mp_used
-
-        # Dest 1 (walk to (6,8), min mp=3)
-        d1_gathered = hier[dest_block_offset + DEST_FEATURES : dest_block_offset + 2 * DEST_FEATURES]
-        assert d1_gathered[0] == pytest.approx(6 / 16)
-        assert d1_gathered[1] == pytest.approx(8 / 17)
-        assert d1_gathered[2] == pytest.approx(3 / 20)
-
-    def test_unused_dest_gives_zero_features_to_facing_head(self):
-        """Selecting an unused destination index yields all-zero features."""
-        obs = self._make_hierarchical_obs()  # 3 destinations, MAX_DEST=20
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        obs_t = torch.tensor(hier, dtype=torch.float32).unsqueeze(0)
-
-        # Pick an unused destination (index 10, well beyond the 3 valid ones)
-        dest_action = torch.tensor([10], dtype=torch.long)
-        dest_start = OBS_SIZE + dest_action * DEST_FEATURES
-        idx = dest_start.unsqueeze(1) + torch.arange(DEST_FEATURES)
-        gathered = obs_t.gather(1, idx).squeeze(0).numpy()
-        assert np.all(gathered == 0.0), "Unused dest should yield all-zero features"
-
-    def test_enemy_range_quality_in_dest_block(self):
-        """enemy_range_quality is at dest feature index 7 and is facing-independent."""
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-
-        # All 3 destinations should have enemy_range_quality at index 7
-        # (enemy is at (10,12) facing 4 — values depend on distance but should be set)
-        for dest_idx in range(3):
-            d = hier[base + dest_idx * DEST_FEATURES:base + (dest_idx + 1) * DEST_FEATURES]
-            # Index 7 is enemy_range_quality — should be a valid float (could be 0 at long range)
-            assert np.isfinite(d[7]), f"Dest {dest_idx} enemy_range_quality should be finite"
-
-    def test_best_rl_range_quality_in_dest_block(self):
-        """best_rl_range_quality (dest index 8) equals max of per-facing rl_range_quality."""
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        base = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-        facing_offset = base + self.MAX_DEST * DEST_FEATURES
-
-        for dest_idx in range(3):
-            d = hier[base + dest_idx * DEST_FEATURES:base + (dest_idx + 1) * DEST_FEATURES]
-            best_rq = d[8]
-
-            # Gather per-facing rl_range_quality values for this dest
-            facing_rqs = []
-            for f in range(6):
-                f_base = facing_offset + dest_idx * 6 * FACING_FEATURES + f * FACING_FEATURES
-                facing_rqs.append(hier[f_base])
-
-            # best_rl_range_quality should equal max of non-zero facing values
-            # (or 0 if all facings are zero)
-            expected_max = max(facing_rqs) if any(v != 0 for v in facing_rqs) else 0.0
-            assert best_rq == pytest.approx(expected_max), \
-                f"Dest {dest_idx}: best_rl_rq={best_rq} != max(facing_rqs)={expected_max}"
-
-    def test_facing_features_values(self):
-        """Each facing slot has FACING_FEATURES=6 values (3 per opponent × MAX_OPPONENTS)."""
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-                         + self.MAX_DEST * DEST_FEATURES)
-
-        assert FACING_FEATURES == 3 * MAX_OPPONENTS
-
-        # Dest 0 (stand-still, facing 2 only): facing 2 slot has 6 values
-        f_base_valid = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
-        # Opponent 0: indices 0-2
-        assert np.isfinite(hier[f_base_valid])
-        assert 0.0 <= hier[f_base_valid] <= 1.0      # rl_range_quality
-        assert np.isfinite(hier[f_base_valid + 1])
-        assert -1.0 <= hier[f_base_valid + 1] <= 1.0  # bearing_cosine
-        assert np.isfinite(hier[f_base_valid + 2])
-        assert -1.0 <= hier[f_base_valid + 2] <= 1.0  # bearing_sine
-        # Opponent 1: indices 3-5 (no second enemy in fixture)
-        assert hier[f_base_valid + 3] == 0.0
-        assert hier[f_base_valid + 4] == 0.0
-        assert hier[f_base_valid + 5] == 0.0
-
-    def test_bearing_cosine_sine_correctness(self):
-        """Bearing cosine/sine values match expected cos/sin(facing_angle - bearing_to_enemy)."""
-        import math
-        from megamek_gym.reward import hex_bearing
-
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES
-                         + self.MAX_DEST * DEST_FEATURES)
-
-        # Dest 0: stand-still at (5,7), enemy at (10,12)
-        bearing = hex_bearing(5, 7, 10, 12)
-        # Only facing 2 is valid for dest 0
-        f_base = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
-        angle_rad = math.radians(2 * 60.0 - bearing)
-        # Opponent 0
-        assert hier[f_base + 1] == pytest.approx(math.cos(angle_rad), abs=1e-6)
-        assert hier[f_base + 2] == pytest.approx(math.sin(angle_rad), abs=1e-6)
-        # Opponent 1 (absent)
-        assert hier[f_base + 3] == 0.0
-        assert hier[f_base + 4] == 0.0
-        assert hier[f_base + 5] == 0.0
-
-        # Dest 1: walk to (6,8), facings 0 and 1 valid
-        bearing_d1 = hex_bearing(6, 8, 10, 12)
-        for facing in (0, 1):
-            f_base = facing_offset + 1 * 6 * FACING_FEATURES + facing * FACING_FEATURES
-            angle_rad = math.radians(facing * 60.0 - bearing_d1)
-            # Opponent 0
-            assert hier[f_base + 1] == pytest.approx(math.cos(angle_rad), abs=1e-6), \
-                f"Dest 1 facing {facing}: bearing_cosine mismatch"
-            assert hier[f_base + 2] == pytest.approx(math.sin(angle_rad), abs=1e-6), \
-                f"Dest 1 facing {facing}: bearing_sine mismatch"
-            # Opponent 1 (absent)
-            assert hier[f_base + 3] == 0.0
-            assert hier[f_base + 4] == 0.0
-            assert hier[f_base + 5] == 0.0
-
-    def test_facing_head_receives_correct_facing_features(self):
-        """The agent's facing head can gather per-facing features for the selected dest."""
-        obs = self._make_hierarchical_obs()
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        obs_t = torch.tensor(hier, dtype=torch.float32).unsqueeze(0)
-
-        facing_block_offset = OBS_SIZE + self.MAX_DEST * DEST_FEATURES
-        n_facing_feats = 6 * FACING_FEATURES
-
-        for dest_idx in range(3):
-            dest_action = torch.tensor([dest_idx], dtype=torch.long)
-            facing_start = facing_block_offset + dest_action * n_facing_feats
-            f_idx = facing_start.unsqueeze(1) + torch.arange(n_facing_feats)
-            gathered = obs_t.gather(1, f_idx).squeeze(0).numpy()
-
-            # Direct slice
-            direct = hier[
-                facing_block_offset + dest_idx * n_facing_feats
-                : facing_block_offset + (dest_idx + 1) * n_facing_feats
-            ]
-            np.testing.assert_array_equal(gathered, direct,
-                err_msg=f"Gathered facing features for dest {dest_idx} don't match")
-
-    def test_facing_features_two_opponents(self):
-        """With two enemies, both opponent slots in facing features are populated."""
-        import math
-        from megamek_gym.reward import hex_bearing
-
-        obs = self._make_hierarchical_obs()
-        # Add second enemy (id=3 at (7,8))
-        obs["units"].append(_make_unit(1, unit_id=3, x=7, y=8, facing=1))
-        hier = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, max_destinations=self.MAX_DEST,
-            legal_moves=obs["legal_moves"],
-        )
-        facing_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
-                         + GLOBAL_FEATURES + TACTICAL_FEATURES
-                         + self.MAX_DEST * DEST_FEATURES)
-
-        # Dest 0 (stand-still at (5,7), facing 2): both opponent slots should be filled
-        f_base = facing_offset + 0 * 6 * FACING_FEATURES + 2 * FACING_FEATURES
-
-        # Enemies ordered by entity ID: Opponent 0 = id=2 at (10,12), Opponent 1 = id=3 at (7,8)
-        bearing_opp0 = hex_bearing(5, 7, 10, 12)
-        angle_opp0 = math.radians(2 * 60.0 - bearing_opp0)
-        assert hier[f_base + 1] == pytest.approx(math.cos(angle_opp0), abs=1e-6)
-        assert hier[f_base + 2] == pytest.approx(math.sin(angle_opp0), abs=1e-6)
-
-        bearing_opp1 = hex_bearing(5, 7, 7, 8)
-        angle_opp1 = math.radians(2 * 60.0 - bearing_opp1)
-        assert hier[f_base + 4] == pytest.approx(math.cos(angle_opp1), abs=1e-6)
-        assert hier[f_base + 5] == pytest.approx(math.sin(angle_opp1), abs=1e-6)
-
-        # Both range quality slots should be finite
-        assert np.isfinite(hier[f_base])      # opp 0 rq
-        assert np.isfinite(hier[f_base + 3])  # opp 1 rq
-
-
 class TestSpatialObservation:
     """Tests for spatial CNN observation encoding."""
 
@@ -1106,15 +714,17 @@ class TestSpatialObservation:
         assert flat.shape == (expected_size,)
         assert flat.dtype == np.float32
 
-    def test_base_features_match_hierarchical(self):
-        """Base features (first OBS_SIZE elements) should be identical to hierarchical."""
+    def test_base_features_match_flat(self):
+        """Base features (first OBS_SIZE elements) are the flat encoder's: the
+        two flatten_observation* variants share the base block."""
         from megamek_gym.observation import flatten_observation_spatial
         obs = _make_obs()
         spatial = flatten_observation_spatial(obs, rl_owner_id=0)
-        hier = flatten_observation_hierarchical(obs, rl_owner_id=0)
+        flat = flatten_observation(obs, rl_owner_id=0)
+        assert flat.shape == (OBS_SIZE,)
         np.testing.assert_array_equal(
-            spatial[:OBS_SIZE], hier[:OBS_SIZE],
-            err_msg="Base features differ between spatial and hierarchical"
+            spatial[:OBS_SIZE], flat,
+            err_msg="Base features differ between spatial and flat"
         )
 
     def test_board_channel_elevation(self):
@@ -1384,40 +994,6 @@ class TestMultiEnemyCNNLOS:
         assert board[_ENEMY1_CH_BASE + _ECH_LOS, 6, 5] == 1.0
 
 
-class TestMultiEnemyHierarchicalLOS:
-    """Per-dest LOS features in hierarchical mode use closest enemy's LOS."""
-
-    def test_hierarchical_uses_closest_enemy_los(self):
-        obs = _make_1v2_obs(
-            # enemy1 (id=2, at 10,7) is closest, enemy2 (id=3, at 1,1) is farther
-            # Move to (6,7): enemy1 has LOS, enemy2 doesn't
-            has_los_per_enemy_move0=[True, False],
-            has_los_per_enemy_move1=[True, False],
-        )
-        flat = flatten_observation_hierarchical(
-            obs, rl_owner_id=0, legal_moves=obs["legal_moves"],
-        )
-        # Closest alive enemy (enemy1 at 10,7) is closer to RL at (5,7) than enemy2 (at 1,1)
-        # Per-dest has_los should use enemy1's LOS (True), not OR'd
-        # Since enemy1 has LOS=True, the result is True here (same as OR'd)
-        # Let's test the case where only enemy2 has LOS
-        obs2 = _make_1v2_obs(
-            has_los_per_enemy_move0=[False, True],
-            has_los_per_enemy_move1=[False, True],
-        )
-        flat2 = flatten_observation_hierarchical(
-            obs2, rl_owner_id=0, legal_moves=obs2["legal_moves"],
-        )
-        # Dest features: offset = BOARD_SIZE + 3*UNIT_FEATURES + GLOBAL + TACTICAL
-        offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
-                  + GLOBAL_FEATURES + TACTICAL_FEATURES)
-        # First dest (6,7): has_los feature is at index 6 within DEST_FEATURES
-        has_los_idx = offset + 6
-        # Closest enemy (enemy1) has LOS=False, so per-dest should be 0
-        assert flat2[has_los_idx] == 0.0, \
-            "has_los should be False when closest enemy has no LOS (not OR'd)"
-
-
 class TestMultiEnemyFlatLOS:
     """Per-move LOS features in flat mode use closest enemy's LOS."""
 
@@ -1432,7 +1008,7 @@ class TestMultiEnemyFlatLOS:
             legal_moves=obs["legal_moves"],
         )
         # Move features start after unit/global/tactical features
-        move_offset = (BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+        move_offset = ((1 + MAX_OPPONENTS) * UNIT_FEATURES
                        + GLOBAL_FEATURES + TACTICAL_FEATURES)
         # has_los is feature index 9 within MOVE_FEATURES
         has_los_idx = move_offset + 9
@@ -1451,7 +1027,7 @@ class TestMultiEnemyTacticalLOS:
         # enemy1 (closer) has LOS → tactical has_los should be True
         obs["has_los_current_per_enemy"] = [True, False]
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
-        tac_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
+        tac_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
         # has_los is tactical feature index 3
         assert flat[tac_offset + 3] == 1.0
 
@@ -1461,7 +1037,7 @@ class TestMultiEnemyTacticalLOS:
         # enemy1 (closer) has NO LOS, enemy2 does
         obs["has_los_current_per_enemy"] = [False, True]
         flat = flatten_observation_spatial(obs, rl_owner_id=0)
-        tac_offset = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
+        tac_offset = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES
         # Closest enemy has LOS=False → tactical has_los should be 0
         assert flat[tac_offset + 3] == 0.0, \
             "Tactical has_los should use closest enemy (False), not OR'd (True)"

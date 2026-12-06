@@ -36,7 +36,7 @@ KEYS = ("r", "d", "sees", "shots", "hits", "dmg", "pos", "ok", "heat")
 
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=4, use_cnn=True, randomize_start=True)
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=4, randomize_start=True)
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
     path = tmp_path_factory.mktemp("ckpt") / "latest.pt"

@@ -31,7 +31,7 @@ JENNER = "Jenner JR7-D"
 def ckpt(tmp_path_factory):
     # a small board corner fight: random-weight movers meet often enough
     cfg = MegaMekConfig(backend="sim", rl_unit=JENNER, opponent_unit=JENNER, max_game_rounds=8,
-                        use_cnn=True, randomize_start=True, board="Map Set 6/16x17 Woodland")
+                        randomize_start=True, board="Map Set 6/16x17 Woodland")
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height,
                                      board_w=cfg.resolved_board_width)

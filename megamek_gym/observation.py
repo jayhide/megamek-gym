@@ -17,18 +17,10 @@ def _norm_rq(rq: float) -> float:
     """Normalize range_quality from [-0.5, 1.0] to [0.0, 1.0]."""
     return (rq + 0.5) / 1.5
 
-# Board elevation grid — disabled for MLP (spatial grid is hard for MLPs to use;
-# per-dest elevation_diff already captures the decision-relevant signal).
-# Re-enable for CNN architecture by setting to True.
-INCLUDE_BOARD_ELEVATION = False
-
 BOARD_WIDTH = 16
 BOARD_HEIGHT = 17
-BOARD_SIZE = BOARD_WIDTH * BOARD_HEIGHT if INCLUDE_BOARD_ELEVATION else 0
 UNIT_FEATURES = 60
 MAX_OPPONENTS = 2
-DEST_FEATURES = 11 # Multi-Discrete Mode
-FACING_FEATURES = 3 * MAX_OPPONENTS  # per facing: (rl_range_quality + bearing_cos + bearing_sin) × MAX_OPPONENTS
 GLOBAL_FEATURES = 1  # rl_moves_first
 TACTICAL_FEATURES = 6  # hex_distance, rl_range_quality, enemy_range_quality, has_los, relative_elev, round
 MOVE_FEATURE_NAMES = [
@@ -39,7 +31,7 @@ MOVE_FEATURE_NAMES = [
 ]
 MOVE_FEATURES = len(MOVE_FEATURE_NAMES)
 # OBS_SIZE: 1 RL unit + MAX_OPPONENTS enemy unit blocks + global + tactical
-OBS_SIZE = BOARD_SIZE + (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 187
+OBS_SIZE = (1 + MAX_OPPONENTS) * UNIT_FEATURES + GLOBAL_FEATURES + TACTICAL_FEATURES  # 187
 
 # Multi-channel CNN board encoding (30 base channels over H×W grid)
 # See channel layout documentation in _encode_board_channels().
@@ -82,39 +74,15 @@ MAX_WEAPONS = 7
 _FACING_NAMES = ["N", "NE", "SE", "S", "SW", "NW"]
 
 
-def _board_block_size(board_width: int, board_height: int) -> int:
-    """Size of the board elevation block (0 when INCLUDE_BOARD_ELEVATION is False)."""
-    return board_width * board_height if INCLUDE_BOARD_ELEVATION else 0
-
-
 def compute_obs_size(board_width: int, board_height: int, max_legal_moves: int = 0) -> int:
     """Compute observation vector size for a given board.
 
     When max_legal_moves > 0, includes a block of move features
     (max_legal_moves * MOVE_FEATURES) appended after the unit features.
     """
-    return (_board_block_size(board_width, board_height)
-            + (1 + MAX_OPPONENTS) * UNIT_FEATURES
+    return ((1 + MAX_OPPONENTS) * UNIT_FEATURES
             + GLOBAL_FEATURES + TACTICAL_FEATURES
             + max_legal_moves * MOVE_FEATURES)
-
-
-def compute_obs_size_hierarchical(
-    board_width: int, board_height: int, max_destinations: int,
-    include_board_channels: bool = False,
-) -> int:
-    """Compute observation vector size for hierarchical (dest + facing) action space.
-
-    Layout: [board elevations] + (1+MAX_OPPONENTS) units + global + tactical
-            + dest features + facing features [+ board_channels if CNN enabled]
-    """
-    base = (_board_block_size(board_width, board_height)
-            + (1 + MAX_OPPONENTS) * UNIT_FEATURES
-            + GLOBAL_FEATURES + TACTICAL_FEATURES)
-    size = base + max_destinations * DEST_FEATURES + max_destinations * 6 * FACING_FEATURES
-    if include_board_channels:
-        size += BOARD_CHANNELS * board_height * board_width
-    return size
 
 
 def board_channels_for_jump_mode(jump_mode: str = "heuristic",
@@ -264,7 +232,9 @@ def identify_rl_owner(obs: dict, active_entity_id: int) -> int:
 # ===========================================================================
 
 def _group_moves_by_destination(legal_moves, walk_mp):
-
+    """Group legal moves by (destination hex, move tier): the per-destination
+    board channels (``_encode_board_channels``, min MP per hex) and the
+    debugging readout of ``format_observation`` read the groups."""
     # (x_coord, y_coord, move_tier): {facing: original_index}
     # move_tier: 0=walk, 1=run, 2=sprint
     grouping_dict = {}
@@ -455,10 +425,10 @@ def _encode_tactical_features(
 # ===========================================================================
 # Public flatten functions
 #
-# The three flatten_observation_* variants share identical base encoding:
-#   elev_map, board elevation block, unit encoding, global features, tactical features.
-# They diverge only in the tail (move features / dest features / board channels).
-# If you change the shared base in one, update all three.
+# The two flatten_observation_* variants share identical base encoding:
+#   elev_map, unit encoding, global features, tactical features.
+# They diverge only in the tail (move features / board channels).
+# If you change the shared base in one, update both.
 # ===========================================================================
 
 def flatten_observation(
@@ -482,21 +452,14 @@ def flatten_observation(
     board = obs.get("board", {})
     board_hexes = board.get("hexes", [])
 
-    # --- Base encoding (shared with flatten_observation_hierarchical/spatial) ---
+    # --- Base encoding (shared with flatten_observation_spatial) ---
     elev_map = _build_elev_map(board_hexes)
-
-    if INCLUDE_BOARD_ELEVATION:
-        for h in board_hexes:
-            x, y = h["x"], h["y"]
-            if 0 <= x < board_width and 0 <= y < board_height:
-                idx = y * board_width + x
-                result[idx] = h.get("elevation", 0) / elev_scale
 
     units = obs.get("units", [])
     rl_unit, enemy_units = _split_units(units, rl_owner_id)
     enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
 
-    offset = _board_block_size(board_width, board_height)
+    offset = 0
     if rl_unit is not None:
         _encode_unit(result, offset, rl_unit, board_width, board_height,
                      board_hexes=board_hexes, elev_map=elev_map,
@@ -534,100 +497,6 @@ def flatten_observation(
             result, offset, legal_moves, max_legal_moves, board_width, board_height,
             rl_unit=rl_unit, enemy_unit=enemy_unit, board_hexes=board_hexes,
             enemy_opp_index=closest_opp_idx, elev_scale=elev_scale,
-        )
-
-    return result
-
-
-def flatten_observation_hierarchical(
-    obs: dict,
-    rl_owner_id: int,
-    board_width: int = BOARD_WIDTH,
-    board_height: int = BOARD_HEIGHT,
-    legal_moves: list | None = None,
-    max_destinations: int = 100,
-    include_board_channels: bool = False,
-    board_obj: "Board | None" = None,
-    max_game_rounds: int = 50,
-    elev_scale: float = 10.0,
-) -> np.ndarray:
-    """Flatten observation for hierarchical (dest + facing) action space.
-
-    Layout: [board elevations] | RL unit | enemy unit | global | tactical |
-            per-dest features (max_dest * 9) | per-dest facing features (max_dest * 6 * 1)
-            [| board channels (BOARD_CHANNELS * H * W) if CNN enabled]
-    """
-    obs_size = compute_obs_size_hierarchical(
-        board_width, board_height, max_destinations,
-        include_board_channels=include_board_channels,
-    )
-    result = np.zeros(obs_size, dtype=np.float32)
-
-    board = obs.get("board", {})
-    board_hexes = board.get("hexes", [])
-
-    # --- Base encoding (shared with flatten_observation/spatial) ---
-    elev_map = _build_elev_map(board_hexes)
-
-    if INCLUDE_BOARD_ELEVATION:
-        for h in board_hexes:
-            x, y = h["x"], h["y"]
-            if 0 <= x < board_width and 0 <= y < board_height:
-                idx = y * board_width + x
-                result[idx] = h.get("elevation", 0) / elev_scale
-
-    units = obs.get("units", [])
-    rl_unit, enemy_units = _split_units(units, rl_owner_id)
-    enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
-
-    offset = _board_block_size(board_width, board_height)
-    if rl_unit is not None:
-        _encode_unit(result, offset, rl_unit, board_width, board_height,
-                     board_hexes=board_hexes, elev_map=elev_map,
-                     elev_scale=elev_scale)
-    offset += UNIT_FEATURES
-    for i in range(MAX_OPPONENTS):
-        eu = enemy_units[i] if i < len(enemy_units) else None
-        if eu is not None:
-            _encode_unit(result, offset, eu, board_width, board_height,
-                         board_hexes=board_hexes, elev_map=elev_map,
-                     elev_scale=elev_scale)
-        offset += UNIT_FEATURES
-
-    result[offset] = float(obs.get("rl_moves_first", False))
-    offset += GLOBAL_FEATURES
-
-    closest_opp_idx = enemy_unit.get("id", 2) - 2 if enemy_unit else 0
-    has_los_current = _get_per_enemy_los_current(obs, closest_opp_idx, rl_unit, legal_moves)
-    _encode_tactical_features(
-        result, offset,
-        rl_unit=rl_unit, enemy_unit=enemy_unit,
-        elev_map=elev_map, board_width=board_width, board_height=board_height,
-        game_round=obs.get("round", 0),
-        has_los_current=has_los_current,
-        max_game_rounds=max_game_rounds,
-        elev_scale=elev_scale,
-    )
-    offset += TACTICAL_FEATURES
-    # --- End base encoding ---
-
-    # Destination + facing feature blocks
-    if legal_moves:
-        walk_mp = rl_unit.get("mp_walk", 0) if rl_unit else 0
-        _flatten_dest_features(
-            result, offset, legal_moves, max_destinations, board_width, board_height,
-            walk_mp=walk_mp, rl_unit=rl_unit, enemy_units=enemy_units,
-            board_hexes=board_hexes, board_obj=board_obj, elev_scale=elev_scale,
-        )
-
-    # Multi-channel CNN board encoding (appended at end)
-    if include_board_channels:
-        board_offset = obs_size - BOARD_CHANNELS * board_height * board_width
-        walk_mp_cnn = rl_unit.get("mp_walk", 0) if rl_unit else 0
-        _encode_board_channels(
-            result, board_offset, board_hexes, board_width, board_height,
-            rl_unit=rl_unit, enemy_units=enemy_units, legal_moves=legal_moves,
-            walk_mp=walk_mp_cnn, board_obj=board_obj, elev_scale=elev_scale,
         )
 
     return result
@@ -680,21 +549,14 @@ def flatten_observation_spatial(
     board = obs.get("board", {})
     board_hexes = board.get("hexes", [])
 
-    # --- Base encoding (shared with flatten_observation/hierarchical) ---
+    # --- Base encoding (shared with flatten_observation) ---
     elev_map = _build_elev_map(board_hexes)
-
-    if INCLUDE_BOARD_ELEVATION:
-        for h in board_hexes:
-            x, y = h["x"], h["y"]
-            if 0 <= x < board_width and 0 <= y < board_height:
-                idx = y * board_width + x
-                result[idx] = h.get("elevation", 0) / elev_scale
 
     units = obs.get("units", [])
     rl_unit, enemy_units = _split_units(units, rl_owner_id)
     enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
 
-    offset = _board_block_size(board_width, board_height)
+    offset = 0
     if rl_unit is not None:
         _encode_unit(result, offset, rl_unit, board_width, board_height,
                      board_hexes=board_hexes, elev_map=elev_map,
@@ -819,168 +681,6 @@ def compute_spatial_masks(
 # ===========================================================================
 # Move & destination feature encoding
 # ===========================================================================
-
-def _flatten_dest_features(
-    buf: np.ndarray,
-    offset: int,
-    legal_moves: list,
-    max_destinations: int,
-    board_width: int,
-    board_height: int,
-    walk_mp: int,
-    rl_unit: dict | None = None,
-    enemy_units: list | None = None,
-    board_hexes: list | None = None,
-    board_obj: "Board | None" = None,
-    elev_scale: float = 10.0,
-) -> None:
-    """Write per-destination and per-facing features into the buffer.
-
-    Dest block: buf[offset : offset + max_destinations * DEST_FEATURES]
-    Facing block: buf[facing_offset : facing_offset + max_destinations * 6 * FACING_FEATURES]
-
-    Facing features are duplicated per opponent (MAX_OPPONENTS slots per facing).
-    Layout per facing: [opp0_rq, opp0_cos, opp0_sin, opp1_rq, opp1_cos, opp1_sin, ...]
-    Opponents ordered by distance (closest first). Empty slots stay zero.
-    """
-    if enemy_units is None:
-        enemy_units = []
-
-    # Per-dest features still use closest alive enemy (backward compat)
-    enemy_unit = _closest_alive_enemy(enemy_units, rl_unit)
-    has_enemy = (enemy_unit is not None
-                 and enemy_unit.get("x", -1) >= 0
-                 and enemy_unit.get("y", -1) >= 0)
-    if has_enemy:
-        ex, ey = enemy_unit["x"], enemy_unit["y"]
-        enemy_facing = enemy_unit.get("facing")
-        enemy_opp_index = enemy_unit.get("id", 2) - 2
-    else:
-        ex = ey = enemy_facing = None
-        enemy_opp_index = 0
-
-    # Build per-opponent info for facing features (distance-sorted)
-    opp_infos: list[tuple[int, int] | None] = []
-    for i in range(MAX_OPPONENTS):
-        if i < len(enemy_units) and not enemy_units[i].get("destroyed", False):
-            eu = enemy_units[i]
-            ox, oy = eu.get("x", -1), eu.get("y", -1)
-            if ox >= 0 and oy >= 0:
-                opp_infos.append((ox, oy))
-                continue
-        opp_infos.append(None)
-
-    max_dim = board_width + board_height
-    elev_map = _build_elev_map(board_hexes) if board_hexes else {}
-    enemy_elev = elev_map.get((ex, ey), 0) if has_enemy else 0
-
-    # Precompute cover map to avoid O(272) linear scan per destination
-    cover_map: dict[tuple[int, int], float] = {}
-    if board_hexes:
-        for h in board_hexes:
-            t = h.get("terrain", "")
-            if "Heavy Woods" in t:
-                cover_map[(h["x"], h["y"])] = 2.0
-            elif "Light Woods" in t:
-                cover_map[(h["x"], h["y"])] = 1.0
-
-    # Local references for O(1) table lookups (avoid repeated attribute access)
-    _hdist = board_obj.hex_distance if board_obj is not None else hex_distance
-    _hbear = board_obj.hex_bearing if board_obj is not None else hex_bearing
-
-    # Group moves into destinations
-    destinations, _ = _group_moves_by_destination(legal_moves, walk_mp)
-    n_dest = min(len(destinations), max_destinations)
-
-    facing_offset = offset + max_destinations * DEST_FEATURES
-
-    for i in range(n_dest):
-        dest = destinations[i]
-        dest_x = dest["dest_x"]
-        dest_y = dest["dest_y"]
-
-        # --- Per-destination features (9) ---
-        base = offset + i * DEST_FEATURES
-        buf[base] = dest_x / board_width
-        buf[base + 1] = dest_y / board_height
-        buf[base + 2] = dest["mp_used"] / 20.0
-
-        best_rl_rq = 0.0
-
-        if has_enemy:
-            dist = _hdist(dest_x, dest_y, ex, ey)
-            buf[base + 3] = dist / max_dim
-
-            # Terrain cover at destination
-            if board_hexes:
-                buf[base + 4] = cover_map.get((dest_x, dest_y), 0.0) / 2.0
-
-            # Elevation advantage
-            dest_elev = elev_map.get((dest_x, dest_y), 0)
-            buf[base + 5] = (dest_elev - enemy_elev) / elev_scale
-
-            # has_los — use per-enemy LOS for closest enemy when available
-            any_move_idx = next(iter(dest["facing_options"].values()))
-            per_enemy_los = legal_moves[any_move_idx].get("has_los_per_enemy")
-            if per_enemy_los is not None and enemy_opp_index < len(per_enemy_los):
-                buf[base + 6] = float(per_enemy_los[enemy_opp_index])
-            else:
-                buf[base + 6] = float(legal_moves[any_move_idx].get("has_los", False))
-
-            # Enemy range quality (facing-independent — depends on enemy's facing, not ours)
-            buf[base + 7] = _norm_rq(range_quality(
-                enemy_unit, dist,
-                target_x=dest_x, target_y=dest_y,
-                unit_x=ex, unit_y=ey,
-                unit_facing=enemy_facing,
-            ))
-
-            # Partial cover (both directions, vs closest enemy)
-            def_pc = legal_moves[any_move_idx].get("defensive_partial_cover_per_enemy")
-            if def_pc is not None and enemy_opp_index < len(def_pc):
-                buf[base + 9] = float(def_pc[enemy_opp_index])
-            off_pc = legal_moves[any_move_idx].get("offensive_partial_cover_per_enemy")
-            if off_pc is not None and enemy_opp_index < len(off_pc):
-                buf[base + 10] = float(off_pc[enemy_opp_index])
-
-        # --- Per-facing features (6 facings × FACING_FEATURES) ---
-        # FACING_FEATURES = 3 * MAX_OPPONENTS
-        # Layout per facing: [opp0_rq, opp0_cos, opp0_sin, opp1_rq, opp1_cos, opp1_sin]
-        for facing, move_idx in dest["facing_options"].items():
-            f_base = facing_offset + i * 6 * FACING_FEATURES + facing * FACING_FEATURES
-
-            for opp_i in range(MAX_OPPONENTS):
-                opp = opp_infos[opp_i]
-                if opp is None:
-                    continue
-                ox, oy = opp
-                opp_slot = opp_i * 3
-
-                dist_opp = _hdist(dest_x, dest_y, ox, oy)
-
-                # RL weapon effectiveness at this facing toward this opponent
-                rl_rq = range_quality(
-                    rl_unit, dist_opp,
-                    target_x=ox, target_y=oy,
-                    unit_x=dest_x, unit_y=dest_y,
-                    unit_facing=facing,
-                ) if rl_unit else 0.0
-                buf[f_base + opp_slot] = _norm_rq(rl_rq)
-                if opp_i == 0 and rl_rq > best_rl_rq:
-                    best_rl_rq = rl_rq
-
-                # Bearing cosine/sine: full unit-circle encoding of relative bearing
-                # cosine: 1.0 = pointing at enemy, -1.0 = pointing away
-                # sine: +1.0 = enemy on right, -1.0 = enemy on left
-                bearing_to_opp = _hbear(dest_x, dest_y, ox, oy)
-                facing_deg = facing * 60.0  # 0=N(0°), 1=NE(60°), ..., 5=NW(300°)
-                angle_rad = math.radians(facing_deg - bearing_to_opp)
-                buf[f_base + opp_slot + 1] = math.cos(angle_rad)
-                buf[f_base + opp_slot + 2] = math.sin(angle_rad)
-
-        # Best RL range quality across all available facings (vs closest enemy)
-        buf[base + 8] = _norm_rq(best_rl_rq)
-
 
 def _flatten_move_features(
     buf: np.ndarray,

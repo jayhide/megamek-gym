@@ -15,7 +15,7 @@ import numpy as np
 import torch
 import gymnasium as gym
 
-from megamek_gym.agent import Agent, HierarchicalAgent, SpatialHierarchicalAgent, load_agent, load_config_from_checkpoint, load_hierarchical_agent, load_spatial_agent, select_action, select_action_greedy, OUTCOME_MAP
+from megamek_gym.agent import load_config_from_checkpoint, load_spatial_agent, select_action_greedy, OUTCOME_MAP
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import hex_bearing
 from megamek_gym import resources, run_records
@@ -69,9 +69,9 @@ def _facing_toward_enemy(dest_x, dest_y, enemy_x, enemy_y, facing_mask_for_dest)
 
 
 def _select_twostage(agent, obs, action_mask, device, deterministic, is_random):
-    """Select a (dest, facing) action for hierarchical or spatial action space.
+    """Select a spatial action ([hex, (mode), facing, (target)]).
 
-    Returns a numpy array [dest_idx, facing].
+    Returns a numpy array; the random policy returns [hex, facing].
     """
     dest_mask = action_mask["dest_mask"]
     facing_mask = action_mask["facing_mask"]
@@ -95,11 +95,8 @@ def _select_twostage(agent, obs, action_mask, device, deterministic, is_random):
     mm_t = torch.tensor(mode_mask, dtype=torch.bool).unsqueeze(0).to(device) if mode_mask is not None else None
 
     with torch.no_grad():
-        if isinstance(agent, SpatialHierarchicalAgent):
-            action, _, _, _ = agent.get_action_and_value(
-                obs_t, dm_t, fm_t, target_mask=tm_t, mode_mask=mm_t)
-        else:
-            action, _, _, _ = agent.get_action_and_value(obs_t, dm_t, fm_t, target_mask=tm_t)
+        action, _, _, _ = agent.get_action_and_value(
+            obs_t, dm_t, fm_t, target_mask=tm_t, mode_mask=mm_t)
         return action[0].cpu().numpy()
 
 
@@ -126,6 +123,9 @@ if __name__ == "__main__":
     cfg.megamek_dir = args.megamek_dir
     cfg.rl_port = args.port
     cfg.env_index = 0
+    if cfg.action_space_type != "hierarchical":
+        raise SystemExit("action_space_type 'flat' is a Java-env-only mode (the validation "
+                         "collector's); the flat agent was removed on 2026-12-06")
 
     if cfg.backend == "sim":
         from megamek_gym.sim import movement
@@ -137,27 +137,18 @@ if __name__ == "__main__":
         env = gym.make("MegaMekGym/MegaMek-v0", config=cfg)
 
     obs_size = env.observation_space.shape[0]
-    spatial = cfg.use_cnn
-    hierarchical = cfg.action_space_type == "hierarchical" and not spatial
 
     if args.random:
         agent = None
         print(f"Random baseline (uniform over legal moves)")
         print(f"  num_episodes={args.num_episodes}")
     else:
-        if spatial:
-            agent, checkpoint, device = load_spatial_agent(
-                args.checkpoint, board_h=cfg.resolved_board_height,
-                board_w=cfg.resolved_board_width, device=device)
-        elif hierarchical:
-            agent, checkpoint, device = load_hierarchical_agent(
-                args.checkpoint, obs_size, cfg.max_destinations, device)
-        else:
-            agent, checkpoint, device = load_agent(
-                args.checkpoint, obs_size, env.action_space.n, device)
+        agent, checkpoint, device = load_spatial_agent(
+            args.checkpoint, board_h=cfg.resolved_board_height,
+            board_w=cfg.resolved_board_width, device=device)
         print(f"Loaded checkpoint: {args.checkpoint}")
         print(f"  global_step={checkpoint.get('global_step', '?')}, update={checkpoint.get('update', '?')}")
-        print(f"  obs_size={obs_size}, hierarchical={hierarchical}, spatial={spatial}")
+        print(f"  obs_size={obs_size}")
         print(f"  deterministic={args.deterministic}, num_episodes={args.num_episodes}")
     if args.override_facing:
         print(f"  ** OVERRIDE: facing always toward enemy **")
@@ -183,29 +174,18 @@ if __name__ == "__main__":
         episode_length = 0
 
         while not done:
-            if spatial or hierarchical:
-                action = _select_twostage(
-                    agent, obs, info["action_mask"], device,
-                    args.deterministic, args.random,
-                )
-            elif args.random:
-                n_legal = info.get("n_legal_moves", 0)
-                action = np.random.randint(0, max(n_legal, 1))
-            else:
-                action = select_action(agent, obs, info["action_mask"], device, args.deterministic)
+            action = _select_twostage(
+                agent, obs, info["action_mask"], device,
+                args.deterministic, args.random,
+            )
 
             # Override facing to point toward enemy
-            if args.override_facing and (spatial or hierarchical):
+            if args.override_facing:
                 dest_idx = int(action[0])
                 opp = env._game.opp_unit
                 facing_mask = info["action_mask"]["facing_mask"]
-                if spatial:
-                    dest_x = dest_idx % env._game.board.width
-                    dest_y = dest_idx // env._game.board.width
-                else:
-                    dests = env._destinations
-                    dest_x = dests[dest_idx]["x"] if dest_idx < len(dests) else 0
-                    dest_y = dests[dest_idx]["y"] if dest_idx < len(dests) else 0
+                dest_x = dest_idx % env._game.board.width
+                dest_y = dest_idx // env._game.board.width
                 action[1] = _facing_toward_enemy(dest_x, dest_y, opp.x, opp.y, facing_mask[dest_idx])
 
             obs, reward, terminated, truncated, info = env.step(action)

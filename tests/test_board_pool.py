@@ -35,8 +35,8 @@ class TestConfig:
             MegaMekConfig(board=WOODLAND, board_pool=bad)
 
     def test_sim_only(self):
-        with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="backend='sim'"):
-            MegaMekConfig(backend="java", action_space_type="flat", use_cnn=False,
+        with pytest.raises(ValueError, match="backend='sim'"):
+            MegaMekConfig(backend="java", action_space_type="flat",
                           board=WOODLAND, board_pool=POOL)
 
     def test_unsupported_board_warns(self):

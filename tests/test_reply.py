@@ -25,7 +25,7 @@ BATTLEFORCE = "Map Set 6/16x17 BattleForce 2"
 
 
 def _cfg(board=DESERT, on=True, **kw):
-    cfg = MegaMekConfig(backend="sim", board=board, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", board=board, randomize_start=True,
                         max_game_rounds=30, princess_reply_channels=on, **kw)
     cfg.megamek_dir = "../megamek"
     return cfg
@@ -48,10 +48,7 @@ class TestConfig:
 
     def test_requires_sim_cnn_1v1(self):
         with pytest.raises(ValueError, match="princess_reply_channels"):
-            MegaMekConfig(backend="java", use_cnn=True, princess_reply_channels=True)
-        with pytest.raises(ValueError, match="princess_reply_channels"):
-            MegaMekConfig(backend="sim", use_cnn=False, action_space_type="hierarchical",
-                          princess_reply_channels=True)
+            MegaMekConfig(backend="java", princess_reply_channels=True)
         with pytest.raises(ValueError, match="one opponent"):
             MegaMekConfig(backend="sim", num_opponents=2,
                           opponent_unit=["Locust LCT-1V", "Locust LCT-1V"],

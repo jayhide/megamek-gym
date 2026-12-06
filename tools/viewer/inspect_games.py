@@ -1,7 +1,9 @@
 """Run games synchronously with autosaves enabled for visual inspection in MegaMek UI.
 
 Uses the exact same config as training, but enables round saves and collects them
-into per-game directories so you can load them in the MegaMek GUI.
+into per-game directories so you can load them in the MegaMek GUI.  Java backend:
+the spatial (CNN) action space, or the flat mode (``action_space_type: flat``,
+random moves only: the flat agent was removed on 2026-12-06).
 
 Usage:
     # Random actions
@@ -22,7 +24,7 @@ import random
 import numpy as np
 import gymnasium as gym
 
-from megamek_gym.agent import load_agent, select_action, OUTCOME_MAP
+from megamek_gym.agent import load_spatial_agent, OUTCOME_MAP
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import CompositeReward
 
@@ -277,10 +279,13 @@ def main():
     # Load trained policy if provided (after env creation so dimensions are known)
     agent = None
     device = None
+    flat = cfg.action_space_type == "flat"
     if args.checkpoint:
-        obs_size = env.observation_space.shape[0]
-        action_size = env.action_space.n
-        agent, checkpoint, device = load_agent(args.checkpoint, obs_size, action_size)
+        if flat:
+            raise SystemExit("--checkpoint needs action_space_type: hierarchical (the flat agent "
+                             "was removed on 2026-12-06)")
+        agent, checkpoint, device = load_spatial_agent(
+            args.checkpoint, board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
         print(f"Loaded checkpoint: {args.checkpoint}")
         print(f"  global_step={checkpoint.get('global_step', '?')}, deterministic={args.deterministic}")
 
@@ -302,10 +307,12 @@ def main():
         step_log = []
 
         while not done:
-            if agent is not None:
-                action = select_action(agent, obs, info["action_mask"], device, args.deterministic)
-            else:
+            if flat:
                 action = np.random.randint(0, info.get("n_legal_moves", 1))
+            else:
+                from game_viewer import _select_hierarchical
+                action = _select_hierarchical(agent, obs, info["action_mask"], device,
+                                              args.deterministic, agent is None)
 
             obs, reward, terminated, truncated, info = env.step(action)
             episode_return += reward

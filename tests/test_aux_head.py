@@ -32,7 +32,7 @@ def _cfg(reach=True, coef=0.1, **kw):
     kw.setdefault("rl_unit", "Preta C-PRT-O Invictus")
     kw.setdefault("opponent_unit", ["Hunchback HBK-4G"])
     kw.setdefault("hidden_size", 64)
-    cfg = MegaMekConfig(backend="sim", board=WOODLAND, use_cnn=True, randomize_start=True,
+    cfg = MegaMekConfig(backend="sim", board=WOODLAND, randomize_start=True,
                         max_game_rounds=30, enemy_reach_channels=reach, aux_enemy_coef=coef, **kw)
     cfg.megamek_dir = "../megamek"
     return cfg
@@ -59,10 +59,7 @@ class TestConfig:
 
     def test_validation(self):
         with pytest.raises(ValueError, match="aux_enemy_coef"):
-            MegaMekConfig(backend="java", use_cnn=True, aux_enemy_coef=0.1)
-        with pytest.raises(ValueError, match="aux_enemy_coef"):
-            MegaMekConfig(backend="sim", use_cnn=False, action_space_type="hierarchical",
-                          aux_enemy_coef=0.1)
+            MegaMekConfig(backend="java", aux_enemy_coef=0.1)
         with pytest.raises(ValueError, match="one opponent"):
             MegaMekConfig(backend="sim", num_opponents=2,
                           opponent_unit=["Locust LCT-1V", "Locust LCT-1V"], aux_enemy_coef=0.1)

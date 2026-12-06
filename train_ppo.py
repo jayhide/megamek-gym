@@ -29,10 +29,8 @@ from torch.distributions import Categorical
 import gymnasium as gym
 from torch.utils.tensorboard import SummaryWriter
 
-from megamek_gym.agent import (Agent, HierarchicalAgent, SpatialHierarchicalAgent,
-                               aux_enemy_loss, spatial_agent_kwargs)
+from megamek_gym.agent import SpatialHierarchicalAgent, aux_enemy_loss, spatial_agent_kwargs
 from megamek_gym.checkpoints import load_checkpoint
-from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
 from megamek_gym import checkpoints, resources, run_records
@@ -123,7 +121,7 @@ def pred_hits_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarr
     return step_fields_from_info(info, num_envs, "pred_reply_hit", "pred_reply_valid", fill=0)
 
 
-def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *, hierarchical=True,
+def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *,
                            aux_enemy=False, agent_firing=False, jump_action=False):
     """Accumulate one PPO minibatch's loss gradient into the agent's ``.grad``.
 
@@ -137,9 +135,8 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *, hierarchical=Tr
 
     ``batch`` maps names to the flattened rollout tensors: ``obs``,
     ``logprobs``, ``advantages``, ``returns``, ``values``, ``actions``, and
-    ``dest_masks`` / ``facing_masks`` (+ ``target_masks``, ``mode_masks``) for
-    hierarchical agents or ``masks`` for the flat one, plus ``aux_target`` /
-    ``aux_valid`` with ``aux_enemy``.
+    ``dest_masks`` / ``facing_masks`` (+ ``target_masks``, ``mode_masks``),
+    plus ``aux_target`` / ``aux_valid`` with ``aux_enemy``.
 
     Returns a dict of minibatch means (detached 0-d tensors): ``pg_loss``,
     ``v_loss``, ``entropy_loss``, ``approx_kl``, ``clipfrac``; and ``aux``:
@@ -173,7 +170,7 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *, hierarchical=Tr
         mb_advantages = mb_adv_all[cs:(cs + chunk)]
         aux_c, n_c = None, 0
 
-        if hierarchical and aux_enemy:
+        if aux_enemy:
             _, newlogprob, entropy, newvalue, aux_logits = agent.get_action_and_value(
                 batch["obs"][idx], batch["dest_masks"][idx], batch["facing_masks"][idx],
                 batch["actions"][idx],
@@ -193,15 +190,12 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *, hierarchical=Tr
                 v = batch["aux_valid"][idx]
                 uniform_num = uniform_num + (torch.log(n_mask) * v).sum()
                 uniform_den = uniform_den + v.sum()
-        elif hierarchical:
+        else:
             _, newlogprob, entropy, newvalue = agent.get_action_and_value(
                 batch["obs"][idx], batch["dest_masks"][idx], batch["facing_masks"][idx],
                 batch["actions"][idx],
                 target_mask=batch["target_masks"][idx] if agent_firing else None,
                 mode_mask=batch["mode_masks"][idx] if jump_action else None)
-        else:
-            _, newlogprob, entropy, newvalue = agent.get_action_and_value(
-                batch["obs"][idx], batch["masks"][idx], batch["actions"][idx].long())
         logratio = newlogprob - batch["logprobs"][idx]
         ratio = logratio.exp()
 
@@ -356,6 +350,10 @@ if __name__ == "__main__":
                 if hasattr(cfg, config_key):
                     setattr(cfg, config_key, cli_val)
 
+    if cfg.action_space_type != "hierarchical":
+        raise SystemExit("action_space_type 'flat' is a Java-env-only mode (the validation "
+                         "collector's); the flat agent was removed on 2026-12-06")
+
     batch_size = cfg.num_envs * cfg.num_steps
     minibatch_size = batch_size // cfg.num_minibatches
 
@@ -460,24 +458,16 @@ if __name__ == "__main__":
 
     try:  # try/finally to guarantee envs.close() on any exception
 
-        hierarchical = cfg.action_space_type == "hierarchical" or cfg.use_cnn
         agent_firing = cfg.firing_mode == "agent_target"
         obs_size = envs.single_observation_space.shape[0]
 
-        critic_obs_size = OBS_SIZE  # base features only for non-CNN critics
-        aux_enemy = cfg.use_cnn and cfg.aux_enemy_coef > 0
-        pred_reply = cfg.use_cnn and bool(cfg.predicted_reply_channels)
-        if cfg.use_cnn:
-            bw = cfg.resolved_board_width
-            bh = cfg.resolved_board_height
-            agent_kwargs = spatial_agent_kwargs(dataclasses.asdict(cfg))
-            cnn_ch = agent_kwargs["cnn_channels"]
-            agent = SpatialHierarchicalAgent(board_h=bh, board_w=bw, **agent_kwargs).to(device)
-            critic_obs_size = None  # spatial agent handles its own critic input
-        elif hierarchical:
-            agent = HierarchicalAgent(obs_size, cfg.max_destinations, hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size, agent_firing=agent_firing).to(device)
-        else:
-            agent = Agent(obs_size, envs.single_action_space.n, hidden_size=cfg.hidden_size, critic_obs_size=critic_obs_size).to(device)
+        aux_enemy = cfg.aux_enemy_coef > 0
+        pred_reply = bool(cfg.predicted_reply_channels)
+        bw = cfg.resolved_board_width
+        bh = cfg.resolved_board_height
+        agent_kwargs = spatial_agent_kwargs(dataclasses.asdict(cfg))
+        cnn_ch = agent_kwargs["cnn_channels"]
+        agent = SpatialHierarchicalAgent(board_h=bh, board_w=bw, **agent_kwargs).to(device)
         optimizer = optim.Adam(agent.parameters(), lr=cfg.learning_rate, eps=1e-5)
 
         if checkpoint is not None:
@@ -496,8 +486,6 @@ if __name__ == "__main__":
             total_draws = checkpoint.get("total_draws", 0)
             total_crashes = checkpoint.get("total_crashes", 0)
             total_early_terms = checkpoint.get("total_early_terms", 0)
-            total_moves_truncated_steps = checkpoint.get("total_moves_truncated_steps", 0)
-            total_moves_truncated_count = checkpoint.get("total_moves_truncated_count", 0)
             print(f"Resumed from {args.resume} at update {start_update}, global_step {global_step}")
             print(f"  Restored stats: {total_games} games (W:{total_wins} L:{total_losses} D:{total_draws} C:{total_crashes} E:{total_early_terms})")
         else:
@@ -510,33 +498,29 @@ if __name__ == "__main__":
         dones_buf = torch.zeros((cfg.num_steps, cfg.num_envs)).to(device)
         values_buf = torch.zeros((cfg.num_steps, cfg.num_envs)).to(device)
 
-        if hierarchical:
-            from megamek_gym.observation import MAX_OPPONENTS
-            n_fire_targets = MAX_OPPONENTS + 1
-            jump_action = cfg.use_cnn and cfg.jump_mode == "action"
-            n_action_dims = 2  # dest + facing
-            if jump_action:
-                n_action_dims += 1  # mode
-            if agent_firing:
-                n_action_dims += 1  # target
-            actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_action_dims), dtype=torch.long).to(device)
-            n_dest_slots = (bh * bw) if cfg.use_cnn else cfg.max_destinations
-            dest_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots), dtype=torch.bool).to(device)
-            if jump_action:
-                mode_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 2), dtype=torch.bool).to(device)
-                facing_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 2, 6), dtype=torch.bool).to(device)
-            else:
-                facing_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 6), dtype=torch.bool).to(device)
-            if agent_firing:
-                target_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, n_fire_targets), dtype=torch.bool).to(device)
-            if aux_enemy:
-                # Enemy hex at the firing phase of each step (supervised target
-                # of the auxiliary head) and whether the step has one.
-                aux_target_buf = torch.full((cfg.num_steps, cfg.num_envs), -1, dtype=torch.long).to(device)
-                aux_valid_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.bool).to(device)
+        from megamek_gym.observation import MAX_OPPONENTS
+        n_fire_targets = MAX_OPPONENTS + 1
+        jump_action = cfg.jump_mode == "action"
+        n_action_dims = 2  # dest + facing
+        if jump_action:
+            n_action_dims += 1  # mode
+        if agent_firing:
+            n_action_dims += 1  # target
+        actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_action_dims), dtype=torch.long).to(device)
+        n_dest_slots = bh * bw
+        dest_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots), dtype=torch.bool).to(device)
+        if jump_action:
+            mode_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 2), dtype=torch.bool).to(device)
+            facing_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 2, 6), dtype=torch.bool).to(device)
         else:
-            actions_buf = torch.zeros((cfg.num_steps, cfg.num_envs)).to(device)
-            masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, envs.single_action_space.n), dtype=torch.bool).to(device)
+            facing_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, 6), dtype=torch.bool).to(device)
+        if agent_firing:
+            target_masks_buf = torch.zeros((cfg.num_steps, cfg.num_envs, n_dest_slots, n_fire_targets), dtype=torch.bool).to(device)
+        if aux_enemy:
+            # Enemy hex at the firing phase of each step (supervised target
+            # of the auxiliary head) and whether the step has one.
+            aux_target_buf = torch.full((cfg.num_steps, cfg.num_envs), -1, dtype=torch.long).to(device)
+            aux_valid_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.bool).to(device)
 
         # Start
         start_time = time.time()
@@ -548,15 +532,12 @@ if __name__ == "__main__":
 
         next_obs = torch.Tensor(next_obs).to(device)
         next_done = torch.zeros(cfg.num_envs).to(device)
-        if hierarchical:
-            next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"])).to(device)
-            next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"])).to(device)
-            if jump_action:
-                next_mode_mask = torch.tensor(np.array(info["action_mask"]["mode_mask"])).to(device)
-            if agent_firing:
-                next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
-        else:
-            next_mask = torch.tensor(np.array(info["action_mask"])).to(device)
+        next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"])).to(device)
+        next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"])).to(device)
+        if jump_action:
+            next_mode_mask = torch.tensor(np.array(info["action_mask"]["mode_mask"])).to(device)
+        if agent_firing:
+            next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
         num_updates = cfg.total_timesteps // batch_size
 
         # Instantiated after reset so worker processes (and JVMs) exist and
@@ -567,20 +548,14 @@ if __name__ == "__main__":
         print(f"  PPO Training — {cfg.exp_name}")
         print(f"  Backend: {cfg.backend} | Device: {device} | Envs: {cfg.num_envs} | Stagger: {cfg.stagger_delay}s")
         n_params = sum(p.numel() for p in agent.parameters())
-        if cfg.use_cnn:
-            action_dims_desc = [str(n_dest_slots)]
-            if jump_action:
-                action_dims_desc.append("2")
-            action_dims_desc.append("6")
-            if agent_firing:
-                action_dims_desc.append(str(n_fire_targets))
-            action_desc = f"MultiDiscrete([{', '.join(action_dims_desc)}])"
-            print(f"  Obs: {obs_size} (CNN: {cnn_ch}ch) | Action: {action_desc} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
-        elif hierarchical:
-            action_desc = f"MultiDiscrete([{cfg.max_destinations}, 6, {n_fire_targets}])" if agent_firing else f"MultiDiscrete([{cfg.max_destinations}, 6])"
-            print(f"  Obs: {obs_size} (critic: {critic_obs_size}) | Action: {action_desc} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
-        else:
-            print(f"  Obs: {obs_size} (critic: {critic_obs_size}) | Actions: {envs.single_action_space.n} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
+        action_dims_desc = [str(n_dest_slots)]
+        if jump_action:
+            action_dims_desc.append("2")
+        action_dims_desc.append("6")
+        if agent_firing:
+            action_dims_desc.append(str(n_fire_targets))
+        action_desc = f"MultiDiscrete([{', '.join(action_dims_desc)}])"
+        print(f"  Obs: {obs_size} (CNN: {cnn_ch}ch) | Action: {action_desc} | Hidden: {cfg.hidden_size} | Params: {n_params:,}")
         print(f"  Timesteps: {cfg.total_timesteps:,} | Updates: {num_updates}")
         print(f"  Batch: {batch_size} | Minibatch: {minibatch_size}"
               f" | Update chunk: {update_chunk if update_chunk > 0 else 'whole minibatch'}")
@@ -607,8 +582,6 @@ if __name__ == "__main__":
         recent_lengths = []
         if checkpoint is None:
             total_games, total_wins, total_losses, total_draws, total_crashes, total_early_terms = 0, 0, 0, 0, 0, 0
-            total_moves_truncated_steps = 0  # steps where legal moves exceeded max_legal_moves
-            total_moves_truncated_count = 0  # total number of moves dropped across all steps
         rollout_n_legal = []
         rollout_n_dest = []
 
@@ -616,7 +589,6 @@ if __name__ == "__main__":
             """Save step_<global_step>.pt + latest.pt, prune, and record progress in run.json."""
             os.makedirs(f"runs/{run_name}/checkpoints", exist_ok=True)
             cfg_dict = dataclasses.asdict(cfg)
-            cfg_dict["critic_obs_size"] = critic_obs_size
             save_checkpoint = {
                 "model": agent.state_dict(),
                 "optimizer": optimizer.state_dict(),
@@ -630,8 +602,6 @@ if __name__ == "__main__":
                 "total_draws": total_draws,
                 "total_crashes": total_crashes,
                 "total_early_terms": total_early_terms,
-                "total_moves_truncated_steps": total_moves_truncated_steps,
-                "total_moves_truncated_count": total_moves_truncated_count,
                 "rolling_outcomes": list(rolling_outcomes),
             }
             torch.save(save_checkpoint, f"runs/{run_name}/checkpoints/step_{global_step}.pt")
@@ -680,69 +650,44 @@ if __name__ == "__main__":
                 obs_buf[step] = next_obs
                 dones_buf[step] = next_done
 
-                if hierarchical:
-                    dest_masks_buf[step] = next_dest_mask
-                    facing_masks_buf[step] = next_facing_mask
-                    if jump_action:
-                        mode_masks_buf[step] = next_mode_mask
-                    if agent_firing:
-                        target_masks_buf[step] = next_target_mask
+                dest_masks_buf[step] = next_dest_mask
+                facing_masks_buf[step] = next_facing_mask
+                if jump_action:
+                    mode_masks_buf[step] = next_mode_mask
+                if agent_firing:
+                    target_masks_buf[step] = next_target_mask
 
-                    with torch.no_grad():
-                        action, logprob, _, value = agent.get_action_and_value(
-                            next_obs, next_dest_mask, next_facing_mask,
-                            target_mask=next_target_mask if agent_firing else None,
-                            mode_mask=next_mode_mask if jump_action else None)
-                        values_buf[step] = value.flatten()
+                with torch.no_grad():
+                    action, logprob, _, value = agent.get_action_and_value(
+                        next_obs, next_dest_mask, next_facing_mask,
+                        target_mask=next_target_mask if agent_firing else None,
+                        mode_mask=next_mode_mask if jump_action else None)
+                    values_buf[step] = value.flatten()
 
-                    actions_buf[step] = action
-                    logprobs_buf[step] = logprob
+                actions_buf[step] = action
+                logprobs_buf[step] = logprob
 
-                    next_obs, reward, terminated, truncated, info = envs.step(action.cpu().numpy())
-                    done = np.logical_or(terminated, truncated)
-                    rewards_buf[step] = torch.tensor(reward).to(device)
-                    next_obs = torch.Tensor(next_obs).to(device)
-                    next_done = torch.Tensor(done).to(device)
-                    next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"])).to(device)
-                    next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"])).to(device)
-                    if jump_action:
-                        next_mode_mask = torch.tensor(np.array(info["action_mask"]["mode_mask"])).to(device)
-                    if agent_firing:
-                        next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
-                    if aux_enemy:
-                        aux_t, aux_v = aux_targets_from_info(info, cfg.num_envs)
-                        aux_target_buf[step] = torch.as_tensor(aux_t).to(device)
-                        aux_valid_buf[step] = torch.as_tensor(aux_v).to(device)
-                    if pred_reply:
-                        p_hit, p_valid = pred_hits_from_info(info, cfg.num_envs)
-                        pred_hits += int((p_hit.astype(bool) & p_valid).sum())
-                        pred_valid += int(p_valid.sum())
-                else:
-                    masks_buf[step] = next_mask
-
-                    with torch.no_grad():
-                        action, logprob, _, value = agent.get_action_and_value(next_obs, next_mask)
-                        values_buf[step] = value.flatten()
-
-                    actions_buf[step] = action
-                    logprobs_buf[step] = logprob
-
-                    next_obs, reward, terminated, truncated, info = envs.step(action.cpu().numpy())
-                    done = np.logical_or(terminated, truncated)
-                    rewards_buf[step] = torch.tensor(reward).to(device)
-                    next_obs = torch.Tensor(next_obs).to(device)
-                    next_done = torch.Tensor(done).to(device)
-                    next_mask = torch.tensor(np.array(info["action_mask"])).to(device)
+                next_obs, reward, terminated, truncated, info = envs.step(action.cpu().numpy())
+                done = np.logical_or(terminated, truncated)
+                rewards_buf[step] = torch.tensor(reward).to(device)
+                next_obs = torch.Tensor(next_obs).to(device)
+                next_done = torch.Tensor(done).to(device)
+                next_dest_mask = torch.tensor(np.array(info["action_mask"]["dest_mask"])).to(device)
+                next_facing_mask = torch.tensor(np.array(info["action_mask"]["facing_mask"])).to(device)
+                if jump_action:
+                    next_mode_mask = torch.tensor(np.array(info["action_mask"]["mode_mask"])).to(device)
+                if agent_firing:
+                    next_target_mask = torch.tensor(np.array(info["action_mask"]["target_mask"])).to(device)
+                if aux_enemy:
+                    aux_t, aux_v = aux_targets_from_info(info, cfg.num_envs)
+                    aux_target_buf[step] = torch.as_tensor(aux_t).to(device)
+                    aux_valid_buf[step] = torch.as_tensor(aux_v).to(device)
+                if pred_reply:
+                    p_hit, p_valid = pred_hits_from_info(info, cfg.num_envs)
+                    pred_hits += int((p_hit.astype(bool) & p_valid).sum())
+                    pred_valid += int(p_valid.sum())
                 rollout_n_legal.extend(info["n_legal_moves"])
-                if hierarchical:
-                    rollout_n_dest.extend(info["n_destinations"])
-
-                # Track move truncation
-                trunc_counts = info.get("moves_truncated", np.zeros(cfg.num_envs))
-                for tc in trunc_counts:
-                    if tc > 0:
-                        total_moves_truncated_steps += 1
-                        total_moves_truncated_count += int(tc)
+                rollout_n_dest.extend(info["n_destinations"])
 
                 # Log episode completions (SameStep autoreset mode)
                 if "final_info" in info and "_final_info" in info:
@@ -853,22 +798,18 @@ if __name__ == "__main__":
             b_returns = returns.reshape(-1)
             b_values = values_buf.reshape(-1)
 
-            if hierarchical:
-                b_actions = actions_buf.reshape(-1, n_action_dims)
-                b_dest_masks = dest_masks_buf.reshape(-1, n_dest_slots)
-                if jump_action:
-                    b_mode_masks = mode_masks_buf.reshape(-1, n_dest_slots, 2)
-                    b_facing_masks = facing_masks_buf.reshape(-1, n_dest_slots, 2, 6)
-                else:
-                    b_facing_masks = facing_masks_buf.reshape(-1, n_dest_slots, 6)
-                if agent_firing:
-                    b_target_masks = target_masks_buf.reshape(-1, n_dest_slots, n_fire_targets)
-                if aux_enemy:
-                    b_aux_target = aux_target_buf.reshape(-1)
-                    b_aux_valid = aux_valid_buf.reshape(-1)
+            b_actions = actions_buf.reshape(-1, n_action_dims)
+            b_dest_masks = dest_masks_buf.reshape(-1, n_dest_slots)
+            if jump_action:
+                b_mode_masks = mode_masks_buf.reshape(-1, n_dest_slots, 2)
+                b_facing_masks = facing_masks_buf.reshape(-1, n_dest_slots, 2, 6)
             else:
-                b_actions = actions_buf.reshape(-1)
-                b_masks = masks_buf.reshape((-1, envs.single_action_space.n))
+                b_facing_masks = facing_masks_buf.reshape(-1, n_dest_slots, 6)
+            if agent_firing:
+                b_target_masks = target_masks_buf.reshape(-1, n_dest_slots, n_fire_targets)
+            if aux_enemy:
+                b_aux_target = aux_target_buf.reshape(-1)
+                b_aux_valid = aux_valid_buf.reshape(-1)
 
             # Training
             b_inds = np.arange(batch_size)
@@ -880,16 +821,13 @@ if __name__ == "__main__":
             aux_losses, aux_accs, aux_uniform = [], [], []
             batch = {"obs": b_obs, "logprobs": b_logprobs, "advantages": b_advantages,
                      "returns": b_returns, "values": b_values, "actions": b_actions}
-            if hierarchical:
-                batch.update(dest_masks=b_dest_masks, facing_masks=b_facing_masks)
-                if jump_action:
-                    batch["mode_masks"] = b_mode_masks
-                if agent_firing:
-                    batch["target_masks"] = b_target_masks
-                if aux_enemy:
-                    batch.update(aux_target=b_aux_target, aux_valid=b_aux_valid)
-            else:
-                batch["masks"] = b_masks
+            batch.update(dest_masks=b_dest_masks, facing_masks=b_facing_masks)
+            if jump_action:
+                batch["mode_masks"] = b_mode_masks
+            if agent_firing:
+                batch["target_masks"] = b_target_masks
+            if aux_enemy:
+                batch.update(aux_target=b_aux_target, aux_valid=b_aux_valid)
             for epoch in range(cfg.update_epochs):
                 np.random.shuffle(b_inds)
                 for start in range(0, batch_size, minibatch_size):
@@ -897,9 +835,9 @@ if __name__ == "__main__":
                     mb_inds = b_inds[start:end]
                     optimizer.zero_grad()
                     stats = ppo_minibatch_backward(
-                        agent, cfg, batch, mb_inds, update_chunk, hierarchical=hierarchical,
+                        agent, cfg, batch, mb_inds, update_chunk,
                         aux_enemy=aux_enemy, agent_firing=agent_firing,
-                        jump_action=hierarchical and jump_action)
+                        jump_action=jump_action)
                     pg_loss, v_loss, entropy_loss = stats["pg_loss"], stats["v_loss"], stats["entropy_loss"]
                     approx_kl = stats["approx_kl"]
                     clipfracs += [stats["clipfrac"].item()]
@@ -982,9 +920,6 @@ if __name__ == "__main__":
                 writer.add_scalar("charts/n_destinations_mean", np.mean(rollout_n_dest), global_step)
                 writer.add_scalar("charts/n_destinations_max", np.max(rollout_n_dest), global_step)
                 writer.add_scalar("charts/n_destinations_min", np.min(rollout_n_dest), global_step)
-            if total_moves_truncated_steps > 0:
-                writer.add_scalar("charts/moves_truncated_steps", total_moves_truncated_steps, global_step)
-                writer.add_scalar("charts/moves_truncated_count", total_moves_truncated_count, global_step)
             rollout_n_legal.clear()
             rollout_n_dest.clear()
 
@@ -1024,7 +959,7 @@ if __name__ == "__main__":
                 f" | ev={explained_var:.4f}"
                 f"{f' | aux={np.mean(aux_losses):.3f} acc={np.mean(aux_accs):.3f}' if aux_losses else ''}"
                 f" | legal={legal_mean}/{legal_max}"
-                f"{f' dest={dest_mean}/{dest_max}' if hierarchical else ''}"
+                f" dest={dest_mean}/{dest_max}"
                 f" | rollout={rollout_s:.1f}s train={train_s:.1f}s episodes={episodes_this_rollout}"
             )
 
@@ -1068,17 +1003,6 @@ if __name__ == "__main__":
         final_wr = total_wins / total_games * 100 if total_games > 0 else 0
         print(f"\nTraining complete. {global_step:,} steps in {fmt_time(elapsed)}. Final SPS: {sps}.")
         print(f"Total games: {total_games} (W:{total_wins} L:{total_losses} D:{total_draws} C:{total_crashes} E:{total_early_terms} — {final_wr:.1f}% win rate)")
-        if total_moves_truncated_steps > 0:
-            total_steps = global_step - resume_step_offset
-            trunc_pct = total_moves_truncated_steps / max(total_steps, 1) * 100
-            if hierarchical:
-                print(f"\n  WARNING: Destinations exceeded max_destinations ({cfg.max_destinations}) on {total_moves_truncated_steps} steps ({trunc_pct:.2f}%).")
-                print(f"           {total_moves_truncated_count} total destinations were dropped (invisible to agent).")
-                print(f"           Consider increasing max_destinations in your config.")
-            else:
-                print(f"\n  WARNING: Legal moves exceeded max_legal_moves ({cfg.max_legal_moves}) on {total_moves_truncated_steps} steps ({trunc_pct:.2f}%).")
-                print(f"           {total_moves_truncated_count} total moves were dropped (invisible to agent).")
-                print(f"           Consider increasing max_legal_moves in your config.")
         print(f"\n{'='*60}")
         print(f"  Run directory:  runs/{run_name}")
         print(f"  Latest checkpoint: runs/{run_name}/checkpoints/latest.pt")

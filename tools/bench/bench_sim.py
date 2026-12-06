@@ -3,8 +3,15 @@
 Monkey-patches sim internals with timing wrappers (zero sim code changes),
 runs N games, and reports per-phase latency breakdown + memory usage.
 
+The env is the one training builds: by default from a scoreboard recipe
+config (spatial CNN observation, enemy reachable-set channels, expected-damage
+reward); ``--config PATH`` picks another YAML, ``--config ""`` the no-config
+``MegaMekSimEnv()`` (CNN observation without the optional blocks, embedded
+board).
+
 Usage:
     poetry run python tools/bench/bench_sim.py
+    poetry run python tools/bench/bench_sim.py --config configs/scoreboard_retrain/hbk_downtown.yaml
     poetry run python tools/bench/bench_sim.py --num-games 5 --verbose
     poetry run python tools/bench/bench_sim.py --scaling --env-counts 1,2,4
 """
@@ -23,7 +30,23 @@ import numpy as np
 
 # Measure the tree this script lives in: run from a worktree, the editable
 # install would otherwise import the main checkout's megamek_gym.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+DEFAULT_CONFIG = ROOT / "configs" / "scoreboard_retrain" / "treb_woodland.yaml"
+DEFAULT_MEGAMEK = ROOT.parent / "megamek"
+
+
+def make_env(config_path, megamek_dir):
+    """The env to profile: from a YAML config (the training path), or the
+    no-config ``MegaMekSimEnv()`` when ``config_path`` is empty."""
+    from megamek_gym.sim.env import MegaMekSimEnv
+    if not config_path:
+        return MegaMekSimEnv()
+    from megamek_gym.config import MegaMekConfig
+    cfg = MegaMekConfig.load(config_path)
+    cfg.megamek_dir = str(megamek_dir)
+    return MegaMekSimEnv(config=cfg)
 
 
 # ---------------------------------------------------------------------------
@@ -154,8 +177,11 @@ def install_hooks():
     _wrap(game_combat_mod, "dissipate_heat", "dissipate_heat")
     _wrap(game_combat_mod, "check_overheat", "check_overheat")
 
-    # Observation flattening (patched on env module)
-    _wrap(env_mod, "flatten_observation_hierarchical", "flatten_obs")
+    # Observation flattening (patched on env module): the spatial encoder, and
+    # the enemy reachable-set block (imported at call time from sim/reach.py)
+    import megamek_gym.sim.reach as reach_mod
+    _wrap(env_mod, "flatten_observation_spatial", "flatten_obs")
+    _wrap(reach_mod, "compute_reach", "reach")
 
     # Reward computation (method on class)
     _wrap_method(CompositeReward, "compute", "reward")
@@ -192,9 +218,10 @@ def run_benchmark(
     seed: int,
     use_tracemalloc: bool,
     verbose: bool,
+    config_path=DEFAULT_CONFIG,
+    megamek_dir=DEFAULT_MEGAMEK,
 ) -> dict:
     """Run num_games games, return timing and memory data."""
-    from megamek_gym.sim.env import MegaMekSimEnv
     from megamek_gym.sim.los import LosTable
     from megamek_gym.sim.board import BOARD
 
@@ -218,7 +245,7 @@ def run_benchmark(
     rss_after_los = read_rss_mb()
 
     # --- Create env ---
-    env = MegaMekSimEnv(seed=seed)
+    env = make_env(config_path, megamek_dir)
     rss_after_env = read_rss_mb()
 
     # --- Run games ---
@@ -315,6 +342,7 @@ def run_benchmark(
         "dissipate_heat",
         "check_overheat",
         "flatten_obs",
+        "reach",
         "reward",
     ]
     phase_stats = {}
@@ -357,23 +385,23 @@ def run_benchmark(
 # Scaling benchmark
 # ---------------------------------------------------------------------------
 
-def _make_sim_env(env_index: int, seed: int):
+def _make_sim_env(env_index: int, seed: int, config_path=DEFAULT_CONFIG,
+                  megamek_dir=DEFAULT_MEGAMEK):
     """Factory for AsyncVectorEnv subprocess workers."""
     def thunk():
-        from megamek_gym.sim.env import MegaMekSimEnv
-        env = MegaMekSimEnv()
-        return env
+        return make_env(config_path, megamek_dir)
     return thunk
 
 
-def run_scaling(env_counts: list[int], num_games: int, seed: int) -> list[dict]:
+def run_scaling(env_counts: list[int], num_games: int, seed: int,
+                config_path=DEFAULT_CONFIG, megamek_dir=DEFAULT_MEGAMEK) -> list[dict]:
     """Run benchmark with varying numbers of envs using AsyncVectorEnv."""
     import gymnasium
 
     scaling_results = []
     for n_envs in env_counts:
         vec_env = gymnasium.vector.AsyncVectorEnv(
-            [_make_sim_env(i, seed) for i in range(n_envs)],
+            [_make_sim_env(i, seed, config_path, megamek_dir) for i in range(n_envs)],
             autoreset_mode="SameStep",
         )
 
@@ -458,6 +486,7 @@ def print_report(results: dict, scaling: list[dict] | None = None):
         "dissipate_heat":  "  Dissipate heat",
         "check_overheat":  "  Check overheat",
         "flatten_obs":     "  Obs flatten",
+        "reach":           "    reach block",
         "reward":          "  Reward compute",
     }
     header = f"{'Phase':<24s} {'Mean':>8s} {'Median':>8s} {'p95':>8s} {'p99':>8s}"
@@ -528,6 +557,11 @@ def main():
                         help="Comma-separated env counts for scaling")
     parser.add_argument("--no-tracemalloc", action="store_true")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG),
+                        help="YAML config of the env to profile (default: a scoreboard recipe "
+                             "config); '' = the no-config MegaMekSimEnv()")
+    parser.add_argument("--megamek-dir", default=str(DEFAULT_MEGAMEK),
+                        help="megamek checkout the config's board file is read from")
     args = parser.parse_args()
 
     print("Running sim profiler...")
@@ -536,13 +570,16 @@ def main():
         seed=args.seed,
         use_tracemalloc=not args.no_tracemalloc,
         verbose=args.verbose,
+        config_path=args.config,
+        megamek_dir=args.megamek_dir,
     )
 
     scaling = None
     if args.scaling:
         env_counts = [int(x) for x in args.env_counts.split(",")]
         print(f"\nRunning scaling benchmark: {env_counts} envs...")
-        scaling = run_scaling(env_counts, args.num_games, args.seed)
+        scaling = run_scaling(env_counts, args.num_games, args.seed,
+                              args.config, args.megamek_dir)
 
     print()
     print_report(results, scaling)

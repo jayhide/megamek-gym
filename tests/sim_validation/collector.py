@@ -214,7 +214,6 @@ def collect_game_trace(
         max_rotating_round_saves=0,
         auto_wake_pilot=True,
         backend="java",
-        use_cnn=False,
         action_space_type="flat",
         scripted_rolls_path=scripted_rolls_path,
         rng_seed=rng_seed,

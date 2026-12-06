@@ -127,7 +127,7 @@ def make_env(cell: str, megamek_dir: Path):
     import yaml
     data = yaml.safe_load((CONFIG_DIR / f"{base}.yaml").read_text())
     data.update(overrides, megamek_dir=str(megamek_dir))
-    return MegaMekSimEnv(MegaMekConfig(**data))
+    return MegaMekSimEnv(MegaMekConfig.from_dict(data))
 
 
 def choose_action(rng: random.Random, masks: dict, jump_action: bool):

@@ -27,6 +27,17 @@ def test_instrumented_game_equals_outcome_parity_game():
         assert all(p["att"] == "opp" for r in rows for p in r["phys"])
 
 
+def test_hooks_are_removed_after_the_game():
+    """Nothing of the tool stays on Game: a hook left installed hides later patches of the
+    mixin methods (tests/test_rl_physical.py::test_princess_mode_is_the_patched_rlphys_game
+    after this file in one worker)."""
+    from megamek_gym.sim.game import Game
+    before = {n: vars(Game).get(n) for n in ps._HOOKED}
+    ps.play_sim(ps.mirror_cell("preta"), 0)
+    assert {n: vars(Game).get(n) for n in ps._HOOKED} == before
+    assert not hasattr(Game, "_physical_split_installed")
+
+
 def test_summary_shapes():
     games = [ps.play_sim(ps.mirror_cell("preta"), s) for s in (0, 1, 2)]
     s = ps.summarize(games)
