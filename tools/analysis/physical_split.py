@@ -133,13 +133,12 @@ def _limb(r: dict) -> str:
 
 def play_sim(cell: dict, seed: int) -> dict:
     """One sim game of the outcome-parity princess arm, with per-round rows."""
-    with _installed():
+    with _installed(), op.instrumented_sim():
         return _play_sim(cell, seed)
 
 
 def _play_sim(cell: dict, seed: int) -> dict:
     from megamek_gym.sim.game import Game
-    op._instrument_sim()
     game = Game(rl_unit_name=cell["rl_unit"], opponent_unit_names=cell["opp_unit"],
                 rl_start=tuple(cell["rl_start"]), opp_starts=tuple(cell["opp_start"]),
                 max_rounds=cell["max_rounds"], board=op._sim_board(cell["board"]))
