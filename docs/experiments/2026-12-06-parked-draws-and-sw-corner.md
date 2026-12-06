@@ -109,10 +109,13 @@ evals) — expected; the `632bfc5` UrbanMech Downtown cell's existing evals stay
 **Game hash** (`tools/validation/game_hash.py check`, `--jobs 4`, both references, both pathfinder forms): only
 `urbie_downtown` (8 / 8 games) and `urbie_downtown_long` (8 / 8) differ — the opponent's south zone is one hex
 shorter, so every seeded deployment draw of the cell moves; the new digests are identical in the compiled and the
-pure-Python form. Both references re-recorded from the clean zone commit (only those two cells change in the files).
+pure-Python form. Both references re-recorded from the clean zone commit `8a03089` (`record --games 8 --jobs 4`, both forms identical;
+only those two cells change in the files; `tests/test_game_hash.py` pins the new `sim` field `8a03089`).
 
 **Parity gate**: not affected — it plays fixed start pairs through `Game` directly (`outcome_parity.py` sim runner),
-never the env's deployment zones, and no sim rule changed. A subset was run anyway (Downtown groups; result below).
+never the env's deployment zones, and no sim rule changed. Run anyway on the groups the zone touches
+(`outcome_parity.py gate --workers 4 --only 'urbanmech.*citydowntown'`, tree `787115b`, compiled): 2 groups, 1,800 sim
+games, both **ok**, every move +0.0 — "GATE: no group moved".
 
 ## Files
 
