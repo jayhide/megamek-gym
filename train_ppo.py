@@ -11,6 +11,7 @@ for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
 import argparse
 from collections import deque
 import dataclasses
+import hashlib
 from megamek_gym.argutil import strtobool
 import logging
 from pathlib import Path
@@ -50,7 +51,22 @@ def board_tag(board: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_")
 
 
-def make_env(env_index, cfg):
+def env_stream_seed(seed: int, env_index: int, first_update: int) -> int:
+    """Seed of training env *env_index*'s random streams (``MegaMekSimEnv.seed_streams``):
+    a hash of the config seed, the env index and the run's first update.
+
+    Hashed rather than ``seed + env_index`` so replicate runs on adjacent seeds
+    share no env stream; the first update makes a resumed run play new games
+    rather than replay the fresh run's from its start."""
+    digest = hashlib.blake2b(repr((int(seed), "train-env", int(env_index), int(first_update))).encode(),
+                             digest_size=8).digest()
+    return int.from_bytes(digest, "big")
+
+
+def make_env(env_index, cfg, stream_seed=None):
+    """Thunk building training env *env_index*; *stream_seed* (sim backend)
+    seeds every RNG the env owns (``env_stream_seed``), None leaves them
+    unseeded."""
     # Resolve megamek_dir to absolute path before entering the subprocess,
     # since AsyncVectorEnv may change the working directory.
     megamek_dir = str(os.path.abspath(cfg.megamek_dir))
@@ -64,6 +80,8 @@ def make_env(env_index, cfg):
             env_cfg = dataclasses.replace(cfg, env_index=env_index,
                                           board=cfg.board_for_env(env_index), board_pool=None)
             env = MegaMekSimEnv(config=env_cfg)
+            if stream_seed is not None:
+                env.seed_streams(stream_seed)
             # the worker's cyclic GC, tuned once its first game is over
             # (megamek_gym/resources.py ``tune_gc``; MEGAMEK_GC_TUNING=0: off)
             env = resources.gc_tune_after_first_episode(env)
@@ -436,8 +454,12 @@ if __name__ == "__main__":
         from megamek_gym.java_process import JavaProcess
         JavaProcess.warmup_classpath(cfg.megamek_dir)
 
+    # Every RNG of the env workers comes from the config seed (game dice,
+    # Princess's tie-break key, deployment / side swap, opponent_move_epsilon
+    # picks), so a run is a deterministic function of its config.
+    first_update = checkpoint["update"] + 1 if checkpoint is not None else 1
     envs = gym.vector.AsyncVectorEnv(
-      [make_env(i, cfg) for i in range(cfg.num_envs)],
+      [make_env(i, cfg, env_stream_seed(cfg.seed, i, first_update)) for i in range(cfg.num_envs)],
       autoreset_mode="SameStep",
     )
 
