@@ -1,12 +1,13 @@
 {
  "criterion": "Princess (sim) plays the unit from the hex against a copy standing still on each of K hexes spread over the opposite deployment strip of the hex's own strip; measured per board, unit, strip and hex as [no-contact games (no line of sight at any firing phase), games, no-contact games ending in a Java parking hex]",
- "default_rule": "excluded = share >= 0.5, the strip's lowest such share at least 0.3 above every other share of the strip, and at least half of the hex's no-contact games ending in a java_parking hex of the board",
+ "default_rule": "excluded = share >= 0.5, the strip's lowest such share at least 0.3 above every other share of the strip, and at least half of the hex's no-contact games ending in a java_parking hex of the board; and a java_parking_starts hex (Java-confirmed parking start, user decision 2026-12-06) of its board, unit and strip whenever its share >= 0.5 and at least half of its no-contact games end on its listed parking hexes (counted in its measured parking number), without the margin condition",
  "tool": "tools/analysis/princess_start_hexes.py",
  "sim_commit": "f3ee3f9",
  "k": [100],
  "max_rounds": [40],
  "reps": {"Map Set 6/16x17 BattleForce 2": {"Hunchback HBK-4G": 1, "Jenner JR7-D": 1, "Locust LCT-1V": 1, "Preta C-PRT-O Invictus": 1, "Trebuchet TBT-5S": 1, "UrbanMech UM-R60": 1}, "Map Set 6/16x17 City (Downtown)": {"Hunchback HBK-4G": 10, "Jenner JR7-D": 10, "Locust LCT-1V": 20, "Preta C-PRT-O Invictus": 20, "Trebuchet TBT-5S": 10, "UrbanMech UM-R60": 20}, "Map Set 3/16x17 Desert Mountain 2": {"Hunchback HBK-4G": 1, "Jenner JR7-D": 1, "Locust LCT-1V": 1, "Preta C-PRT-O Invictus": 1, "Trebuchet TBT-5S": 1, "UrbanMech UM-R60": 1}, "Map Set 6/16x17 Woodland": {"Hunchback HBK-4G": 1, "Jenner JR7-D": 1, "Locust LCT-1V": 1, "Preta C-PRT-O Invictus": 1, "Trebuchet TBT-5S": 1, "UrbanMech UM-R60": 1}, "Grasslands BattleMats/32x17 Grasslands C BattleMat": {"Hunchback HBK-4G": 1, "Preta C-PRT-O Invictus": 1, "Trebuchet TBT-5S": 1, "UrbanMech UM-R60": 1}},
  "java_parking": {"Map Set 6/16x17 City (Downtown)": [[9, 12], [10, 12], [10, 13]]},
+ "java_parking_starts": {"Map Set 6/16x17 City (Downtown)": {"UrbanMech UM-R60": {"south": {"0,16": [[1, 15]]}}}},
  "excluded": {
   "Map Set 6/16x17 BattleForce 2": {
    "Hunchback HBK-4G": {
@@ -79,7 +80,7 @@
    },
    "UrbanMech UM-R60": {
     "north": [],
-    "south": [],
+    "south": [[0, 16]],
     "west": [],
     "east": []
    }
@@ -259,7 +260,7 @@
    },
    "UrbanMech UM-R60": {
     "north": {"1,0": [367, 440, 0], "1,1": [427, 440, 0], "3,1": [427, 440, 0], "4,1": [440, 440, 0], "5,0": [332, 440, 0], "6,0": [188, 440, 0], "7,0": [131, 440, 0], "7,1": [133, 440, 0], "8,0": [203, 440, 0], "8,1": [162, 440, 0], "9,0": [204, 440, 0], "10,1": [197, 440, 0], "11,1": [164, 440, 0], "12,0": [179, 440, 0], "13,0": [167, 440, 0], "13,1": [185, 440, 0], "15,0": [126, 440, 0], "15,1": [112, 440, 0]},
-    "south": {"0,16": [349, 360, 0], "1,15": [139, 360, 0], "1,16": [136, 360, 0], "3,16": [137, 360, 0], "4,15": [76, 360, 0], "4,16": [82, 360, 0], "5,15": [76, 360, 0], "5,16": [98, 360, 0], "6,15": [79, 360, 0], "6,16": [90, 360, 0], "7,15": [72, 360, 0], "7,16": [77, 360, 0], "8,16": [149, 360, 112], "9,15": [271, 360, 239], "9,16": [179, 360, 143], "10,15": [360, 360, 360], "11,16": [293, 360, 248], "12,15": [310, 360, 268], "12,16": [311, 360, 265], "13,16": [311, 360, 261], "15,15": [126, 360, 0], "15,16": [124, 360, 0]},
+    "south": {"0,16": [349, 360, 345], "1,15": [139, 360, 0], "1,16": [136, 360, 0], "3,16": [137, 360, 0], "4,15": [76, 360, 0], "4,16": [82, 360, 0], "5,15": [76, 360, 0], "5,16": [98, 360, 0], "6,15": [79, 360, 0], "6,16": [90, 360, 0], "7,15": [72, 360, 0], "7,16": [77, 360, 0], "8,16": [149, 360, 112], "9,15": [271, 360, 239], "9,16": [179, 360, 143], "10,15": [360, 360, 360], "11,16": [293, 360, 248], "12,15": [310, 360, 268], "12,16": [311, 360, 265], "13,16": [311, 360, 261], "15,15": [126, 360, 0], "15,16": [124, 360, 0]},
     "west": {"0,2": [204, 420, 0], "0,3": [177, 420, 0], "0,4": [60, 420, 0], "0,12": [76, 420, 0], "0,13": [84, 420, 0], "0,16": [230, 420, 0], "1,0": [255, 420, 0], "1,1": [400, 420, 0], "1,2": [272, 420, 0], "1,4": [77, 420, 0], "1,11": [90, 420, 0], "1,12": [98, 420, 0], "1,13": [85, 420, 0], "1,15": [69, 420, 0], "1,16": [70, 420, 0]},
     "east": {"14,3": [45, 300, 0], "14,4": [122, 300, 0], "14,12": [65, 300, 0], "14,13": [51, 300, 25], "15,0": [97, 300, 0], "15,1": [74, 300, 0], "15,2": [84, 300, 0], "15,3": [31, 300, 0], "15,4": [165, 300, 0], "15,5": [199, 300, 0], "15,6": [206, 300, 0], "15,7": [210, 300, 1], "15,8": [205, 300, 0], "15,9": [193, 300, 0], "15,10": [164, 300, 0], "15,11": [130, 300, 0], "15,12": [23, 300, 1], "15,13": [97, 300, 43], "15,14": [75, 300, 39], "15,15": [122, 300, 47], "15,16": [100, 300, 36]}
    }

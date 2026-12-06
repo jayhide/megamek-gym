@@ -12,7 +12,9 @@ water roll; BattleForce 2 / Downtown cells only), and again on batch-1201 sim
 39f3d84 (2026-12-01: the run-damage roll, Princess's line of sight at current
 heights, the physical-attack fixes, skid into a unit, the RL list's water /
 deck legality, the re-measured Downtown start zones; every board), both forms
-identical. A
+identical; and on parked-draws 8a03089 (2026-12-06: zone data only, the UrbanMech
+opponent's Downtown south zone loses (0,16): urbie_downtown / urbie_downtown_long
+changed, every other cell identical), both forms identical. A
 subset replays here in both forms of the search (the compiled pathfinder, built for
 the session by conftest, and the Python body); the full gate is ``game_hash.py
 check tests/data/game_hashes.json --jobs 12`` (~1 min). The gate must notice a
@@ -26,7 +28,7 @@ inlined.)
 ``tests/data/game_hashes_long.json`` holds the long-game cells
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
 on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
-on 7830c0d, on dba7421 and on 39f3d84.
+on 7830c0d, on dba7421, on 39f3d84 and on 8a03089 (zone data).
 """
 
 from __future__ import annotations
@@ -76,7 +78,7 @@ def _replay(cell, reference, n):
 
 
 def test_reference_covers_the_cells(reference):
-    assert reference["sim"] == "39f3d84"
+    assert reference["sim"] == "8a03089"
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -90,7 +92,7 @@ def test_games_match_the_reference(reference, cell, form):
 
 
 def test_long_reference_covers_the_long_cells(long_reference):
-    assert long_reference["sim"] == "39f3d84"
+    assert long_reference["sim"] == "8a03089"
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)

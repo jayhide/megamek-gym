@@ -57,6 +57,9 @@ def measure_displacement(cfg: MegaMekConfig, checkpoint: Optional[str], num_game
     captured: dict = {}
     orig_rank = game_movement.rank_moves
     orig_perturb = Game._perturbed_opponent_move
+    # Game's own attribute or an inherited mixin method: restoring an inherited one by setattr
+    # would pin it on Game and hide later patches of the mixin (as 5b65c5a for three other tools)
+    perturb_own = "_perturbed_opponent_move" in vars(Game)
     disp: list[int] = []
     distinct: list[int] = []
     range_delta: list[int] = []
@@ -106,7 +109,10 @@ def measure_displacement(cfg: MegaMekConfig, checkpoint: Optional[str], num_game
         env.close()
     finally:
         game_movement.rank_moves = orig_rank
-        Game._perturbed_opponent_move = orig_perturb
+        if perturb_own:
+            Game._perturbed_opponent_move = orig_perturb
+        else:
+            del Game._perturbed_opponent_move
 
     d = np.array(disp, dtype=float)
     rd = np.array(range_delta, dtype=float)

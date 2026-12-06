@@ -1,6 +1,6 @@
 {
- "git": "c4c99b2",
- "sim": "39f3d84",
+ "git": "8a03089",
+ "sim": "8a03089",
  "python": "3.10.12",
  "cells": {
   "locust_bf2": [
@@ -1356,51 +1356,51 @@
   "urbie_downtown": [
    {
     "seed": 1000,
-    "steps": 11,
-    "enum_calls": 33,
-    "hash": "72955fd6fec1879575b0c6a29f8e1270"
+    "steps": 6,
+    "enum_calls": 19,
+    "hash": "4573f20348705c1025fb4931380ab4e8"
    },
    {
     "seed": 1001,
     "steps": 40,
     "enum_calls": 121,
-    "hash": "cb6afd586038e0904341d1f8ddd53fa8"
+    "hash": "606c0d7530feced2ba60acb4ffb5daab"
    },
    {
     "seed": 1002,
-    "steps": 8,
-    "enum_calls": 24,
-    "hash": "aa9b0049e249994e9afef5ba2ccb5e0b"
+    "steps": 5,
+    "enum_calls": 16,
+    "hash": "fd5ab6cb3d492cd402245d50b715c3bb"
    },
    {
     "seed": 1003,
     "steps": 40,
     "enum_calls": 121,
-    "hash": "47df52607c01e6399ffcfec9c6796af9"
+    "hash": "fe7291e2402ca98738a99ea7b086cfbe"
    },
    {
     "seed": 1004,
     "steps": 21,
     "enum_calls": 63,
-    "hash": "ae7898538aa8d48311b128f3e964a0fe"
+    "hash": "1f048c45f6dd17e83cd799bab6386aca"
    },
    {
     "seed": 1005,
     "steps": 40,
     "enum_calls": 120,
-    "hash": "76a8eaf8467f239fb9ab9e05d956ae52"
+    "hash": "1198c6cb54e3aabd8ae6400b61298ca9"
    },
    {
     "seed": 1006,
     "steps": 12,
     "enum_calls": 37,
-    "hash": "95c37ecd1ef852473d69a101ad125560"
+    "hash": "e4c5a2a4241bab8a4384fb656cdbae8a"
    },
    {
     "seed": 1007,
     "steps": 35,
     "enum_calls": 106,
-    "hash": "0d83f19abd46d1fc0cb42b8fdfdcc187"
+    "hash": "b880b46d5ec1fc45c37dca7a0cd5ef07"
    }
   ],
   "urbie_grass": [

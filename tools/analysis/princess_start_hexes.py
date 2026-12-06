@@ -39,6 +39,18 @@ hex is cut out of the opponent's zone for that strip only when all three hold:
    (``JAVA_PARKING``; only City (Downtown) has one: the (9,12) / (10,12) /
    (10,13) cul-de-sac, docs/experiments/2026-11-25-passive-opponent-starts.md).
 
+**Java-confirmed parking starts** (``JAVA_PARKING_STARTS``; user decision
+2026-12-06).  A start hex listed there -- per board, opponent unit and strip,
+with the hex(es) Java's Princess was seen to park on from it -- is cut on that
+strip without rule (2) when the measurement still shows it: its no-contact share
+is at least ``--threshold`` and at least half of its no-contact games end on one
+of *its* listed parking hexes (counted into the hex's third ``measured`` number
+together with the board's ``JAVA_PARKING``).  Only City (Downtown) UrbanMech,
+south strip, (0,16) -> (1,15): Java's Princess, RL unit standing on (8,0), stayed
+on (1,15) 38 of 40 rounds in 2 / 2 games
+(docs/experiments/2026-12-04-desert-princess-parking.md, Q4); the margin rule
+alone does not cut it (its strip has no 0.3 gap).
+
 Every measured share stays in the data file (``measured``), cut or not.
 
     poetry run python tools/analysis/princess_start_hexes.py measure --out runs/princess_starts -k 100
@@ -219,6 +231,28 @@ JAVA_PARKING: dict[str, list[tuple[int, int]]] = {
 THRESHOLD = 0.5
 MARGIN = 0.3
 
+# Start hexes from which Java's Princess was seen to park out of sight, per board,
+# opponent unit and strip, with the hex(es) she parked on (module docstring,
+# "Java-confirmed parking starts"; user decision 2026-12-06).  Cut without the
+# margin rule when the measurement confirms it (``default_exclusion``).
+# Downtown UrbanMech south (0,16): megamek rl-mtc-dump 4496dba65f, RL UrbanMech
+# standing on (8,0), Princess from (0,16) steps to (1,15) and stays 38 rounds in
+# both games (runs/analysis/desert_parking_1204/J_dt/UrbanMech_rl8-0_opp0-16_s{1,2};
+# docs/experiments/2026-12-04-desert-princess-parking.md, Q4).  Only the south
+# strip: the evidence is against a unit on the north edge; the corner hex's west
+# strip (against the east edge) has no Java game.
+JAVA_PARKING_STARTS: dict[str, dict[str, dict[str, dict[tuple[int, int], list[tuple[int, int]]]]]] = {
+    "Map Set 6/16x17 City (Downtown)": {
+        "UrbanMech UM-R60": {"south": {(0, 16): [(1, 15)]}},
+    },
+}
+
+
+def java_parking_starts(board: str, unit: str, strip: str) -> dict[str, list[tuple[int, int]]]:
+    """{"x,y": parking hexes} of the Java-confirmed parking starts of one strip."""
+    starts = JAVA_PARKING_STARTS.get(board, {}).get(unit, {}).get(strip, {})
+    return {f"{x},{y}": list(p) for (x, y), p in starts.items()}
+
 
 def hex_stats(rec: dict, parking=()) -> list[int]:
     """[no-contact games, games, no-contact games ending in a *parking* hex]."""
@@ -233,18 +267,21 @@ def share(stats: list[int]) -> float:
 
 
 def default_exclusion(strip_stats: dict[str, list[int]], threshold: float = THRESHOLD,
-                      margin: float = MARGIN) -> list[list[int]]:
-    """The hexes of one strip cut out by default (module docstring, rules 1-3).
+                      margin: float = MARGIN, java_starts=()) -> list[list[int]]:
+    """The hexes of one strip cut out by default (module docstring, rules 1-3,
+    and the Java-confirmed parking starts).
 
-    *strip_stats* maps "x,y" to ``hex_stats`` (with the board's Java parking hexes).
+    *strip_stats* maps "x,y" to ``hex_stats`` (with the board's Java parking hexes,
+    plus a listed start's own parking hexes for that start).  *java_starts*: the
+    strip's Java-confirmed parking starts ("x,y" keys, ``java_parking_starts``):
+    cut when share >= *threshold* and half their no-contact games end parked,
+    whatever rule (2) says about the rest of the strip.
     """
     high = {k: v for k, v in strip_stats.items() if share(v) >= threshold}
-    if not high:
-        return []
+    cut = {k for k in java_starts if k in high and 2 * high[k][2] >= high[k][0]}
     rest = [share(v) for k, v in strip_stats.items() if k not in high]
-    if rest and min(share(v) for v in high.values()) - max(rest) < margin - 1e-9:
-        return []
-    cut = [k for k, v in high.items() if 2 * v[2] >= v[0]]
+    if high and not (rest and min(share(v) for v in high.values()) - max(rest) < margin - 1e-9):
+        cut |= {k for k, v in high.items() if 2 * v[2] >= v[0]}
     return sorted([int(c) for c in k.split(",")] for k in cut)
 
 
@@ -259,13 +296,14 @@ def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -
             raise ValueError(f"{path.name}: rep0 = {cell['rep0']}, an extension that was never merged "
                              f"into its base cell (`merge <base> <extra>`)")
         parking = JAVA_PARKING.get(cell["board"], [])
-        measured = {s: {k: hex_stats(v, parking) for k, v in hexes.items()}
+        starts = {s: java_parking_starts(cell["board"], cell["unit"], s) for s in cell["strips"]}
+        measured = {s: {k: hex_stats(v, list(parking) + starts[s].get(k, [])) for k, v in hexes.items()}
                     for s, hexes in cell["strips"].items()}
         first = [g["first_los"] for hexes in cell["strips"].values() for v in hexes.values()
                  for g in v["games"] if g["first_los"] is not None]
         table.setdefault(cell["board"], {})[cell["unit"]] = {
             "measured": measured,
-            "excluded": {s: default_exclusion(m, threshold, margin) for s, m in measured.items()},
+            "excluded": {s: default_exclusion(m, threshold, margin, starts[s]) for s, m in measured.items()},
             "at_half": {s: sorted([int(c) for c in k.split(",")] for k, v in m.items() if share(v) >= 0.5)
                         for s, m in measured.items()},
             "contact_round_median": sorted(first)[len(first) // 2] if first else None,
@@ -369,13 +407,22 @@ def cmd_build(args) -> int:
             "default_rule": (
                 f"excluded = share >= {args.threshold:g}, the strip's lowest such share at least "
                 f"{args.margin:g} above every other share of the strip, and at least half of the hex's "
-                f"no-contact games ending in a java_parking hex of the board"),
+                f"no-contact games ending in a java_parking hex of the board; and a java_parking_starts "
+                f"hex (Java-confirmed parking start, user decision 2026-12-06) of its board, unit and "
+                f"strip whenever its share >= {args.threshold:g} and at least half of its no-contact games "
+                f"end on its listed parking hexes (counted in its measured parking number), without the "
+                f"margin condition"),
             "tool": "tools/analysis/princess_start_hexes.py",
             "sim_commit": args.commit,
             "k": sorted({s["k"] for u in table.values() for s in u.values()}),
             "max_rounds": sorted({s["max_rounds"] for u in table.values() for s in u.values()}),
             "reps": {b: {u: s["reps"] for u, s in units.items()} for b, units in table.items()},
             "java_parking": {b: [list(h) for h in hs] for b, hs in JAVA_PARKING.items()},
+            "java_parking_starts": {b: {u: {s: {f"{x},{y}": [list(p) for p in ps]
+                                                for (x, y), ps in hx.items()}
+                                            for s, hx in strips.items()}
+                                        for u, strips in units.items()}
+                                    for b, units in JAVA_PARKING_STARTS.items()},
             "excluded": {b: {u: s["excluded"] for u, s in units.items()} for b, units in table.items()},
             "measured": {b: {u: s["measured"] for u, s in units.items()} for b, units in table.items()},
         }

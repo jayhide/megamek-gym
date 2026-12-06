@@ -1,6 +1,6 @@
 {
- "git": "c4c99b2",
- "sim": "39f3d84",
+ "git": "8a03089",
+ "sim": "8a03089",
  "python": "3.10.12",
  "cells": {
   "locust_bf2_long": [
@@ -308,49 +308,49 @@
     "seed": 1000,
     "steps": 11,
     "enum_calls": 33,
-    "hash": "51a560a328ac0b9aaedd07d59a6a62e3"
+    "hash": "b433ac18070068746b88458cc0b7c9c3"
    },
    {
     "seed": 1001,
-    "steps": 40,
-    "enum_calls": 120,
-    "hash": "5d0fe14531c00a6885f4714f3cd84a43"
+    "steps": 25,
+    "enum_calls": 75,
+    "hash": "b7a7b493fb93f72ac63e85a97d89f988"
    },
    {
     "seed": 1002,
-    "steps": 40,
-    "enum_calls": 121,
-    "hash": "1c0dd771f31c608d7324a45c76444009"
+    "steps": 10,
+    "enum_calls": 31,
+    "hash": "aba31f7e1ac4ac2a14b6adeee730e9c5"
    },
    {
     "seed": 1003,
-    "steps": 17,
-    "enum_calls": 51,
-    "hash": "f939991cff4fbe281208e492448fef63"
+    "steps": 27,
+    "enum_calls": 82,
+    "hash": "8317c322d39516e104a523b14f8bf92f"
    },
    {
     "seed": 1004,
     "steps": 13,
     "enum_calls": 39,
-    "hash": "a2f81a89474d9ee3f9454e8f1fdfe476"
+    "hash": "edace73a3369f8cf0642096ab905f47e"
    },
    {
     "seed": 1005,
     "steps": 40,
     "enum_calls": 120,
-    "hash": "7ed1f67f78be3e62d1c4a040628df99b"
+    "hash": "5e9200a536e90725e9f7a8e99af838a9"
    },
    {
     "seed": 1006,
     "steps": 23,
     "enum_calls": 69,
-    "hash": "bffb89b2262b9495f8b0d23c8c527321"
+    "hash": "bbc0dc32c238a854951d6c0b57aa0d90"
    },
    {
     "seed": 1007,
     "steps": 40,
-    "enum_calls": 121,
-    "hash": "69e27ee55e8e71e20393c03e8ed38ede"
+    "enum_calls": 120,
+    "hash": "617c8fb359a5d701dd2b6bbe89ea04fe"
    }
   ],
   "locust_downtown_long": [
