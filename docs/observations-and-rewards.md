@@ -2,7 +2,7 @@
 
 ## Base Features (OBS_SIZE = 121)
 
-2x60 unit features + 1 global + 6 tactical. `INCLUDE_BOARD_ELEVATION` is `False` so the board elevation block is 0.
+2x60 unit features + 1 global + 6 tactical. (The never-enabled `INCLUDE_BOARD_ELEVATION` board-elevation block was removed on 2026-12-06; the CNN's elevation channel carries the board.)
 
 **Per-unit features (60 each):**
 - Position (2): x, y
@@ -32,9 +32,9 @@
 
 Tactical features default to 0.0 when the enemy is missing/undeployed.
 
-## Flat Observation Space
+## Flat Observation Space (Java env only)
 
-Config: `action_space_type: flat`
+Config: `action_space_type: flat`, `backend: java`. Kept for the Java env's validation collector (`tests/sim_validation/collector.py`) and the smoke / integration tests; there is no agent for it since the flat agent was removed on 2026-12-06 (`docs/architecture-trim-assessment.md`), and the sim refuses it.
 
 `Box(shape=(121 + max_legal_moves * 10,), float32)` -- base features + per-move features.
 
@@ -52,15 +52,9 @@ Config: `action_space_type: flat`
 
 Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(max_legal_moves)` with action masking.
 
-## Hierarchical Observation Space
-
-Config: `action_space_type: hierarchical`
-
-`Box(shape=(121 + max_destinations * 9 + max_destinations * 18,), float32)` -- base features + per-destination features (9 each) + per-destination facing features (6 facings x 3 features each: rl_range_quality, bearing_cosine, bearing_sine). Destinations are grouped by (hex, mp_category) with walk preferred over run. Action space: `MultiDiscrete([max_destinations, 6])` with separate destination and facing masks.
-
 ## Spatial/CNN Observation Space
 
-Config: `use_cnn: true` (default)
+Config: `action_space_type: hierarchical` (default; the only training mode). The hierarchical-MLP observation (`max_destinations` per-destination slots) was removed on 2026-12-06 with its agent; `use_cnn`, `max_destinations` and `cnn_embed_dim` are retired keys (`config.RETIRED_KEYS`): a YAML or checkpoint config naming them loads when the value is the one the current code reproduces (`use_cnn: true`; any `max_destinations` / `cnn_embed_dim`, which no CNN path read) and is refused, naming the removal, when `use_cnn: false` selected the MLP mode.
 
 `Box(shape=(121 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true`, plus 5 enemy reachable-set channels with `enemy_reach_channels: true`, plus 4 predicted-reply channels with `predicted_reply_channels: <checkpoint>` (order: base | jump | reply | reach | pred; `observation.board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach, predicted_reply)`, `reply_channel_base()`, `reach_channel_base()` and `pred_reply_channel_base()` give the counts/offsets).
 

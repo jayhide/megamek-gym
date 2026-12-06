@@ -46,9 +46,13 @@ poetry run python tools/bench/bench_sim.py --num-games 5 --verbose
 
 # Scaling benchmark (1/2/4/8 in-process envs)
 poetry run python tools/bench/bench_sim.py --scaling --env-counts 1,2,4,8
+
+# Another recipe config, or the no-config MegaMekSimEnv() (CNN observation without optional blocks)
+poetry run python tools/bench/bench_sim.py --config configs/scoreboard_retrain/hbk_downtown.yaml
+poetry run python tools/bench/bench_sim.py --config ""
 ```
 
-Monkey-patches sim internals with timing wrappers (zero sim code changes) to break down per-step latency into phases: move enumeration (RL + opponent), Princess AI, firing, heat, observation flattening, and reward computation. Also reports RSS memory at checkpoints, key object sizes, and tracemalloc top allocations.
+Profiles the env training builds: by default the Trebuchet Woodland scoreboard recipe (`configs/scoreboard_retrain/treb_woodland.yaml`: spatial CNN observation, enemy reachable-set channels, expected-damage reward; until 2026-12-06 it profiled the removed hierarchical-MLP observation). Monkey-patches sim internals with timing wrappers (zero sim code changes) to break down per-step latency into phases: move enumeration (RL + opponent), Princess AI, firing, heat, observation flattening (the spatial encoder, with the reach block as a sub-row), and reward computation. Also reports RSS memory at checkpoints, key object sizes, and tracemalloc top allocations.
 
 ## Feature Predictiveness Diagnostic
 

@@ -75,7 +75,7 @@ MegaMekSimEnv (gymnasium.Env)
 ## Compatibility
 
 Produces the same observation dict format as Java's `ObservationBuilder`, so:
-- `observation.py::flatten_observation_hierarchical()` works unchanged
+- `observation.py::flatten_observation_spatial()` works unchanged
 - `reward.py::CompositeReward` works unchanged
 - `train_ppo.py` and `agent.py` work unchanged — just swap env class
 
@@ -128,10 +128,7 @@ These config options (from `MegaMekConfig` in `config.py`) affect the sim backen
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `use_cnn` | `true` | CNN spatial board encoding (recommended) |
-| `action_space_type` | `"hierarchical"` | Only `"hierarchical"` supported with sim backend |
-| `max_destinations` | `100` | Cap on destinations in hierarchical action space |
-| `cnn_embed_dim` | `64` | CNN spatial embedding dimension |
+| `action_space_type` | `"hierarchical"` | The spatial CNN action space (`MultiDiscrete[n_hexes, 6]`); the only value the sim takes (`"flat"` is the Java env's collector mode). `use_cnn`, `max_destinations`, `cnn_embed_dim`: retired 2026-12-06 with the MLP / flat agents (`config.RETIRED_KEYS`: old values load, `use_cnn: false` is refused) |
 | `elevation_scale` | `"fixed"` | Elevation feature divisor: `"fixed"` (/10) or `"board_max"` (/board max elevation) |
 | `princess_reply_channels` | `false` | Add 4 CNN channels per reachable hex with the enemy's predicted position at firing time (see `reply.py`); CNN + 1v1 only, ~2–4× env step cost. Opponent-specific oracle: diagnostic only, never a default (`CLAUDE.md` Project Goal) |
 | `princess_reply_ghost` | `false` | Diagnostic variant of `princess_reply_channels` (eval configs): Princess's reply hex, but the enemy's facing / movement state there guessed as the predicted-reply block does (toward the candidate, cheapest move). Isolates the hex from the exchange planes' facing input (`docs/experiments/2026-11-20-oracle-ghost-facing.md`) |
