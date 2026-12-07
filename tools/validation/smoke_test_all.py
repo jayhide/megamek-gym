@@ -4,12 +4,13 @@
 Covers all critical integration paths between Python (megamek-gym) and Java (megamek).
 Auto-starts Java via the Gymnasium env — no manual two-terminal setup needed.
 
-Tests:
-  1. Basic Episode      — reset, random moves, game ends, obs shape correct
-  2. Truncation         — low round limit triggers truncated=True
-  3. Termination        — natural game end triggers terminated=True
-  4. Persistent Reset   — 3 episodes on same JVM without cold restart
-  5. Cross-Validation   — Python tactical features match Java calculations
+The eleven checks of ``TESTS`` (basic episode, truncation, termination, persistent
+reset, cross-validation, auto-wake pilot, fixed deployment, board consistency,
+pilot stats, feature distributions, spatial action space) are the one
+implementation of the smoke tests: ``tests/test_smoke.py`` (the canonical way to
+run them, ``pytest -m integration``) calls these functions and asserts on their
+result. Each returns ``(passed, detail)``; ``passed`` is ``None`` when the check
+had too little data to judge (a skip in pytest, SKIP here).
 
 Usage:
     poetry run python tools/validation/smoke_test_all.py [--megamek-dir ../megamek] [--port 9999] [--verbose]
@@ -96,6 +97,43 @@ def read_peak_memory(megamek_dir, port):
     return None
 
 
+class JavaCrash(RuntimeError):
+    """The Java env ended a game as a crash (``info["java_crash"]``)."""
+
+
+def java_exception_lines(megamek_dir, port, n=3):
+    """The last *n* ``Exception in thread`` lines of ``rl_java_{port}.log``."""
+    log_path = Path(megamek_dir) / f"rl_java_{port}.log"
+    try:
+        lines = [ln for ln in log_path.read_text(errors="replace").splitlines()
+                 if ln.startswith("Exception in thread")]
+    except OSError:
+        return []
+    return lines[-n:]
+
+
+def step_checked(env, action):
+    """``env.step`` that raises ``JavaCrash`` when the step is a crash.
+
+    The Java env answers a crash or a step timeout (``_handle_crash``) with a
+    terminal step, ``terminated=True, truncated=False``, and ``info["java_crash"]``;
+    a check reading only the two flags would see a game that ended (or pass,
+    if it does not read them). The message names the Java exception from the
+    port's log when there is one (e.g. a ``validate_caches`` AssertionError in
+    Princess's turn thread, after which she never moves and the step times out).
+    """
+    obs, reward, terminated, truncated, info = env.step(action)
+    if info.get("java_crash"):
+        inner = env.unwrapped
+        port = getattr(inner, "_port", inner.config.rl_port)
+        exc = java_exception_lines(inner.config.megamek_dir, port)
+        raise JavaCrash(
+            f"Java crashed or timed out mid-game (round {info.get('round', '?')}, "
+            f"port {port}); Java log: "
+            + (" | ".join(exc) if exc else "no 'Exception in thread' line"))
+    return obs, reward, terminated, truncated, info
+
+
 def _random_action(info, hierarchical=False):
     """Pick a random valid action from the info dict."""
     if hierarchical:
@@ -149,7 +187,7 @@ def run_episode(env, max_steps=500, action_fn=None, verbose=False):
         else:
             action = _random_action(info, hierarchical)
 
-        obs, reward, terminated, truncated, info = env.step(action)
+        obs, reward, terminated, truncated, info = step_checked(env, action)
         step += 1
 
         if verbose:
@@ -168,6 +206,22 @@ def run_episode(env, max_steps=500, action_fn=None, verbose=False):
 
         if step >= max_steps:
             raise RuntimeError(f"Episode did not end after {max_steps} steps")
+
+
+def play_out(env, info, max_steps=500):
+    """Random legal actions until the episode ends; returns (steps, terminated,
+    truncated). Gives up after *max_steps* steps with ``terminated`` and
+    ``truncated`` both False (the callers fail on that)."""
+    hierarchical = env.unwrapped._hierarchical
+    steps = 0
+    terminated = truncated = False
+    while steps < max_steps:
+        action = _random_action(info, hierarchical)
+        _, _, terminated, truncated, info = step_checked(env, action)
+        steps += 1
+        if terminated or truncated:
+            break
+    return steps, terminated, truncated
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +351,7 @@ def test_cross_validation(megamek_dir, port, verbose):
                             print(f"    MISMATCH: {m}")
 
             action = _random_action(info, inner._hierarchical)
-            obs, reward, terminated, truncated, info = env.step(action)
+            obs, reward, terminated, truncated, info = step_checked(env, action)
             step += 1
 
             if terminated or truncated:
@@ -320,9 +374,17 @@ def test_cross_validation(megamek_dir, port, verbose):
 
 
 def test_persistent_reset(megamek_dir, port, verbose):
-    """Persistent reset: 3 episodes on same JVM without cold restart."""
+    """Persistent reset: 3 episodes on same JVM without cold restart.
+
+    ``firing_strategy="none"`` (as the pytest copy since 2026-04-01, 01ea2b1):
+    the RL unit holds its fire (the bridge's ``NoFiringStrategy``; Princess
+    still fires), so the RL side cannot end a game inside the 3-round limit by
+    a kill or its own heat / ammunition; a game that ends early
+    (``terminated``) is combat, not a reset failure.
+    """
     config = base_config(megamek_dir, port,
-                         max_game_rounds=3, perf_log=True)
+                         max_game_rounds=3, perf_log=True,
+                         firing_strategy="none")
 
     num_episodes = 3
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
@@ -381,7 +443,7 @@ def test_auto_wake_pilot(megamek_dir, port, verbose):
                     )
 
             action = _random_action(info, env.unwrapped._hierarchical)
-            obs, reward, terminated, truncated, info = env.step(action)
+            obs, reward, terminated, truncated, info = step_checked(env, action)
             step += 1
 
             if verbose and step <= 5:
@@ -419,7 +481,6 @@ def test_fixed_deployment(megamek_dir, port, verbose):
 
     board_w = config.resolved_board_width
     board_h = config.resolved_board_height
-    board_size = board_w * board_h
 
     num_episodes = 2
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
@@ -432,24 +493,20 @@ def test_fixed_deployment(megamek_dir, port, verbose):
             if verbose:
                 print(f"    Episode {ep+1}: reset ok, n_legal_moves={n_legal}")
 
-            # Play out the episode (stand still)
-            steps = 0
-            while True:
-                obs, reward, terminated, truncated, info = env.step(0)
-                steps += 1
-                if terminated or truncated:
-                    break
-                if steps >= 500:
-                    return False, f"Episode {ep+1} did not end after 500 steps"
+            # Play out the episode
+            steps, terminated, truncated = play_out(env, info)
+            if not (terminated or truncated):
+                return False, f"Episode {ep+1} did not end after {steps} steps"
 
             if verbose:
                 print(f"    Episode {ep+1}: {steps} steps, "
                       f"terminated={terminated}, truncated={truncated}")
 
-        # Verify RL unit position from the observation. The 55 RL unit features
-        # start at index board_size. Position features (first 2: x/W, y/H)
-        # should match the fixed coords in both episodes.
-        rl_state_start = board_size
+        # Verify RL unit position from the observation. The RL unit's features
+        # open the observation (``flatten_observation_spatial``: base features,
+        # then the board channels); its first two are x/W, y/H and should match
+        # the fixed coords in both episodes.
+        rl_state_start = 0
         for ep in range(num_episodes):
             rl_x_norm = initial_obs_list[ep][rl_state_start]
             rl_y_norm = initial_obs_list[ep][rl_state_start + 1]
@@ -506,12 +563,9 @@ def test_board_consistency(megamek_dir, port, verbose):
                       f"elev range=[{min(elev_map.values())}, {max(elev_map.values())}]")
 
             # Play out to completion
-            steps = 0
-            while True:
-                obs, reward, terminated, truncated, info = env.step(0)
-                steps += 1
-                if terminated or truncated or steps >= 500:
-                    break
+            steps, terminated, truncated = play_out(env, info)
+            if not (terminated or truncated):
+                return False, f"Episode {ep+1} did not end after {steps} steps"
 
         # --- Check 1: all boards are identical across resets ---
         for ep in range(1, num_episodes):
@@ -601,12 +655,9 @@ def test_pilot_stats(megamek_dir, port, verbose):
             return False, f"Piloting mismatch: unit 0 has {p0}, unit 1 has {p1}"
 
         # Play out the episode so the JVM exits cleanly
-        step = 0
-        while True:
-            obs, reward, terminated, truncated, info = env.step(0)
-            step += 1
-            if terminated or truncated or step >= 500:
-                break
+        steps, terminated, truncated = play_out(env, info)
+        if not (terminated or truncated):
+            return False, f"Episode did not end after {steps} steps"
 
         return True, f"Both units: gunnery={g0}, piloting={p0}"
     finally:
@@ -649,7 +700,7 @@ def test_spatial_action_space(megamek_dir, port, verbose):
         steps_taken = 0
         while True:
             action = _random_action(info, hierarchical=True)
-            obs, reward, terminated, truncated, info = env.step(action)
+            obs, reward, terminated, truncated, info = step_checked(env, action)
             steps_taken += 1
 
             if verbose and steps_taken <= 5:
@@ -766,7 +817,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
             while True:
                 n_legal = info.get("n_legal_moves", 0)
                 action = np.random.randint(0, max(n_legal, 1))
-                obs, reward, terminated, truncated, info = env.step(action)
+                obs, reward, terminated, truncated, info = step_checked(env, action)
                 step += 1
 
                 if terminated or truncated:
@@ -784,7 +835,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
         env.close()
 
     if total_multi_move_steps < 5:
-        return True, f"Insufficient data ({total_multi_move_steps} multi-move steps)"
+        return None, f"Insufficient data ({total_multi_move_steps} multi-move steps)"
 
     # Report
     print(f"    Per-Move Feature Distributions ({total_multi_move_steps} multi-move steps):")
@@ -870,22 +921,24 @@ def main():
             signal.alarm(0)
 
         elapsed = time.monotonic() - t0
-        status = "PASS" if passed else "FAIL"
+        status = "SKIP" if passed is None else "PASS" if passed else "FAIL"
         mem = read_peak_memory(args.megamek_dir, port)
         mem_str = f" | JVM peak {mem[0]}MB/{mem[1]}MB" if mem else ""
         print(f"  [{status}] {detail} ({elapsed:.1f}s{mem_str})")
         print()
-        results.append((name, passed))
+        results.append((name, status))
 
     elapsed_total = time.monotonic() - t_total
-    num_passed = sum(1 for _, p in results if p)
+    num_passed = sum(1 for _, st in results if st == "PASS")
+    num_skipped = sum(1 for _, st in results if st == "SKIP")
     print("=" * 60)
-    print(f"Results: {num_passed}/{len(results)} passed ({elapsed_total:.1f}s)")
-    for name, passed in results:
-        print(f"  {'PASS' if passed else 'FAIL'}: {name}")
+    skipped = f", {num_skipped} skipped" if num_skipped else ""
+    print(f"Results: {num_passed}/{len(results)} passed{skipped} ({elapsed_total:.1f}s)")
+    for name, st in results:
+        print(f"  {st}: {name}")
     print("=" * 60)
 
-    sys.exit(0 if num_passed == len(results) else 1)
+    sys.exit(0 if num_passed + num_skipped == len(results) else 1)
 
 
 if __name__ == "__main__":
