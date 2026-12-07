@@ -1,6 +1,9 @@
 # Oracle-gap probe, round two: five more cells for the predicted-reply default
 
-Date: 2026-12-06 · Status: **prepared, not dispatched** (inbox `97-oracle-gap-round-two.yaml`)
+Date: 2026-12-06 · Status: **concluded 2026-12-07 — rule 4 "broad"**: predicted reply gains in 2 of 5 new cells
+(Preta Desert +13.1, Hunchback Desert +15.4; both gap cells, S 0.82 / 0.75), nothing hurts; Trebuchet Desert
+(G +4.975, P +3.2), Jenner Woodland (P +2.2) and Preta Woodland (P +2.4) sized, inconclusive (inbox
+`97-oracle-gap-round-two.yaml`, box queue `runs/queue__20261206_150842`, ran on deploy `330b77e`)
 Git: prepared on megamek-gym `ca14ad2` (master); configs, queue and this entry only, no code change. Box deploy today:
 `13fcbec`; `git diff 13fcbec ca14ad2 --stat -- megamek_gym train_ppo.py train_queue.py eval.py` is empty, so the
 deploy is needed only to carry the new configs / queue file. Sim = `39f3d84` behaviour (below, "Reach arm"); megamek
@@ -200,15 +203,228 @@ afterwards (scratch).
 
 ## Runs
 
-(to fill at dispatch / close-out)
+Box queue `runs/queue__20261206_150842` (inbox `97-oracle-gap-round-two.yaml`), 8 lanes, started 2026-12-06 15:08 UTC,
+last eval written 2026-12-07 17:10 UTC: **53 / 53 commands `success`**, no crash, every training run one session to
+update 616, `dirty: false`, deploy head **`330b77e`**, compiled pathfinder (fingerprint `82d9db2d1d6c7169`, every run
+and eval record), deploy-zone hash `ba2eda63870c` on every eval of every arm (reach included).
+
+**Rule 0 (reach validity):** `git diff --stat ca14ad2 330b77e -- megamek_gym train_ppo.py eval.py train_queue.py` is
+empty (330b77e adds the configs, queue file and this entry on top of `26cb668`), so the game-hash gate on `ca14ad2`
+(296 games IDENTICAL to the sim of the `sb1202` reach runs) holds for the deploy: the reach arm counts. No cell's reach
+seeds are > 10 apart (largest spread: Hunchback Desert 3.30).
+
+| Cell | reach (`sb1202`, file 90) | oracle | predictor (aux 0.5) | pred |
+|---|---|---|---|---|
+| Trebuchet Desert | `cnn-mir-treb-desert-sb1202__940{1,2}` | `cnn-mir-treb-desert-reachreply-og1206__940{1,2}` | `cnn-mir-treb-desert-auxc05-og1206__9401` (sha256 `e6a0fba5…`) | `cnn-mir-treb-desert-pred-og1206__940{1,2}` |
+| Preta Desert | `cnn-mir-preta-desert-sb1202__940{1,2}` | `cnn-mir-preta-desert-reachreply-og1206__940{1,2}` | `cnn-mir-preta-desert-auxc05-og1206__9401` (`b40e9632…`) | `cnn-mir-preta-desert-pred-og1206__940{1,2}` |
+| Hunchback Desert | `cnn-mir-hbk-desert-sb1202__940{1,2}` | `cnn-mir-hbk-desert-reachreply-og1206__940{1,2}` | `cnn-mir-hbk-desert-auxc05-og1206__9401` (`28eb5b34…`) | `cnn-mir-hbk-desert-pred-og1206__940{1,2}` |
+| Jenner Woodland | `cnn-mir-jenner-woodland-sb1202__940{1,2}` | — | `cnn-mir-jenner-woodland-auxc05-og1206__9401` (`5a5239bb…`) | `cnn-mir-jenner-woodland-pred-og1206__940{1,2}` |
+| Preta Woodland | `cnn-mir-preta-woodland-sb1202__940{1,2}` | — | `cnn-mir-preta-woodland-auxc05-og1206__9401` (`ad62d9ad…`) | `cnn-mir-preta-woodland-pred-og1206__940{1,2}` |
+
+Every pred run's `run.json` `queue.after.parent_checkpoint_sha256` equals the sha256 of its predictor's
+`checkpoints/latest.pt` and of both queue-dir copies (checked at close-out). Evals: 2 × 1,000 greedy games per run
+(eval seeds 1 and 2, own config, `latest.pt` at update 616) — 20 new eval records (oracle, pred); the 20 reach eval
+records are the `sb1202` ones (eval commit `609ff52`), carried over.
 
 ## Results
 
-(to fill)
+Per training seed: mean of eval seeds 1 and 2 (1,000 greedy games each). W / L / D in % of games; W − L in points;
+rounds = mean episode length; pred acc = eval `summary.pred_reply_acc` (mean of the two evals). All numbers read at
+close-out from the run / eval records (none carried over from another entry except round one's, in "Across cells").
+
+**Trebuchet, Desert Mountain 2**
+
+| Arm | Seed | eval 1 / 2 win % | Win % | L | D | W − L | Rounds | pred acc |
+|---|---|---|---|---|---|---|---|---|
+| reach | 9401 | 74.2 / 76.9 | 75.55 | 18.00 | 6.45 | +57.55 | 9.2 | — |
+| reach | 9402 | 74.6 / 76.5 | 75.55 | 18.90 | 5.55 | +56.65 | 8.8 | — |
+| oracle | 9401 | 81.6 / 79.9 | 80.75 | 15.50 | 3.75 | +65.25 | 9.3 | — |
+| oracle | 9402 | 79.6 / 81.0 | 80.30 | 15.85 | 3.85 | +64.45 | 8.9 | — |
+| pred | 9401 | 78.4 / 79.3 | 78.85 | 15.55 | 5.60 | +63.30 | 9.3 | 0.689 |
+| pred | 9402 | 79.1 / 78.2 | 78.65 | 16.00 | 5.35 | +62.65 | 9.8 | 0.719 |
+| **means** | | | reach **75.55**, oracle **80.525**, pred **78.75** | 18.45 / 15.68 / 15.78 | 6.0 / 3.8 / 5.5 | +57.10 / +64.85 / +62.98 | | |
+
+**Preta, Desert Mountain 2**
+
+| Arm | Seed | eval 1 / 2 win % | Win % | L | D | W − L | Rounds | pred acc |
+|---|---|---|---|---|---|---|---|---|
+| reach | 9401 | 62.3 / 65.6 | 63.95 | 15.35 | 20.70 | +48.60 | 20.4 | — |
+| reach | 9402 | 64.1 / 64.1 | 64.10 | 15.05 | 20.85 | +49.05 | 20.3 | — |
+| oracle | 9401 | 79.0 / 79.6 | 79.30 | 11.20 | 9.50 | +68.10 | 19.3 | — |
+| oracle | 9402 | 79.4 / 81.8 | 80.60 | 10.25 | 9.15 | +70.35 | 19.6 | — |
+| pred | 9401 | 76.2 / 77.3 | 76.75 | 13.70 | 9.55 | +63.05 | 19.9 | 0.536 |
+| pred | 9402 | 76.7 / 78.4 | 77.55 | 13.60 | 8.85 | +63.95 | 19.5 | 0.548 |
+| **means** | | | reach **64.025**, oracle **79.95**, pred **77.15** | 15.20 / 10.73 / 13.65 | 20.8 / 9.3 / 9.2 | +48.83 / +69.23 / +63.50 | | |
+
+**Hunchback, Desert Mountain 2**
+
+| Arm | Seed | eval 1 / 2 win % | Win % | L | D | W − L | Rounds | pred acc |
+|---|---|---|---|---|---|---|---|---|
+| reach | 9401 | 58.5 / 58.1 | 58.30 | 14.60 | 27.10 | +43.70 | 18.0 | — |
+| reach | 9402 | 53.6 / 56.4 | 55.00 | 16.15 | 28.85 | +38.85 | 17.3 | — |
+| oracle | 9401 | 77.5 / 76.4 | 76.95 | 17.15 | 5.90 | +59.80 | 11.5 | — |
+| oracle | 9402 | 76.5 / 78.7 | 77.60 | 16.45 | 5.95 | +61.15 | 11.4 | — |
+| pred | 9401 | 72.4 / 73.2 | 72.80 | 18.90 | 8.30 | +53.90 | 11.4 | 0.691 |
+| pred | 9402 | 71.8 / 70.7 | 71.25 | 20.00 | 8.75 | +51.25 | 11.7 | 0.714 |
+| **means** | | | reach **56.65**, oracle **77.275**, pred **72.025** | 15.38 / 16.80 / 19.45 | 28.0 / 5.9 / 8.5 | +41.28 / +60.48 / +52.58 | | |
+
+**Jenner, Woodland** (pred only)
+
+| Arm | Seed | eval 1 / 2 win % | Win % | L | D | W − L | Rounds | pred acc |
+|---|---|---|---|---|---|---|---|---|
+| reach | 9401 | 78.4 / 76.3 | 77.35 | 20.15 | 2.50 | +57.20 | 8.6 | — |
+| reach | 9402 | 78.3 / 76.3 | 77.30 | 20.90 | 1.80 | +56.40 | 8.7 | — |
+| pred | 9401 | 80.1 / 79.1 | 79.60 | 19.05 | 1.35 | +60.55 | 9.6 | 0.690 |
+| pred | 9402 | 78.8 / 80.1 | 79.45 | 18.20 | 2.35 | +61.25 | 9.5 | 0.703 |
+| **means** | | | reach **77.325**, pred **79.525** | 20.53 / 18.63 | 2.2 / 1.9 | +56.80 / +60.90 | | |
+
+**Preta, Woodland** (pred only)
+
+| Arm | Seed | eval 1 / 2 win % | Win % | L | D | W − L | Rounds | pred acc |
+|---|---|---|---|---|---|---|---|---|
+| reach | 9401 | 80.0 / 81.3 | 80.65 | 14.40 | 4.95 | +66.25 | 21.0 | — |
+| reach | 9402 | 81.4 / 81.1 | 81.25 | 14.75 | 4.00 | +66.50 | 21.0 | — |
+| pred | 9401 | 82.7 / 85.5 | 84.10 | 11.25 | 4.65 | +72.85 | 19.8 | 0.571 |
+| pred | 9402 | 82.7 / 82.6 | 82.65 | 12.55 | 4.80 | +70.10 | 20.1 | 0.570 |
+| **means** | | | reach **80.95**, pred **83.375** | 14.58 / 11.90 | 4.5 / 4.7 | +66.38 / +71.48 | | |
+
+### The rule, step by step
+
+Win % are exact game counts / 10 (1,000 games per eval), so G and P below are exact, not rounded.
+
+| Cell | Step 1: G (ΔWL oracle) | Gate | Step 2: S | Step 3: P (ΔWL pred) | Pred reading |
+|---|---|---|---|---|---|
+| Trebuchet Desert | **+4.975** (+7.75); oracle seeds 80.75 / 80.30 above reach 75.55 / 75.55 | 3 < G < 5 → **sized, inconclusive** (short of the gap threshold by 0.025) | not read | **+3.20** (+5.88); pred seeds 78.85 / 78.65 above both reach seeds | 2 < P < 5 → **sized, inconclusive** |
+| Preta Desert | **+15.925** (+20.40); oracle seeds 79.30 / 80.60 above 63.95 / 64.10 | **gap** | **0.82**, pred seeds above → **recovers** | **+13.125** (+14.68); pred seeds 76.75 / 77.55 above | **pred gains** |
+| Hunchback Desert | **+20.625** (+19.20); oracle seeds 76.95 / 77.60 above 58.30 / 55.00 | **gap** | **0.75**, pred seeds above → **recovers** | **+15.375** (+11.30); pred seeds 72.80 / 71.25 above | **pred gains** |
+| Jenner Woodland | — | — | — | **+2.20** (+4.10); pred seeds 79.60 / 79.45 above 77.35 / 77.30 | 2 < P < 5 → **sized, inconclusive** (not "no gain": \|P\| > 2) |
+| Preta Woodland | — | — | — | **+2.425** (+5.10); pred seeds 84.10 / 82.65 above 80.65 / 81.25 | 2 < P < 5 → **sized, inconclusive** |
+
+**Step 4 (across cells):** no cell hurts: every pred seed of every cell is above both of its reach seeds (smallest
+margin Jenner Woodland, 79.45 vs 77.35, +2.10). No gap cell is
+"partial" or "does not carry" (both recover). "Pred gains" in **2 of the 5 new cells** (Preta Desert, Hunchback
+Desert) → **broad**: the gain is not confined to the Jenner and the asymmetric Preta pairing.
+
+*k of 9.* Round one's cells had no W − L criterion; read by this entry's step 3 on their recorded numbers: Preta vs
+Hunchback Woodland (pr1201: P +6.68, every pred seed above every reach seed, ΔWL ≈ +10.1) **gains**; Jenner Desert
+(P +10.08, ΔWL +22.1) **gains**; UrbanMech Desert (P +6.30, pred seeds 55.80 / 65.00 above reach 54.15 / 54.05, ΔWL
+**+5.00 exactly**) gains **by the letter, at the threshold** — round one read it as one pred seed leaving the ridge
+standoff and one not; Hunchback Woodland (P 0.00) no gain. So the pred column gains in **5 of 9 measured cells (4
+without the threshold cell)**, is sized-inconclusive (+2.2 to +3.2, every pred seed above every reach seed) in 3 and
+flat in 1; it is below reach in none.
+
+**Axes (reported, not a branch):** H2 (both Trebuchet and Preta Desert gap cells) is **not met as written**: the
+Trebuchet's G is 4.975. The board still carries both clear gains — the Hunchback Desert cell, a non-jumper and not
+the Preta, has the largest gap measured so far (+20.6) — so the Desert board, not the unit, is where opponent
+information pays most among these cells. H1 (Jenner Woodland gains): no (P +2.2, inconclusive). H3 (Preta Woodland
+gains): no (P +2.4, inconclusive).
+
+**Mean P over every measured mirror cell** (round one's three and these five): (10.08 + 6.30 + 0.00 + 3.20 + 13.125 +
+15.375 + 2.20 + 2.425) / 8 = **+6.59** win points per cell (+6.60 over nine with Preta vs Hunchback's +6.68). Median
++4.75; four of eight mirror cells ≥ +6.
+
+### Where G and P come from
+
+- **Preta and Hunchback Desert: draws into wins.** Reach draws 20.8 / 28.0 % (the Desert standoffs); the oracle
+  brings them to 9.3 / 5.9 % and the pred block to 9.2 / 8.5 %. Unlike UrbanMech Desert (round one), the decided
+  games go mostly the agent's way: Preta losses fall (15.2 → 10.7 oracle, 13.7 pred), Hunchback losses rise little
+  (15.4 → 16.8 oracle, 19.5 pred). Games are shorter on the Hunchback (17.7 → 11.5 rounds), unchanged on the Preta
+  (~20). The Hunchback Desert gain (+15.4) is larger than the [6M budget](2026-12-04-budget-6m.md)'s +4.15 for the
+  same cell.
+- **Trebuchet Desert: losses and draws, a little of each.** Oracle losses 18.5 → 15.7, draws 6.0 → 3.8; pred losses
+  15.8, draws 5.5. Both seeds of both arms above both reach seeds (the reach seeds are identical, 75.55 / 75.55), so
+  the direction is consistent; the size sits under the rule's 5-point gate.
+- **Woodland cells: losses.** Jenner losses 20.5 → 18.6; Preta losses 14.6 → 11.9, draws unchanged. Small, every
+  seed the same direction, under the gate.
+
+### Predictor accuracy
+
+| Cell | predictor final `losses/aux_acc` (last 20) | pred runs `charts/pred_reply_acc`, last 20 updates (s1 / s2) | eval `pred_reply_acc` (mean of 4) |
+|---|---|---|---|
+| Trebuchet Desert | 0.826 (0.813) | 0.657 / 0.687 | 0.704 |
+| Preta Desert | 0.840 (0.840) | 0.547 / 0.540 | 0.542 |
+| Hunchback Desert | 0.867 (0.871) | 0.671 / 0.703 | 0.703 |
+| Jenner Woodland | 0.635 (0.639) | 0.632 / 0.619 | 0.696 |
+| Preta Woodland | 0.581 (0.569) | 0.557 / 0.564 | 0.571 |
+
+The predictors' accuracy on their own (sampling) training rollouts is 0.58–0.87; on the pred policies' greedy play
+it is lower on the Desert cells (0.54–0.70: the pred policies go where the predictor did not see them) and about the
+same on Woodland. The cell with the least accurate predictor under greedy play (Preta Desert, 0.54) has the largest
+share (S 0.82): as in round one, top-1 accuracy is not what binds.
+
+### Cost (measured against the entry's model)
+
+Box hours per run (`progress.elapsed_seconds`); reach = the `sb1202` runs (file 90, a different queue load: eight
+reach runs, no oracle).
+
+| Cell | reach h (s1 / s2) | predictor h (model) | oracle h (model) | pred h (model) | oracle / reach | pred / reach | predictor + 2 pred vs 2 reach |
+|---|---|---|---|---|---|---|---|
+| Trebuchet Desert | 3.56 / 3.29 | 5.77 (6.3) | 11.64 / 11.53 (13.2) | 9.68 / 9.38 (9.6) | 3.4× | 2.8× | 3.6× |
+| Preta Desert | 3.68 / 3.64 | 5.29 (6.1) | 17.46 / 17.47 (14.6) | 6.29 / 6.32 (7.7) | 4.8× | 1.7× | 2.5× |
+| Hunchback Desert | 3.25 / 3.11 | 5.91 (5.8) | 7.15 / 6.80 (8.6) | 3.96 / 3.37 (7.0) | 2.2× | 1.2× | 2.1× |
+| Jenner Woodland | 5.06 / 5.05 | 6.54 (8.1) | — | 14.98 / 13.51 (16.0) | — | 2.8× | 3.5× |
+| Preta Woodland | 3.94 / 4.07 | 5.92 (6.8) | — | 10.12 / 10.45 (10.1) | — | 2.6× | 3.3× |
+
+The Hunchback Desert pred runs were the queue's last entries (12:58–17:08 UTC on 2026-12-07, the box emptying: SPS
+210 / 246 against reach's 255 / 267), so their 1.2× is a lightly loaded box, not the layout (workstation step ratio
+2.2×). Lane-hours (queue `duration_seconds`): **197** (oracle 72.1, predictors 29.4, pred 88.1, evals 7.4) against
+~212 planned; wall **26.0 h** against ~30 h (26–36). **For the default:** a pred column costs per cell a 5.3–6.5 h
+predictor (1.3–1.9× one reach run) plus pred runs at 1.7–2.8× reach on a loaded box — the cell's whole pred column
+2.1–3.6× its two reach runs, ~3× typical, as round one measured.
+
+### Predictions scored
+
+| Prediction | Measured | Scored |
+|---|---|---|
+| G Trebuchet Desert 3–9, central 5; from losses | +4.975; losses −2.8, draws −2.2 | confirmed (in range; losses and draws about equally) |
+| G Preta Desert 4–10, central 6; losses and draws | +15.9; draws −11.5, losses −4.5 | **missed** (higher) |
+| G Hunchback Desert 2–7, mostly draws, ΔWL < 5 | +20.6, draws −22.1, ΔWL +19.2 | **missed** (far higher; a gap in play, not decided games) |
+| gap cells among the three full cells: 1–2 | 2 (Preta, Hunchback Desert) | confirmed (not the cells expected: the Trebuchet was predicted the clearer) |
+| S in a gap cell 0.6–1.0 | 0.82 / 0.75 | confirmed |
+| P Jenner Woodland 3–8, central 5 | +2.2 | **missed** (lower) |
+| P Preta Woodland 0–4, central 2 | +2.4 | confirmed |
+| no cell with P < −2 | lowest P +2.2 | confirmed |
+| predictor top-1: Hunchback D 0.75–0.85, Trebuchet D 0.55–0.75, Preta D / W 0.5–0.7, Jenner W 0.35–0.5 | 0.703 / 0.704 / 0.542 / 0.571 / 0.696 | **missed** for Hunchback D (lower) and Jenner W (much higher); confirmed for the other three |
+| step 4 branch: broad 45 %, narrow 45 %, hurts 10 % | broad | confirmed (at its prior) |
+| cost: each training run within ±25 % of the model | 19 of 21 runs within; Hunchback Desert pred −43 / −52 % (box emptying) | **missed** for two runs |
+
+The misses on the result again go one way: on Desert Mountain 2 the reply is worth more than predicted, and on the
+two draw-heavy Desert cells most of it is the standoff decided in the agent's favour. The one prediction built on the
+jumper (H1: Jenner Woodland gains) failed, and the Jenner's predictor names her hex far more often on Woodland (0.70)
+than on Desert (0.44 in round one) without the block buying much there.
 
 ## Conclusion
 
-(to fill)
+On five more scoreboard cells of the deployed sim, the opponent-agnostic `predicted_reply_channels` block gains by
+the rule in two — **Preta Desert (+13.1 win %, W − L +14.7) and Hunchback Desert (+15.4, W − L +11.3)**, both cells
+where the Princess-reply oracle has a gap (+15.9 / +20.6) and the block recovers most of it (S 0.82 / 0.75) — and
+is positive but under the 5-point gate in the other three (Trebuchet Desert +3.2, Jenner Woodland +2.2, Preta
+Woodland +2.4), with every pred seed of every cell above both of its reach seeds. The Trebuchet Desert oracle gap is
++4.975: **sized, inconclusive by 0.025**, not a gap. Rule 4's **"broad"** branch fires: the gain is not confined to
+the Jenner and the asymmetric Preta pairing. With round one, the pred column gains in 5 of 9 measured cells (4 if
+UrbanMech Desert, exactly at the W − L threshold, is left out), is below reach in none, and is worth **+6.6 win
+points per mirror cell on average** (+0 to +15). Where it pays is the board, not the jumper: the three Desert cells
+with a standoff or a ridge exchange carry the large gains; the Woodland cells, the Jenner's included, gain ~2.
+
+**Open decision (the user's), unchanged in form:** make predicted reply the recipe of the next scoreboard retrain?
+What the rule adds: breadth (gains in 5 of 9 cells, never a loss), and the cost measured again — per cell a ~6 h
+predictor (retrained per pairing / opponent) and pred runs at 1.7–2.8× reach on a loaded box, ~3× a reach column
+overall. No default, recipe, BASELINES column or design statement was changed by this entry.
+
+## Next steps
+
+- **Desert standoff: does the pred block solve it?** (BACKLOG, proposed) On Preta and Hunchback Desert the gain is
+  mostly standoff draws decided. Score the four pred and four reach checkpoints of the two cells with the
+  [Desert standoff](2026-12-06-desert-standoff-scope.md) measure (`tools/analysis/loss_anatomy.py run` +
+  `tools/analysis/standoff_score.py compare`): standoff share s and Δ(W − L) per seed. Decides whether opponent
+  information is a fix for the standoff the file-98 arms target, and is the cheap comparison point for them.
+  Workstation, eval-only, ≤ 4 processes, ~2 h.
+- **One predictor per board instead of per cell** (BACKLOG, proposed): the predictor is ~6 h of every pred column
+  and is retrained per pairing. Eval-only first: evaluate each Desert pred checkpoint with another Desert cell's
+  predictor swapped in (same board, other unit pairing) — does P survive a predictor that was not trained on its
+  pairing? If yes, a pooled-pairing predictor is the training arm. Workstation, eval-only, ~2 h; needs a config
+  override of `predicted_reply_channels` (sha256 check) at eval.
+- The default question is the user's; nothing else follows until it is decided.
 
 ## Dispatch (for the user / dispatcher)
 
