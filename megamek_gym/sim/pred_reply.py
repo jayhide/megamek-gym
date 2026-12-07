@@ -53,7 +53,9 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -92,6 +94,43 @@ def file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def resolve_predictor_path(path: str, checkout: str | os.PathLike | None = None) -> tuple[str, str | None]:
+    """``predicted_reply_channels`` as ``(path to open, base)``.
+
+    Checkpoints store the predictor relative to the repo root the run trained
+    in (``runs/queue__…/checkpoints/NN_<parent>.pt``), so a tool run from
+    another directory, or from a git worktree without the main checkout's
+    ``runs/``, would not find it.  A relative path is tried against the
+    working directory first (the trainer's case: unchanged), then *checkout*
+    (default: the checkout this module is imported from), then the main
+    checkout's root (a git worktree shares the main checkout's ``runs/``); the
+    first that is a file wins, and *base* names which ("cwd", "checkout",
+    "main checkout"; "absolute" for an absolute path; None when none exists:
+    the path is returned unchanged).  The file found is still checked against
+    ``predicted_reply_channels_sha256`` by ``ReplyPredictor``.
+    """
+    p = Path(path)
+    if p.is_absolute():
+        return str(p), "absolute"
+    if p.is_file():
+        return str(p), "cwd"
+    here = Path(checkout) if checkout is not None else Path(__file__).resolve().parents[2]
+    bases = [("checkout", here)]
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=10).stdout.strip()
+        if common:
+            bases.append(("main checkout", Path(common).parent))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for label, base in bases:
+        cand = base / p
+        if cand.is_file():
+            return str(cand), label
+    return path, None
+
+
 class ReplyPredictor:
     """A frozen enemy-hex predictor loaded from a checkpoint with an
     auxiliary head (``aux_enemy_coef > 0``, ``enemy_reach_channels: true``).
@@ -104,8 +143,12 @@ class ReplyPredictor:
     def __init__(self, path: str, board_h: int, board_w: int, expected_channels: int,
                  jump_mode: str, expected_sha256: str = ""):
         from megamek_gym.agent import load_spatial_agent
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"predicted_reply_channels checkpoint not found: {path}")
+        stored = path
+        path, base = resolve_predictor_path(path)
+        if base is None:
+            raise FileNotFoundError(
+                f"predicted_reply_channels checkpoint not found: {stored} (tried the working "
+                "directory, this checkout and the main checkout's root)")
         if expected_sha256:
             actual = file_sha256(path)
             if actual != expected_sha256.lower():
