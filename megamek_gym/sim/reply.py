@@ -199,7 +199,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     if predict:
         # (the RL unit inside a building: the level-aware stacking check)
         round_paths = RoundPaths(opp, board, (rl.x, rl.y),
-                                 stacking_occupant(rl, board) if board.has_any_building else None)
+                                 stacking_occupant(rl, board) if board.has_any_building else None,
+                                 sprint=game.allow_sprint)
         opp_moves = round_paths.base
         if not opp_moves:
             predict = False
@@ -239,7 +240,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                 lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,
                                        True, anchor, set(), None),
                 damage_at_1, max_range, calc_enemy_xy=round_paths.calc_hex((hx, hy)),
-                others={(hx, hy): rl.template.tonnage})
+                others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint)
             cands = choice.paths
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=anchor,

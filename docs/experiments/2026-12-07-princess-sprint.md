@@ -1,0 +1,159 @@
+# Princess's sprints (TacOps sprinting option on)
+
+Date: 2026-12-07 · Status: concluded (port done; gates in "Gates")
+Git: megamek-gym branch `princess-sprint` (off master `3a162de`), megamek branch
+`rl-princess-sprint-dump` (main `58f1e61fa3` + `rl-mtc-dump` + `rl-hazard-dump`, logging only)
+
+BACKLOG row: "Port Princess's sprint decorations". Blocks root Future Goal 3 (sprint in training):
+until the sim's Princess handles the option as Java's, no `allow_sprint` result can be read.
+
+## Question and what was written down before the collections
+
+What does Java's Princess do with `tacops_sprint` on, and does the sim's do the same under
+`allow_sprint`?
+
+Reading of the source before any game (to be confirmed or refuted by Java's records):
+
+1. Her unit paths do not sprint: `PathEnumerator` searches to run MP
+   (PathEnumerator.java:289, `min(getRunMPWithoutMASC, getRunMP(NO_GRAVITY))`).
+2. Her long-range list does: `PathDecorator.decorateGroundPath` (PathDecorator.java:132) decorates at
+   sprint MP whatever the option; with the option on `MoveStep` compiles a step past run MP within
+   sprint MP as `MOVE_SPRINT` (MoveStep.java:2165-2186, `canUseSprint` :4168) instead of
+   `MOVE_ILLEGAL`, so `PathRanker.validatePaths` (:218) keeps those paths, `clipToPossible`
+   (Princess.java:2992) keeps the long-range path up to sprint MP and
+   `BulldozerMovePath.addStep` starts its leveling costs later.
+3. Her ranker has no sprint rule: the quick estimate (`BasicPathRanker.java:480-486`) is
+   `getMaxDamageAtRange × 0.42` whatever the movement type, as if she could fire after sprinting;
+   the fall term reads the path's success probability (rolls at +2 for a sprint,
+   `Entity.addConditionBonuses`, Entity.java:8013); the physical terms go through
+   `FireControl.guessToHitModifierPhysical` (her own kick after a sprint impossible; the enemy's
+   kick at her sprint path −1, `TH_TAR_SPRINT`, FireControl.java:384-387).
+4. A sprinted enemy changes nothing in her quick estimate (no to-hit in it); it is −1 in her kick
+   guess and in her fire control (both already pinned, `tests/test_sprint_java.py`).
+
+Decision rule: the port is accepted on Java's own records in the pattern of
+`tests/test_princess_longrange.py` — per decision of real-Princess games with the option on: the
+long-range search, the clipped path, the decorations with their movement type, the ranked set and
+behaviour, rank and expected damage bit for bit, her pick first — exact on Woodland / Desert
+Mountain 2, counted by cause on BattleForce 2 / City (Downtown) (the unit-path gaps there are
+known and out of scope). Stop and report instead if Java's Princess turns out not to sprint, or if
+her sprints need machinery beyond the long-range list.
+
+## Collections
+
+All on megamek `rl-princess-sprint-dump` (`bc731f3993`), `tacopsSprint` on, the real Princess,
+`MEGAMEK_RL_DEBUG=paths,physk`, `tools/validation/princess_path_states.py --tacops-sprint
+--keep-logs` (new options: `--policy`, `--opp-unit`, `--opp-state`, `--cell`). Her dice and ties are
+not reproducible, so the records are the pin, not the seeds.
+
+| Cells | Games | What |
+|---|---|---|
+| `c1_{wood,des,bf,dt}_park` | 4 × 18 | six mirrors, the RL unit parked on its start hex, 8 rounds |
+| `c1_{wood,des,bf,dt}_eng` | 4 × 18 | six mirrors, the RL unit on the `engage` policy (it sprints itself) |
+| `prone_{hb,jn,tb}` | 3 × 6 | her Hunchback / Jenner / Trebuchet with a leg destroyed (`destroy_locations`), 4–5 hexes from a parked RL unit |
+| `kick_{w14,w15,d14,d15}` | 4 × 6 | her Locust without its laser (`weapons_destroyed: [2]`) closing on a parked RL unit, Woodland and Desert Mountain 2 |
+
+174 games, 1,080 decisions → `tests/data/princess_sprint_states.json.gz` (853 kB) and
+`tests/data/princess_sprint_kicks.json.gz` (13 sprint paths next to a moved enemy with Java's kick
+guesses). A first run of the kick cells destroyed weapon 0 (a machine gun in Java's weapon order, not
+the laser) and is not in the fixture.
+
+## Results (all measured, `tests/test_princess_sprint.py`)
+
+**What Java's Princess does.** She sprints. Java's pick is a `MOVE_SPRINT` path in 81 of the 596
+compared decisions of the Woodland / Desert Mountain 2 cells (17 of 103 with the RL unit parked on
+Woodland), always from her long-range list or as a prone turn. Reading 2–4 above held; reading 1
+was wrong in one place:
+
+- **Long-range list (reading 2, confirmed):** 28,266 sprint decorations in the exact cells' lists;
+  the clipped long-range path runs to sprint MP.
+- **Unit paths (reading 1, refuted for prone units):** a prone unit's turns lying down
+  (`PronePathFinder`) past run MP are `MOVE_SPRINT` unit paths: a mek on one leg has walk 1, run 1,
+  sprint 2 (`Mek.getSprintMP`, Mek.java:1050-1069), so its two-hexside turns are sprints, ranked
+  with own damage and picked. Standing units' unit paths do not sprint (search to run MP).
+- **Ranker (reading 3, confirmed):** 729 stored sprint paths ranked bit for bit (rank and expected
+  damage), 57 of them with own damage > 0: she scores a sprint as if she could fire. The sim's
+  former zero (`princess.score_move_parts`, marked NOT JAVA) is removed.
+- **Kick guesses (reading 3 / 4, confirmed; the `TH_TAR_SPRINT` pin):** on the 13 sprint paths next
+  to a moved enemy her own kick is impossible and the enemy's kick is Java's number exactly — 7 on
+  the eight standing paths, 8 for the same path as a run (the control).
+
+**The port against the records.**
+
+| Cells | Compared | Decision ok | Not reproduced | Rank exact / her pick first |
+|---|---|---|---|---|
+| Woodland, Desert Mountain 2 (`c1_*`) | 459 | 456 | 3 (named, none a sprint) | 453 / 453 |
+| prone | 42 | 40 | 2 (pilot state not in the observation) | 28 / 28 (12 stale-unit skips) |
+| kick | 95 | 95 | 0 | 95 / 95 |
+| BattleForce 2 | 215 | 185 | 30 (unit paths 25, long-range set 4, ranked set 1) | 188 / 188 |
+| City (Downtown) | 203 | 57 | 146 (unit paths 128, ranked set 15, behaviour 3) | 59 / 59, 7 ranks differ |
+
+Searches and lists differ nowhere on the exact cells; with the option's flag off in the sim all 19
+long lists of `c1_wood_park` differ (control), 11 of 13 `prone_tb` decisions lose their unit paths
+(control), and the old zero rule moves ranks (control).
+
+The five exceptions on the exact cells are the same with the flag off (not sprint behaviour):
+`c1_wood_eng` Locust seed 10 round 6 (her list is neither the one found around the RL unit's old hex
+nor around its new one), `c1_des_eng` Jenner seed 11 rounds 6–7 (her Jenner standing on one leg:
+Java has no jump onto two hexes the sim lists), and two prone decisions with three pilot hits (the
+observation does not say her pilot is awake). The first two are proposed BACKLOG rows.
+
+BattleForce 2 and Downtown are counted, not exact, as before the port (bridge, pavement, buildings:
+`docs/sim-status.md` "Princess's candidate paths"); what the option adds there was not separated.
+
+**Found on the way (fixed, test helper only):** `tests/sim_validation/reconstruct.py` did not set
+the per-actuator leg flags (`upper_leg_destroyed` / `lower_leg_destroyed` / `foot_destroyed`) of a
+reconstructed unit, so the enemy's kick guess missed a foot hit (+1) on one Desert decision.
+
+## Behaviour changes
+
+With `allow_sprint` off: none (gates below). With `allow_sprint` on:
+
+- the sim's Princess sprints (long-range clipped path and decorations up to sprint MP, prone turns
+  past run MP), and scores a sprint path's own damage like any path's;
+- `reply.predict_replies` passes the option, so `princess_reply_channels`, `princess_reply_ghost`,
+  `predicted_reply_oracle_hex` and `predicted_reply_correct_prob` change with it under
+  `allow_sprint` (no checkpoint was trained with both);
+- the game-hash sprint cells change (list in "Gates"); references not re-recorded.
+
+## Gates
+
+All measured on the branch's tree (workstation, 2026-12-07).
+
+- **Game hash** (`tools/validation/game_hash.py check`, references not re-recorded):
+  `tests/data/game_hashes_long.json` IDENTICAL in both pathfinder forms (64 games);
+  `tests/data/game_hashes.json`: 285 of 296 games identical, 11 differ, the same 11 with the same
+  digests in the compiled and the pure-Python form, all in the two cells with `allow_sprint`:
+  `locust_bf2_sprint` seeds 1000, 1001, 1003, 1005, 1006, 1007 and `jenner_downtown_sprint` seeds
+  1001, 1002, 1003, 1004, 1005. `tests/test_game_hash.py::test_games_match_the_reference`
+  therefore fails for `jenner_downtown_sprint` (both forms) until the references are re-recorded
+  after review on the integrated tree.
+- **Whole-game parity gate** (`outcome_parity.py gate --workers 4`, 25,000 sim games): "GATE: no
+  group moved" — no MOVED, BRANCH, NEW or UNATTRIBUTED group (no parity cell plays with the
+  option).
+- **Unit suite**: 2,894 passed, 3 failed: the two game-hash tests above and the doc-consistency
+  path check, which failed only because the new test file was not yet tracked (passes once added).
+- **Validation suite** (megamek `rl-princess-sprint-dump`): no assertion failed. First run 182
+  passed / 66 errors, second run 220 passed / 28 errors, every error a fixture of one Java trace
+  whose JVM gave up waiting for its client ("Accept timed out", load average ~19 with 11 JVMs on
+  this machine); the 28 (`tests/test_val_physical_exchange.py`) pass rerun alone at
+  `--trace-workers 6`. The first run's output was not kept beyond its last 40 lines
+  (`test_val_physical_exchange.py`, `test_val_water_cover.py` and earlier ones not seen); the
+  second run covers every test of the suite.
+- **Pins moved in existing tests**, all by the reconstruction fix above (confirmed: with the fix
+  reverted the four files pass on their old pins), all toward Java: `test_princess_herding.py`
+  exact choice 748 → 756; `test_princess_los_state.py` the 4 paths "off" exact (12,922 → 12,926,
+  each control −4); `test_princess_hazard.py` BattleForce 2 decisions with every rank exact 116 →
+  117 and one prone-water decision exact; `test_princess_tie_break.py` 613 → 614 cases.
+- **Speed** (8 seeded random games per cell, pure-Python pathfinder, run beside the parity gate, so
+  noisy): ms per step with `allow_sprint` on, master → branch: Hunchback Woodland 8.5 → 8.6,
+  Locust Desert Mountain 2 23.7 → 23.1, Trebuchet Woodland 11.9 → 12.9; with the option off
+  unchanged. She sprinted in 13 / 16 / 10 of those games' rounds on the branch, 0 on master.
+
+## Conclusion
+
+Java's Princess sprints with the option on, through her long-range (`MoveToContact`) list and a
+prone unit's turns, and ranks sprints as if she could fire after them. The sim does the same on
+every Woodland / Desert Mountain 2 record collected. The BACKLOG row "Port Princess's sprint
+decorations" is done; Future Goal 3 is no longer blocked by Princess (how the agent selects a
+sprint remains the user's decision).

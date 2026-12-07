@@ -106,6 +106,11 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
             rl.get("upper_leg_hits", 0) + rl.get("lower_leg_hits", 0) + rl.get("foot_hits", 0),
             ll.get("upper_leg_hits", 0) + ll.get("lower_leg_hits", 0) + ll.get("foot_hits", 0),
         ]
+        # ... and per actuator (melee to-hit / damage, Princess's kick guess:
+        # ``Unit._leg_crit_obs`` reports these back as ``crit_state``)
+        unit.upper_leg_destroyed = [rl.get("upper_leg_hits", 0) > 0, ll.get("upper_leg_hits", 0) > 0]
+        unit.lower_leg_destroyed = [rl.get("lower_leg_hits", 0) > 0, ll.get("lower_leg_hits", 0) > 0]
+        unit.foot_destroyed = [rl.get("foot_hits", 0) > 0, ll.get("foot_hits", 0) > 0]
 
         ra = crit.get("right_arm", {})
         la = crit.get("left_arm", {})

@@ -61,10 +61,14 @@ MTC_CLIMB = 5
 # unit prone) is rank-exact (was anchor False / none False: 51 -> 50, 525 -> 526),
 # and the one decision with a sim path above Java's stored ranks is exact (746 ->
 # 748 with the first).
-CHOICE = {"exact": 748, "ranks: anchor False, none False": 50,
-          "ranks: anchor True, none False": 526, "ranks: anchor True, none True": 234,
-          "rank-exact UrbanMech": 212, "rank-exact Locust": 121, "rank-exact Hunchback": 100,
-          "rank-exact Jenner": 81, "rank-exact Trebuchet": 74, "rank-exact Preta": 172,
+# Since 2026-12-07 the harness's reconstructed units carry their leg actuator
+# hits one by one (``reconstruct_unit``: upper / lower leg / foot; before only
+# the hip and a sum), which her guess of a kick reads (+2 / +2 / +1): 8 more
+# decisions rank-exact with the anchor (50 -> 42), exact choice 748 -> 756.
+CHOICE = {"exact": 756, "ranks: anchor False, none False": 42,
+          "ranks: anchor True, none False": 531, "ranks: anchor True, none True": 237,
+          "rank-exact UrbanMech": 212, "rank-exact Locust": 124, "rank-exact Hunchback": 100,
+          "rank-exact Jenner": 83, "rank-exact Trebuchet": 74, "rank-exact Preta": 175,
           "tie longer than the stored paths": 12, "not in the sim's list": 10}
 SKIPS = {None: 2172, "fell": 40}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}

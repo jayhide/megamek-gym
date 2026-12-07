@@ -145,21 +145,30 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
 _PRONE_ROTATIONS = ((1, 1), (2, 2), (3, 3), (2, 4), (1, 5))
 
 
-def _prone_paths(unit: Unit) -> list[dict]:
+def _prone_paths(unit: Unit, sprint: bool = False) -> list[dict]:
     """``PronePathFinder``: staying prone, and turning in the hex without
-    standing (1 MP a hexside)."""
+    standing (1 MP a hexside). The paths that are legal moves
+    (PathEnumerator.java:325-332): within run MP — or, with the TacOps
+    sprinting option on (*sprint*), within sprint MP: a turn past run MP is a
+    ``MOVE_SPRINT`` step (MoveStep.java:2165-2186) and the path a sprint
+    (``"is_sprint"``), lying down. Only a unit with fewer than 3 run MP has
+    such a turn (a mek on one leg: walk 1, run 1, sprint 2)."""
     out = []
+    top = max(unit.run_mp, unit.sprint_mp) if sprint else unit.run_mp
     for turns, df in ((0, 0),) + _PRONE_ROTATIONS:
-        if turns > unit.run_mp:
+        if turns > top:
             continue
-        out.append({"dest_x": unit.x, "dest_y": unit.y, "facing": (unit.facing + df) % 6,
-                    "mp_used": turns, "hexes_moved": 0, "success_probability": 1.0,
-                    "path": (), "prone": True})
+        m = {"dest_x": unit.x, "dest_y": unit.y, "facing": (unit.facing + df) % 6,
+             "mp_used": turns, "hexes_moved": 0, "success_probability": 1.0,
+             "path": (), "prone": True}
+        if turns > unit.run_mp:
+            m["is_sprint"] = True
+        out.append(m)
     return out
 
 
 def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = None,
-                    enemy_was: tuple[int, int] | None = None) -> list[dict]:
+                    enemy_was: tuple[int, int] | None = None, sprint: bool = False) -> list[dict]:
     """The paths Java's ``PathEnumerator`` holds for a Princess unit (its
     ``getUnitPaths``), as move dicts of ``movement.enumerate_moves``' shape. A
     move with ``"prone": True`` ends prone (a prone unit that stays down).
@@ -171,6 +180,10 @@ def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = 
     .markUnitAsDirty`` -> ``PathEnumerator.getEntitiesWithLocation``, which
     reads facings 0-4 only). Otherwise she ranks the paths found around the
     hex the enemy has left (``RoundPaths``).
+
+    *sprint*: the TacOps sprinting option is on. The searches stay at run MP
+    (PathEnumerator.java:289); only a prone unit's turns lying down can be
+    sprints (``_prone_paths``).
     """
     if unit.destroyed or not unit.deployed:
         return []
@@ -182,9 +195,9 @@ def candidate_paths(unit: Unit, board: Board, enemy: Unit | list[Unit] | None = 
     enemy_xy = next(iter(blocked)) if len(blocked) == 1 else None
     occupant = _single_occupant(occupants, enemy_xy)
     if enemy_was is not None and enemy_xy is not None and enemy_was != enemy_xy:
-        moves = RoundPaths(unit, board, enemy_was).after_enemy_move(enemy_xy, occupant)
+        moves = RoundPaths(unit, board, enemy_was, sprint=sprint).after_enemy_move(enemy_xy, occupant)
     else:
-        moves = _candidate_paths(unit, board, blocked, enemy_xy, occupants)
+        moves = _candidate_paths(unit, board, blocked, enemy_xy, occupants, sprint)
     for i, m in enumerate(moves):
         m["index"] = i
     return moves
@@ -237,7 +250,8 @@ _END_PRONE, _END_JUMP, _END_OTHER = 0, 1, 2
 
 
 def candidate_end_states(unit: Unit, board: Board,
-                         enemy: Unit | list[Unit] | None = None) -> set[tuple[int, int, int]]:
+                         enemy: Unit | list[Unit] | None = None,
+                         sprint: bool = False) -> set[tuple[int, int, int]]:
     """``{(dest_x, dest_y, facing)}`` of ``candidate_paths(unit, board, enemy)``
     (no *enemy_was*), without building the paths' move dicts, success
     probabilities (skid factors, run-damage roll, the probability cache) or
@@ -260,7 +274,7 @@ def candidate_end_states(unit: Unit, board: Board,
         # inside a building: her paths from there, filtered as _candidate_paths
         # filters them (the moves carry the steps' elevations the end checks read)
         return {(m["dest_x"], m["dest_y"], m["facing"])
-                for m in _candidate_paths(unit, board, blocked, enemy_xy, occupants)}
+                for m in _candidate_paths(unit, board, blocked, enemy_xy, occupants, sprint)}
     elif unit.prone:
         stand_cost = 1 if unit.run_mp == 1 else 2
         if not _cannot_stand(unit):
@@ -269,7 +283,7 @@ def candidate_end_states(unit: Unit, board: Board,
                          _longest_paths(unit, board, enemy_xy, backward, stand_cost, ends_only=True,
                                         occupant=occupant)]
         ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], _END_PRONE)
-                 for m in _prone_paths(unit)]
+                 for m in _prone_paths(unit, sprint)]
     else:
         if unit.run_mp > 0:
             ends += [e + (_END_OTHER,) for e in
@@ -306,9 +320,15 @@ class RoundPaths:
     oracle asks for many enemy destinations of the same round."""
 
     def __init__(self, unit: Unit, board: Board, enemy_xy: tuple[int, int],
-                 occupant=None):
+                 occupant=None, sprint: bool = False):
         """*occupant*: the enemy on *enemy_xy* when it is inside a building
-        (``movement.stacking_occupant``); None: where its hex puts a unit."""
+        (``movement.stacking_occupant``); None: where its hex puts a unit.
+        *sprint*: the TacOps sprinting option is on. Her unit paths' searches
+        do not change with it (``PathEnumerator`` searches to run MP,
+        PathEnumerator.java:289; a prone unit's turns can be sprints,
+        ``_prone_paths``); her long-range paths do
+        (``princess_longrange.find_path``)."""
+        self.sprint = sprint
         self.unit, self.board, self.enemy_xy = unit, board, enemy_xy
         self.occupant = occupant
         if unit.destroyed or not unit.deployed:
@@ -317,7 +337,7 @@ class RoundPaths:
             self.base = _stand_still_moves(unit)
         else:
             self.base = _candidate_paths(unit, board, {enemy_xy}, enemy_xy,
-                                         {enemy_xy: [occupant]})
+                                         {enemy_xy: [occupant]}, sprint)
         # PathEnumerator.getEntitiesWithLocation: "for (facing = 0; facing < 5; ...)"
         self.ends = {(m["dest_x"], m["dest_y"]) for m in self.base if m["facing"] < 5}
         self._fresh: dict[tuple[int, int], list[dict]] = {}
@@ -333,7 +353,7 @@ class RoundPaths:
             fresh = self._fresh.get((xy, occupant))
             if fresh is None:
                 fresh = self._fresh[(xy, occupant)] = _candidate_paths(
-                    self.unit, self.board, {xy}, xy, {xy: [occupant]})
+                    self.unit, self.board, {xy}, xy, {xy: [occupant]}, self.sprint)
             return fresh
         # not found again. A path that ends on the enemy's new hex at facing 5
         # only would still be in Java's list; it is no legal move (stacking)
@@ -373,7 +393,7 @@ class RoundPaths:
                 dests = lr.destinations([at])
                 for jump in (False, True):
                     lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump,
-                                      enemy_occupant=occ)
+                                      enemy_occupant=occ, sprint=self.sprint)
                     if lp is not None:
                         got.append(lp)
             self._long[key] = got
@@ -381,21 +401,21 @@ class RoundPaths:
 
 
 def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
-                     occupants: dict | None = None) -> list[dict]:
+                     occupants: dict | None = None, sprint: bool = False) -> list[dict]:
     # *occupants*: hex -> the stacking_occupant values of the units there
     occupants = occupants or {}
     occupant = _single_occupant(occupants, enemy_xy)
 
     moves: list[dict] = []
     if board.has_any_building and _is_inside(unit, board):
-        moves = _inside_paths(unit, board, occupants)
+        moves = _inside_paths(unit, board, occupants, sprint)
     elif unit.prone:
         # GetUpStep: 2 MP (1 for a unit with run MP 1)
         stand_cost = 1 if unit.run_mp == 1 else 2
         if not _cannot_stand(unit):
             moves += _longest_paths(unit, board, enemy_xy, False, stand_cost, occupant=occupant)
             moves += _longest_paths(unit, board, enemy_xy, True, stand_cost, occupant=occupant)
-        moves += _prone_paths(unit)
+        moves += _prone_paths(unit, sprint)
     else:
         if unit.run_mp > 0:
             moves += _longest_paths(unit, board, enemy_xy, backward=False, occupant=occupant)
@@ -451,7 +471,8 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
     return moves
 
 
-def _inside_paths(unit: Unit, board: Board, occupants: dict | None = None) -> list[dict]:
+def _inside_paths(unit: Unit, board: Board, occupants: dict | None = None,
+                  sprint: bool = False) -> list[dict]:
     """Her paths from inside a building (buildings step B3; ``PathEnumerator``,
     PathEnumerator.java:286-313, with each step compiled from her elevation:
     ``inside.princess_moves``), in her enumerator's order: the forward and
@@ -467,7 +488,7 @@ def _inside_paths(unit: Unit, board: Board, occupants: dict | None = None) -> li
     moves = [] if unit.prone and _cannot_stand(unit) else inside.princess_moves(
         unit, board, occupants=occ)
     if unit.prone:
-        moves += _prone_paths(unit)
+        moves += _prone_paths(unit, sprint)
     elif unit.jump_mp > 0:
         moves += inside.jump_moves(unit, board)
     return [m for m in moves if m.get("is_jump") or inside.end_stacking_ok(board, unit, m, occ)]

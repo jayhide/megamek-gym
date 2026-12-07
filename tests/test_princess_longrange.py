@@ -195,6 +195,21 @@ def _skey(m: dict) -> tuple:
             0 if m.get("illegal") else 1)
 
 
+def _skey_typed(m: dict, opp, opp_obs) -> tuple:
+    """``_skey`` with Java's movement type of the path (``MOVE_SPRINT`` for a
+    sprint; an illegal path's is not compared: OTHER)."""
+    if m.get("illegal"):
+        return _skey(m) + ("OTHER",)
+    from megamek_gym.sim.princess_physical import path_movement_type
+    return _skey(m) + ("MOVE_" + path_movement_type(m, opp.walk_mp, opp_obs).upper(),)
+
+
+def _unpacked_typed(v: int) -> tuple:
+    u = ps.unpack_path(v)
+    return (u["x"], u["y"], u["facing"], u["mp"], u["hexes"], int(u["legal"]),
+            u["type"] if u["legal"] else "OTHER")
+
+
 def _unpacked(v: int) -> tuple:
     u = ps.unpack_path(v)
     return (u["x"], u["y"], u["facing"], u["mp"], u["hexes"], int(u["legal"]))
@@ -231,6 +246,13 @@ CELLS = [("BattleForce", "Jenner"), ("BattleForce", "Preta"), ("BattleForce", "T
          ("Woodland", "Preta"), ("Woodland", "Trebuchet"), ("Woodland", "UrbanMech")]
 
 
+def _sprint(rec: dict) -> bool:
+    """Was the decision's game played with the TacOps sprinting option on
+    (the sprint fixture of tests/test_princess_sprint.py; never in this
+    file's fixture)."""
+    return bool(rec["d"].get("sprint"))
+
+
 def _search_inputs(rec: dict):
     d, b, opp = rec["d"], rec["b"], rec["opp"]
     c = d["lr"]["calc"]
@@ -254,7 +276,7 @@ def _compare_search(rec: dict) -> dict:
     out["closest"] = lr.closest_coords(dests, opp, b, dmg) == (tuple(c["closest"]) if c["closest"] else None)
     for kind, jump in (("ground", False), ("jump", True)):
         j = c[kind]
-        got = lr.find_path(opp, b, dests, enemy, dmg, jump=jump)
+        got = lr.find_path(opp, b, dests, enemy, dmg, jump=jump, sprint=_sprint(rec))
         if j is None or got is None:
             out[kind] = (j is None) and (got is None)
             continue
@@ -271,7 +293,8 @@ def _long_paths(rec: dict) -> list:
     c, dests, enemy, dmg = _search_inputs(rec)
     if not dests:
         return []
-    return [p for p in (lr.find_path(rec["opp"], rec["b"], dests, enemy, dmg, jump=j)
+    return [p for p in (lr.find_path(rec["opp"], rec["b"], dests, enemy, dmg, jump=j,
+                                     sprint=_sprint(rec))
                         for j in (False, True)) if p is not None]
 
 
@@ -288,7 +311,8 @@ def _compare_list(rec: dict) -> dict:
     junit = [{"dest_x": u["x"], "dest_y": u["y"], "facing": u["facing"], "mp_used": u["mp"],
               "hexes_moved": u["hexes"], **({} if u["legal"] else {"illegal": True})}
              for u in (ps.unpack_path(v) for v in d["paths"])]
-    res = lr.long_range_list(opp, b, longs, junit, (rl.x, rl.y), None, enemy)
+    res = lr.long_range_list(opp, b, longs, junit, (rl.x, rl.y), None, enemy,
+                             sprint=_sprint(rec))
     out = {"order": [g.jumping for g in lr.sort_long_paths(longs)]
            == [bool(s["path"][6]) for s in li["sorted"]],
            "pruned": True, "deco": True, "similar": True}
@@ -312,7 +336,8 @@ def _deco_diff_terrain(rec: dict) -> tuple:
     (``bridge`` / ``building`` / ``water`` / ``open``), sorted."""
     d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
     _c, _dests, enemy, _dmg = _search_inputs(rec)
-    res = lr.long_range_list(opp, b, _long_paths(rec), [], (rl.x, rl.y), None, enemy)
+    res = lr.long_range_list(opp, b, _long_paths(rec), [], (rl.x, rl.y), None, enemy,
+                             sprint=_sprint(rec))
     kinds = set()
     for (_lp, _pruned, deco, _similar), jg in zip(res.groups, d["lr"]["list"]["groups"]):
         j, s = Counter(_unpacked(v) for v in jg["deco"]), Counter(_skey(m) for m in deco)
@@ -344,7 +369,7 @@ def _decide(rec: dict, anchor: bool = False):
     d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
     rl_xy = (rl.x, rl.y)
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
-    paths = pp.RoundPaths(opp, b, was if was is not None else rl_xy)
+    paths = pp.RoundPaths(opp, b, was if was is not None else rl_xy, sprint=_sprint(rec))
     cands = paths.after_enemy_move(rl_xy)
     opp_obs, rl_obs = opp.to_obs_dict(), rl.to_obs_dict()
     legal = {v for v in d["paths"] if v >> 28 & 1 and (v & 31, v >> 5 & 31) != rl_xy}
@@ -352,7 +377,8 @@ def _decide(rec: dict, anchor: bool = False):
     as_moved = d["rl_moved"] or d["rl_immobile"]
     ends, reach = None, set()
     if not as_moved:
-        ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in pp.candidate_paths(rl, b, [opp])}
+        ends = {(m["dest_x"], m["dest_y"], m["facing"])
+                for m in pp.candidate_paths(rl, b, [opp], sprint=_sprint(rec))}
         reach = {(x, y) for x, y, _f in ends}
     los = _los(d, b)
     hexes = b.to_obs_hexes()
@@ -369,7 +395,7 @@ def _decide(rec: dict, anchor: bool = False):
     choice = lr.ranked_list(opp, b, cands, rl_xy,
                             lambda: paths.long_paths(rl_xy, dmg, rl.is_crippled()),
                             keys_fn, dmg, calc_enemy_xy=paths.calc_hex(rl_xy),
-                            others={rl_xy: rl.template.tonnage})
+                            others={rl_xy: rl.template.tonnage}, sprint=_sprint(rec))
     return choice, same_units, opp_obs
 
 

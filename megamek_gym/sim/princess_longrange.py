@@ -158,6 +158,15 @@ def closest_coords(dests: list[tuple[int, int]], unit: Unit, board: Board,
     return best
 
 
+def legal_mp(unit: Unit, sprint: bool) -> int:
+    """The most MP a ground step of a legal movement type may have used
+    (running not prohibited): run MP; with the TacOps sprinting option on
+    (*sprint*) sprint MP — ``MoveStep.compileIllegal``, MoveStep.java:2137-2186:
+    past run MP and within sprint MP a step is ``MOVE_SPRINT`` when
+    ``isRunAllowed()`` and ``canUseSprint(game)`` (the option, a mek)."""
+    return max(unit.run_mp, unit.sprint_mp) if sprint else unit.run_mp
+
+
 class LongPath(NamedTuple):
     """A ``BulldozerMovePath``: *steps* after the leading ``CLIMB_MODE_ON``
     (``U`` get up, ``L`` / ``R`` turn, ``F`` forward; a jump path: after
@@ -200,8 +209,12 @@ class _Search:
     """One ``findPathToCoords`` call."""
 
     def __init__(self, unit: Unit, board: Board, dests, closest, enemy_xy,
-                 damage_at_1: float, jump: bool, jump_mp: int, clusters=None):
+                 damage_at_1: float, jump: bool, jump_mp: int, clusters=None,
+                 sprint: bool = False):
         self.unit, self.board = unit, board
+        # the most MP of a legal ground step: run MP, sprint MP with the TacOps
+        # sprinting option on (legal_mp)
+        self.top_mp = legal_mp(unit, sprint)
         self.dests = set(dests)
         self.cx, self.cy = closest
         self.enemy_xy = enemy_xy
@@ -267,7 +280,7 @@ class _Search:
         (MoveStep.compileIllegal, MoveStep.java:2060-2130, :2329-2338)."""
         if mp <= self.walk_mp:
             return True
-        if mp <= self.run_mp and not run_blocked:
+        if mp <= self.top_mp and not run_blocked:
             return True
         # amnesty for the first step (a forward step, the unit not prone)
         return first_forward and self.walk_mp > 0 and not self.unit.prone
@@ -485,15 +498,18 @@ class _Search:
 
 def find_path(unit: Unit, board: Board, dests: list[tuple[int, int]],
               enemy_xy: tuple[int, int] | None, damage_at_1: float,
-              jump: bool = False, enemy_occupant=None) -> LongPath | None:
+              jump: bool = False, enemy_occupant=None, sprint: bool = False) -> LongPath | None:
     """``DestructionAwareDestinationPathfinder.findPathToCoords`` (:71-144).
     *enemy_occupant*: the enemy on *enemy_xy* as ``movement.stacking_occupant``
-    gives it (None: where its hex puts a unit), for ``judged_from_inside``."""
+    gives it (None: where its hex puts a unit), for ``judged_from_inside``.
+    *sprint*: the TacOps sprinting option is on (``legal_mp``: a step within
+    sprint MP is a legal move, so the path's leveling costs and the steps
+    ``clipToPossible`` keeps reach that far)."""
     closest = closest_coords(dests, unit, board, damage_at_1)
     if closest is None:
         return None
     lp = _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump,
-                 unit.jump_mp if jump else 0).run()
+                 unit.jump_mp if jump else 0, sprint=sprint).run()
     if lp is not None and not jump and board.has_any_building:
         lp = judged_from_inside(unit, board, lp, _enemy_levels(board, enemy_xy, enemy_occupant))
     return lp
@@ -684,13 +700,44 @@ class _ListContext:
     """Her unit's values every path of one list is built with (walk / run MP,
     prone, base piloting target, one memo of the skid factors by path): read
     once per list instead of once per path. The values are the unit's own."""
-    __slots__ = ("unit", "board", "walk", "run", "prone", "piloting", "_skid")
+    __slots__ = ("unit", "board", "walk", "run", "prone", "piloting", "_skid", "sprint", "top",
+                 "_skid_sprint", "_run_p")
 
-    def __init__(self, unit: Unit, board: Board):
+    def __init__(self, unit: Unit, board: Board, sprint: bool = False):
         self.unit, self.board = unit, board
         self.walk, self.run, self.prone = unit.walk_mp, unit.run_mp, unit.prone
         self.piloting = unit.base_piloting_target()
         self._skid = None
+        # TacOps sprinting on: steps past run MP within sprint MP are legal
+        # (MOVE_SPRINT, legal_mp), their rolls at +2 (movement.sprint_piloting)
+        self.sprint = sprint
+        self.top = legal_mp(unit, sprint)
+        self._skid_sprint = None
+        self._run_p = None
+
+    def skid_sprint(self):
+        """``skid`` for a sprint: every roll at +2 (``movement.sprint_piloting``)."""
+        if self._skid_sprint is None:
+            from megamek_gym.sim.movement import _SkidFactors, sprint_piloting
+            u = self.unit
+            self._skid_sprint = _SkidFactors(self.board, u.x, u.y, u.facing,
+                                             sprint_piloting(self.piloting), self.prone,
+                                             _paved_hexes(self.board))
+        return self._skid_sprint
+
+    def run_p(self, m: dict) -> float:
+        """The factor of the roll for running with a damaged gyro / hip in a
+        path's success probability (``movement.run_damage_probability``): 1
+        for a path within walk MP, the run's roll past it, the sprint's (+2)
+        for a sprint."""
+        if self._run_p is None:
+            from megamek_gym.sim.movement import run_damage_probability
+            self._run_p = (run_damage_probability(self.unit, self.board),
+                           run_damage_probability(self.unit, self.board, sprint=True)
+                           if self.sprint else 1.0)
+        if m.get("is_sprint"):
+            return self._run_p[1]
+        return self._run_p[0] if m["mp_used"] > self.walk else 1.0
 
     def skid(self):
         """``movement._SkidFactors`` for her start state (a memo by path of
@@ -760,14 +807,24 @@ def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool
         ctx = _ListContext(unit, board)
     x, y, f, path = _replay(unit, steps)
     mp = step_mp[-1] if step_mp else 0
-    psr, _wet = _water_psr(unit, board, path, ctx.piloting)
+    # a legal path past run MP: a sprint (MOVE_SPRINT; only with the option
+    # on is such a path legal but for the first-step amnesty, which is no
+    # sprint: past sprint MP too, or sprinting off)
+    is_sprint = legal and ctx.sprint and ctx.run < mp <= ctx.top
+    piloting = ctx.piloting
+    if is_sprint:
+        from megamek_gym.sim.movement import sprint_piloting
+        piloting = sprint_piloting(piloting)
+    psr, _wet = _water_psr(unit, board, path, piloting)
     if board.has_any_pavement and path and mp > ctx.walk:
         paved = _paved_hexes(board)
         if (unit.x, unit.y) in paved or not paved.isdisjoint(path):
-            psr *= ctx.skid()(path, 0)
+            psr *= (ctx.skid_sprint() if is_sprint else ctx.skid())(path, 0)
     m = {"dest_x": x, "dest_y": y, "facing": f, "mp_used": mp, "hexes_moved": len(path),
          "success_probability": psr, "path": path, "backward_mask": 0, "bfs_pass": "forward",
          "long_range": True, "steps": steps, "step_mp": tuple(step_mp), **tag}
+    if is_sprint:
+        m["is_sprint"] = True
     if not legal:
         m["illegal"] = True
     return m
@@ -880,7 +937,7 @@ def _ground_step_legal(unit: Unit, steps: str, step_mp: tuple, wets: tuple,
     if ctx is None:
         walk, run, prone = unit.walk_mp, unit.run_mp, unit.prone
     else:
-        walk, run, prone = ctx.walk, ctx.run, ctx.prone
+        walk, run, prone = ctx.walk, ctx.top, ctx.prone
     # _mp_legal's last clause: the first-step amnesty of a unit that is not prone
     amnesty = walk > 0 and not prone
     out = []
@@ -1095,7 +1152,7 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
             # (NextStepsAdjacencyMap: a prone path's neighbours are its turns
             # and the get-up; princess_paths._prone_paths)
             from megamek_gym.sim.princess_paths import _prone_paths
-            for m in _prone_paths(unit):
+            for m in _prone_paths(unit, ctx.sprint):
                 if m["mp_used"] > mp:
                     continue
                 if m["mp_used"] == 0:
@@ -1162,8 +1219,10 @@ def clip_move(unit: Unit, board: Board, m: dict, run_p: float = 1.0,
     tag = {k: m[k] for k in ("decoration", "climb_start") if k in m}
     c = steps_move(unit, board, m["steps"][:n], m["step_mp"][:n], True,
                    {**tag, "clipped_from": (m["dest_x"], m["dest_y"], m["facing"])}, ctx)
-    if run_p < 1.0 and c["mp_used"] > unit.walk_mp:
-        c["success_probability"] *= run_p     # running with a damaged gyro / hip
+    if ctx is not None:
+        c["success_probability"] *= ctx.run_p(c)    # running with a damaged gyro / hip
+    elif run_p < 1.0 and c["mp_used"] > unit.walk_mp:
+        c["success_probability"] *= run_p
     return c
 
 
@@ -1197,7 +1256,7 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
                     unit_paths: list[dict], enemy_xy: tuple[int, int] | None,
                     sees_target=None,
                     calc_enemy_xy: tuple[int, int] | None = None,
-                    enemy_occupant=None) -> LongRange:
+                    enemy_occupant=None, sprint: bool = False) -> LongRange:
     """``Princess.getMovePathsAndSetNecessaryTargets`` for a unit that is not
     engaged (Princess.java:2955-3028). *long_paths*: her long-range paths as
     last computed ([ground, jump], None entries left out). *unit_paths*: her
@@ -1206,16 +1265,17 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
     when the long-range paths were found (default: the same).
     *sees_target(end hex, target hex)*: Java's line-of-sight test from a
     clipped path's end to the leveling target. *enemy_occupant*: the enemy on
-    *enemy_xy* (``decorate``)."""
+    *enemy_xy* (``decorate``). *sprint*: the TacOps sprinting option is on
+    (*long_paths* found with it, ``find_path``): the clipped path and the
+    decorations past run MP within sprint MP are legal moves, sprints
+    (``"is_sprint"``; PathDecorator.java:132 with ``MoveStep.canUseSprint``)."""
     if calc_enemy_xy is None:
         calc_enemy_xy = enemy_xy
-    from megamek_gym.sim.movement import run_damage_probability
     if not long_paths:
         return LongRange("nopath", unit_paths, None, [])
     ordered = sort_long_paths(long_paths)
     level = ordered[0].to_level[0] if ordered[0].leveling else None
-    run_p = run_damage_probability(unit, board)
-    ctx = _ListContext(unit, board)
+    ctx = _ListContext(unit, board, sprint)
     out: list[dict] = []
     groups = []
     for lp in ordered:
@@ -1241,10 +1301,11 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
                 deco += decorate_jump(unit, board, lp, n - 1, enemy_xy)
             else:
                 deco += decorate(unit, board, lp, n - 1, enemy_xy, ctx, enemy_occupant)
-        if run_p < 1.0 and not jumping:
+        if not jumping:
             for m in [pruned] + deco:
-                if m["mp_used"] > unit.walk_mp:
-                    m["success_probability"] *= run_p
+                rp = ctx.run_p(m)
+                if rp < 1.0:
+                    m["success_probability"] *= rp
         similar = similar_unit_paths(unit_paths, board, lp.destination, pruned)
         out.append(pruned)
         out += deco
@@ -1257,7 +1318,8 @@ def long_range_list(unit: Unit, board: Board, long_paths: list[LongPath],
 # PathRanker.rankPaths: which list she ranks
 # ---------------------------------------------------------------------------
 
-def unvalidated_list(unit: Unit, board: Board, paths: list[dict], reached: list[dict]) -> list[dict]:
+def unvalidated_list(unit: Unit, board: Board, paths: list[dict], reached: list[dict],
+                     sprint: bool = False) -> list[dict]:
     """The long-range list as the ranker scores it when ``validatePaths``
     passed none of the list before it (PathRanker.java:271-273): every path,
     a path that is no legal move cut to its legal steps (``clip_move``:
@@ -1272,10 +1334,9 @@ def unvalidated_list(unit: Unit, board: Board, paths: list[dict], reached: list[
     Not reproduced: an illegal path that does not carry its steps (a jump
     decoration: the jump search here does not keep Java's step order) is
     left out."""
-    from megamek_gym.sim.movement import run_damage_probability
     from megamek_gym.sim.princess_paths import _path_key
-    run_p = run_damage_probability(unit, board)
-    ctx = _ListContext(unit, board)
+    run_p = 1.0     # the context's (ctx.run_p)
+    ctx = _ListContext(unit, board, sprint)
     cached: dict = {}
     for m in reached:
         cached.setdefault(_path_key(m), m["success_probability"])
@@ -1314,7 +1375,8 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
                 damage_at_1: float, max_range: int | None = None,
                 sees_target=None,
                 calc_enemy_xy: tuple[int, int] | None = None,
-                others: dict | None = None, enemy_occupant=None) -> Choice:
+                others: dict | None = None, enemy_occupant=None,
+                sprint: bool = False) -> Choice:
     """The list Princess picks her move from (``PathRanker.rankPaths``,
     PathRanker.java:100-185, with ``validatePaths``, :187-276).
 
@@ -1337,7 +1399,9 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     false)``; *others*: hex -> total weight of the other units standing there
     (the collapse rule, ``princess_paths.will_building_collapse``);
     *enemy_occupant*: the enemy on *enemy_xy* as
-    ``movement.stacking_occupant`` gives it (``decorate``).
+    ``movement.stacking_occupant`` gives it (``decorate``); *sprint*: the
+    TacOps sprinting option is on (``long_range_list``; *long_paths()* found
+    with it).
     """
     from megamek_gym.sim.princess_paths import validate_paths
     state = {"behavior": ENGAGED, "lr": None}
@@ -1349,7 +1413,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
         lr = state["lr"]
         if lr is None:
             lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target,
-                                 calc_enemy_xy, enemy_occupant)
+                                 calc_enemy_xy, enemy_occupant, sprint)
         state["lr"] = lr
         if lr.result == "nopath":
             state["behavior"] = NO_PATH
@@ -1364,7 +1428,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     if no_valid:
         valid = long_list()
         if state["lr"].result == "long":
-            valid = unvalidated_list(unit, board, valid, reached)
+            valid = unvalidated_list(unit, board, valid, reached, sprint)
     keys = keys_fn(valid)
     if (not any(k[2] > 0 for k in keys) and damage_at_1 > 0
             and state["behavior"] == ENGAGED):
@@ -1376,7 +1440,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
             valid = validate_paths(again, unit, board, enemy_xy, max_range,
                                    long_range=True, reached=reached, others=others)
             if not valid:
-                valid = unvalidated_list(unit, board, again, reached)
+                valid = unvalidated_list(unit, board, again, reached, sprint)
             keys = keys_fn(valid)
         # else she got her unit paths back: the same validation and ranking
         # as the first pass, i.e. the list and keys at hand
