@@ -249,14 +249,17 @@ oracle's `has_los`); `has_los_current` / `has_los_current_per_enemy` (base tacti
 the reward reads: **the `cover_requires_los` gate of `CoverReward` follows**); reach planes base+3 / base+4; the LOS
 plane of the Princess-reply and predicted-reply blocks; the `firing_mode: agent_target` fire-target mask.
 
-**Posture rule** (from the rules, `obs_los.move_ends_prone`): the RL unit is prone after a move only when it lies prone
-now and the move does not get it up — the stay (no MP spent) or any move with a destroyed gyro (`_can_stand` false:
-the GET_UP roll cannot succeed; the reply module's existing rule for Princess's view). Every other move of a prone unit
-begins with GET_UP (`_apply_move_legality_filter`), a jump too, and is shown standing: the observation shows the move
-as planned, not a failed get-up roll (it shows no fall or skid either). Elevation: the unit's own in its own hex, else
+**Posture rule** (from the rules, `obs_los.move_ends_prone`; corrected after review, see below): the RL unit is prone
+after a move only when it lies prone now and the move does not get it up — the stay (no MP spent), a move the game
+keeps it down on without a roll (`game_movement.move_stays_down`, the rule `_execute_move` plays: a destroyed gyro;
+for Princess's units her prone turns) or a get-up that cannot succeed (`Game.stand_up_target`, the target `_stand_up`
+rolls against, above 12). Every other move of a prone unit begins with GET_UP (`_apply_move_legality_filter`), a jump
+too, and is shown standing: the observation shows the move as planned — every roll that can pass passes — not a failed
+get-up roll (it shows no fall or skid either). Elevation: the unit's own in its own hex, else
 `hex_elevation` (the water's bottom, a bridge deck; on a building hex the fire rule's own convention, the surface + 1).
 The enemy: as it stands now for the per-move fields and `has_los_current`; in the reach block standing at each
-reachable hex and as it is at its own; in the reply blocks in the posture of the move the block assigns it. One value
+reachable hex and as it is at its own; in the reply blocks in the posture the move the block assigns it leaves it in
+when played (the same rule: Princess's prone turns keep her down). One value
 per hex (channels, reach, fire mask) = the hex's representative move, the one the per-destination channels read.
 Under the switch the reply blocks' ghosts also take the posture for their expected-damage planes (before, a prone RL
 unit's ghost stayed prone at every candidate hex in both blocks — off, unchanged).
@@ -292,6 +295,20 @@ E/W, Trebuchet / UrbanMech Grasslands N/S, Jenner / UrbanMech BattleForce 2:
 
 (The cover channels, also checked: 0 differences everywhere.) City (Downtown) has no current checkpoint; it is
 covered by `tests/test_obs_los_rule.py` (random states, a submerged enemy in its depth-2 hex).
+
+**Review fixes (2026-12-06).** The table above was read against the posture rule restated in the tool, so a state
+the rule got wrong could not show. The review found two such classes, both fixed by reading the game's own rules
+instead of restating them: (1) a prone unit whose get-up cannot succeed (target above 12: a destroyed leg + a gyro
+hit on base piloting 5, or terrain at the hex) still has get-up moves in the RL list, which were shown standing; played,
+all end prone (144 / 144 on the reviewer's states) — now prone by `Game.stand_up_target`, the target `_stand_up`
+rolls against; (2) Princess's prone turns (`princess_paths`, `"prone": True`) keep her down, but the reply block's
+enemy ghost was posed standing for them (174 of 1,926 ghosts in the reviewer's probe), in its LOS and expected-damage
+planes — now by `game_movement.move_stays_down`, the rule `_execute_move` plays. The tool's reading
+(`obs_los_gap.py run --obs-los-rule`) now plays every move on a clone with six-dice and reads `unit_los` on the state
+the game leaves (moves that do not reach their hex skipped and counted); re-run on Hunchback Woodland / Desert and
+Jenner BattleForce 2, seeds 1–10: 0 differences in every feature (0 moves skipped). `tests/test_obs_los_rule.py`
+`TestPlayedMoves` / `TestReplyGhostPlayed` take their truth the same way and fail on the branch before the fixes. Off
+stays bit-identical (game hash both references IDENTICAL, compiled form).
 
 **Speed** (`tools/bench/bench_sim.py`, random policy, recipe configs with the reach block, 200 games per arm, two arms
 at a time, ms per env step, mean / median; `obs_los` = the per-move fields + current line, `reach` = the reach block):
