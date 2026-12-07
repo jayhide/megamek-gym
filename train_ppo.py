@@ -63,6 +63,19 @@ def env_stream_seed(seed: int, env_index: int, first_update: int) -> int:
     return int.from_bytes(digest, "big")
 
 
+def trainer_seed(seed: int, first_update: int) -> int:
+    """Seed of the trainer's own RNGs (torch / numpy / ``random``: policy
+    sampling, minibatch order): the config seed itself for a fresh run (first
+    update 1), else a hash of it and the first update, so a resumed run draws
+    new samples rather than replay the fresh run's first segment (as its env
+    streams, ``env_stream_seed``).  Below 2**31 (``np.random.seed``)."""
+    if int(first_update) <= 1:
+        return int(seed)
+    digest = hashlib.blake2b(repr((int(seed), "trainer", int(first_update))).encode(),
+                             digest_size=4).digest()
+    return int.from_bytes(digest, "big") >> 1
+
+
 def make_env(env_index, cfg, stream_seed=None):
     """Thunk building training env *env_index*; *stream_seed* (sim backend)
     seeds every RNG the env owns (``env_stream_seed``), None leaves them
@@ -377,9 +390,13 @@ if __name__ == "__main__":
 
     if cfg.seed is None:
         cfg.seed = int(np.random.default_rng().integers(0, 2**31))
-    random.seed(cfg.seed)
-    np.random.seed(cfg.seed)
-    torch.manual_seed(cfg.seed)
+    # The first update this session plays: a resumed run seeds the trainer and
+    # its env streams from it, so it does not replay the fresh run's draws.
+    first_update = checkpoint["update"] + 1 if checkpoint is not None else 1
+    seed_this_session = trainer_seed(cfg.seed, first_update)
+    random.seed(seed_this_session)
+    np.random.seed(seed_this_session)
+    torch.manual_seed(seed_this_session)
     torch.backends.cudnn.deterministic = cfg.cuda
 
     device = torch.device("cuda" if torch.cuda.is_available() and cfg.cuda else "cpu")
@@ -457,7 +474,6 @@ if __name__ == "__main__":
     # Every RNG of the env workers comes from the config seed (game dice,
     # Princess's tie-break key, deployment / side swap, opponent_move_epsilon
     # picks), so a run is a deterministic function of its config.
-    first_update = checkpoint["update"] + 1 if checkpoint is not None else 1
     envs = gym.vector.AsyncVectorEnv(
       [make_env(i, cfg, env_stream_seed(cfg.seed, i, first_update)) for i in range(cfg.num_envs)],
       autoreset_mode="SameStep",

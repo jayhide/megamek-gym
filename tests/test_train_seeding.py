@@ -5,11 +5,14 @@ Princess's tie-break seed is read; the deployment / side-swap stream; the
 predicted-reply dose stream) is seeded from ``train_ppo.env_stream_seed``
 (config seed, env index, first update), so two runs with one config produce
 the same games, weights and logged scalars; another seed or env index gives
-another stream.  ``eval.py``'s seeding (``env.reset(seed=...)``) is unchanged.
+another stream.  The trainer's own RNGs (torch / numpy / ``random``) take
+``train_ppo.trainer_seed`` (the config seed on a fresh run, a hash of it and
+the first update on a resume).  ``eval.py``'s seeding (``env.reset(seed=...)``) is unchanged.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -47,23 +50,57 @@ def _config(seed: int) -> dict:
     }
 
 
-def _train(tmp_path: Path, name: str, seed: int) -> tuple[dict, dict]:
-    """(model state dict, {tag: [(step, value)]}) of a short training run."""
+#: Runs train_ppo.py as ``__main__`` and logs the seeds the trainer process
+#: (not its env workers) hands to ``random`` / numpy / torch.
+_SEED_LOGGER = """
+import json, os, random, runpy, sys
+import numpy as np
+import torch
+main_pid, log = os.getpid(), os.environ["SEED_LOG"]
+def logged(name, f):
+    def seed(*a, **k):
+        if os.getpid() == main_pid:
+            with open(log, "a") as fh:
+                fh.write(json.dumps([name, a[0] if a else k.get("seed", k.get("a"))]) + "\\n")
+        return f(*a, **k)
+    return seed
+random.seed = logged("random", random.seed)
+np.random.seed = logged("numpy", np.random.seed)
+torch.manual_seed = logged("torch", torch.manual_seed)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def _train(tmp_path: Path, name: str, seed: int, resume: Path | None = None,
+           total_timesteps: int | None = None) -> tuple[dict, dict, dict, Path]:
+    """(model state dict, {tag: [(step, value)]}, {rng: first seed the trainer
+    gave it}, checkpoint) of a short training run; *resume*: a checkpoint to go on from."""
     run_dir = tmp_path / name
     run_dir.mkdir()
     (run_dir / "cfg.yaml").write_text(yaml.safe_dump(_config(seed)))
-    env = {**os.environ, "MEGAMEK_TORCH_THREADS": "1", "PYTHONPATH": str(ROOT)}
-    proc = subprocess.run([sys.executable, str(ROOT / "train_ppo.py"), "--config", "cfg.yaml"],
+    (run_dir / "seed_logger.py").write_text(_SEED_LOGGER)
+    env = {**os.environ, "MEGAMEK_TORCH_THREADS": "1", "PYTHONPATH": str(ROOT),
+           "SEED_LOG": str(run_dir / "seeds.jsonl")}
+    args = ["--resume", str(resume)] if resume else ["--config", "cfg.yaml"]
+    if total_timesteps:
+        args += ["--total-timesteps", str(total_timesteps)]
+    proc = subprocess.run([sys.executable, "seed_logger.py", str(ROOT / "train_ppo.py"), *args],
                           cwd=run_dir, env=env, capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
     (run,) = list((run_dir / "runs").glob("seeding-test__*"))
-    ckpt = torch.load(run / "checkpoints" / "latest.pt", map_location="cpu", weights_only=False)
+    latest = run / "checkpoints" / "latest.pt"
+    ckpt = torch.load(latest, map_location="cpu", weights_only=False)
     from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
     acc = EventAccumulator(str(run), size_guidance={"scalars": 0})
     acc.Reload()
     scalars = {tag: [(e.step, e.value) for e in acc.Scalars(tag)]
                for tag in acc.Tags()["scalars"] if not tag.startswith(_TIMING_PREFIXES)}
-    return ckpt["model"], scalars
+    seeds = {}
+    for line in (run_dir / "seeds.jsonl").read_text().splitlines():
+        rng, value = json.loads(line)
+        seeds.setdefault(rng, value)
+    return ckpt["model"], scalars, seeds, latest
 
 
 def _same_weights(m1: dict, m2: dict) -> bool:
@@ -75,19 +112,34 @@ def test_trainer_runs(tmp_path):
     (~10 s each), and a module-scoped fixture shared by several tests would run
     them once per xdist worker that collects one of the tests (``-n auto``
     distributes by test, ``--dist load``)."""
+    import train_ppo
     runs = {name: _train(tmp_path, name, seed) for name, seed in
             (("a", 11), ("b", 11), ("c", 12))}
 
-    # same seed, same run
-    (wa, sa), (wb, sb) = runs["a"], runs["b"]
+    # same seed, same run; a fresh run seeds the trainer with the config seed
+    (wa, sa, seeds_a, ckpt_a), (wb, sb, _, _) = runs["a"], runs["b"]
     assert _same_weights(wa, wb)
     assert "charts/game_outcome" in sa and "losses/policy_loss" in sa
     assert sa == sb
+    assert seeds_a == {"random": 11, "numpy": 11, "torch": 11}
 
     # other seed, other run
-    (wc, sc) = runs["c"]
+    (wc, sc, _, _) = runs["c"]
     assert not _same_weights(wa, wc)
     assert sa != sc
+
+    # A resumed segment (updates 3 on, from a's update-2 checkpoint) seeds the
+    # trainer from the first update it plays, not with the fresh run's seed
+    # (whose policy samples and minibatch order it would replay), and is
+    # itself deterministic.
+    assert torch.load(ckpt_a, map_location="cpu", weights_only=False)["update"] == 2
+    (w1, s1, seeds_r1, _), (w2, s2, seeds_r2, _) = (
+        _train(tmp_path, name, 11, resume=ckpt_a, total_timesteps=3 * 2 * 24) for name in ("r1", "r2"))
+    resumed = train_ppo.trainer_seed(11, 3)
+    assert resumed != 11
+    assert seeds_r1 == seeds_r2 == {"random": resumed, "numpy": resumed, "torch": resumed}
+    assert _same_weights(w1, w2) and s1 == s2
+    assert not _same_weights(w1, wa)
 
 
 def test_trainer_runs_in_one_test():
@@ -133,6 +185,17 @@ def test_env_index_changes_stream():
 
 def test_seed_changes_stream():
     assert _first_games(0, 5) != _first_games(0, 6)
+
+
+def test_trainer_seed():
+    """Fresh runs keep the config seed (seeded fresh runs unchanged); a resume
+    point gives another seed, a function of seed and first update."""
+    import train_ppo
+    assert [train_ppo.trainer_seed(s, 1) for s in (0, 5, 2**31 - 1)] == [0, 5, 2**31 - 1]
+    resumed = {train_ppo.trainer_seed(5, u) for u in range(2, 50)}
+    assert len(resumed) == 48 and 5 not in resumed
+    assert all(0 <= r < 2**31 for r in resumed)
+    assert train_ppo.trainer_seed(5, 40) == train_ppo.trainer_seed(5, 40) != train_ppo.trainer_seed(6, 40)
 
 
 def test_resume_point_changes_stream():
