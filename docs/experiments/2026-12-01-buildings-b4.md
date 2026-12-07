@@ -267,6 +267,13 @@ merge's changes are B2-B4's, Downtown only:
   `-n0` -- the one-process run at `--trace-workers 4` was killed by the kernel's OOM killer on this 27 GB workstation
   (11 GB pytest process with other agents' loads), not a test failure.
 
+- **Speed** (`game_hash.py time`, the same seeded games on both trees, compiled pathfinder, 16 games per cell, `--jobs
+  1`, two runs each, a loaded workstation): `treb_woodland` 6.16 / 6.22 ms per step on master vs 5.92 / 5.89 on the
+  merge, the same 143 steps; `hbk_downtown` 4.00 / 3.76 vs 4.48 / 4.77 (220 -> 244 steps, games changed by B2-B4);
+  `locust_downtown` 8.87 / 8.14 vs 8.27 / 9.51 (237 -> 296 steps). Open boards unchanged; Downtown about 0-20 % slower
+  per step, inside the noise for the Locust. (`bench_sim.py` draws its actions from unseeded `np.random`, so its game
+  sets differ run to run even on one tree: not used for the comparison.)
+
 **Re-records after review** (on the integrated tree, from a clean commit, both pathfinder forms first checked
 identical as above): `tests/data/game_hashes.json` (the 14 default games) and `tests/data/game_hashes_long.json`
 (the 8 long games), the parity accepted table (the 5 BRANCH groups and the Downtown moves), and
