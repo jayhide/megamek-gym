@@ -49,9 +49,10 @@ import copy
 from dataclasses import dataclass
 
 from megamek_gym.reward import hit_probability
-from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat,
+from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat, unit_los,
                                     weapon_damage_at_range)
 from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.obs_los import move_ends_prone
 from megamek_gym.sim.princess import (
     _hex_direction, _order_keys, _sum_weapon_damage, select_move,
 )
@@ -123,6 +124,17 @@ def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
     return g
 
 
+def posed(g, unit, move: dict | None, rule_los: bool, game):
+    """Under ``obs_los_rule``, ghost *g* of *unit* in the posture *move* leaves
+    it in when *game* plays it (``obs_los.move_ends_prone``: a prone unit stays
+    down on the stay, on a move the game keeps it down on -- Princess's prone
+    turns, a destroyed gyro -- and on a get-up that cannot succeed); else *g* as
+    it is (the unit's own prone state)."""
+    if rule_los:
+        g.prone = move_ends_prone(game, unit, move)
+    return g
+
+
 def representative_moves(legal_moves: list[dict], board, ex: int, ey: int) -> dict[tuple[int, int], dict]:
     """One move per destination hex: facing toward the enemy when available
     (else the first facing), ground over jump, lowest MP."""
@@ -170,6 +182,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     """
     rl, opp = game.rl_unit, game.opp_unit
     board, los = game.board, game.los_table
+    rule = bool(getattr(game, "obs_los_rule", False))
     if not legal_moves or opp.destroyed or not opp.deployed:
         return {}
     reps = representative_moves(legal_moves, board, opp.x, opp.y)
@@ -227,22 +240,30 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                                    keys=choice.keys)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
+                opp_g = posed(opp_g, opp, by_hex.get((opp_g.x, opp_g.y)), rule, game)
             else:
-                opp_g = _ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om)
+                opp_g = posed(_ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om), opp, om, rule, game)
         else:
             opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
-        rl_g = _ghost(rl, hx, hy, facing, move)
-        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict)
+        rl_g = posed(_ghost(rl, hx, hy, facing, move), rl, move, rule, game)
+        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict, rule)
     return out
 
 
-def reply_from_ghosts(board, los, rl_g, opp_g, predicted: bool) -> Reply:
+def reply_from_ghosts(board, los, rl_g, opp_g, predicted: bool, rule_los: bool = False) -> Reply:
     """The ``Reply`` record for the RL ghost standing at its hex and the enemy
     ghost at its own: distance, LOS and the expected exchange this firing
     phase (zero without LOS).  Shared by the oracle (``predict_replies``) and
-    the learned predictor (``megamek_gym.sim.pred_reply``)."""
+    the learned predictor (``megamek_gym.sim.pred_reply``).
+
+    ``rule_los`` (``obs_los_rule``): the line is ``firing.unit_los`` at the
+    ghosts' heights (the callers pose them first, ``posed``), else the
+    standing table."""
     dist = board.hex_distance(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
-    has_los = los.has_los(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
+    if rule_los:
+        has_los = bool(unit_los(rl_g, opp_g, board, los)[0])
+    else:
+        has_los = los.has_los(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
     if has_los:
         exp_to_rl = expected_damage(opp_g, rl_g, board, los)
         exp_to_opp = expected_damage(rl_g, opp_g, board, los)

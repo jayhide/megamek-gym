@@ -24,6 +24,8 @@ LEGACY_DEFAULTS: dict = {
     "exclude_passive_opponent_starts": False,   # added 2026-11-25 (default on)
     "rl_physical": "none",                      # added 2026-12-03 (default off): a run saved
                                                 # before it never kicked or punched
+    "obs_los_rule": False,                      # added 2026-12-06 (default off): a run saved
+                                                # before it saw the standing table
 }
 
 
@@ -204,6 +206,13 @@ class MegaMekConfig:
                                        # but the enemy's facing / movement state there guessed the way the
                                        # predicted-reply block does (toward the candidate, cheapest move)
                                        # instead of taken from her path. Needs princess_reply_channels.
+    obs_los_rule: bool = False         # sim only: every line-of-sight / cover value of the observation (per-move
+                                       # LOS and cover channels, has_los_current, the reach / reply blocks' LOS
+                                       # planes, the agent-target fire mask) is the firing rule's
+                                       # (firing.unit_los) for the units at their heights in the state the
+                                       # move leaves them in (prone, in water, on a deck) instead of the
+                                       # standing table; same shape. CoverReward's LOS gate follows. See
+                                       # megamek_gym/sim/obs_los.py. False = the table (bit-identical).
     enemy_reach_channels: bool = False  # sim + CNN + 1v1 only: add 5 channels with the enemy's reachable set
                                        # at firing time (a rules fact, valid against any opponent): reachable
                                        # mask + per destination min / max range, LOS fraction, min range with
@@ -390,6 +399,8 @@ class MegaMekConfig:
                 raise ValueError("princess_reply_channels supports exactly one opponent (1v1)")
         if self.princess_reply_ghost and not self.princess_reply_channels:
             raise ValueError("princess_reply_ghost requires princess_reply_channels=True")
+        if self.obs_los_rule and self.backend != "sim":
+            raise ValueError("obs_los_rule requires backend='sim'")
         if self.enemy_reach_channels:
             if self.backend != "sim":
                 raise ValueError("enemy_reach_channels requires backend='sim'")

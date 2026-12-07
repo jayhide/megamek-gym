@@ -15,6 +15,10 @@ block:
   20), the fraction of enemy hexes with LOS to the candidate, and the closest
   the enemy could get *with* LOS (min range among LOS hexes / 20; 0 when no
   enemy hex has LOS — channel 3 is 0 there too, so the two are not confused).
+  Under ``obs_los_rule`` the line is the firing rule's at the units' heights
+  (``obs_los.los_block``: the RL unit in its representative move's state at
+  each candidate, the enemy standing at each reachable hex, as it is at its
+  own); else the standing table.
 
 Approximations:
 
@@ -93,12 +97,18 @@ def compute_reach(game, legal_moves: list[dict],
     e_idx = np.fromiter((y * W + x for x, y in enemy), dtype=np.int64, count=len(enemy))
     out[0, e_idx] = 1.0
 
-    cands = {(m["dest_x"], m["dest_y"]) for m in legal_moves}
+    cands = list({(m["dest_x"], m["dest_y"]) for m in legal_moves})
+    enemy = list(enemy)
     c_idx = np.fromiter((y * W + x for x, y in cands), dtype=np.int64, count=len(cands))
 
     dist = _np_table(board._dist_table, n, np.int16)
     D = dist[c_idx][:, e_idx]                      # (n_c, n_e)
-    L = game.los_table.los_block(c_idx, e_idx)
+    if getattr(game, "obs_los_rule", False):
+        # the rule's line at the units' heights (obs_los; module docstring there)
+        from megamek_gym.sim.obs_los import los_block
+        L = los_block(game, cands, enemy, legal_moves)
+    else:
+        L = game.los_table.los_block(c_idx, e_idx)
     valid = D != 0                                 # the enemy cannot share the candidate hex
     none_valid = ~valid.any(axis=1)
     valid[none_valid] = True                       # degenerate: fall back to the full set

@@ -27,6 +27,7 @@ from megamek_gym.observation import (
 )
 from megamek_gym.reward import CompositeReward, build_composite_reward
 from megamek_gym.sim.board import Board
+from megamek_gym.sim import obs_los
 from megamek_gym.sim.game import Game, _tie_seed
 
 # Minimum PSR advantage required to prefer jump over ground for the same
@@ -137,17 +138,27 @@ def spatial_target_mask(lookup: dict, game: Game, board_width: int,
     """Per-hex fire-target mask, shape (n_hexes, n_targets).
 
     Slot 0 (no_fire) is always valid at reachable hexes; slot k+1 is valid
-    when opponent k is alive and has LOS from that hex.
+    when opponent k is alive and has LOS from that hex (under ``obs_los_rule``
+    the rule's line of the hex's representative move, ``obs_los``).
     """
     mask = np.zeros((n_hexes, n_targets), dtype=bool)
     reachable_hexes = {(key[0], key[1]) for key in lookup}
+    reps = (obs_los.hex_representatives(game._cached_rl_moves, game.rl_unit.walk_mp)
+            if game.obs_los_rule else None)
     for (hx, hy) in reachable_hexes:
         flat_idx = hy * board_width + hx
         mask[flat_idx, 0] = True
         for i, opp in enumerate(game.opp_units):
             if i >= MAX_OPPONENTS:
                 break
-            if not opp.destroyed and game.los_table.has_los(hx, hy, opp.x, opp.y):
+            if opp.destroyed:
+                continue
+            if reps is not None:
+                # the rule's line (obs_los) of the move the hex's LOS channel reads
+                los = reps[(hx, hy)]["has_los_per_enemy"][i]
+            else:
+                los = game.los_table.has_los(hx, hy, opp.x, opp.y)
+            if los:
                 mask[flat_idx, i + 1] = True
     return mask
 
@@ -290,6 +301,10 @@ class MegaMekSimEnv(gymnasium.Env):
                 opp_starts=opponent_fixed_coords,
                 max_rounds=max_game_rounds,
             )
+
+        # The observation's line of sight / cover at the firing rule's heights
+        # (sim/obs_los.py); off = the standing table
+        self._game.obs_los_rule = bool(getattr(config, "obs_los_rule", False))
 
         # Random deployment settings
         self._randomize_start = config.randomize_start if config is not None else False

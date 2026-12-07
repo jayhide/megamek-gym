@@ -62,7 +62,7 @@ from megamek_gym.observation import OBS_SIZE
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.princess import _hex_direction
 from megamek_gym.sim.reply import (Reply, _ghost, cheapest_moves_by_hex,  # noqa: F401 (re-export)
-                                    reply_from_ghosts, representative_moves)
+                                    posed, reply_from_ghosts, representative_moves)
 
 
 PRED_MODES = ("argmax", "expect", "conf")
@@ -193,6 +193,7 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
         raise ValueError(f"predicted_reply_mode must be one of {PRED_MODES}, got {mode!r}")
     rl, opp = game.rl_unit, game.opp_unit
     board, los = game.board, game.los_table
+    rule = bool(getattr(game, "obs_los_rule", False))
     if not legal_moves or opp.destroyed or not opp.deployed:
         return {}, {}
     W = board.width
@@ -206,8 +207,8 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
         # confidence of 1.0 in "conf" mode.
         opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
         for (hx, hy), move in reps.items():
-            rl_g = _ghost(rl, hx, hy, move["facing"], move)
-            rep = reply_from_ghosts(board, los, rl_g, opp_g, False)
+            rl_g = posed(_ghost(rl, hx, hy, move["facing"], move), rl, move, rule, game)
+            rep = reply_from_ghosts(board, los, rl_g, opp_g, False, rule)
             out[(hx, hy)] = PredPlanes(rep.channels() + (1.0,), False) if mode == "conf" else rep
         return out, predicted
 
@@ -221,7 +222,7 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
         top_idx, top_p = predictor.predict_dist(obs_prefix, cand_idx, top_k if mode == "expect" else 1)
     for (hx, hy), hexes, probs in zip(keys, top_idx, top_p):
         move = reps[(hx, hy)]
-        rl_g = _ghost(rl, hx, hy, move["facing"], move)
+        rl_g = posed(_ghost(rl, hx, hy, move["facing"], move), rl, move, rule, game)
         replies: list[Reply] = []
         weights: list[float] = []
         for e_flat, p in zip(hexes, probs):
@@ -236,8 +237,8 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
                     continue
                 ex, ey, em = opp.x, opp.y, None
             facing = _hex_direction(ex, ey, hx, hy, board) if (ex, ey) != (hx, hy) else opp.facing
-            opp_g = _ghost(opp, ex, ey, facing, em)
-            replies.append(reply_from_ghosts(board, los, rl_g, opp_g, True))
+            opp_g = posed(_ghost(opp, ex, ey, facing, em), opp, em, rule, game)
+            replies.append(reply_from_ghosts(board, los, rl_g, opp_g, True, rule))
             weights.append(float(p))
         top = replies[0]
         predicted[(hx, hy)] = top.y * W + top.x

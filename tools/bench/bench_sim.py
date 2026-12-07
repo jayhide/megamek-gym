@@ -201,6 +201,12 @@ def _install_hooks():
     import megamek_gym.sim.reach as reach_mod
     _wrap(env_mod, "flatten_observation_spatial", "flatten_obs")
     _wrap(reach_mod, "compute_reach", "reach")
+    # obs_los_rule (sim/obs_los.py): the per-move LOS / cover fields and the
+    # current line at the rule's heights (game.py reads them off the module);
+    # its reach block runs inside "reach"
+    import megamek_gym.sim.obs_los as obs_los_mod
+    _wrap(obs_los_mod, "annotate_moves", "obs_los")
+    _wrap(obs_los_mod, "los_current", "obs_los")
 
     # Reward computation (method on class)
     _wrap_method(CompositeReward, "compute", "reward")
@@ -362,6 +368,7 @@ def run_benchmark(
         "check_overheat",
         "flatten_obs",
         "reach",
+        "obs_los",
         "reward",
     ]
     phase_stats = {}
@@ -506,6 +513,7 @@ def print_report(results: dict, scaling: list[dict] | None = None):
         "check_overheat":  "  Check overheat",
         "flatten_obs":     "  Obs flatten",
         "reach":           "    reach block",
+        "obs_los":         "  obs_los_rule moves",
         "reward":          "  Reward compute",
     }
     header = f"{'Phase':<24s} {'Mean':>8s} {'Median':>8s} {'p95':>8s} {'p99':>8s}"
