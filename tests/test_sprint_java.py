@@ -170,9 +170,7 @@ class TestSprintMoves:
             me = reconstruct_unit(r["before"], r["unit"])
             other = reconstruct_unit(r["other"], r["unit"])
             m = r["move"]
-            if not me.run_mp < m["mp_used"] <= me.sprint_mp:
-                missing.append(r["id"])   # sprint MP not Java's
-                continue
+            assert me.run_mp < m["mp_used"] <= me.sprint_mp, r["id"]
             sims = {(s["dest_x"], s["dest_y"], s["facing"], s["mp_used"], s["hexes_moved"])
                     for s in enumerate_moves(me, board, other, allow_sprint=True)
                     if s.get("is_sprint")}
@@ -182,9 +180,7 @@ class TestSprintMoves:
         # state (Java's 9-hex path, success 0.300352 in both, is never accepted
         # by the sim's one-path-per-node search): the path-identity class of the
         # paved boards (docs/sim-status.md "Sprint")
-        # 2:Jenner:0:5: one-legged, its hip hit in the lost leg -- sprint MP 1
-        # in the sim, 2 in Java (Mek.hasHipCrit skips a destroyed leg)
-        assert missing == ["2:Jenner:0:5", "Downtown:Locust:0:10"], missing
+        assert missing == ["Downtown:Locust:0:10"], missing
         assert dict(n) == {"compared": 339, "skipped": 28}, dict(n)
 
     def test_moves_replayed_on_javas_dice(self, java_sprints):

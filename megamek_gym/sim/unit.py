@@ -1087,8 +1087,12 @@ class Unit:
 
     @property
     def sprint_mp(self) -> int:
-        """Current sprint MP (TacOps: 2x walk). Falls back to run_mp if hip damaged."""
-        if any(self.hip_hits):
+        """Current sprint MP (TacOps; ``Mek.getSprintMP``, Mek.java:1050-1069):
+        twice the walk MP, the run MP with a hip hit (``Mek.hasHipCrit``,
+        :680-702: a hip slot hit in a leg that is still there -- a hip in a
+        destroyed leg does not count, ``legHasHipCrit``: ``isLocationBad``)."""
+        if any(self.hip_hits[i] and not self.loc_destroyed[(Location.RL, Location.LL)[i]]
+               for i in range(2)):
             return self.run_mp
         return self.walk_mp * 2
 

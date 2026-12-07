@@ -99,6 +99,37 @@ class TestSprintMovement:
         assert sprints
         assert all(tbt_unit.run_mp < m["mp_used"] <= tbt_unit.sprint_mp for m in sprints)
 
+    def test_one_legged_prone_mek_sprints_after_getting_up(self):
+        """A mek on one leg (walk 1, run 1, sprint 2: its hip hit is in the
+        lost leg) lying down: GET_UP (1 MP) + one hex is a sprint in Java's
+        list (stored Java sprint 2:Jenner:0:5 of tests/data/sprint_states);
+        the sim offered none (the walk / run search has no MP left after the
+        get-up)."""
+        from megamek_gym.sim.unit import Location
+        u = Unit(template=UNIT_TEMPLATES["Jenner JR7-D"], entity_id=1, owner=0)
+        u.deploy(8, 8, 0)
+        u.loc_destroyed[Location.RL] = True
+        u.armor[Location.RL] = [0, 0, 0]
+        u.hip_hits[0] = True
+        u.apply_damage_marks()
+        u.prone = True
+        assert (u.walk_mp, u.run_mp, u.sprint_mp) == (1, 1, 2)
+        e = Unit(template=UNIT_TEMPLATES["Jenner JR7-D"], entity_id=2, owner=1)
+        e.deploy(1, 15, 3)
+        sprints = [m for m in enumerate_moves(u, BOARD, e, allow_sprint=True)
+                   if m.get("is_sprint")]
+        assert sprints and all((m["mp_used"], m["hexes_moved"]) == (2, 1) for m in sprints)
+        assert not [m for m in enumerate_moves(u, BOARD, e, allow_sprint=False)
+                    if m["mp_used"] > 1]
+
+    def test_sprint_mp_hip_in_destroyed_leg(self, tbt_unit):
+        """Mek.hasHipCrit skips a leg that is destroyed (Mek.java:680-703):
+        the hip hit of a blown-off leg does not cap sprint MP."""
+        from megamek_gym.sim.unit import Location
+        tbt_unit.hip_hits[0] = True
+        tbt_unit.loc_destroyed[Location.RL] = True
+        assert tbt_unit.sprint_mp == tbt_unit.walk_mp * 2
+
     def test_walk_and_run_unchanged_by_sprint(self, tbt_unit, enemy_unit):
         """Switching sprint on adds moves above run MP and changes no walk or
         run move (Java's lists are the same with the option on: the bridge's
