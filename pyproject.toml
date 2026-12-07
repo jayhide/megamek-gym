@@ -31,6 +31,10 @@ megamek-gym = "megamek_gym.pytest_plugin"
 
 [tool.pytest.ini_options]
 addopts = "-n auto"
+# Collect only tests/ by default, and never descend into runs/ (run records, salvaged worktree
+# copies, or a worktree's `runs` symlink to the main checkout's): files there are not tests.
+testpaths = ["tests"]
+norecursedirs = [".*", "*.egg", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "runs", "inspected_games"]
 markers = [
     "integration: smoke tests requiring a live JVM",
     "validation: sim-vs-Java cross-validation requiring a live JVM",

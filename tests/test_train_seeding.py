@@ -123,6 +123,19 @@ def test_trainer_runs(tmp_path):
     assert sa == sb
     assert seeds_a == {"random": 11, "numpy": 11, "torch": 11}
 
+    # run.json's scalar summary = the final-window mean / last value of the
+    # same scalars in the TensorBoard event file (float32 there: approx)
+    from megamek_gym import run_records
+    summary = json.loads((ckpt_a.parent.parent / "run.json").read_text())["scalar_summary"]
+    assert summary["window"] == run_records.SUMMARY_SCALAR_WINDOW
+    logged = {t for t in run_records.SUMMARY_SCALARS if t in sa}
+    assert "losses/entropy" in logged and set(summary["scalars"]) == logged
+    for tag, s in summary["scalars"].items():
+        vals = [v for _, v in sa[tag]][-summary["window"]:]
+        assert s["n"] == len(vals) == 2 and s["last_update"] == 2
+        assert s["mean"] == pytest.approx(sum(vals) / len(vals), rel=1e-5, abs=1e-6)
+        assert s["last"] == pytest.approx(vals[-1], rel=1e-5, abs=1e-6)
+
     # other seed, other run
     (wc, sc, _, _) = runs["c"]
     assert not _same_weights(wa, wc)

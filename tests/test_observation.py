@@ -308,6 +308,20 @@ class TestMoveFeatures:
         assert flat[m1 + 2] == pytest.approx(3 / 5.0)
         assert flat[m1 + 3] == pytest.approx(2 / 20.0)
 
+    def test_smoke_move_block_reader(self):
+        """The smoke tests' feature-distribution check reads the per-move block
+        where flatten_observation writes it (after OBS_SIZE base features; it
+        read 2 * UNIT_FEATURES + GLOBAL_FEATURES, inside the enemy block, until
+        2026-12-07)."""
+        from tools.validation.smoke_test_all import flat_move_matrix
+        flat = self._flat_with_moves()
+        m = flat_move_matrix(flat, 2)
+        assert m.shape == (2, MOVE_FEATURES)
+        np.testing.assert_allclose(m[0, :4], [5 / 16, 6 / 17, 2 / 5.0, 1 / 20.0], rtol=1e-6)
+        np.testing.assert_allclose(m[1, :4], [6 / 16, 7 / 17, 3 / 5.0, 2 / 20.0], rtol=1e-6)
+        old = flat[2 * UNIT_FEATURES + GLOBAL_FEATURES:][:2 * MOVE_FEATURES].reshape(2, MOVE_FEATURES)
+        assert not np.allclose(old[:, :4], m[:, :4])   # control: the former offset
+
     def test_padding_zeros(self):
         """Unused move slots should be all zeros."""
         flat = self._flat_with_moves()

@@ -10,11 +10,13 @@ never abort a training run.
 """
 
 import json
+import math
 import os
 import socket
 import subprocess
 import sys
 import time
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -116,6 +118,68 @@ def live_progress(*, global_step, update, num_updates, start_update, elapsed,
         "elapsed_seconds": round(elapsed, 1),
         "last_update_at": now_iso(),
     }
+
+
+# Per-update TensorBoard scalars whose final-window mean the trainer keeps in
+# run.json (`scalar_summary`), so close-outs need not parse the event files
+# (~190 MB per long run). The window is the one close-outs quote ("last 20
+# updates"); a tag the run never logs (aux / predicted-reply heads off) is absent.
+SUMMARY_SCALAR_WINDOW = 20
+SUMMARY_SCALARS = (
+    "losses/aux_acc",
+    "losses/aux_loss",
+    "losses/aux_uniform_nll",
+    "charts/aux_valid_frac",
+    "charts/pred_reply_acc",
+    "losses/entropy",
+    "losses/approx_kl",
+    "losses/clipfrac",
+    "losses/explained_variance",
+    "losses/value_loss",
+    "losses/policy_loss",
+    "charts/reward_mean",
+    "charts/value_mean",
+    "charts/return_mean",
+)
+
+
+class ScalarWindow:
+    """Last `window` values of the per-update scalars in `SUMMARY_SCALARS`.
+
+    Read-only bookkeeping: `add` copies a float already logged to TensorBoard;
+    nothing here touches tensors, RNGs or the training state. Non-finite values
+    (an explained variance of NaN) are skipped. A resumed run starts an empty
+    window (`n` says how many values the mean covers).
+    """
+
+    def __init__(self, window=SUMMARY_SCALAR_WINDOW, tags=SUMMARY_SCALARS):
+        self.window = window
+        self.tags = frozenset(tags)
+        self._values: dict[str, deque] = {}
+        self._last_update: dict[str, int] = {}
+
+    def add(self, tag, value, update=None):
+        if tag not in self.tags or value is None:
+            return
+        value = float(value)
+        if not math.isfinite(value):
+            return
+        self._values.setdefault(tag, deque(maxlen=self.window)).append(value)
+        if update is not None:
+            self._last_update[tag] = int(update)
+
+    def summary(self):
+        """`{"window": N, "scalars": {tag: {"mean", "last", "n", "last_update"}}}`."""
+        scalars = {}
+        for tag in sorted(self._values):
+            vals = self._values[tag]
+            scalars[tag] = {
+                "mean": round(sum(vals) / len(vals), 6),
+                "last": round(vals[-1], 6),
+                "n": len(vals),
+                "last_update": self._last_update.get(tag),
+            }
+        return {"window": self.window, "scalars": scalars}
 
 
 # ---------------------------------------------------------------------------

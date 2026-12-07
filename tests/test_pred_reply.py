@@ -20,6 +20,7 @@ and encode / load with their own widths.
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -194,6 +195,75 @@ class TestPredictorChecks:
         e = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, predicted_reply_channels_sha256=sha))
         assert e._predictor is not None
         e.close()
+
+    def test_relative_path_resolution_order(self, tmp_path, monkeypatch):
+        """A stored ``runs/…`` path: the working directory first (the trainer's
+        case), then the checkout, then the main checkout of a git worktree;
+        an absolute path as given; nothing found = unchanged, base None."""
+        import shutil
+        import subprocess
+        from megamek_gym.sim.pred_reply import resolve_predictor_path
+        if shutil.which("git") is None:
+            pytest.skip("git not installed")
+        rel = "runs/queue__x/checkpoints/03_pred.pt"
+        main = tmp_path / "main"
+        main.mkdir()
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(git + ["init", "-q", str(main)], check=True)
+        (main / "f").write_text("x")
+        subprocess.run(git + ["-C", str(main), "add", "f"], check=True)
+        subprocess.run(git + ["-C", str(main), "commit", "-q", "-m", "c"], check=True)
+        wt = tmp_path / "wt"
+        subprocess.run(git + ["-C", str(main), "worktree", "add", "-q", "--detach", str(wt)], check=True)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+
+        assert resolve_predictor_path(rel, checkout=wt) == (rel, None)
+        (main / rel).parent.mkdir(parents=True)
+        (main / rel).write_bytes(b"main")
+        found, base = resolve_predictor_path(rel, checkout=wt)
+        assert base == "main checkout" and Path(found).read_bytes() == b"main"
+        (wt / rel).parent.mkdir(parents=True)
+        (wt / rel).write_bytes(b"wt")
+        assert resolve_predictor_path(rel, checkout=wt) == (str(wt / rel), "checkout")
+        (elsewhere / rel).parent.mkdir(parents=True)
+        (elsewhere / rel).write_bytes(b"cwd")
+        assert resolve_predictor_path(rel, checkout=wt) == (rel, "cwd")
+        assert resolve_predictor_path(str(main / rel), checkout=wt) == (str(main / rel), "absolute")
+        # not a git checkout: no main-checkout base, no error
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        assert resolve_predictor_path("runs/none.pt", checkout=plain) == ("runs/none.pt", None)
+
+    def test_relative_path_loads_from_elsewhere_with_sha256(self, predictor_ckpt, tmp_path, monkeypatch):
+        """The predictor stored relative to a checkout loads from another
+        working directory, and the sha256 check applies to the file found."""
+        import hashlib
+        import shutil
+        from megamek_gym.sim import pred_reply
+        root = tmp_path / "checkout"
+        rel = "runs/queue__x/checkpoints/03_pred.pt"
+        (root / rel).parent.mkdir(parents=True)
+        shutil.copy(predictor_ckpt, root / rel)
+        orig = pred_reply.resolve_predictor_path
+        monkeypatch.setattr(pred_reply, "resolve_predictor_path", lambda p: orig(p, checkout=root))
+        env_cfg = _cfg(pred=rel)
+        env_cfg.megamek_dir = str(Path(env_cfg.megamek_dir).resolve())   # before the chdir
+        monkeypatch.chdir(tmp_path)
+        sha = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+        rp = ReplyPredictor(rel, 17, 16, BOARD_CHANNELS + REACH_CHANNELS, "heuristic", expected_sha256=sha)
+        assert rp.path == str(root / rel)
+        with pytest.raises(ValueError, match="has sha256 " + sha):
+            ReplyPredictor(rel, 17, 16, BOARD_CHANNELS + REACH_CHANNELS, "heuristic",
+                           expected_sha256="0" * 64)
+        e = MegaMekSimEnv(config=dataclasses.replace(env_cfg, predicted_reply_channels_sha256=sha))
+        assert e._predictor is not None and e._predictor.path == str(root / rel)
+        e.close()
+        # control: without the checkout base the stored path is not found
+        monkeypatch.setattr(pred_reply, "resolve_predictor_path", lambda p: orig(p, checkout=tmp_path / "none"))
+        with pytest.raises(FileNotFoundError, match="tried the working directory"):
+            ReplyPredictor(rel, 17, 16, BOARD_CHANNELS + REACH_CHANNELS, "heuristic")
 
     def test_sha256_needs_the_checkpoint(self):
         assert MegaMekConfig().predicted_reply_channels_sha256 == ""
