@@ -833,3 +833,153 @@ class TestReplyGhostPlayed:
                     assert rep.los == bool(firing.unit_los(c.rl_unit, cu, b, game.los_table)[0])
                     stats["los_checked"] += 1
         assert stats["ghosts"] and stats["her_prone_paths"] and stats["los_checked"], stats
+
+
+# (RL unit's spot, its posture, enemy's spot): Downtown's buildings (buildings port B2-B4) -- a
+# unit inside a building (a floor below the roof: Java's line reads its own height, both inside
+# one: the line through the building), on a roof, and the enemy inside the same building, inside
+# another, on a roof or on the street
+_BUILDING_CASES = [
+    ("inside", False, "same"),
+    ("inside", True, "same"),
+    ("inside", False, "street"),
+    ("inside", True, "street"),
+    ("inside", False, "other"),
+    ("inside", False, "roof"),
+    ("roof", False, "inside"),
+    ("roof", True, "street"),
+    ("street", False, "inside"),
+    ("street", True, "inside"),
+]
+
+
+def _building_spot(b, rng, kind, near=None, group=None, floor=None):
+    """A hex and an elevation for *kind* on board *b*: ``inside`` a floor of a building below
+    its roof (in building *group* when given), ``roof`` on a roof, ``street`` dry ground without
+    a building; within 1-4 hexes of *near* when given; *floor*: that elevation inside, in a
+    building tall enough to have it above the floor (0: a standing mek's top one level up is
+    inside on the line's terms only below a roof at 2 or more)."""
+    W, H = b.width, b.height
+    hexes = [(x, y) for x in range(W) for y in range(H)
+             if near is None or 1 <= b.hex_distance(x, y, *near) <= 4]
+    if kind == "street":
+        hexes = [h for h in hexes if not b.has_building(*h) and not b.water_depth(*h)
+                 and b._bridge_cf[h[0]][h[1]] <= 0]
+    else:
+        hexes = [h for h in hexes if b.has_building(*h)
+                 and (group is None or (b._bldg_group[h[0]][h[1]] == group) == (group >= 0))
+                 and (floor is None or b._bldg_elev[h[0]][h[1]] >= floor + 2)]
+    if not hexes:
+        return None
+    x, y = hexes[rng.integers(len(hexes))]
+    if kind == "inside":
+        return x, y, int(rng.integers(b._bldg_elev[x][y])) if floor is None else floor
+    return x, y, hex_elevation(b, x, y)
+
+
+class TestPlayedBuildings:
+    """(a) on City (Downtown)'s buildings: the observation's per-move LOS / cover, the channels'
+    representative values, ``has_los_current``, the fire mask and the reach planes equal
+    ``firing.unit_los`` on the state each listed move leaves the RL unit in when played
+    (six-dice), with the RL unit and / or the enemy inside a building (both inside one: Java's
+    line through it) or on a roof."""
+
+    @pytest.mark.parametrize("unit", ["Hunchback HBK-4G", "UrbanMech UM-R60"])
+    @pytest.mark.parametrize("own,prone,enemy", _BUILDING_CASES,
+                             ids=[f"{o}-{'prone' if p else 'up'}-{e}" for o, p, e in _BUILDING_CASES])
+    def test_buildings(self, own, prone, enemy, unit):
+        from collections import Counter
+        from megamek_gym.sim.elevation import in_building
+        stats = Counter()
+        env = MegaMekSimEnv(config=_cfg(board=DOWNTOWN, rl_unit=unit, opponent_unit=[unit]))
+        rng = np.random.default_rng(31)
+        done = 0
+        for trial in range(30):
+            env.reset(seed=60 + trial)
+            game = env._game
+            b, rl, e = game.board, game.rl_unit, game.opp_unit
+            s = _building_spot(b, rng, own)
+            if s is None:
+                continue
+            rl.place(*s)
+            rl.prone = prone
+            grp = b._bldg_group[s[0]][s[1]]
+            if enemy == "same":
+                t = _building_spot(b, rng, "inside", near=s[:2], group=grp)
+            elif enemy == "other":
+                t = _building_spot(b, rng, "inside", near=s[:2], group=-2 - grp if grp >= 0 else None)
+                if t is not None and b._bldg_group[t[0]][t[1]] == grp:
+                    t = None
+            else:
+                t = _building_spot(b, rng, enemy, near=s[:2])
+            if t is None or t[:2] == s[:2]:
+                continue
+            e.place(*t)
+            e.prone = bool(rng.random() < 0.3)
+            assert in_building(rl, b) == (own == "inside")
+            assert in_building(e, b) == (enemy in ("same", "other", "inside"))
+            _check_played(env, stats)
+            stats["states"] += 1
+            stats["both_inside"] += in_building(rl, b) and in_building(e, b)
+            done += 1
+            if done >= 3:
+                break
+        assert stats["states"] and stats["moves"] and stats["hexes"], stats
+
+    @pytest.mark.parametrize("enemy", ["same", "street"])
+    def test_tool_on_buildings(self, enemy):
+        """``obs_los_gap.py``: ``rule_reading`` (switch on) finds no difference on these states,
+        and the gap reading (switch off) counts as differing exactly the destination / reach
+        values the switch changes (the RL unit standing inside a building: no posture rule in
+        play; both inside one: Java's line through it)."""
+        from megamek_gym.observation import reach_channel_base
+        from megamek_gym.sim.elevation import in_building
+        tool = _tool()
+        env = MegaMekSimEnv(config=_cfg(board=DOWNTOWN))
+        rng = np.random.default_rng(7)
+        cfg = env.config
+        hw = 16 * 17
+        reach_base = OBS_SIZE + reach_channel_base(cfg.jump_mode, cfg.princess_reply_channels) * hw
+        seen = 0
+        changed = 0
+        for trial in range(30):
+            env.reset(seed=90 + trial)
+            game = env._game
+            b, rl, e = game.board, game.rl_unit, game.opp_unit
+            # trials alternate a random floor and the ground floor of a tall building (both
+            # units at the table's height: only the line through the building differs)
+            floor = 0 if trial % 2 else None
+            s = _building_spot(b, rng, "inside", floor=floor)
+            rl.place(*s)
+            rl.prone = False
+            grp = b._bldg_group[s[0]][s[1]]
+            t = (_building_spot(b, rng, "inside", near=s[:2], group=grp, floor=floor)
+                 if enemy == "same" else _building_spot(b, rng, "street", near=s[:2]))
+            if t is None or t[:2] == s[:2]:
+                continue
+            e.place(*t)
+            e.prone = False
+            assert in_building(e, b) == (enemy == "same")
+            game.obs_los_rule = True
+            vec_on, _ = _rebuild(env)
+            d = tool.rule_reading(env, game, vec_on, True)
+            assert d["bad"] == {f: 0 for f in tool.RULE_FEATURES}, d
+            game.obs_los_rule = False
+            vec_off, _ = _rebuild(env)
+            m0 = game._cached_rl_moves[0]
+            g = tool.decision_reading(game, (m0["dest_x"], m0["dest_y"]), reach_on=True)
+            W = b.width
+            dests = {(m["dest_x"], m["dest_y"]) for m in game._cached_rl_moves}
+            idx = [y * W + x for x, y in dests]
+            n_los = sum(vec_on[OBS_SIZE + (_ENEMY1_CH_BASE + 2) * hw + i]
+                        != vec_off[OBS_SIZE + (_ENEMY1_CH_BASE + 2) * hw + i] for i in idx)
+            n_frac = sum(vec_on[reach_base + 3 * hw + i] != vec_off[reach_base + 3 * hw + i] for i in idx)
+            assert sum((g["diff"].get("los") or {}).values()) == n_los, (g, n_los)
+            assert sum((g["reach_diff"].get("reach_frac") or {}).values()) == n_frac, (g, n_frac)
+            for f, cs in list(g["diff"].items()) + list(g["reach_diff"].items()):
+                assert set(cs) <= {"building"}, (f, cs)
+            changed += n_los + n_frac
+            seen += 1
+            if seen >= 6 and changed:
+                break
+        assert seen and changed, (seen, changed)

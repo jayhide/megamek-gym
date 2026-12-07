@@ -27,9 +27,10 @@ the candidate leaves them in:
   (``movement._apply_move_legality_filter``; a jump too) and is shown
   standing: the observation shows the move as planned -- every roll that can
   pass passes -- not a failed roll (as it shows no
-  fall or skid).  Elevation: the unit's own (``unit_elevation``) in its own
-  hex, else where a move puts a mek in that hex (``hex_elevation``: the bottom
-  of the water, a bridge deck, a roof);
+  fall or skid).  Elevation: ``elevation.move_end_elevation`` -- a move from
+  inside a building ends at its steps' elevation (``end_elevation``), a stay /
+  turn / get-up keeps the unit's own, else where a move puts a mek in that hex
+  (``hex_elevation``: the bottom of the water, a bridge deck, a roof);
 * **the enemy** as it stands now (its hex, prone state, elevation) for the
   per-move fields and ``has_los_current`` -- the line the firing phase would
   draw if it did not move; in the reach block at each reachable hex standing
@@ -47,6 +48,11 @@ partial cover (``firing.unit_los(...)[2]``; none for a prone target).  The
 water a standing mek stands in (depth 1) also covers its legs (Java's hit
 table, no to-hit modifier; ``firing.water_partial_cover``) -- not in any field:
 representing it needs a new bit (open user decision).
+
+Heights are ``firing.unit_top`` (a mek on a roof, inside a building, in a
+basement at its own elevation, since buildings step B4), and where both units'
+tops are inside a building on the line's terms the line is Java's through it
+(``LosTable.effects_inside``), as ``firing.unit_los_full`` draws it.
 
 Off: nothing here runs and the observation is bit-identical to before.
 """
