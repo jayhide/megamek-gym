@@ -188,3 +188,87 @@ line (`los_as_they_stand` -> `LosTable.effects_inside`; `test_princess_los_state
   its process). Validation suite (`-m validation -n0`, megamek main `2514e5fd00`): 233 passed, as batch-1201.
   Compiled pathfinder: exhaustive equivalence 68 passed, `test_pathfind_ext` / `_moves` passed, coverage 238 / 240
   lines (the two error-only lines), branch outcomes as batch-1201's classes.
+
+## Addendum: merge onto master and the RL physical API (branch `buildings-merge`, 2026-12-06)
+
+`buildings-on-batch` (d840337) merged onto master (b91f8c5, then c2e1b6e: docs only) with its history, branch
+`buildings-merge`. Master had moved 74 commits past the branch point `381d7bc`; the code conflicts were two hunks of
+`sim/game_combat.py` and one of `sim/melee.py`, plus prose in `CLAUDE.md`, `docs/sim-status.md`,
+`docs/experiments/README.md` and a comment in `tests/test_resources.py`.
+
+**Resolutions.** `game_combat._resolve_physical`: master's RL physical API (Princess's choices and the RL unit's
+declaration as `(attacker, target, attack)` triples, declared in physical-turn order before any resolves) with the
+branch's building path per attack (`declare_building_attack` / `resolve_building_attack_decl` when the attack carries
+`building`) and `_apply_building_damage()` after the attacks. `melee.py`: master's `attack_parts` /
+`physical_option_facts` and the branch's `building_attack_options`, both. Prose: both sides' text.
+
+**The RL physical API next to a unit inside a building (fixed on the merge).** `rl_physical_phase` built the RL
+unit's options from `physical_options`, which leave out a target inside a building (PhysicalAttackAction.java:
+140-151), while its rule choice came from `select_best_physical`, which since B4 returns Princess's attack on the
+building for such a target (PhysicalCalculator.java:418-424): `next(...)` raised `StopIteration` whenever the RL turn
+was looked at (`rl_physical: princess`, a hook, a declaration) next to an opponent inside a building. Fixed as Java's
+rules have it:
+
+- options: the unit itself only from inside the same building (unchanged, `physical_options`); its building, Java's
+  `BuildingTarget` on its hex, from any adjacent hex (`melee.rl_building_options`): left / right punch, both punches
+  (Java's `BOTH`: each arm's to-hit against the target, TWGameManager.java:28558-28564, resolved left then right,
+  :28654-28661; listed when both arms reach the building), left / right kick; each an automatic hit
+  (PunchAttackAction.java:290-296, KickAttackAction.java:289-295), `building: True`, key
+  `(target, type, limb, "building")`; `expected_damage` = Princess's score, None for the both-punches attack she scores
+  only with the right arm against the unit (PhysicalCalculator.java:484-496);
+- facts (`building_option_facts`): each part's damage, the hex and its CF, no hit on the unit, no piloting roll
+  (TWGameManager.java:11721-11743, 12037-12053);
+- rule choice: Princess's for the RL unit (her building attacks are all among the options); declaration and
+  resolution through B4's building path, the collapse at the phase end;
+- a hit on a unit inside the same building (now reachable: the RL unit may attack it, Princess never does) loses the
+  building's absorption ceil(phase CF / 10) -- a punch's absorbed part to the building, a kick's remainder (Java's
+  code), a miss's whole damage to the building, a hit absorbed whole damages nothing (TWGameManager.java:11702-11713,
+  11757-11784; 12023-12034, 12066-12093). B4 had left this "read, not ported (unreachable)".
+
+Tests (`tests/test_rl_physical.py`, no JVM): options and rule choice = Princess's unit's in the mirrored state on 400
+random building states (street / same building / another building, five units, heights 1-3), a seeded control
+without the building options (the merge's error), the building facts against resolution (CF, both units untouched,
+dice drawn), the phase-end collapse (CF 10 vs 70), the absorption on forced hits and misses with a street control,
+`rl_physical: princess` = the mirrored Princess phase on the same dice, a clone inside the phase. **No Java record**:
+the RL client never declares a physical attack and Princess never attacks a unit inside, so the RL side's building
+rules rest on the source and on Princess's validated building attack (BACKLOG rows 'Java ground truth for the RL
+unit's physical attacks at buildings', 'RL physical: attacks on building hexes with no opponent inside').
+`melee_variants.py`'s option keys tell building attacks apart. `obs_los_gap.py` (on master after the branch point)
+used the removed `legacy_los_height`: it now reads the rule's height from `firing.unit_top`.
+
+**Behaviour relative to master.** With `rl_physical: none` (every default config) the RL fix changes no game; the
+merge's changes are B2-B4's, Downtown only:
+
+- **Game hash** against master's references (sim `8a03089`), compiled and pure Python, identical digests in both
+  forms: default **14 of 296** differ -- the branch's own list (`locust_downtown` 1002, 1004, 1005; `preta_downtown`
+  1001, 1003, 1007; `hbk_downtown` 1000, 1004; `jenner_downtown` 1003; `treb_downtown` 1004;
+  `jenner_downtown_sprint` 1000, 1001, 1003, 1004); long **8 of 64**: the branch's seven (`hbk_downtown_long` 1001,
+  `locust_downtown_long` 1000, 1001, 1002, 1004, 1005, 1007) and `urbie_downtown_long` 1001, new because master
+  re-recorded the UrbanMech Downtown cells on 2026-12-06 for the (0,16) start-hex cut: first difference in round 8,
+  the RL AC/10 hit on the Princess UrbanMech standing on the roof of (1,3) (CF 40, height 5) deals 10 instead of 6 --
+  B4's absorption only for a unit *inside* (a unit on a roof is not, Java `Compute.isInBuilding`), where the old rule
+  absorbed ceil(CF / 10) = 4 for any unit on a building hex. Every BattleForce 2 and open-board cell IDENTICAL.
+- **`passive_opponent_starts.json`**: `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool`
+  differs on Downtown (Jenner south (11,16): 142 / 180 / 123 vs stored 133 / 180 / 125), the measurement of the sim
+  B2-B4 changed; the zone file is re-measured after review with the other re-records (it may change Downtown's cut
+  hexes: report it then).
+- **Gate** (`outcome_parity.py gate --workers 4`, compiled, tree `5bd9eee`) against master's accepted table: 61 cells,
+  25,000 games; every BattleForce 2 / Woodland group unchanged to the decimal (move +0.0); 5 BRANCH, all Downtown and
+  the same five as B4's own gate and the batch integration, all B -> A (flags gone): `dual__hunchback` (DRAW / CAP
+  +6.8 toward Java), `dual__preta` (WIN -9.0, DRAW +14.3, CAP +14.2 toward; LOSS -5.3 away, gap -4.0 unflagged),
+  `dual__trebuchet` (LOSS -5.3, DRAW +7.7, CAP +9.3 toward), `princess__locust` (DRAW / LOSS no longer flagged, moves
+  under 5), `princess__preta` (LOSS -12.3, DRAW +12.7, CAP +12.7 toward). Cause: the buildings line B2-B4. No MOVED
+  group, none NEW. The other Downtown groups move under 5 points (unflagged before and after).
+- **Suites** (tree `5bd9eee`, megamek main `2514e5fd00`, classes current): unit suite (-n 5) 2,635 passed, failing
+  only the expected `jenner_downtown_sprint` game-hash cases (both forms) and `test_passive_starts` (above);
+  exhaustive equivalence 68 passed, `test_pathfind_ext` / `_moves` passed (compiled build of this tree, fingerprint
+  `7d841d312bca5a5c`; master's `82d9db2d1d6c7169`); integration 17 passed; validation 28 files, all passed (one skip:
+  `test_val_physical_exchange`'s blown-off-limb case, no such limb in the session's games), run file by file with
+  `-n0` -- the one-process run at `--trace-workers 4` was killed by the kernel's OOM killer on this 27 GB workstation
+  (11 GB pytest process with other agents' loads), not a test failure.
+
+**Re-records after review** (on the integrated tree, from a clean commit, both pathfinder forms first checked
+identical as above): `tests/data/game_hashes.json` (the 14 default games) and `tests/data/game_hashes_long.json`
+(the 8 long games), the parity accepted table (the 5 BRANCH groups and the Downtown moves), and
+`megamek_gym/sim/passive_opponent_starts.json` (Downtown). **Deploy**: the merge changes `movement.py` and
+`board.py`, so a compiled pathfinder on the box is stale: rebuild it (`tools/build_pathfind.py`) at deploy.
