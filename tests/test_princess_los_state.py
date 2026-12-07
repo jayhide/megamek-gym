@@ -110,25 +110,27 @@ _VARIANTS = {
 # roof is drawn on it (Java's heights; before, on the hex surface), so 375
 # paths of decisions with a unit on a Downtown roof moved from the first class
 # to the second (rel != 1), all still exact (21,613 / 12,547 before).
+# The 4 paths off are exact since 2026-12-07: the other term was the
+# harness's -- ``reconstruct_unit`` did not give a rebuilt unit its leg
+# actuator hits one by one, which her kick guesses read (the RL Jenner's
+# damaged leg); every control reports those 4 paths no longer.
 EXPECTED_DAMAGE = {
     "both standing on dry ground: exact": 21238,
-    "a unit prone, in water or above its hex: exact": 12922,
-    "a unit prone, in water or above its hex: off": 4,
-    ("off", ("pondarm", "Jenner", 2, 8, 0)): 4,
+    "a unit prone, in water or above its hex: exact": 12926,
     "not compared": 7,
 }
 
 
 # Stored paths off (both classes) under each control
 CONTROLS = {
-    "the sim's standing table only": 2547,
-    "the sim's surface table for Java's": 185,
+    "the sim's standing table only": 2543,
+    "the sim's surface table for Java's": 181,
     # 185 before the buildings line: the variant now draws a unit on a roof at
     # its roof (no floor table to gate it), 55 more paths off
-    "no table, the current state only": 240,
-    "attacker and target heights swapped": 501,
-    "the attacker standing": 2017,
-    "the target standing": 377,
+    "no table, the current state only": 236,
+    "attacker and target heights swapped": 497,
+    "the attacker standing": 2013,
+    "the target standing": 373,
 }
 
 

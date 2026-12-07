@@ -2044,7 +2044,8 @@ class MovementPhaseMixin:
         was = getattr(self, "_rl_moved_from", None) if rl_has_moved else None
         if rl.destroyed or not rl.deployed:
             # no enemy on the board (Java: her no-enemy ranking; not ported)
-            cands = candidate_paths(opp, self.board, [rl], enemy_was=was)
+            cands = candidate_paths(opp, self.board, [rl], enemy_was=was,
+                                    sprint=self.allow_sprint)
             return validate_paths(cands, opp, self.board, None,
                                   others=self._masses_but(opp)) or cands
         rl_xy = (rl.x, rl.y)
@@ -2056,7 +2057,8 @@ class MovementPhaseMixin:
         base_xy = was if was is not None else rl_xy
         paths = RoundPaths(opp, self.board, base_xy,
                            occ if base_xy == rl_xy
-                           else getattr(self, "_rl_moved_from_occupant", None))
+                           else getattr(self, "_rl_moved_from_occupant", None),
+                           sprint=self.allow_sprint)
         cands = paths.after_enemy_move(rl_xy, occ)
         for i, m in enumerate(cands):
             m["index"] = i
@@ -2075,7 +2077,8 @@ class MovementPhaseMixin:
         choice = ranked_list(opp, self.board, cands, rl_xy,
                              lambda: paths.long_paths(rl_xy, damage_at_1, crippled, occ),
                              keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy),
-                             others=self._masses_but(opp), enemy_occupant=occ)
+                             others=self._masses_but(opp), enemy_occupant=occ,
+                             sprint=self.allow_sprint)
         self._princess_choice = (choice, ctx, opp_obs, rl_obs)
         return choice.paths
 
@@ -2140,7 +2143,8 @@ class MovementPhaseMixin:
             # on the state the sim has here.
             # Only the end states are read: candidate_end_states is that set
             # without the paths' probabilities and move dicts.
-            enemy_ends = candidate_end_states(self.rl_unit, self.board, list(self.opp_units))
+            enemy_ends = candidate_end_states(self.rl_unit, self.board, list(self.opp_units),
+                                              sprint=self.allow_sprint)
             enemy_reachable = {(x, y) for x, y, _f in enemy_ends}
         else:
             enemy_reachable = set()

@@ -495,11 +495,11 @@ COVERAGE = {
 # are counted by cause in test_princess_longrange)
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
-                    "decisions with every rank exact": 116,
+                    "decisions with every rank exact": 117,
                     "end states with a hazard": 2405,
                     "end states with a hazard: rank exact": 2403,
                     "end states without a hazard": 20617,
-                    "end states without a hazard: rank exact": 20492,
+                    "end states without a hazard: rank exact": 20526,   # 20492 before reconstruct_unit's leg actuator flags (2026-12-07)
                     "end state listed more often in Java's list": 1,
                     "not compared: behaviour is not Java's": 13,
                     "not compared: her unit has moved": 2,
@@ -956,12 +956,15 @@ def _decision_reading(d: dict):
 # ten since her line of sight at the units' current state is Java's too
 # (batch-1201, 2026-12-01): the four more were exact neither way before.
 # The one still not exact (pondarm Jenner seed 2 round 8) has another term
-# off (test_princess_los_state.EXPECTED_DAMAGE's 4 paths off).
+# off (test_princess_los_state.EXPECTED_DAMAGE's 4 paths off) -- until
+# 2026-12-07: the term was the harness's (``reconstruct_unit`` without the
+# leg actuator hits one by one, read by her kick guesses); exact with the
+# rule since.
 PRONE_WATER_DECISIONS = {
     ("corner", "Preta", 1, 8, 0): ((True, True, True), (True, False, True)),
     ("deeplt", "Locust", 1, 3, 0): ((True, True, True), (True, False, True)),
     ("pond", "Hunchback", 7, 2, 0): ((True, True, True), (True, False, False)),
-    ("pondarm", "Jenner", 2, 8, 0): ((True, False, True), (False, False, True)),
+    ("pondarm", "Jenner", 2, 8, 0): ((True, True, True), (False, True, True)),
     ("pondarm", "Preta", 2, 8, 0): ((True, True, True), (False, False, True)),
     ("pondarm", "Trebuchet", 0, 3, 0): ((True, True, True), (True, False, False)),
     ("pondlt", "Hunchback", 2, 4, 0): ((True, True, True), (True, False, False)),

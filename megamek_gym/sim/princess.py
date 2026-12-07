@@ -416,7 +416,6 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     facing = move["facing"]
     mp_used = move["mp_used"]
     success_prob = move.get("success_probability", 1.0)
-    is_sprint = move.get("is_sprint", False)
 
     ex = enemy_obs.get("x", -1)
     ey = enemy_obs.get("y", -1)
@@ -571,18 +570,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     if hazard:
         expected_damage_taken = hazard + expected_damage_taken
 
-    # NOT JAVA (kept, marked; BACKLOG "Port Princess's sprint decorations"):
-    # Java's quick estimate scores a sprint path's own damage like any other
-    # (BasicPathRanker.java:480-486: getMaxDamageAtRange, whatever the
-    # movement type), as if she could fire after sprinting. Her own lists
-    # never hold a sprint (princess_paths / princess_longrange: her sprint
-    # decorations are not ported), so the zero below reaches only lists with
-    # the RL-bridge sprint tier under allow_sprint: the opponent's legal list
-    # (``opponent_move_source = "legal"``, the ``opponent_move_epsilon`` pick
-    # with top-k 0). Replace it with Java's term when her sprints are ported.
-    if is_sprint:
-        max_damage_done = 0.0
-
+    # A sprint path's own damage is scored like any other path's: Java's
+    # estimate does not read the movement type (BasicPathRanker.java:480-486:
+    # getMaxDamageAtRange x 0.42 at the path's range with line of sight), as
+    # if she could fire after sprinting. Pinned on her ranked sprint paths
+    # (tests/test_princess_sprint.py); a zero stood here until 2026-12-07.
     bravery_mod = success_prob * max_damage_done * _BRAVERY - expected_damage_taken
 
     # --- aggressionMod = distToEnemy * hyperAggression ---

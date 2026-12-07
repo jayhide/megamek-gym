@@ -23,6 +23,18 @@ the JVMs it starts): per move decision ``Princess.rlPathsDump`` logs
   herding fixture ``tests/data/princess_herding_states.json.gz``
   (``tests/test_princess_herding.py``).
 
+* with the TacOps sprinting option on (``--tacops-sprint``; megamek branch
+  ``rl-princess-sprint-dump`` = main + ``rl-mtc-dump`` + ``rl-hazard-dump``):
+  the same lines, her sprint paths as ``MOVE_SPRINT``. ``--policy`` (the RL
+  side's scripted policy, ``engage`` or ``park:X,Y``), ``--opp-state JSON``
+  (inject_state fields of her unit: ``weapons_destroyed`` — indices in Java's
+  weapon order —, ``destroy_locations``), ``--cell NAME``, ``--keep-logs DIR``
+  (each game's Java log and raw observations). ``--compact RAW...
+  --no-heatmap`` builds ``tests/data/princess_sprint_states.json.gz`` and
+  ``--sprint-kicks RAW:LOGDIR...`` (logs kept under
+  ``MEGAMEK_RL_DEBUG=paths,physk``) ``tests/data/princess_sprint_kicks.json.gz``,
+  the fixtures of ``tests/test_princess_sprint.py``.
+
 A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
 finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
 J start jump).
@@ -308,9 +320,11 @@ def parse_heatmap_line(line: str):
 
 def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.DEFAULT_BOARD,
              rl_start=op.DEFAULT_RL_START, opp_start=op.DEFAULT_OPP_START,
-             max_rounds: int = op.DEFAULT_MAX_ROUNDS):
+             max_rounds: int = op.DEFAULT_MAX_ROUNDS, tacops_sprint: bool = False,
+             policy: str | None = None, opp_unit: str | None = None,
+             opp_state: dict | None = None):
     from tests.sim_validation.collector import collect_game_trace
-    st = op.PolicyState(seed * 2 + 1, None, op.EPSILON)
+    st = op.PolicyState(seed * 2 + 1, None, op.EPSILON, park=op.parse_policy(policy))
 
     def action_fn(obs, moves):
         units = obs.get("units", [])
@@ -322,11 +336,14 @@ def _collect(megamek_dir: str, unit: str, seed: int, port: int, board: str = op.
         return op.policy_move(me, en, moves, st)
 
     return collect_game_trace(megamek_dir, port=port, max_rounds=max_rounds,
-                              action_fn=action_fn, rl_unit=unit, opponent_unit=unit,
+                              action_fn=action_fn, rl_unit=unit, opponent_unit=opp_unit or unit,
                               board=board,
                               rl_fixed_coords=tuple(rl_start),
                               opponent_fixed_coords=tuple(opp_start),
-                              firing_strategy="princess", forced_withdrawal=False)
+                              firing_strategy="princess", forced_withdrawal=False,
+                              tacops_sprint=tacops_sprint,
+                              initial_state=({"entities": [dict(opp_state, owner=1)]}
+                                             if opp_state else None))
 
 
 def _slim(u: dict) -> dict:
@@ -380,7 +397,10 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
             port = args.port + i * 10 + attempt
             try:
                 tr = _collect(args.megamek_dir, unit, s, port, args.board,
-                              args.rl_start, args.opp_start, args.max_rounds)
+                              args.rl_start, args.opp_start, args.max_rounds,
+                              tacops_sprint=args.tacops_sprint, policy=args.policy,
+                              opp_unit=args.opp_unit,
+                              opp_state=json.loads(args.opp_state) if args.opp_state else None)
             except Exception as e:  # noqa: BLE001 - a JVM hiccup: retry on the next port
                 print(f"{unit} seed {s} port {port}: {type(e).__name__}: {e}", flush=True)
                 continue
@@ -388,6 +408,21 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
             rows, missed = attach_states(tr, parse_log(log))
             for r in rows:
                 r.update(seed=s, unit=unit, board=args.board)
+                if args.tacops_sprint:
+                    r["sprint"] = True
+                if args.opp_unit:
+                    r["opp_unit"] = args.opp_unit
+                if args.cell:
+                    r["cell"] = args.cell
+            if args.keep_logs:
+                import shutil
+                d = Path(args.keep_logs)
+                d.mkdir(parents=True, exist_ok=True)
+                tag = re.sub(r"[^A-Za-z0-9]+", "_", f"{args.board.split('/')[-1]}_{unit}_{s}")
+                shutil.copy(log, d / f"{tag}.log")
+                (d / f"{tag}.trace.json.gz").write_bytes(gzip.compress(json.dumps(
+                    {"rl_owner": tr.rl_owner_id, "obs": [st_.raw_obs for st_ in tr.steps]},
+                    separators=(",", ":")).encode()))
             print(f"{unit} seed {s}: {len(rows)} decisions ({missed} without an observation)",
                   flush=True)
             out.extend(rows)
@@ -402,7 +437,9 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
 # the friendly heat-map dump per decision (parse_heatmap_line; herd: the
 # herding term per ranked path, ranked order)
 HEATMAP_KEYS = ("herd", "hm", "hm_move", "hm_moved", "hm_age", "hm_aged", "morale", "hm_bv")
-MOVE_TYPES = ("MOVE_NONE", "MOVE_WALK", "MOVE_RUN", "MOVE_JUMP")
+# (MOVE_SPRINT: index 4, added 2026-12-07 for the TacOps sprint collections; a
+# fixture packed before it holds none: the option was off)
+MOVE_TYPES = ("MOVE_NONE", "MOVE_WALK", "MOVE_RUN", "MOVE_JUMP", "MOVE_SPRINT")
 TOP_RANKED = 20
 
 
@@ -448,7 +485,8 @@ def sim_path_key(move: dict, unit, unit_obs: dict) -> int:
     """``pack_path`` of a sim move of ``princess_paths.candidate_paths`` for
     *unit* (legal by construction), comparable with Java's packed records."""
     from megamek_gym.sim.princess_physical import path_movement_type
-    t = ("none", "walk", "run", "jump").index(path_movement_type(move, unit.walk_mp, unit_obs))
+    t = ("none", "walk", "run", "jump", "sprint").index(
+        path_movement_type(move, unit.walk_mp, unit_obs))
     return (move["dest_x"] | move["dest_y"] << 5 | move["facing"] << 10 | move["mp_used"] << 13
             | move["hexes_moved"] << 18 | t << 23 | bool(move.get("is_jump")) << 26
             | bool(move.get("prone")) << 27 | 1 << 28)
@@ -506,6 +544,9 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
         packed = _delta([packed[i] for i in order])
         valid = _delta(sorted(pos[i] for i in valid))
         rec = {k: r[k] for k in ("unit", "seed", "round", "k", "rl_moved", "rl_immobile", "rl_was")}
+        for k in ("sprint", "opp_unit", "cell"):
+            if k in r:
+                rec[k] = r[k]
         for side in ("opp", "rl"):
             u = dict(r[side])
             if "crit_state" in u:       # the slot tables are not read by reconstruct_unit
@@ -568,6 +609,41 @@ def compact_long_range(r: dict) -> dict:
     return out
 
 
+def sprint_kicks(pairs: list[str], megamek_dir: str | None) -> dict:
+    """The sprint-kick fixture (tests/test_princess_sprint.py) from collections
+    made with ``--tacops-sprint --keep-logs`` under ``MEGAMEK_RL_DEBUG=paths,physk``:
+    per decision against a moved enemy (``rl.debug.physk``'s ``[rl-phys-state]``)
+    every ``MOVE_SPRINT`` path that ends within one hex of the enemy, with Java's
+    own-kick and enemy-kick to-hit numbers and values (``[rl-phys-path]``), in
+    ``princess_physical_states.PATH_FIELDS``. *pairs*: ``RAW:LOGDIR`` (the
+    collected file names the board and the cell)."""
+    from megamek_gym.config import MegaMekConfig
+    from megamek_gym.sim.env import MegaMekSimEnv
+    from tools.validation import princess_physical_states as phs
+    decisions = []
+    for pair in pairs:
+        raw_path, log_dir = pair.split(":", 1)
+        raw = json.loads(gzip.decompress(Path(raw_path).read_bytes()))
+        board = raw["decisions"][0]["board"]
+        cell = Path(raw_path).name.split(".")[0]
+        kw = {"megamek_dir": megamek_dir} if megamek_dir else {}
+        b = MegaMekSimEnv._load_board(MegaMekConfig(board=board, backend="sim", **kw))
+        for log in sorted(Path(log_dir).glob("*.log")):
+            for d in phs.parse_log(log):
+                st = d["state"]
+                if not st["moved"]:
+                    continue
+                ex, ey = st["en"]
+                rows = sorted({tuple(p) for p in d["paths"]
+                               if p[4] == "MOVE_SPRINT" and b.hex_distance(p[0], p[1], ex, ey) <= 1})
+                if rows:
+                    decisions.append({"cell": cell, "board": board, "game": log.stem,
+                                      "state": st, "paths": [list(p) for p in rows]})
+    return {"meta": {"source": "tools/validation/princess_path_states.py --sprint-kicks",
+                     "path_fields": list(phs.PATH_FIELDS)},
+            "decisions": decisions}
+
+
 def _delta(xs: list[int]) -> list[int]:
     out, prev = [], 0
     for x in xs:
@@ -613,6 +689,9 @@ def main(argv=None) -> int:
     ap.add_argument("--megamek-dir")
     ap.add_argument("--compact", metavar="RAW", nargs="+",
                     help="build the compact fixture --out from collected files (no games)")
+    ap.add_argument("--sprint-kicks", metavar="RAW:LOGDIR", nargs="+",
+                    help="build the sprint-kick fixture --out from collections kept with "
+                         "--keep-logs (no games)")
     ap.add_argument("--games-per-cell", type=int, default=None,
                     help="with --compact: keep seeds below this number")
     ap.add_argument("--megamek-git", default=None,
@@ -638,11 +717,33 @@ def main(argv=None) -> int:
     ap.add_argument("--opp-start", type=int, nargs=2, default=list(op.DEFAULT_OPP_START),
                     metavar=("X", "Y"), help="Princess's fixed start hex")
     ap.add_argument("--max-rounds", type=int, default=op.DEFAULT_MAX_ROUNDS)
+    ap.add_argument("--tacops-sprint", action="store_true",
+                    help="play with the TacOps sprinting option on (rows carry sprint: true)")
+    ap.add_argument("--policy", default=None,
+                    help="the RL side's scripted policy: engage (default) or park:X,Y")
+    ap.add_argument("--opp-unit", default=None, help="Princess's unit (default: the RL unit's)")
+    ap.add_argument("--opp-state", default=None, metavar="JSON",
+                    help="inject_state fields of Princess's unit at the start, e.g. "
+                         '\'{"weapons_destroyed": [0]}\' or \'{"destroy_locations": ["LL"], "prone": true}\'')
+    ap.add_argument("--cell", default=None, help="a name for this collection's rows (cell)")
+    ap.add_argument("--keep-logs", default=None, metavar="DIR",
+                    help="keep each game's Java log and raw observations in DIR")
     args = ap.parse_args(argv)
+    if args.sprint_kicks:
+        data = sprint_kicks(args.sprint_kicks, args.megamek_dir)
+        Path(args.out).write_bytes(gzip.compress(
+            json.dumps(data, separators=(",", ":")).encode(), mtime=0))
+        print(f"{len(data['decisions'])} decisions, "
+              f"{sum(len(d['paths']) for d in data['decisions'])} sprint paths -> {args.out}")
+        return 0
     if args.compact:
         rows, meta = [], {}
         for f in args.compact:
             raw = json.loads(gzip.decompress(Path(f).read_bytes()))
+            if raw["meta"].get("tacops_sprint"):
+                # sprint collections: several cells of one unit and seed range
+                for r in raw["decisions"]:
+                    r.setdefault("cell", Path(f).name.split(".")[0])
             rows += raw["decisions"]
             meta = raw["meta"]
         caps = {k: int(v) for k, v in (a.split("=") for a in args.board_games)}
@@ -676,7 +777,9 @@ def main(argv=None) -> int:
         old = json.loads(gzip.decompress(out.read_bytes()))["decisions"]
     meta = {"source": "tools/validation/princess_path_states.py",
             "rl_start": list(args.rl_start), "opp_start": list(args.opp_start),
-            "max_rounds": args.max_rounds,
+            "max_rounds": args.max_rounds, "tacops_sprint": args.tacops_sprint,
+            "policy": args.policy or op.ENGAGE,
+            "opp_state": args.opp_state,
             "megamek_git": op._git_head(Path(args.megamek_dir)), "path_fields": list(PATH_FIELDS)}
     out.parent.mkdir(parents=True, exist_ok=True)
     data = {"meta": meta, "decisions": old + rows}

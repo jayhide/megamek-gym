@@ -82,7 +82,9 @@ def _replay(cell, reference, n):
 
 
 def test_reference_covers_the_cells(reference):
-    assert reference["sim"] == "362cc66"
+    # re-recorded on 6c3334d (Princess's sprints: 11 games of the two sprint
+    # cells); the long reference stays on 362cc66
+    assert reference["sim"] == "6c3334d"
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)

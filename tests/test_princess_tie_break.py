@@ -323,8 +323,9 @@ class TestJavaTieBreak:
         # 483 on the RL move list (before 2026-11-26), 500 on her own paths;
         # 608 with the unmoved-enemy estimate (2026-11-28), 613 with the facing
         # term on Java's Coords.direction (2026-11-28): Java's move is at the
-        # sim's best rank in more decisions
-        assert len(java_cases) == 613
+        # sim's best rank in more decisions; 614 with the leg actuator hits
+        # of the reconstructed units one by one (reconstruct_unit, 2026-12-07)
+        assert len(java_cases) == 614
 
     def test_keys_do_not_put_a_jointly_tied_move_above_java(self, java_cases):
         above = set()
@@ -395,7 +396,8 @@ class TestJavaTieBreak:
             first = next(i for i, k in enumerate(keys) if k[0] == best)
             wrong += keys[first][1:] < keys[ji][1:]
         # 137 before the unmoved-enemy estimate, 154 before the facing term
-        assert wrong == 152
+        # 152 before the 614th case (2026-12-07)
+        assert wrong == 153
 
 
 class TestOneLeg:
