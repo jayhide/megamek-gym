@@ -374,3 +374,32 @@ misses. The missing inside-versus-roof observation feature is the existing U2 ro
   except `dual__trebuchet_v_trebuchet__citydowntown`, which moved by about one game in 600 (WIN +2.3 -> +2.2, DRAW
   -5.5 -> -5.3, CAP -6.0 -> -5.8). The same 5 BRANCH groups remain (B -> A, cause: the buildings line B2-B4). No MOVED
   or NEW group, and the two controls are unchanged.
+
+## Addendum: re-records on the integrated tree (branch `rerecord-1207`, 2026-12-06)
+
+The re-records listed under 'Merge onto master' ("Re-records after review"), done once on a clean worktree of the
+reviewed integration master `0fea999` (`buildings-merge` with `fix-batch-1206`, `obs-los-rule`,
+`sprint-validation`), compiled pathfinder built for it (fingerprint `f57cc0dd3a1bc2bc`), megamek `58f1e61fa3`:
+
+1. **`passive_opponent_starts.json`** (commit `362cc66`): Downtown re-measured with the 2026-11-29 design; every cut
+   list unchanged (no deployment zone changes), 221 Downtown counts moved, nothing off Downtown
+   ([entry](2026-11-25-passive-opponent-starts.md), addendum 2026-12-06).
+2. **Game-hash references** (commit `ffc765f`, recorded on `362cc66`, compiled = pure Python, 296 + 64 games): 42
+   default and 14 long games changed, exactly the integration's list with the same digests: this line's 10 Downtown
+   games (`locust_downtown` 1002 / 1004 / 1005, `preta_downtown` 1001 / 1003 / 1007, `hbk_downtown` 1000 / 1004,
+   `jenner_downtown` 1003, `treb_downtown` 1004) and 8 long ones (`hbk_downtown_long` 1001, `urbie_downtown_long`
+   1001, `locust_downtown_long` 1000 / 1001 / 1002 / 1004 / 1005 / 1007); the two sprint cells (`locust_bf2_sprint`,
+   `jenner_downtown_sprint`, 16 games: the sprint review fixes, and this line in the Downtown one); and 16 + 6 games of
+   other cells whose only difference is the round log's new `mp_sprint` value. No game changed by the zone file
+   (its cut lists did not change). `test_game_hash.py`: reference pin `362cc66`; the long cells' median-steps floor
+   15 → 14 (`locust_downtown_long` 1005 40 → 18 steps and 1007 30 → 10 under this line move the median of the 64 games
+   from 15 to 14).
+3. **Parity accepted table** (`outcome_parity.py gate --workers 6`, tree `ffc765f`, 25,000 games in 290 s; table
+   identical to the integration's gate): every BattleForce 2 / Woodland group move +0.0; 5 BRANCH groups, all
+   Downtown, all B → A, cause this line (B2–B4): `dual__hunchback` (DRAW / CAP +6.8 toward Java),
+   `dual__preta` (WIN −9.0, DRAW +14.3, CAP +14.2 toward; LOSS −5.3 away, gap −4.0 unflagged, on 150 Java games:
+   BACKLOG row on this group's LOSS gap), `dual__trebuchet` (LOSS −5.3, DRAW +7.8, CAP +9.5 toward),
+   `princess__locust` (DRAW / LOSS no longer flagged, moves < 5), `princess__preta` (LOSS −12.3, DRAW +12.7, CAP
+   +12.7 toward); the other seven Downtown groups move < 5 points. Recorded with `--record --causes` from the kept
+   sim records; every group is now A (no known gap left, so the table stores no cause: the causes are the ones
+   above). The gate exits 0 on the new table ("no group moved").
