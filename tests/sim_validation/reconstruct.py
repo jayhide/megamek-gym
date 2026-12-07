@@ -23,6 +23,11 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     unit.x = java_unit_dict["x"]
     unit.y = java_unit_dict["y"]
     unit.facing = java_unit_dict["facing"]
+    if "elevation" in java_unit_dict:
+        # Java's own elevation above the hex (buildings step B2: a unit inside
+        # a building, in a basement; worklist row 15 of the unit-elevation
+        # entry). A record without it reads the hex's (``unit_elevation``).
+        unit.place(unit.x, unit.y, java_unit_dict["elevation"])
 
     # Status
     unit.heat = java_unit_dict.get("heat", 0)
@@ -245,7 +250,8 @@ _JAVA_MOVED_TO_PYTHON = {
     "MOVE_RUN": "run",
     "MOVE_JUMP": "jump",
     "MOVE_NONE": "none",
-    "MOVE_SPRINT": "run",  # treat sprint as run for modifier purposes
+    "MOVE_SPRINT": "sprint",  # its own modifiers: no fire, -1 as a target (TacOps)
+    "MOVE_SKID": "skid",  # ran and skidded: +3 to fire, +2 to be hit (Compute.java:2987-2989)
 }
 
 

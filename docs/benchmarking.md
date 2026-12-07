@@ -54,23 +54,6 @@ poetry run python tools/bench/bench_sim.py --config ""
 
 Profiles the env training builds: by default the Trebuchet Woodland scoreboard recipe (`configs/scoreboard_retrain/treb_woodland.yaml`: spatial CNN observation, enemy reachable-set channels, expected-damage reward; until 2026-12-06 it profiled the removed hierarchical-MLP observation). Monkey-patches sim internals with timing wrappers (zero sim code changes) to break down per-step latency into phases: move enumeration (RL + opponent), Princess AI, firing, heat, observation flattening (the spatial encoder, with the reach block as a sub-row), and reward computation. Also reports RSS memory at checkpoints, key object sizes, and tracemalloc top allocations.
 
-## Feature Predictiveness Diagnostic
-
-Use `tools/analysis/diagnose_features.py` to test whether the critic's 121 base state features contain enough signal to predict GAE returns. Collects rollout data, fits sklearn models (LinearRegression + RandomForest), and reports R^2 scores with feature importance rankings.
-
-```bash
-# Random policy baseline (sim backend, fast)
-poetry run python tools/analysis/diagnose_features.py --config configs/sanity_check_sim.yaml --num-steps 4096 --num-envs 30
-
-# With a trained checkpoint
-poetry run python tools/analysis/diagnose_features.py --config configs/sanity_check_sim.yaml --checkpoint runs/.../latest.pt --num-steps 4096 --num-envs 30
-
-# Re-analyze saved data (no envs needed)
-poetry run python tools/analysis/diagnose_features.py --load feature_data.npz
-```
-
-Saves collected data to `feature_data.npz` for reuse. Interpretation guide: RF CV R^2 < 30% means features are the bottleneck; 30-60% means both features and capacity matter; 60%+ means the neural net needs more capacity or training. Use `--num-envs 30` with the sim backend for fast collection (~120k samples in under a minute).
-
 ## Memory Growth Tracking
 
 Use `tools/bench/mem_growth.py` to track how JVM memory grows over many games within a single JVM:
@@ -97,7 +80,7 @@ poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../
 poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --games 20 --output moves.png
 
 # Different unit (adjust --walk-mp to match unit's walk MP)
-poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --walk-mp 8 --config configs/locust.yaml
+poetry run python tools/analysis/analyze_move_distributions.py --megamek-dir ../megamek --walk-mp 8 --config configs/scoreboard_retrain/locust_desert.yaml
 ```
 
 Generates an 8-panel PNG visualization (move count histograms, box plots by round, reachable hex % over time, hex category stacked bars, facing coverage scatter, walk vs run scatter, summary stats) plus detailed text statistics to stdout. Separates mobile steps (>10 moves) from immobile steps (prone/fallen) for cleaner analysis.

@@ -329,3 +329,61 @@ class TestTheDamage:
             u = g.rl_unit
             setup(u)
             assert runs_with_damage(u) == (run_damage_probability(u, g.board) < 1.0)
+
+
+class TestInsideABuilding:
+    """The roll failed by a mek whose run ended inside a building (*from
+    source only*: no stored Java move runs inside). ``doSkillCheckInPlace`` ->
+    ``doEntityFall(entity, roll)`` (TWGameManager.java:8719-8763,
+    24961-24984): below the hex's ``BLDG_ELEV`` the fall height is the unit's
+    elevation + ``Hex.depth(true)`` (the rolled basement's depth), at or above
+    it (the roof) elevation - ``BLDG_ELEV`` = 0; the damage round(t / 10) x
+    (height + 1) (``_fall_facing_and_damage``). Sim:
+    ``Game.in_place_fall_height(moving=False)`` passed as *to_floor*."""
+
+    def _inside(self, elevation):
+        from megamek_gym.sim.board import BASEMENT_ONE_DEEP_NORMAL, BASEMENT_DEPTH
+        from megamek_gym.sim.elevation import in_building, unit_elevation
+        from tests.test_buildings_inside import _Dice, _town, _two
+        g, u, _you = _two(_town(bldg={(3, 3): (200, 3, 2)}), (6, 6), (0, 0), me=HBK)
+        b = g.board
+        b._bldg_basement[3][3] = BASEMENT_ONE_DEEP_NORMAL
+        assert b.basement_depth(3, 3) == BASEMENT_DEPTH[BASEMENT_ONE_DEEP_NORMAL] == 1
+        u.place(3, 3, elevation)
+        u.prone = False
+        # the end of a run: position, MP and movement type set (the caller's part)
+        u.gyro_hits = 1
+        u.movement_type, u.mp_used, u.moved_hexes = "run", 6, 3
+        assert in_building(u, b) == (elevation < 3) and unit_elevation(u, b) == elevation
+        g.rng = _Dice([1, 1])                   # the roll 2 fails; every other die 4
+        return g, u
+
+    @pytest.mark.parametrize("elevation, height", [(0, 1), (2, 3)])
+    def test_fall_from_elevation_plus_basement(self, elevation, height):
+        from megamek_gym.sim.elevation import unit_elevation
+        g, u = self._inside(elevation)
+        armor = sum(sum(a) for a in u.armor)       # front, rear, internal
+        info = g._resolve_run_damage_psr(u)
+        assert info["psr_reason"] == RUN_DAMAGE_REASON and info["psr_roll"] == 2
+        assert info["fall_height"] == elevation + 1 == height
+        assert info["fall_damage"] == round(50 / 10) * (height + 1)
+        assert armor - sum(sum(a) for a in u.armor) == info["fall_damage"]
+        # it lies where it was, inside at its elevation
+        assert u.prone and (u.x, u.y) == (3, 3) and unit_elevation(u, g.board) == elevation
+
+    def test_control_on_the_roof_falls_from_zero(self):
+        """Control: at the roof (elevation = ``BLDG_ELEV`` 3) the fall is to
+        the surface, height 0, 5 damage, the basement ignored."""
+        g, u = self._inside(3)
+        assert g.in_place_fall_height(u, moving=False) is None
+        info = g._resolve_run_damage_psr(u)
+        assert info["fall_height"] == 0 and info["fall_damage"] == 5
+
+    def test_control_without_the_inside_height(self, monkeypatch):
+        """Seeded error: the roll's fall without ``in_place_fall_height``'s
+        *to_floor* (the sim's in-place 0) falls from 0 inside too, which the
+        cases above refuse."""
+        g, u = self._inside(2)
+        monkeypatch.setattr(type(g), "in_place_fall_height", lambda self, unit, moving: None)
+        info = g._resolve_run_damage_psr(u)
+        assert info["fall_height"] == 0 and info["fall_damage"] == 5

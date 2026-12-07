@@ -68,15 +68,18 @@ def _weapons(flags: str) -> list[dict]:
 
 
 def obs_pair(st: dict) -> tuple[dict, dict]:
-    """Princess's and the enemy's observation dicts from Java's logged state."""
+    """Princess's and the enemy's observation dicts from Java's logged state
+    (their elevations as Java logged them: ``Entity.getElevation()``, which
+    the physical guess reads)."""
     me = {"weapons": _weapons(st["mweap"]), "x": st["me"][0], "y": st["me"][1],
           "facing": st["f"], "prone": st["prone"], "shutdown": st["immobile"],
           "tonnage": st["w"], "piloting": st["pil"], "mp_walk": st["wmp"], "mp_run": st["rmp"],
-          "crit_state": _legs(st["mrl"], st["hip"])}
+          "crit_state": _legs(st["mrl"], st["hip"]), "elevation": st["elev"]}
     en = {"weapons": _weapons(st["eweap"]), "x": st["en"][0], "y": st["en"][1],
           "facing": st["ef"], "secondary_facing": st["esf"], "prone": st["eprone"],
           "shutdown": st["eimmobile"], "tonnage": st["ew"], "piloting": st["epil"],
           "mp_walk": st["ewmp"], "mp_run": st["ermp"], "crit_state": _legs(st["erl"], st["ehip"]),
+          "elevation": st["eelev"],
           "moved": st["emoved"], "delta_distance": st["edd"]}
     return me, en
 

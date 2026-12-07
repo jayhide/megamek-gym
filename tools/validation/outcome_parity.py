@@ -61,6 +61,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -253,18 +254,22 @@ def norm_sim(unit) -> dict:
     return d
 
 
-_SIM_INSTRUMENTED = False
+_SIM_INSTRUMENTED = [False]
 
 
-def _instrument_sim() -> None:
+@contextlib.contextmanager
+def instrumented_sim():
     """Note ammo explosions on a unit not yet destroyed (``op_ammo_exploded``) so
-    a game ended by one can be told from a cockpit hit. Wraps the sim's crit application in this
-    process; behaviour is unchanged."""
-    global _SIM_INSTRUMENTED
-    if _SIM_INSTRUMENTED:
+    a game ended by one can be told from a cockpit hit, for the duration of the
+    block. Wraps the sim's crit application (``firing`` / ``heat``
+    ``_apply_critical_choice``) and restores it after; behaviour is unchanged.
+    Re-entrant: an inner block inside an outer one changes nothing."""
+    if _SIM_INSTRUMENTED[0]:
+        yield
         return
     from megamek_gym.sim import firing, heat
     orig = firing._apply_critical_choice
+    saved = [(mod, vars(mod)["_apply_critical_choice"]) for mod in (firing, heat)]
 
     def wrapped(target, loc, crit_type, crit_idx, *a, **k):
         # Only an explosion on a unit still in the game: Java removes a unit on
@@ -277,7 +282,13 @@ def _instrument_sim() -> None:
 
     firing._apply_critical_choice = wrapped
     heat._apply_critical_choice = wrapped
-    _SIM_INSTRUMENTED = True
+    _SIM_INSTRUMENTED[0] = True
+    try:
+        yield
+    finally:
+        for mod, fn in saved:
+            mod._apply_critical_choice = fn
+        _SIM_INSTRUMENTED[0] = False
 
 
 def end_cause(n: dict, backend: str) -> str:
@@ -451,8 +462,12 @@ def _unit_view(unit) -> dict:
 
 def play_sim_game(cell: dict, seed: int) -> dict:
     """One sim game of ``cell``; returns its record."""
+    with instrumented_sim():
+        return _play_sim_game(cell, seed)
+
+
+def _play_sim_game(cell: dict, seed: int) -> dict:
     from megamek_gym.sim.game import Game
-    _instrument_sim()
     arm = cell["arm"]
     game = Game(
         rl_unit_name=cell["rl_unit"], opponent_unit_names=cell["opp_unit"],
@@ -491,6 +506,10 @@ def play_sim_game(cell: dict, seed: int) -> dict:
             for pr in entry.get("physical_results", []) or []:
                 rolls["physical"] += 1
                 rolls["physical_hit"] += int(bool(pr.get("hit")))
+            for pu in entry.get("physical_unported", []) or []:
+                # Java's Princess attacks the building of the RL unit inside
+                # it (ported in scope step B4: nothing flags it now; older records)
+                rolls["bldg_attack_opp_unported"] += 1
             snap = entry.get("phase_snapshots", {}).get("post_movement")
             if snap:
                 log.fire_range[rnd] = hex_distance(snap[0]["x"], snap[0]["y"],
@@ -513,6 +532,15 @@ def play_sim_game(cell: dict, seed: int) -> dict:
                     rolls[f"skid_{side}_unit_met"] += 1
                 if skid_unported(mv):
                     rolls[f"skid_{side}_unported"] += 1
+            if mv and mv.get("refused_step"):
+                # a move from inside stopped before a step of MOVE_ILLEGAL
+                # type (game_movement._inside_move_steps: a guard, planned and
+                # executed with different elevations; expected never)
+                rolls[f"refused_{side}"] += 1
+            if mv and mv.get("unported"):
+                # a move out of a building without Java's exit rules (scope
+                # step B3; game_movement._execute_move)
+                rolls[f"exit_{side}_unported"] += 1
     rec = log.finish("sim", game.round, bool(game.truncated), norm_sim(rl), norm_sim(opp))
     rec.update(backend="sim", seed=seed, standoff_rl=rl_st.standoff,
                standoff_opp=opp_st.standoff if arm == "dual" else None,

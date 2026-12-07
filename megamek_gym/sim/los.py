@@ -871,30 +871,17 @@ LAND, IN_WATER, UNDERWATER = 0, 1, 2
 
 
 def los_height(board: Board, x: int, y: int, prone: bool) -> int:
-    """Absolute height of a mek's top in hex (x, y), as Java's line of sight
-    draws it (``LosEffects.calculateLOS``, ``LosEffects.java:568, 640-652``:
-    hex level + elevation + height, ``Mek.height()`` 1 standing, 0 prone,
-    ``Mek.java:1373``). Elevation: the bridge deck on a bridge hex (a mek never
-    stands beneath one in the sim: ``Board.on_bridge_deck``), minus the depth
-    in water, 0 elsewhere.
-
-    Not ported: a mek on a building hex (Java: on the roof, its own height
-    there) is drawn as the precomputed table always drew it, standing on the
-    hex surface (level + 1) whether it stands or lies prone -- master's
-    behaviour, unchanged here (roofs are out of scope of the water / prone
-    port; ``tests/test_water_cover.py::TestRoofUnchanged``).
+    """Absolute height of the top of a mek a move puts in hex (x, y), as
+    Java's line of sight draws it (``LosEffects.calculateLOS``,
+    ``LosEffects.java:568, 640-652``: hex level + elevation + height,
+    ``Mek.height()`` 1 standing, 0 prone, ``Mek.java:1373``), the elevation
+    being ``elevation.hex_elevation``'s: the bridge deck, the roof of a
+    building, minus the depth in water, 0 elsewhere.
 
     The hex form, for a position no unit is in; fire between units reads
-    ``elevation.legacy_los_height(unit, board)``, the same convention on the
-    unit's own elevation.
-    """
-    if board.on_bridge_deck(x, y):
-        elev = board.bridge_elev(x, y)
-    elif board.has_building(x, y):
-        return board.elevation(x, y) + 1
-    else:
-        elev = -board.water_depth(x, y)
-    return board.elevation(x, y) + elev + (0 if prone else 1)
+    each unit's own elevation (``firing.unit_top``: inside a building, in a
+    basement). Until scope step B4 a building hex gave the surface + 1."""
+    return board.elevation(x, y) + hex_elevation(board, x, y) + (0 if prone else 1)
 
 
 def water_status(board: Board, x: int, y: int, abs_height: int) -> int:
@@ -954,6 +941,179 @@ def los_effects(board: Board, x1: int, y1: int, src_abs: int,
     cover = target_standing and compute_partial_cover(
         board, x1, y1, x2, y2, src_abs, tgt_abs, underwater)
     return los, mod, cover
+
+
+# -- Units in buildings (Java LosEffects with ``thruBldg``) ------------------
+
+def los_in_building(board: Board, x: int, y: int, rel_height: int) -> bool:
+    """Java ``Compute.isInBuilding(game, elevation, coords, boardId)``
+    (Compute.java:6328-6346) as ``LosEffects.losStraight`` / ``losDivided``
+    call it for the line's two ends (LosEffects.java:962-972, 1016-1026):
+    with the unit's top above its hex level (``targetAbsHeight - level``:
+    ``relHeight()`` = elevation + height; the attacker's ``attackHeight +
+    elevation``), not its base. A building hex, and ``-basementDepth <= rel
+    < BLDG_ELEV`` (the basement once rolled). So a standing mek on the ground
+    floor of a one-storey building (top at 1) is not inside for the line,
+    a prone one (top at 0) is."""
+    if board._bldg_cf[x][y] <= 0:
+        return False
+    return -board.basement_depth(x, y) <= rel_height < board._bldg_elev[x][y]
+
+
+class JavaLos:
+    """The fields of Java's ``LosEffects`` the sim reads, for a ground line
+    between two meks with TacOps partial cover and LOS diagramming off (the
+    harness's options): woods, building levels or hexes, blocked, the target's
+    and the attacker's horizontal cover, ``thruBldg`` (the building the line
+    runs through: Java's ``IBuilding``, the sim's ``Board._bldg_group`` id,
+    -1 for none) and the damageable cover (``coverLocPrimary`` when its type is
+    ``DAMAGABLE_COVER_BUILDING``: the hex of the building a hit on the cover
+    damages, else None)."""
+
+    __slots__ = ("blocked", "light", "heavy", "levels", "tcover", "acover",
+                 "thru", "dmg_cover", "cover_loc")
+
+    def __init__(self) -> None:
+        self.blocked = False
+        self.light = 0
+        self.heavy = 0
+        self.levels = 0
+        self.tcover = False
+        self.acover = False
+        self.thru = -1
+        self.dmg_cover = False      # damagableCoverTypePrimary == BUILDING
+        self.cover_loc = None       # coverLocPrimary (any type)
+
+    def add(self, other: "JavaLos") -> None:
+        """``LosEffects.add`` (LosEffects.java:213-249): the damageable cover
+        is taken from *other* when it has one and its target cover is at
+        least this one's (compared before the cover bits are merged)."""
+        if other.dmg_cover and other.tcover >= self.tcover:
+            self.dmg_cover = other.dmg_cover
+            self.cover_loc = other.cover_loc
+        self.blocked |= other.blocked
+        self.light += other.light
+        self.heavy += other.heavy
+        self.levels += other.levels
+        self.tcover |= other.tcover
+        self.acover |= other.acover
+        if self.thru >= 0 and self.thru != other.thru:
+            self.thru = -1
+
+    def value(self) -> int:
+        """``losModifiers(game).getValue()`` with partial cover off: impossible
+        (``_IMPOSSIBLE``) when blocked, more than 2 building levels or hexes,
+        or woods over 2; else woods + levels + 1 for the target's cover."""
+        if self.blocked or self.levels > 2 or self.light + 2 * self.heavy > 2:
+            return _IMPOSSIBLE
+        return self.light + self.levels + 2 * self.heavy + (1 if self.tcover else 0)
+
+    def has_los(self) -> bool:
+        """``calculateLos``' ``hasLoS`` (LosEffects.java:817-823): not blocked
+        and woods under 3. More than 2 building levels or hexes is no line of
+        fire (``losModifiers``: "LOS blocked by building hexes or levels")."""
+        return not self.blocked and self.light + 2 * self.heavy < 3 and self.levels <= 2
+
+
+def _java_los_for_coords(board: Board, cx: int, cy: int, thru: int,
+                         ax: int, ay: int, a_abs: int, a_height: int,
+                         tx: int, ty: int, t_abs: int, t_height: int) -> JavaLos:
+    """``LosEffects.losForCoords`` (LosEffects.java:1228-1528) for one hex of
+    a ground line between two meks, not in underwater combat."""
+    los = JavaLos()
+    if not board.in_bounds(cx, cy):
+        return los                  # "ignore hexes not on board"
+    gid = board._bldg_group[cx][cy]
+    if gid >= 0 and gid == thru:
+        los.thru = thru
+    if (cx, cy) == (ax, ay) or (cx, cy) == (tx, ty):
+        return los
+    ga, gt = board._bldg_group[ax][ay], board._bldg_group[tx][ty]
+    if ga >= 0 and gt >= 0 and thru >= 0 and ga == gt and thru == ga:
+        los.levels += 1             # "+1 for each building hex between the 2 units"
+    hex_el = board._elev[cx][cy]
+    bldg_el = (board._bldg_elev[cx][cy]
+               if los.thru < 0 and board._bldg_cf[cx][cy] > 0 else 0)
+    max_h = max(a_abs, t_abs)
+    a_adj = board.hex_distance(ax, ay, cx, cy) == 1
+    t_adj = board.hex_distance(tx, ty, cx, cy) == 1
+    total_el = hex_el + bldg_el
+    if total_el > max_h or (total_el > a_abs and a_adj) or (total_el > t_abs and t_adj):
+        los.blocked = True
+    terrain = board._terr[cx][cy]
+    if terrain == Terrain.LIGHT_WOODS or terrain == Terrain.HEAVY_WOODS:
+        # every supported board's woods are two levels high (foliage_elev 2)
+        el = hex_el + 2
+        if el > max_h or (el > a_abs and a_adj) or (el > t_abs and t_adj):
+            if terrain == Terrain.LIGHT_WOODS:
+                los.light += 1
+            else:
+                los.heavy += 1
+    potential = False
+    if t_adj and total_el == t_abs and a_abs <= t_abs and t_height > 0:
+        los.tcover = True
+        potential = True
+    if a_adj and total_el == a_abs and a_abs >= t_abs and a_height > 0:
+        los.acover = True
+        potential = True
+    if potential:
+        los.dmg_cover = gid >= 0    # bldg != null (the hex's building)
+        los.cover_loc = (cx, cy)
+    return los
+
+
+def java_los(board: Board, ax: int, ay: int, a_abs: int, a_height: int,
+             tx: int, ty: int, t_abs: int, t_height: int,
+             both_inside: bool | None = None) -> JavaLos:
+    """Java ``LosEffects.calculateLos`` between two meks on the ground
+    (``losStraight`` / ``losDivided``, LosEffects.java:957-1196), with each
+    unit's top at ``*_abs`` and its height (``Mek.height()``: 1 standing, 0
+    prone) at ``*_height``, no unit under water.
+
+    What the sim's other line functions leave out and this has: when **both
+    units are inside a building** (``los_in_building`` of each end's top
+    above its hex level) the line starts as through the attacker's building
+    (``thruBldg``) and counts the difference of the two units' base levels as
+    building levels (:969-977, 1023-1031); a hex keeps ``thruBldg`` while it
+    is of that building (and the building blocks nothing there), the first
+    hex that is not -- an off-board one too -- drops it for the rest of the
+    line (``LosEffects.add``); every hex of the line between the units
+    counts one more level when both are in the same building (:1257-1268);
+    more than 2 levels is no line of fire. On a divided line ``thruBldg`` is
+    fixed for both split sides after the shared hexes, and the final
+    ``thruBldg`` is always none (the sides' totals have none,
+    :1053-1195). Without both units inside it gives what ``los_effects``
+    gives (``tests/test_buildings_fire.py`` checks it on every pair).
+
+    *both_inside*: whether both ends are inside, decided by the caller on the
+    live board (a rolled basement is board state a line-of-sight table's
+    terrain snapshot does not follow); None decides it on *board*."""
+    los = JavaLos()
+    if (ax, ay) == (tx, ty):
+        return los
+    if both_inside is None:
+        both_inside = (los_in_building(board, tx, ty, t_abs - board._elev[tx][ty])
+                       and los_in_building(board, ax, ay, a_abs - board._elev[ax][ay]))
+    if both_inside:
+        los.thru = board._bldg_group[ax][ay]
+        los.levels += abs((a_abs - a_height) - (t_abs - t_height))
+    args = (ax, ay, a_abs, a_height, tx, ty, t_abs, t_height)
+    if _degree(ax, ay, tx, ty) % 60 != 30:
+        for cx, cy in _intervening(ax, ay, tx, ty, board.neighbor_table):
+            los.add(_java_los_for_coords(board, cx, cy, los.thru, *args))
+        return los
+    line = _intervening_split(ax, ay, tx, ty)
+    for i in range(3, len(line) - 2, 3):
+        los.add(_java_los_for_coords(board, *line[i], los.thru, *args))
+    if los.value() == _IMPOSSIBLE:
+        return los
+    left, right = JavaLos(), JavaLos()
+    for i in range(1, len(line) - 2, 3):
+        left.add(_java_los_for_coords(board, *line[i], los.thru, *args))
+        right.add(_java_los_for_coords(board, *line[i + 1], los.thru, *args))
+    lv, rv = left.value(), right.value()
+    los.add(left if (lv > rv or (lv == rv and left.acover)) else right)
+    return los
 
 
 class LosTable:
@@ -1031,7 +1191,9 @@ class LosTable:
         alone: the table when both stand on the hex surface, else
         ``los_only`` (no terrain modifier or cover; about a third of
         ``los_effects``' cost), cached by both heights. Princess's line of
-        sight as the units stand (``princess.los_as_they_stand``)."""
+        sight as the units stand (``princess.los_as_they_stand``, which
+        takes ``effects_inside`` instead when both tops are inside a building:
+        Java's line with ``thruBldg``, decided on the live board)."""
         board = self.board
         if src_abs == board.elevation(x1, y1) + 1 and tgt_abs == board.elevation(x2, y2) + 1:
             return self.has_los(x1, y1, x2, y2)
@@ -1042,6 +1204,26 @@ class LosTable:
         hit = cache.get(key)
         if hit is None:
             hit = cache[key] = los_only(board, x1, y1, src_abs, x2, y2, tgt_abs)
+        return hit
+
+    def effects_inside(self, x1: int, y1: int, a_abs: int, a_height: int,
+                       x2: int, y2: int, t_abs: int, t_height: int) -> tuple[bool, int, bool, int]:
+        """(line of sight, modifier, target partial cover, ``thruBldg``) for
+        two units both inside a building (the caller decides it on the live
+        board, ``firing.unit_los_full``): Java's line with ``thruBldg``
+        (``java_los``); the modifier is the woods, the building levels or
+        hexes and, as ``compute_terrain_modifier``, the target hex's woods.
+        Cached by both tops and heights in the state cache."""
+        key = ("in", x1, y1, a_abs, a_height, x2, y2, t_abs, t_height)
+        hit = self._state_cache.get(key)
+        if hit is None:
+            board = self.board
+            jl = java_los(board, x1, y1, a_abs, a_height, x2, y2, t_abs, t_height,
+                          both_inside=True)
+            t = board._terr[x2][y2]
+            tw = 1 if t == Terrain.LIGHT_WOODS else 2 if t == Terrain.HEAVY_WOODS else 0
+            hit = (jl.has_los(), jl.light + 2 * jl.heavy + jl.levels + tw, jl.tcover, jl.thru)
+            self._state_cache[key] = hit
         return hit
 
     def has_partial_cover(self, x1: int, y1: int, x2: int, y2: int) -> bool:

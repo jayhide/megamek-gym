@@ -113,6 +113,7 @@ class JavaProcess:
         scripted_rolls_path: str = "",
         rng_seed: int = -1,
         forced_withdrawal: bool = False,
+        tacops_sprint: bool = False,
     ):
         self.megamek_dir = Path(megamek_dir).resolve()
         self.rl_unit = rl_unit
@@ -142,6 +143,9 @@ class JavaProcess:
         # Princess opponent follows MegaMek's Forced Withdrawal rule (upstream default
         # on). Off here by default: the sim's Princess never withdraws.
         self.forced_withdrawal = forced_withdrawal
+        # TacOps sprinting game option (tacops_sprint; megamek branch rl-sprint: the RL list's
+        # sprint tier). Off by default, as upstream; a megamek without the argument ignores it.
+        self.tacops_sprint = tacops_sprint
         self._process: subprocess.Popen | None = None
         self._stderr_file = None
 
@@ -247,6 +251,7 @@ class JavaProcess:
             self.scripted_rolls_path,
             str(self.rng_seed),
             str(self.forced_withdrawal).lower(),
+            str(self.tacops_sprint).lower(),
         ]
         cmd = [
             "java",

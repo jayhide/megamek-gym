@@ -16,7 +16,7 @@ megamek main: it needs megamek branch ``rl-skid-charge-log`` (``skid_avoid`` /
 ``skid_charge`` records in ``physical_attacks``, logging only).
 
     python tools/validation/skid_unit_states.py collect --out DIR --megamek-dir <megamek rl-skid-charge-log> --port 26000
-    python tools/validation/skid_unit_states.py build DIR --write   # tests/data/skid_unit_states.json.gz
+    python tools/validation/skid_unit_states.py build DIR --megamek-dir <megamek> --write   # tests/data/skid_unit_states.json.gz
 
 The cells and seeds of the stored fixture are ``CELLS``.
 """
@@ -201,9 +201,13 @@ def collect(out: str, megamek_dir: str, port: int, workers: int) -> None:
             print(line, flush=True)
 
 
-def records_of(game: dict) -> list[dict]:
+def records_of(game: dict, board=None) -> list[dict]:
     """The moves of one stored game in which Java's skid met a unit in the
-    way (a ``skid_avoid`` or ``skid_charge`` record in the roll log after it)."""
+    way (a ``skid_avoid`` or ``skid_charge`` record in the roll log after it).
+    With *board* (the game's board file) each record also carries Java's
+    building state before and after the move (``building_states
+    .building_diff``; buildings step B2)."""
+    from tools.validation.building_states import building_diff
     out = []
     steps = game["steps"]
     name = (f"{next(k for k, v in BOARDS.items() if v == game['board'])}:"
@@ -265,14 +269,27 @@ def records_of(game: dict) -> list[dict]:
             "terminated": bool(nxt.get("terminated")),
             "truncated": bool(nxt.get("truncated")),
         })
+        if board is not None:
+            out[-1]["state"] = building_diff(obs, board)
+            out[-1]["state_after"] = building_diff(nxt, board)
     return out
 
 
-def build(src: str, write: bool) -> list[dict]:
+def build(src: str, write: bool, megamek_dir: str | None = None) -> list[dict]:
+    from megamek_gym.sim.board import Board
+    boards = {}
     records = []
     for path in sorted(Path(src).glob("*.pkl")):
         with open(path, "rb") as f:
-            records += records_of(pickle.load(f))
+            game = pickle.load(f)
+        board = None
+        if megamek_dir:
+            name = game["board"]
+            if name not in boards:
+                boards[name] = Board.from_file(Path(megamek_dir) / "megamek" / "data" / "boards"
+                                               / f"{name}.board")
+            board = boards[name]
+        records += records_of(game, board)
     kinds = {}
     for r in records:
         for p in r["roll_log"]["physical_attacks"]:
@@ -304,11 +321,13 @@ def main() -> None:
     b = sub.add_parser("build")
     b.add_argument("src")
     b.add_argument("--write", action="store_true")
+    b.add_argument("--megamek-dir", default=None,
+                   help="board files: the records then carry Java's building state")
     args = ap.parse_args()
     if args.cmd == "collect":
         collect(args.out, args.megamek_dir, args.port, args.workers)
     else:
-        build(args.src, args.write)
+        build(args.src, args.write, args.megamek_dir)
 
 
 if __name__ == "__main__":

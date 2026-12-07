@@ -235,3 +235,101 @@ byte for byte the same.
   firing phases, and most of those are a prone enemy the policy already sees as prone). Box, ~6 h if run alone.
 - Why the enemy is prone so often in the Hunchback / Trebuchet cells (falls after kicks, or after the agent's fire?):
   one `mirror_draw_diagnosis.py --rounds` reading, no new row (input to the melee step's evaluation).
+
+## Addendum 2026-12-06 — the switch `obs_los_rule` (branch `obs-los-rule`, prepared, not dispatched)
+
+Follow-up 1 implemented as a config switch, **default off** (`MegaMekConfig.obs_los_rule`, `LEGACY_DEFAULTS` false;
+`megamek_gym/sim/obs_los.py`). With it on, every line-of-sight / cover value of the observation is the firing rule's
+(`firing.unit_los`) for the units in the state the candidate leaves them in, instead of the standing table; the
+observation's shape does not change.
+
+**Fields that change under the switch:** per-move `has_los` / `has_los_per_enemy`,
+`defensive_partial_cover_per_enemy`, `offensive_partial_cover_per_enemy` (CNN channels 16+2 / +4 / +5 and 22+…, the
+oracle's `has_los`); `has_los_current` / `has_los_current_per_enemy` (base tactical feature, and the `round_end` copy
+the reward reads: **the `cover_requires_los` gate of `CoverReward` follows**); reach planes base+3 / base+4; the LOS
+plane of the Princess-reply and predicted-reply blocks; the `firing_mode: agent_target` fire-target mask.
+
+**Posture rule** (from the rules, `obs_los.move_ends_prone`; corrected after review, see below): the RL unit is prone
+after a move only when it lies prone now and the move does not get it up — the stay (no MP spent), a move the game
+keeps it down on without a roll (`game_movement.move_stays_down`, the rule `_execute_move` plays: a destroyed gyro;
+for Princess's units her prone turns) or a get-up that cannot succeed (`Game.stand_up_target`, the target `_stand_up`
+rolls against, above 12). Every other move of a prone unit begins with GET_UP (`_apply_move_legality_filter`), a jump
+too, and is shown standing: the observation shows the move as planned — every roll that can pass passes — not a failed
+get-up roll (it shows no fall or skid either). Elevation: the unit's own in its own hex, else
+`hex_elevation` (the water's bottom, a bridge deck; on a building hex the fire rule's own convention, the surface + 1).
+The enemy: as it stands now for the per-move fields and `has_los_current`; in the reach block standing at each
+reachable hex and as it is at its own; in the reply blocks in the posture the move the block assigns it leaves it in
+when played (the same rule: Princess's prone turns keep her down). One value
+per hex (channels, reach, fire mask) = the hex's representative move, the one the per-destination channels read.
+Under the switch the reply blocks' ghosts also take the posture for their expected-damage planes (before, a prone RL
+unit's ghost stayed prone at every candidate hex in both blocks — off, unchanged).
+
+**Cover** keeps its meaning, "+1 to hit": the line's partial cover (`unit_los(...)[2]`, none for a prone target).
+**Unrepresented:** the depth-1 water leg cover of a standing mek (Java's hit table, no to-hit modifier;
+`firing.water_partial_cover`; BattleForce 2 6.2 % of destinations, 1.0 % chosen) — a separate bit stays the user's
+decision; Java's floor table for the observation (row "Observation `has_los`: Java's floor table") is not this
+change; the enemy's *own* posture change during its move (a prone enemy that will stand up is shown lying, where the
+firing phase will see it standing) — the observation shows it as it is.
+
+**Found on the way (pre-existing, unchanged):** a prone RL unit can practically never choose to stay down: the action
+lookup (`env.build_hex_move_lookup`, a walk replaces an earlier entry of the same (hex, facing)) maps the stay's
+(hex, facing) to a standing move ending there whenever one exists (Hunchback, UrbanMech, Locust on Woodland checked).
+
+**Off = bit-identical:** game hash `tests/data/game_hashes.json` (296 games) and `game_hashes_long.json` (64) IDENTICAL,
+compiled and pure-Python pathfinder; greedy play of `cnn-mir-hbk-woodland-sb1202__9401`,
+`cnn-mir-treb-grass-sb1202__9402`, `cnn-mir-jenner-bf2-sb1130__9401`, `cnn-mir-urbie-desert-sb1202__9401` (seeds
+1–25 each) equals this entry's records `runs/analysis/obs_los_1206/rec/` in every action, outcome, length and every
+instrument reading (0 mismatches of 100).
+
+**On = the rule, 0 differences** (`obs_los_gap.py run --obs-los-rule`: each value the observation holds against the
+rule recomputed independently; in brackets the values where the table would not have been the rule — what the check
+exercised). Ten checkpoints × seeds 1–100: Hunchback / Trebuchet Woodland, Desert, Hunchback / Trebuchet Grasslands
+E/W, Trebuchet / UrbanMech Grasslands N/S, Jenner / UrbanMech BattleForce 2:
+
+| Board | games | decisions | move LOS | move def. cover | move off. cover | LOS channel | `has_los_current` | reach LOS frac | reach min range w/ LOS |
+|---|---|---|---|---|---|---|---|---|---|
+| Woodland | 200 | 1,490 | 0 / 205,654 (14,418) | 0 / 205,654 (2,117) | 0 / 205,654 (5,014) | 0 / 42,643 (2,670) | 0 / 1,490 (235) | 0 / 42,643 (2,672) | 0 / 42,643 (2,291) |
+| Desert Mtn 2 | 200 | 2,894 | 0 / 267,590 (14,665) | 0 / 267,590 (671) | 0 / 267,590 (37) | 0 / 41,194 (2,118) | 0 / 2,894 (159) | 0 / 41,194 (2,200) | 0 / 41,194 (1,584) |
+| Grasslands (N/S + E/W) | 400 | 4,474 | 0 / 623,424 (11,472) | 0 / 623,424 (2,229) | 0 / 623,424 (9,405) | 0 / 102,232 (1,969) | 0 / 4,474 (109) | 0 / 102,232 (1,976) | 0 / 102,232 (1,612) |
+| BattleForce 2 | 200 | 2,727 | 0 / 1,066,593 (2,619) | 0 / 1,066,593 (10,125) | 0 / 1,066,593 (807) | 0 / 112,026 (365) | 0 / 2,727 (75) | 0 / 112,026 (1,104) | 0 / 112,026 (329) |
+
+(The cover channels, also checked: 0 differences everywhere.) City (Downtown) has no current checkpoint; it is
+covered by `tests/test_obs_los_rule.py` (random states, a submerged enemy in its depth-2 hex).
+
+**Review fixes (2026-12-06).** The table above was read against the posture rule restated in the tool, so a state
+the rule got wrong could not show. The review found two such classes, both fixed by reading the game's own rules
+instead of restating them: (1) a prone unit whose get-up cannot succeed (target above 12: a destroyed leg + a gyro
+hit on base piloting 5, or terrain at the hex) still has get-up moves in the RL list, which were shown standing; played,
+all end prone (144 / 144 on the reviewer's states) — now prone by `Game.stand_up_target`, the target `_stand_up`
+rolls against; (2) Princess's prone turns (`princess_paths`, `"prone": True`) keep her down, but the reply block's
+enemy ghost was posed standing for them (174 of 1,926 ghosts in the reviewer's probe), in its LOS and expected-damage
+planes — now by `game_movement.move_stays_down`, the rule `_execute_move` plays. The tool's reading
+(`obs_los_gap.py run --obs-los-rule`) now plays every move on a clone with six-dice and reads `unit_los` on the state
+the game leaves (moves that do not reach their hex skipped and counted); re-run on Hunchback Woodland / Desert and
+Jenner BattleForce 2, seeds 1–10: 0 differences in every feature (0 moves skipped). `tests/test_obs_los_rule.py`
+`TestPlayedMoves` / `TestReplyGhostPlayed` take their truth the same way and fail on the branch before the fixes. Off
+stays bit-identical (game hash both references IDENTICAL, compiled form).
+
+**Speed** (`tools/bench/bench_sim.py`, random policy, recipe configs with the reach block, 200 games per arm, two arms
+at a time, ms per env step, mean / median; `obs_los` = the per-move fields + current line, `reach` = the reach block):
+
+| Config | step off | step on | Δ mean | `obs_los` on | reach off → on |
+|---|---|---|---|---|---|
+| Trebuchet Woodland | 12.10 / 8.10 | 13.79 / 9.52 | +14 % | 2.19 / 0.68 | 0.21 → 0.75 |
+| Hunchback Woodland | 5.13 / 3.58 | 5.43 / 3.82 | +6 % | 0.43 / 0.24 | 0.10 → 0.29 |
+| Trebuchet Desert Mtn 2 | 6.42 / 4.55 | 6.70 / 4.98 | +4 % | 0.63 / 0.31 | 0.11 → 0.35 |
+| Trebuchet BattleForce 2 | 10.69 / 7.82 | 10.74 / 8.06 | +0.5 % | 1.09 / 0.53 | 0.17 → 0.64 |
+
+Without the reach block (40 games per arm, noisier) the step changes by +0 to +8 %. Where the time goes: two
+`unit_los` calls per destination hex (heights, then the table where both stand on the surface) instead of three table
+reads per move, the reach block's representative grouping and `los_at` for its off-surface pairs, and — the means' tail
+(Trebuchet Woodland p99) — the first `los_effects` of each (hex pair, heights) a prone or submerged unit brings up.
+Those are already cached by exact heights for the process (`LosTable.effects` / `los_at`: the posture-keyed cache the
+brief asked about exists; nothing simpler is left to cache exactly), so a long-lived training worker pays the cold cost
+once per pair. Only Trebuchet Woodland passes ~10 %, on its mean, under a random policy.
+
+**Plan:** rides the next full scoreboard retrain as a correctness change (director's reading: no dedicated arm); every
+config of that retrain sets `obs_los_rule: true`. Nothing dispatched. **Merge note:** branch `buildings-merge`
+replaces `elevation.legacy_los_height` with `firing.unit_top` and adds `move_end_elevation` (a move from inside a
+building); `obs_los.los_block` (heights) and `obs_los.elevation_at` / `rl_ghost` are the two places to switch to them,
+and `reply._ghost` / `pred_reply` call sites meet that branch's `reply.py` edits.

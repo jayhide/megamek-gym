@@ -699,6 +699,388 @@ def test_clone_outside_the_phase_keeps_mode_and_round_log_record():
     assert recs and all(set(r) == {"options", "rule_choice", "declared"} for r in recs)
 
 
+# -- an opponent inside a building ------------------------------------------------------
+#
+# Java: a unit inside a building can be attacked only from inside the same building
+# (PhysicalAttackAction.java:140-151, ``melee.building_allows_physical``); its building
+# (``BuildingTarget`` on its hex) can be punched / kicked from any adjacent hex as an
+# automatic hit (PunchAttackAction.java:290-296, KickAttackAction.java:289-295), and
+# that is what Princess's rule attacks whenever the target is inside, wherever she
+# stands (PhysicalCalculator.java:418-424, PhysicalOption.java:101-112).
+
+from megamek_gym.sim.board import Board, HexData, Terrain  # noqa: E402
+from megamek_gym.sim.elevation import in_building, unit_elevation  # noqa: E402
+from megamek_gym.sim.firing import effective_distance  # noqa: E402
+from megamek_gym.sim.melee import (  # noqa: E402
+    building_attack_options, physical_building_absorbs,
+)
+
+
+def _town(bldg: dict) -> Board:
+    """A flat paved 8 x 8 board with building hexes {(x, y): (cf, height, type,
+    exits)} (exits 63 joins adjacent such hexes into one building)."""
+    hexes = {(x, y): HexData(0, Terrain.ROAD, paved=True) for x in range(8) for y in range(8)}
+    for (x, y), (cf, h, t, ex) in bldg.items():
+        hexes[(x, y)] = HexData(0, Terrain.BUILDING, bldg_cf=cf, bldg_elev=h, bldg_type=t,
+                                bldg_exits=ex)
+    return Board(8, 8, hexes)
+
+
+TARGET_HEX = (3, 3)
+
+
+def _bldg_setup(rl_name, opp_name, board, rl_pos, opp_pos, mode="none"):
+    """The RL unit and the opponent placed at (x, y, elevation, facing), standing,
+    nothing moved or fired this turn."""
+    g = Game(rl_unit_name=rl_name, opponent_unit_names=opp_name, board=board,
+             rl_start=(7, 7), opp_starts=(0, 0), rl_physical=mode)
+    g.reset(seed=0)
+    for u, (x, y, e, f) in ((g.rl_unit, rl_pos), (g.opp_units[0], opp_pos)):
+        u.clear_turn_state()
+        u.place(x, y, e)
+        u.prone = False
+        u.facing = f
+        u.movement_type, u.moved_hexes = "none", 0
+    g._fire_plans = {}
+    return g
+
+
+def _building_state(rng: random.Random, where: str | None = None):
+    """A random state with the opponent inside the building of TARGET_HEX and the RL
+    unit adjacent: on the street (``"street"``), inside the same building
+    (``"same"``) or inside another building (``"other"``)."""
+    where = where or rng.choice(("street", "same", "other"))
+    height = rng.randint(1, 3)
+    cf = rng.choice((60, 90, 120))
+    tx, ty = TARGET_HEX
+    nbrs = [(nx, ny) for nx in range(tx - 1, tx + 2) for ny in range(ty - 1, ty + 2)
+            if (nx, ny) != (tx, ty)]
+    probe = _town({})
+    nbrs = [h for h in nbrs if probe.hex_distance(tx, ty, *h) == 1]
+    ax, ay = rng.choice(nbrs)
+    exits = 63 if where == "same" else 0
+    bldg = {TARGET_HEX: (cf, height, rng.choice((1, 2, 3)), exits)}
+    a_height = rng.randint(1, 3)
+    if where != "street":
+        bldg[(ax, ay)] = (cf, a_height, rng.choice((1, 2, 3)), exits)
+    board = _town(bldg)
+    t_elev = rng.randrange(height)                      # a floor inside
+    a_elev = rng.randrange(a_height) if where != "street" else 0
+    a_face = probe.neighbor_table[ax][ay].index((tx, ty)) if rng.random() < 0.8 else rng.randrange(6)
+    return board, (ax, ay, a_elev, a_face), (tx, ty, t_elev, rng.randrange(6)), where
+
+
+def _key(o):
+    return gc.physical_option_key({"target": 0, **o})
+
+
+def test_building_options_and_rule_choice_are_princess_in_the_mirrored_state():
+    """An opponent inside a building, the RL unit adjacent on the street, inside the
+    same building or inside another: the options are the attacks on the unit itself
+    (``physical_options``, from inside the same building only) followed by the
+    attacks on its building (``rl_building_options``: automatic hits, the BOTH punch
+    when both arms reach the building); every attack Princess's unit scores in the
+    mirrored state (``building_attack_options``) is among them with her score, and
+    the rule choice is her ``select_best_physical`` there. The bug this pins: before
+    the building options the rule choice was not an option (``StopIteration`` in
+    ``rl_physical_phase``).
+
+    Inside the same building on different floors the two units are out of
+    reach of each other (``Compute.effectiveDistance`` 2 or more,
+    Compute.java:2068-2073): no attack on the unit (PhysicalAttackAction.java:98)
+    and Princess skips the target altogether (PhysicalCalculator.java:288: no
+    score, no rule choice), while the attacks on the building stay open to a
+    player (a ``BuildingTarget`` is no entity: its distance is the hex
+    distance). Java's records: tests/test_buildings_same.py."""
+    rng = random.Random(31)
+    n = {"street": 0, "same": 0, "other": 0}
+    chose_bldg = unit_from_inside = rl_only_double = apart = 0
+    for _ in range(400):
+        a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)
+        board, p, q, where = _building_state(rng)
+        ga = _bldg_setup(a_name, b_name, board, p, q)
+        gb = _bldg_setup(b_name, a_name, board, q, p)
+        rl, opp = ga.rl_unit, ga.opp_units[0]
+        assert in_building(opp, ga.board)
+        assert in_building(rl, ga.board) == (where != "street")
+        phase = ga.rl_physical_phase({}, [{}])
+        unit = physical_options(rl, opp, ga.board, set(), rl.facing, False)
+        floors_apart = where == "same" and unit_elevation(rl, ga.board) != unit_elevation(opp, ga.board)
+        assert effective_distance(rl, opp, ga.board) == 1 + (
+            abs(unit_elevation(rl, ga.board) - unit_elevation(opp, ga.board)) if where == "same" else 0)
+        if where != "same" or floors_apart:
+            assert unit == []
+        apart += floors_apart
+        unit_from_inside += bool(unit)
+        assert [_strip(o) for o in phase.options[:len(unit)]] == unit
+        bldg = phase.options[len(unit):]
+        assert all(o["building"] and o["tn"] is None and o["can_hit"]
+                   and o["plain_expected_damage"] == 0.0 for o in bldg)
+        her = ([] if floors_apart else
+               building_attack_options(gb.opp_units[0], gb.rl_unit, gb.board, set(),
+                                       gb.opp_units[0].facing, False))
+        mine = {_key(o): o for o in bldg}
+        for h in her:
+            assert _key(h) in mine and mine[_key(h)]["expected_damage"] == h["expected_damage"]
+        extra = set(mine) - {_key(h) for h in her}
+        assert all((floors_apart or k[1] == "double_punch") and mine[k]["expected_damage"] is None
+                   for k in extra)
+        rl_only_double += bool(extra) and not floors_apart
+        rule = select_best_physical(gb.opp_units[0], gb.rl_unit, None, arms_fired=set(),
+                                    board=gb.board, secondary_facing=gb.opp_units[0].facing)
+        if rule is None:
+            assert phase.rule_choice is None
+        else:
+            assert not floors_apart
+            assert rule["building"]
+            assert _key(phase.rule_choice) == _key(rule)
+            assert _strip(phase.rule_choice) == _strip(rule)
+            chose_bldg += 1
+        n[where] += 1
+    assert min(n.values()) > 80 and chose_bldg > 100 and unit_from_inside > 10, (
+        n, chose_bldg, unit_from_inside)
+    assert rl_only_double > 10, rl_only_double
+    assert apart > 40, apart
+
+
+def test_without_building_options_the_rule_choice_is_not_an_option(monkeypatch):
+    """Seeded-error control: with the building options taken out (the merged tree
+    before the fix), the phase of an RL unit next to an opponent inside a building
+    cannot place its rule choice (an explicit error, was ``StopIteration``)."""
+    board = _town({TARGET_HEX: (90, 2, 4, 0)})
+    face = board.neighbor_table[3][2].index(TARGET_HEX)
+    g = _bldg_setup("Hunchback HBK-4G", "Hunchback HBK-4G", board, (3, 2, 0, face),
+                    (3, 3, 0, 0), mode="princess")
+    assert g.rl_physical_phase({}, [{}]).rule_choice["building"]
+    monkeypatch.setattr(gc, "rl_building_options", lambda *a, **k: [])
+    with pytest.raises(RuntimeError, match="not an option"):
+        g.rl_physical_phase({}, [{}])
+
+
+def _cf(g):
+    return [list(c) for c in g.board._bldg_cf]
+
+
+def _hp(u):
+    return [list(a) for a in u.armor]
+
+
+def test_building_option_facts_are_what_resolution_does():
+    """Each building option declared through ``resolve_physical_phase`` on a clone
+    (Princess's attack off): the building hex's CF falls by the facts' damage
+    (each part's), nothing on the opponent or the RL unit (armor, prone, pending
+    piloting rolls), the result names the building hex; a punch draws two 2d6, a kick
+    one (``declare_building_attack``, Java's ``preTreatPhysicalAttack``)."""
+    rng = random.Random(5)
+    checked = kinds = 0
+    seen = set()
+    for _ in range(200):
+        a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)
+        board, p, q, where = _building_state(rng)
+        g = _bldg_setup(a_name, b_name, board, p, q)
+        phase = g.rl_physical_phase({}, [{}])
+        for o in phase.options:
+            if not o.get("building"):
+                continue
+            c = g.clone(3)
+            c.princess_physical = False
+            cf0, rl0, opp0 = _cf(c), _hp(c.rl_unit), _hp(c.opp_units[0])
+            draws = []
+            real = c.rng.randint
+            c.rng.randint = lambda a, b: draws.append((a, b)) or real(a, b)
+            out = c.resolve_physical_phase(phase, o)
+            (res,) = out
+            x, y = o["building_hex"]
+            assert res["building"] == (x, y) and res["hit"]
+            dmg = sum(pt["damage"] for pt in o["parts"])
+            assert o["building_cf"] == cf0[x][y] and dmg < cf0[x][y]
+            cf1 = _cf(c)
+            assert cf1[x][y] == cf0[x][y] - dmg
+            cf1[x][y] = cf0[x][y]
+            assert cf1 == cf0
+            assert _hp(c.rl_unit) == rl0 and _hp(c.opp_units[0]) == opp0
+            assert not c.rl_unit.prone and not c.opp_units[0].prone
+            assert not c.rl_unit.pending_psrs and not c.opp_units[0].pending_psrs
+            assert in_building(c.opp_units[0], c.board)
+            assert len(draws) == (2 if o["attack_type"] == "kick" else 4), draws
+            seen.add(o["attack_type"])
+            checked += 1
+    assert checked > 200 and seen == {"punch", "double_punch", "kick"}, (checked, seen)
+
+
+def test_building_attack_collapses_the_hex_at_phase_end():
+    """A kick that takes the hex to CF 0 collapses it at the physical phase's end
+    (``_apply_building_damage``, TWPhaseEndManager.java:182-186) on the opponent
+    inside: the hex is no building any more and the unit is no longer inside.
+    Control: the same kick on CF 70 leaves the building standing (60 left carries
+    the 50-ton unit inside; at CF 11 the 1 left would collapse under it)."""
+    for cf, collapses in ((10, True), (70, False)):
+        board = _town({TARGET_HEX: (cf, 2, 1, 0)})
+        face = board.neighbor_table[3][2].index(TARGET_HEX)
+        g = _bldg_setup("Hunchback HBK-4G", "Hunchback HBK-4G", board, (3, 2, 0, face),
+                        (3, 3, 0, 0))
+        g.princess_physical = False
+        phase = g.rl_physical_phase({}, [{}])
+        kick = next(o for o in phase.options if o["building"] and o["attack_type"] == "kick")
+        assert kick["parts"][0]["damage"] == 10
+        g.resolve_physical_phase(phase, kick)
+        assert (g.board._bldg_cf[3][3] == 0) == collapses
+        assert in_building(g.opp_units[0], g.board) != collapses
+
+
+def _forced(g, phase, option, roll, monkeypatch):
+    """``resolve_physical_phase`` on a clone with only the RL unit attacking and its
+    to-hit roll(s) forced to *roll*: (CF before, CF after, damage applied to the
+    opponent per call, pending piloting rolls per unit, result)."""
+    c = g.clone(9)
+    c.princess_physical = False
+    applied, pending = [], {}
+    real_decl, real_dmg = gc.declare_physical_attack, melee_mod.apply_damage
+    real_psr = type(c)._resolve_pending_psrs
+
+    def decl(att, tgt, a, rng, board=None):
+        d = real_decl(att, tgt, a, rng, board=board)
+        for part in d["parts"]:
+            part["roll"] = roll
+        return d
+
+    def dmg(unit, location, amount, *a, **k):
+        applied.append(amount)
+        return real_dmg(unit, location, amount, *a, **k)
+
+    def psr(self, unit):
+        pending[unit.entity_id] = list(unit.pending_psrs)
+        return real_psr(self, unit)
+    cf0 = _cf(c)
+    with monkeypatch.context() as m:
+        m.setattr(gc, "declare_physical_attack", decl)
+        m.setattr(melee_mod, "apply_damage", dmg)
+        m.setattr(type(c), "_resolve_pending_psrs", psr)
+        (res,) = c.resolve_physical_phase(phase, option)
+    return cf0, _cf(c), applied, pending, res, c
+
+
+def test_unit_attack_inside_the_same_building_absorption(monkeypatch):
+    """From inside the same building the RL unit may attack the unit itself; the
+    building shields it (TWGameManager.java:11702-11713, 11757-11784 punch;
+    12023-12034, 12066-12093 kick): ``building_absorbs`` = ceil(phase CF / 10) off a
+    hit, a punch's absorbed part to the building, a kick's remainder to it (Java's
+    code), a miss's whole damage to the building; a kick still makes the target roll
+    on a hit and the kicker on a miss. Forced hit (12) and miss (the to-hit number
+    minus one) per option; controls: the absorption is not 0 in the states checked
+    (a missing absorption would apply the raw damage), and an opponent on the street
+    next to an RL unit inside takes the raw damage, the building untouched."""
+    rng = random.Random(13)
+    checked = kicks = punches = 0
+    for _ in range(300):
+        a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)
+        board, p, q, where = _building_state(rng, "same")
+        g = _bldg_setup(a_name, b_name, board, p, q)
+        phase = g.rl_physical_phase({}, [{}])
+        for o in phase.options:
+            if o.get("building") or not o["can_hit"]:
+                continue
+            ab = o["building_absorbs"]
+            x, y = g.opp_units[0].x, g.opp_units[0].y
+            assert ab == math.ceil(g.board._bldg_phase_cf[x][y] / 10) and ab > 0
+            assert ab == physical_building_absorbs(g.opp_units[0], g.board)
+            cf0, cf1, applied, pending, res, c = _forced(g, phase, o, 12, monkeypatch)
+            rl_id, opp_id = c.rl_unit.entity_id, c.opp_units[0].entity_id
+            to_unit = [max(0, pt["damage"] - ab) for pt in o["parts"]]
+            to_bldg = sum(pt["damage"] - u if pt["kind"] == "punch" else u
+                          for pt, u in zip(o["parts"], to_unit))
+            assert applied == [u for u in to_unit if u > 0]
+            assert cf0[x][y] - cf1[x][y] == min(to_bldg, cf0[x][y])
+            if o["attack_type"] == "kick":
+                assert (("kicked", 0) in pending.get(opp_id, [])) == o["target_roll_on_hit"]
+                kicks += 1
+            else:
+                punches += 1
+            miss = min(pt["tn"] for pt in o["parts"]) - 1
+            if miss >= 2:
+                cf0, cf1, applied, pending, res, c = _forced(g, phase, o, miss, monkeypatch)
+                missed = [pt for pt in o["parts"] if miss < pt["tn"]]
+                assert cf0[x][y] - cf1[x][y] == min(sum(pt["damage"] for pt in missed)
+                                                    + sum(max(0, pt["damage"] - ab)
+                                                          if pt["kind"] == "kick" else
+                                                          min(ab, pt["damage"])
+                                                          for pt in o["parts"]
+                                                          if miss >= pt["tn"]),
+                                                    cf0[x][y])
+                if o["attack_type"] == "kick":
+                    assert ("missed kick", 0) in pending.get(rl_id, [])
+            checked += 1
+    assert checked > 40 and kicks > 10 and punches > 10, (checked, kicks, punches)
+    # control: the target on the street, the RL unit inside -- no absorption
+    board = _town({(3, 2): (90, 2, 4, 0)})
+    face = board.neighbor_table[3][2].index(TARGET_HEX)
+    g = _bldg_setup("Hunchback HBK-4G", "Hunchback HBK-4G", board, (3, 2, 0, face),
+                    (3, 3, 0, 0))
+    phase = g.rl_physical_phase({}, [{}])
+    kick = next(o for o in phase.options if o["attack_type"] == "kick")
+    assert not kick.get("building") and kick["building_absorbs"] == 0
+    cf0, cf1, applied, *_ = _forced(g, phase, kick, 12, monkeypatch)
+    assert applied == [kick["parts"][0]["damage"]] and cf0 == cf1
+
+
+def test_princess_mode_declares_the_building_attack_of_the_mirrored_state():
+    """``rl_physical: princess`` next to an opponent inside a building: the RL unit
+    declares the attack Princess's unit makes in the mirrored state, and the phase
+    leaves the building hex as that game's phase does (Princess's own attack off in
+    game A, the RL unit's off in game B, the same dice seed; the RL unit's torso from
+    its fire plan as hers)."""
+    rng = random.Random(41)
+    played = 0
+    for _ in range(150):
+        a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)
+        board, p, q, where = _building_state(rng)
+        ga = _bldg_setup(a_name, b_name, board, p, q, mode="princess")
+        gb = _bldg_setup(b_name, a_name, board, q, p)
+        ga.princess_physical = False
+        # the RL unit's torso as Princess's unit's in game B: its fire plan's
+        # twist / flip (``_torso_after_firing``), no arm fired
+        fired = {"target": ga.opp_units[0].entity_id, "arms_fired": set()}
+        phase = ga.rl_physical_phase(fired, [{}])
+        if phase.rule_choice is None:
+            continue
+        ga.rng.seed(77)
+        gb.rng.seed(77)
+        ra = ga._resolve_physical([{}], fired)
+        rb = gb._resolve_physical([{}], {})
+        assert ga._last_rl_physical["declared"] == list(_key(phase.rule_choice))
+        assert len(ra) == len(rb) == 1
+        drop = lambda res: {k: v for k, v in res.items() if k not in ("attacker", "target")}
+        assert drop(ra[0]) == drop(rb[0])
+        assert _cf(ga) == _cf(gb)
+        played += 1
+    assert played > 80, played
+
+
+def test_clone_inside_the_phase_plays_a_building_attack_alone():
+    """A hook clones the game inside the phase and plays a building option on the
+    clone: the clone's building hex loses the damage, the live game's does not (the
+    hook then declares nothing); the clone carries the mode."""
+    board = _town({TARGET_HEX: (90, 2, 4, 0)})
+    face = board.neighbor_table[3][2].index(TARGET_HEX)
+    g = _bldg_setup("Hunchback HBK-4G", "Hunchback HBK-4G", board, (3, 2, 0, face),
+                    (3, 3, 0, 0), mode="princess")
+    g.princess_physical = False
+    seen = {}
+
+    def hook(game, phase):
+        kick = next(o for o in phase.options if o["building"] and o["attack_type"] == "kick")
+        c = game.clone(1)
+        assert c.rl_physical == "princess"
+        c.resolve_physical_phase(phase, kick)
+        seen["clone"] = c.board._bldg_cf[3][3]
+        seen["live"] = game.board._bldg_cf[3][3]
+        return None
+    g.rl_physical_policy = hook
+    g._resolve_physical([{}], {})
+    assert seen == {"clone": 80, "live": 90}
+    assert g.board._bldg_cf[3][3] == 90
+
+
 # -- config and env plumbing ----------------------------------------------------------
 
 def test_config_field_validation_and_legacy_default(tmp_path):

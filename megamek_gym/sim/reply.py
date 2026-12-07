@@ -49,14 +49,17 @@ import copy
 from dataclasses import dataclass
 
 from megamek_gym.reward import hit_probability
-from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat,
+from megamek_gym.sim.firing import (compute_to_hit, select_weapons_under_heat, unit_los,
                                     weapon_damage_at_range)
-from megamek_gym.sim.movement import enumerate_moves
+from megamek_gym.sim.movement import enumerate_moves, stacking_occupant
+from megamek_gym.sim.obs_los import move_ends_prone
 from megamek_gym.sim.princess import (
     _hex_direction, _order_keys, _sum_weapon_damage, select_move,
 )
 from megamek_gym.sim.princess_longrange import ranked_list
 from megamek_gym.sim.princess_paths import RoundPaths, max_weapon_range
+from megamek_gym.sim.princess_physical import obs_with_elevation
+from megamek_gym.sim.elevation import move_end_elevation
 
 REPLY_CHANNELS = 4  # dist / LOS / expected damage to RL / expected damage to enemy
 DAMAGE_SCALE = 20.0
@@ -102,7 +105,10 @@ def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
     unit's lists."""
     g = copy.copy(unit)
     g.x, g.y, g.facing = x, y, facing
-    if (x, y) != (unit.x, unit.y):
+    if move is not None and move.get("end_elevation") is not None:
+        # a move from inside a building: where its steps leave the unit
+        g.elevation, g.elevation_at = move["end_elevation"], (x, y)
+    elif (x, y) != (unit.x, unit.y):
         g.elevation_at = None   # elsewhere: where that hex implies (elevation.unit_elevation)
     if move is None:
         g.mp_used, g.moved_hexes, g.movement_type = 0, 0, "none"
@@ -120,6 +126,17 @@ def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
         g.movement_type = "walk"
     else:
         g.movement_type = "run"
+    return g
+
+
+def posed(g, unit, move: dict | None, rule_los: bool, game):
+    """Under ``obs_los_rule``, ghost *g* of *unit* in the posture *move* leaves
+    it in when *game* plays it (``obs_los.move_ends_prone``: a prone unit stays
+    down on the stay, on a move the game keeps it down on -- Princess's prone
+    turns, a destroyed gyro -- and on a get-up that cannot succeed); else *g* as
+    it is (the unit's own prone state)."""
+    if rule_los:
+        g.prone = move_ends_prone(game, unit, move)
     return g
 
 
@@ -170,6 +187,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     """
     rl, opp = game.rl_unit, game.opp_unit
     board, los = game.board, game.los_table
+    rule = bool(getattr(game, "obs_los_rule", False))
     if not legal_moves or opp.destroyed or not opp.deployed:
         return {}
     reps = representative_moves(legal_moves, board, opp.x, opp.y)
@@ -179,13 +197,15 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     opp_obs = rl_obs = None
     max_range = 0
     if predict:
-        round_paths = RoundPaths(opp, board, (rl.x, rl.y))
+        # (the RL unit inside a building: the level-aware stacking check)
+        round_paths = RoundPaths(opp, board, (rl.x, rl.y),
+                                 stacking_occupant(rl, board) if board.has_any_building else None)
         opp_moves = round_paths.base
         if not opp_moves:
             predict = False
         else:
-            opp_obs = opp.to_obs_dict()
-            rl_obs = rl.to_obs_dict()
+            opp_obs = obs_with_elevation(opp, board)     # her own elevation (physical guess)
+            rl_obs = obs_with_elevation(rl, board)       # as Game._opponent_moves reads it
             max_range = max_weapon_range(opp)
             damage_at_1 = _sum_weapon_damage(opp_obs, 1)
             crippled = rl.is_crippled()
@@ -209,7 +229,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                 move.get("mp_used", 0) == 0 or rl.gyro_hits >= 2)
             e_obs = dict(rl_obs, x=hx, y=hy, facing=facing, movement_type=mg.movement_type,
                          mp_used=mg.mp_used, prone=bool(stays_prone),
-                         delta_distance=mg.moved_hexes)
+                         delta_distance=mg.moved_hexes,
+                         elevation=move_end_elevation(rl, board, move))
             # as Game._opponent_moves: the list she ranks last (her valid unit
             # paths, or her long-range list: princess_longrange.ranked_list)
             choice = ranked_list(
@@ -227,22 +248,30 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                                    keys=choice.keys)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
+                opp_g = posed(opp_g, opp, by_hex.get((opp_g.x, opp_g.y)), rule, game)
             else:
-                opp_g = _ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om)
+                opp_g = posed(_ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om), opp, om, rule, game)
         else:
             opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
-        rl_g = _ghost(rl, hx, hy, facing, move)
-        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict)
+        rl_g = posed(_ghost(rl, hx, hy, facing, move), rl, move, rule, game)
+        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict, rule)
     return out
 
 
-def reply_from_ghosts(board, los, rl_g, opp_g, predicted: bool) -> Reply:
+def reply_from_ghosts(board, los, rl_g, opp_g, predicted: bool, rule_los: bool = False) -> Reply:
     """The ``Reply`` record for the RL ghost standing at its hex and the enemy
     ghost at its own: distance, LOS and the expected exchange this firing
     phase (zero without LOS).  Shared by the oracle (``predict_replies``) and
-    the learned predictor (``megamek_gym.sim.pred_reply``)."""
+    the learned predictor (``megamek_gym.sim.pred_reply``).
+
+    ``rule_los`` (``obs_los_rule``): the line is ``firing.unit_los`` at the
+    ghosts' heights (the callers pose them first, ``posed``), else the
+    standing table."""
     dist = board.hex_distance(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
-    has_los = los.has_los(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
+    if rule_los:
+        has_los = bool(unit_los(rl_g, opp_g, board, los)[0])
+    else:
+        has_los = los.has_los(rl_g.x, rl_g.y, opp_g.x, opp_g.y)
     if has_los:
         exp_to_rl = expected_damage(opp_g, rl_g, board, los)
         exp_to_opp = expected_damage(rl_g, opp_g, board, los)

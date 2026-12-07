@@ -68,10 +68,29 @@ def _facing_toward_enemy(dest_x, dest_y, enemy_x, enemy_y, facing_mask_for_dest)
     return best
 
 
+def override_facing_toward_enemy(action, action_mask, jump_mode: str, board_width: int,
+                                 enemy_xy: tuple[int, int]) -> np.ndarray:
+    """*action* with its facing replaced by the legal facing closest to the
+    enemy (``--override-facing``), for every action layout: [hex, (mode if
+    jump_mode="action"), facing, (target if firing_mode="agent_target")].  The
+    facing mask is the chosen destination's, and in jump-action mode the
+    chosen mode's; every other slot is kept."""
+    action = np.array(action).copy()
+    dest_idx = int(action[0])
+    facing_mask = action_mask["facing_mask"][dest_idx]
+    facing_slot = 1
+    if jump_mode == "action":
+        facing_mask = facing_mask[int(action[1])]
+        facing_slot = 2
+    dest_x, dest_y = dest_idx % board_width, dest_idx // board_width
+    action[facing_slot] = _facing_toward_enemy(dest_x, dest_y, enemy_xy[0], enemy_xy[1], facing_mask)
+    return action
+
+
 def _select_twostage(agent, obs, action_mask, device, deterministic, is_random):
     """Select a spatial action ([hex, (mode), facing, (target)]).
 
-    Returns a numpy array; the random policy returns [hex, facing].
+    Returns a numpy array in the env's action layout (the random policy too).
     """
     dest_mask = action_mask["dest_mask"]
     facing_mask = action_mask["facing_mask"]
@@ -79,9 +98,22 @@ def _select_twostage(agent, obs, action_mask, device, deterministic, is_random):
     if is_random:
         valid_dests = np.where(dest_mask)[0]
         dest = np.random.choice(valid_dests) if len(valid_dests) > 0 else 0
-        valid_facings = np.where(facing_mask[dest])[0]
+        action = [dest]
+        dest_facings = facing_mask[dest]
+        mode_mask = action_mask.get("mode_mask")
+        if mode_mask is not None:   # jump_mode="action": [hex, mode, facing, ...]
+            valid_modes = np.where(mode_mask[dest])[0]
+            mode = np.random.choice(valid_modes) if len(valid_modes) > 0 else 0
+            action.append(mode)
+            dest_facings = dest_facings[mode]
+        valid_facings = np.where(dest_facings)[0]
         facing = np.random.choice(valid_facings) if len(valid_facings) > 0 else 0
-        return np.array([dest, facing])
+        action.append(facing)
+        target_mask = action_mask.get("target_mask")
+        if target_mask is not None:   # firing_mode="agent_target": [..., target]
+            valid_targets = np.where(target_mask[dest])[0]
+            action.append(np.random.choice(valid_targets) if len(valid_targets) > 0 else 0)
+        return np.array(action)
 
     if deterministic:
         return select_action_greedy(agent, obs, action_mask, device)
@@ -181,12 +213,9 @@ if __name__ == "__main__":
 
             # Override facing to point toward enemy
             if args.override_facing:
-                dest_idx = int(action[0])
                 opp = env._game.opp_unit
-                facing_mask = info["action_mask"]["facing_mask"]
-                dest_x = dest_idx % env._game.board.width
-                dest_y = dest_idx // env._game.board.width
-                action[1] = _facing_toward_enemy(dest_x, dest_y, opp.x, opp.y, facing_mask[dest_idx])
+                action = override_facing_toward_enemy(action, info["action_mask"], cfg.jump_mode,
+                                                      env._game.board.width, (opp.x, opp.y))
 
             obs, reward, terminated, truncated, info = env.step(action)
             episode_return += reward

@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import time
@@ -93,7 +94,8 @@ def deep_getsizeof(obj, seen: set | None = None) -> int:
 _phase_acc: dict[str, list[int]] = defaultdict(list)
 # Per-step snapshot buffer
 _step_phases: dict[str, int] = {}
-_originals: dict[str, object] = {}
+#: (owner, attribute, original, owned) of every installed wrapper, in install order
+_saved: list[tuple[object, str, object, bool]] = []
 
 
 def _start_step():
@@ -119,8 +121,7 @@ def _wrap(module, attr_name: str, phase_name: str, owner_split: bool = False):
     based on args[0].owner.
     """
     original = getattr(module, attr_name)
-    key = f"_orig_{id(module)}_{attr_name}"
-    _originals[key] = original
+    _saved.append((module, attr_name, vars(module).get(attr_name), attr_name in vars(module)))
 
     if owner_split:
         def wrapper(*args, **kwargs):
@@ -145,8 +146,7 @@ def _wrap(module, attr_name: str, phase_name: str, owner_split: bool = False):
 def _wrap_method(cls, method_name: str, phase_name: str):
     """Replace a class method with a timed wrapper."""
     original = getattr(cls, method_name)
-    key = f"_orig_{id(cls)}_{method_name}"
-    _originals[key] = original
+    _saved.append((cls, method_name, vars(cls).get(method_name), method_name in vars(cls)))
 
     def wrapper(self, *args, **kwargs):
         t0 = time.perf_counter_ns()
@@ -158,8 +158,27 @@ def _wrap_method(cls, method_name: str, phase_name: str):
     setattr(cls, method_name, wrapper)
 
 
-def install_hooks():
-    """Monkey-patch sim internals with timing wrappers."""
+@contextlib.contextmanager
+def installed_hooks():
+    """The timing wrappers on the sim internals for the duration of the block,
+    removed after (an attribute the owner only inherited is deleted again
+    rather than set back, which would pin it there)."""
+    if _saved:
+        raise RuntimeError("bench_sim timing hooks are already installed")
+    try:
+        _install_hooks()
+        yield
+    finally:
+        while _saved:
+            owner, name, original, owned = _saved.pop()
+            if owned:
+                setattr(owner, name, original)
+            else:
+                delattr(owner, name)
+
+
+def _install_hooks():
+    """Monkey-patch sim internals with timing wrappers (``installed_hooks``)."""
     import megamek_gym.sim.game as game_mod
     import megamek_gym.sim.game_movement as game_movement_mod
     import megamek_gym.sim.game_combat as game_combat_mod
@@ -182,6 +201,12 @@ def install_hooks():
     import megamek_gym.sim.reach as reach_mod
     _wrap(env_mod, "flatten_observation_spatial", "flatten_obs")
     _wrap(reach_mod, "compute_reach", "reach")
+    # obs_los_rule (sim/obs_los.py): the per-move LOS / cover fields and the
+    # current line at the rule's heights (game.py reads them off the module);
+    # its reach block runs inside "reach"
+    import megamek_gym.sim.obs_los as obs_los_mod
+    _wrap(obs_los_mod, "annotate_moves", "obs_los")
+    _wrap(obs_los_mod, "los_current", "obs_los")
 
     # Reward computation (method on class)
     _wrap_method(CompositeReward, "compute", "reward")
@@ -249,72 +274,72 @@ def run_benchmark(
     rss_after_env = read_rss_mb()
 
     # --- Run games ---
-    install_hooks()
-    clear_acc()
+    with installed_hooks():
+        clear_acc()
 
-    step_timings: list[dict[str, float]] = []
-    reset_times_ms: list[float] = []
-    total_steps = 0
-    game_lengths: list[int] = []
-    max_legal_moves_seen = 0
+        step_timings: list[dict[str, float]] = []
+        reset_times_ms: list[float] = []
+        total_steps = 0
+        game_lengths: list[int] = []
+        max_legal_moves_seen = 0
 
-    # Warm up: first reset triggers LOS table build inside the env's Game.
-    # Exclude this from reset timing.
-    env.reset(seed=seed)
+        # Warm up: first reset triggers LOS table build inside the env's Game.
+        # Exclude this from reset timing.
+        env.reset(seed=seed)
 
-    wall_start = time.perf_counter_ns()
+        wall_start = time.perf_counter_ns()
 
-    for game_i in range(num_games):
-        t0 = time.perf_counter_ns()
-        obs, info = env.reset(seed=seed + game_i)
-        reset_ms = (time.perf_counter_ns() - t0) / 1e6
-        reset_times_ms.append(reset_ms)
-
-        steps_this_game = 0
-        done = False
-        while not done:
-            masks = env.action_masks()
-            # Pick a random valid action
-            dest_mask = masks["dest_mask"]
-            valid_dests = np.where(dest_mask)[0]
-            if len(valid_dests) == 0:
-                dest_idx = 0
-            else:
-                dest_idx = np.random.choice(valid_dests)
-            facing_mask = masks["facing_mask"][dest_idx]
-            valid_facings = np.where(facing_mask)[0]
-            if len(valid_facings) == 0:
-                facing_idx = 0
-            else:
-                facing_idx = np.random.choice(valid_facings)
-            action = np.array([dest_idx, facing_idx])
-
-            _start_step()
+        for game_i in range(num_games):
             t0 = time.perf_counter_ns()
-            obs, reward, terminated, truncated, info = env.step(action)
-            step_wall_ms = (time.perf_counter_ns() - t0) / 1e6
+            obs, info = env.reset(seed=seed + game_i)
+            reset_ms = (time.perf_counter_ns() - t0) / 1e6
+            reset_times_ms.append(reset_ms)
 
-            phase_ms = _end_step()
-            phase_ms["step_total"] = step_wall_ms
-            step_timings.append(phase_ms)
+            steps_this_game = 0
+            done = False
+            while not done:
+                masks = env.action_masks()
+                # Pick a random valid action
+                dest_mask = masks["dest_mask"]
+                valid_dests = np.where(dest_mask)[0]
+                if len(valid_dests) == 0:
+                    dest_idx = 0
+                else:
+                    dest_idx = np.random.choice(valid_dests)
+                facing_mask = masks["facing_mask"][dest_idx]
+                valid_facings = np.where(facing_mask)[0]
+                if len(valid_facings) == 0:
+                    facing_idx = 0
+                else:
+                    facing_idx = np.random.choice(valid_facings)
+                action = np.array([dest_idx, facing_idx])
 
-            steps_this_game += 1
-            total_steps += 1
-            if not (terminated or truncated):
-                n_moves = info.get("n_legal_moves", 0)
-                if n_moves > max_legal_moves_seen:
-                    max_legal_moves_seen = n_moves
-            done = terminated or truncated
+                _start_step()
+                t0 = time.perf_counter_ns()
+                obs, reward, terminated, truncated, info = env.step(action)
+                step_wall_ms = (time.perf_counter_ns() - t0) / 1e6
 
-        game_lengths.append(steps_this_game)
-        if verbose:
-            outcome = "?"
-            raw = env._last_raw_obs
-            if raw:
-                outcome = raw.get("game_outcome", "?")
-            print(f"  Game {game_i+1}/{num_games}: {steps_this_game} steps, outcome={outcome}")
+                phase_ms = _end_step()
+                phase_ms["step_total"] = step_wall_ms
+                step_timings.append(phase_ms)
 
-    wall_elapsed_s = (time.perf_counter_ns() - wall_start) / 1e9
+                steps_this_game += 1
+                total_steps += 1
+                if not (terminated or truncated):
+                    n_moves = info.get("n_legal_moves", 0)
+                    if n_moves > max_legal_moves_seen:
+                        max_legal_moves_seen = n_moves
+                done = terminated or truncated
+
+            game_lengths.append(steps_this_game)
+            if verbose:
+                outcome = "?"
+                raw = env._last_raw_obs
+                if raw:
+                    outcome = raw.get("game_outcome", "?")
+                print(f"  Game {game_i+1}/{num_games}: {steps_this_game} steps, outcome={outcome}")
+
+        wall_elapsed_s = (time.perf_counter_ns() - wall_start) / 1e9
 
     rss_after_games = read_rss_mb()
 
@@ -343,6 +368,7 @@ def run_benchmark(
         "check_overheat",
         "flatten_obs",
         "reach",
+        "obs_los",
         "reward",
     ]
     phase_stats = {}
@@ -487,6 +513,7 @@ def print_report(results: dict, scaling: list[dict] | None = None):
         "check_overheat":  "  Check overheat",
         "flatten_obs":     "  Obs flatten",
         "reach":           "    reach block",
+        "obs_los":         "  obs_los_rule moves",
         "reward":          "  Reward compute",
     }
     header = f"{'Phase':<24s} {'Mean':>8s} {'Median':>8s} {'p95':>8s} {'p99':>8s}"

@@ -1,8 +1,8 @@
 # Observations & Reward Reference
 
-## Base Features (OBS_SIZE = 121)
+## Base Features (OBS_SIZE = 187)
 
-2x60 unit features + 1 global + 6 tactical. (The never-enabled `INCLUDE_BOARD_ELEVATION` board-elevation block was removed on 2026-12-06; the CNN's elevation channel carries the board.)
+3x60 unit features (the RL unit, then `MAX_OPPONENTS` = 2 enemy blocks; an absent opponent's block is zeros) + 1 global + 6 tactical. (The never-enabled `INCLUDE_BOARD_ELEVATION` board-elevation block was removed on 2026-12-06; the CNN's elevation channel carries the board.)
 
 **Per-unit features (60 each):**
 - Position (2): x, y
@@ -36,9 +36,9 @@ Tactical features default to 0.0 when the enemy is missing/undeployed.
 
 Config: `action_space_type: flat`, `backend: java`. Kept for the Java env's validation collector (`tests/sim_validation/collector.py`) and the smoke / integration tests; there is no agent for it since the flat agent was removed on 2026-12-06 (`docs/architecture-trim-assessment.md`), and the sim refuses it.
 
-`Box(shape=(121 + max_legal_moves * 10,), float32)` -- base features + per-move features.
+`Box(shape=(187 + max_legal_moves * 12,), float32)` -- base features + per-move features.
 
-**10 per-move features:**
+**12 per-move features** (`observation.MOVE_FEATURE_NAMES`):
 1. `dest_x / W`
 2. `dest_y / H`
 3. `facing / 5`
@@ -49,6 +49,8 @@ Config: `action_space_type: flat`, `backend: java`. Kept for the Java env's vali
 8. `terrain_cover / 2` -- Light Woods=0.5, Heavy Woods=1.0
 9. `elevation_diff / 10` -- dest elevation minus enemy elevation (divisor follows `elevation_scale`)
 10. `has_los` -- 1.0 if a standing Mech at dest has LOS to enemy hex, 0.0 if blocked; precomputed once per JVM lifetime via `LosLookupTable`
+11. `defensive_partial_cover` -- 1.0 if the closest enemy's shots at dest get partial cover
+12. `offensive_partial_cover` -- 1.0 if the RL unit's shots from dest at the closest enemy get partial cover
 
 Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(max_legal_moves)` with action masking.
 
@@ -56,7 +58,7 @@ Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(m
 
 Config: `action_space_type: hierarchical` (default; the only training mode). The hierarchical-MLP observation (`max_destinations` per-destination slots) was removed on 2026-12-06 with its agent; `use_cnn`, `max_destinations` and `cnn_embed_dim` are retired keys (`config.RETIRED_KEYS`): a YAML or checkpoint config naming them loads when the value is the one the current code reproduces (`use_cnn: true`; any `max_destinations` / `cnn_embed_dim`, which no CNN path read) and is refused, naming the removal, when `use_cnn: false` selected the MLP mode.
 
-`Box(shape=(121 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true`, plus 5 enemy reachable-set channels with `enemy_reach_channels: true`, plus 4 predicted-reply channels with `predicted_reply_channels: <checkpoint>` (order: base | jump | reply | reach | pred; `observation.board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach, predicted_reply)`, `reply_channel_base()`, `reach_channel_base()` and `pred_reply_channel_base()` give the counts/offsets).
+`Box(shape=(187 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true`, plus 5 enemy reachable-set channels with `enemy_reach_channels: true`, plus 4 predicted-reply channels with `predicted_reply_channels: <checkpoint>` (order: base | jump | reply | reach | pred; `observation.board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach, predicted_reply)`, `reply_channel_base()`, `reach_channel_base()` and `pred_reply_channel_base()` give the counts/offsets).
 
 **Base channels (31):**
 | Channel | Content |
@@ -70,6 +72,14 @@ Config: `action_space_type: hierarchical` (default; the only training mode). The
 | 28 | per destination: best RL range quality vs the closest enemy across facings |
 | 29 | rubble (collapsed buildings) |
 | 30 | per destination: fall risk (1 - PSR success probability; Java's number — for a prone start it has no water-entry roll, though the roll is made when the move is executed: `docs/sim-status.md` "PSR path pre-filter") |
+
+**Line of sight and cover at the firing rule's heights (`obs_los_rule: true`, sim only, off by default; `megamek_gym/sim/obs_los.py`).** By default every line-of-sight / cover value of the observation reads the sim's precomputed table of *standing meks on the hex surface*: the per-destination has-LOS and the two partial-cover channels (from the per-move `has_los_per_enemy` / `defensive_partial_cover_per_enemy` / `offensive_partial_cover_per_enemy`), the base feature `has_los` (`has_los_current`, also the gate of the cover reward under `cover_requires_los`), the reach block's base+3 / base+4, the reply / predicted-reply blocks' LOS plane and, under `firing_mode: agent_target`, the fire-target mask. The firing phase draws the line at the units as they stand (`firing.unit_los`: a prone mek one level lower, a mek in water at the bottom, on a bridge deck), so the two differ when a unit lies prone (0.6–2.7 % of chosen destinations per board, the cause of every measured line difference) or stands in water ([2026-12-06-obs-los-gap-and-cap80-column.md](experiments/2026-12-06-obs-los-gap-and-cap80-column.md)). With the switch on each of those values is the rule's, same channels, same shape:
+- the RL unit at a destination in the state the move leaves it in, read from the game's own rules for playing the move (`obs_los.move_ends_prone`): **a prone unit stays prone on its stay** (no MP spent), **on a move the game keeps it down on without a roll** (`game_movement.move_stays_down`: a destroyed gyro) **and on a get-up that cannot succeed** (`Game.stand_up_target`, the target the get-up roll is made against — piloting plus the terrain of its hex — above 12, e.g. a destroyed leg and a gyro hit); every other move of a prone unit begins with GET_UP and is shown standing (the observation shows the move as planned — every roll that can pass passes — as it shows no fall); elevation: its own in its own hex, else where a move puts a mek there (the water's bottom, a bridge deck, a roof — the fire rule's own building convention);
+- the enemy as it stands now (per-move fields, `has_los_current`); in the reach block standing at each reachable hex, as it is at its own (the no-move option); in the reply blocks at the ghost's hex in the posture the move the block assigns it leaves it in when the game plays it (Princess's chosen path — her prone turns, `"prone": True` in `princess_paths`, keep a prone unit down; the predictor's hex: its cheapest move there), by the same rule as the RL unit's — the expected-damage planes of those blocks take the same posture;
+- one value per hex (channels, reach, fire mask): the hex's representative move, the one the per-destination channels read (`obs_los.hex_representatives`); only a prone unit's own hex has moves of two postures (the stay and the standing moves that end there). Both the representative and the action lookup (`build_hex_move_lookup`: a walk replaces an earlier entry of the same (hex, facing)) pick a standing move there whenever one ends at the stay's facing (checked: Hunchback, UrbanMech, Locust on Woodland), so the hex reads standing and — a pre-existing property of the action space, unchanged here — the agent cannot choose to stay down while it can get up;
+- cover keeps its meaning, **"+1 to hit"**: the line's partial cover (`unit_los(...)[2]`; none for a prone target). Not represented anywhere: the depth-1 water a standing mek stands in also covers its legs (Java's hit table, no to-hit modifier; `firing.water_partial_cover`; BattleForce 2 6.2 % of destinations) — a separate bit is an open user decision.
+
+Off, the observation is bit-identical to before (game-hash references, play-equality of the `sb1202` checkpoints). Measured with `tools/analysis/obs_los_gap.py run --obs-los-rule`: 0 values differ from the rule (see the entry's addendum, with the speed table). Meant to ride the next full scoreboard retrain as a correctness change; a checkpoint trained without it keeps loading with it off (`LEGACY_DEFAULTS`).
 
 **Jump channels (`jump_mode: action`, 31-33):** jump-reachable mask, jump MP used / 20, jump heat cost / 20.
 
@@ -113,7 +123,7 @@ Per-destination channels are nonzero only at reachable hexes; walk moves are pre
 
 ## Critic Input
 
-- **Spatial/CNN critic**: receives 32 global-average-pooled CNN features + 121 base features = 153 dims
+- **Spatial/CNN critic**: receives 32 global-average-pooled CNN features + 187 base features = 219 dims
 
 This prevents the critic from having to learn to ignore action-space description dims while giving the spatial critic board-level spatial awareness.
 
@@ -149,7 +159,7 @@ Uses `prev_round_enemy_x/y/facing` fields from the observation (captured by Java
 
 ### Cover
 
-Rewards the RL unit for positioning in terrain with to-hit modifiers: Light Woods=1.0, Heavy Woods=2.0. Only RL cover is scored since the agent can't control enemy positioning. In the sim it is paid only while an enemy has line of sight to the RL unit (`has_los_current`; `cover_requires_los: true`, the default since 2026-11-17). With `cover_requires_los: false` (the recipe before that date, and always on the Java backend, whose observation has no `has_los_current`) it is paid every round, seen or not, which makes it collectable in a standoff (on City (Downtown) +1.64 per drawn game against a −0.5 draw penalty; [2026-11-16-downtown-draw-cause.md](experiments/2026-11-16-downtown-draw-cause.md)).
+Rewards the RL unit for positioning in terrain with to-hit modifiers: Light Woods=1.0, Heavy Woods=2.0. Only RL cover is scored since the agent can't control enemy positioning. In the sim it is paid only while an enemy has line of sight to the RL unit (`has_los_current`; `cover_requires_los: true`, the default since 2026-11-17; the standing table's line, the firing rule's under `obs_los_rule`). With `cover_requires_los: false` (the recipe before that date, and always on the Java backend, whose observation has no `has_los_current`) it is paid every round, seen or not, which makes it collectable in a standoff (on City (Downtown) +1.64 per drawn game against a −0.5 draw penalty; [2026-11-16-downtown-draw-cause.md](experiments/2026-11-16-downtown-draw-cause.md)).
 
 ### PronePenalty
 
