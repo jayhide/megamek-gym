@@ -44,3 +44,11 @@ def test_summary_shapes():
     assert s["n"] == 3
     assert s["rl_attacks"][0] == 0
     assert "kick_left" in s["attacks"]
+
+
+def test_crit_instrument_is_removed_after_the_game():
+    """outcome_parity's ammo-ending wrapper is not left on the sim after a game."""
+    from megamek_gym.sim import firing, heat
+    before = (firing._apply_critical_choice, heat._apply_critical_choice)
+    ps.play_sim(ps.mirror_cell("preta"), 0)
+    assert (firing._apply_critical_choice, heat._apply_critical_choice) == before

@@ -529,7 +529,7 @@ class TestLargerBoard:
             randomize_start=True,
             megamek_dir=megamek_dir,
         )
-        e = MegaMekSimEnv(config=cfg, megamek_dir=megamek_dir)
+        e = MegaMekSimEnv(config=cfg)
         yield e
         e.close()
 

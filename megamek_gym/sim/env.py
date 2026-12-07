@@ -6,13 +6,14 @@ action spaces, same reward computation.
 
 from __future__ import annotations
 
+import hashlib
 import random as _random
 from typing import NamedTuple
 
 import gymnasium
 import numpy as np
 
-from megamek_gym.config import MegaMekConfig
+from megamek_gym.config import MegaMekConfig, drop_retired_keys
 from megamek_gym.observation import (
     UNIT_FEATURES,
     GLOBAL_FEATURES,
@@ -26,7 +27,7 @@ from megamek_gym.observation import (
 )
 from megamek_gym.reward import CompositeReward, build_composite_reward
 from megamek_gym.sim.board import Board
-from megamek_gym.sim.game import Game
+from megamek_gym.sim.game import Game, _tie_seed
 
 # Minimum PSR advantage required to prefer jump over ground for the same
 # (hex, facing).  Jump replaces ground when: jump_prob - ground_prob >= threshold.
@@ -235,6 +236,11 @@ class MegaMekSimEnv(gymnasium.Env):
         **kwargs,
     ) -> None:
         super().__init__()
+        # A config.RETIRED_KEYS keyword is dropped (or refused when it selected
+        # a removed mode), as in a YAML; any other is not a parameter here
+        unknown = drop_retired_keys(kwargs)
+        if unknown:
+            raise TypeError(f"MegaMekSimEnv got unexpected keyword arguments: {sorted(unknown)}")
 
         if config is not None:
             # Config-based construction (from train_ppo.py)
@@ -453,6 +459,26 @@ class MegaMekSimEnv(gymnasium.Env):
     def set_shaping_scale(self, scale: float) -> None:
         """Scale every non-WinLoss reward weight (trainer-driven shaping anneal)."""
         self._reward_fn.set_shaping_scale(scale)
+
+    def seed_streams(self, seed: int) -> None:
+        """Seed every RNG this env owns, each its own stream derived from
+        *seed*: the game's dice (``Game.rng``, which also keys Princess's
+        tie-break order, ``Game.princess_tie_seed``, and the
+        ``opponent_move_epsilon`` picks), the deployment stream (start hexes,
+        side swap) and the ``predicted_reply_correct_prob`` dose stream.
+
+        Later resets without a seed continue the streams.  The trainer's
+        workers call it once at construction (``train_ppo.env_stream_seed``);
+        ``reset(seed=...)`` (eval.py) seeds the streams its own way and is
+        unchanged.
+        """
+        def derived(name: str) -> int:
+            digest = hashlib.blake2b(repr((int(seed), name)).encode(), digest_size=8).digest()
+            return int.from_bytes(digest, "big")
+        self._game.rng = _random.Random(derived("game"))
+        self._game.princess_tie_seed = _tie_seed(self._game.rng)
+        self._deploy_rng.seed(derived("deploy"))
+        self._pred_correct_rng.seed(derived("pred_correct"))
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)

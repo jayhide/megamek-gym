@@ -360,3 +360,36 @@ class TestStrToBool:
         from megamek_gym.argutil import strtobool
         with pytest.raises(ValueError):
             strtobool("maybe")
+
+
+class TestEnvKeywordsRetiredKeys:
+    """``MegaMekEnv(**kwargs)`` and ``MegaMekSimEnv(**kwargs)`` treat keywords as a
+    YAML: a retired key is dropped (or refused when it selected a removed mode),
+    any other unknown keyword is a TypeError, never swallowed."""
+
+    def test_sim_env_drops_retired_key(self):
+        from megamek_gym.sim.env import MegaMekSimEnv
+        env = MegaMekSimEnv(use_cnn=True, cnn_embed_dim=64)
+        assert env.observation_space.shape == MegaMekSimEnv().observation_space.shape
+
+    def test_sim_env_refuses_removed_mode(self):
+        from megamek_gym.sim.env import MegaMekSimEnv
+        with pytest.raises(ValueError, match="hierarchical MLP"):
+            MegaMekSimEnv(use_cnn=False)
+
+    def test_sim_env_unknown_keyword_is_a_type_error(self):
+        from megamek_gym.sim.env import MegaMekSimEnv
+        with pytest.raises(TypeError, match="no_such_key"):
+            MegaMekSimEnv(no_such_key=1)
+        with pytest.raises(TypeError, match="max_game_round"):
+            MegaMekSimEnv(MegaMekConfig(), max_game_round=5)
+
+    def test_java_env_drops_retired_key(self):
+        from megamek_gym.env import MegaMekEnv
+        env = MegaMekEnv(use_cnn=True, max_destinations=100)
+        assert env.config == MegaMekConfig()
+
+    def test_java_env_refuses_removed_mode(self):
+        from megamek_gym.env import MegaMekEnv
+        with pytest.raises(ValueError, match="hierarchical MLP"):
+            MegaMekEnv(use_cnn=False)

@@ -356,19 +356,36 @@ class TestAmmoEndingInstrument:
     def test_explosion_on_a_live_unit_is_the_ending(self):
         from megamek_gym.sim import firing
         from megamek_gym.sim.unit import Location
-        op._instrument_sim()
-        u = self._hbk()
-        firing._apply_critical_choice(u, Location.LT, "ammo", 0)
+        with op.instrumented_sim():
+            u = self._hbk()
+            firing._apply_critical_choice(u, Location.LT, "ammo", 0)
         assert u.destroyed and u.op_ammo_exploded
         assert op.end_cause(op.norm_sim(u), "sim") == "ammo"
 
     def test_explosion_after_the_unit_was_destroyed_is_not(self):
         from megamek_gym.sim import firing
         from megamek_gym.sim.unit import Location
-        op._instrument_sim()
-        u = self._hbk()
-        u.engine_hits = 3                       # destroyed earlier in the roll
-        u.destroyed = True
-        firing._apply_critical_choice(u, Location.LT, "ammo", 0)
+        with op.instrumented_sim():
+            u = self._hbk()
+            u.engine_hits = 3                       # destroyed earlier in the roll
+            u.destroyed = True
+            firing._apply_critical_choice(u, Location.LT, "ammo", 0)
         assert not getattr(u, "op_ammo_exploded", False)
         assert op.end_cause(op.norm_sim(u), "sim") == "engine"
+
+
+def test_instrument_is_removed_after_the_game():
+    """The ammo-ending wrapper is on the sim's crit application only while a
+    game plays (left installed it hid later patches of it and wrapped every
+    later game in the process: physical_split.play_sim installed it per game)."""
+    from megamek_gym.sim import firing, heat
+    before = (firing._apply_critical_choice, heat._apply_critical_choice)
+    op.play_sim_game(CELL, 5)
+    assert (firing._apply_critical_choice, heat._apply_critical_choice) == before
+    with op.instrumented_sim():
+        inside = firing._apply_critical_choice
+        assert inside is not before[0] and heat._apply_critical_choice is inside
+        with op.instrumented_sim():     # re-entrant: no second wrapper
+            assert firing._apply_critical_choice is inside
+        assert firing._apply_critical_choice is inside
+    assert (firing._apply_critical_choice, heat._apply_critical_choice) == before

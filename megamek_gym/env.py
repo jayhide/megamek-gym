@@ -48,7 +48,9 @@ class MegaMekEnv(gymnasium.Env):
             )
 
         if config is None:
-            config = MegaMekConfig(**kwargs)
+            # config.RETIRED_KEYS are dropped or refused, as in a YAML; any
+            # other unknown keyword is a TypeError
+            config = MegaMekConfig.from_dict(kwargs)
 
         # Pop gymnasium's render_mode before it reaches super().__init__
         super().__init__()
@@ -662,7 +664,8 @@ class MegaMekEnv(gymnasium.Env):
         self._cleanup()
 
     def __del__(self):
-        self._cleanup()
+        if "_reader" in vars(self):   # not an __init__ that raised before the connection fields
+            self._cleanup()
 
     def _cleanup(self):
         port = self._port if hasattr(self, 'config') and self.config else '?'

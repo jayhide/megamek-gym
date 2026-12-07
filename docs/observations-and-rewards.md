@@ -1,8 +1,8 @@
 # Observations & Reward Reference
 
-## Base Features (OBS_SIZE = 121)
+## Base Features (OBS_SIZE = 187)
 
-2x60 unit features + 1 global + 6 tactical. (The never-enabled `INCLUDE_BOARD_ELEVATION` board-elevation block was removed on 2026-12-06; the CNN's elevation channel carries the board.)
+3x60 unit features (the RL unit, then `MAX_OPPONENTS` = 2 enemy blocks; an absent opponent's block is zeros) + 1 global + 6 tactical. (The never-enabled `INCLUDE_BOARD_ELEVATION` board-elevation block was removed on 2026-12-06; the CNN's elevation channel carries the board.)
 
 **Per-unit features (60 each):**
 - Position (2): x, y
@@ -36,9 +36,9 @@ Tactical features default to 0.0 when the enemy is missing/undeployed.
 
 Config: `action_space_type: flat`, `backend: java`. Kept for the Java env's validation collector (`tests/sim_validation/collector.py`) and the smoke / integration tests; there is no agent for it since the flat agent was removed on 2026-12-06 (`docs/architecture-trim-assessment.md`), and the sim refuses it.
 
-`Box(shape=(121 + max_legal_moves * 10,), float32)` -- base features + per-move features.
+`Box(shape=(187 + max_legal_moves * 12,), float32)` -- base features + per-move features.
 
-**10 per-move features:**
+**12 per-move features** (`observation.MOVE_FEATURE_NAMES`):
 1. `dest_x / W`
 2. `dest_y / H`
 3. `facing / 5`
@@ -49,6 +49,8 @@ Config: `action_space_type: flat`, `backend: java`. Kept for the Java env's vali
 8. `terrain_cover / 2` -- Light Woods=0.5, Heavy Woods=1.0
 9. `elevation_diff / 10` -- dest elevation minus enemy elevation (divisor follows `elevation_scale`)
 10. `has_los` -- 1.0 if a standing Mech at dest has LOS to enemy hex, 0.0 if blocked; precomputed once per JVM lifetime via `LosLookupTable`
+11. `defensive_partial_cover` -- 1.0 if the closest enemy's shots at dest get partial cover
+12. `offensive_partial_cover` -- 1.0 if the RL unit's shots from dest at the closest enemy get partial cover
 
 Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(max_legal_moves)` with action masking.
 
@@ -56,7 +58,7 @@ Unused slots (index >= n_legal_moves) are zero-padded. Action space: `Discrete(m
 
 Config: `action_space_type: hierarchical` (default; the only training mode). The hierarchical-MLP observation (`max_destinations` per-destination slots) was removed on 2026-12-06 with its agent; `use_cnn`, `max_destinations` and `cnn_embed_dim` are retired keys (`config.RETIRED_KEYS`): a YAML or checkpoint config naming them loads when the value is the one the current code reproduces (`use_cnn: true`; any `max_destinations` / `cnn_embed_dim`, which no CNN path read) and is refused, naming the removal, when `use_cnn: false` selected the MLP mode.
 
-`Box(shape=(121 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true`, plus 5 enemy reachable-set channels with `enemy_reach_channels: true`, plus 4 predicted-reply channels with `predicted_reply_channels: <checkpoint>` (order: base | jump | reply | reach | pred; `observation.board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach, predicted_reply)`, `reply_channel_base()`, `reach_channel_base()` and `pred_reply_channel_base()` give the counts/offsets).
+`Box(shape=(187 + C * H * W,), float32)` -- base features + a C-channel board grid (channel-major). C = 31, plus 3 jump channels with `jump_mode: action`, plus 4 Princess-reply channels with `princess_reply_channels: true`, plus 5 enemy reachable-set channels with `enemy_reach_channels: true`, plus 4 predicted-reply channels with `predicted_reply_channels: <checkpoint>` (order: base | jump | reply | reach | pred; `observation.board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach, predicted_reply)`, `reply_channel_base()`, `reach_channel_base()` and `pred_reply_channel_base()` give the counts/offsets).
 
 **Base channels (31):**
 | Channel | Content |
@@ -113,7 +115,7 @@ Per-destination channels are nonzero only at reachable hexes; walk moves are pre
 
 ## Critic Input
 
-- **Spatial/CNN critic**: receives 32 global-average-pooled CNN features + 121 base features = 153 dims
+- **Spatial/CNN critic**: receives 32 global-average-pooled CNN features + 187 base features = 219 dims
 
 This prevents the critic from having to learn to ignore action-space description dims while giving the spatial critic board-level spatial awareness.
 
