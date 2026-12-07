@@ -160,7 +160,7 @@ megamek_gym/
 ├── pytest_plugin.py     # pytest11 entry point: registers --megamek-dir, --port CLI options; resolves --megamek-dir once per session (megamek_dir_for: cwd, this checkout, main checkout) and names a fallback tree in the report header
 ├── resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS; queue derives it from --parallel) and the PPO update chunk size (MEGAMEK_UPDATE_CHUNK; default 64 on CPU); `tune_gc`: a sim process's cyclic GC after its first game (gc.freeze + young threshold 10,000; training env workers and eval.py; MEGAMEK_GC_TUNING=0 off)
 ├── reward.py            # RewardFunction base class + DamageDelta, ExpectedDamage, LocationDestruction, WinLoss, Composite
-├── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records
+├── run_records.py       # Per-run experiment records (runs/<run>/run.json): git capture, status, eval records; `ScalarWindow`: the heartbeat's `scalar_summary` (last-20-update means of the close-out scalars, `SUMMARY_SCALARS`: aux_acc, pred_reply_acc, …)
 └── telemetry.py         # SystemTelemetry: per-update CPU/RAM/GPU sampling → TensorBoard sys/ metrics + pressure warnings
 
 configs/
@@ -322,14 +322,14 @@ tests/
 ├── test_skid_unit.py         # Skid into a unit (no JVM): 174 Java moves whose skid met a unit (tests/data/skid_unit_states.json.gz) replayed through `Game._execute_move` on Java's dice (avoid roll, charge to-hit, charge damage, displacement, the target's rolls, critical slots as Java's) — both units exact, left-out classes pinned by cause, each left-out move shown to differ; seeded-error controls; rule tests (damage, to-hit / tables, elevation rule, displacement validity incl. depth-1 water into deeper, the roof stand-in of a displacement into a building pinned as not Java's, avoid, push off the board; 1 vs 2: a destroyed / pushed-off opponent loses its turn); roll-log readers leave the skid records out
 ├── test_get_up_roll.py       # Get-up roll with retries, Java fall rules (direction / table side / rounding / 5-point groups), Princess tries to stand at 10, CASE ammo explosion, location destruction, spent crit slots (no JVM)
 ├── test_phase_snapshots.py   # Per-phase unit state snapshots in sim round_log
-├── test_run_records.py       # run.json record IO, git capture, status inference, eval records
+├── test_run_records.py       # run.json record IO, git capture, status inference, eval records, scalar-summary window
 ├── test_experiments_cli.py   # experiments.py subcommands (list/show/compare/md/note/tag/backfill/status/stop/wait)
 ├── test_telemetry.py         # SystemTelemetry sampling, process-tree tracking, warnings, TB logging
 ├── test_train_queue.py       # Queue runner: parallel lanes, index-set resume, port validation, logs, config inputs, --detach, --inbox, eval/oracle job kinds, per-lane thread cap
 ├── test_java_process.py      # JavaProcess without a JVM: MEGAMEK_RL_DEBUG → -Drl.debug.<name> switches (off by default, unknown names refused); `oppFixedX` / `oppFixedY` launcher arguments (no fixed coordinates = -1)
 ├── test_resources.py         # Per-lane torch thread sizing (MEGAMEK_TORCH_THREADS) and update chunk size (MEGAMEK_UPDATE_CHUNK); GC tuning (`tune_gc`: freeze + threshold, the off switch, cycles still collected, the env wrapper tunes once after the first episode)
 ├── test_update_chunk.py      # Chunked PPO update (train_ppo.ppo_minibatch_backward): gradient and logged stats independent of chunk size and equal to the mean-loss formulation; clip_vloss, auxiliary head, flat agent
-├── test_train_seeding.py     # A training run is a deterministic function of its config seed: two short train_ppo.py runs of one config give identical weights and logged scalars, another seed differs; per-env streams (`train_ppo.env_stream_seed`, `MegaMekSimEnv.seed_streams`) differ by env index / seed / first update; eval.py's `reset(seed)` semantics unchanged
+├── test_train_seeding.py     # A training run is a deterministic function of its config seed: two short train_ppo.py runs of one config give identical weights and logged scalars, another seed differs; run.json's `scalar_summary` = the event file's last-window means; per-env streams (`train_ppo.env_stream_seed`, `MegaMekSimEnv.seed_streams`) differ by env index / seed / first update; eval.py's `reset(seed)` semantics unchanged
 ├── test_eval_override_facing.py # eval.py `--override-facing` and `--random` in every action layout (jump_mode heuristic / action × firing_mode princess / agent_target) on random-weight checkpoints: the facing slot from the destination's (and mode's) mask, other slots kept, eval.py runs
 ├── test_tune_lanes.py        # tune_lanes.py: grid parsing, derived config, per-lane SPS aggregation, mini end-to-end grid
 ├── test_checkpoints.py       # Checkpoint retention rule (MEGAMEK_KEEP_CHECKPOINTS)

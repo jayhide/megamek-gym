@@ -161,6 +161,18 @@ class TestShow:
         assert "final" in out
 
 
+    def test_show_scalar_summary(self, tmp_path, capsys):
+        make_run(tmp_path, "a__1__20260801_120000", metrics=METRICS, record_extra={
+            "scalar_summary": {"window": 20, "scalars": {
+                "losses/aux_acc": {"mean": 0.5791, "last": 0.572, "n": 20, "last_update": 600},
+                "charts/pred_reply_acc": {"mean": 0.25, "last": 0.3, "n": 4, "last_update": 4}}}})
+        experiments.main(["show", "a__1", "--runs-root", str(tmp_path / "runs")])
+        out = capsys.readouterr().out
+        assert "mean of the last 20 updates" in out
+        assert "losses/aux_acc: 0.5791  last 0.5720 @ update 600" in out
+        assert "charts/pred_reply_acc: 0.2500  last 0.3000 @ update 4 (n=4)" in out
+
+
 class TestCompare:
     def test_shared_setup_and_diff(self, tmp_path, capsys):
         make_run(tmp_path, "a__1__20260801_120000", metrics=METRICS,

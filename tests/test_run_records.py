@@ -369,3 +369,36 @@ class TestQueueState:
         state = run_records.load_daemon_state(inbox)
         assert state["pending"] == ["10-a.yaml", "20-b.yaml"]
         assert state["inbox"] == str(inbox)
+
+
+class TestScalarWindow:
+    def test_window_mean_last_and_count(self):
+        w = run_records.ScalarWindow(window=3)
+        for u, v in enumerate([1.0, 2.0, 3.0, 4.0, 5.0], start=1):
+            w.add("losses/aux_acc", v, u)
+        s = w.summary()
+        assert s["window"] == 3
+        assert s["scalars"] == {"losses/aux_acc": {"mean": 4.0, "last": 5.0, "n": 3, "last_update": 5}}
+
+    def test_untracked_tags_and_non_finite_skipped(self):
+        w = run_records.ScalarWindow()
+        w.add("charts/SPS", 100.0, 1)            # not a summary tag
+        w.add("losses/explained_variance", float("nan"), 1)
+        w.add("losses/explained_variance", None, 2)
+        assert w.summary()["scalars"] == {}
+        w.add("losses/explained_variance", 0.25, 3)
+        assert w.summary()["scalars"]["losses/explained_variance"]["n"] == 1
+
+    def test_numpy_scalars_accepted_and_json_safe(self, tmp_path):
+        import numpy as np
+        w = run_records.ScalarWindow()
+        w.add("charts/pred_reply_acc", np.float32(0.5), 1)
+        w.add("charts/pred_reply_acc", np.float64(0.75), 2)
+        run_dir = make_run(tmp_path)
+        run_records.update_record(run_dir, scalar_summary=w.summary())
+        rec = load_record(run_dir)
+        assert rec["scalar_summary"]["scalars"]["charts/pred_reply_acc"]["mean"] == 0.625
+
+    def test_heartbeat_tags_cover_close_out_scalars(self):
+        assert {"losses/aux_acc", "charts/pred_reply_acc"} <= set(run_records.SUMMARY_SCALARS)
+        assert run_records.SUMMARY_SCALAR_WINDOW == 20

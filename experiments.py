@@ -275,6 +275,14 @@ def cmd_show(args):
         pf = record.get("pathfind")
         if pf:
             print(f"  Pathfind: {pf.get('form')} ({pf.get('reason')})")
+        ss = record.get("scalar_summary")
+        if isinstance(ss, dict) and ss.get("scalars"):
+            print(f"  Scalars (mean of the last {ss.get('window')} updates, last value):")
+            for tag, v in ss["scalars"].items():
+                n = v.get("n")
+                short = f" (n={n})" if n is not None and n < ss.get("window", 0) else ""
+                print(f"    {tag}: {v.get('mean'):.4f}  last {v.get('last'):.4f}"
+                      f" @ update {v.get('last_update', '—')}{short}")
         git = record.get("git") or {}
         for repo in ("megamek_gym", "megamek"):
             g = git.get(repo)

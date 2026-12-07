@@ -622,6 +622,14 @@ if __name__ == "__main__":
             total_games, total_wins, total_losses, total_draws, total_crashes, total_early_terms = 0, 0, 0, 0, 0, 0
         rollout_n_legal = []
         rollout_n_dest = []
+        # Final-window means of the per-update scalars close-outs read, kept in
+        # run.json (`scalar_summary`) by the heartbeat; read-only copies of the
+        # values logged to TensorBoard.
+        scalar_window = run_records.ScalarWindow()
+
+        def log_update_scalar(tag, value):
+            writer.add_scalar(tag, value, global_step)
+            scalar_window.add(tag, value, update)
 
         def write_checkpoint(update, global_step, sps):
             """Save step_<global_step>.pt + latest.pt, prune, and record progress in run.json."""
@@ -910,11 +918,11 @@ if __name__ == "__main__":
             rollout_s = t_rollout_end - t_rollout_start
             train_s = t_train_end - t_rollout_end
 
-            writer.add_scalar("charts/reward_mean", rewards_buf.mean().item(), global_step)
+            log_update_scalar("charts/reward_mean", rewards_buf.mean().item())
             writer.add_scalar("charts/reward_std", rewards_buf.std().item(), global_step)
-            writer.add_scalar("charts/value_mean", values_buf.mean().item(), global_step)
+            log_update_scalar("charts/value_mean", values_buf.mean().item())
             writer.add_scalar("charts/value_std", values_buf.std().item(), global_step)
-            writer.add_scalar("charts/return_mean", b_returns.mean().item(), global_step)
+            log_update_scalar("charts/return_mean", b_returns.mean().item())
             writer.add_scalar("charts/return_std", b_returns.std().item(), global_step)
             writer.add_scalar("timing/rollout_seconds", rollout_s, global_step)
             writer.add_scalar("timing/train_seconds", train_s, global_step)
@@ -922,24 +930,24 @@ if __name__ == "__main__":
             writer.add_scalar("charts/learning_rate", optimizer.param_groups[0]["lr"], global_step)
             session_steps = global_step - resume_step_offset
             writer.add_scalar("charts/SPS", int(session_steps / (time.time() - start_time)), global_step)
-            writer.add_scalar("losses/value_loss", v_loss.item(), global_step)
-            writer.add_scalar("losses/policy_loss", pg_loss.item(), global_step)
-            writer.add_scalar("losses/entropy", entropy_loss.item(), global_step)
-            writer.add_scalar("losses/approx_kl", approx_kl.item(), global_step)
-            writer.add_scalar("losses/clipfrac", np.mean(clipfracs), global_step)
-            writer.add_scalar("losses/explained_variance", explained_var, global_step)
+            log_update_scalar("losses/value_loss", v_loss.item())
+            log_update_scalar("losses/policy_loss", pg_loss.item())
+            log_update_scalar("losses/entropy", entropy_loss.item())
+            log_update_scalar("losses/approx_kl", approx_kl.item())
+            log_update_scalar("losses/clipfrac", np.mean(clipfracs))
+            log_update_scalar("losses/explained_variance", explained_var)
             mean_grad_norm = np.mean(grad_norms)
             writer.add_scalar("debug/grad_norm_total", mean_grad_norm, global_step)
             writer.add_scalar("debug/grad_norm_policy", np.mean(policy_grad_norms), global_step)
             writer.add_scalar("debug/grad_norm_value", np.mean(value_grad_norms), global_step)
             if pred_reply and pred_valid:
-                writer.add_scalar("charts/pred_reply_acc", pred_hits / pred_valid, global_step)
+                log_update_scalar("charts/pred_reply_acc", pred_hits / pred_valid)
             if aux_enemy:
-                writer.add_scalar("charts/aux_valid_frac", aux_valid_buf.float().mean().item(), global_step)
+                log_update_scalar("charts/aux_valid_frac", aux_valid_buf.float().mean().item())
                 if aux_losses:
-                    writer.add_scalar("losses/aux_loss", np.mean(aux_losses), global_step)
-                    writer.add_scalar("losses/aux_acc", np.mean(aux_accs), global_step)
-                    writer.add_scalar("losses/aux_uniform_nll", np.mean(aux_uniform), global_step)
+                    log_update_scalar("losses/aux_loss", np.mean(aux_losses))
+                    log_update_scalar("losses/aux_acc", np.mean(aux_accs))
+                    log_update_scalar("losses/aux_uniform_nll", np.mean(aux_uniform))
                 if aux_grad_norms:
                     writer.add_scalar("debug/grad_norm_aux", np.mean(aux_grad_norms), global_step)
 
@@ -988,6 +996,7 @@ if __name__ == "__main__":
                     "sps": sps,
                     "elapsed_seconds": round(elapsed, 1),
                 },
+                scalar_summary=scalar_window.summary(),
             )
             print(
                 f"[update {update}/{num_updates} | {pct:.1f}% | ETA {fmt_time(eta_seconds)}]"
