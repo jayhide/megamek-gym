@@ -253,6 +253,10 @@ def diff_cause(d: dict) -> str:
                     where = "roof"
                 elif u["at"]:
                     where = "raised-other"
+                elif u["depth"] > 0:
+                    # a unit's current (dry) elevation drawn at a water end hex: on the
+                    # surface, above the table's mek on the floor (upstream does the same)
+                    where = "carried-water"
                 else:
                     # the unit's current elevation drawn at an end hex where it could
                     # not stand at that height (Princess's path entity: upstream too)
@@ -290,6 +294,7 @@ def cmd_report(args) -> int:
     rows = []
     totals: dict = defaultdict(Counter)
     causes: dict = defaultdict(Counter)
+    changed_causes: dict = defaultdict(Counter)
     for (board, unit), rs in sorted(groups.items()):
         c = Counter()
         for r in rs:
@@ -299,7 +304,14 @@ def cmd_report(args) -> int:
                 c["misses"] += p["misses"]
                 c["tbl"] += p["tbl"]
                 c["diff"] += p["diff"]
+            by_pass = defaultdict(set)
+            for d in r["diffs"]:
+                by_pass[d["pass_index"] - 1].add(diff_cause(d))
             for dec in decisions(r["passes"]):
+                ch0 = decision_choice(dec)
+                if ch0 in ("changed", "mtc"):
+                    cs = set().union(*(by_pass[p["pass_index"]] for p in dec))
+                    changed_causes[board]["+".join(sorted(cs)) or "?"] += 1
                 c["dec"] += 1
                 c["dec_los"] += int(any(p["calls"] for p in dec))
                 c["dec_diff"] += int(any(p["diff"] for p in dec))
@@ -307,6 +319,8 @@ def cmd_report(args) -> int:
                 c["dec_rank"] += int(any(p["prank"] for p in dec))
                 ch = decision_choice(dec)
                 c["ch_" + ch] += 1
+                if any(p["diff"] for p in dec):
+                    c["dch_" + ch] += 1
             for d in r["diffs"]:
                 cause = diff_cause(d)
                 causes[board][cause] += 1
@@ -315,17 +329,21 @@ def cmd_report(args) -> int:
         totals[board].update(c)
     hdr = ("board", "unit", "games", "decisions", "dec w/ LOS call", "LOS calls (distinct)",
            "table-blocked", "blocked but units see", "dec: a line differs", "dec: exp. dmg differs",
-           "dec: rank differs", "choice changed", "MTC flip", "tie")
+           "dec: rank differs", "choice changed", "MTC flip", "tie", "changed | a line differs")
     print(" | ".join(hdr))
     for board, unit, c in rows + [(b, "ALL", c) for b, c in sorted(totals.items())]:
         print(" | ".join(str(v) for v in (
             board, unit.split()[0], c["games"], c["dec"], c["dec_los"], c["misses"], c["tbl"],
             f"{c['diff']} ({_ci(c['diff'], c['misses'])})",
             _ci(c["dec_diff"], c["dec"]), _ci(c["dec_dmg"], c["dec"]), _ci(c["dec_rank"], c["dec"]),
-            _ci(c["ch_changed"] + c["ch_mtc"], c["dec"]), c["ch_mtc"], c["ch_tie"])))
+            _ci(c["ch_changed"] + c["ch_mtc"], c["dec"]), c["ch_mtc"], c["ch_tie"],
+            f"{c['dch_changed'] + c['dch_mtc']}/{c['dec_diff']}")))
     print(f"\n{errors} games failed")
     print("\ncauses of differing lines (per distinct LOS computation):")
     for k, cc in sorted(causes.items(), key=lambda kv: str(kv[0])):
+        print(f"  {k}: {dict(cc.most_common())}")
+    print("\nchanged decisions by the causes of their differing lines:")
+    for k, cc in sorted(changed_causes.items()):
         print(f"  {k}: {dict(cc.most_common())}")
     if args.examples:
         shown = Counter()
@@ -348,15 +366,45 @@ def cmd_control(args) -> int:
     if "losprobe" not in names:
         os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + ["losprobe"])
     from tests import test_validate_caches_los as v
+    # informational (no expectation): Princess seated on BattleForce 2's one bridge
+    # deck hex (2,6) (deck at the surface of depth-1 water: one level above the
+    # table's mek on the floor), the RL unit at a few hexes
+    bf2 = "Map Set 6/16x17 BattleForce 2"
+    extra = {f"her_deck_{x}_{y}": (bf2, (x, y), (2, 7), None, {"x": 2, "y": 6})
+             for x, y in ((6, 2), (10, 4), (12, 10), (3, 14))}
+    scenarios = dict(v.SCENARIOS, **extra)
+    v.SCENARIOS.update(extra)
+    test_play = v._play
+
+    def deck_play(sock, reader, rl_seat, her_seat):
+        # the test's loop asserts a roof (elevation > 0); the deck is at elevation 0
+        def send(msg):
+            sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
+        obs = json.loads(reader.readline())
+        rl_id = obs["active_entity_id"]
+        her_id = next(u["id"] for u in obs["units"] if u["id"] != rl_id)
+        while True:
+            send({"type": "inject_state", "entities": [dict(her_seat, id=her_id, place_on_server=True)]})
+            obs = json.loads(reader.readline())
+            assert not obs.get("inject_rejected"), obs.get("inject_rejected")
+            send({"type": "action", "move_index": 0})
+            obs = json.loads(reader.readline())
+            if obs.get("terminated") or obs.get("truncated"):
+                return {"round": obs.get("round")}
+            if obs["round"] > v.ROUNDS:
+                send({"type": "forfeit"})
+                return {"round": obs["round"]}
     bad = 0
-    for i, name in enumerate(v.SCENARIOS):
+    for i, name in enumerate(scenarios):
+        v._play = deck_play if name in extra else test_play
         g = v._run(Path(args.megamek_dir), args.port + 10 * i, name)
         passes, diffs = parse_lines(g["log"].splitlines())
         dec = decisions(passes)
         ch = Counter(decision_choice(d) for d in dec)
         cause = Counter(diff_cause(d) for d in diffs)
         want_diff = name == "her_roof"
-        ok = g["error"] is None and bool(passes) and (sum(p["diff"] for p in passes) > 0) == want_diff
+        ok = g["error"] is None and bool(passes) and (
+            name in extra or (sum(p["diff"] for p in passes) > 0) == want_diff)
         bad += not ok
         if args.examples:
             for d in diffs[:args.examples]:
