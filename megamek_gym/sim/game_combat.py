@@ -17,10 +17,11 @@ from megamek_gym.sim.crew import (
     life_support_heat_damage, suffocation_check, wake_up_roll,
 )
 from megamek_gym.sim.melee import (
-    building_attack_options, declare_building_attack, declare_physical_attack,
+    building_option_facts, declare_building_attack, declare_physical_attack,
     physical_option_facts, physical_options, resolve_building_attack_decl,
-    resolve_declared_attack, select_best_physical,
+    resolve_declared_attack, rl_building_options, select_best_physical,
 )
+from megamek_gym.sim.elevation import in_building
 
 if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
@@ -58,10 +59,13 @@ _FROM_MODE = object()
 
 def physical_option_key(option: dict | None) -> tuple | None:
     """What identifies a physical option across games and clones: (target
-    opponent index, attack type, limb index); None for no attack."""
+    opponent index, attack type, limb index), with a fourth element
+    ``"building"`` for an attack on the building of an opponent inside it
+    (``melee.rl_building_options``); None for no attack."""
     if option is None:
         return None
-    return (option["target"], option["attack_type"], option["arm_or_leg_idx"])
+    key = (option["target"], option["attack_type"], option["arm_or_leg_idx"])
+    return key + ("building",) if option.get("building") else key
 
 
 @dataclasses.dataclass
@@ -72,8 +76,14 @@ class RLPhysicalPhase:
     ``options``: every attack the sim's rules allow it -- for each live
     opponent in order, ``melee.physical_options`` (the same set and legality as
     Princess's unit gets: left punch, right punch, both punches, left kick,
-    right kick) with ``physical_option_facts`` and ``target`` (opponent index) /
-    ``target_id`` (entity id). Not attacking is always open and is not listed.
+    right kick) with ``physical_option_facts``, then, when the opponent is
+    inside a building, ``melee.rl_building_options`` (the same attacks at the
+    building of its hex, Java's ``BuildingTarget``: automatic hits on the
+    building, ``building: True``) with ``building_option_facts``; each with
+    ``target`` (opponent index) / ``target_id`` (entity id). An opponent inside
+    a building can be attacked itself only from inside the same building
+    (PhysicalAttackAction.java:140-151), its building from anywhere adjacent.
+    Not attacking is always open and is not listed.
     ``rule_choice``: the option Princess's rule takes for it (Java
     ``PhysicalCalculator.getBestPhysical``: ``select_best_physical`` per enemy in
     order, the best kept on a strict ``>``), or None.
@@ -448,15 +458,25 @@ class CombatPhaseMixin:
             for o in physical_options(rl, opp, self.board, arms_fired, sf, flipped):
                 options.append({"target": i, "target_id": opp.entity_id,
                                 **physical_option_facts(rl, opp, o, self.board)})
+            if in_building(opp, self.board):
+                # Java's BuildingTarget on the opponent's hex: the attacks
+                # Princess's rule takes against a unit inside
+                # (PhysicalCalculator.java:418-424)
+                for o in rl_building_options(rl, opp, self.board, arms_fired, sf, flipped):
+                    options.append({"target": i, "target_id": opp.entity_id,
+                                    **building_option_facts(rl, opp, o, self.board)})
             one = select_best_physical(rl, opp, self.rng, arms_fired=arms_fired,
                                        board=self.board, secondary_facing=sf,
                                        arms_flipped=flipped)
             if one is not None and (rule is None or one["expected_damage"] > rule[1]):
-                rule = ((i, one["attack_type"], one["arm_or_leg_idx"]),
-                        one["expected_damage"])
+                rule = (physical_option_key({"target": i, **one}), one["expected_damage"])
         rule_choice = None
         if rule is not None:
-            rule_choice = next(o for o in options if physical_option_key(o) == rule[0])
+            rule_choice = next((o for o in options if physical_option_key(o) == rule[0]),
+                               None)
+            if rule_choice is None:
+                raise RuntimeError(f"Princess's rule chose {rule[0]}, not an option of "
+                                   f"the RL unit")
         return RLPhysicalPhase(options=options, rule_choice=rule_choice,
                                rl_firing_result=rf,
                                opp_firing_results=list(opp_firing_results))
@@ -558,6 +578,8 @@ class CombatPhaseMixin:
                         raise ValueError(f"not a physical option of the RL unit "
                                          f"this phase: {key}")
                     rl_attack = (self.rl_unit, self.opp_units[declared["target"]], declared)
+                    # (a building option declares as Princess's building attack:
+                    # declare_building_attack below, on its ``building`` flag)
                     # physical turns: the side that lost initiative first
                     if self.rl_moves_first:
                         chosen.insert(0, rl_attack)
