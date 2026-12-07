@@ -64,8 +64,11 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default
 def base_config(megamek_dir, port, **overrides):
     """Load default.yaml and apply per-test overrides.
 
-    Enables cache validation by default so smoke tests verify that precomputed
-    LOS and damage-at-range caches match freshly computed values.
+    Enables cache validation by default so smoke tests verify Princess's
+    precomputed caches: damage at range against a fresh computation, the LOS
+    table against what it promises (megamek ``LosLookupTable.validate``:
+    standing meks on hex floors; a prone, submerged or raised unit is outside
+    it and not checked).
     """
     config = MegaMekConfig.load(str(DEFAULT_CONFIG_PATH))
     config.megamek_dir = megamek_dir
