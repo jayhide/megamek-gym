@@ -48,7 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
 from megamek_gym.config import MegaMekConfig  # noqa: E402
 from megamek_gym.sim import firing  # noqa: E402
-from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation  # noqa: E402
+from megamek_gym.sim.elevation import hex_elevation, unit_elevation  # noqa: E402
 from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
 from megamek_gym.sim.reach import enemy_reachable_hexes  # noqa: E402
 
@@ -145,7 +145,9 @@ def reach_reading(game, dests, e, chosen) -> dict:
             egh.append(e)
         else:
             egh.append(_ghost(x, y, False, hex_elevation(board, x, y)))
-    e_h = [legacy_los_height(g, board) for g in egh]
+    # the rule's height: each unit's top as the firing phase draws it (``firing.unit_top``;
+    # on a building hex since the buildings port B4 at its own elevation, was the surface + 1)
+    e_h = [firing.unit_top(g, board)[0] for g in egh]
     e_std = [h == board.elevation(g.x, g.y) + 1 for g, h in zip(egh, e_h)]
     c_idx = np.array([y * W + x for x, y in dests], dtype=np.int64)
     e_idx = np.array([y * W + x for x, y in enemy], dtype=np.int64)
@@ -155,7 +157,7 @@ def reach_reading(game, dests, e, chosen) -> dict:
     diff = {f: defaultdict(int) for f in REACH_FEATURES}
     for i, (cx, cy) in enumerate(dests):
         s = self_at(game, cx, cy)
-        s_h = legacy_los_height(s, board)
+        s_h = firing.unit_top(s, board)[0]
         s_std = s_h == board.elevation(cx, cy) + 1
         rule = L[i].copy()
         causes = []
