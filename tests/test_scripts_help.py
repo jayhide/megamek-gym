@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.repo_files import repo_py_files
+
 ROOT = Path(__file__).resolve().parents[1]
 
 #: Scripts that take positional paths without argparse: not run with --help.
@@ -30,9 +32,21 @@ MODULES = {
 }
 
 
-def _scripts() -> list[str]:
-    paths = sorted(ROOT.glob("*.py")) + sorted((ROOT / "tools").rglob("*.py"))
-    return [r for r in (str(p.relative_to(ROOT)) for p in paths) if r not in MODULES]
+def _scripts(root: Path = ROOT) -> list[str]:
+    """Root ``*.py`` and ``tools/**/*.py`` among git's tracked files: a scratch
+    script in the repo root or a worktree under ``.claude/worktrees/`` is not run."""
+    rels = [p.relative_to(root) for p in repo_py_files(root)]
+    return [r.as_posix() for r in rels
+            if (len(r.parts) == 1 or r.parts[0] == "tools") and r.as_posix() not in MODULES]
+
+
+def test_scripts_are_tracked_files_only(tmp_path):
+    """A scratch script in the root and a worktree under ``.claude/worktrees/``
+    are not run with ``--help``; without git, the worktree is still skipped."""
+    from tests.repo_files import planted_tree
+    assert _scripts(planted_tree(tmp_path / "git")) == ["eval.py", "tools/analysis/probe.py"]
+    assert _scripts(planted_tree(tmp_path / "plain", git=False)) == [
+        "eval.py", "stray.py", "tools/analysis/probe.py"]
 
 
 def test_modules_list_is_current():

@@ -23,6 +23,8 @@ import ast
 import re
 from pathlib import Path
 
+from tests.repo_files import repo_py_files
+
 ROOT = Path(__file__).resolve().parent.parent
 
 DOCS = [ROOT / "CLAUDE.md", ROOT / "megamek_gym" / "sim" / "CLAUDE.md"] + [
@@ -58,9 +60,15 @@ _PATH = re.compile(r"(?<![\w./-])((?:tools|tests|configs|megamek_gym|docs)/[\w./
 _TOKEN = re.compile(r"(?<![\w-])(--[A-Za-z][\w-]*)|([\w./-]+\.py)\b")
 
 
-def _scripts() -> dict[str, Path]:
-    return {p.relative_to(ROOT).as_posix(): p
-            for p in list(ROOT.glob("*.py")) + list((ROOT / "tools").rglob("*.py"))}
+def _scripts(root: Path = ROOT) -> dict[str, Path]:
+    """Root ``*.py`` and ``tools/**/*.py`` of the repo's own files (git's tracked
+    files: no scratch script, no worktree under ``.claude/worktrees/``)."""
+    out = {}
+    for p in repo_py_files(root):
+        rel = p.relative_to(root)
+        if len(rel.parts) == 1 or rel.parts[0] == "tools":
+            out[rel.as_posix()] = p
+    return out
 
 
 SCRIPTS = _scripts()
@@ -69,8 +77,8 @@ for _rel, _p in SCRIPTS.items():
     _BY_NAME.setdefault(_p.name, []).append(_rel)
 
 
-def _repo_file_names() -> set[str]:
-    return {p.name for p in ROOT.rglob("*.py") if ".venv" not in p.parts and "build" not in p.parts}
+def _repo_file_names(root: Path = ROOT) -> set[str]:
+    return {p.name for p in repo_py_files(root)}
 
 
 def missing_paths(text: str) -> list[tuple[int, str]]:
@@ -180,9 +188,10 @@ def test_doc_list_and_allow_lists_are_current():
     assert len(DOCS) >= 10
     for p in EXAMPLE_PATHS:
         assert not (ROOT / p).exists(), f"{p} exists: no longer an example name"
+    names = _repo_file_names()
     for p in REMOVED:
         if not p.startswith("--"):
-            assert not list(ROOT.rglob(Path(p).name)), f"{p} exists again"
+            assert Path(p).name not in names, f"{p} exists again"
 
 
 # --- the scan itself ------------------------------------------------------
@@ -203,3 +212,19 @@ def test_scan_catches_a_missing_path_and_flag():
 def test_flags_attach_to_the_last_script_of_a_segment():
     text = "`box_status.py --brief`; `experiments.py status --brief`\n"
     assert unknown_flags(text) == [(1, "experiments.py", "--brief")]
+
+
+def test_scan_reads_tracked_files_only(tmp_path):
+    """A scratch script in the root and a worktree under ``.claude/worktrees/``
+    holding the removed ``train_bc.py`` are not the repo's files."""
+    from tests.repo_files import planted_tree
+    root = planted_tree(tmp_path)
+    assert set(_scripts(root)) == {"eval.py", "tools/analysis/probe.py"}
+    assert _repo_file_names(root) == {"eval.py", "probe.py"}
+
+
+def test_scan_without_git_skips_worktrees(tmp_path):
+    from tests.repo_files import planted_tree
+    root = planted_tree(tmp_path, git=False)
+    assert set(_scripts(root)) == {"eval.py", "stray.py", "tools/analysis/probe.py"}   # no index to tell
+    assert "train_bc.py" not in _repo_file_names(root)
