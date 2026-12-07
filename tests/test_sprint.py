@@ -88,11 +88,37 @@ class TestSprintMovement:
         for m in sprint_moves:
             assert m["mp_used"] > run_mp, f"Sprint move has mp_used={m['mp_used']} <= run_mp={run_mp}"
 
-    def test_sprint_not_while_prone(self, tbt_unit, enemy_unit):
-        """Sprint should not be available when prone."""
+    def test_sprint_from_prone(self, tbt_unit, enemy_unit):
+        """A prone mek may get up and sprint: Java's GET_UP step is followed by
+        a sprint when the path's MP exceed run MP (MoveStep.compileMovementType,
+        MoveStep.java:2163-2186; no prone check in Entity.canUseSprint). The
+        get-up's MP count toward the sprint."""
         tbt_unit.prone = True
         moves = enumerate_moves(tbt_unit, BOARD, enemy_unit, allow_sprint=True)
-        assert not any(m.get("is_sprint") for m in moves)
+        sprints = [m for m in moves if m.get("is_sprint")]
+        assert sprints
+        assert all(tbt_unit.run_mp < m["mp_used"] <= tbt_unit.sprint_mp for m in sprints)
+
+    def test_walk_and_run_unchanged_by_sprint(self, tbt_unit, enemy_unit):
+        """Switching sprint on adds moves above run MP and changes no walk or
+        run move (Java's lists are the same with the option on: the bridge's
+        walk / run search runs at run MP either way)."""
+        def key(m):
+            return (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"],
+                    m.get("is_jump", False), m["success_probability"])
+        off = {key(m) for m in enumerate_moves(tbt_unit, BOARD, enemy_unit, allow_sprint=False)}
+        on = {key(m) for m in enumerate_moves(tbt_unit, BOARD, enemy_unit, allow_sprint=True)
+              if not m.get("is_sprint")}
+        assert on == off
+
+    def test_sprint_rolls_carry_plus_two(self):
+        """The +2 'Sprinting' modifier (Entity.addConditionBonuses,
+        Entity.java:8013-8015) is in a sprint's success probability: a sprint
+        and a run along the same path with a roll differ."""
+        from megamek_gym.sim.movement import sprint_piloting
+        from megamek_gym.sim.unit import AUTOMATIC_FAIL
+        assert sprint_piloting(5) == 7
+        assert sprint_piloting(AUTOMATIC_FAIL) == AUTOMATIC_FAIL
 
     def test_deque_algorithm_sprint(self, tbt_unit, enemy_unit):
         """Sprint should work with the deque pathfinder."""
@@ -263,3 +289,37 @@ class TestSprintIntegration:
                     break
         finally:
             env.close()
+
+
+class TestSprintedTargetPhysical:
+    def test_physical_to_hit_at_sprinted_target(self):
+        """A kick or punch at a mek that sprinted gets -1 'target sprinted'
+        (PhysicalAttackAction.setCommonModifiers -> Compute.getTargetMovementModifier,
+        Compute.java:2991-2995), as weapon fire does."""
+        from megamek_gym.sim.melee import _common_modifiers
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        a = Unit(template=tmpl, entity_id=1, owner=0)
+        a.deploy(8, 8, 0)
+        t = Unit(template=tmpl, entity_id=2, owner=1)
+        t.deploy(8, 7, 3)
+        t.moved_hexes = 7
+        t.movement_type = "run"
+        run_tn = _common_modifiers(a, t, BOARD)
+        t.movement_type = "sprint"
+        assert _common_modifiers(a, t, BOARD) == run_tn - 1
+
+    def test_princess_kick_guess_at_sprint_path(self):
+        """Princess's guess of the enemy's kick at one of her paths carries
+        TH_TAR_SPRINT when the path sprints (FireControl.java:384-387)."""
+        from megamek_gym.sim.princess_physical import physical_context, their_kick_tn
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        me = Unit(template=tmpl, entity_id=1, owner=0)
+        me.deploy(8, 12, 0)
+        en = Unit(template=tmpl, entity_id=2, owner=1)
+        en.deploy(8, 7, 3)
+        uo, eo = me.to_obs_dict(), en.to_obs_dict()
+        ctx = physical_context(uo, eo, BOARD, True)
+        move = {"dest_x": 8, "dest_y": 8, "facing": 0, "mp_used": 8, "hexes_moved": 4}
+        run_tn = their_kick_tn(move, uo, ctx, BOARD)
+        assert run_tn is not None
+        assert their_kick_tn(dict(move, mp_used=10, is_sprint=True), uo, ctx, BOARD) == run_tn - 1

@@ -335,6 +335,7 @@ def collect_dual_game_trace(
     on_observation: Callable[[socket.socket, BufferedReader, dict, int], None] | None = None,
     action_fn: Callable[[dict, int, list], int] | None = None,
     state_fn: Callable[[dict, int], dict | None] | None = None,
+    tacops_sprint: bool = False,
 ) -> DualGameTrace:
     """Play a dual-bot Java game with scripted waypoint movement.
 
@@ -410,6 +411,7 @@ def collect_dual_game_trace(
         opponent_type=config.opponent_type,
         auto_wake_pilot=config.auto_wake_pilot,
         rng_seed=rng_seed,
+        tacops_sprint=tacops_sprint,
     )
     check_port_free(megamek_dir, port)
     java.start()
@@ -593,6 +595,7 @@ def collect_position_probes(
     rng_seed: int = -1,
     extra_state: dict | None = None,
     retries: int = 3,
+    tacops_sprint: bool = False,
 ) -> PositionProbeResult:
     """Probe legal moves at specific board positions via inject_state.
 
@@ -664,6 +667,7 @@ def collect_position_probes(
         opponent_type=config.opponent_type,
         auto_wake_pilot=config.auto_wake_pilot,
         rng_seed=rng_seed,
+        tacops_sprint=tacops_sprint,
     )
     check_port_free(megamek_dir, port)
     java.start()

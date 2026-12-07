@@ -1045,6 +1045,12 @@ class MovementPhaseMixin:
         stays_down = was_prone and (bool(move.get("prone")) or (
             unit.gyro_hits >= 2 and not (unit.run_mp == 1 and move["mp_used"] == 1
                                          and not is_jump)))
+        if move.get("is_sprint"):
+            # every roll of a sprint carries +2, the get-up's included (Java
+            # checkGetUp(step, overallMoveType), MovePathHandler.java:2062;
+            # Entity.addConditionBonuses, Entity.java:8013-8015): rolled with
+            # the path's overall type, which base_piloting_target reads here
+            unit.movement_type = "sprint"
         if was_prone and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
             # A jump from prone is GET_UP + START_JUMP (RLBotClient.java:
@@ -1118,7 +1124,10 @@ class MovementPhaseMixin:
                 base_info.update(active_fall)
             return base_info
 
-        # Check for mid-movement PSR falls (walk/run/sprint only)
+        # Check for mid-movement PSR falls (walk/run/sprint only). A sprint's
+        # rolls (water entry, skid checks) carry +2 (movement_type set above;
+        # Java: overallMoveType, MovePathHandler.java:384). A fall or a skid
+        # retypes the move below.
         fall_result = self._resolve_movement_psrs(
             unit, move, enemy_xy, just_stood=was_prone and not stays_down)
         if fall_result is not None:
@@ -1163,7 +1172,8 @@ class MovementPhaseMixin:
 
         if unit.prone and unit.mp_used > 0 and not stays_down:
             unit.prone = False
-            unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
+            if not move.get("is_sprint"):
+                unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
 
         # "if we ran with destroyed hip or gyro, we need a psr"
         # (MovePathHandler.java:516-520), the move's steps being done

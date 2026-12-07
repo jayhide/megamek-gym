@@ -199,6 +199,8 @@ def _common_modifiers(attacker: Unit, target: Unit, board: Board | None) -> int:
                                    is_jump=(target.movement_type == "jump"))
     if target.movement_type == "skid":
         tn += 2     # "target skidded" (Compute.getTargetMovementModifier, Compute.java:2987-2989)
+    elif target.movement_type == "sprint":
+        tn -= 1     # "target sprinted" (Compute.getTargetMovementModifier, Compute.java:2991-2995)
     if target.prone:
         tn -= 2
     # "target has partial cover": a standing mek at elevation -1 in water
