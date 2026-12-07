@@ -14,7 +14,11 @@ heights, the physical-attack fixes, skid into a unit, the RL list's water /
 deck legality, the re-measured Downtown start zones; every board), both forms
 identical; and on parked-draws 8a03089 (2026-12-06: zone data only, the UrbanMech
 opponent's Downtown south zone loses (0,16): urbie_downtown / urbie_downtown_long
-changed, every other cell identical), both forms identical. A
+changed, every other cell identical), both forms identical; and on rerecord-1207
+362cc66 (2026-12-06: master 0fea999's buildings port B2-B4 on Downtown, the sprint
+review fixes in the two sprint cells, the round log's new ``mp_sprint`` field in
+16 + 6 games of other cells; the re-measured Downtown zone counts, cut lists
+unchanged), both forms identical. A
 subset replays here in both forms of the search (the compiled pathfinder, built for
 the session by conftest, and the Python body); the full gate is ``game_hash.py
 check tests/data/game_hashes.json --jobs 12`` (~1 min). The gate must notice a
@@ -28,7 +32,7 @@ inlined.)
 ``tests/data/game_hashes_long.json`` holds the long-game cells
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
 on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
-on 7830c0d, on dba7421, on 39f3d84 and on 8a03089 (zone data).
+on 7830c0d, on dba7421, on 39f3d84, on 8a03089 (zone data) and on 362cc66.
 """
 
 from __future__ import annotations
@@ -78,7 +82,7 @@ def _replay(cell, reference, n):
 
 
 def test_reference_covers_the_cells(reference):
-    assert reference["sim"] == "8a03089"
+    assert reference["sim"] == "362cc66"
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -92,11 +96,14 @@ def test_games_match_the_reference(reference, cell, form):
 
 
 def test_long_reference_covers_the_long_cells(long_reference):
-    assert long_reference["sim"] == "8a03089"
+    assert long_reference["sim"] == "362cc66"
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)
-    assert steps[len(steps) // 2] >= 15          # median; the random cells': 6-22
+    # median; the random cells': 6-22.  15 until the 362cc66 re-record: the buildings
+    # port (B2-B4) ends two Locust Downtown long games early (seeds 1005: 40 -> 18 steps,
+    # 1007: 30 -> 10), which moves the median of the 64 games to 14.
+    assert steps[len(steps) // 2] >= 14
     assert steps.count(40) >= 5                  # games to the 40-round limit
 
 
