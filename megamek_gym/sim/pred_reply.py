@@ -207,7 +207,7 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
         # confidence of 1.0 in "conf" mode.
         opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
         for (hx, hy), move in reps.items():
-            rl_g = posed(_ghost(rl, hx, hy, move["facing"], move), rl, move, rule)
+            rl_g = posed(_ghost(rl, hx, hy, move["facing"], move), rl, move, rule, game)
             rep = reply_from_ghosts(board, los, rl_g, opp_g, False, rule)
             out[(hx, hy)] = PredPlanes(rep.channels() + (1.0,), False) if mode == "conf" else rep
         return out, predicted
@@ -222,7 +222,7 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
         top_idx, top_p = predictor.predict_dist(obs_prefix, cand_idx, top_k if mode == "expect" else 1)
     for (hx, hy), hexes, probs in zip(keys, top_idx, top_p):
         move = reps[(hx, hy)]
-        rl_g = posed(_ghost(rl, hx, hy, move["facing"], move), rl, move, rule)
+        rl_g = posed(_ghost(rl, hx, hy, move["facing"], move), rl, move, rule, game)
         replies: list[Reply] = []
         weights: list[float] = []
         for e_flat, p in zip(hexes, probs):
@@ -237,7 +237,7 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
                     continue
                 ex, ey, em = opp.x, opp.y, None
             facing = _hex_direction(ex, ey, hx, hy, board) if (ex, ey) != (hx, hy) else opp.facing
-            opp_g = posed(_ghost(opp, ex, ey, facing, em), opp, em, rule)
+            opp_g = posed(_ghost(opp, ex, ey, facing, em), opp, em, rule, game)
             replies.append(reply_from_ghosts(board, los, rl_g, opp_g, True, rule))
             weights.append(float(p))
         top = replies[0]

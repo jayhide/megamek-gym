@@ -17,13 +17,16 @@ Under the switch each of those values is the rule's for the units in the state
 the candidate leaves them in:
 
 * **the RL unit at a destination** (``move_ends_prone`` / ``rl_ghost``): prone
-  only on a move that leaves it lying where it lies -- it starts prone and the
-  move is the stay (no MP spent), or its gyro is destroyed (the GET_UP roll is
-  an automatic failure: ``game_movement._can_stand``; the reply block's rule
-  for Princess's view of the RL unit, ``reply.predict_replies``); a jump
-  always starts with GET_UP.  Every other move of a prone unit begins with
-  GET_UP (``movement._apply_move_legality_filter``) and is shown standing: the
-  observation shows the move as planned, not a failed roll (as it shows no
+  on a move that leaves it lying where it lies, read from the game's own rules
+  for playing the move -- it starts prone and the move is the stay (no MP
+  spent), the game keeps it down without a roll (``game_movement.move_stays_down``:
+  a destroyed gyro; for Princess's units also her prone turns), or the get-up
+  cannot succeed (``Game.stand_up_target``, the target ``_stand_up`` rolls
+  against, above 12: e.g. a destroyed leg + a gyro hit, or terrain at the
+  hex).  Every other move of a prone unit begins with GET_UP
+  (``movement._apply_move_legality_filter``; a jump too) and is shown
+  standing: the observation shows the move as planned -- every roll that can
+  pass passes -- not a failed roll (as it shows no
   fall or skid).  Elevation: the unit's own (``unit_elevation``) in its own
   hex, else where a move puts a mek in that hex (``hex_elevation``: the bottom
   of the water, a bridge deck, a roof);
@@ -58,16 +61,22 @@ from megamek_gym.sim import firing
 from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation
 
 
-def move_ends_prone(unit, move: dict | None) -> bool:
-    """Whether *unit* lies prone after *move* as planned (module docstring).
+def move_ends_prone(game, unit, move: dict | None) -> bool:
+    """Whether *unit* lies prone after *move* as planned (module docstring),
+    by the game's own rules for playing it: down on a move that keeps it down
+    without a roll (``game_movement.move_stays_down``: Princess's prone turns, a
+    destroyed gyro) or that spends no MP (the stay), and on a get-up that cannot
+    succeed (``Game.stand_up_target`` above 12: no roll of 2d6 makes it).
     ``move`` None: the unit does not move (as it is)."""
+    from megamek_gym.sim.game_movement import move_stays_down
+    from megamek_gym.sim.movement import _psr_success_prob
     if not unit.prone:
         return False
     if move is None:
         return True
-    if move.get("is_jump") or move.get("jumping"):
-        return False
-    return move.get("mp_used", 0) == 0 or unit.gyro_hits >= 2
+    if move_stays_down(unit, move) or move.get("mp_used", 0) == 0:
+        return True
+    return _psr_success_prob(game.stand_up_target(unit)) == 0.0
 
 
 def ghost(x: int, y: int, prone: bool, elevation: int) -> SimpleNamespace:
@@ -82,10 +91,10 @@ def elevation_at(unit, board, x: int, y: int) -> int:
     return hex_elevation(board, x, y)
 
 
-def rl_ghost(unit, board, move: dict) -> SimpleNamespace:
+def rl_ghost(game, unit, move: dict) -> SimpleNamespace:
     """The RL unit at *move*'s destination in the state the move leaves it in."""
     x, y = move["dest_x"], move["dest_y"]
-    return ghost(x, y, move_ends_prone(unit, move), elevation_at(unit, board, x, y))
+    return ghost(x, y, move_ends_prone(game, unit, move), elevation_at(unit, game.board, x, y))
 
 
 def annotate_moves(game, moves: list[dict]) -> None:
@@ -99,7 +108,7 @@ def annotate_moves(game, moves: list[dict]) -> None:
     live = [(not o.destroyed and o.deployed) for o in game.opp_units]
     cache: dict[tuple, tuple[list, list, list]] = {}
     for m in moves:
-        s = rl_ghost(rl, board, m)
+        s = rl_ghost(game, rl, m)
         key = (s.x, s.y, s.prone, s.elevation)
         hit = cache.get(key)
         if hit is None:
@@ -162,7 +171,7 @@ def los_block(game, cands: list[tuple[int, int]], enemy: list[tuple[int, int]],
     e_idx = np.fromiter((y * W + x for x, y in enemy), dtype=np.int64, count=len(enemy))
     L = table.los_block(c_idx, e_idx).copy()
     reps = hex_representatives(legal_moves, rl.walk_mp)
-    c_h = [legacy_los_height(rl_ghost(rl, board, reps[c]), board) for c in cands]
+    c_h = [legacy_los_height(rl_ghost(game, rl, reps[c]), board) for c in cands]
     e_h = [legacy_los_height(opp if (x, y) == (opp.x, opp.y)
                              else ghost(x, y, False, hex_elevation(board, x, y)), board)
            for x, y in enemy]

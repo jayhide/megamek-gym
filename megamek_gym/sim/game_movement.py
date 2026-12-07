@@ -63,6 +63,19 @@ def _can_stand(unit: Unit) -> bool:
     return not (leg_gone and arms_gone)
 
 
+def move_stays_down(unit: Unit, move: dict) -> bool:
+    """Whether *move* leaves a prone *unit* down without a get-up roll
+    (``_execute_move_steps``; the observation's posture rule reads it too,
+    ``obs_los.move_ends_prone``). A prone unit stays down on Princess's prone
+    turns (princess_paths, Java PronePathFinder) and, with a destroyed gyro, on
+    any move but the get-up of a unit with run MP 1 (the only step that spends
+    MP in the RL list of such a unit: movement._apply_move_legality_filter,
+    MoveStep.java:2256-2262, 2299-2304), which rolls like any other."""
+    return unit.prone and (bool(move.get("prone")) or (
+        unit.gyro_hits >= 2 and not (unit.run_mp == 1 and move["mp_used"] == 1
+                                     and not move.get("is_jump", False))))
+
+
 def _stand_movement_type(unit: Unit, mp_spent: int,
                          mp: tuple[int, int] | None = None) -> str:
     """Movement type of a prone unit's move that stands up (walk / run by MP).
@@ -917,6 +930,13 @@ class MovementPhaseMixin:
             "psr_reason": "water_landing",
         }
 
+    def stand_up_target(self, unit: Unit) -> int:
+        """The target of *unit*'s "getting up" piloting roll where it lies
+        (``_stand_up``): the base piloting roll plus the terrain modifier of
+        its hex. Above 12 no get-up can succeed (``movement._psr_success_prob``
+        0): the observation's posture rule reads it (``obs_los.move_ends_prone``)."""
+        return self.piloting_target(unit) + terrain_psr_modifier(self.board, unit.x, unit.y)
+
     def _stand_up(self, unit: Unit, move: dict,
                   enemy_xy: tuple[int, int] | None,
                   retry: bool = True) -> dict | None:
@@ -957,8 +977,7 @@ class MovementPhaseMixin:
             unit.pending_psrs = []
             unit.standup_attempts += 1
             mp_spent += stand_cost
-            target = (self.piloting_target(unit)
-                      + terrain_psr_modifier(self.board, unit.x, unit.y))
+            target = self.stand_up_target(unit)
             roll = d6(2, self.rng)
             if roll >= target:
                 break
@@ -1037,14 +1056,7 @@ class MovementPhaseMixin:
         # ``MovePath.getLastStepMovementType``, MovePathHandler.java:384, 472),
         # whatever a leg flooded on the way does to the unit's MP.
         mp_before = (unit.walk_mp, unit.run_mp)
-        # A prone unit stays down on Princess's prone turns (princess_paths,
-        # Java PronePathFinder) and, with a destroyed gyro, on any move but
-        # the get-up of a unit with run MP 1 (the only step that spends MP in
-        # the RL list of such a unit: movement._apply_move_legality_filter,
-        # MoveStep.java:2256-2262, 2299-2304), which rolls like any other.
-        stays_down = was_prone and (bool(move.get("prone")) or (
-            unit.gyro_hits >= 2 and not (unit.run_mp == 1 and move["mp_used"] == 1
-                                         and not is_jump)))
+        stays_down = move_stays_down(unit, move)
         if was_prone and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
             # A jump from prone is GET_UP + START_JUMP (RLBotClient.java:

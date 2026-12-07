@@ -124,12 +124,14 @@ def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
     return g
 
 
-def posed(g, unit, move: dict | None, rule_los: bool):
+def posed(g, unit, move: dict | None, rule_los: bool, game):
     """Under ``obs_los_rule``, ghost *g* of *unit* in the posture *move* leaves
-    it in (``obs_los.move_ends_prone``: prone only on the stay of a prone unit,
-    or with a destroyed gyro); else *g* as it is (the unit's own prone state)."""
+    it in when *game* plays it (``obs_los.move_ends_prone``: a prone unit stays
+    down on the stay, on a move the game keeps it down on -- Princess's prone
+    turns, a destroyed gyro -- and on a get-up that cannot succeed); else *g* as
+    it is (the unit's own prone state)."""
     if rule_los:
-        g.prone = move_ends_prone(unit, move)
+        g.prone = move_ends_prone(game, unit, move)
     return g
 
 
@@ -238,12 +240,12 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                                    keys=choice.keys)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
-                opp_g = posed(opp_g, opp, by_hex.get((opp_g.x, opp_g.y)), rule)
+                opp_g = posed(opp_g, opp, by_hex.get((opp_g.x, opp_g.y)), rule, game)
             else:
-                opp_g = posed(_ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om), opp, om, rule)
+                opp_g = posed(_ghost(opp, om["dest_x"], om["dest_y"], om["facing"], om), opp, om, rule, game)
         else:
             opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
-        rl_g = posed(_ghost(rl, hx, hy, facing, move), rl, move, rule)
+        rl_g = posed(_ghost(rl, hx, hy, facing, move), rl, move, rule, game)
         out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict, rule)
     return out
 

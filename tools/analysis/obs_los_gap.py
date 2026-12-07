@@ -29,10 +29,11 @@ deck (a unit on a bridge hex), other.
 table, what the observation actually holds -- every legal move's ``has_los_per_enemy`` and two
 cover fields, the per-destination LOS / cover channels of the observation vector, the
 ``has_los_current`` it was built from and the reach planes 3 / 4 of the vector -- against the rule
-recomputed here (``rule_reading``: ``firing.unit_los`` for the RL unit in the state each move
-leaves it in -- prone only on a prone unit's stay or with a destroyed gyro, else standing at
-``hex_elevation`` / its own elevation in its own hex -- and the enemy as it stands; reach pairs
-with the enemy standing at each reachable hex, as it is at its own).  Every count should be 0.
+recomputed here (``rule_reading``: ``firing.unit_los`` for the RL unit as the game leaves it
+when it plays each move on a clone with six-dice -- every roll that can pass passes, the move as
+planned; no posture rule restated here; a move that does not end on its destination, a get-up
+that cannot succeed, is skipped and counted -- and the enemy as it stands; reach pairs with the
+enemy standing at each reachable hex, as it is at its own).  Every count should be 0.
 ``report`` prints the switch-on records in their own table.
 
 Usage:
@@ -201,28 +202,55 @@ RULE_FEATURES = ("move_los", "move_def", "move_off", "ch_los", "ch_def", "ch_off
                  "reach_frac", "reach_dmin")
 
 
-def rule_prone(unit, move: dict) -> bool:
-    """The posture the rule reading puts the RL unit in after *move* (``run --obs-los-rule``):
-    prone only when it lies prone now and the move does not get it up -- no MP spent (the stay)
-    or a destroyed gyro (the GET_UP roll cannot succeed); a jump starts with GET_UP."""
-    if not unit.prone or move.get("is_jump") or move.get("jumping"):
-        return False
-    return move["mp_used"] == 0 or unit.gyro_hits >= 2
+class SixDice:
+    """Every die a 6: a roll that can pass passes (the move as planned)."""
+
+    def randint(self, a, b):
+        return b
+
+    def random(self):
+        return 0.999999
+
+    def choice(self, seq):
+        return seq[0]
 
 
-def rule_self(game, move: dict):
-    rl, board = game.rl_unit, game.board
-    x, y = move["dest_x"], move["dest_y"]
-    elev = unit_elevation(rl, board) if (x, y) == (rl.x, rl.y) else hex_elevation(board, x, y)
-    return _ghost(x, y, rule_prone(rl, move), elev)
+def played_self(game, i: int):
+    """The RL unit after it plays legal move *i* on a clone of *game* with six-dice
+    (``run --obs-los-rule``'s truth: the game's own execution, not a posture rule); None when
+    the move does not end on its destination (a get-up that cannot succeed, to another hex)."""
+    move = game._cached_rl_moves[i]
+    c = game.clone(seed=1)
+    c.rng = SixDice()
+    e = c.opp_unit
+    c._execute_move(c.rl_unit, c._cached_rl_moves, i, enemy_xy=(e.x, e.y))
+    u = c.rl_unit
+    if u.destroyed or (u.x, u.y) != (move["dest_x"], move["dest_y"]):
+        return None
+    return u
+
+
+def encoder_representatives(moves: list[dict], walk_mp: int) -> dict[tuple[int, int], int]:
+    """Per hex the position in *moves* of the move the per-destination channels read, from the
+    encoder's grouping (``observation._group_moves_by_destination``: of the hex's lowest-MP
+    group, its first facing option), not ``obs_los.hex_representatives``."""
+    from megamek_gym.observation import _group_moves_by_destination
+    groups, _ = _group_moves_by_destination(moves, walk_mp)
+    best: dict[tuple[int, int], dict] = {}
+    for g in groups:
+        k = (g["dest_x"], g["dest_y"])
+        if k not in best or g["mp_used"] < best[k]["mp_used"]:
+            best[k] = g
+    pos = {m["index"]: i for i, m in enumerate(moves)}
+    return {k: pos[next(iter(g["facing_options"].values()))] for k, g in best.items()}
 
 
 def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
     """``run --obs-los-rule``: per feature, how many values of the observation (move dicts, the
-    observation vector *vec*, ``has_los_current``) differ from the rule recomputed here, and how
-    many were compared."""
+    observation vector *vec*, ``has_los_current``) differ from the rule recomputed here on the
+    played moves (``played_self``), and how many were compared; ``skipped``: moves (and
+    representatives) that did not end on their destination."""
     from megamek_gym.observation import (OBS_SIZE, _ENEMY1_CH_BASE, reach_channel_base)
-    from megamek_gym.sim.obs_los import hex_representatives
     from megamek_gym.sim.reach import DIST_SCALE
     board, table = game.board, game.los_table
     live = [o for o in game.opp_units if not o.destroyed and o.deployed]
@@ -236,16 +264,26 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
     # values where the standing table is not the rule: the states the check exercised
     tbl = {f: 0 for f in RULE_FEATURES}
 
-    def rule_of(move):
-        s = rule_self(game, move)
-        return (bool(firing.unit_los(s, e, board, table)[0]),
+    memo: dict[int, tuple | None] = {}
+
+    def rule_of(i):
+        if i not in memo:
+            s = played_self(game, i)
+            memo[i] = None if s is None else (
+                bool(firing.unit_los(s, e, board, table)[0]),
                 bool(firing.unit_los(e, s, board, table)[2]),
                 bool(firing.unit_los(s, e, board, table)[2]), s)
+        return memo[i]
     def table_of(x, y):
         return (table.has_los(x, y, e.x, e.y), table.has_partial_cover(e.x, e.y, x, y),
                 table.has_partial_cover(x, y, e.x, e.y))
-    for m in game._cached_rl_moves:
-        los, dfn, off, _ = rule_of(m)
+    skipped = 0
+    for i, m in enumerate(game._cached_rl_moves):
+        r = rule_of(i)
+        if r is None:
+            skipped += 1
+            continue
+        los, dfn, off, _ = r
         t = table_of(m["dest_x"], m["dest_y"])
         for f, obs, rule, tv in (("move_los", m["has_los_per_enemy"][0], los, t[0]),
                                  ("move_def", m["defensive_partial_cover_per_enemy"][0], dfn, t[1]),
@@ -253,10 +291,13 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
             n[f] += 1
             bad[f] += int(bool(obs) != rule)
             tbl[f] += int(bool(tv) != rule)
-    reps = hex_representatives(game._cached_rl_moves, game.rl_unit.walk_mp)
     rule_by_hex = {}
-    for (x, y), m in reps.items():
-        los, dfn, off, s = rule_by_hex[(x, y)] = rule_of(m)
+    for (x, y), i in encoder_representatives(game._cached_rl_moves, game.rl_unit.walk_mp).items():
+        r = rule_of(i)
+        if r is None:
+            skipped += 1
+            continue
+        los, dfn, off, s = rule_by_hex[(x, y)] = r
         idx = y * W + x
         t = table_of(x, y)
         for f, ch, rule, tv in (("ch_los", 2, los, t[0]), ("ch_def", 4, dfn, t[1]),
@@ -293,7 +334,7 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
                 n[f] += 1
                 bad[f] += int(vec[base + ch * hw + idx] != rule_p[k])
                 tbl[f] += int(table_p[k] != rule_p[k])
-    return {"r": game.round, "n": n, "bad": bad, "tbl": tbl}
+    return {"r": game.round, "n": n, "bad": bad, "tbl": tbl, "skipped": skipped}
 
 
 def fire_reading(game) -> dict | None:

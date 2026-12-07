@@ -11,7 +11,9 @@ shape does not change; the water a mek stands in is not folded into the cover fi
 
 from __future__ import annotations
 
+import copy
 import dataclasses
+import random
 import importlib.util
 import sys
 from pathlib import Path
@@ -57,8 +59,9 @@ def _ghost(x, y, prone, elevation):
 
 
 def _self_at(game, m):
-    """Independent restatement of the posture rule: prone only when the unit lies prone and the
-    move does not get it up (no MP -- the stay -- or a destroyed gyro); a jump gets it up."""
+    """Restatement of the posture rule for the states these tests build (the stay, a destroyed
+    gyro; no get-up that cannot succeed, no Princess prone turn): it checks the plumbing, not the
+    rule -- ``TestPlayedMoves`` / ``TestReplyGhostPlayed`` below take the posture from the game."""
     rl, board = game.rl_unit, game.board
     x, y = m["dest_x"], m["dest_y"]
     jump = m.get("is_jump") or m.get("jumping")
@@ -152,20 +155,56 @@ class TestOffRunsNothing:
 
 
 class TestMovePosture:
-    def _unit(self, prone, gyro=0):
-        return SimpleNamespace(prone=prone, gyro_hits=gyro)
+    """The rule's cases on stubs (the played-move tests below check it against the game)."""
+
+    def _unit(self, prone, gyro=0, run_mp=5):
+        return SimpleNamespace(prone=prone, gyro_hits=gyro, run_mp=run_mp)
+
+    def _game(self, target=7):
+        return SimpleNamespace(stand_up_target=lambda unit: target)
 
     def test_rule(self):
         stay = {"mp_used": 0}
         getup = {"mp_used": 2}
-        jump = {"mp_used": 0, "is_jump": True}
-        assert obs_los.move_ends_prone(self._unit(True), stay)
-        assert not obs_los.move_ends_prone(self._unit(True), getup)
-        assert not obs_los.move_ends_prone(self._unit(True), jump)
-        assert obs_los.move_ends_prone(self._unit(True, gyro=2), getup)
-        assert not obs_los.move_ends_prone(self._unit(False), stay)
-        assert obs_los.move_ends_prone(self._unit(True), None)
-        assert not obs_los.move_ends_prone(self._unit(False), None)
+        jump = {"mp_used": 3, "is_jump": True}
+        her_prone_turn = {"mp_used": 1, "prone": True}
+        g = self._game()
+        assert obs_los.move_ends_prone(g, self._unit(True), stay)
+        assert not obs_los.move_ends_prone(g, self._unit(True), getup)
+        assert not obs_los.move_ends_prone(g, self._unit(True), jump)
+        assert obs_los.move_ends_prone(g, self._unit(True), her_prone_turn)
+        assert obs_los.move_ends_prone(g, self._unit(True, gyro=2), getup)
+        # the get-up of a unit with run MP 1 and a destroyed gyro rolls like any other
+        assert not obs_los.move_ends_prone(g, self._unit(True, gyro=2, run_mp=1), {"mp_used": 1})
+        assert not obs_los.move_ends_prone(g, self._unit(False), stay)
+        assert obs_los.move_ends_prone(g, self._unit(True), None)
+        assert not obs_los.move_ends_prone(g, self._unit(False), None)
+
+    def test_get_up_that_cannot_succeed(self):
+        assert not obs_los.move_ends_prone(self._game(12), self._unit(True), {"mp_used": 2})
+        for move in ({"mp_used": 2}, {"mp_used": 3, "is_jump": True}):
+            assert obs_los.move_ends_prone(self._game(13), self._unit(True), move)
+        assert not obs_los.move_ends_prone(self._game(13), self._unit(False), {"mp_used": 2})
+
+    def test_target_is_the_executions(self):
+        """``Game.stand_up_target`` is the target ``_stand_up`` rolls against."""
+        from megamek_gym.sim.unit import Location
+        env = MegaMekSimEnv(config=_cfg(board=DESERT))
+        env.reset(seed=3)
+        game = env._game
+        rl = game.rl_unit
+        rl.prone = True
+        rl.loc_destroyed[Location.LL] = True
+        rl.gyro_hits = 1
+        target = game.stand_up_target(rl)
+        assert target == 13
+        c = game.clone(seed=1)
+        c.rng = _SixDice()
+        getup = {"dest_x": rl.x, "dest_y": rl.y, "facing": (rl.facing + 1) % 6, "mp_used": 2,
+                 "hexes_moved": 0}
+        info = c._stand_up(c.rl_unit, getup, None)
+        assert info["psr_target"] == target and not info["stood_up"]
+        assert c.rl_unit.prone
 
 
 def _find_state(board, who, seeds=range(1, 40), steps=(0, 1, 2, 3)):
@@ -451,3 +490,346 @@ def test_tool_rule_report():
         {"decisions": [{"r": 1, "n": {**zero, "move_los": 7}, "bad": {**zero, "move_los": 1}}]}]}
     out = tool.rule_report([rec])
     assert "| Map Set 6/16x17 BattleForce 2 | 1 | 1 | 1 / 7 (0) |" in out
+
+
+# --- Played-move checks: independent of obs_los's posture rule ---------------------------------
+#
+# The tests above compare the observation with a restatement of the module's own posture rule
+# (``_self_at``), so a state the rule gets wrong passes them.  The tests below take the truth from
+# the game instead: every listed move is *played* on a clone with dice that always roll 6 (a roll
+# that can pass passes: the move as planned), and the observation must equal ``firing.unit_los``
+# on the state the game leaves the units in (review of ``obs-los-rule``, findings 1 and 2).
+
+
+class _SixDice(random.Random):
+    """Every die a 6."""
+
+    def randint(self, a, b):
+        return b
+
+    def random(self):
+        return 0.999999
+
+    def choice(self, seq):
+        return seq[0]
+
+
+def _played(game, unit_of, moves, i, before=None):
+    """A clone of *game* (with *before* applied to it first) after ``unit_of(clone)`` plays
+    ``moves[i]`` on six-dice."""
+    c = game.clone(seed=1)
+    c.rng = _SixDice()
+    if before is not None:
+        before(c)
+    u = unit_of(c)
+    other = c.opp_unit if u is c.rl_unit else c.rl_unit
+    c._execute_move(u, moves, i, enemy_xy=(other.x, other.y))
+    return c
+
+
+def _encoder_reps(moves, walk_mp):
+    """Per hex the move the per-destination channels read, from the encoder's grouping
+    (``observation._group_moves_by_destination``), not ``obs_los.hex_representatives``."""
+    from megamek_gym.observation import _group_moves_by_destination
+    groups, _ = _group_moves_by_destination(moves, walk_mp)
+    best = {}
+    for g in groups:
+        k = (g["dest_x"], g["dest_y"])
+        if k not in best or g["mp_used"] < best[k]["mp_used"]:
+            best[k] = g
+    by_index = {m["index"]: i for i, m in enumerate(moves)}
+    return {k: by_index[next(iter(g["facing_options"].values()))] for k, g in best.items()}
+
+
+def _check_played(env, stats):
+    """Every value of the observation of *env*'s live game against the played moves."""
+    from megamek_gym.observation import reach_channel_base
+    from megamek_gym.sim import env as env_mod
+    from megamek_gym.sim.reach import DIST_SCALE, enemy_reachable_hexes
+    game = env._game
+    vec, obs = _rebuild(env)
+    board, table = game.board, game.los_table
+    rl, e = game.rl_unit, game.opp_unit
+    moves = game._cached_rl_moves
+    assert moves
+    W, hw = board.width, board.width * board.height
+    reps = _encoder_reps(moves, rl.walk_mp)
+    truth = {}
+    for i in set(range(len(moves))) | set(reps.values()):
+        c = _played(game, lambda g: g.rl_unit, moves, i)
+        u, eo = c.rl_unit, c.opp_unit
+        m = moves[i]
+        if u.destroyed or (u.x, u.y) != (m["dest_x"], m["dest_y"]):
+            stats["not_landed"] += 1
+            continue
+        truth[i] = (bool(firing.unit_los(u, eo, board, table)[0]),
+                    bool(firing.unit_los(eo, u, board, table)[2]),
+                    bool(firing.unit_los(u, eo, board, table)[2]), u)
+    for i, m in enumerate(moves):
+        if i not in truth:
+            continue
+        stats["moves"] += 1
+        if rl.prone and m["mp_used"] > 0:
+            stats["getup_moves"] += 1
+            stats["getup_moves_ending_prone"] += truth[i][3].prone
+            if truth[i][3].prone:
+                # exercised: a value that standing up would have changed
+                up = copy.copy(truth[i][3])
+                up.prone = False
+                stats["prone_getup_value_matters"] += (
+                    bool(firing.unit_los(up, e, board, table)[0]) != truth[i][0]
+                    or bool(firing.unit_los(e, up, board, table)[2]) != truth[i][1])
+        assert _fields(m) == truth[i][:3], (m, truth[i][3].prone)
+    assert bool(obs["has_los_current_per_enemy"][0]) == bool(firing.unit_los(rl, e, board, table)[0])
+    mask = env_mod.spatial_target_mask(env._hex_move_lookup, game, W, hw, 5)
+    reach_base = None
+    if env._enemy_reach:
+        cfg = env.config
+        reach_base = OBS_SIZE + reach_channel_base(cfg.jump_mode, cfg.princess_reply_channels) * hw
+        egh = []
+        for x, y in sorted(enemy_reachable_hexes(game)):
+            if (x, y) == (e.x, e.y):
+                egh.append(e)
+            else:
+                g = copy.copy(e)
+                g.prone = False
+                g.place(x, y, hex_elevation(board, x, y))
+                egh.append(g)
+    for (x, y), i in reps.items():
+        if i not in truth:
+            continue
+        los, dfn, off, u = truth[i]
+        idx = y * W + x
+        stats["hexes"] += 1
+        for ch, v in ((2, los), (4, dfn), (5, off)):
+            assert vec[OBS_SIZE + (_ENEMY1_CH_BASE + ch) * hw + idx] == float(v), ((x, y), ch, u.prone)
+        assert bool(mask[idx, 1]) == los, ((x, y), u.prone)
+        if reach_base is not None:
+            ds = np.array([board.hex_distance(x, y, g.x, g.y) for g in egh])
+            lo = np.array([bool(firing.unit_los(u, g, board, table)[0]) for g in egh])
+            valid = ds != 0
+            if not valid.any():
+                valid[:] = True
+            lv = lo & valid
+            frac = np.float32(lv.sum() / valid.sum())
+            dmin = np.float32((ds[lv].min() if lv.any() else 0) / DIST_SCALE)
+            assert vec[reach_base + 3 * hw + idx] == frac, ((x, y), u.prone)
+            assert vec[reach_base + 4 * hw + idx] == dmin, ((x, y), u.prone)
+
+
+def _hexes(board, kind):
+    W, H = board.width, board.height
+    on_deck = [(x, y) for x in range(W) for y in range(H) if board._bridge_cf[x][y] > 0]
+    if kind == "deck":
+        return on_deck
+    dry = [(x, y) for x in range(W) for y in range(H) if (x, y) not in on_deck
+           and not board.has_building(x, y)]
+    if kind == "ground":
+        return [h for h in dry if not board.water_depth(*h)]
+    depth = {"water1": 1, "water2": 2}[kind]
+    return [h for h in dry if board.water_depth(*h) == depth]
+
+
+def _damage(unit, kind):
+    from megamek_gym.sim.unit import Location
+    if kind == "leg_gyro":          # 5 + leg 5 + gyro 3 = 13: no get-up can succeed
+        unit.loc_destroyed[Location.LL] = True
+        unit.gyro_hits = 1
+    elif kind == "gyro":
+        unit.gyro_hits = 2
+    elif kind == "legs":
+        unit.loc_destroyed[Location.LL] = unit.loc_destroyed[Location.RL] = True
+    elif kind == "hip":
+        unit.hip_hits[0] = True
+        unit.gyro_hits = 1
+    elif kind == "leg":
+        unit.loc_destroyed[Location.RL] = True
+
+
+# (board, unit, hex kind, damage, prone): the RL unit placed there, the enemy 1-4 hexes away
+_PLAYED_CASES = [
+    (DESERT, "Hunchback HBK-4G", "ground", "none", True),
+    (DESERT, "Hunchback HBK-4G", "ground", "none", False),
+    (DESERT, "Hunchback HBK-4G", "ground", "leg_gyro", True),
+    (WOODLAND, "Hunchback HBK-4G", "ground", "leg_gyro", True),
+    (DESERT, "Trebuchet TBT-5S", "ground", "gyro", True),
+    (DESERT, "Hunchback HBK-4G", "ground", "legs", True),
+    (WOODLAND, "Hunchback HBK-4G", "ground", "hip", True),
+    (WOODLAND, "Hunchback HBK-4G", "ground", "leg", True),
+    (BF2, "Hunchback HBK-4G", "water1", "none", True),
+    (BF2, "Hunchback HBK-4G", "water1", "leg_gyro", True),
+    (BF2, "Jenner JR7-D", "water1", "none", False),
+    (BF2, "Jenner JR7-D", "deck", "none", True),
+    (BF2, "Hunchback HBK-4G", "deck", "leg_gyro", True),
+    (DOWNTOWN, "Hunchback HBK-4G", "water2", "none", True),
+    (DOWNTOWN, "UrbanMech UM-R60", "water2", "leg_gyro", True),
+]
+
+
+_SHORT = {WOODLAND: "woodland", DESERT: "desert", BF2: "bf2", DOWNTOWN: "downtown"}
+
+
+class TestPlayedMoves:
+    """(a) The observation's per-move LOS / cover, the channels' representative values,
+    ``has_los_current``, the fire mask and the reach planes equal ``firing.unit_los`` on the
+    state each listed move leaves the RL unit in when played (six-dice), on constructed states
+    (prone with a destroyed leg + gyro hit, destroyed gyro, both legs, hip, in depth-1 /
+    depth-2 water, on a BattleForce 2 deck, plain prone / standing) and on random states."""
+
+    @pytest.mark.parametrize("board,unit,kind,damage,prone", _PLAYED_CASES,
+                             ids=[f"{_SHORT[b]}-{u.split()[0]}-{k}-{d}-{'prone' if p else 'up'}"
+                                  for b, u, k, d, p in _PLAYED_CASES])
+    def test_constructed(self, board, unit, kind, damage, prone):
+        from collections import Counter
+        stats = Counter()
+        env = MegaMekSimEnv(config=_cfg(board=board, rl_unit=unit, opponent_unit=[unit]))
+        rng = np.random.default_rng(17)
+        # finding 1's class on open ground: play states until one has a value the get-up's
+        # failure changes (most lines do not depend on the posture)
+        must_matter = damage == "leg_gyro" and kind == "ground"
+        for trial in range(40 if must_matter else 3):
+            env.reset(seed=40 + trial)
+            game = env._game
+            b, rl, e = game.board, game.rl_unit, game.opp_unit
+            spots = _hexes(b, kind)
+            assert spots, kind
+            x, y = spots[rng.integers(len(spots))]
+            rl.place(x, y, hex_elevation(b, x, y))
+            near = [h for h in _hexes(b, "ground") + _hexes(b, "water1")
+                    if 1 <= b.hex_distance(*h, x, y) <= 4]
+            ex, ey = near[rng.integers(len(near))]
+            e.place(ex, ey, hex_elevation(b, ex, ey))
+            e.prone = bool(rng.random() < 0.5)
+            rl.prone = prone
+            _damage(rl, damage)
+            _check_played(env, stats)
+            if trial >= 2 and (not must_matter or stats["prone_getup_value_matters"]):
+                break
+        assert stats["moves"], stats
+        if must_matter:
+            # get-up moves listed that cannot succeed (in water or on a deck the list's
+            # success-probability filter drops them), and a value their failure changes
+            assert stats["getup_moves"] and \
+                stats["getup_moves_ending_prone"] == stats["getup_moves"], stats
+            assert stats["prone_getup_value_matters"], stats
+
+    def test_tool_reading_plays_the_moves(self):
+        """``obs_los_gap.py run --obs-los-rule``'s reading takes its truth from the played moves
+        too: zero differences on finding 1's states (a get-up that cannot succeed), on states
+        with a value the failed get-up changes."""
+        from collections import Counter
+        tool = _tool()
+        stats = Counter()
+        env = MegaMekSimEnv(config=_cfg(board=DESERT))
+        rng = np.random.default_rng(17)
+        for trial in range(40):
+            env.reset(seed=40 + trial)
+            game = env._game
+            b, rl, e = game.board, game.rl_unit, game.opp_unit
+            spots = _hexes(b, "ground")
+            x, y = spots[rng.integers(len(spots))]
+            rl.place(x, y, hex_elevation(b, x, y))
+            near = [h for h in spots if 1 <= b.hex_distance(*h, x, y) <= 4]
+            ex, ey = near[rng.integers(len(near))]
+            e.place(ex, ey, hex_elevation(b, ex, ey))
+            e.prone = bool(rng.random() < 0.5)
+            rl.prone = True
+            _damage(rl, "leg_gyro")
+            vec, _ = _rebuild(env)
+            d = tool.rule_reading(env, game, vec, True)
+            assert d["bad"] == {f: 0 for f in tool.RULE_FEATURES}, d
+            assert d["n"]["move_los"] and d["skipped"] >= 0
+            _check_played(env, stats)
+            if stats["prone_getup_value_matters"]:
+                break
+        assert stats["prone_getup_value_matters"], stats
+
+    @pytest.mark.parametrize("board", [WOODLAND, DESERT, BF2, DOWNTOWN])
+    def test_random(self, board):
+        from collections import Counter
+        stats = Counter()
+        env = MegaMekSimEnv(config=_cfg(board=board))
+        rng = np.random.default_rng(23)
+        for seed in range(3):
+            env.reset(seed=200 + seed)
+            for _ in range(6):
+                game = env._game
+                if game.terminated or game.truncated or game.opp_unit.destroyed:
+                    break
+                rl, e, b = game.rl_unit, game.opp_unit, game.board
+                if rng.random() < 0.6:
+                    near = [(x, y) for x in range(b.width) for y in range(b.height)
+                            if 1 <= b.hex_distance(x, y, rl.x, rl.y) <= 4
+                            and not b.has_building(x, y)]
+                    x, y = near[rng.integers(len(near))]
+                    e.place(x, y, hex_elevation(b, x, y))
+                rl.prone = bool(rng.random() < 0.5)
+                e.prone = bool(rng.random() < 0.4)
+                if rl.prone and rng.random() < 0.5:
+                    _damage(rl, ("leg_gyro", "leg_gyro", "gyro", "hip")[rng.integers(4)])
+                _check_played(env, stats)
+                rl.gyro_hits = 0
+                if not _random_steps(env, rng, 1):
+                    break
+        assert stats["moves"] and stats["getup_moves"] and stats["getup_moves_ending_prone"], stats
+        if board == DESERT:
+            # these seeds meet a value the failed get-up changes (finding 1's class)
+            assert stats["prone_getup_value_matters"], stats
+
+
+class TestReplyGhostPlayed:
+    """(b) Princess prone, the RL unit moving first: for each of her candidate replies the
+    reply block poses (``reply.posed``), the ghost's posture is the one the game leaves her in
+    when it plays that move (six-dice, after the RL unit's move), and the block's LOS plane is
+    the rule's line between the two units as the game leaves them."""
+
+    @pytest.mark.parametrize("unit", ["Hunchback HBK-4G", "UrbanMech UM-R60"])
+    def test_ghost_posture_is_the_played_move(self, unit, monkeypatch):
+        from collections import Counter
+        from megamek_gym.sim import reply as reply_mod
+        from megamek_gym.sim.reply import predict_replies, representative_moves
+        calls = []
+        orig = reply_mod.posed
+
+        def spy(g, u, move, *a, **k):
+            out = orig(g, u, move, *a, **k)
+            calls.append((u, move, out))
+            return out
+        monkeypatch.setattr(reply_mod, "posed", spy)
+        stats = Counter()
+        env = MegaMekSimEnv(config=_cfg(rl_unit=unit, opponent_unit=[unit],
+                                        princess_reply_channels=True))
+        rng = np.random.default_rng(5)
+        for seed in range(40):
+            env.reset(seed=seed)
+            game = env._game
+            if not game.rl_moves_first:
+                continue
+            rl, e, b = game.rl_unit, game.opp_unit, game.board
+            near = [(x, y) for x in range(b.width) for y in range(b.height)
+                    if 2 <= b.hex_distance(x, y, rl.x, rl.y) <= 6]
+            x, y = near[rng.integers(len(near))]
+            e.place(x, y, hex_elevation(b, x, y))
+            e.prone = True
+            vec, _ = _rebuild(env)
+            moves = game._cached_rl_moves
+            reps = representative_moves(moves, b, e.x, e.y)
+            calls.clear()
+            feats = predict_replies(game, moves)
+            # posed is called per RL hex: the enemy ghost, then the RL ghost
+            her = [(mv, g) for u, mv, g in calls if u is e]
+            assert len(her) == len(reps)
+            index = {id(m): i for i, m in enumerate(moves)}
+            for ((hx, hy), rm), (mv, g) in zip(reps.items(), her):
+                c = _played(game, lambda gg: gg.rl_unit, moves, index[id(rm)])
+                cu = c.opp_unit
+                c._execute_move(cu, [mv], 0, enemy_xy=(c.rl_unit.x, c.rl_unit.y))
+                stats["ghosts"] += 1
+                stats["her_prone_paths"] += bool(mv.get("prone"))
+                assert (cu.x, cu.y) == (g.x, g.y)
+                assert g.prone == cu.prone, (mv, g.prone, cu.prone)
+                rep = feats[(hx, hy)]
+                if (c.rl_unit.x, c.rl_unit.y) == (hx, hy):
+                    assert rep.los == bool(firing.unit_los(c.rl_unit, cu, b, game.los_table)[0])
+                    stats["los_checked"] += 1
+        assert stats["ghosts"] and stats["her_prone_paths"] and stats["los_checked"], stats
