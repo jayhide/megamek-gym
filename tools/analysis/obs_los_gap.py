@@ -25,9 +25,19 @@ touching the game:
 Cause of a differing pair, first match: enemy prone, self prone, water (a unit below the surface),
 deck (a unit on a bridge hex), other.
 
+``run --obs-los-rule`` plays the games with ``obs_los_rule`` switched on and reads, instead of the
+table, what the observation actually holds -- every legal move's ``has_los_per_enemy`` and two
+cover fields, the per-destination LOS / cover channels of the observation vector, the
+``has_los_current`` it was built from and the reach planes 3 / 4 of the vector -- against the rule
+recomputed here (``rule_reading``: ``firing.unit_los`` for the RL unit in the state each move
+leaves it in -- prone only on a prone unit's stay or with a destroyed gyro, else standing at
+``hex_elevation`` / its own elevation in its own hex -- and the enemy as it stands; reach pairs
+with the enemy standing at each reachable hex, as it is at its own).  Every count should be 0.
+``report`` prints the switch-on records in their own table.
+
 Usage:
     python tools/analysis/obs_los_gap.py run --checkpoint runs/<run>/checkpoints/latest.pt \\
-        --num-games 200 --seed-base 1 --out rec/<run>.json.gz
+        --num-games 200 --seed-base 1 --out rec/<run>.json.gz [--obs-los-rule]
     python tools/analysis/obs_los_gap.py report rec/*.json.gz        # tables by board / unit
 """
 from __future__ import annotations
@@ -187,6 +197,88 @@ def reach_reading(game, dests, e, chosen) -> dict:
     return out
 
 
+RULE_FEATURES = ("move_los", "move_def", "move_off", "ch_los", "ch_def", "ch_off", "los_current",
+                 "reach_frac", "reach_dmin")
+
+
+def rule_prone(unit, move: dict) -> bool:
+    """The posture the rule reading puts the RL unit in after *move* (``run --obs-los-rule``):
+    prone only when it lies prone now and the move does not get it up -- no MP spent (the stay)
+    or a destroyed gyro (the GET_UP roll cannot succeed); a jump starts with GET_UP."""
+    if not unit.prone or move.get("is_jump") or move.get("jumping"):
+        return False
+    return move["mp_used"] == 0 or unit.gyro_hits >= 2
+
+
+def rule_self(game, move: dict):
+    rl, board = game.rl_unit, game.board
+    x, y = move["dest_x"], move["dest_y"]
+    elev = unit_elevation(rl, board) if (x, y) == (rl.x, rl.y) else hex_elevation(board, x, y)
+    return _ghost(x, y, rule_prone(rl, move), elev)
+
+
+def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
+    """``run --obs-los-rule``: per feature, how many values of the observation (move dicts, the
+    observation vector *vec*, ``has_los_current``) differ from the rule recomputed here, and how
+    many were compared."""
+    from megamek_gym.observation import (OBS_SIZE, _ENEMY1_CH_BASE, reach_channel_base)
+    from megamek_gym.sim.obs_los import hex_representatives
+    from megamek_gym.sim.reach import DIST_SCALE
+    board, table = game.board, game.los_table
+    live = [o for o in game.opp_units if not o.destroyed and o.deployed]
+    if not live or game.rl_unit.x < 0 or not game._cached_rl_moves:
+        return None
+    e = live[0]
+    W, H = board.width, board.height
+    hw = W * H
+    n = {f: 0 for f in RULE_FEATURES}
+    bad = {f: 0 for f in RULE_FEATURES}
+
+    def rule_of(move):
+        s = rule_self(game, move)
+        return (bool(firing.unit_los(s, e, board, table)[0]),
+                bool(firing.unit_los(e, s, board, table)[2]),
+                bool(firing.unit_los(s, e, board, table)[2]), s)
+    for m in game._cached_rl_moves:
+        los, dfn, off, _ = rule_of(m)
+        for f, obs, rule in (("move_los", m["has_los_per_enemy"][0], los),
+                             ("move_def", m["defensive_partial_cover_per_enemy"][0], dfn),
+                             ("move_off", m["offensive_partial_cover_per_enemy"][0], off)):
+            n[f] += 1
+            bad[f] += int(bool(obs) != rule)
+    reps = hex_representatives(game._cached_rl_moves, game.rl_unit.walk_mp)
+    rule_by_hex = {}
+    for (x, y), m in reps.items():
+        los, dfn, off, s = rule_by_hex[(x, y)] = rule_of(m)
+        idx = y * W + x
+        for f, ch, rule in (("ch_los", 2, los), ("ch_def", 4, dfn), ("ch_off", 5, off)):
+            n[f] += 1
+            bad[f] += int(bool(vec[OBS_SIZE + (_ENEMY1_CH_BASE + ch) * hw + idx]) != rule)
+    n["los_current"] += 1
+    bad["los_current"] += int(bool(env._last_raw_obs["has_los_current_per_enemy"][0])
+                           != bool(firing.unit_los(game.rl_unit, e, board, table)[0]))
+    if reach_on:
+        cfg = env.config
+        base = OBS_SIZE + reach_channel_base(cfg.jump_mode, cfg.princess_reply_channels) * hw
+        enemy = sorted(enemy_reachable_hexes(game))
+        egh = [e if (x, y) == (e.x, e.y) else _ghost(x, y, False, hex_elevation(board, x, y))
+               for x, y in enemy]
+        for (cx, cy), (_, _, _, s) in rule_by_hex.items():
+            ds = np.array([board.hex_distance(cx, cy, g.x, g.y) for g in egh])
+            los = np.array([bool(firing.unit_los(s, g, board, table)[0]) for g in egh])
+            valid = ds != 0
+            if not valid.any():
+                valid[:] = True
+            lv = los & valid
+            frac = np.float32(lv.sum() / valid.sum())
+            dmin = np.float32((ds[lv].min() if lv.any() else 0) / DIST_SCALE)
+            idx = cy * W + cx
+            for f, ch, rule in (("reach_frac", 3, frac), ("reach_dmin", 4, dmin)):
+                n[f] += 1
+                bad[f] += int(vec[base + ch * hw + idx] != rule)
+    return {"r": game.round, "n": n, "bad": bad}
+
+
 def fire_reading(game) -> dict | None:
     """The table's line each way vs ``unit_los`` on the states the weapons fire from."""
     if not game.round_log:
@@ -207,10 +299,12 @@ def fire_reading(game) -> dict | None:
 
 
 def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
-        instrument: bool = True) -> tuple[MegaMekConfig, list[dict]]:
+        instrument: bool = True, obs_los_rule: bool = False) -> tuple[MegaMekConfig, list[dict]]:
     cfg = (MegaMekConfig.load(config_path) if config_path
            else MegaMekConfig.from_saved(load_config_from_checkpoint(checkpoint)))
     cfg.env_index = 0
+    if obs_los_rule:
+        cfg.obs_los_rule = True
     env = MegaMekSimEnv(config=cfg)
     device = torch.device("cpu")
     agent, _, _ = load_spatial_agent(checkpoint, board_h=cfg.resolved_board_height,
@@ -226,14 +320,18 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
         while not done:
             action = select_action_greedy(agent, obs, info["action_mask"], device)
             actions.append([int(a) for a in action])
-            if instrument:
+            if instrument and obs_los_rule:
+                d = rule_reading(env, game, obs, reach_on)
+                if d is not None:
+                    decisions.append(d)
+            elif instrument:
                 h = int(action[0])
                 d = decision_reading(game, (h % W, h // W), reach_on)
                 if d is not None:
                     decisions.append(d)
             obs, _, term, trunc, info = env.step(action)
             done = term or trunc
-            if instrument:
+            if instrument and not obs_los_rule:
                 f = fire_reading(game)
                 if f is not None:
                     fires.append(f)
@@ -312,8 +410,40 @@ def verdict(A: dict) -> str:
     return "between"
 
 
+def rule_report(recs) -> str:
+    """The ``run --obs-los-rule`` records: per board, values compared and values differing."""
+    by_board = defaultdict(lambda: ({f: 0 for f in RULE_FEATURES}, {f: 0 for f in RULE_FEATURES}, [0, 0]))
+    for r in recs:
+        n, bad, gd = by_board[r["board"]]
+        for g in r["games"]:
+            gd[0] += 1
+            for d in g["decisions"]:
+                gd[1] += 1
+                for f in RULE_FEATURES:
+                    n[f] += d["n"][f]
+                    bad[f] += d["bad"][f]
+    out = ["## Observation vs the rule, `obs_los_rule` on (differing / compared)\n",
+           "| Board | games | decisions | " + " | ".join(f"`{f}`" for f in RULE_FEATURES) + " |",
+           "|---|---|---|" + "---|" * len(RULE_FEATURES)]
+    for b in sorted(by_board):
+        n, bad, (games, decs) = by_board[b]
+        out.append(f"| {b} | {games} | {decs} | " + " | ".join(
+            f"{bad[f]} / {n[f]}" if n[f] else "—" for f in RULE_FEATURES) + " |")
+    return "\n".join(out) + "\n"
+
+
 def report(paths: list[str]) -> str:
     recs = [json.loads(gzip.decompress(Path(p).read_bytes())) for p in paths]
+    rule_recs = [r for r in recs if r.get("obs_los_rule")]
+    recs = [r for r in recs if not r.get("obs_los_rule")]
+    if rule_recs and not recs:
+        return rule_report(rule_recs)
+    if rule_recs:
+        return report_table(recs) + "\n" + rule_report(rule_recs)
+    return report_table(recs)
+
+
+def report_table(recs) -> str:
     by_board, by_cell = defaultdict(list), defaultdict(list)
     for r in recs:
         u, b, _ = cell_of(r["checkpoint"])
@@ -369,16 +499,21 @@ def main(argv=None) -> int:
     r.add_argument("--num-games", type=int, default=200)
     r.add_argument("--seed-base", type=int, default=1)
     r.add_argument("--out", required=True)
+    r.add_argument("--obs-los-rule", action="store_true",
+                   help="play with obs_los_rule on and count observation values that differ from the rule")
     p = sub.add_parser("report")
     p.add_argument("records", nargs="+")
     args = ap.parse_args(argv)
     if args.cmd == "run":
         seeds = list(range(args.seed_base, args.seed_base + args.num_games))
-        cfg, games = run(args.checkpoint, seeds, args.config)
+        cfg, games = run(args.checkpoint, seeds, args.config, obs_los_rule=args.obs_los_rule)
         rec = {"checkpoint": args.checkpoint, "board": cfg.board, "rl_unit": cfg.rl_unit,
-               "cap": cfg.max_game_rounds, "games": games}
+               "cap": cfg.max_game_rounds, "games": games, "obs_los_rule": bool(args.obs_los_rule)}
         raw = json.dumps(rec).encode()
         Path(args.out).write_bytes(gzip.compress(raw) if args.out.endswith(".gz") else raw)
+        if args.obs_los_rule:
+            print(rule_report([rec]))
+            return 0
         A = aggregate([rec])
         print(f"{len(games)} games, {A['decisions']} decisions, los hexes differ "
               f"{sum(A['hex']['los'].values())} / {A['dest']}, fire {sum(A['fire']['either'].values())} / {A['fires']}")

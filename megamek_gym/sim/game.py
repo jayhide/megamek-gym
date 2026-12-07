@@ -12,6 +12,7 @@ from megamek_gym.sim.firing import d6
 from megamek_gym.sim.game_combat import RL_PHYSICAL_MODES, CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
+from megamek_gym.sim import obs_los
 from megamek_gym.sim.los import LazyLosTable, LosTable
 from megamek_gym.sim.princess_heatmap import FriendlyHeatMap
 from megamek_gym.sim.princess_morale import check_morale
@@ -173,6 +174,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # on its hex nor facing its deployment facing.
         self.deploy_hexes: list[tuple[int, int]] = []
         self.deploy_facings: list[int] = []
+
+    #: MegaMekConfig.obs_los_rule (set by MegaMekSimEnv): the observation's line
+    #: of sight / cover at the firing rule's heights (sim/obs_los.py) instead of
+    #: the standing table. Carried by ``clone`` (copy.copy).
+    obs_los_rule: bool = False
 
     @property
     def opp_unit(self) -> Unit:
@@ -542,7 +548,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         return obs
 
     def _los_from_rl(self) -> tuple[bool, list[bool]]:
-        """(any, per enemy) line of sight from the RL unit's hex to each live enemy."""
+        """(any, per enemy) line of sight from the RL unit's hex to each live enemy
+        (under ``obs_los_rule``: at the units' heights as they stand, ``obs_los``)."""
+        if self.obs_los_rule:
+            return obs_los.los_current(self)
         rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
         per_enemy = [False] * len(self.opp_units)
         if rl_x >= 0 and rl_y >= 0:
@@ -654,8 +663,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         rl_moves = enumerate_moves(self.rl_unit, self.board, self.opp_units,
                                    allow_sprint=self.allow_sprint)
 
-        # Add per-enemy LOS and partial cover info to moves
-        for m in rl_moves:
+        # Add per-enemy LOS and partial cover info to moves (under
+        # obs_los_rule: the firing rule's values at the units' heights, obs_los)
+        if self.obs_los_rule:
+            obs_los.annotate_moves(self, rl_moves)
+        for m in (() if self.obs_los_rule else rl_moves):
             dx, dy = m["dest_x"], m["dest_y"]
             per_enemy = [
                 self.los_table.has_los(dx, dy, o.x, o.y)

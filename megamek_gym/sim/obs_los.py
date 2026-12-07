@@ -1,0 +1,182 @@
+"""The observation's line of sight and cover at the firing rule's heights
+(``MegaMekConfig.obs_los_rule``, off by default).
+
+Without the switch every line-of-sight / cover value of the observation reads
+``LosTable`` -- the table of standing meks on the hex *surface*: the per-move
+``has_los`` / ``has_los_per_enemy`` and the two partial-cover fields (the CNN's
+per-destination LOS and cover channels), ``has_los_current`` (a base feature,
+and the gate of ``CoverReward`` under ``cover_requires_los``), the reach
+block's LOS planes (``reach.compute_reach``), the reply / predicted-reply
+blocks' LOS plane (``reply.reply_from_ghosts``) and the agent-target fire mask
+(``env.spatial_target_mask``).  The firing phase draws the line at the units
+as they stand (``firing.unit_los``: prone one level lower, in water at the
+bottom, on a bridge deck), so the two differ when a unit lies prone or stands
+in water (``docs/experiments/2026-12-06-obs-los-gap-and-cap80-column.md``).
+
+Under the switch each of those values is the rule's for the units in the state
+the candidate leaves them in:
+
+* **the RL unit at a destination** (``move_ends_prone`` / ``rl_ghost``): prone
+  only on a move that leaves it lying where it lies -- it starts prone and the
+  move is the stay (no MP spent), or its gyro is destroyed (the GET_UP roll is
+  an automatic failure: ``game_movement._can_stand``; the reply block's rule
+  for Princess's view of the RL unit, ``reply.predict_replies``); a jump
+  always starts with GET_UP.  Every other move of a prone unit begins with
+  GET_UP (``movement._apply_move_legality_filter``) and is shown standing: the
+  observation shows the move as planned, not a failed roll (as it shows no
+  fall or skid).  Elevation: the unit's own (``unit_elevation``) in its own
+  hex, else where a move puts a mek in that hex (``hex_elevation``: the bottom
+  of the water, a bridge deck, a roof);
+* **the enemy** as it stands now (its hex, prone state, elevation) for the
+  per-move fields and ``has_los_current`` -- the line the firing phase would
+  draw if it did not move; in the reach block at each reachable hex standing
+  where a move puts it (``hex_elevation``), at its own hex as it is (the
+  no-move option; the reach block's single-hex set when it has moved or cannot
+  move is exact);
+* **one value per hex** (the per-destination CNN channels read one move per
+  hex, ``observation._group_moves_by_destination``; the reach block is per
+  hex): the hex's representative move, the one the channels read
+  (``hex_representatives``).  The posture differs between moves of one hex
+  only in a prone unit's own hex (the stay vs a get-up in place).
+
+Cover: the existing fields keep their meaning, "+1 to hit" -- the line's
+partial cover (``firing.unit_los(...)[2]``; none for a prone target).  The
+water a standing mek stands in (depth 1) also covers its legs (Java's hit
+table, no to-hit modifier; ``firing.water_partial_cover``) -- not in any field:
+representing it needs a new bit (open user decision).
+
+Off: nothing here runs and the observation is bit-identical to before.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+
+from megamek_gym.sim import firing
+from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation
+
+
+def move_ends_prone(unit, move: dict | None) -> bool:
+    """Whether *unit* lies prone after *move* as planned (module docstring).
+    ``move`` None: the unit does not move (as it is)."""
+    if not unit.prone:
+        return False
+    if move is None:
+        return True
+    if move.get("is_jump") or move.get("jumping"):
+        return False
+    return move.get("mp_used", 0) == 0 or unit.gyro_hits >= 2
+
+
+def ghost(x: int, y: int, prone: bool, elevation: int) -> SimpleNamespace:
+    """A unit as ``firing.unit_los`` reads it (hex, prone state, elevation)."""
+    return SimpleNamespace(x=x, y=y, prone=prone, elevation=elevation, elevation_at=(x, y))
+
+
+def elevation_at(unit, board, x: int, y: int) -> int:
+    """*unit*'s elevation after a move that ends in (x, y)."""
+    if (x, y) == (unit.x, unit.y):
+        return unit_elevation(unit, board)
+    return hex_elevation(board, x, y)
+
+
+def rl_ghost(unit, board, move: dict) -> SimpleNamespace:
+    """The RL unit at *move*'s destination in the state the move leaves it in."""
+    x, y = move["dest_x"], move["dest_y"]
+    return ghost(x, y, move_ends_prone(unit, move), elevation_at(unit, board, x, y))
+
+
+def annotate_moves(game, moves: list[dict]) -> None:
+    """Write ``has_los`` / ``has_los_per_enemy`` and the two partial-cover
+    fields per move at the rule's heights (``Game._build_observation`` under
+    ``obs_los_rule``): ``has_los`` = ``unit_los(self@dest, enemy)[0]``,
+    offensive cover = ``unit_los(self@dest, enemy)[2]`` (the enemy as target),
+    defensive cover = ``unit_los(enemy, self@dest)[2]``."""
+    board, table = game.board, game.los_table
+    rl = game.rl_unit
+    live = [(not o.destroyed and o.deployed) for o in game.opp_units]
+    cache: dict[tuple, tuple[list, list, list]] = {}
+    for m in moves:
+        s = rl_ghost(rl, board, m)
+        key = (s.x, s.y, s.prone, s.elevation)
+        hit = cache.get(key)
+        if hit is None:
+            los, dfn, off = [], [], []
+            for o, ok in zip(game.opp_units, live):
+                if not ok:
+                    los.append(False)
+                    dfn.append(False)
+                    off.append(False)
+                    continue
+                line, _, o_cover = firing.unit_los(s, o, board, table)
+                los.append(bool(line))
+                off.append(bool(o_cover))
+                dfn.append(bool(firing.unit_los(o, s, board, table)[2]))
+            hit = cache[key] = (los, dfn, off)
+        los, dfn, off = hit
+        m["has_los"] = any(los)
+        m["has_los_per_enemy"] = list(los)
+        m["defensive_partial_cover_per_enemy"] = list(dfn)
+        m["offensive_partial_cover_per_enemy"] = list(off)
+
+
+def los_current(game) -> tuple[bool, list[bool]]:
+    """(any, per enemy) ``unit_los(rl, enemy)[0]`` on the units as they stand."""
+    rl = game.rl_unit
+    per_enemy = [False] * len(game.opp_units)
+    if rl.x >= 0 and rl.y >= 0:
+        for i, o in enumerate(game.opp_units):
+            if not o.destroyed and o.deployed:
+                per_enemy[i] = bool(firing.unit_los(rl, o, game.board, game.los_table)[0])
+    return any(per_enemy), per_enemy
+
+
+def hex_representatives(legal_moves: list[dict], walk_mp: int) -> dict[tuple[int, int], dict]:
+    """Per destination hex the move the per-destination CNN channels read
+    (``observation._encode_board_channels``: of the hex's lowest-MP move
+    group, the move of its first facing option)."""
+    from megamek_gym.observation import _group_moves_by_destination
+    by_index = {m["index"]: m for m in legal_moves}
+    groups, _ = _group_moves_by_destination(legal_moves, walk_mp)
+    best: dict[tuple[int, int], dict] = {}
+    for g in groups:
+        key = (g["dest_x"], g["dest_y"])
+        if key not in best or g["mp_used"] < best[key]["mp_used"]:
+            best[key] = g
+    return {k: by_index[next(iter(g["facing_options"].values()))] for k, g in best.items()}
+
+
+def los_block(game, cands: list[tuple[int, int]], enemy: list[tuple[int, int]],
+              legal_moves: list[dict]) -> np.ndarray:
+    """``(len(cands), len(enemy))`` bool: the rule's line from the RL unit at
+    each candidate hex (its representative move's state) to the enemy at each
+    reachable hex (standing at ``hex_elevation``; at its own hex as it is).
+    The table block where both stand on the hex surface (``LosTable.effects``
+    reads the table there), ``LosTable.los_at`` for the other pairs."""
+    board, table = game.board, game.los_table
+    W = board.width
+    rl, opp = game.rl_unit, game.opp_unit
+    c_idx = np.fromiter((y * W + x for x, y in cands), dtype=np.int64, count=len(cands))
+    e_idx = np.fromiter((y * W + x for x, y in enemy), dtype=np.int64, count=len(enemy))
+    L = table.los_block(c_idx, e_idx).copy()
+    reps = hex_representatives(legal_moves, rl.walk_mp)
+    c_h = [legacy_los_height(rl_ghost(rl, board, reps[c]), board) for c in cands]
+    e_h = [legacy_los_height(opp if (x, y) == (opp.x, opp.y)
+                             else ghost(x, y, False, hex_elevation(board, x, y)), board)
+           for x, y in enemy]
+    elev = board._elev
+    c_off = [h != elev[x][y] + 1 for (x, y), h in zip(cands, c_h)]
+    e_off = [h != elev[x][y] + 1 for (x, y), h in zip(enemy, e_h)]
+    if not (any(c_off) or any(e_off)):
+        return L
+    los_at = table.los_at
+    e_off_j = [j for j, off in enumerate(e_off) if off]
+    for i, ((cx, cy), ch) in enumerate(zip(cands, c_h)):
+        cols = range(len(enemy)) if c_off[i] else e_off_j
+        row = L[i]
+        for j in cols:
+            ex, ey = enemy[j]
+            row[j] = los_at(cx, cy, ch, ex, ey, e_h[j])
+    return L
