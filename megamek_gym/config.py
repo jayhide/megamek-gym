@@ -127,6 +127,9 @@ class MegaMekConfig:
     rl_fixed_coords: tuple[int, int] | None = None
     opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None
     enable_game_reports: bool = False
+    # Java backend only: Princess's caches checked during path ranking (megamek
+    # RLGameRunner arg validateCaches; LosLookupTable.validate), AssertionError on a
+    # mismatch. Same game with it on or off. The smoke tests switch it on.
     validate_caches: bool = False
     scripted_rolls_path: str = ""
     rng_seed: int = -1
