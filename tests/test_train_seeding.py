@@ -66,28 +66,39 @@ def _train(tmp_path: Path, name: str, seed: int) -> tuple[dict, dict]:
     return ckpt["model"], scalars
 
 
-@pytest.fixture(scope="module")
-def runs(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("seeding")
-    return {name: _train(tmp, name, seed) for name, seed in
-            (("a", 11), ("b", 11), ("c", 12))}
-
-
 def _same_weights(m1: dict, m2: dict) -> bool:
     return m1.keys() == m2.keys() and all(torch.equal(m1[k], m2[k]) for k in m1)
 
 
-def test_same_seed_same_run(runs):
+def test_trainer_runs(tmp_path):
+    """One test for every whole-trainer comparison: its runs are subprocesses
+    (~10 s each), and a module-scoped fixture shared by several tests would run
+    them once per xdist worker that collects one of the tests (``-n auto``
+    distributes by test, ``--dist load``)."""
+    runs = {name: _train(tmp_path, name, seed) for name, seed in
+            (("a", 11), ("b", 11), ("c", 12))}
+
+    # same seed, same run
     (wa, sa), (wb, sb) = runs["a"], runs["b"]
     assert _same_weights(wa, wb)
     assert "charts/game_outcome" in sa and "losses/policy_loss" in sa
     assert sa == sb
 
-
-def test_other_seed_other_run(runs):
-    (wa, sa), (wc, sc) = runs["a"], runs["c"]
+    # other seed, other run
+    (wc, sc) = runs["c"]
     assert not _same_weights(wa, wc)
     assert sa != sc
+
+
+def test_trainer_runs_in_one_test():
+    """The trainer subprocesses stay in ``test_trainer_runs``: no test or
+    fixture besides ``_train``'s one caller runs them (a fixture shared by two
+    tests ran them on two workers)."""
+    import ast
+    tree = ast.parse(Path(__file__).read_text())
+    callers = {f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+               for c in ast.walk(f) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "_train"}
+    assert callers == {"test_trainer_runs"}
 
 
 # --- the per-env streams, without a trainer -----------------------------------
