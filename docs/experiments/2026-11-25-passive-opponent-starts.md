@@ -331,3 +331,28 @@ Grasslands Hunchback / Preta / Trebuchet / UrbanMech one stream, Jenner / Locust
   0.75–1.0 vs (9,16) 0.50; Hunchback lowest cut 0.80 vs 0.38, Trebuchet 0.75 vs 0.38. As on `7830c0d`.
 - `tests/test_passive_starts.py` passes on master `533af4c` (46 passed; master's sim includes the `rl-physical-api`
   merge, games identical with its default off).
+
+## Addendum (2026-12-06): Downtown re-measured on the integrated `0fea999` (buildings B2–B4) — every cut list unchanged
+
+The buildings port (B2–B4, merged with `fix-batch-1206`, `obs-los-rule` and `sprint-validation` in master `0fea999`)
+changes Princess's games on City (Downtown) only, so the file's Downtown counts were stale
+(`test_data_file_reproduces_the_tool`: Jenner south (11,16) 133 → 142 no-contact games of 180). Re-measured the
+Downtown cells only, with the 2026-11-29 design unchanged: clean worktree at `0fea999` (branch `rerecord-1207`),
+compiled pathfinder built for it (fingerprint `f57cc0dd3a1bc2bc`), `measure --boards Downtown -k 100
+--max-rounds 40`, 10 tie streams per stationary hex, Locust / Preta / UrbanMech 20 (`--rep0 10` + `merge`), 6 + 3
+workers, ~55 min wall. Every other board's cells are the `f3ee3f9` cells (`runs/princess_starts_f3ee3f9/`; the
+integrated tree changes no game off Downtown: game-hash gate, every open-board and BattleForce 2 digest identical
+up to the round log's `mp_sprint` field); `build --write --commit 0fea999` over the combined set.
+
+- **`excluded`: identical to the previous file** on every board, unit and strip: Downtown south Hunchback (9,15)
+  (10,15) (11,16) (12,15) (12,16) (13,16), Trebuchet the same without (9,15), UrbanMech the Java-confirmed parking
+  start (0,16) (349 / 360 no-contact, 345 ending on (1,15), as before), nobody else, nothing off Downtown. **No
+  deployment zone changes.**
+- **`measured`: 221 Downtown hex counts changed** (Preta 67, Locust 62, Jenner 41, Trebuchet 34, UrbanMech 14,
+  Hunchback 3); every count off Downtown unchanged hex for hex.
+- **Margin cells (south strip):** Hunchback lowest cut 0.80 vs (9,16) 0.38 (gap 0.42); Trebuchet 0.75 vs (9,15) 0.40
+  (0.35; was 0.37); Preta six hexes at 0.65–0.93 vs (6,15) 0.43 (0.22, nothing cut); Jenner five at 0.62–0.79 vs
+  (9,15) 0.38 (0.24); Locust three at 0.65–0.79 vs (12,15) 0.48 (0.17; was 0.15); UrbanMech seven at 0.75–1.0 vs
+  (9,16) 0.50 (margin fails; (0,16) cut by its `JAVA_PARKING_STARTS` entry). No cut sits nearer the 0.3 line than
+  before.
+- `tests/test_passive_starts.py` passes on the re-measured file (50 passed).
