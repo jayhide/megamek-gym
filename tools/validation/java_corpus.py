@@ -218,50 +218,53 @@ def cmd_collect(args) -> int:
         cells = cells[:args.limit]
     t0 = time.time()
     n_done = 0
-    for cell in cells:
-        todo = [s for s in cell["seeds"] if not (out / f"{cell['tag']}_{s}.json.gz").exists()]
-        if not todo:
-            continue
-        mixed = cell.get("mixed", True)
-        max_rounds = cell.get("max_rounds", MAX_ROUNDS)
-        op.policy_move = mixed_policy if mixed else orig_policy
-        lane_cell = {"arm": "dual", "rl_unit": cell["rl_unit"], "opp_unit": cell["opp_unit"],
-                     "board": cell["board"], "rl_start": cell["rl_start"], "opp_start": cell["opp_start"],
-                     "max_rounds": max_rounds, "epsilon": 0.2, "standoff": None,
-                     "java_forced_withdrawal": False}
-        lane = Lane(lane_cell, str(megamek_dir), args.port)
-        for s in todo:
-            for attempt in range(3):
-                lane.obs_log = []
-                lane.raw_log = []
-                try:
-                    rec = lane.play(s)
-                    break
-                except Exception as e:      # bridge failure: restart the JVM, replay the seed
-                    print(f"{cell['tag']} seed {s}: retry ({type(e).__name__}: {e})", flush=True)
-                    lane.close()
-                    time.sleep(2 + attempt)
-            else:
-                print(f"{cell['tag']} seed {s}: FAILED", flush=True)
+    try:
+        for cell in cells:
+            todo = [s for s in cell["seeds"] if not (out / f"{cell['tag']}_{s}.json.gz").exists()]
+            if not todo:
                 continue
-            driver = "dual, outcome-parity engage script eps 0.2" + (
-                f" mixed with {RANDOM_SHARE} random legal moves ({RISKY_SHARE} of them piloting-roll moves)"
-                if mixed else "")
-            meta = dict(set=set_name, megamek=head, megamek_branch=megamek_branch(megamek_dir),
-                        board=cell["board"], rl_unit=cell["rl_unit"],
-                        opp_unit=cell["opp_unit"], rl_start=cell["rl_start"], opp_start=cell["opp_start"],
-                        seed=s, driver=driver,
-                        firing="princess (PrincessFireProxy, both units)", forced_withdrawal=False,
-                        auto_wake_pilot=True, rng_seed=None, max_rounds=max_rounds,
-                        fields=any("bld" in o for o in lane.obs_log),
-                        outcome=rec.get("outcome"), rounds=rec.get("rounds"))
-            C.write_game(out / f"{cell['tag']}_{s}.json.gz", meta, lane.obs_log)
-            if args.raw:
-                C.write_game(Path(args.raw) / set_name / f"{cell['tag']}_{s}.json.gz", meta, lane.raw_log)
-            n_done += 1
-            print(f"{cell['tag']} seed {s}: {rec.get('outcome')} r{rec.get('rounds')} "
-                  f"{len(lane.obs_log)} obs  [{n_done} games, {time.time() - t0:.0f}s]", flush=True)
-        lane.close()
+            mixed = cell.get("mixed", True)
+            max_rounds = cell.get("max_rounds", MAX_ROUNDS)
+            op.policy_move = mixed_policy if mixed else orig_policy
+            lane_cell = {"arm": "dual", "rl_unit": cell["rl_unit"], "opp_unit": cell["opp_unit"],
+                         "board": cell["board"], "rl_start": cell["rl_start"], "opp_start": cell["opp_start"],
+                         "max_rounds": max_rounds, "epsilon": 0.2, "standoff": None,
+                         "java_forced_withdrawal": False}
+            lane = Lane(lane_cell, str(megamek_dir), args.port)
+            for s in todo:
+                for attempt in range(3):
+                    lane.obs_log = []
+                    lane.raw_log = []
+                    try:
+                        rec = lane.play(s)
+                        break
+                    except Exception as e:      # bridge failure: restart the JVM, replay the seed
+                        print(f"{cell['tag']} seed {s}: retry ({type(e).__name__}: {e})", flush=True)
+                        lane.close()
+                        time.sleep(2 + attempt)
+                else:
+                    print(f"{cell['tag']} seed {s}: FAILED", flush=True)
+                    continue
+                driver = "dual, outcome-parity engage script eps 0.2" + (
+                    f" mixed with {RANDOM_SHARE} random legal moves ({RISKY_SHARE} of them piloting-roll moves)"
+                    if mixed else "")
+                meta = dict(set=set_name, megamek=head, megamek_branch=megamek_branch(megamek_dir),
+                            board=cell["board"], rl_unit=cell["rl_unit"],
+                            opp_unit=cell["opp_unit"], rl_start=cell["rl_start"], opp_start=cell["opp_start"],
+                            seed=s, driver=driver,
+                            firing="princess (PrincessFireProxy, both units)", forced_withdrawal=False,
+                            auto_wake_pilot=True, rng_seed=None, max_rounds=max_rounds,
+                            fields=any("bld" in o for o in lane.obs_log),
+                            outcome=rec.get("outcome"), rounds=rec.get("rounds"))
+                C.write_game(out / f"{cell['tag']}_{s}.json.gz", meta, lane.obs_log)
+                if args.raw:
+                    C.write_game(Path(args.raw) / set_name / f"{cell['tag']}_{s}.json.gz", meta, lane.raw_log)
+                n_done += 1
+                print(f"{cell['tag']} seed {s}: {rec.get('outcome')} r{rec.get('rounds')} "
+                      f"{len(lane.obs_log)} obs  [{n_done} games, {time.time() - t0:.0f}s]", flush=True)
+            lane.close()
+    finally:
+        op.policy_move = orig_policy   # the module's policy is the module's again
     print(f"lane {args.lane} done: {n_done} games in {time.time() - t0:.0f}s", flush=True)
     return 0
 
