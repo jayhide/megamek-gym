@@ -680,16 +680,76 @@ def flat_move_matrix(obs: np.ndarray, n: int) -> np.ndarray:
     return obs[OBS_SIZE: OBS_SIZE + n * MOVE_FEATURES].reshape(n, MOVE_FEATURES)
 
 
+# Per-move features the Java bridge does not emit: ``flatten_observation`` reads
+# them from legal-move fields only the sim produces (``sim/game.py``,
+# ``sim/obs_los.py``), so on the Java env (the only place this flat-mode check
+# runs) they are 0 on every row. The sim is the training backend and the Java
+# env no longer keeps feature parity (CLAUDE.md), so the fields are not added
+# to the bridge. The check holds these features to exactly 0 instead of to the
+# within-step variance rule: it fails the day the bridge starts emitting them.
+JAVA_UNEMITTED_MOVE_FEATURES = {
+    "defensive_partial_cover": (
+        "legal-move field `defensive_partial_cover_per_enemy` is sim-only "
+        "(not in ObservationBuilder / RLBotClient)"
+    ),
+    "offensive_partial_cover": (
+        "legal-move field `offensive_partial_cover_per_enemy` is sim-only "
+        "(not in ObservationBuilder / RLBotClient)"
+    ),
+}
+_UNEMITTED_IDX = {
+    MOVE_FEATURE_NAMES.index(name): name for name in JAVA_UNEMITTED_MOVE_FEATURES
+}
+
+
+def tally_move_matrix(move_matrix: np.ndarray, constant_count: list,
+                      nonzero_unemitted: dict) -> None:
+    """Count, per feature, whether *move_matrix*'s column is constant, and the
+    rows on which a feature of ``JAVA_UNEMITTED_MOVE_FEATURES`` is not 0."""
+    for f in range(MOVE_FEATURES):
+        col = move_matrix[:, f]
+        if np.all(col == col[0]):
+            constant_count[f] += 1
+        if f in _UNEMITTED_IDX:
+            nz = int(np.count_nonzero(col))
+            if nz:
+                name = _UNEMITTED_IDX[f]
+                nonzero_unemitted[name] = nonzero_unemitted.get(name, 0) + nz
+
+
+def feature_distribution_failures(constant_count: list, total_steps: int,
+                                  nonzero_unemitted: dict) -> list:
+    """Failure messages of the feature-distribution check: a feature constant
+    within every multi-move step (dead weight), unless the bridge does not emit
+    it; a feature the bridge does not emit that is not 0 on every row."""
+    failures = []
+    dead = [
+        MOVE_FEATURE_NAMES[f] for f in range(MOVE_FEATURES)
+        if constant_count[f] == total_steps and f not in _UNEMITTED_IDX
+    ]
+    if dead:
+        failures.append(
+            f"Dead weight features (100% constant within-step): {', '.join(dead)}")
+    if nonzero_unemitted:
+        failures.append(
+            "Features listed as not emitted by the Java bridge are non-zero "
+            "(update JAVA_UNEMITTED_MOVE_FEATURES): "
+            + ", ".join(f"{k} on {v} rows" for k, v in sorted(nonzero_unemitted.items())))
+    return failures
+
+
 def test_feature_distributions(megamek_dir, port, verbose):
     """Feature distributions: per-move features must vary between legal moves."""
-    config = base_config(megamek_dir, port, max_game_rounds=50)
-    if config.action_space_type == "hierarchical":
-        return True, "Skipped (flat-only test, action_space_type=hierarchical)"
+    # Flat-only check (the per-move block exists only in the Java env's flat
+    # mode); default.yaml is hierarchical, so ask for flat as the pytest wrapper does.
+    config = base_config(megamek_dir, port, max_game_rounds=50,
+                         action_space_type="flat")
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
 
     max_moves = config.max_legal_moves
 
     constant_count = [0] * MOVE_FEATURES
+    nonzero_unemitted: dict = {}
     total_multi_move_steps = 0
 
     try:
@@ -699,10 +759,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
             n = min(info.get("n_legal_moves", 0), max_moves)
             if n >= 2:
                 move_matrix = flat_move_matrix(obs, n)
-                for f in range(MOVE_FEATURES):
-                    col = move_matrix[:, f]
-                    if np.all(col == col[0]):
-                        constant_count[f] += 1
+                tally_move_matrix(move_matrix, constant_count, nonzero_unemitted)
                 total_multi_move_steps += 1
 
             step = 0
@@ -718,10 +775,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
                 n = min(info.get("n_legal_moves", 0), max_moves)
                 if n >= 2:
                     move_matrix = flat_move_matrix(obs, n)
-                    for f in range(MOVE_FEATURES):
-                        col = move_matrix[:, f]
-                        if np.all(col == col[0]):
-                            constant_count[f] += 1
+                    tally_move_matrix(move_matrix, constant_count, nonzero_unemitted)
                     total_multi_move_steps += 1
 
                 if step >= 500:
@@ -733,24 +787,31 @@ def test_feature_distributions(megamek_dir, port, verbose):
         return True, f"Insufficient data ({total_multi_move_steps} multi-move steps)"
 
     # Report
-    dead_features = []
     print(f"    Per-Move Feature Distributions ({total_multi_move_steps} multi-move steps):")
     print(f"    {'Feature':<22s} {'Constant%':>9s}  Status")
     for f in range(MOVE_FEATURES):
         pct = constant_count[f] / total_multi_move_steps * 100
         name = MOVE_FEATURE_NAMES[f]
-        if pct == 100.0:
+        if name in JAVA_UNEMITTED_MOVE_FEATURES:
+            status = ("NOT EMITTED, 0" if name not in nonzero_unemitted
+                      else f"NOT EMITTED, NON-ZERO on {nonzero_unemitted[name]} rows")
+        elif pct == 100.0:
             status = "DEAD WEIGHT"
-            dead_features.append(name)
         elif pct > 80.0:
             status = "LOW VARIANCE"
         else:
             status = "OK"
         print(f"    {name:<22s} {pct:8.1f}%  {status}")
 
-    if dead_features:
-        return False, f"Dead weight features (100% constant within-step): {', '.join(dead_features)}"
-    return True, f"All {MOVE_FEATURES} per-move features show within-step variance"
+    failures = feature_distribution_failures(
+        constant_count, total_multi_move_steps, nonzero_unemitted)
+    if failures:
+        return False, "; ".join(failures)
+    n_checked = MOVE_FEATURES - len(JAVA_UNEMITTED_MOVE_FEATURES)
+    return True, (
+        f"{n_checked} per-move features show within-step variance; "
+        f"{len(JAVA_UNEMITTED_MOVE_FEATURES)} not emitted by the bridge are 0 on every row"
+    )
 
 
 # ---------------------------------------------------------------------------

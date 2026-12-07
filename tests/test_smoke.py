@@ -21,7 +21,9 @@ from tools.validation.smoke_test_all import (
     run_episode,
     _random_action,
     _stand_still_action,
+    feature_distribution_failures,
     flat_move_matrix,
+    tally_move_matrix,
 )
 
 import gymnasium
@@ -33,7 +35,6 @@ from megamek_gym.observation import (
     compute_obs_size,
     compute_obs_size_spatial,
     MOVE_FEATURES,
-    MOVE_FEATURE_NAMES,
 )
 from tests.test_cross_validation import validate_observation
 
@@ -364,6 +365,7 @@ def _run_feature_distributions(megamek_dir, port):
     max_moves = config.max_legal_moves
 
     constant_count = [0] * MOVE_FEATURES
+    nonzero_unemitted: dict = {}
     total_multi_move_steps = 0
 
     try:
@@ -372,9 +374,7 @@ def _run_feature_distributions(megamek_dir, port):
             n = min(info.get("n_legal_moves", 0), max_moves)
             if n >= 2:
                 move_matrix = flat_move_matrix(obs, n)
-                for f in range(MOVE_FEATURES):
-                    if np.all(move_matrix[:, f] == move_matrix[0, f]):
-                        constant_count[f] += 1
+                tally_move_matrix(move_matrix, constant_count, nonzero_unemitted)
                 total_multi_move_steps += 1
 
             step = 0
@@ -389,9 +389,7 @@ def _run_feature_distributions(megamek_dir, port):
                 n = min(info.get("n_legal_moves", 0), max_moves)
                 if n >= 2:
                     move_matrix = flat_move_matrix(obs, n)
-                    for f in range(MOVE_FEATURES):
-                        if np.all(move_matrix[:, f] == move_matrix[0, f]):
-                            constant_count[f] += 1
+                    tally_move_matrix(move_matrix, constant_count, nonzero_unemitted)
                     total_multi_move_steps += 1
     finally:
         env.close()
@@ -399,15 +397,9 @@ def _run_feature_distributions(megamek_dir, port):
     if total_multi_move_steps < 5:
         pytest.skip(f"Insufficient data ({total_multi_move_steps} multi-move steps)")
 
-    dead_features = []
-    for f in range(MOVE_FEATURES):
-        pct = constant_count[f] / total_multi_move_steps * 100
-        if pct == 100.0:
-            dead_features.append(MOVE_FEATURE_NAMES[f])
-
-    assert not dead_features, (
-        f"Dead weight features (100% constant): {', '.join(dead_features)}"
-    )
+    failures = feature_distribution_failures(
+        constant_count, total_multi_move_steps, nonzero_unemitted)
+    assert not failures, "; ".join(failures)
 
 
 # ---------------------------------------------------------------------------
