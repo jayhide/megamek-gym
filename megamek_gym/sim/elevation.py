@@ -140,8 +140,15 @@ def in_building_at(board, elevation: int, x: int, y: int) -> bool:
     (Compute.java:6328-6346): the hex has a building (``BLDG_ELEV``) and
     ``-basementDepth <= elevation < its height`` -- the hex's own height,
     the basement depth once rolled. On the roof (elevation = height) a unit
-    is not inside."""
-    if board._bldg_cf[x][y] <= 0:
+    is not inside.
+
+    The hex has a building while it stands -- ``_bldg_group`` (Java's
+    ``BLDG_ELEV`` terrain, removed only by the collapse) --, not while its CF
+    is above 0: a hex brought to CF 0 in a phase keeps its building until the
+    phase ends (``applyBuildingDamage``, TWGameManager.java:27826-27856), so a
+    later attack of the phase still finds the unit inside (and the building
+    absorbs at its phase CF, TWGameManager.java:11757-11772)."""
+    if board._bldg_group[x][y] < 0:
         return False
     return -board.basement_depth(x, y) <= elevation < board._bldg_elev[x][y]
 

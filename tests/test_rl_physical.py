@@ -709,7 +709,8 @@ def test_clone_outside_the_phase_keeps_mode_and_round_log_record():
 # stands (PhysicalCalculator.java:418-424, PhysicalOption.java:101-112).
 
 from megamek_gym.sim.board import Board, HexData, Terrain  # noqa: E402
-from megamek_gym.sim.elevation import in_building  # noqa: E402
+from megamek_gym.sim.elevation import in_building, unit_elevation  # noqa: E402
+from megamek_gym.sim.firing import effective_distance  # noqa: E402
 from megamek_gym.sim.melee import (  # noqa: E402
     building_attack_options, physical_building_absorbs,
 )
@@ -782,10 +783,18 @@ def test_building_options_and_rule_choice_are_princess_in_the_mirrored_state():
     mirrored state (``building_attack_options``) is among them with her score, and
     the rule choice is her ``select_best_physical`` there. The bug this pins: before
     the building options the rule choice was not an option (``StopIteration`` in
-    ``rl_physical_phase``)."""
+    ``rl_physical_phase``).
+
+    Inside the same building on different floors the two units are out of
+    reach of each other (``Compute.effectiveDistance`` 2 or more,
+    Compute.java:2068-2073): no attack on the unit (PhysicalAttackAction.java:98)
+    and Princess skips the target altogether (PhysicalCalculator.java:288: no
+    score, no rule choice), while the attacks on the building stay open to a
+    player (a ``BuildingTarget`` is no entity: its distance is the hex
+    distance). Java's records: tests/test_buildings_same.py."""
     rng = random.Random(31)
     n = {"street": 0, "same": 0, "other": 0}
-    chose_bldg = unit_from_inside = rl_only_double = 0
+    chose_bldg = unit_from_inside = rl_only_double = apart = 0
     for _ in range(400):
         a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)
         board, p, q, where = _building_state(rng)
@@ -796,26 +805,33 @@ def test_building_options_and_rule_choice_are_princess_in_the_mirrored_state():
         assert in_building(rl, ga.board) == (where != "street")
         phase = ga.rl_physical_phase({}, [{}])
         unit = physical_options(rl, opp, ga.board, set(), rl.facing, False)
-        if where != "same":
+        floors_apart = where == "same" and unit_elevation(rl, ga.board) != unit_elevation(opp, ga.board)
+        assert effective_distance(rl, opp, ga.board) == 1 + (
+            abs(unit_elevation(rl, ga.board) - unit_elevation(opp, ga.board)) if where == "same" else 0)
+        if where != "same" or floors_apart:
             assert unit == []
+        apart += floors_apart
         unit_from_inside += bool(unit)
         assert [_strip(o) for o in phase.options[:len(unit)]] == unit
         bldg = phase.options[len(unit):]
         assert all(o["building"] and o["tn"] is None and o["can_hit"]
                    and o["plain_expected_damage"] == 0.0 for o in bldg)
-        her = building_attack_options(gb.opp_units[0], gb.rl_unit, gb.board, set(),
-                                      gb.opp_units[0].facing, False)
+        her = ([] if floors_apart else
+               building_attack_options(gb.opp_units[0], gb.rl_unit, gb.board, set(),
+                                       gb.opp_units[0].facing, False))
         mine = {_key(o): o for o in bldg}
         for h in her:
             assert _key(h) in mine and mine[_key(h)]["expected_damage"] == h["expected_damage"]
         extra = set(mine) - {_key(h) for h in her}
-        assert all(k[1] == "double_punch" and mine[k]["expected_damage"] is None for k in extra)
-        rl_only_double += bool(extra)
+        assert all((floors_apart or k[1] == "double_punch") and mine[k]["expected_damage"] is None
+                   for k in extra)
+        rl_only_double += bool(extra) and not floors_apart
         rule = select_best_physical(gb.opp_units[0], gb.rl_unit, None, arms_fired=set(),
                                     board=gb.board, secondary_facing=gb.opp_units[0].facing)
         if rule is None:
             assert phase.rule_choice is None
         else:
+            assert not floors_apart
             assert rule["building"]
             assert _key(phase.rule_choice) == _key(rule)
             assert _strip(phase.rule_choice) == _strip(rule)
@@ -824,6 +840,7 @@ def test_building_options_and_rule_choice_are_princess_in_the_mirrored_state():
     assert min(n.values()) > 80 and chose_bldg > 100 and unit_from_inside > 10, (
         n, chose_bldg, unit_from_inside)
     assert rl_only_double > 10, rl_only_double
+    assert apart > 40, apart
 
 
 def test_without_building_options_the_rule_choice_is_not_an_option(monkeypatch):

@@ -81,7 +81,9 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if attacker.movement_type == "sprint":
         return None  # Cannot fire after sprinting (TacOps)
 
-    dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
+    # Java's distance (ComputeToHit.java:499, Compute.getRangeMods :1484):
+    # inside one building the elevation difference adds to the range
+    dist = effective_distance(attacker, target, board)
 
     # Range check
     if dist > weapon.long_range:
@@ -888,9 +890,9 @@ def unit_top(unit: Unit, board: Board) -> tuple[int, int]:
     draws a mek (``LosEffects.calculateLOS``, LosEffects.java:642-653: hex
     level + ``getElevation()`` + ``Mek.height()``, 1 standing, 0 prone): on a
     roof, inside a building (prone: at the floor), in a basement, on a bridge
-    deck, at the bottom of water. Until scope step B4 a mek on a building hex
-    was drawn standing on the hex surface whatever it did
-    (``elevation.legacy_los_height``)."""
+    deck, at the bottom of water. (Until scope step B4 a mek on a building
+    hex was drawn standing on the hex surface whatever it did; that
+    convention, ``legacy_los_height``, is removed.)"""
     h = 0 if unit.prone else 1
     return board._elev[unit.x][unit.y] + unit_elevation(unit, board) + h, h
 
@@ -931,6 +933,22 @@ def in_same_building(attacker: Unit, target: Unit, board: Board) -> bool:
     if not (in_building(attacker, board) and in_building(target, board)):
         return False
     return board._bldg_group[attacker.x][attacker.y] == board._bldg_group[target.x][target.y]
+
+
+def effective_distance(attacker: Unit, target: Unit, board: Board) -> int:
+    """Java ``Compute.effectiveDistance`` (Compute.java:1978-2079) between two
+    meks on the ground: the hex distance, plus the difference of their
+    elevations (``getElevation``: above their hexes' surfaces) when both are
+    inside the same building (:2068-2073, ``isInSameBuilding``). Read by the
+    physical range check (PhysicalAttackAction.java:98), Princess's physical
+    target loop (PhysicalCalculator.java:288) and a weapon's range
+    (``Compute.effectiveWeaponDistance`` -> ``getRangeMods``, Compute.java:
+    1484; ``ComputeToHit``'s distance, ComputeToHit.java:499; the handler's
+    ``nRange``, WeaponHandler.java:1872)."""
+    d = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
+    if board.has_any_building and in_same_building(attacker, target, board):
+        d += abs(unit_elevation(attacker, board) - unit_elevation(target, board))
+    return d
 
 
 def short_building_cover(target: Unit, board: Board) -> bool:
@@ -1019,7 +1037,10 @@ def miss_hits_building(volley: "Volley", board: Board) -> bool:
     860-864, 531-554: TW p. 171): the target inside a building
     (``Compute.isInBuilding``), not infantry, the attacker at most one hex
     away."""
-    return volley.dist <= 1 and in_building(volley.target, board)
+    # the plain hex distance here (``attackingEntity.getPosition().distance``,
+    # WeaponHandler.java:862-864), not the effective one of ``volley.dist``
+    a, t = volley.attacker, volley.target
+    return board.hex_distance(a.x, a.y, t.x, t.y) <= 1 and in_building(t, board)
 
 
 def declare_fire(attacker: Unit, target: Unit, board: Board,
@@ -1086,7 +1107,9 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     if twist is None:
         twist = _find_best_twist(attacker, target, fireable, board)
     committed_facing = (attacker.facing + twist) % 6
-    volley = Volley(attacker, target, twist, flip_arms, dist,
+    # the handler's range (``nRange`` = Compute.effectiveDistance,
+    # WeaponHandler.java:1872): damage at range of the shots it resolves
+    volley = Volley(attacker, target, twist, flip_arms, effective_distance(attacker, target, board),
                     determine_hit_side(attacker, target, board),
                     cover=target_has_partial_cover(attacker, target, board, los_table))
     if board.has_any_building:

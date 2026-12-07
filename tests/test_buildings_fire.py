@@ -407,9 +407,12 @@ class TestPhaseEndBuildingDamage:
         (:28484-28488), two for the single punch (``roll`` and ``rollRight``,
         :28590-28594) -- before either resolves; the damage applies at
         resolution (``damageBuilding``, CF only), the hex collapses at the
-        phase end. Control: with the first attack's damage applied before
-        the second chooses (choose-and-resolve per unit, ``buildings-b4``),
-        the second sees CF 0, no building, and attacks nothing."""
+        phase end. A hex brought to CF 0 in the phase keeps its building
+        until the phase end (Java's ``BLDG_ELEV`` terrain, removed by
+        ``applyBuildingDamage``, TWGameManager.java:27826-27856): the second
+        unit would still find the RL unit inside and pick the building even
+        after the first attack's damage (review of the buildings merge, F3);
+        once the hex has collapsed (the phase end) there is nothing to attack."""
         from megamek_gym.sim import game_combat
         from megamek_gym.sim.game import Game
         from tests.test_buildings_inside import _Dice
@@ -447,10 +450,15 @@ class TestPhaseEndBuildingDamage:
         assert seen == [(a.entity_id, 6, 5), (c.entity_id, 6, 0)]
         assert [r["building_damage"] for r in res] == [10, 5]
         assert not g.board.has_building(3, 3)                 # collapsed at the phase end
-        # control: the first attack resolved before the second chooses
+        # CF 0 in the phase: the building stands until the phase end
         g, me, a, c = setup()
         g.board.damage_building(3, 3, 10, collapse=False)
-        assert melee.select_best_physical(c, me, None, board=g.board) is None
+        assert in_building(me, g.board)
+        assert melee.select_best_physical(c, me, None, board=g.board)["building"]
+        # control: collapsed (the phase end), no building, no attack
+        g.board.collapse_building(3, 3)
+        me.place(3, 3, 0)
+        assert not in_building(me, g.board)
 
     def test_no_building_attack_flag_left(self):
         assert not hasattr(melee, "attacks_the_building_unported")
