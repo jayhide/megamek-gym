@@ -3,6 +3,8 @@
 No JVM needed — these run fast as unit tests.
 """
 
+from collections import Counter
+
 import numpy as np
 import pytest
 
@@ -144,12 +146,89 @@ class TestSprintMovement:
 
     def test_sprint_rolls_carry_plus_two(self):
         """The +2 'Sprinting' modifier (Entity.addConditionBonuses,
-        Entity.java:8013-8015) is in a sprint's success probability: a sprint
-        and a run along the same path with a roll differ."""
-        from megamek_gym.sim.movement import sprint_piloting
-        from megamek_gym.sim.unit import AUTOMATIC_FAIL
-        assert sprint_piloting(5) == 7
-        assert sprint_piloting(AUTOMATIC_FAIL) == AUTOMATIC_FAIL
+        Entity.java:8013-8015) on every roll of a sprint, through the real
+        search and execution code: on City (Downtown) pavement, every move of
+        the RL list with a skid check (runs and sprints from several starts,
+        standing and prone: GET_UP + the move) played by ``Game._execute_move``
+        as a run and as a sprint along the same path (passing dice: every roll
+        is made) -- the sprint's piloting targets are the run's, each exactly
+        +2, in the same order (the get-up roll included); and the list's
+        success probability of each move is the product of the odds of the
+        targets its own execution rolls against, the get-up roll left out (the
+        search and the execution read the same +2)."""
+        from megamek_gym.sim.movement import _PSR_PROBS, skid_checks
+        board = MegaMekSimEnv._load_board(
+            MegaMekConfig(board="Map Set 6/16x17 City (Downtown)", backend="sim"))
+        name = "Trebuchet TBT-5S"
+
+        class Pass:
+            def randint(self, a, b):
+                return b
+
+        def targets(start, prone, move, sprint):
+            game = Game(rl_unit_name=name, opponent_unit_names=name, board=board,
+                        rl_start=start[:2], opp_starts=(1, 15), allow_sprint=True)
+            game.reset(seed=0)
+            me = game.rl_unit
+            me.x, me.y, me.facing, me.prone = start[0], start[1], start[2], prone
+            out = []
+            roll_psr, piloting_target, stand_up = (game._roll_psr, game.piloting_target,
+                                                   game._stand_up)
+            standing = []
+
+            def rec_roll(unit, modifier=0):
+                passed, target, roll = roll_psr(unit, modifier)
+                out.append(target)
+                return passed, target, roll
+
+            def rec_target(unit, modifier=0):
+                t = piloting_target(unit, modifier)
+                if standing:
+                    out.append(t)       # the get-up roll (terrain modifier 0 here)
+                return t
+
+            def rec_stand_up(*a, **kw):
+                standing.append(True)
+                try:
+                    return stand_up(*a, **kw)
+                finally:
+                    standing.pop()
+            game._roll_psr, game.piloting_target, game._stand_up = (
+                rec_roll, rec_target, rec_stand_up)
+            game.rng = Pass()
+            m = dict(move, is_sprint=sprint)
+            game._execute_move(me, [m], 0, (1, 15))
+            assert me.movement_type == ("sprint" if sprint else "run")
+            return out
+
+        def odds(ts):
+            p = 1.0
+            for t in ts:
+                p *= _PSR_PROBS[t]
+            return p
+
+        n = Counter()
+        for start in ((0, 3, 0), (1, 4, 0), (0, 12, 2), (7, 8, 1)):
+            for prone in (False, True):
+                me = Unit(template=UNIT_TEMPLATES[name], entity_id=1, owner=0)
+                me.deploy(*start)
+                me.prone = prone
+                enemy = Unit(template=UNIT_TEMPLATES[name], entity_id=2, owner=1)
+                enemy.deploy(1, 15, 3)
+                for m in enumerate_moves(me, board, enemy, allow_sprint=True):
+                    if m["mp_used"] <= me.walk_mp + 2 * prone or m.get("is_jump"):
+                        continue
+                    if not skid_checks(board, *start, m["path"], m["backward_mask"],
+                                       just_stood=prone):
+                        continue
+                    run, sprint = targets(start, prone, m, False), targets(start, prone, m, True)
+                    assert sprint == [t + 2 for t in run] and run, (start, prone, m)
+                    own = sprint if m.get("is_sprint") else run
+                    # a prone start's get-up roll is not in the path's success
+                    # probability (Java's list; movement._prone_sprint_outputs)
+                    assert m["success_probability"] == odds(own[prone:]), (start, prone, m)
+                    n[("sprint" if m.get("is_sprint") else "run", prone)] += 1
+        assert min(n.values()) >= 10 and len(n) == 4, n
 
     def test_deque_algorithm_sprint(self, tbt_unit, enemy_unit):
         """Sprint should work with the deque pathfinder."""

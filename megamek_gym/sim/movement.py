@@ -1088,8 +1088,7 @@ def run_damage_probability(unit: Unit, board: Board, sprint: bool = False) -> fl
         # "canFall()": a mek that starts the move prone makes no such roll in
         # the path's success probability (Mek.canFall: !isProne())
         return 1.0
-    hip = any(unit.hip_hits[i] and not unit.leg_bad(i) for i in range(2))
-    if unit.gyro_hits <= 0 and not hip:
+    if unit.gyro_hits <= 0 and not unit.has_hip_crit():
         return 1.0
     base = unit.base_piloting_target()
     if sprint:
@@ -1993,21 +1992,6 @@ def _mirrors_replaced(board=None) -> bool:
     return board is not None and (
         type(board).on_bridge_deck is not _BOARD_ON_BRIDGE_DECK
         or "on_bridge_deck" in getattr(board, "__dict__", ()))
-
-
-def _partition_run_sprint(best_run: dict, actual_run_mp: int
-                          ) -> tuple[dict, dict]:
-    """Split one search's best paths above walk MP into those up to *actual_run_mp*
-    and those past it (the shape of ``_build_moves_deque``'s run / sprint inputs;
-    tests of the compiled ``build_moves`` make inputs with it)."""
-    run_dict: dict = {}
-    sprint_dict: dict = {}
-    for key, data in best_run.items():
-        if data[0] <= actual_run_mp:
-            run_dict[key] = data
-        else:
-            sprint_dict[key] = data
-    return run_dict, sprint_dict
 
 
 def sprint_piloting(piloting: int) -> int:

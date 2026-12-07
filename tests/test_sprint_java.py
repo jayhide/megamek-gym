@@ -10,6 +10,14 @@ which one sprinted. Compared here:
   running and turning on pavement) with Java's target numbers, the +2
   "Sprinting" modifier included (Entity.addConditionBonuses,
   Entity.java:8013-8015), and the unit afterwards.
+  Critical rolls of a fall land on the slots Java's record names
+  (``test_skid_unit._java_crits``); a sprint whose record ends before the
+  sim's move does (a further turn after a fall, a critical record behind the
+  dice it caused) is compared up to the end of Java's record.
+* ``TestSprintMelee``: Princess's kicks and punches at the RL unit in the
+  single-bot melee games, Java's to-hit numbers against the sim's (the -1
+  "target sprinted", PhysicalAttackAction.java:253), and her per-path guess of
+  a sprinted enemy's kick (``rl.debug.physk``).
 * ``TestSprintRounds``: the round's heat buildup of a unit that sprinted (3,
   Engine.getSprintHeat; TWGameManager.java:8406-8408), no weapon or physical
   attack by it (Entity.isEligibleForFiring / isEligibleForPhysical,
@@ -31,7 +39,8 @@ from megamek_gym.sim.heat import apply_heat
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.unit import LOC_NAMES, Location, Unit
 from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
-from tests.test_skid import _JavaDice, _dice
+from tests.test_skid import _JavaDice, _split
+from tests.test_skid_unit import _java_crits
 from tools.validation.sprint_states import FIXTURE, load_fixture
 
 
@@ -51,9 +60,63 @@ def java_sprints(request):
     return megamek_dir, load_fixture()
 
 
-def replay(rec, megamek_dir, rng=None):
-    """Play *rec*'s sprint in the sim on Java's dice. Returns (unit, info,
-    dice left, the sim's piloting targets in roll order)."""
+def _dice(rec):
+    """The dice of *rec*'s move in Java's order (``seq``): piloting rolls (and
+    the fall's direction die after a failed one), hit locations, critical
+    rolls (the slots they destroyed: ``_java_crits``), pilot rolls."""
+    events = [(p["seq"], "psr", p) for p in rec["psrs"]]
+    events += [(h["seq"], "hit", h) for h in rec["hit_locations"]]
+    events += [(c["seq"], "crew", c) for c in rec["crew_rolls"]]
+    events += [(c["seq"], "crit", c) for c in rec["crits"]]
+    out = []
+    for _seq, kind, e in sorted(events, key=lambda t: t[0]):
+        if kind == "crew" and e["roll"] < 0:
+            continue                    # an automatic roll: no dice
+        out += _split(e["roll"])
+        if kind == "psr" and not e["passed"]:
+            out.append(("fall", e["fall_facing"]))
+    return out
+
+
+def _nested_critical(rec) -> int | None:
+    """The seq of the hit-location roll after which a critical roll's record
+    comes behind dice that the critical itself caused (an ammunition
+    explosion's pilot rolls: Java writes a critical's record once its hits
+    are applied, so the log does not tell where its die was rolled), else
+    None."""
+    hits = sorted(h["seq"] for h in rec["hit_locations"])
+    dice = sorted([p["seq"] for p in rec["psrs"]]
+                  + [c["seq"] for c in rec["crew_rolls"] if c["roll"] >= 0])
+    for c in sorted(rec["crits"], key=lambda c: c["seq"]):
+        hit = max((h for h in hits if h < c["seq"]), default=None)
+        if hit is not None and any(hit < q < c["seq"] for q in dice):
+            return hit
+    return None
+
+
+def _up_to(rec, seq):
+    """*rec* with Java's records after *seq* left out (the replay stops where
+    the dice run out)."""
+    out = dict(rec)
+    for k in ("psrs", "hit_locations", "crew_rolls", "crits"):
+        out[k] = [e for e in rec[k] if e["seq"] <= seq]
+    return out
+
+
+def _crit_record(rec):
+    """*rec* in the shape ``test_skid_unit._java_crits`` reads: every critical
+    roll of the move is the moving unit's."""
+    eid = rec["before"]["id"]
+    return {"before": rec["before"], "other": rec["other"],
+            "roll_log": {"crits": [dict(c, entity_id=eid) for c in rec["crits"]]}}
+
+
+def replay(rec, megamek_dir, rng=None, errors=None):
+    """Play *rec*'s sprint in the sim on Java's dice, critical hits on the
+    slots Java's record names (*errors*: where they are not). Returns (unit,
+    info, dice left, the sim's piloting targets in roll order); with Java's
+    dice run out before the move ends (a further turn: the sim keeps trying),
+    info is None and the targets are those rolled until then."""
     board = _board(megamek_dir, rec["board"])
     before, other = rec["before"], rec["other"]
     game = Game(rl_unit_name=rec["unit"], opponent_unit_names=rec["unit"], board=board,
@@ -92,7 +155,16 @@ def replay(rec, megamek_dir, rng=None):
     game._stand_up = recording_stand_up
     move = dict(rec["move"], path=tuple(map(tuple, rec["move"]["path"])), is_sprint=True)
     game.rng = rng = _JavaDice(_dice(rec), me) if rng is None else rng
-    info = game._execute_move(me, [move], 0, (other["x"], other["y"]))
+    errors = [] if errors is None else errors
+    with _java_crits(_crit_record(rec), errors) as left:
+        try:
+            info = game._execute_move(me, [move], 0, (other["x"], other["y"]))
+        except IndexError:
+            if not isinstance(rng, _JavaDice):
+                raise
+            info = None                 # Java's dice used up: the move went on in Java's next turn
+    errors += [f"Java's criticals {list(q)} not applied in the sim"
+               for q in left.values() if q]
     return me, info, getattr(rng, "remaining", 0), targets
 
 
@@ -104,9 +176,11 @@ def _state_diffs(me, after, mp=True):
                      f"{(after['x'], after['y'], after['facing'], after['prone'])}")
     for a in after["armor"]:
         loc = next(lc for lc in Location if LOC_NAMES[lc] == a["location"])
-        java = (a["armor"], a.get("rear_armor", 0), a["internal"])
-        if tuple(me.armor[loc]) != java:
-            diffs.append(f"{a['location']} sim {tuple(me.armor[loc])} java {java}")
+        # Java's negative markers of a doomed / destroyed location (IArmorState) as 0
+        java = tuple(max(0, v) for v in (a["armor"], a.get("rear_armor") or 0, a["internal"]))
+        sim = tuple(max(0, v) for v in me.armor[loc])
+        if sim != java:
+            diffs.append(f"{a['location']} sim {sim} java {java}")
     if mp and (me.mp_used, me.moved_hexes) != (after["mp_used"], after["delta_distance"]):
         diffs.append(f"MP / hexes sim {(me.mp_used, me.moved_hexes)} "
                      f"java {(after['mp_used'], after['delta_distance'])}")
@@ -120,8 +194,6 @@ _JAVA_MOVED = _JAVA_MOVED_TO_PYTHON
 
 def _not_replayed(r) -> str | None:
     """Why a sprint is left out of the replay (counted by the tests)."""
-    if r["crits"]:
-        return "critical roll (critical dice not replayed here)"
     if r["other"] is None:
         return "alone (the other unit gone)"
     if r["before"]["crew_unconscious"]:
@@ -202,8 +274,16 @@ class TestSprintMoves:
             if reason:
                 n["skipped: " + reason] += 1
                 continue
-            me, _info, dice_left, targets = replay(r, megamek_dir)
+            if _nested_critical(r) is not None:
+                n["skipped: critical with its dice inside its record"] += 1
+                continue
+            errors = []
+            me, info, dice_left, targets = replay(r, megamek_dir, errors=errors)
             java_targets = [p["target_number"] for p in r["psrs"]]
+            if errors or info is None:
+                bad.append((r["id"], "criticals / dice ran out", errors))
+                continue
+            n["with a critical roll"] += bool(r["crits"])
             if targets != java_targets:
                 bad.append((r["id"], "targets", targets, java_targets))
                 continue
@@ -233,13 +313,51 @@ class TestSprintMoves:
             n[kind] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "exact: move": 154, "exact: round": 126, "exact: firing phase": 16,
+            "exact: move": 155, "exact: round": 127, "exact: firing phase": 16,
             "exact: rolls": 27, "skid into a building (hex before it, not Java's)": 2,
-            "skipped: critical roll (critical dice not replayed here)": 9,
+            "with a critical roll": 2,
+            "skipped: critical with its dice inside its record": 1,
             "skipped: alone (the other unit gone)": 6,
             "skipped: unconscious pilot (the sim gives such a unit no move)": 6,
-            "skipped: Java's further turn after a fall (the sim: one decision per round)": 13,
-            "skipped: followed by a further turn (the sim keeps trying in the same move)": 8,
+            "skipped: Java's further turn after a fall (the sim: one decision per round)": 16,
+            "skipped: followed by a further turn (the sim keeps trying in the same move)": 11,
+        }, dict(n)
+
+    def test_moves_up_to_the_end_of_javas_record(self, java_sprints):
+        """The sprints the full replay leaves out because Java's record of
+        the move ends before the sim's move does -- a fall followed by a
+        further movement turn (``further_turn``; ``mp_used`` > 0: the record
+        *is* such a turn), and a critical roll whose record comes behind the
+        dice it caused (an ammunition explosion's pilot rolls; Java writes a
+        critical's record once its hits are applied), cut at its hit-location
+        roll -- replayed on Java's dice up to the end of the record: the sim's
+        piloting targets begin with Java's, in order, every recorded die is
+        used, and every critical roll lands on the slots Java's record names
+        (``_java_crits``). The sim then goes on (one decision per round: it
+        keeps trying to stand) where Java hands back a turn."""
+        megamek_dir, data = java_sprints
+        n = Counter()
+        bad = []
+        for r in data["moves"]:
+            reason = _not_replayed(r)
+            nested = _nested_critical(r)
+            if not (reason and "further turn" in reason) and nested is None:
+                continue
+            rec = _up_to(r, nested) if nested is not None else r
+            errors = []
+            _me, _info, dice_left, targets = replay(rec, megamek_dir, errors=errors)
+            java_targets = [p["target_number"] for p in rec["psrs"]]
+            if targets[:len(java_targets)] != java_targets or dice_left or errors:
+                bad.append((r["id"], targets, java_targets, dice_left, errors))
+                continue
+            n["critical cut" if nested is not None else reason] += 1
+            n["with a critical roll"] += bool(rec["crits"])
+            n["piloting rolls"] += len(java_targets)
+        assert not bad, bad[:10]
+        assert dict(n) == {
+            "followed by a further turn (the sim keeps trying in the same move)": 11,
+            "Java's further turn after a fall (the sim: one decision per round)": 16,
+            "critical cut": 1, "with a critical roll": 6, "piloting rolls": 34,
         }, dict(n)
 
     def test_targets_carry_plus_two(self, java_sprints):
@@ -248,7 +366,8 @@ class TestSprintMoves:
         Java's (any dice: only the first target is read)."""
         import random
         megamek_dir, data = java_sprints
-        rolled = [r for r in data["moves"] if r["psrs"] and not _not_replayed(r)]
+        rolled = [r for r in data["moves"] if r["psrs"] and not _not_replayed(r)
+                  and _nested_critical(r) is None]
         orig = Unit.base_piloting_target
 
         def no_sprint(self):
@@ -265,7 +384,7 @@ class TestSprintMoves:
                 assert targets[0] == r["psrs"][0]["target_number"] - 2, r["id"]
         finally:
             Unit.base_piloting_target = orig
-        assert len(rolled) == 103
+        assert len(rolled) == 105
 
     def test_heat_of_the_move(self, java_sprints):
         """Java's heat-phase buildup of the unit that sprinted against the
@@ -293,8 +412,8 @@ class TestSprintMoves:
             n[(r["heat"]["moved"], r["heat"]["buildup"])] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            ("MOVE_SPRINT", 3): 277, ("MOVE_SPRINT", 4): 13, ("MOVE_SKID", 2): 15,
-            ("MOVE_SKID", 3): 2, ("MOVE_RUN", 3): 1, "fired: not compared": 7,
+            ("MOVE_SPRINT", 3): 277, ("MOVE_SPRINT", 4): 13, ("MOVE_SKID", 2): 16,
+            ("MOVE_SKID", 3): 2, ("MOVE_RUN", 3): 1, "fired: not compared": 8,
         }, dict(n)
 
 
@@ -372,3 +491,160 @@ class TestSprintRounds:
         sprint (it was mapped to run, which would hide both rules)."""
         from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON
         assert _JAVA_MOVED_TO_PYTHON["MOVE_SPRINT"] == "sprint"
+
+
+# ---------------------------------------------------------------------------
+# Kicks and punches at a unit that sprinted (the fixture's ``melee`` games)
+# ---------------------------------------------------------------------------
+
+_PHYSICAL = {"kick_left": ("kick", 1), "kick_right": ("kick", 0),
+             "punch_left": ("punch", 1), "punch_right": ("punch", 0)}
+
+
+def melee_attacks(data):
+    """Princess's kicks and punches at the RL unit in the stored melee games
+    (single-bot, her weapons destroyed, the RL unit never fires: no weapon
+    fire, so both units stand in the physical phase as their moves left them),
+    in the rounds she moved first: the RL unit's movement-turn observation
+    holds her unit after her move, the RL unit's own move is its chosen legal
+    move (end hex, facing, Java's movement type, hexes moved), the next
+    observation's roll log the phase's attacks with Java's to-hit numbers.
+    Yields (game, round, attack, Princess's unit, the RL unit, Java's movement
+    type of the RL unit's move) or, for a round left out, (game, round, reason)."""
+    for g in data["melee"]:
+        steps = g["steps"]
+        for o, nxt in zip(steps, steps[1:]):
+            move = o.get("chosen_move")
+            if not move:
+                continue
+            eid = o["active_entity_id"]
+            log = nxt["roll_log"]
+            attacks = [a for a in log.get("physical_attacks", [])
+                       if a["target_id"] == eid and a["attack_type"] in _PHYSICAL]
+            if not attacks:
+                continue
+            tag = f"{g['unit']} / {g['opponent']} seed {g['seed']}"
+            me = next(u for u in o["units"] if u["id"] == eid)
+            if me["mp_used"] > 0:
+                # its ``rl_moves_first`` is false whoever moved first
+                yield tag, o["round"], "Java's further turn after a fall"
+                continue
+            if o["rl_moves_first"]:
+                yield tag, o["round"], "the RL unit moved first (her move is in no observation)"
+                continue
+            if me["crew_unconscious"]:
+                yield tag, o["round"], "the RL unit's pilot is unconscious (the sim: no move)"
+                continue
+            first = min(a["seq"] for a in attacks)
+            if any(p["entity_id"] == eid and p["seq"] < first and not p["passed"]
+                   for p in log.get("psrs", [])):
+                yield tag, o["round"], "the RL unit fell in its move"
+                continue
+            her = next(u for u in o["units"] if u["id"] != eid)
+            rl = reconstruct_unit(me, g["unit"])
+            rl.x, rl.y, rl.facing = move["dest_x"], move["dest_y"], move["facing"]
+            rl.movement_type = _JAVA_MOVED[move["movement_type"]]
+            rl.moved_hexes, rl.mp_used = move["hexes_moved"], move["mp_used"]
+            if move["mp_used"] > 0:
+                rl.prone = False
+            opp = reconstruct_unit(her, g["opponent"])
+            opp.movement_type = _JAVA_MOVED[her["moved"]]
+            opp.moved_hexes = her["delta_distance"]
+            # her spot action: with no weapon she spots in every firing phase
+            # in which she sees the RL unit (+1 on her physical to-hit;
+            # tests/sim_validation/physical_exchange.py), adjacent here
+            opp.spotting = True
+            for a in attacks:
+                yield tag, o["round"], a, opp, rl, move["movement_type"]
+
+
+def _physical_tn(attack, opp, rl, board):
+    from megamek_gym.sim import melee
+    kind, idx = _PHYSICAL[attack["attack_type"]]
+    fn = melee.compute_kick_tn if kind == "kick" else melee.compute_punch_tn
+    return fn(opp, rl, idx, board)
+
+
+class TestSprintMelee:
+    def test_physical_to_hit_at_a_sprinted_target(self, java_sprints):
+        """Every kick and punch of Princess at the RL unit in the melee games:
+        Java's to-hit number (roll log) against the sim's ``compute_kick_tn``
+        / ``compute_punch_tn`` on both units as the physical phase found
+        them, exact -- the -1 "target sprinted" of a unit that sprinted that
+        round included (PhysicalAttackAction.java:253 ->
+        Compute.getTargetMovementModifier, Compute.java:2991-2995;
+        ``melee._common_modifiers``). Control: with the sprint read as a run
+        (the -1 dropped) every attack at a sprinted target is 1 above Java's."""
+        megamek_dir, data = java_sprints
+        board = _board(megamek_dir, data["melee"][0]["board"])
+        n = Counter()
+        bad = []
+        for rec in melee_attacks(data):
+            if len(rec) == 3:
+                n["left out: " + rec[2]] += 1
+                continue
+            tag, rnd, a, opp, rl, moved = rec
+            tn = _physical_tn(a, opp, rl, board)
+            n[(moved, a["attack_type"].split("_")[0])] += 1
+            if tn != a["to_hit_tn"]:
+                bad.append((tag, rnd, a["attack_type"], tn, a["to_hit_tn"], moved))
+            if moved == "MOVE_SPRINT":
+                rl.movement_type = "run"
+                assert _physical_tn(a, opp, rl, board) == a["to_hit_tn"] + 1, (tag, rnd)
+                rl.movement_type = "sprint"
+        assert not bad, bad
+        assert dict(n) == {
+            ("MOVE_SPRINT", "kick"): 37, ("MOVE_SPRINT", "punch"): 22,
+            ("MOVE_RUN", "kick"): 12, ("MOVE_RUN", "punch"): 9,
+            ("MOVE_WALK", "kick"): 16, ("MOVE_WALK", "punch"): 11, ("MOVE_NONE", "kick"): 9,
+            "left out: the RL unit moved first (her move is in no observation)": 188,
+            "left out: Java's further turn after a fall": 19,
+            "left out: the RL unit's pilot is unconscious (the sim: no move)": 14,
+            "left out: the RL unit fell in its move": 5,
+        }, dict(n)
+
+    def test_princess_guess_of_a_sprinted_enemys_kick(self, java_sprints):
+        """Princess's physical terms of her ranked paths next to the RL unit
+        after it moved (the ``rl.debug.physk`` dump of the melee games):
+        her own kick's to-hit number and her guess of the enemy's kick at
+        her (``FireControl.guessToHitModifierPhysical``), exact per path
+        against ``princess_physical.my_kick_tn`` / ``their_kick_tn`` -- an
+        enemy that sprinted cannot kick (Compute.getAttackerMovementModifier:
+        AUTOMATIC_FAIL "attacker sprinted", Compute.java:2822-2825; the sim:
+        no guess). Java's Princess ranks no sprint path of her own here (her
+        sprints are decorations of her long-range list, PathDecorator.java:
+        132, not ported), so her ``TH_TAR_SPRINT`` (FireControl.java:384-387)
+        is not pinned by these games."""
+        from megamek_gym.sim import princess_physical as pp
+        from tests.test_princess_physical import _move, _tn, obs_pair
+        from tools.validation.princess_physical_states import PATH_FIELDS
+        megamek_dir, data = java_sprints
+        board = _board(megamek_dir, data["melee"][0]["board"])
+        n = Counter()
+        bad = []
+        for g in data["melee"]:
+            for d in g["princess"]:
+                st = d["state"]
+                me, en = obs_pair(st)
+                ctx = pp.physical_context(me, en, board, True)
+                n["decisions: enemy " + st["emoved"]] += 1
+                for p in d["paths"]:
+                    r = dict(zip(PATH_FIELDS, p))
+                    if (r["x"], r["y"]) == tuple(st["en"]) or (r["prone"] and r["mp"] > 0):
+                        n["paths left out (enemy hex / prone turn)"] += 1
+                        continue
+                    assert r["mt"] != "MOVE_SPRINT"
+                    m = _move(r)
+                    sim = (pp.my_kick_tn(m, me, ctx, board), pp.their_kick_tn(m, me, ctx, board))
+                    java = (_tn(r["my_tn"]), _tn(r["their_tn"]))
+                    n["paths"] += 1
+                    n["paths: enemy sprinted"] += st["emoved"] == "MOVE_SPRINT"
+                    if sim != java:
+                        bad.append((g["unit"], g["seed"], st["round"], r, sim, java))
+        assert not bad, bad[:5]
+        assert dict(n) == {
+            "decisions: enemy MOVE_SPRINT": 91, "decisions: enemy MOVE_RUN": 55,
+            "decisions: enemy MOVE_WALK": 35, "decisions: enemy MOVE_NONE": 36,
+            "paths": 15090, "paths: enemy sprinted": 6377,
+            "paths left out (enemy hex / prone turn)": 40,
+        }, dict(n)

@@ -1023,6 +1023,16 @@ class Unit:
         loc = (Location.RL, Location.LL)[i]
         return self.loc_destroyed[loc] and loc not in self.locs_lost_this_phase
 
+    def has_hip_crit(self) -> bool:
+        """Java ``Mek.hasHipCrit`` (Mek.java:680-703): a hip slot hit
+        (``getGoodCriticalSlots`` == 0: hit this phase counts) in a leg that is
+        not bad (``legHasHipCrit``: ``isLocationBad``, ``leg_bad`` -- a leg
+        lost this phase is only doomed). The one predicate of sprint MP
+        (``sprint_mp``), Princess's decoration MPs
+        (``princess_longrange.desired_mps``) and the running-with-damage term
+        of a path's success probability (``movement.run_damage_probability``)."""
+        return any(self.hip_hits[i] and not self.leg_bad(i) for i in range(2))
+
     def base_piloting_target(self) -> int:
         """Java ``Entity.getBasePilotingRoll(moved)`` for the sim's biped meks
         (Entity.java:7874-8003), the one base every piloting roll of the sim
@@ -1088,11 +1098,9 @@ class Unit:
     @property
     def sprint_mp(self) -> int:
         """Current sprint MP (TacOps; ``Mek.getSprintMP``, Mek.java:1050-1069):
-        twice the walk MP, the run MP with a hip hit (``Mek.hasHipCrit``,
-        :680-702: a hip slot hit in a leg that is still there -- a hip in a
-        destroyed leg does not count, ``legHasHipCrit``: ``isLocationBad``)."""
-        if any(self.hip_hits[i] and not self.loc_destroyed[(Location.RL, Location.LL)[i]]
-               for i in range(2)):
+        twice the walk MP, the run MP with a hip hit (``has_hip_crit``: a hip
+        in a destroyed leg does not count)."""
+        if self.has_hip_crit():
             return self.run_mp
         return self.walk_mp * 2
 
