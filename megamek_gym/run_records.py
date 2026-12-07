@@ -433,6 +433,13 @@ def append_oracle_record(run_dir, record, decisions=None):
     return path, jsonl_path
 
 
+def is_predictor_swap(record) -> bool:
+    """True for an eval record of a checkpoint played with another predictor in
+    place of its own (``eval.py --predictor``): not the checkpoint's own result,
+    so tables of a run's own evals leave it out."""
+    return bool((record.get("args") or {}).get("predictor") or record.get("predictor_override"))
+
+
 def load_eval_records(run_dir):
     """Load all eval records for a run, oldest first."""
     evals_dir = Path(run_dir) / EVALS_DIRNAME

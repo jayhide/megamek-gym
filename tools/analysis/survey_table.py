@@ -90,6 +90,8 @@ def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
             e = json.loads(Path(f).read_text())
             if (e.get("args") or {}).get("config"):
                 continue  # evaluated under another config (cross-board transfer), not the pairing's own board
+            if e.get("predictor_override") or (e.get("args") or {}).get("predictor"):
+                continue  # played with another predictor (eval.py --predictor), not the checkpoint's own
             s = e.get("summary", e)
             evs.append(((e.get("args") or {}).get("seed"), s["win_rate"], s["wins"], s["losses"], s["draws"],
                         s["avg_length"], zones_tag(e)))

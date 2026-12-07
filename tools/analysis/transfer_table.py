@@ -53,6 +53,8 @@ def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
         unit, src = m.group(1), m.group(2)
         for f in sorted(glob.glob(f"{d}/evals/eval_*.json")):
             e = json.loads(Path(f).read_text())
+            if e.get("predictor_override") or (e.get("args") or {}).get("predictor"):
+                continue  # played with another predictor (eval.py --predictor), not the checkpoint's own
             cfg = (e.get("args") or {}).get("config")
             if cfg:
                 cm = CONFIG_RE.search(str(cfg))
