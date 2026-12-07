@@ -279,3 +279,98 @@ identical as above): `tests/data/game_hashes.json` (the 14 default games) and `t
 (the 8 long games), the parity accepted table (the 5 BRANCH groups and the Downtown moves), and
 `megamek_gym/sim/passive_opponent_starts.json` (Downtown). **Deploy**: the merge changes `movement.py` and
 `board.py`, so a compiled pathfinder on the box is stale: rebuild it (`tools/build_pathfind.py`) at deploy.
+
+## Addendum: review fixes (branch `buildings-merge`, 2026-12-06)
+
+The independent review of the merge found four rule gaps for two units inside one building and a few stale lines.
+Each was checked against megamek main `2514e5fd00` and fixed:
+
+- **F1, "target in a building hex" +1 on a physical attack.** `PhysicalAttackAction.setCommonModifiers` passes
+  `inSameBuilding` to `Compute.getTargetTerrainModifier` (PhysicalAttackAction.java:171, 205; Compute.java:3135-3138),
+  so punch and kick both take +1 when attacker and target are inside the same building. `melee._common_modifiers` had
+  no such term (Hunchback against Hunchback in one building: punch 5 / kick 3 in the sim, 6 / 4 in Java). It also
+  enters Princess's both-punches score from inside the same building (`odds_a`, PhysicalCalculator.java:485-486). The
+  skid's accidental charge has its own `isInSameBuilding` term on the skidding unit (ChargeAttackAction.java:173, 292);
+  that term is not ported, so the charge's to-hit is unchanged.
+- **F2, the elevation term of `Compute.effectiveDistance`.** When both units are inside the same building,
+  Compute.java:2068-2073 adds the difference of their elevations to the distance. It is now
+  `firing.effective_distance`, and these read it: the physical range check (PhysicalAttackAction.java:98:
+  `_adjacent_and_able`), Princess's target loop (PhysicalCalculator.java:287-290: `select_best_physical` returns None,
+  so she does not attack a unit a floor away, not even its building), weapon range (ComputeToHit.java:499 and
+  `getRangeMods` Compute.java:1484, in `compute_to_hit`: range bracket, minimum range, prone-target modifier), and the
+  damage at range of a resolved shot (`nRange`, WeaponHandler.java:1872: `Volley.dist`). The miss rule that damages the
+  building keeps the plain hex distance (WeaponHandler.java:862-864). The RL unit can still target the building's hex,
+  because a `BuildingTarget` is not an entity and its distance is the hex distance. Its options carry no score of
+  Princess's in that case. The fire plan's damage term and her aimed-shot threshold stay on the hex distance; this was
+  not traced (BACKLOG 'Physical attacks inside buildings: open cases' (c)).
+- **F3, absorption at CF 0 before the phase end.** `elevation.in_building_at` treated a hex at CF 0 as having no
+  building. Java's `Compute.isInBuilding` reads the `BLDG_ELEV` terrain (Compute.java:6328-6346), and that terrain goes
+  only when `applyBuildingDamage` collapses the hex at the end of the phase (TWGameManager.java:27826-27856). The sim
+  now checks the building's presence (`_bldg_group`) instead. Example: both arms on a unit inside the same building on a
+  CF 4 hex, the left misses and brings the hex to CF 0, the right hits. The unit now takes 4 (the building still absorbs
+  ceil(4 / 10) = 1, TWGameManager.java:11757-11772); before the fix it took 5. Weapon fire still collapses a hex as soon
+  as it reaches CF 0 (scope step B5), so it never has this mid-phase state. A skid into a building and a basement
+  collapse check for the collapse at once.
+- **F4, no building attack after a sprint.** A unit that sprinted gets no physical turn at all
+  (`Entity.isEligibleForPhysical`, Entity.java:10943-10946). `can_punch_building` / `can_kick_building` now check for it.
+- **F7.** Stale lines about `legacy_los_height` (sim `CLAUDE.md`, the `firing.unit_top` docstring). The
+  `docs/sim-status.md` lines already speak of it as removed.
+
+**Java's records** (the review's main criticism was that the new tests pinned the sim against itself).
+`building_fire_states.py collect-same` adds the cheapest collection that needs no megamek change. It plays
+real-Princess games on Downtown with her weaponless unit inside the hardened building (14, 7)-(14, 9) next to the
+holding RL unit, with the `rl.debug.melee` dump on. Princess stayed put in every game. The fixture is
+`tests/data/building_same_attack_states.json.gz`: 9 games, 25 dump records and 1 hold duel. Its test is
+`tests/test_buildings_same.py`. What the records pin:
+
+- **Same level.** Both units on the ground floor (Hunchback, Preta) or both in basements. The records pin the inside
+  flags, `eff_dist` 1, the legality of every punch and kick at the building, and her choice and score bit for bit. From
+  the basements her kick at the building is impossible, so she takes both punches at 12.861875. That score carries
+  `odds_a` with the +1. Without the +1 the sim scored 13.99125, and that mismatch is the F1 failure.
+- **A floor apart.** The RL unit is on the floor above her or in the basement below. Java writes no dump record and
+  makes no attack or building event in 20 states. Before the fix the sim's Princess kicked the building in every one
+  of those states (F2).
+- **Weapon fire two floors apart.** A hold duel of `SAME_BUILDING_FIRE_FIXTURES`. Java's small laser (Hunchback, two
+  floors up next door) is at TN 12, long range at effective distance 3; the sim had 8 before the fix. It replays clean
+  on Java's dice. The replay compares only the hits' to-hit numbers, and this laser always missed, so the test also
+  compares the (weapon, to-hit) multiset of every Java attack. While checking that, the B4 duel `same_building_apart`
+  turned out to log only its hits: the heat after the phase shows every weapon fired (BACKLOG 'Fire-exchange replay: a
+  missed shot's to-hit number is never compared').
+
+Seeded controls: without the +1, the 10 basement records fail. Without the elevation term, the 20 floor-apart states
+fail and so do the laser's to-hit numbers. On the branch before the fix, the three Java-pinned tests fail.
+
+**Still from the source, no Java record:** the RL unit's own declaration of an attack on a unit inside the same
+building and how it resolves (the punch / kick absorption asymmetry, a miss's damage to the building). The bridge
+cannot declare an RL physical attack. That needs an RL physical-declaration action in `RLBotClient`, which the learned
+melee step's bridge part needs anyway (BACKLOG 'Java ground truth for the RL unit's physical attacks at buildings',
+updated).
+
+**Corrected test.** `test_rl_physical.py::test_building_options_and_rule_choice_are_princess_in_the_mirrored_state`
+drew different floors in its "same building" states and asserted Princess's scores and the unit attacks there. That
+was not Java's behaviour. It now asserts the effective distance, no attack on the unit, no score and no rule choice
+for units a floor apart (92 of the 400 states), with the building's hex still offered. `test_buildings_fire.py`'s 1 v 2
+building control followed the old CF-0 rule; it now keeps the building until the collapse.
+
+**New BACKLOG rows** (notes, not fixes): the physical dice convention split between `declare_building_attack` and
+`declare_physical_attack` (F5); open cases inside buildings (F6: distance 0 against a roof, `plain_expected_damage`
+without absorption, the fire plan's distance); the `dual__preta_v_preta__citydowntown` LOSS gap on 150 Java games;
+`obs_los_gap.py` reading `LosTable.los_at` for two units inside one building; the fire-exchange replay's unchecked
+misses. The missing inside-versus-roof observation feature is the existing U2 row.
+
+**Gates on the fixed tree** (`942e7da`, megamek main `2514e5fd00`):
+
+- **Unit suite** (-n 4): 2,657 passed. The only failures are the expected ones: `test_game_hash` `jenner_downtown_sprint`
+  in both forms, and `test_passive_starts.py::TestMeasurement::test_data_file_reproduces_the_tool` (Downtown, as
+  before).
+- **Game hash** in both pathfinder forms, with identical digests between the forms: the same 14 of 296 default and
+  8 of 64 long games differ from master's references, with the same digests as the branch before the fixes. None of the
+  fixes fires in the hash games, so the re-record list is unchanged.
+- **Validation** (JVM, file by file, `-n0`): `test_val_physical_exchange` 28 passed, `test_val_decision_state` 7,
+  `test_val_bridge_fields` 13, `test_val_downtown` 4, `test_val_melee_elevation` 3, `test_val_fire_exchange` 37,
+  `test_val_fire_plan` 27.
+- **Parity gate** on the 12 Downtown groups plus `princess__hunchback_v_hunchback__woodland` and
+  `dual__preta_v_preta__battleforce2` (31 cells, 12,200 games). Every group is identical to the branch's previous gate
+  except `dual__trebuchet_v_trebuchet__citydowntown`, which moved by about one game in 600 (WIN +2.3 -> +2.2, DRAW
+  -5.5 -> -5.3, CAP -6.0 -> -5.8). The same 5 BRANCH groups remain (B -> A, cause: the buildings line B2-B4). No MOVED
+  or NEW group, and the two controls are unchanged.
