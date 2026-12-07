@@ -16,6 +16,12 @@ Arms (``--arms``; the first one is the baseline the others are compared with):
                 is in sight at the decision, or the round exceeds ``--go-cap``; then the policy
   hold:X,Y      as ``go`` but the script also stays on (X, Y), facing the enemy, until the enemy
                 is in sight at the decision or the round exceeds ``--hold-cap``; then the policy
+  open:X,Y@fire as ``hold`` but sight does not hand back: the script goes to (X, Y) and stays there
+                facing the enemy until the first round in which either side fired a weapon while the
+                RL unit stood in the open (rows y >= 4) at fire time has been played, or the round
+                exceeds ``--hold-cap``; then the policy (from the next decision)
+  open:X,Y@N    the script (as ``open``) plays every decision of rounds 1..N; the policy from N + 1
+  stay:X,Y      the script (as ``open``) plays the whole game: the open hex as a fixed position
 
 The script's move at a decision: among the legal destinations (hex, facing), the one with the
 fewest rounds left to (X, Y) on the empty board (``RouteTable``: the unit's pristine move graph over
@@ -69,7 +75,7 @@ from megamek_gym.sim.unit import Unit  # noqa: E402
 POCKET = ((0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (0, 1), (1, 1), (2, 1))
 MOUTH = ((0, 2), (0, 3), (1, 3), (1, 2))
 OPEN_Y = 4  # rows y >= 4: south of the ridge
-ARM_KINDS = ("policy", "go", "hold")
+ARM_KINDS = ("policy", "go", "hold", "open", "stay")
 GO_CAP = 5
 HOLD_CAP = 12
 FAR = 10 ** 6
@@ -80,16 +86,30 @@ class Arm:
     name: str
     kind: str
     target: tuple[int, int] | None = None
+    until: str | int | None = None  # open arms: "fire" or the last scripted round
 
 
 def parse_arm(spec: str) -> Arm:
     kind, _, rest = spec.partition(":")
+    bad = ValueError(f"unknown arm {spec!r}: expected policy | go:X,Y | hold:X,Y | open:X,Y@fire | "
+                     f"open:X,Y@N | stay:X,Y")
     if kind not in ARM_KINDS or (kind == "policy") != (rest == ""):
-        raise ValueError(f"unknown arm {spec!r}: expected policy | go:X,Y | hold:X,Y")
+        raise bad
     if kind == "policy":
         return Arm(spec, kind)
-    x, y = rest.split(",")
-    return Arm(spec, kind, (int(x), int(y)))
+    rest, _, until = rest.partition("@")
+    if (kind == "open") != (until != ""):
+        raise bad
+    try:
+        x, y = rest.split(",")
+        target = (int(x), int(y))
+        if kind == "open" and until != "fire":
+            until = int(until)
+            if until < 1:
+                raise ValueError
+    except ValueError:
+        raise bad from None
+    return Arm(spec, kind, target, until if kind == "open" else None)
 
 
 def parse_seeds(text: str) -> list[int]:
@@ -186,6 +206,16 @@ def route_action(env: MegaMekSimEnv, table: RouteTable, goal: tuple[int, int]) -
     return np.array([best[1] * w + best[0], best[2]])
 
 
+def fired_in_open(entry: dict) -> bool:
+    """A round-log entry in which either side fired a weapon while the RL unit stood (at fire time)
+    in the open rows y >= ``OPEN_Y``."""
+    snap = (entry.get("phase_snapshots") or {}).get("post_movement") or entry.get("unit_states") or []
+    if not snap or snap[0].get("y", -1) < OPEN_Y:
+        return False
+    fires = [entry.get("rl_firing") or {}, ((entry.get("opp_firings") or [None])[0]) or {}]
+    return any(f.get("hits") for f in fires)
+
+
 def in_sight(game) -> bool:
     rl, opp = game.rl_unit, game.opp_units[0]
     return bool(firing.unit_los(rl, opp, game.board, game.los_table)[0]
@@ -217,7 +247,17 @@ class Driver:
         if at_goal and self.goal_round is None:
             self.goal_round = rnd
         reason = None
-        if in_sight(game):
+        if self.arm.kind == "stay":
+            return True
+        if self.arm.kind == "open":
+            if self.arm.until == "fire":
+                if any(fired_in_open(e) for e in game.round_log):
+                    reason = "fire"
+                elif rnd > self.hold_cap:
+                    reason = "cap"
+            elif rnd > self.arm.until:
+                reason = "round"
+        elif in_sight(game):
             reason = "sight"
         elif self.arm.kind == "go" and at_goal:
             reason = "goal"
@@ -338,6 +378,7 @@ def summarize_arm(games: list[dict], gammas: list[float]) -> dict:
     fis = [first_in_sight(g) for g in games]
     stand = sum(cap_class(g) in ("P", "E") for g in games)
     out = dict(games=n, wins=w, losses=l, draws=n - w - l, win_pct=pct(w), loss_pct=pct(l),
+               fight_win_share=100 * w / (w + l) if w + l else None,
                margin_pct=pct(w - l), standoff_pct=pct(stand),
                fis_le5_pct=pct(sum(f is not None and f <= 5 for f in fis)),
                never_in_sight_pct=pct(sum(f is None for f in fis)),
@@ -370,14 +411,15 @@ def format_summary(s: dict) -> str:
     def f(v, spec="{:.1f}"):
         return "-" if v is None else spec.format(v)
 
-    lines = [f"{'arm':10s} {'n':>4s} {'W / L / D':>13s} {'W-L%':>6s} {'stand%':>6s} {'fis<=5':>6s} "
-             f"{'never':>5s} {'goal%':>5s} {'open r3/6/10':>16s} {'pocket+mouth r6/10':>18s}  hand-back"]
+    lines = [f"{'arm':14s} {'n':>4s} {'W / L / D':>13s} {'W-L%':>6s} {'stand%':>6s} {'fis<=5':>6s} "
+             f"{'never':>5s} {'goal%':>5s} {'open r3/6/10':>16s} {'pocket+mouth r6/10':>18s} {'W/(W+L)':>7s}  hand-back"]
     for a, r in s["arms"].items():
-        lines.append(f"{a:10s} {r['games']:4d} {r['wins']:4d}/{r['losses']:3d}/{r['draws']:3d} "
+        lines.append(f"{a:14s} {r['games']:4d} {r['wins']:4d}/{r['losses']:3d}/{r['draws']:3d} "
                      f"{f(r['margin_pct'], '{:+.1f}'):>6s} {f(r['standoff_pct']):>6s} {f(r['fis_le5_pct']):>6s} "
                      f"{f(r['never_in_sight_pct']):>5s} {f(r['goal_reached_pct']):>5s} "
                      f"{'/'.join(f(r['open_at'][k], '{:.0f}') for k in (3, 6, 10)):>16s} "
-                     f"{'/'.join(f(r['pocket_or_mouth_at'][k], '{:.0f}') for k in (6, 10)):>18s}  "
+                     f"{'/'.join(f(r['pocket_or_mouth_at'][k], '{:.0f}') for k in (6, 10)):>18s} "
+                     f"{f(r['fight_win_share']):>7s}  "
                      f"{dict(sorted(r['handback'].items()))} r{f(r['handback_round'])}")
     lines.append("")
     lines.append(f"vs {s['baseline']} (paired on seed), return at gamma {', '.join(str(g) for g in s['gammas'])}:")
@@ -385,10 +427,10 @@ def format_summary(s: dict) -> str:
         v = r.get("vs_baseline")
         rets = "  ".join(f(r["returns"][str(g)], "{:+.3f}") for g in s["gammas"])
         if v:
-            lines.append(f"  {a:10s} win {v['win_diff']:+6.1f} ± {v['win_se']:.1f}   "
+            lines.append(f"  {a:14s} win {v['win_diff']:+6.1f} ± {v['win_se']:.1f}   "
                          f"W-L {v['margin_diff']:+6.1f} ± {v['margin_se']:.1f}   ({v['pairs']} pairs)   return {rets}")
         else:
-            lines.append(f"  {a:10s} {'':48s}   return {rets}")
+            lines.append(f"  {a:14s} {'':48s}   return {rets}")
     return "\n".join(lines)
 
 
@@ -403,7 +445,8 @@ def main(argv=None):
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--config", default=None, help="config YAML (default: the checkpoint's)")
     ap.add_argument("--arms", nargs="+", default=["policy", "go:2,4", "hold:2,4"],
-                    help="policy | go:X,Y | hold:X,Y; the first is the baseline")
+                    help="policy | go:X,Y | hold:X,Y | open:X,Y@fire | open:X,Y@N | stay:X,Y; "
+                         "the first is the baseline")
     ap.add_argument("--seeds", default="1-1000", help="env seeds, e.g. 1-1000 or 3,7,9")
     ap.add_argument("--rl-starts", nargs="*", default=None,
                     help="keep seeds whose RL start hex is one of these x,y (default: the pocket; "
