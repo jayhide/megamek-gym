@@ -22,6 +22,8 @@ build/
 
 # Training runs (TensorBoard logs, checkpoints)
 runs/
+# a worktree's `runs` symlink to the main checkout's runs/ (`runs/` matches directories only)
+/runs
 inspected_games/
 
 # Generated artifacts
