@@ -68,11 +68,22 @@ BUILDING_FIRE_FIXTURES = {
                             [_bldg(14, 7, 150), _bldg(14, 8, 150), _bldg(14, 9, 150)], 6, (), 1),
 }
 
+# Kept apart from the B4 fixture (``tests/data/building_same_attack_states.json.gz``,
+# ``building_fire_states.py collect-same``): a floor apart inside one building
+# (review of the buildings merge, F2): Compute.effectiveDistance adds the
+# elevation difference to the range (Compute.java:2068-2073) -- the Hunchback's
+# small laser two floors up at the hex next door is at long range.
+SAME_BUILDING_FIRE_FIXTURES = {
+    "same_building_floors": (TBT, _seat(14, 8), HBK, _seat(14, 9, elevation=2),
+                             [_bldg(14, 8, 150), _bldg(14, 9, 150)], 6, (), 1),
+}
+
 
 def collect_building_fire_trace(megamek_dir: str, port: int, name: str, seed: int | None = None):
     """One duel of ``BUILDING_FIRE_FIXTURES`` (both hold and fire)."""
     from tests.sim_validation.dual_collector import collect_dual_game_trace, make_hold_action
-    rl, rl_seat, opp, opp_seat, bldgs, rounds, prone, fseed = BUILDING_FIRE_FIXTURES[name]
+    rl, rl_seat, opp, opp_seat, bldgs, rounds, prone, fseed = (
+        BUILDING_FIRE_FIXTURES.get(name) or SAME_BUILDING_FIRE_FIXTURES[name])
     ents = [dict(owner=0, **rl_seat), dict(owner=1, **opp_seat)]
     return collect_dual_game_trace(
         megamek_dir=megamek_dir, port=port, max_rounds=rounds,
@@ -137,6 +148,81 @@ def collect_building_attack(megamek_dir: str, port: int, name: str):
                                opponent_fixed_coords=(8, 16), firing_strategy="princess",
                                initial_state=init, rng_seed=seed)
     log = Path(megamek_dir) / f"rl_java_{port}.log"
+    recs = [json.loads(m.group(1)) for line in open(log, errors="replace")
+            if (m := re.search(r"\[rl-melee\] (\{.*\})\s*$", line))]
+    return trace, recs
+
+
+# ---------------------------------------------------------------------------
+# Princess inside the same building as the RL unit (review of the buildings
+# merge, findings F1 / F2)
+# ---------------------------------------------------------------------------
+
+# Group 20 of City (Downtown): hardened, height 6, hexes (14, 7) / (14, 8) /
+# (14, 9) in one column. The RL unit holds (its stay) on (14, 9), Princess's
+# unit -- every weapon destroyed, so her moves and her turn are about melee --
+# starts on (14, 8) facing it. name -> (RL unit, its elevation, prone, Princess's
+# unit, her elevation, basement of (14, 8), basement of (14, 9), rounds,
+# seeds). What each pins (``tests/test_buildings_same.py``):
+#
+# * ``same_level``: both on the ground floor -- her punches and kicks at the
+#   ``BuildingTarget`` from inside, ``eff_dist`` 1, the kick she picks.
+# * ``same_level_basement``: both in basements -- her kick at the building is
+#   impossible (her base below the building's), so she scores the punches and
+#   both punches: the right arm's to-hit against the *unit* (``odds_a``,
+#   PhysicalCalculator.java:485-486) with the "target in a building hex" +1
+#   (PhysicalAttackAction.java:171, 205; Compute.java:3135-3138) in her score.
+# * ``floor_above`` / ``basement_below``: the RL unit one level above / below
+#   her, so ``Compute.effectiveDistance`` is 2 (Compute.java:2068-2073) and she
+#   skips the target (PhysicalCalculator.java:288): no dump record, no attack.
+SAME_BUILDING_HEXES = ((14, 9), (14, 8))           # RL, Princess
+SAME_BUILDING_ATTACK_CASES = {
+    "same_level": (TBT, 0, False, HBK, 0, "NONE", "NONE", 6, (1, 2)),
+    "same_level_basement": (TBT, -1, False, HBK, -1, "ONE_DEEP_NORMAL", "ONE_DEEP_NORMAL", 6,
+                            (3, 4)),
+    "same_level_preta": (HBK, 0, False, PRETA, 0, "NONE", "NONE", 6, (5,)),
+    "floor_above": (TBT, 1, False, HBK, 0, "NONE", "NONE", 6, (6, 7)),
+    "basement_below": (TBT, -1, False, HBK, 0, "NONE", "ONE_DEEP_NORMAL", 6, (8, 9)),
+}
+
+
+def collect_same_building_attack(megamek_dir: str, port: int, name: str, seed: int):
+    """One real-Princess game of ``SAME_BUILDING_ATTACK_CASES`` with the
+    ``rl.debug.melee`` dump on: (trace, dump records). Princess's weapons are
+    destroyed (``weapons_destroyed``), the RL unit holds and does not fire."""
+    import json
+    import os
+    import re
+    from pathlib import Path
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    from tests.sim_validation.collector import collect_game_trace
+    names = [n for n in os.environ.get("MEGAMEK_RL_DEBUG", "").split(",") if n]
+    if "melee" not in names:
+        os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + ["melee"])
+    rl, r_el, r_prone, opp, o_el, o_bas, r_bas, rounds, _ = SAME_BUILDING_ATTACK_CASES[name]
+    (rx, ry), (ox, oy) = SAME_BUILDING_HEXES
+    tmpl = UNIT_TEMPLATES[opp]
+
+    def stay(raw, legal):
+        me = next((u for u in raw.get("units", []) if u["id"] == raw.get("active_entity_id")), None)
+        for i, m in enumerate(legal):
+            if me and (m["dest_x"], m["dest_y"]) == (me["x"], me["y"]) and m.get("mp_used", 0) == 0:
+                return i
+        return 0
+
+    init = {"entities": [
+        {"owner": 0, "x": rx, "y": ry, "facing": 0, "elevation": r_el,
+         "place_on_server": True, **({"prone": True} if r_prone else {})},
+        {"owner": 1, "x": ox, "y": oy, "facing": 3, "elevation": o_el,
+         "place_on_server": True,
+         "weapons_destroyed": list(range(len(tmpl.weapons) + tmpl.has_ams))}],
+        "buildings": [{"x": rx, "y": ry, "cf": 150, "basement": r_bas},
+                      {"x": ox, "y": oy, "cf": 150, "basement": o_bas}]}
+    log = Path(megamek_dir) / f"rl_java_{port}.log"
+    trace = collect_game_trace(megamek_dir, port, max_rounds=rounds, action_fn=stay, rl_unit=rl,
+                               opponent_unit=opp, board=DOWNTOWN, rl_fixed_coords=(8, 1),
+                               opponent_fixed_coords=(8, 16), firing_strategy="none",
+                               initial_state=init, rng_seed=seed)
     recs = [json.loads(m.group(1)) for line in open(log, errors="replace")
             if (m := re.search(r"\[rl-melee\] (\{.*\})\s*$", line))]
     return trace, recs
