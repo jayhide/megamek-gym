@@ -106,20 +106,29 @@ def search_options(phase) -> list[dict]:
 
 
 def option_key(o: dict | None) -> tuple:
-    return ("none", -1) if o is None else (o["attack_type"], o["arm_or_leg_idx"])
+    """(attack type, limb), with ``"building"`` appended for an attack on the
+    building of an opponent inside it (``melee.rl_building_options``)."""
+    if o is None:
+        return ("none", -1)
+    key = (o["attack_type"], o["arm_or_leg_idx"])
+    return key + ("building",) if o.get("building") else key
 
 
 def option_signature(o: dict | None) -> tuple:
     """What decides an option's outcome: kind, to-hit number(s) and P(hit) x damage."""
     if o is None:
         return ("none",)
+    if o.get("building"):
+        # an automatic hit on the building: its damage decides
+        return (o["attack_type"], "building", tuple(p["damage"] for p in o["parts"]))
     return (o["attack_type"], o["tn"], round(o["plain_expected_damage"], 9))
 
 
 def option_label(o: dict | None) -> str:
-    t, i = option_key(o)
+    t, i = option_key(o)[:2]
     side = {1: "L", 0: "R"}.get(i, "")
-    return {"none": "none", "double_punch": "both_punch"}.get(t, f"{side}{t}")
+    label = {"none": "none", "double_punch": "both_punch"}.get(t, f"{side}{t}")
+    return label + "_building" if o is not None and o.get("building") else label
 
 
 def finish_round(game) -> dict:

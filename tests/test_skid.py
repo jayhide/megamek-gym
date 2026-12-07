@@ -183,11 +183,12 @@ class TestAgainstJava:
         had left the board, and the last move of a game cut at the round cap
         (the terminal observation carries no unit).
 
-        Not Java's, pinned by case (docs/sim-status.md "Skidding"): a skid
-        into a building ends inside it in Java and in the hex before it in the
-        sim, with Java's damage on Java's dice while the building carries the
-        unit (a building too weak for it collapses on it in Java: not in the
-        sim). A unit whose rear centre torso armor the fall took and which
+        A skid into a building (buildings step B2): this record has no
+        basement roll (megamek before the building fields), so the move is
+        checked through its twin in the building-fields collection -- the
+        same game and seed, the same unit state and skid dice --, which
+        ``tests/test_buildings_inside.py`` replays with the basement roll and
+        the basement falls (``_building_twin``). A unit whose rear centre torso armor the fall took and which
         then skids into water is gone in Java: a hull breach by exposure when
         its move is over (MovePathHandler.java:1076), which the sim has too
         since 2026-11-29 (until then this case was pinned as a difference:
@@ -204,6 +205,20 @@ class TestAgainstJava:
                 continue
             if r["truncated"]:
                 n["skipped: round cap"] += 1
+                continue
+            twin = _building_twin(r, megamek_dir)
+            if twin is not None:
+                # a skid into a building: the record has no basement roll
+                # (megamek before the building fields); its twin in the raw
+                # building-fields collection (same game, seed, state and dice)
+                # replays exactly with it (tests/test_buildings_inside.py)
+                kind, twin_rec = twin
+                if twin_rec is None:
+                    n[f"into a building: {kind}"] += 1
+                    continue
+                from tests.test_buildings_inside import check as check_building
+                assert not check_building(twin_rec, megamek_dir)[0], (r["id"], twin_rec["id"])
+                n["into a building: its twin replays exactly"] += 1
                 continue
             me, info, dice_left, _game = replay(r, megamek_dir)
             failed = any(not p["passed"] for p in r["psrs"] if p["trigger"] == SKID_TRIGGER)
@@ -228,22 +243,6 @@ class TestAgainstJava:
                 continue
             assert not me.pushed_off_board and not me.destroyed, r["id"]
             diffs = _state_diffs(me, r)
-            if stop == "building":
-                board = _board(megamek_dir, r["board"])
-                after = r["after"]
-                ax, ay = after["x"], after["y"]
-                # Java's unit is inside the building hex the sim stopped at
-                assert board._bldg_cf[ax][ay] > 0, r["id"]
-                assert after["elevation"] < board._bldg_roof[ax][ay], r["id"]
-                assert (ax, ay) == board.neighbor_table[me.x][me.y][info["skid_direction"]]
-                if dice_left == 0 and len(diffs) == 1 and diffs[0].startswith("hex "):
-                    n["into a building (hex differs)"] += 1
-                else:
-                    # Java rolled more dice: the building came down on the
-                    # unit (always one too weak to carry it)
-                    assert me.template.tonnage > board._bldg_cf[ax][ay], r["id"]
-                    n["into a building that collapses"] += 1
-                continue
             if diffs or dice_left:
                 bad.append((r["id"], stop, diffs, dice_left))
             n[f"exact: {stop}"] += 1
@@ -252,9 +251,43 @@ class TestAgainstJava:
             "skipped: critical roll": 6, "skipped: alone": 7, "skipped: round cap": 12,
             "exact: no skid": 326, "exact: distance": 33, "exact: terrain": 6,
             "exact: water": 6, "pushed off the board": 10,
-            "into a building (hex differs)": 7, "into a building that collapses": 1,
+            "into a building: its twin replays exactly": 6,
+            "into a building: its twin left out (several skid lines)": 2,
             "java breach in water": 2,
         }, dict(n)
+
+
+_SHORT = {"Jenner": "jenner", "Locust": "locust", "Preta": "preta", "Trebuchet": "treb",
+          "Hunchback": "hbk", "UrbanMech": "urbie"}
+
+
+@lru_cache(maxsize=None)
+def _building_records():
+    from tools.validation.building_states import FIXTURE as BFIX, load_fixture as load_b
+    return {r["id"]: r for r in load_b()["records"]} if BFIX.exists() else {}
+
+
+def _building_twin(rec, megamek_dir):
+    """For a skid of *rec* into a building (Java's unit inside a building hex
+    after the move): (why, the building-fields record of the same move or
+    None). None for any other move."""
+    after = rec["after"]
+    if after is None or not any(not p["passed"] for p in rec["psrs"] if p["trigger"] == SKID_TRIGGER):
+        return None
+    board = _board(megamek_dir, rec["board"])
+    ax, ay = after["x"], after["y"]
+    if not (board._bldg_cf[ax][ay] > 0 and after["elevation"] < board._bldg_elev[ax][ay]):
+        return None
+    _b, unit, game, i = rec["id"].split(":")
+    twin = _building_records().get(f"skid/dt_{_SHORT[unit]}_{game}:{i}")
+    if twin is None or twin["kind"] != "skid":
+        return "its twin left out (several skid lines)", None
+    for k in ("x", "y", "facing", "prone"):
+        assert twin["before"][k] == rec["before"][k], (rec["id"], k)
+    assert ([(a["location"], a["armor"], a["internal"]) for a in twin["before"]["armor"]]
+            == [(a["location"], a["armor"], a["internal"]) for a in rec["before"]["armor"]])
+    assert [p["roll"] for p in rec["psrs"]] == [p["roll"] for p in twin["roll_log"]["psrs"]][:len(rec["psrs"])]
+    return "twin", twin
 
 
 def _flat_board(paved=(), width=10, height=10, extra=None):

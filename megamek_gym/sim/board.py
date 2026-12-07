@@ -295,6 +295,52 @@ def _compute_building_roof_elevations(
     return roof
 
 
+# Java ``BasementType`` (megamek/common/enums/BasementType.java), by ordinal
+# (the value Java writes as the hex's ``BLDG_BASEMENT_TYPE`` terrain level):
+# name and depth. UNKNOWN until rolled (``Building.rollBasement``); no
+# supported board file sets one.
+BASEMENT_UNKNOWN, BASEMENT_NONE = 0, 1
+BASEMENT_TWO_DEEP_FEET, BASEMENT_ONE_DEEP_FEET, BASEMENT_ONE_DEEP_NORMAL = 2, 3, 4
+BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY, BASEMENT_ONE_DEEP_HEAD, BASEMENT_TWO_DEEP_HEAD = 5, 6, 7
+BASEMENT_NAMES = ("UNKNOWN", "NONE", "TWO_DEEP_FEET", "ONE_DEEP_FEET", "ONE_DEEP_NORMAL",
+                  "ONE_DEEP_NORMAL_INFANTRY_ONLY", "ONE_DEEP_HEAD", "TWO_DEEP_HEAD")
+BASEMENT_DEPTH = (0, 0, 2, 1, 1, 1, 1, 2)
+
+
+def _building_groups(width: int, height: int, neighbor_table: list,
+                     bldg_cf: list[list[int]], bldg_exits: list[list[int]]
+                     ) -> tuple[list[list[int]], list[int]]:
+    """Java's buildings (``BuildingTerrain`` scans a hex's exits,
+    BuildingTerrain.java:138-146): (group id per hex, -1 off a building;
+    hexes per group). The connected groups of
+    ``_compute_building_roof_elevations``; on City (Downtown) the 27 groups
+    are Java's 27 building ids (tests/test_buildings_inside.py)."""
+    gid = [[-1] * height for _ in range(width)]
+    sizes: list[int] = []
+    for sx in range(width):
+        for sy in range(height):
+            if gid[sx][sy] >= 0 or bldg_cf[sx][sy] <= 0:
+                continue
+            g = len(sizes)
+            n = 0
+            stack = [(sx, sy)]
+            while stack:
+                cx, cy = stack.pop()
+                if gid[cx][cy] >= 0:
+                    continue
+                gid[cx][cy] = g
+                n += 1
+                exits = bldg_exits[cx][cy]
+                for d in range(6):
+                    if exits & (1 << d):
+                        nx, ny = neighbor_table[cx][cy][d]
+                        if (nx >= 0 and gid[nx][ny] < 0 and bldg_cf[nx][ny] > 0
+                                and bldg_exits[nx][ny] & (1 << ((d + 3) % 6))):
+                            stack.append((nx, ny))
+            sizes.append(n)
+    return gid, sizes
+
+
 def _hex_mp_cost(elev_from: int, elev_to: int, terrain_to: int,
                  depth_to: int = 0, on_bridge: bool = False,
                  bldg_type: int = 0, rough_level: int = 1) -> int:
@@ -507,6 +553,18 @@ class Board:
             width, height, self.neighbor_table,
             self._bldg_cf, self._bldg_elev, self._bldg_exits,
         )
+        # Building state beyond the current CF (buildings step B2): the CF at
+        # the start of the phase (Java ``Building.getPhaseCF``; ``begin_phase``),
+        # the basement type per hex (``BASEMENT_*``; rolled on a unit's first
+        # entry below the roof) and whether it collapsed, Java's buildings
+        # (``_building_groups``) with their collapsed-hex counts
+        # (``Building.getCollapsedHexCount``).
+        self._bldg_phase_cf = [col[:] for col in self._bldg_cf]
+        self._bldg_basement = [[BASEMENT_UNKNOWN] * height for _ in range(width)]
+        self._bldg_basement_collapsed = [[False] * height for _ in range(width)]
+        self._bldg_group, self._bldg_group_size = _building_groups(
+            width, height, self.neighbor_table, self._bldg_cf, self._bldg_exits)
+        self._bldg_group_collapsed = [0] * len(self._bldg_group_size)
         self.mp_cost_table, self.elev_diff_table = _build_cost_tables(
             width, height, self.neighbor_table, self._elev, self._terr,
             self._depth, self._bridge_cf, self._bridge_elev,
@@ -649,19 +707,51 @@ class Board:
             if nx >= 0:
                 self._rebuild_cost_entries(nx, ny)
 
-    def damage_building(self, x: int, y: int, damage: int) -> bool:
-        """Reduce building CF by *damage*. Returns True if building collapsed."""
+    def damage_building(self, x: int, y: int, damage: int, collapse: bool = True) -> bool:
+        """Reduce building CF by *damage*. Returns True if building collapsed.
+        *collapse* False: only the CF (Java ``damageBuilding``, which neither
+        damages the units inside nor checks for a collapse); the caller
+        collapses the hex (``Game._check_for_collapse``)."""
         old_cf = self._bldg_cf[x][y]
         if old_cf <= 0:
             return False
         new_cf = max(0, old_cf - damage)
         self._bldg_cf[x][y] = new_cf
-        if new_cf <= 0:
+        if new_cf <= 0 and collapse:
             return self.collapse_building(x, y)
         return False
 
+    def begin_phase(self) -> None:
+        """The phase CF of every building hex is its current CF (Java
+        ``applyBuildingDamage`` at every phase end, TWGameManager.java:
+        27826-27856, sets ``phaseCF = currentCF``; the sim applies building
+        damage at once, so at a phase start the two agree)."""
+        for col_p, col_c in zip(self._bldg_phase_cf, self._bldg_cf):
+            col_p[:] = col_c
+
+    def basement_depth(self, x: int, y: int) -> int:
+        """Depth of the hex's basement once rolled (the hidden part of Java's
+        ``Hex.depth(true)``, Hex.java:396-412: 0 while UNKNOWN)."""
+        return BASEMENT_DEPTH[self._bldg_basement[x][y]]
+
+    def has_basement_terrain(self, x: int, y: int) -> bool:
+        """Does the hex carry Java's ``BLDG_BASEMENT_TYPE`` terrain (added when
+        the basement is rolled, BuildingTerrain.java:271-283; removed with the
+        building, Board.java:1514-1520)?"""
+        return self._bldg_cf[x][y] > 0 and self._bldg_basement[x][y] != BASEMENT_UNKNOWN
+
     def collapse_building(self, x: int, y: int) -> bool:
         """Remove building from hex and rebuild cost tables for affected hexes."""
+        g = self._bldg_group[x][y]
+        if g >= 0:
+            # Building.removeHex (Building.java:560-565): one more collapsed
+            # hex of its building, and the hex is no longer one of its hexes
+            self._bldg_group_collapsed[g] += 1
+            self._bldg_group = [col[:] for col in self._bldg_group]
+            self._bldg_group[x][y] = -1
+        self._bldg_phase_cf[x][y] = 0
+        self._bldg_basement[x][y] = BASEMENT_UNKNOWN
+        self._bldg_basement_collapsed[x][y] = False
         self._bldg_cf[x][y] = 0
         self._bldg_elev[x][y] = 0
         self._bldg_type[x][y] = 0
@@ -810,6 +900,12 @@ class Board:
         b._bldg_type = [col[:] for col in self._bldg_type]
         b._bldg_exits = [col[:] for col in self._bldg_exits]
         b._bldg_roof = [col[:] for col in self._bldg_roof]
+        b._bldg_phase_cf = [col[:] for col in self._bldg_phase_cf]
+        b._bldg_basement = [col[:] for col in self._bldg_basement]
+        b._bldg_basement_collapsed = [col[:] for col in self._bldg_basement_collapsed]
+        b._bldg_group = self._bldg_group        # copied on write (collapse_building)
+        b._bldg_group_size = self._bldg_group_size
+        b._bldg_group_collapsed = self._bldg_group_collapsed[:]
         b._rough_level = self._rough_level  # never changes (a collapse leaves rubble)
         b._paved = self._paved              # never changes
         b.has_any_pavement = self.has_any_pavement

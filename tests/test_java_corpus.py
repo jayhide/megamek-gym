@@ -115,24 +115,49 @@ PINNED: dict[str, tuple[str, int]] = {
     # tests/test_rl_list_legality.py). Left: the path a move carries.
     "M-deck": ("verified (mass and deck-to-water ported; path identity known)", 7),
     # Left on a roof: the path a move carries, as on the deck
-    "M-roof": ("known (path identity under the ported collapse filter)", 153),
+    "M-roof": ("known (path identity under the ported collapse filter)", 55),    # 153 before the level-aware stacking check (B2 review L2: no step onto an occupied roof)
     # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
     # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
     "M-roof-jump": ("unverified", 84),
     # 3589 before the prone unit's jump (2026-11-29): a prone unit inside a building is
     # on the roof to the sim, which now lists its jumps from there (+104 on the slice)
     # ... and 3693 before the collapse filter's mass term, which applies to a unit inside too
-    "M-inside": ("known (declared boundary: no unit elevation in the sim)", 2405),
-    "F-roof": ("known (a mek on a building hex is drawn on the hex surface, water-cover review)", 27),
+    # 2405 before buildings step B2 (2026-12-01): the reconstruction seats Java's
+    # elevation and a unit inside gets the moves that stay in its hex
+    # (movement.inside_moves): the sim-only roof moves of 8 decisions are gone;
+    # what is left is Java's moves out of the building (B3)
+    # 2138 before buildings step B3 (2026-12-01): the moves out of a building are
+    # Java's (megamek_gym.sim.inside); 6 of the 13 states inside are now exact. The 662
+    # left are in 7 states whose list depends on building state this corpus does not
+    # keep (ce1c938d5f: no basement types, no CF; the comparator reads the board file):
+    # 2 fit Java's list exactly with a one-deep basement under the unit, 1
+    # (skid/dt_locust_1:15) is exact in tests/data/building_states.json.gz, which
+    # carries Java's building state; with it all 286 compared decisions inside and all
+    # 2,660 inside probes are exact (tests/test_buildings_inside.py)
+    # 633 since buildings step B4 (2026-12-01): its 662 were 611 move + 51 fire entries;
+    # line of sight from each unit's own elevation (inside, in a basement) took the
+    # fire part to 22 (-41 toward Java, +12 new): the 12 are 4 states whose record lacks
+    # what the comparator needs -- a unit "standing inside" on a hex Java shows as rubble
+    # in its 4df46c5cb8 re-collection (this slice keeps no building state: the sim adds
+    # the short-building cover / same-building +1 Java has not) and one volley elevation
+    # the record does not carry (the unit moved before the next observation: the sim
+    # reads the roof, Java had it inside); every such state of the 4df46c5cb8 corpus,
+    # which carries both, is exact (docs/experiments/2026-12-01-buildings-b4.md)
+    "M-inside": ("known (the corpus keeps no building state: basements, CF, rubble; some volley elevations)", 633),
+    # F-roof (27 on the slice until 2026-12-01) is gone: buildings step B4 draws a mek on
+    # a roof on the roof (firing.unit_top: level + elevation + height, Java's
+    # LosEffects.calculateLOS, LosEffects.java:642-653). No allowance left.
     # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
     # ... 1244 before the deck-to-water rule (2026-12-01): the sim's unit on the bridge
     # hex is on the deck, so its steps into the water beside it are now refused; Java's
     # unit is under the bridge, and Java's list has no step into the water there either:
     # the cause is the Java-order search's tie order plus the own-mass collapse filter
     # (+12: Java-only (hex, facing) 8 fewer, 8 more Java-only and 10 more sim-only
-    # variants at shared end states, 2 sim-only (hex, facing)) -- the declared boundary
-    # (no unit elevation)
-    "M-under-bridge": ("partly verified (no unit elevation in the sim; how play gets there unverified)", 1256),
+    # variants at shared end states, 2 sim-only (hex, facing)) -- the declared boundary;
+    # and B2 (-10): the reconstruction seats Java's elevation under the bridge; the line
+    # of sight of 2 BattleForce 2 fire states then agrees with Java (no game puts a unit
+    # there: BattleForce 2 game hashes unchanged). 1256 on batch-1201, 1234 on buildings-b4
+    "M-under-bridge": ("partly verified (how play gets there unverified)", 1246),
     # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
     # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
     # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
@@ -175,7 +200,11 @@ PINNED: dict[str, tuple[str, int]] = {
     # (2026-12-01: the Java-order search no longer queues the deck-to-water steps Java's
     # legality filter never queues; more of the sim's paths are Java's)
     "M-prob": ("known (path identity, sim-status 'Skidding')", 2256),
-    "M-path": ("known (path identity)", 9807),   # 10295 before the collapse filter's mass term
+    # 10295 before the collapse filter's mass term; 10205 before the level-aware stacking
+    # check (B2 review L2) and the water-run / deck-to-water rules; 9807 on batch-1201,
+    # 10229 on buildings-b4 (10195 before B3: +34, variants of the 7 M-inside states above,
+    # now shared, on another path under the board file's building state)
+    "M-path": ("known (path identity)", 9831),
     # --- fire -----------------------------------------------------------------
     # Hull breach, verified as the cause on the records that carry Java's breach state
     # (megamek rl-building-fields: docs/experiments/2026-11-29-bridge-fields-and-breach.md) and
@@ -186,7 +215,9 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
     "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
     "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),
-    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 73),
+    # 73 before B2: the plans of the 2 under-bridge fire states above
+    # 71 before B4: 23 plans of the roof / inside states above follow Java's now
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 48),
     "F-plan": ("unverified", 1),
     "F-other": ("unverified", 18),
     # --- unit -------------------------------------------------------------------

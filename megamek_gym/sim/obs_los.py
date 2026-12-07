@@ -58,7 +58,9 @@ from types import SimpleNamespace
 import numpy as np
 
 from megamek_gym.sim import firing
-from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation
+from megamek_gym.sim.elevation import hex_elevation, move_end_elevation
+from megamek_gym.sim.firing import unit_top
+from megamek_gym.sim.los import los_in_building
 
 
 def move_ends_prone(game, unit, move: dict | None) -> bool:
@@ -84,17 +86,13 @@ def ghost(x: int, y: int, prone: bool, elevation: int) -> SimpleNamespace:
     return SimpleNamespace(x=x, y=y, prone=prone, elevation=elevation, elevation_at=(x, y))
 
 
-def elevation_at(unit, board, x: int, y: int) -> int:
-    """*unit*'s elevation after a move that ends in (x, y)."""
-    if (x, y) == (unit.x, unit.y):
-        return unit_elevation(unit, board)
-    return hex_elevation(board, x, y)
-
-
 def rl_ghost(game, unit, move: dict) -> SimpleNamespace:
-    """The RL unit at *move*'s destination in the state the move leaves it in."""
+    """The RL unit at *move*'s destination in the state the move leaves it in
+    (elevation: ``move_end_elevation`` -- a move from inside a building ends at
+    its steps' elevation, a stay / turn / get-up keeps the unit's own, else
+    where a move puts a mek in that hex)."""
     x, y = move["dest_x"], move["dest_y"]
-    return ghost(x, y, move_ends_prone(game, unit, move), elevation_at(unit, game.board, x, y))
+    return ghost(x, y, move_ends_prone(game, unit, move), move_end_elevation(unit, game.board, move))
 
 
 def annotate_moves(game, moves: list[dict]) -> None:
@@ -163,7 +161,10 @@ def los_block(game, cands: list[tuple[int, int]], enemy: list[tuple[int, int]],
     each candidate hex (its representative move's state) to the enemy at each
     reachable hex (standing at ``hex_elevation``; at its own hex as it is).
     The table block where both stand on the hex surface (``LosTable.effects``
-    reads the table there), ``LosTable.los_at`` for the other pairs."""
+    reads the table there) and not both inside a building, Java's line through
+    the building (``LosTable.effects_inside``, as ``firing.unit_los_full``)
+    where both tops are inside one on the line's terms
+    (``los.los_in_building``), ``LosTable.los_at`` for the other pairs."""
     board, table = game.board, game.los_table
     W = board.width
     rl, opp = game.rl_unit, game.opp_unit
@@ -171,21 +172,35 @@ def los_block(game, cands: list[tuple[int, int]], enemy: list[tuple[int, int]],
     e_idx = np.fromiter((y * W + x for x, y in enemy), dtype=np.int64, count=len(enemy))
     L = table.los_block(c_idx, e_idx).copy()
     reps = hex_representatives(legal_moves, rl.walk_mp)
-    c_h = [legacy_los_height(rl_ghost(game, rl, reps[c]), board) for c in cands]
-    e_h = [legacy_los_height(opp if (x, y) == (opp.x, opp.y)
-                             else ghost(x, y, False, hex_elevation(board, x, y)), board)
+    c_t = [unit_top(rl_ghost(game, rl, reps[c]), board) for c in cands]
+    e_t = [unit_top(opp if (x, y) == (opp.x, opp.y)
+                    else ghost(x, y, False, hex_elevation(board, x, y)), board)
            for x, y in enemy]
     elev = board._elev
-    c_off = [h != elev[x][y] + 1 for (x, y), h in zip(cands, c_h)]
-    e_off = [h != elev[x][y] + 1 for (x, y), h in zip(enemy, e_h)]
-    if not (any(c_off) or any(e_off)):
+    c_off = [t[0] != elev[x][y] + 1 for (x, y), t in zip(cands, c_t)]
+    e_off = [t[0] != elev[x][y] + 1 for (x, y), t in zip(enemy, e_t)]
+    if board.has_any_building:
+        c_in = [los_in_building(board, x, y, t[0] - elev[x][y]) for (x, y), t in zip(cands, c_t)]
+        e_in = [los_in_building(board, x, y, t[0] - elev[x][y]) for (x, y), t in zip(enemy, e_t)]
+    else:
+        c_in = [False] * len(cands)
+        e_in = [False] * len(enemy)
+    if not (any(c_off) or any(e_off) or (any(c_in) and any(e_in))):
         return L
-    los_at = table.los_at
+    los_at, inside = table.los_at, table.effects_inside
     e_off_j = [j for j, off in enumerate(e_off) if off]
-    for i, ((cx, cy), ch) in enumerate(zip(cands, c_h)):
-        cols = range(len(enemy)) if c_off[i] else e_off_j
+    e_in_j = [j for j, i_ in enumerate(e_in) if i_]
+    for i, ((cx, cy), (ch, chh)) in enumerate(zip(cands, c_t)):
+        if c_off[i]:
+            cols = range(len(enemy))
+        else:
+            cols = sorted(set(e_off_j) | set(e_in_j)) if c_in[i] else e_off_j
         row = L[i]
         for j in cols:
             ex, ey = enemy[j]
-            row[j] = los_at(cx, cy, ch, ex, ey, e_h[j])
+            eh, ehh = e_t[j]
+            if c_in[i] and e_in[j]:
+                row[j] = inside(cx, cy, ch, chh, ex, ey, eh, ehh)[0]
+            else:
+                row[j] = los_at(cx, cy, ch, ex, ey, eh)
     return L

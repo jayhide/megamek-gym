@@ -6046,10 +6046,7 @@
 0,
 0,
 2
-],
-"residual": {
-"fire | sim-only | los | A prone bridge under-bridge -> T standing open (divided line)": 2
-}
+]
 },
 "fire:topup/bf2_preta_preta_s1_4.json.gz:26:0": {
 "n": [
@@ -7313,22 +7310,15 @@
 1,
 2,
 0
-],
-"residual": {
-"fire | value | to-hit | sim +1: A standing pavement -> T standing building on-roof (divided line)": 1
-}
+]
 },
 "fire:topup/downtown_locust_locust_s1_3.json.gz:36:1": {
 "n": [
 3,
-0,
+1,
 2,
 0
-],
-"residual": {
-"fire | java-only | los | A standing building on-roof -> T standing building on-roof": 1,
-"fire | value | fire plan | plan differs with los difference": 1
-}
+]
 },
 "fire:topup/downtown_preta_hbk_s2_3.json.gz:19:0": {
 "n": [
@@ -7392,10 +7382,7 @@
 0,
 1,
 1
-],
-"residual": {
-"fire | sim-only | los | A standing pavement -> T prone building in-basement": 1
-}
+]
 },
 "fire:topup/downtown_preta_hbk_s2_3.json.gz:34:0": {
 "n": [
@@ -7403,11 +7390,7 @@
 0,
 1,
 1
-],
-"residual": {
-"fire | sim-only | los | A standing building in-building -> T prone building in-basement": 1,
-"fire | value | fire plan | plan differs with los difference": 1
-}
+]
 },
 "fire:topup/downtown_preta_hbk_s2_3.json.gz:37:0": {
 "n": [
@@ -7415,11 +7398,7 @@
 0,
 1,
 1
-],
-"residual": {
-"fire | sim-only | los | A standing building in-building -> T prone building in-basement": 1,
-"fire | value | fire plan | plan differs with los difference": 1
-}
+]
 },
 "fire:topup/downtown_preta_hbk_s2_3.json.gz:38:0": {
 "n": [
@@ -7427,11 +7406,7 @@
 0,
 1,
 1
-],
-"residual": {
-"fire | sim-only | los | A standing building in-building -> T prone building in-basement": 1,
-"fire | value | fire plan | plan differs with los difference": 1
-}
+]
 },
 "fire:topup/downtown_urbie_urbie_s1_0.json.gz:13:1": {
 "n": [
@@ -10873,7 +10848,7 @@
 "fire java no LOS": 309,
 "fire java rules out": 1931,
 "fire states": 942,
-"fire to-hit compared": 344,
+"fire to-hit compared": 345,
 "fire weapons": 2585,
 "unit states": 644,
 "unit units": 1288

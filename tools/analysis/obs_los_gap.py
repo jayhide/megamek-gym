@@ -23,7 +23,10 @@ touching the game:
 * at fire: the table's line each way vs ``unit_los`` on the round log's ``post_movement`` states.
 
 Cause of a differing pair, first match: enemy prone, self prone, water (a unit below the surface),
-deck (a unit on a bridge hex), other.
+deck (a unit on a bridge hex), building (a unit on a building hex: on its roof or inside), other.
+At fire, a pair with a unit on a building hex is skipped and counted (``skipped_building``): the
+round log's snapshots carry no elevation, so a unit inside and one on the roof cannot be told
+apart there.
 
 ``run --obs-los-rule`` plays the games with ``obs_los_rule`` switched on and reads, instead of the
 table, what the observation actually holds -- every legal move's ``has_los_per_enemy`` and two
@@ -59,11 +62,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
 from megamek_gym.config import MegaMekConfig  # noqa: E402
 from megamek_gym.sim import firing  # noqa: E402
-from megamek_gym.sim.elevation import hex_elevation, legacy_los_height, unit_elevation  # noqa: E402
+from megamek_gym.sim.elevation import hex_elevation, move_end_elevation, unit_elevation  # noqa: E402
+from megamek_gym.sim.los import los_in_building  # noqa: E402
+from megamek_gym.sim.obs_los import hex_representatives  # noqa: E402
 from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
 from megamek_gym.sim.reach import enemy_reachable_hexes  # noqa: E402
 
-CAUSES = ("enemy prone", "self prone", "water", "deck", "other")
+CAUSES = ("enemy prone", "self prone", "water", "deck", "building", "other")
 DEST_FEATURES = ("los", "def_cover", "off_cover", "def_cover_los", "off_cover_los", "def_line", "off_line")
 REACH_FEATURES = ("reach_frac", "reach_dmin")
 
@@ -84,6 +89,8 @@ def cause(a, b, board) -> str:
         return "water"
     if board._bridge_cf[a.x][a.y] > 0 or board._bridge_cf[b.x][b.y] > 0:
         return "deck"
+    if board.has_building(a.x, a.y) or board.has_building(b.x, b.y):
+        return "building"
     return "other"
 
 
@@ -92,11 +99,18 @@ def _worst(causes) -> str | None:
     return next((c for c in CAUSES if c in cs), None)
 
 
-def self_at(game, x: int, y: int):
-    """The RL unit at destination hex (x, y) in the state a move there leaves it in."""
+def self_at(game, x: int, y: int, move: dict | None = None):
+    """The RL unit at destination hex (x, y) in the state a move there leaves it in: prone on
+    the stay of a prone unit; elevation ``move_end_elevation`` of *move* (a move from inside a
+    building ends at its steps' elevation, a stay / turn / get-up keeps the unit's own) -- without
+    *move*, the unit's own in its hex, else where a move puts a mek there (``hex_elevation``)."""
     rl = game.rl_unit
     if (x, y) == (rl.x, rl.y) and rl.prone:
         return _ghost(x, y, True, unit_elevation(rl, game.board))     # the stay move
+    if move is not None:
+        return _ghost(x, y, False, move_end_elevation(rl, game.board, move))
+    if (x, y) == (rl.x, rl.y):
+        return _ghost(x, y, False, unit_elevation(rl, game.board))
     return _ghost(x, y, False, hex_elevation(game.board, x, y))
 
 
@@ -109,10 +123,11 @@ def decision_reading(game, chosen: tuple[int, int], reach_on: bool) -> dict | No
         return None
     e = live[0]
     dests = sorted({(m["dest_x"], m["dest_y"]) for m in game._cached_rl_moves})
+    reps = hex_representatives(game._cached_rl_moves, game.rl_unit.walk_mp)
     diff = {f: defaultdict(int) for f in DEST_FEATURES}
     chosen_c = {}
     for (x, y) in dests:
-        s = self_at(game, x, y)
+        s = self_at(game, x, y, reps[(x, y)])
         los_rule = firing.unit_los(s, e, board, table)[0]
         obs = {"los": table.has_los(x, y, e.x, e.y),
                "def_cover": table.has_partial_cover(e.x, e.y, x, y),
@@ -140,11 +155,11 @@ def decision_reading(game, chosen: tuple[int, int], reach_on: bool) -> dict | No
     rec = {"r": game.round, "n_dest": len(dests),
            "diff": {f: dict(v) for f, v in diff.items() if v}, "chosen": chosen_c, "cur": cur}
     if reach_on:
-        rec.update(reach_reading(game, dests, e, chosen))
+        rec.update(reach_reading(game, dests, e, chosen, reps))
     return rec
 
 
-def reach_reading(game, dests, e, chosen) -> dict:
+def reach_reading(game, dests, e, chosen, reps=None) -> dict:
     """Reach channels 3 / 4 (LOS fraction, min range with LOS) per candidate hex: the table's
     (``reach.compute_reach``) vs the rule's line, enemy standing at each reachable hex."""
     board, table = game.board, game.los_table
@@ -156,8 +171,12 @@ def reach_reading(game, dests, e, chosen) -> dict:
             egh.append(e)
         else:
             egh.append(_ghost(x, y, False, hex_elevation(board, x, y)))
-    e_h = [legacy_los_height(g, board) for g in egh]
+    # the rule's height: each unit's top as the firing phase draws it (``firing.unit_top``;
+    # on a building hex since the buildings port B4 at its own elevation, was the surface + 1)
+    e_h = [firing.unit_top(g, board)[0] for g in egh]
     e_std = [h == board.elevation(g.x, g.y) + 1 for g, h in zip(egh, e_h)]
+    # both tops inside a building: Java's line through it (firing.unit_los_full), not the table
+    e_in = [los_in_building(board, g.x, g.y, h - board.elevation(g.x, g.y)) for g, h in zip(egh, e_h)]
     c_idx = np.array([y * W + x for x, y in dests], dtype=np.int64)
     e_idx = np.array([y * W + x for x, y in enemy], dtype=np.int64)
     L = table.los_block(c_idx, e_idx)
@@ -165,15 +184,16 @@ def reach_reading(game, dests, e, chosen) -> dict:
     out = {"n_cand": len(dests), "reach_diff": {}, "reach_chosen": {}}
     diff = {f: defaultdict(int) for f in REACH_FEATURES}
     for i, (cx, cy) in enumerate(dests):
-        s = self_at(game, cx, cy)
-        s_h = legacy_los_height(s, board)
+        s = self_at(game, cx, cy, reps.get((cx, cy)) if reps else None)
+        s_h = firing.unit_top(s, board)[0]
         s_std = s_h == board.elevation(cx, cy) + 1
+        s_in = los_in_building(board, cx, cy, s_h - board.elevation(cx, cy))
         rule = L[i].copy()
         causes = []
         for j, g in enumerate(egh):
-            if s_std and e_std[j]:
+            if s_std and e_std[j] and not (s_in and e_in[j]):
                 continue      # both on the hex surface: the rule reads the table
-            v = table.los_at(cx, cy, s_h, g.x, g.y, e_h[j])
+            v = bool(firing.unit_los(s, g, board, table)[0])
             if v != rule[j]:
                 rule[j] = v
                 causes.append(cause(s, g, board))
@@ -350,6 +370,9 @@ def fire_reading(game) -> dict | None:
         return None
     board, table = game.board, game.los_table
     out = {"r": entry.get("round")}
+    if board.has_building(a.x, a.y) or board.has_building(b.x, b.y):
+        out["skipped_building"] = True      # no elevation in the snapshot (module docstring)
+        return out
     for key, (s, t), (cs, ct) in (("rl_sees", (a, b), (a, b)), ("opp_sees", (b, a), (a, b))):
         if bool(table.has_los(s.x, s.y, t.x, t.y)) != bool(firing.unit_los(s, t, board, table)[0]):
             out[key] = cause(cs, ct, board)
@@ -415,7 +438,7 @@ def cell_of(checkpoint: str) -> tuple[str, str, str]:
 def aggregate(recs) -> dict:
     """Pooled counts over records (``run`` outputs): decisions, destination hexes, per-feature
     differing hexes / decisions with any / chosen, by cause; at-fire per direction."""
-    A = {"decisions": 0, "dest": 0, "cand": 0, "fires": 0, "games": 0,
+    A = {"decisions": 0, "dest": 0, "cand": 0, "fires": 0, "fires_skipped": 0, "games": 0,
          "hex": {f: defaultdict(int) for f in DEST_FEATURES + REACH_FEATURES},
          "any": {f: 0 for f in DEST_FEATURES + REACH_FEATURES},
          "chosen": {f: defaultdict(int) for f in DEST_FEATURES + REACH_FEATURES},
@@ -438,6 +461,9 @@ def aggregate(recs) -> dict:
                 if d.get("cur"):
                     A["cur"][d["cur"]] += 1
             for f in g["fires"]:
+                if f.get("skipped_building"):
+                    A["fires_skipped"] += 1
+                    continue
                 A["fires"] += 1
                 for k in ("rl_sees", "opp_sees"):
                     if f.get(k):
