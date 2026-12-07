@@ -233,30 +233,42 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
     hw = W * H
     n = {f: 0 for f in RULE_FEATURES}
     bad = {f: 0 for f in RULE_FEATURES}
+    # values where the standing table is not the rule: the states the check exercised
+    tbl = {f: 0 for f in RULE_FEATURES}
 
     def rule_of(move):
         s = rule_self(game, move)
         return (bool(firing.unit_los(s, e, board, table)[0]),
                 bool(firing.unit_los(e, s, board, table)[2]),
                 bool(firing.unit_los(s, e, board, table)[2]), s)
+    def table_of(x, y):
+        return (table.has_los(x, y, e.x, e.y), table.has_partial_cover(e.x, e.y, x, y),
+                table.has_partial_cover(x, y, e.x, e.y))
     for m in game._cached_rl_moves:
         los, dfn, off, _ = rule_of(m)
-        for f, obs, rule in (("move_los", m["has_los_per_enemy"][0], los),
-                             ("move_def", m["defensive_partial_cover_per_enemy"][0], dfn),
-                             ("move_off", m["offensive_partial_cover_per_enemy"][0], off)):
+        t = table_of(m["dest_x"], m["dest_y"])
+        for f, obs, rule, tv in (("move_los", m["has_los_per_enemy"][0], los, t[0]),
+                                 ("move_def", m["defensive_partial_cover_per_enemy"][0], dfn, t[1]),
+                                 ("move_off", m["offensive_partial_cover_per_enemy"][0], off, t[2])):
             n[f] += 1
             bad[f] += int(bool(obs) != rule)
+            tbl[f] += int(bool(tv) != rule)
     reps = hex_representatives(game._cached_rl_moves, game.rl_unit.walk_mp)
     rule_by_hex = {}
     for (x, y), m in reps.items():
         los, dfn, off, s = rule_by_hex[(x, y)] = rule_of(m)
         idx = y * W + x
-        for f, ch, rule in (("ch_los", 2, los), ("ch_def", 4, dfn), ("ch_off", 5, off)):
+        t = table_of(x, y)
+        for f, ch, rule, tv in (("ch_los", 2, los, t[0]), ("ch_def", 4, dfn, t[1]),
+                                ("ch_off", 5, off, t[2])):
             n[f] += 1
             bad[f] += int(bool(vec[OBS_SIZE + (_ENEMY1_CH_BASE + ch) * hw + idx]) != rule)
+            tbl[f] += int(bool(tv) != rule)
+    rl = game.rl_unit
+    cur = bool(firing.unit_los(rl, e, board, table)[0])
     n["los_current"] += 1
-    bad["los_current"] += int(bool(env._last_raw_obs["has_los_current_per_enemy"][0])
-                           != bool(firing.unit_los(game.rl_unit, e, board, table)[0]))
+    bad["los_current"] += int(bool(env._last_raw_obs["has_los_current_per_enemy"][0]) != cur)
+    tbl["los_current"] += int(bool(table.has_los(rl.x, rl.y, e.x, e.y)) != cur)
     if reach_on:
         cfg = env.config
         base = OBS_SIZE + reach_channel_base(cfg.jump_mode, cfg.princess_reply_channels) * hw
@@ -269,14 +281,19 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
             valid = ds != 0
             if not valid.any():
                 valid[:] = True
-            lv = los & valid
-            frac = np.float32(lv.sum() / valid.sum())
-            dmin = np.float32((ds[lv].min() if lv.any() else 0) / DIST_SCALE)
+
+            def planes(los):
+                lv = los & valid
+                return (np.float32(lv.sum() / valid.sum()),
+                        np.float32((ds[lv].min() if lv.any() else 0) / DIST_SCALE))
+            rule_p = planes(los)
+            table_p = planes(np.array([table.has_los(cx, cy, g.x, g.y) for g in egh]))
             idx = cy * W + cx
-            for f, ch, rule in (("reach_frac", 3, frac), ("reach_dmin", 4, dmin)):
+            for k, (f, ch) in enumerate((("reach_frac", 3), ("reach_dmin", 4))):
                 n[f] += 1
-                bad[f] += int(vec[base + ch * hw + idx] != rule)
-    return {"r": game.round, "n": n, "bad": bad}
+                bad[f] += int(vec[base + ch * hw + idx] != rule_p[k])
+                tbl[f] += int(table_p[k] != rule_p[k])
+    return {"r": game.round, "n": n, "bad": bad, "tbl": tbl}
 
 
 def fire_reading(game) -> dict | None:
@@ -412,9 +429,11 @@ def verdict(A: dict) -> str:
 
 def rule_report(recs) -> str:
     """The ``run --obs-los-rule`` records: per board, values compared and values differing."""
-    by_board = defaultdict(lambda: ({f: 0 for f in RULE_FEATURES}, {f: 0 for f in RULE_FEATURES}, [0, 0]))
+    def zero():
+        return {f: 0 for f in RULE_FEATURES}
+    by_board = defaultdict(lambda: (zero(), zero(), zero(), [0, 0]))
     for r in recs:
-        n, bad, gd = by_board[r["board"]]
+        n, bad, tbl, gd = by_board[r["board"]]
         for g in r["games"]:
             gd[0] += 1
             for d in g["decisions"]:
@@ -422,13 +441,15 @@ def rule_report(recs) -> str:
                 for f in RULE_FEATURES:
                     n[f] += d["n"][f]
                     bad[f] += d["bad"][f]
-    out = ["## Observation vs the rule, `obs_los_rule` on (differing / compared)\n",
+                    tbl[f] += d.get("tbl", {}).get(f, 0)
+    out = ["## Observation vs the rule, `obs_los_rule` on (differing / compared; in brackets: values "
+           "where the standing table is not the rule)\n",
            "| Board | games | decisions | " + " | ".join(f"`{f}`" for f in RULE_FEATURES) + " |",
            "|---|---|---|" + "---|" * len(RULE_FEATURES)]
     for b in sorted(by_board):
-        n, bad, (games, decs) = by_board[b]
+        n, bad, tbl, (games, decs) = by_board[b]
         out.append(f"| {b} | {games} | {decs} | " + " | ".join(
-            f"{bad[f]} / {n[f]}" if n[f] else "—" for f in RULE_FEATURES) + " |")
+            f"{bad[f]} / {n[f]} ({tbl[f]})" if n[f] else "—" for f in RULE_FEATURES) + " |")
     return "\n".join(out) + "\n"
 
 

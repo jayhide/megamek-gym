@@ -293,23 +293,39 @@ class TestRandomStates:
         env = MegaMekSimEnv(config=_cfg(board=board))
         rng = np.random.default_rng(7)
         compared = {f: 0 for f in tool.RULE_FEATURES}
+        exercised = {f: 0 for f in tool.RULE_FEATURES}   # values where the table is not the rule
         for seed in range(3):
             env.reset(seed=100 + seed)
             for _ in range(8):
                 game = env._game
                 if game.terminated or game.truncated:
                     break
-                game.rl_unit.prone = bool(rng.random() < 0.4)
-                game.opp_unit.prone = bool(rng.random() < 0.4)
+                rl, opp, board_ = game.rl_unit, game.opp_unit, game.board
+                if rng.random() < 0.6:
+                    # the enemy within four hexes of the RL unit, off buildings (lines that
+                    # can differ; a random game keeps them far apart most of the time)
+                    near = [(x, y) for x in range(board_.width) for y in range(board_.height)
+                            if 1 <= board_.hex_distance(x, y, rl.x, rl.y) <= 4
+                            and not board_.has_building(x, y)]
+                    x, y = near[rng.integers(len(near))]
+                    opp.place(x, y, hex_elevation(board_, x, y))
+                rl.prone = bool(rng.random() < 0.4)
+                opp.prone = bool(rng.random() < 0.4)
                 vec, _ = _rebuild(env)
                 d = tool.rule_reading(env, game, vec, True)
                 if d is not None:
                     assert d["bad"] == {f: 0 for f in tool.RULE_FEATURES}, (board, seed, d)
                     for f in compared:
                         compared[f] += d["n"][f]
+                        exercised[f] += d["tbl"][f]
                 if not _random_steps(env, rng, 1):
                     break
         assert all(compared.values()), compared
+        if board in (WOODLAND, DESERT):
+            # the check met values the table gets wrong (on BattleForce 2 and Downtown random
+            # states rarely do: depth-1 water changes no line there, buildings block both;
+            # the constructed water / submerged tests above cover those)
+            assert exercised["move_los"] and exercised["los_current"] and exercised["reach_frac"], exercised
 
     def test_reading_sees_the_table(self):
         """Control: with the switch off, the same reading counts the table's differences."""
@@ -319,6 +335,8 @@ class TestRandomStates:
         vec, _ = _rebuild(env)
         d = tool.rule_reading(env, game, vec, True)
         assert d["bad"]["move_los"] > 0
+        # with the switch off the observation is the table: the same values are counted
+        assert d["bad"] == d["tbl"]
 
 
 class TestReplyBlocks:
@@ -432,4 +450,4 @@ def test_tool_rule_report():
     rec = {"board": BF2, "obs_los_rule": True, "games": [
         {"decisions": [{"r": 1, "n": {**zero, "move_los": 7}, "bad": {**zero, "move_los": 1}}]}]}
     out = tool.rule_report([rec])
-    assert "| Map Set 6/16x17 BattleForce 2 | 1 | 1 | 1 / 7 |" in out
+    assert "| Map Set 6/16x17 BattleForce 2 | 1 | 1 | 1 / 7 (0) |" in out
