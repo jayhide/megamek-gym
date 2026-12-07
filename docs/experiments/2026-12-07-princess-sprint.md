@@ -155,7 +155,7 @@ With `allow_sprint` off: none (gates below). With `allow_sprint` on:
 - `reply.predict_replies` passes the option, so `princess_reply_channels`, `princess_reply_ghost`,
   `predicted_reply_oracle_hex` and `predicted_reply_correct_prob` change with it under
   `allow_sprint` (no checkpoint was trained with both);
-- the game-hash sprint cells change (list in "Gates"); references not re-recorded.
+- the game-hash sprint cells change (list in "Gates"); `game_hashes.json` re-recorded with the review fixes.
 
 ## Gates
 
@@ -190,6 +190,29 @@ All measured on the branch's tree (workstation, 2026-12-07).
   noisy): ms per step with `allow_sprint` on, master → branch: Hunchback Woodland 8.5 → 8.6,
   Locust Desert Mountain 2 23.7 → 23.1, Trebuchet Woodland 11.9 → 12.9; with the option off
   unchanged. She sprinted in 13 / 16 / 10 of those games' rounds on the branch, 0 on master.
+
+**Gates of the review fixes** (branch `princess-sprint-fix` at `6c3334d`, master `bf07f8d` merged,
+megamek `main` = `bc731f3993`; workstation, 2026-12-07, clean tree):
+
+- **Unit suite** (`-n 6`): 2,932 passed, 2 failed: `test_game_hash.py::
+  test_games_match_the_reference[compiled-jenner_downtown_sprint]` and `[python-...]`.
+- **Validation suite** (one run, `--trace-workers 3`): 248 passed, no error.
+- **Parity gate** (`--workers 4`, compiled pathfinder, 25,000 sim games): every group ok, "GATE:
+  no group moved"; no MOVED / BRANCH group.
+- **Game hash**: the long reference IDENTICAL in both forms; `game_hashes.json` 11 games differ,
+  the same 11 as above (`locust_bf2_sprint` 1000, 1001, 1003, 1005, 1006, 1007;
+  `jenner_downtown_sprint` 1001–1005), recorded identical in the compiled and the pure-Python
+  form; re-recorded from `6c3334d` in its own commit (reference sim pin `6c3334d`).
+- **Mutations** (scratch copy, `test_princess_sprint.py` + `test_reply.py` +
+  `test_reconstruct_roundtrip.py`): every one of 14 fails at least one test — the search to run MP
+  (15), the F1 water tag (1), a sprint's skid factors without +2 (2), its running-with-damage roll
+  without +2 (1), `candidate_end_states` without sprint turns (3), prone decorations without them
+  (1, the direct `decorate` test only: the game cannot reach it, a prone unit's long path always
+  keeps its get-up), prone turns not flagged (12), long-range sprints not flagged (25), the old
+  zero rule (11), an own kick after a sprint (1), the game not passing the option to her list (2)
+  or to the RL unit's end states (1), `reply.py` not passing it (1), reconstruct without the leg
+  actuators (6). The former "+2 on a long-range sprint path's water rolls" has no code left to
+  mutate: after the F1 fix a sprint path enters no water.
 
 ## Conclusion
 
