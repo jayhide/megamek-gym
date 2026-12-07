@@ -21,6 +21,7 @@ from tools.validation.smoke_test_all import (
     run_episode,
     _random_action,
     _stand_still_action,
+    flat_move_matrix,
 )
 
 import gymnasium
@@ -33,8 +34,6 @@ from megamek_gym.observation import (
     compute_obs_size_spatial,
     MOVE_FEATURES,
     MOVE_FEATURE_NAMES,
-    UNIT_FEATURES,
-    GLOBAL_FEATURES,
 )
 from tests.test_cross_validation import validate_observation
 
@@ -362,10 +361,7 @@ def _run_feature_distributions(megamek_dir, port):
     )
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
 
-    board_w = config.resolved_board_width
-    board_h = config.resolved_board_height
     max_moves = config.max_legal_moves
-    move_offset = 2 * UNIT_FEATURES + GLOBAL_FEATURES
 
     constant_count = [0] * MOVE_FEATURES
     total_multi_move_steps = 0
@@ -375,8 +371,7 @@ def _run_feature_distributions(megamek_dir, port):
             obs, info = env.reset()
             n = min(info.get("n_legal_moves", 0), max_moves)
             if n >= 2:
-                move_block = obs[move_offset: move_offset + n * MOVE_FEATURES]
-                move_matrix = move_block.reshape(n, MOVE_FEATURES)
+                move_matrix = flat_move_matrix(obs, n)
                 for f in range(MOVE_FEATURES):
                     if np.all(move_matrix[:, f] == move_matrix[0, f]):
                         constant_count[f] += 1
@@ -393,8 +388,7 @@ def _run_feature_distributions(megamek_dir, port):
 
                 n = min(info.get("n_legal_moves", 0), max_moves)
                 if n >= 2:
-                    move_block = obs[move_offset: move_offset + n * MOVE_FEATURES]
-                    move_matrix = move_block.reshape(n, MOVE_FEATURES)
+                    move_matrix = flat_move_matrix(obs, n)
                     for f in range(MOVE_FEATURES):
                         if np.all(move_matrix[:, f] == move_matrix[0, f]):
                             constant_count[f] += 1

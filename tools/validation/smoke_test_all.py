@@ -33,7 +33,7 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import (
     compute_obs_size, compute_obs_size_spatial,
     format_observation,
-    MOVE_FEATURES, MOVE_FEATURE_NAMES, UNIT_FEATURES, GLOBAL_FEATURES,
+    MOVE_FEATURES, MOVE_FEATURE_NAMES, OBS_SIZE,
 )
 from tests.test_cross_validation import validate_observation
 
@@ -671,6 +671,15 @@ def test_spatial_action_space(megamek_dir, port, verbose):
         env.close()
 
 
+def flat_move_matrix(obs: np.ndarray, n: int) -> np.ndarray:
+    """The first *n* rows of a flat observation's per-move block, (n, MOVE_FEATURES).
+
+    The block follows the base features (``OBS_SIZE``: units, global, tactical;
+    ``observation.flatten_observation``); a flat observation has no board grid.
+    """
+    return obs[OBS_SIZE: OBS_SIZE + n * MOVE_FEATURES].reshape(n, MOVE_FEATURES)
+
+
 def test_feature_distributions(megamek_dir, port, verbose):
     """Feature distributions: per-move features must vary between legal moves."""
     config = base_config(megamek_dir, port, max_game_rounds=50)
@@ -678,11 +687,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
         return True, "Skipped (flat-only test, action_space_type=hierarchical)"
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
 
-    board_w = config.resolved_board_width
-    board_h = config.resolved_board_height
-    board_size = board_w * board_h
     max_moves = config.max_legal_moves
-    move_offset = board_size + 2 * UNIT_FEATURES + GLOBAL_FEATURES
 
     constant_count = [0] * MOVE_FEATURES
     total_multi_move_steps = 0
@@ -693,8 +698,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
             # Collect from reset obs (cap at max_legal_moves — obs is zero-padded beyond that)
             n = min(info.get("n_legal_moves", 0), max_moves)
             if n >= 2:
-                move_block = obs[move_offset : move_offset + n * MOVE_FEATURES]
-                move_matrix = move_block.reshape(n, MOVE_FEATURES)
+                move_matrix = flat_move_matrix(obs, n)
                 for f in range(MOVE_FEATURES):
                     col = move_matrix[:, f]
                     if np.all(col == col[0]):
@@ -713,8 +717,7 @@ def test_feature_distributions(megamek_dir, port, verbose):
 
                 n = min(info.get("n_legal_moves", 0), max_moves)
                 if n >= 2:
-                    move_block = obs[move_offset : move_offset + n * MOVE_FEATURES]
-                    move_matrix = move_block.reshape(n, MOVE_FEATURES)
+                    move_matrix = flat_move_matrix(obs, n)
                     for f in range(MOVE_FEATURES):
                         col = move_matrix[:, f]
                         if np.all(col == col[0]):
