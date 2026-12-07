@@ -6,6 +6,7 @@ import gzip
 import importlib.util
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -65,7 +66,11 @@ def test_parse_arms_and_seeds():
     assert po.parse_arm("policy") == po.Arm("policy", "policy", None)
     assert po.parse_arm("go:2,4") == po.Arm("go:2,4", "go", (2, 4))
     assert po.parse_arm("hold:0,5").target == (0, 5)
-    for bad in ("walk:2,4", "policy:1,1", "go", "hold:"):
+    assert po.parse_arm("open:2,4@fire") == po.Arm("open:2,4@fire", "open", (2, 4), "fire")
+    assert po.parse_arm("open:0,5@6") == po.Arm("open:0,5@6", "open", (0, 5), 6)
+    assert po.parse_arm("stay:3,4") == po.Arm("stay:3,4", "stay", (3, 4), None)
+    for bad in ("walk:2,4", "policy:1,1", "go", "hold:", "open:2,4", "open:2,4@0", "open:2,4@x",
+                "stay:2,4@6", "go:2,4@6", "open:2@6"):
         with pytest.raises(ValueError):
             po.parse_arm(bad)
     assert po.parse_seeds("1-3,7") == [1, 2, 3, 7] and po.parse_seeds("5") == [5]
@@ -185,3 +190,76 @@ def test_cli_writes_gz(ckpt, tmp_path, capsys):
     rec = json.loads(gzip.decompress(out.read_bytes()))
     assert rec["arms"] == ["policy", "hold:2,4"] and rec["games"]
     assert rec["rl_starts"] == [list(h) for h in po.POCKET]
+
+
+OPEN_ARMS = ["policy", "open:2,4@fire", "open:0,5@3", "stay:2,4"]
+
+
+def _entry(y, rl_shots=0, opp_shots=0, snapshots=True):
+    units = [{"x": 2, "y": y}, {"x": 5, "y": 9}]
+    e = {"rl_firing": {"hits": [{"hit": False}] * rl_shots}, "opp_firings": [{"hits": [{"hit": True}] * opp_shots}]}
+    if snapshots:
+        e["phase_snapshots"] = {"post_movement": units}
+    else:
+        e["unit_states"] = units
+    return e
+
+
+def test_fired_in_open():
+    assert po.fired_in_open(_entry(4, rl_shots=1))
+    assert po.fired_in_open(_entry(6, opp_shots=2))
+    assert po.fired_in_open(_entry(5, rl_shots=1, snapshots=False))
+    assert not po.fired_in_open(_entry(4))  # no fire
+    assert not po.fired_in_open(_entry(3, rl_shots=2, opp_shots=1))  # fire, but the RL unit not in the open
+    assert not po.fired_in_open({"rl_firing": None, "opp_firings": []})
+
+
+@pytest.fixture(scope="module")
+def played_open(ckpt):
+    return po.run(str(ckpt), OPEN_ARMS, SEEDS)
+
+
+def test_open_and_stay_arms_hand_back_by_their_rule(played_open):
+    _, games = played_open
+    by = {a: [g for g in games if g["arm"] == a] for a in OPEN_ARMS}
+    seeds = [g["seed"] for g in by["policy"]]
+    assert seeds and all([g["seed"] for g in by[a]] == seeds for a in OPEN_ARMS)
+    reasons = Counter()
+    for a in OPEN_ARMS[1:]:
+        arm = po.parse_arm(a)
+        for g in by[a]:
+            rs = {r["r"]: r for r in g["round_series"]}
+            reasons[(a, g["handback_reason"])] += 1
+            fired = [r for r in sorted(rs) if (r_ := rs[r])["pos"][0][1] >= po.OPEN_Y and any(r_["shots"])]
+            if g["handback_reason"] is None:  # scripted to the end
+                assert g["script_steps"] == g["rounds"]
+                if arm.kind == "open" and arm.until == "fire":
+                    # never fired in the open before the last decision, and the cap not passed
+                    assert all(r >= g["rounds"] for r in fired) and g["rounds"] <= po.HOLD_CAP
+                elif arm.kind == "open":
+                    assert g["rounds"] <= arm.until
+                continue
+            assert arm.kind == "open"  # stay never hands back
+            assert g["script_steps"] == g["handback_round"] - 1
+            if arm.until == "fire":
+                assert g["handback_reason"] in ("fire", "cap")
+                if g["handback_reason"] == "fire":  # the round before the hand-back is the first fire in the open
+                    assert fired and fired[0] == g["handback_round"] - 1
+                else:
+                    assert g["handback_round"] == po.HOLD_CAP + 1 and not fired
+            else:
+                assert g["handback_reason"] == "round" and g["handback_round"] == arm.until + 1
+            if g["goal_round"] is not None:  # on the target the script stays there until the hand-back
+                end = g["handback_round"] or g["rounds"] + 1
+                for r in range(g["goal_round"], end):
+                    if r in rs:
+                        assert tuple(rs[r]["pos"][0]) == arm.target
+    for a in OPEN_ARMS[1:]:  # the script plays to the end in stay; open hands back by its rule
+        assert sum(g["script_steps"] for g in by[a]) > 0
+    assert reasons[("open:0,5@3", "round")] > 0 and reasons[("open:2,4@fire", "fire")] > 0
+    assert reasons[("stay:2,4", None)] == len(seeds)
+    s = po.summarize(games, OPEN_ARMS, [0.9])
+    assert s["arms"]["stay:2,4"]["handback"] == {"None": len(seeds)}
+    w, l = s["arms"]["stay:2,4"]["wins"], s["arms"]["stay:2,4"]["losses"]
+    assert s["arms"]["stay:2,4"]["fight_win_share"] == (100 * w / (w + l) if w + l else None)
+    assert "open:2,4@fire" in po.format_summary(s)
