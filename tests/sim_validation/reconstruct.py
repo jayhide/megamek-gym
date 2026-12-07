@@ -77,6 +77,9 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         # Java's "destroyed" is Mounted.isDestroyed(): the sim's mount state
         # (False for a missing mount of a blown-off limb)
         unit.weapon_mount_destroyed[i] = unit.weapon_destroyed[i]
+        if k < len(same_name) and "mount_destroyed" in same_name[k]:
+            # a sim record (``Unit.to_obs_dict``) carries the mount state apart
+            unit.weapon_mount_destroyed[i] = same_name[k]["mount_destroyed"]
 
     # The AMS is a weapon in Java's list and equipment in the sim template
     for jw in java_weapons:
@@ -97,6 +100,7 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         # RL client's own copy is auto-woken (RLBotClient.continueMovementFor),
         # so the firing report's ``immobile`` is the server's state.
         unit.pilot_hits = crit.get("pilot_hits", 0)
+        unit.cockpit_hits = crit.get("cockpit_hits", 0)
 
         rl = crit.get("right_leg", {})
         ll = crit.get("left_leg", {})
@@ -123,6 +127,17 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     if "crew_unconscious" in java_unit_dict:
         unit.unconscious = bool(java_unit_dict["crew_unconscious"])
 
+    # Fields only a sim record carries (``Unit.to_obs_dict``; absent from
+    # Java's observation): limbs blown off, equipment mounts destroyed (Battle
+    # Value), a dead pilot. Read when present, so that a sim unit's record
+    # rebuilds the unit it came from (tests/test_reconstruct_roundtrip.py).
+    if "blown_off" in java_unit_dict:
+        unit.blown_off_locs = {Location(loc) for loc in java_unit_dict["blown_off"]}
+    if "equipment_mount_destroyed" in java_unit_dict:
+        unit.equipment_mount_destroyed = list(java_unit_dict["equipment_mount_destroyed"])
+    if java_unit_dict.get("crew_dead"):
+        unit.crew_dead = True
+
     # Ammo state (from writeAmmo in ObservationBuilder)
     java_ammo = java_unit_dict.get("ammo", [])
     for i, ja in enumerate(java_ammo):
@@ -145,6 +160,14 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         apply_exposure(unit, [a.get("exposure", 0) for a in java_unit_dict["armor"]
                               if a["location"] in LOC_NAMES],
                        (crit or {}).get("heat_sinks_breached", 0))
+
+    # A sim record lists no AMS among its weapons (Java's does: read above);
+    # it carries ``ams_ready``. Not ready with its location intact and dry:
+    # the AMS mount itself was destroyed.
+    if (tmpl.has_ams and java_unit_dict.get("ams_ready") is False
+            and not unit.loc_destroyed[tmpl.ams_location]
+            and not unit.loc_breached(tmpl.ams_location)):
+        unit.ams_destroyed = True
 
     return unit
 

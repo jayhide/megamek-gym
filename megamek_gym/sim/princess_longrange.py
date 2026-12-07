@@ -807,15 +807,16 @@ def steps_move(unit: Unit, board: Board, steps: str, step_mp: tuple, legal: bool
         ctx = _ListContext(unit, board)
     x, y, f, path = _replay(unit, steps)
     mp = step_mp[-1] if step_mp else 0
-    # a legal path past run MP: a sprint (MOVE_SPRINT; only with the option
-    # on is such a path legal but for the first-step amnesty, which is no
-    # sprint: past sprint MP too, or sprinting off)
-    is_sprint = legal and ctx.sprint and ctx.run < mp <= ctx.top
-    piloting = ctx.piloting
-    if is_sprint:
-        from megamek_gym.sim.movement import sprint_piloting
-        piloting = sprint_piloting(piloting)
-    psr, _wet = _water_psr(unit, board, path, piloting)
+    psr, wet = _water_psr(unit, board, path, ctx.piloting)
+    # a legal path past run MP within sprint MP: a sprint (MOVE_SPRINT,
+    # MoveStep.java:2165) -- but only while running is allowed: a step into
+    # water prohibits it (MoveStep.java:670-705, kept by every later step),
+    # and the sprint branch needs isRunAllowed() as the run branch does. Such
+    # a path is legal past walk MP only by the first-step amnesty
+    # (MoveStep.java:2329-2338), which makes it MOVE_RUN, not a sprint (as
+    # does the amnesty past sprint MP, or with the option off). A sprint path
+    # therefore enters no water and has no water roll to make at +2.
+    is_sprint = legal and ctx.sprint and ctx.run < mp <= ctx.top and not wet
     if board.has_any_pavement and path and mp > ctx.walk:
         paved = _paved_hexes(board)
         if (unit.x, unit.y) in paved or not paved.isdisjoint(path):

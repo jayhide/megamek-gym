@@ -94,7 +94,7 @@ class TestChannelLayout:
         e.close()
 
 
-def _play_and_compare(board, seeds, rng_seed=0):
+def _play_and_compare(board, seeds, rng_seed=0, stats=None, **cfg_kw):
     """Act on a random reachable hex with the representative facing; return
     (hex agreements, facing agreements, comparisons) between the predicted
     reply and the opponent's actual post-movement state on RL-moves-first
@@ -102,7 +102,7 @@ def _play_and_compare(board, seeds, rng_seed=0):
     enemy hex and is where the enemy fires from in that round (it had moved
     before the observation), plus every hex miss as (seed, round, predicted
     hex, actual hex)."""
-    e = MegaMekSimEnv(config=_cfg(board))
+    e = MegaMekSimEnv(config=_cfg(board, **cfg_kw))
     W = e.board_width
     rng = np.random.default_rng(rng_seed)
     hex_ok = face_ok = n = second_ok = second_n = 0
@@ -148,6 +148,8 @@ def _play_and_compare(board, seeds, rng_seed=0):
                     # failed attempt to stand that left her short of the hex too)
                     continue
                 n += 1
+                if stats is not None and o.get("movement_type") == "sprint":
+                    stats["sprint"] = stats.get("sprint", 0) + 1
                 hex_ok += (o["x"], o["y"]) == (pred.x, pred.y)
                 if (o["x"], o["y"]) != (pred.x, pred.y):
                     misses.append((s, played, (pred.x, pred.y), (o["x"], o["y"])))
@@ -172,6 +174,20 @@ class TestPrediction:
         assert n >= 15, "too few RL-moves-first rounds to compare"
         assert misses == [] and hex_ok == n, f"reply hex mismatched: {misses}"
         assert face_ok == n
+        assert second_n > 0 and second_ok == second_n
+
+    def test_reply_matches_live_princess_sprinting(self):
+        """The same with the TacOps sprinting option on (``allow_sprint``):
+        ``predict_replies`` passes the option to her lists
+        (``RoundPaths`` / ``ranked_list``), so the predicted reply is her
+        move, sprints included (6 compared rounds in which she sprinted,
+        Desert Mountain 2 seeds 120-125). Against the sim's Princess, as
+        above."""
+        stats: dict = {}
+        hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
+            DESERT, seeds=range(120, 126), stats=stats, allow_sprint=True)
+        assert (n, stats.get("sprint", 0)) == (35, 6)
+        assert misses == [] and hex_ok == face_ok == n
         assert second_n > 0 and second_ok == second_n
 
     @pytest.mark.parametrize("board, seeds", [

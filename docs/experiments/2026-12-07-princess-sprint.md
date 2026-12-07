@@ -1,8 +1,10 @@
 # Princess's sprints (TacOps sprinting option on)
 
 Date: 2026-12-07 · Status: concluded (port done; gates in "Gates")
-Git: megamek-gym branch `princess-sprint` (off master `3a162de`), megamek branch
-`rl-princess-sprint-dump` (main `58f1e61fa3` + `rl-mtc-dump` + `rl-hazard-dump`, logging only)
+Git: megamek-gym branch `princess-sprint` (off master `3a162de`), review fixes on
+`princess-sprint-fix` (with master `bf07f8d` merged); megamek branch `rl-princess-sprint-dump`
+(main `58f1e61fa3` + `rl-mtc-dump` + `rl-hazard-dump`, logging only; fast-forwarded into megamek
+`main` = `bc731f3993` with the review fixes)
 
 BACKLOG row: "Port Princess's sprint decorations". Blocks root Future Goal 3 (sprint in training):
 until the sim's Princess handles the option as Java's, no `allow_sprint` result can be read.
@@ -52,8 +54,11 @@ not reproducible, so the records are the pin, not the seeds.
 | `c1_{wood,des,bf,dt}_eng` | 4 × 18 | six mirrors, the RL unit on the `engage` policy (it sprints itself) |
 | `prone_{hb,jn,tb}` | 3 × 6 | her Hunchback / Jenner / Trebuchet with a leg destroyed (`destroy_locations`), 4–5 hexes from a parked RL unit |
 | `kick_{w14,w15,d14,d15}` | 4 × 6 | her Locust without its laser (`weapons_destroyed: [2]`) closing on a parked RL unit, Woodland and Desert Mountain 2 |
+| `gyro_{wood,bf}` | 2 × 9 | review fixes: her Hunchback / Locust / Jenner with a gyro hit (`{"crit_state": {"gyro_hits": 1}, "crit_state_on_server": true}`), RL unit parked, Woodland and BattleForce 2 (the running-with-damage roll of her runs and sprints) |
 
-174 games, 1,080 decisions → `tests/data/princess_sprint_states.json.gz` (853 kB) and
+192 games, 1,186 decisions → `tests/data/princess_sprint_states.json.gz` (968 kB; the gyro cells
+appended, the other 1,080 decisions unchanged: recompacting `c3_kick_w14` reproduces its stored
+decisions exactly) and
 `tests/data/princess_sprint_kicks.json.gz` (13 sprint paths next to a moved enemy with Java's kick
 guesses). A first run of the kick cells destroyed weapon 0 (a machine gun in Java's weapon order, not
 the laser) and is not in the fixture.
@@ -82,9 +87,11 @@ was wrong in one place:
 
 | Cells | Compared | Decision ok | Not reproduced | Rank exact / her pick first |
 |---|---|---|---|---|
-| Woodland, Desert Mountain 2 (`c1_*`) | 459 | 456 | 3 (named, none a sprint) | 453 / 453 |
-| prone | 42 | 40 | 2 (pilot state not in the observation) | 28 / 28 (12 stale-unit skips) |
+| Woodland, Desert Mountain 2 (`c1_*`) | 459 | 456 | 3 (named; each the same with the flag off) | 453 / 453 (3 never rank-compared, named) |
+| prone | 42 | 42 | 0 (2 rebuilt with the pilot awake, below) | 28 / 28 (14 stale-unit skips) |
 | kick | 95 | 95 | 0 | 95 / 95 |
+| gyro, Woodland (review fixes) | 27 | 21 | 6 (named, two classes; each the same with the flag off) | 16 / 16 |
+| gyro, BattleForce 2 (counted) | 40 | 38 | 2 | 30 / 29 |
 | BattleForce 2 | 215 | 185 | 30 (unit paths 25, long-range set 4, ranked set 1) | 188 / 188 |
 | City (Downtown) | 203 | 57 | 146 (unit paths 128, ranked set 15, behaviour 3) | 59 / 59, 7 ranks differ |
 
@@ -92,18 +99,48 @@ Searches and lists differ nowhere on the exact cells; with the option's flag off
 long lists of `c1_wood_park` differ (control), 11 of 13 `prone_tb` decisions lose their unit paths
 (control), and the old zero rule moves ranks (control).
 
-The five exceptions on the exact cells are the same with the flag off (not sprint behaviour):
-`c1_wood_eng` Locust seed 10 round 6 (her list is neither the one found around the RL unit's old hex
-nor around its new one), `c1_des_eng` Jenner seed 11 rounds 6–7 (her Jenner standing on one leg:
-Java has no jump onto two hexes the sim lists), and two prone decisions with three pilot hits (the
-observation does not say her pilot is awake). The first two are proposed BACKLOG rows.
+The named exceptions on the exact cells (`tests/test_princess_sprint.py` `EXCEPTIONS`; each the
+same with the sim's flag off, `TestControls.test_exceptions_are_not_sprint_behaviour`):
+
+- `c1_wood_eng` Locust seed 10 round 6: her unit paths are neither the list found around the RL
+  unit's old hex nor around its new one. BACKLOG row.
+- `c1_des_eng` Jenner seed 11 rounds 6–7: her Jenner (both legs, left arm lost, standing at (5,6)
+  facing 4; the one-legged prone Jenner is the RL unit beside her): the sim lists 12 jump paths onto
+  (3,9) and (3,10) (level 5, every facing) that Java's unit paths lack; nothing else differs. Cause
+  open, BACKLOG row. (Corrected by the review: this entry first said her Jenner stood on one leg.)
+- `gyro_wood` Jenner 41/3, Locust 42/6: prone with a destroyed gyro on a destination hex; Java's
+  ground long-range path is the get-up step alone, the sim finds none for a unit that cannot stand.
+  BACKLOG row.
+- `gyro_wood` Jenner 42/3, Locust 40/2, 41/2, 42/2: the success-probability cache by end state,
+  seeded in list order; with the running-with-damage roll paths to one end state differ in
+  probability, and Java's decoration order (a `HashSet`) is not reproduced: Java drops end states
+  the sim keeps. Not sprint-specific. BACKLOG row.
+
+Three decisions of the exact cells are never rank-compared (`RANK_NOT_COMPARED`): `c1_wood_eng`
+Hunchback 11/3, Locust 12/1 and `c1_des_eng` Preta 12/4 — one of Java's top-ranked paths ends on the
+hex the RL unit has just moved onto (the known "path onto the RL unit's hex" class of
+`tests/test_princess_candidates.py`); their decisions are exact.
+
+**Stale pilot state (review fix, test side).** Where she moved before the RL unit's observation of
+the round, the stored observation's `crew_unconscious` can postdate her decision (a failed get-up,
+a fall, a pilot hit). Java's list proves she was awake when she decided (an immobile unit has no
+legal step, MoveStep.java:3146; her lists hold legal paths that spend MP), so the test rebuilds her
+awake there (`STALE_CREW`: 11 compared decisions, 2 prone, 9 gyro). The two prone decisions this
+entry first listed as exceptions "with three pilot hits, none a sprint" are of this class and are
+reproduced; Java's list holds sprint turns lying down in each. With the flag as stored (control)
+each of the 11 differs in its unit paths.
 
 BattleForce 2 and Downtown are counted, not exact, as before the port (bridge, pavement, buildings:
 `docs/sim-status.md` "Princess's candidate paths"); what the option adds there was not separated.
 
 **Found on the way (fixed, test helper only):** `tests/sim_validation/reconstruct.py` did not set
 the per-actuator leg flags (`upper_leg_destroyed` / `lower_leg_destroyed` / `foot_destroyed`) of a
-reconstructed unit, so the enemy's kick guess missed a foot hit (+1) on one Desert decision.
+reconstructed unit, so the enemy's kick guess missed a foot hit (+1) on one Desert decision. The
+review's round-trip test (`tests/test_reconstruct_roundtrip.py`: every unit of seeded sim games
+rebuilt from its own record) found next the cockpit hits (in Java's record too) and the sim
+record's own fields (a weapon's mount state, blown-off limbs, destroyed equipment mounts, a dead
+pilot, `ams_ready`), now read when present; not rebuilt by design: the turn's movement and jump MP
+(callers set them) and `out_of_ammo` (Java's `ammo` list).
 
 ## Behaviour changes
 
@@ -111,6 +148,10 @@ With `allow_sprint` off: none (gates below). With `allow_sprint` on:
 
 - the sim's Princess sprints (long-range clipped path and decorations up to sprint MP, prone turns
   past run MP), and scores a sprint path's own damage like any path's;
+- removing the old zero rule (`princess.score_move_parts`) also changes how she ranks lists that
+  hold the RL-bridge sprint tier, the only place the zero reached before: the opponent's RL legal
+  list under `opponent_move_source = "legal"`, and the `opponent_move_epsilon` pick with top-k 0
+  (the order of its pool), both under `allow_sprint` only;
 - `reply.predict_replies` passes the option, so `princess_reply_channels`, `princess_reply_ghost`,
   `predicted_reply_oracle_hex` and `predicted_reply_correct_prob` change with it under
   `allow_sprint` (no checkpoint was trained with both);
