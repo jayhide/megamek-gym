@@ -1045,9 +1045,7 @@ def desired_mps(unit: Unit) -> list[int]:
     hip hit: Mek.getSprintMP, Mek.java:1050-1069), run and walk MP — distinct
     values, ascending (the sim's order: the Java set is a ``HashSet<Integer>``
     feeding a ``HashSet<MovePath>``, whose order is not reproducible)."""
-    # Mek.hasHipCrit (Mek.java:680-702): a hip hit in a leg that is still there
-    hip = any(unit.hip_hits[i] and not unit.leg_bad(i) for i in range(2))
-    sprint = unit.run_mp if hip else unit.walk_mp * 2
+    sprint = unit.sprint_mp     # Unit.has_hip_crit: Mek.hasHipCrit
     return sorted({sprint, unit.run_mp, unit.walk_mp})
 
 

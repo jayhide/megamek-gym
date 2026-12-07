@@ -1664,6 +1664,12 @@ class MovementPhaseMixin:
         # whatever a leg flooded on the way does to the unit's MP.
         mp_before = (unit.walk_mp, unit.run_mp)
         stays_down = move_stays_down(unit, move)
+        if move.get("is_sprint"):
+            # every roll of a sprint carries +2, the get-up's included (Java
+            # checkGetUp(step, overallMoveType), MovePathHandler.java:2062;
+            # Entity.addConditionBonuses, Entity.java:8013-8015): rolled with
+            # the path's overall type, which base_piloting_target reads here
+            unit.movement_type = "sprint"
         if was_prone and move["mp_used"] > 0 and not stays_down:
             # A prone unit that spends MP stands up first, on a piloting roll.
             # A jump from prone is GET_UP + START_JUMP (RLBotClient.java:
@@ -1737,8 +1743,11 @@ class MovementPhaseMixin:
                 base_info.update(active_fall)
             return base_info
 
-        # Check for mid-movement PSR falls (walk/run/sprint only); a move from
-        # inside a building steps with Java's elevations (_inside_move_steps)
+        # Check for mid-movement PSR falls (walk/run/sprint only). A sprint's
+        # rolls (water entry, skid checks, building entry) carry +2
+        # (movement_type set above; Java: overallMoveType, MovePathHandler.java:384).
+        # A fall or a skid retypes the move below. A move from inside a building
+        # steps with Java's elevations (_inside_move_steps).
         from_inside = (bool(move.get("path")) and self.board.has_any_building
                        and in_building(unit, self.board))
         events = None
@@ -1813,7 +1822,8 @@ class MovementPhaseMixin:
 
         if unit.prone and unit.mp_used > 0 and not stays_down:
             unit.prone = False
-            unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
+            if not move.get("is_sprint"):
+                unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
 
         # "if we ran with destroyed hip or gyro, we need a psr"
         # (MovePathHandler.java:516-520), the move's steps being done

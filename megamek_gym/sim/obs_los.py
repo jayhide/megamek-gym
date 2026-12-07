@@ -74,8 +74,11 @@ def move_ends_prone(game, unit, move: dict | None) -> bool:
     by the game's own rules for playing it: down on a move that keeps it down
     without a roll (``game_movement.move_stays_down``: Princess's prone turns, a
     destroyed gyro) or that spends no MP (the stay), and on a get-up that cannot
-    succeed (``Game.stand_up_target`` above 12: no roll of 2d6 makes it).
-    ``move`` None: the unit does not move (as it is)."""
+    succeed (``Game.stand_up_target`` above 12: no roll of 2d6 makes it) --
+    read as the game rolls it: a sprint's get-up with the unit's movement type
+    set to sprint first (+2 on every roll of a sprint,
+    ``Unit.base_piloting_target``; ``_execute_move_steps``), any other move's
+    with the type the unit has. ``move`` None: the unit does not move (as it is)."""
     from megamek_gym.sim.game_movement import move_stays_down
     from megamek_gym.sim.movement import _psr_success_prob
     if not unit.prone:
@@ -84,7 +87,14 @@ def move_ends_prone(game, unit, move: dict | None) -> bool:
         return True
     if move_stays_down(unit, move) or move.get("mp_used", 0) == 0:
         return True
-    return _psr_success_prob(game.stand_up_target(unit)) == 0.0
+    if not move.get("is_sprint"):
+        return _psr_success_prob(game.stand_up_target(unit)) == 0.0
+    kept = unit.movement_type
+    unit.movement_type = "sprint"
+    try:
+        return _psr_success_prob(game.stand_up_target(unit)) == 0.0
+    finally:
+        unit.movement_type = kept
 
 
 def ghost(x: int, y: int, prone: bool, elevation: int) -> SimpleNamespace:

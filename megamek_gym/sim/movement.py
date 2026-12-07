@@ -996,10 +996,17 @@ def enumerate_moves(unit: Unit, board: Board,
         if len(occupants[enemy_xy]) == 1:
             occupant = occupants[enemy_xy][0]
 
-    sprint_mp = unit.sprint_mp if allow_sprint and not unit.prone else None
+    # TacOps sprinting: a prone mek may sprint too, standing up first (Java:
+    # MoveStep.compileMovementType types the steps after GET_UP by their MP like
+    # any other, MoveStep.java:2073-2186; the prone-movement rule, :2078-2093,
+    # holds only while the step is prone). Until 2026-12-06 the sim offered no
+    # sprint to a prone unit.
+    sprint_mp = unit.sprint_mp if allow_sprint else None
 
     inside = board.has_any_building and _is_inside(unit, board)
     if inside:
+        # no sprint tier: ``_inside.rl_moves`` searches to run MP (BACKLOG
+        # "Sprint from inside a building")
         # a unit inside a building (buildings step B3): Java's searches with
         # the steps' elevations (``megamek_gym.sim.inside``), the end checked
         # for stacking with them; its jumps (below) start from its elevation
@@ -1014,7 +1021,8 @@ def enumerate_moves(unit: Unit, board: Board,
                 moves.extend(_inside.jump_moves(unit, board, enemy_xy=enemy_xy,
                                                 stand_cost=stand_cost, occupant=occupant))
     elif unit.prone:
-        moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant)
+        moves = _enumerate_prone_moves(unit, board, enemy_xy=enemy_xy, sprint_mp=sprint_mp,
+                                       occupant=occupant)
         # A prone unit with jump jets: Java's RL list starts its jump search
         # from GET_UP + START_JUMP (RLBotClient.java:1504-1512), so the jumps
         # are offered with the get-up step's MP counted in the jump
@@ -1071,8 +1079,11 @@ def enumerate_moves(unit: Unit, board: Board,
     run_p = run_damage_probability(unit, board)
     if run_p < 1.0:
         walk_mp = unit.walk_mp
+        sprint_p = run_damage_probability(unit, board, sprint=True)
         for m in moves:
-            if not m.get("is_jump") and (m["mp_used"] > walk_mp or m.get("is_sprint")):
+            if m.get("is_sprint"):
+                m["success_probability"] *= sprint_p
+            elif not m.get("is_jump") and m["mp_used"] > walk_mp:
                 m["success_probability"] *= run_p
 
     # PSR fall tolerance: reject paths with >70% cumulative fall risk,
@@ -1092,7 +1103,7 @@ def _is_inside(unit: Unit, board: Board) -> bool:
     return in_building(unit, board)
 
 
-def run_damage_probability(unit: Unit, board: Board) -> float:
+def run_damage_probability(unit: Unit, board: Board, sprint: bool = False) -> float:
     """Probability of the piloting roll a mek makes for running with a damaged
     gyro or hip (Java ``Entity.checkRunningWithDamage``: the base piloting
     roll plus the terrain modifier of the hex it stands on); 1.0 without such
@@ -1103,15 +1114,18 @@ def run_damage_probability(unit: Unit, board: Board) -> float:
     SharedUtility.java:599-601). The roll itself is made when the move is
     played (``game_movement.MovementPhaseMixin._resolve_run_damage_psr``,
     since 2026-11-30); at the start of a move its condition is this one
-    (``game_movement.runs_with_damage``)."""
+    (``game_movement.runs_with_damage``). *sprint*: the roll of a sprinting
+    mek (``checkRunningWithDamage(MOVE_SPRINT)``: +2, ``sprint_piloting``)."""
     if unit.prone:
         # "canFall()": a mek that starts the move prone makes no such roll in
         # the path's success probability (Mek.canFall: !isProne())
         return 1.0
-    hip = any(unit.hip_hits[i] and not unit.leg_bad(i) for i in range(2))
-    if unit.gyro_hits <= 0 and not hip:
+    if unit.gyro_hits <= 0 and not unit.has_hip_crit():
         return 1.0
-    target = unit.base_piloting_target() + terrain_psr_modifier(board, unit.x, unit.y)
+    base = unit.base_piloting_target()
+    if sprint:
+        base = sprint_piloting(base)
+    target = base + terrain_psr_modifier(board, unit.x, unit.y)
     return _psr_success_prob(target)
 
 
@@ -2027,22 +2041,49 @@ def _mirrors_replaced(board=None) -> bool:
         or "on_bridge_deck" in getattr(board, "__dict__", ()))
 
 
-def _partition_run_sprint(best_run: dict, actual_run_mp: int
-                          ) -> tuple[dict, dict]:
-    """Split pathfinder's best_run into actual run and sprint tiers.
+def sprint_piloting(piloting: int) -> int:
+    """The base piloting roll of a sprinting mek: +2 (``Entity.addConditionBonuses``,
+    Entity.java:8013-8015, for every roll made with the path's overall type
+    ``MOVE_SPRINT``: the steps' water-entry and skid rolls, the running-with-damage
+    roll; ``SharedUtility.getPSRList`` / ``MovePathHandler`` pass
+    ``overallMoveType``). An automatic failure / impossible roll stays one."""
+    from megamek_gym.sim.unit import AUTOMATIC_FAIL
+    return piloting if piloting >= AUTOMATIC_FAIL else piloting + 2
 
-    The pathfinder was called with sprint_mp as its run_mp budget, so
-    best_run contains both run-tier and sprint-tier moves.  Partition
-    them based on whether mp_used exceeds the actual run_mp.
-    """
-    run_dict: dict = {}
-    sprint_dict: dict = {}
-    for key, data in best_run.items():
-        if data[0] <= actual_run_mp:
-            run_dict[key] = data
-        else:
-            sprint_dict[key] = data
-    return run_dict, sprint_dict
+
+def _sprint_outputs(unit: Unit, board: Board, walk_mp: int, run_mp: int, sprint_mp: int,
+                    enemy_xy: tuple[int, int] | None, tonnage: int,
+                    blocked_ok: bool | None = None) -> dict:
+    """The sprint tier of the RL list's forward pass (TacOps sprinting,
+    ``allow_sprint``): per end state the best path above run MP, up to sprint MP
+    (``MoveStep.compileMovementType``: a path past run MP and within sprint MP
+    is ``MOVE_SPRINT``, MoveStep.java:2163-2186; it stays one, :2246-2249).
+
+    Megamek branch ``rl-sprint``'s RL list (``RLBotClient.addSprintPaths``)
+    keeps the walk and run tiers as they are without sprinting and adds the best
+    sprint path per end state (``isBetterPath``) when it moves more hexes than both.
+    The run tier comes from the run-MP search (``_enumerate_standing_moves``),
+    unchanged: Java's search to sprint MP accepts the same paths up to run MP
+    (``LongestPathFinder`` takes paths in MP order). Until 2026-12-06 the sim ran
+    one search to sprint MP and split its one best path per end state, which lost
+    the run path wherever a sprint path moved more hexes (83 % of Java's run end
+    states on Woodland).
+
+    Here a second search to sprint MP whose rolls carry the sprint's +2
+    (``sprint_piloting``: water entry, skid checks), its best path above walk MP
+    per end state kept where it is past run MP. That path is the best sprint path
+    (a run path with as many hexes would win the tie, read first, and then no
+    sprint path moves more hexes than the run tier). The running-with-damage roll
+    is the sprint's too (``run_damage_probability(sprint=True)``)."""
+    run_p = run_damage_probability(unit, board, sprint=True)
+    _w, best = _search_outputs(
+        board, unit.x, unit.y, unit.facing,
+        walk_mp, sprint_mp, sprint_piloting(unit.base_piloting_target()),
+        backward=False, blocked_hex=enemy_xy, blocked_ok=blocked_ok,
+        unit_tonnage=tonnage,
+        run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
+    )
+    return {key: data for key, data in best.items() if data[0] > run_mp}
 
 
 def _emit_walk_run(moves: list[dict], key: tuple[int, int, int],
@@ -2087,9 +2128,8 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     (``stacking_occupant``)."""
     walk_mp = unit.walk_mp
     run_mp = unit.run_mp
-    # When sprint enabled, pass sprint_mp as run budget to pathfinder,
-    # then post-partition results into run vs sprint tiers.
-    pathfinder_run_mp = sprint_mp if sprint_mp is not None else run_mp
+    # With sprinting (sprint_mp not None) the walk / run tiers are the ones
+    # without it; the sprint tier comes from its own search (_sprint_outputs).
 
     if walk_mp <= 0:
         return _stand_still_moves(unit)
@@ -2099,7 +2139,7 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     blocked_ok = _search_blocked_ok(unit, board, enemy_xy, occupant)
     fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
+        walk_mp, run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
         unit_tonnage=tonnage,
         run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
@@ -2107,16 +2147,15 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
-        walk_mp, pathfinder_run_mp, unit.base_piloting_target(),
+        walk_mp, run_mp, unit.base_piloting_target(),
         backward=True, blocked_hex=enemy_xy,
         unit_tonnage=tonnage, blocked_ok=blocked_ok,
     )
-    if sprint_mp is not None:
-        fwd_r, fwd_s = _partition_run_sprint(fwd_r, run_mp)
-        bwd_r, bwd_s = _partition_run_sprint(bwd_r, run_mp)
-    else:
-        fwd_s = {}
-        bwd_s = {}
+    fwd_s: dict = {}
+    bwd_s: dict = {}    # backward: run-prohibited, so no sprint (MoveStep.isRunProhibited)
+    if sprint_mp is not None and sprint_mp > run_mp:
+        fwd_s = _sprint_outputs(unit, board, walk_mp, run_mp, sprint_mp, enemy_xy, tonnage,
+                                blocked_ok=blocked_ok)
     return _build_moves_deque(unit, fwd_w, fwd_r, bwd_w, bwd_r,
                               fwd_s=fwd_s, bwd_s=bwd_s)
 
@@ -2675,10 +2714,12 @@ def landing_roll_needed(unit: Unit) -> bool:
 
 def _enumerate_prone_moves(unit: Unit, board: Board,
                            enemy_xy: tuple[int, int] | None = None,
+                           sprint_mp: int | None = None,
                            occupant: tuple[int, bool] | None = None,
                            ) -> list[dict]:
-    """Enumerate moves for a prone mech (*occupant*: as
-    ``_enumerate_standing_moves``)."""
+    """Enumerate moves for a prone mech. *sprint_mp* (TacOps sprinting): the
+    sprint tier as for a standing unit (``_sprint_outputs``), the get-up's MP
+    counted in the path's. *occupant*: as ``_enumerate_standing_moves``."""
     moves: list[dict] = []
 
     # Stay prone (stand still) — original facing only, matching Java's empty MovePath
@@ -2706,7 +2747,19 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
                 "mp_used": stand_cost,
                 "hexes_moved": 0, "success_probability": 1.0, "path": (),
             })
-        return moves
+        if sprint_mp is None or sprint_mp <= unit.run_mp:
+            return moves
+        # ... but a sprint may go on past run MP (a mek on one leg: walk 1,
+        # run 1, sprint 2 = GET_UP + one hex, as Java's list offers it)
+        # (the turns in place above stay the forward pass's moves: a sprint to
+        # the start hex never moves more hexes)
+        sprints = _prone_sprint_outputs(unit, board, enemy_xy, sprint_mp, stand_cost,
+                                        remaining_walk,
+                                        blocked_ok=_search_blocked_ok(unit, board, enemy_xy,
+                                                                      occupant))
+        return _build_prone_moves_deque(
+            unit, stand_cost, {}, {}, {}, {}, moves,
+            fwd_s={key: data for key, data in sprints.items() if data[1] > 0})
 
     # Prone pathfinding matching Java's hasJustStood behavior:
     # After GET_UP, turns are free until the first FORWARD step.
@@ -2732,18 +2785,46 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
         blocked_hex=enemy_xy, has_just_stood=True,
         unit_tonnage=tonnage,
     )
+    fwd_s: dict = {}
+    if sprint_mp is not None and sprint_mp > unit.run_mp:
+        fwd_s = _prone_sprint_outputs(unit, board, enemy_xy, sprint_mp, stand_cost,
+                                      remaining_walk, blocked_ok=blocked_ok)
     return _build_prone_moves_deque(
-        unit, stand_cost, fwd_w, fwd_r, bwd_w, bwd_r, moves)
+        unit, stand_cost, fwd_w, fwd_r, bwd_w, bwd_r, moves, fwd_s=fwd_s)
+
+
+def _prone_sprint_outputs(unit: Unit, board: Board, enemy_xy, sprint_mp: int,
+                          stand_cost: int, remaining_walk: int,
+                          blocked_ok: bool | None = None) -> dict:
+    """The sprint tier of a prone start: the search after GET_UP to sprint MP,
+    its skid checks at +2 (``sprint_piloting``), still no water-entry roll in a
+    prone start's probability; per end state the best path whose MP with the
+    get-up's are past run MP."""
+    _w, best = _search_outputs(
+        board, unit.x, unit.y, unit.facing,
+        remaining_walk, sprint_mp - stand_cost,
+        sprint_piloting(unit.base_piloting_target()),
+        free_turns=False, backward=False, blocked_ok=blocked_ok,
+        blocked_hex=enemy_xy, has_just_stood=True,
+        unit_tonnage=unit.template.tonnage + 10, prone_stand_cost=stand_cost,
+        run_floor=_RL_FALL_TOLERANCE,
+        search_piloting=_NO_WATER_ROLL,
+    )
+    return {key: data for key, data in best.items() if data[0] + stand_cost > unit.run_mp}
 
 
 def _build_prone_moves_deque(unit: Unit, stand_cost: int,
                              fwd_w: dict, fwd_r: dict,
                              bwd_w: dict, bwd_r: dict,
-                             moves: list[dict]) -> list[dict]:
-    """Build prone move list from deque results, keeping fwd/bwd separate."""
+                             moves: list[dict],
+                             fwd_s: dict | None = None) -> list[dict]:
+    """Build prone move list from deque results, keeping fwd/bwd separate.
+    *fwd_s*: the forward pass's sprint tier (``_emit_walk_run``'s rule: a
+    sprint only if it moves more hexes than the walk and the run)."""
     sx, sy = unit.x, unit.y
+    fwd_s = fwd_s or {}
 
-    all_keys = set(fwd_w) | set(fwd_r) | set(bwd_w) | set(bwd_r)
+    all_keys = set(fwd_w) | set(fwd_r) | set(bwd_w) | set(bwd_r) | set(fwd_s)
 
     for key in sorted(all_keys):
         x, y, f = key
@@ -2752,6 +2833,9 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
             ((fwd_w.get(key), fwd_r.get(key)), "forward"),
             ((bwd_w.get(key), bwd_r.get(key)), "backward"),
         ]:
+            sp = fwd_s.get(key) if bfs_pass == "forward" else None
+            if sp is not None and sp[1] <= max(w[1] if w else -1, r[1] if r else -1):
+                sp = None
             # Per-pass run dedup
             if w and r and r[1] <= w[1]:
                 r = None
@@ -2771,6 +2855,14 @@ def _build_prone_moves_deque(unit: Unit, stand_cost: int,
                     "mp_used": total_mp,
                     "hexes_moved": r[1], "success_probability": r[2],
                     "path": r[3], "backward_mask": r[4], "bfs_pass": bfs_pass,
+                })
+            if sp:
+                moves.append({
+                    "dest_x": x, "dest_y": y, "facing": f,
+                    "mp_used": sp[0] + stand_cost,
+                    "hexes_moved": sp[1], "success_probability": sp[2],
+                    "path": sp[3], "backward_mask": sp[4], "is_sprint": True,
+                    "bfs_pass": bfs_pass,
                 })
 
     return moves

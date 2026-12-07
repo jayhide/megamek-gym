@@ -250,7 +250,8 @@ _JAVA_MOVED_TO_PYTHON = {
     "MOVE_RUN": "run",
     "MOVE_JUMP": "jump",
     "MOVE_NONE": "none",
-    "MOVE_SPRINT": "run",  # treat sprint as run for modifier purposes
+    "MOVE_SPRINT": "sprint",  # its own modifiers: no fire, -1 as a target (TacOps)
+    "MOVE_SKID": "skid",  # ran and skidded: +3 to fire, +2 to be hit (Compute.java:2987-2989)
 }
 
 

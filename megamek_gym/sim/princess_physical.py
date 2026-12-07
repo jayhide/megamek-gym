@@ -403,6 +403,8 @@ def their_kick_tn(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board
     mt = path_movement_type(move, ctx.walk_mp, unit_obs)
     tn = ctx.their_fixed + target_movement_modifier(move.get("hexes_moved", 0),
                                                     is_jump=(mt == "jump"))
+    if mt == "sprint":
+        tn -= 1     # TH_TAR_SPRINT (FireControl.java:384-387)
     tn += _woods_mod(board, dx, dy, ctx.their_woods_los)
     if path_final_prone(move, unit_obs):
         tn -= 2

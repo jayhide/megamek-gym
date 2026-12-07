@@ -3,6 +3,8 @@
 No JVM needed — these run fast as unit tests.
 """
 
+from collections import Counter
+
 import numpy as np
 import pytest
 
@@ -88,11 +90,145 @@ class TestSprintMovement:
         for m in sprint_moves:
             assert m["mp_used"] > run_mp, f"Sprint move has mp_used={m['mp_used']} <= run_mp={run_mp}"
 
-    def test_sprint_not_while_prone(self, tbt_unit, enemy_unit):
-        """Sprint should not be available when prone."""
+    def test_sprint_from_prone(self, tbt_unit, enemy_unit):
+        """A prone mek may get up and sprint: Java's GET_UP step is followed by
+        a sprint when the path's MP exceed run MP (MoveStep.compileMovementType,
+        MoveStep.java:2163-2186; no prone check in Entity.canUseSprint). The
+        get-up's MP count toward the sprint."""
         tbt_unit.prone = True
         moves = enumerate_moves(tbt_unit, BOARD, enemy_unit, allow_sprint=True)
-        assert not any(m.get("is_sprint") for m in moves)
+        sprints = [m for m in moves if m.get("is_sprint")]
+        assert sprints
+        assert all(tbt_unit.run_mp < m["mp_used"] <= tbt_unit.sprint_mp for m in sprints)
+
+    def test_one_legged_prone_mek_sprints_after_getting_up(self):
+        """A mek on one leg (walk 1, run 1, sprint 2: its hip hit is in the
+        lost leg) lying down: GET_UP (1 MP) + one hex is a sprint in Java's
+        list (stored Java sprint 2:Jenner:0:5 of tests/data/sprint_states);
+        the sim offered none (the walk / run search has no MP left after the
+        get-up)."""
+        from megamek_gym.sim.unit import Location
+        u = Unit(template=UNIT_TEMPLATES["Jenner JR7-D"], entity_id=1, owner=0)
+        u.deploy(8, 8, 0)
+        u.loc_destroyed[Location.RL] = True
+        u.armor[Location.RL] = [0, 0, 0]
+        u.hip_hits[0] = True
+        u.apply_damage_marks()
+        u.prone = True
+        assert (u.walk_mp, u.run_mp, u.sprint_mp) == (1, 1, 2)
+        e = Unit(template=UNIT_TEMPLATES["Jenner JR7-D"], entity_id=2, owner=1)
+        e.deploy(1, 15, 3)
+        sprints = [m for m in enumerate_moves(u, BOARD, e, allow_sprint=True)
+                   if m.get("is_sprint")]
+        assert sprints and all((m["mp_used"], m["hexes_moved"]) == (2, 1) for m in sprints)
+        assert not [m for m in enumerate_moves(u, BOARD, e, allow_sprint=False)
+                    if m["mp_used"] > 1]
+
+    def test_sprint_mp_hip_in_destroyed_leg(self, tbt_unit):
+        """Mek.hasHipCrit skips a leg that is destroyed (Mek.java:680-703):
+        the hip hit of a blown-off leg does not cap sprint MP."""
+        from megamek_gym.sim.unit import Location
+        tbt_unit.hip_hits[0] = True
+        tbt_unit.loc_destroyed[Location.RL] = True
+        assert tbt_unit.sprint_mp == tbt_unit.walk_mp * 2
+
+    def test_walk_and_run_unchanged_by_sprint(self, tbt_unit, enemy_unit):
+        """Switching sprint on adds moves above run MP and changes no walk or
+        run move (Java's lists are the same with the option on: the bridge's
+        walk / run search runs at run MP either way)."""
+        def key(m):
+            return (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"],
+                    m.get("is_jump", False), m["success_probability"])
+        off = {key(m) for m in enumerate_moves(tbt_unit, BOARD, enemy_unit, allow_sprint=False)}
+        on = {key(m) for m in enumerate_moves(tbt_unit, BOARD, enemy_unit, allow_sprint=True)
+              if not m.get("is_sprint")}
+        assert on == off
+
+    def test_sprint_rolls_carry_plus_two(self):
+        """The +2 'Sprinting' modifier (Entity.addConditionBonuses,
+        Entity.java:8013-8015) on every roll of a sprint, through the real
+        search and execution code: on City (Downtown) pavement, every move of
+        the RL list with a skid check (runs and sprints from several starts,
+        standing and prone: GET_UP + the move) played by ``Game._execute_move``
+        as a run and as a sprint along the same path (passing dice: every roll
+        is made) -- the sprint's piloting targets are the run's, each exactly
+        +2, in the same order (the get-up roll included); and the list's
+        success probability of each move is the product of the odds of the
+        targets its own execution rolls against, the get-up roll left out (the
+        search and the execution read the same +2)."""
+        from megamek_gym.sim.movement import _PSR_PROBS, skid_checks
+        board = MegaMekSimEnv._load_board(
+            MegaMekConfig(board="Map Set 6/16x17 City (Downtown)", backend="sim"))
+        name = "Trebuchet TBT-5S"
+
+        class Pass:
+            def randint(self, a, b):
+                return b
+
+        def targets(start, prone, move, sprint):
+            game = Game(rl_unit_name=name, opponent_unit_names=name, board=board,
+                        rl_start=start[:2], opp_starts=(1, 15), allow_sprint=True)
+            game.reset(seed=0)
+            me = game.rl_unit
+            me.x, me.y, me.facing, me.prone = start[0], start[1], start[2], prone
+            out = []
+            roll_psr, piloting_target, stand_up = (game._roll_psr, game.piloting_target,
+                                                   game._stand_up)
+            standing = []
+
+            def rec_roll(unit, modifier=0):
+                passed, target, roll = roll_psr(unit, modifier)
+                out.append(target)
+                return passed, target, roll
+
+            def rec_target(unit, modifier=0):
+                t = piloting_target(unit, modifier)
+                if standing:
+                    out.append(t)       # the get-up roll (terrain modifier 0 here)
+                return t
+
+            def rec_stand_up(*a, **kw):
+                standing.append(True)
+                try:
+                    return stand_up(*a, **kw)
+                finally:
+                    standing.pop()
+            game._roll_psr, game.piloting_target, game._stand_up = (
+                rec_roll, rec_target, rec_stand_up)
+            game.rng = Pass()
+            m = dict(move, is_sprint=sprint)
+            game._execute_move(me, [m], 0, (1, 15))
+            assert me.movement_type == ("sprint" if sprint else "run")
+            return out
+
+        def odds(ts):
+            p = 1.0
+            for t in ts:
+                p *= _PSR_PROBS[t]
+            return p
+
+        n = Counter()
+        for start in ((0, 3, 0), (1, 4, 0), (0, 12, 2), (7, 8, 1)):
+            for prone in (False, True):
+                me = Unit(template=UNIT_TEMPLATES[name], entity_id=1, owner=0)
+                me.deploy(*start)
+                me.prone = prone
+                enemy = Unit(template=UNIT_TEMPLATES[name], entity_id=2, owner=1)
+                enemy.deploy(1, 15, 3)
+                for m in enumerate_moves(me, board, enemy, allow_sprint=True):
+                    if m["mp_used"] <= me.walk_mp + 2 * prone or m.get("is_jump"):
+                        continue
+                    if not skid_checks(board, *start, m["path"], m["backward_mask"],
+                                       just_stood=prone):
+                        continue
+                    run, sprint = targets(start, prone, m, False), targets(start, prone, m, True)
+                    assert sprint == [t + 2 for t in run] and run, (start, prone, m)
+                    own = sprint if m.get("is_sprint") else run
+                    # a prone start's get-up roll is not in the path's success
+                    # probability (Java's list; movement._prone_sprint_outputs)
+                    assert m["success_probability"] == odds(own[prone:]), (start, prone, m)
+                    n[("sprint" if m.get("is_sprint") else "run", prone)] += 1
+        assert min(n.values()) >= 10 and len(n) == 4, n
 
     def test_deque_algorithm_sprint(self, tbt_unit, enemy_unit):
         """Sprint should work with the deque pathfinder."""
@@ -263,3 +399,37 @@ class TestSprintIntegration:
                     break
         finally:
             env.close()
+
+
+class TestSprintedTargetPhysical:
+    def test_physical_to_hit_at_sprinted_target(self):
+        """A kick or punch at a mek that sprinted gets -1 'target sprinted'
+        (PhysicalAttackAction.setCommonModifiers -> Compute.getTargetMovementModifier,
+        Compute.java:2991-2995), as weapon fire does."""
+        from megamek_gym.sim.melee import _common_modifiers
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        a = Unit(template=tmpl, entity_id=1, owner=0)
+        a.deploy(8, 8, 0)
+        t = Unit(template=tmpl, entity_id=2, owner=1)
+        t.deploy(8, 7, 3)
+        t.moved_hexes = 7
+        t.movement_type = "run"
+        run_tn = _common_modifiers(a, t, BOARD)
+        t.movement_type = "sprint"
+        assert _common_modifiers(a, t, BOARD) == run_tn - 1
+
+    def test_princess_kick_guess_at_sprint_path(self):
+        """Princess's guess of the enemy's kick at one of her paths carries
+        TH_TAR_SPRINT when the path sprints (FireControl.java:384-387)."""
+        from megamek_gym.sim.princess_physical import physical_context, their_kick_tn
+        tmpl = UNIT_TEMPLATES["Trebuchet TBT-5S"]
+        me = Unit(template=tmpl, entity_id=1, owner=0)
+        me.deploy(8, 12, 0)
+        en = Unit(template=tmpl, entity_id=2, owner=1)
+        en.deploy(8, 7, 3)
+        uo, eo = me.to_obs_dict(), en.to_obs_dict()
+        ctx = physical_context(uo, eo, BOARD, True)
+        move = {"dest_x": 8, "dest_y": 8, "facing": 0, "mp_used": 8, "hexes_moved": 4}
+        run_tn = their_kick_tn(move, uo, ctx, BOARD)
+        assert run_tn is not None
+        assert their_kick_tn(dict(move, mp_used=10, is_sprint=True), uo, ctx, BOARD) == run_tn - 1

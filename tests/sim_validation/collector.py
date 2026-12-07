@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import random
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -157,6 +158,9 @@ def _inject_state_via_env(inner_env, raw_obs: dict, state_spec: dict) -> dict:
     return updated_obs
 
 
+_SPRINT_RESET_LOCK = threading.Lock()
+
+
 def collect_game_trace(
     megamek_dir: str,
     port: int = 9999,
@@ -173,6 +177,7 @@ def collect_game_trace(
     scripted_rolls_path: str = "",
     rng_seed: int = -1,
     forced_withdrawal: bool = False,
+    tacops_sprint: bool = False,
 ) -> GameTrace:
     """Play a Java game and return all raw observations.
 
@@ -195,6 +200,10 @@ def collect_game_trace(
             deterministic RNG. Empty string (default) uses normal RNG.
         forced_withdrawal: Princess follows MegaMek's Forced Withdrawal rule
             (harness default off, as the sim; upstream Princess default on).
+        tacops_sprint: the TacOps sprinting game option (megamek branch
+            ``rl-sprint``): a ``JavaProcess`` argument only, passed to the
+            env's JVM for this game (the Java Gymnasium env has no sprint
+            setting).
 
     Returns:
         GameTrace with all step observations.
@@ -227,12 +236,28 @@ def collect_game_trace(
     env = gymnasium.make("MegaMekGym/MegaMek-v0", config=config)
     inner = env.unwrapped
     trace = GameTrace(config=config)
+    if tacops_sprint:
+        import megamek_gym.env as env_module
+        from megamek_gym.java_process import JavaProcess
+
+        class _SprintJava(JavaProcess):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, tacops_sprint=True, **kw)
+        # the env builds its JavaProcess on reset (the module's name): swapped
+        # for this reset only, one sprint reset at a time across threads
+        _SPRINT_RESET_LOCK.acquire()
+        inner_java_cls = env_module.JavaProcess
+        env_module.JavaProcess = _SprintJava
 
     try:
         try:
             _obs, _info = env.reset()
         except Exception as e:
             raise collection_error(megamek_dir, port, f"reset failed ({e})", 0) from e
+        finally:
+            if tacops_sprint:
+                env_module.JavaProcess = inner_java_cls
+                _SPRINT_RESET_LOCK.release()
         raw = inner._last_raw_obs
         check_crash_observation(raw, megamek_dir, port, 0)
         trace.rl_owner_id = inner._rl_owner_id

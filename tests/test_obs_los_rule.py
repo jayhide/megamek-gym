@@ -713,6 +713,75 @@ class TestPlayedMoves:
                 stats["getup_moves_ending_prone"] == stats["getup_moves"], stats
             assert stats["prone_getup_value_matters"], stats
 
+    @pytest.mark.parametrize("board", [DESERT, WOODLAND])
+    def test_sprint_get_up(self, board, monkeypatch):
+        """``allow_sprint``: a prone unit's sprint begins with a get-up rolled at +2 (every
+        roll of a sprint, ``Unit.base_piloting_target``): a Locust with a gyro hit and two
+        actuator hits on each leg gets up from a walk / run on a 12 (it can succeed), from
+        a sprint on a 14 (it cannot). For every listed move of the prone unit the posture
+        rule (``obs_los.move_ends_prone``) says "stays down" exactly when the target the
+        game rolls the move's get-up against (recorded from ``Game.stand_up_target`` while
+        the clone plays it) is above 12; the in-place sprints are where it matters (their
+        played state cannot be compared here: on six-dice the failed get-up's falls hit
+        the head)."""
+        from collections import Counter
+        from megamek_gym.sim.game import Game
+        stats = Counter()
+        env = MegaMekSimEnv(config=_cfg(board=board, allow_sprint=True, rl_unit="Locust LCT-1V",
+                                        opponent_unit=["Locust LCT-1V"]))
+        rng = np.random.default_rng(29)
+        seen = []
+        orig = Game.stand_up_target
+
+        def spy(self, unit):
+            t = orig(self, unit)
+            seen.append(t)
+            return t
+        for trial in range(4):
+            env.reset(seed=70 + trial)
+            game = env._game
+            b, rl, e = game.board, game.rl_unit, game.opp_unit
+            spots = _hexes(b, "ground")
+            x, y = spots[rng.integers(len(spots))]
+            rl.place(x, y, hex_elevation(b, x, y))
+            near = [h for h in spots if 1 <= b.hex_distance(*h, x, y) <= 4]
+            ex, ey = near[rng.integers(len(near))]
+            e.place(ex, ey, hex_elevation(b, ex, ey))
+            rl.prone = True
+            rl.gyro_hits = 1
+            rl.leg_actuator_hits[0] = rl.leg_actuator_hits[1] = 2
+            assert game.stand_up_target(rl) == 12, game.stand_up_target(rl)
+            _rebuild(env)
+            moves = game._cached_rl_moves
+            for i, m in enumerate(moves):
+                if m["mp_used"] == 0 or m.get("is_jump"):
+                    continue
+                rule = obs_los.move_ends_prone(game, rl, m)
+                seen.clear()
+                monkeypatch.setattr(Game, "stand_up_target", spy)
+                _played(game, lambda g: g.rl_unit, moves, i)
+                monkeypatch.setattr(Game, "stand_up_target", orig)
+                assert seen, m
+                assert rule == (seen[0] > 12), (m, rule, seen[0])
+                kind = "sprint" if m.get("is_sprint") else "walk_run"
+                stats[kind] += 1
+                stats[kind + "_down"] += rule
+                own = (m["dest_x"], m["dest_y"]) == (rl.x, rl.y)
+                stats[kind + "_in_place"] += own
+                if own and rule:
+                    # a line the posture changes at this hex
+                    s = obs_los.rl_ghost(game, rl, m)
+                    up = copy.copy(s)
+                    up.prone = False
+                    stats["value_matters"] += (
+                        bool(firing.unit_los(s, e, b, game.los_table)[0])
+                        != bool(firing.unit_los(up, e, b, game.los_table)[0]))
+                    assert m["has_los_per_enemy"][0] == bool(
+                        firing.unit_los(s, e, b, game.los_table)[0])
+        assert stats["sprint"] == stats["sprint_down"] > 0, stats
+        assert stats["walk_run"] and stats["walk_run_down"] == 0, stats
+        assert stats["sprint_in_place"], stats
+
     def test_tool_reading_plays_the_moves(self):
         """``obs_los_gap.py run --obs-los-rule``'s reading takes its truth from the played moves
         too: zero differences on finding 1's states (a get-up that cannot succeed), on states

@@ -510,13 +510,17 @@ def test_move_dicts_of_random_searches_match_the_python_body(boards, b_calls):
             run = rng.choice([walk, walk + 1, (walk * 3 + 1) // 2])
             blocked = rng.choice([None, (rng.randrange(bd.width), rng.randrange(bd.height))])
             sprint = rng.random() < 0.3
-            top = walk * 2 if sprint else run
-            fw, fr = _results(rng, bd, sx, sy, sf, walk, top, False, blocked)
-            bw, br = _results(rng, bd, sx, sy, sf, walk, top, True, blocked)
+            fw, fr = _results(rng, bd, sx, sy, sf, walk, run, False, blocked)
+            bw, br = _results(rng, bd, sx, sy, sf, walk, run, True, blocked)
             kw = {}
             if sprint:
-                fr, fs = mv._partition_run_sprint(fr, run)
-                br, bs = mv._partition_run_sprint(br, run)
+                # the sprint tier as movement._sprint_outputs makes it: its own
+                # search to sprint MP, the paths past run MP; a backward one
+                # too (the RL list has none: run-prohibited), for the C loop
+                fs = {k: v for k, v in _results(rng, bd, sx, sy, sf, walk, walk * 2,
+                                                False, blocked)[1].items() if v[0] > run}
+                bs = {k: v for k, v in _results(rng, bd, sx, sy, sf, walk, walk * 2,
+                                                True, blocked)[1].items() if v[0] > run}
                 kw = dict(fwd_s=fs, bwd_s=bs)
             elif rng.random() < 0.5:
                 kw = dict(fwd_s={}, bwd_s={})
@@ -667,10 +671,10 @@ def test_move_dict_decision_table_every_slot_combination(b_calls):
     another facing of its hex, and at start states off the keys' grid: the
     per-end-state rules of ``_build_moves_deque`` (the stand-still drop, run
     only for more hexes than the walk, sprint only for more than the walk and
-    the run kept). The real searches never put a run and a sprint result on
-    one end state of one pass (``_partition_run_sprint`` splits one result)
-    nor a sprint with no more hexes than the walk: only this test takes
-    those branches."""
+    the run kept). The real searches reach only some of these combinations
+    (the sprint tier is a search of its own, ``movement._sprint_outputs``, so
+    one end state may hold a run and a sprint result); this test takes every
+    one of them, those the searches do not reach included."""
     from types import SimpleNamespace
     key = (3, 4, 2)
     walks = [None] + [(mp, hm) for mp in (0, 1) for hm in (0, 1, 2)]
