@@ -191,6 +191,7 @@ def test_arm_classes_and_jobs(tmp_path):
     js = pred_share.jobs({"preta-desert": ["/r/cnn-a__9401__x"]}, {"preta-desert": "/p.pt", "null": "/n.pt"},
                          [1, 2], False, tmp_path)
     assert len(js) == 4 and all("--predictor" in j["cmd"] and "--out" in j["cmd"] for j in js)
+    assert all(j["cmd"][j["cmd"].index("--cuda") + 1] == "false" for j in js)
     assert {Path(j["record"]).name for j in js} == {
         f"preta-desert__9401__{a}__seed{s}.json" for a in ("preta-desert", "null") for s in (1, 2)}
 

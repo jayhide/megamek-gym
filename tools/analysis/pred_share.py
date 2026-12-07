@@ -101,7 +101,8 @@ def jobs(policies: dict[str, list[str]], predictors: dict[str, str], seeds: list
             for arm in arms:
                 for s in seeds:
                     rec = out / "records" / f"{cell}__{tag}__{arm}__seed{s}.json"
-                    cmd = ["--checkpoint", ckpt, "--deterministic", "--seed", str(s),
+                    # CPU, as the box's evals (and no GPU shared with other jobs)
+                    cmd = ["--checkpoint", ckpt, "--deterministic", "--seed", str(s), "--cuda", "false",
                            "--label", f"pred-share | {cell} s{tag} | {arm} | eval seed {s}",
                            "--out", str(rec)]
                     if arm == "oraclehex":
