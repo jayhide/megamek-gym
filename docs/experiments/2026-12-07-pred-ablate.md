@@ -1,6 +1,6 @@
 # What carries the pred column's gain: the predicted-reply block ablated in frozen pred policies
 
-Date: 2026-12-07 · Status: in progress (entry written before the measurement)
+Date: 2026-12-07 · Status: **concluded 2026-12-07 — the frozen pred policies read the block heavily (all-flat: −19.2 / −18.1, below reach), but the predicted half is replaceable (≤ 2 points: null, known-only); what they read is the known-hex block, mostly its expected-exchange planes. A predictor-free block is a candidate training arm; whether it carries the +13 / +15 only training can say** (the same ablation drops pred policies below reach in cells where the column gains nothing)
 Git: megamek-gym branch `pred-ablate` off master `7c00121` (an eval-only diagnostic switch in the env, a tool, tests,
 this entry; no change to the agent, the trainer, the reward or the default observation); megamek unchanged (no Java).
 Workstation, sim only, clean worktree, compiled pathfinder built for the worktree.
@@ -143,12 +143,143 @@ Q(arm) = (arm − reach) / (own − reach). A cell difference of two arms has a 
 6. **Always reported:** per policy and arm W / L / D, W − L; the share of decisions per class (predicted vs known,
    from `pred_reply_valid` and episode lengths); the context cells' D(all-flat), D(pred-stay); every prediction scored.
 
+
 ## Runs
 
-(after the measurement)
+Workstation, 2026-12-07 17:46–19:11 PST, `tools/analysis/pred_ablate.py run --workers 8` from the clean worktree at
+`834fabf` (branch `pred-ablate`; `megamek_gym/` = master `7c00121` + the switch), CPU (`--cuda false`), compiled
+pathfinder (fingerprint `f57cc0dd3a1bc2bc`, every record; `MEGAMEK_EXPECT_COMPILED_PATHFIND=1`). **108 / 108 evals
+ok**, 108,000 greedy games. Records: `runs/analysis/pred_ablate_1207/records/<cell>__<seed>__<arm>__seed<s>.json`
+(each ablated record names its `pred_reply_ablation`), the tool's table `runs/analysis/pred_ablate_1207/report.md`,
+arm configs under `configs/` there. Game-hash gate with the switch in the tree (off): `game_hashes.json` 296 games and
+`game_hashes_long.json` 64 games **IDENTICAL** (compiled form).
+
+**Rule 0 (validity): met.** All 20 own records (ten policies × two eval seeds) are **identical game for game** to pred
+share's own-predictor records (`pred_ablate.py same`), so pred share's `null` records are this tree's and are read as
+the null arm (carried over); reach = the `sb1202` evals (carried over; like for like, section above).
+
+Decision classes: predicted decisions are **0.48–0.50 of all decisions** in every policy and arm (eval
+`pred_reply_valid` / steps); known ≈ the other half.
 
 ## Results
 
+Measured here unless marked; null = pred share (same games as this tree, rule 0); reach = `sb1202` (carried over).
+Per policy: two eval seeds pooled (2,000 games); per cell: mean of the two policies. D = own − arm (win points), its
+paired SE over the cell's 4,000 games (same seeds, outcome 1 / 0); Q = (arm − reach) / (own − reach).
+
+### The read cells
+
+| Arm | Preta Desert W % (9401 / 9402) | D (SE) | Q | Hunchback Desert W % (9401 / 9402) | D (SE) | Q |
+|---|---|---|---|---|---|---|
+| reach (`sb1202`, carried over) | 63.95 / 64.10 | | 0 | 58.30 / 55.00 | | 0 |
+| **own** | 76.75 / 77.55 | 0 | 1 | 72.80 / 71.25 | 0 | 1 |
+| **all-flat** | 54.20 / 61.70 | **+19.20** (1.01) | **−0.46** | 56.35 / 51.55 | **+18.08** (1.04) | **−0.18** |
+| known-flat | 60.25 / 66.40 | +13.83 (1.02) | −0.05 | 67.30 / 62.80 | +6.98 (1.00) | 0.55 |
+| pred-flat | 75.60 / 74.60 | +2.05 (0.95) | 0.84 | 72.25 / 71.45 | +0.18 (0.98) | 0.99 |
+| known-flat-exp | 64.15 / 66.30 | +11.92 (1.01) | 0.09 | 69.90 / 69.85 | +2.15 (1.03) | 0.86 |
+| all-flat-geo | 76.70 / 78.00 | −0.20 (0.93) | 1.02 | 70.30 / 71.40 | +1.18 (0.99) | 0.92 |
+| all-flat-exp | 59.35 / 63.35 | +15.80 (1.02) | −0.20 | 68.70 / 69.25 | +3.05 (1.02) | 0.80 |
+| pred-stay | 71.20 / 71.30 | +5.90 (0.98) | 0.55 | 70.15 / 69.30 | +2.30 (1.01) | 0.85 |
+| all-zero | 47.20 / 57.10 | +25.00 (1.03) | −0.90 | 27.45 / 23.90 | +46.35 (0.99) | −2.01 |
+| null (pred share) | 74.75 / 75.85 | +1.85 (0.96) | 0.86 | 71.05 / 69.70 | +1.65 (0.99) | 0.89 |
+
+How the ablated games end (W / L / D %, per policy): all-flat Preta 54.2 / 23.5 / 22.3 and 61.7 / 24.1 / 14.2 (own
+76.8 / 13.7 / 9.6, 77.6 / 13.6 / 8.9); Hunchback 56.4 / 23.3 / 20.4 and 51.6 / 21.0 / 27.5 (own 72.8 / 18.9 / 8.3, 71.3 / 20.0 / 8.8): **the ablated
+Hunchback policies mostly draw more (× 2.5–3), the Preta ones lose and draw more.** all-zero Hunchback 9401: 55 % draws.
+
+### Context cells (P = own − reach +2.2 to +3.2 in round two)
+
+| Cell | reach | own | all-flat: D (SE), Q | pred-stay: D (SE) | null (pred share): D (SE) |
+|---|---|---|---|---|---|
+| Trebuchet Desert | 75.55 | 78.75 | 73.95 / 65.25 → **+9.15** (0.98), Q −1.86 | +2.40 (0.93) | +1.85 (0.92) |
+| Jenner Woodland | 77.32 | 79.53 | 79.95 / 75.55 → +1.78 (0.91), Q 0.19 | +1.58 (0.92) | +1.60 (0.91) |
+| Preta Woodland | 80.95 | 83.38 | 67.05 / 64.15 → **+17.78** (0.96), Q −6.33 | +6.75 (0.89) | +1.52 (0.86) |
+
+**The total ablation drops a pred policy below reach in a cell where the column gains almost nothing** (Preta
+Woodland: −17.8 points against a column gain of +2.4; Trebuchet Desert −9.2 against +3.2). So the size of a frozen
+policy's dependence on the block is not the size of what the block adds over reach: a policy trained with the block
+routes through it, and a policy trained without it (reach) reaches 81 % on Preta Woodland by other means. This is the
+caveat stated before the run, and it decides how step 1 can be read.
+
+### Decision rule
+
+- **Rule 0:** met (20 / 20 identical).
+- **Step 1: "block"** by the letter — R_all = **−0.46 / −0.18** (≤ 0.5 in both cells): the frozen policies' wins run
+  through the block's values. **Read with the context cells:** the same ablation costs 9–18 points where the column
+  gains 2–3, so step 1 shows *dependence*, not that the block's information is the +13 / +15. Eval-only cannot
+  separate "the block's information" from "training with the block"; the training arm can (Next steps).
+- **Step 2: which decisions** — **Preta Desert: known** (D(known-flat) 13.83 ≥ 0.6 × 19.20; D(pred-flat) 2.05 ≤ 0.4 ×
+  19.20). **Hunchback Desert: both, super-additive** (known 6.98, predicted 0.18, sum 7.2 against all 18.1): either half
+  alone is nearly dispensable, both together are not — the policy reads the same thing from either half.
+- **Step 3: which planes — exchange** in both cells (Preta: exp 15.80 vs geometry −0.20; Hunchback: exp 3.05 ≥ 2 × 1.18
+  and ≥ 3, at the edge). On known decisions the new information carries in Preta (known-flat-exp 11.92 of known-flat
+  13.83) — the two expected-damage planes, the only planes there that the reach block does not already hold; in
+  Hunchback the known-half cost splits 2.15 exp / the rest geometry-plus-interaction. Hunchback's total is again
+  super-additive (exp 3.05 + geometry 1.18 ≪ 18.1).
+- **Step 4: predictor-free candidate — yes.** D(null) 1.85 / 1.65 ≤ 3 in both cells and step 1 is not "training".
+  Variant by the rule: stay only if D(stay) ≤ D(null) + 1 — Hunchback yes (2.30 vs 2.65), **Preta no (5.90 vs 2.85)** →
+  the **null predictor** (enemy at a fixed hex of its reachable set on predicted decisions). Not in the rule, read
+  beside it: **pred-flat** (the predicted half flattened, i.e. the block informative on known decisions only) costs
+  2.05 / 0.18 — as little as the null predictor, and needs neither a predictor nor a guess.
+- **Step 5: zero is out of distribution** — all-zero is 5.8 (Preta) and 28.3 (Hunchback) points below all-flat; the
+  rule's reading uses flat. (Flat itself is an unseen pattern — every destination equal — so all-flat's cost is an
+  upper bound on the information lost.)
+
+### Predictions scored
+
+| Prediction | Measured | Scored |
+|---|---|---|
+| R_all 0.2–0.6 | −0.46 / −0.18 | **missed** (lower: the ablated policies fall below reach) |
+| D(known-flat) > D(pred-flat) | 13.83 > 2.05; 6.98 > 0.18 | confirmed |
+| D(all-flat-exp) > D(all-flat-geo) | 15.80 > −0.20; 3.05 > 1.18 | confirmed |
+| Q(pred-stay) within ±0.1 of Q(null) | 0.55 vs 0.86; 0.85 vs 0.89 | 1 of 2 (Preta: stay is worse) |
+| all-zero below all-flat by > 3 | 5.8; 28.3 | confirmed |
+| branch: block 55 / partial 30 / training 15 % | block (letter), with the dependence caveat | — |
+
 ## Conclusion
 
+On the deployed sim (own games identical to round two's), the file-97 pred policies of Preta / Hunchback Desert
+**depend heavily on the predicted-reply block** — flattening it on every decision costs 19.2 / 18.1 win points and
+puts them below the reach policies — **but almost none of that runs through the predicted half**: replacing the
+predictor's hex with a fixed one (null, 1.85 / 1.65) or flattening the predicted half altogether (pred-flat, 2.05 /
+0.18) costs about two points. What the policies read is the **known-hex half** (the RL unit moves second: the planes at
+the enemy's actual hex, no predictor), and in it mainly the **two expected-exchange planes** (Preta: 11.9 of 13.8; the
+distance / LOS planes duplicate the reach block there and cost ~0). In Hunchback Desert the reading is redundant:
+any one half or plane group can go for ≤ 7 points, all of them together cost 18.
+
+The non-observation explanations are ruled out for these cells: reach, pred and oracle trained on the same sim
+(game-hash gate), the same trainer code (all before the seeding fix), the same config except the block, the same 3M
+budget and image; every pred seed is ≥ 13 points above every reach seed. The like-for-like comparator exists (the
+`sb1202` runs); file 98 (`ds1206`) has no same-recipe reach run (its finished runs are `time_cost 0.2` + 6M).
+
+What the ablation cannot say — and the context cells show why: a frozen policy's dependence on an input is not the
+input's value over a policy trained without it (Preta Woodland's pred policies drop 17.8 points under the same
+ablation while the column gains 2.4 over reach). Whether the known-hex exchange planes are what lifts the column +13 /
++15 above reach, rather than the predicted half doing it during training, is a training question.
+
+What changes:
+
+- **A predictor-free block is a candidate recipe arm** (step 4): at decision time the pred policies keep ≥ 0.84 of
+  their gain with the predicted half replaced by a fixed hex or flattened. The natural form is the block **on known
+  decisions only** (exact exchange planes at the enemy's actual hex when the RL unit moves second; zeros when it moves
+  first): rules-derived from what happened, valid against any opponent by the design rule, no per-pairing predictor,
+  cheaper than the pred step (no predictor pass, no enemy pathfinder for the block). The null-predictor block is the
+  alternative the pre-registered rule names.
+- **The predictor's value is confirmed small** (pred share's ~1.7 points, here 0.2–2.1 for the predicted half),
+  and the "enemy stays" guess is worse than a fixed hex on Preta (5.9 vs 1.9) and Preta Woodland (6.8 vs 1.5): a
+  plausible-but-wrong hex costs more than an obviously uninformative one.
+- No default, recipe, BASELINES column or design statement changed.
+
 ## Next steps
+
+1. **Known-only exchange block, trained** (BACKLOG, proposed): a config key that writes the reply block only on
+   known-hex decisions (a training feature, sim-first, opponent-agnostic), trained on Preta / Hunchback Desert × 2
+   seeds **with a same-queue reach arm** (the `sb1202` config unchanged, 2 seeds) so the comparator shares the deploy
+   and the seeded trainer; optionally the null-predictor block as a third arm. Decides whether the pred column's
+   +13 / +15 is carried by information a predictor-free block has. Box, 8–12 runs at about reach cost (no predictor),
+   ~12 h. Predicted: known-only recovers ≥ 0.5 of the gain (55 %).
+2. **Same ablation on the oracle policies** (`reachreply-og1206`, eval-only; the switch extended to the `princess_reply_channels` block, ~30 min of evals): do the oracle policies also
+   lean on the known half, or on the reply hex? If they lean on the reply hex, the oracle gap is the predicted half's
+   ceiling and the known-only block would leave it on the table. Workstation, cheap; not run here (scope).
+3. **A distribution-preserving ablation** (permute the block across destinations instead of flattening) to bound how
+   much of all-flat's cost is the unseen all-equal pattern. Low priority: it changes the size, not the localisation.
