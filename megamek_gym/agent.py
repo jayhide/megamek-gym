@@ -486,6 +486,9 @@ def spatial_agent_kwargs(cfg: dict) -> dict:
     reach = cfg.get("enemy_reach_channels", False)
     pred = bool(cfg.get("predicted_reply_channels", ""))
     pred_conf = pred and cfg.get("predicted_reply_mode", "argmax") == "conf"
+    # known_reply_channels: the same block without a predictor (5 wide with known_reply_flag)
+    known = bool(cfg.get("known_reply_channels", False))
+    pred, pred_conf = pred or known, pred_conf or (known and bool(cfg.get("known_reply_flag", False)))
     return {
         "cnn_channels": board_channels_for_jump_mode(jump_mode, reply, reach, pred, pred_conf),
         "hidden_channels": cfg.get("hidden_channels", 32),

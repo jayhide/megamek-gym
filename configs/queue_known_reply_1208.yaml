@@ -1,0 +1,59 @@
+# Predictor-free reply block, trained (docs/experiments/2026-12-08-known-reply.md). Inbox name 99-known-reply.yaml
+# (after 98-desert-standoff.yaml). NOT dispatched. Needs a deploy head containing branch known-reply
+# (known_reply_channels); the pred arm reuses round two's predictor copies under runs/queue__20261206_150842/checkpoints/
+# (sha256 in the configs; check the files exist on the box before dispatch).
+# Configs: configs/known_reply_1208/ = configs/open_board_retrain_1202/<unit>_desert[_s9402].yaml with exp_name
+# *-<arm>-kr1208 and the arm's keys (tests/test_known_reply.py::test_queue_configs).
+# Arms x Preta / Hunchback Desert x seeds 9401 / 9402: reach (comparator), kzero, kstayflag, pred (target).
+# Evals: 2 x 1000 deterministic greedy episodes per run (eval seeds 1, 2), own config, chained (as sb1202 / file 97).
+# 16 training entries + 32 chained evals = 48 commands, longest first. Estimate: 72 training
+# lane-h + 3 eval lane-h, ~9.6 h wall on 8 lanes (box run time = sb1202 reach time x measured SPS ratio; entry 'Step cost').
+runs:
+- name: kr-preta-pred-s1
+  config: configs/known_reply_1208/preta_desert_pred_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert predicted reply (round-two predictor) | seed 9401'}
+- name: kr-preta-pred-s2
+  config: configs/known_reply_1208/preta_desert_pred_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert predicted reply (round-two predictor) | seed 9402'}
+- name: kr-preta-kstayflag-s1
+  config: configs/known_reply_1208/preta_desert_kstayflag_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert known reply, stay fill + flag | seed 9401'}
+- name: kr-preta-kstayflag-s2
+  config: configs/known_reply_1208/preta_desert_kstayflag_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert known reply, stay fill + flag | seed 9402'}
+- name: kr-preta-kzero-s1
+  config: configs/known_reply_1208/preta_desert_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert known reply, zero fill | seed 9401'}
+- name: kr-preta-kzero-s2
+  config: configs/known_reply_1208/preta_desert_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert known reply, zero fill | seed 9402'}
+- name: kr-hbk-pred-s1
+  config: configs/known_reply_1208/hbk_desert_pred_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert predicted reply (round-two predictor) | seed 9401'}
+- name: kr-hbk-pred-s2
+  config: configs/known_reply_1208/hbk_desert_pred_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert predicted reply (round-two predictor) | seed 9402'}
+- name: kr-hbk-kstayflag-s1
+  config: configs/known_reply_1208/hbk_desert_kstayflag_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert known reply, stay fill + flag | seed 9401'}
+- name: kr-hbk-kstayflag-s2
+  config: configs/known_reply_1208/hbk_desert_kstayflag_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert known reply, stay fill + flag | seed 9402'}
+- name: kr-hbk-kzero-s1
+  config: configs/known_reply_1208/hbk_desert_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert known reply, zero fill | seed 9401'}
+- name: kr-hbk-kzero-s2
+  config: configs/known_reply_1208/hbk_desert_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert known reply, zero fill | seed 9402'}
+- name: kr-preta-reach-s1
+  config: configs/known_reply_1208/preta_desert_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert reach (sb1202 config) | seed 9401'}
+- name: kr-preta-reach-s2
+  config: configs/known_reply_1208/preta_desert_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | preta desert reach (sb1202 config) | seed 9402'}
+- name: kr-hbk-reach-s1
+  config: configs/known_reply_1208/hbk_desert_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert reach (sb1202 config) | seed 9401'}
+- name: kr-hbk-reach-s2
+  config: configs/known_reply_1208/hbk_desert_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply 2026-12 | hbk desert reach (sb1202 config) | seed 9402'}

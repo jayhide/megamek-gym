@@ -40,6 +40,11 @@ distribution (``docs/experiments/2026-11-11-pred-reply-distribution.md``):
   probability (1.0 when the enemy's hex is known), so the policy can
   discount an uncertain prediction.
 
+``known_reply_channels`` (``compute_known_replies``) writes the same block
+without a predictor: the planes at the enemy's actual hex when it is known,
+and on the other decisions nothing or the planes with the enemy staying where
+it is (``known_reply_fill``).
+
 Approximations beyond the oracle's: the enemy's facing and movement
 modifiers at the predicted hex are guessed (toward the candidate; cheapest
 move), where the oracle takes them from Princess's chosen path.  The env
@@ -296,6 +301,45 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
             mix = np.asarray([r.channels() for r in replies]).T @ w
             out[(hx, hy)] = PredPlanes(tuple(float(v) for v in mix), True)
     return out, predicted
+
+
+KNOWN_FILLS = ("zero", "stay")
+
+
+def compute_known_replies(game, legal_moves: list[dict], fill: str = "zero", flag: bool = False,
+                          enemy_moves: list[dict] | None = None,
+                          ) -> dict[tuple[int, int], Reply | PredPlanes]:
+    """The ``known_reply_channels`` block: the predicted-reply block's planes
+    without a predictor (docs/experiments/2026-12-08-known-reply.md).
+
+    The decision's class is the predicted-reply block's own: *known* when the
+    enemy has no move left before the firing phase (``enemy_moves`` empty: the
+    RL unit moves second, or the enemy is immobile / has no legal move) --
+    the planes at its actual hex, exactly the entries ``compute_pred_replies``
+    writes there; *pending* otherwise (the enemy moves after the RL unit) --
+    ``fill``: ``"zero"`` nothing (``{}``: the block stays zero), ``"stay"`` the
+    planes with the enemy ghosted at its current hex, facing, no movement (the
+    ``predicted_reply_ablate`` ``stay`` block).  ``flag`` appends a fifth
+    value, 1.0 on known and 0.0 on pending decisions (written at the
+    destination hexes; zero elsewhere).  ``enemy_moves`` as in
+    ``compute_pred_replies`` (None enumerates here).  Reads the game only (no
+    RNG, no unit mutation); honours ``game.obs_los_rule`` as the predicted-reply
+    block does."""
+    if fill not in KNOWN_FILLS:
+        raise ValueError(f"known_reply_fill must be one of {KNOWN_FILLS}, got {fill!r}")
+    opp = game.opp_unit
+    if not legal_moves or opp.destroyed or not opp.deployed:
+        return {}
+    if enemy_moves is None:
+        enemy_moves = enemy_legal_moves(game)
+    known = not enemy_moves
+    if not known and fill == "zero":
+        return {}
+    out, _ = compute_pred_replies(game, legal_moves, None, None, enemy_moves=[])
+    if known and not flag:
+        return out
+    tail = ((1.0 if known else 0.0),) if flag else ()
+    return {k: PredPlanes(r.channels() + tail, not known) for k, r in out.items()}
 
 
 def ablate_pred_replies(feats: dict, which: str, kind: str, planes, game=None,
