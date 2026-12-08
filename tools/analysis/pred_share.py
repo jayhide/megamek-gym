@@ -166,7 +166,7 @@ def reach_wins(run_dirs: list[str]) -> float | None:
     per_run = []
     for d in run_dirs:
         ev = [e for e in run_records.load_eval_records(d)
-              if not (e.get("args") or {}).get("config") and not run_records.is_predictor_swap(e)
+              if not (e.get("args") or {}).get("config") and not run_records.is_altered_eval(e)
               and (e.get("args") or {}).get("deterministic")]
         if ev:
             per_run.append(sum(100 * e["summary"]["wins"] / e["summary"]["episodes"] for e in ev) / len(ev))

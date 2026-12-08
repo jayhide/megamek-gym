@@ -384,6 +384,9 @@ if __name__ == "__main__":
     if cfg.action_space_type != "hierarchical":
         raise SystemExit("action_space_type 'flat' is a Java-env-only mode (the validation "
                          "collector's); the flat agent was removed on 2026-12-06")
+    if getattr(cfg, "predicted_reply_ablate", "none") != "none":
+        raise SystemExit("predicted_reply_ablate is an eval-only diagnostic (docs/experiments/"
+                         "2026-12-07-pred-ablate.md): a policy must not train on an ablated block")
 
     batch_size = cfg.num_envs * cfg.num_steps
     minibatch_size = batch_size // cfg.num_minibatches

@@ -26,6 +26,7 @@ LEGACY_DEFAULTS: dict = {
                                                 # before it never kicked or punched
     "obs_los_rule": False,                      # added 2026-12-06 (default off): a run saved
                                                 # before it saw the standing table
+    "predicted_reply_ablate": "none",           # added 2026-12-07 (eval-only diagnostic, off)
 }
 
 
@@ -252,6 +253,17 @@ class MegaMekConfig:
                                        # Drawn from its own RNG (seeded at reset), not the game's. Same
                                        # requirements; never a training default. See docs/experiments/
                                        # 2026-11-20-predictor-accuracy.md.
+    predicted_reply_ablate: str = "none"  # diagnostic (eval configs only; train_ppo.py refuses it): ablate the
+                                       # predicted-reply block on "predicted" decisions (the predictor
+                                       # consulted: RL moves first, enemy can move), "known" ones (the enemy's
+                                       # hex known) or "all"; "none" = off (bit-identical). See
+                                       # sim/pred_reply.py ablate_pred_replies, docs/experiments/
+                                       # 2026-12-07-pred-ablate.md.
+    predicted_reply_ablate_kind: str = "flat"  # "flat" (a plane's mean over the observation's destinations),
+                                       # "zero", or "stay" (predicted decisions only: the planes with the enemy
+                                       # at its current hex, a predictor-free block)
+    predicted_reply_ablate_planes: list[int] | None = None  # planes ablated (None = all four):
+                                       # 0 distance, 1 LOS, 2 expected damage enemy -> RL, 3 RL -> enemy
     aux_enemy_coef: float = 0.0        # sim + CNN + 1v1 only: weight of the auxiliary enemy-position loss.
                                        # > 0 adds a head (agent.EnemyHexHead) that predicts, from the per-hex
                                        # encoder features at the chosen destination, which hex the enemy
@@ -437,6 +449,28 @@ class MegaMekConfig:
                                                       or self.predicted_reply_mode != "argmax"):
             raise ValueError("predicted_reply_correct_prob requires predicted_reply_channels and "
                              "predicted_reply_mode 'argmax'")
+        if self.predicted_reply_ablate not in ("none", "predicted", "known", "all"):
+            raise ValueError("predicted_reply_ablate must be 'none', 'predicted', 'known' or 'all', "
+                             f"got {self.predicted_reply_ablate!r}")
+        if self.predicted_reply_ablate_kind not in ("flat", "zero", "stay"):
+            raise ValueError("predicted_reply_ablate_kind must be 'flat', 'zero' or 'stay', "
+                             f"got {self.predicted_reply_ablate_kind!r}")
+        if self.predicted_reply_ablate != "none":
+            if not self.predicted_reply_channels or self.predicted_reply_mode != "argmax":
+                raise ValueError("predicted_reply_ablate requires predicted_reply_channels and "
+                                 "predicted_reply_mode 'argmax'")
+            if self.predicted_reply_oracle_hex or self.predicted_reply_correct_prob > 0:
+                raise ValueError("predicted_reply_ablate cannot be combined with "
+                                 "predicted_reply_oracle_hex / predicted_reply_correct_prob")
+            if self.predicted_reply_ablate_kind == "stay" and self.predicted_reply_ablate != "predicted":
+                raise ValueError("predicted_reply_ablate_kind 'stay' applies to predicted decisions "
+                                 "only: set predicted_reply_ablate: predicted")
+            planes = (list(self.predicted_reply_ablate_planes)
+                      if self.predicted_reply_ablate_planes is not None else [0, 1, 2, 3])
+            if not planes or any(not isinstance(p, int) or isinstance(p, bool) or not 0 <= p <= 3
+                                 for p in planes) or len(set(planes)) != len(planes):
+                raise ValueError("predicted_reply_ablate_planes must be distinct ints in 0..3, "
+                                 f"got {self.predicted_reply_ablate_planes!r}")
         if self.predicted_reply_top_k < 1:
             raise ValueError(f"predicted_reply_top_k must be >= 1, got {self.predicted_reply_top_k}")
         if self.aux_enemy_coef < 0:

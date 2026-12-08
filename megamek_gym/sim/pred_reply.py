@@ -68,6 +68,8 @@ from megamek_gym.sim.reply import (Reply, _ghost, cheapest_moves_by_hex,  # noqa
 
 
 PRED_MODES = ("argmax", "expect", "conf")
+ABLATE_DECISIONS = ("none", "predicted", "known", "all")
+ABLATE_KINDS = ("flat", "zero", "stay")
 MIN_WEIGHT = 0.01  # "expect": predicted hexes below this probability are dropped
 
 
@@ -294,3 +296,57 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
             mix = np.asarray([r.channels() for r in replies]).T @ w
             out[(hx, hy)] = PredPlanes(tuple(float(v) for v in mix), True)
     return out, predicted
+
+
+def ablate_pred_replies(feats: dict, which: str, kind: str, planes, game=None,
+                        legal_moves: list[dict] | None = None,
+                        predictor: ReplyPredictor | None = None,
+                        obs_prefix: np.ndarray | None = None,
+                        ) -> tuple[dict, bool]:
+    """Eval-only diagnostic ``predicted_reply_ablate`` (docs/experiments/
+    2026-12-07-pred-ablate.md): the block's entries ``feats`` (from
+    ``compute_pred_replies``) with ``planes`` ablated when the observation is of
+    the class ``which``.  Returns ``(entries, ablated)``; ``feats`` is not
+    modified.
+
+    The class is the block's own: *predicted* when its entries came from the
+    predictor (``.predicted``: the RL unit moves first and the enemy can move),
+    *known* otherwise (the enemy's hex known).  ``kind``:
+
+    * ``"flat"`` — each ablated plane takes, at every destination, its mean
+      over this observation's destinations;
+    * ``"zero"`` — each ablated plane 0 (the off-destination value);
+    * ``"stay"`` (predicted observations only) — the ablated planes take the
+      values of the block computed with the enemy at its current hex, facing,
+      no movement (``compute_pred_replies`` with no enemy move: the block
+      written when the enemy cannot move); needs ``game`` / ``legal_moves`` /
+      ``predictor`` / ``obs_prefix``.
+
+    Entries come back as ``PredPlanes`` keeping their ``predicted`` flag."""
+    if which == "none" or not feats:
+        return feats, False
+    predicted = next(iter(feats.values())).predicted
+    if which != "all" and (which == "predicted") != bool(predicted):
+        return feats, False
+    if kind == "stay" and not predicted:
+        return feats, False
+    planes = tuple(sorted(set(int(p) for p in planes)))
+    keys = list(feats)
+    vals = np.asarray([feats[k].channels() for k in keys], dtype=np.float64)
+    if any(p < 0 or p >= vals.shape[1] for p in planes):
+        raise ValueError(f"predicted_reply_ablate_planes {planes} outside the block's "
+                         f"{vals.shape[1]} planes")
+    new = vals.copy()
+    cols = list(planes)
+    if kind == "flat":
+        new[:, cols] = vals[:, cols].mean(axis=0)
+    elif kind == "zero":
+        new[:, cols] = 0.0
+    elif kind == "stay":
+        stay, _ = compute_pred_replies(game, legal_moves, predictor, obs_prefix, enemy_moves=[])
+        svals = np.asarray([stay[k].channels() for k in keys], dtype=np.float64)
+        new[:, cols] = svals[:, cols]
+    else:
+        raise ValueError(f"predicted_reply_ablate_kind must be one of {ABLATE_KINDS}, got {kind!r}")
+    return ({k: PredPlanes(tuple(float(v) for v in row), bool(predicted))
+             for k, row in zip(keys, new)}, True)

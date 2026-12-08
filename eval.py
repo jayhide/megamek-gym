@@ -191,6 +191,11 @@ if __name__ == "__main__":
     if cfg.action_space_type != "hierarchical":
         raise SystemExit("action_space_type 'flat' is a Java-env-only mode (the validation "
                          "collector's); the flat agent was removed on 2026-12-06")
+    if (getattr(cfg, "predicted_reply_ablate", "none") != "none" and args.checkpoint
+            and not args.out and not args.no_save):
+        raise SystemExit("predicted_reply_ablate is an eval-only diagnostic: pass --out FILE (or "
+                         "--no-save) so the ablated result is not stored in the run's evals/ beside "
+                         "the checkpoint's own (docs/experiments/2026-12-07-pred-ablate.md)")
     predictor_override = override_predictor(cfg, args.predictor) if args.predictor else None
     if predictor_override:
         print(f"  ** PREDICTOR SWAPPED: {predictor_override['path']} "
@@ -319,6 +324,14 @@ if __name__ == "__main__":
                 },
                 # eval.py --predictor: the predictor that ran and the one it replaced
                 "predictor_override": predictor_override,
+                # eval-only predicted_reply_ablate (docs/experiments/2026-12-07-pred-ablate.md);
+                # the key is present only when the switch is on
+                **({"pred_reply_ablation": {
+                    "decisions": cfg.predicted_reply_ablate,
+                    "kind": cfg.predicted_reply_ablate_kind,
+                    "planes": (list(cfg.predicted_reply_ablate_planes)
+                               if cfg.predicted_reply_ablate_planes is not None else [0, 1, 2, 3]),
+                } } if getattr(cfg, "predicted_reply_ablate", "none") != "none" else {}),
                 "git": run_records.collect_git(args.megamek_dir),
                 # the compiled pathfinder or the Python body (same games)
                 "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),

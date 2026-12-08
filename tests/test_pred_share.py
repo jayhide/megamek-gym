@@ -133,36 +133,79 @@ def _run_dir(runs: Path, name: str, evals: list[dict]) -> Path:
     return d
 
 
-def _rec(wins, seed, swapped=False):
-    rec = {"args": {"seed": seed, "config": None, "deterministic": True, "predictor": "/x.pt" if swapped else None},
+def _rec(wins, seed, swapped=False, ablated=False, config=None):
+    rec = {"args": {"seed": seed, "config": config, "deterministic": True,
+                    "predictor": "/x.pt" if swapped else None},
            "predictor_override": {"path": "/x.pt"} if swapped else None,
+           **({"pred_reply_ablation": {"decisions": "all", "kind": "flat", "planes": [0, 1, 2, 3]}}
+              if ablated else {}),
            "deploy_zones": {"opp_excluded": {"north": [], "south": []}, "hash": "h"},
            "summary": {"episodes": 100, "wins": wins, "losses": 100 - wins, "draws": 0,
                        "win_rate": float(wins), "avg_length": 10.0, "avg_return": 0.0}}
     return rec
 
 
+# an ablated eval as pred_ablate.py's arms make it (``--config`` naming the arm's config; an
+# ablated eval whose config is named like a board-transfer one, ``<unit>_<board>.yaml``), and one
+# without ``--config`` (an ablation config passed some other way): none is the checkpoint's own
+_ABLATED = [dict(ablated=True, config="/r/configs/preta-desert__9401__all-flat.yaml"),
+            dict(ablated=True, config="/r/configs/preta_desert.yaml"),
+            dict(ablated=True)]
+
+
+def test_is_altered_eval():
+    assert not run_records.is_altered_eval(_rec(70, 1))
+    assert run_records.is_altered_eval(_rec(70, 1, swapped=True))
+    for kw in _ABLATED:
+        r = _rec(70, 1, **kw)
+        assert run_records.is_altered_eval(r) and run_records.is_pred_reply_ablation(r)
+        assert not run_records.is_predictor_swap(r)
+    assert run_records.altered_eval_label(_rec(70, 1)) == ""
+    assert run_records.altered_eval_label(_rec(70, 1, ablated=True)) == "[ablated: all/flat/0,1,2,3] "
+
+
 def test_tables_leave_swapped_evals_out(tmp_path):
     runs = tmp_path / "runs"
-    _run_dir(runs, "cnn-mir-preta-desert-sbX__9401__20261207_000000", [_rec(70, 1), _rec(10, 2, swapped=True)])
+    _run_dir(runs, "cnn-mir-preta-desert-sbX__9401__20261207_000000",
+             [_rec(70, 1), _rec(10, 2, swapped=True)] + [_rec(20 + k, 2, **kw) for k, kw in enumerate(_ABLATED)])
     R = survey_table.load(str(runs), "cnn-mir", "sbX", 9401)
     assert [e[1] for e in R[("preta", "desert")]["evs"]] == [70.0]
     T = transfer_table.load(str(runs), "cnn-mir", "sbX", 9401)
     assert set(T) == {("preta", "desert", "desert")}
     assert T[("preta", "desert", "desert")]["n"] == 1
+    # control: the same ablated records without their pred_reply_ablation key are counted
+    _run_dir(runs, "cnn-mir-preta-desert-sbY__9401__20261207_000000",
+             [_rec(70, 1)] + [{k: v for k, v in _rec(20, 2, **kw).items() if k != "pred_reply_ablation"}
+                              for kw in _ABLATED])
+    T = transfer_table.load(str(runs), "cnn-mir", "sbY", 9401)
+    assert T[("preta", "desert", "desert")]["n"] == 3
+    assert len(survey_table.load(str(runs), "cnn-mir", "sbY", 9401)[("preta", "desert")]["evs"]) == 2
 
 
-def test_experiments_latest_eval_skips_swapped(tmp_path, capsys):
+@pytest.mark.parametrize("altered", [dict(swapped=True)] + _ABLATED)
+def test_experiments_latest_eval_skips_altered(tmp_path, capsys, altered):
     import experiments
     runs = tmp_path / "runs"
-    d = _run_dir(runs, "cnn-x__1__20261207_000000", [_rec(70, 1), _rec(10, 2, swapped=True)])
+    d = _run_dir(runs, "cnn-x__1__20261207_000000", [_rec(70, 1), _rec(10, 2, **altered)])
     rec = {"run_name": d.name, "status": "completed", "metrics": {}, "progress": {}, "seed": 1}
     (d / "run.json").write_text(json.dumps(rec))
     assert experiments.main(["md", d.name, "--eval", "--runs-root", str(runs)]) == 0
     out = capsys.readouterr().out
     assert "70.0" in out and "10.0" not in out
+    d2 = _run_dir(runs, "cnn-y__1__20261207_000000", [_rec(60, 1)])
+    (d2 / "run.json").write_text(json.dumps(dict(rec, run_name=d2.name)))
+    assert experiments.main(["compare", d.name, d2.name, "--runs-root", str(runs)]) == 0
+    out = capsys.readouterr().out
+    assert "70.0" in out and "60.0" in out and "10.0" not in out
     assert experiments.main(["show", d.name, "--runs-root", str(runs)]) == 0
-    assert "[predictor swapped]" in capsys.readouterr().out
+    tag = "[predictor swapped]" if altered.get("swapped") else "[ablated: all/flat/0,1,2,3]"
+    assert tag in capsys.readouterr().out
+
+
+def test_pred_share_reach_wins_skips_ablated(tmp_path):
+    runs = tmp_path / "runs"
+    d = _run_dir(runs, "cnn-r__1__x", [_rec(70, 1)] + [_rec(10, 2, **kw) for kw in _ABLATED if not kw.get("config")])
+    assert pred_share.reach_wins([str(d)]) == 70.0
 
 
 def test_null_predictor_has_no_information(ckpts, tmp_path):

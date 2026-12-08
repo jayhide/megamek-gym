@@ -352,6 +352,12 @@ class MegaMekSimEnv(gymnasium.Env):
         # stream is not consumed.
         self._pred_correct_prob = float(getattr(config, "predicted_reply_correct_prob", 0.0)) if config is not None else 0.0
         self._pred_correct_rng = _random.Random(0)
+        # Eval-only ablation of the block (predicted_reply_ablate; sim/pred_reply.py
+        # ablate_pred_replies). "none" = the block as computed.
+        self._pred_ablate = str(getattr(config, "predicted_reply_ablate", "none")) if config is not None else "none"
+        self._pred_ablate_kind = str(getattr(config, "predicted_reply_ablate_kind", "flat")) if config is not None else "flat"
+        _planes = getattr(config, "predicted_reply_ablate_planes", None) if config is not None else None
+        self._pred_ablate_planes = tuple(_planes) if _planes is not None else (0, 1, 2, 3)
         self._predictor = None
         if self._pred_reply_path:
             from megamek_gym.sim.pred_reply import ReplyPredictor
@@ -698,6 +704,11 @@ class MegaMekSimEnv(gymnasium.Env):
                 feats, pred_hex = compute_pred_replies(game, legal_moves, self._predictor, obs,
                                                       enemy_moves=enemy_moves, mode=self._pred_mode,
                                                       top_k=self._pred_top_k)
+                if self._pred_ablate != "none":
+                    from megamek_gym.sim.pred_reply import ablate_pred_replies
+                    feats, _ = ablate_pred_replies(feats, self._pred_ablate, self._pred_ablate_kind,
+                                                   self._pred_ablate_planes, game, legal_moves,
+                                                   self._predictor, obs)
             if feats:
                 write_pred_reply_block(obs, self.board_width, self.board_height, self._jump_mode,
                                        self._princess_reply, self._enemy_reach, feats)

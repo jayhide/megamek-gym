@@ -337,8 +337,7 @@ def cmd_show(args):
                     fmt_pct(s.get("win_rate")),
                     f"{s.get('avg_return', '—')}",
                     "det" if a.get("deterministic") else "sample",
-                    ("[predictor swapped] " if run_records.is_predictor_swap(e) else "")
-                    + (a.get("label") or ""),
+                    run_records.altered_eval_label(e) + (a.get("label") or ""),
                 ])
             print_table(["WHEN", "CKPT", "EPS", "WIN%", "RETURN", "MODE", "LABEL"], rows)
         print()
@@ -390,7 +389,7 @@ def cmd_compare(args):
         m = record.get("metrics") or {}
         p = record.get("progress") or {}
         evals = [e for e in run_records.load_eval_records(record["run_dir"])
-                 if not run_records.is_predictor_swap(e)]
+                 if not run_records.is_altered_eval(e)]
         latest_eval = evals[-1]["summary"] if evals else {}
         rows.append([
             record["run_name"],
@@ -451,7 +450,7 @@ def cmd_md(args):
         ]
         if args.eval:
             evals = [e for e in run_records.load_eval_records(d)
-                     if not run_records.is_predictor_swap(e)]
+                     if not run_records.is_altered_eval(e)]
             s = evals[-1]["summary"] if evals else {}
             row[6:6] = [fmt_pct(s.get("win_rate")),
                         str(s.get("avg_return", "—"))]
