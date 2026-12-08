@@ -13,7 +13,10 @@ pending ones nothing or the planes with the enemy staying at its current hex, th
 the observation prefix and the game itself unchanged (same rewards, ends, every reach value);
 the same block as the predicted-reply one where it is the same object (known decisions: the
 pred block; pending: the ``predicted_reply_ablate`` ``zero`` / ``stay`` blocks); a prone enemy
-under the rule (the branch reached); ``encode_game`` and ``Game.clone``; off = the reach env bit
+under the rule (the branch reached); on known decisions of played games (three boards, two
+pairings; the enemy made immobile on half the moves-first decisions) the planes at the enemy's
+``post_movement`` snapshot of the round in the game's round log after ``step``, with a
+neighbouring-hex / turned-facing seeded-error control; ``encode_game`` and ``Game.clone``; off = the reach env bit
 for bit; seeded-error controls; checkpoint load; a short ``train_ppo.py`` run and ``eval.py`` on
 its checkpoint.
 """
@@ -381,6 +384,141 @@ class TestFunction:
         game.opp_unit.destroyed = True
         assert compute_known_replies(game, game._cached_rl_moves, "stay", True) == {}
         env.close()
+
+
+# ---------------------------------------------------------------- against the round log
+
+DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+RECORD_CELLS = [(board, rl, opp) for board in (DESERT, WOODLAND, DOWNTOWN)
+                for rl, opp in (("Preta C-PRT-O Invictus", "Hunchback HBK-4G"),
+                                ("Jenner JR7-D", "UrbanMech UM-R60"))]
+
+
+def _force_immobile(env, n: int) -> bool:
+    """Every second moves-first decision: the enemy made immobile (shut down / unconscious pilot
+    alternately) before the observation, so the immobile branch of the known class is played
+    through the round (its move skipped, the round log written) and not only constructed."""
+    game = env._game
+    opp = game.opp_unit
+    if not game.rl_moves_first or opp.immobile or opp.destroyed or n % 2:
+        return False
+    if (n // 2) % 2:
+        opp.shutdown = True
+    else:
+        opp.unconscious = True
+    raw = game._build_observation()
+    env._last_raw_obs = raw
+    return True
+
+
+@pytest.fixture(scope="module")
+def known_records():
+    """Known decisions of played games (three boards x two pairings x seeds, random actions,
+    ``stay`` fill, flag on), each with the state at the decision, the env's block, and the
+    enemy's ``post_movement`` snapshot of that round from the game's round log after ``step``."""
+    recs, skipped = [], 0
+    for board, rl, opp in RECORD_CELLS:
+        env = MegaMekSimEnv(config=_cfg("stay", True, board=board, rl_unit=rl, opponent_unit=[opp],
+                                        max_bv_ratio=0))
+        rng = np.random.default_rng(1)
+        moves_first = 0
+        for s in (1, 2, 3):
+            obs, _ = env.reset(seed=s)
+            done = False
+            while not done:
+                game = env._game
+                forced = False
+                if game.rl_moves_first:
+                    forced = _force_immobile(env, moves_first)
+                    moves_first += 1
+                    if forced:
+                        obs = env._flatten(env._last_raw_obs)
+                kind = (None if game.rl_moves_first and not game.opp_unit.immobile
+                        else "immobile" if game.rl_moves_first else "moved")
+                state = game.clone(seed=1) if kind else None
+                block = _block(env, obs, True).copy()
+                rnd = game.round
+                obs, _, te, tr, _ = env.step(_random_action(env, rng))
+                done = te or tr
+                if kind is None:
+                    continue
+                ent = next((e for e in reversed(env._game.round_log) if e["round"] == rnd), None)
+                post = ((ent or {}).get("phase_snapshots") or {}).get("post_movement")
+                if not post or len(post) < 2:
+                    skipped += 1     # the game ended before the movement phase finished
+                    continue
+                recs.append((f"{board} | {rl} vs {opp} seed {s} round {rnd}",
+                             state, block, kind, forced, post[1]))
+        env.close()
+    return recs, skipped
+
+
+def _at_snapshot(state, snap, hex_: tuple[int, int] | None = None, dfacing: int = 0):
+    """The decision's state with the enemy put where the round log says it stood after movement
+    (``hex_`` / ``dfacing``: a seeded error, another hex / the facing turned)."""
+    g = state.clone(seed=1)
+    o = g.opp_unit
+    x, y = hex_ or (snap["x"], snap["y"])
+    o.deploy(x, y, (snap["facing"] + dfacing) % 6)
+    if not g.rl_moves_first:    # moved: the block reads its movement as it stands
+        o.movement_type, o.mp_used, o.moved_hexes = (snap["movement_type"], snap["mp_used"],
+                                                     snap["delta_distance"])
+    return g
+
+
+class TestAgainstRoundLog:
+    """On known decisions the block's planes are the planes at the enemy's ``post_movement``
+    snapshot of that round -- what the game records after ``step`` -- rather than at the facts
+    the block's code reads (``rl_moves_first``, immobility, ``enumerate_moves``)."""
+
+    def test_planes_at_the_recorded_firing_hex(self, known_records):
+        recs, skipped = known_records
+        kinds = {"moved": 0, "immobile": 0}
+        forced_immobile = 0
+        boards = set()
+        for name, state, block, kind, forced, snap in recs:
+            o = state.opp_unit
+            assert (snap["x"], snap["y"], snap["facing"]) == (o.x, o.y, o.facing), name
+            if kind == "moved":
+                assert (snap["movement_type"], snap["mp_used"]) == (o.movement_type, o.mp_used), name
+            else:   # an immobile enemy does not move
+                assert snap["mp_used"] == 0, name
+            np.testing.assert_array_equal(
+                block, expected_block(_at_snapshot(state, snap), "stay", True, "known"), err_msg=name)
+            assert block[4].any(), name     # flag plane: known
+            kinds[kind] += 1
+            forced_immobile += forced
+            boards.add(name.split(" | ")[0])
+        print(f"known decisions: {kinds}, forced immobile {forced_immobile}, skipped {skipped}")
+        assert kinds["moved"] >= 100 and kinds["immobile"] >= 30, kinds
+        assert forced_immobile >= 30 and len(boards) == 3, (forced_immobile, boards)
+        assert skipped <= len(recs) // 10
+
+    def test_control_another_hex_or_facing_is_caught(self, known_records):
+        """Seeded errors: the planes recomputed at each neighbour of the snapshot's hex. A single
+        neighbour can be blind (every destination at the same distance from both hexes, e.g. a
+        unit with one destination, or destinations in the cone beyond the shift), so: on every
+        record some neighbour is caught, and most (record, neighbour) pairs are; the facing
+        turned round is caught on some records with a nonzero damage plane (it moves the planes
+        only where the enemy's firing arcs decide a weapon)."""
+        recs, _ = known_records
+        pairs = pairs_caught = with_damage = facing_caught = 0
+        for name, state, block, kind, forced, snap in recs:
+            caught = [not np.array_equal(block, expected_block(_at_snapshot(state, snap, hex_=nb),
+                                                               "stay", True, "known"))
+                      for nb in state.board.neighbors(snap["x"], snap["y"])]
+            assert any(caught), name
+            pairs += len(caught)
+            pairs_caught += sum(caught)
+            if block[2:4].any():
+                with_damage += 1
+                facing_caught += not np.array_equal(
+                    block, expected_block(_at_snapshot(state, snap, dfacing=3), "stay", True, "known"))
+        print(f"{len(recs)} records; neighbours caught {pairs_caught}/{pairs}; "
+              f"facing caught {facing_caught}/{with_damage}")
+        assert pairs_caught >= 0.8 * pairs, (pairs_caught, pairs)
+        # the facing moves the damage planes through the enemy's firing arcs only: 36 of 140 here
+        assert with_damage >= 50 and facing_caught >= 20, (facing_caught, with_damage)
 
 
 # ---------------------------------------------------------------- seeded-error controls
