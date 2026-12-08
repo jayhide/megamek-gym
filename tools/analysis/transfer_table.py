@@ -21,7 +21,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from survey_table import BOARDS, UNITS  # noqa: E402
+from survey_table import BOARDS, UNITS  # noqa: E402  (puts the repo root on sys.path)
+from megamek_gym import run_records  # noqa: E402
 
 CONFIG_RE = re.compile(r"([a-z]+)_([a-z0-9]+)\.ya?ml$")
 
@@ -53,8 +54,8 @@ def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
         unit, src = m.group(1), m.group(2)
         for f in sorted(glob.glob(f"{d}/evals/eval_*.json")):
             e = json.loads(Path(f).read_text())
-            if e.get("predictor_override") or (e.get("args") or {}).get("predictor"):
-                continue  # played with another predictor (eval.py --predictor), not the checkpoint's own
+            if run_records.is_altered_eval(e):
+                continue  # another predictor (eval.py --predictor) or the block ablated: not the checkpoint's own
             cfg = (e.get("args") or {}).get("config")
             if cfg:
                 cm = CONFIG_RE.search(str(cfg))

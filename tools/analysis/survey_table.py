@@ -36,6 +36,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from megamek_gym import run_records  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 # The commit that first cut passive opponent starts out of the zones, with one list per
 # board and unit (pooled across strips); eval records written from it until the
@@ -90,8 +93,8 @@ def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
             e = json.loads(Path(f).read_text())
             if (e.get("args") or {}).get("config"):
                 continue  # evaluated under another config (cross-board transfer), not the pairing's own board
-            if e.get("predictor_override") or (e.get("args") or {}).get("predictor"):
-                continue  # played with another predictor (eval.py --predictor), not the checkpoint's own
+            if run_records.is_altered_eval(e):
+                continue  # another predictor (eval.py --predictor) or the block ablated: not the checkpoint's own
             s = e.get("summary", e)
             evs.append(((e.get("args") or {}).get("seed"), s["win_rate"], s["wins"], s["losses"], s["draws"],
                         s["avg_length"], zones_tag(e)))

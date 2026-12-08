@@ -440,6 +440,36 @@ def is_predictor_swap(record) -> bool:
     return bool((record.get("args") or {}).get("predictor") or record.get("predictor_override"))
 
 
+def is_pred_reply_ablation(record) -> bool:
+    """True for an eval record played with the eval-only ``predicted_reply_ablate``
+    switch on (the record's ``pred_reply_ablation``, written by ``eval.py``;
+    docs/experiments/2026-12-07-pred-ablate.md)."""
+    return bool(record.get("pred_reply_ablation"))
+
+
+def is_altered_eval(record) -> bool:
+    """True for an eval record that is *not the checkpoint's own result*: played
+    with another predictor (``is_predictor_swap``) or with the predicted-reply
+    block ablated (``is_pred_reply_ablation``).  Tables of a run's own evals
+    (``experiments.py compare`` / ``md``, ``survey_table.py``,
+    ``transfer_table.py``, ``pred_share.py``) leave such a record out;
+    ``experiments.py show`` lists it with a label (``altered_eval_label``)."""
+    return is_predictor_swap(record) or is_pred_reply_ablation(record)
+
+
+def altered_eval_label(record) -> str:
+    """``experiments.py show``'s tag of an altered eval record ("" for the
+    checkpoint's own result)."""
+    tags = []
+    if is_predictor_swap(record):
+        tags.append("[predictor swapped]")
+    if is_pred_reply_ablation(record):
+        a = record.get("pred_reply_ablation") or {}
+        tags.append(f"[ablated: {a.get('decisions', '?')}/{a.get('kind', '?')}"
+                    f"/{','.join(str(p) for p in a.get('planes') or [])}]")
+    return " ".join(tags) + (" " if tags else "")
+
+
 def load_eval_records(run_dir):
     """Load all eval records for a run, oldest first."""
     evals_dir = Path(run_dir) / EVALS_DIRNAME

@@ -38,6 +38,7 @@ from megamek_gym.sim.env import MegaMekSimEnv
 from megamek_gym.sim.pred_reply import PredPlanes, ablate_pred_replies, compute_pred_replies
 from megamek_gym.sim.reply import Reply, _ghost, expected_damage, representative_moves
 from megamek_gym.sim.pred_reply import file_sha256
+from megamek_gym.sim.princess import _hex_direction
 from tests.test_pred_reply import N_PRED, _cfg, _save_agent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,15 +154,31 @@ def _dests(game):
     return {(m["dest_x"], m["dest_y"]) for m in game._cached_rl_moves}
 
 
+def _stays_prone(rl, mv) -> bool:
+    """Restated posture of the RL unit after its representative move, for the
+    states these tests play (the stay, a destroyed gyro; a get-up that cannot
+    succeed does not occur in them -- the rule itself is tests/test_obs_los_rule.py's)."""
+    jump = mv.get("is_jump") or mv.get("jumping")
+    return bool(rl.prone and not jump and (mv.get("mp_used", 0) == 0 or rl.gyro_hits >= 2))
+
+
 def _stay_planes(game) -> dict:
-    """Independent stay block: the enemy at its current hex (facing, no move)."""
+    """Independent stay block: the enemy at its current hex (facing, no move).
+    Under ``obs_los_rule`` the line is ``firing.unit_los`` with the RL unit in
+    its move's posture and the enemy as it lies; else the standing table."""
+    from megamek_gym.sim.firing import unit_los
     rl, opp, board, los = game.rl_unit, game.opp_unit, game.board, game.los_table
+    rule = bool(game.obs_los_rule)
     out = {}
     for (hx, hy), mv in representative_moves(game._cached_rl_moves, board, opp.x, opp.y).items():
         d = board.hex_distance(hx, hy, opp.x, opp.y)
-        has = los.has_los(hx, hy, opp.x, opp.y)
         rl_g = _ghost(rl, hx, hy, mv["facing"], mv)
         opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None)
+        if rule:
+            rl_g.prone = _stays_prone(rl, mv)
+            has = bool(unit_los(rl_g, opp_g, board, los)[0])
+        else:
+            has = los.has_los(hx, hy, opp.x, opp.y)
         e_rl = expected_damage(opp_g, rl_g, board, los) if has else 0.0
         e_op = expected_damage(rl_g, opp_g, board, los) if has else 0.0
         out[(hx, hy)] = (d / 20.0, 1.0 if has else 0.0, e_rl / 20.0, e_op / 20.0)
@@ -281,6 +298,163 @@ class TestPlayed:
         e1.close(); e2.close()
 
 
+class TestStayRule:
+    """``stay`` under ``obs_los_rule``: the line at the units' heights as they lie."""
+
+    def test_random_lockstep_rule(self, predictor_ckpt):
+        base = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, obs_los_rule=True))
+        abl = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, obs_los_rule=True, predicted_reply_ablate="predicted",
+                                        predicted_reply_ablate_kind="stay"))
+        assert abl._game.obs_los_rule
+        rng = np.random.default_rng(17)
+        seen = {"predicted": 0, "known": 0}
+        for s in range(70, 75):
+            o1, _ = base.reset(seed=s)
+            o2, _ = abl.reset(seed=s)
+            done = False
+            while not done:
+                seen[check_block(abl, o2, "predicted", "stay", (0, 1, 2, 3), base_obs=o1)] += 1
+                m = base.action_masks()
+                a = np.array([rng.choice(np.flatnonzero(m["dest_mask"])), 0])
+                o1, _, t1, r1, _ = base.step(a)
+                o2, _, t2, r2, _ = abl.step(a)
+                assert (t1, r1) == (t2, r2)
+                done = t1 or r1
+        assert seen["predicted"] >= 10 and seen["known"] >= 10
+        base.close(); abl.close()
+
+    def test_prone_enemy_reads_the_rule(self, predictor_ckpt):
+        """A predicted decision with the enemy made prone: the stay block's LOS plane is the
+        rule's line to it as it lies, and differs from the standing table somewhere (the
+        test reaches the rule's branch)."""
+        from megamek_gym.sim.firing import unit_los
+        env = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, obs_los_rule=True, predicted_reply_ablate="predicted",
+                                        predicted_reply_ablate_kind="stay"))
+        H, W = env.board_height, env.board_width
+        rng = np.random.default_rng(5)
+        for s in range(1, 40):
+            env.reset(seed=s)
+            for _ in range(4):
+                game = env._game
+                if game.rl_moves_first and not game.opp_unit.immobile and not game.opp_unit.prone:
+                    game.opp_unit.prone = True
+                    raw = game._build_observation()
+                    env._last_raw_obs = raw
+                    obs = env._flatten(raw)
+                    assert check_block(env, obs, "predicted", "stay", (0, 1, 2, 3)) == "predicted"
+                    block = obs[OBS_SIZE:].reshape(N_PRED, H, W)[BASE:BASE + PRED_REPLY_CHANNELS]
+                    e = game.opp_unit
+                    differs = 0
+                    for (hx, hy), mv in representative_moves(game._cached_rl_moves, game.board, e.x, e.y).items():
+                        rl_g = _ghost(game.rl_unit, hx, hy, mv["facing"], mv)
+                        rl_g.prone = _stays_prone(game.rl_unit, mv)
+                        line = bool(unit_los(rl_g, e, game.board, game.los_table)[0])
+                        assert block[1, hy, hx] == float(line)
+                        differs += line != game.los_table.has_los(hx, hy, e.x, e.y)
+                    if differs:
+                        env.close()
+                        return
+                    game.opp_unit.prone = False
+                m = env.action_masks()
+                _, _, te, tr, _ = env.step(np.array([rng.choice(np.flatnonzero(m["dest_mask"])), 0]))
+                if te or tr:
+                    break
+        env.close()
+        raise AssertionError("no predicted decision where a prone enemy changes a stay line")
+
+
+def _known_vs_reach(env, obs) -> list[tuple]:
+    """On a known decision: the (hex, plane 0 / 1, reach 1 / 3) entries where the
+    predicted-reply block's distance / LOS planes differ from the reach block's
+    min range / LOS fraction (the enemy set is one hex there); [] if equal."""
+    from megamek_gym.observation import reach_channel_base
+    H, W = env.board_height, env.board_width
+    planes = obs[OBS_SIZE:].reshape(N_PRED, H, W)
+    block = planes[BASE:BASE + PRED_REPLY_CHANNELS]
+    rb = reach_channel_base("heuristic", False)
+    reach = planes[rb:rb + 5]
+    out = []
+    for (x, y) in _dests(env._game):
+        a = (block[0, y, x], block[1, y, x])
+        b = (reach[1, y, x], reach[2, y, x], reach[3, y, x])
+        assert b[0] == b[1]                       # min = max range over a one-hex set
+        if a != (b[0], b[2]):
+            out.append(((x, y), a, (b[0], b[2])))
+    return out
+
+
+class TestKnownPlanesAreReach:
+    """The entry's statement: on known decisions planes 0 / 1 equal the reach block's
+    channels 1 / 3 (min range, LOS fraction over the one-hex enemy set). Exact with the
+    standing table; under ``obs_los_rule`` it holds except at a prone RL unit's own hex,
+    where the two blocks read different representative moves (the reply block's: facing
+    toward the enemy first, possibly the stay, prone; the reach block's: the encoder's
+    lowest-MP group, possibly a get-up in place, standing)."""
+
+    @pytest.mark.parametrize("rule", [False, True])
+    def test_played(self, predictor_ckpt, rule):
+        env = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, obs_los_rule=rule))
+        rng = np.random.default_rng(23)
+        known = 0
+        for s in range(30, 36):
+            obs, _ = env.reset(seed=s)
+            done = False
+            while not done:
+                g = env._game
+                if not (g.rl_moves_first and not g.opp_unit.immobile):
+                    known += 1
+                    diffs = _known_vs_reach(env, obs)
+                    if not rule:
+                        assert diffs == []
+                    else:
+                        for (hx, hy), _a, _b in diffs:
+                            assert g.rl_unit.prone and (hx, hy) == (g.rl_unit.x, g.rl_unit.y)
+                m = env.action_masks()
+                obs, _, te, tr, _ = env.step(np.array([rng.choice(np.flatnonzero(m["dest_mask"])), 0]))
+                done = te or tr
+        assert known >= 20
+        env.close()
+
+    def test_rule_prone_own_hex_differs(self, predictor_ckpt):
+        """Constructed: the RL unit made prone on known decisions. Off: still equal everywhere.
+        On: differs only at its own hex, and on at least one state."""
+        found = 0
+        for rule in (False, True):
+            env = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, obs_los_rule=rule))
+            rng = np.random.default_rng(29)
+            for s in range(1, 40):
+                env.reset(seed=s)
+                for _ in range(6):
+                    g = env._game
+                    if not (g.rl_moves_first and not g.opp_unit.immobile) and not g.rl_unit.prone:
+                        # prone, facing the enemy: the reply block's representative at its
+                        # own hex is then the stay (prone)
+                        kept_facing = g.rl_unit.facing
+                        g.rl_unit.facing = _hex_direction(g.rl_unit.x, g.rl_unit.y, g.opp_unit.x,
+                                                          g.opp_unit.y, g.board)
+                        g.rl_unit.prone = True
+                        raw = g._build_observation()
+                        env._last_raw_obs = raw
+                        obs = env._flatten(raw)
+                        diffs = _known_vs_reach(env, obs)
+                        if not rule:
+                            assert diffs == []
+                        else:
+                            assert all(h == (g.rl_unit.x, g.rl_unit.y) for h, _a, _b in diffs)
+                            found += len(diffs)
+                        g.rl_unit.prone = False
+                        g.rl_unit.facing = kept_facing
+                        raw = g._build_observation()
+                        env._last_raw_obs = raw
+                        env._flatten(raw)
+                    m = env.action_masks()
+                    _, _, te, tr, _ = env.step(np.array([rng.choice(np.flatnonzero(m["dest_mask"])), 0]))
+                    if te or tr:
+                        break
+            env.close()
+        assert found > 0
+
+
 # ---------------------------------------------------------------- trainer / eval / tool
 
 def test_trainer_refuses(tmp_path, predictor_ckpt):
@@ -327,6 +501,18 @@ def test_eval_noop_reproduces_and_record_names_ablation(pol):
     assert "pred_reply_ablation" not in recs["own"] and "pred_reply_ablation" not in recs["noop-none"]
     assert recs["all-zero"]["pred_reply_ablation"] == {"decisions": "all", "kind": "zero", "planes": [0, 1, 2, 3]}
     assert not list((pol["run"] / "evals").glob("*")) if (pol["run"] / "evals").exists() else True
+
+
+def test_eval_refuses_ablation_into_the_runs_evals(pol, tmp_path):
+    """An ablated eval is not the checkpoint's own result: eval.py refuses to store it in
+    the run's evals/ (no --out / --no-save); --no-save runs it."""
+    cfg = pred_ablate.arm_config(pol["ckpt"], "all-flat", str(tmp_path / "all-flat.yaml"))
+    proc = _eval("--checkpoint", pol["ckpt"], "--config", cfg)
+    assert proc.returncode != 0 and "pass --out" in proc.stdout + proc.stderr
+    assert not (pol["run"] / "evals").exists() or not list((pol["run"] / "evals").glob("*"))
+    proc = _eval("--checkpoint", pol["ckpt"], "--config", cfg, "--no-save")
+    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
+    assert not (pol["run"] / "evals").exists() or not list((pol["run"] / "evals").glob("*"))
 
 
 def test_tool_configs_and_report(pol, tmp_path):

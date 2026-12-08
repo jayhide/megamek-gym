@@ -1,6 +1,6 @@
 # What carries the pred column's gain: the predicted-reply block ablated in frozen pred policies
 
-Date: 2026-12-07 · Status: **concluded 2026-12-07 — the frozen pred policies read the block heavily (all-flat: −19.2 / −18.1, below reach), but the predicted half is replaceable (≤ 2 points: null, known-only); what they read is the known-hex block, mostly its expected-exchange planes. A predictor-free block is a candidate training arm; whether it carries the +13 / +15 only training can say** (the same ablation drops pred policies below reach in cells where the column gains nothing)
+Date: 2026-12-07 · Status: **concluded 2026-12-07 — the frozen pred policies read the block heavily (all-flat: −19.2 / −18.1, below reach), but the predicted half is replaceable (≤ 2 points: a fixed hex (null, predictor-free) or the predicted half's ranking removed (pred-flat, not predictor-free)); what they read is the known-hex block, mostly its expected-exchange planes. A predictor-free block is a candidate training arm; whether it carries the +13 / +15 only training can say** (the same ablation drops pred policies below reach in cells where the column gains nothing)
 Git: megamek-gym branch `pred-ablate` off master `7c00121` (an eval-only diagnostic switch in the env, a tool, tests,
 this entry; no change to the agent, the trainer, the reward or the default observation); megamek unchanged (no Java).
 Workstation, sim only, clean worktree, compiled pathfinder built for the worktree.
@@ -49,8 +49,13 @@ enemy → RL / 20, RL → enemy / 20 (`reply.Reply.channels`), zero elsewhere.
 - **Predicted decisions** (the RL unit moves first and the enemy can move; the predictor consulted): the planes at
   the predictor's argmax hex (enemy ghosted facing the candidate, cheapest move there).
 - **Known decisions** (the RL unit moves second, or the enemy cannot move): the planes at the enemy's actual hex — the
-  oracle's moves-second planes, no predictor. Here planes 0 / 1 equal reach channels 1 / 3 exactly (min = max range,
-  LOS fraction 0 / 1 over a one-hex set); **only the two expected-damage planes are new information.**
+  oracle's moves-second planes, no predictor. Here planes 0 / 1 equal reach channels 1 / 3 (min = max range,
+  LOS fraction 0 / 1 over a one-hex set) — exactly with the standing table (`obs_los_rule` off, as in every policy
+  here); under `obs_los_rule` they can differ at a prone RL unit's own hex, where the two blocks read different
+  representative moves (the reply block's: facing toward the enemy first, possibly the stay, prone; the reach
+  block's: the encoder's lowest-MP group, possibly a get-up in place, standing) — pinned by
+  `tests/test_pred_ablate.py::TestKnownPlanesAreReach` (fix-up 2026-12-08). **Only the two expected-damage planes are
+  new information.**
 
 ## Method: an eval-only ablation switch
 
@@ -60,7 +65,10 @@ New config keys (sim, eval configs only; `train_ppo.py` refuses them):
   classification above; default `none`, bit-identical).
 - `predicted_reply_ablate_kind: flat | zero | stay` —
   - `flat`: each ablated plane takes, at every destination hex, its mean over this observation's destination hexes
-    (the ranking information removed, the level kept in distribution);
+    (the ranking information removed; the level stays in distribution for the distance and expected-damage planes,
+    **not for the LOS plane**, which the policy only ever saw as 0 / 1 at a destination and which flat sets to the
+    fraction of destinations with LOS; correction 2026-12-08). **Flat is not predictor-free** on predicted decisions:
+    the mean is over planes computed at the predictor's hexes, so its level still carries the predictor's output;
   - `zero`: each ablated plane 0 at the destination hexes (as off-destination; out of distribution — a control);
   - `stay` (predicted decisions only): the planes computed with the enemy ghosted at its **current** hex, facing and
     no movement (the block the code writes when the enemy cannot move) — a **predictor-free** block.
@@ -158,7 +166,7 @@ arm configs under `configs/` there. Game-hash gate with the switch in the tree (
 share's own-predictor records (`pred_ablate.py same`), so pred share's `null` records are this tree's and are read as
 the null arm (carried over); reach = the `sb1202` evals (carried over; like for like, section above).
 
-Decision classes: predicted decisions are **0.48–0.50 of all decisions** in every policy and arm (eval
+Decision classes: predicted decisions are **0.474–0.498 of all decisions** in every policy and arm (all 108 records; 0.479–0.498 in the two read cells) (eval
 `pred_reply_valid` / steps); known ≈ the other half.
 
 ## Results
@@ -219,8 +227,10 @@ caveat stated before the run, and it decides how step 1 can be read.
 - **Step 4: predictor-free candidate — yes.** D(null) 1.85 / 1.65 ≤ 3 in both cells and step 1 is not "training".
   Variant by the rule: stay only if D(stay) ≤ D(null) + 1 — Hunchback yes (2.30 vs 2.65), **Preta no (5.90 vs 2.85)** →
   the **null predictor** (enemy at a fixed hex of its reachable set on predicted decisions). Not in the rule, read
-  beside it: **pred-flat** (the predicted half flattened, i.e. the block informative on known decisions only) costs
-  2.05 / 0.18 — as little as the null predictor, and needs neither a predictor nor a guess.
+  beside it: **pred-flat** (the predicted half flattened: no ranking across destinations on predicted decisions)
+  costs 2.05 / 0.18 — as little as the null predictor. It is **not predictor-free**: each predicted decision keeps the
+  mean of planes computed at the predictor's hexes (correction 2026-12-08). Of the arms run, only `null` and
+  `pred-stay` are predictor-free.
 - **Step 5: zero is out of distribution** — all-zero is 5.8 (Preta) and 28.3 (Hunchback) points below all-flat; the
   rule's reading uses flat. (Flat itself is an unseen pattern — every destination equal — so all-flat's cost is an
   upper bound on the information lost.)
@@ -260,11 +270,15 @@ ablation while the column gains 2.4 over reach). Whether the known-hex exchange 
 What changes:
 
 - **A predictor-free block is a candidate recipe arm** (step 4): at decision time the pred policies keep ≥ 0.84 of
-  their gain with the predicted half replaced by a fixed hex or flattened. The natural form is the block **on known
+  their gain with the predicted half's ranking removed (pred-flat, which still carries the predictor's level) or the
+  predictor replaced by a fixed hex (null, predictor-free). The natural form is the block **on known
   decisions only** (exact exchange planes at the enemy's actual hex when the RL unit moves second; zeros when it moves
   first): rules-derived from what happened, valid against any opponent by the design rule, no per-pairing predictor,
-  cheaper than the pred step (no predictor pass, no enemy pathfinder for the block). The null-predictor block is the
-  alternative the pre-registered rule names.
+  cheaper than the pred step (no predictor pass, no enemy pathfinder for the block). **That form has no eval
+  counterpart here**: the nearest arm, all-zero, zeroes both halves and is far out of distribution (−25.0 / −46.4), and
+  no predicted-only zero arm was run; for a frozen pred policy a known-only block is an unseen input, so whether it
+  carries the gain is an **untested extrapolation that only training can test** (correction 2026-12-08). The
+  null-predictor block is the alternative the pre-registered rule names.
 - **The predictor's value is confirmed small** (pred share's ~1.7 points, here 0.2–2.1 for the predicted half),
   and the "enemy stays" guess is worse than a fixed hex on Preta (5.9 vs 1.9) and Preta Woodland (6.8 vs 1.5): a
   plausible-but-wrong hex costs more than an obviously uninformative one.
@@ -272,7 +286,7 @@ What changes:
 
 ## Next steps
 
-1. **Known-only exchange block, trained** (BACKLOG, proposed): a config key that writes the reply block only on
+1. **Known-only exchange block, trained** (BACKLOG row "Predictor-free reply block, trained", which merges this one and pred share's "Pred column trained with no predictor"): a config key that writes the reply block only on
    known-hex decisions (a training feature, sim-first, opponent-agnostic), trained on Preta / Hunchback Desert × 2
    seeds **with a same-queue reach arm** (the `sb1202` config unchanged, 2 seeds) so the comparator shares the deploy
    and the seeded trainer; optionally the null-predictor block as a third arm. Decides whether the pred column's

@@ -191,6 +191,11 @@ if __name__ == "__main__":
     if cfg.action_space_type != "hierarchical":
         raise SystemExit("action_space_type 'flat' is a Java-env-only mode (the validation "
                          "collector's); the flat agent was removed on 2026-12-06")
+    if (getattr(cfg, "predicted_reply_ablate", "none") != "none" and args.checkpoint
+            and not args.out and not args.no_save):
+        raise SystemExit("predicted_reply_ablate is an eval-only diagnostic: pass --out FILE (or "
+                         "--no-save) so the ablated result is not stored in the run's evals/ beside "
+                         "the checkpoint's own (docs/experiments/2026-12-07-pred-ablate.md)")
     predictor_override = override_predictor(cfg, args.predictor) if args.predictor else None
     if predictor_override:
         print(f"  ** PREDICTOR SWAPPED: {predictor_override['path']} "
