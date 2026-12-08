@@ -16,11 +16,13 @@ BACKLOG row "Predictor-free reply block, trained" (merges "Known-only exchange b
 and +15.38 (Hunchback Desert)** greedy win points ([round two](2026-12-06-oracle-gap-round-two.md)). Frozen, those pred
 policies keep 0.86 / 0.89 of the gain with a predictor that reads nothing (pred share) and lean mostly on the half
 of the block where the enemy's hex is already known (pred ablate). **Does a reply block with no learned predictor —
-rules facts only — reproduce the pred column's gain over reach when a policy is trained with it?**
+the enemy's hex from the rules and from play, its exchange planes from the sim's fire control (see "What the planes
+read" below) — reproduce the pred column's gain over reach when a policy is trained with it?**
 
 What it changes: if it does, the reach + reply recipe candidate needs no per-pairing predictor (~6 h a cell, and the
-column's open user decision is about that predictor), the block is opponent-agnostic by construction (design rule:
-the board, the units, the rules and what actually happened — the enemy's actual hex after it moved), and it trains at
+column's open user decision is about that predictor), the block's enemy hex is opponent-agnostic by construction (design rule:
+the board, the units, the rules and what actually happened — the enemy's actual hex after it moved; its two
+expected-damage planes carry the fire-control caveat below, as the pred block's do), and it trains at
 well under the pred column's step cost. If it does not, the frozen-policy readings measured dependence, not value, and
 the predicted half (the predictor's guess) does work during training.
 
@@ -61,6 +63,20 @@ Design choices (the set kept small):
 
 **Obs-LOS rule:** `obs_los_rule` is honoured exactly as in the predicted-reply block (tests on played and constructed
 states); the arms leave it off, as every compared run did.
+
+**What the planes read (caveat, 2026-12-08 review).** Distance, line of sight and the known / pending class are
+rules facts. The two expected-damage planes (base+2 enemy → RL, base+3 RL → enemy) are not rules alone:
+`reply.expected_damage` sums P(hit) × damage over the weapon set that `firing.best_firing_plan` picks — the sim's port of
+Princess's fire control (Java `FireControl.determineBestFiringPlan`: heat tolerance, torso twist, which weapons fire).
+That port is today also what fires the RL unit's own weapons (and the opponent's, the opponent being Princess), so both
+planes estimate the fire the game will actually resolve; the predicted-reply block's expected-damage planes come from
+the same function and carry the same dependence. What it means for the design rule (CLAUDE.md "Project Goal"): (1) once
+firing control is the agent's (Future Goals item 2), the RL → enemy plane estimates the RL unit's fire with a plan that
+no longer fires it — a proxy to replace (a rules-only bound such as every weapon in arc and range, or the agent's own
+plan); (2) against an opponent other than Princess (scripted bots, self-play), the enemy → RL plane assumes she picks
+that opponent's weapons — opponent-specific in the design rule's sense, though narrower than the reply oracle (how she
+fires, not where she moves). Neither touches this experiment, in which Princess's fire control fires both units; the
+arms, predictions and decision rule below are unchanged.
 
 ## Arms
 

@@ -21,7 +21,8 @@ import torch
 
 from megamek_gym.agent import SpatialHierarchicalAgent, masks_to_tensors, spatial_agent_kwargs
 from megamek_gym.config import MegaMekConfig
-from megamek_gym.observation import OBS_SIZE, board_channels_for_jump_mode
+from megamek_gym.observation import (BOARD_CHANNELS, OBS_SIZE, PRED_REPLY_CHANNELS, REACH_CHANNELS,
+                                     board_channels_for_jump_mode)
 from megamek_gym.sim.env import MegaMekSimEnv
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,6 +183,27 @@ def test_channel_specs_cover_the_layout(kw):
     assert len(specs) == board_channels_for_jump_mode(
         cfg.jump_mode, cfg.princess_reply_channels, cfg.enemy_reach_channels)
     assert len({s["name"] for s in specs}) == len(specs)
+
+
+@pytest.mark.parametrize("fill, flag", [("zero", False), ("stay", True)])
+def test_channel_specs_known_reply(fill, flag):
+    """``known_reply_channels``: the predicted-reply block's place and width (4, 5 with the flag),
+    its planes named as the known-reply block's, the fill named in their description."""
+    cfg = MegaMekConfig(backend="sim", enemy_reach_channels=True, known_reply_channels=True,
+                        known_reply_fill=fill, known_reply_flag=flag)
+    specs = ti.channel_specs(cfg)
+    n = BOARD_CHANNELS + REACH_CHANNELS + PRED_REPLY_CHANNELS + flag
+    assert len(specs) == n == board_channels_for_jump_mode("heuristic", False, True, True, flag)
+    assert len({s["name"] for s in specs}) == len(specs)
+    names = [s["name"] for s in specs]
+    tail = names[BOARD_CHANNELS + REACH_CHANNELS:]
+    assert tail[:4] == ["known reply: distance at firing", "known reply: LOS at firing",
+                        "known reply: expected damage taken", "known reply: expected damage dealt"]
+    assert tail[4:] == (["known reply: known"] if flag else [])
+    assert {s["group"] for s in specs[BOARD_CHANNELS + REACH_CHANNELS:]} == {"Known reply"}
+    assert not any(nm.startswith("predicted reply") for nm in names)
+    word = "staying" if fill == "stay" else "0 when"
+    assert all(word in s["desc"] for s in specs[BOARD_CHANNELS + REACH_CHANNELS:][:4])
 
 
 def test_jump_action_checkpoint(tmp_path_factory):

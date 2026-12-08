@@ -197,7 +197,8 @@ def play(checkpoint: str, seeds: list[int], config_path: str | None = None, time
     out = {"checkpoint": checkpoint, "rl_unit": cfg.rl_unit, "board": cfg.board,
            "layout": {"enemy_reach": bool(cfg.enemy_reach_channels),
                       "predicted_reply": bool(cfg.predicted_reply_channels),
-                      "princess_reply": bool(cfg.princess_reply_channels)},
+                      "princess_reply": bool(cfg.princess_reply_channels),
+                      "known_reply": bool(getattr(cfg, "known_reply_channels", False))},
            "policy": policy, "seeds": [seeds[0], seeds[-1]], "games": games, "decisions": decisions,
            "compiled_pathfinder": _compiled()}
     if timed:
