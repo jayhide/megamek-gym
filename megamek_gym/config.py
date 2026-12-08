@@ -27,6 +27,7 @@ LEGACY_DEFAULTS: dict = {
     "obs_los_rule": False,                      # added 2026-12-06 (default off): a run saved
                                                 # before it saw the standing table
     "predicted_reply_ablate": "none",           # added 2026-12-07 (eval-only diagnostic, off)
+    "known_reply_channels": False,              # added 2026-12-08 (default off)
 }
 
 
@@ -228,6 +229,22 @@ class MegaMekConfig:
                                        # head's predicted enemy hex per destination instead of Princess's
                                        # actual reply. Opponent-agnostic (the predictor learned from play).
                                        # See megamek_gym/sim/pred_reply.py. "" = off.
+    known_reply_channels: bool = False  # sim + CNN + 1v1 only, needs enemy_reach_channels; not with
+                                       # predicted_reply_channels / princess_reply_channels: the predicted-reply
+                                       # block's planes (distance, LOS, expected damage both ways at the firing
+                                       # phase, same position and width) WITHOUT a predictor. On decisions where
+                                       # the enemy's firing hex is known (the RL unit moves second, or the enemy
+                                       # cannot move): the planes at its actual hex (= the predicted-reply
+                                       # block there); on pending ones (it moves after the RL unit) the
+                                       # known_reply_fill. Rules facts only, opponent-agnostic. See
+                                       # sim/pred_reply.py compute_known_replies, docs/experiments/
+                                       # 2026-12-08-known-reply.md. False = off.
+    known_reply_fill: str = "zero"     # pending decisions: "zero" = nothing (the block all zero: known-only);
+                                       # "stay" = the planes with the enemy at its current hex, facing, no
+                                       # movement (the consequence if it does not move). Needs known_reply_channels
+    known_reply_flag: bool = False     # a fifth plane: 1.0 at every destination hex when the enemy's hex is
+                                       # known, 0.0 on pending decisions (the "conf" layout's width). Needs
+                                       # known_reply_channels
     predicted_reply_channels_sha256: str = ""  # sha256 the predicted_reply_channels checkpoint must have; the
                                        # predictor checks it at load and refuses a mismatch. Written by
                                        # train_queue.py into a chained entry's config copy (the immutable
@@ -433,6 +450,23 @@ class MegaMekConfig:
                 raise ValueError("predicted_reply_channels cannot be combined with "
                                  "princess_reply_channels (the predictor's input layout is "
                                  "base | jump | reach)")
+        if self.known_reply_fill not in ("zero", "stay"):
+            raise ValueError(f"known_reply_fill must be 'zero' or 'stay', got {self.known_reply_fill!r}")
+        if self.known_reply_channels:
+            if self.backend != "sim":
+                raise ValueError("known_reply_channels requires backend='sim'")
+            if self.num_opponents != 1:
+                raise ValueError("known_reply_channels supports exactly one opponent (1v1)")
+            if not self.enemy_reach_channels:
+                raise ValueError("known_reply_channels requires enemy_reach_channels=True (the block "
+                                 "takes the predicted-reply block's place after the reach block)")
+            if self.predicted_reply_channels:
+                raise ValueError("known_reply_channels cannot be combined with predicted_reply_channels "
+                                 "(one reply block: with or without a predictor)")
+            if self.princess_reply_channels:
+                raise ValueError("known_reply_channels cannot be combined with princess_reply_channels")
+        elif self.known_reply_fill != "zero" or self.known_reply_flag:
+            raise ValueError("known_reply_fill / known_reply_flag require known_reply_channels")
         if self.predicted_reply_channels_sha256 and not self.predicted_reply_channels:
             raise ValueError("predicted_reply_channels_sha256 requires predicted_reply_channels")
         if self.predicted_reply_mode not in ("argmax", "expect", "conf"):

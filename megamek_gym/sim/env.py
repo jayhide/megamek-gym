@@ -358,6 +358,11 @@ class MegaMekSimEnv(gymnasium.Env):
         self._pred_ablate_kind = str(getattr(config, "predicted_reply_ablate_kind", "flat")) if config is not None else "flat"
         _planes = getattr(config, "predicted_reply_ablate_planes", None) if config is not None else None
         self._pred_ablate_planes = tuple(_planes) if _planes is not None else (0, 1, 2, 3)
+        # The same block without a predictor (known_reply_channels; sim/pred_reply.py
+        # compute_known_replies): fill on pending decisions, optional class plane.
+        self._known_reply = bool(getattr(config, "known_reply_channels", False)) if config is not None else False
+        self._known_fill = str(getattr(config, "known_reply_fill", "zero")) if config is not None else "zero"
+        self._known_flag = bool(getattr(config, "known_reply_flag", False)) if config is not None else False
         self._predictor = None
         if self._pred_reply_path:
             from megamek_gym.sim.pred_reply import ReplyPredictor
@@ -380,10 +385,13 @@ class MegaMekSimEnv(gymnasium.Env):
         self._n_fire_targets = MAX_OPPONENTS + 1  # 0=no_fire, 1..N=opponents
 
         # Observation and action spaces (the spatial CNN layout)
+        # the reply block after the reach block: the predictor's, or the known-hex one
+        self._reply_block = bool(self._predictor) or self._known_reply
+        self._reply_block_conf = self._pred_conf or (self._known_reply and self._known_flag)
         obs_size = compute_obs_size_spatial(
             self.board_width, self.board_height, jump_mode=self._jump_mode,
             princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
-            predicted_reply=bool(self._predictor), pred_reply_conf=self._pred_conf,
+            predicted_reply=self._reply_block, pred_reply_conf=self._reply_block_conf,
         )
         n_hexes = self.board_height * self.board_width
         dims = [n_hexes]
@@ -668,7 +676,7 @@ class MegaMekSimEnv(gymnasium.Env):
         channels on, the predictor's enemy hex per destination (empty when the
         enemy's hex was known).  Reads the game only."""
         enemy_moves = None
-        if self._enemy_reach or self._predictor is not None:
+        if self._enemy_reach or self._predictor is not None or self._known_reply:
             from megamek_gym.sim.pred_reply import enemy_legal_moves
             enemy_moves = enemy_legal_moves(game)
         obs = flatten_observation_spatial(
@@ -685,10 +693,17 @@ class MegaMekSimEnv(gymnasium.Env):
             reply_features=self._reply_features(game, legal_moves),
             enemy_reach=self._enemy_reach,
             reach_features=self._reach_features(game, legal_moves, enemy_moves),
-            predicted_reply=self._predictor is not None,
-            pred_reply_conf=self._pred_conf,
+            predicted_reply=self._reply_block,
+            pred_reply_conf=self._reply_block_conf,
         )
         pred_hex: dict = {}
+        if self._known_reply:
+            from megamek_gym.sim.pred_reply import compute_known_replies
+            feats = compute_known_replies(game, legal_moves, self._known_fill, self._known_flag,
+                                          enemy_moves=enemy_moves)
+            if feats:
+                write_pred_reply_block(obs, self.board_width, self.board_height, self._jump_mode,
+                                       self._princess_reply, self._enemy_reach, feats)
         if self._predictor is not None:
             # The block is last, so obs's prefix is the predictor's input layout.
             if self._pred_oracle_hex or (self._pred_correct_prob > 0

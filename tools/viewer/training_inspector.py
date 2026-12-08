@@ -148,10 +148,22 @@ def channel_specs(cfg: MegaMekConfig) -> list[dict]:
         if cfg.predicted_reply_mode == "conf":
             specs.append(ch("predicted reply: confidence", "Predicted reply",
                             "the predictor's top-1 probability (1 when the enemy hex is known)"))
+    known = bool(getattr(cfg, "known_reply_channels", False))
+    if known:
+        assert len(specs) == pred_reply_channel_base(jump, cfg.princess_reply_channels,
+                                                     cfg.enemy_reach_channels)
+        fill = ("0 when the enemy moves after the RL unit" if cfg.known_reply_fill == "zero" else
+                "with the enemy staying at its current hex when it moves after the RL unit")
+        specs += [ch(f"known reply: {n}", "Known reply", d + f" (at the enemy's actual hex when known; {fill})")
+                  for n, d in reply_planes]
+        if cfg.known_reply_flag:
+            specs.append(ch("known reply: known", "Known reply",
+                            "1 when the enemy's firing-phase hex is known (it has moved or cannot move)"))
     n = board_channels_for_jump_mode(
         jump, cfg.princess_reply_channels, cfg.enemy_reach_channels,
-        bool(cfg.predicted_reply_channels),
-        bool(cfg.predicted_reply_channels) and cfg.predicted_reply_mode == "conf")
+        bool(cfg.predicted_reply_channels) or known,
+        (bool(cfg.predicted_reply_channels) and cfg.predicted_reply_mode == "conf")
+        or (known and bool(cfg.known_reply_flag)))
     assert len(specs) == n, (len(specs), n)
     return specs
 
