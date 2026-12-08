@@ -319,6 +319,14 @@ if __name__ == "__main__":
                 },
                 # eval.py --predictor: the predictor that ran and the one it replaced
                 "predictor_override": predictor_override,
+                # eval-only predicted_reply_ablate (docs/experiments/2026-12-07-pred-ablate.md);
+                # the key is present only when the switch is on
+                **({"pred_reply_ablation": {
+                    "decisions": cfg.predicted_reply_ablate,
+                    "kind": cfg.predicted_reply_ablate_kind,
+                    "planes": (list(cfg.predicted_reply_ablate_planes)
+                               if cfg.predicted_reply_ablate_planes is not None else [0, 1, 2, 3]),
+                } } if getattr(cfg, "predicted_reply_ablate", "none") != "none" else {}),
                 "git": run_records.collect_git(args.megamek_dir),
                 # the compiled pathfinder or the Python body (same games)
                 "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),
