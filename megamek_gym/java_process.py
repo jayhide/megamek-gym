@@ -44,9 +44,12 @@ _JVM_OPTIONS = [
 
 # Cross-validation dumps of the RL bridge (megamek ``RLDebug``), each off by
 # default: MEGAMEK_RL_DEBUG=heat,physk,melee,paths turns on -Drl.debug.<name>=true.
+# ``losprobe`` (megamek branch ``rl-los-shortcircuit-probe``, not on megamek
+# ``main``): the LOS-table short-circuit probe of Princess's path ranking
+# (``tools/validation/los_shortcircuit_probe.py``).
 # ``moves`` is a known name too, but always on (``_JVM_OPTIONS``, as Gradle's
 # rlJvmOptions): naming it is accepted and adds nothing.
-RL_DEBUG_FLAGS = ("heat", "physk", "melee", "paths")
+RL_DEBUG_FLAGS = ("heat", "physk", "melee", "paths", "losprobe")
 RL_DEBUG_ALWAYS_ON = ("moves",)
 
 
