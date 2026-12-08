@@ -43,13 +43,46 @@ def parse_args():
                         help="Free-text label stored in the persisted eval record")
     parser.add_argument("--no-save", action="store_true",
                         help="Do not persist the eval record to the run's evals/ directory")
+    parser.add_argument("--predictor", type=str, default=None,
+                        help="Diagnostic: play a predicted-reply checkpoint with this EnemyHexHead "
+                             "checkpoint in place of the predictor its config names (path checked by "
+                             "sha256 as found; the record says which predictor ran and which it "
+                             "replaced, and tables of a run's own evals leave such a record out)")
+    parser.add_argument("--out", type=str, default=None,
+                        help="Write the eval record to this file instead of the run's evals/ directory")
 
     args = parser.parse_args()
     if not args.random and args.checkpoint is None:
         parser.error("Either --checkpoint or --random is required")
     if args.random and args.checkpoint is not None:
         parser.error("Cannot use both --checkpoint and --random")
+    if args.predictor and args.random:
+        parser.error("--predictor needs a --checkpoint")
+    if args.out and args.no_save:
+        parser.error("Cannot use both --out and --no-save")
     return args
+
+
+def override_predictor(cfg: MegaMekConfig, path: str) -> dict:
+    """Point *cfg*'s ``predicted_reply_channels`` at the predictor *path* (with its
+    sha256, so the env checks the file it opens) and return the record of the
+    swap: the predictor that runs and the one it replaces."""
+    from megamek_gym.sim.pred_reply import file_sha256, resolve_predictor_path
+    if not cfg.predicted_reply_channels:
+        raise SystemExit("--predictor: the checkpoint's config has no predicted_reply_channels "
+                         "(not a predicted-reply policy)")
+    own_path, own_base = resolve_predictor_path(cfg.predicted_reply_channels)
+    own_sha = cfg.predicted_reply_channels_sha256 or (file_sha256(own_path) if own_base else None)
+    found, base = resolve_predictor_path(path)
+    if base is None:
+        raise SystemExit(f"--predictor: {path} not found")
+    found = os.path.abspath(found)
+    sha = file_sha256(found)
+    cfg.predicted_reply_channels = found
+    cfg.predicted_reply_channels_sha256 = sha
+    return {"path": found, "sha256": sha,
+            "replaces": {"path": own_path, "sha256": own_sha},
+            "same_as_own": sha == own_sha}
 
 
 def _facing_toward_enemy(dest_x, dest_y, enemy_x, enemy_y, facing_mask_for_dest):
@@ -158,6 +191,12 @@ if __name__ == "__main__":
     if cfg.action_space_type != "hierarchical":
         raise SystemExit("action_space_type 'flat' is a Java-env-only mode (the validation "
                          "collector's); the flat agent was removed on 2026-12-06")
+    predictor_override = override_predictor(cfg, args.predictor) if args.predictor else None
+    if predictor_override:
+        print(f"  ** PREDICTOR SWAPPED: {predictor_override['path']} "
+              f"(sha256 {predictor_override['sha256'][:12]}, replaces "
+              f"{predictor_override['replaces']['path']}; same file: "
+              f"{predictor_override['same_as_own']}) **")
 
     if cfg.backend == "sim":
         from megamek_gym.sim import movement
@@ -256,8 +295,9 @@ if __name__ == "__main__":
 
     # Persist eval record next to the run that produced the checkpoint
     if args.checkpoint and not args.no_save:
-        run_dir = run_records.find_run_dir_for_checkpoint(args.checkpoint, checkpoint)
-        if run_dir is None:
+        run_dir = (None if args.out else
+                   run_records.find_run_dir_for_checkpoint(args.checkpoint, checkpoint))
+        if run_dir is None and not args.out:
             print("\nNOTE: eval result not persisted (checkpoint not inside a run directory)")
         else:
             record = {
@@ -275,7 +315,10 @@ if __name__ == "__main__":
                     "override_facing": args.override_facing,
                     "config": args.config,
                     "label": args.label,
+                    "predictor": args.predictor,
                 },
+                # eval.py --predictor: the predictor that ran and the one it replaced
+                "predictor_override": predictor_override,
                 "git": run_records.collect_git(args.megamek_dir),
                 # the compiled pathfinder or the Python body (same games)
                 "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),
@@ -301,5 +344,10 @@ if __name__ == "__main__":
                         "pred_reply_valid": pred_valid} if pred_valid else {}),
                 },
             }
-            path = run_records.append_eval_record(run_dir, record)
+            if args.out:
+                path = os.path.abspath(args.out)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                run_records.atomic_write_json(path, record)
+            else:
+                path = run_records.append_eval_record(run_dir, record)
             print(f"\nEval record saved: {path}")
