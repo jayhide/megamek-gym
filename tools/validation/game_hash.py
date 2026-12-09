@@ -61,7 +61,9 @@ and their callers), for speed comparisons between two trees.
 Measures the tree it lives in (its repo root goes first on ``sys.path``).
 
 References: ``tests/data/game_hashes.json`` / ``game_hashes_long.json``, 8 games
-per cell; recorded whole on retrain-batch a0ffd42 (2026-12-09, sim 468b47e:
+per cell; recorded whole on retrain-batch 36f76aa (2026-12-09, sim 4af8c53:
+crit-rules, master 753d2ef and the critical-timing review follow-ups; both forms
+identical); before that on retrain-batch a0ffd42 (sim 468b47e:
 terminal-obs-reward + melee-parity, the RL-physical cells added; both forms
 identical); before that in the two-digest format first recorded on game-hash-split (the tool
 change on master cdd8675's sim, where the one-digest check was IDENTICAL on both

@@ -50,6 +50,14 @@ forms identical on every game and reward digest. Before it, against master's
 references: 150 / 296 and 30 / 64 games differ (the melee-parity review's
 classes: 117 / 28 round log only, 20 / 1 new dice stream, 13 / 1 live heat),
 the rest only in the terminal fix's reward digests.
+
+Both re-recorded whole again on retrain-batch 36f76aa (2026-12-09, sim
+4af8c53: crit-rules, master 753d2ef and the review follow-ups -- a later
+critical roll of the same hit on a location it took finds no slot; damage of
+this phase counts in MP / hip crit / landing roll from Java's applyDamage on),
+compiled and pure-Python forms identical; 157 / 320 and 44 / 88 games changed,
+one reward digest (classification in docs/experiments/BACKLOG.md, the
+retrain-batch paragraph).
 """
 
 from __future__ import annotations
@@ -99,9 +107,9 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: retrain-batch a0ffd42, megamek_gym last changed in 468b47e: terminal-obs-reward
-#: + melee-parity merged, the RL-physical cells added)
-REFERENCE_SIM = "468b47e"
+#: retrain-batch 36f76aa, megamek_gym last changed in 4af8c53: crit-rules,
+#: master 753d2ef and the critical-timing review follow-ups)
+REFERENCE_SIM = "4af8c53"
 
 
 def test_reference_covers_the_cells(reference):
