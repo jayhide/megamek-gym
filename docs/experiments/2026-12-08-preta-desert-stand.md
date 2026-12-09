@@ -81,7 +81,7 @@ fight).
 ## Results
 
 All numbers measured here from the stored records (12 checkpoints × 1,000 games; reading scripts
-`read.py` / `read2.py` / `read3.py` in the session scratchpad, ~30 s, one process), except those marked [C] (carried
+`runs/analysis/desert_standoff_1208/scripts/read{,2,3}.py` (gitignored; `read.py` imports from the worktree path it ran in), ~30 s, one process), except those marked [C] (carried
 from the close-out). Standoff games per arm (two seeds pooled): `sb1202` 393, `tc02` 341, `tc01` 358, `b6m` 168,
 `tc02x6m` 378, `dl99` 370 (= the close-out's s × 2,000 games; per-seed P / E splits are the close-out's).
 
