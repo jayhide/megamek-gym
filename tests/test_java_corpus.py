@@ -42,7 +42,7 @@ from pathlib import Path
 import pytest
 
 from megamek_gym.sim import firing, movement  # noqa: F401
-from megamek_gym.sim.unit import Unit
+from megamek_gym.sim.unit import Location, Unit
 from tests.sim_validation import corpus as C
 
 EXPECTED = Path(__file__).parent / "data" / "java_corpus_expected.json"
@@ -221,7 +221,11 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-plan": ("unverified", 1),
     "F-other": ("unverified", 18),
     # --- unit -------------------------------------------------------------------
-    "U-doomed": ("partly verified (BipedMek.getWalkMP counts isLocationBad; the record cannot tell doomed from destroyed for the sim)", 6),
+    # U-doomed (6 until 2026-12-09) is gone: Java's internal -2 (ARMOR_DOOMED, a leg
+    # lost this phase) is rebuilt as the sim's ``locs_lost_this_phase``
+    # (reconstruct_unit), and BipedMek.getWalkMP counts the leg only once
+    # isLocationBad (after Entity.applyDamage), as the sim's ``leg_bad``
+    # (TestControls.test_units_doomed_leg). No allowance left.
     "U-other": ("unverified", 3),
 }
 # PINNED-END
@@ -447,6 +451,28 @@ class TestControls:
         seeded = diffs()
         assert seeded["mp_walk"] > base["mp_walk"]
         assert seeded["crippled"] > base["crippled"]
+
+    def test_units_doomed_leg(self, monkeypatch):
+        """A leg Java records doomed (internal -2: lost this phase,
+        ``reconstruct_unit`` marks it ``locs_lost_this_phase``) leaves the MP
+        as it was until ``Entity.applyDamage`` (BipedMek.getWalkMP reads
+        ``isLocationBad``). Seeded error: the leg's MP loss applied at once
+        brings the walk / run differences back (U-doomed, 6 before the mark)."""
+        states = [st for st in _fixture()["states"]
+                  if any(a.get("internal") == -2 and a.get("location") in ("RL", "LL")
+                         for u in st["units"] for a in u.get("armor", []))]
+        assert len(states) >= 3
+
+        def diffs():
+            c = Counter()
+            for st in states:
+                for _id, field, _s, _j, tag, _wet in C.compare_units({"units": st["units"]})["diff"]:
+                    c[(field, tag.strip())] += 1
+            return c
+        assert diffs() == Counter()
+        monkeypatch.setattr(Unit, "leg_bad", lambda self, i: self.loc_destroyed[(Location.RL, Location.LL)[i]])
+        seeded = diffs()
+        assert seeded[("mp_walk", "doomed")] >= 3 and seeded[("mp_run", "doomed")] >= 3, seeded
 
     def test_fire_plan(self, monkeypatch):
         """A sim plan that never fires differs from every Java plan that does."""
