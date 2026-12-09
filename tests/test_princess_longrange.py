@@ -134,6 +134,11 @@ def _units(d: dict):
         for i, w in enumerate(u.template.weapons):
             if w.location in gone:
                 u.weapon_destroyed[i] = True
+                if not u.weapon_mount_destroyed[i]:
+                    # Java's record: not isDestroyed in a destroyed location,
+                    # so missing -- the limb was blown off (the sim's record
+                    # reads it through ``blown_off``, reward.weapon_unusable)
+                    u.blown_off_locs.add(w.location)
     # a jump jet hit is not in the observation: Java's jump MP, for both
     # units (the RL unit's from its observation's ``mp_jump``, Java's
     # ``getJumpMP()``: its potential locations and area read it)

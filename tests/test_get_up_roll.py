@@ -391,7 +391,11 @@ class TestLocationDestruction:
         jenner = Unit(UNIT_TEMPLATES["Jenner JR7-D"], entity_id=0, owner=0)
         jenner.loc_destroyed[Location.RT] = True
         _destroy_location(jenner, Location.RT)
-        assert jenner.jump_mp == 3                                           # Java: 5 -> 3
+        # Java: 5 -> 3 from applyDamage on (Mek.getJumpMP counts isOperable
+        # jets: hit ones lift until then; tests/test_damage_timing.py)
+        assert jenner.jump_mp == 5
+        jenner.apply_damage_marks()
+        assert jenner.jump_mp == 3
 
     def test_standard_engine_has_no_side_torso_slots(self):
         from megamek_gym.sim.unit import UNIT_TEMPLATES

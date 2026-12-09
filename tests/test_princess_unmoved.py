@@ -124,6 +124,10 @@ def _as_in_the_sim(d: dict, opp, rl) -> None:
         for i, w in enumerate(u.template.weapons):
             if u.loc_destroyed[w.location]:
                 u.weapon_destroyed[i] = True
+                if not u.weapon_mount_destroyed[i]:
+                    # not isDestroyed in a destroyed location: missing, the
+                    # limb blown off (reward.weapon_unusable reads blown_off)
+                    u.blown_off_locs.add(w.location)
 
 
 def _sim_lists(d: dict):
