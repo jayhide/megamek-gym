@@ -1,7 +1,7 @@
 # Predictor-free reply block, trained: does a known-hex block reproduce the pred column's gain?
 
-Date: 2026-12-08 · Status: **prepared 2026-12-08 — box queue `configs/queue_known_reply_1208.yaml` (inbox name
-`99-known-reply.yaml`, sorts after `98-desert-standoff.yaml`), not dispatched; nothing trained yet**
+Date: 2026-12-08 · Status: **running — dispatched 2026-12-09 06:49 UTC on the box (deploy `cdd8675`), queue
+`runs/queue__20261209_064926` (`99-known-reply.yaml`, from `configs/queue_known_reply_1208.yaml`)**
 Git: megamek-gym branch `known-reply` off `pred-ablate-fix` (`c7c3304`, itself off `pred-ablate`, off master `7c00121`):
 the config switch `known_reply_channels` (+ `known_reply_fill`, `known_reply_flag`), its tests, the arm configs, the
 queue file and this entry; the agent only sized for the block's input channels (`spatial_agent_kwargs`, as for the
@@ -198,6 +198,11 @@ G(arm) = arm − reach-kr; P = pred-kr − reach-kr; R(arm) = G(arm) / P.
 
 ## Runs
 
-Not dispatched (another experiment holds the box). Dispatch per `docs/remote-compute.md` "Runbook": the deploy head
-must contain this branch (`known_reply_channels` exists only here); copy `configs/queue_known_reply_1208.yaml` into
-the box's `runs/queue_inbox/` as `99-known-reply.yaml`.
+- **2026-12-09 06:49 UTC — dispatched.** Box deployed to master `cdd8675` (from `3a162de`, box idle after file 98
+  drained); image rebuilt; game-hash gate in the image IDENTICAL on both references in both pathfinder forms
+  (compiled, fingerprint `f57cc0dd3a1bc2bc`: 296 games / 37 cells, 64 games / 8 cells; `MEGAMEK_PURE_PYTHON_PATHFIND=1`:
+  the same); daemon recreated. Predictor files on the box match the configs' sha256 (`41_og6-preta-desert-auxc05.pt`
+  `b40e9632…`, `47_og6-hbk-desert-auxc05.pt` `28eb5b34…`). Queue dir `runs/queue__20261209_064926`, 16 runs + 32
+  chained evals. First 8 lanes (Preta pred / kstayflag / kzero, Hunchback pred, both seeds) at update 11–12 after
+  ~8 min: 122–139 SPS per lane (Preta pred 122–127, kstayflag 132–133, kzero 135–136, Hunchback pred 135–139), ETAs
+  5.9–6.7 h; host load 66 on 32 threads.
