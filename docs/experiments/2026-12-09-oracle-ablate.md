@@ -1,6 +1,10 @@
 # What the oracle policies read in their reply block: known half or Princess's reply?
 
-Date: 2026-12-09 · Status: **in progress — design committed before any ablated eval**
+Date: 2026-12-09 · Status: **concluded 2026-12-09 — "reply needed" (step 2) in both cells: with a reply-free pending
+half (the `kzero` / `kstayflag` inputs) the frozen oracle policies keep at best 0.47 / 0.42 of their gain over reach
+(71.5 / 65.4 win %), below the pred column (77.2 / 72.0); they lean on the known half (Preta) or on both halves
+equally (Hunchback); a lower bound only for the known-reply arms** (design committed `73c8d6c` before any ablated
+eval)
 Git: megamek-gym branch `oracle-ablate` off master `8f905d8` (an eval-only diagnostic switch
 `princess_reply_ablate` in the env, `tools/analysis/pred_ablate.py --block oracle`, tests, this entry; no change to
 the agent, the trainer, the reward or any block with the switch off); megamek unchanged (no Java). Workstation, sim
@@ -131,10 +135,114 @@ Per policy and arm: the two eval seeds pooled. Per cell and arm: mean of the two
 
 ## Runs
 
-(after the design commit)
+Workstation, 2026-12-09 01:01–02:51 PST, `tools/analysis/pred_ablate.py run --block oracle --workers 8` from the clean
+worktree at `73c8d6c` (branch `oracle-ablate` off master `8f905d8`), CPU (`--cuda false`, `MEGAMEK_TORCH_THREADS=1`),
+compiled pathfinder (fingerprint `f57cc0dd3a1bc2bc`, `MEGAMEK_EXPECT_COMPILED_PATHFIND=1`). **56 / 56 evals ok**
+(8 own + 48 ablated), 56,000 greedy games; game count 1,000 per policy × eval seed (the own evals took 3.5 min
+(Hunchback) and ~19 min (Preta) wall at 8 at once: the ≤ 25 min branch). Records:
+`runs/analysis/oracle_ablate_1209/main/records/<cell>__<seed>__<arm>__seed<s>.json` (each ablated record names its
+`princess_reply_ablation`), table `runs/analysis/oracle_ablate_1209/report.md` / `report.json`, arm configs under
+`main/configs/`. Game-hash gate with the switch in the tree (off): `game_hashes.json` 296 games and
+`game_hashes_long.json` 64 games **IDENTICAL** (compiled; game and reward digests).
+
+**Step 0 (validity): met.** All 8 own records are **identical game for game** (result, length, return) to the
+stored own-eval records of the same eval seed in each run's `evals/` (deploy `330b77e`; `pred_ablate.py same
+--run-evals`: 8 / 8). Master's tree plays these checkpoints as their deploy did; no evaluation at `330b77e` needed.
+
+Decision classes: pending decisions are **0.465** (Preta 9402) and **0.490** (Hunchback 9401) of all decisions
+(own greedy games, env seeds 1,001–1,150, the class from the game's facts; scratch counter, the two other policies'
+counts lost to an output-file name clash and not rerun) — about half, as for the pred policies (0.47–0.50).
 
 ## Results
 
+All measured here except R and P (carried over, stored records). Per cell: the two policies' means, each policy
+its two eval seeds pooled (2,000 games). D = O − S in win points with its paired SE over the cell's 4,000 games
+(same seeds); Q = (S − R) / G; G = O − R = 15.93 (Preta), 20.63 (Hunchback).
+
+| Arm | Preta Desert S (9401 / 9402) | D (SE) | Q | Hunchback Desert S (9401 / 9402) | D (SE) | Q |
+|---|---|---|---|---|---|---|
+| reach R (`sb1202`, carried over) | 63.95 / 64.10 | | 0 | 58.30 / 55.00 | | 0 |
+| pred P (`pred-og1206`, carried over) | 76.75 / 77.55 | | 0.82 | 72.80 / 71.25 | | 0.75 |
+| **own O** | 79.30 / 80.60 | 0 | 1 | 76.95 / 77.60 | 0 | 1 |
+| all-flat | 57.00 / 53.45 | **+24.73** (1.01) | −0.55 | 57.95 / 59.25 | **+18.68** (1.01) | 0.09 |
+| known-flat | 66.15 / 61.85 | **+15.95** (0.99) | −0.00 | 67.85 / 69.30 | +8.70 (0.98) | 0.58 |
+| pred-flat | 75.85 / 74.70 | +4.67 (0.93) | 0.71 | 68.45 / 67.50 | **+9.30** (0.97) | 0.55 |
+| pred-flat-exp | 73.70 / 76.95 | +4.62 (0.93) | 0.71 | 68.40 / 69.55 | +8.30 (0.97) | 0.60 |
+| **pred-stay** (`kstayflag` input) | 63.85 / 63.80 | **+16.12** (0.99) | −0.01 | 64.20 / 66.50 | **+11.92** (0.97) | 0.42 |
+| **pred-zero** (`kzero` input) | 73.30 / 69.70 | +8.45 (0.96) | 0.47 | 52.75 / 60.00 | **+20.90** (1.02) | −0.01 |
+
+W − L (own → arm, cell means): Preta 69.2 → all-flat 16.0, known-flat 36.9, pred-flat 57.2, pred-flat-exp 61.1,
+pred-stay 32.7, pred-zero 49.3; Hunchback 60.5 → 23.6, 44.8, 40.0, 42.7, 36.1, 16.5. The ablations turn wins into
+losses, not draws (draw share 4–11 % in every arm; per policy W / L / D in `report.md`).
+
+Context arms (Trebuchet Desert): not run.
+
+### Decision rule
+
+- **Step 0:** met (8 / 8 identical).
+- **Step 1: which half.** Preta Desert: **known** (D(known-flat) 15.95 ≥ 0.6 × 24.73; D(pred-flat) 4.67 ≤ 0.4 ×
+  24.73). Hunchback Desert: **both**, additive (known 8.70 + pending 9.30 = 18.0 against all 18.68). Not the same in
+  both cells → by the rule **both**. Within the pending half: **exchange** in both cells (D(pred-flat-exp) 4.62 of
+  4.67; 8.30 of 9.30).
+- **Step 2: predictor-free existence bound — "reply needed" in both cells.** B = max(S(pred-stay), S(pred-zero)) =
+  71.50 (Preta, zero) / 65.35 (Hunchback, stay), below P − 1 = 76.15 / 71.03 (and below O − 3 = 76.95 / 74.28).
+- **Step 3: gap split.** Share of G lost with the half flattened: known 1.00 / 0.42, pending 0.29 / 0.45. Retained
+  with a reply-free pending half: Q(pred-zero) 0.47 / −0.01, Q(pred-stay) −0.01 / 0.42 — the best reply-free input
+  keeps 0.47 / 0.42 of G (+7.5 / +8.7 points over reach).
+- **Step 4: control.** D(pred-zero) − D(pred-stay) = +8.97 (SE 1.10) in Hunchback → pred-zero partly out of
+  distribution there; B there = S(pred-stay) = 65.35, unchanged. In Preta the order is the other way (stay 7.67
+  (SE 1.04) *below* zero): the plausible-but-wrong "enemy stays" exchange costs the frozen policy more than an empty
+  block. Neither substitute is uniformly in distribution: an exact-reply policy takes the stay planes at their word.
+
+### Predictions scored
+
+| Prediction | Measured | Scored |
+|---|---|---|
+| D(pred-flat) > 3 in both cells | 4.67; 9.30 | confirmed |
+| D(known-flat) > D(pred-flat) in both cells | 15.95 > 4.67; 8.70 < 9.30 (within SE) | 1 of 2 — missed |
+| S(pred-stay) ≥ P − 1 in both cells | 63.83 vs 76.15; 65.35 vs 71.03 | missed |
+| S(pred-stay) ≥ O − 3 in both cells | no | not predicted (25 %): correct direction |
+| D(pred-zero) − D(pred-stay) > 3 in ≥ 1 cell | Hunchback 8.97 | confirmed |
+| branch: in reach 25 / pred level 40 / reply needed 35 % | reply needed | the 35 % branch |
+
 ## Conclusion
 
+The frozen oracle policies of Preta / Hunchback Desert **depend on their block about as much as the pred policies
+depend on theirs** (all-flat −24.7 / −18.7, below reach), but unlike the pred policies (pending half 2.1 / 0.2)
+they **also read Princess's reply on pending decisions**: flattening it costs 4.7 / 9.3 points, almost all of it its
+two expected-exchange planes. Where the dependence sits differs by cell: Preta reads mostly the known half (the same
+known-hex exchange planes the pred policies read), Hunchback both halves equally.
+
+Replaced by either predictor-free input of the known-reply arms (`kzero`'s empty pending half, `kstayflag`'s
+"enemy stays" planes), the frozen oracle policies keep at best **0.47 (Preta) / 0.42 (Hunchback) of their gain over
+reach** — 71.5 / 65.4 % against reach 64.0 / 56.7, pred 77.2 / 72.0, oracle 80.0 / 77.3. And no single substitute
+works for both: the empty block is the better one for Preta, "enemy stays" for Hunchback, and the other costs as
+much as flattening the whole block.
+
+What this implies for reading the known-reply box experiment (stated, not concluded about it):
+
+- The eval-only route gives only a **lower bound** for a predictor-free block: a policy reading the `kzero` /
+  `kstayflag` information can score at least 71.5 / 65.4 % in these cells. That bound is below the pred column,
+  so the frozen oracle policies do not show that a predictor-free input suffices for the pred level, let alone the
+  oracle's; whether training gets there is exactly what the box arms measure, and this result neither predicts
+  their success nor rules it out.
+- The oracle − pred gap (2.8 / 5.3) and the pending-half dependence (4.7 / 9.3) are the same size: if `kzero` /
+  `kstayflag` land at the pred column, the remaining distance to the oracle is plausibly the reply's information on
+  pending decisions; if they land well below pred, the predicted half did work during training (as pred ablate's
+  caveat allowed).
+- The "enemy stays" fill is not a neutral stand-in for a policy that learned on exact replies (Preta: −16.1 points,
+  worse than empty). A policy *trained* on it with the class plane (`kstayflag`) can learn to discount it; a frozen
+  one cannot, so this arm says nothing against `kstayflag`.
+
+No default, recipe, BASELINES column or design statement changed.
+
 ## Next steps
+
+1. **Read the known-reply box arms against this bound** (director, at that close-out, minutes): S(kzero),
+   S(kstayflag) vs B (71.5 / 65.4), P (77.2 / 72.0) and O (80.0 / 77.3) per cell.
+2. **Oracle policies with the learned predictor's hex** (eval-only, proposed BACKLOG row): the oracle policies
+   played with the round-two predictor's block on pending decisions (the reply planes at the predictor's argmax hex,
+   ghosted as the pred block does). Measures how much of the oracle's pending-half dependence a learned predictor
+   recovers for a policy trained on exact replies — the oracle-side mirror of `predicted_reply_oracle_hex`.
+   Workstation, a switch variant + ~2 h of evals.
+3. Trebuchet Desert context arms (not run; low priority: the rule reads the two known-reply cells only).
