@@ -37,7 +37,9 @@ inlined.)
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
 on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
 on 7830c0d, on dba7421, on 39f3d84, on 8a03089 (zone data), on 362cc66 and in the
-two-digest format on game-hash-split (sim cb63d91).
+two-digest format on game-hash-split (sim cb63d91). The reward digests of both
+were re-recorded with ``record-rewards`` on terminal-obs-reward a43ca30 (sim
+a0435df: the terminal step paid by the reward rule; games IDENTICAL).
 """
 
 from __future__ import annotations
@@ -89,11 +91,13 @@ def _replay(cell, reference, n):
 #: the sim the games of both references were recorded on (the two-digest format
 #: first recorded there: master cdd8675's megamek_gym, last changed in cb63d91)
 REFERENCE_SIM = "cb63d91"
+#: the sim the reward digests were re-recorded on (the terminal-step reward fix)
+REWARDS_SIM = "a0435df"
 
 
 def test_reference_covers_the_cells(reference):
     assert reference["format"] == gh.FORMAT
-    assert reference["sim"] == REFERENCE_SIM
+    assert reference["sim"] == REFERENCE_SIM and reference["rewards_sim"] == REWARDS_SIM
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -112,6 +116,7 @@ def test_games_match_the_reference(reference, cell, form):
 def test_long_reference_covers_the_long_cells(long_reference):
     assert long_reference["format"] == gh.FORMAT
     assert long_reference["sim"] == REFERENCE_SIM
+    assert long_reference["rewards_sim"] == REWARDS_SIM
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)
