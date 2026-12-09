@@ -1092,24 +1092,29 @@ def declare_physical_attack(
     attack: dict, rng: random.Random,
     board: Board | None = None,
 ) -> dict:
-    """Java ``TWGameManager.preTreatPhysicalAttack`` (TWGameManager.java:28419-28500):
+    """Java ``TWGameManager.preTreatPhysicalAttack`` (TWGameManager.java:28473-28640):
     the attack's side and hit tables, to-hit number(s), damage and to-hit
-    roll(s) are
-    fixed for every declared attack before any of them resolves
-    (``resolvePhysicalAttacks``, :11423-11446), so nothing one attack does
+    roll(s) are fixed for every declared attack before any of them resolves
+    (``resolvePhysicalAttacks``, :11466-11477), so nothing one attack does
     (a location destroyed, a limb blown off, a pilot knocked out: immobile −4)
-    changes another's numbers. A double punch fixes both arms, left first,
-    and rolls left then right (``pr.roll`` / ``pr.rollRight``).
+    changes another's numbers. A double punch fixes both arms, left first.
 
-    Not Java's dice order: Java draws ``pr.rollRight`` for every punch, a
-    single-arm one too, where it goes unused (TWGameManager.java:28531-28537);
-    the sim draws only the rolls it uses. That shifts the order of the dice
-    stream after a single punch, not the odds of any roll."""
+    Java's draws: ``pr.roll`` for every attack (:28485), and ``pr.rollRight``
+    after it for every punch, a single-arm one too (:28591); a left punch is
+    resolved on ``pr.roll``, a right one on ``pr.rollRight`` (:11613). So a
+    single punch draws two 2d6 like a double punch and uses one: the first
+    for the left arm, the second for the right (pinned on Java's dice stream,
+    ``tests/test_physical_stream.py``)."""
     attack_type = attack["attack_type"]
     side = determine_hit_side(attacker, target, board)
     parts = attack_parts(attacker, target, attack_type, attack["arm_or_leg_idx"], board)
-    for p in parts:
-        p["roll"] = d6(2, rng)
+    if attack_type == "kick":
+        parts[0]["roll"] = d6(2, rng)
+    else:
+        # pr.roll (left arm), then pr.rollRight (right arm)
+        rolls = {1: d6(2, rng), 0: d6(2, rng)}
+        for p in parts:
+            p["roll"] = rolls[p["idx"]]
     return {"attacker": attacker, "target": target, "attack_type": attack_type,
             "side": side, "parts": parts}
 
@@ -1119,10 +1124,11 @@ def declare_building_attack(attacker: Unit, target: Unit, attack: dict,
     """Princess's attack on the building of the unit inside it (an option of
     ``building_attack_options``), declared as Java's server pre-treats it:
     ``preTreatPhysicalAttack`` rolls the attack's 2d6 whatever the to-hit
-    number (TWGameManager.java:28484-28488), a punch also the right arm's
-    (:28590-28594: a single punch rolls twice, both punches use both), with
+    number (TWGameManager.java:28485), a punch also the right arm's
+    (:28591: a single punch rolls twice, both punches use both), with
     every other declared attack's rolls, before any of them resolves
-    (``resolvePhysicalAttacks``, :11429-11473)."""
+    (``resolvePhysicalAttacks``, :11466-11477) -- the same draws as an attack
+    on a unit (``declare_physical_attack``)."""
     kind = attack["attack_type"]
     rolls = d6(2, rng) if kind == "kick" else (d6(2, rng), d6(2, rng))
     return {"attacker": attacker, "target": target, "attack_type": kind,

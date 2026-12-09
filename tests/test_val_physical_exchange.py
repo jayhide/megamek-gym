@@ -1,6 +1,6 @@
 """Kick, punch and fall resolution against Java, on Java's dice.
 
-Eight fixtures (``tests/sim_validation/physical_exchange.py``): the real
+Twelve fixtures (``tests/sim_validation/physical_exchange.py``): the real
 Princess, every weapon destroyed, kicks and punches an RL unit that stands
 still with thin armor -- on level ground, one level down from a hilltop and
 into a pit (kicks on the punch table, ``KickAttackAction.java:337-343``), and
@@ -27,6 +27,26 @@ classified differences left):
   (``Entity.destroyLocation(loc, true)`` marks the mounts missing, not hit,
   Entity.java:12518-12527 / 12548-12549; ``Mek.getHeatCapacity`` skips only
   destroyed or breached ones, Mek.java:1576): ``Unit.blown_off_sinks``.
+
+Three more since 2026-12-08 (branch ``melee-parity``):
+
+* a single punch draws two to-hit rolls, ``pr.roll`` then ``pr.rollRight``
+  (``preTreatPhysicalAttack``, TWGameManager.java:28485, 28591), and resolves a
+  left punch on the first, a right one on the second (:11613): the replay
+  routes Java's roll to the arm's draw and an unused roll to the other
+  (fixtures ``physical_punch_left`` / ``physical_punch_right``; the order in
+  the stream itself is pinned in tests/test_physical_stream.py);
+* each to-hit number is the one fixed at declaration: a double punch whose left
+  arm knocks the pilot out resolves its right arm on Java's number, not on one
+  with the immobile target's -4 (``physical_hunchback_ko``; the replay compares
+  the number each attack resolves on);
+* the engine's critical heat (5 per engine hit, ``Mek.getEngineCritHeat``,
+  Mek.java:1453-1465) is added in the heat phase (``HeatResolver.resolveHeat``,
+  HeatResolver.java:338), after the physical attacks, so an engine hit by a kick
+  or punch heats the unit the same round: every unit's heat after the heat
+  phase is compared with Java's next observation (``physical_engine_heat``: a
+  prone Trebuchet with only its head and center torso left, kicked by a
+  Jenner).
 
 Roles swapped (``TestRoleSwapped``): the same phases with Java's Princess unit
 as the sim's RL unit, her attack declared through the RL physical API
@@ -105,6 +125,12 @@ class TestPhysicalExchange:
         assert psr.get("kicked", 0) >= 3, psr
         # Princess's spot action seen in the reports where she declared first
         assert _total(results, "spot_checked") >= 5
+        # single punches with either arm (the fixtures' coverage floors ask for a
+        # hit of each), heat after the heat phase, the round of an engine hit
+        assert results["physical_punch_left"].attack_kinds["punch_left"] >= 1
+        assert results["physical_punch_right"].attack_kinds["punch_right"] >= 1
+        assert _total(results, "heat_compared") >= 20
+        assert results["physical_engine_heat"].engine_hit_rounds >= 1
 
 
 def test_double_punches_compared(results):
@@ -177,13 +203,73 @@ def _double_punch_right_first():
     return _patched(game_combat, "resolve_declared_attack", resolve)
 
 
+def _one_roll_per_punch():
+    """The declaration before 2026-12-08: one 2d6 per arm that punches."""
+    from megamek_gym.sim import game_combat, melee
+    from megamek_gym.sim.firing import d6
+
+    def declare(attacker, target, attack, rng, board=None):
+        side = melee.determine_hit_side(attacker, target, board)
+        parts = melee.attack_parts(attacker, target, attack["attack_type"],
+                                   attack["arm_or_leg_idx"], board)
+        for p in parts:
+            p["roll"] = d6(2, rng)
+        return {"attacker": attacker, "target": target, "attack_type": attack["attack_type"],
+                "side": side, "parts": parts}
+    return _patched(game_combat, "declare_physical_attack", declare)
+
+
+@contextmanager
+def _to_hit_at_resolution():
+    """Each attack's to-hit number computed when it resolves (after the attacks
+    before it), not at declaration. Installed when an attack resolves, inside
+    the replay's own hook on ``_resolve_part`` (which compares the number)."""
+    from megamek_gym.sim import game_combat, melee
+    kick_tn, punch_tn = melee.compute_kick_tn, melee.compute_punch_tn
+    orig = game_combat.resolve_declared_attack
+
+    def resolve(decl, rng, board=None):
+        hooked = melee._resolve_part
+
+        def resolve_part(attacker, target, part, *a, **kw):
+            fn = kick_tn if part["kind"] == "kick" else punch_tn
+            part["tn"] = fn(attacker, target, part["idx"], board)
+            return hooked(attacker, target, part, *a, **kw)
+        melee._resolve_part = resolve_part
+        try:
+            return orig(decl, rng, board=board)
+        finally:
+            melee._resolve_part = hooked
+    with _patched(game_combat, "resolve_declared_attack", resolve):
+        yield
+
+
+@contextmanager
+def _engine_heat_at_firing():
+    """The rule before 2026-12-08: the engine's heat added with the weapons'
+    (``apply_heat`` in the firing phase), so a physical-phase engine hit heats
+    the unit a round late."""
+    from megamek_gym.sim import game_combat
+    orig = game_combat.apply_heat
+
+    def apply_heat(unit, heat):
+        orig(unit, heat + (0 if unit.shutdown else 5 * unit.engine_hits))
+    with _patched(game_combat, "apply_heat", apply_heat), \
+            _patched(game_combat, "engine_crit_heat", lambda unit: 0):
+        yield
+
+
 @pytest.mark.parametrize("seeded, expect", [
     (_kick_damage_plus_one, "damage sim"),
     (_kick_table_never_punch, "sim table kick"),
     (_fall_onto_the_other_side, "fall"),
     (_piloting_base_plus_one, "base roll sim"),
     (_double_punch_right_first, "attack order sim"),
-], ids=["kick_damage", "kick_table", "fall_side", "piloting_base", "double_punch_order"])
+    (_one_roll_per_punch, "not used by the sim"),
+    (_to_hit_at_resolution, "resolves on to-hit"),
+    (_engine_heat_at_firing, "heat after the heat phase"),
+], ids=["kick_damage", "kick_table", "fall_side", "piloting_base", "double_punch_order",
+        "one_roll_per_punch", "to_hit_at_resolution", "engine_heat_at_firing"])
 def test_seeded_error_is_caught(physical_traces, megamek_dir, seeded, expect):
     with seeded():
         out = _replay(physical_traces, megamek_dir)

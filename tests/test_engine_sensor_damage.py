@@ -6,7 +6,8 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import compute_to_hit, resolve_firing
-from megamek_gym.sim.heat import apply_heat
+from megamek_gym.sim.game import Game
+from megamek_gym.sim.heat import apply_heat, engine_crit_heat
 from megamek_gym.sim.los import LosTable
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
@@ -25,52 +26,51 @@ def _make_unit(entity_id=1, owner=0, x=8, y=8, facing=0):
 
 
 class TestEngineHeat:
-    """Engine crits add +5 heat per damaged slot per turn."""
+    """Engine crits add +5 heat per damaged slot per turn (Java
+    ``Mek.getEngineCritHeat``, Mek.java:1453-1465), in the heat phase
+    (``HeatResolver.resolveHeat``, HeatResolver.java:338) -- after the
+    physical attacks, so an engine hit by a kick heats the unit that round
+    (pinned on Java's games: test_val_physical_exchange.py,
+    ``physical_engine_heat``). ``apply_heat`` (the firing phase's heat) adds
+    none of it since 2026-12-08."""
 
-    def test_zero_engine_hits_no_extra_heat(self):
+    @pytest.mark.parametrize("hits, heat", [(0, 0), (1, 5), (2, 10), (3, 15)])
+    def test_engine_crit_heat(self, hits, heat):
         u = _make_unit()
-        u.engine_hits = 0
-        u.heat = 0
-        apply_heat(u, 0)
-        assert u.heat == 0
-
-    def test_one_engine_hit_adds_5_heat(self):
-        u = _make_unit()
-        u.engine_hits = 1
-        u.heat = 0
-        apply_heat(u, 0)
-        assert u.heat == 5
-
-    def test_two_engine_hits_add_10_heat(self):
-        u = _make_unit()
-        u.engine_hits = 2
-        u.heat = 0
-        apply_heat(u, 0)
-        assert u.heat == 10
-
-    def test_engine_heat_stacks_with_weapon_heat(self):
-        u = _make_unit()
-        u.engine_hits = 1
-        u.heat = 0
-        apply_heat(u, 3)  # 3 weapon heat + 5 engine = 8
-        assert u.heat == 8
+        u.engine_hits = hits
+        assert engine_crit_heat(u) == heat
 
     def test_no_engine_heat_while_shut_down(self):
         """Java Mek.getEngineCritHeat(): 0 for a shut-down mek (engine off)."""
         u = _make_unit()
         u.engine_hits = 2
         u.shutdown = True
-        u.heat = 20
-        apply_heat(u, 0)
-        assert u.heat == 20
+        assert engine_crit_heat(u) == 0
 
-    def test_engine_heat_stacks_with_running(self):
+    def test_firing_phase_heat_has_no_engine_term(self):
         u = _make_unit()
-        u.engine_hits = 1
+        u.engine_hits = 2
         u.movement_type = "run"
         u.heat = 0
-        apply_heat(u, 0)  # 0 weapon + 2 run + 5 engine = 7
-        assert u.heat == 7
+        apply_heat(u, 3)  # 3 weapon heat + 2 run; the engine's comes in the heat phase
+        assert u.heat == 5
+
+    @pytest.mark.parametrize("hits", [0, 1, 2])
+    def test_heat_phase_adds_it(self, hits):
+        """``Game._resolve_heat`` with engine hits: 5 per hit more than without
+        (a unit at its dissipation capacity: nothing clamped at 0, under 14
+        after it, so no shutdown roll)."""
+        game = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names=["Trebuchet TBT-5S"],
+                    rl_start=(5, 5), opp_starts=[(10, 10)], board=BOARD, rng=random.Random(1))
+        u = game.rl_unit
+        after = {}
+        for n in (0, hits):
+            u.engine_hits, u.shutdown = n, False
+            u.heat = u.heat_capacity
+            game._resolve_heat()
+            after[n] = u.heat
+        assert after[0] == 0
+        assert after[hits] == 5 * hits
 
 
 class TestSensorToHit:

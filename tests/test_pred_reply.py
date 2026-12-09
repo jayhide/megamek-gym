@@ -742,7 +742,11 @@ class TestOracleHex:
         # 286 with the RL list's water-run / deck-to-water rules alone (2026-12-01: the
         # random agent's list on BattleForce 2 changes, new trajectories)
         # 288 on batch-1201 (2026-12-01: the next sim batch merged, new trajectories)
-        assert n_first == 288, n_first
+        # 278 with a single punch drawing both arms' to-hit rolls (2026-12-08,
+        # branch melee-parity: every die after a single punch moves, so games
+        # with one are new trajectories; 288 again with the one-roll declaration
+        # patched back in, 278 with the engine-heat move alone reverted)
+        assert n_first == 278, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -763,7 +767,9 @@ class TestOracleHex:
         # RL list's water-run / deck-to-water rules alone (2026-12-01, new trajectories): 282 valid, 17 with a fall
         # batch-1201 (2026-12-01: run-damage roll, line of sight, physical fixes, skid into
         # a unit, RL-list legality, Downtown zones merged): 285 valid, 19 with a fall, 258 of the 266 without one hit
-        assert (n_valid, n_fell) == (285, 19) and n_clean + n_fell == n_valid
+        # single punches drawing both arms' to-hit rolls (2026-12-08, branch
+        # melee-parity, new trajectories after any single punch): 276 valid, 30 with a fall
+        assert (n_valid, n_fell) == (276, 30) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
