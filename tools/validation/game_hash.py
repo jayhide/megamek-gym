@@ -5,10 +5,12 @@ order, Pareto deques and tie-breaks are behaviour) is accepted only if every
 seeded game it plays is the same game, bit for bit. This tool plays seeded
 whole games of the sim env under a seeded policy over the legal (hex, facing)
 actions -- random for the default cells, a scripted engage-and-survive driver
-for the long-game cells (``LONG_CELLS``) -- and folds into one digest per game:
+for the long-game cells (``LONG_CELLS``) -- and folds two digests per game
+(since 2026-12-08; before, one digest folded both). The **game digest**
+(``hash``):
 
-- every step: the action, the reward, terminated / truncated, the flattened
-  observation's bytes, the action masks;
+- every step: the action, terminated / truncated, the flattened observation's
+  bytes, the action masks;
 - every call of the sim's move enumerations as the game makes it: the RL
   unit's and the enemy's legal moves (``movement.enumerate_moves``, as bound in
   ``game_movement``, ``reach``, ``reply``, ``pred_reply``), Princess's
@@ -29,9 +31,29 @@ for the long-game cells (``LONG_CELLS``) -- and folds into one digest per game:
   candidate list of that decision is folded (``after_enemy_move``);
 - the finished game's ``round_log`` and outcome.
 
-The hooks only read what the wrapped functions return. ``record`` writes the
-digests of a cell set to a JSON file; ``check`` replays the same games and
-reports every game whose digest differs. ``time`` plays the same games
+The **reward digest** (``reward_hash``): every step's reward, in order. The
+policies read only the observation and masks, so a change to the reward alone
+(a reward-only fix) leaves the game digest and changes the reward digest; a
+change to the games changes the game digest.
+
+The hooks only read what the wrapped functions return. ``record`` writes both
+digests of a cell set to a JSON file (``"format": 2``); ``check`` replays the
+same games and says, per reference, one of:
+
+- ``IDENTICAL`` -- both digests of every game equal (exit 0): the only result
+  that passes a speed-up or refactor;
+- ``games IDENTICAL, rewards differ (n games)`` -- every game digest equal,
+  some reward digests not: exit 3, unless ``--accept-reward-change`` (exit 0,
+  the same line with "accepted"), for a reviewed reward-only change before its
+  reward digests are re-recorded;
+- ``n games differ`` (one ``DIFF`` line per game) -- exit 1, whatever the
+  rewards do.
+
+A reference in the pre-split format (no ``format``) is refused (exit 2): its
+one digest folded the reward. ``record-rewards REFERENCE`` replays the
+reference's games and rewrites only their reward digests (``rewards_git`` /
+``rewards_sim`` name the tree), and refuses (exit 1, file untouched) if any
+game digest differs: the command for a reviewed reward-only change. ``time`` plays the same games
 without hooks and reports ms per env step and the time inside the
 pathfinders (``movement._facing_bfs_deque``, ``movement._enumerate_jump_moves``
 and their callers), for speed comparisons between two trees.
@@ -39,7 +61,10 @@ and their callers), for speed comparisons between two trees.
 Measures the tree it lives in (its repo root goes first on ``sys.path``).
 
 References: ``tests/data/game_hashes.json`` / ``game_hashes_long.json``, 8 games
-per cell, recorded on batch-1201 sim 39f3d84 (2026-12-01: the next sim batch --
+per cell; in the two-digest format first recorded on game-hash-split (the tool
+change on master cdd8675's sim, where the one-digest check was IDENTICAL on both
+references); before that on rerecord-1207 362cc66 / princess-sprint-fix 6c3334d,
+on batch-1201 sim 39f3d84 (2026-12-01: the next sim batch --
 run-damage roll, Princess's line of sight at current heights, physical-attack
 fixes, skid into a unit, RL-list water / deck legality, re-measured Downtown
 zones; every board); before that on bf2-release sim dba7421 (2026-11-30: hull breach,
@@ -57,6 +82,8 @@ Usage
     python tools/validation/game_hash.py check tests/data/game_hashes.json --jobs 12
     python tools/validation/game_hash.py record --long --games 8 --out tests/data/game_hashes_long.json --jobs 12
     python tools/validation/game_hash.py check tests/data/game_hashes_long.json --jobs 12
+    python tools/validation/game_hash.py check tests/data/game_hashes.json --jobs 12 --accept-reward-change
+    python tools/validation/game_hash.py record-rewards tests/data/game_hashes.json --jobs 12
     python tools/validation/game_hash.py time --cells locust_grass jenner_desert --games 10
 """
 
@@ -274,9 +301,11 @@ def remove_hooks() -> None:
         setattr(mod, name, orig)
 
 
-def play_game(env, seed: int, digest: _Digest | None, jump_action: bool, band=None):
+def play_game(env, seed: int, digest: _Digest | None, jump_action: bool, band=None,
+              reward_digest: _Digest | None = None):
     """One seeded game; returns the number of env steps. *band*: the engage
-    driver's range band (long-game cells), None: the random policy."""
+    driver's range band (long-game cells), None: the random policy. The
+    rewards go to *reward_digest*, everything else to *digest*."""
     rng = random.Random(seed * 7919 + 17)
     obs, info = env.reset(seed=seed)
     if digest is not None:
@@ -291,10 +320,12 @@ def play_game(env, seed: int, digest: _Digest | None, jump_action: bool, band=No
         obs, reward, term, trunc, info = env.step(action)
         steps += 1
         if digest is not None:
-            digest.add("step", (action, float(reward), bool(term), bool(trunc)))
+            digest.add("step", (action, bool(term), bool(trunc)))
             digest.add("obs", obs)
             for k in sorted(info["action_mask"]):
                 digest.add(k, info["action_mask"][k])
+        if reward_digest is not None:
+            reward_digest.add("reward", float(reward))
         if term or trunc:
             break
     if digest is not None:
@@ -319,11 +350,12 @@ def hash_cell(args) -> tuple[str, list[dict]]:
         out = []
         for s in seeds:
             d = _Digest()
+            rd = _Digest()
             ref[0] = d
-            steps = play_game(env, s, d, jump_action, band)
+            steps = play_game(env, s, d, jump_action, band, reward_digest=rd)
             ref[0] = None
             out.append({"seed": s, "steps": steps, "enum_calls": d.calls,
-                        "hash": d.h.hexdigest()})
+                        "hash": d.h.hexdigest(), "reward_hash": rd.h.hexdigest()})
         return cell, out
     finally:
         remove_hooks()
@@ -401,8 +433,13 @@ def git_head(path: str | None = None) -> str:
         return "unknown"
 
 
+#: The reference file format with a game and a reward digest per game.
+FORMAT = 2
+
+
 def compare(reference: dict, got: dict) -> list[str]:
-    """Lines naming every game whose digest differs (empty: identical)."""
+    """Lines naming every game whose game digest differs (empty: the games are
+    identical; the rewards: ``compare_rewards``)."""
     bad = []
     for cell, ref_games in reference["cells"].items():
         new_games = got.get(cell)
@@ -417,11 +454,40 @@ def compare(reference: dict, got: dict) -> list[str]:
     return bad
 
 
+def compare_rewards(reference: dict, got: dict) -> list[str]:
+    """Lines naming every game whose game digest is the reference's and whose
+    reward digest is not (a game that differs is ``compare``'s)."""
+    bad = []
+    for cell, ref_games in reference["cells"].items():
+        for r, n in zip(ref_games, got.get(cell, [])):
+            if r["hash"] == n["hash"] and r["reward_hash"] != n["reward_hash"]:
+                bad.append(f"{cell} seed {r['seed']}: reward {r['reward_hash']} != "
+                           f"{n['reward_hash']} (steps {r['steps']})")
+    return bad
+
+
+def _load_reference(path: str, cells, games):
+    """The reference restricted to *cells* / the first *games* games; None
+    (with a message) for a reference in the pre-split format."""
+    reference = json.loads(Path(path).read_text())
+    if reference.get("format") != FORMAT:
+        print(f"{path}: reference in the pre-split format (one digest with the "
+              f"rewards folded in); re-record it with this tool")
+        return None, None
+    cells = cells or list(reference["cells"])
+    reference["cells"] = {c: reference["cells"][c] for c in cells}
+    seeds = [g["seed"] for g in next(iter(reference["cells"].values()))]
+    if games is not None:
+        seeds = seeds[:games]
+        reference["cells"] = {c: g[:games] for c, g in reference["cells"].items()}
+    return reference, seeds
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("record", "check", "time"):
+    for name in ("record", "check", "record-rewards", "time"):
         s = sub.add_parser(name)
         s.add_argument("--cells", nargs="+", default=None)
         s.add_argument("--games", type=int, default=None)
@@ -433,40 +499,72 @@ def main(argv=None) -> int:
                            help="the long-game cells (LONG_CELLS) instead of DEFAULT_CELLS")
         if name == "record":
             s.add_argument("--out", required=True)
-        if name == "check":
+        if name in ("check", "record-rewards"):
             s.add_argument("reference")
+        if name == "check":
+            s.add_argument("--accept-reward-change", action="store_true",
+                           help="exit 0 when every game is identical and only reward "
+                                "digests differ (a reviewed reward-only change)")
         if name == "time":
             s.add_argument("--json", default=None)
     a = p.parse_args(argv)
 
-    if a.cmd == "check":
-        reference = json.loads(Path(a.reference).read_text())
-        cells = a.cells or list(reference["cells"])
-        reference["cells"] = {c: reference["cells"][c] for c in cells}
-        seeds = [g["seed"] for g in next(iter(reference["cells"].values()))]
-        if a.games is not None:
-            seeds = seeds[:a.games]
-            reference["cells"] = {c: g[:a.games] for c, g in reference["cells"].items()}
+    if a.cmd in ("check", "record-rewards"):
+        if a.cmd == "record-rewards" and (a.cells or a.games is not None):
+            print("record-rewards rewrites the whole reference: no --cells / --games")
+            return 2
+        reference, seeds = _load_reference(a.reference, a.cells, a.games)
+        if reference is None:
+            return 2
+        cells = list(reference["cells"])
         t0 = time.time()
         got = _run(hash_cell, cells, seeds, a.megamek_dir, a.jobs)
         bad = compare(reference, got)
+        bad_rewards = compare_rewards(reference, got)
         n = sum(len(v) for v in reference["cells"].values())
         import megamek_gym.sim.movement as mv
         print(f"{n} games in {len(cells)} cells, {time.time() - t0:.0f} s, "
-              f"reference sim {reference.get('sim', '?')}, tree {git_head()} "
+              f"reference sim {reference.get('sim', '?')} (rewards "
+              f"{reference.get('rewards_sim', reference.get('sim', '?'))}), tree {git_head()} "
               f"(sim {git_head('megamek_gym')}), pathfinder: {mv.pathfind_status()['form']}")
         for line in bad:
             print("DIFF", line)
-        print("IDENTICAL" if not bad else f"{len(bad)} games differ")
-        return 0 if not bad else 1
+        if a.cmd == "record-rewards":
+            if bad:
+                print(f"{len(bad)} games differ: reward digests not re-recorded")
+                return 1
+            full = json.loads(Path(a.reference).read_text())
+            for c in cells:
+                for r, g in zip(full["cells"][c], got[c]):
+                    r["reward_hash"] = g["reward_hash"]
+            full["rewards_git"] = git_head()
+            full["rewards_sim"] = git_head("megamek_gym")
+            Path(a.reference).write_text(json.dumps(full, indent=1) + "\n")
+            print(f"games IDENTICAL; reward digests re-recorded "
+                  f"({len(bad_rewards)} of {n} changed) -> {a.reference}")
+            return 0
+        if bad:
+            print(f"{len(bad)} games differ")
+            return 1
+        if bad_rewards:
+            for line in bad_rewards:
+                print("REWARD", line)
+            if a.accept_reward_change:
+                print(f"games IDENTICAL, rewards differ ({len(bad_rewards)} games): "
+                      f"accepted (--accept-reward-change)")
+                return 0
+            print(f"games IDENTICAL, rewards differ ({len(bad_rewards)} games)")
+            return 3
+        print("IDENTICAL")
+        return 0
 
     cells = a.cells or list(LONG_CELLS if a.long else DEFAULT_CELLS)
     seeds = _cell_seeds(a.games or (4 if a.cmd == "record" else 10), a.first_seed)
     if a.cmd == "record":
         t0 = time.time()
         got = _run(hash_cell, cells, seeds, a.megamek_dir, a.jobs)
-        out = {"git": git_head(), "sim": git_head("megamek_gym"), "python": sys.version.split()[0],
-               "cells": {c: got[c] for c in cells}}
+        out = {"format": FORMAT, "git": git_head(), "sim": git_head("megamek_gym"),
+               "python": sys.version.split()[0], "cells": {c: got[c] for c in cells}}
         Path(a.out).write_text(json.dumps(out, indent=1) + "\n")
         n = sum(len(v) for v in got.values())
         steps = sum(g["steps"] for v in got.values() for g in v)
