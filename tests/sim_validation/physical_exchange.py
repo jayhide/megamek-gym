@@ -169,6 +169,28 @@ _EXTRA_PORTS = {"physical_punch_right": 158, "physical_engine_heat": 159,
                 "physical_hunchback_ko": 145, "physical_punch_left": 146}
 
 
+# What ``validate_physical_trace`` reads of an observation: the fields a stored
+# game keeps (``game_record``; tests/data/physical_trebuchet_jenner_games.json.gz)
+RECORD_FIELDS = ("units", "final_units", "firing_report", "roll_log", "round",
+                 "terminated", "truncated")
+
+
+def game_record(trace) -> dict:
+    """A collected game as a stored replay record: its seed and every
+    observation cut to ``RECORD_FIELDS`` (the board, the legal-move lists and
+    the rest are not read by the replay)."""
+    return {"seed": trace.config.rng_seed,
+            "obs": [{k: s.raw_obs[k] for k in RECORD_FIELDS if k in s.raw_obs}
+                    for s in trace.steps]}
+
+
+def trace_from_record(record: dict):
+    """A stored replay record as the trace ``validate_physical_trace`` reads."""
+    from types import SimpleNamespace
+    return SimpleNamespace(steps=[SimpleNamespace(raw_obs=o, step_idx=i)
+                                  for i, o in enumerate(record["obs"])])
+
+
 def physical_port(name: str) -> int:
     """The conftest port offset of a physical fixture."""
     if name in _EXTRA_PORTS:
