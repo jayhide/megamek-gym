@@ -216,6 +216,7 @@ class TestInputs:
         u = Unit(template=UNIT_TEMPLATES["Preta C-PRT-O Invictus"], entity_id=1, owner=0)
         u.x, u.y = 5, 5
         u.weapon_destroyed = [True] * len(u.weapon_destroyed)
+        u.weapon_mount_destroyed = [True] * len(u.weapon_destroyed)   # Java isDestroyed
         assert pp._in_weapon_range(u.to_obs_dict())
         u.ams_destroyed = True
         assert not pp._in_weapon_range(u.to_obs_dict())

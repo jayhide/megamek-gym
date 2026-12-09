@@ -120,12 +120,26 @@ class TimeCostReward(RewardFunction):
 NO_CONTACT_DEFS = ("los", "los_range")
 
 
+def weapon_unusable(w: dict, unit: dict) -> bool:
+    """A weapon of a unit record that cannot be used: Java ``Mounted.isReady``
+    / ``isCrippled`` without the ammunition and fired terms (Mounted.java:594-602,
+    1233-1251): destroyed (``destroyed``, Java's ``isDestroyed``: from
+    ``applyDamage`` on), breached (``breached``) or missing (its location
+    blown off: the sim's record lists it in ``blown_off``; Java's record has
+    no such field, so on a Java record a blown-off limb's weapons read usable).
+    A weapon only hit this phase is still usable, as in Java."""
+    if w.get("destroyed", False) or w.get("breached", False):
+        return True
+    blown = unit.get("blown_off")
+    return bool(blown) and w.get("location") in blown
+
+
 def _usable_long_range(unit: dict) -> int:
-    """Longest long range among a unit's usable weapons (not destroyed or
-    breached — the observation reads a breached weapon as destroyed — and not
-    an ammunition weapon with every bin dry); 0 without one."""
+    """Longest long range among a unit's usable weapons (``weapon_unusable``:
+    not destroyed, breached or missing, and not an ammunition weapon with
+    every bin dry); 0 without one."""
     return max((int(w.get("long_range", 0)) for w in unit.get("weapons", [])
-                if not w.get("destroyed", False) and not w.get("out_of_ammo", False)),
+                if not weapon_unusable(w, unit) and not w.get("out_of_ammo", False)),
                default=0)
 
 
@@ -458,7 +472,7 @@ def range_quality(unit: dict, distance: int,
     total_score = 0.0
     total_damage = 0.0
     for w in unit.get("weapons", []):
-        if w.get("destroyed", False):
+        if weapon_unusable(w, unit):
             continue
         damage = w.get("damage", 0)
         if damage <= 0:

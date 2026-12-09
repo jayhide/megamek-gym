@@ -1,16 +1,30 @@
-pristine|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6
-pristine|applied|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6
-jet hit|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6
-jet hit|applied|jump=4|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6
-side torso destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2
-side torso destroyed|applied|jump=3|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3
-arm weapon hit|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6
-arm weapon hit|applied|jump=5|ra_weapons=10|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6
-arm destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2
-arm destroyed|applied|jump=5|ra_weapons=11|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3
-arm blown off|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2
-arm blown off|applied|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3
-leg destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=-2|ra_internal=6
-leg destroyed|applied|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=true|ra_bad=false|ll_internal=-3|ra_internal=6
-leg blown off|hit|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=false|ra_bad=false|ll_internal=-2|ra_internal=6
-leg blown off|applied|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=true|ra_bad=false|ll_internal=-3|ra_internal=6
+pristine|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+pristine|applied|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+jet hit|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+jet hit|applied|jump=4|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=4|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+side torso destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+side torso destroyed|applied|jump=3|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3|ll_hip_crit=false|ll_working=111|torso_jets=3|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+arm weapon hit|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+arm weapon hit|applied|jump=5|ra_weapons=10|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:0,RA:1,CT:1
+arm destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+arm destroyed|applied|jump=5|ra_weapons=11|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+arm blown off|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+arm blown off|applied|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+leg destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=-2|ra_internal=6|ll_hip_crit=false|ll_working=000|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+leg destroyed|applied|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=true|ra_bad=false|ll_internal=-3|ra_internal=6|ll_hip_crit=false|ll_working=000|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+leg blown off|hit|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=false|ra_bad=false|ll_internal=-2|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+leg blown off|applied|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=true|ra_bad=false|ll_internal=-3|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+upper leg hit|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=011|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+upper leg hit|applied|jump=5|ra_weapons=00|ll_slots=0,1,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=011|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+hip hit|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+hip hit|applied|jump=5|ra_weapons=00|ll_slots=1,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=true|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+old hip, leg destroyed|hit|jump=5|ra_weapons=00|ll_slots=1,0,0,0|ll_bad=false|ra_bad=false|ll_internal=-2|ra_internal=6|ll_hip_crit=true|ll_working=000|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+old hip, leg destroyed|applied|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=true|ra_bad=false|ll_internal=-3|ra_internal=6|ll_hip_crit=false|ll_working=000|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+old hip, leg blown off|hit|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=false|ra_bad=false|ll_internal=-2|ra_internal=6|ll_hip_crit=true|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+old hip, leg blown off|applied|jump=5|ra_weapons=00|ll_slots=1,1,1,1|ll_bad=true|ra_bad=false|ll_internal=-3|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:1,LA:1,RA:1,RA:1,CT:1
+jet hit, torso breached|hit|jump=3|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=3|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+jet hit, torso breached|applied|jump=3|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=6|ll_hip_crit=false|ll_working=111|torso_jets=3|max_range=9|ready=LA:1,LA:1,RA:0,RA:0,CT:1
+only arm weapons, arm destroyed|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=9|ready=LA:0,LA:0,RA:1,RA:1,CT:0
+only arm weapons, arm destroyed|applied|jump=5|ra_weapons=11|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=0|ready=LA:0,LA:0,RA:0,RA:0,CT:0
+only arm weapons, arm blown off|hit|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=false|ll_internal=8|ra_internal=-2|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=0|ready=LA:0,LA:0,RA:0,RA:0,CT:0
+only arm weapons, arm blown off|applied|jump=5|ra_weapons=00|ll_slots=0,0,0,0|ll_bad=false|ra_bad=true|ll_internal=8|ra_internal=-3|ll_hip_crit=false|ll_working=111|torso_jets=5|max_range=0|ready=LA:0,LA:0,RA:0,RA:0,CT:0

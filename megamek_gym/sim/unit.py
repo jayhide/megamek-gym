@@ -701,6 +701,21 @@ class Unit:
     blown_off_this_phase: set = field(default_factory=set)
     hip_hit_this_phase: list = field(default_factory=lambda: [False, False])
     leg_actuator_hits_this_phase: list = field(default_factory=lambda: [0, 0])
+    # The same for what the observation and Princess read (Java's own methods
+    # before / after applyDamage, tools/validation/DamageTimingObsProbe.java):
+    # leg actuator slots hit this phase per leg (names "upper_leg",
+    # "lower_leg", "foot": ``getBadCriticalSlots`` counts them from
+    # applyDamage on), weapon mounts hit this phase (indices: Java
+    # ``Mounted.isHit`` without ``isDestroyed``, a weapon crit or its location
+    # destroyed by damage; ``Mounted.isDestroyed`` from applyDamage on,
+    # Entity.java:7394-7400) and jump jets hit this phase per location (taken
+    # out of ``jump_jets_remaining`` at the hit, still operable for
+    # ``Mek.getJumpMP`` / ``torsoJumpJets`` until applyDamage,
+    # Mek.java:1095-1098, 1317-1326). A blown-off location's mounts are
+    # missing at once and a breached one's useless at once: neither waits.
+    leg_slots_hit_this_phase: list = field(default_factory=lambda: [set(), set()])
+    weapons_hit_this_phase: set = field(default_factory=set)
+    jets_hit_this_phase: dict = field(default_factory=dict)
 
     # Arm actuator damage (index 0=RA, 1=LA)
     shoulder_destroyed: list = field(default_factory=lambda: [False, False])
@@ -832,6 +847,9 @@ class Unit:
         self.blown_off_this_phase = set()
         self.hip_hit_this_phase = [False, False]
         self.leg_actuator_hits_this_phase = [0, 0]
+        self.leg_slots_hit_this_phase = [set(), set()]
+        self.weapons_hit_this_phase = set()
+        self.jets_hit_this_phase = {}
         self.pending_psrs = []
         self.shoulder_destroyed = [False, False]
         self.upper_arm_destroyed = [False, False]
@@ -1167,14 +1185,25 @@ class Unit:
         MP), nor by a destroyed leg (Java trace 2026-11-25: a Jenner on one leg
         reports jump 5); a jet in a destroyed location is lost with it. Jumps
         of a legged unit are still filtered out by the landing roll at +5
-        (``movement._enumerate_jump_moves``).
+        (``movement._enumerate_jump_moves``). Java counts ``Mounted::isOperable``
+        jets (Mek.java:1095-1098): a jet hit this phase, or in a location
+        destroyed by damage this phase, still lifts until ``applyDamage``
+        (``jets_hit_this_phase``; tests/test_damage_timing.py, Java's probe).
         """
         if self.template.jump_mp == 0:
             return 0
         total_jj = sum(self.template.jump_jet_locations.values())
-        remaining_jj = sum(self.jump_jets_remaining.values())
-        destroyed_jj = total_jj - remaining_jj
+        operable_jj = (sum(self.jump_jets_remaining.values())
+                       + sum(self.jets_hit_this_phase.values()))
+        destroyed_jj = total_jj - operable_jj
         return max(0, self.template.jump_mp - destroyed_jj)
+
+    def operable_jets(self, loc) -> int:
+        """Jump jets of *loc* that lift (Java ``isOperable``; for a torso
+        ``Mek.torsoJumpJets``' ``!isDestroyed() && !isBreached()``,
+        Mek.java:1317-1326): not destroyed in an earlier phase, breached or
+        missing; a jet hit this phase counts (``jets_hit_this_phase``)."""
+        return self.jump_jets_remaining.get(loc, 0) + self.jets_hit_this_phase.get(loc, 0)
 
     @property
     def effective_heat_sinks(self) -> int:
@@ -1248,6 +1277,9 @@ class Unit:
         self.blown_off_this_phase = set()
         self.hip_hit_this_phase = [False, False]
         self.leg_actuator_hits_this_phase = [0, 0]
+        self.leg_slots_hit_this_phase = [set(), set()]
+        self.weapons_hit_this_phase = set()
+        self.jets_hit_this_phase = {}
 
     def front_armor(self, loc: Location) -> int:
         return self.armor[loc][0]
@@ -1303,12 +1335,15 @@ class Unit:
                 "short_range": w.short_range,
                 "medium_range": w.medium_range,
                 "long_range": w.long_range,
-                # A weapon in a breached location reads as destroyed (the
-                # observation's weapon-destroyed feature, Princess's damage
-                # estimate and range check, the expected-damage reward: all
-                # of them mean "cannot be used", Java ``isCrippled`` /
-                # ``isReady``); ``breached`` below says which it is.
-                "destroyed": self.weapon_destroyed[i] or self.weapon_breached(i),
+                # Java's field: ``Mounted.isDestroyed()`` (ObservationBuilder
+                # writeWeapons): a mount hit this phase reads destroyed only
+                # from ``applyDamage`` on, a breached one is ``breached``
+                # (written below when a location is exposed), a missing one (a
+                # blown-off limb: the location is in ``blown_off``) never
+                # reads destroyed. Readers that mean "cannot be used" (Java
+                # ``isCrippled`` / ``isReady``: destroyed, breached or missing)
+                # read ``reward.weapon_unusable``.
+                "destroyed": self.weapon_mount_destroyed[i] and i not in self.weapons_hit_this_phase,
                 # Java's Mounted.isDestroyed() (Unit.weapon_mount_destroyed):
                 # False for a missing mount of a blown-off limb
                 "mount_destroyed": self.weapon_mount_destroyed[i],
@@ -1396,15 +1431,47 @@ class Unit:
         """One leg's actuator hits as Java's ``crit_state`` reports them
         (leg 0 = right, 1 = left)."""
         loc = (Location.RL, Location.LL)[i]
-        # the hip as Java's ``getBadCriticalSlots`` counts it (destroyed,
-        # breached or missing: not a hit of this phase), what Princess's
-        # ``hasHipCrit`` reads (princess_physical._has_hip_crit)
-        hip = self.hip_bad(i) or self.leg_bad(i) or loc in self.blown_off_locs
-        return {"destroyed": bool(self.loc_destroyed[loc]),
+        # every slot as Java's ``getBadCriticalSlots`` counts it (destroyed,
+        # breached or missing, Entity.java:5599-5601: not a hit of this
+        # phase): a leg destroyed by damage has every slot destroyed from
+        # ``applyDamage`` on (``leg_bad``), a blown-off one every slot missing
+        # at once (DamageTimingObsProbe.java)
+        gone = self.leg_bad(i) or loc in self.blown_off_locs
+        hit_now = self.leg_slots_hit_this_phase[i]
+        hip = self.hip_bad(i) or gone
+
+        def bad(flags, name):
+            return int(gone or (flags[i] and name not in hit_now))
+        # ``destroyed``: Java ``isLocationBad`` (sim-only field; Java's
+        # observation has none, princess_physical._loc_bad)
+        return {"destroyed": bool(self.leg_bad(i)),
                 "hip_hits": int(hip),
-                "upper_leg_hits": int(self.upper_leg_destroyed[i]),
-                "lower_leg_hits": int(self.lower_leg_destroyed[i]),
-                "foot_hits": int(self.foot_destroyed[i])}
+                "upper_leg_hits": bad(self.upper_leg_destroyed, "upper_leg"),
+                "lower_leg_hits": bad(self.lower_leg_destroyed, "lower_leg"),
+                "foot_hits": bad(self.foot_destroyed, "foot")}
+
+    def kick_leg_state(self) -> dict:
+        """What Princess's kick guess reads off the unit itself (Java
+        FireControl.guessToHitModifierPhysical, FireControl.java:570-585), in
+        the dict ``princess_physical.obs_with_elevation`` builds:
+        ``hip_crit`` = ``Mek.hasHipCrit`` (a destroyed or breached hip in a
+        leg that is not bad; a hip only hit this phase, or missing with its
+        limb, is still good: ``getGoodCriticalSlots``, Mek.java:680-703) and
+        ``right_leg_damaged`` = not ``hasWorkingSystem`` per right-leg
+        actuator (upper leg, lower leg, foot; Entity.java:5763-5775:
+        ``isDamaged`` = hit or destroyed, so a hit of this phase and every
+        slot of a leg destroyed by damage count at once, a missing slot of a
+        blown-off leg does not; breached counts)."""
+        return {"hip_crit": self.has_hip_crit(),
+                "right_leg_damaged": self.leg_actuators_damaged(0)}
+
+    def leg_actuators_damaged(self, i: int) -> list:
+        """Not ``hasWorkingSystem`` for the upper leg, lower leg and foot of
+        leg *i* (0 = RL, 1 = LL): see ``kick_leg_state``."""
+        loc = (Location.RL, Location.LL)[i]
+        lost = self.loc_destroyed[loc] and loc not in self.blown_off_locs
+        return [bool(flags[i] or lost) for flags in
+                (self.upper_leg_destroyed, self.lower_leg_destroyed, self.foot_destroyed)]
 
     def has_ammo_for(self, weapon_idx: int) -> bool:
         """Check if there's ammo available for the given weapon."""

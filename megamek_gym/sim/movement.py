@@ -2454,7 +2454,8 @@ def jump_mp_with_terrain(unit: Unit, board: Board) -> int:
         return 0
     from megamek_gym.sim.unit import Location
     torso = (Location.CT, Location.LT, Location.RT)
-    return sum(n for loc, n in unit.jump_jets_remaining.items() if loc in torso)
+    # a jet hit this phase still counts (``!isDestroyed()``; Unit.operable_jets)
+    return sum(unit.operable_jets(loc) for loc in torso)
 
 
 def _enumerate_jump_moves(unit: Unit, board: Board,

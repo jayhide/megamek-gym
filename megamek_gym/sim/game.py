@@ -743,7 +743,15 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         _reward_view``), and the step's firing report, when it had a firing
         phase, rides along as on every other step, so the last step is paid
         by the same rule (CoverReward with ``cover_requires_los``,
-        ExpectedDamageReward)."""
+        ExpectedDamageReward).
+
+        Every unit's damage is applied first (``Unit.apply_damage_marks``):
+        Java ends a game in its END phase, after ``resetEntityPhase``
+        (``Entity.applyDamage``) and before ``victory()``
+        (TWPhaseEndManager.java:277-290), so the units it ends with read
+        every hit as applied (weapons destroyed, jets lost, MP)."""
+        for unit in (self.rl_unit, *self.opp_units):
+            unit.apply_damage_marks()
         self._cached_rl_moves = []
         obs = {
             "type": "observation",

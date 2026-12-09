@@ -232,8 +232,9 @@ class _Search:
             from megamek_gym.sim.movement import jump_mp_with_terrain
             from megamek_gym.sim.unit import Location
             self.jump_avail = jump_mp_with_terrain(unit, board)
-            self.torso_jets = sum(k for loc, k in unit.jump_jets_remaining.items()
-                                  if loc in (Location.CT, Location.LT, Location.RT))
+            # Mek.torsoJumpJets (Unit.operable_jets: a jet hit this phase counts)
+            self.torso_jets = sum(unit.operable_jets(loc)
+                                  for loc in (Location.CT, Location.LT, Location.RT))
         self.start_abs = board._elev[unit.x][unit.y] + _own_elevation(unit, board)
         b = board
         cx, cy = closest

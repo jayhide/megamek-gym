@@ -122,6 +122,10 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
                 unit.destroyed = was_destroyed
                 result.locations_lost += 1
         unit.pending_psrs = []
+        # Java's observation is read after the phase's resetEntityPhase
+        # (Entity.applyDamage): the hits replayed above count as applied
+        # (jump MP: jets hit this phase lift until then, Unit.jets_hit_this_phase)
+        unit.apply_damage_marks()
 
         if java.get("destroyed"):
             continue                              # out of the game: nothing left to hit
