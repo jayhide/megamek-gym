@@ -1120,7 +1120,9 @@ def run_damage_probability(unit: Unit, board: Board, sprint: bool = False) -> fl
         # "canFall()": a mek that starts the move prone makes no such roll in
         # the path's success probability (Mek.canFall: !isProne())
         return 1.0
-    if unit.gyro_hits <= 0 and not unit.has_hip_crit():
+    if not unit.runs_with_damage():
+        # a bad gyro slot or a hip crit; a hit of this phase is not bad yet
+        # (Entity.getBadCriticalSlots / Mek.hasHipCrit, Unit.runs_with_damage)
         return 1.0
     base = unit.base_piloting_target()
     if sprint:
@@ -2701,15 +2703,12 @@ def _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt, effective_to
 
 def landing_roll_needed(unit: Unit) -> bool:
     """Java ``Entity.checkLandingWithDamage``: a jump ends on a piloting roll
-    when the gyro or a leg actuator is hit (``hasLegActuatorCrit``). A
-    destroyed leg counts: ``Entity.destroyLocation`` marks every slot of the
-    location hit, its actuators included (Java trace 2026-11-25: a Jenner on
-    one leg, jump 5, is offered no jump: each lands at 10, under the 0.3 fall
-    tolerance)."""
-    return (unit.gyro_hits > 0
-            or any(unit.hip_hits)
-            or any(h > 0 for h in unit.leg_actuator_hits)
-            or unit.legs_destroyed > 0)
+    when a gyro or leg actuator slot is bad (``Unit.lands_with_damage``:
+    destroyed, breached or missing -- a hit of this phase not yet). A leg
+    lost in an earlier phase counts (every slot destroyed; Java trace
+    2026-11-25: a Jenner on one leg, jump 5, is offered no jump: each lands
+    at 10, under the 0.3 fall tolerance), a leg blown off at once."""
+    return unit.lands_with_damage()
 
 
 def _enumerate_prone_moves(unit: Unit, board: Board,

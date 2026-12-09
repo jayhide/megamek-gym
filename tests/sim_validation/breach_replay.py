@@ -1152,6 +1152,10 @@ def compare_end(unit, java: dict, board, pending=()) -> list[str]:
     unit.heat = heat
     unit.x, unit.y = java["x"], java["y"]
     lost = {loc for loc, n in pending if n == "location destroyed"}
+    # Java's next observation comes after ``Entity.applyDamage`` (the slot
+    # counts above are its getBadCriticalSlots): the episode's hits and lost
+    # locations count in the MP from there on (Unit.walk_mp)
+    unit.apply_damage_marks()
     if not lost & {"RL", "LL"}:
         eq("walk MP", unit.walk_mp, java["mp_walk"])
         eq("run MP", unit.run_mp, java["mp_run"])

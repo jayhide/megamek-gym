@@ -70,16 +70,18 @@ def _tmm(mp: int, jumping: bool) -> int:
 
 
 def bv_walk_mp(u: Unit) -> int:
-    """Walk MP for BV: ``Unit.walk_mp`` without the heat reduction."""
+    """Walk MP for BV: ``Unit.walk_mp`` without the heat reduction (the same
+    leg terms: damage of earlier phases, ``leg_bad`` / ``hip_bad`` /
+    ``leg_actuators_bad``)."""
     mp = u.template.walk_mp
     legs = hips = act = 0
-    for i, loc in enumerate((Location.RL, Location.LL)):
-        if u.loc_destroyed[loc]:
+    for i in range(2):
+        if u.leg_bad(i):
             legs += 1
-        elif u.hip_hits[i]:
+        elif u.hip_bad(i):
             hips += 1
         else:
-            act += u.leg_actuator_hits[i]
+            act += u.leg_actuators_bad(i)
     if legs:
         mp = 1 if legs == 1 else 0
     elif hips == 1:
@@ -91,7 +93,7 @@ def bv_walk_mp(u: Unit) -> int:
 
 def bv_run_mp(u: Unit) -> int:
     walk = bv_walk_mp(u)
-    if u.legs_destroyed:
+    if u.bad_legs:
         return walk
     return int(walk * 1.5) + (walk % 2)
 

@@ -117,10 +117,7 @@ def runs_with_damage(unit: Unit) -> bool:
     has no good slot; the hip of a flooded leg is bad at once,
     ``breach.breach_location``). At the start of a unit's move this is the
     condition of ``movement.run_damage_probability``."""
-    if unit.gyro_hits - unit.gyro_hits_this_phase > 0:
-        return True
-    return any(unit.hip_hits[i] and not unit.hip_hit_this_phase[i] and not unit.leg_bad(i)
-               for i in range(2))
+    return unit.runs_with_damage()
 
 
 class MovementPhaseMixin:
