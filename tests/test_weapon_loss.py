@@ -125,8 +125,145 @@ def test_report_reads_runs(ckpt, tmp_path):
     _, _, wloc, games = wl.run(str(ckpt), [3, 4], cap=6)
     p = tmp_path / "a.json.gz"
     wl.write_json(str(p), {"own_cap": 4, "cap": 6, "weapon_location": wloc, "games": games})
-    rep = wl.report([f"x:1={p}"], own_cap=4, caps=[4, 6], opp_weapon="LRM 15", early=3)
+    rep = wl.report([f"x:1={p}"], own_cap=4, caps=[4, 6], opp_weapon="SRM 6", early=3)
     A = rep["arms"]["x"]
     assert A["games"] == 2 and A["cap_draws"] == sum(wl.outcome_at(g, 4) == "CAP" for g in games)
     assert sum(A["cap_draws_at"][4].values()) == A["cap_draws"]
     assert wl.main(["report", f"x:1={p}", "--own-cap", "4", "--caps", "4,6"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# --opp-weapon as a list; the "early" block's labels from the weapons
+# ---------------------------------------------------------------------------
+
+HBK = ["AC/20", "Medium Laser", "Medium Laser", "Small Laser"]
+PRETA = ["Snub-Nose PPC", "Light PPC"]
+
+
+def test_names_label_reach():
+    assert wl._names("AC/20") == ("AC/20",)
+    assert wl._names("Snub-Nose PPC, Light PPC") == ("Snub-Nose PPC", "Light PPC")
+    assert wl._names(["AC/10"]) == ("AC/10",)
+    assert wl.weapon_label("AC/20") == "ac"                       # the key the AC/20 call always had
+    assert wl.weapon_label("Snub-Nose PPC,Light PPC") == "snub-nose+light"
+    assert wl.weapon_label("AC/20,Medium Laser,Small Laser") == "ac+medium+small"
+    assert wl.weapon_label("Medium Laser,Medium Laser") == "medium"
+    assert wl.weapon_reach("AC/20") == 9
+    assert wl.weapon_reach("AC/10") == 15
+    assert wl.weapon_reach("Small Laser") == 3
+    assert wl.weapon_reach("Snub-Nose PPC,Light PPC") == 18
+    with pytest.raises(ValueError):
+        wl.weapon_reach("LRM 15")
+
+
+def _round(r, opp_ok, shots, side="front", d=5, rl_ok=True, hexes=2):
+    return {"r": r, "rl_first": False, "d": d, "sees": [True, True],
+            "rl": {"facing": 0, "move": "walk", "hexes": hexes, "prone": False, "ok": [0, 1],
+                   "weapon_ok": rl_ok},
+            "opp": {"facing": 3, "move": "walk", "hexes": 2, "prone": False, "ok": opp_ok},
+            "volleys": {"opp": {"side": side, "cover": False, "dist": d, "twist": 0, "flip": False,
+                                "shots": shots}}}
+
+
+def _game(seed, rounds, loss=None):
+    return {"seed": seed, "outcome": "LOSS" if loss else "DRAW", "rounds": len(rounds), "weapon": "Snub-Nose PPC",
+            "loss": loss, "rounds_fire": rounds, "round_series": [], "starts": [[0, 0], [1, 1]]}
+
+
+def _games():
+    """Princess's Preta fires her Snub-Nose and Light PPC; game 2 loses the RL arm to the Light PPC."""
+    g1 = _game(1, [_round(1, [0, 1], [["Snub-Nose PPC", 7, True, "RA", 10], ["Light PPC", 8, False, None, 0]]),
+                   _round(2, [1], [["Light PPC", 6, True, "CT", 5]], side="left", d=12)])
+    loss = {"round": 2, "src": "fire", "mech": "arm", "weapon": "Light PPC", "tn": 8, "table": "front",
+            "cover": False, "dist": 4, "loc": "RA", "dmg": 5, "wloc_hp_before": [0, 3], "loc_hp_before": [0, 3]}
+    g2 = _game(2, [_round(1, [0, 1], [["Snub-Nose PPC", 8, True, "RA", 10]]),
+                   _round(2, [0, 1], [["Light PPC", 8, True, "RA", 5]], rl_ok=False, d=4),
+                   _round(3, [0, 1], [["Snub-Nose PPC", 5, True, "RA", 10]], rl_ok=False)], loss)
+    for g in (g1, g2):
+        g["_wloc"] = "RA"
+    return [g1, g2]
+
+
+def test_exposure_of_a_list_is_the_sum_of_its_weapons():
+    for g in _games():
+        both = wl.exposure(g, "Snub-Nose PPC,Light PPC", 40)
+        one = [wl.exposure(g, n, 40) for n in PRETA]
+        for k in ("shots", "hits", "loc_hits"):
+            assert both[k] == one[0][k] + one[1][k]
+        assert both["expected_loc_hits"] == pytest.approx(one[0]["expected_loc_hits"] + one[1]["expected_loc_hits"])
+        assert sorted(both["tns"]) == sorted(one[0]["tns"] + one[1]["tns"])
+        assert wl.exposure(g, ["Snub-Nose PPC", "Light PPC"], 40)["shots"] == both["shots"]
+    g1 = _games()[0]
+    assert wl.exposure(g1, "Snub-Nose PPC", 40)["shots"] == 1   # the round after the loss is not counted
+    g2 = _games()[1]
+    assert wl.exposure(g2, "Snub-Nose PPC,Light PPC", 40)["shots"] == 1
+
+
+def _write(tmp_path, name, games, **meta):
+    p = tmp_path / name
+    wl.write_json(str(p), {"own_cap": 40, "cap": 40, "weapon_location": "RA", "games": games, **meta})
+    return p
+
+
+def test_report_with_a_list(tmp_path):
+    p = _write(tmp_path, "a.json", _games(), opp_weapons=PRETA)
+    both = wl.report([f"x:1={p}"], own_cap=40, caps=[40], opp_weapon="Snub-Nose PPC,Light PPC", early=15)["arms"]["x"]
+    snub = wl.report([f"x:1={p}"], own_cap=40, caps=[40], opp_weapon="Snub-Nose PPC", early=15)["arms"]["x"]
+    lppc = wl.report([f"x:1={p}"], own_cap=40, caps=[40], opp_weapon="Light PPC", early=15)["arms"]["x"]
+    for k in ("shots", "hits", "loc_hits", "losses"):
+        assert both["decomp"][k] == snub["decomp"][k] + lppc["decomp"][k]
+    assert both["decomp"]["losses"] == 1 and lppc["decomp"]["losses"] == 1 and snub["decomp"]["losses"] == 0
+    assert both["runs"]["1"]["decomp"]["losses"] == 1
+    E = both["early"]
+    # rounds with the RL weapon intact: g1 r1, r2 and g2 r1 (g2 r2 lost it)
+    assert E["rounds"] == 3
+    # within 18 hexes, seen, a listed weapon usable: all three
+    assert E["d_le_18_seen_snub-nose+light"] == 1
+    assert E["snub-nose+light_shot_rounds"] == 1
+    # Snub-Nose alone: reach 15, g1 r2 at 12 hexes but the Snub-Nose not usable (ok [1])
+    assert snub["early"]["d_le_15_seen_snub-nose"] == pytest.approx(2 / 3)
+    assert snub["early"]["snub-nose_shot_rounds"] == pytest.approx(2 / 3)
+    assert lppc["early"]["d_le_18_seen_light"] == 1
+
+
+def test_usable_weapon_found_by_name(tmp_path):
+    """The Hunchback's AC/20 is index 0; listed elsewhere in another opponent's list, ``ok`` is read
+    at that index (the old code always read index 0)."""
+    g = _game(1, [_round(1, [1], [["AC/20", 7, False, None, 0]], d=5)])
+    p = _write(tmp_path, "h.json", [g], opp_weapons=["Medium Laser", "AC/20"])
+    E = wl.report([f"x:1={p}"], own_cap=40, caps=[40], opp_weapon="AC/20", early=15)["arms"]["x"]["early"]
+    assert E["d_le_9_seen_ac"] == 1 and E["ac_shot_rounds"] == 1
+    p0 = _write(tmp_path, "h0.json", [g], opp_weapons=HBK)
+    assert wl.report([f"x:1={p0}"], own_cap=40, caps=[40], opp_weapon="AC/20", early=15)["arms"]["x"]["early"][
+        "d_le_9_seen_ac"] == 0
+    assert wl.opp_weapon_indices({"opp_weapons": HBK}, "Medium Laser,Small Laser") == [1, 2, 3]
+    with pytest.raises(ValueError):
+        wl.opp_weapon_indices({"opp_weapons": HBK}, "Snub-Nose PPC")
+
+
+def test_indices_without_the_record_field(ckpt, capsys):
+    """A record from before ``opp_weapons``: the opponent's list from its checkpoint's config; no
+    readable checkpoint: index 0 (the behaviour before) with a warning."""
+    # the fixture checkpoint is a Trebuchet mirror
+    assert wl.opp_weapon_indices({"checkpoint": str(ckpt)}, "SRM 6") == [3, 4]
+    assert wl.opp_weapon_indices({"checkpoint": "/nonexistent/latest.pt"}, "AC/20") == [0]
+    assert wl.opp_weapon_indices({}, "AC/20") == [0]
+    assert "first weapon" in capsys.readouterr().err
+
+
+def test_run_records_the_opponent_weapons(ckpt, tmp_path):
+    out = tmp_path / "r.json.gz"
+    assert wl.main(["run", "--checkpoint", str(ckpt), "--num-games", "1", "--seed-base", "3", "--out", str(out)]) == 0
+    data = wl.read_json(str(out))
+    assert data["opp_weapons"] == ["Medium Laser", "Medium Laser", "Medium Laser", "SRM 6", "SRM 6"]
+    assert wl.main(["report", f"x:1={out}", "--opp-weapon", "Medium Laser,SRM 6", "--caps", "4"]) == 0
+
+
+def test_main_parses_the_list(tmp_path):
+    p = _write(tmp_path, "a.json", _games(), opp_weapons=PRETA)
+    o = tmp_path / "rep.json"
+    assert wl.main(["report", f"x:1={p}", "--opp-weapon", "Snub-Nose PPC,Light PPC", "--caps", "40",
+                    "--out", str(o)]) == 0
+    import json
+    rep = json.loads(o.read_text())
+    assert rep["arms"]["x"]["decomp"]["losses"] == 1

@@ -38,6 +38,15 @@ round feature is ``round / max_game_rounds``; ``--round-feature`` decides what t
 ``report``: reads the ``run`` records of several checkpoints (``ARM:SEED=path``) and prints the
 weapon-loss tables (cause, mechanism, situation of the taking shot, exposure decomposition per
 arm) and, for records played past the cap, what the cap draws became at later caps.
+``--opp-weapon`` names the opponent weapon(s) whose shots count as exposure: one name (default
+``AC/20``) or a comma-separated list (``"Snub-Nose PPC,Light PPC"``). The "early" block's keys
+take their label and range from those weapons (``d_le_<R>_seen_<label>``: within the weapons'
+longest long range R, in the opponent's sight, one of them usable; ``<label>_shot_rounds``); the
+label is the first word of each name, lower-cased, joined with ``+`` (``AC/20`` -> ``ac``). Which
+opponent weapons are usable is read by name from the record's ``opp_weapons`` (written by ``run``
+since 2026-12-08); a record without it takes the opponent's weapon list from its checkpoint's
+config, and if that cannot be read, the opponent's first weapon (the behaviour before, with a
+warning).
 
 Usage:
     poetry run python tools/analysis/weapon_loss.py run --checkpoint runs/<run>/checkpoints/latest.pt \\
@@ -53,6 +62,7 @@ import contextlib
 import gzip
 import json
 import math
+import re
 import statistics as st
 import sys
 from collections import Counter, defaultdict
@@ -320,6 +330,13 @@ def run(checkpoint: str, seeds: list[int], cap: int | None = None, feature: str 
     return cfg, own_cap, wloc, games
 
 
+def opponent_weapon_names(cfg: MegaMekConfig) -> list[str]:
+    """The first opponent's weapon names, in template order (the indices of ``ok``)."""
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    opp = cfg.opponent_unit[0] if isinstance(cfg.opponent_unit, list) else cfg.opponent_unit
+    return [w.name for w in UNIT_TEMPLATES[opp].weapons]
+
+
 def _seeds(args) -> list[int]:
     if args.seed_list:
         return [int(s) for s in Path(args.seed_list).read_text().split()]
@@ -365,9 +382,59 @@ def p_location(side: str, loc_name: str) -> float:
     return sum(w[r] for r, loc in table.items() if loc.name == loc_name)
 
 
-def exposure(g: dict, opp_weapon: str, own_cap: int) -> dict:
-    """Shots of ``opp_weapon`` at the RL unit while its watched weapon was intact, rounds 1..own_cap
-    (for a lost weapon, up to and including the round it was lost)."""
+def _names(opp_weapon) -> tuple[str, ...]:
+    """``"AC/20"``, ``"A,B"`` or a sequence of names -> a tuple of names."""
+    if isinstance(opp_weapon, str):
+        return tuple(n.strip() for n in opp_weapon.split(",") if n.strip())
+    return tuple(opp_weapon)
+
+
+def weapon_label(names) -> str:
+    """Key label of a weapon list: each name's first word, lower-cased, joined by ``+``
+    (``AC/20`` -> ``ac``, ``Snub-Nose PPC,Light PPC`` -> ``snub-nose+light``)."""
+    return "+".join(dict.fromkeys(re.split(r"[/ ]", n)[0].lower() for n in _names(names)))
+
+
+def weapon_reach(names) -> int:
+    """Longest long range of the named weapons (each read from the first sim template that
+    carries it: a weapon type has one range bracket)."""
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    ranges = []
+    for n in _names(names):
+        w = next((w for t in UNIT_TEMPLATES.values() for w in t.weapons if w.name == n), None)
+        if w is None:
+            raise ValueError(f"opponent weapon {n!r}: no sim template carries it")
+        ranges.append(w.long_range)
+    return max(ranges)
+
+
+def opp_weapon_indices(data: dict, names) -> list[int]:
+    """Indices (in the opponent's ``ok`` lists) of the named weapons: from the record's
+    ``opp_weapons``, else from its checkpoint's config, else ``[0]`` (the behaviour before)."""
+    names = _names(names)
+    opp = data.get("opp_weapons")
+    if opp is None and data.get("checkpoint"):
+        try:
+            opp = opponent_weapon_names(MegaMekConfig.from_saved(load_config_from_checkpoint(data["checkpoint"])))
+        except Exception as e:  # noqa: BLE001 - a record whose checkpoint is gone
+            print(f"weapon_loss: opponent weapons of {data.get('checkpoint')} not readable ({e})",
+                  file=sys.stderr)
+            opp = None
+    if opp is None:
+        print("weapon_loss: record without the opponent's weapon list; taking its first weapon as "
+              f"{', '.join(names)}", file=sys.stderr)
+        return [0]
+    idx = [i for i, n in enumerate(opp) if n in names]
+    if not idx:
+        raise ValueError(f"opponent weapons {opp} carry none of {names}")
+    return idx
+
+
+def exposure(g: dict, opp_weapon, own_cap: int) -> dict:
+    """Shots of ``opp_weapon`` (a name, a comma-separated list or a sequence of names) at the RL
+    unit while its watched weapon was intact, rounds 1..own_cap (for a lost weapon, up to and
+    including the round it was lost)."""
+    names = _names(opp_weapon)
     shots = hits = loc_hits = 0
     expected = 0.0
     tns, sides = [], Counter()
@@ -378,7 +445,7 @@ def exposure(g: dict, opp_weapon: str, own_cap: int) -> dict:
         if not v:
             continue
         for s in v["shots"]:
-            if s[0] != opp_weapon:
+            if s[0] not in names:
                 continue
             shots += 1
             tns.append(s[1])
@@ -392,7 +459,9 @@ def exposure(g: dict, opp_weapon: str, own_cap: int) -> dict:
             "expected_loc_hits": expected}
 
 
-def report(specs: list[str], own_cap: int, caps: list[int], opp_weapon: str, early: int) -> dict:
+def report(specs: list[str], own_cap: int, caps: list[int], opp_weapon, early: int) -> dict:
+    names = _names(opp_weapon)
+    wlabel = weapon_label(names)
     by_arm: dict[str, list[tuple[str, list[dict]]]] = defaultdict(list)
     for spec in specs:
         label, path = spec.split("=", 1)
@@ -410,8 +479,11 @@ def report(specs: list[str], own_cap: int, caps: list[int], opp_weapon: str, ear
             all_games += games
             n = len(games)
             lost = [g for g in games if g["loss"] and g["loss"]["round"] <= own_cap]
-            exs = [exposure(g, opp_weapon, own_cap) for g in games]
-            Ks = sum(1 for g in lost if g["loss"]["src"] == "fire" and g["loss"].get("weapon") == opp_weapon)
+            idx = opp_weapon_indices(data, names)
+            for g in games:
+                g["_opp_idx"] = idx
+            exs = [exposure(g, names, own_cap) for g in games]
+            Ks = sum(1 for g in lost if g["loss"]["src"] == "fire" and g["loss"].get("weapon") in names)
             Ss, Hs, Qs = (sum(e[k] for e in exs) for k in ("shots", "hits", "loc_hits"))
             A["runs"][seed] = {"games": n, "lost": len(lost),
                                "decomp": {"shots_per_game": Ss / n, "hit_rate": Hs / Ss if Ss else None,
@@ -431,16 +503,16 @@ def report(specs: list[str], own_cap: int, caps: list[int], opp_weapon: str, ear
         A["loss_tn"] = dict(sorted(Counter(l["tn"] for l in fire_losses).items()))
         A["loss_cover"] = sum(l["cover"] for l in fire_losses)
         A["loss_round_by_src"] = {k: st.median([g["loss"]["round"] for g in lost if g["loss"]["src"] == k])
-                                  for k in {g["loss"]["src"] for g in lost}}
+                                  for k in dict.fromkeys(g["loss"]["src"] for g in lost)}  # first-seen order
         A["loss_wloc_hp_before"] = dict(Counter(f'{l["wloc_hp_before"][0]}/{l["wloc_hp_before"][1]}'
                                                 for l in fire_losses).most_common(6))
         # Exposure decomposition over every game: losses by the opponent weapon
         # = games x shots-per-game x hit rate x share of hits on the location x losses per location hit
-        ex = [exposure(g, opp_weapon, own_cap) for g in all_games]
+        ex = [exposure(g, names, own_cap) for g in all_games]
         S = sum(e["shots"] for e in ex)
         H = sum(e["hits"] for e in ex)
         Q = sum(e["loc_hits"] for e in ex)
-        K = sum(1 for g in lost if g["loss"]["src"] == "fire" and g["loss"].get("weapon") == opp_weapon)
+        K = sum(1 for g in lost if g["loss"]["src"] == "fire" and g["loss"].get("weapon") in names)
         sides = Counter()
         for e in ex:
             sides.update(e["sides"])
@@ -460,17 +532,19 @@ def report(specs: list[str], own_cap: int, caps: list[int], opp_weapon: str, ear
                 v = r["volleys"].get("opp") or {}
                 rows.append({"d": r["d"], "opp_sees": r["sees"][1], "rl_hexes": r["rl"]["hexes"],
                              "rl_move": r["rl"]["move"], "rl_first": r["rl_first"],
-                             "ac": 0 in r["opp"]["ok"], "side": v.get("side"), "cover": v.get("cover"),
-                             "ac_shot": any(s[0] == opp_weapon for s in v.get("shots", []))})
+                             "usable": any(i in r["opp"]["ok"] for i in g["_opp_idx"]),
+                             "side": v.get("side"), "cover": v.get("cover"),
+                             "shot": any(s[0] in names for s in v.get("shots", []))})
         if rows:
             m = len(rows)
+            reach = weapon_reach(names)
             A["early"] = {
                 "rounds": m,
                 "d_mean": float(np.mean([x["d"] for x in rows])),
-                "d_le_9_seen_ac": sum(x["d"] <= 9 and x["opp_sees"] and x["ac"] for x in rows) / m,
+                f"d_le_{reach}_seen_{wlabel}": sum(x["d"] <= reach and x["opp_sees"] and x["usable"] for x in rows) / m,
                 "d_hist": {k: v / m for k, v in sorted(Counter(min(x["d"], 12) for x in rows).items())},
                 "opp_sees": sum(x["opp_sees"] for x in rows) / m,
-                "ac_shot_rounds": sum(x["ac_shot"] for x in rows) / m,
+                f"{wlabel}_shot_rounds": sum(x["shot"] for x in rows) / m,
                 "rl_hexes_mean": float(np.mean([x["rl_hexes"] for x in rows])),
                 "rl_move": {k: v / m for k, v in Counter(x["rl_move"] for x in rows).items()},
                 "rl_first": sum(x["rl_first"] for x in rows) / m,
@@ -510,7 +584,8 @@ def main(argv=None):
     p.add_argument("specs", nargs="+")
     p.add_argument("--own-cap", type=int, default=40)
     p.add_argument("--caps", default="40,60,80,120,160")
-    p.add_argument("--opp-weapon", default="AC/20")
+    p.add_argument("--opp-weapon", default="AC/20",
+                   help="opponent weapon(s) whose shots count as exposure: a name or a comma-separated list")
     p.add_argument("--early", type=int, default=15)
     p.add_argument("--out", default=None)
     args = ap.parse_args(argv)
@@ -520,7 +595,7 @@ def main(argv=None):
         wname = games[0]["weapon"] if games else args.weapon
         write_json(args.out, {"checkpoint": args.checkpoint, "own_cap": own_cap, "cap": cfg.max_game_rounds,
                               "round_feature": args.round_feature, "weapon": wname, "weapon_location": wloc,
-                              "games": games})
+                              "opp_weapons": opponent_weapon_names(cfg), "games": games})
         c = Counter(g["outcome"] if g["rounds"] < cfg.max_game_rounds or g["outcome"] != "DRAW" else "CAP"
                     for g in games)
         print(f"{len(games)} games, cap {cfg.max_game_rounds} ({args.round_feature}): {dict(c)}; "
