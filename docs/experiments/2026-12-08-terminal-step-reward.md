@@ -103,6 +103,7 @@ as predicted.
   digests on all 296 + 64 games, in both pathfinder forms; master's step and enumeration counts
   equal the references'. References not re-recorded (a reward change is not a sim change; whether
   to re-record them for it is the director's call).
+- Unit suite (`-n 4`): 3,063 passed, 20 failed, all in `tests/test_game_hash.py` (the references fold the reward, above); nothing else.
 
 ## Conclusion
 
