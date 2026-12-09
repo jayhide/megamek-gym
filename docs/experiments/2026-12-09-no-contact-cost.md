@@ -44,7 +44,8 @@ the next build; branch 4 sends the form back to the design note.
 **Interaction with the terminal-step fix** (branch `terminal-obs-reward`, `a0435df`, not on master): it gives the
 terminal observation a `round_end` with the real line of sight. The term gates on `terminated` / `truncated` first and
 never reads a terminal step's line of sight, so its value is the same with or without the fix (checked: the new
-tests pass on a scratch merge of this branch with `terminal-obs-reward`; see "Records"). What the fix would change in
+tests pass on a scratch merge of this branch with `terminal-obs-reward` at `a43ca30`, whose `megamek_gym/` equals
+its later head `81049b8`; see "Records"). What the fix would change in
 these arms is the *other* terms' last-step reward (+0.27 mean, |Δ| 0.54 on the killing step), which is why the
 deploy must not contain it (Comparability).
 
@@ -150,6 +151,12 @@ decides and both are reported. The Preta is reported per arm, never decisive.
   `train_ppo.py` run (TensorBoard `reward/NoContactCostReward`) + `eval.py`, the queue file's configs.
 - Off is bit-identical: `tools/validation/game_hash.py check` IDENTICAL on `tests/data/game_hashes.json` (296 games)
   and `game_hashes_long.json` (64), compiled and pure-Python pathfinder (the digests fold the rewards).
+- Unit suite on the branch: 3,115 passed (`-n 6`, 14 min on a loaded workstation).
+- Scratch merge with `terminal-obs-reward` (`a43ca30`; code merged cleanly, conflicts in `CLAUDE.md` / the index only):
+  `tests/test_no_contact_cost.py` 29 passed with `tests/test_terminal_reward.py` passing beside it. One control was
+  master-specific on the first try (a term reading the terminal view's line of sight is caught on master, where it reads
+  False, but not where the fix supplies a real one for a kill in sight); it now charges the last step outright and
+  holds on both trees.
 - `train_queue.py configs/queue_no_contact_cost_1209.yaml --parallel 8 --dry-run`: 19 training + 38 eval commands.
 
 ## Cost

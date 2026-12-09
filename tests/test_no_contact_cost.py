@@ -328,13 +328,15 @@ def test_opening_move_ending_uncharged():
 
 class TestSeededErrorControls:
     def test_charging_terminal_steps_is_caught(self, monkeypatch):
-        """A term that charged the game's last step (reading the terminal observation's False
-        line of sight) differs from the recomputation's zero on the last step."""
+        """A term that charged the game's last step differs from the recomputation's zero there.
+        (On master the naive form -- the terminal view's line of sight -- charges every last step,
+        since the terminal observation reads False; with the terminal-step fix it charges those
+        that ended out of sight: the control charges the step outright so it holds on both.)"""
         orig = NoContactCostReward.compute
 
         def charges_terminal(self, prev, curr, terminated, board=None):
             if terminated or curr.get("truncated", False):
-                return 0.0 if self.in_contact(curr) else -1.0
+                return -1.0
             return orig(self, prev, curr, terminated, board)
         monkeypatch.setattr(NoContactCostReward, "compute", charges_terminal)
         cfg = MegaMekConfig(board=DESERT, rl_unit="Jenner JR7-D", opponent_unit="Jenner JR7-D",
