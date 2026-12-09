@@ -27,6 +27,7 @@ LEGACY_DEFAULTS: dict = {
     "obs_los_rule": False,                      # added 2026-12-06 (default off): a run saved
                                                 # before it saw the standing table
     "predicted_reply_ablate": "none",           # added 2026-12-07 (eval-only diagnostic, off)
+    "princess_reply_ablate": "none",            # added 2026-12-09 (eval-only diagnostic, off)
     "known_reply_channels": False,              # added 2026-12-08 (default off)
     "no_contact_cost": 0.0,                     # added 2026-12-09 (default off): a run saved
                                                 # before it paid nothing out of contact
@@ -293,6 +294,15 @@ class MegaMekConfig:
                                        # at its current hex, a predictor-free block)
     predicted_reply_ablate_planes: list[int] | None = None  # planes ablated (None = all four):
                                        # 0 distance, 1 LOS, 2 expected damage enemy -> RL, 3 RL -> enemy
+    princess_reply_ablate: str = "none"  # diagnostic (eval configs only; train_ppo.py refuses it): the same
+                                       # ablation on the princess_reply_channels (oracle) block, by the
+                                       # block's own class: "predicted" decisions (Princess's reply computed:
+                                       # RL moves first, enemy can move), "known" ones, "all"; "none" = off
+                                       # (bit-identical). See docs/experiments/2026-12-09-oracle-ablate.md.
+    princess_reply_ablate_kind: str = "flat"  # "flat", "zero" or "stay" (predicted decisions only: the
+                                       # planes with the enemy at its current hex, facing, no movement =
+                                       # the known_reply_channels "stay" fill)
+    princess_reply_ablate_planes: list[int] | None = None  # planes ablated (None = all four), as above
     aux_enemy_coef: float = 0.0        # sim + CNN + 1v1 only: weight of the auxiliary enemy-position loss.
                                        # > 0 adds a head (agent.EnemyHexHead) that predicts, from the per-hex
                                        # encoder features at the chosen destination, which hex the enemy
@@ -529,6 +539,26 @@ class MegaMekConfig:
                                  for p in planes) or len(set(planes)) != len(planes):
                 raise ValueError("predicted_reply_ablate_planes must be distinct ints in 0..3, "
                                  f"got {self.predicted_reply_ablate_planes!r}")
+        if self.princess_reply_ablate not in ("none", "predicted", "known", "all"):
+            raise ValueError("princess_reply_ablate must be 'none', 'predicted', 'known' or 'all', "
+                             f"got {self.princess_reply_ablate!r}")
+        if self.princess_reply_ablate_kind not in ("flat", "zero", "stay"):
+            raise ValueError("princess_reply_ablate_kind must be 'flat', 'zero' or 'stay', "
+                             f"got {self.princess_reply_ablate_kind!r}")
+        if self.princess_reply_ablate != "none":
+            if not self.princess_reply_channels:
+                raise ValueError("princess_reply_ablate requires princess_reply_channels")
+            if self.princess_reply_ghost:
+                raise ValueError("princess_reply_ablate cannot be combined with princess_reply_ghost")
+            if self.princess_reply_ablate_kind == "stay" and self.princess_reply_ablate != "predicted":
+                raise ValueError("princess_reply_ablate_kind 'stay' applies to predicted decisions "
+                                 "only: set princess_reply_ablate: predicted")
+            planes = (list(self.princess_reply_ablate_planes)
+                      if self.princess_reply_ablate_planes is not None else [0, 1, 2, 3])
+            if not planes or any(not isinstance(p, int) or isinstance(p, bool) or not 0 <= p <= 3
+                                 for p in planes) or len(set(planes)) != len(planes):
+                raise ValueError("princess_reply_ablate_planes must be distinct ints in 0..3, "
+                                 f"got {self.princess_reply_ablate_planes!r}")
         if self.predicted_reply_top_k < 1:
             raise ValueError(f"predicted_reply_top_k must be >= 1, got {self.predicted_reply_top_k}")
         if self.aux_enemy_coef < 0:

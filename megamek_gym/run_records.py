@@ -447,14 +447,23 @@ def is_pred_reply_ablation(record) -> bool:
     return bool(record.get("pred_reply_ablation"))
 
 
+def is_princess_reply_ablation(record) -> bool:
+    """True for an eval record played with the eval-only ``princess_reply_ablate``
+    switch on (the record's ``princess_reply_ablation``, written by ``eval.py``;
+    docs/experiments/2026-12-09-oracle-ablate.md)."""
+    return bool(record.get("princess_reply_ablation"))
+
+
 def is_altered_eval(record) -> bool:
     """True for an eval record that is *not the checkpoint's own result*: played
     with another predictor (``is_predictor_swap``) or with the predicted-reply
-    block ablated (``is_pred_reply_ablation``).  Tables of a run's own evals
+    block ablated (``is_pred_reply_ablation``) or the Princess-reply (oracle)
+    block ablated (``is_princess_reply_ablation``).  Tables of a run's own evals
     (``experiments.py compare`` / ``md``, ``survey_table.py``,
     ``transfer_table.py``, ``pred_share.py``) leave such a record out;
     ``experiments.py show`` lists it with a label (``altered_eval_label``)."""
-    return is_predictor_swap(record) or is_pred_reply_ablation(record)
+    return (is_predictor_swap(record) or is_pred_reply_ablation(record)
+            or is_princess_reply_ablation(record))
 
 
 def altered_eval_label(record) -> str:
@@ -466,6 +475,10 @@ def altered_eval_label(record) -> str:
     if is_pred_reply_ablation(record):
         a = record.get("pred_reply_ablation") or {}
         tags.append(f"[ablated: {a.get('decisions', '?')}/{a.get('kind', '?')}"
+                    f"/{','.join(str(p) for p in a.get('planes') or [])}]")
+    if is_princess_reply_ablation(record):
+        a = record.get("princess_reply_ablation") or {}
+        tags.append(f"[oracle block ablated: {a.get('decisions', '?')}/{a.get('kind', '?')}"
                     f"/{','.join(str(p) for p in a.get('planes') or [])}]")
     return " ".join(tags) + (" " if tags else "")
 

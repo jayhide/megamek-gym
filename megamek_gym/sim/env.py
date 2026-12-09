@@ -364,6 +364,12 @@ class MegaMekSimEnv(gymnasium.Env):
         self._pred_ablate_kind = str(getattr(config, "predicted_reply_ablate_kind", "flat")) if config is not None else "flat"
         _planes = getattr(config, "predicted_reply_ablate_planes", None) if config is not None else None
         self._pred_ablate_planes = tuple(_planes) if _planes is not None else (0, 1, 2, 3)
+        # Eval-only ablation of the Princess-reply (oracle) block (princess_reply_ablate;
+        # the same sim/pred_reply.py ablate_pred_replies on the oracle's entries).
+        self._reply_ablate = str(getattr(config, "princess_reply_ablate", "none")) if config is not None else "none"
+        self._reply_ablate_kind = str(getattr(config, "princess_reply_ablate_kind", "flat")) if config is not None else "flat"
+        _rplanes = getattr(config, "princess_reply_ablate_planes", None) if config is not None else None
+        self._reply_ablate_planes = tuple(_rplanes) if _rplanes is not None else (0, 1, 2, 3)
         # The same block without a predictor (known_reply_channels; sim/pred_reply.py
         # compute_known_replies): fill on pending decisions, optional class plane.
         self._known_reply = bool(getattr(config, "known_reply_channels", False)) if config is not None else False
@@ -740,7 +746,15 @@ class MegaMekSimEnv(gymnasium.Env):
         if not self._princess_reply:
             return None
         from megamek_gym.sim.reply import predict_replies
-        return predict_replies(game, legal_moves, ghost=self._reply_ghost)
+        feats = predict_replies(game, legal_moves, ghost=self._reply_ghost)
+        if self._reply_ablate != "none":
+            # eval-only princess_reply_ablate: the entries' class is the oracle's
+            # own (Reply.predicted: Princess's reply computed); "stay" = the
+            # planes with the enemy at its current hex (no predictor needed)
+            from megamek_gym.sim.pred_reply import ablate_pred_replies
+            feats, _ = ablate_pred_replies(feats, self._reply_ablate, self._reply_ablate_kind,
+                                           self._reply_ablate_planes, game, legal_moves)
+        return feats
 
     def _reach_features(self, game: Game, legal_moves: list, enemy_moves: list | None = None):
         """Enemy reachable-set block (None unless enabled)."""
