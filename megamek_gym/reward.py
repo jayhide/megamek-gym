@@ -151,8 +151,11 @@ class NoContactCostReward(RewardFunction):
 
     A step that ends the game (``terminated`` or ``truncated``: a kill, the
     round cap, the opponents' opening move of the next round) is never
-    charged, whatever the terminal observation says about line of sight (on
-    master it reads False whatever the round ended with).  No exemptions.
+    charged, whatever the terminal observation says about line of sight
+    (before the terminal-step reward fix, branch ``terminal-obs-reward``, it
+    read False whatever the round ended with; since then the reward view
+    carries the line of sight the game ended with, and this term still charges
+    nothing there).  No exemptions.
     """
 
     def __init__(self, definition: str = "los", annealed: bool = False):

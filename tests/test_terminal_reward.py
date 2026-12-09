@@ -29,6 +29,10 @@ stays False, so the observation vector is unchanged).
 - a game ended by the opponents' opening move (a fall): the step that closed
   the previous round is paid for the line of sight that round ended with
   (``Game._open_round``'s override), cover included;
+- games ending in the physical phase (a right-arm punch's kill, the punch's
+  second roll) or the heat phase (ammunition explosions with engine heat
+  added in the heat phase) under the melee-parity rules, ``rl_physical:
+  princess``: every step paid by the rule;
 - Princess's expected melee on a terminal step whose game ended before the
   physical phase (today: charged; an open user decision, pinned by name).
 """
@@ -303,6 +307,60 @@ class TestSeededGames:
                     assert ed == 0.0 and cov == 0.0
         env.close()
         assert caught == expected >= 3
+
+
+
+URBIE = "UrbanMech UM-R60"
+JENNER = "Jenner JR7-D"
+
+# Seeded games (Woodland, ``rl_physical: princess``) that end after the firing
+# phase on the rules of branch melee-parity: a kill by a right-arm single punch
+# (resolved on the punch's second 2d6, ``melee.declare_physical_attack``) and
+# ammunition explosions in the heat phase of units with engine hits (the
+# engine's +5 per hit added in ``_resolve_heat`` since melee-parity). Found by a
+# scan of seeds 0-400 on retrain-batch (2026-12-09); a sim change that moves
+# these games changes the pins, not the rule checked.
+LATE_ENDINGS = [
+    pytest.param(URBIE, 258, "right_punch", id="urbie-right-punch-258"),
+    pytest.param(HBK, 142, "heat", id="hbk-heat-142"),
+    pytest.param(JENNER, 251, "heat", id="jenner-heat-251"),
+    pytest.param(URBIE, 274, "heat", id="urbie-heat-274"),
+]
+
+
+class TestPhysicalAndHeatPhaseEndings:
+    @pytest.mark.parametrize("unit,seed,kind", LATE_ENDINGS)
+    @pytest.mark.filterwarnings("ignore:rl_physical='princess' with reward_mode='expected'")
+    def test_late_ending_is_paid_by_the_rule(self, unit, seed, kind):
+        """A game that ends in the physical phase (a right-arm punch's kill) or
+        in the heat phase (an ammunition explosion of a unit heated by engine
+        hits) is paid by the same rule on its terminal step: the step's own
+        firing report (Princess's expected melee included) and cover."""
+        env = MegaMekSimEnv(config=_cfg(unit=unit, board=WOODLAND, rounds=40,
+                                        rl_physical="princess"))
+        rows = _play_checked(env, seed)
+        game = env._game
+        for done, ed, ed_ref, cov, cov_ref, _ in rows:
+            assert ed == pytest.approx(ed_ref, abs=1e-12), (seed, done)
+            assert cov == pytest.approx(cov_ref, abs=1e-12), (seed, done)
+        assert rows[-1][0]
+        entry = game.round_log[-1]
+        snaps = entry["phase_snapshots"]
+        assert "post_firing" in snaps
+
+        def dead(phase):
+            return any(u["destroyed"] for u in snaps[phase])
+        assert not dead("post_firing")
+        if kind == "right_punch":
+            assert dead("post_physical") and rows[-1][2] != 0.0
+            assert any(p["attack_type"] == "punch" and p.get("arm_idx") == 0 and p["hit"]
+                       for p in entry["physical_results"])
+        else:
+            assert not dead("post_physical") and dead("post_heat")
+            (victim,) = [u for u in (game.rl_unit, *game.opp_units) if u.destroyed]
+            assert victim.engine_hits > 0
+            assert any(h["type"] == "ammo_explosion" for h in entry["heat_events"])
+        env.close()
 
 
 def _terminal_placeholder_flat(env, raw: dict) -> np.ndarray:
