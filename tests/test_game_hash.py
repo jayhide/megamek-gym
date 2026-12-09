@@ -40,6 +40,16 @@ on 7830c0d, on dba7421, on 39f3d84, on 8a03089 (zone data), on 362cc66 and in th
 two-digest format on game-hash-split (sim cb63d91). The reward digests of both
 were re-recorded with ``record-rewards`` on terminal-obs-reward a43ca30 (sim
 a0435df: the terminal step paid by the reward rule; games IDENTICAL).
+
+Both references re-recorded whole (games and rewards) on branch retrain-batch
+a0ffd42 (2026-12-09, sim 468b47e: terminal-obs-reward + melee-parity merged —
+a single punch draws both arms' rolls, engine-critical heat in the heat phase —
+and the RL-physical cells: ``rl_physical: princess`` and a seeded random
+declaration hook, three default and three long cells), compiled and pure-Python
+forms identical on every game and reward digest. Before it, against master's
+references: 150 / 296 and 30 / 64 games differ (the melee-parity review's
+classes: 117 / 28 round log only, 20 / 1 new dice stream, 13 / 1 live heat),
+the rest only in the terminal fix's reward digests.
 """
 
 from __future__ import annotations
@@ -88,16 +98,15 @@ def _replay(cell, reference, n):
     return got
 
 
-#: the sim the games of both references were recorded on (the two-digest format
-#: first recorded there: master cdd8675's megamek_gym, last changed in cb63d91)
-REFERENCE_SIM = "cb63d91"
-#: the sim the reward digests were re-recorded on (the terminal-step reward fix)
-REWARDS_SIM = "a0435df"
+#: the sim both references were recorded on (games and rewards: branch
+#: retrain-batch a0ffd42, megamek_gym last changed in 468b47e: terminal-obs-reward
+#: + melee-parity merged, the RL-physical cells added)
+REFERENCE_SIM = "468b47e"
 
 
 def test_reference_covers_the_cells(reference):
     assert reference["format"] == gh.FORMAT
-    assert reference["sim"] == REFERENCE_SIM and reference["rewards_sim"] == REWARDS_SIM
+    assert reference["sim"] == REFERENCE_SIM and "rewards_sim" not in reference
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -116,8 +125,7 @@ def test_games_match_the_reference(reference, cell, form):
 
 def test_long_reference_covers_the_long_cells(long_reference):
     assert long_reference["format"] == gh.FORMAT
-    assert long_reference["sim"] == REFERENCE_SIM
-    assert long_reference["rewards_sim"] == REWARDS_SIM
+    assert long_reference["sim"] == REFERENCE_SIM and "rewards_sim" not in long_reference
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)
