@@ -335,7 +335,13 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
-                # Attempt automated recovery
+                # Attempt automated recovery. Java continues the turn after a
+                # fall while ``mpUsed < getRunMP()`` (MovePathHandler.java:
+                # 1084-1089, the MP before the fall's damage counts) and then
+                # applies the damage (:1092-1094); the recovery's MP is the MP
+                # after it.
+                if mp_spent < unit.run_mp and unit.crew_active:
+                    unit.apply_damage_marks()
                 # After a fall, only walking is allowed
                 remaining_mp = unit.walk_mp - mp_spent
                 dest_x, dest_y = move["dest_x"], move["dest_y"]
@@ -353,12 +359,8 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
-                # Java applies the damage (hit slots -> destroyed, locations
-                # lost no longer "this phase") before the continued turn after a
-                # fall (MovePathHandler.java:1084-1096: entity.applyDamage()
-                # ahead of the new turn), so the stand-up roll's base counts the
-                # slots the fall hit.
-                unit.apply_damage_marks()
+                # (the damage was applied above, before the continued turn:
+                # the stand-up roll's base counts the slots the fall hit)
                 # Roll stand-up PSR (the attempt builds 1 heat, pass or fail).
                 # The GET_UP step drops the unit's pending piloting triggers
                 # first (``getGame().resetPSRs(entity)``,
@@ -1585,8 +1587,23 @@ class MovementPhaseMixin:
             # Damage from the fall can add piloting rolls (leg / gyro crits);
             # the unit is already down.
             unit.pending_psrs = []
-            if (not retry or unit.destroyed or mp_spent + stand_cost > unit.run_mp
-                    or not _can_stand(unit) or not unit.crew_active):
+            # Java gives a further movement turn (``continueTurnFromFall``,
+            # MovePathHandler.java:1084-1089) while ``mpUsed < getRunMP()`` --
+            # read before the fall's damage is applied, which only happens
+            # when the turn continues (:1092-1094) -- and the next GET_UP step
+            # is legal with the MP after it (Unit.run_mp counts this phase's
+            # damage only from apply_damage_marks on)
+            go_on = (retry and not unit.destroyed and mp_spent < unit.run_mp
+                     and _can_stand(unit) and unit.crew_active)
+            if go_on:
+                # Java applies the damage (hit slots -> destroyed) before the
+                # unit's continued turn after a fall (MovePathHandler:
+                # entity.applyDamage() ahead of the new SpecificEntityTurn), so
+                # a later fall's critical hits transfer out of a location the
+                # earlier fall emptied.
+                unit.apply_damage_marks()
+                go_on = mp_spent + stand_cost <= unit.run_mp
+            if not go_on:
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
                 # Java: ``moveType = stepMoveType`` (MovePathHandler.java:
@@ -1596,11 +1613,6 @@ class MovementPhaseMixin:
                 unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
-            # Java applies the damage (hit slots -> destroyed) before the unit's
-            # continued turn after a fall (MovePathHandler: entity.applyDamage()
-            # ahead of the new SpecificEntityTurn), so a later fall's critical
-            # hits transfer out of a location the earlier fall emptied.
-            unit.apply_damage_marks()
         if not falls:
             return None
 

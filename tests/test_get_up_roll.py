@@ -118,6 +118,59 @@ class TestGetUpRoll:
         assert seen[0] == ({Location.LA}, Location.LA)
         assert seen[1] == (set(), Location.LT)            # hit -> destroyed: the arm transfers
 
+    @staticmethod
+    def _hip_fall(hips):
+        """A stub fall whose damage hits the hips of the legs in *hips*."""
+        from megamek_gym.sim.firing import _apply_critical_choice
+
+        def fall(u, *args, **kwargs):
+            for loc in hips:
+                if not u.hip_hits[0 if loc == Location.RL else 1]:
+                    _apply_critical_choice(u, loc, "system", "hip")
+            u.prone = True
+            return {"fall_hex": (u.x, u.y), "fall_damage": 0, "fall_location": 0}
+        return fall
+
+    def test_next_attempt_needs_the_mp_after_the_damage(self):
+        """Java continues the turn after a fall while ``mpUsed < getRunMP()``,
+        read before the damage is applied (MovePathHandler.java:1084-1094),
+        then applies it; the next GET_UP step is compiled with the MP after it.
+        A first fall that hits both hips: the turn goes on (2 < 8), the hips
+        count (walk 0), no second attempt (game-hash jenner_bf2_jumpaction
+        seed 1000 tried a second one, 2026-12-09)."""
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        game._apply_fall = self._hip_fall((Location.RL, Location.LL))
+        game.rng = ReplayRng([1, 1])
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert unit.prone and not info["stood_up"] and unit.standup_attempts == 1
+        assert unit.mp_used == 2 and unit.hip_hit_this_phase == [False, False]
+        assert unit.walk_mp == 0
+
+    def test_damage_of_the_last_fall_waits_when_the_turn_is_over(self):
+        """Run MP used up: no further turn, so no ``applyDamage``: the last
+        fall's hip is only hit until the phase ends (the base roll of an
+        end-of-movement piloting roll does not count it)."""
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        n = [0]
+        hip = self._hip_fall((Location.LL,))
+
+        def fall(u, *a, **kw):
+            n[0] += 1
+            if n[0] == 4:
+                return hip(u, *a, **kw)
+            u.prone = True
+            return {"fall_hex": (u.x, u.y), "fall_damage": 0, "fall_location": 0}
+        game._apply_fall = fall
+        game.rng = ReplayRng([1, 1] * 4)
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert unit.standup_attempts == 4 and unit.mp_used == 8 and not info["stood_up"]
+        assert unit.hip_hit_this_phase == [False, True] and not unit.has_hip_crit()
+        assert unit.base_piloting_target() == unit.template.piloting
+
     def test_out_of_mp_stays_down(self):
         """Run MP 8: four attempts (0, 2, 4, 6 MP used), then the turn is over."""
         game = _game()
