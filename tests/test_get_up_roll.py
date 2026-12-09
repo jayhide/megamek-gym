@@ -148,6 +148,63 @@ class TestGetUpRoll:
         assert unit.mp_used == 2 and unit.hip_hit_this_phase == [False, False]
         assert unit.walk_mp == 0
 
+    def test_turn_continues_for_an_unconscious_pilot(self):
+        """Java's apply gate is ``continueTurnFromFall`` and
+        ``isSelectableThisTurn() && !isDoomed()`` (MovePathHandler.java:
+        1084-1094); ``isSelectableThisTurn`` (Entity.java:1992-1995) does not
+        read the pilot: a fall that hits a hip and knocks the pilot out still
+        gets ``applyDamage`` (the hip is destroyed), and no second attempt."""
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        hip = self._hip_fall((Location.LL,))
+
+        def fall(u, *a, **kw):
+            u.unconscious = True
+            return hip(u, *a, **kw)
+        game._apply_fall = fall
+        game.rng = ReplayRng([1, 1])
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert not info["stood_up"] and unit.standup_attempts == 1 and unit.mp_used == 2
+        assert unit.hip_hits[1] and unit.hip_hit_this_phase == [False, False]
+        assert unit.has_hip_crit()
+
+    def test_turn_continues_for_a_unit_that_cannot_stand(self):
+        """The same for a unit whose GET_UP step the continued turn cannot
+        hold (a destroyed gyro, Entity.checkGetUp): the turn is given, so the
+        damage is applied; the gyro's slot hit by the fall is destroyed (its
+        +3 counts) and nothing is rolled again."""
+        from megamek_gym.sim.firing import _apply_critical_choice
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        unit.gyro_hits = 1
+        unit.gyro_hits_this_phase = 0
+
+        def fall(u, *a, **kw):
+            _apply_critical_choice(u, Location.CT, "system", "gyro")
+            _apply_critical_choice(u, Location.LL, "system", "hip")
+            u.prone = True
+            return {"fall_hex": (u.x, u.y), "fall_damage": 0, "fall_location": 0}
+        game._apply_fall = fall
+        game.rng = ReplayRng([1, 1])
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert unit.gyro_hits == 2 and not info["stood_up"] and unit.standup_attempts == 1
+        assert unit.gyro_hits_this_phase == 0 and unit.hip_hit_this_phase == [False, False]
+
+    def test_no_turn_after_a_jump_get_up(self):
+        """Control: the get-up of a jump gets no further turn
+        (``overallMoveType != MOVE_JUMP``), so the fall's hip stays only hit."""
+        game = _game("Jenner JR7-D")
+        unit = game.rl_unit
+        unit.prone = True
+        game._apply_fall = self._hip_fall((Location.LL,))
+        game.rng = ReplayRng([1, 1])
+        info = game._stand_up(unit, {"dest_x": unit.x, "dest_y": unit.y,
+                                     "facing": unit.facing}, None, retry=False)
+        assert not info["stood_up"] and unit.standup_attempts == 1
+        assert unit.hip_hits[1] and unit.hip_hit_this_phase == [False, True]
+
     def test_damage_of_the_last_fall_waits_when_the_turn_is_over(self):
         """Run MP used up: no further turn, so no ``applyDamage``: the last
         fall's hip is only hit until the phase ends (the base roll of an
