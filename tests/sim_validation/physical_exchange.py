@@ -84,7 +84,7 @@ from megamek_gym.sim import game_combat, game_psr, melee
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_exchange import (
-    ExchangeResult, _compare_phase_psrs, _Dice, _java_after, _java_dice, _Phase,
+    ExchangeResult, _compare_phase_psrs, _Dice, _java_after, _java_dice, _Phase, damage_event_seqs,
     _sync_spent_slots,
 )
 from tests.sim_validation.fire_plan import _apply_fire_state, unit_name
@@ -814,7 +814,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
             weapon_names={u["id"]: {w["name"] for w in u["weapons"]} for u in pre["units"]},
             java_units=java_after,
             crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew.items()},
-            crew_unapplied=unapplied)
+            crew_unapplied=unapplied, event_seqs=damage_event_seqs(now))
         java_psrs = {}
         for p in sorted(end_psrs, key=lambda p: p["seq"]):
             java_psrs.setdefault(p["entity_id"], []).append(p)

@@ -273,9 +273,8 @@ def breach_location(unit: Unit, loc: Location, cause: str) -> bool:
             spent.extend(["breached:engine"] * lost)
     elif loc == Location.CT:
         lost = 6 - unit.engine_slot_hits.get(loc, 0)
-        if lost > 0 and unit.engine_hits < 3:
-            spent.extend(["breached:engine"] * lost)
         if lost > 0:
+            spent.extend(["breached:engine"] * lost)
             unit.engine_slot_hits[loc] = 6
             unit.engine_hits += lost
         gyro = max(0, 4 - unit.gyro_hits)

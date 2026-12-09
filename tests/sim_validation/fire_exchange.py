@@ -361,6 +361,10 @@ class _Phase:
     crew: dict = field(default_factory=dict)
     eject_targets: list = field(default_factory=list)  # (entity id, Java's ejection target)
     crew_unapplied: dict = field(default_factory=dict)  # entity id -> Java's no-op damageCrew records
+    # entity id -> seqs of its hit-location and piloting-roll records: where a
+    # new damage event starts (``damage_event_seqs``; bounds the search for an
+    # explosion's outer critical record, ``_next_crit_record``)
+    event_seqs: dict = field(default_factory=dict)
 
 
 @contextmanager
@@ -599,6 +603,37 @@ _SYSTEM_NAMES = {"Life Support", "Sensors", "Engine", "Hip", "Upper Leg", "Lower
 _INWARD = {"RA": "RT", "LA": "LT", "RL": "RT", "LL": "LT", "RT": "CT", "LT": "CT"}
 
 
+def damage_event_seqs(roll_log: dict) -> dict[int, list[int]]:
+    """Per entity, the seqs of its hit-location and piloting-roll records.
+
+    Each starts a new damage event on the unit: a hit location is written when
+    a location is rolled (``Mek.rollHitLocation`` -> ``RollLog.completeHitLocation``,
+    Mek.java:1989), before the damage it locates; a piloting roll at the end
+    of a phase, before the fall it may cause. An ammunition explosion's own
+    damage is not rolled for (``explodeEquipment`` builds ``new HitData(loc)``,
+    TWGameManager.java:24291), so an explosion's nested critical records and
+    the record of the roll that set it off lie before the unit's next such
+    record (``_next_crit_record``)."""
+    out: dict[int, list[int]] = {}
+    for k in ("hit_locations", "psrs"):
+        for r in roll_log.get(k, []):
+            out.setdefault(r["entity_id"], []).append(r["seq"])
+    return {i: sorted(v) for i, v in out.items()}
+
+
+def _crit_search_end(phase: _Phase, target, log: list) -> int:
+    """How many of *log*'s records (the target's critical records still to
+    match, the current one first) the nested-explosion search may look at:
+    those before the target's next damage event after the current record
+    (``damage_event_seqs``)."""
+    first = log[0]["seq"]
+    later = [q for q in phase.event_seqs.get(target.entity_id, ()) if q > first]
+    if not later:
+        return len(log)
+    end = min(later)
+    return sum(1 for r in log if r["seq"] < end)
+
+
 def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
     """Java's record for the critical roll the sim is about to make.
 
@@ -606,7 +641,9 @@ def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
     A critical on a loaded ammunition bin explodes it on the spot, and the
     explosion's own damage (the bin's location, then inward) makes its critical
     rolls before the roll that hit the bin is written: those nested records
-    come first in the log. The sim does not resolve the transfer of an
+    come first in the log. The search for the outer record stops at the
+    target's next damage event (``_crit_search_end``): a later attack's or a
+    fall's critical rolls are not part of this roll's explosion. The sim does not resolve the transfer of an
     explosion (the unit is removed, or with CASE the location), so the nested
     records are dropped and the record that hit the bin is returned.
 
@@ -640,7 +677,7 @@ def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
             cur = _INWARD[cur]
             inside.add(cur)
         outer = None
-        for k, rec in enumerate(log):
+        for k, rec in enumerate(log[:_crit_search_end(phase, target, log)]):
             if rec["location"] not in inside:
                 break
             if k and rec["location"] == name and any("Ammo" in n for n in rec["crits_applied"]):
@@ -1013,7 +1050,8 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
                           for u in pre["units"]},
             java_units=java_after,
             crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew_recs.items()},
-            crew_unapplied=crew_unapplied, misses=misses)
+            crew_unapplied=crew_unapplied, misses=misses,
+            event_seqs=damage_event_seqs(roll_log))
         n_hits = sum(len(v) for v in attacks.values())
         if not n_hits:
             continue

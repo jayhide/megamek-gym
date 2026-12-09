@@ -42,6 +42,7 @@ import pytest
 
 from megamek_gym.sim import firing
 from megamek_gym.sim.board import BOARD
+from tests.sim_validation import fire_exchange
 from tests.sim_validation.physical_exchange import trace_from_record, validate_physical_trace
 
 FIXTURE = Path(__file__).parent / "data" / "physical_trebuchet_jenner_games.json.gz"
@@ -92,3 +93,122 @@ def test_every_game_exact(games, swap):
 # summed over the 61 games, either direction (the same phases are replayed)
 EXPECTED_TOTALS = dict(rounds=436, physical=630, physical_hits=275, crit_rolls=336, blown_off=9,
                        falls=72, states_compared=864, heat_compared=822)
+
+
+# ---------------------------------------------------------------------------
+# Seeded-error controls: each rule undone, its games (and only those) fail
+# ---------------------------------------------------------------------------
+
+@contextmanager
+def _old_leg_rule():
+    """Every limb blown off on a 12 (the sim before 2026-12-09)."""
+    orig = firing.limb_blows_off
+    firing.limb_blows_off = lambda t, loc: not t.loc_destroyed[loc]
+    try:
+        yield
+    finally:
+        firing.limb_blows_off = orig
+
+
+@contextmanager
+def _old_engine_pool():
+    """No engine slot in the pool once the unit has three engine hits."""
+    orig = firing.critical_pool
+    firing.critical_pool = lambda t, loc: [
+        e for e in orig(t, loc) if not (e == ("system", "engine") and t.engine_hits >= 3)]
+    try:
+        yield
+    finally:
+        firing.critical_pool = orig
+
+
+@contextmanager
+def _unbounded_search():
+    """The nested-explosion search with no bound (the replay before 2026-12-09)."""
+    orig = fire_exchange._crit_search_end
+    fire_exchange._crit_search_end = lambda phase, target, log: len(log)
+    try:
+        yield
+    finally:
+        fire_exchange._crit_search_end = orig
+
+
+@pytest.mark.parametrize("control, tags, message", [
+    (_old_leg_rule, LEG_AT_ZERO, "base roll sim 7 java 5"),
+    (_old_engine_pool, ENGINE_SLOTS, "'Engine' (engine): no such slot in the sim's pool"),
+    (_unbounded_search, NESTED_SEARCH, "unit 1 falls in the sim: False, Java: True"),
+], ids=["leg-at-zero", "engine-slots", "nested-search"])
+def test_control(games, control, tags, message):
+    failed = {}
+    with control():
+        for tag, rec in games.items():
+            for swap in (False, True):
+                res = _replay(rec, swap)
+                if res.errors:
+                    failed.setdefault(tag, []).extend(res.errors)
+    assert sorted(failed) == sorted(tags)
+    for tag in tags:
+        assert any(message in e for e in failed[tag]), failed[tag][:4]
+
+
+# ---------------------------------------------------------------------------
+# The replay's nested-explosion search on constructed records
+# ---------------------------------------------------------------------------
+
+def _crit(seq, loc, roll, applied=()):
+    return {"entity_id": 1, "location": loc, "roll": roll, "num_crits": len(applied),
+            "crits_applied": list(applied), "seq": seq}
+
+
+def _jenner():
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    return Unit(template=UNIT_TEMPLATES["Jenner JR7-D"], entity_id=1, owner=0)
+
+
+def _phase(crits, roll_log):
+    return fire_exchange._Phase(attacks={}, hit_locs={}, crits={1: list(crits)},
+                                weapon_names={}, java_units={},
+                                event_seqs=fire_exchange.damage_event_seqs(roll_log))
+
+
+# w4_g10_s1 round 6: a punch's damage moves from the destroyed right leg to the
+# right torso (roll 6, seq 25); then the end-of-phase piloting roll (26), the
+# fall's location (27), and the fall's 12 on the right torso (36) exploding the
+# SRM bin, whose own rolls (34, 35) are written before it
+_PUNCH_THEN_FALL = [_crit(25, "RT", 6), _crit(34, "RT", 3), _crit(35, "CT", 10, ["Standard Gyro"] * 2),
+                    _crit(36, "RT", 12, ["Jump Jet", "Jump Jet", "SRM 4 Ammo"])]
+_EVENTS = {"hit_locations": [{"entity_id": 1, "seq": 20}, {"entity_id": 1, "seq": 23},
+                             {"entity_id": 1, "seq": 27}, {"entity_id": 2, "seq": 30}],
+           "psrs": [{"entity_id": 1, "seq": 26}]}
+
+
+def test_damage_event_seqs():
+    assert fire_exchange.damage_event_seqs(_EVENTS) == {1: [20, 23, 26, 27], 2: [30]}
+
+
+def test_search_stops_at_the_next_damage_event():
+    """The punch's roll is its own record, not the fall's explosion behind the
+    piloting roll and the fall's hit location."""
+    from megamek_gym.sim.unit import Location
+    phase = _phase(_PUNCH_THEN_FALL, _EVENTS)
+    rec = fire_exchange._next_crit_record(phase, _jenner(), Location.RT)
+    assert rec["seq"] == 25 and phase.nested_rolls == 0
+    assert [r["seq"] for r in phase.crits[1]] == [34, 35, 36]
+
+
+def test_search_finds_the_outer_record_inside_one_event():
+    """The fall's own roll: the explosion's nested rolls (34, 35) come first,
+    the outer record (36) is returned and the nested ones dropped."""
+    from megamek_gym.sim.unit import Location
+    phase = _phase(_PUNCH_THEN_FALL[1:], _EVENTS)
+    rec = fire_exchange._next_crit_record(phase, _jenner(), Location.RT)
+    assert rec["seq"] == 36 and phase.nested_rolls == 2 and phase.crits[1] == []
+
+
+def test_control_unbounded_search_reaches_the_fall():
+    """Seeded error: without the bound the punch's roll takes the fall's."""
+    from megamek_gym.sim.unit import Location
+    phase = _phase(_PUNCH_THEN_FALL, _EVENTS)
+    with _unbounded_search():
+        rec = fire_exchange._next_crit_record(phase, _jenner(), Location.RT)
+    assert rec["seq"] == 36
