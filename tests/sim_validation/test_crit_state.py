@@ -132,8 +132,9 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
             return result
         result.steps_compared += 1
         for loc in Location:
-            if unit.loc_destroyed[loc]:
-                continue
+            # a destroyed location too: Java's slots are hit or missing, none
+            # hittable (the sim's pool listed a blown-off limb's actuators
+            # until 2026-12-09)
             java_pool = Counter(_java_slot_label(s, weapon_names)
                                 for s in slots.get(LOC_NAMES[loc], []) if s["hittable"])
             sim_pool = Counter(_sim_slot_label(e, tmpl) for e in critical_pool(unit, loc))

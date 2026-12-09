@@ -1670,9 +1670,10 @@ def critical_transfer_location(target: Unit, loc: Location) -> Location:
     passes through a side torso destroyed in an earlier phase to the center
     torso and stops at one destroyed in this phase.
 
-    (A limb that was blown off has "missing" slots, which never count as
-    destroyed; no critical roll starts on a destroyed location and the chain
-    only moves into torsos, so the case does not arise.)
+    A limb blown off (or destroyed by damage) in this phase keeps the hits of a
+    later roll of the same damage application: its slots are missing / hit,
+    not destroyed (``_destroy_location`` put it in ``crit_locs_this_phase``),
+    and ``critical_pool`` has nothing for them.
     """
     while True:
         inward = TRANSFER_TABLE.get(loc)
@@ -1723,7 +1724,23 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
     so multi-slot equipment (e.g. AC/20 = 10 slots) is proportionally more
     likely to be hit. Cross-validated for every pristine unit against the
     bridge's ``crit_state.crit_slots`` (``validate_unit_template``).
+
+    A destroyed location has none: ``Entity.destroyLocation`` marks every slot
+    hit (destroyed by damage) or missing (blown off), Entity.java:12517-12546,
+    and neither is hittable (CriticalSlot.java:161-163). A critical roll made
+    on it later in the same damage application (the second roll of a hit whose
+    first blew the limb off) finds no slot and draws none
+    (TWGameManager.java:23179-23186).
     """
+    if target.loc_destroyed[loc]:
+        return []
+    return location_slots(target, loc)
+
+
+def location_slots(target: Unit, loc: Location) -> list[tuple[str, object]]:
+    """``critical_pool`` of *loc* as if the location were standing: its slots
+    not hit yet, whether or not the location has been destroyed
+    (``_destroy_location`` asks this of the location it is destroying)."""
     pool: list[tuple[str, object]] = []
 
     # --- Weapons: weighted by slots ---
@@ -1975,7 +1992,7 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     # hittable is now hit this phase, so the location stops critical transfer
     # (canTransferCriticalSlots) until the phase ends; one whose slots were all
     # destroyed in earlier phases passes hits on as before.
-    if critical_pool(target, loc):
+    if location_slots(target, loc):
         target.crit_locs_this_phase.add(loc)
     # Java's mounts of a location destroyed by damage are hit (destroyed when
     # the phase ends); those of a blown-off one are missing, not hit, and keep

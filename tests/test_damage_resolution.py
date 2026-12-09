@@ -467,6 +467,82 @@ class TestBlownOff:
         assert u.armor == before
 
 
+class TestRollsOnALostLocation:
+    """A critical roll on a location lost earlier in the same damage
+    application. Java rolls every critical roll the hit owes the location: the
+    ``getInternal != ARMOR_DESTROYED`` guard of ``dealSpecialCritEffects``
+    (TWDamageManager.java:3014-3016) is read once before the loop, and a
+    location lost this phase is ``ARMOR_DOOMED`` anyway (Mek.java:6305-6311).
+    In ``criticalEntity`` the roll is made (TWGameManager.java:22991), then the
+    transfer check: a blown-off limb's slots are *missing*, not destroyed
+    (Entity.destroyLocation, Entity.java:12524-12534), a limb destroyed by
+    damage has them *hit* (:12546), so ``canTransferCriticalSlots``
+    (Entity.java:5546-5553) is false and the hits stay; the location has no
+    hittable slot (``CriticalSlot.isHittable``: not hit, destroyed or missing,
+    CriticalSlot.java:161-163), so ``getHittableCriticalSlots`` is 0 and the
+    loop breaks before drawing a slot (TWGameManager.java:23179-23186).
+    Reviewer's probe 2026-12-09: Hunchback left arm, through-armor roll 12
+    then 8 -- the sim hit the shoulder."""
+
+    @pytest.mark.parametrize("second", [[4, 4], [5, 5], [6, 6]])
+    def test_roll_after_the_arm_is_blown_off_hits_nothing(self, second):
+        u = _unit(HBK)
+        u.armor[Location.LA] = [0, 0, 5]
+        rng = ReplayRng([6, 6] + second)        # no slot index: none is drawn
+        apply_damage(u, Location.LA, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and Location.LA in u.blown_off_locs
+        assert not any(u.shoulder_destroyed + u.upper_arm_destroyed
+                       + u.lower_arm_destroyed + u.hand_destroyed)
+        assert u.ammo_slot_hit == [False, False]          # nothing moved to LT
+        assert u.crit_locs_this_phase == {Location.LA}
+
+    def test_roll_after_the_leg_is_blown_off_hits_nothing(self):
+        u = _unit(HBK)
+        u.armor[Location.LL] = [0, 0, 5]
+        rng = ReplayRng([6, 6, 5, 5])
+        apply_damage(u, Location.LL, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and Location.LL in u.blown_off_locs
+        assert u.hip_hits == [False, False] and u.leg_actuator_hits == [0, 0]
+        assert u.pending_psrs == [("leg destroyed", None)]
+
+    def test_roll_after_the_head_is_blown_off_hits_nothing(self):
+        u = _unit(HBK)
+        u.armor[Location.HD] = [0, 0, 3]
+        rng = ReplayRng([6, 6, 4, 4])
+        apply_damage(u, Location.HD, 1, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and u.loc_destroyed[Location.HD]
+        assert (u.sensor_hits, u.life_support_hits, u.cockpit_hits) == (0, 0, 0)
+
+    def test_blown_off_arm_keeps_its_hits_in_the_phase(self):
+        """Missing slots never count as destroyed: no transfer to the torso."""
+        u = _unit(HBK)
+        _check_critical(u, Location.LA, ReplayRng([6, 6]))
+        assert critical_transfer_location(u, Location.LA) == Location.LA
+
+    @pytest.mark.parametrize("name", [HBK, PRETA, TBT, JR7D, LCT, "UrbanMech UM-R60"])
+    def test_a_destroyed_location_has_no_hittable_slot(self, name):
+        for loc in Location:
+            u = _unit(name)
+            u.armor[loc] = [0, 0, 0]
+            u.loc_destroyed[loc] = True
+            _destroy_location(u, loc)
+            assert critical_pool(u, loc) == [], loc
+
+    def test_control_old_pool_hits_the_shoulder(self, monkeypatch):
+        """Seeded error: the pool before the fix (a destroyed location's
+        actuators still listed) draws a slot on the second roll."""
+        from megamek_gym.sim import firing
+        monkeypatch.setattr(firing, "critical_pool", firing.location_slots)
+        u = _unit(HBK)
+        u.armor[Location.LA] = [0, 0, 5]
+        gone = _unit(HBK)
+        _check_critical(gone, Location.LA, ReplayRng([6, 6]))
+        pool = firing.location_slots(gone, Location.LA)    # the arm's weapon went
+        rng = ReplayRng([6, 6, 4, 4, pool.index(("system", "shoulder"))])
+        apply_damage(u, Location.LA, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and u.shoulder_destroyed[1]
+
+
 class TestSlotsOfADestroyedUnit:
     """A critical slot is hittable until it is hit (``CriticalSlot.isHittable``,
     CriticalSlot.java:161-163: hittable, not hit, destroyed or missing): the
