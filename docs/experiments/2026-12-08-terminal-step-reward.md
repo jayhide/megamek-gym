@@ -121,6 +121,7 @@ as predicted.
   digests). See "Game-hash references" below for which commit recorded what.
 - Unit suite before review (`-n 4`): 3,063 passed, 19 failed (the first reading said 20; the
   review observed 19), all in `tests/test_game_hash.py` (the references folded the reward).
+- Unit suite after the review fixes (`086d226`, `-n 4`): 3,088 passed, 0 failed.
 
 ## Review follow-up (2026-12-09)
 
