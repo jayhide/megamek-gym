@@ -51,6 +51,9 @@ FIXTURE = Path(__file__).parent / "data" / "physical_trebuchet_jenner_games.json
 LEG_AT_ZERO = ("w2_g13_s133", "w3_g09_s139")
 ENGINE_SLOTS = ("w2_g06_s1",)
 NESTED_SEARCH = ("w4_g10_s1",)
+# a limb Java blew off on a 12 (fire_exchange.java_blows_limb_off: every one an arm)
+BLOWN_OFF = ("w1_g03_s113", "w2_g06_s1", "w2_g07_s127", "w2_g09_s129", "w3_g03_s133",
+             "w3_g11_s141")
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +71,7 @@ def _replay(record, swap):
 
 def test_fixture_shape(games):
     assert len(games) == 61
-    for tag in LEG_AT_ZERO + ENGINE_SLOTS + NESTED_SEARCH:
+    for tag in LEG_AT_ZERO + ENGINE_SLOTS + NESTED_SEARCH + BLOWN_OFF:
         assert tag in games
 
 
@@ -78,8 +81,8 @@ def test_every_game_exact(games, swap):
     covers what it covered when the fixture was stored (a validator that
     silently skips more would otherwise pass)."""
     failed = {}
-    totals = dict(rounds=0, physical=0, physical_hits=0, crit_rolls=0, blown_off=0, falls=0,
-                  states_compared=0, heat_compared=0)
+    totals = dict(rounds=0, physical=0, physical_hits=0, crit_rolls=0, blown_off=0,
+                  blown_off_checked=0, falls=0, states_compared=0, heat_compared=0)
     for tag, rec in games.items():
         res = _replay(rec, swap)
         if res.errors:
@@ -92,7 +95,7 @@ def test_every_game_exact(games, swap):
 
 # summed over the 61 games, either direction (the same phases are replayed)
 EXPECTED_TOTALS = dict(rounds=436, physical=630, physical_hits=275, crit_rolls=336, blown_off=9,
-                       falls=72, states_compared=864, heat_compared=822)
+                       blown_off_checked=8, falls=72, states_compared=864, heat_compared=822)
 
 
 # ---------------------------------------------------------------------------
@@ -104,6 +107,18 @@ def _old_leg_rule():
     """Every limb blown off on a 12 (the sim before 2026-12-09)."""
     orig = firing.limb_blows_off
     firing.limb_blows_off = lambda t, loc: not t.loc_destroyed[loc]
+    try:
+        yield
+    finally:
+        firing.limb_blows_off = orig
+
+
+@contextmanager
+def _no_blow_off():
+    """No limb ever blown off on a 12: the comparison of Java's
+    ``<loc>_blown_off`` records the other way."""
+    orig = firing.limb_blows_off
+    firing.limb_blows_off = lambda t, loc: False
     try:
         yield
     finally:
@@ -135,9 +150,12 @@ def _unbounded_search():
 
 @pytest.mark.parametrize("control, tags, message", [
     (_old_leg_rule, LEG_AT_ZERO, "base roll sim 7 java 5"),
+    (_old_leg_rule, LEG_AT_ZERO, "Java's rule blows the limb off: False, the sim: True"),
+    (_no_blow_off, BLOWN_OFF, "Java's rule blows the limb off: True, the sim: False"),
     (_old_engine_pool, ENGINE_SLOTS, "'Engine' (engine): no such slot in the sim's pool"),
     (_unbounded_search, NESTED_SEARCH, "unit 1 falls in the sim: False, Java: True"),
-], ids=["leg-at-zero", "engine-slots", "nested-search"])
+], ids=["leg-at-zero", "leg-at-zero-blown-off", "no-blow-off", "engine-slots",
+     "nested-search"])
 def test_control(games, control, tags, message):
     failed = {}
     with control():

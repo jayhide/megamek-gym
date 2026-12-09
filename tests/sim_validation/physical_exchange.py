@@ -377,6 +377,7 @@ class PhysicalResult(ExchangeResult):
     double_punches: int = 0         # double punches replayed (left arm first)
     double_both_hit: int = 0        # ... with both punches landing
     blown_off_sink_limbs: int = 0   # limbs blown off with working heat sinks in them
+    blown_off_checked: int = 0      # Java's 12s on a limb, sim's outcome compared
     psr_order_phases: int = 0       # phases in which two units made end-of-phase rolls
     rl_declared: int = 0            # swap: Java's attack declared by the sim's RL unit
     heat_compared: int = 0          # unit heats compared after the heat phase
@@ -385,7 +386,7 @@ class PhysicalResult(ExchangeResult):
     def summary(self) -> str:
         return (f"{self.rounds} physical phases, {self.physical} attacks ({self.physical_hits} hits: "
                 f"{dict(self.attack_kinds)}), {self.crit_rolls} crit rolls "
-                f"({self.tac_rolls} through-armor), limbs blown off {self.blown_off}, "
+                f"({self.tac_rolls} through-armor), limbs blown off {self.blown_off} ({self.blown_off_checked} outcomes compared), "
                 f"PSR records {self.psr_rolls}, falls {self.falls} ({self.fall_groups} groups), "
                 f"pilot-avoid rolls {self.pilot_avoid}, pilot rolls {self.pilot_rolls}, "
                 f"{self.states_compared} unit states exact ({self.partial_states} partial), "
@@ -860,6 +861,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
         res.tac_rolls += sum(1 for h in now["hit_locations"]
                              if h["roll"] == 2 and h["table"] == "normal")
         res.blown_off += len(phase.blown_off)
+        res.blown_off_checked += phase.blown_off_checked
         res.blown_off_sink_limbs += sum(1 for uid, loc in phase.blown_off
                                         if sinks_before[uid].get(Location[loc]))
         if sorted(a["attack_type"] for a in attacks) == ["punch_left", "punch_right"]:

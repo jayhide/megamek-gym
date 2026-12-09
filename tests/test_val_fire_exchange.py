@@ -73,6 +73,9 @@ class TestFireExchange:
         # Damage resolution
         assert total("tac_rolls") >= 4
         assert total("blown_off") >= 1
+        # each 12 on a limb: the sim's outcome against Java's rule
+        # (fire_exchange.java_blows_limb_off; test_seeded_blow_off_is_caught)
+        assert total("blown_off_checked") >= 1
         assert total("nested_rolls") >= 2
         assert total("cover_leg_hits") >= 2
         assert total("ams_phases") >= 10 and total("multi_salvo_ams") >= 4
@@ -81,6 +84,25 @@ class TestFireExchange:
             for k, v in r.sides.items():
                 sides[k] = sides.get(k, 0) + v
         assert sides.get("front", 0) >= 100 and sides.get("left", 0) >= 3, sides
+
+
+def test_seeded_blow_off_is_caught(fire_exchange_traces):
+    """Seeded error: no limb ever blown off on a 12 -- every compared roll's
+    outcome differs from Java's rule (the comparison of Java's
+    ``<loc>_blown_off`` records; the check that should have caught the
+    leg-at-zero rule of 2026-12-09)."""
+    from megamek_gym.sim import firing
+    from megamek_gym.sim.board import BOARD
+    from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+    orig = firing.limb_blows_off
+    firing.limb_blows_off = lambda t, loc: False
+    try:
+        out = {n: validate_fire_exchange_trace(t, BOARD) for n, t in fire_exchange_traces.items()}
+    finally:
+        firing.limb_blows_off = orig
+    errors = [e for r in out.values() for e in r.errors]
+    assert any("Java's rule blows the limb off: True, the sim: False" in e for e in errors), \
+        errors[:10]
 
 
 class TestCriticalTransfer:

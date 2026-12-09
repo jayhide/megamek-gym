@@ -348,6 +348,7 @@ class _Phase:
     crit_rec: dict | None = None                      # crit record being applied
     crit_names: deque = field(default_factory=deque)
     blown_off: set = field(default_factory=set)       # (entity id, location)
+    blown_off_checked: int = 0                        # 12s on a limb, outcome compared
     # (location rolled on, location hit, roll, slots): rolls whose hits moved inward
     crit_transfers: list = field(default_factory=list)
     # (location, roll, hits, slots): rolls that stayed and ran out of slots
@@ -365,6 +366,26 @@ class _Phase:
     # new damage event starts (``damage_event_seqs``; bounds the search for an
     # explosion's outer critical record, ``_next_crit_record``)
     event_seqs: dict = field(default_factory=dict)
+
+
+_LIMBS = (Location.RA, Location.LA, Location.RL, Location.LL)
+
+
+def java_blows_limb_off(target, loc: Location) -> bool:
+    """Whether Java's critical roll of 12 on arm / leg *loc* blows the limb off,
+    on the unit as it stands at the roll (TWGameManager.criticalEntity,
+    TWGameManager.java:23048-23101): a leg only while it has structure left
+    (``getInternal(loc) > 0``, :23064-23066; the damage loop has already
+    marked off the hit's structure, TWDamageManager.java:1007), an arm always
+    -- ``destroyLocation(loc, true)``, a no-op on a location already destroyed
+    or blown off (``getInternal(loc) < 0``, Entity.java:12487-12489). The
+    replay's reference for the ``<loc>_blown_off`` records, written
+    independently of ``firing.limb_blows_off``."""
+    if target.loc_destroyed[loc]:
+        return False
+    if loc in (Location.RL, Location.LL):
+        return target.armor[loc][2] > 0
+    return True
 
 
 @contextmanager
@@ -472,12 +493,27 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         if rec["location"] != LOC_NAMES[loc]:
             phase.crit_transfers.append((LOC_NAMES[loc], rec["location"], rec["roll"],
                                          list(rec["crits_applied"])))
-        if any(n.endswith("_blown_off") for n in rec["crits_applied"]):
+        twelve = any(n.endswith("_blown_off") for n in rec["crits_applied"])
+        if twelve:
             phase.blown_off.add((target.entity_id, LOC_NAMES[loc]))
+        limb_roll = twelve and loc in _LIMBS
+        if limb_roll:
+            java_blows = java_blows_limb_off(target, loc)
+            was_off = loc in target.blown_off_locs
         dice.push2d6(rec["roll"])
         dice.cluster_roll = False
         orig_check(target, loc, dice, board)
         dice.cluster_roll = True
+        if limb_roll:
+            # Java writes "<loc>_blown_off" for every 12 on a limb; whether the
+            # limb went is its rule on the state at the roll (the sim's state:
+            # the replay keeps it equal to Java's, compared after the phase)
+            phase.blown_off_checked += 1
+            sim_blows = loc in target.blown_off_locs and not was_off
+            if sim_blows != java_blows:
+                errors.append(f"{where}: critical roll 12 on unit {target.entity_id} "
+                              f"{LOC_NAMES[loc]} (structure {target.armor[loc][2]}): Java's "
+                              f"rule blows the limb off: {java_blows}, the sim: {sim_blows}")
         if (rec["roll"] > 7 and rec["location"] == LOC_NAMES[loc]
                 and rec["num_crits"] > len(rec["crits_applied"])):
             phase.crit_lost.append((LOC_NAMES[loc], rec["roll"], rec["num_crits"],
@@ -753,6 +789,7 @@ class ExchangeResult:
     ams_phases: int = 0             # phases with a missile hit on an AMS unit
     multi_salvo_ams: int = 0        # ... with two or more salvos hitting it
     blown_off: int = 0
+    blown_off_checked: int = 0      # Java's 12s on a limb, sim's outcome compared
     # critical rolls whose hits moved inward: (location rolled on, location
     # hit, roll, slots Java destroyed)
     crit_transfers: list = field(default_factory=list)
@@ -781,7 +818,7 @@ class ExchangeResult:
                 f"hits by a dead unit {self.dead_unit_hits}, by a lost weapon "
                 f"{self.lost_weapon_hits}, mutual kills {self.mutual_kills}, AMS phases "
                 f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
-                f"{self.blown_off}, critical transfers {len(self.crit_transfers)}, order checked {self.order_checked}, cover leg hits "
+                f"{self.blown_off} ({self.blown_off_checked} outcomes compared), critical transfers {len(self.crit_transfers)}, order checked {self.order_checked}, cover leg hits "
                 f"{self.cover_leg_hits}, tables {dict(sorted(self.sides.items()))}; "
                 f"{len(self.errors)} errors")
 
@@ -1083,6 +1120,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         res.attacks += n_hits
         res.crit_rolls += len(roll_log.get("crits", []))
         res.blown_off += len(phase.blown_off)
+        res.blown_off_checked += phase.blown_off_checked
         res.crit_transfers += [(where, *t) for t in phase.crit_transfers]
         res.crit_lost += [(where, *t) for t in phase.crit_lost]
         res.nested_rolls += phase.nested_rolls

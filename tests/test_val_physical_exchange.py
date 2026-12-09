@@ -318,6 +318,23 @@ def test_seeded_blown_off_sinks_lost_is_caught(physical_traces, megamek_dir):
     assert any("heat capacity sim" in e for e in errors), errors[:10]
 
 
+def test_seeded_blow_off_is_caught(physical_traces, megamek_dir):
+    """Seeded error: no limb ever blown off on a 12. Every Java
+    ``<loc>_blown_off`` record's outcome is compared with Java's rule
+    (``fire_exchange.java_blows_limb_off``); with the rule broken the roll
+    whose limb Java blew off differs (when this session's games have one:
+    Princess's games differ run to run; tests/test_physical_replay_games.py
+    pins it on 61 stored games)."""
+    from megamek_gym.sim import firing
+    out = _replay(physical_traces, megamek_dir)
+    if not sum(r.blown_off_checked for r in out.values()):
+        pytest.skip("no critical roll of 12 on a limb in this session's games")
+    with _patched(firing, "limb_blows_off", lambda t, loc: False):
+        out = _replay(physical_traces, megamek_dir)
+    errors = [e for r in out.values() for e in r.errors]
+    assert any("Java's rule blows the limb off" in e for e in errors), errors[:10]
+
+
 # ---------------------------------------------------------------------------
 # Roles swapped: Java's Princess attack declared by the sim's RL unit
 # ---------------------------------------------------------------------------
