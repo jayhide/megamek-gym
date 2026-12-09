@@ -77,6 +77,8 @@ the pre-reading below shows in-sight-beyond-range rounds matter.
 rounds per game each definition would charge, by cell and outcome — above all on the controls: if their games have few
 no-contact rounds the tax should go; if `tc02`'s control tax came from out-of-sight approach rounds it would stay.
 
+**Pre-reading result (2026-12-08, [entry](experiments/2026-12-08-no-contact-prereading.md), stored records [M]):** definitions A1t / A1r / A2 / A3 / A4 differ by ≤ 0.7 charged rounds per game on every cell (A2 = A1r on the Preta). The controls' baseline games carry 2.1 (Jenner) / 4.2 (Trebuchet) no-contact rounds per game under A1r + B1 (*partial* / *not spared* by the entry's rule), and the `tc02` tax came from **out of sight after contact**: half as many short disengagements (re-contacts 1.19 → 0.56 / 0.77 → 0.45 per game, spells 1.2–1.6 rounds, each re-contact +3 / +8 HP of expected exchange), not from worse in-sight exchange. A B1 cost charges exactly those rounds, at the same marginal price as `time_cost` [I], so the tax may stay. B2 with k = 3 charges the control baselines 0.25 / 1.8 rounds (−88 / −57 %) and the UrbanMech / Hunchback baselines 11.4 / 10.9 of 14.2 / 14.0 (78–80 %): the start rule that separates them, at the price of a contact-counter feature. Never charging the kill step saves ~1 round per decided game (half the Jenner's charge).
+
 **Comparability.** `sb1202` and `tc02` were trained without the terminal-step reward fix (branch `terminal-obs-reward`:
 +0.27 mean, |Δ| 0.54 on the killing step [M]). Options: (a) build on master without the fix and compare with the stored
 baselines directly (cheapest, clean); (b) merge the fix and add a fresh baseline arm (+10 runs); (c) fix plus old
