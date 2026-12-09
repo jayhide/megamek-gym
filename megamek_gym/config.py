@@ -28,6 +28,8 @@ LEGACY_DEFAULTS: dict = {
                                                 # before it saw the standing table
     "predicted_reply_ablate": "none",           # added 2026-12-07 (eval-only diagnostic, off)
     "known_reply_channels": False,              # added 2026-12-08 (default off)
+    "no_contact_cost": 0.0,                     # added 2026-12-09 (default off): a run saved
+                                                # before it paid nothing out of contact
 }
 
 
@@ -190,6 +192,16 @@ class MegaMekConfig:
                                        # has_los_current, so the Java backend always pays every round.
     time_cost: float = 0.0             # per-decision (= per game round) cost subtracted from the reward on
                                        # every step (0 = off); removes the per-step incentive to prolong games
+    no_contact_cost: float = 0.0       # sim only: cost per step whose round ended without contact with any
+                                       # live enemy (reward.NoContactCostReward; 0 = off, adds no component).
+                                       # Never charged on the step that ends the game; no exemptions.
+                                       # Opt-in ablation switch (docs/no-contact-cost-design.md)
+    no_contact_def: str = "los"        # what counts as contact: "los" = has_los_current (the observation's
+                                       # own line of sight, option A1); "los_range" = line of sight to an
+                                       # enemy within the longer of the two units' longest usable weapon
+                                       # range (A2)
+    no_contact_anneal: bool = False    # whether shaping_anneal_start decays the no-contact cost with the
+                                       # shaping weights (default: never annealed, as the WinLoss term)
     shaping_anneal_start: float = 1.0  # fraction of total_timesteps at which every non-WinLoss reward weight
                                        # (shaping + time_cost) starts a linear decay to 0 at the end of
                                        # training (1.0 = never anneal, 0.5 = anneal over the last half)
@@ -318,6 +330,18 @@ class MegaMekConfig:
 
         if self.time_cost < 0:
             raise ValueError(f"time_cost must be >= 0 (0 disables), got {self.time_cost}")
+
+        if self.no_contact_cost < 0:
+            raise ValueError(
+                f"no_contact_cost must be >= 0 (0 disables), got {self.no_contact_cost}")
+        if self.no_contact_def not in ("los", "los_range"):
+            raise ValueError(
+                f"no_contact_def must be 'los' or 'los_range', got {self.no_contact_def!r}")
+        if self.no_contact_cost > 0 and self.backend != "sim":
+            # the Java observation has no has_los_current: every round would
+            # read as out of contact
+            raise ValueError("no_contact_cost is sim only (the Java observation carries no "
+                             "has_los_current)")
 
         if not 0.0 <= self.shaping_anneal_start <= 1.0:
             raise ValueError(

@@ -117,6 +117,86 @@ class TimeCostReward(RewardFunction):
         pass
 
 
+NO_CONTACT_DEFS = ("los", "los_range")
+
+
+def _usable_long_range(unit: dict) -> int:
+    """Longest long range among a unit's usable weapons (not destroyed or
+    breached — the observation reads a breached weapon as destroyed — and not
+    an ammunition weapon with every bin dry); 0 without one."""
+    return max((int(w.get("long_range", 0)) for w in unit.get("weapons", [])
+                if not w.get("destroyed", False) and not w.get("out_of_ammo", False)),
+               default=0)
+
+
+class NoContactCostReward(RewardFunction):
+    """−1 on every step whose round ended without contact with any live enemy.
+
+    The narrow stall price of ``docs/no-contact-cost-design.md`` (options A1 /
+    A2, B1, C1): weighted by ``no_contact_cost`` in the composite, it charges
+    only the rounds the RL unit spends out of contact, where ``time_cost``
+    charges every round.  Read on the reward's view of the round (the state at
+    its end, ``MegaMekSimEnv._reward_view``), so it is a function of the
+    observed state.
+
+    *definition*:
+      - ``"los"`` (A1): contact = ``has_los_current`` (line of sight from the
+        RL unit to any live enemy, the observation's own LOS function: the
+        standing table, symmetric, or ``firing.unit_los`` under
+        ``obs_los_rule``).
+      - ``"los_range"`` (A2): contact with enemy *i* = line of sight to it
+        (``has_los_current_per_enemy[i]``) and the hex distance within the
+        longer of the two units' longest usable weapon range (long range of a
+        weapon neither destroyed / breached nor out of ammunition).
+
+    A step that ends the game (``terminated`` or ``truncated``: a kill, the
+    round cap, the opponents' opening move of the next round) is never
+    charged, whatever the terminal observation says about line of sight (on
+    master it reads False whatever the round ended with).  No exemptions.
+    """
+
+    def __init__(self, definition: str = "los", annealed: bool = False):
+        if definition not in NO_CONTACT_DEFS:
+            raise ValueError(f"no_contact_def must be one of {NO_CONTACT_DEFS}, got {definition!r}")
+        self.definition = definition
+        # Whether ``shaping_anneal_start`` decays the term with the shaping
+        # weights (CompositeReward); off by default: an annealed stall price
+        # would let the stand return at the end of training (design note D).
+        self.annealed = annealed
+        self._rl_owner: int = -1
+
+    def in_contact(self, obs: dict) -> bool:
+        """Whether the round *obs* (a reward view) ended in contact."""
+        if self.definition == "los":
+            return bool(obs.get("has_los_current", False))
+        per_enemy = obs.get("has_los_current_per_enemy") or []
+        units = obs.get("units", [])
+        rl = next((u for u in units if u["owner"] == self._rl_owner), None)
+        if rl is None:
+            return False
+        enemies = [u for u in units if u["owner"] != self._rl_owner]
+        rl_range = _usable_long_range(rl)
+        for seen, enemy in zip(per_enemy, enemies):
+            if not seen or enemy.get("destroyed", False):
+                continue
+            reach = max(rl_range, _usable_long_range(enemy))
+            if hex_distance(rl["x"], rl["y"], enemy["x"], enemy["y"]) <= reach:
+                return True
+        return False
+
+    def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
+                board=None) -> float:
+        if terminated or curr_obs.get("truncated", False):
+            return 0.0
+        return 0.0 if self.in_contact(curr_obs) else -1.0
+
+    def reset(self) -> None:
+        self._rl_owner = -1
+
+    def set_rl_owner(self, owner_id: int) -> None:
+        self._rl_owner = owner_id
+
+
 class WinLossReward(RewardFunction):
     """Binary reward at episode end."""
 
@@ -918,7 +998,12 @@ class CompositeReward(RewardFunction):
         # trainer lowers it over training for the shaping anneal
         # (``shaping_anneal_start``); 1.0 = the configured weights as-is.
         self.shaping_scale: float = 1.0
-        self._is_terminal: list[bool] = [isinstance(fn, WinLossReward) for fn, _ in components]
+        # Components the anneal leaves alone: the WinLoss term, and any
+        # component that says so (``annealed = False``: the no-contact cost
+        # unless ``no_contact_anneal``).
+        self._is_terminal: list[bool] = [
+            isinstance(fn, WinLossReward) or not getattr(fn, "annealed", True)
+            for fn, _ in components]
 
     def set_shaping_scale(self, scale: float) -> None:
         self.shaping_scale = float(scale)
@@ -977,6 +1062,13 @@ def build_composite_reward(config) -> CompositeReward:
     tail: list[tuple[RewardFunction, float]] = []
     if time_cost > 0:
         tail.append((TimeCostReward(), time_cost))
+    # Per-round cost charged only out of contact (sim only; config validation
+    # refuses it on the Java backend); omitted at 0 like time_cost.
+    no_contact_cost = getattr(config, "no_contact_cost", 0.0)
+    if no_contact_cost > 0:
+        tail.append((NoContactCostReward(
+            definition=getattr(config, "no_contact_def", "los"),
+            annealed=bool(getattr(config, "no_contact_anneal", False))), no_contact_cost))
     tail.append((win_loss, 1.0))
 
     if getattr(config, "reward_mode", "actual") == "expected":
