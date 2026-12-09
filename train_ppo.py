@@ -281,6 +281,39 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *,
             "approx_kl": kl_sum / n_mb, "clipfrac": clip_sum / n_mb, "aux": aux_stats}
 
 
+def minibatch_layout_error(batch_size: int, num_minibatches: int) -> str | None:
+    """Why a batch of ``batch_size`` samples cannot be cut into minibatches of
+    ``batch_size // num_minibatches`` (the update loop's slices), or None.
+
+    The loop slices ``range(0, batch_size, minibatch_size)``: a batch that does
+    not divide leaves a tail minibatch of ``batch_size % minibatch_size``
+    samples. A minibatch of one sample (the tail, or every minibatch when
+    ``batch_size // num_minibatches`` is 1) normalises its advantage by
+    ``std()`` of one value (NaN), and the NaN gradient reaches every weight
+    through the optimizer step (the next forward pass then fails on NaN
+    logits); a minibatch size of 0 has no slices at all.
+    These are refused; any other layout, a larger tail included, trains as
+    before."""
+    if num_minibatches < 1:
+        return f"num_minibatches must be >= 1, got {num_minibatches}"
+    minibatch_size = batch_size // num_minibatches
+    if minibatch_size < 1:
+        return (f"num_minibatches ({num_minibatches}) exceeds the batch "
+                f"(num_envs x num_steps = {batch_size})")
+    if minibatch_size == 1:
+        return (f"minibatches of one sample (batch of {batch_size} = num_envs x num_steps, "
+                f"num_minibatches {num_minibatches}): the advantage normalisation of one "
+                "value (std) is NaN and would turn every weight NaN")
+    if batch_size % minibatch_size == 1:
+        return (f"batch of {batch_size} samples (num_envs x num_steps) in minibatches of "
+                f"{minibatch_size} (batch // num_minibatches {num_minibatches}) leaves a "
+                "one-sample tail minibatch, whose advantage normalisation (std of one "
+                "value) is NaN and would turn every weight NaN: choose num_envs / "
+                "num_steps / num_minibatches so the tail is not one sample "
+                "(e.g. a batch divisible by num_minibatches)")
+    return None
+
+
 # Mapping from CLI arg names to config field names.
 # Only entries where the names differ need to be listed;
 # matching names are handled automatically.
@@ -390,6 +423,9 @@ if __name__ == "__main__":
 
     batch_size = cfg.num_envs * cfg.num_steps
     minibatch_size = batch_size // cfg.num_minibatches
+    layout_error = minibatch_layout_error(batch_size, cfg.num_minibatches)
+    if layout_error:
+        raise SystemExit(layout_error)
 
     if cfg.seed is None:
         cfg.seed = int(np.random.default_rng().integers(0, 2**31))
@@ -868,6 +904,11 @@ if __name__ == "__main__":
             value_grad_norms = []
             aux_grad_norms = []
             aux_losses, aux_accs, aux_uniform = [], [], []
+            # Per-minibatch loss statistics of this update (every epoch); the
+            # losses/* scalars log their means, as clipfrac and the gradient
+            # norms. The target_kl stop below still reads the last minibatch's
+            # approx_kl (CleanRL's rule).
+            pg_losses, v_losses, entropy_losses, approx_kls = [], [], [], []
             batch = {"obs": b_obs, "logprobs": b_logprobs, "advantages": b_advantages,
                      "returns": b_returns, "values": b_values, "actions": b_actions}
             batch.update(dest_masks=b_dest_masks, facing_masks=b_facing_masks)
@@ -890,6 +931,10 @@ if __name__ == "__main__":
                     pg_loss, v_loss, entropy_loss = stats["pg_loss"], stats["v_loss"], stats["entropy_loss"]
                     approx_kl = stats["approx_kl"]
                     clipfracs += [stats["clipfrac"].item()]
+                    pg_losses.append(pg_loss.item())
+                    v_losses.append(v_loss.item())
+                    entropy_losses.append(entropy_loss.item())
+                    approx_kls.append(approx_kl.item())
                     if stats["aux"]:
                         aux_losses.append(stats["aux"]["loss"])
                         aux_accs.append(stats["aux"]["acc"])
@@ -933,10 +978,10 @@ if __name__ == "__main__":
             writer.add_scalar("charts/learning_rate", optimizer.param_groups[0]["lr"], global_step)
             session_steps = global_step - resume_step_offset
             writer.add_scalar("charts/SPS", int(session_steps / (time.time() - start_time)), global_step)
-            log_update_scalar("losses/value_loss", v_loss.item())
-            log_update_scalar("losses/policy_loss", pg_loss.item())
-            log_update_scalar("losses/entropy", entropy_loss.item())
-            log_update_scalar("losses/approx_kl", approx_kl.item())
+            log_update_scalar("losses/value_loss", np.mean(v_losses))
+            log_update_scalar("losses/policy_loss", np.mean(pg_losses))
+            log_update_scalar("losses/entropy", np.mean(entropy_losses))
+            log_update_scalar("losses/approx_kl", np.mean(approx_kls))
             log_update_scalar("losses/clipfrac", np.mean(clipfracs))
             log_update_scalar("losses/explained_variance", explained_var)
             mean_grad_norm = np.mean(grad_norms)
@@ -1004,8 +1049,8 @@ if __name__ == "__main__":
             print(
                 f"[update {update}/{num_updates} | {pct:.1f}% | ETA {fmt_time(eta_seconds)}]"
                 f" SPS={sps}"
-                f" | pg={pg_loss.item():.4f} vf={v_loss.item():.4f} ent={entropy_loss.item():.3f}"
-                f" | kl={approx_kl.item():.4f} clip={np.mean(clipfracs):.3f} gn={mean_grad_norm:.3f}"
+                f" | pg={np.mean(pg_losses):.4f} vf={np.mean(v_losses):.4f} ent={np.mean(entropy_losses):.3f}"
+                f" | kl={np.mean(approx_kls):.4f} clip={np.mean(clipfracs):.3f} gn={mean_grad_norm:.3f}"
                 f" | ev={explained_var:.4f}"
                 f"{f' | aux={np.mean(aux_losses):.3f} acc={np.mean(aux_accs):.3f}' if aux_losses else ''}"
                 f" | legal={legal_mean}/{legal_max}"
