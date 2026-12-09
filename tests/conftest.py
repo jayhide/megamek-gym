@@ -1974,3 +1974,41 @@ def uphill_woods_traces(_all_traces):
     """name -> trace for the uphill-woods hex pairs (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import UPHILL_WOODS_PAIRS
     return {name: _get_trace(_all_traces, name) for name in UPHILL_WOODS_PAIRS}
+
+
+# ---------------------------------------------------------------------------
+# Tools that write runs/ relative to the working directory
+# ---------------------------------------------------------------------------
+
+def _calibration_entries(runs_dir):
+    """Names under *runs_dir* a calibration tool (tune_envs.py / tune_lanes.py)
+    could create: top-level calibrate* run dirs and everything under
+    runs/calibration/ (queue__* dirs are left out: a real queue started while
+    the tests run would make the check flaky, and tune_lanes.py names its
+    queue dirs under its own work dir)."""
+    from pathlib import Path
+    runs_dir = Path(runs_dir)
+    if not runs_dir.is_dir():
+        return set()
+    names = {p.name for p in runs_dir.iterdir()
+             if p.name.startswith("calibrat")}
+    cal = runs_dir / "calibration"
+    if cal.is_dir():
+        names |= {f"calibration/{p.name}" for p in cal.iterdir()}
+    return names
+
+
+@pytest.fixture
+def isolated_runs(tmp_path, monkeypatch):
+    """Run a tool that writes ``runs/`` relative to the working directory under
+    *tmp_path*, and fail if it left anything in the repo's own ``runs/``
+    (through a worktree's ``runs`` symlink that is the main checkout's, where
+    ``box_watch.py`` reads stray run dirs as stalled runs). Yields tmp_path's
+    ``runs`` directory."""
+    from pathlib import Path
+    repo_runs = Path(__file__).resolve().parents[1] / "runs"
+    before = _calibration_entries(repo_runs)
+    monkeypatch.chdir(tmp_path)
+    yield tmp_path / "runs"
+    added = _calibration_entries(repo_runs) - before
+    assert not added, f"test wrote into the repo's runs/: {sorted(added)}"

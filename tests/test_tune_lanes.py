@@ -1,11 +1,15 @@
 """Unit tests for tune_lanes.py (lane count x torch thread cap calibration)."""
 
+from pathlib import Path
+
 import pytest
 import yaml
 
 from megamek_gym import resources
 from tune_lanes import (parse_grid, derive_config, summarize_lanes, best_arm,
                         write_arm_files, main)
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 LANE_LOG = """\
@@ -82,10 +86,19 @@ def test_best_arm_ignores_failed():
     assert best_arm([results[1]]) is None
 
 
-def test_end_to_end_mini_grid(tmp_path):
-    """Real mini-calibration through train_queue.py: two arms, tiny sim runs."""
+def test_end_to_end_mini_grid(tmp_path, isolated_runs, megamek_dir):
+    """Real mini-calibration through train_queue.py: two arms, tiny sim runs.
+    Runs under tmp_path (`isolated_runs`): nothing lands in the repo's runs/."""
+    with open(REPO / "configs" / "docker_smoke.yaml") as f:
+        base = yaml.safe_load(f)
+    base["megamek_dir"] = str(Path(megamek_dir).resolve())
+    cfg_path = tmp_path / "docker_smoke.yaml"
+    cfg_path.write_text(yaml.safe_dump(base))
+    # train_queue.py launches `train_ppo.py` from its working directory
+    # (the repo root on the box): link it in, so the lanes' runs/ is tmp_path's
+    (tmp_path / "train_ppo.py").symlink_to(REPO / "train_ppo.py")
     report = main([
-        "--config", "configs/docker_smoke.yaml",
+        "--config", str(cfg_path),
         "--grid", "1x1,2x1",
         "--updates", "2", "--warmup", "1",
         "--num-envs", "2", "--num-steps", "8",
@@ -101,3 +114,6 @@ def test_end_to_end_mini_grid(tmp_path):
         assert "run_dirs" not in r  # calibration run dirs cleaned up
     assert report["best"]["lanes"] in (1, 2)
     assert (tmp_path / "lanes.json").exists()
+    # The lanes' run dirs were made and removed under tmp_path/runs
+    assert isolated_runs.is_dir()
+    assert not list(isolated_runs.glob("calibrate-lanes__*"))

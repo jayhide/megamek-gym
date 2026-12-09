@@ -35,6 +35,8 @@ from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
 from megamek_gym import checkpoints, resources, run_records
+# Re-exported: the trainer refuses the layout at launch, train_queue.py at load.
+from megamek_gym.resources import minibatch_layout_error  # noqa: F401
 from megamek_gym.telemetry import SystemTelemetry
 
 
@@ -279,39 +281,6 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *,
                      "uniform_nll": float(uniform_num) / max(float(uniform_den), 1), "n": n_aux}
     return {"pg_loss": pg_sum / n_mb, "v_loss": v_sum / n_mb, "entropy_loss": ent_sum / n_mb,
             "approx_kl": kl_sum / n_mb, "clipfrac": clip_sum / n_mb, "aux": aux_stats}
-
-
-def minibatch_layout_error(batch_size: int, num_minibatches: int) -> str | None:
-    """Why a batch of ``batch_size`` samples cannot be cut into minibatches of
-    ``batch_size // num_minibatches`` (the update loop's slices), or None.
-
-    The loop slices ``range(0, batch_size, minibatch_size)``: a batch that does
-    not divide leaves a tail minibatch of ``batch_size % minibatch_size``
-    samples. A minibatch of one sample (the tail, or every minibatch when
-    ``batch_size // num_minibatches`` is 1) normalises its advantage by
-    ``std()`` of one value (NaN), and the NaN gradient reaches every weight
-    through the optimizer step (the next forward pass then fails on NaN
-    logits); a minibatch size of 0 has no slices at all.
-    These are refused; any other layout, a larger tail included, trains as
-    before."""
-    if num_minibatches < 1:
-        return f"num_minibatches must be >= 1, got {num_minibatches}"
-    minibatch_size = batch_size // num_minibatches
-    if minibatch_size < 1:
-        return (f"num_minibatches ({num_minibatches}) exceeds the batch "
-                f"(num_envs x num_steps = {batch_size})")
-    if minibatch_size == 1:
-        return (f"minibatches of one sample (batch of {batch_size} = num_envs x num_steps, "
-                f"num_minibatches {num_minibatches}): the advantage normalisation of one "
-                "value (std) is NaN and would turn every weight NaN")
-    if batch_size % minibatch_size == 1:
-        return (f"batch of {batch_size} samples (num_envs x num_steps) in minibatches of "
-                f"{minibatch_size} (batch // num_minibatches {num_minibatches}) leaves a "
-                "one-sample tail minibatch, whose advantage normalisation (std of one "
-                "value) is NaN and would turn every weight NaN: choose num_envs / "
-                "num_steps / num_minibatches so the tail is not one sample "
-                "(e.g. a batch divisible by num_minibatches)")
-    return None
 
 
 # Mapping from CLI arg names to config field names.

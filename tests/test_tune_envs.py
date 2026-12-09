@@ -1,5 +1,7 @@
 """Unit tests for tune_envs.py (num_envs calibration sweep)."""
 
+from pathlib import Path
+
 import pytest
 
 from tune_envs import parse_train_output, steady_sps, recommend, main
@@ -77,9 +79,11 @@ def test_recommend_skips_failed_candidates():
     assert recommend([{"n_envs": 8, "sps": None, "resource_warnings": []}]) is None
 
 
-def test_end_to_end_sim_sweep(tmp_path, monkeypatch):
-    """Real mini-sweep: two candidates, tiny rollouts, sim backend, CPU."""
+def test_end_to_end_sim_sweep(isolated_runs, megamek_dir):
+    """Real mini-sweep: two candidates, tiny rollouts, sim backend, CPU. Runs
+    under tmp_path (`isolated_runs`): nothing lands in the repo's runs/."""
     report = main([
+        "--megamek-dir", str(Path(megamek_dir).resolve()),
         "--env-counts", "1,2",
         "--updates", "2",
         "--num-steps", "8",
@@ -97,3 +101,26 @@ def test_end_to_end_sim_sweep(tmp_path, monkeypatch):
         assert "tree_rss_mb_max" in r
         # Calibration run dirs cleaned up by default
         assert "run_dir" not in r
+    # The report went to the working directory's runs/ (tmp_path), and the
+    # run dirs were made and removed there
+    assert len(list((isolated_runs / "calibration").glob("calibration_*.json"))) == 1
+    assert not list(isolated_runs.glob("calibrate__*"))
+
+
+def test_isolated_runs_guard_sees_calibration_entries(tmp_path):
+    """The `isolated_runs` guard's reading: calibration run dirs and report
+    files are seen, other run dirs are not (seeded control for the guard)."""
+    from conftest import _calibration_entries
+    runs = tmp_path / "runs"
+    assert _calibration_entries(runs) == set()
+    (runs / "some_run__1").mkdir(parents=True)
+    (runs / "queue__20261209_000000").mkdir()
+    assert _calibration_entries(runs) == set()
+    (runs / "calibration").mkdir()
+    assert _calibration_entries(runs) == {"calibration"}
+    (runs / "calibrate__1__20261209_000000").mkdir()
+    (runs / "calibrate-lanes__7__20261209_000000").mkdir()
+    (runs / "calibration" / "calibration_20261209_000000.json").write_text("{}")
+    assert _calibration_entries(runs) == {
+        "calibrate__1__20261209_000000", "calibrate-lanes__7__20261209_000000",
+        "calibration", "calibration/calibration_20261209_000000.json"}

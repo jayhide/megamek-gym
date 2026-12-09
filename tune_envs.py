@@ -131,7 +131,7 @@ def recommend(results, tolerance=0.05):
 def run_candidate(n_envs, num_steps, updates, args):
     """Run one short training session and return its measurements."""
     cmd = [
-        sys.executable, "train_ppo.py",
+        sys.executable, str(Path(__file__).resolve().parent / "train_ppo.py"),
         "--exp-name", "calibrate",
         "--num-envs", str(n_envs),
         "--num-steps", str(num_steps),
