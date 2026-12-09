@@ -995,14 +995,16 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # Single-bot: seeded games on a fixed sequence until the fixture's floor is met.
     from tests.sim_validation.coverage import collect_until_covered
     from tests.sim_validation.physical_exchange import (
-        PHYSICAL_FIXTURES, PHYSICAL_PORT, collect_physical_trace, physical_requirement,
+        PHYSICAL_FIXTURES, PHYSICAL_TRIES, collect_physical_trace, physical_port,
+        physical_requirement,
     )
-    for k, name in enumerate(PHYSICAL_FIXTURES):
-        seeded = partial(collect_physical_trace, megamek_dir, base_port + PHYSICAL_PORT + k, name)
+    for name in PHYSICAL_FIXTURES:
+        seeded = partial(collect_physical_trace, megamek_dir, base_port + physical_port(name), name)
 
         def _physical(name=name, seeded=seeded):
             start = rng_seed if rng_seed >= 0 else PINNED_SEED
-            return collect_until_covered(name, seeded, range(start, start + COVERAGE_TRIES),
+            tries = PHYSICAL_TRIES.get(name, COVERAGE_TRIES)
+            return collect_until_covered(name, seeded, range(start, start + tries),
                                          physical_requirement(name))
         _physical.collect_seeded = seeded
         tasks[name] = _physical

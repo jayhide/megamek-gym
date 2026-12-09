@@ -178,6 +178,7 @@ def collect_game_trace(
     rng_seed: int = -1,
     forced_withdrawal: bool = False,
     tacops_sprint: bool = False,
+    step_state: dict | None = None,
 ) -> GameTrace:
     """Play a Java game and return all raw observations.
 
@@ -204,6 +205,11 @@ def collect_game_trace(
             ``rl-sprint``): a ``JavaProcess`` argument only, passed to the
             env's JVM for this game (the Java Gymnasium env has no sprint
             setting).
+        step_state: an inject_state spec (as *initial_state*) sent again before
+            every RL move after the first observation; the trace keeps each
+            observation as Java sent it, before the injection (a unit's heat
+            after the heat phase, say), and the move is chosen on the updated
+            one.
 
     Returns:
         GameTrace with all step observations.
@@ -278,9 +284,15 @@ def collect_game_trace(
         ))
 
         while True:
-            legal_moves = raw.get("legal_moves", [])
             if raw.get("terminated") or raw.get("truncated"):
                 break
+            if step_state is not None and step_idx > 0:
+                try:
+                    raw = _inject_state_via_env(inner, raw, step_state)
+                except (ConnectionError, OSError, json.JSONDecodeError) as e:
+                    raise collection_error(megamek_dir, port, str(e), len(trace.steps)) from e
+                check_crash_observation(raw, megamek_dir, port, len(trace.steps))
+            legal_moves = raw.get("legal_moves", [])
 
             if action_fn is not None:
                 action = action_fn(raw, legal_moves)
