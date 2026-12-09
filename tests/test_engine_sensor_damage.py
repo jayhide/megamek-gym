@@ -55,22 +55,22 @@ class TestEngineHeat:
         apply_heat(u, 3)  # 3 weapon heat + 2 run; the engine's comes in the heat phase
         assert u.heat == 5
 
-    @pytest.mark.parametrize("hits", [0, 1, 2])
-    def test_heat_phase_adds_it(self, hits):
-        """``Game._resolve_heat`` with engine hits: 5 per hit more than without
-        (a unit at its dissipation capacity: nothing clamped at 0, under 14
-        after it, so no shutdown roll)."""
+    @pytest.mark.parametrize("hits, after", [(0, 0), (1, 2), (2, 7)])
+    def test_heat_phase_adds_it_before_dissipation(self, hits, after):
+        """``Game._resolve_heat`` adds the engine's heat before dissipating
+        (HeatResolver.java:338 adds it to ``heatBuildup``, :477 adds the buildup
+        to the heat, the dissipation follows). The unit starts 3 under its
+        capacity, so the two orders part: added first, max(0, cap - 3 + 5 * hits
+        - cap) = 0 / 2 / 7; dissipated first, max(0, -3) + 5 * hits = 0 / 5 / 10
+        (and no engine heat at all: 0 / 0 / 0). Under 14 after it either way,
+        so no shutdown roll."""
         game = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names=["Trebuchet TBT-5S"],
                     rl_start=(5, 5), opp_starts=[(10, 10)], board=BOARD, rng=random.Random(1))
         u = game.rl_unit
-        after = {}
-        for n in (0, hits):
-            u.engine_hits, u.shutdown = n, False
-            u.heat = u.heat_capacity
-            game._resolve_heat()
-            after[n] = u.heat
-        assert after[0] == 0
-        assert after[hits] == 5 * hits
+        u.engine_hits, u.shutdown = hits, False
+        u.heat = u.heat_capacity - 3
+        game._resolve_heat()
+        assert u.heat == after
 
 
 class TestSensorToHit:

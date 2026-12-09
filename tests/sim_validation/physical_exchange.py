@@ -105,7 +105,7 @@ PRONE = {"prone": True, "destroy_locations": ["RL", "LL"],
 # Down for good, nothing left but the head and a thinly armored center torso:
 # every hit off the head moves inward to the center torso.
 ENGINE = {"prone": True, "destroy_locations": ["RL", "LL", "LA", "RA", "LT", "RT"],
-          "armor": {"CT": 2}, "heat": 10}
+          "armor": {"CT": 2}, "heat": 7}
 
 KO = {"armor": {k: 2 for k in ("LA", "RA", "LT", "RT")}, "crew_hits": 4}
 
@@ -136,10 +136,15 @@ PHYSICAL_FIXTURES = {
     # the first of the two Java draws
     "physical_punch_left": (HBK, HBK, _WOODLAND, (5, 4), (5, 5), THIN, 14),
     # a Trebuchet down for good with only its head and center torso left, held
-    # at heat 10 before every move (_STEP_STATE): every kick but a 12 lands on
+    # at heat 7 before every move (_STEP_STATE): every kick but a 12 lands on
     # the center torso, and the engine's +5 of a critical hit taken in the
     # physical phase shows in the heat phase of the same round
-    # (HeatResolver.java:338)
+    # (HeatResolver.java:338). Heat 7 is 3 under its capacity (the 10 engine
+    # sinks left of 18), so the heat phase's orders part: the engine's heat
+    # added before dissipating (Java: heatBuildup, :338, added to the heat at
+    # :477, dissipation after) gives max(0, 7 + 5 * hits - 10) = 0 / 2 / 7 for
+    # 0 / 1 / 2 engine hits, dissipating first 0 / 5 / 10, none at all 0 / 0 / 0
+    # (at heat 10, the capacity, the first two agree: 0 / 5 / 10)
     "physical_engine_heat": (TBT, JR7D, _WOODLAND, (8, 8), (8, 9), ENGINE, 20),
     # a pilot with four hits: a head hit knocks it out at once, so a double
     # punch's left arm can leave the right arm's target immobile (-4) -- a number
@@ -153,7 +158,7 @@ PHYSICAL_FIXTURES = {
 # unit's state sent again before every RL move (collector ``step_state``)
 _OPP_STATE = {"physical_punch_right": {"destroy_locations": ["LA"]},
               "physical_punch_left": {"destroy_locations": ["RA"]}}
-_STEP_STATE = {"physical_engine_heat": {"heat": 10}}
+_STEP_STATE = {"physical_engine_heat": {"heat": 7}}
 # seeded games a fixture may play to meet its coverage floor, where conftest's
 # COVERAGE_TRIES is too few (the left punch's knock-out: about one game in four)
 PHYSICAL_TRIES = {"physical_hunchback_ko": 20}

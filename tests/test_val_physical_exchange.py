@@ -259,6 +259,24 @@ def _engine_heat_at_firing():
         yield
 
 
+@contextmanager
+def _engine_heat_after_dissipation():
+    """The engine's heat added after the heat phase dissipates instead of
+    before (Java adds it to ``heatBuildup``, HeatResolver.java:338, and the
+    buildup to the heat at :477, before dissipating): the Trebuchet of
+    ``physical_engine_heat``, at heat 7 with 10 sinks, ends a round with one
+    engine hit at 5 instead of 2 (at heat 10 the two orders agree)."""
+    from megamek_gym.sim import game_combat, heat
+    orig = game_combat.dissipate_heat
+
+    def dissipate(unit, *a, **kw):
+        orig(unit, *a, **kw)
+        unit.heat += heat.engine_crit_heat(unit)
+    with _patched(game_combat, "dissipate_heat", dissipate), \
+            _patched(game_combat, "engine_crit_heat", lambda unit: 0):
+        yield
+
+
 @pytest.mark.parametrize("seeded, expect", [
     (_kick_damage_plus_one, "damage sim"),
     (_kick_table_never_punch, "sim table kick"),
@@ -268,8 +286,10 @@ def _engine_heat_at_firing():
     (_one_roll_per_punch, "not used by the sim"),
     (_to_hit_at_resolution, "resolves on to-hit"),
     (_engine_heat_at_firing, "heat after the heat phase"),
+    (_engine_heat_after_dissipation, "heat after the heat phase"),
 ], ids=["kick_damage", "kick_table", "fall_side", "piloting_base", "double_punch_order",
-        "one_roll_per_punch", "to_hit_at_resolution", "engine_heat_at_firing"])
+        "one_roll_per_punch", "to_hit_at_resolution", "engine_heat_at_firing",
+        "engine_heat_after_dissipation"])
 def test_seeded_error_is_caught(physical_traces, megamek_dir, seeded, expect):
     with seeded():
         out = _replay(physical_traces, megamek_dir)
