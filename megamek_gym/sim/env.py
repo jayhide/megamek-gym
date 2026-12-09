@@ -139,7 +139,11 @@ def spatial_target_mask(lookup: dict, game: Game, board_width: int,
 
     Slot 0 (no_fire) is always valid at reachable hexes; slot k+1 is valid
     when opponent k is alive and has LOS from that hex (under ``obs_los_rule``
-    the rule's line of the hex's representative move, ``obs_los``).
+    the rule's line of the hex's representative move, ``obs_los``).  On a
+    decision before the opponents move (``game.rl_moves_first``) a mobile
+    opponent's line at the firing phase is not known yet: its slot is valid
+    at every reachable hex, and the firing phase's own line-of-sight gate
+    decides (an immobile opponent keeps the line from where it stands).
     """
     mask = np.zeros((n_hexes, n_targets), dtype=bool)
     reachable_hexes = {(key[0], key[1]) for key in lookup}
@@ -153,7 +157,9 @@ def spatial_target_mask(lookup: dict, game: Game, board_width: int,
                 break
             if opp.destroyed:
                 continue
-            if reps is not None:
+            if game.rl_moves_first and not opp.immobile:
+                los = True
+            elif reps is not None:
                 # the rule's line (obs_los) of the move the hex's LOS channel reads
                 los = reps[(hx, hy)]["has_los_per_enemy"][i]
             else:

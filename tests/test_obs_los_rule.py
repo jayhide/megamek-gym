@@ -460,12 +460,21 @@ class TestTargetMask:
         env.config.firing_mode = "agent_target"
         env._agent_firing = True
         env._n_fire_targets = 4
-        mask = env.action_masks()["target_mask"]
         e = game.opp_unit
         reps = hex_representatives(game._cached_rl_moves, game.rl_unit.walk_mp)
         W = game.board.width
+        if game.rl_moves_first and not e.immobile:
+            # before the enemy moves its slot is open everywhere
+            # (env.spatial_target_mask); read the rule as after its move
+            mask = env.action_masks()["target_mask"]
+            assert all(mask[y * W + x, 1] for (x, y) in reps)
+            game.rl_moves_first = False
+        mask = env.action_masks()["target_mask"]
+        n = 0
         for (x, y), m in reps.items():
             assert mask[y * W + x, 1] == _rule(game, m, e)[0]
+            n += _rule(game, m, e)[0] != _table(game, m, e)[0]
+        assert n   # the rule, not the table
 
 
 def test_channels_match_representative():
@@ -603,7 +612,10 @@ def _check_played(env, stats):
         stats["hexes"] += 1
         for ch, v in ((2, los), (4, dfn), (5, off)):
             assert vec[OBS_SIZE + (_ENEMY1_CH_BASE + ch) * hw + idx] == float(v), ((x, y), ch, u.prone)
-        assert bool(mask[idx, 1]) == los, ((x, y), u.prone)
+        # the fire-target slot: the line once the enemy has moved (or cannot);
+        # open before it moves (env.spatial_target_mask)
+        pending = game.rl_moves_first and not e.immobile
+        assert bool(mask[idx, 1]) == (True if pending else los), ((x, y), u.prone)
         if reach_base is not None:
             ds = np.array([board.hex_distance(x, y, g.x, g.y) for g in egh])
             lo = np.array([bool(firing.unit_los(u, g, board, table)[0]) for g in egh])
