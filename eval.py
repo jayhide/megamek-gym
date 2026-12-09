@@ -196,6 +196,11 @@ if __name__ == "__main__":
         raise SystemExit("predicted_reply_ablate is an eval-only diagnostic: pass --out FILE (or "
                          "--no-save) so the ablated result is not stored in the run's evals/ beside "
                          "the checkpoint's own (docs/experiments/2026-12-07-pred-ablate.md)")
+    if (getattr(cfg, "princess_reply_ablate", "none") != "none" and args.checkpoint
+            and not args.out and not args.no_save):
+        raise SystemExit("princess_reply_ablate is an eval-only diagnostic: pass --out FILE (or "
+                         "--no-save) so the ablated result is not stored in the run's evals/ beside "
+                         "the checkpoint's own (docs/experiments/2026-12-09-oracle-ablate.md)")
     predictor_override = override_predictor(cfg, args.predictor) if args.predictor else None
     if predictor_override:
         print(f"  ** PREDICTOR SWAPPED: {predictor_override['path']} "
@@ -332,6 +337,13 @@ if __name__ == "__main__":
                     "planes": (list(cfg.predicted_reply_ablate_planes)
                                if cfg.predicted_reply_ablate_planes is not None else [0, 1, 2, 3]),
                 } } if getattr(cfg, "predicted_reply_ablate", "none") != "none" else {}),
+                # eval-only princess_reply_ablate (docs/experiments/2026-12-09-oracle-ablate.md)
+                **({"princess_reply_ablation": {
+                    "decisions": cfg.princess_reply_ablate,
+                    "kind": cfg.princess_reply_ablate_kind,
+                    "planes": (list(cfg.princess_reply_ablate_planes)
+                               if cfg.princess_reply_ablate_planes is not None else [0, 1, 2, 3]),
+                } } if getattr(cfg, "princess_reply_ablate", "none") != "none" else {}),
                 "git": run_records.collect_git(args.megamek_dir),
                 # the compiled pathfinder or the Python body (same games)
                 "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),

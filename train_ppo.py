@@ -389,6 +389,9 @@ if __name__ == "__main__":
     if getattr(cfg, "predicted_reply_ablate", "none") != "none":
         raise SystemExit("predicted_reply_ablate is an eval-only diagnostic (docs/experiments/"
                          "2026-12-07-pred-ablate.md): a policy must not train on an ablated block")
+    if getattr(cfg, "princess_reply_ablate", "none") != "none":
+        raise SystemExit("princess_reply_ablate is an eval-only diagnostic (docs/experiments/"
+                         "2026-12-09-oracle-ablate.md): a policy must not train on an ablated block")
 
     batch_size = cfg.num_envs * cfg.num_steps
     minibatch_size = batch_size // cfg.num_minibatches

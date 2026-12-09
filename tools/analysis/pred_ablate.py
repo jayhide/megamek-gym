@@ -1,5 +1,7 @@
 """What carries the pred column's gain: frozen predicted-reply policies played
 with parts of their block ablated (eval-only; docs/experiments/2026-12-07-pred-ablate.md).
+``--block oracle``: the same arms on frozen oracle policies' ``princess_reply_channels``
+block (the ``princess_reply_ablate`` keys; docs/experiments/2026-12-09-oracle-ablate.md).
 
 Subcommands:
 
@@ -13,7 +15,10 @@ Subcommands:
   policies with their own arm list.
 * ``same DIR --ref REF_DIR`` — game-for-game comparison of DIR's ``own`` records
   with REF_DIR's own-predictor records (``pred_share.py`` naming: arm = the
-  cell): identical episode lists or the first difference.
+  cell): identical episode lists or the first difference.  ``same DIR
+  --run-evals``: against the stored own-eval records in each policy's run
+  ``evals/`` of the same eval seed and game count (the checkpoint's own result
+  on its deploy: does this tree reproduce it?).
 * ``report DIR [--reach CELL=RUN_DIR ...] [--extra NAME=REF_DIR:ARM ...]`` — per
   policy and arm W / L / D, W − L, decisions per class; per cell and arm the
   mean of the policies, D = own − arm and Q = (arm − reach) / (own − reach).
@@ -48,27 +53,36 @@ ARMS: dict[str, tuple[str, str, list[int]] | None] = {
     "all-flat-exp": ("all", "flat", [2, 3]),
     "pred-stay": ("predicted", "stay", [0, 1, 2, 3]),
     "all-zero": ("all", "zero", [0, 1, 2, 3]),
+    "pred-zero": ("predicted", "zero", [0, 1, 2, 3]),
+    "pred-flat-exp": ("predicted", "flat", [2, 3]),
     # no-op settings (tests / controls): an ablation that changes nothing
     "noop-none": ("none", "flat", [0, 1, 2, 3]),
 }
 
 
-def arm_config(checkpoint: str, arm: str, out: str) -> str:
-    """An eval config: the checkpoint's own config with the arm's ablation keys."""
+# block -> the config keys' prefix (eval-only switches)
+BLOCK_KEYS = {"pred": "predicted_reply_ablate", "oracle": "princess_reply_ablate"}
+
+
+def arm_config(checkpoint: str, arm: str, out: str, block: str = "pred") -> str:
+    """An eval config: the checkpoint's own config with the arm's ablation keys
+    (``block``: which block's switch, ``BLOCK_KEYS``)."""
     from megamek_gym.agent import load_config_from_checkpoint
     from megamek_gym.config import MegaMekConfig
     which, kind, planes = ARMS[arm]
+    key = BLOCK_KEYS[block]
     cfg = MegaMekConfig.from_saved(load_config_from_checkpoint(checkpoint))
-    cfg.predicted_reply_ablate = which
-    cfg.predicted_reply_ablate_kind = kind
-    cfg.predicted_reply_ablate_planes = list(planes)
+    setattr(cfg, key, which)
+    setattr(cfg, f"{key}_kind", kind)
+    setattr(cfg, f"{key}_planes", list(planes))
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     cfg.save(out)
     MegaMekConfig.load(out)   # validates the keys (__post_init__)
     return out
 
 
-def jobs(policies: dict[str, list[str]], arms: list[str], seeds: list[int], out: Path) -> list[dict]:
+def jobs(policies: dict[str, list[str]], arms: list[str], seeds: list[int], out: Path,
+         block: str = "pred") -> list[dict]:
     js = []
     for cell, runs in policies.items():
         for run in runs:
@@ -80,11 +94,14 @@ def jobs(policies: dict[str, list[str]], arms: list[str], seeds: list[int], out:
                 for s in seeds:
                     rec = out / "records" / f"{cell}__{tag}__{arm}__seed{s}.json"
                     cmd = ["--checkpoint", ckpt, "--deterministic", "--seed", str(s), "--cuda", "false",
-                           "--label", f"pred-ablate | {cell} s{tag} | {arm} | eval seed {s}",
+                           "--label", f"{'pred' if block == 'pred' else 'oracle'}-ablate | {cell} s{tag} "
+                                      f"| {arm} | eval seed {s}",
                            "--out", str(rec)]
                     if ARMS[arm] is not None:
-                        cmd += ["--config", arm_config(ckpt, arm, str(out / "configs" / f"{cell}__{tag}__{arm}.yaml"))]
-                    js.append(dict(cell=cell, seed_tag=tag, arm=arm, eval_seed=s, record=str(rec), cmd=cmd))
+                        cmd += ["--config", arm_config(ckpt, arm, str(out / "configs" / f"{cell}__{tag}__{arm}.yaml"),
+                                                       block)]
+                    js.append(dict(cell=cell, seed_tag=tag, arm=arm, eval_seed=s, record=str(rec), cmd=cmd,
+                                   run=str(run)))
     return js
 
 
@@ -112,9 +129,9 @@ def _policies(items: list[str] | None) -> dict[str, list[str]]:
 def cmd_run(args) -> int:
     out = Path(args.out)
     (out / "logs").mkdir(parents=True, exist_ok=True)
-    js = jobs(_policies(args.policies), args.arms, args.seeds, out)
+    js = jobs(_policies(args.policies), args.arms, args.seeds, out, args.block)
     if args.context_policies:
-        js += jobs(_policies(args.context_policies), args.context_arms, args.seeds, out)
+        js += jobs(_policies(args.context_policies), args.context_arms, args.seeds, out, args.block)
     (out / "jobs.json").write_text(json.dumps(js, indent=1))
     failed = 0
     with ThreadPoolExecutor(args.workers) as ex:
@@ -143,7 +160,52 @@ def _records(directory: Path, arm_of=None) -> list[dict]:
     return rows
 
 
+def _run_eval_ref(run_dir: Path, seed: int, n_games: int) -> list:
+    """The run's own stored eval records (``evals/``) of eval seed ``seed`` and
+    ``n_games`` games, unaltered (``run_records.is_altered_eval``)."""
+    from megamek_gym.run_records import is_altered_eval
+    out = []
+    for f in sorted((run_dir / "evals").glob("eval_*.json")):
+        e = json.loads(f.read_text())
+        a = e.get("args") or {}
+        if (a.get("seed") == seed and a.get("num_episodes") == n_games and a.get("deterministic")
+                and not a.get("config") and not is_altered_eval(e)):
+            out.append(f)
+    return out
+
+
+def cmd_same_run_evals(out: Path) -> int:
+    """DIR's ``own`` records against each policy's stored own-eval records."""
+    runs = {(j["cell"], j["seed_tag"]): Path(j.get("run") or Path(j["cmd"][j["cmd"].index("--checkpoint") + 1]).parents[1])
+            for j in json.loads((out / "jobs.json").read_text())}
+    bad = n = 0
+    for f in sorted((out / "records").glob("*__own__seed*.json")):
+        cell, tag, _, seed = f.stem.split("__")
+        a = json.loads(f.read_text())["episodes"]
+        refs = _run_eval_ref(runs[(cell, tag)], int(seed.removeprefix("seed")), len(a))
+        n += 1
+        if not refs:
+            print(f"{f.stem}: no stored own-eval record of that seed and size")
+            bad += 1
+            continue
+        b = json.loads(refs[0].read_text())["episodes"]
+        if a == b:
+            print(f"{f.stem}: IDENTICAL to {refs[0].parent.parent.name}/evals/{refs[0].name} ({len(a)} games)")
+        else:
+            diff = sum(x != y for x, y in zip(a, b))
+            first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            print(f"{f.stem}: DIFFERS from {refs[0].name} ({diff} games; first at game {first + 1}: "
+                  f"{a[first] if first < len(a) else None} vs {b[first] if first < len(b) else None})")
+            bad += 1
+    print(f"{n - bad} / {n} identical")
+    return 1 if bad or not n else 0
+
+
 def cmd_same(args) -> int:
+    if args.run_evals:
+        return cmd_same_run_evals(Path(args.out))
+    if not args.ref:
+        raise SystemExit("same: give --ref REF_DIR or --run-evals")
     out, ref = Path(args.out), Path(args.ref)
     bad = 0
     n = 0
@@ -236,9 +298,14 @@ def main(argv=None) -> int:
     r.add_argument("--workers", type=int, default=4)
     r.add_argument("--python", default=sys.executable)
     r.add_argument("--out", required=True)
+    r.add_argument("--block", choices=sorted(BLOCK_KEYS), default="pred",
+                   help="which block's switch the arms set (pred: predicted_reply_ablate; "
+                        "oracle: princess_reply_ablate)")
     s = sub.add_parser("same", help="own records vs a pred_share.py run's own-predictor records, game for game")
     s.add_argument("out")
-    s.add_argument("--ref", required=True)
+    s.add_argument("--ref", default=None)
+    s.add_argument("--run-evals", action="store_true",
+                   help="compare with each policy's stored own-eval records (run evals/)")
     rep = sub.add_parser("report", help="the policy × arm table")
     rep.add_argument("out")
     rep.add_argument("--reach", nargs="*", help="CELL=REACH_RUN_DIR (repeat per seed)")
