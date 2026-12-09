@@ -219,7 +219,10 @@ class TestTerminalBeforeTheDecision:
             assert steps < 40
             obs = game.step(0)
             steps += 1
-        assert obs["game_outcome"] == "WIN" and obs["legal_moves"] == [] and "round_end" not in obs
+        assert obs["game_outcome"] == "WIN" and obs["legal_moves"] == []
+        # the terminal round_end holds the line of sight only (the reward's;
+        # test_terminal_reward.py), not units
+        assert set(obs["round_end"]) == {"has_los_current", "has_los_current_per_enemy"}
         last = game.round_log[-1]
         assert last["round"] == game.round and last["rl_movement"] is None
         assert last["opp_movements"][0] is not None and last["phase_snapshots"] == {}
@@ -260,7 +263,8 @@ class TestRewardView:
         for seed in range(14):
             for obs, rnd, first, entry, nxt in _play(game, seed, _random_picker(seed)):
                 if nxt.get("terminated") or nxt.get("truncated"):
-                    assert "round_end" not in nxt
+                    assert set(nxt["round_end"]) == {"has_los_current",
+                                                     "has_los_current_per_enemy"}
                     continue
                 end = nxt.get("round_end")
                 if game.rl_moves_first:

@@ -599,7 +599,10 @@ class MegaMekSimEnv(gymnasium.Env):
         every reward component on the round the action was taken in: cover /
         LOS against the enemy the RL unit was actually exposed to, and damage
         a unit takes while moving (a fall) in the step of its own round.  A
-        terminal observation has no ``round_end`` and is its own view.
+        terminal observation's units are the state the game ended in; its
+        ``round_end`` holds only the line of sight (``has_los_current`` /
+        ``_per_enemy``) for the reward, the observation's own fields staying
+        False (``Game._build_terminal_observation``).
         """
         round_end = obs_dict.get("round_end")
         if round_end is None:
