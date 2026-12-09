@@ -12,14 +12,25 @@ two of ``physical_punch_right`` and two of ``physical_preta_hunchback``
 
 A single punch draws two to-hit rolls in Java (``pr.roll`` and
 ``pr.rollRight``, TWGameManager.java:28485, 28591) and resolves a left one on
-the first (:11613). The sim draws the same: it places every left-punch phase
-but one (round 11 of game 1: no start of its stretch gives Java's critical
-roll after the location, under either order -- an unrecorded draw of another
-thread, the module docstring). Drawing one roll per punch (the sim before
-2026-12-08, the seeded control) places 10 of the 19. Right punches and kicks
-do not tell the orders apart (their roll is the last to-hit draw either way):
-both place them all, the control's check that the replay is not merely
-failing under it.
+the first (:11613). What the replay shows is an aggregate, not each phase
+(the module docstring): a draw order that is not Java's still places a phase
+by chance with probability 0.3-0.75 in the windows searched. Java's order
+places all 19 left-punch phases; the one-roll order (the sim before
+2026-12-08, the seeded control) places 10, about what chance gives (9.96
+expected); chance places all 19 with probability ~2e-6
+(``test_chance_level``). Right punches (10) and kicks (14) are placed under
+both orders: they do not tell the orders apart (their roll is the last to-hit
+draw either way), and that both place them is the check that the replay is not
+merely failing under the control.
+
+Every phase is placed only with Java's searchlight roll on a torso hit in the
+model (TWDamageManager.java:840-866; module docstring): without it rounds 2
+and 4 of ``physical_preta_hunchback_1`` and round 11 of
+``physical_punch_left_1`` are placed under no order (the roll's two draws lie
+between the location and the critical roll); with a searchlight that never
+breaks, round 13 of ``physical_punch_left_1`` (after round 11's roll of 7);
+with one that breaks on any roll, round 4 of ``physical_preta_hunchback_1``
+(after round 2's roll of 6).
 """
 
 from __future__ import annotations
@@ -34,8 +45,9 @@ import pytest
 from megamek_gym.sim import game_combat, melee
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import d6
+from tests.sim_validation import physical_stream
 from tests.sim_validation.physical_stream import (
-    initiative_chains, java_next_int, java_stream, stream_physical_game,
+    chance_tail, initiative_chains, java_next_int, java_stream, stream_physical_game,
 )
 
 FIXTURE = Path(__file__).parent / "data" / "physical_stream_games.json.gz"
@@ -70,23 +82,26 @@ def one_roll_per_punch():
         game_combat.declare_physical_attack = orig
 
 
-# game -> (placed, read, unplaced rounds) under Java's order / the control
+# game -> phases read (all placed) under Java's order
 EXPECTED = {
-    "physical_punch_left_1": ({"punch_left": 4}, {"punch_left": 5}, ["round 11"]),
-    "physical_punch_left_2": ({"punch_left": 4}, {"punch_left": 4}, []),
-    "physical_punch_left_3": ({"punch_left": 5}, {"punch_left": 5}, []),
-    "physical_punch_left_4": ({"punch_left": 5}, {"punch_left": 5}, []),
-    "physical_punch_right_1": ({"punch_right": 7}, {"punch_right": 7}, []),
-    "physical_punch_right_2": ({"punch_right": 3}, {"punch_right": 3}, []),
-    "physical_preta_hunchback_1": ({"kick_left": 3}, {"kick_left": 5}, ["round 2", "round 4"]),
-    "physical_preta_hunchback_2": ({"kick_left": 9}, {"kick_left": 9}, []),
+    "physical_punch_left_1": {"punch_left": 5},
+    "physical_punch_left_2": {"punch_left": 4},
+    "physical_punch_left_3": {"punch_left": 5},
+    "physical_punch_left_4": {"punch_left": 5},
+    "physical_punch_right_1": {"punch_right": 7},
+    "physical_punch_right_2": {"punch_right": 3},
+    "physical_preta_hunchback_1": {"kick_left": 5},
+    "physical_preta_hunchback_2": {"kick_left": 9},
 }
+# left-punch phases the one-roll control does not place
 ONE_ROLL = {
     "physical_punch_left_1": ["round 6", "round 10", "round 13"],
     "physical_punch_left_2": ["round 13"],
     "physical_punch_left_3": ["round 4"],
     "physical_punch_left_4": ["round 5", "round 7", "round 8", "round 9"],
 }
+# the bound test_chance_level holds chance to
+CHANCE_BOUND = 1e-4
 
 
 def test_java_random():
@@ -111,32 +126,82 @@ def test_initiative_chains(games):
             assert start <= end
 
 
-@pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_java_order(games, name):
+def _play(games, name):
     g = games[name]
-    res = stream_physical_game(g["obs"], g["seed"], BOARD)
-    placed, read, unplaced = EXPECTED[name]
-    assert dict(res.placed) == placed, res.summary()
-    assert dict(res.phases) == read, res.summary()
-    assert [w for w, _ in res.unplaced] == unplaced, res.summary()
+    return stream_physical_game(g["obs"], g["seed"], BOARD)
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED))
+def test_java_order_places_every_phase(games, name):
+    res = _play(games, name)
+    assert dict(res.phases) == EXPECTED[name], res.summary()
+    assert dict(res.placed) == EXPECTED[name], res.summary()
+    assert res.unplaced == [], res.summary()
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_one_roll_control(games, name):
     """The seeded error loses left-punch phases and nothing else."""
-    g = games[name]
     with one_roll_per_punch():
-        res = stream_physical_game(g["obs"], g["seed"], BOARD)
-    unplaced = [w for w, _ in res.unplaced]
-    if name in ONE_ROLL:
-        assert unplaced == ONE_ROLL[name], res.summary()
-    else:
-        assert unplaced == EXPECTED[name][2], res.summary()
+        res = _play(games, name)
+    assert [w for w, _ in res.unplaced] == ONE_ROLL.get(name, []), res.summary()
 
 
-def test_left_punch_totals(games):
-    left = [n for n in EXPECTED if "punch_left" in n]
-    read = sum(EXPECTED[n][1]["punch_left"] for n in left)
-    java = sum(EXPECTED[n][0]["punch_left"] for n in left)
-    control = read - sum(len(ONE_ROLL[n]) for n in left)
-    assert (java, control, read) == (18, 10, 19)
+def test_chance_level(games):
+    """Java's order places more left-punch phases than chance would.
+
+    The chance a draw order that is not Java's reproduces a phase's record
+    from one (start, searchlight) pair is measured on the one-roll control: its
+    matching pairs over the pairs it tried, every left-punch phase pooled
+    (16 / 1,513, about 1 in 95). Each phase, searched over the pairs Java's
+    order tried for it (the union over every initiative placement, so the
+    best-placement count is bounded), is then placed by chance with
+    p = 1 - (1 - q) ** pairs (0.32-0.76; 9.96 expected of 19). The
+    probability that chance places as many phases as Java's order does (19)
+    is ~1.8e-6, below CHANCE_BOUND; the control's own 10 is what chance gives.
+    Approximations: phases are taken as independent (the windows of adjacent
+    rounds overlap in some placements) and q as one rate for every phase (it
+    varies with the rolls a record holds)."""
+    left = sorted(ONE_ROLL)
+    java = {n: _play(games, n) for n in left}
+    with one_roll_per_punch():
+        wrong = {n: _play(games, n) for n in left}
+    tried = sum(w[1] for r in wrong.values() for w in r.windows.values())
+    matched = sum(w[2] for r in wrong.values() for w in r.windows.values())
+    q = matched / tried
+    probs = [1 - (1 - q) ** w[1] for r in java.values() for w in r.windows.values()]
+    placed = sum(r.placed["punch_left"] for r in java.values())
+    control = sum(r.placed["punch_left"] for r in wrong.values())
+    print(f"q = {matched} / {tried}; chance expects {sum(probs):.2f} of {len(probs)}; "
+          f"Java's order {placed}, control {control}; "
+          f"P(chance >= {placed}) = {chance_tail(probs, placed):.2e}")
+    assert (placed, control, len(probs)) == (19, 10, 19)
+    assert (matched, tried) == (16, 1513)
+    assert chance_tail(probs, placed) < CHANCE_BOUND
+    # the control is at chance level: not below what chance gives
+    assert chance_tail(probs, control) > 0.5
+
+
+@contextmanager
+def _patched(name, value):
+    old = getattr(physical_stream, name)
+    setattr(physical_stream, name, value)
+    try:
+        yield
+    finally:
+        setattr(physical_stream, name, old)
+
+
+@pytest.mark.parametrize("patch, unplaced", [
+    (("_TORSO", ()), {"physical_preta_hunchback_1": ["round 2", "round 4"],
+                      "physical_punch_left_1": ["round 11"]}),
+    (("_LIGHT_BREAKS", 13), {"physical_punch_left_1": ["round 13"]}),
+    (("_LIGHT_BREAKS", 2), {"physical_preta_hunchback_1": ["round 4"]}),
+], ids=["no_searchlight_roll", "searchlight_never_breaks", "searchlight_always_breaks"])
+def test_searchlight_controls(games, patch, unplaced):
+    """The searchlight roll in the model is what places the torso-hit phases
+    (module docstring): without it, or with a searchlight that never / always
+    breaks, the phases named go unplaced under Java's order."""
+    with _patched(*patch):
+        got = {n: [w for w, _ in _play(games, n).unplaced] for n in sorted(EXPECTED)}
+    assert {n: v for n, v in got.items() if v} == unplaced
