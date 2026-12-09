@@ -105,7 +105,8 @@ def test_reference_covers_the_cells(reference):
 
 
 @pytest.mark.parametrize("cell", ["locust_bf2", "jenner_downtown_sprint",
-                                  "jenner_bf2_jumpaction", "urbie_desert"])
+                                  "jenner_bf2_jumpaction", "urbie_desert",
+                                  "hbk_woodland_rlphys", "preta_desert_rlphys_random"])
 def test_games_match_the_reference(reference, cell, form):
     got = _replay(cell, reference, 2)
     ref = {"cells": {cell: reference["cells"][cell][:2]}}
@@ -127,12 +128,68 @@ def test_long_reference_covers_the_long_cells(long_reference):
     assert steps.count(40) >= 5                  # games to the 40-round limit
 
 
-@pytest.mark.parametrize("cell", ["locust_bf2_long", "hbk_downtown_long"])
+@pytest.mark.parametrize("cell", ["locust_bf2_long", "hbk_downtown_long",
+                                  "preta_grass_rlphys_random_long"])
 def test_long_games_match_the_reference(long_reference, cell, form):
     got = _replay(cell, long_reference, 1)
     ref = {"cells": {cell: long_reference["cells"][cell][:1]}}
     assert gh.compare(ref, {cell: got}) == []
     assert gh.compare_rewards(ref, {cell: got}) == []
+
+
+RL_PHYSICAL_CELLS = ("hbk_woodland_rlphys", "urbie_downtown_rlphys",
+                     "preta_desert_rlphys_random")
+RL_PHYSICAL_LONG_CELLS = ("hbk_woodland_rlphys_long", "urbie_downtown_rlphys_long",
+                          "preta_grass_rlphys_random_long")
+
+
+def test_rl_physical_cells_are_in_the_cell_sets():
+    assert set(RL_PHYSICAL_CELLS) <= set(gh.DEFAULT_CELLS)
+    assert set(RL_PHYSICAL_LONG_CELLS) <= set(gh.LONG_CELLS)
+    assert gh.RANDOM_PHYSICAL_CELLS == {"preta_desert_rlphys_random",
+                                        "preta_grass_rlphys_random_long"}
+    for cell in RL_PHYSICAL_CELLS:
+        if cell not in gh.RANDOM_PHYSICAL_CELLS:
+            assert gh.EXTRA_CELLS[cell][1]["rl_physical"] == "princess"
+    for cell in RL_PHYSICAL_LONG_CELLS:
+        if cell not in gh.RANDOM_PHYSICAL_CELLS:
+            assert gh.LONG_CELLS[cell][1]["rl_physical"] == "princess"
+
+
+@pytest.mark.parametrize("cell", ["hbk_woodland_rlphys", "preta_desert_rlphys_random"])
+def test_rl_physical_cells_play_rl_attacks(reference, cell):
+    """The reference games of the RL-physical cells contain the RL unit's own
+    kicks / punches (declared and hit), and the random cell's hook decides
+    them: its declarations are not always the rule's choice, and its games
+    are other games without the hook."""
+    env = gh.make_env(cell, Path(_MEGAMEK[0]))
+    seeds = gh._cell_seeds(8, 1000)          # the references' seeds
+    declared = hits = off_rule = 0
+    digests = []
+    for s in seeds:
+        d = gh._Digest()
+        gh.play_game(env, s, d, False)
+        digests.append(d.h.hexdigest())
+        rl_id = env._game.rl_unit.entity_id
+        for e in env._game.round_log:
+            rp = e.get("rl_physical")
+            if rp and rp["declared"] is not None:
+                declared += 1
+                off_rule += rp["declared"] != rp["rule_choice"]
+            hits += sum(1 for p in e.get("physical_results") or []
+                        if p.get("attacker") == rl_id and p.get("hit"))
+    assert declared >= 3 and hits >= 2, (declared, hits)
+    if cell in gh.RANDOM_PHYSICAL_CELLS:
+        assert off_rule >= 1
+        # control: the same games without the hook (the RL unit never attacks)
+        env._game.rl_physical_policy = None
+        plain = []
+        for s in seeds:
+            d = gh._Digest()
+            gh.play_game(env, s, d, False)
+            plain.append(d.h.hexdigest())
+        assert plain != digests
+    env.close()
 
 
 def _shift_rewards(monkeypatch, delta=0.25):
