@@ -1,7 +1,8 @@
 # Predictor-free reply block, trained: does a known-hex block reproduce the pred column's gain?
 
-Date: 2026-12-08 · Status: **running — dispatched 2026-12-09 06:49 UTC on the box (deploy `cdd8675`), queue
-`runs/queue__20261209_064926` (`99-known-reply.yaml`, from `configs/queue_known_reply_1208.yaml`)**
+Date: 2026-12-08 · Status: **concluded 2026-12-09 — reproduces: both predictor-free arms reproduce the like-for-like
+pred gain in both cells (R(kzero) 1.26 / 1.14, R(kstayflag) 0.77 / 1.06, every arm seed above every reach seed); fills
+read as equal, `zero` preferred** (box, deploy `cdd8675`, queue `runs/queue__20261209_064926`, `99-known-reply.yaml`)
 Git: megamek-gym branch `known-reply` off `pred-ablate-fix` (`c7c3304`, itself off `pred-ablate`, off master `7c00121`):
 the config switch `known_reply_channels` (+ `known_reply_fill`, `known_reply_flag`), its tests, the arm configs, the
 queue file and this entry; the agent only sized for the block's input channels (`spatial_agent_kwargs`, as for the
@@ -206,3 +207,140 @@ G(arm) = arm − reach-kr; P = pred-kr − reach-kr; R(arm) = G(arm) / P.
   chained evals. First 8 lanes (Preta pred / kstayflag / kzero, Hunchback pred, both seeds) at update 11–12 after
   ~8 min: 122–139 SPS per lane (Preta pred 122–127, kstayflag 132–133, kzero 135–136, Hunchback pred 135–139), ETAs
   5.9–6.7 h; host load 66 on 32 threads.
+- **2026-12-09 15:47 UTC — drained.** 48 / 48 entries `success` (16 training runs, 32 chained evals), wall 8.97 h
+  (estimate ~9.6 h), 67.7 training + 2.2 eval lane-h (estimate 72 + 3). Synced to the workstation (`sync_runs.py pull`).
+
+## Results
+
+Run names `cnn-mir-<cell>-desert-<arm>-kr1208__<seed>__20261209_*`. Greedy, eval seeds 1 + 2 pooled (2,000 games per
+run); cell mean = mean of the two training seeds.
+
+### Eval soundness (checked before reading)
+
+All 32 records: `summary.episodes` = 1,000 with 1,000 entries in the episode list, `deterministic: true`, checkpoint
+`checkpoints/latest.pt` at update 616 / step 2,996,224 (= each run's final update; every run `completed`, one session,
+616 updates, 2,996,224 steps), deploy-zone hash `ba2eda63870c` (= the runs' own and the `sb1202` / og1206 evals'),
+no `--config`, no predictor override, no ablation key, megamek-gym `cdd8675` clean, compiled pathfinder (fingerprint
+`f57cc0dd3a1bc2bc`). The short eval durations in the queue log (1.0–3.2 min) are the Hunchback and reach evals that ran
+as the box emptied: queue `duration_seconds` scale with the arm's step cost and game length (Hunchback reach: 14.2
+steps a game; Preta pred evals 8.8–9.6 min) and every log lists 1,000 episodes; none is short or empty.
+
+### Per run
+
+| Cell | Arm | seed 9401 W / L / D (W − L) | seed 9402 W / L / D (W − L) | mean W / L / D | mean W − L |
+|---|---|---|---|---|---|
+| Preta Desert | reach-kr | 64.65 / 17.65 / 17.70 (47.00) | 70.95 / 12.95 / 16.10 (58.00) | 67.80 / 15.30 / 16.90 | 52.50 |
+| Preta Desert | pred-kr | 75.05 / 14.45 / 10.50 (60.60) | 77.40 / 11.95 / 10.65 (65.45) | 76.23 / 13.20 / 10.58 | 63.03 |
+| Preta Desert | **kzero** | 77.50 / 14.30 / 8.20 (63.20) | 79.35 / 12.90 / 7.75 (66.45) | **78.43** / 13.60 / 7.98 | **64.83** |
+| Preta Desert | kstayflag | 75.20 / 12.05 / 12.75 (63.15) | 73.45 / 15.50 / 11.05 (57.95) | 74.33 / 13.78 / 11.90 | 60.55 |
+| Hunchback Desert | reach-kr | 61.90 / 21.25 / 16.85 (40.65) | 55.50 / 14.25 / 30.25 (41.25) | 58.70 / 17.75 / 23.55 | 40.95 |
+| Hunchback Desert | pred-kr | 69.50 / 21.60 / 8.90 (47.90) | 69.05 / 22.40 / 8.55 (46.65) | 69.28 / 22.00 / 8.73 | 47.28 |
+| Hunchback Desert | **kzero** | 73.05 / 19.10 / 7.85 (53.95) | 68.35 / 20.15 / 11.50 (48.20) | **70.70** / 19.63 / 9.68 | **51.08** |
+| Hunchback Desert | kstayflag | 70.45 / 20.90 / 8.65 (49.55) | 69.30 / 21.55 / 9.15 (47.75) | 69.88 / 21.23 / 8.90 | 48.65 |
+
+### Decision rule
+
+- **Step 0 (validity): met.** Every run 616 updates / 2,996,224 steps; game-hash gate IDENTICAL on both references in
+  both pathfinder forms on the deploy head (dispatch line). **P = 8.43 (Preta) / 10.58 (Hunchback) ≥ 8** in both
+  cells (pred seeds 75.05 / 77.40 and 69.50 / 69.05, all above both reach seeds): R is read.
+- **Step 1, per cell and arm:**
+
+  | Cell | Arm | G | R = G / P | seeds above both reach seeds | verdict |
+  |---|---|---|---|---|---|
+  | Preta Desert | kzero | +10.63 | **1.26** | yes (77.50 / 79.35 > 70.95) | **reproduces** |
+  | Preta Desert | kstayflag | +6.53 | **0.77** | yes (75.20 / 73.45 > 70.95) | **reproduces** (by 0.02) |
+  | Hunchback Desert | kzero | +12.00 | **1.13** | yes (73.05 / 68.35 > 61.90) | **reproduces** |
+  | Hunchback Desert | kstayflag | +11.18 | **1.06** | yes (70.45 / 69.30 > 61.90) | **reproduces** |
+
+- **Step 2 (overall): both arms reproduce in both cells — the question is answered yes.** The pred column's gain over
+  reach on these two cells does not need a predictor; a known-reply arm becomes the candidate in place of
+  `predicted_reply_channels` (a recipe change: the user's decision), and the breadth question is the follow-up.
+- **Step 3 (which fill): equal, `zero` preferred.** kstayflag − kzero = −4.10 (Preta) / −0.83 (Hunchback): ≥ 4 in one
+  cell only, so not a difference by the rule. (Direction: `stay` is never better; on Preta it is the one arm whose
+  seeds overlap pred's.)
+- **Step 4:** reach-kr − `sb1202` = +3.78 (Preta: 67.80 vs 64.03) / +2.05 (Hunchback: 58.70 vs 56.65); pred-kr −
+  og1206 = −0.93 (76.23 vs 77.15) / −2.75 (69.28 vs 72.03). So the like-for-like gain P (8.4 / 10.6) is smaller than
+  round two's +13.1 / +15.4: reach rose (seeded trainer, deploy; the Preta reach seeds are 6.3 apart, the larger spread
+  of the file) and pred fell slightly. Box SPS against the estimate: "Cost" below.
+
+kzero against pred directly: +2.20 (Preta) / +1.43 (Hunchback) win points, +1.80 / +3.80 W − L; on Hunchback the pred
+arm's gain is draws into wins *and* losses (L 17.75 → 22.00, W − L only +6.3 over reach), kzero's converts more of the
+draws into wins (L 19.63, W − L +10.1). Every known arm's draw share falls to 8–12 % from reach's 16.9 / 23.6 % — the
+Desert standoff draws the pred / oracle columns converted in round two; the entry asked for no further standoff
+reading.
+
+### Predictions scored
+
+| Quantity | Prediction (confidence) | Measured | Scored |
+|---|---|---|---|
+| P ≥ 8 in both cells | yes (80 %) | 8.43 / 10.58 | right (Preta by 0.4) |
+| R(kzero) | central 0.6; ≥ 0.75 at 35 % | 1.26 / 1.14 | wrong central; the 35 % bucket |
+| R(kstayflag) ≥ R(kzero) − 0.1 in both cells | yes (60 %) | Preta 0.77 vs 1.16 (no), Hunchback 1.06 vs 1.04 (yes) | wrong |
+| reach-kr within ± 4 of `sb1202` | yes (70 %) | +3.78 / +2.05 | right (Preta near the edge) |
+| pred-kr within ± 4 of og1206 | yes (70 %) | −0.93 / −2.75 | right |
+
+The hypothesis's "minus whatever the predicted half taught during training" was wrong in sign as much as in size: the
+predicted half taught nothing measurable here, and kzero sits at or above pred in both cells (not separated from pred:
+two seeds each, differences 1.4–2.2).
+
+### Cost (box, `progress.elapsed_seconds`, h per run; s1 / s2)
+
+| Cell | reach-kr | kzero | kstayflag | pred-kr | estimate kzero / kstayflag / pred | ratio to reach (kzero / kstayflag / pred) |
+|---|---|---|---|---|---|---|
+| Preta Desert | 3.20 / 3.22 (SPS 259 / 258) | 5.25 / 5.18 (158 / 160) | 5.13 / 5.19 (162 / 160) | 5.48 / 5.55 (151 / 150) | 5.35 / 5.79 / 6.27 | 1.62 / 1.61 / 1.72 |
+| Hunchback Desert | 3.16 / 2.93 (263 / 284) | 3.37 / 3.34 (247 / 249) | 3.56 / 3.46 (233 / 240) | 4.85 / 4.84 (171 / 171) | 3.70 / 3.81 / 4.12 | 1.10 / 1.15 / 1.59 |
+
+Load: the Preta pred / kzero / kstayflag and Hunchback pred runs filled the first wave (8.0 / 7.9 concurrent runs on
+average over their windows); the Hunchback known arms and both reach arms the second (7.3–7.7, the box emptying at the
+end), so the reach and Hunchback known runs had a slightly lighter box. Against `sb1202` reach (3.25 / 3.11 h, a full
+box of reach runs) the Hunchback pred ratio is still 1.5×. **Item 4 (Hunchback pred SPS):** on a full box the
+Hunchback pred arm runs 4.85 h, 1.5–1.6× reach — round two's 1.2× (3.37–3.96 h) was the emptying box, as that entry
+said, and the workstation's 1.30 understates the box ratio; the known arms on Hunchback cost 1.10–1.15×, as the
+workstation predicted (1.16–1.20). Per cell, the two-seed column: reach 6.4 / 6.1 h; kzero 10.4 / 6.7 h; pred 11.0 /
+9.7 h **plus** a predictor (5.3 / 5.9 h, round two) = 16.3 / 15.6 h. kzero costs 0.64 / 0.43 of the pred column with
+its predictor, 1.6 / 1.1× reach.
+
+## Conclusion
+
+**A reply block without any learned predictor reproduces the predicted-reply column's gain when a policy is trained
+with it.** On Preta and Hunchback Desert the known-only block (`known_reply_channels`, `known_reply_fill: zero`: the
+exchange planes at the enemy's actual hex when it has already moved or cannot move, nothing otherwise) wins 78.4 /
+70.7 % against reach 67.8 / 58.7 and pred 76.2 / 69.3 on the same deploy and seeded trainer: R = 1.26 / 1.14 of the
+like-for-like pred gain, every seed apart from reach, and at or above the pred column in both cells. The `stay` fill
+with the class plane does no better (74.3 / 69.9; equal by the rule, worse on Preta by 4.1). The frozen-policy readings
+(pred share, pred ablate) pointed the right way: the pred policies' gain was in the known half, and the predicted half
+did no measurable work in training.
+
+**Beside [oracle ablate](2026-12-09-oracle-ablate.md).** Its existence bound for a predictor-free block (frozen oracle
+policies fed the `kzero` / `kstayflag` inputs: 71.5 / 65.4) is beaten by 6.9 / 5.4 points: training with the block
+does what feeding a frozen exact-reply policy cannot. Against the carried-over columns (older deploys `609ff52` /
+`330b77e`, trainer before the seeding fix): kzero 78.4 / 70.7 vs pred 77.2 / 72.0 and oracle 80.0 / 77.3 (never re-run
+on `cdd8675`). Within this file pred and kzero are the like-for-like pair; the remaining distance to the oracle column
+(~1.6 Preta / ~6.6 Hunchback against a cross-deploy number) is roughly the size oracle ablate measured for the
+oracle policies' pending-half dependence (4.7 / 9.3), i.e. the reply information on moves-first decisions that neither
+the predictor nor the known block supplies. That gap is measured only across deploys.
+
+**For the open default decision ("predicted reply / known reply as the default", the user's):** the per-pairing
+predictor is no longer needed for the gain on these two cells; kzero matches or exceeds pred at 0.4–0.6 of its column
+cost (no 5–6 h predictor, 1.1–1.6× reach per run against 1.6–1.7×), and its enemy hex is a rules fact (opponent-
+agnostic by construction). Its two expected-damage planes keep the fire-control caveat above (Princess's fire-control
+port; a proxy to replace once firing control is the agent's). **Recommendation:** replace `predicted_reply_channels`
+by `known_reply_channels` (fill `zero`) as the candidate, and decide the default after the breadth arm (below) shows
+it does not hurt on cells where pred gained little — measured here only on the two cells with the largest pred gains.
+No default, recipe or BASELINES column changed.
+
+**Measured vs carried over.** Measured here: every reach-kr / pred-kr / kzero / kstayflag number, P, R, the box
+times. Carried over: `sb1202` and og1206 per-cell means (stored records re-read, same zone hash), the oracle column
+(80.0 / 77.3, og1206 on `330b77e`), the oracle-ablate bound (71.5 / 65.4), the predictor training times (round two).
+
+## Next steps (proposed, not started)
+
+1. **Known-reply breadth** (box): kzero vs reach-kr on the other round-two / gap-probe cells (Trebuchet Desert,
+   Jenner Desert, Jenner / Preta / Hunchback Woodland, UrbanMech Desert), 2 seeds, same seeded trainer — does the
+   predictor-free block keep pred's "never worse than reach" and its gains where pred gained? 6 cells × {kzero,
+   reach-kr} × 2 seeds = 24 runs, ~90–110 lane-h, ~12–14 h wall on 8 lanes (the old pred / reach columns read across
+   deploys, as here). Decides the default question.
+2. **Oracle on this deploy** (box, cheap add to 1): reachreply arms of Preta / Hunchback Desert on the seeded trainer,
+   to size the kzero → oracle gap like for like (4 runs; oracle runs are 2–5× reach).
+3. The BACKLOG row "Oracle policies with the learned predictor's hex" was conditional on the known arms landing below
+   pred: they did not, so it is deprioritised (kept proposed).
