@@ -218,6 +218,11 @@ against `sb1202`'s 370).
 
 ## Runs
 
+**Dispatched 2026-12-09 15:56 UTC** on the box at master `753d2ef` (does not contain `a0435df`; game-hash gate in
+the image IDENTICAL on `game_hashes.json` and `game_hashes_long.json` in both pathfinder forms, compiled fingerprint
+`f57cc0dd3a1bc2bc`), inbox file `99z-no-contact-cost.yaml` → `runs/queue__20261209_155635` (69 entries, 8 lanes).
+Expected drain ~03:00–04:40 UTC 2026-12-10 (11.1–12.7 h).
+
 <!-- after the run: experiments.py md 'runs/cnn-mir-*-desert-*-nc1209__*' --eval -->
 
 ## Results
