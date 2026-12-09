@@ -41,6 +41,13 @@ the next build; branch 4 sends the form back to the design note.
 | 7. Baseline comparability | **(a)**: master without the terminal-step fix, against the stored `sb1202` / `tc02` runs, plus one reproduction run as the guard (below) | — | — |
 | 8. Self-play / 1 vs N | Contact with **any** live enemy (`has_los_current` is the OR over live enemies; `los_range` per enemy) | — | Changes nothing in 1v1 |
 
+**Every game-ending step is uncharged** — the kill step, the round-cap step and a step whose round the opponents'
+opening move ends — wider than the design note's lean (question 5: skip the kill step only). Charging the cap step
+correctly needs the cap round's real line of sight, which only the pending terminal-step fix supplies (master's terminal
+observation reads False, so the term would charge every cap step regardless of contact); the cap step is left out
+rather than charged wrongly. Its size: one round's cost discounted to the start, about c·γ^n for a cap round n
+(0.2 · 0.9^40 ≈ 0.003 at the recipe's cap 40), and at most c on the step itself.
+
 **Interaction with the terminal-step fix** (branch `terminal-obs-reward`, `a0435df`, not on master): it gives the
 terminal observation a `round_end` with the real line of sight. The term gates on `terminated` / `truncated` first and
 never reads a terminal step's line of sight, so its value is the same with or without the fix (checked: the new
@@ -60,8 +67,9 @@ plus one delta, seeds 9401 / 9402, 2 × 1,000 greedy evals chained (eval seeds 1
 | `nc02` | `no_contact_cost: 0.2` (`los`, not annealed) | UrbanMech, Hunchback (decisive), Preta (trade-predicted), Jenner, Trebuchet (controls) | 10 |
 | `nc01` | `no_contact_cost: 0.1` | UrbanMech, Hunchback, Jenner, Trebuchet | 8 |
 | `tc02rep` | none: `configs/desert_standoff_1206/urbie_desert_tc02.yaml` with only `exp_name` changed | UrbanMech, seed 9401 | 1 |
+| `sbrep` | none: the `sb1202` config of the cell and seed with only `exp_name` changed (same-file baseline of the controls) | Jenner, Trebuchet | 4 |
 
-Baselines (stored, not run here): `sb1202` 3M runs (`runs/cnn-mir-<cell>-desert-sb1202__940{1,2}__*`, deploy
+Baselines: the same-file `sbrep` reruns for the controls (above), and stored: `sb1202` 3M runs (`runs/cnn-mir-<cell>-desert-sb1202__940{1,2}__*`, deploy
 `609ff52`) and `tc02` (`runs/cnn-mir-<cell>-desert-tc02-ds1206__940{1,2}__*`, deploy `3a162de`); `tc01` UrbanMech /
 Hunchback as the dose comparator. Locust (a `tc02` *trades* cell) is left out: not in the note's arm set, seed-split
 baseline (s 18.9 / 2.5); +2 runs, +2.3 h wall if the director wants it (two lines in the queue file).
@@ -79,8 +87,15 @@ What on master since the baselines could make a new run not comparable:
   env-worker / trainer RNG seeding (`bf262c5`, `d6801aa`): a training run at the same seed is a different random draw
   than `sb1202`'s, as `tc02` already was; file 98 compared `tc02` with `sb1202` on that footing, and the scope
   close-out showed the stored `sb1202` checkpoints play identical games on the newer sim [C].
-- **Pending branches** that could reach the deploy: `terminal-obs-reward` (changes every arm's last-step reward: the
-  arms would no longer share the baselines' objective) and `trainer-hygiene` (`train_ppo.py`).
+- **`trainer-hygiene`, merged on master since this branch point** (with the two-digest game-hash tool and
+  `housekeeping-1209`), changes no recipe run: its trainer changes are logged loss scalars (means per update: logging
+  only), a refusal at load of a minibatch layout with a one-sample minibatch (does not trigger for these runs: 38 envs ×
+  128 steps in 4 minibatches, 1,216 samples each) and a change of the `agent_target` fire mask, which the recipe
+  (`firing_mode: heuristic`) does not use. The reviewer ran deploy `3a162de`'s own `game_hash.py` and its reference
+  against the merged tree: only the 11 sprint-cell games differ (Princess sprints, off in the recipe), every Desert cell
+  IDENTICAL.
+- **Pending branch** that could reach the deploy: `terminal-obs-reward` (changes every arm's last-step reward: the
+  arms would no longer share the baselines' objective).
 
 Guard: **`tc02rep`** re-trains the stored `ds-urbie-tc02` run (same config, seed 9401) on this deploy. Training is a
 deterministic function of the config seed (`tests/test_train_seeding.py`; same box, same 8-lane torch thread count), so
@@ -88,6 +103,12 @@ on an unchanged training function it reproduces the stored run's totals (199,541
 and both eval records (seed 1: 705 / 218 / 77; seed 2: 673 / 258 / 69) exactly. **Dispatch check:** the deploy head
 must not contain `a0435df` (`git merge-base --is-ancestor a0435df <head>` must fail); if the fix has merged by then,
 this file needs a same-file `sb1202` + `tc02` baseline (option (b), +20 runs) instead.
+
+Same-file baseline of the controls: **`sbrep`** reruns the `sb1202` recipe (no cost) on the Jenner and Trebuchet
+cells, both seeds. The decision turns on the controls' Δ(W − L) against a −2.5 guard, and the stored `sb1202` runs were
+trained two deploys ago, before the trainer seeding change: a rerun cannot reproduce them, and the guard would be read
+against a training-draw noise of unknown size. `sbrep` and the `nc` arms share the deploy and the seeding, so their
+difference is the term's alone; `sbrep` − `sb1202` measures the draw noise on these cells.
 
 ## Readings
 
@@ -116,12 +137,19 @@ part of the Jenner's tax likely came from the urgency `time_cost` puts on in-sig
 
 Per arm (`nc02`, `nc01`), the scope entry's per-cell rule against `sb1202` (solved: s ≤ 5 % on every seed and
 Δ(W − L) ≥ −2.5; solved well: also Δ(W − L) ≥ +5; trades: mean s ≤ 10 % and Δ(W − L) ≤ −5; partial: mean s ≤ half
-the baseline's; else no effect) on UrbanMech / Hunchback; on the controls the guard Δ(W − L) ≥ −2.5 vs `sb1202`.
+the baseline's; else no effect) on UrbanMech / Hunchback; on the controls the guard Δ(W − L) ≥ −2.5 (against the baseline step 0 names).
 
 0. **Comparability first.** `tc02rep` identical to `ds-urbie-tc02` (totals and both eval records) → read as is. Not
    identical but within the scope's noise (|Δ(W − L)| ≤ 2.5 and s within 2 points of `tc02`'s on the reading) → read as
    is, noted. Beyond that → the deploy changed training: every verdict below is provisional and a same-file `sb1202` /
    `tc02` baseline follows before any recommendation.
+   **Controls' baseline.** Each control's Δ(W − L) (guard and the comparison with `tc02`) is computed against both the
+   same-file `sbrep` and the stored `sb1202`. When the two readings agree (same side of −2.5, and of `tc02`'s Δ + 2.5)
+   the verdict stands. When they disagree, the **same-file `sbrep` governs** (same deploy and seeding as the arms) and
+   the stored reading is reported beside it; if in addition `sbrep` − `sb1202` exceeds 2.5 in |Δ(W − L)| on that cell,
+   the control's verdict is marked noise-limited (the guard's margin is within the measured training-draw noise) and a
+   branch that rests on it is reported as provisional. The standoff cells stay read against the stored `sb1202` (their
+   decisive gaps are large; no same-file baseline there).
 1. **Narrow stall price works** — an arm *solves* (or better) both UrbanMech and Hunchback and both controls pass the
    guard. Recommend that arm (the lower dose if both qualify) as the stall-price candidate for the next scoreboard
    recipe: the user's decision; the Preta verdict reported beside it.
@@ -129,23 +157,31 @@ the baseline's; else no effect) on UrbanMech / Hunchback; on the controls the gu
    Δ(W − L) is ≥ 2.5 above `tc02`'s: the form is preferred to `time_cost`, the remainder is the short-disengagement
    charge; propose building B2 (grace k = 3, a contact-counter observation feature: `OBS_SIZE` change, the user's call)
    as the next row.
-3. **Same tax** — an arm solves both, and a failing control is within 2.5 of `tc02`'s Δ(W − L): the per-round form
+3. **Same tax** — an arm solves both, and a failing control is not ≥ 2.5 above `tc02`'s Δ(W − L) (within 2.5 of it,
+   or worse than it): the per-round form
    prices the controls as `time_cost` does (the pre-reading's [I] confirmed); B2 is the only no-contact lever left;
    propose it as in 2, with that evidence.
 4. **Does not reach** — no arm solves both standoff cells: the narrow form loses what `time_cost` had (against the note's
    §3 [I]); read `reward/NoContactCostReward` and the stand's charged rounds before proposing anything.
+
+Branches 1–4 are exhaustive. *Amended after review, before dispatch (nothing had run):* branch 3 first read "within 2.5
+of `tc02`'s Δ", which left a failing control more than 2.5 worse than `tc02` in no branch; step 0's controls'
+baseline (`sbrep` beside `sb1202`) was added in the same amendment.
 
 Arms are read in the order `nc02`, `nc01`; when they land in different branches, the better branch (1 > 2 > 3 > 4)
 decides and both are reported. The Preta is reported per arm, never decisive.
 
 ## Records (preparation)
 
-- Tests: `tests/test_no_contact_cost.py` (29): constructed reward views (in / out of sight, beyond range, usable weapons
+- Tests: `tests/test_no_contact_cost.py` (30 after review; 29 before): constructed reward views (in / out of sight, beyond range, usable weapons
   only, 1 vs N, a destroyed enemy, game-ending steps by `terminated` and `truncated`), composite (component only when
   on, order, weight, anneal exemption both ways, episode totals), config (defaults, `LEGACY_DEFAULTS`, validation incl.
   Java refused, YAML round trip, a saved config without the keys loads off), seeded random-action games (Desert
   Mountain 2 Jenner 1v1 cap 12, Woodland Hunchback vs two Locusts) where every step's weighted term equals an
   independent recomputation from the round log's end-of-round snapshot and the LOS table (kill and cap endings seen),
+  moves-first and moves-second decisions both seen and both charged (added after review), the term under
+  `obs_los_rule` (the reward view follows the rule: the charge = `firing.unit_los` on the end-of-round units, on
+  BattleForce 2 games where the rule and the standing table differ; added after review),
   a game ended by the opponents' opening move, seeded-error controls (charging the terminal step; reading the raw
   observation instead of the round's end view; the two definitions told apart), off = unchanged rewards, a short
   `train_ppo.py` run (TensorBoard `reward/NoContactCostReward`) + `eval.py`, the queue file's configs.
@@ -157,16 +193,18 @@ decides and both are reported. The Preta is reported per arm, never decisive.
   master-specific on the first try (a term reading the terminal view's line of sight is caught on master, where it reads
   False, but not where the fix supplies a real one for a kill in sight); it now charges the last step outright and
   holds on both trees.
-- `train_queue.py configs/queue_no_contact_cost_1209.yaml --parallel 8 --dry-run`: 19 training + 38 eval commands.
+- `train_queue.py configs/queue_no_contact_cost_1209.yaml --parallel 8 --dry-run`: 23 training + 46 eval commands
+  (after the review amendment: + 4 `sbrep` runs).
 
 ## Cost
 
 Box, 8 lanes. Run times [M, carried from file 98's measured wall times, `runs/queue__20261207_171857`]: per cell the
 `tc02` run (UrbanMech 3.0 / 3.1 h, Hunchback 3.1 / 3.2, Preta 3.8 / 3.8, Jenner 4.6 / 4.3, Trebuchet 3.6 / 3.6) for
 `nc02` and `tc02rep`, `tc01` for `nc01` UrbanMech / Hunchback (2.3 / 2.4, 3.2 / 3.1), the control's `tc02` time for
-`nc01` Jenner / Trebuchet (no `tc01` control run exists) [I]. Evals 1.95 min each (file 98's 68 evals). Total **66.1
-training lane-h + 1.2 eval lane-h, ~10.1 h wall** (scheduler simulation, longest first, evals first into a free lane);
-~11.6 h with a 15 % margin (a cost that shortens games changes the per-step cost: `tc02` UrbanMech ran at 278 SPS
+`nc01` Jenner / Trebuchet (no `tc01` control run exists) [I], and the stored `sb1202` runs for `sbrep` (Jenner 4.3 /
+4.5 h, Trebuchet 3.6 / 3.3 h, run.json created → ended) [M]. Evals 1.95 min each (file 98's 68 evals). Total **81.8
+training lane-h + 1.5 eval lane-h, ~11.1 h wall** (scheduler simulation, longest first, evals first into a free lane);
+~12.7 h with a 15 % margin (a cost that shortens games changes the per-step cost: `tc02` UrbanMech ran at 278 SPS
 against `sb1202`'s 370).
 
 ## Dispatch (for the director)

@@ -242,16 +242,18 @@ def _play(cfg, seed):
         dest = rng.choice(np.flatnonzero(masks["dest_mask"]))
         fac = rng.choice(np.flatnonzero(masks["facing_mask"][dest]))
         played = game.round
+        first = game.rl_moves_first
         _, _, term, trunc, info = env.step(np.array([dest, fac]))
         got = dict((n, w) for n, _, w in env.reward_fn.last_details)["NoContactCostReward"]
         if term or trunc:
             kind = "cap" if trunc else (
                 "opening" if game.round_log[-1]["rl_movement"] is None else "kill")
-            rows.append((got, 0.0, kind))
+            rows.append((got, 0.0, kind, first))
             break
         (entry,) = [e for e in game.round_log if e["round"] == played and e["rl_movement"] is not None]
         exp = cfg.no_contact_cost * _expected_charge(game, entry, cfg.no_contact_def)
-        rows.append((got, exp, None))
+        assert entry["rl_moves_first"] == first
+        rows.append((got, exp, None, first))
     env.close()
     return rows, info
 
@@ -260,9 +262,14 @@ def _play(cfg, seed):
 def test_seeded_games_match_recomputation(definition):
     """Random-action games on Desert Mountain 2 (1v1, cap 12 to see cap endings) and Woodland
     (1 vs 2): every step's weighted term = c × the recomputation; the summed term = the episode
-    total in info; every game's last step uncharged; kill and cap endings both seen."""
+    total in info; every game's last step uncharged; kill and cap endings both seen; moves-first
+    and moves-second decisions both occur and both have charged steps (the round's end view is
+    the live state on the first, the ``round_end`` from before the opponents' opening move on the
+    second)."""
     kinds = set()
     charged = 0
+    decisions = {True: 0, False: 0}
+    charged_by_order = {True: 0, False: 0}
     cells = [
         (MegaMekConfig(board=DESERT, rl_unit="Jenner JR7-D", opponent_unit="Jenner JR7-D",
                        randomize_start=True, max_game_rounds=12, reward_mode="expected",
@@ -275,9 +282,11 @@ def test_seeded_games_match_recomputation(definition):
     for cfg, seeds in cells:
         for seed in seeds:
             rows, info = _play(cfg, seed)
-            for got, exp, kind in rows:
+            for got, exp, kind, first in rows:
                 assert got == pytest.approx(exp), (cfg.board, seed, rows)
                 charged += got != 0
+                decisions[first] += 1
+                charged_by_order[first] += got != 0
                 if kind:
                     kinds.add(kind)
             assert rows[-1][0] == 0.0
@@ -285,6 +294,70 @@ def test_seeded_games_match_recomputation(definition):
                 sum(r[0] for r in rows))
     assert {"cap", "kill"} <= kinds, kinds
     assert charged > 0
+    assert decisions[True] > 0 and decisions[False] > 0, decisions
+    assert charged_by_order[True] > 0 and charged_by_order[False] > 0, charged_by_order
+
+
+def test_obs_los_rule_reward_view():
+    """Under ``obs_los_rule`` the reward view's line of sight comes from the rule
+    (``Game._los_from_rl`` -> ``obs_los.los_current``), and the term follows it: per non-terminal
+    step the charge = c x (no ``firing.unit_los`` line to any live enemy) on the units as they
+    stood at the end of the played round -- taken by the test itself, just before the opponents'
+    opening move of the next round, else on the live units after the step. BattleForce 2 (water)
+    with random actions; steps on which the rule and the standing table differ occur and are
+    charged by the rule."""
+    import numpy as np
+    from megamek_gym.sim import firing
+    from megamek_gym.sim.env import MegaMekSimEnv
+    cfg = MegaMekConfig(board="Map Set 6/16x17 BattleForce 2", rl_unit="Jenner JR7-D",
+                        opponent_unit="Jenner JR7-D", randomize_start=True, max_game_rounds=20,
+                        obs_los_rule=True, no_contact_cost=0.2)
+
+    def contact(game):
+        rl = game.rl_unit
+        live = [o for o in game.opp_units if not o.destroyed and o.deployed]
+        rule = any(firing.unit_los(rl, o, game.board, game.los_table)[0] for o in live)
+        table = any(game.los_table.has_los(rl.x, rl.y, o.x, o.y) for o in live)
+        return rule, table
+
+    steps = differ = 0
+    orders = set()
+    for seed in range(1, 13):
+        env = MegaMekSimEnv(config=cfg)
+        env.reset(seed=seed)
+        game = env._game
+        assert game.obs_los_rule
+        rng = np.random.default_rng(seed)
+        captured = []
+        orig = game._move_all_opponents
+
+        def opening(rl_has_moved, _orig=orig, _g=game, _cap=captured):
+            if not rl_has_moved:
+                _cap.append(contact(_g))
+            return _orig(rl_has_moved=rl_has_moved)
+        game._move_all_opponents = opening
+        while True:
+            masks = env.action_masks()
+            dest = rng.choice(np.flatnonzero(masks["dest_mask"]))
+            fac = rng.choice(np.flatnonzero(masks["facing_mask"][dest]))
+            captured.clear()
+            _, _, term, trunc, _ = env.step(np.array([dest, fac]))
+            got = dict((n, w) for n, _, w in env.reward_fn.last_details)["NoContactCostReward"]
+            if term or trunc:
+                assert got == 0.0
+                break
+            if game.rl_moves_first:
+                assert not captured
+                rule, table = contact(game)
+            else:
+                (rule, table), = captured
+            assert got == pytest.approx(0.0 if rule else -0.2), (seed, game.round)
+            steps += 1
+            differ += rule != table
+            orders.add(game.rl_moves_first)
+        env.close()
+    assert steps > 0 and orders == {True, False}
+    assert differ > 0, "no step on which the rule and the standing table differ"
 
 
 def test_opening_move_ending_uncharged():
@@ -450,7 +523,8 @@ def test_train_and_eval(tmp_path):
 def test_queue_configs():
     """configs/queue_no_contact_cost_1209.yaml: every nc arm config = the sb1202 config of its cell
     and seed (configs/open_board_retrain_1202) plus exp_name and the arm's three keys; the
-    reproduction config = the stored ds-urbie-tc02 config but for exp_name; every entry chains
+    reproduction config = the stored ds-urbie-tc02 config but for exp_name; the same-file sb1202
+    reruns (sbrep) = the sb1202 config of their cell and seed but for exp_name; every entry chains
     evals on seeds 1, 2; entries are longest-first by cell."""
     q = yaml.safe_load((ROOT / "configs" / "queue_no_contact_cost_1209.yaml").read_text())
     arm_keys = {"nc02": {"no_contact_cost": 0.2, "no_contact_def": "los", "no_contact_anneal": False},
@@ -466,6 +540,10 @@ def test_queue_configs():
         if arm == "tc02rep":
             base = yaml.safe_load((ROOT / "configs/desert_standoff_1206/urbie_desert_tc02.yaml").read_text())
             want = {}
+        elif arm == "sbrep":
+            base = yaml.safe_load((ROOT / "configs" / "open_board_retrain_1202" /
+                                   f"{cell}_desert{'_s9402' if s9402 else ''}.yaml").read_text())
+            want = {}
         else:
             base = yaml.safe_load((ROOT / "configs" / "open_board_retrain_1202" /
                                    f"{cell}_desert{'_s9402' if s9402 else ''}.yaml").read_text())
@@ -477,9 +555,11 @@ def test_queue_configs():
         cfg = MegaMekConfig.load(str(path))
         assert cfg.board == DESERT and cfg.total_timesteps == 3_000_000
         seen.add((cell, arm, s9402))
-    assert len(seen) == len(q["runs"]) == 19
+    assert len(seen) == len(q["runs"]) == 23
     for cell in ("urbie", "hbk", "preta", "jenner", "treb"):
         assert {(cell, "nc02", False), (cell, "nc02", True)} <= seen
     for cell in ("urbie", "hbk", "jenner", "treb"):
         assert {(cell, "nc01", False), (cell, "nc01", True)} <= seen
     assert ("urbie", "tc02rep", False) in seen
+    for cell in ("jenner", "treb"):
+        assert {(cell, "sbrep", False), (cell, "sbrep", True)} <= seen

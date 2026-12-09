@@ -4,14 +4,16 @@
 # a0435df): the arms are read against the stored sb1202 / tc02 runs, trained without it (entry, 'Comparability').
 # Configs: configs/no_contact_cost_1209/ = configs/open_board_retrain_1202/<unit>_desert[_s9402].yaml (the sb1202 configs)
 # with exp_name *-<arm>-nc1209 and no_contact_cost 0.2 (nc02) / 0.1 (nc01), no_contact_def los, no_contact_anneal false;
-# urbie_desert_tc02rep.yaml = configs/desert_standoff_1206/urbie_desert_tc02.yaml with exp_name only
+# urbie_desert_tc02rep.yaml = configs/desert_standoff_1206/urbie_desert_tc02.yaml with exp_name only;
+# <unit>_desert_sbrep[_s9402].yaml = the sb1202 config with exp_name only (same-file baseline of the controls)
 # (tests/test_no_contact_cost.py::test_queue_configs).
 # Arms x seeds 9401 / 9402: nc02 x UrbanMech / Hunchback / Preta / Jenner / Trebuchet Desert; nc01 x UrbanMech / Hunchback /
-# Jenner / Trebuchet Desert; tc02rep x UrbanMech seed 9401 only (expected to reproduce ds-urbie-tc02's run bit for bit).
+# Jenner / Trebuchet Desert; sbrep (sb1202 recipe, no cost) x Jenner / Trebuchet Desert; tc02rep x UrbanMech seed 9401
+# only (expected to reproduce ds-urbie-tc02's run bit for bit).
 # Evals: 2 x 1000 deterministic greedy episodes per run (eval seeds 1, 2), own config, chained (as sb1202 / file 98).
-# 19 training entries + 38 chained evals = 57 commands, longest first. Estimate (box, 8 lanes, file 98's measured
-# tc02 / tc01 run times per cell; nc01 controls at their tc02 times): 66.1 training lane-h + 1.2 eval lane-h,
-# ~10.1 h wall (scheduler simulation), ~11.6 h with a 15 % margin.
+# 23 training entries + 46 chained evals = 69 commands, longest first. Estimate (box, 8 lanes, file 98's measured
+# tc02 / tc01 run times per cell; nc01 controls at their tc02 times; sbrep at the stored sb1202 runs' times):
+# 81.8 training lane-h + 1.5 eval lane-h, ~11.1 h wall (scheduler simulation), ~12.7 h with a 15 % margin.
 runs:
 - name: nc-jenner-nc02
   config: configs/no_contact_cost_1209/jenner_desert_nc02.yaml
@@ -19,6 +21,12 @@ runs:
 - name: nc-jenner-nc01
   config: configs/no_contact_cost_1209/jenner_desert_nc01.yaml
   evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | jenner desert no-contact cost 0.1 (los) | seed 9401'}
+- name: nc-jenner-sbrep-9402
+  config: configs/no_contact_cost_1209/jenner_desert_sbrep_s9402.yaml
+  evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | jenner desert sb1202 recipe rerun, no cost (same-file baseline) | seed 9402'}
+- name: nc-jenner-sbrep
+  config: configs/no_contact_cost_1209/jenner_desert_sbrep.yaml
+  evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | jenner desert sb1202 recipe rerun, no cost (same-file baseline) | seed 9401'}
 - name: nc-jenner-nc02-9402
   config: configs/no_contact_cost_1209/jenner_desert_nc02_s9402.yaml
   evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | jenner desert no-contact cost 0.2 (los) | seed 9402'}
@@ -43,6 +51,12 @@ runs:
 - name: nc-treb-nc01-9402
   config: configs/no_contact_cost_1209/treb_desert_nc01_s9402.yaml
   evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | treb desert no-contact cost 0.1 (los) | seed 9402'}
+- name: nc-treb-sbrep
+  config: configs/no_contact_cost_1209/treb_desert_sbrep.yaml
+  evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | treb desert sb1202 recipe rerun, no cost (same-file baseline) | seed 9401'}
+- name: nc-treb-sbrep-9402
+  config: configs/no_contact_cost_1209/treb_desert_sbrep_s9402.yaml
+  evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | treb desert sb1202 recipe rerun, no cost (same-file baseline) | seed 9402'}
 - name: nc-hbk-nc02-9402
   config: configs/no_contact_cost_1209/hbk_desert_nc02_s9402.yaml
   evals: {seeds: [1, 2], label: 'no-contact cost 2026-12 | hbk desert no-contact cost 0.2 (los) | seed 9402'}
