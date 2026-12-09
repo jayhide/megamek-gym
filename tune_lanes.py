@@ -229,7 +229,8 @@ def run_arm(arm, cfg, work_dir, args):
     cfg_path, queue_path = write_arm_files(arm_dir, cfg, arm["lanes"])
     queue_dir = arm_dir / "queue"
     env = {**os.environ, resources.ENV_VAR: str(arm["threads"])}
-    cmd = [sys.executable, "train_queue.py", str(queue_path),
+    cmd = [sys.executable, str(Path(__file__).resolve().parent / "train_queue.py"),
+           str(queue_path),
            "--parallel", str(arm["lanes"]), "--queue-dir", str(queue_dir),
            "--status-interval", "0"]
     result = {"lanes": arm["lanes"], "threads": arm["threads"], "label": label,

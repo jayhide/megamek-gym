@@ -18,7 +18,11 @@ changed, every other cell identical), both forms identical; and on rerecord-1207
 362cc66 (2026-12-06: master 0fea999's buildings port B2-B4 on Downtown, the sprint
 review fixes in the two sprint cells, the round log's new ``mp_sprint`` field in
 16 + 6 games of other cells; the re-measured Downtown zone counts, cut lists
-unchanged), both forms identical. A
+unchanged), both forms identical. Since 2026-12-08 each game has two digests,
+the game (``hash``) and its rewards (``reward_hash``): both references were
+re-recorded in that format on game-hash-split (the tool change on master
+cdd8675's sim, where the one-digest check was IDENTICAL on both references, both
+forms; the new references identical in both forms). A
 subset replays here in both forms of the search (the compiled pathfinder, built for
 the session by conftest, and the Python body); the full gate is ``game_hash.py
 check tests/data/game_hashes.json --jobs 12`` (~1 min). The gate must notice a
@@ -32,7 +36,8 @@ inlined.)
 ``tests/data/game_hashes_long.json`` holds the long-game cells
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
 on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
-on 7830c0d, on dba7421, on 39f3d84, on 8a03089 (zone data) and on 362cc66.
+on 7830c0d, on dba7421, on 39f3d84, on 8a03089 (zone data), on 362cc66 and in the
+two-digest format on game-hash-split (sim cb63d91).
 """
 
 from __future__ import annotations
@@ -81,24 +86,32 @@ def _replay(cell, reference, n):
     return got
 
 
+#: the sim the games of both references were recorded on (the two-digest format
+#: first recorded there: master cdd8675's megamek_gym, last changed in cb63d91)
+REFERENCE_SIM = "cb63d91"
+
+
 def test_reference_covers_the_cells(reference):
-    # re-recorded on 6c3334d (Princess's sprints: 11 games of the two sprint
-    # cells); the long reference stays on 362cc66
-    assert reference["sim"] == "6c3334d"
+    assert reference["format"] == gh.FORMAT
+    assert reference["sim"] == REFERENCE_SIM
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
+        assert all(len(g["hash"]) == 32 and len(g["reward_hash"]) == 32 for g in games)
 
 
 @pytest.mark.parametrize("cell", ["locust_bf2", "jenner_downtown_sprint",
                                   "jenner_bf2_jumpaction", "urbie_desert"])
 def test_games_match_the_reference(reference, cell, form):
     got = _replay(cell, reference, 2)
-    assert gh.compare({"cells": {cell: reference["cells"][cell][:2]}}, {cell: got}) == []
+    ref = {"cells": {cell: reference["cells"][cell][:2]}}
+    assert gh.compare(ref, {cell: got}) == []
+    assert gh.compare_rewards(ref, {cell: got}) == []
 
 
 def test_long_reference_covers_the_long_cells(long_reference):
-    assert long_reference["sim"] == "362cc66"
+    assert long_reference["format"] == gh.FORMAT
+    assert long_reference["sim"] == REFERENCE_SIM
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)
@@ -112,7 +125,78 @@ def test_long_reference_covers_the_long_cells(long_reference):
 @pytest.mark.parametrize("cell", ["locust_bf2_long", "hbk_downtown_long"])
 def test_long_games_match_the_reference(long_reference, cell, form):
     got = _replay(cell, long_reference, 1)
-    assert gh.compare({"cells": {cell: long_reference["cells"][cell][:1]}}, {cell: got}) == []
+    ref = {"cells": {cell: long_reference["cells"][cell][:1]}}
+    assert gh.compare(ref, {cell: got}) == []
+    assert gh.compare_rewards(ref, {cell: got}) == []
+
+
+def _shift_rewards(monkeypatch, delta=0.25):
+    """A reward-only change: every step's reward moved, nothing else."""
+    from megamek_gym.sim.env import MegaMekSimEnv
+    real = MegaMekSimEnv.step
+
+    def step(self, action):
+        obs, reward, term, trunc, info = real(self, action)
+        return obs, reward + delta, term, trunc, info
+    monkeypatch.setattr(MegaMekSimEnv, "step", step)
+
+
+def test_a_reward_only_change_leaves_the_game_digest(reference, monkeypatch):
+    _shift_rewards(monkeypatch)
+    got = _replay("locust_bf2", reference, 2)
+    ref = {"cells": {"locust_bf2": reference["cells"]["locust_bf2"][:2]}}
+    assert gh.compare(ref, {"locust_bf2": got}) == []
+    assert len(gh.compare_rewards(ref, {"locust_bf2": got})) == 2
+
+
+def _mini_reference(reference, tmp_path, **edit):
+    """A one-game reference file (locust_bf2, first game), fields edited."""
+    ref = {k: v for k, v in reference.items() if k != "cells"}
+    game = dict(reference["cells"]["locust_bf2"][0], **edit)
+    ref["cells"] = {"locust_bf2": [game]}
+    path = tmp_path / "ref.json"
+    path.write_text(json.dumps(ref, indent=1) + "\n")
+    return path
+
+
+def _main(capsys, *args):
+    code = gh.main([*map(str, args), "--megamek-dir", _MEGAMEK[0]])
+    return code, capsys.readouterr().out.strip().splitlines()[-1]
+
+
+def test_check_results_and_exit_codes(reference, tmp_path, capsys):
+    good = reference["cells"]["locust_bf2"][0]
+    assert _main(capsys, "check", _mini_reference(reference, tmp_path)) == (0, "IDENTICAL")
+    path = _mini_reference(reference, tmp_path, reward_hash="0" * 32)
+    assert _main(capsys, "check", path) == (3, "games IDENTICAL, rewards differ (1 games)")
+    code, last = _main(capsys, "check", path, "--accept-reward-change")
+    assert code == 0 and last.startswith("games IDENTICAL, rewards differ (1 games): accepted")
+    # a game that differs fails, whatever the rewards do, flag or not
+    for rh in (good["reward_hash"], "0" * 32):
+        path = _mini_reference(reference, tmp_path, hash="0" * 32, reward_hash=rh)
+        assert _main(capsys, "check", path) == (1, "1 games differ")
+        assert _main(capsys, "check", path, "--accept-reward-change") == (1, "1 games differ")
+    # the pre-split format (one digest with the rewards folded in) is refused
+    path = _mini_reference(reference, tmp_path)
+    old = json.loads(path.read_text())
+    del old["format"]
+    path.write_text(json.dumps(old))
+    assert _main(capsys, "check", path)[0] == 2
+
+
+def test_record_rewards_rewrites_only_reward_digests(reference, tmp_path, capsys):
+    good = reference["cells"]["locust_bf2"][0]
+    path = _mini_reference(reference, tmp_path, reward_hash="0" * 32)
+    code, _ = _main(capsys, "record-rewards", path)
+    assert code == 0
+    rec = json.loads(path.read_text())
+    assert rec["cells"]["locust_bf2"] == [good] and rec["sim"] == reference["sim"]
+    assert "rewards_sim" in rec and "rewards_git" in rec
+    # a game that differs: refused, file untouched
+    path = _mini_reference(reference, tmp_path, hash="0" * 32, reward_hash="0" * 32)
+    before = path.read_text()
+    assert _main(capsys, "record-rewards", path)[0] == 1
+    assert path.read_text() == before
 
 
 def test_replay_is_deterministic_and_hooks_are_removed(reference):

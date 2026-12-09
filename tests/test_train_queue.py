@@ -1685,3 +1685,66 @@ class TestChainedTraining:
                 "predicted_reply_channels: a copy of <aux>/checkpoints/latest.pt") in out
         assert "[3/3] eval-pred-s1 (PENDING)" in out and "<pred>/checkpoints/latest.pt" in out
         assert not list(tmp_path.glob("runs/queue__*"))
+
+
+# ---------------------------------------------------------------------------
+# Minibatch layout refused at load (train_ppo.minibatch_layout_error)
+# ---------------------------------------------------------------------------
+
+class TestLayoutAtLoad:
+    @staticmethod
+    def _cfg(tmp_path, name, **fields):
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump({"backend": "sim", **fields}))
+        return str(path)
+
+    @staticmethod
+    def _queue(tmp_path, runs):
+        path = tmp_path / "q.yaml"
+        path.write_text(yaml.safe_dump({"runs": runs}))
+        return str(path)
+
+    def test_config_layout_error_is_the_trainers(self, tmp_path):
+        import train_ppo
+        cases = [({}, (8 * 256, 4)),  # MegaMekConfig defaults
+                 ({"num_envs": 3, "num_steps": 3, "num_minibatches": 4}, (9, 4)),  # tail of 1
+                 ({"num_envs": 1, "num_steps": 4, "num_minibatches": 4}, (4, 4)),  # size 1
+                 ({"num_envs": 2, "num_steps": 8, "num_minibatches": 4}, (16, 4)),
+                 ({"num_minibatches": 0}, (8 * 256, 0))]
+        for i, (fields, (batch, mb)) in enumerate(cases):
+            got = train_queue.config_layout_error(self._cfg(tmp_path, f"c{i}", **fields))
+            assert got == train_ppo.minibatch_layout_error(batch, mb), fields
+        assert train_ppo.minibatch_layout_error is resources.minibatch_layout_error
+
+    def test_bad_layout_refused_at_load(self, tmp_path, capsys):
+        good = self._cfg(tmp_path, "good", num_envs=2, num_steps=8, num_minibatches=4)
+        bad = self._cfg(tmp_path, "bad", num_envs=3, num_steps=3, num_minibatches=4)
+        # Control: the good config loads
+        assert [r["name"] for r in train_queue.load_queue(
+            self._queue(tmp_path, [{"config": good}]))] == ["good"]
+        with pytest.raises(SystemExit):
+            train_queue.load_queue(self._queue(tmp_path, [{"config": good}, {"config": bad}]))
+        out = capsys.readouterr().out
+        assert "bad.yaml" in out and "one-sample tail minibatch" in out
+
+    def test_chained_entry_base_config_checked(self, tmp_path, capsys):
+        parent = self._cfg(tmp_path, "parent", num_envs=2, num_steps=8, num_minibatches=4)
+        child_ok = self._cfg(tmp_path, "child_ok", num_envs=2, num_steps=8, num_minibatches=4)
+        child_bad = self._cfg(tmp_path, "child_bad", num_envs=1, num_steps=4, num_minibatches=4)
+        chain = {"after": "parent", "checkpoint_field": "predicted_reply_channels"}
+        runs = train_queue.load_queue(self._queue(
+            tmp_path, [{"config": parent}, {"config": child_ok, **chain}]))
+        assert [r["name"] for r in runs] == ["parent", "child_ok"]
+        with pytest.raises(SystemExit):
+            train_queue.load_queue(self._queue(
+                tmp_path, [{"config": parent}, {"config": child_bad, **chain}]))
+        assert "minibatches of one sample" in capsys.readouterr().out
+
+    def test_eval_entries_not_checked(self, tmp_path):
+        """Eval / oracle entries do not train: their config's layout is not read."""
+        ckpt = tmp_path / "ckpt.pt"
+        ckpt.write_bytes(b"")
+        bad = self._cfg(tmp_path, "bad", num_envs=3, num_steps=3, num_minibatches=4)
+        runs = train_queue.load_queue(self._queue(
+            tmp_path, [{"kind": "eval", "checkpoint": str(ckpt), "config": bad}]))
+        assert runs[0]["kind"] == "eval"

@@ -265,6 +265,13 @@ def _normalize_runs(runs, source):
                 sys.exit(1)
         if run.get("config") is not None and not os.path.exists(run["config"]):
             _fail(f"config not found: {run['config']}")
+        if kind == "train":
+            # The trainer refuses this at launch; a queue refuses it at load, before
+            # its earlier entries have run. A chained entry trains from a copy of
+            # this config with only its checkpoint field set: same layout.
+            layout = config_layout_error(run["config"])
+            if layout:
+                _fail(f"{source} run {i} ({run['config']}): {layout}")
         if kind != "train":
             clash = sorted(k for k in (run.get("args") or {}) if k in ("checkpoint", "config"))
             if clash:
@@ -302,6 +309,29 @@ def _normalize_runs(runs, source):
             seen.add(cur)
             cur = parent_of[cur]
     return runs
+
+
+def config_layout_error(config_path):
+    """`train_ppo.minibatch_layout_error` for a training config file (num_envs x
+    num_steps cut into num_minibatches; missing keys at MegaMekConfig's
+    defaults), or None. An unreadable file is left to the trainer."""
+    import dataclasses
+
+    from megamek_gym.config import MegaMekConfig
+    try:
+        with open(config_path) as f:
+            cfg = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    defaults = {f.name: f.default for f in dataclasses.fields(MegaMekConfig)}
+    try:
+        num_envs, num_steps, num_minibatches = (
+            int(cfg.get(k, defaults[k])) for k in ("num_envs", "num_steps", "num_minibatches"))
+    except (TypeError, ValueError):
+        return None
+    return resources.minibatch_layout_error(num_envs * num_steps, num_minibatches)
 
 
 def _config_fields():

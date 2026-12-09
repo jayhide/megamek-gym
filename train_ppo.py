@@ -35,6 +35,8 @@ from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import shaping_anneal_scale
 from megamek_gym import checkpoints, resources, run_records
+# Re-exported: the trainer refuses the layout at launch, train_queue.py at load.
+from megamek_gym.resources import minibatch_layout_error  # noqa: F401
 from megamek_gym.telemetry import SystemTelemetry
 
 
@@ -390,6 +392,9 @@ if __name__ == "__main__":
 
     batch_size = cfg.num_envs * cfg.num_steps
     minibatch_size = batch_size // cfg.num_minibatches
+    layout_error = minibatch_layout_error(batch_size, cfg.num_minibatches)
+    if layout_error:
+        raise SystemExit(layout_error)
 
     if cfg.seed is None:
         cfg.seed = int(np.random.default_rng().integers(0, 2**31))
@@ -868,6 +873,11 @@ if __name__ == "__main__":
             value_grad_norms = []
             aux_grad_norms = []
             aux_losses, aux_accs, aux_uniform = [], [], []
+            # Per-minibatch loss statistics of this update (every epoch); the
+            # losses/* scalars log their means, as clipfrac and the gradient
+            # norms. The target_kl stop below still reads the last minibatch's
+            # approx_kl (CleanRL's rule).
+            pg_losses, v_losses, entropy_losses, approx_kls = [], [], [], []
             batch = {"obs": b_obs, "logprobs": b_logprobs, "advantages": b_advantages,
                      "returns": b_returns, "values": b_values, "actions": b_actions}
             batch.update(dest_masks=b_dest_masks, facing_masks=b_facing_masks)
@@ -890,6 +900,10 @@ if __name__ == "__main__":
                     pg_loss, v_loss, entropy_loss = stats["pg_loss"], stats["v_loss"], stats["entropy_loss"]
                     approx_kl = stats["approx_kl"]
                     clipfracs += [stats["clipfrac"].item()]
+                    pg_losses.append(pg_loss.item())
+                    v_losses.append(v_loss.item())
+                    entropy_losses.append(entropy_loss.item())
+                    approx_kls.append(approx_kl.item())
                     if stats["aux"]:
                         aux_losses.append(stats["aux"]["loss"])
                         aux_accs.append(stats["aux"]["acc"])
@@ -933,10 +947,10 @@ if __name__ == "__main__":
             writer.add_scalar("charts/learning_rate", optimizer.param_groups[0]["lr"], global_step)
             session_steps = global_step - resume_step_offset
             writer.add_scalar("charts/SPS", int(session_steps / (time.time() - start_time)), global_step)
-            log_update_scalar("losses/value_loss", v_loss.item())
-            log_update_scalar("losses/policy_loss", pg_loss.item())
-            log_update_scalar("losses/entropy", entropy_loss.item())
-            log_update_scalar("losses/approx_kl", approx_kl.item())
+            log_update_scalar("losses/value_loss", np.mean(v_losses))
+            log_update_scalar("losses/policy_loss", np.mean(pg_losses))
+            log_update_scalar("losses/entropy", np.mean(entropy_losses))
+            log_update_scalar("losses/approx_kl", np.mean(approx_kls))
             log_update_scalar("losses/clipfrac", np.mean(clipfracs))
             log_update_scalar("losses/explained_variance", explained_var)
             mean_grad_norm = np.mean(grad_norms)
@@ -1004,8 +1018,8 @@ if __name__ == "__main__":
             print(
                 f"[update {update}/{num_updates} | {pct:.1f}% | ETA {fmt_time(eta_seconds)}]"
                 f" SPS={sps}"
-                f" | pg={pg_loss.item():.4f} vf={v_loss.item():.4f} ent={entropy_loss.item():.3f}"
-                f" | kl={approx_kl.item():.4f} clip={np.mean(clipfracs):.3f} gn={mean_grad_norm:.3f}"
+                f" | pg={np.mean(pg_losses):.4f} vf={np.mean(v_losses):.4f} ent={np.mean(entropy_losses):.3f}"
+                f" | kl={np.mean(approx_kls):.4f} clip={np.mean(clipfracs):.3f} gn={mean_grad_norm:.3f}"
                 f" | ev={explained_var:.4f}"
                 f"{f' | aux={np.mean(aux_losses):.3f} acc={np.mean(aux_accs):.3f}' if aux_losses else ''}"
                 f" | legal={legal_mean}/{legal_max}"
