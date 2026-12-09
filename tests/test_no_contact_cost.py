@@ -427,7 +427,7 @@ class TestSeededErrorControls:
         diffs = 0
         for seed in range(1, 13):
             rows, _ = _play(cfg, seed)
-            diffs += sum(abs(g - e) > 1e-9 for g, e, _ in rows)
+            diffs += sum(abs(g - e) > 1e-9 for g, e, _, _ in rows)
         assert diffs > 0
 
     def test_range_rule_is_caught(self):
