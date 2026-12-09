@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from megamek_gym.reward import cover_value, hex_bearing, hex_distance, range_quality
+from megamek_gym.reward import cover_value, hex_bearing, hex_distance, range_quality, weapon_unusable
 
 
 # ===========================================================================
@@ -337,10 +337,11 @@ def _encode_unit(
     weapons = unit.get("weapons", [])
     for w_idx in range(MAX_WEAPONS):
         if w_idx < len(weapons):
-            # a weapon in a hull-breached location reads as destroyed (the
-            # sim's unit dict already says so; Java's has a separate flag)
-            buf[i] = float(weapons[w_idx].get("destroyed", False)
-                           or weapons[w_idx].get("breached", False))
+            # cannot be used (reward.weapon_unusable): destroyed (Java's
+            # isDestroyed, from applyDamage on), hull-breached or missing
+            # with a blown-off limb (the sim's ``blown_off``; Java's record
+            # has no such field)
+            buf[i] = float(weapon_unusable(weapons[w_idx], unit))
         i += 1
 
     # Terrain cover at current hex (1 feature)

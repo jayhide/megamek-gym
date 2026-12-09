@@ -335,17 +335,33 @@ class TestBreachedLocation:
         volley = declare_fire(u, e, g.board, g.los_table, random.Random(1))
         assert {s.weapon_index for s in volley.shots}.isdisjoint({0, 2})
         obs = u.to_obs_dict()
-        assert [w["destroyed"] for w in obs["weapons"]] == [True, False, True, False]
+        # Java's record: destroyed = Mounted.isDestroyed (a breached mount is
+        # not), breached = isBreached; the "cannot be used" readers take both
+        # (reward.weapon_unusable)
+        assert [w["destroyed"] for w in obs["weapons"]] == [False] * 4
         assert [w["breached"] for w in obs["weapons"]] == [True, False, True, False]
+        from megamek_gym.reward import weapon_unusable
+        assert [weapon_unusable(w, obs) for w in obs["weapons"]] == [True, False, True, False]
         assert [w["mount_destroyed"] for w in obs["weapons"]] == [False] * 4
         tel = g._build_weapon_telemetry(u, e)
         assert [t["can_fire"] for t in tel][0] is False and tel[0]["breached"] is True
         assert tel[0]["destroyed"] is False and "breached" not in tel[1]
 
     def test_observation_feature_reads_breached_as_destroyed(self):
+        """The weapon-destroyed feature reads 1 for a breached weapon (and for
+        Java's record, whose ``destroyed`` stays false for it)."""
+        import numpy as np
         from megamek_gym import observation
-        src = open(observation.__file__).read()
-        assert 'weapons[w_idx].get("breached", False)' in src
+        g = _game(HBK, rl=(8, 8), opp=(8, 10))
+        u = g.rl_unit
+        breach.breach_location(_wet(u, L.RT), L.RT, "damage")
+        d = u.to_obs_dict()
+        assert not any(w["destroyed"] for w in d["weapons"])
+        # position 2, facing 6, MP 3, heat 1, status 4, armor 8 x 4
+        start = 2 + 6 + 3 + 1 + 4 + observation.MAX_ARMOR_LOCATIONS * 4
+        buf = np.zeros(observation.UNIT_FEATURES, dtype=np.float32)
+        observation._encode_unit(buf, 0, d, 16, 17)
+        assert list(buf[start:start + 4]) == [1.0, 0.0, 1.0, 0.0]
 
     def test_unit_dict_unchanged_without_water(self):
         """No new key in the unit record of a game without water (the game-hash

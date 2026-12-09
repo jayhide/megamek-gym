@@ -342,12 +342,15 @@ class TestMoveReplay:
         ``_resolve_movement_psrs`` must have. Seeded error: the sim's marks
         left out -- the two episodes whose fall took a leg or a hip then read
         Java's MP wrong (before 2026-12-09 every episode's marks were applied
-        by the comparison and no stored episode could tell)."""
+        by the comparison and no stored episode could tell), and since the jump
+        MP waits for applyDamage too (branch hit-now-readers) the episode whose
+        fall hit a jump jet (Java's jump MP 2 at the continued turn, the sim's
+        3 without the marks)."""
         eps = [ep for ep in _with_move() if BR.continued_turn(ep)]
         assert Counter(_move_kind(ep) for ep in eps) == {"get-up fall": 135, "first step": 36}
         monkeypatch.setattr(Unit, "apply_damage_marks", lambda self: None)
         bad = [ep for ep in eps if BR.replay_move(ep, C.board_for(ep["board"]))]
-        assert len(bad) == 2 and all(_move_kind(ep) == "get-up fall" for ep in bad)
+        assert len(bad) == 3 and all(_move_kind(ep) == "get-up fall" for ep in bad)
 
     def test_residual_of_the_fall_on_a_step(self):
         """What the replay sets aside, counted: differences of the sim's fall

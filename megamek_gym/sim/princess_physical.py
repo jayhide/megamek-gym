@@ -40,7 +40,7 @@ from __future__ import annotations
 import math
 from typing import NamedTuple
 
-from megamek_gym.reward import hex_distance as _hex_distance_math
+from megamek_gym.reward import hex_distance as _hex_distance_math, weapon_unusable
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import target_movement_modifier, to_hit_probability
 from megamek_gym.sim.los import (
@@ -70,6 +70,9 @@ def obs_with_elevation(unit, board: Board) -> dict:
     from megamek_gym.sim.elevation import unit_elevation
     obs = unit.to_obs_dict()
     obs["elevation"] = unit_elevation(unit, board)
+    # what the kick guess reads off the entity (hasHipCrit, hasWorkingSystem:
+    # Unit.kick_leg_state), not off Java's observation fields
+    obs.update(unit.kick_leg_state())
     return obs
 
 
@@ -80,20 +83,42 @@ def _own_elevation(obs: dict, board: Board) -> int:
     return _mek_elevation(board, obs["x"], obs["y"]) if e is None else e
 
 
-def _loc_bad(obs: dict, name: str) -> bool:
-    """Java ``isLocationBad`` of a leg: the sim's flag, else no internal
-    structure left (a Java observation)."""
-    key = {"RL": "right_leg", "LL": "left_leg"}[name]
-    if obs.get("crit_state", {}).get(key, {}).get("destroyed"):
-        return True
+_ARMOR_DOOMED = -2       # IArmorState.ARMOR_DOOMED: destroyed this phase
+
+
+def _internal(obs: dict, name: str) -> int | None:
     for loc in obs.get("armor", []):
         if loc.get("location") == name:
-            return loc.get("internal", 1) <= 0 and loc.get("internal_max", 1) > 0
+            return loc.get("internal")
+    return None
+
+
+def _loc_bad(obs: dict, name: str) -> bool:
+    """Java ``isLocationBad`` of a leg (Entity.java:4190-4193): destroyed
+    before the current phase. The sim's flag (``Unit.leg_bad``), else no
+    internal structure left on a Java observation, whose ``internal`` is
+    ``getInternal``: ``ARMOR_DOOMED`` (-2) for a location lost this phase,
+    which is not bad until ``applyDamage``."""
+    key = {"RL": "right_leg", "LL": "left_leg"}[name]
+    leg = obs.get("crit_state", {}).get(key, {})
+    if "destroyed" in leg:
+        return bool(leg["destroyed"])
+    for loc in obs.get("armor", []):
+        if loc.get("location") == name:
+            internal = loc.get("internal", 1)
+            return (internal <= 0 and internal != _ARMOR_DOOMED
+                    and loc.get("internal_max", 1) > 0)
     return False
 
 
 def _has_hip_crit(obs: dict) -> bool:
-    """Java ``Mek.hasHipCrit``: a leg that is not destroyed with its hip hit."""
+    """Java ``Mek.hasHipCrit``: a leg that is not bad with its hip slot
+    destroyed or breached (``getGoodCriticalSlots`` == 0). The sim's
+    ``hip_crit`` (``Unit.kick_leg_state``) when the dict has it; else from a
+    Java observation's ``getBadCriticalSlots`` (which also counts a missing
+    hip, which ``hasHipCrit`` does not)."""
+    if "hip_crit" in obs:
+        return bool(obs["hip_crit"])
     cs = obs.get("crit_state", {})
     for key, loc in (("right_leg", "RL"), ("left_leg", "LL")):
         if cs.get(key, {}).get("hip_hits", 0) > 0 and not _loc_bad(obs, loc):
@@ -103,8 +128,15 @@ def _has_hip_crit(obs: dict) -> bool:
 
 def _right_leg_mod(obs: dict) -> int:
     """Upper leg +2, lower leg +2, foot +1 for each actuator of the right leg
-    that is not working (``hasWorkingSystem``; a destroyed leg has none)."""
-    if _loc_bad(obs, "RL"):
+    that is not working (``hasWorkingSystem``: a slot hit or destroyed, at
+    once; a leg destroyed by damage has none working). The sim's
+    ``right_leg_damaged`` (``Unit.kick_leg_state``) when the dict has it;
+    else a Java observation's slot counts (``getBadCriticalSlots``: from
+    ``applyDamage`` on)."""
+    if "right_leg_damaged" in obs:
+        upper, lower, foot = obs["right_leg_damaged"]
+        return 2 * upper + 2 * lower + foot
+    if _loc_bad(obs, "RL") or _internal(obs, "RL") == _ARMOR_DOOMED:
         return 5
     leg = obs.get("crit_state", {}).get("right_leg", {})
     return (2 * (leg.get("upper_leg_hits", 0) > 0) + 2 * (leg.get("lower_leg_hits", 0) > 0)
@@ -124,7 +156,7 @@ def _in_weapon_range(obs: dict) -> bool:
     lists it among the weapons, the sim's carries it as ``ams_ready``."""
     if obs.get("ams_ready"):
         return True
-    return any(not w.get("destroyed", False) for w in obs.get("weapons", []))
+    return any(not weapon_unusable(w, obs) for w in obs.get("weapons", []))
 
 
 def _movement_type(obs: dict) -> str:

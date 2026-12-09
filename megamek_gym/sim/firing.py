@@ -1847,6 +1847,8 @@ def _apply_critical_choice(target: Unit, loc: Location,
             on_breached_slot_hit(target, loc, crit_idx)
     elif crit_type == "weapon":
         target.weapon_destroyed[crit_idx] = True
+        if not target.weapon_mount_destroyed[crit_idx]:
+            target.weapons_hit_this_phase.add(crit_idx)     # hit, not destroyed yet
         target.weapon_mount_destroyed[crit_idx] = True
         w = target.template.weapons[crit_idx]
         if w.slots > 1:
@@ -1922,6 +1924,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "upper_leg":
             leg_idx = 0 if loc == Location.RL else 1
             target.upper_leg_destroyed[leg_idx] = True
+            target.leg_slots_hit_this_phase[leg_idx].add("upper_leg")
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
             target.leg_actuator_hits_this_phase[leg_idx] += 1
@@ -1929,6 +1932,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "lower_leg":
             leg_idx = 0 if loc == Location.RL else 1
             target.lower_leg_destroyed[leg_idx] = True
+            target.leg_slots_hit_this_phase[leg_idx].add("lower_leg")
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
             target.leg_actuator_hits_this_phase[leg_idx] += 1
@@ -1936,6 +1940,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "foot":
             leg_idx = 0 if loc == Location.RL else 1
             target.foot_destroyed[leg_idx] = True
+            target.leg_slots_hit_this_phase[leg_idx].add("foot")
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
             target.leg_actuator_hits_this_phase[leg_idx] += 1
@@ -1970,6 +1975,9 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 target.spent_slots.setdefault(loc, []).extend(
                     ["heat_sink"] * (dhs - 1))
         elif crit_idx == "jump_jet":
+            if target.jump_jets_remaining.get(loc, 0) > 0:
+                # hit: still operable until applyDamage (Unit.jump_mp)
+                target.jets_hit_this_phase[loc] = target.jets_hit_this_phase.get(loc, 0) + 1
             target.jump_jets_remaining[loc] = max(
                 0, target.jump_jets_remaining.get(loc, 0) - 1)
     elif crit_type == "equipment":
@@ -2004,6 +2012,8 @@ def _destroy_location(target: Unit, loc: Location) -> None:
         if w.location == loc:
             target.weapon_destroyed[i] = True
             if not blown_off:
+                if not target.weapon_mount_destroyed[i]:
+                    target.weapons_hit_this_phase.add(i)    # hit, not destroyed yet
                 target.weapon_mount_destroyed[i] = True
 
     # Destroy all ammo in this location (no explosion for already-destroyed)
@@ -2039,6 +2049,13 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     else:
         target.heat_sinks_destroyed += working
     target.heat_sink_slots_remaining[loc] = 0
+    # its jets: hit (operable until applyDamage) by damage, missing at once
+    # with a blown-off limb (Mek.getJumpMP's isOperable; DamageTimingObsProbe)
+    if blown_off:
+        target.jets_hit_this_phase.pop(loc, None)
+    elif target.jump_jets_remaining.get(loc, 0):
+        target.jets_hit_this_phase[loc] = (target.jets_hit_this_phase.get(loc, 0)
+                                           + target.jump_jets_remaining[loc])
     target.jump_jets_remaining[loc] = 0
     target.spent_slots[loc] = []
     on_location_destroyed(target, loc)      # breached sinks / jets of the location

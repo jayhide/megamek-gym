@@ -5,7 +5,9 @@
 // actuators (ObservationBuilder's crit_state leg fields) and isLocationBad.
 // Each state: a jump-jet slot hit, a side torso destroyed by damage (two jets in
 // it), an arm weapon's slot hit, an arm destroyed by damage, an arm blown off, a
-// leg destroyed by damage, a leg blown off.
+// leg destroyed by damage, a leg blown off; since 2026-12-09 also an upper leg /
+// hip hit and a leg lost after its hip was destroyed, with legHasHipCrit and
+// hasWorkingSystem of the leg actuators (Princess's kick guess).
 //
 // The raw output is tests/data/damage_timing_obs_probe.txt, which
 // tests/test_damage_timing.py reads (no transcription).
@@ -74,6 +76,16 @@ public class DamageTimingObsProbe {
             + m.getBadCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.ACTUATOR_FOOT, loc);
     }
 
+    static String working(Mek m, int loc) {
+        return (m.hasWorkingSystem(Mek.ACTUATOR_UPPER_LEG, loc) ? "1" : "0")
+            + (m.hasWorkingSystem(Mek.ACTUATOR_LOWER_LEG, loc) ? "1" : "0")
+            + (m.hasWorkingSystem(Mek.ACTUATOR_FOOT, loc) ? "1" : "0");
+    }
+
+    static boolean isLegSystem(CriticalSlot cs, int index) {
+        return cs.getType() == CriticalSlot.TYPE_SYSTEM && cs.getIndex() == index;
+    }
+
     static void show(String state, String when, Mek m) {
         java.lang.System.out.println(state + "|" + when
             + "|jump=" + m.getJumpMP()
@@ -82,7 +94,9 @@ public class DamageTimingObsProbe {
             + "|ll_bad=" + m.isLocationBad(Mek.LOC_LEFT_LEG)
             + "|ra_bad=" + m.isLocationBad(Mek.LOC_RIGHT_ARM)
             + "|ll_internal=" + m.getInternal(Mek.LOC_LEFT_LEG)
-            + "|ra_internal=" + m.getInternal(Mek.LOC_RIGHT_ARM));
+            + "|ra_internal=" + m.getInternal(Mek.LOC_RIGHT_ARM)
+            + "|ll_hip_crit=" + m.legHasHipCrit(Mek.LOC_LEFT_LEG)
+            + "|ll_working=" + working(m, Mek.LOC_LEFT_LEG));
     }
 
     interface Damage { void apply(Mek m); }
@@ -114,5 +128,20 @@ public class DamageTimingObsProbe {
             m.destroyLocation(Mek.LOC_LEFT_LEG);
         });
         state("leg blown off", m -> m.destroyLocation(Mek.LOC_LEFT_LEG, true));
+        // added 2026-12-09 (branch hit-now-readers): a leg actuator / hip hit, and a
+        // leg lost while its hip was destroyed in an earlier phase
+        state("upper leg hit", m -> hitSlot(m, Mek.LOC_LEFT_LEG, cs -> isLegSystem(cs, Mek.ACTUATOR_UPPER_LEG)));
+        state("hip hit", m -> hitSlot(m, Mek.LOC_LEFT_LEG, cs -> isLegSystem(cs, Mek.ACTUATOR_HIP)));
+        state("old hip, leg destroyed", m -> {
+            hitSlot(m, Mek.LOC_LEFT_LEG, cs -> isLegSystem(cs, Mek.ACTUATOR_HIP));
+            m.applyDamage();
+            m.setInternal(0, Mek.LOC_LEFT_LEG);
+            m.destroyLocation(Mek.LOC_LEFT_LEG);
+        });
+        state("old hip, leg blown off", m -> {
+            hitSlot(m, Mek.LOC_LEFT_LEG, cs -> isLegSystem(cs, Mek.ACTUATOR_HIP));
+            m.applyDamage();
+            m.destroyLocation(Mek.LOC_LEFT_LEG, true);
+        });
     }
 }
