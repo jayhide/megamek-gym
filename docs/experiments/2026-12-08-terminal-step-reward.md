@@ -80,8 +80,18 @@ as predicted.
   round ended with, from `_open_round`). `MegaMekSimEnv._reward_view` already merges `round_end`
   for the reward; the observation's own `has_los_current` stays False, so the observation vector
   is unchanged.
-- Cover moves only at the round cap: a destruction ending leaves no live enemy to see (or no RL
-  unit to pay).
+- Where cover moves: at the round cap (both units stand), and when the opponents' opening move
+  ends the game (an opponent dies of its own fall): that step closed the previous round, whose
+  line of sight `_open_round` puts in the terminal `round_end` (pinned by
+  `tests/test_terminal_reward.py::TestOpeningMoveEnding`). Not on a destruction in the firing,
+  physical or heat phase: no live enemy is left to see (or no RL unit to pay).
+- Incidental changes besides the reward (found in review, none reaches the observation vector,
+  the masks or the games): the terminal raw observation, and with it `env._last_raw_obs`, now
+  carries `firing_report` (when the step fired) and `round_end`; the same holds for the
+  observations `tools/analysis/melee_variants.py::finish_round` returns at a game end (it runs
+  `Game.step`'s tail); each game end computes the line of sight once more (`_los_from_rl` in
+  `_build_terminal_observation`, a table lookup per live enemy, or `obs_los.los_current` under
+  `obs_los_rule`).
 
 ## Gates
 
@@ -91,19 +101,82 @@ as predicted.
   (expected damage and cover against an independent recomputation from the round log, the
   recorded report and the unit templates, terminal steps included); a seeded-error control
   (the pre-fix terminal observation fails the check on exactly the terminal steps with something
-  to pay); lockstep against the pre-fix terminal observation (observations, masks, round logs,
-  endings identical; rewards identical on every non-terminal step).
-- `tools/validation/game_hash.py check`: the digest folds each step's reward, so the reference
-  digests change wherever the last step pays something: 239 / 296 games (`game_hashes.json`) and
-  49 / 64 (`game_hashes_long.json`) differ, the same games in the compiled and the pure-Python
-  pathfinder form, every one with its step count and enumeration count unchanged. With the
-  reward left out of the step fold (a scratch wrapper around the tool, everything else folded as
-  the tool folds it: actions, terminated / truncated, observation bytes, masks, every move
-  enumeration, round log, outcome) master `cdd8675` (compiled) and the fix record **identical**
-  digests on all 296 + 64 games, in both pathfinder forms; master's step and enumeration counts
-  equal the references'. References not re-recorded (a reward change is not a sim change; whether
-  to re-record them for it is the director's call).
-- Unit suite (`-n 4`): 3,063 passed, 20 failed, all in `tests/test_game_hash.py` (the references fold the reward, above); nothing else.
+  to pay); a lockstep against the terminal observation without the two added fields (review:
+  both sides run the fix's builder, so it proves only that `firing_report` / `round_end` stay out
+  of the vector and masks; renamed `TestAddedFieldsStayOutOfTheObservation`, plus a direct check
+  that the terminal flat observation equals the one with every line-of-sight field False —
+  a mutation setting the terminal `has_los_current` to the real line of sight fails it, and the
+  game-hash gate reads 24 of the 32 games of four cells as changed games under it); an opponent
+  dying in its opening move pays the closed round's line of sight and cover (fails with
+  `_open_round`'s override removed). That the games are master's is the split game-hash gate's
+  (below).
+- `tools/validation/game_hash.py check`: the one-digest format folded each step's reward, so the
+  reference digests changed wherever the last step pays something: 239 / 296 games
+  (`game_hashes.json`) and 49 / 64 (`game_hashes_long.json`), the same games in both pathfinder
+  forms, step and enumeration counts unchanged. With the reward left out of the fold (a scratch
+  wrapper) master `cdd8675` and the fix recorded identical digests on all 296 + 64 games, both
+  forms. Review follow-up: the tool now keeps two digests per game, the game and its rewards
+  (`check`: `IDENTICAL` / `games IDENTICAL, rewards differ (n games)`, exit 3 unless
+  `--accept-reward-change` / `n games differ`, exit 1; `record-rewards` rewrites only the reward
+  digests). See "Game-hash references" below for which commit recorded what.
+- Unit suite before review (`-n 4`): 3,063 passed, 19 failed (the first reading said 20; the
+  review observed 19), all in `tests/test_game_hash.py` (the references folded the reward).
+
+## Review follow-up (2026-12-09)
+
+### Game-hash references: which commit recorded what
+
+The branch was rearranged so the references are recorded on a sim without the fix first
+(the fix commits rebased; before: `0337235` / `96baf8f`, now `a0435df` / `a43ca30`):
+
+1. `8aebbec` (on master `cdd8675`): the tool change only (two digests per game; sim unchanged).
+   On this tree, with `cdd8675`'s one-digest tool, `check` of both old references was
+   **IDENTICAL** in both pathfinder forms (296 + 64 games), so the games are the old references'.
+2. `ecc6504`: both references recorded on `8aebbec` in the two-digest format (`git` 8aebbec,
+   `sim` cb63d91), compiled; the pure-Python records equal them on every game (both digests);
+   seeds, steps and enumeration counts equal the old references'.
+3. `a43ca30` (the fix on top): `check` says **games IDENTICAL, rewards differ** (239 / 296 and
+   49 / 64 games, exit 3), the same games in both forms.
+4. `7bbec70`: `record-rewards` on `a43ca30` rewrote the reward digests only (`rewards_git`
+   a43ca30, `rewards_sim` a0435df); game digests untouched; `check` then **IDENTICAL** in both
+   forms.
+
+Re-recording after another sim change (e.g. `melee-parity`) on the integrated tree:
+`game_hash.py record --games 8 --out tests/data/game_hashes.json --jobs 12` and
+`record --long --games 8 --out tests/data/game_hashes_long.json --jobs 12`, compiled and with
+`MEGAMEK_PURE_PYTHON_PATHFIND=1` (identical); a reviewed reward-only change instead:
+`check ... --accept-reward-change` then `record-rewards tests/data/game_hashes.json` (and the long
+reference).
+
+### Open user decision: Princess's expected melee on a terminal step
+
+The firing report is built before the fire resolves, so its `opp_melee_expected` holds
+Princess's expected kick / punch (`game_combat.py` 231-248) even when a side dies in that firing
+phase and no physical attack follows. On every non-terminal step that is the rule (the round's
+physical phase is still to come); on the terminal step the fix now charges it too. Measured on
+the same 400 games as above (a scratch script replaying them with sampled actions; the terminal
+`ExpectedDamageReward` paid equals the measurement above on all 400, so the same games):
+
+| Terminal step | n | term ≠ 0 | mean charge when ≠ 0 (max) | mean charge / episode |
+|---|---|---|---|---|
+| all | 400 | 95 (24 %) | 0.300 (0.500) | 0.071 |
+| wins | 278 | 35 (13 %) | 0.287 | 0.036 |
+| losses | 98 | 59 (60 %) | 0.307 | 0.185 |
+| draws | 24 | 1 | 0.361 | 0.015 |
+| a side destroyed in the firing phase (no physical attack resolved) | 340 | 76 (opponent destroyed 35, RL unit destroyed 42; one game both) | ≈ 0.30 | 0.058 over all 400 |
+| both alive after the fire (ended in the physical / heat phase) | 46 | 19 | 0.274 | — |
+| round cap | 19 | 0 | — | — |
+
+(The charge is `sum(opp_melee_expected) / 20`, subtracted.) None of the 76 had a physical
+attack resolved. Per checkpoint it ranges from 0 (Preta Desert) to 0.148 / episode (Hunchback
+Grasslands). Options:
+
+- **keep** (today): the terminal step charges the term as every other step does;
+- **drop** the term when the game ended before the physical phase could attack (a side
+  destroyed in the firing phase), i.e. on the 76 terminal steps above.
+
+Pinned by `tests/test_terminal_reward.py::TestOpenDecisionMeleeOnTerminalStep` (charged
+today); a decision to drop it changes that test.
 
 ## Conclusion
 

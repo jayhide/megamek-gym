@@ -197,10 +197,15 @@ class TestRoundLog:
 
 class TestTerminalBeforeTheDecision:
     @staticmethod
-    def _killing_opponents(game, from_round):
+    def _killing_opponents(game, from_round, los_before=None):
+        """The opponent dies in its opening move from *from_round* on; the
+        line of sight from the RL unit before that move goes to *los_before*."""
         orig = game._move_all_opponents
 
         def move(rl_has_moved):
+            if not rl_has_moved and game.round >= from_round and los_before is not None:
+                rl, opp = game.rl_unit, game.opp_unit
+                los_before.append(game.los_table.has_los(rl.x, rl.y, opp.x, opp.y))
             infos = orig(rl_has_moved)
             if not rl_has_moved and game.round >= from_round:
                 game.opp_unit.destroyed = True
@@ -211,9 +216,11 @@ class TestTerminalBeforeTheDecision:
         """The opponent's move ends the game (a fall) before the RL unit is
         asked: the step that closed the previous round is the last one."""
         game = Game(rl_unit_name=TBT, opponent_unit_names=TBT)
-        self._killing_opponents(game, 2)
+        los_before: list = []
+        self._killing_opponents(game, 2, los_before)
         seed = next(s for s in range(50) if game.reset(seed=s) and game.rl_moves_first)
         obs = game.reset(seed=seed)
+        los_before.clear()
         steps = 0
         while not obs.get("terminated"):
             assert steps < 40
@@ -221,8 +228,12 @@ class TestTerminalBeforeTheDecision:
             steps += 1
         assert obs["game_outcome"] == "WIN" and obs["legal_moves"] == []
         # the terminal round_end holds the line of sight only (the reward's;
-        # test_terminal_reward.py), not units
-        assert set(obs["round_end"]) == {"has_los_current", "has_los_current_per_enemy"}
+        # test_terminal_reward.py), not units: the one the closed round ended
+        # with, before the opponent's fatal move (its own field stays False)
+        assert len(los_before) == 1
+        assert obs["round_end"] == {"has_los_current": los_before[0],
+                                    "has_los_current_per_enemy": [los_before[0]]}
+        assert obs["has_los_current"] is False
         last = game.round_log[-1]
         assert last["round"] == game.round and last["rl_movement"] is None
         assert last["opp_movements"][0] is not None and last["phase_snapshots"] == {}
@@ -259,12 +270,22 @@ class TestTerminalBeforeTheDecision:
 class TestRewardView:
     def test_round_end_is_the_state_before_the_opponents_move(self):
         game = Game(rl_unit_name=TBT, opponent_unit_names=TBT, max_rounds=25)
-        n = 0
+        n = n_terminal = 0
         for seed in range(14):
             for obs, rnd, first, entry, nxt in _play(game, seed, _random_picker(seed)):
                 if nxt.get("terminated") or nxt.get("truncated"):
-                    assert set(nxt["round_end"]) == {"has_los_current",
-                                                     "has_los_current_per_enemy"}
+                    # the line of sight the game ended with (a round closed by
+                    # the opponents' fatal opening move: the closed round's)
+                    last = game.round_log[-1]
+                    units = (nxt["units"] if last["rl_movement"] is not None
+                             else game.round_log[-2]["phase_snapshots"]["post_heat"])
+                    rl, opps = units[0], units[1:]
+                    per = [not o["destroyed"] and rl["x"] >= 0
+                           and game.los_table.has_los(rl["x"], rl["y"], o["x"], o["y"])
+                           for o in opps]
+                    assert nxt["round_end"] == {"has_los_current": any(per),
+                                                "has_los_current_per_enemy": per}
+                    n_terminal += 1
                     continue
                 end = nxt.get("round_end")
                 if game.rl_moves_first:
@@ -283,7 +304,7 @@ class TestRewardView:
                 view = MegaMekSimEnv._reward_view(nxt)
                 assert view["units"] is end["units"] and view["legal_moves"] is nxt["legal_moves"]
                 assert view["prev_round_enemy_x"] == nxt["prev_round_enemy_x"]
-        assert n >= 20
+        assert n >= 20 and n_terminal == 14
 
     def test_step_reward_does_not_depend_on_who_moves_first_next_round(self):
         """A step is paid for its own round: from one state, the same action

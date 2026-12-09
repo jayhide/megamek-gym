@@ -19,9 +19,18 @@ stays False, so the observation vector is unchanged).
   units' templates and the LOS table), the terminal step included; a
   seeded-error control (the pre-fix terminal observation) that the check
   catches on exactly the terminal steps with something to pay;
-- reward only: lockstep against the pre-fix terminal observation, the
-  observations, masks, round logs and endings are identical and the rewards of
-  every non-terminal step too.
+- the terminal observation's added fields (``firing_report``, ``round_end``)
+  never reach the observation vector or the masks: lockstep against the same
+  observation with the two fields removed, and the terminal flat observation
+  equal to the one of the observation with every line-of-sight field at its
+  terminal placeholder (False). That the games themselves are master's is the
+  game-hash gate's (``tools/validation/game_hash.py check``: game digests
+  IDENTICAL, reward digests differ), not this file's;
+- a game ended by the opponents' opening move (a fall): the step that closed
+  the previous round is paid for the line of sight that round ended with
+  (``Game._open_round``'s override), cover included;
+- Princess's expected melee on a terminal step whose game ended before the
+  physical phase (today: charged; an open user decision, pinned by name).
 """
 from __future__ import annotations
 
@@ -296,12 +305,26 @@ class TestSeededGames:
         assert caught == expected >= 3
 
 
-class TestRewardOnly:
+def _terminal_placeholder_flat(env, raw: dict) -> np.ndarray:
+    """The flat observation of a terminal observation with every line-of-sight
+    field at the terminal placeholder (False) and the reward-only fields
+    removed: what the observation vector was before the fix."""
+    canon = {k: v for k, v in raw.items() if k not in ("round_end", "firing_report")}
+    canon["has_los_current"] = False
+    canon["has_los_current_per_enemy"] = [False] * len(raw["has_los_current_per_enemy"])
+    return env._flatten(canon)
+
+
+class TestAddedFieldsStayOutOfTheObservation:
     @pytest.mark.parametrize("kw,seeds", CELLS)
-    def test_observations_masks_and_games_unchanged(self, kw, seeds):
-        """Lockstep with the pre-fix terminal observation: same observation
-        vectors, masks, round logs, endings; same reward on every
-        non-terminal step."""
+    def test_added_fields_do_not_reach_observations_or_masks(self, kw, seeds):
+        """Lockstep with the terminal observation stripped of the two added
+        fields (``firing_report``, ``round_end``): same observation vectors,
+        masks, round logs, endings; same reward on every non-terminal step.
+        Both sides run this branch's builder, so this proves only that the
+        added fields stay out of the vector; the terminal vector itself is
+        pinned against the placeholder below, the games by the game-hash
+        gate."""
         envs = [MegaMekSimEnv(config=_cfg(**kw)) for _ in range(2)]
         n_diff = 0
         for seed in seeds:
@@ -323,8 +346,134 @@ class TestRewardOnly:
                     assert r0 == r1
                 else:
                     n_diff += r0 != r1
+                    raw = envs[1]._last_raw_obs
+                    assert raw["has_los_current"] is False
+                    assert raw["has_los_current_per_enemy"] == [False] * len(envs[1]._game.opp_units)
+                    assert np.array_equal(o1, _terminal_placeholder_flat(envs[1], raw))
             assert repr(envs[0]._game.round_log) == repr(envs[1]._game.round_log)
             del envs[0]._game._build_terminal_observation
         for e in envs:
             e.close()
         assert n_diff >= 1
+
+
+class TestOpeningMoveEnding:
+    def test_closed_round_line_of_sight_pays_cover(self):
+        """The opponent dies in its opening move (a fall, constructed): the
+        terminal observation comes back from the step that closed the previous
+        round, and that step is paid for the line of sight the closed round
+        ended with (``Game._open_round`` overrides the terminal builder's
+        line of sight, which no longer sees a live enemy), cover included.
+        The RL unit walks to covered hexes, so some endings have a line of
+        sight and a cover value."""
+        env = MegaMekSimEnv(config=_cfg())
+        game = env._game
+        board_w = game.board.width
+        covered = {(h["x"], h["y"]) for h in game.board_hexes
+                   if cover_value(game.board_hexes, h["x"], h["y"]) > 0}
+        los_before: list = []
+        orig = game._move_all_opponents
+
+        def move(rl_has_moved):
+            if not rl_has_moved and game.round >= 2:
+                rl, opp = game.rl_unit, game.opp_unit
+                los_before.append((game.los_table.has_los(rl.x, rl.y, opp.x, opp.y),
+                                   (rl.x, rl.y)))
+            infos = orig(rl_has_moved)
+            if not rl_has_moved and game.round >= 2:
+                game.opp_unit.destroyed = True
+            return infos
+        game._move_all_opponents = move
+        n = n_paid = 0
+        for seed in range(80):
+            env.reset(seed=seed)
+            if env._last_raw_obs.get("terminated"):
+                continue
+            los_before.clear()
+            rng = np.random.default_rng(seed)
+            done = False
+            while not done:
+                m = env.action_masks()
+                hexes = np.flatnonzero(m["dest_mask"])
+                cov = [h for h in hexes if (h % board_w, h // board_w) in covered]
+                h = int(rng.choice(cov or hexes))
+                f = int(rng.choice(np.flatnonzero(m["facing_mask"][h])))
+                _, _, term, trunc, _ = env.step(np.array([h, f]))
+                done = term or trunc
+            if not (term and game.round_log[-1]["rl_movement"] is None):
+                continue
+            n += 1
+            obs = env._last_raw_obs
+            assert len(los_before) == 1
+            los, (x, y) = los_before[0]
+            assert obs["round_end"] == {"has_los_current": los,
+                                        "has_los_current_per_enemy": [los]}
+            assert obs["has_los_current"] is False
+            paid = {name: w for name, _, w in env._reward_fn.last_details}
+            want = 0.05 * cover_value(game.board_hexes, x, y) if los else 0.0
+            assert paid["CoverReward"] == pytest.approx(want, abs=1e-12)
+            n_paid += want > 0
+            if n_paid >= 3:
+                break
+        assert n_paid >= 3, (n, n_paid)
+
+
+class TestOpenDecisionMeleeOnTerminalStep:
+    def test_kill_in_the_firing_phase_charges_princess_expected_melee(self):
+        """OPEN USER DECISION (docs/experiments/2026-12-08-terminal-step-reward.md,
+        "Open: expected melee on a terminal step"): the firing report is built
+        before the fire resolves, so its ``opp_melee_expected`` holds Princess's
+        expected kick / punch although the opponent dies in the firing phase and
+        attacks nothing in the physical phase. Today the terminal step charges
+        it (the non-terminal rule, unchanged). A decision to drop the term when
+        the game ended before a physical attack changes this test."""
+        env = MegaMekSimEnv(config=_cfg())
+        game = env._game
+        w = game.board.width
+        reports = _record_reports(game)
+        n = 0
+        for seed in range(150):
+            env.reset(seed=seed)
+            rng = np.random.default_rng(seed)
+            done = False
+            while not done:
+                m = env.action_masks()
+                opp = game.opp_unit
+                hexes = np.flatnonzero(m["dest_mask"])
+                adjacent = [h for h in hexes
+                            if game.board.hex_distance(h % w, h // w, opp.x, opp.y) == 1]
+                if game.rl_moves_first or not adjacent:
+                    _, _, term, trunc, _ = env.step(_random_action(env, rng))
+                    done = term or trunc
+                    continue
+                orig = game._resolve_firing
+
+                def kill(orig=orig):
+                    out = orig()
+                    game.opp_unit.destroyed = True
+                    return out
+                game._resolve_firing = kill
+                h = int(rng.choice(adjacent))
+                f = int(rng.choice(np.flatnonzero(m["facing_mask"][h])))
+                played = game.round
+                _, _, term, _, _ = env.step(np.array([h, f]))
+                del game._resolve_firing
+                assert term
+                done = True
+                rep = reports[played]
+                melee = sum(rep["opp_melee_expected"])
+                if melee <= 0:
+                    continue
+                # no physical attack was resolved: the opponent was dead
+                assert not game.round_log[-1].get("physical_results")
+                paid = {name: raw for name, raw, _ in env._reward_fn.last_details}
+                # charged: the paid term = the report's value with the melee in it
+                assert paid["ExpectedDamageReward"] == pytest.approx(_expected(rep, game), abs=1e-12)
+                without = dict(rep, opp_melee_expected=[0.0] * len(rep["opp_melee_expected"]))
+                assert paid["ExpectedDamageReward"] == pytest.approx(
+                    _expected(without, game) - melee / 20.0, abs=1e-12)
+                n += 1
+            if n >= 3:
+                break
+        game.__dict__.pop("_build_firing_report", None)
+        assert n >= 3, n
