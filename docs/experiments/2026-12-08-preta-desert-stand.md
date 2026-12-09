@@ -1,6 +1,10 @@
 # Preta Desert: the standoff a stall price does not reach
 
-Date: 2026-12-08 · Status: in progress (design committed before any quoted reading)
+Date: 2026-12-08 · Status: **concluded 2026-12-08 — a disarmed stand the policy walks into**: in 95–100 % of the Preta's
+standoff games the RL unit has lost its Snub-Nose PPC (right arm) when contact breaks, Princess's is intact in ~99 %, and
+the RL unit's own move breaks contact (92–97 %), at 1–3 hexes; a no-contact cost reaches the decision, but it would
+price a Light-PPC Preta back into a fight against an armed one. The cost raises s at 6M by both more arm losses and
+more standing from them (rule 3 "both"). Design committed (`c61286f`) before any reading.
 Git: megamek-gym branch `preta-desert-stand` off master `02ffa7a`. No games: every reading is of stored
 `loss_anatomy.py run` records (sim `39f3d84`-identical games, see the [Desert standoff](2026-12-06-desert-standoff-scope.md)
 close-out's gate). megamek: not used. Workstation, one process, main checkout's venv interpreter.
@@ -76,4 +80,110 @@ fight).
 
 ## Results
 
-(pending)
+All numbers measured here from the stored records (12 checkpoints × 1,000 games; reading scripts
+`read.py` / `read2.py` / `read3.py` in the session scratchpad, ~30 s, one process), except those marked [C] (carried
+from the close-out). Standoff games per arm (two seeds pooled): `sb1202` 393, `tc02` 341, `tc01` 358, `b6m` 168,
+`tc02x6m` 378, `dl99` 370 (= the close-out's s × 2,000 games; per-seed P / E splits are the close-out's).
+
+### R1. Anatomy at the break (standoff games, both seeds pooled)
+
+| Arm | RL Snub-Nose lost at t | Princess's lost at t | both armed | lost armor + structure by t, RL / Princess | t median (seeds) | distance at t ≤ 3 |
+|---|---|---|---|---|---|---|
+| `sb1202` | **97.9** | 0.3 | 1.8 | 57.4 / 57.4 | 13 / 10 | 80 % |
+| `tc02` | **97.9** | 0.0 | 2.1 | 57.0 / 56.8 | 9 / 8 | 87 % |
+| `tc01` | **97.0** | 1.4 | 2.2 | 59.3 / 59.7 | 10 / 9 | 91 % |
+| `b6m` | **96.4** | 3.6 | 2.4 | 58.8 / 71.1 | 34 / 36 | 93 % |
+| `tc02x6m` | **99.5** | 0.3 | 0.5 | 56.1 / 58.1 | 8 / 7 | 95 % |
+| `dl99` | **96.7** | 1.1 | 3.0 | 57.3 / 56.7 | 10 / 12 | 67 % |
+
+- The Preta's Desert stand is a **one-sided disarmed stand**: the RL unit has lost its main gun (weapon 0, the right
+  arm's Snub-Nose PPC; the loss round shows a right-arm hit or the right arm lost in ~83 % of the losses, the rest a
+  critical hit on the weapon or a side-torso loss), keeps the head's Light PPC (any weapon usable 96–100 %), and is
+  *not* behind on damage (equal armor + structure lost, except `b6m` where Princess has lost more). Princess's own
+  Snub-Nose is intact in 96–100 %.
+- Contact breaks early (median round 7–13; `b6m` the exception at 34–36, after a median of 6 contact episodes against 1–3
+  elsewhere) and at close range (distance ≤ 3 at the last in-sight round in 67–95 %).
+- Where: over rounds 31–40 Princess stands at (5,3) / (6,4) (61–92 % of the unit-rounds, `dl99` and `b6m` 79–83 % at
+  (5,3)); the RL unit on the north rows y 0–3 ((5,0), (6,1), (6,2), (8,2), (8,3), (9,2) the most common, spread over
+  more hexes than hers).
+
+### R2. Who breaks contact (final break, the table agreeing with the record's line of sight at t and t+1)
+
+| Arm | breaks read (agree) | RL alone | Princess alone | either alone | only both | RL move suffices |
+|---|---|---|---|---|---|---|
+| `sb1202` | 372 (95 %) | **90.1** | 1.6 | 2.2 | 6.2 | 92.2 |
+| `tc02` | 338 (99 %) | **83.1** | 3.8 | 9.2 | 3.8 | 92.3 |
+| `tc01` | 353 (99 %) | **88.4** | 3.7 | 5.4 | 2.5 | 93.8 |
+| `b6m` | 152 (90 %) | **93.4** | 2.6 | 3.9 | 0.0 | 97.4 |
+| `tc02x6m` | 377 (100 %) | **73.2** | 3.4 | 23.3 | 0.0 | 96.6 |
+| `dl99` | 368 (99 %) | **82.6** | 2.4 | 13.9 | 1.1 | 96.5 |
+
+Per seed RL-alone ranges 59 (`tc02x6m` 9401, where "either alone" is 39) to 94 %. The RL unit moves in the round
+after the break in 90–100 % of the breaks, Princess in 21–60 %; the RL unit moves first in that round in 39–63 %
+(no initiative pattern). The 31 breaks with both units armed split RL 52 / either 26 / Princess 23 %.
+
+### R3. Composition vs conduct (class = RL Snub-Nose lost by round 15; all 2,000 games per arm)
+
+| Arm | share disarmed by r15 | s given disarmed | s given armed | disarmed class W / L / D |
+|---|---|---|---|---|
+| `sb1202` | 23.8 | 74.2 | 2.6 | 8.0 / 15.3 / 76.7 |
+| `tc02` | 23.1 | 71.3 | 0.7 | 12.7 / 13.6 / 73.7 |
+| `tc01` | 22.7 | 72.5 | 1.9 | 11.2 / 14.1 / 74.7 |
+| `b6m` | **13.2** | **45.3** | 2.8 | 14.3 / 14.0 / 71.7 |
+| `tc02x6m` | 27.1 | 69.0 | 0.3 | 14.6 / 14.8 / 70.7 |
+| `dl99` | 18.3 | 78.4 | 5.1 | 6.0 / 11.2 / 82.8 |
+
+- `tc02x6m` − `b6m`: Δs **+10.5 = composition +5.9 + conduct +4.6** (56 / 44 %). `tc02` − `sb1202`: −2.6 = −0.5 − 2.1.
+  `b6m` − `sb1202`: −11.2 = −7.5 − 3.7 (the budget's gain is two thirds fewer disarmings).
+- Matched env seeds: of `tc02x6m`'s 378 standoff games, `b6m` won 283, lost 44, drew 19 and stood in 32 on the same
+  seeds (the arms' play diverges early, so these are different games, not the same game ending differently).
+
+### Beside the rule: what the stand avoids (not committed beforehand)
+
+Princess's fire-plan expectation against the RL unit's own, per in-sight round, in reward units ((RL − Princess) / 20,
+the expected-damage term's scale): with the Snub-Nose **+0.16 to +0.22**, without it **−0.02 to −0.09** (`b6m` +0.04).
+So after the arm the fight in sight costs a few hundredths a round on the shaping term; its decided outcomes in the
+disarmed class are about even (W 6–15 / L 11–15 of 100). A flat `time_cost` is charged in sight as out of it, so it
+separates the stand from that fight only through game length; reading (not measured): from a disarmed state the fight
+does not end the game soon enough to be worth it, so the policy pays the cost either way and keeps the draw.
+
+## Decision rule: which branches fired
+
+1. **"The policy walks out"**: the RL unit's move alone breaks contact in 73–93 % of the standoff games of every arm
+   (pooled per arm; the rule's ≥ 60 % holds on every arm, on 11 of 12 seeds, `tc02x6m` 9401 59 %), its own move
+   suffices in 92–97 %; Princess alone ≤ 4 %.
+2. **"Disarmed stand"**: the RL unit's Snub-Nose is lost at the break in 96–100 % of the standoff games, on 6 of 6 arms.
+3. **"Both"**: composition 56 %, conduct 44 % of the `tc02x6m` − `b6m` difference; neither reaches 2/3.
+
+Predictions: rule 1 "walks out" (45 %) right; rule 2 "disarmed" (50 %) right, and far stronger than predicted (almost
+no armed stand); rule 3 "both" (25 %) right.
+
+## Conclusion
+
+**The Preta Desert stand is a disarmed retreat, and the RL unit takes it.** After losing the right-arm Snub-Nose PPC
+(in about a quarter of the games by round 15, a seventh at 6M), an even-on-armor Preta with only the head's Light PPC
+steps out of sight, usually from 1–3 hexes, and waits north of the ridge while Princess, still armed, holds (5,3) /
+(6,4). With the gun intact the policy almost never stands (s 0.3–5 % of armed games). So the answer to the BACKLOG
+question is: a no-contact cost **can reach** this stand — the out-of-sight rounds follow the policy's own move — but what
+it would price is a choice between waiting and a Light-PPC Preta fighting an armed one (expected-damage term negative
+per round in sight, decided games about even). Expect it to turn the Preta's standoff draws into decided games about
+evenly (the UrbanMech / Hunchback `tc02` pattern [C]), not into net wins.
+
+**Why the flat cost does not move it, and why at 6M it undoes the budget.** The flat cost is paid in sight too, so it
+does not make the disarmed fight more attractive than the wait (reading above). At 6M, `b6m`'s gain is mostly that the
+Preta loses the arm less often (23.8 → 13.2 % by round 15) and stands less from it (74 → 45 %); with the cost
+(`tc02x6m`) the arm goes as often as at 3M (27.1 %) and the stand rate after it returns to 69 %: both parts of the gain
+are lost, about equally (rule 3 "both"). The budget's lever on this cell is exposure (keeping the arm), the movement
+behaviour the [Woodland arm-loss entry](2026-12-03-preta-arm-loss-and-cap.md) found [C]; the cost's haste works against
+it.
+
+## Next steps
+
+1. **No-contact cost experiment: include the Preta as the disarmed-stand cell**, predicted to trade (draws → W and L
+   about evenly), read with the same rule; not as a cell the price is expected to "solve well".
+2. **Preta Desert arm exposure at 6M vs 3M** (proposed BACKLOG row): `weapon_loss.py`-style reading of how the RL
+   Preta loses the right arm in `b6m` vs `sb1202` / `tc02x6m` (to-hit, range, hexes moved), from new seeded games
+   (the stored records do not keep per-shot data). Decides whether the 6M gain is the Woodland exposure mechanism.
+3. Fire control / melee: a disarmed Preta keeps the Light PPC, a left-arm punch and its left-arm retractable blade
+   (a club, not ported in the sim's melee: `docs/sim-status.md` "Princess kick / punch"); whether a learned melee step
+   could make the disarmed fight pay is a question for the melee step, not here.
