@@ -378,6 +378,7 @@ class PhysicalResult(ExchangeResult):
     double_both_hit: int = 0        # ... with both punches landing
     blown_off_sink_limbs: int = 0   # limbs blown off with working heat sinks in them
     blown_off_checked: int = 0      # Java's 12s on a limb, sim's outcome compared
+    limb_mounts_compared: int = 0   # weapons of a lost location: mount state vs Java's record
     psr_order_phases: int = 0       # phases in which two units made end-of-phase rolls
     rl_declared: int = 0            # swap: Java's attack declared by the sim's RL unit
     heat_compared: int = 0          # unit heats compared after the heat phase
@@ -686,6 +687,24 @@ def _compare_state(res: PhysicalResult, tag: str, unit, ju: dict, name: str, is_
                       if u.weapon_destroyed[i] and not unit.loc_destroyed[w.location])
     if lost(unit) != lost(java):
         res.errors.append(f"{tag}: destroyed weapons sim={lost(unit)} java={lost(java)}")
+    # The weapons of a lost limb as Java's own record tells blown off from
+    # destroyed: after ``Entity.applyDamage`` (Java's next observation) the
+    # mounts of a location destroyed by damage are destroyed, those of a limb
+    # blown off are missing, and ``Mounted.isDestroyed()`` -- the
+    # observation's ``destroyed`` -- stays false for them unless a critical hit
+    # took the weapon first (Entity.destroyLocation, Entity.java:12519-12553).
+    # Independent of the replay's statement of Java's rule
+    # (``fire_exchange.java_blows_limb_off``): the sim's mount state against
+    # Java's record.
+    gone = [(w.name, LOC_NAMES[w.location], bool(unit.weapon_mount_destroyed[i]),
+             bool(java.weapon_mount_destroyed[i]))
+            for i, w in enumerate(unit.template.weapons)
+            if unit.loc_destroyed[w.location] or java.loc_destroyed[w.location]]
+    res.limb_mounts_compared += len(gone)
+    bad = [g for g in gone if g[2] != g[3]]
+    if bad:
+        res.errors.append(f"{tag}: mounts of a lost location (name, loc, sim destroyed, Java "
+                          f"destroyed): {bad}")
 
 
 _LEGS = (Location.RL, Location.LL)

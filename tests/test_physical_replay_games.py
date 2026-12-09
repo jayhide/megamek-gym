@@ -82,7 +82,8 @@ def test_every_game_exact(games, swap):
     silently skips more would otherwise pass)."""
     failed = {}
     totals = dict(rounds=0, physical=0, physical_hits=0, crit_rolls=0, blown_off=0,
-                  blown_off_checked=0, falls=0, states_compared=0, heat_compared=0)
+                  blown_off_checked=0, limb_mounts_compared=0, falls=0, states_compared=0,
+                  heat_compared=0)
     for tag, rec in games.items():
         res = _replay(rec, swap)
         if res.errors:
@@ -95,7 +96,8 @@ def test_every_game_exact(games, swap):
 
 # summed over the 61 games, either direction (the same phases are replayed)
 EXPECTED_TOTALS = dict(rounds=436, physical=630, physical_hits=275, crit_rolls=336, blown_off=9,
-                       blown_off_checked=8, falls=72, states_compared=864, heat_compared=822)
+                       blown_off_checked=8, limb_mounts_compared=296, falls=72, states_compared=864,
+                       heat_compared=822)
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +169,25 @@ def test_control(games, control, tags, message):
     assert sorted(failed) == sorted(tags)
     for tag in tags:
         assert any(message in e for e in failed[tag]), failed[tag][:4]
+
+
+def test_blown_off_in_javas_own_record(games, monkeypatch):
+    """Java writes ``<loc>_blown_off`` for every 12 on a limb, whether or not
+    it goes; ``blown_off_checked`` compares the sim with the replay's own
+    statement of Java's rule (``fire_exchange.java_blows_limb_off``). Java's
+    next observation tells the two apart by itself where the limb carries a
+    weapon: a blown-off limb's mounts are missing, not destroyed
+    (``Mounted.isDestroyed()`` false, the observation's ``destroyed``), a
+    destroyed one's are destroyed after ``applyDamage``
+    (``limb_mounts_compared``). Seeded error with the rule statement taken
+    out of the comparison (it reads the sim's own outcome): no limb blown off
+    shows in Java's record in the four Jenner arm games."""
+    monkeypatch.setattr(fire_exchange, "java_blows_limb_off",
+                        lambda t, loc: firing.limb_blows_off(t, loc))
+    with _no_blow_off():
+        hits = {tag for tag, rec in games.items() for swap in (False, True)
+                if any("mounts of a lost location" in e for e in _replay(rec, swap).errors)}
+    assert hits == {"w2_g06_s1", "w2_g07_s127", "w3_g03_s133", "w3_g11_s141"}
 
 
 # ---------------------------------------------------------------------------

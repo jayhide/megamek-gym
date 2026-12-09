@@ -378,9 +378,17 @@ def java_blows_limb_off(target, loc: Location) -> bool:
     (``getInternal(loc) > 0``, :23064-23066; the damage loop has already
     marked off the hit's structure, TWDamageManager.java:1007), an arm always
     -- ``destroyLocation(loc, true)``, a no-op on a location already destroyed
-    or blown off (``getInternal(loc) < 0``, Entity.java:12487-12489). The
-    replay's reference for the ``<loc>_blown_off`` records, written
-    independently of ``firing.limb_blows_off``."""
+    or blown off (``getInternal(loc) < 0``, Entity.java:12487-12489).
+
+    A test-side statement of Java's rule, not Java's record: Java writes the
+    ``<loc>_blown_off`` record for every 12 on a limb whether or not the limb
+    goes, so the roll log alone cannot say which happened. The replay compares
+    the sim's outcome with this function (written independently of
+    ``firing.limb_blows_off``, from the Java source above). Java's own record
+    of the outcome is the next observation where the limb carries a weapon
+    (missing mounts are not ``isDestroyed()``, destroyed ones are after
+    ``applyDamage``: ``physical_exchange._compare_state``'s mount comparison)
+    or heat sinks (missing sinks keep dissipating: the heat capacity)."""
     if target.loc_destroyed[loc]:
         return False
     if loc in (Location.RL, Location.LL):
@@ -507,7 +515,8 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         if limb_roll:
             # Java writes "<loc>_blown_off" for every 12 on a limb; whether the
             # limb went is its rule on the state at the roll (the sim's state:
-            # the replay keeps it equal to Java's, compared after the phase)
+            # the replay keeps it equal to Java's, compared after the phase),
+            # stated by the test (java_blows_limb_off), not read from Java
             phase.blown_off_checked += 1
             sim_blows = loc in target.blown_off_locs and not was_off
             if sim_blows != java_blows:
