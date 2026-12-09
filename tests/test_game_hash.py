@@ -131,8 +131,12 @@ def test_long_reference_covers_the_long_cells(long_reference):
     assert len(steps) == 8 * len(gh.LONG_CELLS)
     # median; the random cells': 6-22.  15 until the 362cc66 re-record: the buildings
     # port (B2-B4) ends two Locust Downtown long games early (seeds 1005: 40 -> 18 steps,
-    # 1007: 30 -> 10), which moves the median of the 64 games to 14.
-    assert steps[len(steps) // 2] >= 14
+    # 1007: 30 -> 10), which moves the median of the 64 games to 14. Read on the
+    # engage-band cells only: the RL-physical long cells (since 2026-12-09) are
+    # close fights at band 1-1 / 1-2, short by design (median 9 of their 24 games).
+    band = sorted(g["steps"] for cell, games in long_reference["cells"].items()
+                  if cell not in RL_PHYSICAL_LONG_CELLS for g in games)
+    assert band[len(band) // 2] >= 14
     assert steps.count(40) >= 5                  # games to the 40-round limit
 
 
