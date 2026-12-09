@@ -9,12 +9,22 @@
 // hip hit and a leg lost after its hip was destroyed, with legHasHipCrit and
 // hasWorkingSystem of the leg actuators (Princess's kick guess).
 //
+// Since 2026-12-09 (review of branch hit-now-readers) also torsoJumpJets (the
+// jump MP in depth-1 water, Mek.getJumpMP, and the long-range search's torso
+// jets), getMaxWeaponRange and isReady per weapon (what the sim's
+// "cannot be used" readers mean: reward.weapon_unusable), with three more
+// states: a jet hit and then its torso breached, and a unit whose only weapons
+// left are in its right arm, which is then destroyed by damage / blown off.
+//
 // The raw output is tests/data/damage_timing_obs_probe.txt, which
 // tests/test_damage_timing.py reads (no transcription).
 //
-// Run (single-file source launch, megamek classes compiled), from any scratch
-// directory (it writes logs/ there):
-//   java -cp "$(cat <megamek>/megamek/rl_classpath.txt)" <this file>
+// Run (single-file source launch, megamek classes compiled) from a scratch
+// directory that has the megamek module's mmconf/ and data/ linked into it
+// (log4j and the equipment tables read them relative to the cwd; it writes
+// logs/ there):
+//   ln -s <megamek>/megamek/mmconf mmconf; ln -s <megamek>/megamek/data data
+//   MM_DATA=<mm-data>/data java -cp "$(cat <megamek>/megamek/rl_classpath.txt)" <this file>
 // MTF path: MM_DATA env var (default ../../mm-data/data).
 import java.io.File;
 import megamek.common.*;
@@ -69,6 +79,55 @@ public class DamageTimingObsProbe {
         return sb.toString();
     }
 
+    /** isReady per weapon, in getWeaponList order: LOC:0/1 (Entity.getMaxWeaponRange's test). */
+    static String ready(Mek m) {
+        StringBuilder sb = new StringBuilder();
+        for (WeaponMounted w : m.getWeaponList()) {
+            if (sb.length() > 0) {
+                sb.append(",");
+            }
+            sb.append(m.getLocationAbbr(w.getLocation())).append(":").append(w.isReady() ? "1" : "0");
+        }
+        return sb.toString();
+    }
+
+    /** Hit every weapon outside the right arm and apply it: destroyed in an earlier phase. */
+    static void onlyArmWeaponsLeft(Mek m) {
+        for (WeaponMounted w : m.getWeaponList()) {
+            if (w.getLocation() != Mek.LOC_RIGHT_ARM) {
+                w.setHit(true);
+                for (int i = 0; i < m.getNumberOfCriticalSlots(w.getLocation()); i++) {
+                    CriticalSlot cs = m.getCritical(w.getLocation(), i);
+                    if (cs != null && cs.getMount() == w) {
+                        cs.setHit(true);
+                    }
+                }
+            }
+        }
+        m.applyDamage();
+    }
+
+    /** TWGameManager.breachLocation's mek part (TWGameManager.java:23501-23535, 23579-23584: a side
+     *  torso takes its arm with it; without the PSRs / reports / location status). */
+    static void breach(Mek m, int loc) {
+        if (loc == Mek.LOC_RIGHT_TORSO) {
+            breach(m, Mek.LOC_RIGHT_ARM);
+        } else if (loc == Mek.LOC_LEFT_TORSO) {
+            breach(m, Mek.LOC_LEFT_ARM);
+        }
+        for (Mounted<?> mounted : m.getEquipment()) {
+            if (mounted.getLocation() == loc) {
+                mounted.setBreached(true);
+            }
+        }
+        for (int i = 0; i < m.getNumberOfCriticalSlots(loc); i++) {
+            CriticalSlot cs = m.getCritical(loc, i);
+            if (cs != null) {
+                cs.setBreached(true);
+            }
+        }
+    }
+
     static String leg(Mek m, int loc) {
         return m.getBadCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.ACTUATOR_HIP, loc) + ","
             + m.getBadCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.ACTUATOR_UPPER_LEG, loc) + ","
@@ -96,7 +155,10 @@ public class DamageTimingObsProbe {
             + "|ll_internal=" + m.getInternal(Mek.LOC_LEFT_LEG)
             + "|ra_internal=" + m.getInternal(Mek.LOC_RIGHT_ARM)
             + "|ll_hip_crit=" + m.legHasHipCrit(Mek.LOC_LEFT_LEG)
-            + "|ll_working=" + working(m, Mek.LOC_LEFT_LEG));
+            + "|ll_working=" + working(m, Mek.LOC_LEFT_LEG)
+            + "|torso_jets=" + m.torsoJumpJets()
+            + "|max_range=" + m.getMaxWeaponRange()
+            + "|ready=" + ready(m));
     }
 
     interface Damage { void apply(Mek m); }
@@ -142,6 +204,20 @@ public class DamageTimingObsProbe {
             hitSlot(m, Mek.LOC_LEFT_LEG, cs -> isLegSystem(cs, Mek.ACTUATOR_HIP));
             m.applyDamage();
             m.destroyLocation(Mek.LOC_LEFT_LEG, true);
+        });
+        // added 2026-12-09 (review of hit-now-readers)
+        state("jet hit, torso breached", m -> {
+            hitSlot(m, Mek.LOC_RIGHT_TORSO, DamageTimingObsProbe::isJet);
+            breach(m, Mek.LOC_RIGHT_TORSO);
+        });
+        state("only arm weapons, arm destroyed", m -> {
+            onlyArmWeaponsLeft(m);
+            m.setInternal(0, Mek.LOC_RIGHT_ARM);
+            m.destroyLocation(Mek.LOC_RIGHT_ARM);
+        });
+        state("only arm weapons, arm blown off", m -> {
+            onlyArmWeaponsLeft(m);
+            m.destroyLocation(Mek.LOC_RIGHT_ARM, true);
         });
     }
 }

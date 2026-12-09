@@ -116,7 +116,10 @@ def test_control_hit_counted_at_once(monkeypatch):
 # hit-now-readers): Java's own methods before / after applyDamage on a Jenner
 # JR7-D, the raw output of tools/validation/DamageTimingObsProbe.java (megamek
 # main 9d1d9e9efe, 2026-12-09; re-run with four more states and the kick
-# guess's two predicates), against the sim's readers of the same state.
+# guess's two predicates, and again after review with three more states --
+# a jet hit then its torso breached, the right arm destroyed / blown off with
+# no other weapon left -- and torsoJumpJets, getMaxWeaponRange and isReady per
+# weapon), against the sim's readers of the same state.
 # ---------------------------------------------------------------------------
 
 OBS_PROBE = Path(__file__).parent / "data" / "damage_timing_obs_probe.txt"
@@ -151,8 +154,19 @@ def _jenner_damaged(state):
         _hit_slot(u, LL, "hip")
         u.apply_damage_marks()
         state = state[len("old hip, "):]
+    if state.startswith("only arm weapons, "):
+        # every weapon outside the right arm destroyed in an earlier phase
+        for i, w in enumerate(u.template.weapons):
+            if w.location != ra:
+                _apply_critical_choice(u, w.location, "weapon", i)
+        u.apply_damage_marks()
+        state = state[len("only arm weapons, "):]
     if state == "jet hit":
         _hit_slot(u, Location.RT, "jump_jet")
+    elif state == "jet hit, torso breached":
+        from megamek_gym.sim.breach import breach_location
+        _hit_slot(u, Location.RT, "jump_jet")
+        breach_location(u, Location.RT, "test")
     elif state == "side torso destroyed":
         _destroy_by_damage(u, Location.RT)      # the arm goes with it, blown off
     elif state == "arm weapon hit":
@@ -175,6 +189,17 @@ def _jenner_damaged(state):
     return u
 
 
+TORSO = (Location.CT, Location.LT, Location.RT)
+
+
+def _ready(obs) -> str:
+    """Java's ``ready`` field from a record: ``LOC:1`` per weapon that is not
+    ``reward.weapon_unusable``, sorted (Java prints getWeaponList order)."""
+    from megamek_gym.reward import weapon_unusable
+    return ",".join(sorted(f"{Location(w['location']).name}:{0 if weapon_unusable(w, obs) else 1}"
+                           for w in obs["weapons"]))
+
+
 def _sim_obs_reading(u) -> dict:
     """The probe's fields as the sim's readers give them: ``Unit.jump_mp``
     (the observation's ``mp_jump``), the observation record's weapon
@@ -186,8 +211,17 @@ def _sim_obs_reading(u) -> dict:
     guess's ``hasHipCrit`` / ``hasWorkingSystem`` of the left leg's actuators
     as Princess reads them (``princess_physical.obs_with_elevation`` ->
     ``_has_hip_crit``; ``Unit.leg_actuators_damaged``, the left-leg twin of
-    ``kick_leg_state``'s ``right_leg_damaged``)."""
-    from megamek_gym.sim.princess_physical import _has_hip_crit, _loc_bad, obs_with_elevation
+    ``kick_leg_state``'s ``right_leg_damaged``); since the review of
+    2026-12-09 also the torso jets as the depth-1 water jump and the
+    long-range search count them (``Unit.operable_jets``: Java
+    ``torsoJumpJets``), the weapons the "cannot be used" readers keep
+    (``reward.weapon_unusable``: Java ``isReady``), the longest range among
+    them (``reward._usable_long_range``: Java ``getMaxWeaponRange``, which for
+    a biped has no physical-attack floor) and Princess's kick-guess range
+    check (``princess_physical._in_weapon_range``: ``getMaxWeaponRange`` >= 1)."""
+    from megamek_gym.reward import _usable_long_range
+    from megamek_gym.sim.princess_physical import (
+        _has_hip_crit, _in_weapon_range, _loc_bad, obs_with_elevation)
     obs = u.to_obs_dict()
     leg = u._leg_crit_obs(1)
     ra = [w for w in obs["weapons"] if w["location"] == int(Location.RA)]
@@ -198,7 +232,11 @@ def _sim_obs_reading(u) -> dict:
             "ll_bad": str(u.leg_bad(1)).lower(),
             "ll_bad_princess": str(_loc_bad(obs, "LL")).lower(),
             "ll_hip_crit": str(_has_hip_crit(obs_with_elevation(u, BOARD))).lower(),
-            "ll_working": "".join("0" if d else "1" for d in u.leg_actuators_damaged(1))}
+            "ll_working": "".join("0" if d else "1" for d in u.leg_actuators_damaged(1)),
+            "torso_jets": str(sum(u.operable_jets(loc) for loc in TORSO)),
+            "max_range": str(_usable_long_range(obs)),
+            "in_range": str(_in_weapon_range(obs)).lower(),
+            "ready": _ready(obs)}
 
 
 def _obs_diffs() -> dict:
@@ -210,7 +248,9 @@ def _obs_diffs() -> dict:
         if when == "applied":
             u.apply_damage_marks()
         sim = _sim_obs_reading(u)
-        jv = dict(jv, ll_bad_princess=jv["ll_bad"])
+        jv = dict(jv, ll_bad_princess=jv["ll_bad"],
+                  in_range=str(int(jv["max_range"]) >= 1).lower(),
+                  ready=",".join(sorted(jv["ready"].split(","))))
         for field in sim:
             if sim[field] != jv[field]:
                 diffs[(state, when, field)] = (sim[field], jv[field])
@@ -221,7 +261,7 @@ def test_observation_readers_against_javas_probe():
     """Every reader equals Java's method on every state, at the hit and after
     ``applyDamage`` (the four readers pinned as known differences until
     2026-12-09: jump MP, weapon ``destroyed``, destroyed-leg slots, ``_loc_bad``)."""
-    assert len(_probe()) == 24
+    assert len(_probe()) == 30
     assert _obs_diffs() == {}
 
 
@@ -254,6 +294,12 @@ def test_control_weapon_destroyed_at_the_hit(monkeypatch):
         ("side torso destroyed", "applied", "ra_weapons"): ("11", "00"),
         ("arm blown off", "hit", "ra_weapons"): ("11", "00"),
         ("arm blown off", "applied", "ra_weapons"): ("11", "00"),
+        ("only arm weapons, arm destroyed", "hit", "ra_weapons"): ("11", "00"),
+        ("only arm weapons, arm blown off", "hit", "ra_weapons"): ("11", "00"),
+        ("only arm weapons, arm blown off", "applied", "ra_weapons"): ("11", "00"),
+        # Java's ``isDestroyed`` stays false for a breached mount (``useless``)
+        ("jet hit, torso breached", "hit", "ra_weapons"): ("11", "00"),
+        ("jet hit, torso breached", "applied", "ra_weapons"): ("11", "00"),
     }
 
 
@@ -321,3 +367,199 @@ def test_probe_is_javas_timing():
     assert java[("leg blown off", "hit")]["ll_slots"] == "1,1,1,1"
     assert java[("leg destroyed", "hit")]["ll_internal"] == "-2"
     assert java[("leg destroyed", "applied")]["ll_internal"] == "-3"
+
+
+# ---------------------------------------------------------------------------
+# Per-reader checks on the probe's states (review of hit-now-readers,
+# 2026-12-09): each reader of "hit this phase" against Java's value through
+# the reader's own entry point, not only through the comparison above.
+# ---------------------------------------------------------------------------
+
+DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+DEPTH_1, DEPTH_2 = (7, 7), (7, 8)        # Downtown water (tests/test_water_jump.py)
+
+
+@pytest.fixture(scope="module")
+def downtown(megamek_boards_dir):
+    from megamek_gym.sim.board import Board
+    b = Board.from_file(megamek_boards_dir / (DOWNTOWN + ".board"))
+    assert b._depth[DEPTH_1[0]][DEPTH_1[1]] == 1 and b._depth[DEPTH_2[0]][DEPTH_2[1]] == 2
+    return b
+
+
+def _probe_states():
+    return sorted(_probe())
+
+
+@pytest.mark.parametrize("state,when", _probe_states())
+def test_water_jump_and_long_range_torso_jets(state, when, downtown):
+    """In depth-1 water a mek jumps with its torso jets (Mek.getJumpMP ->
+    ``torsoJumpJets``: ``!isDestroyed() && !isBreached()``, so a jet hit this
+    phase lifts until applyDamage and a breached one does not); in depth 2 it
+    does not jump. ``movement.jump_mp_with_terrain`` and Princess's long-range
+    search (``princess_longrange._Search.torso_jets``) read
+    ``Unit.operable_jets``: Java's ``torso_jets`` on every probe state."""
+    from megamek_gym.sim.movement import jump_mp_with_terrain
+    from megamek_gym.sim.princess_longrange import _Search
+    java = _probe()[(state, when)]
+    u = _jenner_damaged(state)
+    if when == "applied":
+        u.apply_damage_marks()
+    u.x, u.y = DEPTH_1
+    assert jump_mp_with_terrain(u, downtown) == int(java["torso_jets"])
+    search = _Search(u, downtown, [], (0, 0), (0, 0), 0.0, True, u.jump_mp)
+    assert search.torso_jets == int(java["torso_jets"])
+    u.x, u.y = DEPTH_2
+    assert jump_mp_with_terrain(u, downtown) == 0
+
+
+def test_breach_takes_a_jet_hit_this_phase_at_once():
+    """A jet hit this phase in a torso that then floods is useless at once
+    (``isBreached``; ``breach.breach_location`` drops it from
+    ``jets_hit_this_phase``): Java 3 = 5 minus the right torso's two."""
+    java = _probe()[("jet hit, torso breached", "hit")]
+    u = _jenner_damaged("jet hit, torso breached")
+    assert (u.jump_mp, u.operable_jets(Location.RT)) == (int(java["jump"]), 0)
+    assert u.jets_hit_this_phase == {}
+
+
+@pytest.mark.parametrize("state,when", _probe_states())
+def test_cannot_be_used_readers(state, when):
+    """The readers that mean "cannot be used" (Java ``isReady``: destroyed
+    from applyDamage on, breached or missing at once), each through its own
+    entry point, against Java's ``isReady`` per weapon and
+    ``getMaxWeaponRange``: Princess's kick-guess range check
+    (``_in_weapon_range``), the no-contact reward's weapon reach
+    (``_usable_long_range``) and the range-advantage score (``range_quality``
+    = the score of the weapons Java has ready, at every distance)."""
+    from megamek_gym.reward import _usable_long_range, range_quality
+    from megamek_gym.sim.princess_physical import _in_weapon_range
+    java = _probe()[(state, when)]
+    u = _jenner_damaged(state)
+    if when == "applied":
+        u.apply_damage_marks()
+    obs = u.to_obs_dict()
+    max_range = int(java["max_range"])
+    assert _in_weapon_range(obs) == (max_range >= 1)
+    assert _usable_long_range(obs) == max_range
+    # Java's ready flags per location, in list order, onto the sim's weapons
+    # of that location in template order (the Jenner's two weapons of an arm
+    # are alike)
+    flags = {}
+    for tok in java["ready"].split(","):
+        loc, r = tok.split(":")
+        flags.setdefault(loc, []).append(r == "1")
+    ready = [w for w in obs["weapons"] if flags[Location(w["location"]).name].pop(0)]
+    assert all(not f for f in flags.values() for f in f)
+    java_ready = {"weapons": ready}
+    for d in range(0, 12):
+        assert range_quality(obs, d) == range_quality(java_ready, d), d
+
+
+def test_only_missing_weapons_left_reads_unarmed():
+    """The state the readers above turn on: every weapon left is in a limb
+    blown off this phase. Java: none ready, max range 0 at once; the sim's
+    record still says ``destroyed`` false for them (Java's ``isDestroyed``)."""
+    java = _probe()[("only arm weapons, arm blown off", "hit")]
+    assert java["max_range"] == "0" and java["ra_weapons"] == "00"
+    obs = _jenner_damaged("only arm weapons, arm blown off").to_obs_dict()
+    ra = [w for w in obs["weapons"] if w["location"] == int(Location.RA)]
+    assert ra and not any(w["destroyed"] for w in ra)
+
+
+@pytest.mark.parametrize("state,when", _probe_states())
+def test_loc_bad_on_a_java_record(state, when):
+    """``princess_physical._loc_bad`` on a record built from Java's own values
+    (Java's observation has no ``destroyed`` leg flag: the fallback reads
+    ``internal``, where ``ARMOR_DOOMED`` -2 = lost this phase, not bad until
+    applyDamage, and -3 = bad) = Java's ``isLocationBad``."""
+    from megamek_gym.sim.princess_physical import _loc_bad
+    java = _probe()[(state, when)]
+    hip, upper, lower, foot = (int(v) for v in java["ll_slots"].split(","))
+    record = {"armor": [{"location": "LL", "internal": int(java["ll_internal"]),
+                         "internal_max": 8}],
+              "crit_state": {"left_leg": {"hip_hits": hip, "upper_leg_hits": upper,
+                                          "lower_leg_hits": lower, "foot_hits": foot}}}
+    assert _loc_bad(record, "LL") == (java["ll_bad"] == "true")
+
+
+def test_observation_flag_of_a_blown_off_limbs_weapon():
+    """Design choice (pinned): the observation's weapon-destroyed feature
+    reads 1 for a weapon of a blown-off limb (``reward.weapon_unusable``: it
+    is missing, Java ``isReady`` false), from the hit on. Java's flat
+    feature reads 0 there: Java's record has no missing field (its weapon
+    ``destroyed`` is ``isDestroyed``, false for a missing mount, and it
+    writes no ``blown_off``), so the same feature on Java's record of the
+    state is 0. The sim backend is the training backend; the Java env is a
+    validation oracle (CLAUDE.md)."""
+    import numpy as np
+    from megamek_gym import observation
+    start = 2 + 6 + 3 + 1 + 4 + observation.MAX_ARMOR_LOCATIONS * 4
+    for when in ("hit", "applied"):
+        u = _jenner_damaged("arm blown off")
+        if when == "applied":
+            u.apply_damage_marks()
+        d = u.to_obs_dict()
+        n = len(d["weapons"])
+        expected = [1.0 if w["location"] == int(Location.RA) else 0.0 for w in d["weapons"]]
+        buf = np.zeros(observation.UNIT_FEATURES, dtype=np.float32)
+        observation._encode_unit(buf, 0, d, 16, 17)
+        assert list(buf[start:start + n]) == expected, when
+        # Java's record of the same state: no blown_off, destroyed false
+        d.pop("blown_off")
+        buf = np.zeros(observation.UNIT_FEATURES, dtype=np.float32)
+        observation._encode_unit(buf, 0, d, 16, 17)
+        assert list(buf[start:start + n]) == [0.0] * n, when
+
+
+# Seeded Jenner mirror games (random legal moves, max 40 rounds) that end with
+# damage taken in their last phase still marked hit: seed -> what is pending
+# (unit index 0 = RL, 1 = opponent; weapons hit, jets hit per location).
+TERMINAL_PENDING = {
+    39: {1: ((), {Location.RT: 2})},
+    137: {1: ((4,), {Location.CT: 1})},
+}
+
+
+@pytest.mark.parametrize("seed", sorted(TERMINAL_PENDING))
+def test_terminal_observation_reads_damage_applied(seed, monkeypatch):
+    """Java ends a game in its END phase after ``resetEntityPhase``
+    (``Entity.applyDamage``) and before ``victory()``
+    (TWPhaseEndManager.java:277-290): the units of the terminal observation
+    read every hit as applied. Seeded games whose last phase left hits
+    pending (recorded as the terminal observation is built): each unit's
+    record = the record of the unit with its damage applied, and the pending
+    weapons read destroyed, the pending jets lost."""
+    import copy
+    import random
+    from megamek_gym.sim.game import Game
+    pending, applied = {}, {}
+    orig = Game._build_terminal_observation
+
+    def recording(self):
+        units = (self.rl_unit, *self.opp_units)
+        pending.update({i: (tuple(sorted(u.weapons_hit_this_phase)), dict(u.jets_hit_this_phase))
+                        for i, u in enumerate(units)
+                        if u.weapons_hit_this_phase or u.jets_hit_this_phase})
+        for i, u in enumerate(units):
+            c = copy.deepcopy(u)
+            c.apply_damage_marks()
+            applied[i] = c.to_obs_dict()
+        return orig(self)
+    monkeypatch.setattr(Game, "_build_terminal_observation", recording)
+    game = Game(rl_unit_name=JR7, opponent_unit_names=JR7, max_rounds=40)
+    rng = random.Random(seed)
+    obs = game.reset(seed=seed)
+    while not (obs.get("terminated") or obs.get("truncated")):
+        obs = game.step(rng.randrange(len(obs["legal_moves"])))
+    assert pending == TERMINAL_PENDING[seed]
+    for i, record in enumerate(obs["units"]):
+        assert record == applied[i], i
+    for i, (weapons, jets) in pending.items():
+        record = obs["units"][i]
+        assert all(record["weapons"][w]["destroyed"] for w in weapons)
+        unit = (game.rl_unit, *game.opp_units)[i]
+        assert record["mp_jump"] == unit.jump_mp
+        assert unit.jump_mp == max(0, UNIT_TEMPLATES[JR7].jump_mp
+                                   - sum(UNIT_TEMPLATES[JR7].jump_jet_locations.values())
+                                   + sum(unit.jump_jets_remaining.values()))

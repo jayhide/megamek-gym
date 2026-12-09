@@ -116,13 +116,19 @@ def _as_in_the_sim(d: dict, opp, rl) -> None:
     jump MP says (the reconstruction carries no jet damage), and the weapons
     of a destroyed location destroyed (``firing.py``: every weapon of a
     location that is destroyed; Java's observation marks a blown-off limb's
-    weapons missing, not destroyed, and ``Mounted.isCrippled`` counts both)."""
+    weapons missing, not destroyed, and ``Mounted.isCrippled`` counts both).
+    The same inference as ``test_princess_longrange._units``: only a location
+    destroyed before this phase (internal structure -3, ARMOR_DESTROYED) is
+    gone; a doomed one (-2, lost this phase) keeps its weapons ready until
+    ``applyDamage``, as the sim holds a mount hit this phase."""
+    from megamek_gym.sim.unit import Location
     th = _herding()
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
-    for u in (opp, rl):
+    for u, obs in ((opp, d["opp"]), (rl, d["rl"])):
+        gone = {Location[a["location"]] for a in obs["armor"] if a["internal"] == -3}
         for i, w in enumerate(u.template.weapons):
-            if u.loc_destroyed[w.location]:
+            if w.location in gone:
                 u.weapon_destroyed[i] = True
                 if not u.weapon_mount_destroyed[i]:
                     # not isDestroyed in a destroyed location: missing, the

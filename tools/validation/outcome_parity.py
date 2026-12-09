@@ -223,6 +223,9 @@ def _norm_from_dict(u: dict) -> dict:
         "engine_hits": cs.get("engine_hits", 0), "gyro_hits": cs.get("gyro_hits", 0),
         "sensor_hits": cs.get("sensor_hits", 0), "pilot_hits": cs.get("pilot_hits", 0),
         "cockpit_hits": cs.get("cockpit_hits", 0),
+        # Java's own field on both sides (``Mounted.isDestroyed``: a breached or
+        # a missing mount is not destroyed; the sim's record writes the same,
+        # Unit.to_obs_dict), read on final states with every hit applied
         "weapons_destroyed": sum(1 for w in u.get("weapons", []) if w.get("destroyed")),
         "ammo": sum(max(0, a.get("shots_remaining", 0)) for a in u.get("ammo", [])),
         "crippled": bool(u.get("crippled", False)),

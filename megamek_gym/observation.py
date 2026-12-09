@@ -1230,7 +1230,10 @@ def format_observation(obs: dict, rl_owner_id: int | None = None, hierarchical: 
                     wname = w.get("name", "?")
                     wloc = w.get("location", -1)
                     loc_name = loc_abbrs.get(wloc, f"L{wloc}")
-                    status = "DEST" if w.get("destroyed") else "ok"
+                    # DEST: Java's isDestroyed; OUT: breached or missing
+                    # (reward.weapon_unusable)
+                    status = ("DEST" if w.get("destroyed") else
+                              "OUT" if weapon_unusable(w, u) else "ok")
                     dmg = w.get("damage", 0)
                     sr = w.get("short_range", 0)
                     mr = w.get("medium_range", 0)
