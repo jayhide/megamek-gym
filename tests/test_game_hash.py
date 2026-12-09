@@ -107,9 +107,9 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: retrain-batch 36f76aa, megamek_gym last changed in 4af8c53: crit-rules,
-#: master 753d2ef and the critical-timing review follow-ups)
-REFERENCE_SIM = "4af8c53"
+#: retrain-batch df2d976, megamek_gym last changed in f896f56: crit-rules,
+#: master 753d2ef, the critical-timing review follow-ups and hit-now-readers)
+REFERENCE_SIM = "f896f56"
 
 
 def test_reference_covers_the_cells(reference):
