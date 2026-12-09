@@ -648,3 +648,57 @@ def test_queue_configs():
         assert r["evals"]["seeds"] == [1, 2]
         seen.add((cell, arm, s))
     assert seen == {(c, a, s) for c in ("preta", "hbk") for a in arm_keys for s in ("s1", "s2")}
+
+
+#: Breadth file: cell -> (exp_name prefix, base config per seed) (docs/experiments/2026-12-09-known-reply-breadth.md).
+_BREADTH_CELLS = {
+    "jenner_desert": ("cnn-mir-jenner-desert", ("open_board_retrain_1202/jenner_desert.yaml",
+                                                "open_board_retrain_1202/jenner_desert_s9402.yaml")),
+    "hbk_grass": ("cnn-mir-hbk-grass", ("open_board_retrain_1202/hbk_grass.yaml",
+                                        "open_board_retrain_1202/hbk_grass_s9402.yaml")),
+    "preta_hb": ("cnn-preta-hb", ("pred_reply_pr1201/reach_s1.yaml", "pred_reply_pr1201/reach_s2.yaml")),
+    "hbk_woodland": ("cnn-mir-hbk-woodland", ("open_board_retrain_1202/hbk_woodland.yaml",
+                                              "open_board_retrain_1202/hbk_woodland_s9402.yaml")),
+    "urbie_desert": ("cnn-mir-urbie-desert", ("open_board_retrain_1202/urbie_desert.yaml",
+                                              "open_board_retrain_1202/urbie_desert_s9402.yaml")),
+}
+
+
+def test_breadth_queue_configs(recwarn):
+    """configs/queue_known_reply_breadth_1209.yaml: every entry's config loads and validates without a warning,
+    differs from its cell's reach config (sb1202, or pr1201 for Preta vs Hunchback) only by exp_name and, for
+    kzero, the two known-reply keys; as MegaMekConfig, reach-kb equals the base in every field but exp_name; every
+    cell x arm x seed once, longest arms first (kzero of the three long cells lead), evals chained on seeds 1, 2."""
+    import warnings
+    q = yaml.safe_load((ROOT / "configs" / "queue_known_reply_breadth_1209.yaml").read_text())
+    runs = q["runs"]
+    arm_keys = {"reach": {}, "kzero": {"known_reply_channels": True, "known_reply_fill": "zero"}}
+    seen = []
+    for r in runs:
+        path = ROOT / r["config"]
+        assert path.parent.name == "known_reply_breadth_1209"
+        cell, arm, s = path.stem.rsplit("_", 2)
+        prefix, bases = _BREADTH_CELLS[cell]
+        base_path = ROOT / "configs" / bases[0 if s == "s1" else 1]
+        y = yaml.safe_load(path.read_text())
+        base = yaml.safe_load(base_path.read_text())
+        delta = {k: v for k, v in y.items() if base.get(k, "<absent>") != v}
+        assert delta.pop("exp_name") == f"{prefix}-{arm}-kb1209"
+        assert delta == arm_keys[arm], (path, delta)
+        assert not set(base) - set(y)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cfg = MegaMekConfig.load(path)   # validation runs in __post_init__
+        ref = MegaMekConfig.load(base_path)
+        for k, v in arm_keys[arm].items():
+            setattr(ref, k, v)
+        ref.exp_name = cfg.exp_name
+        assert dataclasses.asdict(cfg) == dataclasses.asdict(ref), path
+        assert cfg.total_timesteps == 3_000_000 and cfg.max_game_rounds == 40 and cfg.enemy_reach_channels
+        assert not cfg.predicted_reply_channels and not cfg.princess_reply_channels
+        assert r["evals"]["seeds"] == [1, 2] and "after" not in r
+        seen.append((cell, arm, s))
+    assert len(seen) == len(set(seen)) == 20
+    assert set(seen) == {(c, a, s) for c in _BREADTH_CELLS for a in arm_keys for s in ("s1", "s2")}
+    assert [c for c, a, _ in seen[:6]] == ["jenner_desert"] * 2 + ["hbk_grass"] * 2 + ["preta_hb"] * 2
+    assert all(a == "kzero" for _, a, _ in seen[:6])

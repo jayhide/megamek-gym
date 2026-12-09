@@ -1,0 +1,73 @@
+# Known-reply breadth (docs/experiments/2026-12-09-known-reply-breadth.md). Inbox name 99zb-known-reply-breadth.yaml
+# (sorts after 99z-no-contact-cost.yaml). NOT dispatched. Needs a deploy head with known_reply_channels (master since
+# cdd8675); no predictor files, no chained training entries.
+# Configs: configs/known_reply_breadth_1209/ = the cell's sb1202 config (open_board_retrain_1202/<cell>[_s9402].yaml)
+# or pr1201 reach config (pred_reply_pr1201/reach_s{1,2}.yaml, Preta vs Hunchback Woodland) with exp_name
+# *-<arm>-kb1209 and, for kzero, known_reply_channels: true + known_reply_fill: zero
+# (tests/test_known_reply.py::test_breadth_queue_configs).
+# Arms reach-kb (same-file comparator) and kzero x 5 cells x 2 seeds = 20 runs; Preta / Hunchback Desert are carried
+# from file 99-known-reply.yaml (kr1208), not re-run (entry, 'Reuse of the kr1208 cells').
+# Evals: 2 x 1000 deterministic greedy episodes per run (eval seeds 1, 2), own config, chained.
+# 20 training entries + 40 chained evals = 60 commands, longest first. Estimate: ~103 training lane-h + ~3.5 eval
+# lane-h, ~14 h wall on 8 lanes (range 13-16.5 h; entry 'Cost').
+runs:
+- name: kb-jenner-desert-kzero-s1
+  config: configs/known_reply_breadth_1209/jenner_desert_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | jenner desert known reply, zero fill | seed 9401'}
+- name: kb-jenner-desert-kzero-s2
+  config: configs/known_reply_breadth_1209/jenner_desert_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | jenner desert known reply, zero fill | seed 9402'}
+- name: kb-hbk-grass-kzero-s1
+  config: configs/known_reply_breadth_1209/hbk_grass_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk grasslands known reply, zero fill | seed 9401'}
+- name: kb-hbk-grass-kzero-s2
+  config: configs/known_reply_breadth_1209/hbk_grass_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk grasslands known reply, zero fill | seed 9402'}
+- name: kb-preta-hb-kzero-s1
+  config: configs/known_reply_breadth_1209/preta_hb_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | preta vs hbk woodland known reply, zero fill | seed 9501'}
+- name: kb-preta-hb-kzero-s2
+  config: configs/known_reply_breadth_1209/preta_hb_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | preta vs hbk woodland known reply, zero fill | seed 9502'}
+- name: kb-hbk-grass-reach-s1
+  config: configs/known_reply_breadth_1209/hbk_grass_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk grasslands reach (sb1202 / pr1201 config) | seed 9401'}
+- name: kb-hbk-grass-reach-s2
+  config: configs/known_reply_breadth_1209/hbk_grass_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk grasslands reach (sb1202 / pr1201 config) | seed 9402'}
+- name: kb-preta-hb-reach-s1
+  config: configs/known_reply_breadth_1209/preta_hb_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | preta vs hbk woodland reach (sb1202 / pr1201 config) | seed 9501'}
+- name: kb-preta-hb-reach-s2
+  config: configs/known_reply_breadth_1209/preta_hb_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | preta vs hbk woodland reach (sb1202 / pr1201 config) | seed 9502'}
+- name: kb-jenner-desert-reach-s1
+  config: configs/known_reply_breadth_1209/jenner_desert_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | jenner desert reach (sb1202 / pr1201 config) | seed 9401'}
+- name: kb-jenner-desert-reach-s2
+  config: configs/known_reply_breadth_1209/jenner_desert_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | jenner desert reach (sb1202 / pr1201 config) | seed 9402'}
+- name: kb-hbk-woodland-kzero-s1
+  config: configs/known_reply_breadth_1209/hbk_woodland_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk woodland known reply, zero fill | seed 9401'}
+- name: kb-hbk-woodland-kzero-s2
+  config: configs/known_reply_breadth_1209/hbk_woodland_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk woodland known reply, zero fill | seed 9402'}
+- name: kb-hbk-woodland-reach-s1
+  config: configs/known_reply_breadth_1209/hbk_woodland_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk woodland reach (sb1202 / pr1201 config) | seed 9401'}
+- name: kb-hbk-woodland-reach-s2
+  config: configs/known_reply_breadth_1209/hbk_woodland_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | hbk woodland reach (sb1202 / pr1201 config) | seed 9402'}
+- name: kb-urbie-desert-kzero-s1
+  config: configs/known_reply_breadth_1209/urbie_desert_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | urbie desert known reply, zero fill | seed 9401'}
+- name: kb-urbie-desert-kzero-s2
+  config: configs/known_reply_breadth_1209/urbie_desert_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | urbie desert known reply, zero fill | seed 9402'}
+- name: kb-urbie-desert-reach-s1
+  config: configs/known_reply_breadth_1209/urbie_desert_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | urbie desert reach (sb1202 / pr1201 config) | seed 9401'}
+- name: kb-urbie-desert-reach-s2
+  config: configs/known_reply_breadth_1209/urbie_desert_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply breadth 2026-12 | urbie desert reach (sb1202 / pr1201 config) | seed 9402'}
