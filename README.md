@@ -22,8 +22,8 @@ BattleTech is a turn-based tabletop wargame played on a hex map. Each round, uni
 This project trains an agent to play the movement phase. The work has three parts:
 
 - **A bridge to the real engine.** A headless MegaMek game runs in a JVM and talks to Python over JSON/TCP (Java side in the [rl-bridge fork](https://github.com/jayhide/rl-bridge), under `megamek/src/megamek/client/bot/rl/`).
-- **A Python reimplementation of the rules** (`megamek_gym/sim/`, about 13,800 lines): movement, line of sight, to-hit, damage, criticals, heat, piloting rolls and falls, pilot damage, melee, and Princess's move selection and fire control. One environment steps roughly 60 times faster than through the bridge (about 8 ms against about 500 ms on the default matchup) and needs no JVM, so all training runs on it. The Java engine stays as the oracle: the sim is cross-validated against it with exact-match assertions and seeded dice.
-- **An experiment program.** More than sixty written-up experiments and diagnoses, each with its question stated before launch, judged on 2,000 seeded evaluation episodes per checkpoint.
+- **A Python reimplementation of the rules** (`megamek_gym/sim/`, about 23,000 lines, with an optional compiled pathfinder): movement, line of sight, to-hit, damage, criticals, heat, piloting rolls and falls, pavement skids, buildings, hull breaches in water, pilot damage, melee, and Princess's path enumeration, path ranking and fire control. One environment steps roughly 100 times faster than through the bridge (about 5 ms against about 500 ms on the default matchup) and needs no JVM, so all training runs on it. The Java engine stays as the oracle: the sim is cross-validated against it with exact-match assertions and seeded dice.
+- **An experiment program.** More than 120 written-up experiments and diagnoses, each with its question stated before launch, judged on 2,000 seeded evaluation episodes per checkpoint.
 
 The long-term goal is a policy that plays well against any opponent. Princess is the only opponent available today, so beating it is the first milestone.
 
@@ -46,30 +46,28 @@ The agent sees the board as a 31-channel image (terrain, elevation, unit positio
 
 ## Results
 
-Greedy win rate against Princess with each unit playing its own mirror: the same mech on both sides, so every fight is even. One policy is trained per cell (3M steps, one training seed) and played for 2,000 seeded episodes; the draw share is in brackets. Draws count as non-wins.
+Greedy win rate against Princess with each unit playing its own mirror: the same mech on both sides, so every fight is even. One policy is trained per cell and training seed (3M steps, two seeds), and each is played for 2,000 seeded episodes. A cell is the two-seed mean; the draw share is in brackets. Draws count as non-wins.
 
-| Unit \ Board | Woodland | Desert Mountain 2 | BattleForce 2 | Downtown | Grasslands | Mean |
+| Unit \ Board | Woodland | Desert Mountain 2 | BattleForce 2 | Grasslands | Mean | Downtown (older sim) ¹ |
 |---|---|---|---|---|---|---|
-| Locust LCT-1V | 74.1 (1%) | 71.8 (7%) | 76.2 (3%) | 25.3 (69%) ¹ ² | 77.7 (3%) | 65.0 |
-| Jenner JR7-D | 75.2 (2%) | 58.0 (2%) ³ | 90.6 (1%) | 90.4 (2%) | 61.4 (1%) ³ | 75.1 |
-| Preta C-PRT-O | 77.2 (6%) | 65.0 (18%) | 86.8 (1%) | 62.8 (19%) ¹ | 76.4 (5%) | 73.6 |
-| Trebuchet TBT-5S | 80.9 (3%) | 72.7 (4%) | 90.5 (1%) | 81.3 (4%) ¹ | 76.0 (2%) | 80.3 |
-| Hunchback HBK-4G | 80.6 (1%) | 61.2 (20%) ⁴ | 81.7 (2%) | 50.5 (27%) ¹ ⁵ | 76.0 (2%) | 70.0 |
-| UrbanMech UM-R60 | 80.0 (2%) | 64.3 (24%) ⁴ | 78.2 (1%) | 32.8 (47%) ⁶ | 74.5 (7%) | 66.0 |
-| Mean | 78.0 | 65.5 | 84.0 | 57.2 | 73.7 | 71.7 |
+| Locust LCT-1V | 76.6 (0%) | 52.3 (36%) / 69.6 (6%) ² | 77.0 (1%) | 80.7 (1%) | 73.8 | 25.3 (69%) |
+| Jenner JR7-D | 77.3 (2%) | 62.3 (2%) | 72.4 (2%) | 66.5 (2%) | 69.6 | 90.4 (2%) |
+| Preta C-PRT-O | 81.0 (4%) | 64.0 (21%) ³ | 88.3 (1%) | 81.0 (3%) | 78.6 | 62.8 (19%) |
+| Trebuchet TBT-5S | 86.7 (2%) | 75.6 (6%) | 87.8 (2%) | 81.0 (3%) | 82.8 | 81.3 (4%) |
+| Hunchback HBK-4G | 78.4 (2%) | 56.6 (28%) ³ | 81.0 (2%) | 78.8 (2%) | 73.7 | 50.5 (27%) |
+| UrbanMech UM-R60 | 77.5 (5%) | 54.1 (33%) ³ | 79.2 (3%) | 70.2 (11%) ⁴ | 70.2 | 32.8 (47%) |
+| Mean | 79.6 | 62.3 | 80.9 | 76.3 | 74.8 | 57.2 |
 
-In the asymmetric matchup shown at the top, Preta vs Hunchback on Woodland, the agent wins 80.1 ± 0.8% (mean ± SD over three training seeds), loses 10.2% and draws 9.7%.
+In the asymmetric matchup shown at the top, Preta vs Hunchback on Woodland, the agent wins 82.2 ± 1.2% (mean ± SD over three training seeds), loses 9.3% and draws 8.6%. Given a learned prediction of the opponent's reply it wins 88.8%, and given Princess's exact reply 91.2% (see the findings below). With the sides swapped, the Hunchback wins 96.9%.
 
-Notes on the cells that stand out. The causes are hypotheses unless stated otherwise.
+Notes on the cells that stand out.
 
-1. MegaMek's pavement skid rule (a mech that runs and turns on a road can skid and fall) is not in the simulator yet. Downtown is mostly pavement, and in whole games played under a scripted policy these four cells differ measurably from MegaMek. Read them as provisional until the rule is ported.
-2. The Locusts meet and then circle at high speed, each too hard for the other to hit, until the 40-round cap. Likely an artifact of note 1: in MegaMek that running and turning on pavement ends a large share of games in a skid.
-3. On these two boards the Jenner learned to run and shoot; on the other three it learned to stand still and shoot, which improves its own aim. Whether the second style is available here and this seed missed it is not known.
-4. Probably ammunition: both mechs rely on one autocannon with ten shots, and on this hilly board games run long enough to empty it.
-5. Mean of two training seeds that disagree (38.4 and 62.5). Princess sometimes parks in a dead-end street; one seed learned to wait for her in the open and draws, the other learned to go in after her.
-6. Half of the draws are games in which the two units never meet, from start hexes where Princess stays put. Another share ends with the opponent's autocannon empty.
+1. Downtown has not been retrained since 2026-11-28. Its cells were trained and measured on a simulator without the pavement skid rule, units inside buildings, or hull breaches, all of which have been ported since and all of which matter on this board. They are a record of that simulator, one training seed per cell (the Hunchback's is the mean of two seeds that disagree, 38.4 and 62.5), and are left out of the means.
+2. The two training seeds disagree by more than 10 points, so both are shown; the means use their average, 61.0. The lower seed learned to evade and draws 36% of its games.
+3. Most of these draws are a standoff, not a fight that ran out of time. Princess parks behind a ridge, out of sight, and the agent stays on its own side: that is 75% of the UrbanMech's draws, 57% of the Hunchback's and 48% of the Preta's. MegaMek's own Princess parks in the same place (32 of 32 games), so this is the opponent's real behavior and not a simulator error.
+4. Games that run out of rounds: with the cap at 80 rounds instead of 40, the same policies win 4.7 points more.
 
-Per-seed results and run names are in [docs/experiments/BASELINES.md](docs/experiments/BASELINES.md).
+Per-seed results, wins minus losses and run names are in [docs/experiments/BASELINES.md](docs/experiments/BASELINES.md).
 
 ## What the experiments found
 
@@ -79,17 +77,19 @@ The full story is in [docs/experiments/SUMMARY.md](docs/experiments/SUMMARY.md);
 - **Behavior cloning the search did not close the gap, and an early positive result was retracted.** The gain turned out to be evaluation noise: `eval.py` had never seeded the environment. After the fix, no clone beat its source at 2,000 seeded episodes ([behavior cloning](docs/experiments/2026-09-05-behavior-clone-oracle.md)).
 - **The missing ingredient was information about the opponent's reply.** Showing the agent Princess's exact reply to each candidate destination raised the win rate in every matchup tried ([reply channels](docs/experiments/2026-10-22-princess-reply-feature.md), [Woodland replication](docs/experiments/2026-11-09-reply-woodland.md)).
 - **That feature was then rejected as a default on principle**, because it encodes one opponent's decision procedure and would not exist against another bot, in self-play, or against a human. A rules-derived replacement, where the enemy *can* move, recovers part of the gain and is in the recipe ([reach channels](docs/experiments/2026-11-10-enemy-reach-channels.md)). A learned prediction of the reply buys nothing as a training signal alone ([aux head](docs/experiments/2026-11-10-aux-enemy-head.md)) but recovers more when its prediction is turned into the same per-destination features ([predicted reply](docs/experiments/2026-11-11-predicted-reply-channels.md)).
+- **A learned prediction recovers most of the oracle's gain where there is one, and most of that needs no predictor.** Retrained on the current simulator, predicted-reply channels recover 74% of the oracle's gain on Preta vs Hunchback (88.8 against 82.2 without and 91.2 with the oracle) and gain in five of the nine cells measured, never scoring below the recipe ([retrain](docs/experiments/2026-12-01-pred-reply-arm.md), [breadth](docs/experiments/2026-12-06-oracle-gap-round-two.md)). Ablating the inputs of the trained policies showed they mostly read the decisions where the enemy has already moved, which is a fact of the game and not a prediction. Policies trained with only that half win 78.4 and 70.7% on the Preta and Hunchback Desert mirrors, against 67.8 and 58.7 for the recipe and 76.2 and 69.3 with the predictor ([known reply](docs/experiments/2026-12-08-known-reply.md)). Two cells so far; the wider run is prepared and not yet run.
 - **Dense reward shaping is load-bearing.** Up-weighting win/loss, potential-based shaping and a longer discount horizon all failed or hurt; against a stronger opponent the agent learns to stall for a draw ([reward shaping](docs/experiments/2026-09-02-reward-shaping.md), [gamma sweep](docs/experiments/2026-09-04-gamma-sweep.md)).
-- **Whole games are the test of a simulator.** Rule-by-rule checks passed while whole games under one scripted policy still ended differently in the sim and in MegaMek. Closing that gap meant porting Princess's fire control, path ranking and tie-breaks and fixing rules such as heat-sink capacity and hit tables, and then retraining everything: a policy fitted to a rule error does not survive its correction ([outcome parity](docs/experiments/2026-11-25-outcome-parity.md), [retrain](docs/experiments/2026-11-25-scoreboard-retrain.md)).
+- **The remaining draws are a parked opponent, and pricing them is not free.** On Desert Mountain 2 Princess stops behind a ridge because her path ranking scores only where a path ends, and MegaMek's Princess does the same on the same states ([parking](docs/experiments/2026-12-04-desert-princess-parking.md)). A per-round cost charged only while the units are out of contact removes the standoff for the UrbanMech and Hunchback (from 30 and 27% of games to 1 and 3%), but the Trebuchet, the control cell with few draws to begin with, loses 4 to 9 points of wins minus losses to a rushed approach. It is not in the recipe ([no-contact cost](docs/experiments/2026-12-09-no-contact-cost.md)).
+- **Whole games are the test of a simulator.** Rule-by-rule checks passed while whole games under one scripted policy still ended differently in the sim and in MegaMek. Closing that gap meant porting Princess's fire control, path ranking and tie-breaks and fixing rules such as heat-sink capacity and hit tables, and then retraining everything: a policy fitted to a rule error does not survive its correction ([outcome parity](docs/experiments/2026-11-25-outcome-parity.md), [retrain](docs/experiments/2026-11-25-scoreboard-retrain.md)). That comparison is now a standing gate: 25,000 stored MegaMek games that every rules change is replayed against.
 
 Many of the entries end in "rejected". They are written up with the same care as the confirmations.
 
 ## Engineering
 
-- **Validation.** About 2,000 tests in four tiers: unit, integration (live JVM), deterministic sim-vs-Java cross-validation, and stochastic cross-validation with seeded combat dice. Rules coverage is tracked per feature in [docs/sim-status.md](docs/sim-status.md).
+- **Validation.** About 3,500 tests: unit, integration (live JVM), deterministic sim-vs-Java cross-validation, and stochastic cross-validation with seeded combat dice. On top of the per-rule checks sit a whole-game parity gate against 25,000 stored MegaMek games, a corpus of stored MegaMek states compared with the sim in both directions, and a game-hash gate that holds speed-ups to bit-identical games. Rules coverage is tracked per feature in [docs/sim-status.md](docs/sim-status.md).
 - **Experiment tracking.** Every run writes a `run.json` with git hashes, status and final metrics; evals persist next to the run; `experiments.py` lists, compares and exports them.
 - **Training operations.** A queue runner with parallel lanes and chained evals (`train_queue.py`), a Dockerized inbox daemon on a rented 32-thread box, lane and thread calibration (`tune_lanes.py`), and result sync and health monitoring from the workstation ([docs/remote-compute.md](docs/remote-compute.md)).
-- **Analysis tools.** A search oracle with per-decision regret, a behavior-cloning pipeline with deterministic replay verification, and the replay viewer shown above.
+- **Analysis tools.** A search oracle with per-decision regret, the replay viewer shown above, a training inspector that shows every observation channel and action distribution of a game, and probes that answer a question on frozen checkpoints before any training run is spent on it.
 
 ## Quick start
 
@@ -128,7 +128,7 @@ poetry run pytest -m validation --megamek-dir ../megamek       # sim vs Java, ex
 
 ## Status and roadmap
 
-Scope today is the movement phase, 1v1, one mech per side, six supported units. Next, in order: close the remaining rules gaps against MegaMek (the pavement skid rule first) and retrain; give the agent control of firing (the largest part of the decision space it does not yet control); melee and sprinting; self-play; several opponents, then the agent commanding a whole lance; one model that generalizes across units and boards; and finally fog of war. Charge / death-from-above attacks, jump as an explicit choice, path choice and optional equipment are deferred. The backlog with status per idea is in [docs/experiments/BACKLOG.md](docs/experiments/BACKLOG.md).
+Scope today is the movement phase, 1v1, one mech per side, six supported units on five boards. The agent's weapons are fired for it by Princess's fire control, and it does not kick or punch. Next, in order: melee as the agent's own learned decision after it moves; control of firing; sprinting; self-play; several opponents, then the agent commanding a whole lance; one model that generalizes across units and boards; and finally fog of war. Charge / death-from-above attacks, jump as an explicit choice, path choice and optional equipment are deferred. The backlog with status per idea is in [docs/experiments/BACKLOG.md](docs/experiments/BACKLOG.md).
 
 ## How this was built
 
