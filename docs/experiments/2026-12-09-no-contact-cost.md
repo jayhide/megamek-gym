@@ -2,7 +2,7 @@
 
 > **Bottom line** — *No-contact cost, first arms* · kind `experiment` · verdict `rejected`
 > **Q:** Does a per-round cost charged only on rounds ending out of contact solve the UrbanMech / Hunchback Desert standoff without time_cost's tax on the controls?
-> **A:** Same tax: it solves the standoff (UrbanMech 29.7 to 1.2 %, Hunchback 26.9 to 2.5 %; Preta too at 0.2) but Trebuchet loses 8.8 to 9.4 W-L via a rushed approach. Next: a grace period, user's call.
+> **A:** Same tax: solves the standoff (UrbanMech 29.7 to 1.2 %, Hunchback 26.9 to 2.5 %; Preta at 0.2) but Trebuchet loses 3.5 / 5.7 W-L (re-read 2026-12-14; first -8.8) via a rushed approach. Next: grace period, user's call.
 
 Date: 2026-12-09 · Status: **closed out 2026-12-10 — branch 3, "same tax"** (queue `configs/queue_no_contact_cost_1209.yaml`,
 inbox `99z-no-contact-cost.yaml`, box queue `runs/queue__20261209_155635`, deploy `753d2ef`)

@@ -21,7 +21,6 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 ### Reward
 
 - **D-004** Trebuchet approach under no-contact cost (scripted pace, eval-only): Tests whether the rushed approach is the lever of the Trebuchet tax (first sight 3.15 -> 1.77). *Next:* Frozen nc01 with early rounds held to sbrep pace, seeds 1-1000; workstation ~1 h. [2026-12-09](2026-12-09-no-contact-cost.md) [B-403](BACKLOG-archive.md#b-403)
-- **D-005** Trebuchet Desert reading spread under no-contact cost: Rule reading -8.8 W-L vs box evals -1.6; tax size decides whether the 0.1 guard fails. *Next:* Third 1000-game loss_anatomy run of sbrep / nc01 / nc02; ~10 min. [2026-12-09](2026-12-09-no-contact-cost.md) [B-404](BACKLOG-archive.md#b-404)
 
 ### Scoreboard
 
@@ -49,7 +48,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 ### Reward
 
 - **D-012** Value knockdowns in the reward (expected falls caused minus risked): damage term ignores the strategic value of a fall; kicked units fail ~28-30%; relevant to the melee roadmap step. *Next:* size from stored games: win-share change after a fall vs matched no-fall rounds; 1-2 h, no training. [B-195](BACKLOG-archive.md#b-195)
-- **D-013** No-contact cost with a k=3 grace period: nc01 solves Desert standoffs but taxes Trebuchet (-8.8 W-L) via a rushed approach. *Next:* Build contact-counter feature, then nc01+k=3 on 4 Desert cells x 2 seeds; box ~25 lane-h. [2026-12-09](2026-12-09-no-contact-cost.md) [B-402](BACKLOG-archive.md#b-402)
+- **D-013** No-contact cost with a k=3 grace period: nc01 solves Desert standoffs but taxes Trebuchet (-3.5 W-L pooled, [2026-12-14](2026-12-14-treb-desert-nc-spread.md)) via a rushed approach. *Next:* Build contact-counter feature, then nc01+k=3 on 4 Desert cells x 2 seeds; box ~25 lane-h. [2026-12-09](2026-12-09-no-contact-cost.md) [B-402](BACKLOG-archive.md#b-402)
 
 ### PPO and architecture
 
