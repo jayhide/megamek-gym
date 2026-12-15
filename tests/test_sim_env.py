@@ -512,7 +512,9 @@ class TestLargerBoard:
 
     BOARD_32x17 = "Grasslands BattleMats/32x17 Grasslands C BattleMat"
 
-    @pytest.fixture
+    # one env for the class: its first reset builds the 32x17 LOS table (~40 s);
+    # every test resets it with its own seed
+    @pytest.fixture(scope="class")
     def env_32x17(self, request):
         megamek_dir = request.getfixturevalue("megamek_dir")
         cfg = MegaMekConfig(

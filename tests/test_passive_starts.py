@@ -429,7 +429,9 @@ class TestMeasurement:
         assert sum(len(m) for m in cell["measured"].values()) > 50 and cell["k"] == 2
         assert set(cell["excluded"]) == {"north", "south", "west", "east"}
 
-    def test_data_file_reproduces_the_tool(self):
+    # one hex per test item (~50 s each alone): the two run on separate xdist workers
+    @pytest.mark.parametrize("hx", [(11, 16), (12, 16)])
+    def test_data_file_reproduces_the_tool(self, hx):
         """Two hexes of one strip re-measured with the file's settings give the
         stored counts exactly (Downtown Jenner, south: one cut, one kept)."""
         from tools.analysis.princess_start_hexes import (
@@ -439,11 +441,10 @@ class TestMeasurement:
         board, w, h = load_board(DOWNTOWN)
         _, zone, other = next(p for p in zone_pairs(board, w, h, jenner) if p[0] == "south")
         stored = data["measured"][DOWNTOWN][jenner]["south"]
-        for hx in [(11, 16), (12, 16)]:
-            assert hx in zone
-            games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
-                                data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
-            assert hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN]) == stored[f"{hx[0]},{hx[1]}"], hx
+        assert hx in zone
+        games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
+                            data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
+        assert hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN]) == stored[f"{hx[0]},{hx[1]}"], hx
 
 
 def _cell(rep0=0, reps=1, commit="a" * 40, hexes=("1,0", "2,0"), board=DOWNTOWN, unit=HBK, quiet=True):

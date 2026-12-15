@@ -256,8 +256,9 @@ Empty: pick from *Next*.
 - **T-137** Env-worker startup on the box: ~7 min before first update: 304 workers each build LOS tables etc. at load ~200. *Next:* Profile per-worker startup; share via fork-after-build or on-disk LOS cache. [B-269](experiments/BACKLOG-archive.md#b-269)
 - **T-138** outcome_parity: leg_round can exceed rounds: Final state indexed final_round + 1, so a last-round leg loss reports rounds + 1. *Next:* Document the index or report the last round; ~1 h. [2026-11-29](experiments/2026-11-29-hull-breach.md) [B-352](experiments/BACKLOG-archive.md#b-352)
 - **T-139** Memo LOS walks inside the reply planes' fire-plan search: Plan search is 66-92 % of the pred step; _intervening walked 3x per to-hit call. *Next:* Per-pair memo, game-hash IDENTICAL gate; ~half a day; predicted -20-35 % step. [2026-12-05](experiments/2026-12-05-pred-reply-followups.md) [B-384](experiments/BACKLOG-archive.md#b-384)
+- **T-227** Eager LOS table per new Board dominates slow unit tests: 32x17 Grasslands ~43 s at first reset (test_sim_env TestLargerBoard, test_oracle Grasslands eval), 0.3 s per 8x8 constructed board (test_rl_physical building tests, 400-800 boards, 60-90 s each); same cost as T-137. *Next:* on-disk table cache keyed by board + los.py fingerprint, or lazy tables for constructed boards (sim side).
 
 ### Docs
 
-- **T-140** CLAUDE.md test-suite timings are stale: Table says unit ~90 s / validation ~60 s; measured 2 min / 6.5 min. *Next:* Time each suite on a quiet machine and fix the table, ~20 min. [B-122](experiments/BACKLOG-archive.md#b-122)
+- **T-140** CLAUDE.md test-suite timings are stale: integration / validation / stochastic rows (validation measured 6.5 min, table ~60 s); the unit row was re-measured 2026-12-15 but never on an idle machine. *Next:* Time each suite on a quiet machine and fix the table, ~30 min. [B-122](experiments/BACKLOG-archive.md#b-122)
 - **T-150** `configs/sanity_check_sim.yaml` is referenced by nothing: left over from the 2026-12-06 fix batch.
