@@ -259,7 +259,7 @@ def run_benchmark(
 
     # --- LOS table timing ---
     t0 = time.perf_counter_ns()
-    los = LosTable(BOARD)
+    los = LosTable(BOARD, cache=False)  # the build itself, not the table cache
     los_time_ms = (time.perf_counter_ns() - t0) / 1e6
     los_size_kb = deep_getsizeof(los) / 1024
     results["los_time_ms"] = los_time_ms

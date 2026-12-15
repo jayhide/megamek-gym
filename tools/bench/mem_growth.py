@@ -22,6 +22,11 @@ import sys
 from pathlib import Path
 
 
+# Run from a worktree, import this tree: the shared virtualenv's editable
+# install points at the main checkout (tests/test_scripts_help.py).
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.env import MegaMekEnv
 from mem_benchmark import read_rss_mb, run_episode

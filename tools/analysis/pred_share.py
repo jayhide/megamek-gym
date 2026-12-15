@@ -77,6 +77,11 @@ def _kv(items: list[str]) -> dict[str, str]:
     return out
 
 
+# Run from a worktree, import this tree: the shared virtualenv's editable
+# install points at the main checkout (tests/test_scripts_help.py).
+sys.path.insert(0, str(ROOT))
+
+
 def oracle_hex_config(checkpoint: str, out: str) -> str:
     """An eval config: the checkpoint's own config with ``predicted_reply_oracle_hex``."""
     from megamek_gym.agent import load_config_from_checkpoint
