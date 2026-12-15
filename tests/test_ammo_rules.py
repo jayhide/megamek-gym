@@ -222,7 +222,9 @@ class TestEmptyBinCritSlot:
 
         def choice(self, pool):
             self.pools.append(list(pool))
-            return next(p for p in pool if p[0] == "ammo")
+            # the bin when the pool has one; the explosion's own critical
+            # rolls (its structure damage rolls, here 12s) take the first
+            return next((p for p in pool if p[0] == "ammo"), pool[0])
 
         def randint(self, a, b):
             # the pilot's dice of an explosion (two consciousness rolls, the

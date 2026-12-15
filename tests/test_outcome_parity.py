@@ -369,9 +369,40 @@ class TestAmmoEndingInstrument:
             u = self._hbk()
             u.engine_hits = 3                       # destroyed earlier in the roll
             u.destroyed = True
+            # one round (20): the left torso and 8 of the center torso's 16, so
+            # the final state still reads the engine (a full bin's transfer
+            # destroys the center torso as well, and reads "ct"); the other bin
+            # dry, so that the explosion's own critical rolls (module dice)
+            # cannot set it off
+            u.ammo_remaining[0] = 1
+            u.ammo_remaining[1] = 0
             firing._apply_critical_choice(u, Location.LT, "ammo", 0)
         assert not getattr(u, "op_ammo_exploded", False)
         assert op.end_cause(op.norm_sim(u), "sim") == "engine"
+
+    def test_full_bin_after_the_engine_reads_the_center_torso(self):
+        """The case the one-round test avoids: a full AC/20 bin (100) on a unit
+        the engine destroyed earlier in the roll goes through the left torso
+        into the center torso and destroys it, so the final state reads "ct"
+        (``end_cause`` checks the center torso before the engine), still not
+        "ammo". Exact dice: the ejection roll (2: none), the left torso's and
+        the center torso's critical rolls (2, 2); the other bin dry."""
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.replay_rng import ReplayRng
+        from megamek_gym.sim.unit import Location
+        rng = ReplayRng([1] * 6)
+        with op.instrumented_sim():
+            u = self._hbk()
+            u.engine_hits = 3
+            u.destroyed = True
+            assert u.ammo_remaining[0] == 5         # full: 5 x 20
+            u.ammo_remaining[1] = 0
+            firing._apply_critical_choice(u, Location.LT, "ammo", 0, rng, None)
+        assert rng.remaining == 0
+        assert not getattr(u, "op_ammo_exploded", False)
+        assert u.loc_destroyed[Location.CT] and u.loc_destroyed[Location.LT]
+        assert u.armor[Location.CT] == [0, 0, 0]    # armor skipped, structure gone
+        assert op.end_cause(op.norm_sim(u), "sim") == "ct"
 
 
 def test_instrument_is_removed_after_the_game():

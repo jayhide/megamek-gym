@@ -172,6 +172,19 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
 
         unit.heat_sinks_destroyed = crit.get("heat_sinks_destroyed", 0)
 
+        # Which engine slots are hit, per location (``Unit.engine_slot_hits``:
+        # the critical pool's engine slots, and the hits a side torso's loss
+        # still adds, firing._destroy_location): Java's slots no longer
+        # hittable. Without it a light engine's side torso destroyed after
+        # one of its slots was hit counted that slot again (a third engine
+        # hit: a replayed Preta destroyed where Java's plays on).
+        for name, slots in (crit.get("crit_slots") or {}).items():
+            if name in LOC_NAMES:
+                n = sum(1 for sl in slots if sl.get("type") == "system"
+                        and sl.get("name") == "Engine" and not sl.get("hittable", True))
+                if n:
+                    unit.engine_slot_hits[Location(LOC_NAMES.index(name))] = n
+
     if "crew_unconscious" in java_unit_dict:
         unit.unconscious = bool(java_unit_dict["crew_unconscious"])
 

@@ -483,16 +483,20 @@ class TestPilotingRolls:
 class TestAmmoExplosion:
     def test_two_hits_then_the_ejection_roll(self):
         u = _unit(HBK)
-        # consciousness 3, 5 pass; ejection 2d6
-        rng = ReplayRng([2, 2, 3, 3, 6, 6])
+        # consciousness 3, 5 pass; ejection 2d6; then the explosion's own
+        # damage (100 points, armor skipped): the left torso's critical roll
+        # (2: none), the rest inward to the center torso, its roll (2)
+        rng = ReplayRng([2, 2, 3, 3, 6, 6, 1, 1, 1, 1])
         _apply_critical_choice(u, u.template.ammo[0].location, "ammo", 0, rng)
         assert u.pilot_hits == 2 and u.crew_ejected and u.destroyed and rng.remaining == 0
+        assert u.loc_destroyed[Location.LT] and u.loc_destroyed[Location.CT]
 
     def test_ejection_miss_by_two_hurts_the_pilot(self):
         u = _unit(HBK)
         # target with no board: 5 + 1 auto - 2 = 4; roll 2 misses by 2 -> 1 hit
         assert crew.ejection_target(u, None) == 4
-        rng = ReplayRng([2, 2, 3, 3, 1, 1, 6, 6])
+        # (then the explosion's two critical rolls, left and center torso)
+        rng = ReplayRng([2, 2, 3, 3, 1, 1, 6, 6, 1, 1, 1, 1])
         _apply_critical_choice(u, u.template.ammo[0].location, "ammo", 0, rng)
         assert u.pilot_hits == 3 and rng.remaining == 0      # 3rd hit's roll: 12 >= 7
 
@@ -507,9 +511,12 @@ class TestAmmoExplosion:
 
     def test_case_unit_takes_the_hits_and_stays(self):
         u = _unit(PRETA)
-        rng = ReplayRng([2, 2, 1, 1])          # 1st hit awake, 2nd: out
+        # 1st hit awake, 2nd: out; then the left torso's critical roll (2:
+        # none) and CASE holds the rest
+        rng = ReplayRng([2, 2, 1, 1, 1, 1])
         _apply_critical_choice(u, Location.LT, "ammo", 0, rng)
         assert u.pilot_hits == 2 and u.unconscious and not u.destroyed and not u.crew_ejected
+        assert rng.remaining == 0 and not u.loc_destroyed[Location.CT]
 
 
 class TestHeat:

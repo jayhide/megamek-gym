@@ -928,7 +928,8 @@ class TestCritTargeting:
         pool = _build_crit_pool(u, Location.RT)
         ammo_idx = _pool_index_of(pool, "ammo", 1)
         internal_before = u.armor[Location.RT][2]
-        rng = ReplayRng([ammo_idx, 6, 6, 6, 6, 6, 6])
+        # + the explosion's rolls on the right and the center torso (2s)
+        rng = ReplayRng([ammo_idx, 6, 6, 6, 6, 6, 6, 1, 1, 1, 1])
         _apply_critical(u, Location.RT, rng)
         assert u.ammo_remaining[1] == 0
         assert u.armor[Location.RT][2] < internal_before
@@ -1050,7 +1051,8 @@ class TestCritPsrCascade:
         # Damage 1 to RT (no front armor) → internal → crit roll [3,5]=8 → 1 crit
         # Choice → ammo → explosion (15 rounds × 12 dmg = 180 dmg to internals)
         # SRM 6 effective damage = 6 missiles × 2 dmg = 12 per round
-        rng = ReplayRng([3, 5, ammo_idx, 6, 6, 6, 6, 6, 6])
+        # then the explosion's rolls on the right and the center torso (2s)
+        rng = ReplayRng([3, 5, ammo_idx, 6, 6, 6, 6, 6, 6, 1, 1, 1, 1])
         apply_damage(u, Location.RT, 1, rng=rng)
 
         assert u.ammo_remaining[1] == 0

@@ -1,6 +1,6 @@
 """Weapon-fire resolution of whole firing phases against Java, on Java's dice.
 
-Twenty pinned dual-bot duels (both units hold their hex and fire with Princess's
+Twenty-two pinned dual-bot duels (both units hold their hex and fire with Princess's
 fire control). Every firing phase is rebuilt in the sim and
 ``Game._resolve_firing()`` runs on the dice Java rolled; to-hit numbers, hit
 locations, missiles per salvo, armor / structure / ammunition / lost weapons of
@@ -28,17 +28,26 @@ What this pins (all found or fixed 2026-11-25):
 * critical hits rolled on a location whose slots were all destroyed in earlier
   phases, or that never had one, land in the next location inward
   (``TestCriticalTransfer``: two duels against a Hunchback with dry bins in
-  its left torso, one between Locusts, whose side torsos are empty).
+  its left torso, one between Locusts, whose side torsos are empty);
+* an ammunition explosion skips the armor, goes inward unless CASE holds it,
+  and its structure damage counts toward the phase's 20 (``TestAmmoExplosion``,
+  T-011: a one-round AC/20 bin, a Preta's AMS bin behind CASE; seeded errors).
 
 Usage:
     poetry run pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_fire_exchange.py -v
 """
+
+from contextlib import contextmanager
 
 import pytest
 
 from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES, FIRE_EXCHANGE_FIXTURES
 
 pytestmark = pytest.mark.validation
+
+# the fixtures' ammunition explosions (pinned seeds; 7 measured 2026-12-15: glass
+# Hunchback 1, thin Hunchback 3, thin Preta-Jenner 1, one-round bin 1, Preta CASE 1)
+EXPLOSIONS_FLOOR = 7
 
 
 @pytest.fixture(scope="module")
@@ -78,6 +87,9 @@ class TestFireExchange:
         # (fire_exchange.java_blows_limb_off; test_seeded_blow_off_is_caught)
         assert total("blown_off_checked") >= 1
         assert total("nested_rolls") >= 2
+        # Java's ammunition explosions, each replayed by the sim's own
+        # (firing.apply_damage(.., ammo_explosion=True)) with the rolls inside
+        assert total("explosions") >= EXPLOSIONS_FLOOR, total("explosions")
         assert total("cover_leg_hits") >= 2
         assert total("ams_phases") >= 10 and total("multi_salvo_ams") >= 4
         sides = {}
@@ -120,6 +132,82 @@ def test_seeded_blow_off_is_caught(fire_exchange_traces):
     errors = [e for r in out.values() for e in r.errors]
     assert any("Java's rule blows the limb off: True, the sim: False" in e for e in errors), \
         errors[:10]
+
+
+@contextmanager
+def _explosion_seeded(kind):
+    """Seeded errors of the explosion's damage (T-011): ``armor`` -- the armor
+    taken first (the flag dropped for a unit without CASE: on the Hunchback,
+    which ejects, only the armor rule differs); ``case`` -- no CASE anywhere;
+    ``count`` -- the explosion's structure damage left out of the phase's
+    20."""
+    from megamek_gym.sim import firing
+    from megamek_gym.sim.unit import Location
+    orig_damage, orig_case = firing.apply_damage, firing.has_case
+
+    def armor_first(target, loc, damage, *a, ammo_explosion=False, **kw):
+        if any(orig_case(target, x) for x in Location):
+            raise AssertionError("the armor control is for a unit without CASE")
+        return orig_damage(target, loc, damage, *a, **kw)
+
+    def not_counted(target, loc, damage, *a, ammo_explosion=False, **kw):
+        before = target.damage_this_phase
+        out = orig_damage(target, loc, damage, *a, ammo_explosion=ammo_explosion, **kw)
+        if ammo_explosion:
+            target.damage_this_phase = before
+        return out
+
+    if kind == "armor":
+        firing.apply_damage = armor_first
+    elif kind == "case":
+        firing.has_case = lambda target, loc: False
+    else:
+        firing.apply_damage = not_counted
+    try:
+        yield
+    finally:
+        firing.apply_damage, firing.has_case = orig_damage, orig_case
+
+
+class TestAmmoExplosion:
+    """An ammunition explosion's damage (Java ``damageEntity(..,
+    ammoExplosion=true)``, TWGameManager.java:24358) where its rules show in
+    the state: ``exchange_one_round_bin`` (20 damage, the center torso's armor
+    intact after it) and ``exchange_preta_case`` (CASE, a pilot that stays,
+    Java's "20+ damage" roll that needs the explosion's 6).
+    ``test_phase_resolves_as_in_java`` has compared both units after every
+    phase exactly; these say the explosion was replayed and each rule undone
+    fails the replay (pinned seeds)."""
+
+    def _replay(self, fire_exchange_traces, name, kind=None):
+        from megamek_gym.sim.board import BOARD
+        from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+        if kind is None:
+            return validate_fire_exchange_trace(fire_exchange_traces[name], BOARD)
+        with _explosion_seeded(kind):
+            return validate_fire_exchange_trace(fire_exchange_traces[name], BOARD)
+
+    def test_one_round_bin(self, results, fire_exchange_traces):
+        res = results["exchange_one_round_bin"]
+        assert (res.explosions, res.nested_rolls) == (1, 2), res.summary()
+        last = fire_exchange_traces["exchange_one_round_bin"].steps[-1].raw_obs
+        victim = next(u for u in last["final_units"] if u["owner"] == 1)
+        ct = next(a for a in victim["armor"] if a["location"] == "CT")
+        assert (ct["armor"], ct["internal"]) == (26, 3)     # Java: armor skipped
+        assert victim["crew_ejected"]
+        bad = self._replay(fire_exchange_traces, "exchange_one_round_bin", "armor")
+        assert any("CT armor/rear/internal" in e for e in bad.errors), bad.errors[:5]
+
+    def test_case_and_the_damage_count(self, results, fire_exchange_traces):
+        res = results["exchange_preta_case"]
+        assert (res.explosions, res.nested_rolls) == (1, 1), res.summary()
+        assert res.psr_kinds.get("20+ damage", 0) >= 1, res.psr_kinds
+        no_case = self._replay(fire_exchange_traces, "exchange_preta_case", "case")
+        assert any("unit 2" in e and ("destroyed sim=True" in e or "CT armor" in e)
+                   for e in no_case.errors), no_case.errors[:5]
+        uncounted = self._replay(fire_exchange_traces, "exchange_preta_case", "count")
+        assert any("Java rolls ['20+ damage'], the sim queues []" in e
+                   for e in uncounted.errors), uncounted.errors[:5]
 
 
 class TestHeadBlownOff:

@@ -84,7 +84,7 @@ from megamek_gym.sim import game_combat, game_psr, melee
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_exchange import (
-    ExchangeResult, _compare_phase_psrs, _Dice, _java_after, _java_dice, _Phase, damage_event_seqs,
+    ExchangeResult, _compare_phase_psrs, _Dice, _java_after, _java_dice, _Phase, explosion_records,
     _sync_spent_slots,
 )
 from tests.sim_validation.fire_plan import _apply_fire_state, unit_name
@@ -382,6 +382,7 @@ class PhysicalResult(ExchangeResult):
     psr_order_phases: int = 0       # phases in which two units made end-of-phase rolls
     rl_declared: int = 0            # swap: Java's attack declared by the sim's RL unit
     heat_compared: int = 0          # unit heats compared after the heat phase
+    records_only: int = 0           # rounds with Java's records and no state after (a game's last)
     engine_hit_rounds: int = 0      # ... of a unit whose engine was hit in the physical phase
 
     def summary(self) -> str:
@@ -580,7 +581,7 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
         if java:
             state["psr_order"].append(unit.entity_id)
         tag_units = {unit.owner: unit}
-        _compare_phase_psrs(res, where, tag_units, {"psrs": java}, phase.exploded)
+        _compare_phase_psrs(res, where, tag_units, {"psrs": java})
         for p in java:
             if p["roll"] >= 0:
                 dice.push2d6(p["roll"])
@@ -774,7 +775,10 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
     """Replay every physical phase of a single-bot melee game (module docstring);
     *swap*: with the roles swapped, Java's attack declared by the sim's RL unit."""
     res = PhysicalResult()
-    steps = [s for s in trace.steps if s.raw_obs.get("units") or s.raw_obs.get("final_units")]
+    # (a game's last observation may carry its last round's records without
+    # the units: ``records_only``, the round's dice replayed, no state compared)
+    steps = [s for s in trace.steps if s.raw_obs.get("units") or s.raw_obs.get("final_units")
+             or (s.raw_obs.get("roll_log") and s.raw_obs.get("firing_report"))]
     for prev, cur in zip(steps, steps[1:]):
         pre, after = prev.raw_obs, cur.raw_obs
         fr = after.get("firing_report")
@@ -831,7 +835,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
             weapon_names={u["id"]: {w["name"] for w in u["weapons"]} for u in pre["units"]},
             java_units=java_after,
             crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew.items()},
-            crew_unapplied=unapplied, event_seqs=damage_event_seqs(now))
+            crew_unapplied=unapplied, explosions=explosion_records(now["crew_damage"]))
         java_psrs = {}
         for p in sorted(end_psrs, key=lambda p: p["seq"]):
             java_psrs.setdefault(p["entity_id"], []).append(p)
@@ -892,17 +896,29 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
                 res.errors.append(f"{where}: {len(q)} Java hit locations on unit {tid} not used "
                                   f"by the sim: {[(h['table'], h['location']) for h in q]}")
         for tid, q in crits.items():
-            if q and tid not in phase.exploded:
+            if q:
                 res.errors.append(f"{where}: {len(q)} Java critical rolls on unit {tid} not made "
                                   f"by the sim: {[(c['location'], c['roll']) for c in q]}")
         for tid, q in phase.crew.items():
             if q:
                 res.errors.append(f"{where}: Java pilot records of unit {tid} not made by the "
                                   f"sim: {list(q)}")
+        for tid, q in phase.explosions.items():
+            if q:
+                res.errors.append(f"{where}: {len(q)} Java ammunition explosion(s) on unit "
+                                  f"{tid} not made by the sim")
+        res.nested_rolls += phase.nested_rolls
+        res.explosions += phase.explosions_replayed
         if dice.q:
             res.errors.append(f"{where}: {len(dice.q)} queued dice left over")
 
         # --- the state after the phase ---
+        if not (after.get("units") or after.get("final_units")):
+            # no Java state after the round: its records were the comparison
+            res.records_only += 1
+            if len(res.errors) > n_err:
+                res.errors.append(f"{where}: ^ java attacks {[(a['attack_type'], a['to_hit_tn'], a['to_hit_roll'], a['hit_location'], a['damage']) for a in attacks]}")
+            continue
         fell = {p["entity_id"] for p in end_psrs if p["fall_facing"] != -1}
         is_final = bool(after.get("terminated") or after.get("truncated"))
         for uid, unit in units.items():
@@ -913,7 +929,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
                 continue
             moved_on = any(r.get("entity_id") == uid for k in ("psrs", "hit_locations", "crits")
                            for r in nxt[k])
-            if moved_on or uid in phase.exploded:
+            if moved_on:
                 res.partial_states += 1
                 continue
             res.states_compared += 1

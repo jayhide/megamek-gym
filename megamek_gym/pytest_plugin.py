@@ -108,7 +108,14 @@ def pytest_configure(config):
     except (ValueError, AttributeError):
         markexpr = ""
     if "validation" in markexpr or "integration" in markexpr or "stochastic" in markexpr:
+        # xdist >= 3 turns -n into ``dist`` / ``tx`` in its pytest_cmdline_main,
+        # before this hook: numprocesses alone left the workers on, each with
+        # its own --trace-workers JVM pool (8 x 6 = 48 JVMs seen 2026-12-15).
+        # xdist's own pytest_configure (trylast) reads dist / tx after this.
         config.option.numprocesses = 0
+        if hasattr(config.option, "dist"):
+            config.option.dist = "no"
+            config.option.tx = []
 
 
 def pytest_collection_modifyitems(config, items):
