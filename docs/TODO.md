@@ -49,7 +49,6 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Validation and tests
 
-- **T-014** Cluster-hits table has no Java cross-check: Table was wrong in two columns until 054ebdd; the fire-exchange replay answers cluster hits from the record, bypassing it. *Next:* Assert cluster_hits(roll, rack) == Java's over stored missile traces, ~1 h. [2026-11-25](experiments/2026-11-25-fire-plan-parity.md) [B-77](experiments/BACKLOG-archive.md#b-77)
 - **T-015** Game-hash cells with rl_physical on: Speed-up gate covers only rl_physical: none; melee is roadmap item 1. *Next:* Add princess + seeded-random declaration cells, record in both pathfinder forms, ~0.5 day. [B-136](experiments/BACKLOG-archive.md#b-136)
 - **T-016** Java corpus slice: carry building state, re-verify M-inside residue: B3 re-pin attributed 4 of 7 states to missing building state without a check. *Next:* Slice 4df46c5cb8 corpus with bld, read it in compare_moves, re-pin, 2-3 h. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-290](experiments/BACKLOG-archive.md#b-290)
 - **T-017** Fire-exchange replay: compare to-hit of missed shots too: A wrong to-hit on a shot that misses passes every duel; one floor-apart bug slipped through. *Next:* Find why RollLog drops some misses, add the multiset check to every duel. [2026-12-01](experiments/2026-12-01-buildings-b4.md) [B-316](experiments/BACKLOG-archive.md#b-316)
