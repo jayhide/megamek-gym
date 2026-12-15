@@ -17,11 +17,10 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-148** Recipe-wide 6M budget decision: fold in Desert cells: b6m adds Preta Desert +18.5 and UrbanMech Desert +4.6 W-L to the 6M evidence. *Next:* Fold into budget-6M per-cell table when the user decides; minutes. [2026-12-06](experiments/2026-12-06-desert-standoff-scope.md) [2026-12-04](experiments/2026-12-04-budget-6m.md) [B-413](experiments/BACKLOG-archive.md#b-413)
 - **T-149** Action space: sprint unselectable where walk / run reaches same (hex, facing): 40-61 % of sprint end states hidden on Woodland; no per-destination sprint channel either. *Next:* User picks: mode dimension, sprint plane + choice, or keep. [B-423](experiments/BACKLOG-archive.md#b-423)
 - **T-260** Known reply (`known_reply_channels` + `known_reply_fill: zero`) as the default recipe's reply block?: never below reach in 7 cells, gains in 4, mean +5.6 win points, 1.31x a reach run's box time. *Next:* User decides; if yes, a kzero column in the next full retrain (D-028). [2026-12-09](experiments/2026-12-09-known-reply-breadth.md)
-- **T-208** Rebase our `../megamek` fork onto upstream MegaMek: 3,593 commits / 9 months behind; upstream now defaults `rules_system` to Core Rules, so the harness must set Total Warfare; 20 files conflict, ~120 roll-log hooks to re-seat. *Next:* User picks a slot (user's fork); then set `RULES_TW` in RLGameRunner, recompile, re-validate, re-collect Java corpora, then T-209..T-214 as one sim batch. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
 
 ## Now
 
-Empty: pick from *Next*.
+- **T-208** Rebase our `../megamek` fork onto upstream MegaMek: 3,593 commits / 9 months behind; upstream now defaults `rules_system` to Core Rules, so the harness must set Total Warfare; 20 files conflict, ~120 roll-log hooks to re-seat. Decided 2026-12-15: do it now, ahead of melee. *Next:* User picks a slot (user's fork); then set `RULES_TW` in RLGameRunner, recompile, re-validate, re-collect Java corpora, then T-209..T-214 as one sim batch. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
 
 ## Next
 

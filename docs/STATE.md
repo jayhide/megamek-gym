@@ -15,6 +15,10 @@ Last updated: 2026-12-15.
 
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume (about 1 h, 6 processes) only on the user's word: `./dispatch.sh resume.txt` in the session scratchpad's `d009/`; [entry](experiments/2026-12-15-powered-firing-search.md). The box watcher is not running either: check `box_status.py --brief` by hand.
 
+## Programme (user, 2026-12-15)
+
+- Finish and merge the code changes in flight (`sim-integ-1215b`, `t235-los-table-cache`), then put all effort on upstream MegaMek: bring `../megamek` (and `mm-data`) up to date with Total Warfare pinned (T-208), review what upstream changed, port it to the sim (T-209 to T-214 and whatever validation against the new Java shows). No new experiment directions until that is done; the box finishes D-015.
+
 ## Held branches
 
 - `sim-integ-1215b` (`fc368fe`, worktree `scratchpad/integ/wtb`): the three reviewed branches merged (`t011-ammo-explosion` ammunition explosion damage, `t232-princess-residues` Princess cache order + deck landings, `t234-rubble-collapse` weak-building paths), review leftovers applied, hash references re-recorded, unit suite and parity gate green. **Not merged: JVM validation fails** `test_val_bf2::TestBF2FallToleranceOnTheBase::test_gyro_hit` and `test_val_downtown` Trebuchet / Jenner `test_all_positions` (log `scratchpad/integ/val.txt`); suspect t234, which never ran the JVM suite. Next: diagnose, fix on the branch, rerun `-m validation`, then fast-forward master; deploy only between queues. T-011 shifts returns on explosion endings; t234 shifts the action mask and reach planes on Downtown / BattleForce 2.
@@ -31,6 +35,5 @@ Last updated: 2026-12-15.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
 8. Roadmap after melee; Downtown retrain timing.
 12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
-11. Rebase of the megamek fork onto upstream (T-208): 3,593 commits behind, upstream now defaults to Core Rules, 14 changes matter under Total Warfare ([survey](experiments/2026-12-15-upstream-megamek-survey.md)). Recommend: yes, as its own project after melee, with `RULES_TW` pinned.
 9. Depth-1 water leg cover in `obs_los_rule`; Jenner `cool` heat rule; `ExpectedDamageReward` static weapon damage (D-025).
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
