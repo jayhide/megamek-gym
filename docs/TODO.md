@@ -20,7 +20,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ## Now
 
-- **T-208** Upstream MegaMek cut-over: fork merged, built (JDK 21) and run on megamek branch `upstream-sync-1215` with Total Warfare pinned; main checkouts untouched. *Next:* User picks the slot; switch `../megamek` + `../mm-data` to the branches, recompile, stage data, then T-280 and re-collect the stored Java sets (parity reference, corpus, `tests/data/princess_*`; table in the entry), then T-209..T-214 as one sim batch. [2026-12-16](experiments/2026-12-16-upstream-sync.md)
+- **T-208** Upstream cut-over, what remains: `../megamek` / `../mm-data` `main` are on upstream `1ead294a6b` since 2026-12-15 (Java 21, TW pinned; old fork = branch `main-pre-upstream-1215`); stored Java sets still describe the old rules. *Next:* T-280 (re-pin), then re-collect per the entry's section 7 table: parity reference, Java corpus slices, `tests/data/princess_*`, building / skid / water / physical sets, `passive_opponent_starts.json`. [sync](experiments/2026-12-16-upstream-sync.md)
 
 ## Next
 
@@ -252,7 +252,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Java bridge
 
-- **T-288** Sync-branch leftovers from the merge review: damage-at-range cache key lacks the extreme / LOS-range flags (`PathRankerState`, `BasicPathRanker.java:262`); `RollLog.noteAimRoll` in `TWRulesTarget:80` fires for non-biped targets; `verifyTotalWarfare` throws on a listener thread; `rlPhysDump` `my` / `their` readers (`test_princess_physical.py:168`, `test_princess_sprint.py:662`) before physical fixtures are re-collected. [sync](experiments/2026-12-16-upstream-sync.md)
+- **T-288** `rlPhysDump` `my` / `their` are upstream's general physical terms since the merge (best of kick / punches / club); the readers (`test_princess_physical.py:168`, `test_princess_sprint.py:662`) still assert kick-only values on fixtures from the old Java. Not a rename: do it with T-213's re-collection of `princess_physical_states` / `princess_sprint_kicks`. [sync](experiments/2026-12-16-upstream-sync.md)
 - **T-218** Stream replay limits: Princess's thread and the bot clients draw from the server's `Random` (~30-50 unrecorded draws a round), so phases are placed by search and only the aggregate tells orders apart. *Next:* A per-thread or server-only RNG in the bridge (megamek change). `tests/sim_validation/physical_stream.py`
 - **T-222** Java's record of a blown-off limb's weapons: `writeWeapons` writes `isDestroyed()` and no `isMissing()`, so the Java env counts them usable; validation-only. *Next:* A `missing` field read by `reward.weapon_unusable`; ~1 h + recompile.
 - **T-226** Java env terminal step pays no expected damage or cover: the terminal observation has `units: []`; the sim's was fixed reward-only. *Next:* Only if a Java-env reward cross-check is wanted: reward from `final_units`; minutes. [2026-12-08](experiments/2026-12-08-terminal-step-reward.md)
@@ -286,7 +286,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-138** outcome_parity: leg_round can exceed rounds: Final state indexed final_round + 1, so a last-round leg loss reports rounds + 1. *Next:* Document the index or report the last round; ~1 h. [2026-11-29](experiments/2026-11-29-hull-breach.md) [B-352](experiments/BACKLOG-archive.md#b-352)
 - **T-139** Memo LOS walks inside the reply planes' fire-plan search: Plan search is 66-92 % of the pred step; _intervening walked 3x per to-hit call. *Next:* Per-pair memo, game-hash IDENTICAL gate; ~half a day; predicted -20-35 % step. [2026-12-05](experiments/2026-12-05-pred-reply-followups.md) [B-384](experiments/BACKLOG-archive.md#b-384)
 - **T-286** `tests/test_smoke.py` starts 11 JVMs whatever `--trace-workers` says (`min(len(SMOKE_TASKS), 11)`), and a whole `-m validation` session holds every trace (5-7 GB resident measured, 14 GB seen in another session): agents sharing the workstation cannot cap either. *Next:* Honour `--trace-workers` in the smoke fixture; free traces per module. [2026-12-16](experiments/2026-12-16-upstream-sync.md)
-- **T-287** JDK 21 for the cut-over: upstream needs Java 21 to build and run; megamek-gym starts bare `java`, so the default decides. Workstation default is 21 since 2026-12-15 (17 kept beside it); the box image and CI are unchecked. *Next:* With T-208: box Dockerfile and CI to 21, state the JDK in `docs/java-bridge.md`. [2026-12-16](experiments/2026-12-16-upstream-sync.md)
+- **T-287** Board data outside the workstation still at mm-data `40a82b8e44`: CI's `MM_DATA_REF` (`.github/workflows/ci.yml:24`) and the box's mounted boards directory (`compose.yaml` `BOARDS_DIR`). Neither image nor CI runs a JVM, so no JDK change is needed there. The five boards differ only in a copyright line (survey). *Next:* Move both to `43d5045934` in one step with a unit-suite run; user's Dockerfile / CI edit. [sync](experiments/2026-12-16-upstream-sync.md)
 
 ### Docs
 

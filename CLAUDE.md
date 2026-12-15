@@ -40,7 +40,7 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 
 **Lint and secret scan (since 2026-12-14):** `poetry run ruff check .` — lint only, bug-finding rules (`[tool.ruff]` in `pyproject.toml`: pyflakes, syntax errors, bugbear, pylint errors; no formatter, since a reformat would churn every branch and the pathfinder's source fingerprint). Keep it clean; an edit to `movement.py` / `board.py`, even an import, needs `tools/build_pathfind.py` again. `gitleaks git .` (~2 s, every commit; `.gitleaks.toml`: the default rules plus public IPv4 addresses and provider host names, the box-details rule) before pushing. Both run in the CI workflow's `lint` job; there is no pre-commit hook.
 
-**Java edits need a manual recompile** (`cd ../megamek && ./gradlew :megamek:compileJava -q`): the launcher runs cached classes directly and never compiles. See `docs/java-bridge.md`.
+**Java edits need a manual recompile** (`cd ../megamek && ./gradlew :megamek:compileJava -q`): the launcher runs cached classes directly and never compiles. **Java 21 is required** to build and run (`java` on PATH must be 21). See `docs/java-bridge.md`.
 
 **Important: `--megamek-dir ../megamek` is always available.** The sibling `../megamek` repo is checked out and ready. Pass `--megamek-dir ../megamek` to pytest and it will launch JVMs as needed for integration and validation tests. There is no barrier to running any test suite — just use the commands below.
 
@@ -123,7 +123,7 @@ Newline-delimited JSON over TCP (default port 9999). See `docs/java-bridge.md` f
 
 ## Dependencies on `../megamek` Repo
 
-This project requires a sibling checkout of the [megamek](https://github.com/MegaMek/megamek) repo with RL bridge files added. When the Java implementation is relevant to the issue (e.g., debugging protocol errors, changing observations/actions/rewards), read the corresponding Java-side code in `../megamek/src/megamek/client/bot/rl/`. Start with `../megamek/src/megamek/client/bot/rl/CLAUDE.md` for Java-side architecture and known limitations.
+This project requires a sibling checkout of the [megamek](https://github.com/MegaMek/megamek) repo with RL bridge files added. Since 2026-12-15 our fork's `main` is upstream `1ead294a6b` (`v0.51.02.1-29`) merged with the RL bridge, with **Total Warfare pinned** by the harness (upstream defaults to Core Rules) and its data staged from the sibling `../mm-data` (`43d5045934`); the old fork is branch `main-pre-upstream-1215` in both repos. The sim still mirrors the old Java in places: the open ports and the stored Java sets to re-collect are `docs/TODO.md` T-208 (`docs/java-bridge.md` "Fork base"). When the Java implementation is relevant to the issue (e.g., debugging protocol errors, changing observations/actions/rewards), read the corresponding Java-side code in `../megamek/src/megamek/client/bot/rl/`. Start with `../megamek/src/megamek/client/bot/rl/CLAUDE.md` for Java-side architecture and known limitations.
 
 The Java side lives at:
 

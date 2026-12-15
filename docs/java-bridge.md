@@ -1,5 +1,13 @@
 # Java Bridge Reference
 
+## Fork base, Java version, rules system
+
+- **Fork base.** `../megamek` `main` is upstream MegaMek `1ead294a6b` (2026-12-14, `v0.51.02.1-29`) merged with the RL bridge (merge `e7224f4aee`, cut over 2026-12-15; [2026-12-16](experiments/2026-12-16-upstream-sync.md)). `git diff upstream/main...main` in that repo is the fork's whole delta; the next upstream update is another merge. The fork as it was before (upstream `486ca1a853`, Java 17) is branch `main-pre-upstream-1215`, in `../megamek` and in `../mm-data`.
+- **Java 21 is required** to build and to run the fork. `JavaProcess` starts `java` from PATH, so that must be 21 (workstation: `/usr/lib/jvm/java-21-openjdk-amd64`; 17 is still installed beside it and only runs the fallback branch).
+- **Data.** Units and boards come from the sibling `../mm-data` checkout (`main` = `43d5045934`, time-matched to the megamek head). `cd ../megamek && ./gradlew :megamek:stageDataFiles` syncs it into the gitignored `megamek/data`; run it again after moving mm-data. `megamek/rl_classpath.txt` is rewritten with `--init-script <megamek-gym>/scripts/write_classpath.init.gradle :megamek:writeRLClasspath`.
+- **Total Warfare is pinned.** Upstream's `rules_system` game option defaults to Core Rules. `RLGameRunner` sets it to Total Warfare, installs the TW rules manager, and checks both at server set-up and at every game start: each `rl_java_<port>.log` has `[rl-rules] ... Total Warfare (rulesManager=TWRulesManager, ...)` lines, and a JVM that finds anything else halts with exit code 3. No other game option default changed upstream; the 25 new options are left at their defaults.
+- **Stored Java records predate the cut-over.** The fixtures under `tests/data/`, the parity reference and the Java corpus were collected from the old fork and are compared without a JVM, so they still describe the old rules until re-collected (`docs/TODO.md` T-208).
+
 ## Communication Protocol
 
 Newline-delimited JSON over TCP (default port 9999):
