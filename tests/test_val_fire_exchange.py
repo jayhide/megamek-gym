@@ -1,6 +1,6 @@
 """Weapon-fire resolution of whole firing phases against Java, on Java's dice.
 
-Twenty pinned dual-bot duels (both units hold their hex and fire with Princess's
+Twenty-two pinned dual-bot duels (both units hold their hex and fire with Princess's
 fire control). Every firing phase is rebuilt in the sim and
 ``Game._resolve_firing()`` runs on the dice Java rolled; to-hit numbers, hit
 locations, missiles per salvo, armor / structure / ammunition / lost weapons of

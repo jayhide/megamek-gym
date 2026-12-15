@@ -107,11 +107,12 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: sim-fixes-1215 9d1b2c2, megamek_gym last changed in 8ae77ad, the merge of
-#: master 2c6614c: T-006, a failed stand-up after a fall entering water falls
-#: in place, and T-227, Princess reads Java's -3 for armor a hit overflowed;
-#: before, retrain-batch 4e0df7f / 060da98)
-REFERENCE_SIM = "8ae77ad"
+#: t011-ammo-explosion dd358fd, megamek_gym last changed in a41bc7e -- the
+#: pytest plugin; the sim itself in 133a9da, T-011: an ammunition explosion's
+#: damage through apply_damage, armor skipped, a critical roll per location,
+#: inward unless CASE; 109 / 320 and 29 / 88 games changed, each with an
+#: explosion; before, sim-fixes-1215 9d1b2c2 / 8ae77ad)
+REFERENCE_SIM = "a41bc7e"
 
 
 def test_reference_covers_the_cells(reference):
