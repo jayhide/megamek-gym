@@ -2,7 +2,7 @@
 
 > **Bottom line** — *Upstream Princess changes the sim must port, audited* · kind `scope` · verdict `measured`
 > **Q:** Which upstream Princess changes between 486ca1a853 and 1ead294a6b reach 1v1 / 1vN biped TW play, and in what order should they be ported?
-> **A:** 17 behaviour changes reach our scope (10 new T-lines, T-330..T-339, besides T-212..T-214); the largest are closing incentive, posture, hold credit, unmoved discounts, heat tolerance. Identity-hash tie gone.
+> **A:** 18 behaviour changes reach our scope (11 new T-lines, T-330..T-340, besides T-212..T-214); the largest are closing incentive, posture, hold credit, unmoved discounts, heat tolerance. Identity-hash tie gone.
 
 Date: 2026-12-16 · Status: concluded (read-only audit, nothing ported)
 Git: megamek-gym `f407fa2`; megamek base `486ca1a853`, upstream head `1ead294a6b`, merged branch `upstream-sync-1215` `6ed0f664b9`
@@ -114,7 +114,8 @@ New utility: `-fall + bravery - aggression + closeRangeIncentive - mutualSupport
 | Pooled ammo split: a bin shared by N launchers gives each ceil(shots / N) for the conservation threshold; `loadAmmo` tracks shots per bin and drops shots with no ammo left | Princess.java:2243 `calcAmmoConservation` (`d57b1eba80`), FireControl `loadAmmo` | per-weapon `shots_left_for` (`firing.ammo_conservation_threshold`) | some (units with shared bins, e.g. two LRM-15s, as the bins run low) | T-212 → NEW T-339 | `ammo_conserve_trace`, `fire_plan` fixtures |
 | `calculateUtility`: `calcThreatMultiplier` / `calcOverkillFraction` | FireControl.java:1661-1690 | `firing._plan_utility` | no change: both reduce to the base functions without priority targets | — | — |
 | `guessToHitModifierForWeapon`: `UnderwaterFire`, `PartialCover.isInPartialWater`, evasion, artillery | FireControl.java ~960-1000 | — | no change to ranking (quick estimate); the firing phase uses real to-hit (rules audit) | — | — |
-| TSM heat incentive, directional torso mounts, spotting instead of trivial fire, searchlight behind `SEARCHLIGHTS_ON`, artillery collateral / scatter, vehicle kill odds | FireControl, WeaponFireInfo, Princess `calculateFiringTurn` | — | none in scope (no TSM, no spotter, no searchlight, no artillery, mek targets) | — | — |
+| TSM heat incentive, directional torso mounts, searchlight behind `SEARCHLIGHTS_ON`, artillery collateral / scatter, vehicle kill odds | FireControl, WeaponFireInfo, Princess `calculateFiringTurn` | — | none in scope (no TSM, no directional mount, no searchlight, no artillery, mek targets) | — | — |
+| Spot instead of a trivial shot (expected damage < 1.0): see the addendum | Princess.java:2022-2036 | fires every plan | some | NEW T-340 | addendum |
 | `calculateAimedShotLocation`: unchanged; `setAttackAsAimedOrCalled` adds `AimedShotLocations.canAimAt` | Princess.java ~2752; `9e76f8316f` | — | no change for mek on mek (`canAimAt` true) | — | — |
 
 ## Physical phase and turn-level behaviour
@@ -181,7 +182,8 @@ Stored-decision fixtures compare the chosen path per decision, and a decision ma
 state is right. The per-term fields of the `rl-princess-debug` / `physk` dumps let each term be checked alone, so:
 
 1. **Fire control, separable** (own fixtures, the only live failures): T-212 heat tolerance, then T-339 (kill / crit
-   on damage on hit, pooled ammo). Each validates on `fire_plan` alone.
+   on damage on hit, pooled ammo). Each validates on `fire_plan` alone. T-340 (spot instead of a trivial shot,
+   Princess only) after them, on a single-bot fixture of its own (addendum).
 2. **Tie-break, before any decision-level comparison** (T-335): put the sim's candidate list in Java's `validPaths`
    order and pick the first of a tie; retire `princess_tie_seed`. Without it a tied decision cannot be compared.
 3. **Rank terms, one batch for decision-level parity**: T-214 (closing incentive + square-up), T-330 (posture,
@@ -198,8 +200,66 @@ batch (user rule: batch sim updates).
 
 ## Not covered
 
-Read and judged without a line-by-line pass: `BotClient`'s deployment and minefield hunks beyond the stacking check,
-`FiringPlan`, `MultiTargetFireControl` (single-target in 1v1; in 1 vs N it is the friendly units that share targets),
-the ammo-choice helpers of `FireControl` (`getPreferredAmmo` family: one ammo type per weapon in the roster), and the
-`Precognition` event handling beyond the packet list. `HexPropertiesMap`'s concealment / partial-cover labels were not
-compared with the sim's terrain; T-332 starts there.
+The five items this section listed (`FiringPlan` / `MultiTargetFireControl`, the ammo-choice helpers, `BotClient`
+deployment and minefields, `Precognition` event handling, `HexPropertiesMap` labels) are read in the addendum below.
+Still not read line by line: `BotClient`'s minefield deployment (`MinefieldDeploymentPlanner`; the harness gives no
+player minefields) and the guessed-plan branch of `FireControl` (`guessFullFiringPlan`, `guessToHitModifierForWeapon`
+beyond the hunks above: bypassed by the quick estimate).
+
+## Addendum: fire control, ammo, deployment, Precognition, hex properties
+
+Same method (net base → head diff per file, hunk by hunk, moved code followed), same scope. Files: `FiringPlan`,
+`MultiTargetFireControl`, `FireControlState`, `FireControl` (plan construction, utility, heat, ammo, spotting),
+`WeaponFireInfo`, `Princess.calculateFiringTurn` / deployment / `continueMovementFor`, `BotClient`, `Precognition`,
+`HexProperties`, `HexPropertiesMap`, and the fork's `PrincessFireProxy` on `upstream-sync-1215` (the RL unit's fire
+control in the Java harness). Our roster's ammunition (`SUPPORTED_AMMO_TYPES`): standard SRM 6, SRM 4, AC/10, AC/20,
+Machine Gun, AMS; no LRM, no MML, no special munitions, no multi-trac quirk, no directional torso mount, no TSM, no
+stealth.
+
+**Which phase a change reaches.** Ranking uses the quick estimate (`maxDamageAtRange × 0.42`), so no guessed-plan
+change reaches it. The firing phase builds real plans (`buildExact` → `getFullFiringPlan` with real to-hit,
+`WeaponFireInfo` with `guess = false`) for Princess (`Princess.calculateFiringTurn`, head Princess.java:1836-2100) and
+for the RL unit (`PrincessFireProxy.computeFiringActions`, branch :107-129: best plan, `loadAmmo`, `sortPlan`, the
+action vector; no spotting, aimed shots or searchlights). The sim's `firing.best_firing_plan` serves both.
+
+| Change | Java at head (commit) | Sim today | Effect | Tracked | Validation |
+|---|---|---|---|---|---|
+| **Spot instead of a trivial shot**: after `loadAmmo`, if her plan's expected damage is > 0 but < `MIN_USEFUL_FIRING_DAMAGE` (1.0) and `getSpotAction` returns a spot (any mek can spot: `Entity.canSpot` = active, on board, not sprinting, not evading; an enemy in LOS, the closest, picked by `Compute.randomInt(n)`), she sends the spot action alone, without the plan's attacks. Base sent the attacks and spotted only with no plan (expected damage 0) | Princess.java:2022-2036, FireControl.java:98, 3189-3264 (`53cea81a0d`) | fires every non-empty plan (`firing.best_firing_plan`, `Game._fire_plan`); never spots (`Unit.spotting` never set, T-057) | some (long-range or heavily modified shots: one Medium Laser at TN 10-12, three at TN 12, an MG at TN 9-10); firing phase, Princess only (the RL proxy does not spot) | NEW T-340 (with T-057) | none: the dual-bot `fire_plan` fixtures fire through the proxy; needs her sent actions per firing phase in a dump and a single-bot fixture at long range; the spot's `randomInt` draw shifts the shared dice stream |
+| Plan construction: `getFullFiringPlan` (best bin per weapon by expected damage, conservation threshold, `expected > 0`), alpha vs arms-flipped beta strike, `calcFiringPlansUnderHeat` (heat-level table, flip flag dropped on a carried level), `getBestFiringPlanUnderHeat` (first best level, must beat the empty plan), `determineBestFiringPlan` twist loop (`getValidFacingChanges` unchanged) | FireControl.java:2377-2470, 2651-2900, 3072-3150 | `firing._best_plan_for_facing`, `best_firing_plan` | no change apart from `calcHeatTolerance` (T-212) and T-339: the rest is null-check style, `getFirst()`, logging, `ConvInfantry` rename | T-212, T-339 | `fire_plan` |
+| TSM heat incentive in `getBestFiringPlanUnderHeat` / `calcHeatTolerance`, directional torso mounts oriented in `determineBestFiringPlan` (`FiringPlan.directionalMountFacings`), scatter friendly damage in `FiringPlan.getExpectedFriendlyDamage` | FireControl.java:2915-2960, 3072-3150; FiringPlan.java | — | none: no TSM, no directional mount, no artillery in the roster | — | — |
+| `calcHeatTolerance`: environmental heat (0 at the harness's temperature), stealth heat (none), `predictedMovementHeat` 0 in the firing phase; `heatBuildup` and engine-crit heat as in the main table | FireControl.java:2484-2636 | `firing.heat_tolerance` | as T-212; nothing beyond it | T-212 | `fire_plan` |
+| `MultiTargetFireControl`: a missile weapon with no direct shot tries its other mode (`shotInOtherMissileMode`) | MultiTargetFireControl.java:162-218 (`6ae448888d`) | — | none: `Princess.getFireControl` (head Princess.java:1012-1029) picks it only for a multi-crew unit, the multi-trac quirk or the multi-tasker ability; our meks get `Basic` | — | — |
+| Ammo choice: `getPreferredAmmo` (validAmmo = the plan's bin first, then switchable bins; cluster / heat / hard-target helpers) | FireControl.java:3737-3900 | `Unit.consume_ammo` (first non-empty bin of the type, template order) | no change: `isSwitchableAmmo` is the old inline predicate; for standard ammo the cluster and heat helpers return null and `getHardTargetAmmo` returns the plan's bin, at base and head alike | — | — |
+| `loadAmmo` → `chooseAmmo`: bins tracked by shots promised to earlier weapons of the plan; preferred bin if it still has the shot, else the planned bin, else the easiest other bin above the conservation threshold, else the shot is dropped | FireControl.java:3520-3680 (`d57b1eba80`) | `firing.declare_fire` fires every plan weapon; `consume_ammo` does nothing when the type is dry | rare: only when two launchers share fewer rounds than the plan fires (the Locust's two MGs on its last round; the Trebuchet's SRM 6s on their last); which bin empties first is unchanged (the server reloaded from the next bin at base) | T-339 | `ammo_conserve_trace`, `fire_plan` on nearly dry bins |
+| `WeaponFireInfo`: kill / crit on damage on hit (main table); vehicle kill odds, strafing, artillery collateral / scatter, natural-aptitude accessor, cluster damage held as a double (same value) | WeaponFireInfo.java | — | none beyond T-339 | T-339 | — |
+| Target choice: `getTargetableEnemyEntities` unchanged; `getAllTargetableEnemyEntities` drops abandoned units; `logTargetScore` | FireControl.java:3274-3400 | — | no change in scope | — | — |
+| Deployment hex: `getStartingCoordsArray` (train fit, shuffle by `Collections.shuffle`, not the game RNG), `rankDeploymentCoords` (an `AllowedDeploymentHelper` filter, unit-order branches, the kernel's paths ranked with the new rank terms, `checkPathForHazards` with T-334's water terms), refused-hex tracking, `cannotMove` guards | BotClient.java:1157-1290, 1518; Princess.java:1206-1330, 1668-1830 | not ported: the sim samples the opponent's hex in its zone (`sim/deploy.py`) | none for the harness: every Java validation run pins her hex (`opponent_fixed_coords` → `START_ANY` with a one-hex rectangle, `RLGameRunner.addUnit`), so she has one candidate; a zone deployment's choice changes on water boards but nothing compares it and the sim does not port it | — | — |
+| Deployment facing: `getDeploymentFacing` = direction to the first deployed enemy, else the board centre (unit-order branch off) | Princess.java:1333-1360 | `Game.reset`: `round(bearing / 60)` toward the RL unit | no change (same rule as base, moved into a method) | — | `test_unit_template` (deployment facings, sim vs Java) |
+| `BotClient` turn handling: one calc thread per turn index, refused-turn restart, empty move on the last retry, the "bot owns everything" `die()` removed, `toggleStealth` replaced by the heat-equipment manager, minefield deployment rewritten, train hitching | BotClient.java | — | none in scope (no stealth, no minefields, no trains; turn plumbing) | — | — |
+| `Precognition.run`: a pass that throws is logged and the loop goes on (base: one exception ended the thread for the game); ECM computed on a copy of the entity list taken under `GAME_LOCK` (the fork's `hasECM` skip kept); more packet types ignored; displacement / ram actions | Precognition.java:449-500 (`f4c9905957`) | — | no decision change; see the race below | T-193 (unchanged) | — |
+| `HexPropertiesMap` labels the rank terms read: `concealment` = `Compute.getTargetTerrainModifier` for a reference standing `BipedMek` (elevation 0, height 1) on the hex: woods / jungle level when `foliage_elev` ≥ 2 (+ smoke, geyser, industrial, screen); `concealmentEdge` = concealment > 0 and an on-board neighbour with 0 (off-board neighbours skipped); `partialCover` = the hex's water depth is exactly 1 (the hex, not the unit: a bridge deck or a building over it still counts); `heatSink` = water depth ≥ 1. Built once per round per board. `bank`, `elevation`, `overlooks` are read by no reachable term | HexPropertiesMap.java:87-160, BasicPathRanker.java:412-441, 2341-2372 (`9adf3c7c58`) | holds the inputs, not the labels: `Board` terrain `LIGHT_WOODS` / `HEAVY_WOODS` (= Java's woods level on our boards: every woods hex of the five boards is `woods:1` / `woods:2` with `foliage_elev:2`; no jungle, smoke, geyser, industrial, ultra-heavy woods or `foliage_elev:1`) and `Board._depth`; `firing.water_partial_cover` reads the unit's elevation and is the wrong quantity here | most (T-332) / some (T-331) | T-332 (concealment, edge, partial cover), T-331 (`heatSink`) | `princess_path_states` unmoved decisions on BattleForce 2 / Grasslands (woods edges) and a water board; a per-board label array checked against a Java dump of the map |
+
+**The Precognition race (T-233's two unreproducible decisions): the same at head.** `ensureUpToDate` (head
+Precognition.java:407-447) is unchanged: it pauses the thread, marks dirty only the units whose (hex, facing) differ from
+the enumerator's last known location, and recomputes those; it does not drain the event queue. The movement-phase event
+that marks every unit dirty is still handled by the thread in `processGameEvents`, and whether that happens before
+`continueMovementFor` pauses it is still a race; `continueMovementFor` still calls `ensureUpToDate` once before ranking
+(head Princess.java:3939). The only difference is that a failed pass no longer ends the thread (base: any exception
+stopped event processing for the rest of the game, after which every refresh came from `ensureUpToDate` alone), which
+removes a source of stale reaches but not the race. The walk-on `unPause` (head :3890) is reached only for undeployed
+units.
+
+**Ammunition, per type, 1v1 mek game (scope item 2).** For standard SRM 6 / SRM 4 / AC/10 / AC/20 / MG ammo the bin
+the plan scores is the first of `shooter.getAmmo(weapon)` with the best expected damage (unchanged), and
+`getPreferredAmmo` returns that same bin at base and head (the target-type helpers find no special munition). AMS is not
+in plans (`getFullFiringPlan` skips AMS unless the TacOps manual-AMS option is on) and its ammunition is the server's.
+The only difference is `chooseAmmo`'s bookkeeping (row above, T-339).
+
+**Corrections to the main audit.**
+- Fire control table: the row that listed "spotting instead of trivial fire" as none in scope ("no spotter") was
+  wrong. No friendly spotter or indirect-fire unit is needed: Princess herself spots, and drops a trivial plan to do it
+  (T-340). That row now lists only the unreachable items, and the spot change has its own row.
+- "Not covered" said `MultiTargetFireControl` is "the friendly units that share targets" in 1 vs N: it is a fire control
+  chosen per unit by crew type and quirks (row above); in 1 vs N her units still each use the basic fire control, and
+  the damage they share is `getDamageAlreadyAssigned` (unchanged).
+- Bottom line: 18 behaviour changes reach our scope, 11 new T-lines (T-330..T-340).
