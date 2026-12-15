@@ -1,0 +1,88 @@
+name: CI
+
+# The unit suite (no JVM): `pytest` with the repo's default options. The integration,
+# validation and stochastic suites need a built checkout of the megamek fork with the RL
+# bridge and are run locally (CLAUDE.md "Testing").
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # MegaMek/mm-data commit the board files are read from: the one megamek's
+  # `megamek/data` is staged from on the workstation and the box. Move it together
+  # with the local ../mm-data checkout.
+  MM_DATA_REF: 40a82b8e446feda44ce629ff2f35decaa6a15b9a
+
+jobs:
+  unit:
+    name: unit tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    defaults:
+      run:
+        working-directory: megamek-gym
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: megamek-gym
+
+      # The sim embeds only the Woodland board; the others are read from
+      # ../megamek/megamek/data/boards. That directory is not part of the megamek
+      # repo (it is staged from mm-data), so the board files alone are enough for
+      # every test that does not launch a JVM.
+      - name: Check out the board files (MegaMek/mm-data)
+        uses: actions/checkout@v4
+        with:
+          repository: MegaMek/mm-data
+          ref: ${{ env.MM_DATA_REF }}
+          path: mm-data
+          sparse-checkout: data/boards
+          persist-credentials: false
+
+      - name: Put the boards where a sibling megamek checkout has them
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p megamek/megamek/data
+          ln -s "$GITHUB_WORKSPACE/mm-data/data/boards" megamek/megamek/data/boards
+          test -f "megamek/megamek/data/boards/Map Set 6/16x17 BattleForce 2.board"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: megamek-gym/poetry.lock
+
+      # As the Dockerfile: the locked dependencies, with torch from the CPU index
+      # instead of the CUDA build and its nvidia-* wheels.
+      - name: Install dependencies (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install poetry==2.1.2 poetry-plugin-export
+          poetry export -f requirements.txt --with dev --without-hashes -o "$RUNNER_TEMP/req.txt"
+          torch="$(sed -nE 's/^(torch==[^ ;]+).*/\1/p' "$RUNNER_TEMP/req.txt" | head -n 1)"
+          test -n "$torch"
+          grep -vE '^(torch|nvidia-|triton)' "$RUNNER_TEMP/req.txt" > "$RUNNER_TEMP/req-cpu.txt"
+          pip install -r "$RUNNER_TEMP/req-cpu.txt"
+          pip install "$torch" --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-deps -e .
+
+      # tests/test_training_inspector_ui.py (skipped without a browser)
+      - name: Install Chromium for the inspector page tests
+        run: python -m playwright install --with-deps chromium
+
+      - name: Unit tests
+        run: python -m pytest --megamek-dir ../megamek -rfEs

@@ -190,6 +190,7 @@ docs/
     └── TEMPLATE.md      # Per-experiment template: hypothesis, runs, results, conclusion
 
 README.md                # GitHub landing page: overview, results, quick start (figures in docs/img/, regenerate with docs/img/make_figures.py)
+.github/workflows/ci.yml # GitHub Actions CI: the unit suite (no JVM) on Python 3.10 and 3.12 for pushes to master and pull requests; CPU torch as the Dockerfile; board files from a pinned MegaMek/mm-data commit (`MM_DATA_REF`, sparse checkout of data/boards, linked in as ../megamek/megamek/data/boards — the only part of a megamek checkout the unit suite reads); the JVM suites (integration / validation / stochastic) stay local
 Dockerfile, compose.yaml # CPU-only training image + inbox-daemon service for the rented box (docs/remote-compute.md "Docker usage")
 tools/                   # Supporting scripts, run from the repo root as `poetry run python tools/<group>/<script>.py`: analysis/ (probes, diagnostics), bench/ (perf, memory), debug/ (one-off investigations), validation/ (smoke tests, sim-vs-Java), viewer/ (hex map, game replay HTML)
 tools/validation/smoke_test_all.py        # Consolidated smoke test — run after any RL bridge changes; its 11 check functions (`TESTS`, each `(passed, detail)`, `None` = too little data) are the one implementation, tests/test_smoke.py runs them; every step goes through `step_checked` (a Java crash / step timeout raises `JavaCrash` with the Java exception line instead of reading as a game end)
