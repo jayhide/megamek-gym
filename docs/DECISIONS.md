@@ -4,6 +4,8 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-15 | Held branches merge into master without waiting for a scoreboard retrain or asking: `retrain-batch` lands now; merges of reviewed work are the director's call | — |
+| 2026-12-15 | The uncommitted learned-melee worktree no longer locks `game_combat.py`, `sim/env.py`, `config.py`, `agent.py`: work proceeds on master, the user reconciles the worktree when they return to it | — |
 | 2026-12-14 | No full scoreboard retrain now (too time-expensive): the box goes to focused experiments that make progress in one specific area, each with its own control arm | — |
 | 2026-12-14 | Dispatch the known-reply breadth queue on the box while its mirror is degraded, ahead of the disk swap | [entry](experiments/2026-12-09-known-reply-breadth.md) |
 | 2026-12-06 | The Desert standoff is not a success: the model must not sit in a corner; the "Princess parked" label reports the standoff, it does not accept it | [entry](experiments/2026-12-06-desert-standoff-scope.md) |
