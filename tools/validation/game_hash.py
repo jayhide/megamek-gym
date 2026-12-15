@@ -620,4 +620,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # A workstation job: waits for room in the memory budget, runs capped (megamek_gym/workstation.py).
+    from megamek_gym import workstation
+    workstation.ensure_job("tool", default_workers=1, base_gb=1, per_worker_gb=0.3)
     sys.exit(main())

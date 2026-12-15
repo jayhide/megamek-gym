@@ -1,6 +1,6 @@
 # Workstation resource plan: memory and process coordination between agents
 
-Plan (2026-12-15, not implemented) for keeping several Claude Code agents on one workstation from exhausting its memory, killing each other's processes and colliding on ports. Scoping only: nothing below exists yet. Measurements were taken on the workstation on 2026-12-15 while two other agents were working; each figure says whether it was measured here or carried over.
+Plan (2026-12-15) for keeping several Claude Code agents on one workstation from exhausting its memory, killing each other's processes and colliding on ports. **Status: phases 0 and 1 are implemented** (`megamek_gym/workstation.py`, `ws.py`, `megamek_gym/pytest_plugin.py`, `JavaProcess.start()`; how to use it: `docs/training.md` "Workstation jobs"; what differs from this plan: "As built" at the end). Phase 2 and the hook's installation are open. The text below is the plan as approved. Measurements were taken on the workstation on 2026-12-15 while two other agents were working; each figure says whether it was measured here or carried over.
 
 ## What happened
 
@@ -139,3 +139,17 @@ Nothing here was changed. Each line has the recommendation.
 6. **Delegate the cpu controller to the user instance** (one drop-in under `/etc/systemd/system/user@.service.d/`, needs sudo). Recommended when convenient: jobs then get a CPU weight and the slice a quota that leaves two threads for the desktop.
 7. **`.wslconfig`: no change.** More memory or swap would not have prevented any episode.
 8. **Phase 0 today, before any further JVM suite run from master.** Until the fix is merged, a `-m validation` / `-m integration` / `-m stochastic` run from master multiplies its JVM pool by eight; the instruction for the briefs meanwhile is "run JVM suites only from a tree that has the fix".
+
+## As built (phase 1, 2026-12-15)
+
+Differences from the plan above, and the choices it left open:
+
+- **A job has a supervisor.** The entry point re-executes itself as `ws.py run` (a small process outside the scope) which starts the command in the scope and waits. This is what lets a job killed by its cap say so ("KILLED for memory: cap …"), from the scope's counters or, for a job that died at once, the kernel log.
+- **Liveness** is "processes in the job's scope, or its supervisor still running"; each job also leaves a small record (label, kind, cap, command) in `/run/user/<uid>/megamek-ws/jobs/` for `ws.py status`. Nothing needs a heartbeat.
+- **Budget** is RAM − 6 GB (22 GB here), so the same code is sensible on another machine; `MEGAMEK_WS_BUDGET_GB` overrides admission only (the slice's own cap never goes below the machine default, so one shell cannot shrink it under running jobs).
+- **Default caps**: unit suite 0.6 GB + 1.4 GB per xdist worker (9 GB at `-n 6`), JVM suite 8 GB, training 8 GB per lane, eval 2 GB, tools 1 GB + 0.7 GB per worker (JVM tools sized by their JVM count). A request above the whole budget is clamped, not refused. First come, first served.
+- **Ports**: only JVM suites lease a block (20000–32599, 200 each); `--port` given by hand is used as given. Every JVM additionally locks its own port, which is what keeps a block busy after a killed run.
+- **JVM slots**: a JVM that has waited 15 minutes starts without a slot, with a warning, so two multi-JVM jobs cannot block each other forever.
+- **Without systemd user scopes** (and not CI / a container, where everything is off): the job waits, bounded, for free memory and runs unconfined with a warning.
+- **The hook** is written (`tools/hooks/deny_unscoped_kill.py`: denies `killall` and `pkill -f`) but not installed: installing it is a settings change.
+- **Not wrapped yet** (phase 2): `tune_lanes.py`, `tune_envs.py`, `train_ppo.py` run by hand, the remaining tools with their own pools, and ad-hoc scripts (use `ws.py run -- <command>`).

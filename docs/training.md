@@ -89,6 +89,28 @@ Each inbox file becomes its own `runs/queue__<ts>/` (with `inbox_source.yaml` an
 
 For the remote box the same commands apply over SSH; the end-to-end procedure (dispatch, event-driven monitoring with `box_watch.py` plus `box_status.py --brief` health ticks, closing out) is the runbook in [remote-compute.md](remote-compute.md#runbook-an-experiment-on-the-box).
 
+## Workstation jobs
+
+Several agents share the workstation, so every heavy command runs as a *job* (`megamek_gym/workstation.py`; plan and measurements: `docs/workstation-resource-plan.md`). A job waits until the memory caps of the running jobs plus its own fit the budget (RAM − 6 GB), then runs in its own systemd user scope with that cap, no swap and whole-group kill: a job that outgrows its cap is killed alone, and says so.
+
+Nothing needs to be typed for the usual entry points. They make themselves jobs: any `pytest` session (cap by `-n`: 9 GB at the default `-n 6`; a JVM suite 8 GB), `train_queue.py` (8 GB per lane), `eval.py` (2 GB), `search_oracle.py`, `outcome_parity.py`, `game_hash.py`, `java_corpus.py`, `path_legality.py` and the rollout tools in `tools/analysis/` (by their worker count). Processes started inside a job belong to it.
+
+```bash
+export MEGAMEK_WS_LABEL=t235                      # who you are: a task id, once per shell
+poetry run python ws.py status                    # jobs (memory now / peak / cap, JVMs, ports), queue, JVM slots, bypasses
+poetry run python ws.py stop t235                 # stop the jobs with this label, nothing else
+poetry run python ws.py run --mem 6G -- ./my_search.sh     # anything else heavy (an ad-hoc script)
+MEGAMEK_WS_MEM=12G poetry run pytest -m validation --megamek-dir ../megamek   # a larger cap for one run
+```
+
+- **Waiting.** A job that does not fit prints its place in the queue and who holds the budget every 30 s, and starts when there is room (first come, first served).
+- **Killed for memory.** The message names the cap and the peak; rerun with fewer workers or a larger `MEGAMEK_WS_MEM`. Only that job died.
+- **JVMs.** At most 12 run on the machine at once (`JavaProcess.start()` takes a slot; the 13th waits and says who holds them).
+- **Ports.** A JVM suite without `--port` leases a free block of 200 ports for the session; a block stays busy while any JVM of a killed run is still alive, so a rerun never collides with a leftover. Do not pass `--port` unless a test needs a specific one.
+- **Stopping.** `ws.py stop <label>`, or `kill` with PIDs you started. Never `pkill -f` / `killall`: they match other agents' processes. `tools/hooks/deny_unscoped_kill.py` is a Claude Code `PreToolUse` hook that refuses them (its docstring has the settings entry).
+- **Switches.** `MEGAMEK_WS=off` turns all of it off for a command; it is off by itself in CI and in a container. Where systemd user scopes do not work, jobs run unconfined after a bounded wait for free memory, with a warning. `MEGAMEK_WS_BUDGET_GB`, `MEGAMEK_WS_JVM_SLOTS` and `MEGAMEK_WS_JVM_WAIT` tune the limits.
+- **In a worktree** run the worktree's own `ws.py` (or the main checkout's: the registry is machine-wide either way).
+
 ## Behavior cloning from the search oracle (removed)
 
 The behaviour-cloning tooling (`train_bc.py`, `megamek_gym/bc.py`, `oracle_replay.py`, `search_oracle.py --save-obs`) was removed on 2026-12-06 (user decision, `docs/architecture-trim-assessment.md` batch 8): BC was rejected in [2026-09-05-behavior-clone-oracle.md](experiments/2026-09-05-behavior-clone-oracle.md), whose commands need a commit before the removal. The search oracle itself (`search_oracle.py`, `megamek_gym/oracle.py`) stays; BC checkpoints under `runs/bc-*` still load in `eval.py` and `search_oracle.py`.

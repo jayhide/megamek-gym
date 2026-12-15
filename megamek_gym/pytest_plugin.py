@@ -11,7 +11,82 @@ import os
 
 # Default size of every JVM pool a test session starts (``--trace-workers``):
 # the trace fixtures, the smoke tests and the per-module pools (11 until 2026-12-15).
+import pytest
+
+from megamek_gym import workstation
 from megamek_gym.java_process import DEFAULT_JVM_POOL
+
+#: ``--port`` when none is given and no block can be leased (the default until 2026-12-15).
+FALLBACK_PORT = 9999
+JVM_MARKERS = ("validation", "integration", "stochastic")
+
+
+def _is_jvm_suite(config):
+    try:
+        markexpr = config.getoption("markexpr", default="") or ""
+    except (ValueError, AttributeError):
+        markexpr = ""
+    return any(m in markexpr for m in JVM_MARKERS)
+
+
+def _xdist_workers(config):
+    """The number of xdist workers this session will start (0: none)."""
+    n = getattr(config.option, "numprocesses", None)
+    if isinstance(n, str):
+        try:
+            n = config.hook.pytest_xdist_auto_num_workers(config=config)
+        except Exception:   # noqa: BLE001 -- sizing only
+            n = (os.cpu_count() or 2) // 2
+    return int(n or 0)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config):
+    """Make the session a workstation job (megamek_gym/workstation.py): it
+    waits for room in the machine's memory budget, then runs in its own capped
+    scope. Cap by kind: the unit suite by its xdist worker count, a JVM suite a
+    fixed 8 GB; ``MEGAMEK_WS_MEM`` overrides. Nothing happens inside a job, on
+    an xdist worker, for --collect-only / --help, with MEGAMEK_WS=off, in CI or
+    in a container; the processes the tests start are never wrapped again."""
+    opt = config.option
+    if hasattr(config, "workerinput") or os.environ.get(workstation.JOB_ENV):
+        return None
+    if any(getattr(opt, name, False) for name in
+           ("collectonly", "help", "version", "showfixtures", "show_fixtures_per_test", "markers")):
+        return None
+    if not workstation.enabled():
+        return None
+
+    def release_capture():
+        capman = config.pluginmanager.getplugin("capturemanager")
+        if capman is not None:
+            capman.stop_global_capturing()
+
+    if _is_jvm_suite(config):
+        workstation.ensure_job("jvm-suite", before_exec=release_capture)
+    else:
+        workstation.ensure_job("unit-suite", workers=max(1, _xdist_workers(config)),
+                               before_exec=release_capture)
+    # Not wrapped (an error was reported): the tests' subprocesses still must not
+    # each become a job of their own.
+    os.environ.setdefault(workstation.JOB_ENV, "unconfined")
+    return None
+
+
+def _resolve_port(config):
+    """``--port`` 0 (the default) is "automatic": a JVM suite leases a free
+    block of ports for the session (`workstation.lease_port_blocks`), so two
+    sessions never share ports and nobody hands out ranges; anything else, and
+    a session that cannot lease, uses `FALLBACK_PORT`."""
+    if getattr(config.option, "port", None) not in (0, None):
+        return
+    base = None
+    if not hasattr(config, "workerinput") and _is_jvm_suite(config):
+        try:
+            base = workstation.lease_port_blocks(1)
+        except OSError:
+            base = None
+    config.option.port = base if base is not None else FALLBACK_PORT
 
 
 class JvmPoolOnXdistWorker(RuntimeError):
@@ -114,6 +189,7 @@ def pytest_report_header(config):
 
 
 def pytest_configure(config):
+    _resolve_port(config)
     config.addinivalue_line(
         "markers",
         "integration: smoke tests requiring a live JVM",
@@ -196,9 +272,10 @@ def pytest_addoption(parser):
     )
     parser.addoption(
         "--port",
-        default=9999,
+        default=0,
         type=int,
-        help="Base TCP port for Java bridge (for integration/validation tests)",
+        help="Base TCP port for the Java bridge. Default 0 = automatic: a JVM suite leases a "
+             "free block of 200 ports (megamek_gym/workstation.py); 9999 where it cannot",
     )
     parser.addoption(
         "--max-rounds",

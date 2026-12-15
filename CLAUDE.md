@@ -57,7 +57,7 @@ poetry run pytest -m integration --megamek-dir ../megamek -v
 poetry run pytest -m validation --megamek-dir ../megamek -v
 ```
 
-**Parallelization:** `-n auto` is the default (set in `pyproject.toml` `addopts`). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
+**Parallelization:** `-n 6` is the default (set in `pyproject.toml` `addopts`; about 9 GB). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
 
 ```bash
 # Useful options
@@ -76,6 +76,8 @@ seq 1 10 | xargs -P5 -I{} bash -c 'poetry run pytest -m stochastic --megamek-dir
 # Sequential fallback (stops on first failure — useful for debugging):
 for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed $i || break; done
 ```
+
+**Shared workstation (since 2026-12-15):** test sessions, `train_queue.py`, `eval.py` and the heavy tools make themselves *jobs* (`megamek_gym/workstation.py`): each waits for room in the machine's memory budget (RAM − 6 GB), then runs in its own memory-capped systemd scope, so an overrun kills only that job. `poetry run python ws.py status` shows jobs, JVM slots (12 machine-wide) and port blocks; `ws.py stop <label>` stops your own (label = `MEGAMEK_WS_LABEL`); never `pkill -f` / `killall`. JVM suites lease their ports: pass no `--port`. A job killed by its cap says so: rerun with `MEGAMEK_WS_MEM=12G` or fewer workers. Off in CI and containers, and with `MEGAMEK_WS=off`. Details: `docs/training.md` "Workstation jobs".
 
 **Typical timing** (workstation: 8 cores / 16 threads):
 | Suite | Time |
@@ -169,6 +171,7 @@ megamek_gym/
 ├── run_records.py       # Per-run records (runs/<run>/run.json): git capture, status, eval records, heartbeat
 ├── checkpoints.py       # Checkpoint retention (MEGAMEK_KEEP_CHECKPOINTS)
 ├── resources.py         # Torch thread sizing, PPO update chunk size, GC tuning
+├── workstation.py       # Workstation jobs: memory-capped scopes, admission queue, JVM slots, port blocks (`ws.py`)
 ├── telemetry.py         # CPU / RAM / GPU sampling to TensorBoard
 ├── pytest_plugin.py     # --megamek-dir / --port pytest options
 ├── argutil.py           # argparse helpers
@@ -185,6 +188,7 @@ experiments.py           # Experiment tracking CLI: list / show / compare / md +
 search_oracle.py         # Greedy 1-ply search oracle
 sync_runs.py, box_watch.py, box_status.py   # Remote box: pull results, event watcher, health report
 tune_envs.py, tune_lanes.py, tb_summary.py  # Throughput calibration, TensorBoard summaries
+ws.py                    # Workstation jobs: run under a memory cap / status / stop <label>
 Dockerfile, compose.yaml # CPU-only training image and inbox daemon for the rented box
 .github/workflows/ci.yml # CI: unit suite, lint, secret scan
 
@@ -200,6 +204,7 @@ docs/
 ├── benchmarking.md, demo-figures.md
 ├── workstation-resource-plan.md  # Memory / JVM / port coordination between agents: measurements, phases (phase 0 done)
 ├── melee-step-design.md, no-contact-cost-design.md, self-play-plan.md, hybrid-compute-plan.md   # Designs and plans
+├── workstation-resource-plan.md   # Workstation job system: measurements, design, what is implemented
 └── experiments/         # Curated experiment log (runs/ is gitignored)
     ├── README.md        # Index, generated from the entries' Bottom line blocks
     ├── SUMMARY.md       # What the log adds up to: claims by theme, tried and rejected (bounded)
