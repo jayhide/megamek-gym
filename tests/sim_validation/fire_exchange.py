@@ -163,11 +163,11 @@ FIRE_EXCHANGE_FIXTURES = {
     # on a head, the other two end in a phase the replay skips or repeat these).
     # Round 1: unit 1's head goes.
     "exchange_head_blown_off": dict(rl=TBT, opp=TBT, seed=38, dist=3, rounds=12,
-                                    state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=145),
+                                    state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=84),
     # Round 2: unit 2's head goes in the phase unit 1's head takes a life
     # support hit.
     "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=57, dist=3, rounds=12,
-                                      state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=146),
+                                      state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=85),
 }
 
 
