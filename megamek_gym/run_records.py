@@ -454,6 +454,17 @@ def is_princess_reply_ablation(record) -> bool:
     return bool(record.get("princess_reply_ablation"))
 
 
+def eval_seeding(record) -> str:
+    """The episode-seeding scheme an ``eval.py`` record was played under:
+    ``episode`` (every episode reset with its own env seed, the default since
+    2026-12-15) or ``stream`` (the first reset seeded, the rest continuing its
+    stream; every record without the field). Both draw the same start / dice
+    distribution, but the games differ: two records are the same games only
+    under one scheme (T-198). ``survey_table.py`` marks cells that mix them,
+    ``experiments.py`` shows the scheme."""
+    return record.get("seeding") or (record.get("args") or {}).get("seeding") or "stream"
+
+
 def is_altered_eval(record) -> bool:
     """True for an eval record that is *not the checkpoint's own result*: played
     with another predictor (``is_predictor_swap``) or with the predicted-reply

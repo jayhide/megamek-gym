@@ -336,7 +336,8 @@ def cmd_show(args):
                     s.get("episodes", "—"),
                     fmt_pct(s.get("win_rate")),
                     f"{s.get('avg_return', '—')}",
-                    "det" if a.get("deterministic") else "sample",
+                    ("det" if a.get("deterministic") else "sample")
+                    + ("/ep" if run_records.eval_seeding(e) == "episode" else "/stream"),
                     run_records.altered_eval_label(e) + (a.get("label") or ""),
                 ])
             print_table(["WHEN", "CKPT", "EPS", "WIN%", "RETURN", "MODE", "LABEL"], rows)
@@ -347,6 +348,16 @@ def cmd_show(args):
 # ---------------------------------------------------------------------------
 # compare
 # ---------------------------------------------------------------------------
+
+def seeding_note(schemes: list[str]) -> str | None:
+    """A warning line when the eval records compared were played under different
+    episode-seeding schemes (``run_records.eval_seeding``, T-198): the same game
+    distribution, but not the same games, so a paired reading does not apply."""
+    if len(set(schemes)) > 1:
+        return ("NOTE: the eval records compared mix seeding schemes (" + ", ".join(sorted(set(schemes)))
+                + "): eval.py --seeding; the same game distribution, not the same games")
+    return None
+
 
 def cmd_compare(args):
     dirs = select_run_dirs(args, args.runs_root)
@@ -385,12 +396,15 @@ def cmd_compare(args):
     # Results
     print("\n--- Results ---")
     rows = []
+    latest_seedings = []
     for record in records:
         m = record.get("metrics") or {}
         p = record.get("progress") or {}
         evals = [e for e in run_records.load_eval_records(record["run_dir"])
                  if not run_records.is_altered_eval(e)]
         latest_eval = evals[-1]["summary"] if evals else {}
+        if evals:
+            latest_seedings.append(run_records.eval_seeding(evals[-1]))
         rows.append([
             record["run_name"],
             effective_status(record),
@@ -403,6 +417,9 @@ def cmd_compare(args):
         ])
     print_table(["RUN", "STATUS", "STEPS", "GAMES", "WIN%", "ROLL50", "DUR", "EVAL WIN%"],
                 rows)
+    note = seeding_note(latest_seedings)
+    if note:
+        print(note)
 
     if args.tb:
         print("\n")
@@ -428,6 +445,7 @@ def cmd_md(args):
     if args.eval:
         headers[6:6] = ["Eval Win%", "Eval Return"]
 
+    md_seedings = []
     lines = ["| " + " | ".join(headers) + " |",
              "|" + "|".join("---" for _ in headers) + "|"]
     for i, d in enumerate(dirs):
@@ -452,10 +470,15 @@ def cmd_md(args):
             evals = [e for e in run_records.load_eval_records(d)
                      if not run_records.is_altered_eval(e)]
             s = evals[-1]["summary"] if evals else {}
+            if evals:
+                md_seedings.append(run_records.eval_seeding(evals[-1]))
             row[6:6] = [fmt_pct(s.get("win_rate")),
                         str(s.get("avg_return", "—"))]
         lines.append("| " + " | ".join(row) + " |")
     print("\n".join(lines))
+    note = seeding_note(md_seedings) if args.eval else None
+    if note:
+        print("\n" + note)
     return 0
 
 

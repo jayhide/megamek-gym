@@ -53,7 +53,6 @@ Empty: pick from *Next*.
 
 ### Trainer and eval
 
-- **T-198** Box eval records do not reproduce off the box image: workstation `eval.py --seed 1` diverges from the box record at episode 338 of 1,000 and the single seeded stream carries it into every later game. *Next:* Seed each episode (seed + k) or document in training.md; ~1 h. [2026-12-14](experiments/2026-12-14-treb-desert-nc-spread.md)
 
 ## Later
 
