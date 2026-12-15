@@ -27,7 +27,8 @@ from tests.repo_files import repo_py_files
 
 ROOT = Path(__file__).resolve().parent.parent
 
-DOCS = [ROOT / "CLAUDE.md", ROOT / "megamek_gym" / "sim" / "CLAUDE.md"] + [
+DOCS = [ROOT / "CLAUDE.md", ROOT / "megamek_gym" / "sim" / "CLAUDE.md",
+        ROOT / "tests" / "README.md", ROOT / "tools" / "README.md"] + [
     p for p in sorted((ROOT / "docs").glob("*.md"))
     if p.name not in ("architecture-trim-assessment.md",   # names what the trim removed
                       "rl-python-side.md",                 # original task spec (megamek_env.py, train.py ...)

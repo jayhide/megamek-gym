@@ -157,3 +157,38 @@ def test_summary_is_bounded():
     assert not long, f"SUMMARY.md lines over {SUMMARY_LINE_MAX} characters: {long}"
     missing = [t for t in re.findall(r"\]\(([^)#\s]+\.md)", text) if not (SUMMARY.parent / t).exists()]
     assert not missing, f"SUMMARY.md links to missing files: {missing}"
+
+
+# --- status documents state the present (pass 3, 2026-12-14) ---
+
+CLAUDE_BYTES_MAX = 48_000
+SIM_STATUS = ROOT / "docs" / "sim-status.md"
+NOTES_MAX, VALIDATION_MAX = 350, 220
+
+
+def test_root_claude_md_is_lean():
+    """CLAUDE.md is loaded into every session; per-file listings live in
+    tests/README.md and tools/README.md, history in the experiment entries."""
+    n = len((ROOT / "CLAUDE.md").read_bytes())
+    assert n <= CLAUDE_BYTES_MAX, f"CLAUDE.md is {n} bytes (cap {CLAUDE_BYTES_MAX}): move detail to the topic doc"
+    for readme in ("tests/README.md", "tools/README.md"):
+        assert (ROOT / readme).exists(), readme
+
+
+def test_sim_status_cells_are_short_and_undated():
+    """sim-status.md is a status matrix: short present-tense notes, test names in
+    Validation, no dated history (that is in the port's experiment entry)."""
+    bad = []
+    for n, line in enumerate(SIM_STATUS.read_text().splitlines(), 1):
+        if not line.startswith("|") or set(line) <= set("|-: "):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+        if len(cells) != 4 or cells[0] in ("Feature", "Status"):
+            continue
+        if len(cells[3]) > NOTES_MAX:
+            bad.append(f"line {n}: Notes {len(cells[3])} characters (cap {NOTES_MAX}): {cells[0][:40]}")
+        if len(cells[2]) > VALIDATION_MAX:
+            bad.append(f"line {n}: Validation {len(cells[2])} characters (cap {VALIDATION_MAX}): {cells[0][:40]}")
+        if re.search(r"20\d\d-\d\d-\d\d", re.sub(r"\(experiments/[^)]*\)", "", line)):
+            bad.append(f"line {n}: a date in the row (history belongs in the entry): {cells[0][:40]}")
+    assert not bad, "docs/sim-status.md:\n" + "\n".join(bad)
