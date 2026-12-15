@@ -46,6 +46,37 @@ _ATTACKS = {"punch_l": ("punch", 1), "punch_r": ("punch", 0),
             "kick_l": ("kick", 1), "kick_r": ("kick", 0)}
 
 
+# Decisions of the fixture (collected on megamek before the upstream merge)
+# whose rules upstream changed and the sim follows
+# (docs/experiments/2026-12-16-port-melee-getup.md): a damaged actuator
+# of the leg that does not kick (to-hit +2 / +2 / +1 and the halvings count both
+# legs: the Trebuchet's and UrbanMech's kicks, and Princess's choice on them),
+# and a punch at least 1 (a Locust arm without upper and lower arm actuators:
+# 0 on the old Java). Each must still disagree, in the tests named, and no other
+# decision may; empty it when
+# T-208 re-collects the fixture on the new Java.
+_TREB = [("Trebuchet TBT-5S", 6, r) for r in (7, 9, 10)]
+_URBIE = [("UrbanMech UM-R60", 23, r) for r in (31, 32)]
+_LOCUST = [("Locust LCT-1V", s, r) for s, rounds in
+           ((4, (6, 7, 8)), (15, (4, 5, 7)), (20, (7, 8, 12, 13, 14, 15)), (27, (6, 7, 8)))
+           for r in rounds]
+OLD_JAVA_RULES = {
+    "to_hit": set(_TREB + _URBIE),
+    "damage": set(_TREB + _URBIE + _LOCUST),
+    "choice": set(_TREB + _URBIE),
+}
+
+
+def _without_old_java_rules(test: str, errors: list[str]) -> list[str]:
+    """*errors* without those of the decisions ``OLD_JAVA_RULES[test]`` names,
+    after checking that each of them is among the errors."""
+    wheres = {f"{u} seed {s} round {r}": (u, s, r) for u, s, r in OLD_JAVA_RULES[test]}
+    seen = {wheres[w] for e in errors for w in wheres if e.startswith(w + ":") or e.startswith(w + " ")}
+    assert seen == OLD_JAVA_RULES[test], sorted(OLD_JAVA_RULES[test] - seen)
+    return [e for e in errors
+            if not any(e.startswith(w + ":") or e.startswith(w + " ") for w in wheres)]
+
+
 @lru_cache(maxsize=1)
 def _data():
     return json.loads(gzip.decompress(FIXTURE.read_bytes()))
@@ -158,6 +189,7 @@ def test_each_attack_legality_to_hit_and_table():
             table = melee.physical_hit_table(kind, a, t, BOARD)
             if table != _TABLES[j["table"]]:
                 errors.append(f"{_where(d)} {key}: sim table {table}, Java {_TABLES[j['table']]}")
+    errors = _without_old_java_rules("to_hit", errors)
     assert not errors, f"{len(errors)} mismatches:\n" + "\n".join(errors[:20])
 
 
@@ -173,6 +205,7 @@ def test_damage_and_threat_arc():
         if melee.threat_hit_arc(t, a) != _SIDES[d["arc"]]:
             errors.append(f"{_where(d)}: arc sim {melee.threat_hit_arc(t, a)}, "
                           f"Java {_SIDES[d['arc']]}")
+    errors = _without_old_java_rules("damage", errors)
     assert not errors, "\n".join(errors[:20])
 
 
@@ -202,6 +235,7 @@ def test_choice_and_expected_damage_match_java():
         elif best is not None and best["expected_damage"] != d["best_dmg"]:
             errors.append(f"{_where(d)}: score sim {best['expected_damage']!r}, "
                           f"Java {d['best_dmg']!r}")
+    errors = _without_old_java_rules("choice", errors)
     assert not errors, f"{len(errors)} of {len(_decisions())}:\n" + "\n".join(errors[:20])
 
 
