@@ -1,5 +1,9 @@
 # Downtown stall draws after the skid port: what the units do
 
+> **Bottom line** — *Downtown stall draws after the skid port* · kind `diagnostic` · verdict `confirmed`
+> **Q:** After the skid port, which mechanism makes the sim's Trebuchet and Preta Downtown games stall more than Java's?
+> **A:** Princess parked in one dead-end pocket carries the whole draw gap (+32 of +29, +17 of +13 points); Java's Princess leaves it through her move-to-contact mode, then unported. Skids and buildings carry 3 points or less.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **the stall is Princess parked in the (9,12) pocket, and Java's Princess leaves it through `MoveToContact` (not ported).** Pocket stalls carry the whole DRAW gap (Trebuchet +32.2 of +29.1, Preta +16.7 of +13.4 points); in Java she is in `MoveToContact` in 47 / 64 % of her decisions there and then stays 0.51 / 0.38 of the time, 0.84 / 1.00 when engaged; the sim's (no `MoveToContact`) stays 0.97 / 0.98. Skids, the building rule and the game-end phase do not carry the draws (each ≤ 3 points)
 Git: entry on master; sim measured on branch `skid-rule` at `0923da4` (clean detached worktree); megamek `ce1c938d5f` (main checkout, read-only)
 

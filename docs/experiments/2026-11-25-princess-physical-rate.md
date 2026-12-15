@@ -1,5 +1,9 @@
 # Princess's physical attacks and her one-leg stand, sim vs Java: decomposition and size
 
+> **Bottom line** — *Princess's physical-attack rate and one-leg stand, sim vs Java* · kind `diagnostic` · verdict `measured`
+> **Q:** Why does the sim's Princess make only 0.51-0.90 of Java's physical attacks per Woodland game, and what is it worth?
+> **A:** Fewer attacks per adjacent round, not fewer such rounds: her score credits a kick from any facing, so she ends beside her target 13-26 % vs Java 2-7 %. Porting Java's arc rule moves cells 3-6 points: a pre-retrain fix.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **the shortfall is fewer attacks per adjacent round, not fewer adjacent rounds: a prone target at to-hit ≤ 2 was never kicked (fixed meanwhile in `15e7c41`, ≤ 2 win points) and Princess ends beside her target 3–5× as often as Java's because her path score credits her kick for any facing (2–6 win points toward Java in the Preta / Locust / Jenner cells: a pre-retrain fix); the one-leg stand is ≤ 2 points and covered by the tie-break port `33eb912`; the stored Java Hunchback / Preta cells did not reproduce (+12 / +9 points in a fresh collection)**
 Git: megamek-gym `354dde1`, `bfadbcf`, `33eb912` (sim, clean worktrees), megamek `81194c0c13` (new Java collection; stored Java records: `d395ccd52c`)
 

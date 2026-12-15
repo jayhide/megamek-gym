@@ -1,5 +1,9 @@
 # Firing headroom: what a firing policy other than the automatic plan could add
 
+> **Bottom line** — *Firing headroom without training* · kind `diagnostic` · verdict `decided`
+> **Q:** Could a firing rule other than Princess's automatic plan win more under frozen movers?
+> **A:** Only on the Jenner: a heat penalty from capacity minus heat wins +6.6 (repeated +6.6 to +9.4); Preta has no firing decision, Hunchback and UrbanMech nothing. Firing control stays next on the roadmap, on one unit.
+
 Date: 2026-11-25 · Status: concluded (2026-11-25) — **firing control stays next, on one unit: the Jenner wins +6.6 (T 6.1; post hoc +6.6 / +8.2 / +9.4) with a cooler heat rule; no firing decision exists for the Preta, none beats the automatic plan for the Hunchback or UrbanMech**
 Git: megamek-gym sim at `9bb8f5a` (clean worktree), tool `tools/analysis/fire_variants.py`; no Java
 

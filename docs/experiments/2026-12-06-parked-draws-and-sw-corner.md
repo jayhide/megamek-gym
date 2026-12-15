@@ -1,5 +1,9 @@
 # Desert draws labelled "Princess parked", W − L on the scoreboard; Downtown (0,16) a Java-confirmed parking start
 
+> **Bottom line** — *Desert draws labelled Princess-parked; Downtown (0,16) cut* · kind `infra` · verdict `decided`
+> **Q:** Carry out two user decisions: report W-L and the Princess-parked share of Desert draws on the scoreboard, and cut the Downtown (0,16) start.
+> **A:** Done: scoreboard shows W-L and the parked share of Desert draws (UrbanMech 75 %, Hunchback 57 %, Preta 48 %); (0,16) cut for the UrbanMech opponent's south zone (22 to 21 hexes) as a Java-confirmed parking start.
+
 Date: 2026-12-06 · Status: **done 2026-12-06** — two user decisions carried out (reporting and zone data; no training,
 nothing on the box). (A) `survey_table.py` reports W − L in every cell and, on Desert Mountain 2, the measured share of
 the draws in which Princess is parked out of sight; the `sb1202` tables of BASELINES are regenerated with it. (B) The

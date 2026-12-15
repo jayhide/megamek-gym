@@ -1,5 +1,9 @@
 # Preta heat capacity: single sinks in the sim, double sinks in Java
 
+> **Bottom line** — *Preta heat capacity: single sinks in the sim, double in Java* · kind `sim-port` · verdict `confirmed`
+> **Q:** Does the sim sink half the heat Java does for the Preta, and how much of the Preta record does that move?
+> **A:** Yes: the sim's Preta fought with one PPC. Fixed, Preta vs Hunchback rose 42 to 73 (reach), 49 to 82 (predicted reply), 55 to 87 (oracle); ordering held. A retrained oracle arm later led reach by +10.1.
+
 Date: 2026-11-24 · Status: concluded (2026-11-25) — sim fix, replays and the wave A retrain (on sim `367da2a`; **records of that sim, not BASELINES cells**: mirror cells 70–80 %, reach arm 75.7 / 11.5 / 12.8, wave-B gate fired, wave B prepared and not dispatched) — **real; the sim's Preta fought with one PPC. The same policies on the corrected sim: Preta vs Hunchback 42 → 73 (reach), 49 → 82 (predicted reply), 55 → 87 (oracle); draws 51 → 24 %. Retrain prepared, not dispatched**
 Git: megamek-gym `cba54b0` at the entry, fix `ac6731a`, validation `c18e59f`; megamek `06515dd384` → `2d7238c7be` (`crit_state.heat_capacity`)
 

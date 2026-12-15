@@ -1,5 +1,9 @@
 # What carries the pred column's gain: the predicted-reply block ablated in frozen pred policies
 
+> **Bottom line** — *What carries the predicted-reply gain* · kind `diagnostic` · verdict `measured`
+> **Q:** Which part of the predicted-reply block, on which decisions, do the frozen Preta / Hunchback Desert pred policies depend on?
+> **A:** They need the block (all flattened: -19 / -18, below reach) but not its predicted half (-2.1 / -0.2): they read the known-hex half's exchange planes. A predictor-free block became the next training arm.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07 — the frozen pred policies read the block heavily (all-flat: −19.2 / −18.1, below reach), but the predicted half is replaceable (≤ 2 points: a fixed hex (null, predictor-free) or the predicted half's ranking removed (pred-flat, not predictor-free)); what they read is the known-hex block, mostly its expected-exchange planes. A predictor-free block is a candidate training arm; whether it carries the +13 / +15 only training can say** (the same ablation drops pred policies below reach in cells where the column gains nothing)
 Git: megamek-gym branch `pred-ablate` off master `7c00121` (an eval-only diagnostic switch in the env, a tool, tests,
 this entry; no change to the agent, the trainer, the reward or the default observation); megamek unchanged (no Java).

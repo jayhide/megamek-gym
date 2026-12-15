@@ -1,5 +1,9 @@
 # Multi-board training (board pool, per-env assignment)
 
+> **Bottom line** — *Multi-board training (board pool)* · kind `experiment` · verdict `inconclusive`
+> **Q:** Does one policy trained over the four 16x17 boards recover the specialists' numbers and generalize to a held-out board?
+> **A:** At 3M it recovers 42 to 49 % of the gap to specialists, just short of the bar; at 6M the Locust matches specialists (79.8) and scores 82.8 on unseen Grasslands. Downtown is not learned (Hunchback 8.4).
+
 Date: 2026-11-14 · Status: concluded (2026-11-15)
 Git: megamek-gym `2ce0b48` (+ this entry's commit), megamek `984a23338e`
 

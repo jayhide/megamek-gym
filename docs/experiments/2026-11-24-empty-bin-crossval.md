@@ -1,5 +1,9 @@
 # Emptied ammo bin: sim vs Java cross-validation
 
+> **Bottom line** — *Emptied ammo bin: sim vs Java* · kind `validation` · verdict `confirmed`
+> **Q:** When an AC/10 bin runs dry, does the sim do what Java does, in the counter and everything downstream?
+> **A:** Counter, fireability and to-hit match (0 mismatches in 26). Four other sim rules fixed (Woodland policy 49.5 to 68.5); Java's forced withdrawal of a crippled Princess left open (later switched off).
+
 Date: 2026-11-24 · Status: concluded (2026-11-24)
 Git: megamek-gym `1031758` (entry) → this commit, megamek `06515dd384` → `169423d08f`
 

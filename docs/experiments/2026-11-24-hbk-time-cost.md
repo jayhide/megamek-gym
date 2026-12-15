@@ -1,5 +1,9 @@
 # Hunchback Downtown with a time cost: does the policy learn to go round?
 
+> **Bottom line** — *Hunchback Downtown with a time cost* · kind `experiment` · verdict `confirmed`
+> **Q:** Is the Hunchback Downtown standoff a reward optimum that a per-round time cost fixes, or an exploration failure?
+> **A:** Reward optimum: every time-cost value learned the go-round on both seeds, draws 31 % to about 1 %, wins 50-54 to 72-76 (0.2 best), beating a scripted override. On a since-superseded sim; not shown safe as a default.
+
 Date: 2026-11-24 · Status: concluded (2026-11-25) — **confirmed on sim `367da2a` (records of that sim, not BASELINES cells): every `time_cost` value (0.2 / 0.3 / 0.5) learned the go-round on both seeds, draws 32 → 1 %, wins 52 → 74 %, above the scripted override**
 Git: megamek-gym — this entry's commit (configs, queue file); megamek unchanged
 

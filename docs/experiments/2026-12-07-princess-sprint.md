@@ -1,5 +1,9 @@
 # Princess's sprints (TacOps sprinting option on)
 
+> **Bottom line** — *Princess's sprints (TacOps sprinting on)* · kind `sim-port` · verdict `ported`
+> **Q:** What does Java's Princess do with the TacOps sprinting option on, and does the sim's Princess do the same under allow_sprint?
+> **A:** Ported, exact on open boards: she sprints via her long-range list and prone turns (81 of 596 picks) and ranks a sprint as if she could fire; 729 sprint paths match bit for bit; nothing changes with the option off.
+
 Date: 2026-12-07 · Status: concluded (port done; gates in "Gates")
 Git: megamek-gym branch `princess-sprint` (off master `3a162de`), review fixes on
 `princess-sprint-fix` (with master `bf07f8d` merged); megamek branch `rl-princess-sprint-dump`

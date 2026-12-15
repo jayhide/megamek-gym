@@ -1,5 +1,9 @@
 # Retrain spread replays: the Jenner column split and Locust Woodland −13.2
 
+> **Bottom line** — *Why did the retrain's Jenner column split and Locust Woodland fall?* · kind `diagnostic` · verdict `measured`
+> **Q:** Are the retrain's Jenner split and Locust Woodland drop caused by training or by the sim, as greedy replays show?
+> **A:** The sim, not the retrain: old policies frozen on the new sim score 29-44 %, below the retrained cells; not heat. The Jenner split is a learned style, stand and shoot on some boards, run and gun on others.
+
 Date: 2026-11-28 · Status: **concluded 2026-11-28** — the drops are in the sim, not the retrain (every frozen old checkpoint is 15–51 points under its retrained cell on the same sim); not heat; the Jenner split is a learned style (stand and shoot on BattleForce 2 / Woodland / Downtown, run and gun on Desert / Grasslands) that replays cannot show is available on the falling boards
 Git: entry written at megamek-gym `a83f4b8`; games played from a clean worktree at `66b3f73`
 (the retrain's deploy head; sim `632bfc5`, `git diff 632bfc5..66b3f73 -- megamek_gym/` empty).

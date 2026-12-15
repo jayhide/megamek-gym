@@ -1,5 +1,9 @@
 # Predicted-reply arm on Preta vs Hunchback, retrained on the current sim
 
+> **Bottom line** — *Predicted-reply arm on Preta vs Hunchback, retrained* · kind `experiment` · verdict `confirmed`
+> **Q:** Does predicted reply still recover most of the reach-to-oracle gap once the predictor and all three arms are retrained on one deploy?
+> **A:** Yes: reach 82.2, predicted reply 88.8, oracle 91.2, so pred recovers 74 % of the gap, every pred seed above every reach seed, predictor ~0.59 accurate. Making it the default is an open user decision.
+
 Date: 2026-12-01 · Status: **concluded 2026-12-02 — confirmed** (S = 0.74, G = 9.0, every predicted-reply seed
 above every reach seed; "Results"). Dispatched on the box 2026-12-02 02:31 UTC as `80-pred-reply.yaml` (queue
 `runs/queue__20261202_023133`, 28 / 28 entries `success`, finished 15:52 UTC)

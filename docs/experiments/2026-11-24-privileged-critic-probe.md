@@ -1,5 +1,9 @@
 # Privileged critic: offline precheck (Preta vs Hunchback, Woodland)
 
+> **Bottom line** — *Privileged critic: offline precheck* · kind `diagnostic` · verdict `rejected`
+> **Q:** Would a value head that also sees the Princess-reply planes give the predicted-reply actor a better baseline?
+> **A:** No: critics fitted with the reply planes predict returns no better (held-out R2 change -0.006, bar 0.02) while a reward control adds +0.07. The predicted-to-oracle gap is not a value-estimation gap.
+
 Date: 2026-11-24 · Status: concluded (2026-11-24)
 Git: megamek-gym `17f0a9c`, megamek `06515dd384` (no Java changes)
 

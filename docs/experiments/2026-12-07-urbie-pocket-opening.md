@@ -1,5 +1,9 @@
 # UrbanMech Desert pocket: is going into the open early worth it?
 
+> **Bottom line** — *UrbanMech Desert pocket: going into the open early* · kind `diagnostic` · verdict `inconclusive`
+> **Q:** Is a scripted early move into the open, then the policy's own play, worth W-L for the UrbanMech Desert pocket starts?
+> **A:** Even by the rule: best opening +5.0 W-L for the reply policy, +8.4 for reach. The Hunchback control failed (+0.5 vs at least +15), so this is a lower bound, not a ceiling.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07** — **even** by the committed rule: forcing the UrbanMech reply checkpoints out
 of the pocket into the open adds many wins and almost as many losses (best opening `go:2,4`: ΔW +21.4 ± 1.3, Δ(W − L)
 +5.0 ± 2.1 per 100 pocket games, > 0 on all four checkpoints, short of the +10 for "pays"). The method's control

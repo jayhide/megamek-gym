@@ -1,5 +1,9 @@
 # Observation line of sight vs the rule, and a cap-80 reading beside the scoreboard
 
+> **Bottom line** — *Observation line of sight vs the rule; cap-80 reading* · kind `diagnostic` · verdict `decided`
+> **Q:** How often does the observation's standing-height line of sight differ from the firing rule, and can a cap-80 reading sit beside the scoreboard?
+> **A:** LOS differs on 0.6-2.7 % of chosen destinations, all prone units; water leg cover missing on 6.2 % of BattleForce 2 destinations. Rule-height LOS rides the next retrain, no arm. Cap-80 reading added.
+
 Date: 2026-12-06 · Status: **concluded 2026-12-06** — A: the observation's line of sight differs from the rule at the chosen destination in 0.6–2.7 % of decisions per board and 0.5–2.3 % of firing phases, almost all a **prone enemy**; rule branch "between" on four boards, "no arm" on Grasslands E/W → batch a rule-height observation into the next retrain, no dedicated arm. B: `survey_table.py --cap80`, BASELINES shows a cap-80 reading (compact table + a suffix on 4 pooled cells and Locust Desert per seed). Design committed `d935585` before any quoted game
 Git: megamek-gym: this entry's design commit; games in a clean worktree at the tool commit (named in "Runs");
 megamek unchanged (no JVM). Eval-only, workstation, ≤ 4 processes; no training, no change to the observation, the

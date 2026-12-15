@@ -1,5 +1,9 @@
 # Oracle-gap probe on three mirror cells (predicted reply beyond Preta vs Hunchback)
 
+> **Bottom line** — *Oracle-gap probe beyond Preta vs Hunchback* · kind `experiment` · verdict `mixed`
+> **Q:** Is there an oracle-over-reach gap on mirror cells, and where there is, does predicted reply recover it as on Preta vs Hunchback?
+> **A:** Recovery is not a pairing fact: Jenner Desert gap +11.9 with pred recovering 85 % (62.3 / 72.4 / 74.2); UrbanMech Desert +4.6 inconclusive; Hunchback Woodland no gap. Pred costs 2.5-3x reach plus a predictor.
+
 Date: 2026-12-02 · Status: **concluded 2026-12-05** — one gap cell (Jenner Desert, G = 11.9) and predicted reply
 recovers it (S = 0.85, every seed apart); UrbanMech Desert sized, inconclusive (G = 4.6, all draws); Hunchback
 Woodland no gap (G = 0.7, P = 0.0). Rule 3: "S is not a pairing fact" — the default question goes to the user.

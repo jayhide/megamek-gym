@@ -1,5 +1,9 @@
 # Removing the sim's two leg game-end rules: a legged unit plays on, as in Java
 
+> **Bottom line** — *Removing the sim's leg game-end rules* · kind `sim-port` · verdict `ported`
+> **Q:** Can a unit with destroyed legs play on as in Java, and how do the parity cells move?
+> **A:** Done, pinned on Java fixtures (one leg walks 1, stands at +5; no legs no MP). Parity outcomes move -1.0 to +3.7 win points; five units pass, the UrbanMech fails the round-cap bound (12 % vs 4 %).
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **both leg game-end rules removed (`92b0685`), every rule a legged unit plays by pinned on Java fixtures; parity outcomes move −1.0 to +3.7 win points; the decision rule passes for five units and fails the cap bound for the UrbanMech (12 % vs Java's 4 %; candidate cause: the sim's Princess makes fewer physical attacks than Java's, about half in the UrbanMech cell)**
 Git: megamek-gym `9bb8f5a` → `92b0685`, megamek `d395ccd52c` → `81194c0c13`
 

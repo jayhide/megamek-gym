@@ -1,5 +1,9 @@
 # Princess's physical-attack terms in her path score, ported from Java
 
+> **Bottom line** — *Princess's physical-attack terms in her path score, ported* · kind `sim-port` · verdict `ported`
+> **Q:** Does porting Java's own-kick, enemy-kick and flank-kick terms of Princess's path score bring her adjacent play to Java's?
+> **A:** Yes, toward Java: exact on 10,194 Java paths; side and rear endings 20-32 % down to 5-11 % (Java 2-7); RL wins fall 3-9 points; remaining gaps to the Java reference +2.8 to +7.8, Hunchback -4.8.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **closes toward Java: the exact port (pinned per path on 120 real-Princess Java games) moves the scripted RL side's wins −9.2 / −6.8 / −6.3 (Trebuchet / Jenner / Locust, paired z −3.9 / −3.7 / −2.9) and −3.3 Preta (z −1.5) toward the pooled Java reference; the side / rear share of adjacent rounds falls from 20–32 % to 5–11 % (Java 2–7 %), the attack share per adjacent round from 0.46–0.70 to 0.69–0.89 (Java 0.61–0.88)**
 Git: megamek-gym `40ed5e0` (before; `megamek_gym/` = `33eb912`) and `7d161bc` (after, the port), clean
 worktrees; megamek `81194c0c13` + the scratch dump hook (branch `scratch/physk-dump`, logging only)

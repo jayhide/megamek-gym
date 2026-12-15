@@ -1,5 +1,9 @@
 # Princess-reply channels on the Woodland matchups (mirror + Preta vs Hunchback)
 
+> **Bottom line** — *Princess-reply channels on Woodland: ceiling measurement* · kind `experiment` · verdict `confirmed`
+> **Q:** Does the desert reply-channel gain carry to Woodland, and does seeing the Hunchback's reply change how the Preta closes?
+> **A:** Yes: mirror +2.4 (81.2), Preta vs Hunchback +15.8 (54.8, draws 51 to 37 %). Reframed as an opponent-specific oracle: a ceiling, not a default; reply channels made opt-in.
+
 Date: 2026-11-09 → 11-10 · Status: concluded
 Git: megamek-gym `bdbab8b`, megamek `840699c` (no Java changes)
 

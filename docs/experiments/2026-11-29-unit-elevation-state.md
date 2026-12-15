@@ -1,5 +1,9 @@
 # Unit elevation as explicit state, behaviour unchanged (buildings step B1)
 
+> **Bottom line** — *Unit elevation as explicit state (buildings step B1)* · kind `sim-port` · verdict `confirmed`
+> **Q:** Can the sim carry each unit's elevation as state, set wherever a position is set, without a single game changing?
+> **A:** Yes: elevation stored and read through one accessor, every game hash identical in both pathfinder forms and every Java-corpus result unchanged. Groundwork for units inside buildings.
+
 Date: 2026-11-29 · Status: **concluded** — every game unchanged
 Git: megamek-gym branch `unit-elevation` from master `355e11c` with `bridge-fields` (`4b204c6`) merged
 (`a291b59`); implementation `0312b81`. No megamek change. Not deployed.

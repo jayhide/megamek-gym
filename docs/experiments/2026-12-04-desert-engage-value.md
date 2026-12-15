@@ -1,5 +1,9 @@
 # Desert ridge stand: what is engaging the parked Princess worth?
 
+> **Bottom line** — *Desert ridge stand: what engaging is worth* · kind `diagnostic` · verdict `measured`
+> **Q:** From the UrbanMech / Hunchback Desert standoff states, do scripted engaging arms beat the policy's own stand?
+> **A:** No, standing is right: every engaging arm adds wins but more losses (best -9.9 W-L UrbanMech, -12.8 Hunchback); the reward also prefers standing. The Desert draws are not headroom for a reward lever.
+
 Date: 2026-12-04 · Status: **concluded 2026-12-04 (UrbanMech, Hunchback)** — **standing is right** for both units by the pre-registered rule: from the policy's own standoff states every go-round arm loses more than it wins against the policy's play (best arm, paired W − L: UrbanMech −9.9 ± 2.0, Hunchback −12.8 ± 2.1, both seeds each), and the reward pays standing more too. Engaging buys scoreboard wins (+16 per 100 standoff games) with more losses. Design committed (`c273040`) before any quoted number.
 Git: megamek-gym: tool change `098f4aa` (`tools/analysis/engage_value.py`: standoff subset, `--skip-unstalled`); this
 entry committed before any quoted number; measurements from a clean worktree at the entry's commit, compiled pathfinder

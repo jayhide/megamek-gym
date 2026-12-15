@@ -1,5 +1,9 @@
 # Pocket opening with a later hand-back: repairing the control
 
+> **Bottom line** — *Pocket opening with a later hand-back* · kind `diagnostic` · verdict `inconclusive`
+> **Q:** Does handing control back later (after the first exchange in the open, round 6 or 10) repair the Hunchback control of the pocket-opening probe?
+> **A:** No: the control fails under all three rules (best +12.4 vs the needed +15); the reach policy walks back when handed the decision. Static stand +14.5 vs the pred policy's +29.7; the UrbanMech result stays a lower bound.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07** — **control fails under all three hand-back rules; the method is
 not repairable by hand-back timing**, so the UrbanMech groups were not run (pre-registered). Best rule `@10`: Δ(W − L)
 +12.4 ± 3.1 against ≥ +15; `@6` +5.4, `@fire` −5.7. The diagnostic `stay` (script all game) also falls short, +14.5 ±

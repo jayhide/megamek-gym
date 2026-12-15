@@ -1,5 +1,9 @@
 # Remove the per-step length incentive on Preta vs Hunchback
 
+> **Bottom line** — *Preta vs Hunchback objective: length-incentive removal* · kind `experiment` · verdict `rejected`
+> **Q:** Is the Preta's 50 %-draw dance the optimum of the reward shaping?
+> **A:** No: time cost, shaping anneal, draw penalty and a 25-round cap all leave the policy at about 41 % wins and 50 % draws. Read then as a movement-only ceiling; later traced to a sim heat error.
+
 Date: 2026-10-20 · Status: concluded
 Git: megamek-gym `7367813` (code + configs), megamek `840699c` (no Java changes)
 

@@ -1,5 +1,9 @@
 # Desert follow-up: seed replication + elevation scaling
 
+> **Bottom line** — *Desert elevation follow-up* · kind `experiment` · verdict `rejected`
+> **Q:** Was the desert wrapper-on outlier seed noise, elevation scaling, or channel suppression?
+> **A:** The +17.6 outlier did not replicate (68.0 vs 65.2: a small real +2.8). Board-max elevation scaling rejected (63.4). Defaults unchanged.
+
 Date: 2026-09-01 · Status: concluded (2026-09-01)
 Git: megamek-gym (hashes in each run's `run.json`; includes `elevation_scale` config option), megamek `—` (no Java changes)
 

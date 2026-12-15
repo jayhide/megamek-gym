@@ -1,5 +1,9 @@
 # Predictor shared across pairings: frozen pred policies on another cell's predictor
 
+> **Bottom line** — *Predictor shared across pairings* · kind `diagnostic` · verdict `measured`
+> **Q:** How much of a frozen predicted-reply policy's performance depends on its own pairing's predictor?
+> **A:** Little: another pairing's predictor keeps 0.86-0.96 of the gain over reach, a no-information predictor 0.86-0.89. The own predictor is worth about +1.7 win points; an other-board one can cost more than none.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07 — "transfers" (Q_same 0.89 / 0.95), but the null control keeps 0.86 / 0.89**: the predictor is worth ~1.7 win points to a frozen pred policy (+1.5 to +1.9 per cell), a same-board foreign one keeps most of that; the pred column's +13 / +15 on Preta / Hunchback Desert is mostly not carried by the predicted hex
 Git: megamek-gym branch `pred-share` off master `1454e6f` (eval-side plumbing + tool + this entry; no change to the
 observation, the agent, the trainer or the sim); megamek unchanged (no Java). Workstation, sim only, clean worktree,

@@ -1,5 +1,9 @@
 # What the oracle policies read in their reply block: known half or Princess's reply?
 
+> **Bottom line** — *Oracle policies' reply block ablated* · kind `diagnostic` · verdict `measured`
+> **Q:** Which half of the reply oracle block do the frozen Preta / Hunchback Desert oracle policies read, and how much gain survives a reply-free pending half?
+> **A:** The reply is needed: with the pending half reply-free they keep at most 0.47 / 0.42 of their gain over reach (71.5 / 65.4 %, below predicted reply's 77.2 / 72.0), a lower bound for the predictor-free arms.
+
 Date: 2026-12-09 · Status: **concluded 2026-12-09 — "reply needed" (step 2) in both cells: with a reply-free pending
 half (the `kzero` / `kstayflag` inputs) the frozen oracle policies keep at best 0.47 / 0.42 of their gain over reach
 (71.5 / 65.4 win %), below the pred column (77.2 / 72.0); they lean on the known half (Preta) or on both halves

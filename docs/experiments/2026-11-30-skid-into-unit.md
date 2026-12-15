@@ -1,5 +1,9 @@
 # Skid into a unit (accidental charge)
 
+> **Bottom line** — *Skid into a unit (accidental charge)* · kind `sim-port` · verdict `ported`
+> **Q:** Does an exact port of Java's skid into a unit (avoid roll, charge, displacement) reproduce Java's moves on Java's dice?
+> **A:** Ported, exact: 167 of 174 Java moves replayed exactly, 7 left out by named cause (buildings, bridge-deck fall). Only games with such a skid changed (266 of 25,000 in the parity gate).
+
 Date: 2026-11-30 · Status: **concluded: ported; exact on Java's dice on every compared move (167 of 174), the rest
 left out by cause, each of them differing from Java when compared** (gate and game-hash readings below; review fixes in
 the addendum)

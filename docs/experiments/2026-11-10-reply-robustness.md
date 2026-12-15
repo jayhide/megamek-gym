@@ -1,5 +1,9 @@
 # Randomized-opponent robustness probe for the Princess-reply channels
 
+> **Bottom line** — *Randomized-opponent robustness of reply-on checkpoints* · kind `diagnostic` · verdict `mixed`
+> **Q:** Is the reply channels' +15.8 Preta gain oracle reading that collapses when the reply is wrong, or learned range control that survives?
+> **A:** Nothing degrades when Princess picks among her top 5 moves (54.4 to 53.0), so strong-form oracle reading is rejected; but those picks move her only about one hex, so it tests noise, not a new opponent.
+
 Date: 2026-11-10 · Status: concluded
 Git: megamek-gym `28396ad`, megamek `840699c` (no Java changes)
 

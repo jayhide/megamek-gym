@@ -1,5 +1,9 @@
 # Preta cell below Java after the melee port: where the extra Princess wins come from
 
+> **Bottom line** — *Preta cell below Java after the melee port: the split* · kind `diagnostic` · verdict `measured`
+> **Q:** Where do the sim Princess's extra 6 win points in the Woodland Preta mirror come from, and is the melee port wrong?
+> **A:** No physical-attack rule error: Princess's Preta takes 14 % less damage a round because she moves 4.56 hexes a round vs Java's 4.06, a candidate-path and path-score gap. Retrain not held.
+
 Date: 2026-11-26 · Status: concluded 2026-11-26 — **(b): no Preta-specific physical-phase rule error; Princess's Preta takes 14 % less damage per round in the sim (z −6.9) because she moves 4.56 hexes per round vs Java's 4.06 (z +10, the candidate-set / path-score gap); the melee port removed the cockpit error that had cancelled it. Also found: the sim has no pilot damage / consciousness (mixed sign). Retrain now, cell flagged**
 Git: megamek-gym `245f6a2` (sim = `2222747`, unchanged under `megamek_gym/sim/` since `8d6ba97`), megamek `041b16ef6c` (main checkout, not edited)
 

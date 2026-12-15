@@ -1,5 +1,9 @@
 # Behavior-clone the search oracle: optimizer gap or encoding gap?
 
+> **Bottom line** — *Behaviour-clone the search oracle* · kind `experiment` · verdict `rejected`
+> **Q:** Is the search oracle's 10-point desert headroom an optimizer gap (a clone matches the oracle) or an encoding gap?
+> **A:** No clone beats its source at 2,000 seeded episodes (70.5 to 74.1 vs 72.5); an earlier +8.2 was unseeded-eval noise, now fixed. The oracle's ceiling is a search-time effect.
+
 Date: 2026-09-05 · Status: **concluded 2026-10-22 — rejected** (no arm beats the source at 2,000 seeded episodes; the phase-2 +8 was unseeded-eval noise)
 Git: megamek-gym `46d655e` (tooling added on top — exact hash in each run's `run.json`), megamek `—` (no Java changes)
 

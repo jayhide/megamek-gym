@@ -1,5 +1,9 @@
 # Open-board scoreboard retrain on the batch-final sim
 
+> **Bottom line** — *Open-board scoreboard retrain on the batch-final sim* · kind `experiment` · verdict `superseded`
+> **Q:** What does the default recipe score on the open boards for the six mirrors and Preta vs Hunchback after the late-November fix batch?
+> **A:** Open-board mean 73.0 (was 73.2); Woodland and Grasslands hold, Desert Mountain 2 fell 65.5 to 59.9 with more draws; Preta vs Hunchback 82.4. Superseded by the 2026-12-02 retrain on a later sim.
+
 Date: 2026-11-29 · Status: **concluded 2026-12-02 — a record of sim `7830c0d`** (open-board column held on
 average, 73.0 vs 73.2; Desert Mountain 2 fell, two cells *changed*; reverse pairing 96.9 %; "Results"). Superseded by
 the retrain on sim `39f3d84` ([2026-12-02-open-board-retrain-1202.md](2026-12-02-open-board-retrain-1202.md), done

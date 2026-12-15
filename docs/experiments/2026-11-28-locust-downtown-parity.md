@@ -1,5 +1,9 @@
 # Locust Downtown: does the sim's Princess play the cell the way Java's does?
 
+> **Bottom line** — *Locust Downtown: does the sim's Princess play it as Java's?* · kind `validation` · verdict `measured`
+> **Q:** Does the sim's Princess play the Locust Downtown mirror the way Java's does, by scripted whole-game parity?
+> **A:** No, a rules gap first: Java's unported pavement skid pushes a unit off the board in 30-48 % of games; sim losses +14.2 vs Princess, both-scripted draws +32.6. The cell is a sim gap, not a reference.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **(B) gap, and it is the rules engine first: Java's skid rule (running and turning on pavement, unported) ends 30.5 % of the Princess-arm games and 47.5 % of the both-scripted games with a Locust pushed off the board, and leaves Java units prone 2–15× as often. Against Princess the sim reads LOSS +14.2, DRAW −9.3, met-and-stalled draws −6.7 (4.2 vs 10.9: fewer stalls in the sim, not more); both sides scripted, DRAW +32.6. The cell is a sim-fidelity gap, not a usable reference; Princess's own share cannot be separated until the skid rule is in**
 Git: megamek-gym entry on master; measured on sim `a210803` (clean worktree, post-herding); megamek `ce1c938d5f` (main checkout, compiled classes newer than every source file, not edited)
 

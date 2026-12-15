@@ -1,5 +1,9 @@
 # Which scoreboard cells does the missing skid rule touch?
 
+> **Bottom line** — *Which scoreboard cells does the missing skid rule touch?* · kind `validation` · verdict `measured`
+> **Q:** Which BattleForce 2 and Downtown mirror cells does the unported pavement skid rule move, by scripted whole-game parity?
+> **A:** Downtown yes, BattleForce 2 no: Trebuchet, Hunchback and Preta Downtown off Java by 11-14 loss points, Jenner and UrbanMech Downtown and all six BattleForce 2 cells in parity. Scoreboard cells flagged accordingly.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **Downtown carries the skid gap, BattleForce 2 does not.** Against Princess (sim 2,000 / Java 300 games a cell) Trebuchet, Hunchback and Preta Downtown read (B) (LOSS −13.8 / −12.4 / +10.9), Jenner and UrbanMech Downtown (A); all six BattleForce 2 cells (A). Java pushes a unit off the board after a pavement skid in 19.7 / 2.7 / 27.3 / 15.3 / 0.0 % of those Downtown games, 0–4.7 % on BattleForce 2. Flags: "sim gap: no skid rule" Trebuchet, Preta (and Locust) Downtown; "sim gap" Hunchback Downtown; "skid caveat" Jenner Downtown; none elsewhere
 Git: entry on master; measured on sim `8d67aeb` (clean worktree; `megamek_gym/` identical to `a210803`, the Locust Downtown reading's sim); megamek `ce1c938d5f` (main checkout, compiled classes newer than every source file, not edited)
 

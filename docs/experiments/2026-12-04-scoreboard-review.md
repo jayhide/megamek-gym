@@ -1,5 +1,9 @@
 # Scoreboard review after all retraining: where the agent wins, where not, and what that says about direction
 
+> **Bottom line** — *Scoreboard review after all retraining* · kind `diagnostic` · verdict `measured`
+> **Q:** Where does the recipe win and lose on the one-sim scoreboard, what kind of headroom is left, and what does it say about the roadmap order?
+> **A:** W/L/D 75.3 / 18.7 / 6.0 over 30 cells; the gap is mostly losses, with Princess's melee in 58-98 % of light units' losses. Desert draws are her parking. Supports melee first; firing control's slot questioned.
+
 Date: 2026-12-04 · Status: **review (concluded 2026-12-04)** — no hypothesis test; a reading of the scoreboard on sim
 `39f3d84` and of this week's diagnostics, with two new cuts of stored game records (loss composition, initiative).
 Git: megamek-gym master `175a438` (docs only; no code, sim, recipe or BASELINES change). No training, no new games: the

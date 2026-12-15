@@ -1,5 +1,9 @@
 # Fire control parity: which weapons fire, with which twist and arm flip, sim vs Java
 
+> **Bottom line** — *Fire control parity: weapons, twist and arm flip* · kind `sim-port` · verdict `ported`
+> **Q:** Can the sim's automatic weapon selection choose Java's firing plan in every firing phase, for all six units, hot and cold?
+> **A:** Ported Princess's fire control: 2,675 of 2,676 firing phases now match Java (28 to 59 % differed before). Frozen mirror policies moved up to -8 points; residual is line of sight to a prone target.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25
 Git: megamek-gym `ba6ba72` (baseline) → `054ebdd` (port), megamek `adf8f69edb` → `e860de8d54`
 

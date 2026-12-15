@@ -1,5 +1,9 @@
 # Princess's path score, sim vs Java, term by term on the same state
 
+> **Bottom line** — *Princess's path score, sim vs Java, term by term* · kind `diagnostic` · verdict `decided`
+> **Q:** Which terms of the sim's path score differ from Java's, which flip her choice, and what is each worth in whole games?
+> **A:** Choice flips come mostly from the unmoved-enemy estimate but it moves whole games at most 2 points, so no pre-retrain fix; the enemy-kick rule moves 2.5 toward Java; herding needs Java's heat map.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **no path-score term is a pre-retrain fix: the unmoved-enemy damage estimate (Java's arc test on the convex hull of the enemy's movable area, damage at closest range 0) flips her choice most (18.7 / 10.9 pp leave-one-out) but moves whole games < 2 points; the enemy-kick rule moved Trebuchet / Locust 2.5 points toward Java (now in master via `7d161bc`); herding needs Java's heat map, the own-hex stand-in is wrong**
 Git: megamek-gym `2d9854d` (clean worktree; `megamek_gym/` identical to `33eb912`, i.e. **before** the
 physical-terms port `7d161bc`) for the decision analysis and the first whole-game arms; `8360144`

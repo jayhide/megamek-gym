@@ -1,5 +1,9 @@
 # Mirror-matchup survey: six units × five boards on the reach-on recipe
 
+> **Bottom line** — *Mirror-matchup survey: 6 units x 5 boards* · kind `experiment` · verdict `measured`
+> **Q:** What does the current recipe achieve against Princess in every mirror fight the sim supports?
+> **A:** Open boards: 70 to 88 % greedy wins for every unit but the Preta (62 to 73); Locust best. Downtown stalls everything slower than a light mech (Preta 10 to Trebuchet 46, many cap draws). Horizon is not the limit.
+
 Date: 2026-11-12 → 2026-11-14 · Status: done (incl. the Grasslands E/W follow-up)
 Git: megamek-gym `cc0c0bd` at launch (runner fix 8d65b49 and eval board-size fix de629d7 deployed before the
 Grasslands evals), megamek `840699c` (no Java changes)

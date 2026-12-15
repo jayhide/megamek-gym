@@ -1,5 +1,9 @@
 # Simultaneous weapon fire (and what the Java dice replay found behind it)
 
+> **Bottom line** — *Simultaneous weapon fire and uphill-woods to-hit* · kind `sim-port` · verdict `ported`
+> **Q:** Does the sim resolve a firing phase, and woods on a line to a higher target, as Java does?
+> **A:** Fixed both: all attacks declared before any resolves, AMS once a phase; woods gave +1 too many on 0.1-0.4 % of hex pairs. Costs frozen policies 0-5 points; critical-transfer fix brings Locust engine kills to Java's.
+
 Date: 2026-11-25
 Status: concluded
 BACKLOG rows: "Sim: resolve weapon fire simultaneously" (from [outcome parity](2026-11-25-outcome-parity.md)),

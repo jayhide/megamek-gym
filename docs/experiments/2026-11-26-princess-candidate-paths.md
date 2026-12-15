@@ -1,5 +1,9 @@
 # Princess's candidate paths: Java's own enumeration, not the RL move list
 
+> **Bottom line** — *Princess's candidate paths: Java's own enumeration, ported* · kind `sim-port` · verdict `ported`
+> **Q:** How much of Princess's run and hexes-moved overshoot comes from her candidate set, and can it be ported exactly?
+> **A:** Little of it: 6 % of the Preta hexes gap, 40 % of the Jenner run-share gap. Ported, her lists equal Java's on open boards (579 of 584 decisions); Jenner run share 80.2 to 75.7 % (Java 61.2).
+
 Date: 2026-11-26 · Status: concluded 2026-11-26 — **ported and pinned on open boards; not the cause of the overshoot.** Her candidate set (enumeration + `validatePaths`) explains 5–10 % of the same-state hexes-moved gap and 40 % of the Jenner's run share; whole games move by a quarter of the Jenner run-share gap and a sixth of the Preta hexes gap. With identical candidates the rest is her score: the herding anchor closes the moved-enemy gap entirely, the unmoved-enemy estimate and `MoveToContact` (not ported) hold the rest.
 Git: megamek-gym branch `princess-candidates` `72bbcb2` (base `c16c798`; whole games and timing at `e8cbd8d`, the head but for one test's seed range), review fixes `b869ead`..`a74034b`, **merged to master `8a7b629` (2026-11-26, not deployed)**; megamek `f7057d5b41` (the `rl.debug.paths` dump). Addendum at the end: the review fixes and the readings on the merged tree.
 

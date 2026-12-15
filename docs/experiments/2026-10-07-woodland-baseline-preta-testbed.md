@@ -1,5 +1,9 @@
 # Woodland mirror baseline + Preta vs Hunchback range-management testbed
 
+> **Bottom line** — *Woodland mirror baseline and Preta vs Hunchback testbed* · kind `experiment` · verdict `measured`
+> **Q:** What is a clean 3-seed Woodland mirror baseline, and is Preta vs Hunchback a sharper testbed for the oracle and cloning line?
+> **A:** Woodland mirror reference 78.8 % greedy. The Preta learns a 34-round dance drawing about 50 % because shaping out-earns a win: a testbed for the reward objective, not for cloning.
+
 Date: 2026-10-07 · Status: concluded
 Git: megamek-gym `4b063cb` (configs added in the concluding commit), megamek `840699c` (no Java changes)
 

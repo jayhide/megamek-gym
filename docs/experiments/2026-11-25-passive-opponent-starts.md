@@ -1,5 +1,9 @@
 # Opponent start hexes Princess never fights from: measured and cut out of the deployment zones
 
+> **Bottom line** — *Passive opponent start hexes* · kind `sim-port` · verdict `decided`
+> **Q:** From which start hexes does the sim's Princess never come to the fight, measured without a policy?
+> **A:** Cut from the opponent zone by default where a strip separates sharply and Java's Princess parks too: only Downtown south cul-de-sac starts (2-6 hexes per unit). Later re-measurements narrowed the list.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25; **corrected the same day after review (addendum): measured and applied per strip, and cut by default only where the strip separates sharply and Princess parks where Java's was seen to — the Downtown south cul-de-sac starts of five units (not the UrbanMech), nothing elsewhere; the tables below the addendum supersede the earlier ones.** Original status: **the two known Downtown groups are reproduced by the measurement and cut out; the criterion also flags Princess stalling against a stationary unit from other strips and for slow units, so the prediction of a clean per-hex split was wrong outside Downtown. Default on, switch `exclude_passive_opponent_starts`. Java's Princess parks in the cul-de-sac too, but leaves the south-west pocket the sim's never leaves**
 Git: megamek-gym `f23e4a7` (pinned worktree for the measurement), megamek `d395ccd52c`
 

@@ -1,5 +1,9 @@
 # Princess-reply per-destination channels: encode the first step of the search
 
+> **Bottom line** — *Princess-reply per-destination channels* · kind `experiment` · verdict `confirmed`
+> **Q:** Does encoding Princess's deterministic reply per candidate hex close the search oracle's headroom that behaviour cloning could not?
+> **A:** Yes, large: desert mirror +13.4 (87.5 vs 74.1), vs Hunchback +8.2; every on-seed beats every off-seed. The oracle gap was an encoding gap. Later ruled opponent-specific and kept off by default.
+
 Date: 2026-10-22 → 2026-11-08 · Status: **done — confirmed** (desert mirror +13.4, vs Hunchback +8.2 greedy win points over 3 seeds; first experiment run end-to-end on the remote box)
 Git: megamek-gym `9f40831` + this commit (`princess_reply_channels`), megamek `—` (no Java changes)
 

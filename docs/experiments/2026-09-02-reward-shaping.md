@@ -1,5 +1,9 @@
 # Reward shaping battery: does dense shaping drown the win/loss objective?
 
+> **Bottom line** — *Reward shaping battery* · kind `experiment` · verdict `rejected`
+> **Q:** Does dense reward shaping drown the win/loss objective?
+> **A:** No: shaping is most of the return but load-bearing; raising the win/loss scale hurts monotonically (mirror 64.9 to 49.8) and potential-based shaping collapses vs Hunchback. Defaults unchanged.
+
 Date: 2026-09-02 · Status: concluded (2026-09-03)
 Git: megamek-gym `3b0a9ae` + the (then-uncommitted) shaping implementation — `win_loss_scale`/`potential_shaping` config fields, `PotentialShapingReward` — committed together with this conclusion; megamek `—` (no Java changes)
 
