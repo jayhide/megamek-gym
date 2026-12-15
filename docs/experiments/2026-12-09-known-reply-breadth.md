@@ -223,6 +223,17 @@ updates) as one queue through `train_queue.py --parallel 1`, each with a chained
 `train_queue.py configs/queue_known_reply_breadth_1209.yaml --parallel 8 --dry-run`: 60 commands (20 training, 40
 evals), each eval chained behind its run.
 
+**Pre-dispatch checks (workstation, 2026-12-14, master `fe65e50`; clean worktrees).** `git diff c410f7e fe65e50 --
+megamek_gym train_ppo.py` is non-empty (the ruff lint pass `058ade3`: unused imports / locals, f-strings without
+fields, `noqa` comments; no behaviour change read), so both "Reuse" checks were repeated: (1) `game_hash.py check`,
+compiled pathfinder (rebuilt, fingerprint `e1e5c75e49eaee4c`) and `MEGAMEK_PURE_PYTHON_PATHFIND=1`: `game_hashes.json`
+296 games / 37 cells and `game_hashes_long.json` 64 games / 8 cells **IDENTICAL** in both forms (reference sim
+`cb63d91`). (2) The same short `hbk_desert_kzero_s1` run (3 envs × 64 steps × 3 updates, CPU, one torch thread, pure
+pathfinder) at `cdd8675`, `c410f7e` and `fe65e50`: final weights and optimizer state **bit-identical**, game totals equal
+(55 games, 15 / 37 / 3); scalars identical but wall-clock ones and, against `cdd8675` only, the four `losses/*` (as
+before). `tests/test_known_reply.py`: 38 passed. **The kr1208 cells stay reusable as one training function.** Left for
+the deploy: the gate in the box image, and the reach-kb Jenner guard.
+
 ## Results
 
 ## Conclusion
