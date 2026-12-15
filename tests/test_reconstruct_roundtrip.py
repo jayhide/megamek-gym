@@ -111,3 +111,35 @@ def test_control_a_field_left_out_is_found(monkeypatch):
         if found:
             break
     assert found
+
+
+def test_java_armor_sentinels_of_destroyed_locations_rebuild_as_zero():
+    """Java's records carry IArmorState sentinels (ARMOR_DOOMED -2,
+    ARMOR_DESTROYED -3, IArmorState.java:41-43). A destroyed location (structure
+    a sentinel) is all zeros in the sim (``firing._destroy_location``): every
+    unit of the checked-in Java corpus slice rebuilds it as zeros, marked
+    destroyed, a doomed one (-2) ``locs_lost_this_phase``. A live location's
+    overflowed armor (ARMOR_DESTROYED, TWDamageManager.java:3561) is Java
+    state the sim does not keep (TODO.md T-227) and rebuilds as Java's."""
+    from megamek_gym.sim.unit import LOC_NAMES, Location
+    from tests.sim_validation.corpus import load_fixture, unit_name
+
+    seen = {"dead -2": 0, "dead -3": 0, "live armor -3": 0}
+    for st in load_fixture()["states"]:
+        for d in st["units"]:
+            unit = reconstruct_unit(d, unit_name(d))
+            for a in d["armor"]:
+                if a["location"] not in LOC_NAMES:
+                    continue
+                i = LOC_NAMES.index(a["location"])
+                raw = [a.get("armor", 0), a.get("rear_armor", 0), a.get("internal", 0)]
+                if raw[2] <= 0:
+                    assert list(unit.armor[i]) == [max(0, v) for v in raw], (st["g"], st["i"], a)
+                    assert unit.loc_destroyed[i]
+                    assert (Location(i) in unit.locs_lost_this_phase) == (raw[2] == -2)
+                    if raw[2] < 0:
+                        seen[f"dead {raw[2]}"] += 1
+                else:
+                    assert list(unit.armor[i]) == raw, (st["g"], st["i"], a)
+                    seen["live armor -3"] += raw[0] == -3
+    assert all(seen.values()), seen
