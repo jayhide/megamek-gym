@@ -85,6 +85,22 @@ class TestFireExchange:
                 sides[k] = sides.get(k, 0) + v
         assert sides.get("front", 0) >= 100 and sides.get("left", 0) >= 3, sides
 
+    def test_every_declared_shot_is_compared(self, results):
+        """T-017: the (weapon, location, to-hit number) of every declared shot,
+        hits and misses, against Java's plan (``fire_exchange.java_declared``;
+        ``test_phase_resolves_as_in_java`` holds them equal). Unchecked: the
+        game-ending round's unit without a firing report."""
+        total = lambda attr: sum(getattr(r, attr) for r in results.values())  # noqa: E731
+        assert total("declared_checked") >= 387
+        assert total("declared_misses") >= 134
+        assert total("declared_unchecked") <= 22
+        # a prone Trebuchet's plan fires both arms: the second arm's lasers are
+        # impossible when Java resolves them (Compute.java:2449-2464), the sim
+        # never declares them
+        assert results["psr_bare_trebuchet_b"].declared_impossible == 2
+        # the roll log's hits of units with a report: their numbers equal the telemetry's
+        assert total("telemetry_checked") >= 253
+
 
 def test_seeded_blow_off_is_caught(fire_exchange_traces):
     """Seeded error: no limb ever blown off on a 12 -- every compared roll's
@@ -189,6 +205,7 @@ class TestHitTableBoundary:
     def test_table_of_every_hit_is_javas(self, boundary_results, name):
         res = boundary_results[name]
         assert res.phases >= 12, f"only {res.phases} firing phases replayed ({res.skipped})"
+        assert res.declared_checked == 45, res.declared_checked      # T-017
         assert not res.errors, f"{len(res.errors)} differences:\n" + "\n".join(res.errors[:12])
 
     @pytest.mark.parametrize("name", list(BOUNDARY_FIXTURES))

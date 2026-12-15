@@ -265,6 +265,20 @@ class TestFloorDuel:
         assert errors and all("('Small Laser', 8)" in e and "('Small Laser', 12)" in e
                               for e in errors), errors
 
+    def test_control_caught_by_the_replay_itself(self, monkeypatch):
+        """T-017: the replay's own declared-shot check (``fire_exchange.
+        _compare_declared``) sees the small laser's TN although it always
+        misses: one difference per phase, nothing else."""
+        from megamek_gym.sim import firing
+        from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+        monkeypatch.setattr(firing, "effective_distance",
+                            lambda a, t, b: b.hex_distance(a.x, a.y, t.x, t.y))
+        res = validate_fire_exchange_trace(FixtureTrace(_data()["fire"]["same_building_floors"]),
+                                           C.board_for(DOWNTOWN), buildings=True)
+        tn = [e for e in res.errors if "^ plans" not in e]
+        assert tn == [f"round {r}: declared to-hit of unit 2: sim-only [('Small Laser', 0, 8)], "
+                      f"Java-only [('Small Laser', 0, 12)]" for r in (1, 2, 3)], tn
+
 
 @pytest.mark.parametrize("name", sorted(SAME_BUILDING_ATTACK_CASES))
 def test_every_case_was_collected(name):

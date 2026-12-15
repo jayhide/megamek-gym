@@ -121,6 +121,9 @@ class TestWaterCover:
         t = _tables(water_traces["water_from_bank"])
         assert t.get((1, "partial_cover"), 0) >= 3 and t.get((2, "normal"), 0) >= 3, t
         assert exchanges["water_from_bank"].phases >= 3
+        # T-017: every declared shot's to-hit number, hits and misses, compared
+        assert sum(r.declared_checked for r in exchanges.values()) >= 82
+        assert sum(r.declared_misses for r in exchanges.values()) >= 33
         assert exchanges["water_from_bank"].cover_leg_hits >= 2
         assert reports["water_from_bank"].counts["java_cover"] == 0
         # Same pond: +1 and the partial-cover table both ways

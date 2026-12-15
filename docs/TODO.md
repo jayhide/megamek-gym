@@ -42,7 +42,6 @@ Empty: pick from *Next*.
 ### Validation and tests
 
 - **T-016** Java corpus slice: carry building state, re-verify M-inside residue: B3 re-pin attributed 4 of 7 states to missing building state without a check. *Next:* Slice 4df46c5cb8 corpus with bld, read it in compare_moves, re-pin, 2-3 h. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-290](experiments/BACKLOG-archive.md#b-290)
-- **T-017** Fire-exchange replay: compare to-hit of missed shots too: A wrong to-hit on a shot that misses passes every duel; one floor-apart bug slipped through. *Next:* Find why RollLog drops some misses, add the multiset check to every duel. [2026-12-01](experiments/2026-12-01-buildings-b4.md) [B-316](experiments/BACKLOG-archive.md#b-316)
 
 ### Tooling and infrastructure
 
