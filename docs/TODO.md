@@ -152,8 +152,8 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Validation and tests
 
-- **T-204** No Java record of a head blown off by a critical 12; `breach_replay.compare_end` still skips exposure for destroyed locations: the head rule is pinned by a unit test only. *Next:* Scripted-roll fixture for the head; try the comparator without the skip; ~2 h + JVM. Branch `t001-arm-armor`
-- **T-205** `tests/sim_validation/reconstruct.py` copies Java's -2 / -3 armor sentinels into rebuilt sim units: a state the sim never produces; harmless while readers clamp. *Next:* Clamp at rebuild, rerun the replays; ~0.5 h. Branch `t001-arm-armor`
+- **T-204** No Java record of a head blown off by a critical 12; `breach_replay.compare_end` still skips exposure for destroyed locations: the head rule is pinned by a unit test only. *Next:* Scripted-roll fixture for the head; try the comparator without the skip; ~2 h + JVM. Branch `retrain-batch`
+- **T-205** `tests/sim_validation/reconstruct.py` copies Java's -2 / -3 armor sentinels into rebuilt sim units: a state the sim never produces; harmless while readers clamp. *Next:* Clamp at rebuild, rerun the replays; ~0.5 h. Branch `retrain-batch`
 - **T-070** Crit validator: sim's own crit slot selection never compared with Java: Fire-exchange replay feeds Java's crit rolls and slot names, so the sim's uniform slot draw is never tested. *Next:* Count Java crit slot landings per location from stored roll logs vs critical_pool shares, ~2 h. [2026-11-25](experiments/2026-11-25-get-up-roll.md) [B-60](experiments/BACKLOG-archive.md#b-60)
 - **T-071** Scripted-situation sweep of sim-status rows marked Implemented: Two rule errors hid under Implemented rows validated only by patrol traces. *Next:* List rows still without a forced-situation Java fixture first, ~1 h. [2026-11-25](experiments/2026-11-25-unit-template-crossval.md) [B-63](experiments/BACKLOG-archive.md#b-63)
 - **T-072** Seeded Java games not reproducible (single-bot vs Princess; dual-bot under load): Single-bot cause named (RankedPath identity hash ties); dual-bot under load differed once, contradicting java-bridge.md. *Next:* Dual-bot: repeat the Downtown seed-17 pair under load and diff, or amend java-bridge.md, ~2 h. [2026-11-24](experiments/2026-11-24-empty-bin-crossval.md) [2026-11-25](experiments/2026-11-25-princess-reused-jvm.md) [B-70](experiments/BACKLOG-archive.md#b-70)
@@ -217,7 +217,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Java bridge
 
-- **T-203** Java-env reward adds negative armor sentinels: `reward._weighted_hp` sums Java's -3 / -2 for destroyed locations unclamped, so Java-backend rewards differ from the sim's. *Next:* Clamp at 0 + a unit test; ~0.5 h. Branch `t001-arm-armor`
+- **T-203** Java-env reward adds negative armor sentinels: `reward._weighted_hp` sums Java's -3 / -2 for destroyed locations unclamped, so Java-backend rewards differ from the sim's. *Next:* Clamp at 0 + a unit test; ~0.5 h. Branch `retrain-batch`
 - **T-200** Java roll log writes `cluster_roll` -1 for every missile attack: stored records cannot pin a (rack, roll) cell (MissileWeaponHandler.java:995). *Next:* Log the roll from inside `Compute.missilesHit`, recompile, re-collect one fixture; ~2 h + JVM. `tests/test_cluster_table_java.py`
 - **T-114** Reconstructed units: per-leg heat-sink state: reconstruct_unit counts every leg sink of a rebuilt unit in water; nothing reads it wrong yet. *Next:* Bridge writes blown_off + per-slot destroyed/missing, then derive in reconstruct_unit. [B-98](experiments/BACKLOG-archive.md#b-98)
 - **T-115** sendPlayerInfo() race on the RL client's first connect: CME drops ~1 in 250-270 connects; Princess connect retries, RLBotClient does not. *Next:* Copy connectPrincess verify-and-retry to the RL client, ~1 h + recompile. [2026-11-25](experiments/2026-11-25-princess-reused-jvm.md) [B-107](experiments/BACKLOG-archive.md#b-107)
