@@ -15,8 +15,24 @@ import pytest
 logger = logging.getLogger(__name__)
 
 
+def _default_los_cache_dir() -> None:
+    """The test session's line-of-sight table cache (``los.cached_table_arrays``)
+    goes to a per-user directory under the system temp dir unless
+    ``MEGAMEK_LOS_CACHE_DIR`` is set: shared by the xdist workers and kept
+    between runs (the 16x17 and larger boards stay warm), but never in the
+    user's ``~/.cache``, which the suite would otherwise fill with one table
+    set per source fingerprint (every edit to ``los.py`` / ``board.py`` /
+    ``elevation.py``); older fingerprints there are pruned after a week."""
+    import os
+    import tempfile
+    os.environ.setdefault(
+        "MEGAMEK_LOS_CACHE_DIR",
+        os.path.join(tempfile.gettempdir(), f"megamek-gym-los-test-{os.getuid()}"))
+
+
 def pytest_configure(config):
-    """On an xdist worker: one torch thread, in this process and in the trainer /
+    """Every process: the test LOS cache directory (``_default_los_cache_dir``).
+    On an xdist worker: one torch thread, in this process and in the trainer /
     eval subprocesses the tests start. With -n auto every worker is a process
     already; torch's default pool (one thread per physical core) in each of
     them, and a trainer subprocess taking half the logical CPUs
@@ -24,6 +40,7 @@ def pytest_configure(config):
     ``test_final_checkpoint_written_off_save_boundary`` took 148 s in the suite
     (measured 2026-12-15). Tests that need another value pass it explicitly or
     ``monkeypatch.delenv`` it (``test_train_queue.py``)."""
+    _default_los_cache_dir()
     if not hasattr(config, "workerinput"):
         return
     import os

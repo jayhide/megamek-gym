@@ -127,7 +127,7 @@ SETS = {"physical": _physical, "fire": _fire, "breach": _breach}
 
 # compared live locations with Java's -3, front / rear, per set
 LIVE_OVERSHOOT = {
-    "physical": {"front": 315, "rear": 41},
+    "physical": {"front": 322, "rear": 41},     # 315 before the exploded units were compared
     "fire": {"front": 3, "rear": 13},
     "breach": {"front": 1550, "rear": 111},
 }

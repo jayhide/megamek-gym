@@ -107,11 +107,14 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: sim-fixes-1215 9d1b2c2, megamek_gym last changed in 8ae77ad, the merge of
-#: master 2c6614c: T-006, a failed stand-up after a fall entering water falls
-#: in place, and T-227, Princess reads Java's -3 for armor a hit overflowed;
-#: before, retrain-batch 4e0df7f / 060da98)
-REFERENCE_SIM = "8ae77ad"
+#: sim-integ-1215b, megamek_gym last changed in 2ae8c33 -- t011's
+#: ammunition-explosion damage, t232's Princess cache order and climb-off deck
+#: landings, psr_raw kept on the cached-probability copies of validate_paths /
+#: unvalidated_list; t234's weak-building searches reverted there (TODO.md
+#: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
+#: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
+#: a51d051 with t234, and t011-ammo-explosion a41bc7e)
+REFERENCE_SIM = "2ae8c33"
 
 
 def test_reference_covers_the_cells(reference):

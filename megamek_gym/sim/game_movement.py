@@ -267,7 +267,9 @@ class MovementPhaseMixin:
         # probability of a prone start has no water-entry roll
         # (movement._NO_WATER_ROLL: Java's number), and the roll is made
         # (MovePathHandler: the unit is up when the step is processed).
-        if not skids and move.get("success_probability", 1.0) >= 1.0:
+        # (the path's own probability: Princess's ``success_probability`` is
+        # the one her ranker's cache gave its end state, princess_paths)
+        if not skids and move.get("psr_raw", move.get("success_probability", 1.0)) >= 1.0:
             depth = self.board._depth
             if not any(self.board.has_bridge(hx, hy)
                        or (just_stood and depth[hx][hy] > 0) for hx, hy in path):
@@ -1819,12 +1821,15 @@ class MovementPhaseMixin:
 
             # Water landing PSR (Java MovePathHandler.java:804-858)
             # Separate check — only if not already prone from damage PSR.
-            # Skipped when landing on a bridge deck (climb mode ON — mech
-            # lands on the bridge, not in the water below).
+            # Skipped when landing on a bridge deck in climb mode (the mech
+            # lands on the bridge); made there by Princess's bridge-wrapped
+            # jump, whose last step is CLIMB_MODE_OFF (``"climb_off"``,
+            # princess_paths._climb_off_landings; MovePathHandler.java:842).
             water_fall_result = None
             if not unit.prone and not unit.destroyed:
                 dest_depth = self.board._depth[unit.x][unit.y]
-                if dest_depth > 0 and not self.board.on_bridge_deck(unit.x, unit.y):
+                if dest_depth > 0 and (move.get("climb_off")
+                                       or not self.board.on_bridge_deck(unit.x, unit.y)):
                     water_fall_result = self._resolve_jump_water_psr(unit, dest_depth)
 
             fell = fall_result is not None or water_fall_result is not None

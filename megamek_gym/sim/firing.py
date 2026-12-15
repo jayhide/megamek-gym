@@ -1474,15 +1474,32 @@ def resolve_firing(attacker: Unit, target: Unit, board: Board,
     return resolve_volley(volley, board, rng)
 
 
+def has_case(target: Unit, loc: Location) -> bool:
+    """Java ``Entity.locationHasCase`` (Entity.java:7128-7136): a CASE mount
+    in the location, destroyed or not. Of the sim's units only the Preta has
+    one (left torso, MTF ``ISCASE (omnipod)``)."""
+    return any(e.name == "CASE" and e.location == loc for e in target.template.equipment)
+
+
 def apply_damage(target: Unit, loc: Location, damage: int,
                  rear: bool = False, rng: random.Random | None = None,
                  is_tac: bool = False, board: Board | None = None,
-                 eject_board: Board | None = None) -> int:
+                 eject_board: Board | None = None,
+                 ammo_explosion: bool = False) -> int:
     """Apply damage to a specific location, with transfer.
 
     If is_tac is True (location roll of 2) the hit carries a through-armor
     critical chance: one critical-hit roll on the location hit, even when the
     armor absorbs all of the damage.
+
+    *ammo_explosion*: Java's ``damageEntity(.., ammoExplosion=true)`` from
+    ``explodeEquipment`` (TWGameManager.java:24358; the caller has made the
+    pilot's two hits and the ejection first): the armor is skipped in every
+    location of the chain (TWDamageManager.java:3342), the structure takes
+    it, each location whose structure is hit rolls its critical hit (:928,
+    943, 1152, the location the damage destroys included), what is left moves
+    inward unless the location has CASE (:1098-1107), and an explosion that
+    destroys the center torso dooms a crew that did not eject (:1083-1087).
 
     *board*: the board the hit lands on (an automatic ejection's landing).
     What a building absorbs of a hit on a unit inside it is taken off before
@@ -1520,7 +1537,10 @@ def apply_damage(target: Unit, loc: Location, damage: int,
             # in this same phase ("cannot transfer a through armor crit if so").
             if current_loc in target.locs_lost_this_phase:
                 crits = 0
-            current_loc = TRANSFER_TABLE.get(current_loc)
+            inward = TRANSFER_TABLE.get(current_loc)
+            if ammo_explosion and inward is not None and has_case(target, current_loc):
+                break       # CASE holds the rest, destroyed or not (:1098)
+            current_loc = inward
             continue
 
         # Apply to armor first
@@ -1529,7 +1549,9 @@ def apply_damage(target: Unit, loc: Location, damage: int,
         else:
             armor_idx = 0  # Front armor
 
-        armor = target.armor[current_loc][armor_idx]
+        # an ammunition explosion skips the armor, here and inward
+        # (TWDamageManager.applyEntityArmorDamage: ``!ammoExplosion``, :3342)
+        armor = 0 if ammo_explosion else target.armor[current_loc][armor_idx]
         if armor > 0:
             # a hit larger than the armor: Java's armor reads ARMOR_DESTROYED
             # (-3) from here on (TWDamageManager.java:3548-3561), exactly
@@ -1542,14 +1564,38 @@ def apply_damage(target: Unit, loc: Location, damage: int,
             remaining -= absorbed
             total_applied += absorbed
 
-        # Remaining damage goes to internal structure
-        if remaining > 0:
+        # Remaining damage goes to internal structure: a critical roll owed
+        # whenever there is structure to hit (TWDamageManager.java:903-943).
+        # A location at 0 that is not destroyed yet -- an ammunition bin
+        # exploding in the location whose structure the hit has just taken,
+        # its critical rolls coming before ``destroyLocation`` (:1152, 1170)
+        # -- takes nothing and rolls nothing; the explosion moves on inward.
+        if remaining > 0 and target.armor[current_loc][2] > 0:
             internal = target.armor[current_loc][2]
             absorbed = min(internal, remaining)
             target.armor[current_loc][2] -= absorbed
             remaining -= absorbed
             total_applied += absorbed
             crits += 1
+
+        gone = target.armor[current_loc][2] <= 0
+        inward = TRANSFER_TABLE.get(current_loc)
+        if gone and inward is None:
+            # The center torso or the head: the unit is destroyed before the
+            # location's critical rolls (TWDamageManager.java:1026-1094, the
+            # rolls at :1152). The head dooms the crew; so does a center torso
+            # an ammunition explosion takes, unless the unit auto-ejects
+            # (:1083-1087: ``ammoExplosion && !autoEject``); then the crew
+            # abandons the unit (``abandonEntity``, :1088-1090; a doomed or
+            # ejected crew does not, ``Unit.abandon``).
+            target.destroyed = True
+            if current_loc == Location.HD or (ammo_explosion
+                                              and not target.template.auto_eject):
+                target.kill_crew()
+            target.abandon()
+            remaining = 0
+        elif gone and ammo_explosion and has_case(target, current_loc):
+            remaining = 0       # "Remaining damage prevented by CASE" (:1098-1107)
 
         # Hull breach check of a location under water: after the damage is
         # marked off, before the location's critical-hit rolls (Java
@@ -1562,30 +1608,23 @@ def apply_damage(target: Unit, loc: Location, damage: int,
             _check_critical(target, current_loc, r, eject_board)
         crits = 0
 
-        if current_loc == Location.HD:
-            if target.armor[Location.HD][2] <= 0 or target.loc_destroyed[Location.HD]:
-                target.kill_crew()              # head destroyed: crew doomed
-            else:
-                damage_crew(target, 1, r, "head hit")
+        if current_loc == Location.HD and not (
+                target.armor[Location.HD][2] <= 0 or target.loc_destroyed[Location.HD]):
+            # a head hit costs the pilot a hit (:1154-1165; a destroyed head
+            # doomed the crew above, or a 12 blew it off in _check_critical)
+            damage_crew(target, 1, r, "head hit")
 
         # Check if location is destroyed
         if target.armor[current_loc][2] <= 0:
             if not target.loc_destroyed[current_loc]:
                 target.loc_destroyed[current_loc] = True
                 _destroy_location(target, current_loc)
-
-            # Check for unit destruction (a destroyed center torso: the crew
-            # abandons the unit; a destroyed head has doomed it above)
-            if current_loc in (Location.CT, Location.HD):
-                target.destroyed = True
-                target.abandon()
-                return total_applied
-
             # Transfer remaining damage
-            current_loc = TRANSFER_TABLE.get(current_loc)
+            current_loc = inward
         else:
             break
 
+    # (internal structure taken by an explosion counts as well, :933 / :1009)
     target.damage_this_phase += total_applied
     return total_applied
 
@@ -1882,26 +1921,14 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 auto_eject(target, board, rng)
             per_round = _ammo_explosion_damage(target, crit_idx)
             explosion_damage = ammo_remaining * per_round
-            # Apply to the location's internals directly
-            internal = target.armor[loc][2]
-            target.armor[loc][2] = max(0, internal - explosion_damage)
-            # The explosion's damage goes through the same loop as any other
-            # (damageEntity with damageIS), so a bin's location under water
-            # is checked for a breach after it (TWDamageManager.java:1149).
-            # The sim's explosion stops at the bin's location (no transfer,
-            # no critical roll of its own): so does the check.
-            if target.loc_status[loc] > 0:
-                breach_check(target, loc, rng, from_damage=True)
-            if target.armor[loc][2] <= 0:
-                target.loc_destroyed[loc] = True
-                _destroy_location(target, loc)
-                if loc in (Location.CT, Location.HD):
-                    # An ammo explosion that destroys the head or the center
-                    # torso dooms the crew (TWDamageManager.java:1081-1085:
-                    # HEAD, or CT && ammoExplosion); one that already ejected
-                    # (auto-eject, above) is not touched.
-                    target.destroyed = True
-                    target.kill_crew()
+            # Java damageEntity(en, new HitData(loc), damage, ammoExplosion=true)
+            # (TWGameManager.java:24291, 24358): the damage loop of any other
+            # damage, armor skipped -- the structure of the bin's location,
+            # its critical roll (a chain explosion when it hits another loaded
+            # bin), a breach check under water, then inward unless CASE holds
+            # it (apply_damage). No location roll, no through-armor critical.
+            apply_damage(target, loc, explosion_damage, rng=rng, board=board,
+                         ammo_explosion=True)
             # An ammo explosion takes a unit without CASE out of the game
             # whatever the damage: the pilot auto-ejects (Java TWDamageManager:
             # ammoExplosion && mek.isAutoEject() -> ejectEntity). Game.addEntity

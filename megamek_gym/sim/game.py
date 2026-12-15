@@ -24,8 +24,9 @@ from megamek_gym.sim.elevation import place as place_unit
 # function of terrain, built on the pristine board itself (which no Game
 # mutates: Game.board is always a snapshot), so every Game on the same
 # pristine board (parallel envs, tests, search workers in one process) can
-# share the generation-0 table instead of paying the ~2-5 s build each.  The
-# Board is kept in the entry to guard id() reuse.
+# share the generation-0 table.  The ~2-5 s build itself is cached by board
+# content, in-process and on disk (los.cached_table_arrays).  The Board is
+# kept in the entry to guard id() reuse.
 _PRISTINE_LOS_CACHE: dict[int, tuple[Board, LosTable]] = {}
 
 

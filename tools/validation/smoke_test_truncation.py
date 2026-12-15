@@ -13,6 +13,12 @@ import sys
 import time
 
 import gymnasium  # noqa: F401
+from pathlib import Path
+# Run from a worktree, import this tree: the shared virtualenv's editable
+# install points at the main checkout (tests/test_scripts_help.py).
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
 import megamek_gym  # noqa: F401
 from megamek_gym.config import MegaMekConfig
 

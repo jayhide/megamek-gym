@@ -21,7 +21,9 @@ Last updated: 2026-12-15.
 
 ## Held branches
 
-- `sim-integ-1215b` (`fc368fe`, worktree `scratchpad/integ/wtb`): the three reviewed branches merged (`t011-ammo-explosion` ammunition explosion damage, `t232-princess-residues` Princess cache order + deck landings, `t234-rubble-collapse` weak-building paths), review leftovers applied, hash references re-recorded, unit suite and parity gate green. **Not merged: JVM validation fails** `test_val_bf2::TestBF2FallToleranceOnTheBase::test_gyro_hit` and `test_val_downtown` Trebuchet / Jenner `test_all_positions` (log `scratchpad/integ/val.txt`); suspect t234, which never ran the JVM suite. Next: diagnose, fix on the branch, rerun `-m validation`, then fast-forward master; deploy only between queues. T-011 shifts returns on explosion endings; t234 shifts the action mask and reach planes on Downtown / BattleForce 2.
+- `t234-rubble-collapse` (`957af68`, weak-building paths in the RL search): Java's rule is right but the sim's tie path at weak buildings drops end states live Java offers on Downtown (5 JVM validation failures); held until T-245 (tie order), then re-merge. `sim-integ-1215b` (T-011 ammunition explosions, T-232 / T-233 Princess) merged 2026-12-15 as `fbfddb3`, full JVM validation green on Java 17; not deployed (box busy). T-011 shifts returns on explosion endings.
+- `ws-phase0` (resource plan phase 0, in progress); phase 1 approved, starts when phase 0 lands ([plan](workstation-resource-plan.md)).
+- megamek `upstream-sync-1215` (worktree `scratchpad/mmsync/megamek`, in progress): upstream needs Java 21 (installed; the default `java` is now 21, runs against the current checkout pin `/usr/lib/jvm/java-17-openjdk-amd64`).
 - `t235-los-table-cache` (`0fb8b32`): LOS table cache (unit suite 542 s -> 357 s cold), reviewed, review fixes committed, fix agent's gate report pending; merge after master takes the integration (docs conflicts only expected).
 
 ## Waiting on the user

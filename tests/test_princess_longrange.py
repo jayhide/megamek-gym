@@ -21,6 +21,7 @@ filter that leaves decisions out has its count and reason in ``SKIPS``.
 """
 from __future__ import annotations
 
+import random
 import sys
 import warnings
 from collections import Counter
@@ -760,12 +761,14 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open'),
 #   ``RL_ELEVATION_BEHAVIOR``).
 # BattleForce 2 Preta: 'unit paths' 5 and 'set: unit paths ranked' 2 until
 # 2026-12-01; with the deck-to-water rule (movement._deck_water_steps) three
-# more decisions have Java's unit paths, their ranked sets still differ.
+# more decisions have Java's unit paths, their ranked sets still differ; the
+# five match since the success-probability cache is filled in validatePaths
+# order (a walk the collapse rule drops at the 50-ton Preta's bridge seeds
+# nothing, 2026-12-15).
 
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
- ('BattleForce', 'Preta'): {'ok': 39,
+ ('BattleForce', 'Preta'): {'ok': 44,
                             'set: long-range list': 2,
-                            'set: unit paths ranked': 5,
                             'unit paths': 2},
  ('BattleForce', 'Trebuchet'): {'ok': 22, 'unit paths': 2},
  ('Desert', 'Jenner'): {'ok': 34, 'unit paths': 7},
@@ -838,6 +841,36 @@ KNOWN: dict = {}
 
 
 class TestRules:
+    def test_cached_dry_probability_does_not_skip_the_water_roll(self):
+        """A long-range list holding a dry walk (p = 1) before a walk through
+        a pond to the same end hex and facing: ``validate_paths`` gives the
+        pond walk the cached p = 1 (PathRanker's cache, by key), but the move
+        still rolls for entering the water (MovePathHandler checks every step,
+        not the ranker's number). The copy keeps the path's own probability
+        in ``psr_raw``, which the move's quick exit reads."""
+        from megamek_gym.sim.movement import _PSR_PROBS
+        from megamek_gym.sim.replay_rng import ReplayRng
+        b = _board("Map Set 6/16x17 Wide River")
+        start, pond, dry, end = (1, 8), (2, 9), (1, 7), (2, 8)
+        assert b._depth[pond[0]][pond[1]] == 1
+        assert not any(b._depth[x][y] for x, y in (start, dry, end))
+        g = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names="Trebuchet TBT-5S",
+                 rl_start=(12, 12), opp_starts=(14, 14), board=b, rng=random.Random(1))
+        g.reset()
+        u = g.opp_unit
+        u.x, u.y, u.facing = start[0], start[1], 1
+        common = {"dest_x": end[0], "dest_y": end[1], "facing": 1, "mp_used": 3,
+                  "hexes_moved": 2}
+        walk_dry = dict(common, path=(dry, end), success_probability=1.0)
+        walk_pond = dict(common, path=(pond, end), success_probability=_PSR_PROBS[4])
+        valid = pp.validate_paths([walk_dry, walk_pond], u, b, None, long_range=True)
+        assert len(valid) == 2 and valid[1]["success_probability"] == 1.0
+        # 1+1 = 2: the water roll fails (then the fall's own dice)
+        g.rng = ReplayRng([1, 1] + [3] * 40)
+        result = g._execute_move(u, [valid[1]], 0)
+        assert result is not None and result["fell"]
+        assert result["psr_reason"] == "water_entry"
+
     def test_translated_is_the_neighbor_table(self):
         b = _board(WOODLAND)
         for x in range(b.width):

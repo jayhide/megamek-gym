@@ -32,6 +32,12 @@ from pathlib import Path
 
 import numpy as np
 
+import sys
+# Run from a worktree, import this tree: the shared virtualenv's editable
+# install points at the main checkout (tests/test_scripts_help.py).
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
 from megamek_gym.oracle import candidate_action, group_decisions, read_oracle_record
 from megamek_gym.oracle import derive_seed
 from megamek_gym.sim.env import EncodedState, MegaMekSimEnv

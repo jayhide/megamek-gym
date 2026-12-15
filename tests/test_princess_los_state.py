@@ -113,9 +113,12 @@ _VARIANTS = {
 # The 4 paths off are exact since 2026-12-07: the other term was the
 # harness's -- ``reconstruct_unit`` did not give a rebuilt unit its leg
 # actuator hits one by one, which her kick guesses read (the RL Jenner's
-# damaged leg); every control reports those 4 paths no longer.
+# damaged leg); every control reports those 4 paths no longer. 29 more paths
+# compared since the success-probability cache is filled in validatePaths
+# order (2026-12-15: paths a dropped walk's roll had pushed under her fall
+# tolerance are ranked), all exact.
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21238,
+    "both standing on dry ground: exact": 21267,
     "a unit prone, in water or above its hex: exact": 12926,
     "not compared": 7,
 }

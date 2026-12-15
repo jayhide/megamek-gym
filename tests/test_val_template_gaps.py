@@ -162,11 +162,16 @@ class TestAmmoExplosionRemovesTheUnit:
         _apply_critical_choice(unit, Location.LT, "ammo", 1, ReplayRng([]))   # dry bin: no dice
         assert not unit.destroyed and unit.ammo_slot_hit == [False, True]
         # one round: 20 damage; the pilot's dice (two consciousness rolls, the
-        # ejection roll) given, not drawn from the global random
-        rng = ReplayRng([6, 6, 6, 6, 6, 6])
+        # ejection roll) given, not drawn from the global random; then the
+        # explosion's critical rolls (2s: none): the left torso's 12 structure,
+        # the 8 left over in the center torso (16), armor untouched
+        # (TWDamageManager.java:3342, 924-943, 1152)
+        rng = ReplayRng([6, 6, 6, 6, 6, 6, 1, 1, 1, 1])
         _apply_critical_choice(unit, Location.LT, "ammo", 0, rng)
-        assert unit.destroyed and rng.index == 6
+        assert unit.destroyed and rng.index == 10
         assert unit.pilot_hits == 2 and unit.crew_ejected
+        assert unit.loc_destroyed[Location.LT] and unit.armor[Location.CT][2] == 8
+        assert unit.armor[Location.CT][0] == UNIT_TEMPLATES[HBK].armor[Location.CT][0]
 
 
 @pytest.mark.validation

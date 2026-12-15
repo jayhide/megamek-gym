@@ -47,9 +47,9 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _NO_WATER_ROLL, _SkidFactors, _stand_still_moves,
+    _facing_bfs_deque, _NO_WATER_ROLL, _PSR_PROBS, _SkidFactors, _stand_still_moves,
     _is_inside, _search_blocked_ok, run_damage_probability,
-    stacking_allowed, stacking_occupant,
+    stacking_allowed, stacking_occupant, water_psr_modifier,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -400,6 +400,34 @@ class RoundPaths:
         return got
 
 
+def _climb_off_landings(moves: list[dict], unit: Unit, board: Board) -> None:
+    """The water roll of a jump onto a bridge deck over water that
+    ``PathEnumerator.adjustPathForBridge`` (PathEnumerator.java:518-538)
+    gives her unit paths: a path through a bridge hex whose CF holds her
+    weight is wrapped in ``CLIMB_MODE_ON`` ... ``CLIMB_MODE_OFF``, so the
+    last step is out of climb mode, and the landing check skips the water
+    roll only for a last step in climb mode on a bridge hex
+    (``SharedUtility.doPSRCheck``, SharedUtility.java:637-641;
+    ``MovePathHandler``, :842-845, in the move itself): the unit lands on the
+    deck (``MoveStep``, :594-603) and rolls as in the water below. A bridge
+    her weight would collapse leaves the path as it is (no roll: the entity's
+    climb mode, on). Marked ``"climb_off"`` for the move's own roll.
+
+    The rule reads the first bridge hex of the path's coordinate set (a
+    ``HashSet``); the sim reads the landing hex, the same hex on a path with
+    one bridge hex (BattleForce 2)."""
+    cf, depth = board._bridge_cf, board._depth
+    weight = unit.template.tonnage
+    for m in moves:
+        if not m.get("is_jump"):
+            continue
+        x, y = m["dest_x"], m["dest_y"]
+        if depth[x][y] > 0 and cf[x][y] >= weight:
+            m["success_probability"] *= _PSR_PROBS.get(
+                unit.base_piloting_target() + water_psr_modifier(depth[x][y]), 0.0)
+            m["climb_off"] = True
+
+
 def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
                      occupants: dict | None = None, sprint: bool = False) -> list[dict]:
     # *occupants*: hex -> the stacking_occupant values of the units there
@@ -434,6 +462,7 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
         for m in moves:
             if m["mp_used"] > walk_mp and not m.get("is_jump"):
                 m["success_probability"] *= run_p
+    _climb_off_landings(moves, unit, board)
 
     # PathRanker.getMovePathSuccessProbability caches by MovePath.getKey(): end
     # hex, facing and prone / jumping / other -- not by path. Every path gets
@@ -442,13 +471,13 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
     # jumps), in the validation and in the rank's fall term alike.
     # Seeding order: Java fills the cache in validatePaths, for the paths that
     # reach the check (PathRanker.java:208-251: after isMoveLegal, validRange
-    # and the collapse rule; the cache is cleared per rankPaths, :110); the
-    # sim seeds it from every candidate. The range rule reads the end hex,
-    # part of the key, so only the collapse rule can tell them apart (a path
-    # dropped there seeds the sim's cache, not Java's): boards with buildings.
-    # ``psr_raw`` keeps the path's own probability: when she ranks her
-    # long-range list instead (``princess_longrange``), the cache is filled
-    # again in that list's order (``validate_paths(long_range=True)``).
+    # and the collapse rule; the cache is cleared per rankPaths, :110). The
+    # value set here, seeded from every candidate in the enumerator's order,
+    # is what a caller that skips the validation reads; ``validate_paths``
+    # fills the cache again from ``psr_raw`` (the path's own probability) with
+    # only the paths that reach the check, for her unit-path list and her
+    # long-range list (``princess_longrange``) alike, so a path the collapse
+    # rule drops seeds nothing there, as in Java.
     cached: dict = {}
     for m in moves:
         key = (m["dest_x"], m["dest_y"], m["facing"],
@@ -625,10 +654,13 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
 
     *long_range*: *moves* is her long-range list (``princess_longrange``).
     Its paths may be no legal move (``"illegal"``: dropped first,
-    PathRanker.java:218-220); and the success-probability cache, cleared for
-    this ranking (PathRanker.java:110), is filled in this list's order from
-    the paths that reach the check: the returned dicts are copies where the
-    probability is not the path's stored one.
+    PathRanker.java:218-220).
+
+    For either list the success-probability cache, cleared for this ranking
+    (PathRanker.java:110), is filled in the list's order from the paths that
+    reach the check, keyed by ``_path_key``: the returned dicts are copies
+    where the cached probability is not the path's stored one, each keeping
+    its own in ``psr_raw`` (the move rolls on its own steps).
 
     *reached*: receives the paths that reach the fall-tolerance check (legal,
     the range rule and the collapse rule passed), in order: the ones whose
@@ -653,10 +685,18 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
                 continue
         if structures and will_building_collapse(m, unit, board, others, enemy_xy):
             continue
-        if long_range:
-            p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
-            if p != m["success_probability"]:
-                m = dict(m, success_probability=p)
+        # getMovePathSuccessProbability's cache (PathRanker.java:392-438) is
+        # filled here, by the paths that reach the check (:258): a path the
+        # collapse rule dropped seeds nothing (a Trebuchet's walk over the
+        # BattleForce 2 bridge and back does not give her stand-still its rolls)
+        own = m.get("psr_raw", m["success_probability"])
+        p = cached.setdefault(_path_key(m), own)
+        if p != m["success_probability"]:
+            # ``psr_raw``: the path's own probability, which the move reads
+            # (game_movement's quick exit: Java's MovePathHandler rolls every
+            # step whatever the ranker cached, e.g. a pond walk listed after a
+            # dry walk to the same key)
+            m = dict(m, success_probability=p, psr_raw=own)
         if reached is not None:
             reached.append(m)
         if m.get("success_probability", 1.0) < FALL_TOLERANCE:
