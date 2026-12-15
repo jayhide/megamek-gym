@@ -15,6 +15,7 @@ from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.crew_rolls import crew_events_of, pilot_dice_after_fall
+from tests.sim_validation.reconstruct import java_armor as java_armor_of
 
 TBT = "Trebuchet TBT-5S"
 
@@ -171,7 +172,9 @@ class TestGetUpRoll:
         assert [f["fall_side"] for f in sim_falls] == [h["side"] for h in hits]
         java_armor = _armor(after)
         for loc in Location:
-            assert tuple(unit.armor[loc]) == java_armor[LOC_NAMES[loc]], LOC_NAMES[loc]
+            # Java's form of the sim's armor: the -3 of armor a fall's hit
+            # overflowed (Unit.armor_overshot) is compared too
+            assert java_armor_of(unit, loc) == java_armor[LOC_NAMES[loc]], LOC_NAMES[loc]
         assert rng.remaining == 0
         # the sim's breach rolls are Java's, location and dice
         assert [(e["kind"], e["loc"], e["roll"], e["success"]) for e in unit.breach_log] == \

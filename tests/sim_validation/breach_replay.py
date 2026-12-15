@@ -65,7 +65,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.game_psr import assemble_pending_psrs
 from megamek_gym.sim.movement import water_psr_modifier
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, LOC_NAMES, Location
-from tests.sim_validation.reconstruct import SKID_KINDS, reconstruct_unit
+from tests.sim_validation.reconstruct import SKID_KINDS, compared_armor, reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
 KINDS = ("psrs", "hit_locations", "breaches", "crits", "crew_rolls", "crew_damage")
@@ -1144,13 +1144,14 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
         loc = LOC_NAMES.index(a["location"])
         lost = a["internal"] <= 0
         eq(f"{a['location']} destroyed", bool(unit.loc_destroyed[loc]), lost)
-        # every location, destroyed or not: Java's ARMOR_DOOMED /
-        # ARMOR_DESTROYED (< 0) of a destroyed or blown-off location is the
-        # sim's 0 (firing._destroy_location); no location masked
-        eq(f"{a['location']} armor", max(0, unit.armor[loc][0]), max(0, a["armor"]))
+        # every location, destroyed or not, no location masked: a live one
+        # exactly, the -3 of overflowed armor included; a destroyed one's
+        # sentinels as the sim's 0 (reconstruct.compared_armor)
+        sim_vals, java_vals = compared_armor(unit, loc, a)
+        eq(f"{a['location']} armor", sim_vals[0], java_vals[0])
         if "rear_armor" in a:
-            eq(f"{a['location']} rear armor", max(0, unit.armor[loc][1]), max(0, a["rear_armor"]))
-        eq(f"{a['location']} structure", max(0, unit.armor[loc][2]), max(0, a["internal"]))
+            eq(f"{a['location']} rear armor", sim_vals[1], java_vals[1])
+        eq(f"{a['location']} structure", sim_vals[2], java_vals[2])
         # a destroyed location's status too (T-204): Java's setLocationStatus
         # does not skip one (a lost arm goes WET with the unit, and NORMAL again)
         eq(f"{a['location']} exposure", unit.loc_status[loc], a["exposure"])

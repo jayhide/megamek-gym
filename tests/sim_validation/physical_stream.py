@@ -34,7 +34,7 @@ the probability that chance places as many as Java's order does).
 The sim's draws stop at the first critical slot: Java rerolls
 ``randomInt(slots in the location)`` until a hittable one comes up
 (TWGameManager.java:23202), the sim draws once from the hittable slots, so the
-streams part there (the odds are the same; BACKLOG "Critical slot draw order").
+streams part there (the odds are the same; docs/TODO.md T-215, "Critical slot draw order").
 
 Java draws one roll the sim does not make: every mek gets an external
 searchlight when the game starts (``Mek.getsAutoExternalSearchlight``,
@@ -47,8 +47,8 @@ roll of 7+, not known -- both tried -- after a torso damage application whose
 roll the replay does not make (a hit on a torso in a phase not read, damage
 moved inward from a destroyed location: ``_torso_iterations``,
 ``_destroyed_locations``). The sim itself does not draw it (no light rules:
-the odds of every other roll are unchanged, the stream order is not; BACKLOG
-"Searchlight roll on mek torso hits").
+the odds of every other roll are unchanged, the stream order is not; docs/TODO.md
+T-217, "Searchlight roll on mek torso hits").
 
 Only phases with one attack that hits are read (a miss leaves a single roll,
 found almost anywhere). A left single punch decides the draw order: its roll is

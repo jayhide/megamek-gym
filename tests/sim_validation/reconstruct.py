@@ -17,6 +17,20 @@ def java_armor(unit: Unit, loc: Location) -> tuple[int, int, int]:
     return (ARMOR_DESTROYED if over[0] else front, ARMOR_DESTROYED if over[1] else rear, internal)
 
 
+def compared_armor(unit: Unit, loc: Location, a: dict) -> tuple[tuple, tuple]:
+    """(sim, Java) (front, rear, structure) of one location as the replays
+    compare them, *a* Java's armor entry of the location. A live location
+    (Java's structure > 0) exactly: Java's raw values against ``java_armor``,
+    so the ARMOR_DESTROYED (-3) of armor a hit overflowed (front or rear,
+    ``Unit.armor_overshot``) is pinned. A destroyed or blown-off one with
+    Java's ARMOR_DOOMED / ARMOR_DESTROYED sentinels read as the sim's 0
+    (``firing._destroy_location``; Entity.java:12494-12500, 7418-7422)."""
+    raw = (a["armor"], a.get("rear_armor") or 0, a["internal"])
+    if raw[2] > 0:
+        return java_armor(unit, loc), raw
+    return tuple(max(0, v) for v in unit.armor[loc]), tuple(max(0, v) for v in raw)
+
+
 def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5S",
                      exposure: bool = True) -> Unit:
     """Create a sim.Unit matching the Java unit's current state.

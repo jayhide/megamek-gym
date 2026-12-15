@@ -88,7 +88,7 @@ from tests.sim_validation.fire_exchange import (
     _sync_spent_slots,
 )
 from tests.sim_validation.fire_plan import _apply_fire_state, unit_name
-from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.reconstruct import compared_armor, reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label
 
 HBK, PRETA, TBT, JR7D = ("Hunchback HBK-4G", "Preta C-PRT-O Invictus",
@@ -636,14 +636,10 @@ def _compare_state(res: PhysicalResult, tag: str, unit, ju: dict, name: str, is_
     java = reconstruct_unit(ju, name)
     jarmor = {a["location"]: a for a in ju["armor"]}
     for loc in Location:
-        a = jarmor[LOC_NAMES[loc]]
-        # every location, destroyed or not: Java's ARMOR_DOOMED /
-        # ARMOR_DESTROYED (< 0) of a destroyed or blown-off location is the
-        # sim's 0 (firing._destroy_location; a state rebuilt from a Java record
-        # carries the sentinels themselves, tests/sim_validation/reconstruct.py);
-        # no location masked
-        java_vals = [max(0, a["armor"]), max(0, a.get("rear_armor") or 0), max(0, a["internal"])]
-        sim_vals = [max(0, v) for v in unit.armor[loc]]
+        # every location, destroyed or not, no location masked: a live one
+        # exactly, the -3 of overflowed armor included; a destroyed one's
+        # sentinels as the sim's 0 (reconstruct.compared_armor)
+        sim_vals, java_vals = compared_armor(unit, loc, jarmor[LOC_NAMES[loc]])
         if sim_vals != java_vals:
             res.errors.append(f"{tag}: {LOC_NAMES[loc]} armor/rear/internal sim={sim_vals} "
                               f"java={java_vals}")

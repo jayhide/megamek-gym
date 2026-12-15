@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from megamek_gym.sim import firing
 from megamek_gym.sim.unit import LOC_NAMES, UNIT_TEMPLATES, Location
 from tests.sim_validation.reconstruct import (
+    ARMOR_DESTROYED,
     extract_unit_state,
     reconstruct_unit,
     set_firing_state,
@@ -267,6 +268,13 @@ def _apply_fire_state(unit, state: dict) -> None:
             unit.armor[loc] = [max(0, front[loc]), max(0, rear[loc]), max(0, internal[loc])]
             if internal[loc] <= 0:
                 unit.loc_destroyed[loc] = True
+                unit.armor_overshot[loc] = [False, False]
+            else:
+                # armor a hit overflowed: Java's ARMOR_DESTROYED (-3), the
+                # sim's 0 and Unit.armor_overshot, which Princess's aimed-shot
+                # threshold reads (firing.declare_fire; Princess.java:1099-1103)
+                unit.armor_overshot[loc] = [front[loc] == ARMOR_DESTROYED,
+                                            rear[loc] == ARMOR_DESTROYED]
     if "exposure" in state:
         # hull breach at the volley (megamek rl-building-fields)
         from tests.sim_validation.reconstruct import apply_exposure

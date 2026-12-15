@@ -1004,8 +1004,8 @@ def enumerate_moves(unit: Unit, board: Board,
 
     inside = board.has_any_building and _is_inside(unit, board)
     if inside:
-        # no sprint tier: ``_inside.rl_moves`` searches to run MP (BACKLOG
-        # "Sprint from inside a building")
+        # no sprint tier: ``_inside.rl_moves`` searches to run MP (docs/TODO.md
+        # T-048, "Sprint from inside a building")
         # a unit inside a building (buildings step B3): Java's searches with
         # the steps' elevations (``megamek_gym.sim.inside``), the end checked
         # for stacking with them; its jumps (below) start from its elevation
@@ -1154,7 +1154,7 @@ def _will_building_collapse(move: dict, board: Board,
     move is skipped; a move that turns in a weak building hex before leaving
     it is not caught), and **no mass of units already in the building**. Both
     differences matter only on boards with buildings (City (Downtown)) and
-    are a BACKLOG row ("collapse-mass rule"); the pathfinder does not enter
+    are docs/TODO.md T-055 ("collapse-mass rule"); the pathfinder does not enter
     a weak building (unit tonnage > CF) during enumeration.
     """
     if move.get("is_jump", False):
