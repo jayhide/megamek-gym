@@ -209,7 +209,11 @@ def cmd_screen(a) -> dict:
               if seeds is None or RUN_RE.match(p.name)["seed"] in seeds], a.jobs)
     rows = []
     for cell, arms in sorted(sel.items()):
-        b = cell_stats([p for arm in base_arms for p in arms.get(arm, [])], a.windows, a.tail, seeds)
+        dirs = [p for arm in base_arms for p in arms.get(arm, [])
+                if seeds is None or RUN_RE.match(p.name)["seed"] in seeds]
+        if not dirs:
+            continue
+        b = cell_stats(dirs, a.windows, a.tail, None)
         per_seed = [r["slope_draw"] for r in b["per_run"]]
         flag = b["slope_draw"] <= a.draw_slope_max and all(s < 0 for s in per_seed)
         rows.append({"cell": cell, "base": b, "flag": flag})
