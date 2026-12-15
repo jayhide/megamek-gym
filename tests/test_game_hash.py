@@ -107,15 +107,14 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: sim-integ-1215b 7ad3b60, megamek_gym last changed in a51d051 -- t011's
+#: sim-integ-1215b, megamek_gym last changed in 2ae8c33 -- t011's
 #: ammunition-explosion damage, t232's Princess cache order and climb-off deck
-#: landings, t234's searches entering weak buildings, and psr_raw kept on the
-#: cached-probability copies of validate_paths / unvalidated_list; 95 / 320 and
-#: 25 / 88 games changed against a41bc7e: BattleForce 2 and Downtown cells, plus
-#: locust_grassew seed 1002, whose digest moves only because the folded move
-#: lists carry the new psr_raw key (no game changes with it stripped); before,
-#: t011-ammo-explosion dd358fd / a41bc7e)
-REFERENCE_SIM = "a51d051"
+#: landings, psr_raw kept on the cached-probability copies of validate_paths /
+#: unvalidated_list; t234's weak-building searches reverted there (TODO.md
+#: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
+#: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
+#: a51d051 with t234, and t011-ammo-explosion a41bc7e)
+REFERENCE_SIM = "2ae8c33"
 
 
 def test_reference_covers_the_cells(reference):
