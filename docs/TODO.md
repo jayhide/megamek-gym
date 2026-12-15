@@ -51,6 +51,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Tooling and infrastructure
 
+- **T-207** Upstream MegaMek master may have moved past our `../megamek` base: rules or Princess changes there are not in the sim or our fork (user, 2026-12-15). *Next:* `git fetch upstream`, list commits since the merge base touching rules / Princess / `client/bot`, one T- line per change worth porting; ~1 h, read-only.
 - **T-018** Speed: measure inside.py share of a Downtown step; mirror in C if material: Locust Downtown 6.0 -> 10.6 ms/step after B3 (not a clean A/B). *Next:* Measure on the 2,660 inside probes, 1-2 h; C mirror 8-12 h if needed. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-292](experiments/BACKLOG-archive.md#b-292)
 
 ### Docs
