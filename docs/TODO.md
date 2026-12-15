@@ -20,7 +20,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ## Now
 
-- **T-208** Rebase our `../megamek` fork onto upstream MegaMek: 3,593 commits / 9 months behind; upstream now defaults `rules_system` to Core Rules, so the harness must set Total Warfare; 20 files conflict, ~120 roll-log hooks to re-seat. Decided 2026-12-15: do it now, ahead of melee. *Next:* User picks a slot (user's fork); then set `RULES_TW` in RLGameRunner, recompile, re-validate, re-collect Java corpora, then T-209..T-214 as one sim batch. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
+- **T-208** Rebase our `../megamek` fork onto upstream MegaMek: 3,593 commits / 9 months behind; upstream now defaults `rules_system` to Core Rules, so the harness must set Total Warfare; 20 files conflict, ~120 roll-log hooks to re-seat. Decided: now. *Next:* User picks a slot (user's fork); then set `RULES_TW` in RLGameRunner, recompile, re-validate, re-collect Java corpora, then T-209..T-214 as one sim batch. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
 
 ## Next
 
