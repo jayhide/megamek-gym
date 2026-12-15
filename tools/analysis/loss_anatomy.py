@@ -369,7 +369,10 @@ def physical_counts(game) -> dict:
 
 
 def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
-        arm: str = "base") -> tuple[MegaMekConfig, list[dict]]:
+        arm: str = "base", policy=None) -> tuple[MegaMekConfig, list[dict]]:
+    """``policy`` (optional): a factory ``policy(agent, device) -> chooser`` whose ``chooser(game, obs,
+    info)`` returns the action and whose optional ``chooser.record(game)`` adds a dict under
+    ``"policy"`` to the game's record (``approach_swap.py``); default the checkpoint's greedy action."""
     if arm not in ARMS:
         raise ValueError(f"unknown arm {arm!r} (expected one of {ARMS})")
     cfg = (MegaMekConfig.load(config_path) if config_path
@@ -382,6 +385,7 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
     games = []
     for seed in seeds:
         obs, info = env.reset(seed=seed)
+        choose = policy(agent, device) if policy else None
         game = env._game
         wrec = weapon_loss.Recorder(0)
         wrec.start(game)
@@ -393,7 +397,8 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
         try:
             with weapon_loss.hooks(wrec), hooks(arec):
                 while not done:
-                    action = select_action_greedy(agent, obs, info["action_mask"], device)
+                    action = (choose(game, obs, info) if choose
+                              else select_action_greedy(agent, obs, info["action_mask"], device))
                     obs, _, term, trunc, info = env.step(action)
                     done = term or trunc
         finally:
@@ -409,7 +414,8 @@ def run(checkpoint: str, seeds: list[int], config_path: str | None = None,
                       "starts": [list(h) for h in game.deploy_hexes[:2]],
                       "arm": arm, "phys_turns": arec.phys_turns, "xm": arec.xm,
                       "phys": physical_counts(game),
-                      "reward": {k: round(float(v), 4) for k, v in (info.get("reward_components") or {}).items()}})
+                      "reward": {k: round(float(v), 4) for k, v in (info.get("reward_components") or {}).items()},
+                      **({"policy": choose.record(game)} if hasattr(choose, "record") else {})})
     env.close()
     return cfg, games
 

@@ -19,7 +19,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Reward
 
-- **D-004** Trebuchet approach under no-contact cost (scripted pace, eval-only): Tests whether the rushed approach is the lever of the Trebuchet tax (first sight 3.15 -> 1.77). *Next:* Frozen nc01 with early rounds held to sbrep pace, seeds 1-1000; workstation ~1 h. [2026-12-09](2026-12-09-no-contact-cost.md) [B-403](BACKLOG-archive.md#b-403)
+- **D-004** Trebuchet approach under no-contact cost (scripted pace, eval-only): Tests whether the rushed approach is the lever of the Trebuchet tax (first sight 3.15 -> 1.77). *Next:* Frozen nc01 with early rounds held to sbrep pace, seeds 1-1000; workstation ~1 h. [2026-12-09](2026-12-09-no-contact-cost.md) [B-403](BACKLOG-archive.md#b-403) (running: [2026-12-14-treb-approach-swap.md](2026-12-14-treb-approach-swap.md))
 
 ### Scoreboard
 
