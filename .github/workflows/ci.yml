@@ -70,9 +70,14 @@ jobs:
       run:
         working-directory: megamek-gym
     steps:
+      # Full history: tests read it (tools/analysis/survey_table.py asks whether a
+      # run's commit descends from a given one; tests/test_suite_integrity.py reads
+      # an old commit's file).
       - uses: actions/checkout@v4
         with:
           path: megamek-gym
+          fetch-depth: 0
+          persist-credentials: false
 
       # The sim embeds only the Woodland board; the others are read from
       # ../megamek/megamek/data/boards. That directory is not part of the megamek
@@ -114,9 +119,15 @@ jobs:
           pip install "$torch" --index-url https://download.pytorch.org/whl/cpu
           pip install --no-deps -e .
 
+      # tests/test_game_gif.py writes GIFs through ffmpeg (docs/demo-figures.md)
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       # tests/test_training_inspector_ui.py (skipped without a browser)
       - name: Install Chromium for the inspector page tests
         run: python -m playwright install --with-deps chromium
 
       - name: Unit tests
-        run: python -m pytest -rfEs
+        # `-n logical`: pyproject's `-n auto` counts physical cores once psutil is
+        # installed (2 on a hosted runner with 4 logical ones).
+        run: python -m pytest -n logical -rfEs
