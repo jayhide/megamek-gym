@@ -11,7 +11,7 @@ Last updated: 2026-12-14 (carried over from the 2026-12-09 wind-down note; verif
 
 ## Prepared, not dispatched
 
-- `configs/queue_known_reply_breadth_1209.yaml` → inbox name `99zb-known-reply-breadth.yaml` (20 runs + 40 evals, ~14 h; [entry](experiments/2026-12-09-known-reply-breadth.md)). Before dispatch: if the deploy head's code differs from `c410f7e`, repeat the entry's two reuse checks. Never deploy `retrain-batch` content with it.
+- `configs/queue_known_reply_breadth_1209.yaml` → inbox name `99zb-known-reply-breadth.yaml` (20 runs + 40 evals, ~14 h; [entry](experiments/2026-12-09-known-reply-breadth.md)). Reuse checks repeated on master `fe65e50` (2026-12-14): game-hash gate IDENTICAL in both pathfinder forms, trainer bit-identical; kr1208 cells reusable. A deploy head with code past `fe65e50` needs them again. Never deploy `retrain-batch` content with it.
 
 ## Held branches
 
