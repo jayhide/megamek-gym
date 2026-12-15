@@ -4,6 +4,7 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-14 | No full scoreboard retrain now (too time-expensive): the box goes to focused experiments that make progress in one specific area, each with its own control arm | — |
 | 2026-12-14 | Dispatch the known-reply breadth queue on the box while its mirror is degraded, ahead of the disk swap | [entry](experiments/2026-12-09-known-reply-breadth.md) |
 | 2026-12-06 | The Desert standoff is not a success: the model must not sit in a corner; the "Princess parked" label reports the standoff, it does not accept it | [entry](experiments/2026-12-06-desert-standoff-scope.md) |
 | 2026-12-06 | BASELINES reports W − L in every cell and labels Desert Mountain 2 draws by their measured "Princess parked" share; recipe, incentives and round cap unchanged | [entry](experiments/2026-12-06-parked-draws-and-sw-corner.md) |
