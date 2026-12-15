@@ -5,9 +5,14 @@ eager build (``LosTable(board, cache=False)``) on every hex pair and every field
 with buildings, water, elevation and a bridge; the key moves with any terrain
 difference (a collapse, one hex's elevation) and with the source fingerprint;
 a corrupt, foreign or truncated file is ignored; a missing, read-only or
-disabled cache directory still builds."""
+disabled cache directory still builds. The shared arrays cannot be written
+(tuples), and games on content-equal boards stay equal to the eager build
+through collapses, clones and the state cache. Small boards stay off disk; a
+read keeps a fingerprint directory from the prune; a stopped builder delays
+another for a bounded time only; the lock file is never a followed symlink."""
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -41,10 +46,13 @@ def _small_board() -> Board:
 
 @pytest.fixture
 def cache_dir(tmp_path, monkeypatch):
-    """A private cache directory and an empty in-process memo."""
+    """A private cache directory and an empty in-process memo; every board size
+    goes to disk (``_small_board`` is under the default threshold)."""
     d = tmp_path / "los-cache"
     monkeypatch.setenv("MEGAMEK_LOS_CACHE_DIR", str(d))
     monkeypatch.setattr(los_mod, "_TABLE_MEMO", type(los_mod._TABLE_MEMO)())
+    monkeypatch.setattr(los_mod, "_TOUCHED_DIRS", set())
+    monkeypatch.setattr(los_mod, "_DISK_MIN_HEXES", 0)
     return d
 
 
@@ -192,3 +200,152 @@ def test_game_uses_cached_table(cache_dir):
     t1, t2 = g1.los_table, g2.los_table
     assert t1._los is t2._los
     assert t1.board is b1 and t2.board is b2
+
+
+def test_small_boards_stay_off_disk(cache_dir, monkeypatch):
+    """Below ``_DISK_MIN_HEXES`` a table is memoized but never written."""
+    monkeypatch.setattr(los_mod, "_DISK_MIN_HEXES", 65)
+    board = _small_board()
+    t1, t2 = LosTable(board), LosTable(_small_board())
+    assert t1._los is t2._los
+    assert not cache_dir.exists() or not list(cache_dir.rglob("*"))
+    monkeypatch.setattr(los_mod, "_DISK_MIN_HEXES", 64)
+    los_mod._TABLE_MEMO.clear()
+    LosTable(board)
+    assert len(list(cache_dir.rglob("*.los"))) == 1
+
+
+def test_arrays_are_read_only(cache_dir):
+    """Built, read from disk, from the memo, or built uncached: every table's
+    arrays are tuples, and a write through any of them raises."""
+    board = _small_board()
+    tables = [LosTable(board, cache=False), LosTable(board)]
+    los_mod._TABLE_MEMO.clear()
+    tables += [LosTable(board), LosTable(board)]       # from disk, from the memo
+    for t in tables:
+        for field in ("_los", "_mod", "_cover"):
+            arr = getattr(t, field)
+            assert type(arr) is tuple, field
+            with pytest.raises(TypeError):
+                arr[0] = arr[0]
+        assert type(t.los_flat()) is tuple
+
+
+def _all_pairs(t: LosTable) -> list:
+    w, h = t._w, t._h
+    return [(t.has_los(x1, y1, x2, y2), t.terrain_modifier(x1, y1, x2, y2),
+             t.has_partial_cover(x1, y1, x2, y2))
+            for y1 in range(h) for x1 in range(w) for y2 in range(h) for x2 in range(w)]
+
+
+def test_shared_arrays_survive_collapses_clones_state_cache(megamek_boards_dir, cache_dir):
+    """Two games on separately loaded Downtown boards share the arrays; after
+    collapses in one, a clone of it with further collapses, and state-cache
+    and ``los_block`` use on both, the other game's table (and a fresh cached
+    table) still equals the eager build on every pair."""
+    import numpy as np
+    path = Path(megamek_boards_dir) / "Map Set 6/16x17 City (Downtown).board"
+    ref = _all_pairs(LosTable(Board.from_file(path), cache=False))
+    g1 = Game(board=Board.from_file(path), rl_start=(0, 0), opp_starts=(15, 16))
+    g2 = Game(board=Board.from_file(path), rl_start=(0, 0), opp_starts=(15, 16))
+    t1, t2 = g1.los_table, g2.los_table
+    assert t1._los is t2._los and t1 is not t2
+    bhexes = [(x, y) for x in range(16) for y in range(17) if g1.board._bldg_cf[x][y] > 0]
+    assert len(bhexes) >= 40
+    for x, y in bhexes[:20]:
+        g1.board.collapse_building(x, y)
+    lazy = g1.los_table
+    assert type(lazy).__name__ == "LazyLosTable"
+    lazy.los_flat()
+    for x1 in range(16):
+        for y1 in range(17):
+            lazy.effects(x1, y1, 1, 3, 3, 1)
+            lazy.los_at(x1, y1, 2, 4, 4, 1)
+            t1.effects(x1, y1, 5, 3, 3, 1)
+    c = g1.clone(seed=1)
+    for x, y in bhexes[20:40]:
+        c.board.collapse_building(x, y)
+    c.los_table.los_flat()
+    t2.effects(0, 0, 5, 3, 3, 1)
+    blk = t2.los_block(np.arange(50), np.arange(50))
+    blk[:] = ~blk
+    assert _all_pairs(t2) == ref
+    assert _all_pairs(t1) == ref
+    assert _all_pairs(LosTable(Board.from_file(path))) == ref
+
+
+def test_read_refreshes_fingerprint_dir_for_prune(cache_dir):
+    """A fingerprint directory only read from (never written) in the last week
+    survives another source version's prune; one untouched for a week goes."""
+    board = _small_board()
+    LosTable(board)
+    (fp_dir,) = [d for d in cache_dir.iterdir() if d.is_dir()]
+    week = 8 * 86400
+    old = time.time() - week
+    os.utime(fp_dir, (old, old))
+    stale = cache_dir / "0123456789abcdef"
+    stale.mkdir()
+    (stale / "x.los").write_bytes(b"old")
+    os.utime(stale, (old, old))
+    los_mod._TABLE_MEMO.clear()
+    LosTable(board)                                 # a read: refreshes fp_dir
+    assert time.time() - fp_dir.stat().st_mtime < 3600
+    other = cache_dir / "fedcba9876543210"
+    other.mkdir()
+    los_mod._prune_old_fingerprints(other)
+    assert fp_dir.is_dir() and not stale.exists() and other.is_dir()
+    # refreshed once per process and directory, not on every read
+    os.utime(fp_dir, (old, old))
+    los_mod._TABLE_MEMO.clear()
+    LosTable(board)
+    assert fp_dir.stat().st_mtime == pytest.approx(old)
+
+
+@pytest.mark.skipif(los_mod.fcntl is None, reason="no flock")
+def test_stopped_builder_does_not_hang(cache_dir, monkeypatch):
+    """Another holder of the board's lock (a stopped builder) delays a build by
+    ``_LOCK_WAIT_S`` at most; the waiter builds for itself and writes nothing."""
+    import fcntl
+    monkeypatch.setattr(los_mod, "_LOCK_WAIT_S", 0.3)
+    board = _small_board()
+    path = los_mod._cache_file(cache_dir, los_table_key(board))
+    path.parent.mkdir(parents=True)
+    with open(path.with_name(path.name + ".lock"), "a+b") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        t0 = time.monotonic()
+        table = LosTable(board)
+        waited = time.monotonic() - t0
+    _assert_same(table, LosTable(board, cache=False))
+    assert 0.3 <= waited < 30
+    assert not path.exists()
+    assert not [p for p in path.parent.iterdir() if p.suffix == ".tmp"]
+
+
+def test_lock_file_symlink_not_followed(cache_dir, tmp_path):
+    """A symlink planted at the lock file's name is not opened through: the
+    build goes on without the cache and the link's target is untouched."""
+    board = _small_board()
+    path = los_mod._cache_file(cache_dir, los_table_key(board))
+    path.parent.mkdir(parents=True)
+    target = tmp_path / "victim"
+    target.write_bytes(b"keep")
+    path.with_name(path.name + ".lock").symlink_to(target)
+    _assert_same(LosTable(board), LosTable(board, cache=False))
+    assert target.read_bytes() == b"keep"
+    assert not path.exists()
+
+
+def test_write_uses_fresh_temp_file(cache_dir, tmp_path):
+    """The temp file is created exclusively in the cache directory: a symlink
+    at the old fixed temp name is neither followed nor left as the table."""
+    board = _small_board()
+    path = los_mod._cache_file(cache_dir, los_table_key(board))
+    path.parent.mkdir(parents=True)
+    target = tmp_path / "victim"
+    target.write_bytes(b"keep")
+    path.with_name(f".{path.name}.{os.getpid()}.tmp").symlink_to(target)
+    LosTable(board)
+    assert target.read_bytes() == b"keep"
+    los_mod._TABLE_MEMO.clear()
+    _assert_same(LosTable(board), LosTable(board, cache=False))
+    assert path.is_file() and not path.is_symlink()

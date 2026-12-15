@@ -13,6 +13,7 @@ import hashlib
 import math
 import os
 import shutil
+import tempfile
 import time
 from array import array
 from collections import OrderedDict
@@ -1143,13 +1144,25 @@ def java_los(board: Board, ax: int, ay: int, a_abs: int, a_height: int,
 # from the terrain fields, so neither a code change nor a terrain difference
 # can hand out a stale table. Files are written atomically (temp file +
 # ``os.replace``) under an exclusive lock that also makes concurrent builders
-# of one board wait for the first; any I/O error (a read-only or missing
-# directory) falls back to the build.
+# of one board wait for the first (for at most ``_LOCK_WAIT_S``: then the waiter
+# builds for itself without writing, so a stopped builder never hangs a lane);
+# any I/O error (a read-only or missing directory) falls back to the build.
+# Boards under ``_DISK_MIN_HEXES`` hexes build in well under a second and stay
+# in the memo only (tests construct hundreds of distinct small boards). The
+# arrays are tuples: shared between every table on content-equal boards, they
+# cannot be written through one of them.
 
 _LOS_CACHE_FORMAT = b"MMLOS1\n"
 _LOS_CACHE_ENV = "MEGAMEK_LOS_CACHE_DIR"
 _TABLE_MEMO_MAX = 32
-_TABLE_MEMO: OrderedDict[bytes, tuple[list, list, list]] = OrderedDict()
+_TABLE_MEMO: OrderedDict[bytes, tuple[tuple, tuple, tuple]] = OrderedDict()
+# Smallest board (width * height) written to disk: 12x12 builds in ~1 s, 10x10
+# in ~0.4 s, 8x8 in ~0.15 s, 16x17 in ~5 s (2026-12-15, workstation).
+_DISK_MIN_HEXES = 144
+# Longest wait for another process's build of the same board (seconds).
+_LOCK_WAIT_S = 300.0
+# Fingerprint directories whose mtime this process refreshed on a read.
+_TOUCHED_DIRS: set[Path] = set()
 # Board fields the table does not read beyond what the key already holds:
 # derived from width / height (neighbor, distance, bearing tables) or from the
 # keyed terrain arrays (movement cost tables, the source HexData dict), and
@@ -1201,7 +1214,7 @@ def _cache_file(cache_dir: Path, key: bytes) -> Path:
     return cache_dir / los_source_fingerprint()[:16] / (key.hex() + ".los")
 
 
-def _encode_table(key: bytes, los: list, mod: list, cover: list) -> bytes | None:
+def _encode_table(key: bytes, los, mod, cover) -> bytes | None:
     """File body: format tag, key, pair count, SHA-256 of the payload, payload
     (line of sight and cover as 0 / 1 bytes, modifier as signed bytes)."""
     if any(m < -128 or m > 127 for m in mod):
@@ -1211,7 +1224,7 @@ def _encode_table(key: bytes, los: list, mod: list, cover: list) -> bytes | None
                      hashlib.sha256(payload).digest(), payload))
 
 
-def _decode_table(data: bytes, key: bytes, n: int) -> tuple[list, list, list] | None:
+def _decode_table(data: bytes, key: bytes, n: int) -> tuple[tuple, tuple, tuple] | None:
     """The arrays of a file written by ``_encode_table`` for ``key``, or None
     for anything else (another key or format, a truncated or altered body)."""
     head = len(_LOS_CACHE_FORMAT) + len(key) + 8
@@ -1225,32 +1238,47 @@ def _decode_table(data: bytes, key: bytes, n: int) -> tuple[list, list, list] | 
         return None
     mod = array("b")
     mod.frombytes(data[off + 2 * n:])
-    return list(map(bool, los)), mod.tolist(), list(map(bool, cover))
+    return tuple(map(bool, los)), tuple(mod.tolist()), tuple(map(bool, cover))
 
 
-def _read_cached(path: Path, key: bytes, n: int) -> tuple[list, list, list] | None:
+def _read_cached(path: Path, key: bytes, n: int) -> tuple[tuple, tuple, tuple] | None:
     try:
         data = path.read_bytes()
     except OSError:
         return None
-    return _decode_table(data, key, n)
+    arrays = _decode_table(data, key, n)
+    if arrays is not None and path.parent not in _TOUCHED_DIRS:
+        # a read keeps the fingerprint directory alive for the prune (which
+        # goes by mtime, and only writes would update it): once per process
+        _TOUCHED_DIRS.add(path.parent)
+        try:
+            os.utime(path.parent)
+        except OSError:
+            pass
+    return arrays
 
 
 def _write_cached(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    """Write through a fresh temp file in the cache directory (``mkstemp``:
+    created exclusively, never a pre-existing file or symlink), then rename."""
     try:
-        with open(tmp, "wb") as f:
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
     except OSError:
         try:
-            tmp.unlink()
+            os.unlink(tmp)
         except OSError:
             pass
 
 
 def _prune_old_fingerprints(fp_dir: Path, max_age_s: float = 7 * 86400) -> None:
-    """Drop other fingerprints' directories untouched for a week (old code)."""
+    """Drop other fingerprints' directories neither written nor read for a
+    week (old code; a read refreshes the mtime, ``_read_cached``)."""
     now = time.time()
     try:
         for d in fp_dir.parent.iterdir():
@@ -1260,10 +1288,10 @@ def _prune_old_fingerprints(fp_dir: Path, max_age_s: float = 7 * 86400) -> None:
         pass
 
 
-def cached_table_arrays(board: Board, build) -> tuple[list, list, list]:
-    """(los, mod, cover) flat arrays of ``board``'s eager table: from the
-    in-process memo, else the disk cache, else ``build()`` (stored in both).
-    The arrays are shared between tables: never mutate them."""
+def cached_table_arrays(board: Board, build) -> tuple[tuple, tuple, tuple]:
+    """(los, mod, cover) flat tuples of ``board``'s eager table: from the
+    in-process memo, else the disk cache, else ``build()`` (stored in both;
+    on disk only from ``_DISK_MIN_HEXES`` hexes). Shared between tables."""
     key = los_table_key(board)
     hit = _TABLE_MEMO.get(key)
     if hit is not None:
@@ -1272,7 +1300,7 @@ def cached_table_arrays(board: Board, build) -> tuple[list, list, list]:
     n = (board.width * board.height) ** 2
     cache_dir = los_cache_dir()
     arrays = None
-    if cache_dir is None:
+    if cache_dir is None or board.width * board.height < _DISK_MIN_HEXES:
         arrays = build()
     else:
         path = _cache_file(cache_dir, key)
@@ -1285,30 +1313,52 @@ def cached_table_arrays(board: Board, build) -> tuple[list, list, list]:
     return arrays
 
 
-def _build_locked(path: Path, key: bytes, n: int, build) -> tuple[list, list, list]:
+def _acquire(fd: int, wait_s: float) -> bool:
+    """Exclusive ``flock`` on ``fd``, waiting at most ``wait_s`` seconds: False
+    on the timeout, True when locked or when the file system has no locks
+    (the write is atomic anyway)."""
+    deadline = time.monotonic() + wait_s
+    delay = 0.01
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            pass
+        except OSError:
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        time.sleep(min(delay, left))
+        delay = min(delay * 2, 0.5)
+
+
+def _build_locked(path: Path, key: bytes, n: int, build) -> tuple[tuple, tuple, tuple]:
     """Build under an exclusive lock on the cache file's lock, so processes
     starting together on one board (a lane's env workers) build it once;
-    without a usable directory, just build."""
+    without a usable directory, or after waiting ``_LOCK_WAIT_S`` for another
+    builder, build without writing."""
     try:
         new_dir = not path.parent.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
-        lock = open(path.with_name(path.name + ".lock"), "a+b")
+        fd = os.open(path.with_name(path.name + ".lock"),
+                     os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
     except OSError:
         return build()
     if new_dir:
         _prune_old_fingerprints(path.parent)
-    with lock:
-        if fcntl is not None:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            except OSError:
-                pass
+    try:
+        locked = fcntl is None or _acquire(fd, _LOCK_WAIT_S)
         arrays = _read_cached(path, key, n)   # built by another process meanwhile
         if arrays is None:
             arrays = build()
-            data = _encode_table(key, *arrays)
-            if data is not None:
-                _write_cached(path, data)
+            if locked:
+                data = _encode_table(key, *arrays)
+                if data is not None:
+                    _write_cached(path, data)
+    finally:
+        os.close(fd)
     return arrays
 
 
@@ -1332,14 +1382,16 @@ class LosTable:
         self._w = w
         self._h = h
         # Parallel flat arrays: LOS boolean + terrain modifier int + partial cover boolean
+        # (tuples: the cached ones are shared, so neither path can be written)
         if cache:
             self._los, self._mod, self._cover = cached_table_arrays(
                 board, self._compute)
         else:
             self._compute()
 
-    def _compute(self) -> tuple[list, list, list]:
-        """Fill the three arrays over every pair (the eager build); returns them."""
+    def _compute(self) -> tuple[tuple, tuple, tuple]:
+        """Fill the three arrays over every pair (the eager build) and freeze
+        them into tuples; returns them."""
         w, h = self._w, self._h
         board = self.board
         size = w * h * w * h
@@ -1360,6 +1412,7 @@ class LosTable:
                         self._cover[flat] = compute_partial_cover(
                             board, x1, y1, x2, y2
                         )
+        self._los, self._mod, self._cover = tuple(self._los), tuple(self._mod), tuple(self._cover)
         return self._los, self._mod, self._cover
 
     def has_los(self, x1: int, y1: int, x2: int, y2: int) -> bool:
@@ -1436,9 +1489,9 @@ class LosTable:
         idx2 = y2 * self._w + x2
         return self._cover[idx1 * self._w * self._h + idx2]
 
-    def los_flat(self) -> list:
+    def los_flat(self) -> tuple:
         """The whole line-of-sight table, flat (index ``(y1 * w + x1) * w * h
-        + y2 * w + x2``). Do not mutate."""
+        + y2 * w + x2``)."""
         return self._los
 
     def los_block(self, rows, cols):

@@ -104,8 +104,8 @@ def _assert_full_equal(table: LosTable, terrain: Board) -> None:
                     assert got == want, (x1, y1, x2, y2)
     every = np.arange(n)
     assert (table.los_block(every, every) == ref_np).all()
-    assert table.los_flat() == ref._los
-    assert table._mod == ref._mod and table._cover == ref._cover
+    assert tuple(table.los_flat()) == ref._los
+    assert tuple(table._mod) == ref._mod and tuple(table._cover) == ref._cover
 
 
 def _pristine_copy(t: LosTable):
