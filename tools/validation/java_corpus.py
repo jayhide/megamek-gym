@@ -959,6 +959,56 @@ def cmd_slice_breach(args) -> int:
 
 
 # ---------------------------------------------------------------------------
+# slice-buildings (tests/data/java_corpus_building_states.json.gz)
+# ---------------------------------------------------------------------------
+
+def cmd_slice_buildings(args) -> int:
+    """The building-state slice (T-016): every move state of the corpus whose
+    record carries Java's building state (``bld``, megamek
+    ``rl-building-fields``) and whose residual classes change when the
+    comparator reads it (``corpus.board_with_buildings``) instead of the board
+    file. Both comparisons are pinned (tests/test_java_corpus_buildings.py)."""
+    import gzip
+    root = Path(args.games)
+    files = sorted(p for p in root.rglob("*.json.gz")
+                   if not args.sets or p.parent.name in args.sets.split(","))
+    states, games = [], {}
+    n = Counter()
+
+    def residual(o, board, plain):
+        if plain:
+            o = dict(o, bld=None)
+        rec = C.move_record(o, board, 0)
+        res = rec.get("res") or {}
+        return None if "skip" in res else C.classes(rec, board)
+
+    for p in files:
+        rel = str(p.relative_to(root))
+        game = C.read_game(p)
+        board = C.board_for(game["meta"]["board"])
+        for i, o in enumerate(game["obs"]):
+            if (o.get("terminated") or o.get("truncated") or not o.get("units")
+                    or not o.get("moves") or not o.get("bld")):
+                continue
+            n["move states with building state"] += 1
+            if residual(o, board, False) == residual(o, board, True):
+                continue
+            states.append(C.fixture_state("move", rel, game, i))
+            games[rel] = {k: game["meta"].get(k) for k in ("set", "driver", "firing", "forced_withdrawal",
+                                                           "rl_unit", "opp_unit", "seed")}
+    n["kept"] = len(states)
+    meta = {"megamek": root.parent.name, "sets": sorted({s["g"].split("/")[0] for s in states}),
+            "built_by": "tools/validation/java_corpus.py slice-buildings", "n": dict(n),
+            "game_meta": games}
+    out = Path(args.out)
+    with gzip.open(out, "wt", compresslevel=9) as f:
+        json.dump({"meta": meta, "states": states}, f, separators=(",", ":"))
+    print(f"{len(states)} states from {len(games)} of {len(files)} games -> {out} "
+          f"({out.stat().st_size / 1e6:.2f} MB); {dict(n)}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # breach-episodes (tests/data/breach_episodes.json.gz)
 # ---------------------------------------------------------------------------
 
@@ -1100,6 +1150,11 @@ def main(argv=None) -> int:
     p.add_argument("--sets", default="ac10,topup,skid")
     p.add_argument("--out", default=str(C.BREACH_FIXTURE))
     p.set_defaults(fn=cmd_slice_breach)
+    p = sub.add_parser("slice-buildings")
+    p.add_argument("--games", required=True)
+    p.add_argument("--sets", default="topup,skid")
+    p.add_argument("--out", default=str(C.BUILDING_FIXTURE))
+    p.set_defaults(fn=cmd_slice_buildings)
     p = sub.add_parser("pin")
     p.add_argument("--fixture", default=str(C.FIXTURE))
     p.add_argument("--out", default=str(C.FIXTURE.with_name("java_corpus_expected.json")))

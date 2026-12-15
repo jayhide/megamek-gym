@@ -42,7 +42,7 @@ Empty: pick from *Next*.
 
 ### Validation and tests
 
-- **T-016** Java corpus slice: carry building state, re-verify M-inside residue: B3 re-pin attributed 4 of 7 states to missing building state without a check. *Next:* Slice 4df46c5cb8 corpus with bld, read it in compare_moves, re-pin, 2-3 h. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-290](experiments/BACKLOG-archive.md#b-290)
+- **T-234** Sim-only moves from a unit on rubble that Java refuses as a building collapse: Downtown Preta on rubble (1,14): 2 variants to (0,16) via (1,15), Java: building_collapse (4df46c5cb8 corpus `topup/downtown_preta_hbk_s2_3` obs 34 and 37). *Next:* Read Java's collapse check for a path starting on a collapsed hex, ~1 h. [2026-12-15](experiments/2026-12-01-buildings-b3.md#addendum-2026-12-15-javas-building-state-in-the-move-comparator-t-016) `tests/test_java_corpus_buildings.py`
 
 ### Tooling and infrastructure
 

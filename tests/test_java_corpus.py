@@ -143,7 +143,11 @@ PINNED: dict[str, tuple[str, int]] = {
     # the record does not carry (the unit moved before the next observation: the sim
     # reads the roof, Java had it inside); every such state of the 4df46c5cb8 corpus,
     # which carries both, is exact (docs/experiments/2026-12-01-buildings-b4.md)
-    "M-inside": ("known (the corpus keeps no building state: basements, CF, rubble; some volley elevations)", 633),
+    # Verified since T-016 (2026-12-15) on the 4df46c5cb8 corpus, whose records carry
+    # Java's building state and which the comparator reads (corpus.board_with_buildings):
+    # M-inside 64,975 -> 0 there, 2,946 of its 2,947 inside move states variant-exact
+    # (tests/test_java_corpus_buildings.py). This slice's records carry none: the 633 stay.
+    "M-inside": ("verified (this slice keeps no building state: basements, CF, rubble; some volley elevations)", 633),
     # F-roof (27 on the slice until 2026-12-01) is gone: buildings step B4 draws a mek on
     # a roof on the roof (firing.unit_top: level + elevation + height, Java's
     # LosEffects.calculateLOS, LosEffects.java:642-653). No allowance left.
