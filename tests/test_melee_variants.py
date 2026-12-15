@@ -255,7 +255,9 @@ def test_stats_equal_the_old_inline_counting(runner, monkeypatch):
     (every ``_STATS`` field, outcome, rounds, damage, fire-plan probe) equals the record
     of the b06bbba tool, which counted inside its patched phase, on fixed seeds of
     every non-search arm."""
-    seeds = range(31, 43)
+    # every count exercised on these seeds (31-42 until t001-arm-armor: the
+    # blown-off arm's armor changed the games, and 31-42 lost the RL unit's hits)
+    seeds = range(40, 52)
     totals = {k: 0 for k in mv._STATS}
     for arm in ("base", "rlphys", "nophys", "cool", "coolphys"):
         new = mv.run(runner, arm, len(seeds), seeds[0])
@@ -351,8 +353,8 @@ def test_finish_round_is_step_tail(runner):
 def test_search_arm_seeded_and_counts(runner):
     s1 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
     s2 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
-    a = mv.run(runner, "search", 5, 36, s1)   # seeds 36 and 40: RL physical decisions
-    assert a == mv.run(runner, "search", 5, 36, s2)
+    a = mv.run(runner, "search", 8, 40, s1)   # seeds 40, 46, 47: RL physical decisions
+    assert a == mv.run(runner, "search", 8, 40, s2)
     assert sum(len(g["search"]) for g in a) >= 3
     for g in a:
         for d in g["search"]:
@@ -368,7 +370,9 @@ def test_search_picks(runner, monkeypatch):
     none = mv.PhysicalSearch(runner)
     monkeypatch.setattr(none, "values", lambda g, f, cands: [1.0] + [0.0] * (len(cands) - 1))
     seen = 0
-    for seed in range(30, 40):
+    # seeds 40, 46 and 47 have RL physical decisions (30-39 had them until
+    # t001-arm-armor changed the games)
+    for seed in range(40, 50):
         r = mv.run(runner, "rlphys", 1, seed)[0]
         e = mv.run(runner, "search", 1, seed, eq)[0]
         n = mv.run(runner, "search", 1, seed, none)[0]

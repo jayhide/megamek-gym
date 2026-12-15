@@ -59,6 +59,7 @@ import pytest
 
 from megamek_gym.sim import breach as breach_rules
 from megamek_gym.sim.game_psr import PsrMixin
+from megamek_gym.sim.unit import Unit
 from tests.sim_validation import breach_replay as BR
 from tests.sim_validation import corpus as C
 
@@ -332,6 +333,24 @@ class TestMoveReplay:
     def test_moves_exact(self, chunk):
         errors, _res = _replay_moves(_with_move()[chunk::N_CHUNKS])
         assert not errors, f"{len(errors)} difference(s):\n  " + "\n  ".join(errors[:12])
+
+    def test_continued_turn_marks_are_the_sims(self, monkeypatch):
+        """On the 171 move episodes whose next observation is the unit's own
+        continued turn (``BR.continued_turn``: 135 failed get-ups, 36 falls on a
+        first step) the comparison does not apply the damage for the sim
+        (``compare_end(apply_marks=False)``): the sim's own ``Game._stand_up`` /
+        ``_resolve_movement_psrs`` must have. Seeded error: the sim's marks
+        left out -- the two episodes whose fall took a leg or a hip then read
+        Java's MP wrong (before 2026-12-09 every episode's marks were applied
+        by the comparison and no stored episode could tell), and since the jump
+        MP waits for applyDamage too (branch hit-now-readers) the episode whose
+        fall hit a jump jet (Java's jump MP 2 at the continued turn, the sim's
+        3 without the marks)."""
+        eps = [ep for ep in _with_move() if BR.continued_turn(ep)]
+        assert Counter(_move_kind(ep) for ep in eps) == {"get-up fall": 135, "first step": 36}
+        monkeypatch.setattr(Unit, "apply_damage_marks", lambda self: None)
+        bad = [ep for ep in eps if BR.replay_move(ep, C.board_for(ep["board"]))]
+        assert len(bad) == 3 and all(_move_kind(ep) == "get-up fall" for ep in bad)
 
     def test_residual_of_the_fall_on_a_step(self):
         """What the replay sets aside, counted: differences of the sim's fall

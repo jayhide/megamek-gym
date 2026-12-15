@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spatial_agent, select_action_greedy  # noqa: E402
 from megamek_gym.config import MegaMekConfig  # noqa: E402
+from megamek_gym.reward import weapon_unusable  # noqa: E402
 from megamek_gym.sim import firing  # noqa: E402
 from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
 
@@ -97,8 +98,10 @@ def round_series(game) -> list[dict]:
                "phys": [0, 0],
                "heat": [end[0].get("heat"), end[1].get("heat")],
                "dry": [sum(bool(w.get("out_of_ammo")) for w in u.get("weapons") or []) for u in end[:2]],
+               # usable: not destroyed, breached or missing (reward.weapon_unusable)
+               # and not dry
                "ok": [[i for i, w in enumerate(u.get("weapons") or [])
-                       if not w.get("destroyed") and not w.get("out_of_ammo")] for u in end[:2]],
+                       if not weapon_unusable(w, u) and not w.get("out_of_ammo")] for u in end[:2]],
                "prone": [bool(a.get("prone")), bool(b.get("prone"))],
                "pos": [[a["x"], a["y"]], [b["x"], b["y"]]]}
         for p in e.get("physical_results") or []:

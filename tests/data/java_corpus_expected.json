@@ -22937,18 +22937,12 @@
 "unit:ac10/bf2_0_42.json.gz:29": {
 "n": [
 2
-],
-"residual": {
-"unit | value | unit | mp_run: sim lower (doomed) (unit never in water)": 1
-}
+]
 },
 "unit:ac10/bf2_0_48.json.gz:59": {
 "n": [
 2
-],
-"residual": {
-"unit | value | unit | mp_run: sim lower (doomed) (unit submerged,waded)": 1
-}
+]
 },
 "unit:ac10/bf2_0_73.json.gz:13": {
 "n": [
@@ -22969,11 +22963,7 @@
 "unit:topup/desert_jenner_jenner_s1_4.json.gz:15": {
 "n": [
 2
-],
-"residual": {
-"unit | value | unit | mp_run: sim lower (doomed) (unit never in water)": 1,
-"unit | value | unit | mp_walk: sim lower (doomed) (unit never in water)": 1
-}
+]
 },
 "unit:topup/downtown_jenner_jenner_s1_2.json.gz:26": {
 "n": [
@@ -23034,11 +23024,7 @@
 "unit:topup/woodland_jenner_jenner_s0_1.json.gz:21": {
 "n": [
 2
-],
-"residual": {
-"unit | value | unit | mp_run: sim lower (doomed) (unit never in water)": 1,
-"unit | value | unit | mp_walk: sim lower (doomed) (unit never in water)": 1
-}
+]
 },
 "unit:topup/woodland_jenner_jenner_s0_5.json.gz:23": {
 "n": [

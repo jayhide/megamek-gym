@@ -24,7 +24,10 @@ validated elsewhere: ``tests/test_val_melee_elevation.py``,
 ``tests/test_princess_physical.py``), on Java's dice:
 
 * the to-hit roll of every attack, given to the attack Java's record belongs
-  to (kick / punch, left / right),
+  to (kick / punch, left / right); a single punch draws both arms' rolls as
+  Java does (``pr.roll`` / ``pr.rollRight``, TWGameManager.java:28485, 28591),
+  so the replay gives the unused one a filler (``_UNUSED_ROLL``) -- the order
+  of the draws in Java's stream is checked by ``physical_stream.py``,
 * every hit-location roll (1d6 on the kick and punch tables, 2d6 on the
   full-body table), with Java's table and side,
 * every critical roll and the slots it destroyed (``fire_exchange._java_dice``),
@@ -33,7 +36,8 @@ validated elsewhere: ``tests/test_val_melee_elevation.py``,
   locations and critical rolls, the roll to avoid pilot damage and the
   consciousness rolls.
 
-What must then be equal, exactly: every to-hit number, hit or miss, damage,
+What must then be equal, exactly: every to-hit number (the one each attack
+resolves on: Java fixes it at declaration), hit or miss, damage,
 hit table and side, location; every critical roll applied where Java applied
 it; the triggers, base roll and target of every piloting roll and the number
 of rolls; the fall (facing, side, damage groups); the pilot rolls; that every
@@ -41,7 +45,10 @@ recorded roll was used and no roll was made that Java did not make; the order
 the attacks resolve in; and the state of both units in the next observation
 (armor, rear armor and structure per location, engine / gyro / sensor / life
 support hits, actuators, heat sinks, weapons, ammunition, pilot hits, prone,
-facing, destroyed).
+facing, destroyed); and, after the phase, every unit's heat after the heat
+phase (``Game._resolve_heat`` with Java's wake-up rolls; phases with a heat-phase
+roll are not compared), so that an engine hit by a kick heats the unit that
+round (HeatResolver.java:338).
 
 Roles swapped (``swap=True``): the same phases replayed with Java's Princess
 unit as the sim's RL unit and Java's RL unit as the sim's opponent (Princess's
@@ -77,7 +84,7 @@ from megamek_gym.sim import game_combat, game_psr, melee
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_exchange import (
-    ExchangeResult, _compare_phase_psrs, _Dice, _java_after, _java_dice, _Phase,
+    ExchangeResult, _compare_phase_psrs, _Dice, _java_after, _java_dice, _Phase, damage_event_seqs,
     _sync_spent_slots,
 )
 from tests.sim_validation.fire_plan import _apply_fire_state, unit_name
@@ -95,6 +102,12 @@ THIN = {"armor": {k: 2 for k in _ALL if k != "HD"}}
 # (through-armor criticals on a 2, rear hits).
 PRONE = {"prone": True, "destroy_locations": ["RL", "LL"],
          "armor": {k: 2 for k in ("CT", "LT", "RT", "LA", "RA")}}
+# Down for good, nothing left but the head and a thinly armored center torso:
+# every hit off the head moves inward to the center torso.
+ENGINE = {"prone": True, "destroy_locations": ["RL", "LL", "LA", "RA", "LT", "RT"],
+          "armor": {"CT": 2}, "heat": 7}
+
+KO = {"armor": {k: 2 for k in ("LA", "RA", "LT", "RT")}, "crew_hits": 4}
 
 _WOODLAND = "Map Set 6/16x17 Woodland"
 _DESERT = "Map Set 3/16x17 Desert Mountain 2"
@@ -114,8 +127,75 @@ PHYSICAL_FIXTURES = {
     "physical_preta_hunchback": (HBK, PRETA, _WOODLAND, (8, 8), (8, 9), THIN, 14),
     "physical_trebuchet_jenner": (JR7D, TBT, _WOODLAND, (5, 5), (5, 4), THIN, 14),
     "physical_jenner_prone": (TBT, JR7D, _WOODLAND, (8, 8), (8, 9), PRONE, 14),
+    # Princess's left arm destroyed (_OPP_STATE) and the RL unit on the hilltop:
+    # she cannot kick up a level, so she punches it with her right arm alone
+    # (Java draws both arms' to-hit rolls for every punch and resolves a right
+    # one on the second, TWGameManager.java:28556-28561, 11612)
+    "physical_punch_right": (HBK, HBK, _WOODLAND, (5, 4), (5, 5), THIN, 14),
+    # the same with her right arm destroyed: a left punch alone, its to-hit roll
+    # the first of the two Java draws
+    "physical_punch_left": (HBK, HBK, _WOODLAND, (5, 4), (5, 5), THIN, 14),
+    # a Trebuchet down for good with only its head and center torso left, held
+    # at heat 7 before every move (_STEP_STATE): every kick but a 12 lands on
+    # the center torso, and the engine's +5 of a critical hit taken in the
+    # physical phase shows in the heat phase of the same round
+    # (HeatResolver.java:338). Heat 7 is 3 under its capacity (the 10 engine
+    # sinks left of 18), so the heat phase's orders part: the engine's heat
+    # added before dissipating (Java: heatBuildup, :338, added to the heat at
+    # :477, dissipation after) gives max(0, 7 + 5 * hits - 10) = 0 / 2 / 7 for
+    # 0 / 1 / 2 engine hits, dissipating first 0 / 5 / 10, none at all 0 / 0 / 0
+    # (at heat 10, the capacity, the first two agree: 0 / 5 / 10)
+    "physical_engine_heat": (TBT, JR7D, _WOODLAND, (8, 8), (8, 9), ENGINE, 20),
+    # a pilot with four hits: a head hit knocks it out at once, so a double
+    # punch's left arm can leave the right arm's target immobile (-4) -- a number
+    # Java fixed at declaration (preTreatPhysicalAttack). Thin arms and side
+    # torsos make Princess punch (PhysicalCalculator.punchThroughMod) rather
+    # than kick; the center torso and the legs keep their armor, so the game
+    # lasts until a head hit.
+    "physical_hunchback_ko": (HBK, HBK, _WOODLAND, (8, 8), (8, 9), KO, 20),
 }
-PHYSICAL_PORT = 150          # conftest port offsets 150 .. 150 + len - 1
+# Princess's unit's injected state beyond her destroyed weapons, and the RL
+# unit's state sent again before every RL move (collector ``step_state``)
+_OPP_STATE = {"physical_punch_right": {"destroy_locations": ["LA"]},
+              "physical_punch_left": {"destroy_locations": ["RA"]}}
+_STEP_STATE = {"physical_engine_heat": {"heat": 7}}
+# seeded games a fixture may play to meet its coverage floor, where conftest's
+# COVERAGE_TRIES is too few (the left punch's knock-out: about one game in four)
+PHYSICAL_TRIES = {"physical_hunchback_ko": 20}
+PHYSICAL_PORT = 150          # conftest port offsets 150 .. 157 (the first eight)
+# the fixtures added after the first eight (150 + 8 = 158, 159, then 145: the
+# offsets from 160 on belong to the water traces)
+_EXTRA_PORTS = {"physical_punch_right": 158, "physical_engine_heat": 159,
+                "physical_hunchback_ko": 145, "physical_punch_left": 146}
+
+
+# What ``validate_physical_trace`` reads of an observation: the fields a stored
+# game keeps (``game_record``; tests/data/physical_trebuchet_jenner_games.json.gz)
+RECORD_FIELDS = ("units", "final_units", "firing_report", "roll_log", "round",
+                 "terminated", "truncated")
+
+
+def game_record(trace) -> dict:
+    """A collected game as a stored replay record: its seed and every
+    observation cut to ``RECORD_FIELDS`` (the board, the legal-move lists and
+    the rest are not read by the replay)."""
+    return {"seed": trace.config.rng_seed,
+            "obs": [{k: s.raw_obs[k] for k in RECORD_FIELDS if k in s.raw_obs}
+                    for s in trace.steps]}
+
+
+def trace_from_record(record: dict):
+    """A stored replay record as the trace ``validate_physical_trace`` reads."""
+    from types import SimpleNamespace
+    return SimpleNamespace(steps=[SimpleNamespace(raw_obs=o, step_idx=i)
+                                  for i, o in enumerate(record["obs"])])
+
+
+def physical_port(name: str) -> int:
+    """The conftest port offset of a physical fixture."""
+    if name in _EXTRA_PORTS:
+        return _EXTRA_PORTS[name]
+    return PHYSICAL_PORT + list(PHYSICAL_FIXTURES).index(name)
 
 
 def fixture_board(megamek_dir: str, name: str):
@@ -136,13 +216,16 @@ def collect_physical_trace(megamek_dir: str, port: int, name: str, seed: int):
     # every weapon of Java's list (the Preta's AMS is one there, equipment in
     # the sim template)
     tmpl = UNIT_TEMPLATES[opp]
-    ents = [{"owner": 1, "weapons_destroyed": list(range(len(tmpl.weapons) + tmpl.has_ams))}]
+    ents = [{"owner": 1, "weapons_destroyed": list(range(len(tmpl.weapons) + tmpl.has_ams)),
+             **_OPP_STATE.get(name, {})}]
     if state:
         ents.append(dict(owner=0, **state))
+    step = _STEP_STATE.get(name)
     return collect_game_trace(
         megamek_dir=megamek_dir, port=port, max_rounds=rounds, rl_unit=rl, opponent_unit=opp,
         board=board, rl_fixed_coords=rl_xy, opponent_fixed_coords=opp_xy,
-        firing_strategy="none", rng_seed=seed, initial_state={"entities": ents})
+        firing_strategy="none", rng_seed=seed, initial_state={"entities": ents},
+        step_state=None if step is None else {"entities": [dict(owner=0, **step)]})
 
 
 # What each fixture is for, beyond three physical hits and a critical roll
@@ -157,6 +240,10 @@ _NEEDS = {
     "physical_preta_hunchback": ("kick", "fall"),
     "physical_trebuchet_jenner": (),
     "physical_jenner_prone": ("hit on the full-body table",),
+    "physical_punch_right": ("single right punch hit",),
+    "physical_punch_left": ("single left punch hit",),
+    "physical_engine_heat": ("engine hit in a physical phase",),
+    "physical_hunchback_ko": ("pilot knocked out between two punches",),
 }
 
 
@@ -182,10 +269,33 @@ def physical_requirement(name: str):
             "hit on the full-body table": "normal" in hit_tables,
             "fall": any(p.get("fall_facing", -1) != -1 and p.get("base_modifier_count", -1) >= 0
                         for log in logs for p in log.get("psrs", [])),
+            **{f"single {arm} punch hit": any(
+                [a["attack_type"] for a in log.get("physical_attacks", [])] == [f"punch_{arm}"]
+                and log["physical_attacks"][0]["hit"] for log in logs) for arm in ("left", "right")},
+            # in a round the game goes on after (its heat phase is compared)
+            "engine hit in a physical phase": any(
+                any("Engine" in x for x in c.get("crits_applied", [])) and any(
+                    a["seq"] < c["seq"] for a in log.get("physical_attacks", []))
+                for s, log in zip(trace.steps, logs)
+                if not (s.raw_obs.get("terminated") or s.raw_obs.get("truncated"))
+                for c in log.get("crits", [])),
+            "pilot knocked out between two punches": any(_knocked_out_between(log)
+                                                         for log in logs),
         }
         missing += [f"a {k}" for k in _NEEDS[name] if not have[k]]
         return missing
     return need
+
+
+def _knocked_out_between(log: dict) -> bool:
+    """A double punch whose left punch knocked the target's pilot out before
+    the right one resolved (a failed consciousness roll between the two)."""
+    pas = {a["attack_type"]: a for a in log.get("physical_attacks", [])}
+    if set(pas) != {"punch_left", "punch_right"}:
+        return False
+    lo, hi = sorted((pas["punch_left"]["seq"], pas["punch_right"]["seq"]))
+    return any(c["kind"] == "consciousness" and not c["passed"] and lo < c["seq"] < hi
+               for c in log.get("crew_rolls", []))
 
 
 # ---------------------------------------------------------------------------
@@ -227,6 +337,10 @@ def _sim_choice_key(att: dict | None) -> tuple | None:
     return (att["attack_type"], att["arm_or_leg_idx"])
 
 
+# the stand-in for the unused arm's roll of a single punch (any 2d6 value)
+_UNUSED_ROLL = 7
+
+
 class _PhysDice(_Dice):
     """Java's dice; also the fall-direction die (``randint(0, 5)``)."""
 
@@ -263,13 +377,17 @@ class PhysicalResult(ExchangeResult):
     double_punches: int = 0         # double punches replayed (left arm first)
     double_both_hit: int = 0        # ... with both punches landing
     blown_off_sink_limbs: int = 0   # limbs blown off with working heat sinks in them
+    blown_off_checked: int = 0      # Java's 12s on a limb, sim's outcome compared
+    limb_mounts_compared: int = 0   # weapons of a lost location: mount state vs Java's record
     psr_order_phases: int = 0       # phases in which two units made end-of-phase rolls
     rl_declared: int = 0            # swap: Java's attack declared by the sim's RL unit
+    heat_compared: int = 0          # unit heats compared after the heat phase
+    engine_hit_rounds: int = 0      # ... of a unit whose engine was hit in the physical phase
 
     def summary(self) -> str:
         return (f"{self.rounds} physical phases, {self.physical} attacks ({self.physical_hits} hits: "
                 f"{dict(self.attack_kinds)}), {self.crit_rolls} crit rolls "
-                f"({self.tac_rolls} through-armor), limbs blown off {self.blown_off}, "
+                f"({self.tac_rolls} through-armor), limbs blown off {self.blown_off} ({self.blown_off_checked} outcomes compared), "
                 f"PSR records {self.psr_rolls}, falls {self.falls} ({self.fall_groups} groups), "
                 f"pilot-avoid rolls {self.pilot_avoid}, pilot rolls {self.pilot_rolls}, "
                 f"{self.states_compared} unit states exact ({self.partial_states} partial), "
@@ -277,7 +395,8 @@ class PhysicalResult(ExchangeResult):
                 f"tables {dict(sorted(self.tables.items()))}, {len(self.skipped)} skipped; "
                 f"double punches {self.double_punches} ({self.double_both_hit} both landing), "
                 f"limbs blown off with sinks {self.blown_off_sink_limbs}; "
-                f"{len(self.errors)} errors")
+                f"heats {self.heat_compared} ({self.engine_hit_rounds} after a physical-phase "
+                f"engine hit); {len(self.errors)} errors")
 
 
 @contextmanager
@@ -339,8 +458,17 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
                 if dmg != rec["damage"]:
                     errors.append(f"{where}: {rec['attack_type']} damage sim {dmg}, Java {rec['damage']}")
             # the to-hit roll, drawn at declaration (the sim declares every
-            # attack before resolving any, as Java's preTreatPhysicalAttack)
+            # attack before resolving any, as Java's preTreatPhysicalAttack);
+            # a punch with one arm draws the other arm's roll too, unused, in
+            # Java's order (pr.roll left, pr.rollRight right,
+            # TWGameManager.java:28485, 28591): its value is not in Java's
+            # records (TestDiceStream reads it from Java's dice stream)
+            single_punch = kind == "punch" and ("punch", 1 - idx) not in by_key
+            if single_punch and idx == 0:
+                dice.push2d6(_UNUSED_ROLL)
             dice.push2d6(rec["to_hit_roll"])
+            if single_punch and idx == 1:
+                dice.push2d6(_UNUSED_ROLL)
             return tn
         return wrapper
 
@@ -350,6 +478,11 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
         if rec is not None:
             state["current"] = rec
             state["order"].append(rec["seq"])
+            # the number the attack resolves on: Java's, fixed at declaration
+            # (preTreatPhysicalAttack), whatever an earlier attack of the phase did
+            if part["tn"] != rec["to_hit_tn"]:
+                errors.append(f"{where}: {rec['attack_type']} resolves on to-hit "
+                              f"{part['tn']}, Java {rec['to_hit_tn']}")
             if rec["hit"]:
                 # the attack's own critical rolls first (written after the
                 # attack's record, before the next attack's first record),
@@ -504,12 +637,13 @@ def _compare_state(res: PhysicalResult, tag: str, unit, ju: dict, name: str, is_
     jarmor = {a["location"]: a for a in ju["armor"]}
     for loc in Location:
         a = jarmor[LOC_NAMES[loc]]
+        # every location, destroyed or not: Java's ARMOR_DOOMED /
+        # ARMOR_DESTROYED (< 0) of a destroyed or blown-off location is the
+        # sim's 0 (firing._destroy_location; a state rebuilt from a Java record
+        # carries the sentinels themselves, tests/sim_validation/reconstruct.py);
+        # no location masked
         java_vals = [max(0, a["armor"]), max(0, a.get("rear_armor") or 0), max(0, a["internal"])]
         sim_vals = [max(0, v) for v in unit.armor[loc]]
-        if unit.loc_destroyed[loc]:
-            sim_vals = [0, 0, 0]
-        if a["internal"] <= 0:
-            java_vals = [0, 0, 0]
         if sim_vals != java_vals:
             res.errors.append(f"{tag}: {LOC_NAMES[loc]} armor/rear/internal sim={sim_vals} "
                               f"java={java_vals}")
@@ -554,12 +688,90 @@ def _compare_state(res: PhysicalResult, tag: str, unit, ju: dict, name: str, is_
                       if u.weapon_destroyed[i] and not unit.loc_destroyed[w.location])
     if lost(unit) != lost(java):
         res.errors.append(f"{tag}: destroyed weapons sim={lost(unit)} java={lost(java)}")
+    # The weapons of a lost limb as Java's own record tells blown off from
+    # destroyed: after ``Entity.applyDamage`` (Java's next observation) the
+    # mounts of a location destroyed by damage are destroyed, those of a limb
+    # blown off are missing, and ``Mounted.isDestroyed()`` -- the
+    # observation's ``destroyed`` -- stays false for them unless a critical hit
+    # took the weapon first (Entity.destroyLocation, Entity.java:12519-12553).
+    # Independent of the replay's statement of Java's rule
+    # (``fire_exchange.java_blows_limb_off``): the sim's mount state against
+    # Java's record.
+    gone = [(w.name, LOC_NAMES[w.location], bool(unit.weapon_mount_destroyed[i]),
+             bool(java.weapon_mount_destroyed[i]))
+            for i, w in enumerate(unit.template.weapons)
+            if unit.loc_destroyed[w.location] or java.loc_destroyed[w.location]]
+    res.limb_mounts_compared += len(gone)
+    bad = [g for g in gone if g[2] != g[3]]
+    if bad:
+        res.errors.append(f"{tag}: mounts of a lost location (name, loc, sim destroyed, Java "
+                          f"destroyed): {bad}")
 
 
 _LEGS = (Location.RL, Location.LL)
 _ARMS = (Location.RA, Location.LA)
 _LIMBS = {"hip_hits": _LEGS, "leg_actuator_hits": _LEGS, "shoulder_destroyed": _ARMS,
           "upper_arm_destroyed": _ARMS, "lower_arm_destroyed": _ARMS}
+
+
+def _phase_units(pre: dict, fr: dict, res: PhysicalResult, where: str):
+    """Both units as the physical phase found them (the previous observation's
+    state, the firing report's position, facing, movement and armor), with
+    Princess's spot action: ``(units, names, rl, opp)``, or None (skipped)."""
+    pre_units = {u["id"]: u for u in pre["units"]}
+    ents = {fr["rl_entity"]["entity_id"]: fr["rl_entity"],
+            fr["opp_entity"]["entity_id"]: fr["opp_entity"]}
+    if set(ents) != set(pre_units):
+        res.skipped.append(f"{where}: units {sorted(pre_units)} vs report {sorted(ents)}")
+        return None
+    names = {i: unit_name(u) for i, u in pre_units.items()}
+    units = {}
+    for i, u in pre_units.items():
+        unit = reconstruct_unit(u, names[i])
+        _sync_spent_slots(unit, u)
+        _sync_sink_and_jet_slots(unit, u)
+        _apply_fire_state(unit, ents[i])
+        units[i] = unit
+    rl = units[fr["rl_entity"]["entity_id"]]
+    opp = units[fr["opp_entity"]["entity_id"]]
+    # Princess's spot action (not ported to the sim's game: docs/TODO.md T-057, "Princess's
+    # spot action"): with no weapon she spots every firing phase in which
+    # she sees the RL unit (Princess.java:1200, FireControl.java:2578: no
+    # plan, not spotting yet, line of sight; adjacent here), +1 on her
+    # physical to-hit (PhysicalAttackAction.java:238). The report's flag is
+    # read at the RL unit's firing turn: hers only when she declared first,
+    # and then it must be set.
+    unarmed = all(opp.weapon_destroyed) and (not opp.template.has_ams or opp.ams_destroyed)
+    if _princess_first(pre, opp.owner):
+        res.spot_checked += 1
+        if unarmed and not fr["opp_entity"].get("spotting"):
+            res.errors.append(f"{where}: Princess declared first, has no weapon and did "
+                              f"not spot")
+        opp.spotting = bool(fr["opp_entity"].get("spotting"))
+    elif unarmed:
+        opp.spotting = True
+    else:
+        res.skipped.append(f"{where}: Princess armed and declared after the report: "
+                           f"spot action unknown")
+        return None
+    return units, names, rl, opp
+
+
+def _phase_game(units: dict, names: dict, rl, opp, board, swap: bool = False) -> Game:
+    """A ``Game`` holding the phase's two units (*swap*: Java's Princess unit
+    as the sim's RL unit, Princess's own attack off)."""
+    if swap:
+        game = Game(rl_unit_name=names[opp.entity_id],
+                    opponent_unit_names=[names[rl.entity_id]],
+                    rl_start=(opp.x, opp.y), opp_starts=[(rl.x, rl.y)], board=board)
+        game.rl_unit, game.opp_units = opp, [rl]
+        game.princess_physical = False
+    else:
+        game = Game(rl_unit_name=names[rl.entity_id],
+                    opponent_unit_names=[names[opp.entity_id]],
+                    rl_start=(rl.x, rl.y), opp_starts=[(opp.x, opp.y)], board=board)
+        game.rl_unit, game.opp_units = rl, [opp]
+    return game
 
 
 def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
@@ -595,42 +807,10 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
             continue
 
         # --- both units as the physical phase found them ---
-        pre_units = {u["id"]: u for u in pre["units"]}
-        ents = {fr["rl_entity"]["entity_id"]: fr["rl_entity"],
-                fr["opp_entity"]["entity_id"]: fr["opp_entity"]}
-        if set(ents) != set(pre_units):
-            res.skipped.append(f"{where}: units {sorted(pre_units)} vs report {sorted(ents)}")
+        built = _phase_units(pre, fr, res, where)
+        if built is None:
             continue
-        names = {i: unit_name(u) for i, u in pre_units.items()}
-        units = {}
-        for i, u in pre_units.items():
-            unit = reconstruct_unit(u, names[i])
-            _sync_spent_slots(unit, u)
-            _sync_sink_and_jet_slots(unit, u)
-            _apply_fire_state(unit, ents[i])
-            units[i] = unit
-        rl = units[fr["rl_entity"]["entity_id"]]
-        opp = units[fr["opp_entity"]["entity_id"]]
-        # Princess's spot action (not ported to the sim's game: docs/TODO.md T-057, "Princess's
-        # spot action"): with no weapon she spots every firing phase in which
-        # she sees the RL unit (Princess.java:1200, FireControl.java:2578: no
-        # plan, not spotting yet, line of sight; adjacent here), +1 on her
-        # physical to-hit (PhysicalAttackAction.java:238). The report's flag is
-        # read at the RL unit's firing turn: hers only when she declared first,
-        # and then it must be set.
-        unarmed = all(opp.weapon_destroyed) and (not opp.template.has_ams or opp.ams_destroyed)
-        if _princess_first(pre, opp.owner):
-            res.spot_checked += 1
-            if unarmed and not fr["opp_entity"].get("spotting"):
-                res.errors.append(f"{where}: Princess declared first, has no weapon and did "
-                                  f"not spot")
-            opp.spotting = bool(fr["opp_entity"].get("spotting"))
-        elif unarmed:
-            opp.spotting = True
-        else:
-            res.skipped.append(f"{where}: Princess armed and declared after the report: "
-                               f"spot action unknown")
-            continue
+        units, names, rl, opp = built
 
         # --- Java's records of the phase ---
         hit_locs, crits, crew = {}, {}, {}
@@ -655,30 +835,25 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
             weapon_names={u["id"]: {w["name"] for w in u["weapons"]} for u in pre["units"]},
             java_units=java_after,
             crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew.items()},
-            crew_unapplied=unapplied)
+            crew_unapplied=unapplied, event_seqs=damage_event_seqs(now))
         java_psrs = {}
         for p in sorted(end_psrs, key=lambda p: p["seq"]):
             java_psrs.setdefault(p["entity_id"], []).append(p)
 
         # --- the sim's physical phase on those dice ---
-        if swap:
-            # Java's Princess unit is the sim's RL unit; Princess's own attack off
-            game = Game(rl_unit_name=names[opp.entity_id],
-                        opponent_unit_names=[names[rl.entity_id]],
-                        rl_start=(opp.x, opp.y), opp_starts=[(rl.x, rl.y)], board=board)
-            game.rl_unit, game.opp_units = opp, [rl]
-            game.princess_physical = False
-        else:
-            game = Game(rl_unit_name=names[rl.entity_id],
-                        opponent_unit_names=[names[opp.entity_id]],
-                        rl_start=(rl.x, rl.y), opp_starts=[(opp.x, opp.y)], board=board)
-            game.rl_unit, game.opp_units = rl, [opp]
+        game = _phase_game(units, names, rl, opp, board, swap)
         dice = _PhysDice(res.errors, where)
         dice.declaring = False
         game.rng = dice
         n_err = len(res.errors)
         attacks = sorted(now["physical_attacks"], key=lambda a: a["seq"])
         sinks_before = {uid: dict(u.heat_sink_slots_remaining) for uid, u in units.items()}
+        engine_before = {uid: u.engine_hits for uid, u in units.items()}
+        # the firing phase's heat, as Game._resolve_firing adds it (no weapon
+        # fired: Princess has none, the RL side holds its fire)
+        for unit in units.values():
+            if not unit.destroyed:
+                game_combat.apply_heat(unit, 0)
         with _java_dice(phase, dice, res.errors, where), \
                 _java_physical(phase, res, dice, game, attacks, java_psrs, where, swap) as st:
             try:
@@ -689,6 +864,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
             except Exception as exc:    # a sim that has left Java's path: an error, not a crash
                 res.errors.append(f"{where}: the replay raised {exc!r}")
         res.rounds += 1
+        _replay_heat_phase(res, game, units, names, now, java_after, engine_before, where)
         java_psr_order = [uid for uid, _ in sorted(
             ((uid, min(p["seq"] for p in v)) for uid, v in java_psrs.items() if v),
             key=lambda t: t[1])]
@@ -705,6 +881,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
         res.tac_rolls += sum(1 for h in now["hit_locations"]
                              if h["roll"] == 2 and h["table"] == "normal")
         res.blown_off += len(phase.blown_off)
+        res.blown_off_checked += phase.blown_off_checked
         res.blown_off_sink_limbs += sum(1 for uid, loc in phase.blown_off
                                         if sinks_before[uid].get(Location[loc]))
         if sorted(a["attack_type"] for a in attacks) == ["punch_left", "punch_right"]:
@@ -749,6 +926,42 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
         if len(res.errors) > n_err:
             res.errors.append(f"{where}: ^ java attacks {[(a['attack_type'], a['to_hit_tn'], a['to_hit_roll'], a['hit_location'], a['damage']) for a in attacks]}")
     return res
+
+
+def _replay_heat_phase(res: PhysicalResult, game: Game, units: dict, names: dict, now: dict,
+                       java_after: dict, engine_before: dict, where: str) -> None:
+    """The round's heat phase after the replayed physical phase
+    (``Game._resolve_heat``: the engine's heat, dissipation, the end phase's
+    wake-up rolls on Java's dice), each surviving unit's heat against Java's
+    next observation. Not compared: phases with a heat-phase roll record
+    (shutdown / ammunition / startup: ``heat_checks``), skipped and counted."""
+    if now["heat_checks"]:
+        res.skipped.append(f"{where}: heat-phase rolls (heat not compared)")
+        return
+    dice = _Dice(res.errors, f"{where} heat phase")
+    dice.declaring = False
+    for c in sorted(now["crew_rolls"], key=lambda c: c["seq"]):
+        if c["kind"] == "wake_up" and c["roll"] >= 0:
+            dice.push2d6(c["roll"])
+    game.rng = dice
+    try:
+        game._resolve_heat()
+    except Exception as exc:    # a sim that has left Java's path: an error, not a crash
+        res.errors.append(f"{where}: the heat phase raised {exc!r}")
+        return
+    if dice.q:
+        res.errors.append(f"{where}: {len(dice.q)} of Java's wake-up dice not used by the sim")
+    for uid, unit in units.items():
+        ju = java_after.get(uid)
+        if unit.destroyed or ju is None or ju.get("destroyed") or "heat" not in ju:
+            continue
+        res.heat_compared += 1
+        if unit.engine_hits > engine_before[uid]:
+            res.engine_hit_rounds += 1
+        if unit.heat != ju["heat"]:
+            res.errors.append(f"{where} unit {uid} ({names[uid]}): heat after the heat phase "
+                              f"sim {unit.heat}, Java {ju['heat']} (engine hits "
+                              f"{engine_before[uid]} -> {unit.engine_hits})")
 
 
 def _declare_as_rl(game: Game, res: PhysicalResult, attacks: list[dict], where: str) -> None:

@@ -53,6 +53,14 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         internal_max = loc_dict.get("internal_max", tmpl.armor[Location(loc_idx)][2])
         if internal <= 0 and internal_max > 0:
             unit.loc_destroyed[loc_idx] = True
+        # Java writes ``Entity.getInternal`` raw: IArmorState.ARMOR_DOOMED (-2)
+        # for a location lost in the current phase, ARMOR_DESTROYED (-3) once
+        # ``Entity.applyDamage`` has run (IArmorState.java:41-43,
+        # ObservationBuilder.java:692). Doomed is the sim's
+        # ``locs_lost_this_phase`` (``Unit.leg_bad``: MP and piloting count the
+        # leg from ``apply_damage_marks`` on, BipedMek.getWalkMP / isLocationBad).
+        if internal == -2:
+            unit.locs_lost_this_phase.add(Location(loc_idx))
 
     # Weapon destroyed flags
     # Matched by name (n-th weapon of that name), not by list position: Java's

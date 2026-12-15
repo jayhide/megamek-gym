@@ -12,7 +12,9 @@ if TYPE_CHECKING:
 
 
 def apply_heat(unit: Unit, heat_generated: int) -> None:
-    """Add heat from weapons fire, movement, stand-up attempts and engine damage."""
+    """Add the round's heat from weapons fire, movement and stand-up attempts
+    (at the firing phase; the engine's heat is the heat phase's,
+    ``engine_crit_heat``)."""
     # Movement heat: walking = +1, running = +2, sprinting = +3 (TW p.153 / TacOps)
     # Jump heat: max(3, hexes jumped) — Java Engine.getJumpHeat(movedMP) of
     # Entity.delta_distance (TWGameManager.java:8373), not of the MP used: a
@@ -33,15 +35,19 @@ def apply_heat(unit: Unit, heat_generated: int) -> None:
     # round at 3 = 19 + 1 walk + 1 stand-up - 18).
     heat_generated += unit.standup_attempts
 
-    # Engine damage: +5 heat per damaged engine slot (fusion only), but only
-    # while the engine is running: Java Mek.getEngineCritHeat() returns 0 for a
-    # shut-down mek.  unit.shutdown here is the state the unit entered the round
-    # in (HeatResolver adds the engine heat before its startup / shutdown rolls,
-    # as check_overheat / attempt_startup run after this).
-    if not unit.shutdown:
-        heat_generated += 5 * unit.engine_hits
-
     unit.heat += heat_generated
+
+
+def engine_crit_heat(unit: Unit) -> int:
+    """Java ``Mek.getEngineCritHeat()`` (Mek.java:1453-1465): +5 per hit engine
+    slot (fusion only) while the engine runs, 0 for a shut-down mek. Added in
+    the heat phase (``HeatResolver.resolveHeat``, HeatResolver.java:338), so an
+    engine hit taken in the physical phase heats the unit in the same round;
+    ``unit.shutdown`` there is still the state the unit entered the round in
+    (the startup / shutdown rolls come after it)."""
+    if unit.shutdown:
+        return 0
+    return 5 * unit.engine_hits
 
 
 def compute_water_heat_bonus(unit: Unit, water_depth: int) -> int:

@@ -28,6 +28,7 @@ import hashlib
 from typing import NamedTuple
 
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math
+from megamek_gym.reward import weapon_unusable
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import java_hex_direction
 from megamek_gym.sim.los import LosTable, compute_los, los_in_building
@@ -143,7 +144,9 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
         total += 2
 
     for w in unit_obs.get("weapons", []):
-        if w.get("destroyed", False):
+        # Java skips weapon.isCrippled(): destroyed (from applyDamage on: a
+        # weapon hit this phase still counts), breached, missing
+        if weapon_unusable(w, unit_obs):
             continue
         # Out of ammo: Java skips weapon.isCrippled() (destroyed or dry)
         if w.get("out_of_ammo", False):

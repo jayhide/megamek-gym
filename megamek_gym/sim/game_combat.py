@@ -11,7 +11,7 @@ from megamek_gym.sim.firing import (
 )
 from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
-    dissipate_heat,
+    dissipate_heat, engine_crit_heat,
 )
 from megamek_gym.sim.crew import (
     life_support_heat_damage, suffocation_check, wake_up_roll,
@@ -659,6 +659,9 @@ class CombatPhaseMixin:
             # is out of the game): no dissipation, no shutdown / ammo dice
             if unit.destroyed:
                 continue
+            # the engine's heat of the heat phase, after the physical attacks
+            # (HeatResolver.java:338: heatBuildup += getEngineCritHeat())
+            unit.heat += engine_crit_heat(unit)
             # A unit on a bridge deck is above the water, not in it (Java
             # Mek.sinksUnderwater: elevation >= 0 -> 0; trace 2026-11-25: a
             # Locust at heat 19 on the BattleForce 2 bridge ends at 9, its

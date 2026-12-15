@@ -385,6 +385,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         step then moves the RL unit only.
         """
         self._fire_target = fire_target
+        # the firing report the observation this step returns carries is this
+        # step's own: none for a round that ends in its movement phase or a
+        # step after the game ended (the reward reads it: ExpectedDamageReward)
+        self._last_firing_report = None
         if self.terminated or self.truncated:
             return self._build_terminal_observation()
 
@@ -546,7 +550,12 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             self._append_round_log(None, self._pending_opp_move_infos, {}, [])
             self._opp_moved = False
             self._pending_opp_move_infos = []
-            return self._build_terminal_observation()
+            obs = self._build_terminal_observation()
+            # the step is paid for the round it closed: the line of sight
+            # that round ended with, before the opponents' move ended the game
+            obs["round_end"] = {k: round_end[k] for k in
+                                ("has_los_current", "has_los_current_per_enemy")}
+            return obs
         obs = self._build_observation()
         obs["round_end"] = round_end
         return obs
@@ -728,8 +737,23 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         return obs
 
     def _build_terminal_observation(self) -> dict:
+        """The observation that ends the game.  Its ``has_los_current`` stays
+        False (the observation vector's terminal value); the line of sight the
+        game ended with goes to the reward in ``round_end`` (``MegaMekSimEnv.
+        _reward_view``), and the step's firing report, when it had a firing
+        phase, rides along as on every other step, so the last step is paid
+        by the same rule (CoverReward with ``cover_requires_los``,
+        ExpectedDamageReward).
+
+        Every unit's damage is applied first (``Unit.apply_damage_marks``):
+        Java ends a game in its END phase, after ``resetEntityPhase``
+        (``Entity.applyDamage``) and before ``victory()``
+        (TWPhaseEndManager.java:277-290), so the units it ends with read
+        every hit as applied (weapons destroyed, jets lost, MP)."""
+        for unit in (self.rl_unit, *self.opp_units):
+            unit.apply_damage_marks()
         self._cached_rl_moves = []
-        return {
+        obs = {
             "type": "observation",
             "round": self.round,
             "phase": "END",
@@ -752,4 +776,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             "terminated": self.terminated,
             "truncated": self.truncated,
             "game_outcome": self.game_outcome,
+            "round_end": dict(zip(("has_los_current", "has_los_current_per_enemy"),
+                                  self._los_from_rl())),
         }
+        if self._last_firing_report is not None:
+            obs["firing_report"] = self._last_firing_report
+        return obs

@@ -728,11 +728,13 @@ class TestElevationRules:
         2 would be the left torso)."""
         from megamek_gym.sim.replay_rng import ReplayRng
         a, t = _hill_pair(attacker_on_hill=False, prone_target=True)
-        rng = ReplayRng([6, 6, 2, 3])  # to-hit 6 + 6, location 2 + 3
+        # left arm's roll 1 + 1 (unused: a single punch draws both, Java's
+        # pr.roll / pr.rollRight), the right arm's 6 + 6, location 2 + 3
+        rng = ReplayRng([1, 1, 6, 6, 2, 3])
         res = resolve_physical_attack(
             a, t, {"attack_type": "punch", "arm_or_leg_idx": 0}, rng, board=_BOARD)
         assert res["hit"] and res["location"] == Location.RL
-        assert rng.index == 4
+        assert rng.index == 6
 
 
 class TestHitProbabilityBounds:
@@ -932,3 +934,47 @@ class TestDoublePunchOrder:
             gc.select_best_physical = orig
         assert [r["roll"] for r in res] == [12, 12]
         assert [r["hit"] for r in res] == [True, True]
+
+
+class TestSinglePunchDraws:
+    """A single punch draws two to-hit rolls in Java, as a double punch does:
+    ``preTreatPhysicalAttack`` takes ``pr.roll`` for every attack
+    (TWGameManager.java:28485) and ``pr.rollRight`` for every punch (:28591);
+    ``resolvePunchAttack`` uses ``pr.roll`` for the left arm and
+    ``pr.rollRight`` for the right (:11613). Pinned on Java's dice stream in
+    tests/test_physical_stream.py (a sim drawing one roll per punch places 10
+    of 19 left-punch phases, the two-roll order 18)."""
+
+    def _punch(self, arm, dice):
+        from megamek_gym.sim.melee import resolve_physical_attack
+        from megamek_gym.sim.replay_rng import ReplayRng
+        att, tgt = _adjacent_pair("Hunchback HBK-4G", "Hunchback HBK-4G")
+        rng = ReplayRng(dice)
+        res = resolve_physical_attack(att, tgt, {"attack_type": "punch",
+                                                 "arm_or_leg_idx": arm}, rng, board=BOARD)
+        return res, rng
+
+    def test_left_punch_uses_the_first_roll(self):
+        # pr.roll 6 + 6 (hit), pr.rollRight 1 + 1 (unused), location 3
+        res, rng = self._punch(1, [6, 6, 1, 1, 3])
+        assert (res["roll"], res["hit"], res["location"]) == (12, True, HIT_TABLE_PUNCH_FRONT[3])
+        assert rng.index == 5
+
+    def test_right_punch_uses_the_second_roll(self):
+        # pr.roll 1 + 1 (unused), pr.rollRight 6 + 6 (hit), location 3
+        res, rng = self._punch(0, [1, 1, 6, 6, 3])
+        assert (res["roll"], res["hit"], res["location"]) == (12, True, HIT_TABLE_PUNCH_FRONT[3])
+        assert rng.index == 5
+
+    def test_a_miss_draws_both(self):
+        res, rng = self._punch(1, [1, 1, 6, 6])
+        assert (res["roll"], res["hit"]) == (2, False) and rng.index == 4
+
+    def test_kick_draws_one(self):
+        from megamek_gym.sim.melee import resolve_physical_attack
+        from megamek_gym.sim.replay_rng import ReplayRng
+        att, tgt = _adjacent_pair("Hunchback HBK-4G", "Hunchback HBK-4G")
+        rng = ReplayRng([1, 1])
+        res = resolve_physical_attack(att, tgt, {"attack_type": "kick",
+                                                 "arm_or_leg_idx": 0}, rng, board=BOARD)
+        assert (res["roll"], res["hit"]) == (2, False) and rng.index == 2

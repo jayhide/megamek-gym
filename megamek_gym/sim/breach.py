@@ -221,6 +221,8 @@ def breach_location(unit: Unit, loc: Location, cause: str) -> bool:
         unit.breached_sinks[loc] = unit.breached_sinks.get(loc, 0) + hs_slots // dhs
         unit.heat_sink_slots_remaining[loc] = 0
         spent.extend(["breached:heat_sink"] * hs_slots)
+    # a jet only hit this phase is useless now too (isOperable)
+    unit.jets_hit_this_phase.pop(loc, None)
     jj = unit.jump_jets_remaining.get(loc, 0)
     if jj > 0:
         unit.breached_jets[loc] = unit.breached_jets.get(loc, 0) + jj
@@ -253,6 +255,7 @@ def breach_location(unit: Unit, loc: Location, cause: str) -> bool:
         # in this phase
         unit.hip_hit_this_phase[i] = False
         unit.leg_actuator_hits_this_phase[i] = 0
+        unit.leg_slots_hit_this_phase[i] = set()
     elif loc in (Location.RA, Location.LA):
         i = 0 if loc == Location.RA else 1
         t = unit.template
@@ -273,9 +276,8 @@ def breach_location(unit: Unit, loc: Location, cause: str) -> bool:
             spent.extend(["breached:engine"] * lost)
     elif loc == Location.CT:
         lost = 6 - unit.engine_slot_hits.get(loc, 0)
-        if lost > 0 and unit.engine_hits < 3:
-            spent.extend(["breached:engine"] * lost)
         if lost > 0:
+            spent.extend(["breached:engine"] * lost)
             unit.engine_slot_hits[loc] = 6
             unit.engine_hits += lost
         gyro = max(0, 4 - unit.gyro_hits)

@@ -693,8 +693,8 @@ class TestRules:
         (``Entity.destroyLocation``'s dependent location, Entity.java:12558-12560;
         Mek.java:2483-2489), and ``Mek.getArmor`` reads ``ARMOR_DESTROYED``
         for a blown-off location (Mek.java:1771-1776) whatever armor it held.
-        The sim's arm keeps its armor and structure in the observation, so
-        ``bare_locations`` reads the ``blown_off`` list."""
+        The sim's arm keeps no armor or structure (``firing._destroy_location``),
+        so it is bare on its armor alone; the ``blown_off`` list agrees."""
         from megamek_gym.sim.firing import apply_damage
         dt = _board(DOWNTOWN)
         u = _unit(x=7, y=9, facing=0)
@@ -704,7 +704,7 @@ class TestRules:
         apply_damage(u, Location.LT, lt[0] + lt[2], rng=__import__("random").Random(1))
         assert not u.destroyed
         assert u.loc_destroyed[Location.LT] and u.loc_destroyed[Location.LA]
-        assert u.armor[Location.LA][0] > 0 and u.armor[Location.LA][2] > 0   # the stale arm
+        assert u.armor[Location.LA] == [0, 0, 0]    # gone with its armor and structure
         obs = u.to_obs_dict()
         assert ph.bare_locations(obs) == {LT, LA}
         # every location in the depth-2 hex: 50 for the torso and 50 for its arm
@@ -713,9 +713,9 @@ class TestRules:
                  and [tuple(h) for h in m["path"]].count((7, 8)) == 1
                  and (7, 7) not in [tuple(h) for h in m["path"]]]
         assert walks and {ph.path_hazard(m, _ctx(u, dt)) for m in walks} == {100}
-        # control: without the blown-off list the arm is missed (50)
+        # without the blown-off list the arm is bare on its armor too
         obs.pop("blown_off")
-        assert ph.bare_locations(obs) == {LT}
+        assert ph.bare_locations(obs) == {LT, LA}
 
     def test_no_term_without_water_or_without_a_bare_location(self):
         wood, bf = _board(WOODLAND), _board(BATTLEFORCE)

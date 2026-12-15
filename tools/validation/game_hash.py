@@ -61,7 +61,11 @@ and their callers), for speed comparisons between two trees.
 Measures the tree it lives in (its repo root goes first on ``sys.path``).
 
 References: ``tests/data/game_hashes.json`` / ``game_hashes_long.json``, 8 games
-per cell; in the two-digest format first recorded on game-hash-split (the tool
+per cell; recorded whole on retrain-batch 36f76aa (2026-12-09, sim 4af8c53:
+crit-rules, master 753d2ef and the critical-timing review follow-ups; both forms
+identical); before that on retrain-batch a0ffd42 (sim 468b47e:
+terminal-obs-reward + melee-parity, the RL-physical cells added; both forms
+identical); before that in the two-digest format first recorded on game-hash-split (the tool
 change on master cdd8675's sim, where the one-digest check was IDENTICAL on both
 references); before that on rerecord-1207 362cc66 / princess-sprint-fix 6c3334d,
 on batch-1201 sim 39f3d84 (2026-12-01: the next sim batch --
@@ -124,6 +128,12 @@ EXTRA_CELLS = {
                                                 "enemy_reach_channels": False}),
     "jenner_bf2_reply": ("jenner_bf2", {"princess_reply_channels": True,
                                         "enemy_reach_channels": False}),
+    # the RL unit's kicks / punches (``rl_physical``, since 2026-12-09): the
+    # rule's choice (``princess``), and a seeded random legal declaration per
+    # phase (``RANDOM_PHYSICAL_CELLS``: a ``Game.rl_physical_policy`` hook)
+    "hbk_woodland_rlphys": ("hbk_woodland", {"rl_physical": "princess"}),
+    "urbie_downtown_rlphys": ("urbie_downtown", {"rl_physical": "princess"}),
+    "preta_desert_rlphys_random": ("preta_desert", {}),
 }
 DEFAULT_CELLS = tuple(f"{u}_{b}" for u in UNITS for b in BOARDS) + tuple(EXTRA_CELLS)
 #: Long fights (the random policy's games are short: median 6-22 steps). The
@@ -142,7 +152,16 @@ LONG_CELLS = {
     "hbk_downtown_long": ("hbk_downtown", {}, (2, 5)),
     "urbie_downtown_long": ("urbie_downtown", {}, (7, 11)),
     "locust_downtown_long": ("locust_downtown", {}, (7, 11)),
+    # close fights with the RL unit's kicks / punches (see EXTRA_CELLS)
+    "hbk_woodland_rlphys_long": ("hbk_woodland", {"rl_physical": "princess"}, (1, 1)),
+    "urbie_downtown_rlphys_long": ("urbie_downtown", {"rl_physical": "princess"}, (1, 1)),
+    "preta_grass_rlphys_random_long": ("preta_grass", {}, (1, 2)),
 }
+#: Cells whose RL unit declares a seeded random physical attack each phase it
+#: has an option: uniformly among the options of ``Game.rl_physical_phase`` and
+#: no attack (``random_physical_policy``; its own stream, seeded per game).
+RANDOM_PHYSICAL_CELLS = frozenset({"preta_desert_rlphys_random",
+                                   "preta_grass_rlphys_random_long"})
 CONFIG_DIR = ROOT / "configs" / "scoreboard_retrain"
 DEFAULT_MEGAMEK = ROOT.parent / "megamek"
 
@@ -154,7 +173,21 @@ def make_env(cell: str, megamek_dir: Path):
     import yaml
     data = yaml.safe_load((CONFIG_DIR / f"{base}.yaml").read_text())
     data.update(overrides, megamek_dir=str(megamek_dir))
-    return MegaMekSimEnv(MegaMekConfig.from_dict(data))
+    env = MegaMekSimEnv(MegaMekConfig.from_dict(data))
+    if cell in RANDOM_PHYSICAL_CELLS:
+        rng = random.Random(0)
+        env._gh_physical_rng = rng      # reseeded per game by play_game
+        env._game.rl_physical_policy = random_physical_policy(rng)
+    return env
+
+
+def random_physical_policy(rng: random.Random):
+    """A ``Game.rl_physical_policy`` hook: one of the phase's options or no
+    attack, uniformly, from *rng*."""
+    def policy(game, phase):
+        choices = [None, *phase.options]
+        return choices[rng.randrange(len(choices))]
+    return policy
 
 
 def choose_action(rng: random.Random, masks: dict, jump_action: bool):
@@ -307,6 +340,9 @@ def play_game(env, seed: int, digest: _Digest | None, jump_action: bool, band=No
     driver's range band (long-game cells), None: the random policy. The
     rewards go to *reward_digest*, everything else to *digest*."""
     rng = random.Random(seed * 7919 + 17)
+    phys_rng = getattr(env, "_gh_physical_rng", None)
+    if phys_rng is not None:
+        phys_rng.seed(seed * 7919 + 29)
     obs, info = env.reset(seed=seed)
     if digest is not None:
         digest.add("reset", obs)

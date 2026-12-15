@@ -37,7 +37,27 @@ inlined.)
 (``game_hash.LONG_CELLS``: a scripted engage-and-survive driver), recorded first
 on a clean ``git archive 632bfc5`` tree, re-recorded the same way on aca1cfc,
 on 7830c0d, on dba7421, on 39f3d84, on 8a03089 (zone data), on 362cc66 and in the
-two-digest format on game-hash-split (sim cb63d91).
+two-digest format on game-hash-split (sim cb63d91). The reward digests of both
+were re-recorded with ``record-rewards`` on terminal-obs-reward a43ca30 (sim
+a0435df: the terminal step paid by the reward rule; games IDENTICAL).
+
+Both references re-recorded whole (games and rewards) on branch retrain-batch
+a0ffd42 (2026-12-09, sim 468b47e: terminal-obs-reward + melee-parity merged —
+a single punch draws both arms' rolls, engine-critical heat in the heat phase —
+and the RL-physical cells: ``rl_physical: princess`` and a seeded random
+declaration hook, three default and three long cells), compiled and pure-Python
+forms identical on every game and reward digest. Before it, against master's
+references: 150 / 296 and 30 / 64 games differ (the melee-parity review's
+classes: 117 / 28 round log only, 20 / 1 new dice stream, 13 / 1 live heat),
+the rest only in the terminal fix's reward digests.
+
+Both re-recorded whole again on retrain-batch 36f76aa (2026-12-09, sim
+4af8c53: crit-rules, master 753d2ef and the review follow-ups -- a later
+critical roll of the same hit on a location it took finds no slot; damage of
+this phase counts in MP / hip crit / landing roll from Java's applyDamage on),
+compiled and pure-Python forms identical; 157 / 320 and 44 / 88 games changed,
+one reward digest (classification in docs/experiments/BACKLOG.md, the
+retrain-batch paragraph).
 """
 
 from __future__ import annotations
@@ -86,14 +106,16 @@ def _replay(cell, reference, n):
     return got
 
 
-#: the sim the games of both references were recorded on (the two-digest format
-#: first recorded there: master cdd8675's megamek_gym, last changed in cb63d91)
-REFERENCE_SIM = "cb63d91"
+#: the sim both references were recorded on (games and rewards: branch
+#: retrain-batch 4e0df7f, megamek_gym last changed in 060da98: crit-rules,
+#: master 753d2ef, the critical-timing review follow-ups, hit-now-readers and
+#: T-001 / T-201, destroyed and blown-off locations read empty)
+REFERENCE_SIM = "060da98"
 
 
 def test_reference_covers_the_cells(reference):
     assert reference["format"] == gh.FORMAT
-    assert reference["sim"] == REFERENCE_SIM
+    assert reference["sim"] == REFERENCE_SIM and "rewards_sim" not in reference
     assert set(reference["cells"]) == set(gh.DEFAULT_CELLS)
     for games in reference["cells"].values():
         assert len(games) == 8 and all(g["steps"] > 0 and g["enum_calls"] > 0 for g in games)
@@ -101,7 +123,8 @@ def test_reference_covers_the_cells(reference):
 
 
 @pytest.mark.parametrize("cell", ["locust_bf2", "jenner_downtown_sprint",
-                                  "jenner_bf2_jumpaction", "urbie_desert"])
+                                  "jenner_bf2_jumpaction", "urbie_desert",
+                                  "hbk_woodland_rlphys", "preta_desert_rlphys_random"])
 def test_games_match_the_reference(reference, cell, form):
     got = _replay(cell, reference, 2)
     ref = {"cells": {cell: reference["cells"][cell][:2]}}
@@ -111,23 +134,83 @@ def test_games_match_the_reference(reference, cell, form):
 
 def test_long_reference_covers_the_long_cells(long_reference):
     assert long_reference["format"] == gh.FORMAT
-    assert long_reference["sim"] == REFERENCE_SIM
+    assert long_reference["sim"] == REFERENCE_SIM and "rewards_sim" not in long_reference
     assert set(long_reference["cells"]) == set(gh.LONG_CELLS)
     steps = sorted(g["steps"] for games in long_reference["cells"].values() for g in games)
     assert len(steps) == 8 * len(gh.LONG_CELLS)
     # median; the random cells': 6-22.  15 until the 362cc66 re-record: the buildings
     # port (B2-B4) ends two Locust Downtown long games early (seeds 1005: 40 -> 18 steps,
-    # 1007: 30 -> 10), which moves the median of the 64 games to 14.
-    assert steps[len(steps) // 2] >= 14
+    # 1007: 30 -> 10), which moves the median of the 64 games to 14. Read on the
+    # engage-band cells only: the RL-physical long cells (since 2026-12-09) are
+    # close fights at band 1-1 / 1-2, short by design (median 9 of their 24 games).
+    band = sorted(g["steps"] for cell, games in long_reference["cells"].items()
+                  if cell not in RL_PHYSICAL_LONG_CELLS for g in games)
+    assert band[len(band) // 2] >= 14
     assert steps.count(40) >= 5                  # games to the 40-round limit
 
 
-@pytest.mark.parametrize("cell", ["locust_bf2_long", "hbk_downtown_long"])
+@pytest.mark.parametrize("cell", ["locust_bf2_long", "hbk_downtown_long",
+                                  "preta_grass_rlphys_random_long"])
 def test_long_games_match_the_reference(long_reference, cell, form):
     got = _replay(cell, long_reference, 1)
     ref = {"cells": {cell: long_reference["cells"][cell][:1]}}
     assert gh.compare(ref, {cell: got}) == []
     assert gh.compare_rewards(ref, {cell: got}) == []
+
+
+RL_PHYSICAL_CELLS = ("hbk_woodland_rlphys", "urbie_downtown_rlphys",
+                     "preta_desert_rlphys_random")
+RL_PHYSICAL_LONG_CELLS = ("hbk_woodland_rlphys_long", "urbie_downtown_rlphys_long",
+                          "preta_grass_rlphys_random_long")
+
+
+def test_rl_physical_cells_are_in_the_cell_sets():
+    assert set(RL_PHYSICAL_CELLS) <= set(gh.DEFAULT_CELLS)
+    assert set(RL_PHYSICAL_LONG_CELLS) <= set(gh.LONG_CELLS)
+    assert gh.RANDOM_PHYSICAL_CELLS == {"preta_desert_rlphys_random",
+                                        "preta_grass_rlphys_random_long"}
+    for cell in RL_PHYSICAL_CELLS:
+        if cell not in gh.RANDOM_PHYSICAL_CELLS:
+            assert gh.EXTRA_CELLS[cell][1]["rl_physical"] == "princess"
+    for cell in RL_PHYSICAL_LONG_CELLS:
+        if cell not in gh.RANDOM_PHYSICAL_CELLS:
+            assert gh.LONG_CELLS[cell][1]["rl_physical"] == "princess"
+
+
+@pytest.mark.parametrize("cell", ["hbk_woodland_rlphys", "preta_desert_rlphys_random"])
+def test_rl_physical_cells_play_rl_attacks(reference, cell):
+    """The reference games of the RL-physical cells contain the RL unit's own
+    kicks / punches (declared and hit), and the random cell's hook decides
+    them: its declarations are not always the rule's choice, and its games
+    are other games without the hook."""
+    env = gh.make_env(cell, Path(_MEGAMEK[0]))
+    seeds = gh._cell_seeds(8, 1000)          # the references' seeds
+    declared = hits = off_rule = 0
+    digests = []
+    for s in seeds:
+        d = gh._Digest()
+        gh.play_game(env, s, d, False)
+        digests.append(d.h.hexdigest())
+        rl_id = env._game.rl_unit.entity_id
+        for e in env._game.round_log:
+            rp = e.get("rl_physical")
+            if rp and rp["declared"] is not None:
+                declared += 1
+                off_rule += rp["declared"] != rp["rule_choice"]
+            hits += sum(1 for p in e.get("physical_results") or []
+                        if p.get("attacker") == rl_id and p.get("hit"))
+    assert declared >= 3 and hits >= 2, (declared, hits)
+    if cell in gh.RANDOM_PHYSICAL_CELLS:
+        assert off_rule >= 1
+        # control: the same games without the hook (the RL unit never attacks)
+        env._game.rl_physical_policy = None
+        plain = []
+        for s in seeds:
+            d = gh._Digest()
+            gh.play_game(env, s, d, False)
+            plain.append(d.h.hexdigest())
+        assert plain != digests
+    env.close()
 
 
 def _shift_rewards(monkeypatch, delta=0.25):

@@ -755,8 +755,22 @@ def start_unit(ep: dict):
     return unit
 
 
-def _end_errors(ep: dict, unit, board, lost_before, sinks_before) -> list[str]:
-    """``compare_end`` with the slots the episode's critical hits only "hit"."""
+def continued_turn(ep: dict) -> bool:
+    """Java's next observation is the unit's own continued movement turn after
+    a fall (``applyDamage`` at MovePathHandler.java:1092-1094, before the new
+    turn), not a later phase or round: ``applied`` with MP already used in the
+    round (a new round's observation has ``mp_used`` 0, Entity.newRound; a
+    continued turn after a fall has spent at least the failed step's)."""
+    return bool(ep.get("applied", True)) and bool(ep["end"].get("mp_used"))
+
+
+def _end_errors(ep: dict, unit, board, lost_before, sinks_before,
+                sim_applies: bool = False) -> list[str]:
+    """``compare_end`` with the slots the episode's critical hits only "hit".
+    *sim_applies*: the replay ran the sim's own code that applies the damage
+    before a continued turn (``replay_move``: ``Game._stand_up`` /
+    ``_resolve_movement_psrs``), so on a continued-turn episode the
+    comparison does not apply it for the sim."""
     pending: list[tuple] = []
     for k, r in ep["recs"]:
         if k == "crits":
@@ -766,7 +780,9 @@ def _end_errors(ep: dict, unit, board, lost_before, sinks_before) -> list[str]:
         if unit.loc_destroyed[loc] and not lost_before[loc]:
             pending += [(LOC_NAMES[loc], "Heat Sink")] * sinks_before[loc]
             pending.append((LOC_NAMES[loc], "location destroyed"))
-    return compare_end(unit, ep["end"], board, [] if ep.get("applied", True) else pending)
+    applied = ep.get("applied", True)
+    return compare_end(unit, ep["end"], board, [] if applied else pending,
+                       apply_marks=applied and not (sim_applies and continued_turn(ep)))
 
 
 def replay_episode(ep: dict, board, floors: list[int] | None = None) -> list[str]:
@@ -1062,12 +1078,23 @@ def replay_move(ep: dict, board, residual: list[str] | None = None) -> list[str]
                     residual.append("movement type after a failed get-up")
                 else:
                     errors.append(f"{where}: movement type: sim {unit.movement_type}, Java {moved}")
-    errors += [f"{where}: {e}" for e in _end_errors(ep, unit, board, lost_before, sinks_before)]
+    errors += [f"{where}: {e}" for e in _end_errors(ep, unit, board, lost_before, sinks_before,
+                                                     sim_applies=True)]
     return errors
 
 
-def compare_end(unit, java: dict, board, pending=()) -> list[str]:
+def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = None) -> list[str]:
     """The sim unit after the episode against Java's next observation.
+
+    *apply_marks* (default: when nothing is *pending*): Java's observation was
+    taken after ``Entity.applyDamage`` and the replay did not run the sim code
+    that applies it (``Unit.apply_damage_marks``: the next phase's
+    ``start_damage_phase`` / ``clear_turn_state``, or ``replay_episode``,
+    which calls the fall functions itself), so it is applied here before the
+    MP comparison; False when the sim applied it itself (``replay_move`` on a
+    continued turn: the sim's own timing is under test there) or nothing was
+    applied (*pending*: Java's MP leave out the episode's hits, and the sim's
+    do too while its marks stand).
 
     *pending*: (location, slot) of the critical hits of the episode when
     Java's observation was taken before ``Entity.applyDamage`` (the phase not
@@ -1092,12 +1119,15 @@ def compare_end(unit, java: dict, board, pending=()) -> list[str]:
         loc = LOC_NAMES.index(a["location"])
         lost = a["internal"] <= 0
         eq(f"{a['location']} destroyed", bool(unit.loc_destroyed[loc]), lost)
-        if lost:
-            continue
+        # every location, destroyed or not: Java's ARMOR_DOOMED /
+        # ARMOR_DESTROYED (< 0) of a destroyed or blown-off location is the
+        # sim's 0 (firing._destroy_location); no location masked
         eq(f"{a['location']} armor", max(0, unit.armor[loc][0]), max(0, a["armor"]))
         if "rear_armor" in a:
             eq(f"{a['location']} rear armor", max(0, unit.armor[loc][1]), max(0, a["rear_armor"]))
-        eq(f"{a['location']} structure", unit.armor[loc][2], a["internal"])
+        eq(f"{a['location']} structure", max(0, unit.armor[loc][2]), max(0, a["internal"]))
+        if lost:
+            continue
         eq(f"{a['location']} exposure", unit.loc_status[loc], a["exposure"])
     eq("destroyed", bool(unit.destroyed), bool(java["destroyed"]))
     if java["destroyed"]:
@@ -1151,9 +1181,17 @@ def compare_end(unit, java: dict, board, pending=()) -> list[str]:
     unit.heat = heat
     unit.x, unit.y = java["x"], java["y"]
     lost = {loc for loc, n in pending if n == "location destroyed"}
-    if not lost & {"RL", "LL"}:
-        eq("walk MP", unit.walk_mp, java["mp_walk"])
-        eq("run MP", unit.run_mp, java["mp_run"])
+    if apply_marks is None:
+        apply_marks = not pending
+    if apply_marks:
+        # Java's next observation comes after ``Entity.applyDamage`` (the slot
+        # counts above are its getBadCriticalSlots): the episode's hits and
+        # lost locations count in the MP from there on (Unit.walk_mp)
+        unit.apply_damage_marks()
+    # without it (pending), a leg lost in the episode is doomed on both sides
+    # (Java isLocationBad false, the sim's ``leg_bad`` false): compared too
+    eq("walk MP", unit.walk_mp, java["mp_walk"])
+    eq("run MP", unit.run_mp, java["mp_run"])
     # ObservationBuilder writes getJumpMP() (STANDARD: no deduction for the
     # water the unit stands in)
     if not lost and not any(n == "Jump Jet" for _loc, n in pending):

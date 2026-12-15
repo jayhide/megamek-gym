@@ -1601,17 +1601,25 @@ def _check_critical(target: Unit, loc: Location,
     else:
         # Roll of 12: head or limb blown off, 3 crits on a torso
         if loc == Location.HD:
-            target.armor[loc][2] = 0
+            # Java blows the head off (TWGameManager.criticalEntity,
+            # ``destroyLocation(HD, true)``): armor and structure gone
+            # (``_destroy_location``), the head in the blown-off list
             target.loc_destroyed[loc] = True
+            target.blown_off_this_phase.add(loc)
+            target.blown_off_locs.add(loc)
             _destroy_location(target, loc)
             target.destroyed = True
             target.kill_crew()
             return
         if loc in (Location.RA, Location.LA, Location.RL, Location.LL):
+            if not limb_blows_off(target, loc):
+                # a leg with no structure left: no critical hit, no blow-off;
+                # the damage loop destroys it next (slots hit, not missing)
+                return
             # Java Entity.destroyLocation(loc, blownOff=true): the limb is gone
-            # with whatever armor and structure it had left; nothing transfers
-            # but what the hit itself still carries.
-            target.armor[loc] = [0, 0, 0]
+            # with whatever armor and structure it had left (zeroed in
+            # ``_destroy_location``); nothing transfers but what the hit itself
+            # still carries.
             target.loc_destroyed[loc] = True
             target.blown_off_this_phase.add(loc)
             target.blown_off_locs.add(loc)
@@ -1625,6 +1633,27 @@ def _check_critical(target: Unit, loc: Location,
     loc = critical_transfer_location(target, loc)
     for _ in range(num_crits):
         _apply_critical(target, loc, rng, board)
+
+
+def limb_blows_off(target: Unit, loc: Location) -> bool:
+    """Whether a critical roll of 12 on arm or leg *loc* blows the limb off.
+
+    Java ``TWGameManager.criticalEntity`` (TWGameManager.java:23048-23066,
+    23079-23101): an arm always (``destroyLocation(loc, true)``, a no-op on a
+    location already destroyed, Entity.java:12487-12489); a leg only while
+    ``getInternal(loc) > 0``. The damage loop sets a location's structure to 0
+    *before* its critical rolls and destroys it after them
+    (TWDamageManager.java:1007, 1032-1043, 1168-1171), so a hit that takes a
+    leg's last structure and rolls a 12 leaves it to be destroyed by damage:
+    slots hit, not missing (Entity.java:12518-12546) -- no +2 for its hip in
+    the phase's piloting rolls (``Unit.base_piloting_target``), its heat sinks
+    destroyed rather than kept (``_destroy_location``). Either way the roll
+    makes no critical hit. A limb lost earlier is not blown off again."""
+    if target.loc_destroyed[loc]:
+        return False
+    if loc in (Location.RL, Location.LL):
+        return target.armor[loc][2] > 0
+    return True
 
 
 def critical_transfer_location(target: Unit, loc: Location) -> Location:
@@ -1645,9 +1674,10 @@ def critical_transfer_location(target: Unit, loc: Location) -> Location:
     passes through a side torso destroyed in an earlier phase to the center
     torso and stops at one destroyed in this phase.
 
-    (A limb that was blown off has "missing" slots, which never count as
-    destroyed; no critical roll starts on a destroyed location and the chain
-    only moves into torsos, so the case does not arise.)
+    A limb blown off (or destroyed by damage) in this phase keeps the hits of a
+    later roll of the same damage application: its slots are missing / hit,
+    not destroyed (``_destroy_location`` put it in ``crit_locs_this_phase``),
+    and ``critical_pool`` has nothing for them.
     """
     while True:
         inward = TRANSFER_TABLE.get(loc)
@@ -1698,7 +1728,23 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
     so multi-slot equipment (e.g. AC/20 = 10 slots) is proportionally more
     likely to be hit. Cross-validated for every pristine unit against the
     bridge's ``crit_state.crit_slots`` (``validate_unit_template``).
+
+    A destroyed location has none: ``Entity.destroyLocation`` marks every slot
+    hit (destroyed by damage) or missing (blown off), Entity.java:12517-12546,
+    and neither is hittable (CriticalSlot.java:161-163). A critical roll made
+    on it later in the same damage application (the second roll of a hit whose
+    first blew the limb off) finds no slot and draws none
+    (TWGameManager.java:23179-23186).
     """
+    if target.loc_destroyed[loc]:
+        return []
+    return location_slots(target, loc)
+
+
+def location_slots(target: Unit, loc: Location) -> list[tuple[str, object]]:
+    """``critical_pool`` of *loc* as if the location were standing: its slots
+    not hit yet, whether or not the location has been destroyed
+    (``_destroy_location`` asks this of the location it is destroying)."""
     pool: list[tuple[str, object]] = []
 
     # --- Weapons: weighted by slots ---
@@ -1725,19 +1771,23 @@ def critical_pool(target: Unit, loc: Location) -> list[tuple[str, object]]:
         sensor_remaining = max(0, 2 - target.sensor_hits)
         pool += [("system", "life_support")] * ls_remaining
         pool += [("system", "sensors")] * sensor_remaining
-        if not target.destroyed:  # cockpit hit = instant death
+        # the cockpit slot stays hittable until it is hit, the unit destroyed
+        # or not (CriticalSlot.isHittable, CriticalSlot.java:161-163)
+        if not target.cockpit_hits:
             pool.append(("system", "cockpit"))
     elif loc == Location.CT:
         # Standard gyro: 4 slots; each hit marks one slot unhittable
         gyro_remaining = max(0, 4 - target.gyro_hits)
         pool += [("system", "gyro")] * gyro_remaining
-        # Standard engine in CT: 6 slots, each hittable once
-        if target.engine_hits < 3:
-            pool += [("system", "engine")] * max(
-                0, 6 - target.engine_slot_hits.get(loc, 0))
+        # Standard engine in CT: 6 slots, each hittable once -- also after the
+        # third engine hit has destroyed the unit: Java's slot stays hittable
+        # until it is hit (CriticalSlot.isHittable, CriticalSlot.java:161-163;
+        # a 12 on the center torso goes on hitting it, Java trace 2026-12-09)
+        pool += [("system", "engine")] * max(
+            0, 6 - target.engine_slot_hits.get(loc, 0))
     elif loc in (Location.RT, Location.LT):
         # Side torso engine slots (0 for standard, 2 for light, 3 for XL)
-        if target.template.engine_side_slots > 0 and target.engine_hits < 3:
+        if target.template.engine_side_slots > 0:
             pool += [("system", "engine")] * max(
                 0, target.template.engine_side_slots
                 - target.engine_slot_hits.get(loc, 0))
@@ -1801,6 +1851,8 @@ def _apply_critical_choice(target: Unit, loc: Location,
             on_breached_slot_hit(target, loc, crit_idx)
     elif crit_type == "weapon":
         target.weapon_destroyed[crit_idx] = True
+        if not target.weapon_mount_destroyed[crit_idx]:
+            target.weapons_hit_this_phase.add(crit_idx)     # hit, not destroyed yet
         target.weapon_mount_destroyed[crit_idx] = True
         w = target.template.weapons[crit_idx]
         if w.slots > 1:
@@ -1876,6 +1928,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "upper_leg":
             leg_idx = 0 if loc == Location.RL else 1
             target.upper_leg_destroyed[leg_idx] = True
+            target.leg_slots_hit_this_phase[leg_idx].add("upper_leg")
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
             target.leg_actuator_hits_this_phase[leg_idx] += 1
@@ -1883,6 +1936,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "lower_leg":
             leg_idx = 0 if loc == Location.RL else 1
             target.lower_leg_destroyed[leg_idx] = True
+            target.leg_slots_hit_this_phase[leg_idx].add("lower_leg")
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
             target.leg_actuator_hits_this_phase[leg_idx] += 1
@@ -1890,6 +1944,7 @@ def _apply_critical_choice(target: Unit, loc: Location,
         elif crit_idx == "foot":
             leg_idx = 0 if loc == Location.RL else 1
             target.foot_destroyed[leg_idx] = True
+            target.leg_slots_hit_this_phase[leg_idx].add("foot")
             target.leg_actuator_hits[leg_idx] = min(
                 3, target.leg_actuator_hits[leg_idx] + 1)
             target.leg_actuator_hits_this_phase[leg_idx] += 1
@@ -1924,6 +1979,9 @@ def _apply_critical_choice(target: Unit, loc: Location,
                 target.spent_slots.setdefault(loc, []).extend(
                     ["heat_sink"] * (dhs - 1))
         elif crit_idx == "jump_jet":
+            if target.jump_jets_remaining.get(loc, 0) > 0:
+                # hit: still operable until applyDamage (Unit.jump_mp)
+                target.jets_hit_this_phase[loc] = target.jets_hit_this_phase.get(loc, 0) + 1
             target.jump_jets_remaining[loc] = max(
                 0, target.jump_jets_remaining.get(loc, 0) - 1)
     elif crit_type == "equipment":
@@ -1939,14 +1997,26 @@ def _apply_critical_choice(target: Unit, loc: Location,
 
 
 def _destroy_location(target: Unit, loc: Location) -> None:
-    """Handle effects of a location being destroyed."""
+    """Handle effects of a location being destroyed.
+
+    The location's armor, rear armor and structure are gone, whatever the hit
+    left of them: Java's ``Entity.destroyLocation`` marks a location destroyed
+    by damage ARMOR_DOOMED (armor, rear armor, structure; ARMOR_DESTROYED from
+    ``applyDamage`` on, Entity.java:12494-12500, 7418-7422) and a blown-off one
+    reads ARMOR_DESTROYED / ARMOR_DOOMED through ``Mek.getArmor`` /
+    ``getInternal`` (Mek.java:1771-1776, 6305-6309). Every reader treats those
+    sentinels as nothing left (``getTotalArmor`` / ``getTotalInternal`` count
+    only positive values, Entity.java:4052-4062, 4157-4165); the sim's form is
+    [0, 0, 0] (T-201: the front / rear armor a hit did not use stayed).
+    """
+    target.armor[loc] = [0, 0, 0]
     target.locs_lost_this_phase.add(loc)
     # Java Entity.destroyLocation marks every slot of the location *hit* (not
     # destroyed; that comes when the phase is over).  A slot that was still
     # hittable is now hit this phase, so the location stops critical transfer
     # (canTransferCriticalSlots) until the phase ends; one whose slots were all
     # destroyed in earlier phases passes hits on as before.
-    if critical_pool(target, loc):
+    if location_slots(target, loc):
         target.crit_locs_this_phase.add(loc)
     # Java's mounts of a location destroyed by damage are hit (destroyed when
     # the phase ends); those of a blown-off one are missing, not hit, and keep
@@ -1958,6 +2028,8 @@ def _destroy_location(target: Unit, loc: Location) -> None:
         if w.location == loc:
             target.weapon_destroyed[i] = True
             if not blown_off:
+                if not target.weapon_mount_destroyed[i]:
+                    target.weapons_hit_this_phase.add(i)    # hit, not destroyed yet
                 target.weapon_mount_destroyed[i] = True
 
     # Destroy all ammo in this location (no explosion for already-destroyed)
@@ -1993,6 +2065,13 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     else:
         target.heat_sinks_destroyed += working
     target.heat_sink_slots_remaining[loc] = 0
+    # its jets: hit (operable until applyDamage) by damage, missing at once
+    # with a blown-off limb (Mek.getJumpMP's isOperable; DamageTimingObsProbe)
+    if blown_off:
+        target.jets_hit_this_phase.pop(loc, None)
+    elif target.jump_jets_remaining.get(loc, 0):
+        target.jets_hit_this_phase[loc] = (target.jets_hit_this_phase.get(loc, 0)
+                                           + target.jump_jets_remaining[loc])
     target.jump_jets_remaining[loc] = 0
     target.spent_slots[loc] = []
     on_location_destroyed(target, loc)      # breached sinks / jets of the location
@@ -2016,13 +2095,14 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     if loc in (Location.RL, Location.LL):
         target.pending_psrs.append(("leg destroyed", None))
 
-    # Side torso destruction also destroys the corresponding arm
-    # (Java: blown off, Entity.destroyLocation's dependent location)
-    if loc == Location.RT and not target.loc_destroyed[Location.RA]:
-        target.loc_destroyed[Location.RA] = True
-        target.blown_off_locs.add(Location.RA)
-        _destroy_location(target, Location.RA)
-    elif loc == Location.LT and not target.loc_destroyed[Location.LA]:
-        target.loc_destroyed[Location.LA] = True
-        target.blown_off_locs.add(Location.LA)
-        _destroy_location(target, Location.LA)
+    # Side torso destruction also destroys the corresponding arm: Java blows
+    # it off (Entity.destroyLocation's dependent location, Entity.java:12558-
+    # 12560, ``destroyLocation(arm, true)``), the same state as an arm blown
+    # off by a critical 12 (its armor and structure zeroed by the recursive
+    # call, as every destroyed location's).
+    arm = {Location.RT: Location.RA, Location.LT: Location.LA}.get(loc)
+    if arm is not None and not target.loc_destroyed[arm]:
+        target.loc_destroyed[arm] = True
+        target.blown_off_this_phase.add(arm)    # setLocationBlownOffThisPhase
+        target.blown_off_locs.add(arm)
+        _destroy_location(target, arm)

@@ -392,6 +392,69 @@ class TestBlownOff:
         assert u.loc_destroyed[Location.LL] and Location.LL not in u.blown_off_locs
         assert u.heat_capacity == 11
 
+    def test_leg_at_zero_structure_is_not_blown_off(self):
+        """A hit that takes a leg's last structure and rolls a 12: Java blows a
+        leg off only while ``getInternal(loc) > 0`` (TWGameManager.java:23064-23066);
+        the structure is already 0 at the roll (TWDamageManager.java:1007), so
+        the leg is destroyed by damage after the rolls: slots hit, not missing.
+        No critical hit; its sinks are lost (capacity 13 -> 11); the phase's
+        piloting roll has no +2 for its hip (Java trace 2026-12-09,
+        tests/test_physical_replay_games.py: base 5, not 7)."""
+        u = _unit(HBK)
+        u.armor[Location.LL] = [0, 0, 1]
+        rng = ReplayRng([6, 6])
+        apply_damage(u, Location.LL, 5, rng=rng)
+        assert rng.remaining == 0
+        assert u.loc_destroyed[Location.LL] and Location.LL not in u.blown_off_locs
+        assert u.blown_off_this_phase == set() and u.blown_off_sinks == {}
+        assert u.heat_capacity == 11
+        assert u.pending_psrs.count(("leg destroyed", None)) == 1
+        assert u.base_piloting_target() == u.template.piloting
+
+    def test_leg_with_structure_is_blown_off(self):
+        """The same 12 on a leg that keeps structure (a through-armor roll):
+        blown off, slots missing at once (+2 for its hip this phase), sinks
+        kept."""
+        u = _unit(HBK)
+        rng = ReplayRng([6, 6])
+        apply_damage(u, Location.LL, 1, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and Location.LL in u.blown_off_this_phase
+        assert u.heat_capacity == 13 and u.base_piloting_target() == u.template.piloting + 2
+
+    def test_arm_at_zero_structure_is_blown_off(self):
+        """An arm goes on a 12 whatever its structure: Java calls
+        ``destroyLocation(loc, true)`` unconditionally (TWGameManager.java:23097),
+        and the location is not destroyed yet at the roll."""
+        u = _unit(HBK)
+        u.armor[Location.LA] = [0, 0, 1]
+        apply_damage(u, Location.LA, 5, rng=ReplayRng([6, 6]))
+        assert u.loc_destroyed[Location.LA] and Location.LA in u.blown_off_locs
+
+    @pytest.mark.parametrize("loc", [Location.LA, Location.LL])
+    def test_second_twelve_does_not_blow_off_again(self, loc):
+        """Through-armor and internal rolls of one hit, both 12: the limb goes
+        on the first; the second finds it gone (``destroyLocation`` returns on a
+        location already destroyed, Entity.java:12487-12489; a blown-off leg's
+        ``getInternal`` is not above 0): no second "leg destroyed" roll."""
+        u = _unit(HBK)
+        u.armor[loc] = [0, 0, 5]
+        rng = ReplayRng([6, 6, 6, 6])
+        apply_damage(u, loc, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and loc in u.blown_off_locs
+        assert u.pending_psrs.count(("leg destroyed", None)) == (loc == Location.LL)
+
+    def test_control_old_rule_blows_the_leg_off(self, monkeypatch):
+        """Seeded error: the rule before 2026-12-09 (every limb blown off on a
+        12) gives the leg at 0 structure the blown-off state the test above
+        rules out."""
+        from megamek_gym.sim import firing
+        monkeypatch.setattr(firing, "limb_blows_off", lambda t, loc: not t.loc_destroyed[loc])
+        u = _unit(HBK)
+        u.armor[Location.LL] = [0, 0, 1]
+        apply_damage(u, Location.LL, 5, rng=ReplayRng([6, 6]))
+        assert Location.LL in u.blown_off_locs
+        assert u.base_piloting_target() == u.template.piloting + 2
+
     def test_nothing_transfers_out_of_a_destroyed_head(self):
         """Java Mek.getTransferLocation(head) is LOC_DESTROYED."""
         assert TRANSFER_TABLE[Location.HD] is None
@@ -402,6 +465,209 @@ class TestBlownOff:
         before = [list(v) for v in u.armor]
         assert apply_damage(u, Location.HD, 10, rng=ReplayRng([])) == 0
         assert u.armor == before
+
+
+class TestDestroyedLocationReadsEmpty:
+    """T-201: a destroyed location has nothing left, whatever the hit used.
+
+    Java ``Entity.destroyLocation`` marks a location destroyed by damage
+    ARMOR_DOOMED (front armor, rear armor, structure; Entity.java:12494-12500;
+    ARMOR_DESTROYED from ``applyDamage`` on, :7418-7422), and a blown-off one
+    reads ARMOR_DESTROYED / ARMOR_DOOMED through ``Mek.getArmor`` /
+    ``getInternal`` (Mek.java:1771-1776, 6305-6309); ``getTotalArmor`` /
+    ``getTotalInternal`` count positive values only (Entity.java:4052-4062,
+    4157-4165). The sim's form is [0, 0, 0]; before, the armor a hit did not use
+    (the rear of a torso hit from the front, the front of one hit from behind,
+    a head's armor under a critical 12) stayed and reached the observation, the
+    reward totals and Princess's estimates. The stored Java records check the
+    same in ``fire_exchange`` / ``physical_exchange`` / ``breach_replay``
+    (no location masked)."""
+
+    def test_torso_hit_from_the_front_loses_its_rear_armor(self):
+        u = _unit(HBK)
+        u.armor[Location.RT] = [3, 4, 5]
+        # internal damage: one critical roll (2: none)
+        apply_damage(u, Location.RT, 8, rng=ReplayRng([1, 1]))
+        assert u.loc_destroyed[Location.RT] and u.armor[Location.RT] == [0, 0, 0]
+        rt = next(a for a in u.to_obs_dict()["armor"] if a["location"] == "RT")
+        assert (rt["armor"], rt["rear_armor"], rt["internal"]) == (0, 0, 0)
+        assert u.armor[Location.RA] == [0, 0, 0]          # the arm goes with it
+
+    def test_torso_hit_from_behind_loses_its_front_armor(self):
+        u = _unit(HBK)
+        u.armor[Location.LT] = [20, 2, 4]
+        apply_damage(u, Location.LT, 6, rear=True, rng=ReplayRng([1, 1]))
+        assert u.loc_destroyed[Location.LT] and u.armor[Location.LT] == [0, 0, 0]
+
+    def test_damage_beyond_the_location_transfers_unchanged(self):
+        """Only the location's own leftovers go: the transfer is as before."""
+        u = _unit(HBK)
+        u.armor[Location.RT] = [0, 4, 2]
+        apply_damage(u, Location.RT, 5, rng=ReplayRng([1, 1, 1, 1]))
+        assert u.armor[Location.RT] == [0, 0, 0]
+        assert u.armor[Location.CT] == [23, 5, 16]
+
+    def test_head_blown_off_by_a_twelve(self):
+        """Java ``criticalEntity`` on the head: ``destroyLocation(HD, true)``
+        (TWGameManager.java:23111-23117), a blown-off head: no armor left
+        (``Mek.getArmor``), in the sim's blown-off list. The Java-reachable
+        path: the hit takes head structure, and the critical roll that internal
+        damage earns is a 12. The sim kept the head's armor and zeroed only its
+        structure. Source reading only: no Java record has a head blown off
+        (TODO.md T-204)."""
+        u = _unit(HBK)
+        u.armor[Location.HD] = [1, 0, 3]
+        rng = ReplayRng([6, 6])
+        apply_damage(u, Location.HD, 2, rng=rng)   # 1 armor, 1 structure
+        assert rng.remaining == 0 and u.destroyed
+        assert u.armor[Location.HD] == [0, 0, 0]
+        assert Location.HD in u.blown_off_locs and Location.HD in u.blown_off_this_phase
+
+    def test_ammo_explosion_destroys_the_location_whole(self):
+        """An ammunition explosion is damage to the structure (Java
+        damageEntity with ``damageIS``; the location then goes through
+        ``destroyLocation``, TWDamageManager.java:1166-1171): the Preta's left
+        torso (CASE) loses its armor too."""
+        import random
+        u = _unit(PRETA)
+        bin_idx = next(i for i, a in enumerate(u.template.ammo) if a.location == Location.LT)
+        _apply_critical_choice(u, Location.LT, "ammo", bin_idx, random.Random(1))
+        assert u.loc_destroyed[Location.LT] and u.armor[Location.LT] == [0, 0, 0]
+        assert u.armor[Location.LA] == [0, 0, 0]
+
+
+class TestRollsOnALostLocation:
+    """A critical roll on a location lost earlier in the same damage
+    application. Java rolls every critical roll the hit owes the location: the
+    ``getInternal != ARMOR_DESTROYED`` guard of ``dealSpecialCritEffects``
+    (TWDamageManager.java:3014-3016) is read once before the loop, and a
+    location lost this phase is ``ARMOR_DOOMED`` anyway (Mek.java:6305-6311).
+    In ``criticalEntity`` the roll is made (TWGameManager.java:22991), then the
+    transfer check: a blown-off limb's slots are *missing*, not destroyed
+    (Entity.destroyLocation, Entity.java:12524-12534), a limb destroyed by
+    damage has them *hit* (:12546), so ``canTransferCriticalSlots``
+    (Entity.java:5546-5553) is false and the hits stay; the location has no
+    hittable slot (``CriticalSlot.isHittable``: not hit, destroyed or missing,
+    CriticalSlot.java:161-163), so ``getHittableCriticalSlots`` is 0 and the
+    loop breaks before drawing a slot (TWGameManager.java:23179-23186).
+    Reviewer's probe 2026-12-09: Hunchback left arm, through-armor roll 12
+    then 8 -- the sim hit the shoulder."""
+
+    @pytest.mark.parametrize("second", [[4, 4], [5, 5], [6, 6]])
+    def test_roll_after_the_arm_is_blown_off_hits_nothing(self, second):
+        u = _unit(HBK)
+        u.armor[Location.LA] = [0, 0, 5]
+        rng = ReplayRng([6, 6] + second)        # no slot index: none is drawn
+        apply_damage(u, Location.LA, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and Location.LA in u.blown_off_locs
+        assert not any(u.shoulder_destroyed + u.upper_arm_destroyed
+                       + u.lower_arm_destroyed + u.hand_destroyed)
+        assert u.ammo_slot_hit == [False, False]          # nothing moved to LT
+        assert u.crit_locs_this_phase == {Location.LA}
+
+    def test_roll_after_the_leg_is_blown_off_hits_nothing(self):
+        u = _unit(HBK)
+        u.armor[Location.LL] = [0, 0, 5]
+        rng = ReplayRng([6, 6, 5, 5])
+        apply_damage(u, Location.LL, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and Location.LL in u.blown_off_locs
+        assert u.hip_hits == [False, False] and u.leg_actuator_hits == [0, 0]
+        assert u.pending_psrs == [("leg destroyed", None)]
+
+    def test_roll_after_the_head_is_blown_off_hits_nothing(self):
+        u = _unit(HBK)
+        u.armor[Location.HD] = [0, 0, 3]
+        rng = ReplayRng([6, 6, 4, 4])
+        apply_damage(u, Location.HD, 1, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and u.loc_destroyed[Location.HD]
+        assert (u.sensor_hits, u.life_support_hits, u.cockpit_hits) == (0, 0, 0)
+
+    def test_blown_off_arm_keeps_its_hits_in_the_phase(self):
+        """Missing slots never count as destroyed: no transfer to the torso."""
+        u = _unit(HBK)
+        _check_critical(u, Location.LA, ReplayRng([6, 6]))
+        assert critical_transfer_location(u, Location.LA) == Location.LA
+
+    @pytest.mark.parametrize("name", [HBK, PRETA, TBT, JR7D, LCT, "UrbanMech UM-R60"])
+    def test_a_destroyed_location_has_no_hittable_slot(self, name):
+        for loc in Location:
+            u = _unit(name)
+            u.armor[loc] = [0, 0, 0]
+            u.loc_destroyed[loc] = True
+            _destroy_location(u, loc)
+            assert critical_pool(u, loc) == [], loc
+
+    def test_control_old_pool_hits_the_shoulder(self, monkeypatch):
+        """Seeded error: the pool before the fix (a destroyed location's
+        actuators still listed) draws a slot on the second roll."""
+        from megamek_gym.sim import firing
+        monkeypatch.setattr(firing, "critical_pool", firing.location_slots)
+        u = _unit(HBK)
+        u.armor[Location.LA] = [0, 0, 5]
+        gone = _unit(HBK)
+        _check_critical(gone, Location.LA, ReplayRng([6, 6]))
+        pool = firing.location_slots(gone, Location.LA)    # the arm's weapon went
+        rng = ReplayRng([6, 6, 4, 4, pool.index(("system", "shoulder"))])
+        apply_damage(u, Location.LA, 2, rng=rng, is_tac=True)
+        assert rng.remaining == 0 and u.shoulder_destroyed[1]
+
+
+class TestSlotsOfADestroyedUnit:
+    """A critical slot is hittable until it is hit (``CriticalSlot.isHittable``,
+    CriticalSlot.java:161-163: hittable, not hit, destroyed or missing): the
+    third engine hit destroys the unit, and the rest of the roll's hits (and
+    the next roll's) can land on the engine again, or on the cockpit. Java
+    trace 2026-12-09 (tests/test_physical_replay_games.py, ``w2_g06_s1``): a
+    12 on the center torso of a Jenner with two engine hits applies gyro,
+    engine, engine."""
+
+    def _jenner_two_engine_hits(self):
+        u = _unit(JR7D)
+        u.engine_hits = 2
+        u.engine_slot_hits[Location.CT] = 2
+        return u
+
+    def test_engine_slots_stay_after_the_third_hit(self):
+        u = self._jenner_two_engine_hits()
+        _apply_critical_choice(u, Location.CT, "system", "engine")
+        assert u.engine_hits == 3 and u.destroyed
+        assert critical_pool(u, Location.CT).count(("system", "engine")) == 3
+
+    def test_twelve_on_the_center_torso_hits_the_engine_twice(self):
+        u = self._jenner_two_engine_hits()
+        pool = critical_pool(u, Location.CT)
+        gyro = pool.index(("system", "gyro"))
+        rng = ReplayRng([6, 6, gyro, pool.index(("system", "engine")) - 1,
+                         pool.index(("system", "engine")) - 1])
+        _check_critical(u, Location.CT, rng)
+        assert rng.remaining == 0
+        assert (u.gyro_hits, u.engine_hits, u.engine_slot_hits[Location.CT]) == (1, 4, 4)
+
+    def test_side_torso_engine_slots_stay(self):
+        """A Preta's light engine: two slots per side torso, hittable after
+        three engine hits."""
+        u = _unit(PRETA)
+        u.engine_hits = 3
+        u.destroyed = True
+        assert critical_pool(u, Location.LT).count(("system", "engine")) == 2
+
+    def test_cockpit_stays_hittable_until_hit(self):
+        u = _unit(HBK)
+        u.destroyed = True
+        assert ("system", "cockpit") in critical_pool(u, Location.HD)
+        _apply_critical_choice(u, Location.HD, "system", "cockpit")
+        assert ("system", "cockpit") not in critical_pool(u, Location.HD)
+
+    def test_control_old_pool_drops_the_engine(self, monkeypatch):
+        """Seeded error: the pool before 2026-12-09 (no engine slot once the
+        unit has three engine hits) has nothing for Java's fourth engine hit."""
+        from megamek_gym.sim import firing
+        orig = firing.critical_pool
+        monkeypatch.setattr(firing, "critical_pool", lambda t, loc: [
+            e for e in orig(t, loc) if not (e == ("system", "engine") and t.engine_hits >= 3)])
+        u = self._jenner_two_engine_hits()
+        _apply_critical_choice(u, Location.CT, "system", "engine")
+        assert ("system", "engine") not in firing.critical_pool(u, Location.CT)
 
 
 class TestPartialCover:

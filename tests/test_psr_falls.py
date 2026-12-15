@@ -617,7 +617,9 @@ class TestLocationDestruction:
     def test_both_legs_destroyed_unit_plays_on(self, game):
         """Destroying both legs does not destroy the unit (Java has no such
         rule; until 2026-11-25 the sim set ``destroyed``): two automatic falls
-        are queued and the unit stays in the game with no MP."""
+        are queued and the unit stays in the game with no MP -- from Java's
+        ``applyDamage`` on (the legs are doomed until then: ``isLocationBad``
+        false, the MP unchanged; tests/test_damage_timing.py)."""
         unit = game.rl_unit
         for leg in (Location.RL, Location.LL):
             unit.armor[leg][0] = 0
@@ -632,6 +634,8 @@ class TestLocationDestruction:
         assert unit.destroyed is False
         assert [p for p in unit.pending_psrs if p[0] == "leg destroyed"] == [
             ("leg destroyed", None), ("leg destroyed", None)]
+        assert unit.walk_mp == unit.template.walk_mp
+        unit.apply_damage_marks()
         assert unit.walk_mp == 0 and unit.run_mp == 0
         assert not game._check_game_end()
 
@@ -1233,6 +1237,50 @@ class TestRecoveryAfterFallDamage:
         finally:
             game.board._depth[nx][ny] = orig
 
+    def _water_fall(self, game, crit, rolls, before=None, after=None):
+        unit, nx, ny, move = self._setup(game, crit)
+        if before:
+            before(unit)
+        if after:
+            real = game._apply_fall
+
+            def fall(u, *a, **k):
+                info = real(u, *a, **k)
+                after(u)
+                return info
+            game._apply_fall = fall
+        orig = game.board._depth[nx][ny]
+        try:
+            game.board._depth[nx][ny] = 1
+            game.rng = ReplayRng(rolls)
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert game.rng.remaining == 0
+        finally:
+            game.board._depth[nx][ny] = orig
+        return unit, result
+
+    def test_unconscious_pilot_gets_the_turn_and_the_damage(self, game):
+        """Java's apply gate (MovePathHandler.java:1084-1094) does not read the
+        pilot (``isSelectableThisTurn``, Entity.java:1992-1995): a fall that
+        knocks the pilot out and hits a hip still has its damage applied before
+        the continued turn; the unit does not try to stand (no dice)."""
+        def knock_out(u):
+            u.unconscious = True
+        unit, result = self._water_fall(game, (Location.RL, "system", "hip"),
+                                        [1, 1, 3, 3, 4, 1, 1, 6, 6], after=knock_out)
+        assert result["stood_up"] is False and unit.prone
+        assert unit.hip_hits[0] and unit.hip_hit_this_phase == [False, False]
+
+    def test_no_continued_turn_no_damage_applied(self, game):
+        """Control: the MP used not below the run MP (heat 25: run 0) gives no
+        continued turn, so no ``applyDamage``: the hip stays only hit."""
+        def hot(u):
+            u.heat = 25
+        unit, result = self._water_fall(game, (Location.RL, "system", "hip"),
+                                        [1, 1, 3, 3, 4, 1, 1, 6, 6], before=hot)
+        assert unit.run_mp == 0 and result["stood_up"] is False
+        assert unit.hip_hits[0] and unit.hip_hit_this_phase == [True, False]
+
     def test_gyro_destroyed_in_the_fall_cannot_stand(self, game):
         """A destroyed gyro makes the GET_UP step illegal (Entity.checkGetUp /
         MoveStep.compileIllegal): no stand-up roll, no dice."""
@@ -1247,5 +1295,8 @@ class TestRecoveryAfterFallDamage:
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert game.rng.remaining == 0 and unit.gyro_hits == 2
             assert result["stood_up"] is False and unit.prone
+            # the turn is given (MovePathHandler.java:1084-1094 does not ask
+            # whether the unit can stand), so the damage is applied
+            assert unit.gyro_hits_this_phase == 0
         finally:
             game.board._depth[nx][ny] = orig

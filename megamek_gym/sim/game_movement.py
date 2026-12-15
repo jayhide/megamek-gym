@@ -71,6 +71,21 @@ def _can_stand(unit: Unit) -> bool:
     return not (leg_gone and arms_gone)
 
 
+def continues_after_fall(unit: Unit, mp_used: int) -> bool:
+    """Java gives a unit that fell during its ground move a further movement
+    turn, and applies its damage first (``entity.applyDamage()``), when
+    ``continueTurnFromFall`` holds and the unit ``isSelectableThisTurn`` and not
+    ``isDoomed`` (MovePathHandler.java:1084-1094): the MP used below the run MP
+    read *before* the damage is applied (``entity.getRunMP()``: this phase's
+    hits do not count yet, ``Unit.run_mp``), and the unit still in the game.
+    Not a jump (the callers: a get-up of a jump gets no retry), no careful
+    stand, the ``falls_end_movement`` option off (default). Selectable reads
+    neither the pilot nor whether the unit could stand (Entity.java:1992-1995:
+    the moving unit is not ``done`` yet), so an unconscious pilot or a unit
+    that cannot get up gets the turn -- and the damage applied -- too."""
+    return not unit.destroyed and mp_used < unit.run_mp
+
+
 def move_stays_down(unit: Unit, move: dict) -> bool:
     """Whether *move* leaves a prone *unit* down without a get-up roll
     (``_execute_move_steps``; the observation's posture rule reads it too,
@@ -116,10 +131,7 @@ def runs_with_damage(unit: Unit) -> bool:
     has no good slot; the hip of a flooded leg is bad at once,
     ``breach.breach_location``). At the start of a unit's move this is the
     condition of ``movement.run_damage_probability``."""
-    if unit.gyro_hits - unit.gyro_hits_this_phase > 0:
-        return True
-    return any(unit.hip_hits[i] and not unit.hip_hit_this_phase[i] and not unit.leg_bad(i)
-               for i in range(2))
+    return unit.runs_with_damage()
 
 
 class MovementPhaseMixin:
@@ -337,7 +349,17 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
-                # Attempt automated recovery
+                # Attempt automated recovery. Java continues the turn after a
+                # fall while ``mpUsed < getRunMP()`` (MovePathHandler.java:
+                # 1084-1089, the MP before the fall's damage counts) for a unit
+                # that is selectable and not doomed (:1090-1091; the moving
+                # unit is not done yet, and ``Entity.isSelectableThisTurn``,
+                # Entity.java:1992-1995, does not read the pilot) and then
+                # applies the damage (:1092-1094) -- whether or not the unit
+                # can, or its pilot is awake to, use the turn. The recovery's
+                # MP is the MP after it.
+                if continues_after_fall(unit, mp_spent):
+                    unit.apply_damage_marks()
                 # After a fall, only walking is allowed
                 remaining_mp = unit.walk_mp - mp_spent
                 dest_x, dest_y = move["dest_x"], move["dest_y"]
@@ -355,12 +377,8 @@ class MovementPhaseMixin:
                     fall_info["hexes_moved"] = hexes_moved
                     return fall_info
 
-                # Java applies the damage (hit slots -> destroyed, locations
-                # lost no longer "this phase") before the continued turn after a
-                # fall (MovePathHandler.java:1084-1096: entity.applyDamage()
-                # ahead of the new turn), so the stand-up roll's base counts the
-                # slots the fall hit.
-                unit.apply_damage_marks()
+                # (the damage was applied above, before the continued turn:
+                # the stand-up roll's base counts the slots the fall hit)
                 # Roll stand-up PSR (the attempt builds 1 heat, pass or fail).
                 # The GET_UP step drops the unit's pending piloting triggers
                 # first (``getGame().resetPSRs(entity)``,
@@ -1587,8 +1605,26 @@ class MovementPhaseMixin:
             # Damage from the fall can add piloting rolls (leg / gyro crits);
             # the unit is already down.
             unit.pending_psrs = []
-            if (not retry or unit.destroyed or mp_spent + stand_cost > unit.run_mp
-                    or not _can_stand(unit) or not unit.crew_active):
+            # Java gives a further movement turn (``continueTurnFromFall``,
+            # MovePathHandler.java:1084-1089) while ``mpUsed < getRunMP()`` --
+            # read before the fall's damage is applied, which only happens
+            # when the turn continues (:1092-1094) -- and the next GET_UP step
+            # is legal with the MP after it (Unit.run_mp counts this phase's
+            # damage only from apply_damage_marks on)
+            if retry and continues_after_fall(unit, mp_spent):
+                # Java applies the damage (hit slots -> destroyed) before the
+                # unit's continued turn after a fall (MovePathHandler:
+                # entity.applyDamage() ahead of the new SpecificEntityTurn), so
+                # a later fall's critical hits transfer out of a location the
+                # earlier fall emptied -- for any unit given the turn, one
+                # that cannot stand or whose pilot is out included
+                # (:1090-1094); the attempt in it needs both and the MP.
+                unit.apply_damage_marks()
+                go_on = (_can_stand(unit) and unit.crew_active
+                         and mp_spent + stand_cost <= unit.run_mp)
+            else:
+                go_on = False
+            if not go_on:
                 unit.mp_used = mp_spent
                 unit.moved_hexes = 0
                 # Java: ``moveType = stepMoveType`` (MovePathHandler.java:
@@ -1598,11 +1634,6 @@ class MovementPhaseMixin:
                 unit.movement_type = _stand_movement_type(unit, mp_spent, mp_before)
                 return {**falls[-1], "standup_falls": falls, "stood_up": False,
                         "mp_spent": mp_spent, "hexes_moved": 0}
-            # Java applies the damage (hit slots -> destroyed) before the unit's
-            # continued turn after a fall (MovePathHandler: entity.applyDamage()
-            # ahead of the new SpecificEntityTurn), so a later fall's critical
-            # hits transfer out of a location the earlier fall emptied.
-            unit.apply_damage_marks()
         if not falls:
             return None
 
