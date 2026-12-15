@@ -1510,13 +1510,48 @@ def base_port(request):
     return _worker_base_port(request.config)
 
 
+class _SpilledTrace:
+    """A collected trace pickled to the session's spill directory (T-129): the
+    raw observations of ~200 traces held at once took the validation session's
+    process to 8-12 GB. Loaded by ``_get_trace``, so each trace is in memory
+    only while a module-scoped fixture holds it."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def load(self):
+        import pickle
+        with open(self.path, "rb") as f:
+            return pickle.load(f)
+
+
+def _spill(spill_dir, name, value):
+    """*value* pickled under *spill_dir* as a ``_SpilledTrace``, or *value*
+    itself when it does not pickle."""
+    import pickle
+    path = spill_dir / f"{name}.pkl"
+    try:
+        with open(path, "wb") as f:
+            pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception as e:  # noqa: BLE001 - kept in memory instead
+        logger.warning("Trace %s kept in memory (does not pickle: %s)", name, e)
+        path.unlink(missing_ok=True)
+        return value
+    return _SpilledTrace(path)
+
+
 @pytest.fixture(scope="session")
 def _all_traces(request):
     """Collect all game traces in parallel.
 
     Launches up to --trace-workers JVM processes concurrently.
-    Each trace uses a unique port so there are no conflicts.
+    Each trace uses a unique port so there are no conflicts. Each finished
+    trace is pickled to a directory under pytest's basetemp (removed at the end
+    of the session; a killed session's is pruned by pytest with its old
+    basetemps) and dropped from memory; the per-trace fixtures load it per module.
     """
+    import shutil
+
     from megamek_gym.java_process import JavaProcess
 
     from megamek_gym.pytest_plugin import megamek_dir_for
@@ -1524,7 +1559,8 @@ def _all_traces(request):
     base_port = _worker_base_port(request.config)
     max_rounds = request.config.getoption("--max-rounds")
     random_actions = request.config.getoption("--random-actions")
-    workers = request.config.getoption("--trace-workers")
+    from megamek_gym.pytest_plugin import jvm_pool_workers
+    workers = jvm_pool_workers(request.config)   # refuses to run on an xdist worker
     rng_seed = request.config.getoption("--rng-seed")
 
     # Pre-warm classpath to avoid concurrent Gradle invocations
@@ -1560,15 +1596,17 @@ def _all_traces(request):
     tasks = {k: v for k, v in tasks.items() if k in needed}
 
     if not tasks:
-        return {}
+        yield {}
+        return
 
+    spill_dir = request.getfixturevalue("tmp_path_factory").mktemp("traces")
     timings = {}  # name -> seconds
 
     def _timed(name, fn):
         t0 = time.monotonic()
         result = fn()
         timings[name] = time.monotonic() - t0
-        return result
+        return _spill(spill_dir, name, result)
 
     t_total = time.monotonic()
 
@@ -1618,412 +1656,418 @@ def _all_traces(request):
         print(f"  Speedup:          {seq_total / wall_secs:.1f}x")
     print(f"{'='*60}\n")
 
-    return results
+    try:
+        yield results
+    finally:
+        shutil.rmtree(spill_dir, ignore_errors=True)
 
 
 def _get_trace(_all_traces, name):
-    """Extract a trace from the master dict, re-raising stored exceptions."""
+    """Extract a trace from the master dict (loading a spilled one from disk),
+    re-raising stored exceptions."""
     result = _all_traces[name]
     if isinstance(result, Exception):
         raise result
+    if isinstance(result, _SpilledTrace):
+        return result.load()
     return result
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def java_trace(_all_traces):
     return _get_trace(_all_traces, "java_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def one_v_two_trace(_all_traces):
     return _get_trace(_all_traces, "one_v_two_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def walk_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "walk_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def run_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "run_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def prone_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "prone_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def firing_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "firing_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def damaged_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "damaged_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def heated_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "heated_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def weapons_damaged_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "weapons_damaged_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def gyro_destroyed_trace(_all_traces):
     return _get_trace(_all_traces, "gyro_destroyed_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def hip_damaged_trace(_all_traces):
     return _get_trace(_all_traces, "hip_damaged_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def shutdown_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "shutdown_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def mountain_walk_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "mountain_walk_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def mountain_run_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "mountain_run_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def mountain_damaged_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "mountain_damaged_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def jr7d_walk_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "jr7d_walk_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def jr7d_heated_trace(_all_traces):
     return _get_trace(_all_traces, "jr7d_heated_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def preta_heated_trace(_all_traces):
     return _get_trace(_all_traces, "preta_heated_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def heat_sink_units(_all_traces):
     return _get_trace(_all_traces, "heat_sink_units")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def jr7d_jump_patrol_trace(_all_traces):
     return _get_trace(_all_traces, "jr7d_jump_patrol_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_walk_trace(_all_traces):
     return _get_trace(_all_traces, "bf2_walk_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def downtown_trebuchet_probes(_all_traces):
     return _get_trace(_all_traces, "downtown_trebuchet_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def downtown_damaged_trace(_all_traces):
     return _get_trace(_all_traces, "downtown_damaged_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def downtown_jenner_probes(_all_traces):
     return _get_trace(_all_traces, "downtown_jenner_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_trebuchet_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_trebuchet_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_gyro_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_gyro_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_hip_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_hip_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_preta_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_preta_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_jenner_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_jenner_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def urbie_water_downtown_probes(_all_traces):
     return _get_trace(_all_traces, "urbie_water_downtown_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def urbie_water_bf2_probes(_all_traces):
     return _get_trace(_all_traces, "urbie_water_bf2_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf2_locust_probes(_all_traces):
     return _get_trace(_all_traces, "bf2_locust_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def mountain_trebuchet_probes(_all_traces):
     return _get_trace(_all_traces, "mountain_trebuchet_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def mountain_jenner_probes(_all_traces):
     return _get_trace(_all_traces, "mountain_jenner_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def woodland_trebuchet_probes(_all_traces):
     return _get_trace(_all_traces, "woodland_trebuchet_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def woodland_jenner_probes(_all_traces):
     return _get_trace(_all_traces, "woodland_jenner_probes")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def melee_trace(_all_traces):
     return _get_trace(_all_traces, "melee_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def roll_log_trace(_all_traces):
     return _get_trace(_all_traces, "roll_log_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def ammo_empty_trace(_all_traces):
     return _get_trace(_all_traces, "ammo_empty_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def ammo_conserve_trace(_all_traces):
     return _get_trace(_all_traces, "ammo_conserve_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def urbie_arc_trace(_all_traces):
     return _get_trace(_all_traces, "urbie_arc_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def princess_dry_bin_trace(_all_traces):
     return _get_trace(_all_traces, "princess_dry_bin_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def princess_dry_bin_fights_trace(_all_traces):
     return _get_trace(_all_traces, "princess_dry_bin_fights_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def preta_weapons_gone_trace(_all_traces):
     return _get_trace(_all_traces, "preta_weapons_gone_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def standup_heat_trace(_all_traces):
     return _get_trace(_all_traces, "standup_heat_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def water_heat_trace(_all_traces):
     return _get_trace(_all_traces, "water_heat_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def ammo_explosion_trace(_all_traces):
     return _get_trace(_all_traces, "ammo_explosion_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def get_up_trace(_all_traces):
     return _get_trace(_all_traces, "get_up_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def ammo_ejection_trace(_all_traces):
     return _get_trace(_all_traces, "ammo_ejection_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def preta_case_trace(_all_traces):
     return _get_trace(_all_traces, "preta_case_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def trebuchet_torso_trace(_all_traces):
     return _get_trace(_all_traces, "trebuchet_torso_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def jenner_torso_trace(_all_traces):
     return _get_trace(_all_traces, "jenner_torso_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def preta_cookoff_trace(_all_traces):
     return _get_trace(_all_traces, "preta_cookoff_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def hunchback_cookoff_trace(_all_traces):
     return _get_trace(_all_traces, "hunchback_cookoff_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def jenner_fire_after_move_trace(_all_traces):
     return _get_trace(_all_traces, "jenner_fire_after_move_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def water_fall_trace(_all_traces):
     return _get_trace(_all_traces, "water_fall_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def legged_prone_trace(_all_traces):
     return _get_trace(_all_traces, "legged_prone_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def legged_standing_trace(_all_traces):
     return _get_trace(_all_traces, "legged_standing_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def princess_legged_trace(_all_traces):
     return _get_trace(_all_traces, "princess_legged_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def aimed_shot_trace(_all_traces):
     return _get_trace(_all_traces, "aimed_shot_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def hot_kill_trace(_all_traces):
     return _get_trace(_all_traces, "hot_kill_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def water_entry_trace(_all_traces):
     return _get_trace(_all_traces, "water_entry_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def aim_cover_water_trace(_all_traces):
     return _get_trace(_all_traces, "aim_cover_water_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def pilot_ko_rl_trace(_all_traces):
     return _get_trace(_all_traces, "pilot_ko_rl_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def pilot_ko_princess_trace(_all_traces):
     return _get_trace(_all_traces, "pilot_ko_princess_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def dry_hot_trace(_all_traces):
     return _get_trace(_all_traces, "dry_hot_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def melee_prone_hill_trace(_all_traces):
     return _get_trace(_all_traces, "melee_prone_hill_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def melee_prone_flat_trace(_all_traces):
     return _get_trace(_all_traces, "melee_prone_flat_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def melee_standing_hill_trace(_all_traces):
     return _get_trace(_all_traces, "melee_standing_hill_trace")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def ultra_rough_probes(_all_traces):
     """unit -> position probes around BattleForce 2's ultra-rough hex."""
     from tests.sim_validation.dual_collector import ULTRA_ROUGH_UNITS
     return {unit: _get_trace(_all_traces, name) for name, unit in ULTRA_ROUGH_UNITS.items()}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def fire_plan_traces(_all_traces):
     """name -> trace for every fire-plan fixture (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import FIRE_PLAN_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in FIRE_PLAN_FIXTURES}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def fire_exchange_traces(_all_traces):
     """name -> trace for every exchange fixture (tests/sim_validation/fire_exchange.py)."""
     from tests.sim_validation.fire_exchange import FIRE_EXCHANGE_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in FIRE_EXCHANGE_FIXTURES}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def edge_line_traces(_all_traces):
     """name -> trace for the board-edge hex pairs (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import EDGE_LINE_PAIRS
     return {name: _get_trace(_all_traces, name) for name in EDGE_LINE_PAIRS}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def water_traces(_all_traces):
     """name -> trace for every water / prone / bridge-deck duel (tests/sim_validation/fire_exchange.py)."""
     from tests.sim_validation.fire_exchange import WATER_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in WATER_FIXTURES}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def boundary_traces(_all_traces):
     """name -> trace for every hit-table boundary duel (tests/sim_validation/fire_exchange.py)."""
     from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in BOUNDARY_FIXTURES}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def physical_traces(_all_traces):
     """name -> trace for every physical-attack fixture (tests/sim_validation/physical_exchange.py)."""
     from tests.sim_validation.physical_exchange import PHYSICAL_FIXTURES
     return {name: _get_trace(_all_traces, name) for name in PHYSICAL_FIXTURES}
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def uphill_woods_traces(_all_traces):
     """name -> trace for the uphill-woods hex pairs (tests/sim_validation/fire_plan.py)."""
     from tests.sim_validation.fire_plan import UPHILL_WOODS_PAIRS

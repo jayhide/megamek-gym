@@ -130,11 +130,12 @@ def _run(megamek_dir, port, scenario) -> dict:
 
 
 @pytest.fixture(scope="module")
-def games(megamek_dir, base_port):
+def games(request, megamek_dir, base_port):
     if not megamek_dir:
         pytest.skip("--megamek-dir not provided")
+    from megamek_gym.pytest_plugin import jvm_pool_workers
     names = list(SCENARIOS)
-    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+    with ThreadPoolExecutor(max_workers=jvm_pool_workers(request.config, len(names))) as pool:
         futures = {n: pool.submit(_run, megamek_dir, base_port + 62 + i, n)
                    for i, n in enumerate(names)}
         return {n: f.result() for n, f in futures.items()}

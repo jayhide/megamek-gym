@@ -77,6 +77,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from megamek_gym.java_process import DEFAULT_JVM_POOL  # noqa: E402
 from megamek_gym.reward import hex_distance  # noqa: E402
 from megamek_gym.sim.princess import _hex_direction  # noqa: E402
 from tests.sim_validation.reconstruct import physical_phase_attacks  # noqa: E402
@@ -1195,7 +1196,7 @@ def main(argv=None) -> int:
     r.add_argument("--sim-games", type=int, default=2000)
     r.add_argument("--java-games", type=int, default=400)
     r.add_argument("--sim-workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
-    r.add_argument("--lanes", type=int, default=12)
+    r.add_argument("--lanes", type=int, default=DEFAULT_JVM_POOL, help="JVMs at once")
     r.add_argument("--seed0", type=int, default=0)
     r.add_argument("--java-fresh-jvm", action="store_true",
                    help="a new JVM for every Java game. Was needed against Princess before megamek 98da86c89a "

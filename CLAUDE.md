@@ -50,10 +50,10 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 # Unit tests (default, ~6 min)
 poetry run pytest -v
 
-# Integration tests (~25s) — requires JVM
+# Integration tests (~1.5 min) — requires JVM
 poetry run pytest -m integration --megamek-dir ../megamek -v
 
-# Validation tests (~60s) — requires JVM
+# Validation tests (~10 min, peak ~7 GB) — requires JVM
 poetry run pytest -m validation --megamek-dir ../megamek -v
 ```
 
@@ -63,7 +63,7 @@ poetry run pytest -m validation --megamek-dir ../megamek -v
 # Useful options
 poetry run pytest -m integration --megamek-dir ../megamek -v --port 9999
 poetry run pytest -m validation --megamek-dir ../megamek -v --random-actions
-poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 11
+poetry run pytest -m validation --megamek-dir ../megamek -v --trace-workers 2   # JVMs at once (default 4)
 poetry run pytest -m validation --megamek-dir ../megamek -v --rng-seed 42  # deterministic Java RNG
 
 # Stochastic tests (combat RNG — damage, crits, heat, PSR)
@@ -81,14 +81,14 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 | Suite | Time |
 |-------|------|
 | Unit (default) | ~6 min: 3,566 tests, 347 s wall, ~2,040 CPU-s at `-n auto` with a warm LOS table cache, load 6.6 at the start (2026-12-15, another agent's suite running; at `-n 8`, partly warm: 476 s, ~2,520 CPU-s; before the cache: 542 s, ~3,840 CPU-s at `-n 8`) |
-| Integration (`-m integration`) | ~25s |
-| Validation (`-m validation`) | ~60s |
+| Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-15, idle machine: 76 s) |
+| Validation (`-m validation`) | ~10 min: 274 tests at 4 JVMs, pytest process peak 7.0 GB RSS (2026-12-15, idle: 595 s; 19 min under load) |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
 
 **Markers:**
 - *(no marker)* — unit tests: config, observation, reward, heat MP. Parallelized via xdist.
-- `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Self-parallelized via ThreadPoolExecutor (11 JVMs concurrently).
-- `validation` — **deterministic** sim cross-validation against Java MegaMek. Scripted waypoints, no combat RNG — results are identical across runs. Used for exact cross-validation of sim logic. Self-parallelized via ThreadPoolExecutor. See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
+- `integration` — smoke tests: basic episode, truncation, termination, persistent reset, cross-validation, auto-wake, fixed deployment, board consistency, pilot stats, hierarchical actions, feature distributions. Self-parallelized via ThreadPoolExecutor (`--trace-workers` JVMs at once, default 4).
+- `validation` — **deterministic** sim cross-validation against Java MegaMek. Scripted waypoints, no combat RNG — results are identical across runs. Used for exact cross-validation of sim logic. Self-parallelized via ThreadPoolExecutor (`--trace-workers`, default 4; every JVM pool fixture sizes itself through `pytest_plugin.jvm_pool_workers`, which refuses to run on an xdist worker). See `megamek_gym/sim/CLAUDE.md` for full validation details and current status.
 - `stochastic` — **non-deterministic** cross-validation with combat RNG (damage, crits, heat shutdown, PSR/falls, firing). Results vary between runs. A given `--rng-seed` reproduces the dice stream (Java `SeededRandom`) and so a dual-bot game, but **not a game against the real Princess**: she breaks path-ranking ties on identity hash codes (`RankedPath.compareTo` / `hashCode`, RankedPath.java:107, 124-131), which change from JVM to JVM, so her moves and every die after them differ run to run. The single-bot Princess fixtures with coverage floors therefore play seeded games on a fixed sequence until the floor is met, bounded, failing with each seed's shortfall (`tests/sim_validation/coverage.py`). Run parallel sweeps with different seeds to find rare bugs. Each sweep run uses its own `--port` range for isolation — see sweep commands above.
 - `exhaustive` — long exhaustive equivalence enumerations, no JVM (`tests/test_pathfind_exhaustive.py`, ~3 min at `-n 4`): excluded from the default run, `-m exhaustive -n 4` to run; xdist stays on.
 
@@ -198,6 +198,7 @@ docs/
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── remote-compute.md    # The rented box: Docker usage, runbook
 ├── benchmarking.md, demo-figures.md
+├── workstation-resource-plan.md  # Memory / JVM / port coordination between agents: measurements, phases (phase 0 done)
 ├── melee-step-design.md, no-contact-cost-design.md, self-play-plan.md, hybrid-compute-plan.md   # Designs and plans
 └── experiments/         # Curated experiment log (runs/ is gitignored)
     ├── README.md        # Index, generated from the entries' Bottom line blocks

@@ -7,6 +7,35 @@ pytest from treating the --megamek-dir value as a test path argument.
 
 from __future__ import annotations
 
+import os
+
+# Default size of every JVM pool a test session starts (``--trace-workers``):
+# the trace fixtures, the smoke tests and the per-module pools (11 until 2026-12-15).
+from megamek_gym.java_process import DEFAULT_JVM_POOL
+
+
+class JvmPoolOnXdistWorker(RuntimeError):
+    """A JVM pool fixture found itself on a pytest-xdist worker."""
+
+
+def jvm_pool_workers(config, n_tasks=None):
+    """The number of JVMs a session pool may run at once: ``--trace-workers``
+    (at least 1), capped at *n_tasks*. Every JVM pool fixture sizes itself
+    here, and this refuses to run on a pytest-xdist worker: each worker would
+    start its own pool (8 workers x 11 JVMs = 88 JVMs, three OOM episodes,
+    2026-12-14/15). ``pytest_configure`` below turns xdist off for the JVM
+    suites; this is the check that a regression there fails loudly instead of
+    multiplying the pool."""
+    worker = (getattr(config, "workerinput", {}) or {}).get("workerid") \
+        or os.environ.get("PYTEST_XDIST_WORKER")
+    if worker:
+        raise JvmPoolOnXdistWorker(
+            f"JVM suites do not run under xdist: a JVM pool was started on xdist worker "
+            f"{worker!r}, and every worker would start its own. Run the suite with -m "
+            f"validation / integration / stochastic (megamek_gym/pytest_plugin.py turns "
+            f"xdist off for them) or pass -n 0.")
+    n = max(1, int(config.getoption("--trace-workers")))
+    return min(n, n_tasks) if n_tasks else n
 
 
 def _is_xdist_active(config):
@@ -185,9 +214,10 @@ def pytest_addoption(parser):
     )
     parser.addoption(
         "--trace-workers",
-        default=11,
+        default=DEFAULT_JVM_POOL,
         type=int,
-        help="Parallel workers for trace collection (1 = sequential)",
+        help=f"JVMs a session runs at once: trace collection, smoke tests and the "
+             f"per-module pools (default {DEFAULT_JVM_POOL}; 1 = sequential)",
     )
     parser.addoption(
         "--rng-seed",

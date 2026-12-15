@@ -233,3 +233,30 @@ def test_coverage_loop_does_not_take_a_crash_for_a_shortfall():
     with pytest.raises(col.JavaCollectionError, match="seed 3: the trace holds the bridge's CRASH"):
         coverage.collect_until_covered("x", collect_seeded, range(3, 9), requirement=lambda t: ["more"])
     assert calls == [3]
+
+
+def test_collected_traces_are_spilled_to_disk(tmp_path):
+    """T-129: a collected trace is pickled to the session's spill directory and
+    loaded by ``_get_trace`` on each use (the per-trace fixtures are
+    module-scoped, so a trace is in memory only while a module uses it); a value
+    that does not pickle stays in memory, an exception is re-raised."""
+    trace = col.GameTrace(steps=[col.StepTrace(0, {"moves": [{"x": 1}]}, 3)], rl_owner_id=2)
+    spilled = conftest._spill(tmp_path, "t", trace)
+    assert isinstance(spilled, conftest._SpilledTrace) and spilled.path.is_file()
+    store = {"t": spilled, "lam": conftest._spill(tmp_path, "lam", lambda: 1),
+             "err": RuntimeError("no JVM")}
+    a, b = conftest._get_trace(store, "t"), conftest._get_trace(store, "t")
+    assert a == trace and a is not b
+    assert callable(conftest._get_trace(store, "lam"))
+    assert not (tmp_path / "lam.pkl").exists()
+    with pytest.raises(RuntimeError, match="no JVM"):
+        conftest._get_trace(store, "err")
+
+
+def test_trace_fixtures_are_module_scoped():
+    """Every per-trace fixture (one that reads ``_all_traces``) is module-scoped,
+    so the loaded trace is freed after its module (T-129)."""
+    src = inspect.getsource(conftest)
+    readers = re.findall(r'@pytest\.fixture\(scope="(\w+)"\)\ndef (\w+)\(_all_traces\)', src)
+    assert len(readers) > 50
+    assert {scope for scope, _ in readers} == {"module"}, readers

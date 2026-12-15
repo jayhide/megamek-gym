@@ -1,12 +1,18 @@
 """megamek_gym/pytest_plugin.py: one resolution of ``--megamek-dir`` per session
 (the ``megamek_dir`` fixture, ``_all_traces`` and the tests that need the tree
 all use it), and the report header naming the tree when it is not under the
-working directory (a worktree session falling back to the main checkout's)."""
+working directory (a worktree session falling back to the main checkout's);
+the JVM suites run without xdist, and a JVM pool refuses an xdist worker."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import types
 from pathlib import Path
+
+import pytest
 
 import megamek_gym.pytest_plugin as plugin
 from megamek_gym.pytest_plugin import megamek_dir_for, pytest_report_header, resolve_megamek_dir
@@ -78,3 +84,79 @@ def test_jvm_suites_turn_xdist_off():
     cfg.getoption = lambda name, default=None: getattr(unit, name, default)
     plugin.pytest_configure(cfg)
     assert (unit.numprocesses, unit.dist) == (8, "load")
+
+
+def _pool_config(trace_workers=4, workerid=None):
+    cfg = types.SimpleNamespace(getoption=lambda name: trace_workers)
+    if workerid is not None:
+        cfg.workerinput = {"workerid": workerid}
+    return cfg
+
+
+def test_jvm_pool_size(monkeypatch):
+    """Every JVM pool fixture sizes itself from ``--trace-workers`` (default
+    ``DEFAULT_JVM_POOL`` = 4), capped at its number of tasks."""
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    assert plugin.DEFAULT_JVM_POOL == 4
+    assert plugin.jvm_pool_workers(_pool_config(4)) == 4
+    assert plugin.jvm_pool_workers(_pool_config(4), 11) == 4
+    assert plugin.jvm_pool_workers(_pool_config(4), 3) == 3
+    assert plugin.jvm_pool_workers(_pool_config(0)) == 1         # 1 = sequential
+
+
+def test_jvm_pool_refuses_an_xdist_worker(monkeypatch):
+    """A JVM pool on an xdist worker fails instead of starting one pool per
+    worker (8 workers x 11 JVMs = 88 JVMs, 2026-12-15): found by the worker's
+    ``workerinput`` or by ``PYTEST_XDIST_WORKER``."""
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    with pytest.raises(plugin.JvmPoolOnXdistWorker, match="do not run under xdist"):
+        plugin.jvm_pool_workers(_pool_config(workerid="gw3"))
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
+    with pytest.raises(plugin.JvmPoolOnXdistWorker, match="gw1"):
+        plugin.jvm_pool_workers(_pool_config())
+
+
+_XDIST_PROBE = '''
+import os
+import pytest
+from megamek_gym.pytest_plugin import JvmPoolOnXdistWorker, jvm_pool_workers
+
+
+@pytest.mark.validation
+def test_jvm_suite(request):
+    assert "PYTEST_XDIST_WORKER" not in os.environ
+    assert not hasattr(request.config, "workerinput")
+    assert jvm_pool_workers(request.config) == 4
+
+
+def test_unit(request):
+    assert os.environ.get("PYTEST_XDIST_WORKER", "").startswith("gw")
+    with pytest.raises(JvmPoolOnXdistWorker):
+        jvm_pool_workers(request.config)
+'''
+
+
+@pytest.mark.parametrize("markexpr,test", [("validation", "test_jvm_suite"),
+                                           ("integration or validation", "test_jvm_suite"),
+                                           ("", "test_unit")])
+def test_a_real_n2_session(tmp_path, markexpr, test):
+    """A real ``pytest -n 2`` session: with a JVM-suite marker the test runs in
+    the controller process (no worker exists), and a pool on a worker (the
+    unit run, the control) raises."""
+    pytest.importorskip("xdist")
+    (tmp_path / "test_probe.py").write_text(_XDIST_PROBE)
+    env = dict(os.environ)
+    env.pop("PYTEST_XDIST_WORKER", None)
+    env.pop("PYTEST_ADDOPTS", None)
+    root = str(Path(plugin.__file__).resolve().parents[1])
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (root, env.get("PYTHONPATH")) if p)
+    res = subprocess.run(
+        [sys.executable, "-m", "pytest", "-n", "2", *(["-m", markexpr] if markexpr else []),
+         "-p", "no:cacheprovider",
+         "-rA", "-o", "addopts=", "test_probe.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    assert f"PASSED test_probe.py::{test}" in out, out
+    assert "1 passed" in out, out
+    assert ("created: 2/2 workers" in out) == (test == "test_unit"), out

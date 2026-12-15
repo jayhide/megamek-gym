@@ -39,6 +39,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+from megamek_gym.java_process import DEFAULT_JVM_POOL  # noqa: E402
 from tests.sim_validation import building_fire as BF  # noqa: E402
 
 FIXTURE = REPO / "tests" / "data" / "building_fire_states.json.gz"
@@ -155,7 +156,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("collect")
     p.add_argument("--megamek-dir", required=True)
     p.add_argument("--port", type=int, default=52000)
-    p.add_argument("--lanes", type=int, default=6)
+    p.add_argument("--lanes", type=int, default=DEFAULT_JVM_POOL, help="JVMs at once")
     p.add_argument("--out", required=True)
     p = sub.add_parser("build")
     p.add_argument("--src", required=True)
