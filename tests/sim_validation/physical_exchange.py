@@ -611,7 +611,7 @@ def validate_physical_trace(trace, board, swap: bool = False) -> PhysicalResult:
             units[i] = unit
         rl = units[fr["rl_entity"]["entity_id"]]
         opp = units[fr["opp_entity"]["entity_id"]]
-        # Princess's spot action (not ported to the sim's game: BACKLOG "Princess's
+        # Princess's spot action (not ported to the sim's game: docs/TODO.md T-057, "Princess's
         # spot action"): with no weapon she spots every firing phase in which
         # she sees the RL unit (Princess.java:1200, FireControl.java:2578: no
         # plan, not spotting yet, line of sight; adjacent here), +1 on her

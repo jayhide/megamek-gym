@@ -34,7 +34,7 @@ Controls, every state:
 For the states with an illegal sim path, ``search`` (in the judge) lists every
 ground end state (hex, facing, MP, hexes) any legal step sequence reaches.
 
-Entry: docs/experiments/BACKLOG.md (U5 row and the rows it names); status row in
+Entry: the former backlog (U5 row and the rows it names, in git history before 2026-12-14; docs/TODO.md T-109); status row in
 docs/sim-status.md.
 """
 from __future__ import annotations

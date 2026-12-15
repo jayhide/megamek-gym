@@ -28,7 +28,7 @@ path and probability Java's), 1,975 illegal in two causes:
 What is pinned: every judged move the sim still offers is counted by verdict
 and cause (``PINNED``); a legal one must keep Java's success probability.  A
 total is changed by hand in the commit that changes the sim's list (a fix of
-either cause lowers the illegal totals; BACKLOG rows "RL list: no run into
+either cause lowers the illegal totals; former backlog rows "RL list: no run into
 water" and "RL list: no step off the BattleForce 2 deck into the water"), never
 re-pinned to pass.  A sim-only move the sim starts offering in these states is
 not judged here: re-run the tool.
@@ -58,7 +58,7 @@ RUN_INTO_WATER = "run into water"
 DECK_TO_WATER = "deck to water: elevation invalid"
 #: a judged legal move whose end state, MP and hexes the sim still offers, but
 #: on another path (not judged: its legality and probability are unknown until
-#: re-judged, BACKLOG "RL list legality: re-judge the moves carried on another
+#: re-judged, docs/TODO.md T-109, "RL list legality: re-judge the moves carried on another
 #: path"); counted apart so that a path change does not read as a lost move
 ANOTHER_PATH = "judged end state still offered but on another path"
 

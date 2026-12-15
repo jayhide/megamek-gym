@@ -62,7 +62,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # 13 before buildings step B4 (2026-12-01): 4 plans of the roof / inside states below
     "F-plan-follows": ("follows from the fireability / line-of-sight difference of the same state", 9),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 10),
-    "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 6),
+    "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 6),
     # 12 without the rule: 5 were "Java: Weapon out of ammo." on a weapon whose
     # only bin is in a breached location
     "F-other": ("unverified (to-hit of a prone attacker in water; one range reading)", 7),

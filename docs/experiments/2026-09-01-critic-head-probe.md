@@ -90,7 +90,7 @@ question (below).
 - Separate critic (base-feature MLP; encoder receives policy/entropy gradients
   only) or a lower `vf_coef`. The value gradient dominates the shared encoder
   and the critic doesn't use what it shapes. Judge on win rate / entropy / KL,
-  not explained variance. Tracked in [BACKLOG.md](BACKLOG.md).
+  not explained variance. Tracked in [BACKLOG.md](DIRECTIONS.md).
 - If a head swap is ever wanted anyway, attention pool is the cheapest and
   never scored below mean pool; avoid the flatten variants.
 - `tools/analysis/diagnose_features.py` predates the current observation layout (14-channel

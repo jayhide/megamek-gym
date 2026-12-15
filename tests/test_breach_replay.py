@@ -87,7 +87,7 @@ MOVES = {"jump": 682, "walk": 546, "get-up fall": 219, "first step": 38,
          "several paths to the unit's next state": 24,
          "water-entry fall: the hex left is not in the record": 14}
 # Known differences of the sim's fall on a step of a walk that the move replay
-# sets aside, by name (older than the breach port; BACKLOG row of 2026-11-30)
+# sets aside, by name (older than the breach port; docs/TODO.md T-047; former backlog row of 2026-11-30)
 MOVE_RESIDUAL = {"MP at a fall on a step": 20, "movement type after a fall on a step": 1}
 
 

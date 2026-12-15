@@ -45,7 +45,7 @@ SIM_ONLY: dict[str, dict[tuple[str, str], int]] = {
     "water_depth2_depth1": {("Machine Gun", _UW_NO_RANGE): 8, ("Medium Laser", _UW_TARGET): 16,
                             ("SRM 4", _UW_TARGET): 4},
 }
-# Not an underwater weapon rule, cause not established (proposed BACKLOG row
+# Not an underwater weapon rule, cause not established (proposed docs/TODO.md T-093, former backlog row
 # "prone-in-water arc report"): in water_prone_pond the prone Locust (4,14),
 # reported facing 4, against the Jenner at (2,14) -- 30 degrees right of
 # facing 4, inside the forward and left-arm arcs (FacingArc.java) -- Java

@@ -814,7 +814,7 @@ class TestGameEnd:
 class TestWaterEntryRoll:
     """The mid-move water-entry roll is Java's ``Entity.checkWaterMove``: the
     base roll + -1 for depth 1 (0 depth 2, +1 deeper), Entity.java:8623-8633;
-    the sim rolled it at the base alone (BACKLOG "Piloting-roll targets per
+    the sim rolled it at the base alone (former backlog row "Piloting-roll targets per
     trigger" item 2)."""
 
     def test_depth_one_is_minus_one(self):

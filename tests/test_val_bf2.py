@@ -181,7 +181,7 @@ class TestBF2FallToleranceOnTheBase:
     # the tolerance and has no fallback (a turned-path fallback was tried and
     # removed on review, 2026-11-28). Pinned by probe and end state (hex,
     # facing); every other probe holds every Java end state, and every probe
-    # every Java hex. BACKLOG: the path
+    # every Java hex. docs/TODO.md T-109: the path
     # a legal move carries. (probe (x, y, facing) -> Java-only end states)
     GYRO_SKID_PATH_GAP = {
         (5, 3, 3): {(3, 6, 2), (3, 6, 3)},

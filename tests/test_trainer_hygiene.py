@@ -1,4 +1,4 @@
-"""PPO trainer hygiene (BACKLOG row 'PPO trainer hygiene', items 2-4).
+"""PPO trainer hygiene (former backlog row 'PPO trainer hygiene', items 2-4).
 
 * The ``losses/*`` scalars (policy / value loss, entropy, approx_kl) are the
   means over every minibatch of the update, as ``losses/clipfrac`` and the

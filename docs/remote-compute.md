@@ -94,7 +94,7 @@ Beyond the Docker image and the sync wrapper above:
 3. **Lane sizing**: `--parallel 4` on an AX102 (16c/32t, 128 GB; 4 × 14 GB RSS). Thread cap from work item 3 is required here, otherwise each lane's main process sets 16 torch threads.
 4. **Results flow back**: a periodic `rsync` of `runs/` (`run.json`, `evals/`, TensorBoard events, `checkpoints/latest.pt`) to the workstation, so `experiments.py`, `tb_summary.py` and the experiment log work unchanged on the local copy. **Checkpoint pruning is mandatory**: a run is ~227 MB with 25 periodic checkpoints and 100 runs/day would be 22 GB/day; keep `latest.pt` plus a handful of milestones on the box and sync only `latest.pt`.
 5. **Monitoring**: the queue's 30 s per-lane heartbeat lines (`[update N/M | % | ETA] SPS=X`) in `runs/queue__*/logs/`, `sys/` telemetry in TensorBoard (RAM is the binding constraint at 4 lanes), `experiments.py list` on the synced records, and a `--fix-status` pass to mark lanes whose process died. Claude polls these over SSH on a schedule (the `/loop` skill or a scheduled routine) and reports: finished runs with greedy eval numbers, crashed runs with the traceback tail from `run.json`, idle lanes.
-6. **Keeping it full**: the experiment backlog (`docs/experiments/BACKLOG.md`) becomes the source of queued work. When lanes go idle, Claude proposes the next arms from the backlog and queues them once the user approves the experiment entry — approval is per experiment, not per launch.
+6. **Keeping it full**: the *Ready* tier of the experiment directions (`docs/experiments/DIRECTIONS.md`) becomes the source of queued work. When lanes go idle, Claude proposes the next arms from the backlog and queues them once the user approves the experiment entry — approval is per experiment, not per launch.
 7. **Git discipline**: the box runs whatever commit is checked out. Record it (run records already do) and pull on the box only between queue files, never under a running lane.
 
 ## Implementation steps
@@ -244,7 +244,7 @@ What each `box_status.py` flag means and what to do:
 When the inbox file is in `done/` (every entry succeeded) or `failed/` (something did not; the watcher's `queue:` lines carry the `-- parent <run> failed` reason for skipped dependents):
 
 1. The records are already home (the `inbox:` line came from the synced copy; `sync_runs.py pull box:megamek-gym/runs` to be sure), then `experiments.py show <run>` / `compare`; evals are in `runs/<run>/evals/eval_<ts>.json` (`summary.win_rate`, `avg_return`, lengths).
-2. Fill in the entry's Runs and Results tables, write the conclusion, update `docs/experiments/README.md` and `BACKLOG.md`. The dated progress lines written during the loop are the Runs log; keep them.
+2. Fill in the entry's Runs and Results tables, write the conclusion, add the index row in `docs/experiments/README.md`, delete the direction's line in `docs/experiments/DIRECTIONS.md` and add any follow-ups as new one-line directions (to-dos to `docs/TODO.md`). The dated progress lines written during the loop are the Runs log; keep them.
 3. Stop the watcher and the health loop. Nothing is deleted on the box; the next experiment's file can be dropped right away.
 
 ### Step 5 result (2026-11-07)

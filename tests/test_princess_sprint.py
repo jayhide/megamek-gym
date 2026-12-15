@@ -65,19 +65,19 @@ CELLS = EXACT_CELLS + COUNTED_CELLS
 EXCEPTIONS = {
     # her unit paths are neither the list found around the RL unit's old hex
     # nor one found around its new hex (the RL unit had just sprinted two
-    # hexes past her); cause open, BACKLOG row
+    # hexes past her); cause open, docs/TODO.md T-064; former backlog row
     ("c1_wood_eng", "Locust", 10, 6): "unit paths",
     # her Jenner (both legs, left arm lost, standing at (5, 6) facing 4; the
     # RL Jenner next to her is the one on one leg, prone): the sim's list
     # holds 12 jump paths Java's does not, onto (3, 9) and (3, 10) (level 5,
-    # every facing); nothing else differs. Cause open, BACKLOG row
+    # every facing); nothing else differs. Cause open, docs/TODO.md T-065; former backlog row
     ("c1_des_eng", "Jenner", 11, 6): "unit paths",
     ("c1_des_eng", "Jenner", 11, 7): "unit paths",
     # her unit prone with a destroyed gyro (2 hits) on a destination hex of
     # the long-range search: Java's ground long-range path is the get-up step
     # alone (``<CLIMB_MODE_ON>U``, MOVE_WALK), the sim finds none (a unit that
     # cannot stand has no path, princess_longrange._Search.start); cause
-    # open, BACKLOG row
+    # open, docs/TODO.md T-067; former backlog row
     ("gyro_wood", "Jenner", 41, 3): "search",
     ("gyro_wood", "Locust", 42, 6): "search",
     # her unit with one gyro hit: the sim ranks paths to end states Java
@@ -86,7 +86,7 @@ EXCEPTIONS = {
     # fall tolerance 0.75). The success probability is cached by end state
     # (princess_paths.validate_paths): which path's value enters first
     # decides them, and the order of Java's decorations (a HashSet) is not
-    # reproduced. Not sprint-specific (a run path does it too); BACKLOG row
+    # reproduced. Not sprint-specific (a run path does it too); docs/TODO.md T-068; former backlog row
     ("gyro_wood", "Jenner", 42, 3): "set: long-range list",
     ("gyro_wood", "Locust", 40, 2): "set: long-range list",
     ("gyro_wood", "Locust", 41, 2): "set: long-range list",
