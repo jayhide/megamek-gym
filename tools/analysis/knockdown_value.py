@@ -300,7 +300,10 @@ def install_hook() -> None:
                         "auto": bool(target >= AUTOMATIC_FAIL), "fell": not passed})
         return out
 
-    _ORIG[:] = [orig_reset, orig_res, orig_roll]
+    # (name, own attribute of Game or None): an inherited method is restored by
+    # deleting the hook, not by pinning the base function on Game (it would
+    # hide a later patch of the mixin; test_pred_step_profile's _pinned)
+    _ORIG[:] = [(n, vars(Game).get(n)) for n in ("reset", "_resolve_pending_psrs", "_roll_psr")]
     Game.reset, Game._resolve_pending_psrs, Game._roll_psr = reset, res, roll
     Game._kd_hooked = True
 
@@ -308,7 +311,11 @@ def install_hook() -> None:
 def uninstall_hook() -> None:
     from megamek_gym.sim.game import Game
     if getattr(Game, "_kd_hooked", False):
-        Game.reset, Game._resolve_pending_psrs, Game._roll_psr = _ORIG
+        for name, own in _ORIG:
+            if own is None:
+                delattr(Game, name)
+            else:
+                setattr(Game, name, own)
         Game._kd_hooked = False
 
 

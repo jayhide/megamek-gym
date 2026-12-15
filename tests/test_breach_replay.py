@@ -261,6 +261,20 @@ class TestControls:
         assert any("Java record the sim did not produce: breaches" in e or "exposure" in e
                    for e in errors)
 
+    def test_destroyed_location_keeps_its_status(self, monkeypatch):
+        """T-204: ``compare_end`` compares the exposure of destroyed locations
+        as well (it skipped them): Java's ``setLocationStatus`` sets a lost
+        arm WET in the water and NORMAL out of it like any other location. The
+        rule left out for destroyed locations, the replays fail."""
+        orig = breach_rules._set_status
+
+        def skip_destroyed(unit, loc, status):
+            if not unit.loc_destroyed[loc]:
+                orig(unit, loc, status)
+        monkeypatch.setattr(breach_rules, "_set_status", skip_destroyed)
+        errors, _ = _replay_all()
+        assert sum("exposure: sim 0, Java 2" in e for e in errors) >= 5, errors[:10]
+
     def test_rear_armor_ignored(self, monkeypatch):
         """A torso with rear armor gone and front armor left is breached
         without a roll; a rule that looks at the front only rolls instead."""

@@ -42,7 +42,6 @@ Empty: pick from *Next*.
 ### Validation and tests
 
 - **T-016** Java corpus slice: carry building state, re-verify M-inside residue: B3 re-pin attributed 4 of 7 states to missing building state without a check. *Next:* Slice 4df46c5cb8 corpus with bld, read it in compare_moves, re-pin, 2-3 h. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-290](experiments/BACKLOG-archive.md#b-290)
-- **T-017** Fire-exchange replay: compare to-hit of missed shots too: A wrong to-hit on a shot that misses passes every duel; one floor-apart bug slipped through. *Next:* Find why RollLog drops some misses, add the multiset check to every duel. [2026-12-01](experiments/2026-12-01-buildings-b4.md) [B-316](experiments/BACKLOG-archive.md#b-316)
 
 ### Tooling and infrastructure
 
@@ -160,7 +159,6 @@ Empty: pick from *Next*.
 - **T-221** Real-Princess fixture of a standing unit with a blown-off right leg: her kick guess's working-actuator read (0) is pinned by Java's own methods only. *Next:* Bridge `destroy_locations` blown-off flag + recompile, then `princess_physical_states.py` games; ~0.5 day + JVM. `tests/test_damage_timing.py`
 - **T-223** Weapon-fire replay: a blown-off limb against Java's own record: `fire_exchange.check_critical` compares with a test-side rule; the physical replay already compares lost-limb mounts with Java's weapon `destroyed`. *Next:* Same comparison in `fire_exchange._compare_state`; ~1 h + JVM.
 - **T-225** Game-hash cell with the RL unit's attack on a building: the RL-physical cells play none (0 of 48 games), so `melee.rl_building_options` declarations are ungated. *Next:* A cell seating the opponent in a building next to the RL unit; ~0.5 day, with the learned melee step's plumbing.
-- **T-204** No Java record of a head blown off by a critical 12; `breach_replay.compare_end` still skips exposure for destroyed locations: the head rule is pinned by a unit test only. *Next:* Scripted-roll fixture for the head; try the comparator without the skip; ~2 h + JVM.
 - **T-205** `tests/sim_validation/reconstruct.py` copies Java's -2 / -3 armor sentinels into rebuilt sim units: a state the sim never produces; harmless while readers clamp. *Next:* Clamp at rebuild, rerun the replays; ~0.5 h.
 - **T-070** Crit validator: sim's own crit slot selection never compared with Java: Fire-exchange replay feeds Java's crit rolls and slot names, so the sim's uniform slot draw is never tested. *Next:* Count Java crit slot landings per location from stored roll logs vs critical_pool shares, ~2 h. [2026-11-25](experiments/2026-11-25-get-up-roll.md) [B-60](experiments/BACKLOG-archive.md#b-60)
 - **T-071** Scripted-situation sweep of sim-status rows marked Implemented: Two rule errors hid under Implemented rows validated only by patrol traces. *Next:* List rows still without a forced-situation Java fixture first, ~1 h. [2026-11-25](experiments/2026-11-25-unit-template-crossval.md) [B-63](experiments/BACKLOG-archive.md#b-63)

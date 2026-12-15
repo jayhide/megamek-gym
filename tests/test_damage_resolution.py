@@ -513,8 +513,8 @@ class TestDestroyedLocationReadsEmpty:
         (``Mek.getArmor``), in the sim's blown-off list. The Java-reachable
         path: the hit takes head structure, and the critical roll that internal
         damage earns is a 12. The sim kept the head's armor and zeroed only its
-        structure. Source reading only: no Java record has a head blown off
-        (TODO.md T-204)."""
+        structure. On Java's dice: test_val_fire_exchange.py::TestHeadBlownOff
+        (two hold duels, T-204)."""
         u = _unit(HBK)
         u.armor[Location.HD] = [1, 0, 3]
         rng = ReplayRng([6, 6])
