@@ -69,6 +69,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Sim rules
 
+- **T-199** Cluster table: rack sizes without their own column fall back to the next smaller one: Java has exact rows for racks 1-30 and 40; no current template fires such a rack, a new unit would be wrong silently. *Next:* Transcribe Java's rows or refuse the rack at template load, ~0.5 h, on retrain-batch. `tests/test_cluster_table_java.py`
 - **T-022** Engine slots stay hittable after the third engine hit: critical_pool drops CT engine slots at engine_hits>=3, Java keeps them; skews same-roll crit odds (ammo vs not) on a dying unit. *Next:* keep 6-engine_slot_hits regardless; fire-exchange replay of a third-engine-hit duel; ~1 h. [B-167](experiments/BACKLOG-archive.md#b-167)
 - **T-023** Divided lines: pick woods and partial cover from one side together: sim picks worse woods side and cover separately: +1 too many on 5 of 4,413 Woodland weapon pairs. *Next:* one combined side evaluation in los.py + divided fixture; ~1 h. [2026-11-28](experiments/2026-11-28-water-cover.md) [B-217](experiments/BACKLOG-archive.md#b-217)
 - **T-024** Underwater weapon rules (ranges, legs-only vs partial water): sim fires normally from/at submerged locations: 9 of 989 BF2 off-surface weapon pairs; stated gap in sim-status. *Next:* per-weapon underwater ranges in templates + port; half day. [2026-11-28](experiments/2026-11-28-water-cover.md) [B-218](experiments/BACKLOG-archive.md#b-218)
@@ -217,6 +218,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Java bridge
 
+- **T-200** Java roll log writes `cluster_roll` -1 for every missile attack: stored records cannot pin a (rack, roll) cell (MissileWeaponHandler.java:995). *Next:* Log the roll from inside `Compute.missilesHit`, recompile, re-collect one fixture; ~2 h + JVM. `tests/test_cluster_table_java.py`
 - **T-114** Reconstructed units: per-leg heat-sink state: reconstruct_unit counts every leg sink of a rebuilt unit in water; nothing reads it wrong yet. *Next:* Bridge writes blown_off + per-slot destroyed/missing, then derive in reconstruct_unit. [B-98](experiments/BACKLOG-archive.md#b-98)
 - **T-115** sendPlayerInfo() race on the RL client's first connect: CME drops ~1 in 250-270 connects; Princess connect retries, RLBotClient does not. *Next:* Copy connectPrincess verify-and-retry to the RL client, ~1 h + recompile. [2026-11-25](experiments/2026-11-25-princess-reused-jvm.md) [B-107](experiments/BACKLOG-archive.md#b-107)
 - **T-116** Java env agent_target mask: pre-move gap fixed only in the sim: Java env opens target slots only where LOS exists pre-move; no agent trains agent_target on Java. [B-221](experiments/BACKLOG-archive.md#b-221)
