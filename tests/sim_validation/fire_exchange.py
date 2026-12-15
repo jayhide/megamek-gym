@@ -76,6 +76,8 @@ DRY_LEFT = {"ammo": [0, 0], "weapons_destroyed": [0, 1, 2, 3],
 # the duel lasts and earlier phases' slots appear in the base roll.
 BARE_LEGS_CT = {"armor": {"CT": 0, "RL": 0, "LL": 0}}
 CT3 = {"armor": {"RL": 0, "LL": 0, "CT": 3}}
+# No head armor (head-blown-off fixtures, T-204)
+NO_HEAD_ARMOR = {"armor": {"HD": 0}}
 
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
@@ -154,6 +156,18 @@ FIRE_EXCHANGE_FIXTURES = {
     # Hunchbacks: a hip hit with leg actuators and 20+ damage in one phase.
     "psr_ct3_hunchback": dict(rl=HBK, opp=HBK, seed=2, dist=6, rounds=12,
                               state=(CT3, CT3), port=137),
+    # A head blown off by a critical roll of 12 (T-204; Java
+    # TWGameManager.criticalEntity, ``destroyLocation(HD, true)``): no head
+    # armor, so an SRM missile on the head reaches its structure and earns a
+    # critical roll. Seeds from a search of 69 duels (2026-12-15; 4 had a 12
+    # on a head, the other two end in a phase the replay skips or repeat these).
+    # Round 1: unit 1's head goes.
+    "exchange_head_blown_off": dict(rl=TBT, opp=TBT, seed=38, dist=3, rounds=12,
+                                    state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=145),
+    # Round 2: unit 2's head goes in the phase unit 1's head takes a life
+    # support hit.
+    "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=57, dist=3, rounds=12,
+                                      state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=146),
 }
 
 
@@ -902,6 +916,7 @@ class ExchangeResult:
     ams_phases: int = 0             # phases with a missile hit on an AMS unit
     multi_salvo_ams: int = 0        # ... with two or more salvos hitting it
     blown_off: int = 0
+    heads_blown_off: int = 0        # of them heads (T-204): the unit's state after compared
     blown_off_checked: int = 0      # Java's 12s on a limb, sim's outcome compared
     # critical rolls whose hits moved inward: (location rolled on, location
     # hit, roll, slots Java destroyed)
@@ -1256,6 +1271,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         res.attacks += n_hits
         res.crit_rolls += len(roll_log.get("crits", []))
         res.blown_off += len(phase.blown_off)
+        res.heads_blown_off += sum(1 for _, loc in phase.blown_off if loc == "HD")
         res.blown_off_checked += phase.blown_off_checked
         res.crit_transfers += [(where, *t) for t in phase.crit_transfers]
         res.crit_lost += [(where, *t) for t in phase.crit_lost]

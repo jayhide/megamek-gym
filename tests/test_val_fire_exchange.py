@@ -1,6 +1,6 @@
 """Weapon-fire resolution of whole firing phases against Java, on Java's dice.
 
-Eighteen pinned dual-bot duels (both units hold their hex and fire with Princess's
+Twenty pinned dual-bot duels (both units hold their hex and fire with Princess's
 fire control). Every firing phase is rebuilt in the sim and
 ``Game._resolve_firing()`` runs on the dice Java rolled; to-hit numbers, hit
 locations, missiles per salvo, armor / structure / ammunition / lost weapons of
@@ -23,7 +23,8 @@ What this pins (all found or fixed 2026-11-25):
   tables the defender's side of the line (``TestHitTableBoundary``: seven more
   duels, a Locust firing at a Hunchback that turns through the four boundary
   facings; woods on one side, a hill on one side, the board edge, open ground);
-* nothing transfers out of a destroyed head;
+* nothing transfers out of a destroyed head; a head blown off by a critical
+  roll of 12 (``TestHeadBlownOff``, T-204: two duels with no head armor);
 * critical hits rolled on a location whose slots were all destroyed in earlier
   phases, or that never had one, land in the next location inward
   (``TestCriticalTransfer``: two duels against a Hunchback with dry bins in
@@ -91,9 +92,9 @@ class TestFireExchange:
         ``test_phase_resolves_as_in_java`` holds them equal). Unchecked: the
         game-ending round's unit without a firing report."""
         total = lambda attr: sum(getattr(r, attr) for r in results.values())  # noqa: E731
-        assert total("declared_checked") >= 387
-        assert total("declared_misses") >= 134
-        assert total("declared_unchecked") <= 22
+        assert total("declared_checked") >= 407
+        assert total("declared_misses") >= 139
+        assert total("declared_unchecked") <= 32
         # a prone Trebuchet's plan fires both arms: the second arm's lasers are
         # impossible when Java resolves them (Compute.java:2449-2464), the sim
         # never declares them
@@ -119,6 +120,44 @@ def test_seeded_blow_off_is_caught(fire_exchange_traces):
     errors = [e for r in out.values() for e in r.errors]
     assert any("Java's rule blows the limb off: True, the sim: False" in e for e in errors), \
         errors[:10]
+
+
+class TestHeadBlownOff:
+    """T-204: a critical roll of 12 on the head blows it off (Java
+    TWGameManager.criticalEntity, ``destroyLocation(HD, true)``): the unit is
+    destroyed, its pilot dead (6 hits), the head without armor or structure.
+    ``test_phase_resolves_as_in_java`` has replayed the phase on Java's dice
+    and compared both units after it; this says the 12 was rolled and the
+    phase compared in full (pinned seeds)."""
+
+    @pytest.mark.parametrize("name", ["exchange_head_blown_off", "exchange_head_blown_off_b"])
+    def test_head_blown_off_compared(self, results, fire_exchange_traces, name):
+        res = results[name]
+        assert res.heads_blown_off == 1, res.heads_blown_off
+        recs = [c for s in fire_exchange_traces[name].steps
+                for c in (s.raw_obs.get("roll_log") or {}).get("crits", [])
+                if c["location"] == "HD" and c["roll"] == 12]
+        assert [c["crits_applied"] for c in recs] == [["HD_blown_off"]]
+        assert res.units_compared >= 2 and res.units_destroyed_only == 0, res.summary()
+
+    def test_seeded_head_kept_is_caught(self, fire_exchange_traces):
+        """Seeded error: the blown-off head keeps the structure the hit left
+        (``_destroy_location`` skipped for it): the replay fails on the head.
+        Only the first fixture shows it: in ``_b`` the hit leaves the head no
+        structure (the 12 is rolled all the same), so nothing is left to keep."""
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.unit import Location
+        from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+        orig = firing._destroy_location
+        firing._destroy_location = lambda t, loc: None if loc == Location.HD else orig(t, loc)
+        try:
+            out = {n: validate_fire_exchange_trace(fire_exchange_traces[n], BOARD)
+                   for n in ("exchange_head_blown_off",)}
+        finally:
+            firing._destroy_location = orig
+        for n, r in out.items():
+            assert any("HD armor/rear/internal" in e for e in r.errors), (n, r.errors[:5])
 
 
 class TestCriticalTransfer:
