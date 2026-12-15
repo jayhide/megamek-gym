@@ -107,6 +107,7 @@ Empty: pick from *Next*.
 - **T-194** 1 v N attack resolution order interleaved per unit turn not ported: Sim resolves the RL volley then the opponents' (or reverse) instead of per firing turn. From sim-status "Weapon-fire simultaneity". [2026-11-25](experiments/2026-11-25-simultaneous-fire.md)
 - **T-195** Defender's AMS arc from its declared torso twist not ported: AMS arc check does not use the twist declared that phase. From sim-status "Weapon-fire simultaneity". [2026-11-25](experiments/2026-11-25-simultaneous-fire.md)
 - **T-196** Building absorption uses running CF, Java phase-start CF: Mid-phase building damage changes absorption in the sim but not in Java. From sim-status "Weapon-fire simultaneity". [2026-11-25](experiments/2026-11-25-simultaneous-fire.md)
+- **T-236** Recovery after a water-entry fall that lands in a dry hex (the hex left, lower): Java's continued turn is not run-prohibited there (no water start, MoveStep.java:1023-1041), so its get-ups and walk use the run MP; the sim uses the walk MP (`game_movement.water_recovery_get_up`). *Next:* Limit by the fall hex's water, movement type "run" past walk MP, synthetic-board test; ~2 h. `tests/test_recovery_stand_up.py`
 
 ### Princess fidelity
 

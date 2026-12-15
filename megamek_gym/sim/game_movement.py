@@ -71,6 +71,43 @@ def _can_stand(unit: Unit) -> bool:
     return not (leg_gone and arms_gone)
 
 
+def water_recovery_get_up(unit: Unit, mp_used: int, stand_cost: int = 2) -> bool:
+    """Whether the further turn Java gives after a failed get-up of the
+    recovery from a fall into water (``continues_after_fall``, the damage
+    applied) offers another GET_UP step: the unit can stand
+    (``_can_stand``), its pilot is awake, and the step fits the *walk* MP.
+    A unit that has moved (``distance > 0``) and stands in water
+    (``elevation < 0``) is run-prohibited, "water-start" (MoveStep.java:
+    1023-1041), so the GET_UP's MP must stay within the walk MP; Java's
+    records of the further turn list the get-ups ``illegal`` with reason
+    ``run-prohibited(water-start)`` when they would not
+    (tests/test_recovery_stand_up.py). A prone-start get-up uses the run MP
+    (no water start: ``_stand_up``), as Java does for a fall that lands in a
+    dry hex, where the sim still uses the walk MP (docs/TODO.md T-236)."""
+    return _can_stand(unit) and unit.crew_active and unit.walk_mp - mp_used >= stand_cost
+
+
+def move_falls(info: dict | None) -> list[dict]:
+    """Every fall of a move record, in the order they happened.
+
+    The record's shape, the same from both get-up sites (``_stand_up``, a
+    prone start; the recovery after a fall entering water,
+    ``_resolve_movement_psrs``): ``standup_falls`` holds the fall of every
+    failed get-up, in order. The record's own top-level fall is either one of
+    them (the last: ``_stand_up`` with nothing after it, a copy of
+    ``standup_falls[-1]``) or another fall: the water-entry fall before them
+    (``psr_reason`` ``"water_entry"``) or the roll for running with damage
+    after them (or a jump's landing roll). A record without a fall returns
+    []."""
+    if not info:
+        return []
+    getups = list(info.get("standup_falls", ()))
+    if info.get("psr_reason") == "getting up" and getups:
+        return getups
+    own = [info] if "fall_damage" in info or info.get("psr_reason") is not None else []
+    return own + getups if info.get("psr_reason") == "water_entry" else getups + own
+
+
 def continues_after_fall(unit: Unit, mp_used: int) -> bool:
     """Java gives a unit that fell during its ground move a further movement
     turn, and applies its damage first (``entity.applyDamage()``), when
@@ -360,7 +397,10 @@ class MovementPhaseMixin:
                 # MP is the MP after it.
                 if continues_after_fall(unit, mp_spent):
                     unit.apply_damage_marks()
-                # After a fall, only walking is allowed
+                # After the fall the unit lies in water, having moved: Java's
+                # continued turn is run-prohibited ("water-start",
+                # MoveStep.java:1023-1041), its steps within the walk MP (a
+                # fall into a dry hex is not: docs/TODO.md T-236)
                 remaining_mp = unit.walk_mp - mp_spent
                 dest_x, dest_y = move["dest_x"], move["dest_y"]
 
@@ -390,7 +430,11 @@ class MovementPhaseMixin:
                 # the turn; Java gives a further one while the MP used,
                 # the GET_UP's included (:2083), are below the run MP
                 # (:1084-1094, the damage applied first), in which the unit
-                # tries again while the recovery's walk MP allow it.
+                # tries again while the walk MP allow it: a unit that has
+                # moved and lies in water is run-prohibited ("water-start",
+                # MoveStep.java:1023-1041; ``water_recovery_get_up``). The
+                # prone-start get-up of ``_stand_up`` is not, and retries
+                # within the run MP.
                 stand_cost = 2
                 elev = self.board.elevation(hx, hy)
                 getup_falls: list[dict] = []
@@ -414,8 +458,7 @@ class MovementPhaseMixin:
                     go_on = False
                     if continues_after_fall(unit, mp_spent):
                         unit.apply_damage_marks()
-                        go_on = (_can_stand(unit) and unit.crew_active
-                                 and unit.walk_mp - mp_spent >= stand_cost)
+                        go_on = water_recovery_get_up(unit, mp_spent, stand_cost)
                     if not go_on:
                         fall_info["standup_falls"] = getup_falls
                         fall_info["stood_up"] = False

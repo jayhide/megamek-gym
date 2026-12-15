@@ -91,6 +91,32 @@ class TestGetUpRoll:
         assert unit.standup_attempts == 3 and unit.mp_used == 6
         assert unit.movement_type == "run"
 
+    def test_fall_record_shape(self):
+        """``standup_falls`` holds every failed get-up's fall, the record's
+        own fall a copy of the last (``game_movement.move_falls``; the
+        recovery after a water fall: tests/test_psr_falls.py)."""
+        from megamek_gym.sim.game_movement import move_falls
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        game.rng = ReplayRng([1, 3, 1, 2, 3, 6, 6, 1, 2, 2, 3, 4, 6, 6, 4, 5])
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert info["stood_up"] and len(info["standup_falls"]) == 2
+        assert move_falls(info) == info["standup_falls"]
+        assert [f["psr_roll"] for f in move_falls(info)] == [4, 3]
+        # down for good: four attempts (8 MP = run MP), four falls
+        game = _game()
+        unit = game.rl_unit
+        moves, _, stand, _ = _moves(game)
+        game.stand_up_target = lambda u: 13               # every attempt fails
+        info = game._execute_move(unit, moves, stand, (1, 15))
+        assert not info["stood_up"] and unit.prone and unit.standup_attempts == 4
+        assert len(info["standup_falls"]) == 4
+        assert {k: v for k, v in info["standup_falls"][-1].items()} == \
+            {k: info[k] for k in info["standup_falls"][-1]}
+        assert move_falls(info) == info["standup_falls"]
+        assert [f["psr_reason"] for f in move_falls(info)] == ["getting up"] * 4
+
     def test_damage_is_applied_before_each_continued_turn(self):
         """Java MovePathHandler calls entity.applyDamage() before the continued
         turn after a fall: slots the first fall's criticals hit are destroyed

@@ -1240,6 +1240,11 @@ class TestRecoveryAfterFallDamage:
             assert [(f["psr_reason"], f["psr_target"], f["psr_roll"])
                     for f in result["standup_falls"]] == [("getting up", 7, 6)]
             assert result["mp_spent"] == 3 and unit.walk_mp == 3
+            # down for good: the record's own fall the water entry, the
+            # failed get-up's after it (``game_movement.move_falls``)
+            from megamek_gym.sim.game_movement import move_falls
+            assert [f["psr_reason"] for f in move_falls(result)] == ["water_entry", "getting up"]
+            assert move_falls(result)[1] is result["standup_falls"][0]
         finally:
             game.board._depth[nx][ny] = orig
 
@@ -1276,6 +1281,12 @@ class TestRecoveryAfterFallDamage:
         assert [(f["psr_reason"], f["psr_target"], f["psr_roll"])
                 for f in result["standup_falls"]] == [("getting up", 5, 2)]
         assert unit.facing == 3                 # the get-up fall's die 0 kept it
+        # the record's shape (``game_movement.move_falls``, as ``_stand_up``'s:
+        # tests/test_get_up_roll.py): ``standup_falls`` every failed get-up,
+        # the record's own fall the water entry before them
+        from megamek_gym.sim.game_movement import move_falls
+        assert move_falls(result) == [result, *result["standup_falls"]]
+        assert [f["psr_reason"] for f in move_falls(result)] == ["water_entry", "getting up"]
         getup = result["standup_falls"][0]
         assert getup["fall_damage"] > 0
         assert armor_before - sum(a[0] + a[1] for a in unit.armor) == (

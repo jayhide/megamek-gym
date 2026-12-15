@@ -60,7 +60,7 @@ from contextlib import contextmanager
 
 from megamek_gym.sim import breach as breach_rules
 from megamek_gym.sim import crew as crew_rules
-from megamek_gym.sim import firing, game_psr
+from megamek_gym.sim import firing, game_movement, game_psr
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.game_psr import assemble_pending_psrs
 from megamek_gym.sim.movement import water_psr_modifier
@@ -223,6 +223,8 @@ def extract_episodes(game: dict, rel: str) -> tuple[list[dict], Counter]:
             ep = {"g": rel, "i": i, "board": game["meta"]["board"], "eid": eid,
                   "start": trim_unit(start), "recs": recs, "end": trim_unit(end),
                   "applied": bool(applied)}
+            if end.get("prone"):
+                ep["next_turn"] = further_turn(obs, i, eid)
             move, why_no_move = own_move(obs, i, eid, recs, start, end)
             if move is not None:
                 ep["move"] = move
@@ -244,6 +246,27 @@ def extract_episodes(game: dict, rel: str) -> tuple[list[dict], Counter]:
     for ep in episodes:
         ep.pop("_leg_breach", None)
     return episodes, skipped
+
+
+_WATER_START = "run-prohibited(water-start)"
+
+
+def further_turn(obs: list, i: int, eid: int) -> dict | None:
+    """What Java offered a unit that ends the log ``obs[i]`` prone: None when
+    the next decision is not its own further movement turn of the round
+    (a continued turn after a fall, MovePathHandler.java:1084-1094); else
+    whether the turn's legal list has a move that stands up
+    (``get_up_offered``) and how many of the turn's paths Java's legality
+    filter dropped as run-prohibited by a start in water (``water_start``:
+    MoveStep.java:1023-1041, ``pre_filter_legal_moves`` reason
+    ``run-prohibited(water-start)``)."""
+    nxt = obs[i]
+    if (nxt.get("phase") != "MOVEMENT" or nxt.get("active_entity_id") != eid
+            or nxt.get("round") != obs[i - 1].get("round") or not nxt.get("legal_moves")):
+        return None
+    return {"get_up_offered": any(not m["prone"] for m in nxt["legal_moves"]),
+            "water_start": sum(p["filter_status"] != "legal" and _WATER_START in p["illegal_reason"]
+                               for p in nxt.get("pre_filter_legal_moves") or [])}
 
 
 def _firing_record(obs: list, i: int, eid: int) -> dict | None:
@@ -934,7 +957,6 @@ def _one_turn(game: Game, dice: _Dice, errors: list[str], where: str):
     of a jump's landing rolls are local to those functions: compared before
     the move for the first roll (``replay_move``) and through the fall record
     for a failed one."""
-    from megamek_gym.sim import game_movement
     o_stand, o_roll, o_asm = game_movement._can_stand, game._roll_psr, game_psr.assemble_pending_psrs
 
     def roll_psr(unit, modifier=0):
@@ -1033,7 +1055,10 @@ def replay_move(ep: dict, board, residual: list[str] | None = None) -> list[str]
     if dice.q:
         errors.append(f"{where}: {len(dice.q)} of Java's dice not used")
     # the failed rolls as the sim's move record has them
-    sim_falls = [f for f in [info, *info.get("standup_falls", ())[:-1], *info.get("end_phase_falls", ())]
+    # (``game_movement.move_falls``: the record's own fall and its get-ups'
+    # in order; until 2026-12-15 the get-ups' last was dropped as a copy of
+    # the record's, which it is only from ``_stand_up``)
+    sim_falls = [f for f in [*game_movement.move_falls(info), *info.get("end_phase_falls", ())]
                  if f.get("psr_roll") is not None and f.get("fall_damage") is not None
                  or f.get("psr_reason") in ("jump_landing_damage", "water_landing")]
     java_falls = [r for r in dice.psrs if not r["passed"]]

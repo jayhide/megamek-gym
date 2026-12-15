@@ -20,7 +20,10 @@ and roll are Java's record; for a failed get-up every record of the
 continued turn is used and nothing else, and the unit is Java's after it
 (``breach_replay.compare_end``: armor, structure, exposure, slots, prone, pilot
 hits; plus hex and facing). The sim's further attempt is Java's next turn
-(the next log), so the replay stops at one attempt.
+(the next log), so the replay stops at one attempt; whether the sim makes
+it is compared with whether Java's further turn offered a get-up (the
+fixture's ``next_turn``: past the walk MP the get-ups are filtered
+``run-prohibited(water-start)``, MoveStep.java:1023-1041).
 
 For a passed get-up Java's bot then walks a path of its own; the sim walks
 toward its original destination: only the roll is compared (the sim's walk
@@ -89,11 +92,13 @@ def _getup_records(b: dict) -> list:
 
 
 @contextmanager
-def _one_attempt(game, targets: list, at_turn: dict, dice, errors: list, residual: list,
-                 where: str):
+def _one_attempt(game, targets: list, retry: list, at_turn: dict, java_mp: int, dice,
+                 errors: list, residual: list, where: str):
     """The sim's recovery, to its first get-up: the stand-up target is
-    recorded, a further attempt (Java's next turn) refused, and the walk after
-    a successful stand-up held in place.
+    recorded, a further attempt (Java's next turn) refused -- the sim's
+    decision whether to make one (``water_recovery_get_up``) recorded in
+    *retry*, with the MP the sim counts and with Java's MP after the get-up
+    (*java_mp*) -- and the walk after a successful stand-up held in place.
 
     The unit's facing at the get-up is checked against Java's at the start of
     the continued turn (*at_turn*). After a fall on a step of a walk the sim
@@ -101,7 +106,7 @@ def _one_attempt(game, targets: list, at_turn: dict, dice, errors: list, residua
     difference of the sim's mid-path fall, docs/TODO.md T-042; the replay
     then takes the fall's die from Java's table side, ``_Dice.facing_lost``):
     the facing is then set to Java's and the case counted in *residual*."""
-    o_stand = game_movement._can_stand
+    o_retry = game_movement.water_recovery_get_up
     o_target = type(game).stand_up_target
 
     def target(self, unit):
@@ -119,20 +124,31 @@ def _one_attempt(game, targets: list, at_turn: dict, dice, errors: list, residua
     def walk_in_place(unit, dx, dy, mp, facing, enemy_xy):
         return unit.x, unit.y, facing, 0, 0
 
-    game_movement._can_stand = lambda unit: o_stand(unit) and not targets
+    def no_retry(unit, mp_used, stand_cost=2):
+        retry.append((mp_used, o_retry(unit, mp_used, stand_cost),
+                      o_retry(unit, java_mp, stand_cost)))
+        return False
+
+    game_movement.water_recovery_get_up = no_retry
     game.stand_up_target = target.__get__(game)
     game._greedy_walk_toward = walk_in_place
     try:
         yield
     finally:
-        game_movement._can_stand = o_stand
+        game_movement.water_recovery_get_up = o_retry
         del game.stand_up_target
         del game._greedy_walk_toward
 
 
 def replay_chain(a: dict, b: dict, residual: list | None = None) -> list[str]:
     """Errors of one chain replayed through the sim (empty: Java's); the
-    known differences set aside go to *residual*."""
+    known differences set aside go to *residual*.
+
+    After a failed get-up the sim's decision to try again is compared with
+    Java's further turn (``b["next_turn"]``, ``breach_replay.further_turn``):
+    the sim goes on when Java gave that turn and its legal list offered a
+    get-up (one past the walk MP is filtered ``run-prohibited(water-start)``,
+    MoveStep.java:1023-1041)."""
     residual = residual if residual is not None else []
     board = C.board_for(a["board"])
     where = f"{a['g']} obs {a['i']}-{b['i']} unit {a['eid']}"
@@ -154,8 +170,10 @@ def replay_chain(a: dict, b: dict, residual: list | None = None) -> list[str]:
                     + unit.breached_sinks.get(loc, 0) for loc in Location}
     move = dict(a["move"], path=tuple(map(tuple, a["move"]["path"])))
     targets: list[int] = []
+    retry: list[tuple] = []
     with BR._java_dice(stream, dice, names), \
-            _one_attempt(game, targets, b["start"], dice, errors, residual, where):
+            _one_attempt(game, targets, retry, b["start"], b["end"]["mp_used"], dice, errors,
+                         residual, where):
         info = game._execute_move(unit, [move], 0, None)
     for kind, rec in stream.q:
         errors.append(f"{where}: Java record the sim did not produce: {kind} {rec}")
@@ -172,6 +190,20 @@ def replay_chain(a: dict, b: dict, residual: list | None = None) -> list[str]:
         if not (info or {}).get("stood_up"):
             errors.append(f"{where}: Java stood up, the sim did not")
         return errors
+    # the sim's decision on Java's MP must be Java's; on its own MP too
+    # unless those differ (the MP of a fall on a step of a walk leave out the
+    # turns before the step: a known difference, docs/TODO.md T-047)
+    nxt = b.get("next_turn")
+    java_go_on = nxt is not None and nxt["get_up_offered"]
+    if len(retry) != 1 or retry[0][2] != java_go_on:
+        errors.append(f"{where}: a further get-up after the failed one: sim (MP, on its MP, "
+                      f"on Java's MP) {retry}, Java's further turn {nxt}")
+    elif retry[0][1] != java_go_on:
+        if retry[0][0] != b["end"]["mp_used"] and dice.walk:
+            residual.append("further get-up on the MP of a fall on a step (T-047)")
+        else:
+            errors.append(f"{where}: a further get-up after the failed one on the sim's MP "
+                          f"{retry[0][0]}: {retry[0][1]}, Java's further turn {nxt}")
     falls = (info or {}).get("standup_falls", [])
     if [(f["psr_target"], f["psr_roll"]) for f in falls] != [(getup["target_number"], getup["roll"])]:
         errors.append(f"{where}: the get-up's falls in the sim's move record: "
@@ -204,7 +236,27 @@ class TestAgainstJava:
         residual: list[str] = []
         errors = [e for a, b in chains() for e in replay_chain(a, b, residual)]
         assert not errors, f"{len(errors)} difference(s):\n  " + "\n  ".join(errors[:20])
-        assert Counter(residual) == {"facing at the get-up after a fall on a step (T-042)": 9}
+        assert Counter(residual) == {"facing at the get-up after a fall on a step (T-042)": 9,
+                                     "further get-up on the MP of a fall on a step (T-047)": 1}
+
+    def test_further_get_up_is_javas_turn(self):
+        """The 5 failed get-ups: Java's further turn offered another get-up
+        in 2 (within the walk MP), filtered all of them as
+        ``run-prohibited(water-start)`` in 3 (MoveStep.java:1023-1041); the
+        sim's ``water_recovery_get_up`` on Java's MP decides the same
+        (``replay_chain`` compares each)."""
+        failed = [b for _a, b in chains() if not _psrs(b)[0]["passed"]]
+        assert [(b["next_turn"]["get_up_offered"], b["next_turn"]["water_start"] > 0)
+                for b in failed].count((False, True)) == 3
+        assert sum(b["next_turn"]["get_up_offered"] for b in failed) == 2
+
+    def test_control_further_get_up_on_run_mp(self, monkeypatch):
+        """Seeded error: a retry within the run MP (the prone-start rule)
+        fails the 3 chains Java's water start stopped."""
+        monkeypatch.setattr(game_movement, "water_recovery_get_up",
+                            lambda unit, mp, stand_cost=2: unit.run_mp - mp >= stand_cost)
+        bad = [b for a, b in chains() if any("further get-up" in e for e in replay_chain(a, b))]
+        assert len(bad) == 3 and not any(b["next_turn"]["get_up_offered"] for b in bad)
 
     def test_control_failed_get_up_without_a_fall(self, monkeypatch):
         """Seeded error: the sim's rule until 2026-12-15 (a failed get-up
