@@ -146,15 +146,18 @@ def test_episode_k_does_not_depend_on_earlier_episodes(records, ckpt):
 # there to this pin's tree), --cuda false: --seed 1 --deterministic and --seed 3
 # sampled, 4 episodes each. Re-record (the two evals on the fixture checkpoint)
 # only when a sim / Princess change moves seeded games, as game_hash.py's pins.
+# Re-recorded with the ammunition-explosion damage port (2026-12-15): the fourth
+# greedy game and the first sampled one have an explosion, so they (and the
+# sampled games after it, one stream) are new trajectories.
 STREAM_PIN = {
     "stream": [{"return": -4.7929, "length": 4, "result": "DRAW"},
                {"return": 0.0731, "length": 4, "result": "DRAW"},
                {"return": -1.866, "length": 4, "result": "DRAW"},
-               {"return": 6.1, "length": 4, "result": "WIN"}],
-    "stream_sampled": [{"return": -6.625, "length": 4, "result": "LOSS"},
-                       {"return": -1.5436, "length": 4, "result": "DRAW"},
-                       {"return": -3.525, "length": 3, "result": "LOSS"},
-                       {"return": -0.3929, "length": 4, "result": "DRAW"}],
+               {"return": 9.55, "length": 4, "result": "WIN"}],
+    "stream_sampled": [{"return": -10.775, "length": 4, "result": "LOSS"},
+                       {"return": -8.9115, "length": 4, "result": "LOSS"},
+                       {"return": -3.3788, "length": 4, "result": "DRAW"},
+                       {"return": -1.7929, "length": 4, "result": "DRAW"}],
 }
 
 

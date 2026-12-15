@@ -31,7 +31,6 @@ Empty: pick from *Next*.
 - **T-008** Buildings: floor rule for a unit at elevation 0 in the default search: 423 Java-legal backward roof steps missing in 119 of 3,199 Downtown street decisions; sim lets units walk roofs Java forbids. *Next:* Port in Python + _pathfind.c with exhaustive equivalence tests, 6-10 h. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-287](experiments/BACKLOG-archive.md#b-287)
 - **T-009** Buildings B5: collapse with occupants, rubble rolls: collapse_building leaves occupants untouched; Java damages / drops / destroys them, rolls rubble entry. *Next:* Port with Java collapse duels (injected CF), 8-12 h. [2026-11-29](experiments/2026-11-29-buildings-and-paved-boards-scope.md) [B-298](experiments/BACKLOG-archive.md#b-298)
 - **T-010** B5: firing-phase CF-0 collapse deferred to phase end: Unit inside a hex hitting CF 0 mid-phase loses absorption and is re-seated without collapse damage. *Next:* Switch damage_building_at to collapse=False and collapse occupants at phase end. [2026-12-01](experiments/2026-12-01-buildings-b4.md) [B-299](experiments/BACKLOG-archive.md#b-299)
-- **T-011** Ammunition explosion: transfer inward and its own critical roll: Sim stops at the bin's location; Java's damageEntity skips armor, rolls a critical per location, transfers (CASE stops it), counts damage this phase (TWDamageManager.java:889-1098). *Next:* Via `firing.apply_damage`; rework the replays' nested-explosion search (`fire_exchange`, `physical_exchange`); ~1 day. [B-346](experiments/BACKLOG-archive.md#b-346)
 - **T-012** Game end mid-movement: Java checks victory only at END phase: Fall / breach kill in movement ends the sim game as WIN/LOSS; Java plays the round out (can be a DRAW). *Next:* Count such games in stored outcome-parity records, then let step play the round out; ~2 h. [2026-11-29](experiments/2026-11-29-hull-breach.md) [B-347](experiments/BACKLOG-archive.md#b-347)
 
 ### Princess fidelity
@@ -110,6 +109,7 @@ Empty: pick from *Next*.
 - **T-195** Defender's AMS arc from its declared torso twist not ported: AMS arc check does not use the twist declared that phase. From sim-status "Weapon-fire simultaneity". [2026-11-25](experiments/2026-11-25-simultaneous-fire.md)
 - **T-196** Building absorption uses running CF, Java phase-start CF: Mid-phase building damage changes absorption in the sim but not in Java. From sim-status "Weapon-fire simultaneity". [2026-11-25](experiments/2026-11-25-simultaneous-fire.md)
 - **T-236** Recovery after a water-entry fall that lands in a dry hex (the hex left, lower): Java's continued turn is not run-prohibited there (no water start, MoveStep.java:1023-1041), so its get-ups and walk use the run MP; the sim uses the walk MP (`game_movement.water_recovery_get_up`). *Next:* Limit by the fall hex's water, movement type "run" past walk MP, synthetic-board test; ~2 h. `tests/test_recovery_stand_up.py`
+- **T-240** Heat cook-off of two equal bins explodes the wrong one: Java scans locations in order and keeps the first on a full tie (TWGameManager.java:24378-24416, RT before LT); `heat.check_overheat` keeps template order, so a Trebuchet with both SRM 6 bins equally full loses its left torso where Java loses the right. *Next:* tie to (location, slot) order, constructed test; ~1 h.
 
 ### Princess fidelity
 
@@ -220,6 +220,8 @@ Empty: pick from *Next*.
 - **T-189** Tie-break residue: Jenner seed 73 round 9 ordered above Java's choice: Sim holds a 5-hex forward path Java ties at most 4; cause unverified. From sim-status "Path order among equal ranks (tie-break)". [2026-11-25](experiments/2026-11-25-princess-tie-break.md)
 - **T-190** Expected-damage tie-break key not pinned on Java: No stored decision has tied moves differing only in expected damage. From sim-status "Path order among equal ranks (tie-break)". [2026-11-25](experiments/2026-11-25-princess-tie-break.md)
 - **T-197** Port Java's numbered crit-slot table for scripted RNG: Python draws rng.choice over equipment; scripted sequences misalign at the first crit roll. From sim-status "Scripted RNG crit-slot alignment".
+- **T-241** Stored ammunition explosions the replays skip: `building_fire_states` (3 in fire-duel rounds skipped as prone-unit-moved, 2 in attack-choice traces), `building_same_attack` (1), `sprint_states` (1); `breach_replay` skips falls with one. *Next:* replay them through `fire_exchange`'s explosion walk; ~3 h.
+- **T-242** `test_val_physical_exchange::test_seeded_blow_off_is_caught` fails, not skips, on a session whose Princess games have only 12s Java's rule leaves on (a leg at 0 structure, a limb already gone): its guard counts every compared 12. Seen once in four runs (2026-12-15). *Next:* skip unless a compared 12 blows a limb off; ~20 min.
 
 ### Java bridge
 

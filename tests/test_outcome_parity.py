@@ -369,6 +369,13 @@ class TestAmmoEndingInstrument:
             u = self._hbk()
             u.engine_hits = 3                       # destroyed earlier in the roll
             u.destroyed = True
+            # one round (20): the left torso and 8 of the center torso's 16, so
+            # the final state still reads the engine (a full bin's transfer
+            # destroys the center torso as well, and reads "ct"); the other bin
+            # dry, so that the explosion's own critical rolls (module dice)
+            # cannot set it off
+            u.ammo_remaining[0] = 1
+            u.ammo_remaining[1] = 0
             firing._apply_critical_choice(u, Location.LT, "ammo", 0)
         assert not getattr(u, "op_ammo_exploded", False)
         assert op.end_cause(op.norm_sim(u), "sim") == "engine"

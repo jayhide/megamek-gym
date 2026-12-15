@@ -396,7 +396,11 @@ class TestKnownPlanesAreReach:
         env = MegaMekSimEnv(config=_cfg(pred=predictor_ckpt, obs_los_rule=rule))
         rng = np.random.default_rng(23)
         known = 0
-        for s in range(30, 36):
+        # seeds 30-37 since the ammunition-explosion damage port (2026-12-15): game
+        # 32 has an explosion, so it and the games after it (one policy generator)
+        # are new trajectories; 30-35 kept 19 known decisions (21 before), 30-37
+        # keep the floor of 20 with margin (27)
+        for s in range(30, 38):
             obs, _ = env.reset(seed=s)
             done = False
             while not done:
