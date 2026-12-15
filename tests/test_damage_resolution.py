@@ -467,6 +467,75 @@ class TestBlownOff:
         assert u.armor == before
 
 
+class TestDestroyedLocationReadsEmpty:
+    """T-201: a destroyed location has nothing left, whatever the hit used.
+
+    Java ``Entity.destroyLocation`` marks a location destroyed by damage
+    ARMOR_DOOMED (front armor, rear armor, structure; Entity.java:12494-12500;
+    ARMOR_DESTROYED from ``applyDamage`` on, :7418-7422), and a blown-off one
+    reads ARMOR_DESTROYED / ARMOR_DOOMED through ``Mek.getArmor`` /
+    ``getInternal`` (Mek.java:1771-1776, 6305-6309); ``getTotalArmor`` /
+    ``getTotalInternal`` count positive values only (Entity.java:4052-4062,
+    4157-4165). The sim's form is [0, 0, 0]; before, the armor a hit did not use
+    (the rear of a torso hit from the front, the front of one hit from behind,
+    a head's armor under a critical 12) stayed and reached the observation, the
+    reward totals and Princess's estimates. The stored Java records check the
+    same in ``fire_exchange`` / ``physical_exchange`` / ``breach_replay``
+    (no location masked)."""
+
+    def test_torso_hit_from_the_front_loses_its_rear_armor(self):
+        u = _unit(HBK)
+        u.armor[Location.RT] = [3, 4, 5]
+        # internal damage: one critical roll (2: none)
+        apply_damage(u, Location.RT, 8, rng=ReplayRng([1, 1]))
+        assert u.loc_destroyed[Location.RT] and u.armor[Location.RT] == [0, 0, 0]
+        rt = next(a for a in u.to_obs_dict()["armor"] if a["location"] == "RT")
+        assert (rt["armor"], rt["rear_armor"], rt["internal"]) == (0, 0, 0)
+        assert u.armor[Location.RA] == [0, 0, 0]          # the arm goes with it
+
+    def test_torso_hit_from_behind_loses_its_front_armor(self):
+        u = _unit(HBK)
+        u.armor[Location.LT] = [20, 2, 4]
+        apply_damage(u, Location.LT, 6, rear=True, rng=ReplayRng([1, 1]))
+        assert u.loc_destroyed[Location.LT] and u.armor[Location.LT] == [0, 0, 0]
+
+    def test_damage_beyond_the_location_transfers_unchanged(self):
+        """Only the location's own leftovers go: the transfer is as before."""
+        u = _unit(HBK)
+        u.armor[Location.RT] = [0, 4, 2]
+        apply_damage(u, Location.RT, 5, rng=ReplayRng([1, 1, 1, 1]))
+        assert u.armor[Location.RT] == [0, 0, 0]
+        assert u.armor[Location.CT] == [23, 5, 16]
+
+    def test_head_blown_off_by_a_twelve(self):
+        """Java ``criticalEntity`` on the head: ``destroyLocation(HD, true)``
+        (TWGameManager.java:23111-23117), a blown-off head: no armor left
+        (``Mek.getArmor``), in the sim's blown-off list. The Java-reachable
+        path: the hit takes head structure, and the critical roll that internal
+        damage earns is a 12. The sim kept the head's armor and zeroed only its
+        structure. Source reading only: no Java record has a head blown off
+        (TODO.md T-204)."""
+        u = _unit(HBK)
+        u.armor[Location.HD] = [1, 0, 3]
+        rng = ReplayRng([6, 6])
+        apply_damage(u, Location.HD, 2, rng=rng)   # 1 armor, 1 structure
+        assert rng.remaining == 0 and u.destroyed
+        assert u.armor[Location.HD] == [0, 0, 0]
+        assert Location.HD in u.blown_off_locs and Location.HD in u.blown_off_this_phase
+
+    def test_ammo_explosion_destroys_the_location_whole(self):
+        """An ammunition explosion is damage to the structure (Java
+        damageEntity with ``damageIS``; the location then goes through
+        ``destroyLocation``, TWDamageManager.java:1166-1171): the Preta's left
+        torso (CASE) loses its armor too."""
+        import random
+        u = _unit(PRETA)
+        bin_idx = next(i for i, a in enumerate(u.template.ammo) if a.location == Location.LT)
+        _apply_critical_choice(u, Location.LT, "ammo", bin_idx, random.Random(1))
+        assert u.loc_destroyed[Location.LT] and u.armor[Location.LT] == [0, 0, 0]
+        assert u.armor[Location.LA] == [0, 0, 0]
+
+
 class TestRollsOnALostLocation:
     """A critical roll on a location lost earlier in the same damage
     application. Java rolls every critical roll the hit owes the location: the

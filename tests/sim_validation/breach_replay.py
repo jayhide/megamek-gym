@@ -1120,12 +1120,15 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
         loc = LOC_NAMES.index(a["location"])
         lost = a["internal"] <= 0
         eq(f"{a['location']} destroyed", bool(unit.loc_destroyed[loc]), lost)
-        if lost:
-            continue
+        # every location, destroyed or not: Java's ARMOR_DOOMED /
+        # ARMOR_DESTROYED (< 0) of a destroyed or blown-off location is the
+        # sim's 0 (firing._destroy_location); no location masked
         eq(f"{a['location']} armor", max(0, unit.armor[loc][0]), max(0, a["armor"]))
         if "rear_armor" in a:
             eq(f"{a['location']} rear armor", max(0, unit.armor[loc][1]), max(0, a["rear_armor"]))
-        eq(f"{a['location']} structure", unit.armor[loc][2], a["internal"])
+        eq(f"{a['location']} structure", max(0, unit.armor[loc][2]), max(0, a["internal"]))
+        if lost:
+            continue
         eq(f"{a['location']} exposure", unit.loc_status[loc], a["exposure"])
     eq("destroyed", bool(unit.destroyed), bool(java["destroyed"]))
     if java["destroyed"]:

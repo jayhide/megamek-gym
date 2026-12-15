@@ -1249,13 +1249,14 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             jarmor = {a["location"]: a for a in ju["armor"]}
             for loc in Location:
                 a = jarmor[LOC_NAMES[loc]]
+                # every location, destroyed or not: Java's ARMOR_DOOMED /
+                # ARMOR_DESTROYED (< 0) of a destroyed or blown-off location is
+                # the sim's 0 (firing._destroy_location; a state rebuilt from a
+                # Java record carries the sentinels, reconstruct.py); no
+                # location masked
                 java_vals = [max(0, a["armor"]), max(0, a.get("rear_armor") or 0),
                              max(0, a["internal"])]
                 sim_vals = [max(0, v) for v in unit.armor[loc]]
-                if unit.loc_destroyed[loc]:
-                    sim_vals = [0, 0, 0]
-                if a["internal"] <= 0:
-                    java_vals = [0, 0, 0]
                 if sim_vals != java_vals:
                     res.errors.append(f"{tag}: {LOC_NAMES[loc]} armor/rear/internal "
                                       f"sim={sim_vals} java={java_vals}")

@@ -69,11 +69,12 @@ def bare_locations(unit_obs: dict) -> frozenset[int]:
     then ``ARMOR_DESTROYED``), or blown off.
 
     A blown-off location reads ``ARMOR_DESTROYED`` in Java whatever it held
-    (``Mek.getArmor``, Mek.java:1771-1776). The sim's observation keeps the
-    armor and structure of an arm that went with its side torso
-    (``Entity.destroyLocation``'s dependent location, Entity.java:12558-12560,
-    blown off; ``firing._destroy_location``), so the sim's ``blown_off`` list
-    is read as well (a Java observation reports -3 and has no such list)."""
+    (``Mek.getArmor``, Mek.java:1771-1776), and one destroyed by damage
+    ARMOR_DOOMED / ARMOR_DESTROYED (Entity.destroyLocation, Entity.java:
+    12494-12500). The sim zeroes the armor and structure of every destroyed
+    location, blown off or not (``firing._destroy_location``), so the armor
+    test covers it; the sim's ``blown_off`` list is read as well (a Java
+    observation reports -3 and has no such list)."""
     out = set(int(loc) for loc in unit_obs.get("blown_off", ()))
     for loc in unit_obs.get("armor", ()):
         if loc.get("armor", 0) <= 0 or loc.get("internal", 1) <= 0:
