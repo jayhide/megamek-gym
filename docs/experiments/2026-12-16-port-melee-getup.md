@@ -1,11 +1,11 @@
 # Upstream port: melee rules, the immobile get-up, the crippled definition
 
-> **Bottom line** — *Upstream port: kick / punch rules, immobile get-up, crippled* · kind `sim-port` · verdict `in-progress`
+> **Bottom line** — *Upstream port: kick / punch rules, immobile get-up, crippled* · kind `sim-port` · verdict `ported`
 > **Q:** Do the sim's kick / punch rules, a prone immobile mek's get-up and `is_crippled` match the merged upstream Java, pinned by tests that fail before the port?
-> **A:** Running.
+> **A:** Yes: kick / punch actuators, wet halving and minimum 1, crippled engine+gyro, unconscious get-up / fall records ported, each pinned live (failing before). Java's RL list offers no immobile get-up: the sim matched.
 
-Date: 2026-12-16 · Status: in-progress
-Git: megamek-gym branch `port-melee-getup` from `4ab88f4`; megamek worktree branch `upstream-sync-1215` `6ed0f664b9` (JDK 21, Total Warfare pinned)
+Date: 2026-12-16 · Status: concluded
+Git: megamek-gym branch `port-melee-getup` from `4ab88f4`; megamek worktree branch `upstream-sync-1215` `6ed0f664b9`, then the main checkout `39282d3e55` (same upstream base; JDK 21, Total Warfare pinned)
 
 ## Hypothesis
 
@@ -39,10 +39,29 @@ Test: `tests/test_val_crippled.py` (new): a gyro-destroyed RL Trebuchet without 
 
 Behaviour: an engine hit with a destroyed gyro now raises Princess's morale target by one level (damage level 4); with forced withdrawal off nothing else acts on it.
 
+### The immobile get-up (T-300) and the unconscious fall (T-281)
+
+Java (new): `MoveStep.compileIllegal` skips `isMovementPossible` for in-place actions (`isInPlaceAction`: GET_UP, CAREFUL_STAND, GO_PRONE, HULL_DOWN; MoveStep.java:3164-3170), so a prone immobile mek's [GET_UP] compiles; walk MP do not read a shutdown (`BipedMek.getWalkMP`). The server plays it as any get-up (MovePathHandler.java:3123-3150): +1 heat, `checkGetUp` on `getBasePilotingRoll` (IMPOSSIBLE "Pilot unconscious", Entity.java:8892-8895; AUTOMATIC_FAIL "Reactor shut down", :8934-8940), a 2d6 drawn and recorded whatever the target (`doSkillCheckInPlace`, TWGameManager.java:9274-9330), a fall. The pilot's roll after a fall is AUTOMATIC_FAIL "Pilot unconscious" without dice (`checkPilotAvoidFallDamage`, TWGameManager.java:25310-25312, 25322).
+
+What T-300 assumed and what was measured: **the RL list does not offer the get-up**. The bridge's search finds it (pre-filter list: two mp-2 paths on the unit's hex), but its success probability is 0: the automatic base is a finalizer, so `TargetRoll.getDesc` returns "Pilot unconscious" / "Reactor shut down" without the "getting up" that `RLBotClient.getMovePathSuccessProbability` skips (RLBotClient.java:1981-1983), and the fall-tolerance filter drops it. Princess searches nothing for an immobile unit (`getMovePathsAndSetNecessaryTargets`). The sim's stay-only list (`movement.enumerate_moves`) was already Java's; only its comment changed (and the pathfinder was rebuilt for the fingerprint). Java does play the get-up when the bridge's client copy has not yet heard of a knock-out (the observation reads the server's crew, `RLBotClient.crewUnconscious`): `legged_prone_trace` round 3 on the new Java, getting-up target IMPOSSIBLE, roll 11, a fall, the pilot's roll AUTOMATIC_FAIL with no dice, the consciousness roll of hit 4 without dice.
+
+Sim: `Game.stand_up_target` returns an automatic base as it stands (IMPOSSIBLE for an unconscious pilot; before, `piloting_target` collapsed it to AUTOMATIC_FAIL); `crew.automatic_base_avoid_target` gives an unconscious pilot AUTOMATIC_FAIL (was IMPOSSIBLE), `crew.pilot_avoid_fall_damage` takes the hit without dice at AUTOMATIC_FAIL or above, `game_psr.assemble_pending_psrs` keeps IMPOSSIBLE as the roll's own target for an unconscious pilot. Dice and outcomes are unchanged (both values fail, neither draws an avoid die): only recorded targets move.
+
+Tests:
+- `tests/test_val_get_up_immobile.py` (new; offsets 191-192): a Trebuchet shut down and fallen (heat 50), then held shut down at heat 16 (walk 2 / run 3) or knocked out (`crew_unconscious`, heat 0). Per decision: Java's list = the sim's = the stay; Java's pre-filter get-ups are `psr` at 0.0; `stand_up_target` is IMPOSSIBLE / AUTOMATIC_FAIL. Seeded error: the sim offering the get-up, caught. Before the port the unconscious case fails (AUTOMATIC_FAIL vs IMPOSSIBLE), measured; the shut-down case passes before and after (it pins unchanged behaviour).
+- `tests/test_val_leg_loss.py::TestPilotingRolls::test_getting_up_target_and_replay` (extended): the knocked-out decision is replayed on Java's dice from the list Java's client copy built (the unit conscious) after asserting the sim's own list is the stay; target, fall, and now the pilot's avoid target and roll per fall. The new Java's round-4 fall hits the leg's structure: its critical roll (no slot) is fed too. Before the port it fails on the target (2147483646 vs 2147483647); with only `crew.py` reverted it fails on the avoid target, measured. The `== 10` target check became "the sim's base, at least 10": the new game adds pilot hits.
+- `tests/test_pilot_damage.py`: an unconscious pilot's avoid target and hit without dice, no JVM.
+
+T-281 is settled on the same path and deleted. `test_val_pilot::TestCrewRollRecords[legged_prone_trace]` now passes the avoid-target check and stops at a different record: the pilot's total after a hit past 6 is 6 in Java, 7 in the sim (T-360, new).
+
+Behaviour: none in play. Recorded avoid targets of unconscious falls and the getting-up target of an unconscious pilot change value; no action mask, observation, reward or Princess change.
+
 ## Conclusion
 
-In progress.
+The three upstream rules are in the sim and each is pinned live on the new Java by a test that failed before the port: kick / punch (`test_val_melee_rules.py`), crippled (`test_val_crippled.py`), the unconscious get-up and fall records (`test_val_get_up_immobile.py` unconscious case, `test_val_leg_loss.py`). The immobile get-up T-300 described is not offered by Java's RL list or by Princess; the sim already matched, now pinned. Behaviour changes in training: kick / punch to-hit and damage with damaged leg actuators, wet attackers and halved-to-0 damage (Princess's physical choice and the RL physical options follow); Princess's morale damage level with an engine hit and a destroyed gyro. No action mask, observation or reward change.
 
 ## Next steps
 
-In progress.
+- T-209 rest: arm actuators through `crit_state`, or T-208's re-collection, to pin the punch minimum live.
+- T-360: a crew total capped at 6.
+- On the integrated tree: re-record the parity table and game hashes once (not done here).

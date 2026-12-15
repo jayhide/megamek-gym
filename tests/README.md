@@ -121,6 +121,7 @@ tests/
 ├── test_val_template_gaps.py # @validation: Java traces behind the 2026-11-25 rule fixes (stand-up heat, leg sinks in depth-1 water, no water cooling on a bridge deck, ammo explosion: dry-bin crit, damage, ejection from the terminal observation; Princess's heat budget after moving)
 ├── test_val_leg_loss.py      # @validation: destroyed legs (inject_state destroy_locations = Java's Entity.destroyLocation): MP and legal moves of prone / standing legged units, getting-up rolls replayed on Java's dice, the 20+ damage roll on one leg, fire plans of prone legged units, the real Princess rolling to stand at 10
 ├── test_val_get_up.py        # @validation: "getting up" piloting roll: Java's dice replayed through the sim's move execution, every fall and the final state exact
+├── test_val_get_up_immobile.py # @validation (new Java): a prone mek shut down or with its pilot out: Java's RL list drops its GET_UP (probability 0), as the sim's; seeded error
 ├── test_val_crit_state.py    # @validation: critical-slot state of a damaged unit step by step against Java (hittable slots, engine hits, sinks, jump MP), CASE unit does not eject (crit and cook-off), location loss
 ├── test_val_los.py           # @validation: line of sight
 ├── test_los_cache.py         # LOS table cache (no JVM): memo / disk tables = the eager build on every pair and field (buildings, water, elevation, bridge, after a collapse); key moves with terrain and source; bad / foreign files rebuilt; read-only, missing, disabled dir
