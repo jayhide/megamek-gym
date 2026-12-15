@@ -17,6 +17,7 @@ Newest first. **Generated** from each entry's three-line Bottom line block: neve
 <!-- index:begin -->
 | Date | Entry | Kind | Verdict | Bottom line |
 |---|---|---|---|---|
+| 2026-12-16 | [Upstream sync: fork merged on 1ead294a6b, TW pinned, suites run](2026-12-16-upstream-sync.md) | validation | measured | Merged on branch `upstream-sync-1215` (JDK 21). Integration 26/26, stochastic 45/45, validation 221/269: the 48 failures are shifted dice (28), heat tolerance (9), water cover (6), 5 others. Not cut over. |
 | 2026-12-15 | [UrbanMech disarmed standoff: who keeps distance, would a kick end it](2026-12-15-urbie-disarmed-standoff.md) | diagnostic | measured | Small: 1.6 % of games. Princess never keeps it (closes 79-96 % of chances); the RL unit backs off or both hold at 4-7 hexes. Scripted close+kick ends 60 % by round 40 (rule 31 %): +0.3-0.6 W-L per cell over the rule. |
 | 2026-12-15 | [Upstream MegaMek survey: 9 months, Core Rules default](2026-12-15-upstream-megamek-survey.md) | diagnostic | measured | 3,593 commits behind (9 months); upstream defaults to Core Rules, so a rebase must set TW. Under TW ~47 commits move sim scope (melee, cover, jump-water PSR, Princess ranking); ports wait on rebase T-208. |
 | 2026-12-15 | [Powered firing search vs the best fixed rule](2026-12-15-powered-firing-search.md) | diagnostic | in-progress | Paused at a partial reading (memory reap): Hunchback search − base −2.4 ± 0.9 (170 g, no gain resolved), Jenner −0.2 ± 1.8 (60 of 200 g, bound 3.4 just above +3). Picks' +0.12 margins re-score to ~0. |
