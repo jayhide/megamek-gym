@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 
 import princess_path_states as ps  # noqa: E402
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
 from megamek_gym.sim.game import Game  # noqa: E402
@@ -96,7 +97,7 @@ def _sim_lists(d: dict, fresh: bool = False):
 
 
 def _keys(moves, opp) -> set[int]:
-    obs = opp.to_obs_dict()
+    obs = princess_view(opp)
     return {ps.sim_path_key(m, opp, obs) for m in moves}
 
 
@@ -157,8 +158,8 @@ def _tie_case(rec: dict) -> bool | None:
         rl_moves = pp.candidate_paths(rl, g.board, [opp])
         reach = {(m["dest_x"], m["dest_y"]) for m in rl_moves}
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in rl_moves}
-    obs = opp.to_obs_dict()
-    keys = princess._order_keys(ranked, obs, rl.to_obs_dict(), g.board, g.board_hexes,
+    obs = princess_view(opp)
+    keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
                                 g.los_table, as_moved, None, reach, ends)
     packed = [ps.sim_path_key(m, opp, obs) for m in ranked]
     best = max(k[0] for k in keys)

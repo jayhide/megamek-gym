@@ -4,6 +4,18 @@ from __future__ import annotations
 
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit, LOC_NAMES
 
+#: IArmorState.ARMOR_DESTROYED (IArmorState.java:43)
+ARMOR_DESTROYED = -3
+
+
+def java_armor(unit: Unit, loc: Location) -> tuple[int, int, int]:
+    """(front, rear, structure) of a live location as Java writes them: the
+    armor a hit overflowed ARMOR_DESTROYED (-3, ``Unit.armor_overshot``;
+    TWDamageManager.java:3561), the sim's 0 otherwise."""
+    front, rear, internal = unit.armor[loc]
+    over = unit.armor_overshot[loc]
+    return (ARMOR_DESTROYED if over[0] else front, ARMOR_DESTROYED if over[1] else rear, internal)
+
 
 def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5S",
                      exposure: bool = True) -> Unit:
@@ -47,7 +59,21 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         rear = loc_dict.get("rear_armor", 0)
         internal = loc_dict.get("internal", 0)
 
-        unit.armor[loc_idx] = [front, rear, internal]
+        # Java's IArmorState sentinels (ARMOR_DOOMED -2, ARMOR_DESTROYED -3,
+        # IArmorState.java:41-43). A destroyed location (structure <= 0;
+        # Entity.destroyLocation, Entity.java:12494-12500, then applyDamage,
+        # :7419-7422) is all zeros in the sim (firing._destroy_location), so
+        # it rebuilds as zeros; the raw structure still marks it below.
+        # A live location's armor (front or rear) reads ARMOR_DESTROYED when
+        # a hit overflowed it (TWDamageManager.java:3548-3561; exactly used
+        # up it reads 0, :3492-3507): the sim's armor 0 with
+        # ``Unit.armor_overshot`` set, which only Princess reads (her facing
+        # bias, her aimed-shot threshold).
+        if internal <= 0:
+            unit.armor[loc_idx] = [max(0, front), max(0, rear), max(0, internal)]
+        else:
+            unit.armor[loc_idx] = [max(0, front), max(0, rear), internal]
+            unit.armor_overshot[loc_idx] = [front == ARMOR_DESTROYED, rear == ARMOR_DESTROYED]
 
         # Track location destruction
         internal_max = loc_dict.get("internal_max", tmpl.armor[Location(loc_idx)][2])

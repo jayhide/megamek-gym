@@ -390,12 +390,15 @@ class TestEnvBlock:
         seeded game here is a new trajectory). With the hull-breach port
         (2026-11-29: breach rolls, Java's damage for a fall on entering water,
         the piloting rolls at the end of the movement phase: BattleForce 2
-        games are new trajectories again) the window is 96-105; none of the
-        62 windows 286-905 has such a round."""
+        games are new trajectories again) the window was 96-105; none of the
+        62 windows 286-905 had such a round. With the fall of a failed
+        stand-up after a fall entering water (2026-12-15, T-006: BattleForce 2
+        games with one are new trajectories) the window is 266-275, the first
+        of the windows 96-275 with such a round."""
         W = env.board_width
         rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(96, 106):
+        for s in range(266, 276):
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -417,7 +420,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (window 96-105)
+        assert n_immobile >= 1          # the exception was exercised (window 266-275)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -746,7 +749,12 @@ class TestOracleHex:
         # branch melee-parity: every die after a single punch moves, so games
         # with one are new trajectories; 288 again with the one-roll declaration
         # patched back in, 278 with the engine-heat move alone reverted)
-        assert n_first == 278, n_first
+        # 300 with the fall of a failed stand-up after a fall entering water
+        # (2026-12-15: BattleForce 2 games with one are new trajectories)
+        # 293 with Princess reading Java's -3 for armor a hit overflowed
+        # (2026-12-15, T-227: her facing bias and aimed shots change, so games
+        # in which her side armor was overflowed are new trajectories)
+        assert n_first == 293, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -769,7 +777,11 @@ class TestOracleHex:
         # a unit, RL-list legality, Downtown zones merged): 285 valid, 19 with a fall, 258 of the 266 without one hit
         # single punches drawing both arms' to-hit rolls (2026-12-08, branch
         # melee-parity, new trajectories after any single punch): 276 valid, 30 with a fall
-        assert (n_valid, n_fell) == (276, 30) and n_clean + n_fell == n_valid
+        # a failed stand-up after a fall entering water falls (2026-12-15, new
+        # trajectories after one): 297 valid, 32 with a fall
+        # Princess reading the overflowed armor's -3 (2026-12-15, new
+        # trajectories): 290 valid, 32 with a fall, 252 of the 258 without one hit
+        assert (n_valid, n_fell) == (290, 32) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

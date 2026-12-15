@@ -464,39 +464,60 @@ SUPPORTED_QUIRKS: frozenset[str] = frozenset(
 )
 
 
-# Cluster hit table (2d6 roll → hits for given rack size)
-# Index 0 = roll of 2, index 10 = roll of 12
-# Only SRM-6 (rack size 6) needed for TBT-5S
-# Java Compute.clusterHitsTable (rack size -> hits for rolls 2..12), transposed.
-# Until 2026-11-25 the 4-rack column had 1 at roll 3 and 2 at roll 7 (Java: 2 and
-# 3) and the 2-rack column 2 at rolls 6 and 7 (Java: 1).
-CLUSTER_HITS = {
-    2: {2: 1, 4: 1, 5: 1, 6: 2, 10: 3, 15: 5, 20: 6},
-    3: {2: 1, 4: 2, 5: 2, 6: 2, 10: 3, 15: 5, 20: 6},
-    4: {2: 1, 4: 2, 5: 2, 6: 3, 10: 4, 15: 6, 20: 9},
-    5: {2: 1, 4: 2, 5: 3, 6: 3, 10: 6, 15: 9, 20: 12},
-    6: {2: 1, 4: 2, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
-    7: {2: 1, 4: 3, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
-    8: {2: 2, 4: 3, 5: 3, 6: 4, 10: 6, 15: 9, 20: 12},
-    9: {2: 2, 4: 3, 5: 4, 6: 5, 10: 8, 15: 12, 20: 16},
-    10: {2: 2, 4: 3, 5: 4, 6: 5, 10: 8, 15: 12, 20: 16},
-    11: {2: 2, 4: 4, 5: 5, 6: 6, 10: 10, 15: 15, 20: 20},
-    12: {2: 2, 4: 4, 5: 5, 6: 6, 10: 10, 15: 15, 20: 20},
+# Cluster hit table: Java ``Compute.clusterHitsTable`` (Compute.java:155-186),
+# rack size -> missiles that hit on a 2d6 roll of 2..12, every row Java has
+# (racks 1-30 and 40), checked against the Java source by
+# tests/test_cluster_table_java.py. Until 2026-11-25 the 4-rack column had 1 at
+# roll 3 and 2 at roll 7 (Java: 2 and 3) and the 2-rack column 2 at rolls 6 and 7
+# (Java: 1).
+CLUSTER_HITS: dict[int, tuple[int, ...]] = {
+    1: (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+    2: (1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2),
+    3: (1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3),
+    4: (1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4),
+    5: (1, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5),
+    6: (2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6),
+    7: (2, 2, 3, 4, 4, 4, 4, 6, 6, 7, 7),
+    8: (2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 8),
+    9: (3, 3, 4, 5, 5, 5, 5, 7, 7, 9, 9),
+    10: (3, 3, 4, 6, 6, 6, 6, 8, 8, 10, 10),
+    11: (4, 4, 5, 7, 7, 7, 7, 9, 9, 11, 11),
+    12: (4, 4, 5, 8, 8, 8, 8, 10, 10, 12, 12),
+    13: (4, 4, 5, 8, 8, 8, 8, 11, 11, 13, 13),
+    14: (5, 5, 6, 9, 9, 9, 9, 11, 11, 14, 14),
+    15: (5, 5, 6, 9, 9, 9, 9, 12, 12, 15, 15),
+    16: (5, 5, 7, 10, 10, 10, 10, 13, 13, 16, 16),
+    17: (5, 5, 7, 10, 10, 10, 10, 14, 14, 17, 17),
+    18: (6, 6, 8, 11, 11, 11, 11, 14, 14, 18, 18),
+    19: (6, 6, 8, 11, 11, 11, 11, 15, 15, 19, 19),
+    20: (6, 6, 9, 12, 12, 12, 12, 16, 16, 20, 20),
+    21: (7, 7, 9, 13, 13, 13, 13, 17, 17, 21, 21),
+    22: (7, 7, 9, 14, 14, 14, 14, 18, 18, 22, 22),
+    23: (7, 7, 10, 15, 15, 15, 15, 19, 19, 23, 23),
+    24: (8, 8, 10, 16, 16, 16, 16, 20, 20, 24, 24),
+    25: (8, 8, 10, 16, 16, 16, 16, 21, 21, 25, 25),
+    26: (9, 9, 11, 17, 17, 17, 17, 21, 21, 26, 26),
+    27: (9, 9, 11, 17, 17, 17, 17, 22, 22, 27, 27),
+    28: (9, 9, 11, 17, 17, 17, 17, 23, 23, 28, 28),
+    29: (10, 10, 12, 18, 18, 18, 18, 23, 23, 29, 29),
+    30: (10, 10, 12, 18, 18, 18, 18, 24, 24, 30, 30),
+    40: (12, 12, 18, 24, 24, 24, 24, 32, 32, 40, 40),
 }
 
 
 def cluster_hits(roll: int, rack_size: int) -> int:
-    """Look up number of missiles that hit from cluster table."""
-    roll = max(2, min(12, roll))
-    row = CLUSTER_HITS.get(roll, CLUSTER_HITS[7])
-    # Find the column for this rack size
-    if rack_size in row:
-        return row[rack_size]
-    # Find nearest smaller rack size
-    for rs in sorted(row.keys(), reverse=True):
-        if rs <= rack_size:
-            return row[rs]
-    return 1
+    """Missiles of a *rack_size* rack that hit on a (modified) roll of *roll*:
+    Java ``Compute.missilesHit`` (Compute.java:5406-5457) without hot-loading,
+    streak or advanced AMS: the roll clamped to 2..12, then the rack's own row.
+
+    A rack size without a row (0, 31-39, above 40: battle armor only) is
+    refused: Java splits it into a 30- or 40-rack and the rest, which it rolls
+    again (:5449-5454), a second roll this lookup has no way to make."""
+    row = CLUSTER_HITS.get(rack_size)
+    if row is None:
+        raise ValueError(f"cluster table: no row for a {rack_size}-missile rack "
+                         f"(Java's rows: 1-30, 40)")
+    return row[max(2, min(12, roll)) - 2]
 
 
 # Hit location tables (2d6 roll → Location)
@@ -794,10 +815,22 @@ class Unit:
     # Breach rolls and breaches, in order (sim-only record, as ``crew_log``):
     # {"kind": "roll" | "breach", "loc", "cause", "target", "roll", "success"}
     breach_log: list = field(default_factory=list)
+    # Per location, [front, rear]: a hit larger than the armor left there
+    # (``firing.apply_damage``). Java then writes ARMOR_DESTROYED (-3) as the
+    # armor of the live location (TWDamageManager.java:3561; exactly used up
+    # it writes 0, :3492-3507, and armor at 0 or below is not hit again,
+    # :3342), which Princess reads where Java does not clamp it: her facing
+    # bias (``princess._armor_bias``, through ``obs_with_elevation``) and her
+    # aimed-shot threshold (``firing.resolve_volley``). Princess-only: the
+    # armor reads 0 everywhere else -- the observation (``to_obs_dict``), the
+    # rewards. Meaningless once the location is destroyed (cleared there).
+    armor_overshot: list = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.armor:
             self.reset_state()
+        if not self.armor_overshot:
+            self.armor_overshot = [[False, False] for _ in Location]
         if not self.loc_status:
             self.loc_status = [0] * 8
 
@@ -809,6 +842,7 @@ class Unit:
             front, rear, internal = t.armor[loc]
             self.armor.append([front, rear, internal])
         self.loc_destroyed = [False] * 8
+        self.armor_overshot = [[False, False] for _ in Location]
         self.weapon_destroyed = [False] * len(t.weapons)
         self.ammo_remaining = [a.shots for a in t.ammo]
         self.ammo_slot_hit = [False] * len(t.ammo)

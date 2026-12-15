@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 
 import princess_path_states as ps  # noqa: E402
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.reward import hex_distance  # noqa: E402
 from megamek_gym.sim.battle_value import current_bv  # noqa: E402
 from megamek_gym.sim.game import Game  # noqa: E402
@@ -450,7 +451,7 @@ class TestAgainstJava:
             opp, rl, cands, ranked = tc._sim_lists(d)
             if tc._mp(opp) != tc._java_mp(d):
                 continue
-            obs = opp.to_obs_dict()
+            obs = princess_view(opp)
             packed = [ps.sim_path_key(m, opp, obs) for m in ranked]
             if not all(t[0] in packed for t in d["top"]):
                 n["not in the sim's list"] += 1
@@ -459,7 +460,7 @@ class TestAgainstJava:
             anchor = _map(d["hm"]).hot_spot((opp.x, opp.y))
             res = {}
             for arm, fc in (("anchor", anchor), ("none", None)):
-                keys = princess._order_keys(ranked, obs, rl.to_obs_dict(), g.board, g.board_hexes,
+                keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
                                             g.los_table, True, fc, set(), None)
                 rank = dict(zip(packed, (k[0] for k in keys)))
                 res[arm] = (keys, all(rank[v] == jr for v, jr, _ in d["top"]))
@@ -638,7 +639,7 @@ class TestRules:
         assert Location.LA in c.opp_unit.blown_off_locs
         c.opp_unit.equipment_mount_destroyed[0] = False
         assert u.equipment_mount_destroyed[0]
-        snap = u.to_obs_dict()
+        snap = princess_view(u)
         assert snap["equipment_mount_destroyed"][0] and snap["weapons"][1]["mount_destroyed"]
         assert snap["blown_off"] == [int(Location.LA)]
 

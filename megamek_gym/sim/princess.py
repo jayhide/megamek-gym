@@ -71,14 +71,19 @@ def _armor_bias(unit_obs: dict) -> int:
     ``getArmor(loc, false)`` (Entity.java:3944-3946), the **front** armor
     only, and ``IArmorState.ARMOR_DESTROYED`` (-3, IArmorState.java:43) for a
     location that is destroyed (``Entity.applyDamage``, Entity.java:7419-7422)
-    or blown off (``Mek.getArmor``, Mek.java:1771-1776). The sim's destroyed
-    location has structure 0.
+    or blown off (``Mek.getArmor``, Mek.java:1771-1776), and for a live one
+    whose armor a hit overflowed (TWDamageManager.java:3561). The sim's
+    destroyed location has structure 0; its overflowed armor reads 0 and is
+    listed in ``armor_overshot`` (``princess_physical.obs_with_elevation``,
+    ``Unit.armor_overshot``; a Java observation carries the -3 itself).
     """
     left = 0
     right = 0
+    overshot = unit_obs.get("armor_overshot", ())
     for loc in unit_obs.get("armor", []):
         name = loc.get("location", "")
-        armor = -3 if loc.get("internal", 1) <= 0 else loc.get("armor", 0)
+        armor = (-3 if loc.get("internal", 1) <= 0 or name in overshot
+                 else loc.get("armor", 0))
         if name in ("LA", "LL", "LT"):
             left += armor
         elif name in ("RA", "RL", "RT"):

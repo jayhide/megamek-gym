@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
@@ -138,7 +139,7 @@ class TestGameWiring:
         g.reset(seed=3)
         opp = g.opp_units[0]
         moves = enumerate_moves(opp, g.board, [g.rl_unit])
-        args = (moves, opp.to_obs_dict(), g.rl_unit.to_obs_dict(), g.board, g.board_hexes,
+        args = (moves, princess_view(opp), princess_view(g.rl_unit), g.board, g.board_hexes,
                 g.los_table)
         kw = dict(enemy_has_moved=True, friends_coords=None, enemy_reachable_hexes=set(),
                   tie_break=g.princess_tie_break(opp))
@@ -198,7 +199,7 @@ def sim_ranking(dec: dict, board: str):
         ends = {(m["dest_x"], m["dest_y"], m["facing"])
                 for m in candidate_paths(rl, game.board, [opp])}
         reach = {(x, y) for x, y, _f in ends}
-    keys = princess._order_keys(moves, opp.to_obs_dict(), rl.to_obs_dict(), game.board,
+    keys = princess._order_keys(moves, princess_view(opp), princess_view(rl), game.board,
                                 game.board_hexes, game.los_table, dec["rl_moves_first"],
                                 None, reach, ends)
     j = dec["java"]
@@ -423,7 +424,7 @@ class TestOneLeg:
         cands = pp.candidate_paths(opp, g.board, [rl])
         moves = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y)) or cands
         assert len(moves) == 15 and sum(bool(m.get("prone")) for m in moves) == 3
-        args = (moves, opp.to_obs_dict(), rl.to_obs_dict(), g.board, g.board_hexes,
+        args = (moves, princess_view(opp), princess_view(rl), g.board, g.board_hexes,
                 g.los_table, True, None, set())
         keys = princess._order_keys(*args)
         tied = [i for i, k in enumerate(keys) if k == max(keys)]
@@ -439,7 +440,7 @@ class TestOneLeg:
         moves = g._opponent_moves(opp)
         assert g._princess_choice[0].behavior == "MoveToContact"
         assert len(moves) == 27 and sum(bool(m.get("prone")) for m in moves) == 3
-        args = (moves, opp.to_obs_dict(), rl.to_obs_dict(), g.board, g.board_hexes,
+        args = (moves, princess_view(opp), princess_view(rl), g.board, g.board_hexes,
                 g.los_table, True, None, set())
         keys = princess._order_keys(*args)
         tied = [i for i, k in enumerate(keys) if k == max(keys)]

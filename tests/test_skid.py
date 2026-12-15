@@ -24,7 +24,7 @@ from megamek_gym.sim.movement import (
 )
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
-from tests.sim_validation.reconstruct import reconstruct_unit
+from tests.sim_validation.reconstruct import java_armor as java_armor_of, reconstruct_unit
 from tools.validation.skid_states import FIXTURE, SKID_TRIGGER, load_fixture
 
 LOCUST = "Locust LCT-1V"
@@ -105,8 +105,9 @@ def _state_diffs(me, rec):
                      f"java {after['facing'], after['prone']}")
     java_armor = _armor(after)
     for loc in Location:
-        if tuple(me.armor[loc]) != java_armor[LOC_NAMES[loc]]:
-            diffs.append(f"{LOC_NAMES[loc]} sim {tuple(me.armor[loc])} "
+        # (a live location's overflowed armor in Java's form, -3)
+        if java_armor_of(me, loc) != java_armor[LOC_NAMES[loc]]:
+            diffs.append(f"{LOC_NAMES[loc]} sim {java_armor_of(me, loc)} "
                          f"java {java_armor[LOC_NAMES[loc]]}")
     if me.pilot_hits != after["crit_state"]["pilot_hits"]:
         diffs.append(f"pilot hits sim {me.pilot_hits} java {after['crit_state']['pilot_hits']}")

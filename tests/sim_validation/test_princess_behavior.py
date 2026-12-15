@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.reward import hex_distance
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.los import LosTable
@@ -278,8 +279,8 @@ def validate_princess_single_round(
         )
 
     # Build obs dicts for princess scoring
-    unit_obs = sim_opp.to_obs_dict()
-    enemy_obs = sim_rl.to_obs_dict()
+    unit_obs = princess_view(sim_opp)
+    enemy_obs = princess_view(sim_rl)
 
     # Run Python Princess
     # If RL moved first, RL is the "enemy" from Princess's POV and has already moved

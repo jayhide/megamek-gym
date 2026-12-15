@@ -124,6 +124,23 @@ class TestDamageDeltaReward:
         # Damage = 5 internal lost * 2x multiplier = 10
         assert reward == pytest.approx(10 / 100)
 
+    @pytest.mark.parametrize("sentinel", [-1, -2, -3])
+    def test_destroyed_location_negative_armor_clamped(self, sentinel):
+        """Java writes IArmorState sentinels (ARMOR_NA -1, ARMOR_DOOMED -2,
+        ARMOR_DESTROYED -3) into armor and rear armor too (Entity.destroyLocation,
+        Entity.java:12495-12498): each counts as 0, not as negative HP."""
+        r = DamageDeltaReward(normalizer=100.0)
+        r.reset()
+        r.set_rl_owner(0)
+        obs1 = _make_obs(enemy_armor=4, enemy_internal=5)
+        obs1["units"][1]["armor"][0]["rear_armor"] = 3
+        r.compute({}, obs1, False)
+        obs2 = _make_obs(enemy_armor=sentinel, enemy_internal=sentinel)
+        obs2["units"][1]["armor"][0]["rear_armor"] = sentinel
+        reward = r.compute(obs1, obs2, False)
+        # 4 armor + 3 rear + 5 internal * 2 = 17 lost, no more
+        assert reward == pytest.approx(17 / 100)
+
     def test_terminal_empty_units(self):
         r = DamageDeltaReward()
         r.reset()

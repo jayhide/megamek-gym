@@ -45,6 +45,7 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 
 import princess_path_states as ps  # noqa: E402
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim.princess_area import (  # noqa: E402
     ConvexBoardArea, HexLine, closest_range, in_my_los, java_distance, translated,
@@ -159,8 +160,8 @@ def _enemy_ends(rl, opp, board) -> set[tuple[int, int, int]]:
 
 
 def _keys(d, opp, rl, ranked, g, anchor, ends):
-    obs = opp.to_obs_dict()
-    keys = princess._order_keys(ranked, obs, rl.to_obs_dict(), g.board, g.board_hexes,
+    obs = princess_view(opp)
+    keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
                                 g.los_table, False, anchor, {(x, y) for x, y, _ in ends}, ends)
     return [ps.sim_path_key(m, opp, obs) for m in ranked], keys
 
@@ -198,7 +199,7 @@ def _herding_filtered():
             drop["MP not Java's"] += 1
             continue
         _as_in_the_sim(d, opp, rl)
-        obs = opp.to_obs_dict()
+        obs = princess_view(opp)
         if not all(t[0] in {ps.sim_path_key(m, opp, obs) for m in ranked} for t in d["top"]):
             drop["stored path not a sim candidate"] += 1
             continue
@@ -275,7 +276,7 @@ class TestAgainstJava:
             moved = bool(d["rl_moved"] or d["rl_immobile"])
             ends = None if moved else _enemy_ends(rl, opp, g.board)
             hexes = set() if moved else {(x, y) for x, y, _ in ends}
-            uo, eo = opp.to_obs_dict(), rl.to_obs_dict()
+            uo, eo = princess_view(opp), princess_view(rl)
             for anchor in (None, (opp.x, opp.y)):
                 keys = princess._order_keys(ranked, uo, eo, g.board, g.board_hexes, g.los_table,
                                             moved, anchor, hexes, ends)
@@ -312,7 +313,7 @@ class TestAgainstJava:
                 continue
             _as_in_the_sim(d, opp, rl)
             g = tc._game(d["unit"], d["board"])
-            obs = opp.to_obs_dict()
+            obs = princess_view(opp)
             packed = {ps.sim_path_key(m, opp, obs) for m in ranked}
             top = [t for t in d["top"] if t[0] in packed]
             if len(top) < len(d["top"]):
@@ -388,17 +389,17 @@ class TestRules:
         RANGE_OUT only beyond long range); the AMS within one hex."""
         from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
         u = Unit(template=UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=1, owner=0)
-        obs = u.to_obs_dict()
+        obs = princess_view(u)
         assert princess._sum_weapon_damage(obs, 0) == princess._sum_weapon_damage(obs, 1) == 33
         p = Unit(template=UNIT_TEMPLATES["Preta C-PRT-O Invictus"], entity_id=2, owner=0)
-        o = p.to_obs_dict()
+        o = princess_view(p)
         base = princess._sum_weapon_damage(o, 2)
         assert princess._sum_weapon_damage(o, 0) == princess._sum_weapon_damage(o, 1) == base + 2
         p.ammo_remaining = [0 if ab.weapon_name == "AMS" else s
                             for ab, s in zip(p.template.ammo, p.ammo_remaining)]
-        assert princess._sum_weapon_damage(p.to_obs_dict(), 1) == base
+        assert princess._sum_weapon_damage(princess_view(p), 1) == base
         p.ams_destroyed = True
-        assert princess._sum_weapon_damage(p.to_obs_dict(), 1) == base
+        assert princess._sum_weapon_damage(princess_view(p), 1) == base
 
     def test_ams_ammo_is_usable_shots(self):
         """The AMS counts only with usable AMS ammunition (Java
@@ -413,16 +414,16 @@ class TestRules:
         bin_i = next(i for i, ab in enumerate(pre.ammo) if ab.weapon_name == "AMS")
         assert pre.ammo[bin_i].location == Location.LT
         p = Unit(template=pre, entity_id=2, owner=0)
-        base = princess._sum_weapon_damage(p.to_obs_dict(), 2)
-        assert p.has_ams_ammo() and princess._sum_weapon_damage(p.to_obs_dict(), 1) == base + 2
+        base = princess._sum_weapon_damage(princess_view(p), 2)
+        assert p.has_ams_ammo() and princess._sum_weapon_damage(princess_view(p), 1) == base + 2
         firing._apply_critical_choice(p, Location.LT, "ammo", bin_i, random.Random(0))
         assert p.ammo_slot_hit[bin_i] and not p.has_ams_ammo()
-        assert p.to_obs_dict()["ams_ammo"] is False
+        assert princess_view(p)["ams_ammo"] is False
         q = Unit(template=pre, entity_id=3, owner=0)
         firing.apply_damage(q, Location.LT, 200, rng=random.Random(0))
         assert q.loc_destroyed[Location.LT] and not q.has_ams_ammo()
-        assert princess._sum_weapon_damage(q.to_obs_dict(), 1) == princess._sum_weapon_damage(
-            q.to_obs_dict(), 2)
+        assert princess._sum_weapon_damage(princess_view(q), 1) == princess._sum_weapon_damage(
+            princess_view(q), 2)
         r = Unit(template=pre, entity_id=4, owner=0)      # the rule alone: full bin, flags set
         r.loc_destroyed[Location.LT] = True
         assert not r.has_ams_ammo()
@@ -545,7 +546,7 @@ class TestGameWiring:
         opp = g.opp_units[0]
         ctx = g._princess_context(opp, rl_has_moved=False)
         moves = g._opponent_moves(opp, False)
-        uo, eo = opp.to_obs_dict(), g.rl_unit.to_obs_dict()
+        uo, eo = princess_view(opp), princess_view(g.rl_unit)
         keys = princess._order_keys(moves, uo, eo, g.board, g.board_hexes, g.los_table, False,
                                     ctx["friends_coords"], ctx["enemy_reachable_hexes"],
                                     ctx["enemy_reachable_ends"])

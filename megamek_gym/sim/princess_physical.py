@@ -47,6 +47,7 @@ from megamek_gym.sim.los import (
     _degree, _intervening, _intervening_split, _mek_elevation, _translated, java_los,
     los_in_building,
 )
+from megamek_gym.sim.unit import LOC_NAMES, Location
 
 _KICK_GATE = 0.5          # PhysicalInfo: P(hit) <= 0.5 scores nothing
 _FLANK_DISCOUNT = 0.25    # evaluateUnmovedEnemy's damageDiscount
@@ -63,12 +64,24 @@ _JAVA_MOVE_TYPES = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run",
 # a Java observation, which carry the same fields)
 # ---------------------------------------------------------------------------
 
+def princess_view(unit) -> dict:
+    """``unit.to_obs_dict()`` with the state only Princess reads: the front
+    armor Java reads ARMOR_DESTROYED (-3) for, a hit having overflowed it
+    (``armor_overshot``: location names; ``Unit.armor_overshot``), which her
+    facing bias sums (``princess._armor_bias``). Not in ``to_obs_dict``: the
+    agent's observation and the rewards read the armor as 0."""
+    obs = unit.to_obs_dict()
+    obs["armor_overshot"] = [LOC_NAMES[loc] for loc in Location
+                             if unit.armor_overshot[loc][0] and not unit.loc_destroyed[loc]]
+    return obs
+
+
 def obs_with_elevation(unit, board: Board) -> dict:
-    """``unit.to_obs_dict()`` with the unit's own elevation above its hex
+    """``princess_view(unit)`` with the unit's own elevation above its hex
     (``elevation.unit_elevation``; Java's observation field ``elevation``),
     which the physical guess reads."""
     from megamek_gym.sim.elevation import unit_elevation
-    obs = unit.to_obs_dict()
+    obs = princess_view(unit)
     obs["elevation"] = unit_elevation(unit, board)
     # what the kick guess reads off the entity (hasHipCrit, hasWorkingSystem:
     # Unit.kick_leg_state), not off Java's observation fields

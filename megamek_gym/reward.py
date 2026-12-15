@@ -23,12 +23,17 @@ def _weighted_hp(units: list[dict], owner_id: int, internal_multiplier: float = 
     Internal structure damage is weighted by *internal_multiplier* (default 2x)
     relative to armor/rear_armor (weight 1x) to reflect its greater tactical
     significance.
+
+    Java writes ``IArmorState`` sentinels for a location with nothing left
+    (ARMOR_NA -1, ARMOR_DOOMED -2, ARMOR_DESTROYED -3; IArmorState.java), in
+    armor, rear armor and structure alike: each counts as 0, as the sim's own
+    values (never negative) do.
     """
     total = 0.0
     for u in units:
         if u["owner"] == owner_id:
             for loc in u.get("armor", []):
-                total += loc.get("armor", 0) + loc.get("rear_armor", 0)
+                total += max(0, loc.get("armor", 0)) + max(0, loc.get("rear_armor", 0))
                 total += max(0, loc.get("internal", 0)) * internal_multiplier
     return total
 

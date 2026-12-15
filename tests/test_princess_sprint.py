@@ -44,6 +44,7 @@ import pytest
 
 import tests.test_princess_longrange as T
 import tests.test_princess_physical as TP
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess
 from megamek_gym.sim import princess_longrange as lr
 from megamek_gym.sim import princess_paths as pp
@@ -178,7 +179,7 @@ def _typed_lists(rec: dict) -> tuple[bool, int]:
     _c, _dests, enemy, _dmg = T._search_inputs(rec)
     res = lr.long_range_list(opp, b, T._long_paths(rec), [], (rl.x, rl.y), None, enemy,
                              sprint=T._sprint(rec))
-    obs = opp.to_obs_dict()
+    obs = princess_view(opp)
     same = len(res.groups) == len(li["groups"])
     n = 0
     for (_lp, pruned, deco, _sim), jg in zip(res.groups, li["groups"]):
@@ -812,7 +813,7 @@ def _long_list(env, start, facing, enemy, sprint=True):
     place(rl, b, *enemy)
     place(opp, b, *start)
     opp.facing = facing
-    dmg = princess._sum_weapon_damage(opp.to_obs_dict(), 1)
+    dmg = princess._sum_weapon_damage(princess_view(opp), 1)
     lps = pp.RoundPaths(opp, b, enemy, sprint=sprint).long_paths(enemy, dmg, False, None)
     res = lr.long_range_list(opp, b, lps, [], enemy, None, enemy, sprint=sprint)
     return [m for _lp, pruned, deco, _sim in res.groups for m in [pruned] + deco
@@ -946,7 +947,7 @@ class TestSprintProbability:
         opp = g.opp_units[0]
         _one_leg(opp)
         opp.prone = True
-        dmg = princess._sum_weapon_damage(opp.to_obs_dict(), 1)
+        dmg = princess._sum_weapon_damage(princess_view(opp), 1)
         lp = pp.RoundPaths(opp, g.board, (8, 1), sprint=True).long_paths((8, 1), dmg, False, None)[0]
         on = lr.decorate(opp, g.board, lp, 0, (8, 1), lr._ListContext(opp, g.board, True))
         off = lr.decorate(opp, g.board, lp, 0, (8, 1), lr._ListContext(opp, g.board, False))

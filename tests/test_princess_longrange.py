@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 
 import princess_path_states as ps  # noqa: E402
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim import princess_longrange as lr  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
@@ -266,7 +267,7 @@ def _search_inputs(rec: dict):
     c = d["lr"]["calc"]
     dests = [tuple(h) for h in c["dests"]]
     enemy = _enemy_hex(dests)
-    dmg = princess._sum_weapon_damage(opp.to_obs_dict(), 1)
+    dmg = princess._sum_weapon_damage(princess_view(opp), 1)
     return c, dests, enemy, dmg
 
 
@@ -379,7 +380,7 @@ def _decide(rec: dict, anchor: bool = False):
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
     paths = pp.RoundPaths(opp, b, was if was is not None else rl_xy, sprint=_sprint(rec))
     cands = paths.after_enemy_move(rl_xy)
-    opp_obs, rl_obs = opp.to_obs_dict(), rl.to_obs_dict()
+    opp_obs, rl_obs = princess_view(opp), princess_view(rl)
     legal = {v for v in d["paths"] if v >> 28 & 1 and (v & 31, v >> 5 & 31) != rl_xy}
     same_units = {ps.sim_path_key(m, opp, opp_obs) for m in cands} == legal
     as_moved = d["rl_moved"] or d["rl_immobile"]
@@ -664,7 +665,7 @@ class TestAgainstJava:
             # round's observation; a later turn of hers can follow more damage)
             if d["k"] == 0 and d["opp"]["mp_used"] == 0:
                 opp, _rl = _units(d)
-                assert princess._sum_weapon_damage(opp.to_obs_dict(), 1) == damage_at_1, _ident(d)
+                assert princess._sum_weapon_damage(princess_view(opp), 1) == damage_at_1, _ident(d)
                 n["damage at range 1 compared"] += 1
             n["switched" if switched else "stayed"] += 1
             n["no valid path"] += d["lr"]["novalid"] > 0
@@ -938,7 +939,7 @@ class TestRules:
         b = g.board
         rl_xy = (rl.x, rl.y)
         paths = pp.RoundPaths(opp, b, rl_xy)
-        oo, ro = opp.to_obs_dict(), rl.to_obs_dict()
+        oo, ro = princess_view(opp), princess_view(rl)
         dmg = princess._sum_weapon_damage(oo, 1)
         raw = lr.long_range_list(opp, b, paths.long_paths(rl_xy, dmg, False), paths.base, rl_xy)
         cut = [c for c in lr.unvalidated_list(opp, b, raw.paths, [])
