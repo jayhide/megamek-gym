@@ -1,5 +1,7 @@
 # Training Improvement Backlog
 
+> **Being retired (2026-12-14): do not add or edit rows.** Open rows have moved to [../TODO.md](../TODO.md) (engineering) and [DIRECTIONS.md](DIRECTIONS.md) (experiment directions), the header's decisions and state to [../DECISIONS.md](../DECISIONS.md) and [../STATE.md](../STATE.md). This file is deleted once the proposed drops are approved.
+
 Proposed changes to the training setup and what happened to each. One row per idea. Status moves `proposed → running → confirmed | rejected | inconclusive`; the File column links to the experiment entry that settled it. Older (March 2026) sweeps predate this list and are not backfilled.
 
 Add a row when an idea is first taken seriously enough to plan an experiment, and update it in the same commit that concludes the experiment.

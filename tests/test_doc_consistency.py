@@ -32,7 +32,8 @@ DOCS = [ROOT / "CLAUDE.md", ROOT / "megamek_gym" / "sim" / "CLAUDE.md"] + [
     if p.name not in ("architecture-trim-assessment.md",   # names what the trim removed
                       "rl-python-side.md",                 # original task spec (megamek_env.py, train.py ...)
                       "self-play-plan.md",                 # plan: files to create (selfplay_env.py ...)
-                      "hybrid-compute-plan.md")            # plan, not implemented (local_worker.py)
+                      "hybrid-compute-plan.md",            # plan, not implemented (local_worker.py)
+                      "TODO.md")                           # to-do list: names files still to be written
 ]
 
 #: Paths named as examples, never meant to exist.
