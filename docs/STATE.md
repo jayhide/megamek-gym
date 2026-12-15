@@ -11,7 +11,7 @@ Last updated: 2026-12-15.
 
 ## Prepared, not dispatched
 
-- Nothing yet. User, 2026-12-14: no full scoreboard retrain; the next box file is a focused one-area experiment. D-004 (2026-12-14) removed the grace period's premise (the Trebuchet tax is not in the approach), so D-013 is not built. The D-006 screen picked no cell for 6M (every cell with a draw share of 20 % or more already has a 6M run). The one candidate that needs no code in the locked files: D-008 oracle column (if the breadth result is positive).
+- `configs/queue_ent_anneal_1215.yaml` (D-015: constant / linear / late entropy anneal on Jenner Desert, Jenner Woodland, Trebuchet Desert, 2 seeds; 18 runs + 36 evals, ~81 lane-h; [entry](experiments/2026-12-15-ent-coef-anneal.md)). Dispatch as `99zc-ent-anneal.yaml` after the breadth queue drains: `git push box master`, restart the queue container. The deploy also puts the former `retrain-batch` sim on the box. User, 2026-12-14: no full scoreboard retrain; box files are focused one-area experiments.
 
 ## Held branches
 
