@@ -47,7 +47,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Princess fidelity
 
-- **T-013** Princess's cached enemy max weapon range: Cache cleared only in initFiring; a 0 after enemy fired everything zeroes her estimate (fits rank residue R1). *Next:* Collect bridge scenario with MEGAMEK_RL_DEBUG=paths,physk (erange vs erange0); ~2 h + JVM. [2026-11-30](experiments/2026-11-30-princess-los-state.md) [B-356](experiments/BACKLOG-archive.md#b-356)
+- **T-206** Stored Princess decisions rebuild the RL unit from its pre-move observation: falls / breaches in its own move are missing (20 of 7,789 decisions, R1 among them). *Next:* apply the physk dump's `eweap` readiness (or a post-move state) in `princess_path_states.attach_states`, re-pin fixtures. [2026-11-30 addendum](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-14-the-cached-weapon-range-t-013-does-not-occur-r1-is-the-harness)
 
 ### Validation and tests
 
