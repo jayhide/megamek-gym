@@ -93,6 +93,17 @@ class TestFireDuels:
         assert all(descs.values()) and len(descs) == 3, descs
 
 
+def test_every_declared_shot_is_compared():
+    """T-017: every shot the duels declare, hits and misses, has its (weapon,
+    location, to-hit number) compared with Java's plan and telemetry
+    (``fire_exchange.java_declared``; ``test_duel_replays_exact`` holds them
+    equal); the roll-log records' numbers equal the telemetry's."""
+    rs = [_replay(n) for n in DUELS]
+    got = tuple(sum(getattr(r, k) for r in rs) for k in (
+        "declared_checked", "declared_misses", "declared_unchecked", "telemetry_checked"))
+    assert got == (112, 25, 8, 100), got
+
+
 def _seeded_failures(monkeypatch, patch) -> int:
     patch(monkeypatch)
     return sum(len(_replay(n).errors) for n in DUELS)

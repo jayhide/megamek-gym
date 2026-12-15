@@ -12,6 +12,10 @@ rolls by weapon, hit locations in order per target, critical rolls per target
 and location, critical slots by name. What must then be equal, exactly:
 
 * the to-hit number of every attack Java reports,
+* the (weapon, location, to-hit number) of every shot each unit declared,
+  hits and misses (T-017, ``java_declared``: Java's roll log records no
+  ordinary miss, so Java's side is the firing report's plan and weapon
+  telemetry); a phase in which every shot missed is replayed as well,
 * the location of every hit and the number of missiles of every salvo,
 * armor and internal structure of every location of both units, the shots
   left in every ammunition bin and the destroyed weapons,
@@ -72,6 +76,8 @@ DRY_LEFT = {"ammo": [0, 0], "weapons_destroyed": [0, 1, 2, 3],
 # the duel lasts and earlier phases' slots appear in the base roll.
 BARE_LEGS_CT = {"armor": {"CT": 0, "RL": 0, "LL": 0}}
 CT3 = {"armor": {"RL": 0, "LL": 0, "CT": 3}}
+# No head armor (head-blown-off fixtures, T-204)
+NO_HEAD_ARMOR = {"armor": {"HD": 0}}
 
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
@@ -150,6 +156,18 @@ FIRE_EXCHANGE_FIXTURES = {
     # Hunchbacks: a hip hit with leg actuators and 20+ damage in one phase.
     "psr_ct3_hunchback": dict(rl=HBK, opp=HBK, seed=2, dist=6, rounds=12,
                               state=(CT3, CT3), port=137),
+    # A head blown off by a critical roll of 12 (T-204; Java
+    # TWGameManager.criticalEntity, ``destroyLocation(HD, true)``): no head
+    # armor, so an SRM missile on the head reaches its structure and earns a
+    # critical roll. Seeds from a search of 69 duels (2026-12-15; 4 had a 12
+    # on a head, the other two end in a phase the replay skips or repeat these).
+    # Round 1: unit 1's head goes.
+    "exchange_head_blown_off": dict(rl=TBT, opp=TBT, seed=38, dist=3, rounds=12,
+                                    state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=84),
+    # Round 2: unit 2's head goes in the phase unit 1's head takes a life
+    # support hit.
+    "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=57, dist=3, rounds=12,
+                                      state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=85),
 }
 
 
@@ -357,6 +375,9 @@ class _Phase:
     nested_rolls: int = 0                             # Java rolls inside an explosion's transfer
     cluster: deque = field(default_factory=deque)     # missiles per hitting salvo, current volley
     misses: dict = field(default_factory=dict)        # attacker id -> missed attack records
+    # attacker id -> the sim's declared shots, (weapon, location, to-hit number):
+    # compared with Java's declared plan, hits and misses (T-017, _compare_declared)
+    declared: dict = field(default_factory=dict)
     # entity id -> Java's crew_damage / crew_rolls records, roll-log order (seq):
     # the pilot's dice of head hits and ammo explosions (consciousness, ejection)
     crew: dict = field(default_factory=dict)
@@ -564,6 +585,10 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         # Every to-hit roll has been made: put Java's in their place.
         dice.declaring = False
         for v in volleys:
+            tmpl = v.attacker.template
+            phase.declared.setdefault(v.attacker.entity_id, []).extend(
+                (tmpl.weapons[sh.weapon_index].name, int(tmpl.weapons[sh.weapon_index].location),
+                 sh.tn) for sh in v.shots)
             _set_java_rolls(v, phase, errors, where)
         return orig_ams(volleys, board, twists)
 
@@ -779,6 +804,99 @@ def _set_java_rolls(volley, phase: _Phase, errors: list[str], where: str) -> Non
     volley.shots[:] = out
 
 
+def java_declared(fr: dict, roll_log: dict, errors: list[str], where: str,
+                  impossible: list | None = None,
+                  records_checked: list | None = None) -> list | None:
+    """Java's declared shots of one unit in a firing phase, hits and misses (T-017):
+    (weapon, location, to-hit number) per weapon of ``fire_plan`` (the action
+    vector Princess sent), or None when the report has no plan.
+
+    The roll log cannot give them: ``WeaponHandler.handle`` returns before the
+    ``RollLog.recordWeaponAttack`` hook on an ordinary miss
+    (WeaponHandler.java:1101-1106, MissileWeaponHandler.java:884-886: the
+    early return when ``handleSpecialMiss`` is false, i.e. unless the miss
+    damages a building from one hex), so a miss leaves no record. The number
+    comes from the same report's weapon telemetry (``rl_weapons``:
+    ``WeaponAttackAction.toHit`` at the start of the firing turn, the best over
+    the torso twists and arm flips Princess can use; a to-hit number does not
+    depend on the twist, only whether the target is in arc). Every roll-log
+    record of the unit, hit or building miss, must carry that same number: the
+    two Java sources are compared here, so a phase in which they part is an
+    error, not a silent pass.
+
+    One rule depends on the other shots of the plan and is not in the
+    telemetry (each weapon evaluated alone): a prone biped fires from one arm
+    only, so an arm weapon declared after a weapon of the other arm is
+    impossible when the server resolves it (Compute.getProneMods,
+    Compute.java:2449-2464, ``isFiringFromArmAlready`` 2491-2511, over the
+    actions in the order sent) and is never fired; it is left out of Java's
+    shots here (``impossible`` counts them)."""
+    plan = fr.get("fire_plan")
+    if plan is None:
+        return None
+    tel = {w["weapon_index"]: w for w in fr.get("rl_weapons") or []}
+    prone = bool((fr.get("rl_entity") or {}).get("prone"))
+    arms = {int(Location.RA), int(Location.LA)}
+    armed: set[int] = set()     # arms already fired from, in plan order
+    out = []
+    for w in plan["weapons"]:
+        loc = int(w["location"])
+        if prone and loc in arms:
+            if armed - {loc}:
+                if impossible is not None:
+                    impossible.append((w["weapon_name"], loc))
+                continue
+            armed.add(loc)
+        t = tel.get(w["weapon_index"])
+        if t is None or t.get("impossible") or t.get("to_hit_value") is None:
+            errors.append(f"{where}: Java declared {w['weapon_name']} (index "
+                          f"{w['weapon_index']}) of unit {plan['entity_id']} with no to-hit "
+                          f"number in its telemetry ({t})")
+            continue
+        out.append((w["weapon_name"], int(w["location"]), max(2, t["to_hit_value"])))
+    for rec in roll_log.get("weapon_attacks") or []:
+        if rec["attacker_id"] != plan["entity_id"]:
+            continue
+        t = tel.get(rec.get("weapon_index"))
+        if records_checked is not None:
+            records_checked.append(rec)
+        if t is None or max(2, t.get("to_hit_value") or 0) != max(2, rec["to_hit_tn"]):
+            errors.append(f"{where}: Java's {'hit' if rec['hit'] else 'miss'} with "
+                          f"{rec['weapon_name']} of unit {rec['attacker_id']} at TN "
+                          f"{rec['to_hit_tn']}, its telemetry says "
+                          f"{None if t is None else t.get('to_hit_value')}")
+    return out
+
+
+def _compare_declared(res, where: str, reports: dict, id_of: dict, phase,
+                      roll_log: dict) -> None:
+    """Every shot declared in the phase, hits and misses: the sim's
+    (weapon, location, to-hit number) multiset per attacker against Java's
+    (``java_declared``), exact (T-017). A unit whose firing report is missing
+    (the game-ending round: only one client sends it) is counted unchecked."""
+    from collections import Counter
+    for o, eid in id_of.items():
+        sim = Counter(phase.declared.get(eid, []))
+        fr = reports.get(o)
+        impossible: list = []
+        recs: list = []
+        java = None if fr is None else java_declared(fr, roll_log, res.errors, where,
+                                                     impossible, recs)
+        res.declared_impossible += len(impossible)
+        res.telemetry_checked += len(recs)
+        if java is None:
+            res.declared_unchecked += sum(sim.values())
+            continue
+        java = Counter(java)
+        res.declared_checked += sum(java.values())
+        hits = len(phase.attacks.get(eid, []))
+        res.declared_misses += max(0, sum(java.values()) - hits)
+        if sim != java:
+            res.errors.append(
+                f"{where}: declared to-hit of unit {eid}: sim-only "
+                f"{sorted((sim - java).elements())}, Java-only {sorted((java - sim).elements())}")
+
+
 # ---------------------------------------------------------------------------
 # Comparison
 # ---------------------------------------------------------------------------
@@ -798,6 +916,7 @@ class ExchangeResult:
     ams_phases: int = 0             # phases with a missile hit on an AMS unit
     multi_salvo_ams: int = 0        # ... with two or more salvos hitting it
     blown_off: int = 0
+    heads_blown_off: int = 0        # of them heads (T-204): the unit's state after compared
     blown_off_checked: int = 0      # Java's 12s on a limb, sim's outcome compared
     # critical rolls whose hits moved inward: (location rolled on, location
     # hit, roll, slots Java destroyed)
@@ -805,6 +924,15 @@ class ExchangeResult:
     # critical rolls that stayed in their location with fewer slots than hits
     crit_lost: list = field(default_factory=list)
     order_checked: int = 0          # phases where both units hit: resolution order compared
+    # declared shots compared, hits and misses (T-017): Java's shots whose
+    # (weapon, location, to-hit number) was matched against the sim's, the
+    # misses among them, and the sim's shots of a unit with no firing report
+    declared_checked: int = 0
+    declared_misses: int = 0
+    declared_unchecked: int = 0
+    declared_impossible: int = 0    # Java's plan weapons its server resolves as impossible (prone, other arm)
+    telemetry_checked: int = 0      # roll-log records whose to-hit number equals the telemetry's
+    quiet_phases: int = 0           # phases with no hit, replayed (counted apart from ``phases``)
     nested_rolls: int = 0           # Java rolls inside an ammunition explosion's own damage
     cover_leg_hits: int = 0         # hits on a leg that struck partial cover
     sides: dict = field(default_factory=dict)   # hit table -> hits located on it
@@ -820,7 +948,10 @@ class ExchangeResult:
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
-        return (f"{self.phases} phases, {self.attacks} hits, {self.crit_rolls} crit rolls "
+        return (f"{self.phases} phases (+{self.quiet_phases} without a hit), "
+                f"declared shots {self.declared_checked} compared ({self.declared_misses} "
+                f"misses, {self.declared_impossible} impossible, {self.declared_unchecked} "
+                f"unchecked), {self.attacks} hits, {self.crit_rolls} crit rolls "
                 f"({self.tac_rolls} through-armor), {self.units_compared} unit states exact, "
                 f"{self.units_destroyed_only} destroyed-only, {len(self.skipped)} skipped, "
                 f"pilot rolls {self.pilot_rolls}; "
@@ -1051,6 +1182,13 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
                 lm = s.raw_obs.get("legal_moves") or []
                 if s.action_taken < len(lm):
                     _movement_state(units[me["owner"]], lm[s.action_taken], me["mp_walk"])
+        # Java's declared plans (_compare_declared): the reports above, and the
+        # game-ending round's one report on the terminal observation
+        decl_reports = dict(reports)
+        if after_obs is not None and terminal is not None and after_obs is terminal.raw_obs:
+            fr = after_obs.get("firing_report")
+            if fr and "rl_entity" in fr and fr.get("round") == rnd:
+                decl_reports.setdefault(fr["rl_entity"]["owner"], fr)
 
         first_owner = next(u for u in moves[0].raw_obs["units"]
                            if u["id"] == moves[0].active_entity_id)["owner"]
@@ -1099,8 +1237,6 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             crew_unapplied=crew_unapplied, misses=misses,
             event_seqs=damage_event_seqs(roll_log))
         n_hits = sum(len(v) for v in attacks.values())
-        if not n_hits:
-            continue
 
         # --- the sim's firing phase on those dice ---
         game = Game(rl_unit_name=names[0], opponent_unit_names=[names[1]],
@@ -1125,10 +1261,17 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             rl_result, opp_results = game._resolve_firing()
         results = {0: rl_result, 1: opp_results[0]}
         _compare_phase_psrs(res, where, units, roll_log, phase.exploded)
-        res.phases += 1
+        _compare_declared(res, where, decl_reports, id_of, phase, roll_log)
+        if not n_hits:
+            # every shot missed (or none was fired): the declarations and the
+            # state after the phase (ammunition spent) are compared, the hit
+            # bookkeeping below has nothing to count
+            res.quiet_phases += 1
+        res.phases += bool(n_hits)
         res.attacks += n_hits
         res.crit_rolls += len(roll_log.get("crits", []))
         res.blown_off += len(phase.blown_off)
+        res.heads_blown_off += sum(1 for _, loc in phase.blown_off if loc == "HD")
         res.blown_off_checked += phase.blown_off_checked
         res.crit_transfers += [(where, *t) for t in phase.crit_transfers]
         res.crit_lost += [(where, *t) for t in phase.crit_lost]

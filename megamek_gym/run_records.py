@@ -530,7 +530,7 @@ IMPORTANT_CONFIG_KEYS = [
     "backend", "rl_unit", "opponent_unit", "board",
     "reward_mode", "action_space_type", "jump_mode", "firing_mode",
     "num_envs", "num_steps", "hidden_size",
-    "learning_rate", "ent_coef", "gamma", "gae_lambda",
+    "learning_rate", "ent_coef", "ent_coef_end", "ent_anneal_start", "gamma", "gae_lambda",
     "total_timesteps", "max_game_rounds",
 ]
 

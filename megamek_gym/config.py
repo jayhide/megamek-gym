@@ -160,6 +160,11 @@ class MegaMekConfig:
     clip_coef: float = 0.2
     clip_vloss: bool = False
     ent_coef: float = 0.05
+    ent_coef_end: float | None = None  # entropy coefficient at the end of training: linear anneal from
+                                       # ent_coef (train_ppo.ent_coef_at); None = constant ent_coef (D-015,
+                                       # docs/experiments/2026-12-15-ent-coef-anneal.md)
+    ent_anneal_start: float = 0.0      # with ent_coef_end: fraction of training at which the anneal starts
+                                       # (ent_coef until then); in [0, 1)
     vf_coef: float = 0.25
     max_grad_norm: float = 0.5
     target_kl: float = 0.03
@@ -357,6 +362,13 @@ class MegaMekConfig:
             raise ValueError(
                 f"shaping_anneal_start must be in [0, 1] (1.0 disables), got {self.shaping_anneal_start}"
             )
+
+        if self.ent_coef_end is not None and self.ent_coef_end < 0:
+            raise ValueError(f"ent_coef_end must be >= 0 or null (constant ent_coef), got {self.ent_coef_end}")
+        if not 0.0 <= self.ent_anneal_start < 1.0:
+            raise ValueError(f"ent_anneal_start must be in [0, 1), got {self.ent_anneal_start}")
+        if self.ent_anneal_start > 0 and self.ent_coef_end is None:
+            raise ValueError("ent_anneal_start has no effect without ent_coef_end (constant ent_coef)")
 
         if self.elevation_scale not in ("fixed", "board_max"):
             raise ValueError(

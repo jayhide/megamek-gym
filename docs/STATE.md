@@ -11,7 +11,7 @@ Last updated: 2026-12-15.
 
 ## Prepared, not dispatched
 
-- Nothing yet. User, 2026-12-14: no full scoreboard retrain; the next box file is a focused one-area experiment. D-004 (2026-12-14) removed the grace period's premise (the Trebuchet tax is not in the approach), so D-013 is not built. The D-006 screen picked no cell for 6M (every cell with a draw share of 20 % or more already has a 6M run). The one candidate that needs no code in the locked files: D-008 oracle column (if the breadth result is positive).
+- `configs/queue_ent_anneal_1215.yaml` (D-015: constant / linear / late entropy anneal on Jenner Desert, Jenner Woodland, Trebuchet Desert, 2 seeds; 18 runs + 36 evals, ~81 lane-h; [entry](experiments/2026-12-15-ent-coef-anneal.md)). Dispatch as `99zc-ent-anneal.yaml` after the breadth queue drains: `git push box master`, restart the queue container. The deploy also puts the former `retrain-batch` sim on the box. User, 2026-12-14: no full scoreboard retrain; box files are focused one-area experiments.
 
 ## Held branches
 
@@ -27,6 +27,7 @@ Last updated: 2026-12-15.
 6. The 6M training budget.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
 8. Roadmap after melee; Downtown retrain timing.
+12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
 11. Rebase of the megamek fork onto upstream (T-208): 3,593 commits behind, upstream now defaults to Core Rules, 14 changes matter under Total Warfare ([survey](experiments/2026-12-15-upstream-megamek-survey.md)). Recommend: yes, as its own project after melee, with `RULES_TW` pinned.
 9. Depth-1 water leg cover in `obs_los_rule`; Jenner `cool` heat rule; `ExpectedDamageReward` static weapon damage (D-025).
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.

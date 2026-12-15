@@ -153,8 +153,24 @@ def pred_hits_from_info(info: dict, num_envs: int) -> tuple[np.ndarray, np.ndarr
     return step_fields_from_info(info, num_envs, "pred_reply_hit", "pred_reply_valid", fill=0)
 
 
+def ent_coef_at(cfg, update: int, num_updates: int) -> float:
+    """The entropy coefficient of update *update* (1-based) of *num_updates*.
+
+    ``cfg.ent_coef`` itself when ``cfg.ent_coef_end`` is None (the constant
+    coefficient of every run before D-015). Otherwise ``ent_coef`` until
+    progress ``ent_anneal_start``, then linear to ``ent_coef_end``, progress
+    measured as the learning-rate anneal does, ``(update - 1) / num_updates``
+    (so the last update is one step short of ``ent_coef_end``).
+    """
+    if cfg.ent_coef_end is None:
+        return cfg.ent_coef
+    scale = shaping_anneal_scale((update - 1) / num_updates, cfg.ent_anneal_start)
+    return cfg.ent_coef_end + (cfg.ent_coef - cfg.ent_coef_end) * scale
+
+
 def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *,
-                           aux_enemy=False, agent_firing=False, jump_action=False):
+                           aux_enemy=False, agent_firing=False, jump_action=False,
+                           ent_coef=None):
     """Accumulate one PPO minibatch's loss gradient into the agent's ``.grad``.
 
     The minibatch goes through the network ``chunk`` samples at a time
@@ -174,7 +190,12 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *,
     ``v_loss``, ``entropy_loss``, ``approx_kl``, ``clipfrac``; and ``aux``:
     ``None``, or ``{"loss", "acc", "uniform_nll", "n"}`` when the auxiliary
     head had at least one valid sample.
+
+    ``ent_coef``: the entropy coefficient of this update (``ent_coef_at``);
+    None = ``cfg.ent_coef``.
     """
+    if ent_coef is None:
+        ent_coef = cfg.ent_coef
     n_mb = len(mb_inds)
     if chunk <= 0:
         chunk = n_mb
@@ -258,7 +279,7 @@ def ppo_minibatch_backward(agent, cfg, batch, mb_inds, chunk, *,
         ent_c = entropy.sum()
 
         # Combined Loss: sums over the chunk, divided by the whole minibatch
-        loss = (pg_c - cfg.ent_coef * ent_c + cfg.vf_coef * v_c) / n_mb
+        loss = (pg_c - ent_coef * ent_c + cfg.vf_coef * v_c) / n_mb
         if n_c > 0:
             # Auxiliary enemy-position prediction: shapes the shared encoder;
             # the head itself is unused when acting. aux_c is this chunk's
@@ -607,7 +628,9 @@ if __name__ == "__main__":
         print(f"  Timesteps: {cfg.total_timesteps:,} | Updates: {num_updates}")
         print(f"  Batch: {batch_size} | Minibatch: {minibatch_size}"
               f" | Update chunk: {update_chunk if update_chunk > 0 else 'whole minibatch'}")
-        print(f"  LR: {cfg.learning_rate} | Ent: {cfg.ent_coef} | Gamma: {cfg.gamma}")
+        ent_desc = (f"{cfg.ent_coef}" if cfg.ent_coef_end is None else
+                    f"{cfg.ent_coef} -> {cfg.ent_coef_end} from {cfg.ent_anneal_start:.0%}")
+        print(f"  LR: {cfg.learning_rate} | Ent: {ent_desc} | Gamma: {cfg.gamma}")
         print(f"  Config: runs/{run_name}/config.yaml")
         if cfg.backend == "sim":
             print("  Backend: Python sim (no JVM)")
@@ -693,6 +716,10 @@ if __name__ == "__main__":
                                                      cfg.shaping_anneal_start)
                 envs.call("set_shaping_scale", shaping_scale)
                 writer.add_scalar("charts/shaping_scale", shaping_scale, global_step)
+
+            ent_coef = ent_coef_at(cfg, update, num_updates)
+            if cfg.ent_coef_end is not None:
+                writer.add_scalar("charts/ent_coef", ent_coef, global_step)
 
             t_rollout_start = time.time()
             episodes_this_rollout = 0
@@ -898,7 +925,7 @@ if __name__ == "__main__":
                     stats = ppo_minibatch_backward(
                         agent, cfg, batch, mb_inds, update_chunk,
                         aux_enemy=aux_enemy, agent_firing=agent_firing,
-                        jump_action=jump_action)
+                        jump_action=jump_action, ent_coef=ent_coef)
                     pg_loss, v_loss, entropy_loss = stats["pg_loss"], stats["v_loss"], stats["entropy_loss"]
                     approx_kl = stats["approx_kl"]
                     clipfracs += [stats["clipfrac"].item()]

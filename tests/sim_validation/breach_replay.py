@@ -1126,8 +1126,8 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
         if "rear_armor" in a:
             eq(f"{a['location']} rear armor", max(0, unit.armor[loc][1]), max(0, a["rear_armor"]))
         eq(f"{a['location']} structure", max(0, unit.armor[loc][2]), max(0, a["internal"]))
-        if lost:
-            continue
+        # a destroyed location's status too (T-204): Java's setLocationStatus
+        # does not skip one (a lost arm goes WET with the unit, and NORMAL again)
         eq(f"{a['location']} exposure", unit.loc_status[loc], a["exposure"])
     eq("destroyed", bool(unit.destroyed), bool(java["destroyed"]))
     if java["destroyed"]:
