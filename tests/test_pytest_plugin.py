@@ -59,3 +59,22 @@ def test_the_default_checkout_is_this_package_s_tree():
     the common parent of the repo and ../megamek."""
     root = Path(plugin.__file__).resolve().parents[1]
     assert (root / "megamek_gym" / "pytest_plugin.py").is_file()
+
+
+def test_jvm_suites_turn_xdist_off():
+    """``-m validation`` / ``integration`` / ``stochastic`` run in one process:
+    the JVM pool is bounded by ``--trace-workers`` alone. xdist >= 3 has already
+    turned ``-n`` into ``dist`` / ``tx`` when ``pytest_configure`` runs; with
+    only ``numprocesses`` reset, ``-n auto`` kept 8 workers with a pool each
+    (48 JVMs, 2026-12-15)."""
+    opts = types.SimpleNamespace(markexpr="validation", numprocesses=8, dist="load",
+                                 tx=["popen"] * 8)
+    cfg = types.SimpleNamespace(option=opts, addinivalue_line=lambda *a: None,
+                                getoption=lambda name, default=None: getattr(opts, name, default))
+    plugin.pytest_configure(cfg)
+    assert (opts.numprocesses, opts.dist, opts.tx) == (0, "no", [])
+    unit = types.SimpleNamespace(markexpr="", numprocesses=8, dist="load", tx=["popen"] * 8)
+    cfg.option = unit
+    cfg.getoption = lambda name, default=None: getattr(unit, name, default)
+    plugin.pytest_configure(cfg)
+    assert (unit.numprocesses, unit.dist) == (8, "load")

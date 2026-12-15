@@ -222,6 +222,8 @@ Empty: pick from *Next*.
 - **T-197** Port Java's numbered crit-slot table for scripted RNG: Python draws rng.choice over equipment; scripted sequences misalign at the first crit roll. From sim-status "Scripted RNG crit-slot alignment".
 - **T-241** Stored ammunition explosions the replays skip: `building_fire_states` (3 in fire-duel rounds skipped as prone-unit-moved, 2 in attack-choice traces), `building_same_attack` (1), `sprint_states` (1); `breach_replay` skips falls with one. *Next:* replay them through `fire_exchange`'s explosion walk; ~3 h.
 - **T-242** `test_val_physical_exchange::test_seeded_blow_off_is_caught` fails, not skips, on a session whose Princess games have only 12s Java's rule leaves on (a leg at 0 structure, a limb already gone): its guard counts every compared 12. Seen once in four runs (2026-12-15). *Next:* skip unless a compared 12 blows a limb off; ~20 min.
+- **T-243** Fire-exchange replay confuses two same-named bins (one dry): a critical record naming `AC/20 Ammo` is matched to the loaded bin first (`_own_record`, the slot by name), so 5 of 12 one-round-bin Hunchback duels (seeds 6, 8, 10-12) fail on the replay, not on a rule; disambiguate by Java's per-bin state. [2026-12-15](experiments/2026-12-15-ammo-explosion-damage.md)
+- **T-244** No Java record of an explosion that dooms the crew (`ammoExplosion && !autoEject`, TWDamageManager.java:1083-1087): every non-CASE unit of the roster auto-ejects and the Preta's bin is behind CASE; needs an `inject_state` auto-eject switch on the bridge. [2026-12-15](experiments/2026-12-15-ammo-explosion-damage.md)
 
 ### Java bridge
 

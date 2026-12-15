@@ -82,6 +82,11 @@ BARE_LEGS_CT = {"armor": {"CT": 0, "RL": 0, "LL": 0}}
 CT3 = {"armor": {"RL": 0, "LL": 0, "CT": 3}}
 # No head armor (head-blown-off fixtures, T-204)
 NO_HEAD_ARMOR = {"armor": {"HD": 0}}
+# Ammunition explosion fixtures: a Hunchback (Java weapon indices 0-3) with a
+# one-round AC/20 bin and a dry one, a Preta (0 and 2: its PPCs; the AMS kept)
+# with a full AMS bin; both with a bare left torso
+ONE_ROUND_BIN = {"armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3], "ammo": [1, 0]}
+PRETA_BARE_BIN = {"armor": {"LT": 0}, "weapons_destroyed": [0, 2]}
 
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
@@ -172,6 +177,28 @@ FIRE_EXCHANGE_FIXTURES = {
     # support hit.
     "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=57, dist=3, rounds=12,
                                       state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=85),
+    # Ammunition explosions that stop short of destroying everything inward
+    # (T-011: firing.apply_damage(.., ammo_explosion=True); seeds from a search
+    # of 12 and 24 duels, 2026-12-15). A Hunchback without weapons, left torso
+    # bare and turned to the attacker (a Hunchback without its AC/20), one round
+    # in its first AC/20 bin, the second dry: round 1, a medium laser leaves
+    # the left torso 7 of 12 structure, its critical roll (11) sets off the bin
+    # (20): 7 there, 13 into the center torso's structure (16 -> 3) past its 26
+    # points of armor, which stay (TWDamageManager.java:3342); a critical roll
+    # in each; the pilot ejects. Five of the twelve duels do not replay: the
+    # critical records name both bins alike (T-243).
+    "exchange_one_round_bin": dict(rl=HBK, opp=HBK, seed=7, dist=3, rounds=12,
+                                   state=({"weapons_destroyed": [2]}, ONE_ROUND_BIN),
+                                   facings={1: 2}, port=86),
+    # A Preta without weapons, left torso bare and turned to the attacker (a
+    # Preta), its AMS bin full (24) behind CASE: round 1, a light PPC (5)
+    # leaves the left torso 6 of 11 structure, its critical roll (9) sets off
+    # the bin: 6 there, CASE holds the other 18 (:1098-1107; the center torso
+    # untouched), the pilot takes two hits and stays (no automatic ejection);
+    # with the snub-nose PPC's 10 on the right torso the phase has 5 + 10 + the
+    # explosion's 6 = 21: Java's "20+ damage" roll (:933, 1009).
+    "exchange_preta_case": dict(rl=PRETA, opp=PRETA, seed=2, dist=3, rounds=12,
+                                state=({}, PRETA_BARE_BIN), facings={1: 2}, port=87),
 }
 
 
@@ -986,7 +1013,8 @@ class ExchangeResult:
                 f"{self.lost_weapon_hits}, mutual kills {self.mutual_kills}, AMS phases "
                 f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
                 f"{self.blown_off} ({self.blown_off_checked} outcomes compared), critical transfers {len(self.crit_transfers)}, order checked {self.order_checked}, cover leg hits "
-                f"{self.cover_leg_hits}, tables {dict(sorted(self.sides.items()))}; "
+                f"{self.cover_leg_hits}, explosions {self.explosions} ({self.nested_rolls} "
+                f"rolls inside), tables {dict(sorted(self.sides.items()))}; "
                 f"{len(self.errors)} errors")
 
 

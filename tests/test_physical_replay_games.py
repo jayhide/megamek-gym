@@ -36,8 +36,8 @@ skipped, a critical roll per location with structure hit, the rest inward --
 and every one of Java's rolls inside them is made by the sim, in order
 (``fire_exchange._own_record``: the records of an explosion's damage come
 before the record of the roll that set it off), the unit's state after
-compared like any other. ``test_explosions_replayed`` adds the eight
-``physical_stream_games`` explosions in their games' last rounds (records
+compared like any other. ``test_explosions_replayed`` adds the six
+``physical_stream_games`` explosions in four games' last rounds (records
 only: no Java state after them), a Hunchback's chain of two AC/20 bins among
 them. Seeded errors: no transfer inward, no critical roll of the explosion's
 own, a roll on a location at 0 structure, Java's explosion records ignored.

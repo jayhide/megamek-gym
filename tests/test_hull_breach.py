@@ -385,8 +385,14 @@ class TestBreachedLocation:
         assert ("ammo", 0) in critical_pool(u, L.RT)
         u.consume_ammo(4)
         assert u.ammo_remaining[0] == 25
-        _apply_critical_choice(u, L.RT, "ammo", 0, ReplayRng([6] * 12 + [1] * 12), None)
-        assert u.destroyed                                  # the pilot ejects
+        # pilot: 2 hits, two consciousness rolls (12, 12), the ejection roll (12);
+        # the explosion (armor skipped): the right torso's critical roll (12,
+        # two slot choices), the center torso's breach roll (12: breached) and
+        # its critical roll (2)
+        rng = ReplayRng([6] * 6 + [6, 6, 0, 0] + [6, 6] + [1, 1])
+        _apply_critical_choice(u, L.RT, "ammo", 0, rng, None)
+        assert rng.remaining == 0
+        assert u.destroyed and u.crew_ejected               # the pilot ejects
 
     def test_crippled_when_the_viable_weapons_are_breached(self):
         u = _wet(_unit(URBIE))
