@@ -1,5 +1,9 @@
 # Auxiliary enemy-position prediction head on Preta vs Hunchback (Woodland)
 
+> **Bottom line** — *Auxiliary enemy-position prediction head* · kind `experiment` · verdict `rejected`
+> **Q:** Can a learned, opponent-agnostic head predicting the enemy's firing-phase hex recover what the reply oracle gave?
+> **A:** The head learns the reply well (top-1 0.70) but the policy gains nothing: 42.2 vs 42.7 at coef 0.1, and 38.0 at coef 0.5. Shaping the encoder is not supplying the feature.
+
 Date: 2026-11-10 → 11-11 · Status: concluded
 Git: megamek-gym `c7b36cd`, megamek `840699c` (no Java changes)
 

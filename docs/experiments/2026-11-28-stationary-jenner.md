@@ -1,5 +1,9 @@
 # Why a stationary Jenner takes less fire: sim artifact or real?
 
+> **Bottom line** — *Why does a stationary Jenner take less fire?* · kind `diagnostic` · verdict `measured`
+> **Q:** Does a parked Jenner really take less Princess fire than a moving one, in the sim and in Java?
+> **A:** It does not: per round a parked Jenner takes as much fire. The parking-script cells are a sim artifact both ways: sim minus Java +15.4 (BattleForce 2) and -21.8 (Woodland) win points.
+
 Date: 2026-11-28 · Status: **concluded 2026-11-28 — sim artifact, both ways.** A Jenner that parks on one hex is answered differently by the sim's Princess and Java's: under the same parking script the sim reads +15.4 win points easier than Java on BattleForce 2 (76.4 vs 61.0, z +4.5) and 21.8 harder on Woodland (53.7 vs 75.5, z −5.7); the sim's Princess ends 0.5–1.1 hexes nearer the parked unit. The premise ("a stationary Jenner takes less fire") does not hold per round: it is a mix of game phases
 Git: entry written at megamek-gym `2b1846e`; sim games from a clean worktree at `66b3f73` (sim
 `632bfc5`, the retrain's sim) and, for the master check, a clean worktree at master. No training.

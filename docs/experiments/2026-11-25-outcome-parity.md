@@ -1,5 +1,9 @@
 # Outcome parity: whole games, sim against Java, same scripted policy
 
+> **Bottom line** — *Outcome parity: whole games, sim against Java, same scripted policy* · kind `validation` · verdict `measured`
+> **Q:** Played end to end with the same units, board, start and scripted policy, do the sim and Java give the same outcomes, and which rule explains each gap?
+> **A:** No cell agreed: sim vs Princess was +2 to -32 win points off Java. Found sequential fire and a stale observation in the sim; with all gaps accounted for, both-scripted games match within 3.5 points.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **no cell agrees. Three known gaps sized per unit, two unknown sim errors found and sized (weapon fire resolved in sequence: up to 9 win points to the RL side; the observation is built before the opponent moves), one Java-harness fault found (Princess stops kicking in a reused JVM). With all of them accounted for the rules engine agrees on outcomes in the both-sides-scripted arm; against Princess a residual of 11–15 win points is left for the Hunchback, Jenner and Locust**
 Git: megamek-gym `b4edc12` (entry) → tool commits through `410fe1a`; measured on sim `367da2a` from worktrees at `56d3c70` / `1dde43e` / `fb43069` and branch `outcome-parity-measure` (`f4dffb4` = `fb43069` + the tool commit `410fe1a`); megamek `adf8f69edb`, built from a clean worktree
 

@@ -1,5 +1,9 @@
 # Open-board scoreboard retrain on the batch-1201 sim
 
+> **Bottom line** — *Open-board scoreboard retrain on the batch-1201 sim* · kind `experiment` · verdict `measured`
+> **Q:** What does the default recipe score on Woodland, Desert Mountain 2 and Grasslands mirrors and the reverse pairing on the current sim?
+> **A:** 23 of 24 cells hold, none changed; open-board mean 73.9 (was 73.0), reverse 96.85. Locust Desert is seed-sensitive; slow units' Desert draws are Princess parked behind a ridge. New scoreboard section.
+
 Date: 2026-12-02 · Status: **done (2026-12-04)** — 23 of 24 open-board cells hold (T = 4.0), open-board mean 73.9
 (73.0 on `7830c0d`), reverse 96.85; Locust Desert seed-sensitive again (bimodal); Desert draws of the slow units =
 Princess parked at (4,3) behind a ridge ("Results", "Conclusion"). Prepared as below; dispatched 2026-12-02.

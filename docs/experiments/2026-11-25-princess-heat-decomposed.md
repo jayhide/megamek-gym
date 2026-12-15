@@ -1,5 +1,9 @@
 # Princess-arm heat gap, decomposed: movement vs weapon heat, sim vs Java
 
+> **Bottom line** — *Princess-arm heat gap, decomposed* · kind `diagnostic` · verdict `measured`
+> **Q:** What does the sim's Princess do differently from Java's, splitting each side's heat gap into movement and weapon heat?
+> **A:** Movement, through her tie-break: equal weapon heat, but she stands 22 vs 10 % and jumps 1.5 vs 15.5 %; the sim took the first of about 20 tied moves where Java takes the most hexes moved. Led to the tie-break port.
+
 Date: 2026-11-25 · Status: concluded
 Git: megamek-gym `ebeb31a` (clean worktree), megamek `d395ccd52c` + scratch heat-phase logging
 (own worktree, branch `scratch/pheat`, uncommitted to megamek master)

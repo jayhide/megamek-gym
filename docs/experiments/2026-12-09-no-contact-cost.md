@@ -1,5 +1,9 @@
 # No-contact cost, first arms: does a stall price charged only out of contact solve the Desert standoff without the controls' tax?
 
+> **Bottom line** — *No-contact cost, first arms* · kind `experiment` · verdict `rejected`
+> **Q:** Does a per-round cost charged only on rounds ending out of contact solve the UrbanMech / Hunchback Desert standoff without time_cost's tax on the controls?
+> **A:** Same tax: it solves the standoff (UrbanMech 29.7 to 1.2 %, Hunchback 26.9 to 2.5 %; Preta too at 0.2) but Trebuchet loses 8.8 to 9.4 W-L via a rushed approach. Next: a grace period, user's call.
+
 Date: 2026-12-09 · Status: **closed out 2026-12-10 — branch 3, "same tax"** (queue `configs/queue_no_contact_cost_1209.yaml`,
 inbox `99z-no-contact-cost.yaml`, box queue `runs/queue__20261209_155635`, deploy `753d2ef`)
 Git: megamek-gym branch `no-contact-cost` off master `99090b3` (sim = last commit under `megamek_gym/sim/`: `cb63d91`):

@@ -1,5 +1,9 @@
 # Critic head probe: is global-average-pool the critic bottleneck?
 
+> **Bottom line** — *Critic head probe* · kind `diagnostic` · verdict `rejected`
+> **Q:** Is the critic's global average pool the cause of its explained-variance plateau?
+> **A:** No: all head designs within about 2 R2 points offline; the plateau is transition noise (next-state input lifts R2 0.43 to 0.56). Next lever: separate critic or lower value coefficient.
+
 Date: 2026-09-01 · Status: concluded
 Git: megamek-gym `f3bd1c9` (checkpoints from the nonorm arm of the normalization experiment), megamek `—` (no Java changes)
 

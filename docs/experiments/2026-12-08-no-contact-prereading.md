@@ -1,5 +1,9 @@
 # No-contact cost pre-reading: what each contact definition would charge, and where the controls' `time_cost` tax came from
 
+> **Bottom line** — *No-contact cost pre-reading* · kind `diagnostic` · verdict `measured`
+> **Q:** On stored Desert games, how many rounds would a no-contact cost charge, and where did the controls' time_cost tax come from?
+> **A:** From short out-of-sight disengagements after contact (Jenner / Trebuchet make half as many under time_cost); a per-round cost would still charge them, but a 3-round grace would spare them and keep ~80 % of the charge.
+
 Date: 2026-12-08 · Status: **concluded — the controls' tax is mostly priced by a no-contact cost too.** Design
 committed (`f54a500`) before any reading. Q-a: Jenner **partial** (by 0.06 round), Trebuchet **not spared** (a C1 cost
 charges their baseline play 2.1 / 4.2 rounds per game). Q-b: on both controls the source is **out of sight after

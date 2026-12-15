@@ -1,5 +1,9 @@
 # Oracle hex with ghosted facing / movement, eval-only (Preta vs Hunchback, Woodland)
 
+> **Bottom line** — *Oracle hex with ghosted facing and movement* · kind `diagnostic` · verdict `inconclusive`
+> **Q:** Is the predicted-reply channels' 6.1-point gap to the reply oracle the mispredicted enemy hex or the guessed enemy facing and movement?
+> **A:** Mostly the hex: the true hex adds +3.0 (lower bound) to frozen predicted-reply policies, guessed facing costs oracle policies at most 2.1. Inconclusive by both pre-registered bars; no training.
+
 Date: 2026-11-20 · Status: concluded 2026-11-20 — **the hex is the larger part: true hex under a frozen predicted-reply policy +3.0 (≥ half the 6.1 gap), ghosted facing under a frozen oracle policy −2.1 (at most a third); inconclusive by the letter of both bars, no training arm**
 Git: megamek-gym `6a483b2`, megamek `840699c` (no Java changes)
 

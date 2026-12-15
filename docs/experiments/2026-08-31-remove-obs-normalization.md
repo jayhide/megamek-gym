@@ -1,5 +1,9 @@
 # Remove NormalizeObservation wrapper (fixed scaling only)
 
+> **Bottom line** — *Remove observation normalization* · kind `experiment` · verdict `inconclusive`
+> **Q:** Does dropping running observation normalization for fixed scaling help?
+> **A:** No net win-rate effect across four matched pairs (two ties, +8.6, -17.6); kept removed for train/eval consistency and stationarity. The desert outlier went to a seed replication.
+
 Date: 2026-08-31 · Status: concluded (2026-09-01)
 Git: megamek-gym `f3bd1c9` + uncommitted normalization change (final hashes in each run's `run.json`), megamek `—` (no Java changes)
 

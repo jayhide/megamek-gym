@@ -1,5 +1,9 @@
 # Disengagement value on the Desert controls (eval-only)
 
+> **Bottom line** — *Disengagement value on the Desert controls* · kind `diagnostic` · verdict `mixed`
+> **Q:** Is the short disengagement after first contact causally worth W-L to the frozen Jenner / Trebuchet Desert policies?
+> **A:** Jenner: not the lever (value net of the push -6.5 W-L vs half the 9.1 tax). Trebuchet: inconclusive, the restriction too weak. Forced deviations cost 3-6 points each; does not decide between grace designs.
+
 Date: 2026-12-08 · Status: **concluded — Jenner: not the lever (V = −6.5 ± 2.8 vs τ/2 = 4.6); Trebuchet: inconclusive,
 intervention too weak (g1: out-of-sight rounds cut 28 %, not 50 %).** On both cells being pushed off the argmax costs
 W − L by itself and the naive restriction contrast overstates the value of disengaging. Design committed `8951e30`

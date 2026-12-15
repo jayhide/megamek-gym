@@ -1,5 +1,9 @@
 # UrbanMech Downtown draws: replay diagnosis
 
+> **Bottom line** — *UrbanMech Downtown draws: replay diagnosis* · kind `diagnostic` · verdict `measured`
+> **Q:** Why does the one unit that can enter Downtown's buildings still draw 42 % of its games?
+> **A:** Same as the Hunchback: 77 % of draws never meet, mostly from nine Princess starts where she parks; buildings play no part. Side find: autocannon ammo was never spent; fixed, cells need a retrain.
+
 Date: 2026-11-24 · Status: concluded (2026-11-24)
 Git: megamek-gym `71829bd`, megamek `06515dd384`
 

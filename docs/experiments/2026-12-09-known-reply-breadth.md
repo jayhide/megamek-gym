@@ -1,5 +1,9 @@
 # Known-reply breadth: does the predictor-free reply block hold across cells?
 
+> **Bottom line** — *Known-reply breadth* · kind `scope` · verdict `prepared`
+> **Q:** Does the predictor-free reply block (zero fill) keep the predicted-reply profile, gains where it gained and never below reach, beyond the two Desert cells?
+> **A:** Prepared, not dispatched: 20 runs plus 40 chained evals on five more cells against a same-file reach rerun, about 103 lane-hours and 14 h wall; decision rule committed before any run.
+
 Date: 2026-12-09 · Status: **prepared, not dispatched** (box busy with `99z-no-contact-cost.yaml` until ~03:00–04:40 UTC
 2026-12-10; inbox name `99zb-known-reply-breadth.yaml`)
 Git: prepared on megamek-gym master (`c410f7e` + this commit): configs, queue file, a queue test and this entry; no code

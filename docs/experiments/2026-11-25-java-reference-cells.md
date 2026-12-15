@@ -1,5 +1,9 @@
 # Java reference cells of the Woodland Princess mirrors: why two collections disagree
 
+> **Bottom line** — *Java reference cells of the Woodland Princess mirrors* · kind `validation` · verdict `measured`
+> **Q:** Why did two Java collections of the Hunchback and Preta Woodland mirrors disagree by 10-17 points?
+> **A:** Sampling: every arm agrees (z within 1.4); build, JVM reuse and lanes cleared. Pooled 1,300-game reference: Hunchback 34.6 +-2.6, Preta 19.0 +-2.2; the sim then read Preta +10.5, Hunchback -2.8.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **nothing differs but sampling: a replay of the stored protocol (megamek `d395ccd52c` rebuilt, tool `f23e4a7`, 5 lanes), the current protocol and fresh JVMs per game agree with each other (|z| ≤ 1.4) and land between the two earlier readings; the stored set was a low draw and the first fresh batch a high one. Reference = all 1,300 games per cell pooled: Hunchback 34.6 ± 2.6, Preta 19.0 ± 2.2 (±2 SE), reused JVMs at `81194c0c13` the protocol**
 Git: megamek-gym `4a57ede` (tool code; the Java path of `tools/validation/outcome_parity.py` is
 byte-identical from `f23e4a7` to `4a57ede`), megamek `81194c0c13` (main checkout) and `d395ccd52c`

@@ -1,5 +1,9 @@
 # Cross-board transfer of the mirror-survey checkpoints
 
+> **Bottom line** — *Cross-board transfer of the survey checkpoints* · kind `diagnostic` · verdict `measured`
+> **Q:** How much of each scoreboard cell is specific to the training board?
+> **A:** Own-board mean 69.6 % vs 47.3 % off-board (-17 to -26 per unit); Downtown and Desert barely transfer either way. The recipe learns the board, so multi-board training was proposed.
+
 Date: 2026-11-14 · Status: concluded (2026-11-15)
 Git: megamek-gym `2f94c57` (+ this entry's configs), megamek `984a23338e`
 

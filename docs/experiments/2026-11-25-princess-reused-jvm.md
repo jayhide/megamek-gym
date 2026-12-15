@@ -1,5 +1,9 @@
 # Princess stops making physical attacks in a reused JVM: root cause and harness fix
 
+> **Bottom line** — *Princess in a reused JVM* · kind `validation` · verdict `confirmed`
+> **Q:** Why do Princess's physical attacks switch off for runs of games through the Java persistent reset?
+> **A:** Confirmed and fixed in the harness: one Princess per JVM carried stale entity ids across games, switching off her kicks or holding her fire. Now a new Princess per game; reused and fresh JVMs agree.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **confirmed: one Princess object played every game of a reused JVM and carried her memory of crippled enemies (entity ids) across; fixed in the harness (a new Princess per game, fixed unit ids). Pytest fixtures were never affected (one JVM per game)**
 Git: megamek-gym `ed1f7e3` (entry), close-out in the commit after it; megamek `e860de8d54` → fix `98da86c89a`; "before" build `adf8f69edb` (`megamek-wt-parity`)
 

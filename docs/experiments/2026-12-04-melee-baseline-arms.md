@@ -1,5 +1,9 @@
 # Melee baseline arms on the scoreboard checkpoints: today, the rule, no melee
 
+> **Bottom line** — *Melee baseline arms: today, the rule, no melee* · kind `diagnostic` · verdict `measured`
+> **Q:** What do fixed melee arms (RL never attacks, RL uses Princess's rule, nobody attacks) give per cell: the reference lines for a learned melee step?
+> **A:** Princess's melee is worth +6 to +21 W-L to her on flat / BattleForce 2 boards; giving the RL unit her rule gains +4.8 to +13.2 on the light units' melee-loss cells, 30-78 % of her value; nothing on Desert or Preta.
+
 Date: 2026-12-04 · Status: **concluded 2026-12-04** — the rule reaches the melee-class losses of the Locust, UrbanMech and Jenner on flat boards (and of the Hunchback control), recovering 30–64 % of what her melee is worth (Locust 30, UrbanMech 51, Jenner 64 %); Preta and every Desert cell untouched; the UrbanMech disarmed standoffs are untouched by the rule; the reward's missing RL melee term is 0.08–0.49 units per episode on flat / BattleForce 2 classes, the size of the charged one.
 Git: megamek-gym `9ebcbce` (design: tool extension + tests + entry, committed before any game); games played in a clean
 worktree at `9ebcbce`, compiled pathfinder built for it (fingerprint `82d9db2d1d6c7169`). No JVM, no megamek change, no training.

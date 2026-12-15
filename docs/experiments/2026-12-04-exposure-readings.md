@@ -1,5 +1,9 @@
 # Exposure readings: ammunition-bin exposure, moves-first exposure, Locust Desert bimodality
 
+> **Bottom line** — *Exposure readings: ammo bins, moving first, Locust curves* · kind `diagnostic` · verdict `measured`
+> **Q:** Do the scoreboard's dice losses have a positioning part: ammo bin exposure, moving first, or two training attractors on Locust Desert?
+> **A:** Ammo bins: flat dice, presented like Princess's. Moving first: inconclusive, her melee is 15-47 % of the extra damage. Locust Desert: one shared draw plateau left gradually, not two attractors.
+
 Date: 2026-12-04 · Status: **first readings 2026-12-04** — A: flat dice, no exposure component (post-hoc measures; the
 pre-registered rule's verdicts are artefacts of cover and of an endogenous conversion rate); B: inconclusive on
 positioning (the yardstick's premise fails), the moves-first cost includes Princess's closing and kicks; C: gradual, not

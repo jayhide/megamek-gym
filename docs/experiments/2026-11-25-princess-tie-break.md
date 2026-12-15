@@ -1,5 +1,9 @@
 # Princess's tie-break between equally ranked paths, ported
 
+> **Bottom line** — *Princess's tie-break between equally ranked paths, ported* · kind `sim-port` · verdict `ported`
+> **Q:** Does porting Java's ordering of equally ranked paths close Princess's movement gap?
+> **A:** Stand share 19.3 to 6.6 % (Java 9.8), jump 1.6 to 12.5 (15.5), movement heat closed; she now overshoots runs (78.6 vs 61.2 after review fixes). Scripted RL win share within 4.3 of Java in all six cells.
+
 Date: 2026-11-25 · Status: concluded
 Git: megamek-gym `165dcd2` (before; sim = `bfadbcf`) and `33eb912` (after), clean worktrees; megamek `d395ccd52c`
 (+ the scratch heat hook, branch `scratch/pheat`, for the stored and the new Java records)

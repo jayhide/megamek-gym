@@ -148,11 +148,11 @@ Run names/globs/prefixes all resolve (`cnn-1v2-firing`, `'cnn-1v2*'`, a full `ru
 
 `runs/` is gitignored, so the checked-in log under `docs/experiments/` is the *durable* record of what was tried and learned. Workflow:
 
-1. Copy `docs/experiments/TEMPLATE.md` to `docs/experiments/YYYY-MM-DD-<slug>.md` and fill in the **Hypothesis** before launching.
+1. Copy `docs/experiments/TEMPLATE.md` to `docs/experiments/YYYY-MM-DD-<slug>.md` and fill in the Bottom line's title, kind and question and the **Hypothesis** before launching.
 2. Run the training (or queue).
 3. Generate the results table with `poetry run python experiments.py md 'runs/<glob>' --eval` and paste it into the **Runs** section.
    Run `eval.py --deterministic` on each final checkpoint first so the table carries a greedy column: the training `rolling_win_pct` is measured under the sampled policy, so arms that end at different entropies (e.g. the gamma sweep, 1.8 vs 3.1 nats) are not comparable on it — greedy eval is the fair comparison whenever entropy trajectories diverge.
-4. Write **Results**, **Conclusion**, and **Next steps**; add a row to the index in `docs/experiments/README.md`; **delete** the direction's line in `docs/experiments/DIRECTIONS.md` (the entry is now the record) and add follow-ups as new one-line directions there, each naming its cheapest next step; engineering follow-ups (bugs, validation gaps, tooling) go to `docs/TODO.md` as one line each; update `SUMMARY.md` only if the result changes what we believe; update `docs/STATE.md` if the box, a held branch or an open user decision changed.
+4. Write **Results**, **Conclusion**, and **Next steps**; write the answer line of the entry's **Bottom line** block (≤ 220 characters: what was found, the key number, the decision) and its verdict, then regenerate the index with `poetry run python tools/analysis/experiment_index.py build` (the table in `docs/experiments/README.md` is generated from the blocks, never edited by hand); **delete** the direction's line in `docs/experiments/DIRECTIONS.md` (the entry is now the record) and add follow-ups as new one-line directions there, each naming its cheapest next step; engineering follow-ups (bugs, validation gaps, tooling) go to `docs/TODO.md` as one line each; if the result changes what we believe, **edit the claim it changes** in `SUMMARY.md` in place (a rejected idea gets one row in its "Tried and rejected" table; nothing is appended; the file has a 300-line budget); update `docs/STATE.md` if the box, a held branch or an open user decision changed.
 
 ## Key Hyperparameters
 

@@ -1,5 +1,9 @@
 # Every sim unit template against Java; leg / head heat sinks; stand-up heat
 
+> **Bottom line** — *Every sim unit template against Java* · kind `validation` · verdict `confirmed`
+> **Q:** Beyond three known gaps, does every sim unit template agree with Java on everything a pristine-unit comparison can see?
+> **A:** Templates clean after three small fixes, each within replay noise. Two rule errors found outside them: an ammo explosion did not end the unit (fixed) and no piloting roll to stand up (fixed later).
+
 Date: 2026-11-25 · Status: concluded 2026-11-25
 Git: megamek-gym `e1be5e9` → `01542f5`, megamek `2d7238c7be` → `17b785f961`
 

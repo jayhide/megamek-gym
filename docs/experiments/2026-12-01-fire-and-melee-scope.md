@@ -1,5 +1,9 @@
 # Firing control and melee for the RL agent: scope
 
+> **Bottom line** — *Firing control and melee for the RL agent: scope* · kind `scope` · verdict `decided`
+> **Q:** Which has more headroom for the RL agent, its own firing control or melee, and how should the decision step be designed?
+> **A:** Melee has more: scripted kick-back under frozen movers gains on two units (+3.5, +4.0; +1.8 over 24 cells), firing on one (+3.1). Decision: melee moved ahead of firing control in the roadmap.
+
 Date: 2026-12-01 · Status: scoping (design document; no implementation; eval-only ceiling measurements done) — **melee has more headroom than firing: scripted kick-back under frozen movers gains on two units (Jenner +3.5, UrbanMech +4.0; +1.8 over 24 mirror cells), the best firing rule on one (Jenner +3.1); Princess's melee costs the RL side +4.0 (up to +14.8). Recommended: automatic RL melee first, then a learned-melee ceiling, then one phase-step design for both goals**
 Git: megamek-gym `4365e0f` (master; clean worktree, compiled pathfinder); checkpoints of the
 open-board retrain (trained on sim `e8a793b`: `cnn-mir-<unit>-<board>-sb1129__9401`,

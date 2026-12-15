@@ -1,5 +1,9 @@
 # Oracle-gap probe, round two: five more cells for the predicted-reply default
 
+> **Bottom line** — *Oracle-gap probe, round two* · kind `experiment` · verdict `mixed`
+> **Q:** On which further cells does the reply oracle beat reach, and does predicted reply recover that gap?
+> **A:** Pred gains on Preta Desert (64.0 to 77.2, oracle 79.9) and Hunchback Desert (56.7 to 72.0, oracle 77.3); 3 other cells +2 to +3, inconclusive. Over 9 cells never below reach, mean +6.6. Default left to the user.
+
 Date: 2026-12-06 · Status: **concluded 2026-12-07 — rule 4 "broad"**: predicted reply gains in 2 of 5 new cells
 (Preta Desert +13.1, Hunchback Desert +15.4; both gap cells, S 0.82 / 0.75), nothing hurts; Trebuchet Desert
 (G +4.975, P +3.2), Jenner Woodland (P +2.2) and Preta Woodland (P +2.4) sized, inconclusive (inbox

@@ -1,5 +1,9 @@
 # Predictor-free reply block, trained: does a known-hex block reproduce the pred column's gain?
 
+> **Bottom line** — *Predictor-free reply block, trained* · kind `experiment` · verdict `confirmed`
+> **Q:** Does a reply block with no learned predictor (planes at the enemy's actual hex once known) reproduce the predicted-reply gain over reach when trained?
+> **A:** Yes on Preta / Hunchback Desert: zero-fill 78.4 / 70.7 % vs reach 67.8 / 58.7 and predicted reply 76.2 / 69.3, at about half pred's cost. Recommended as the default candidate in place of pred; breadth test next.
+
 Date: 2026-12-08 · Status: **concluded 2026-12-09 — reproduces: both predictor-free arms reproduce the like-for-like
 pred gain in both cells (R(kzero) 1.26 / 1.14, R(kstayflag) 0.77 / 1.06, every arm seed above every reach seed); fills
 read as equal, `zero` preferred** (box, deploy `cdd8675`, queue `runs/queue__20261209_064926`, `99-known-reply.yaml`)

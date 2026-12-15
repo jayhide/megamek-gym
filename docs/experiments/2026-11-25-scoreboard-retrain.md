@@ -1,5 +1,9 @@
 # Scoreboard retrain on the corrected sim: a new BASELINES column
 
+> **Bottom line** — *Scoreboard retrain on the corrected sim* · kind `experiment` · verdict `measured`
+> **Q:** What does the default recipe score in every mirror pairing and Preta vs Hunchback on the corrected sim, as a new scoreboard column?
+> **A:** Five-board mean 71.7 (old 69.6); open boards hold or dip, Preta +10-15 on flat boards, Locust and UrbanMech Downtown low (25-33, stalls). Draws 26.8 % triggered a time-cost arm next. Column added.
+
 Date: 2026-11-25 · Status: **concluded 2026-11-28** (134 / 134 entries ok, queue `queue__20261127_042724`, 33.7 h wall; records of sim `632bfc5`; see "Conclusion"); was: running (released 2026-11-27 04:27 UTC); was: prepared for re-dispatch on current master (2026-11-26, user decision; held in the box's inbox, not released; the director deploys and releases it after the box's lane calibration); was: dispatched 2026-11-26 at sim `1d3cb02` and held before it started; before that prepared, not dispatched
 Git: prepared at megamek-gym `db2516f`; **retrain commit: `632bfc5`** (was `1d3cb02`) ← the sim the runs train on;
 `git diff RETRAIN_COMMIT..<deployed> -- megamek_gym/` must be empty, and every counted record

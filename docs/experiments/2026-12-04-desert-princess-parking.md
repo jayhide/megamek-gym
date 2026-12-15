@@ -1,5 +1,9 @@
 # Desert Mountain 2: why Princess parks out of sight
 
+> **Bottom line** — *Desert Mountain 2: why Princess parks out of sight* · kind `diagnostic` · verdict `measured`
+> **Q:** In the slow units' Desert draws, is Princess parking behind the ridge due to terrain, pathfinding, or her choice, and does Java's Princess do the same?
+> **A:** Her choice, Java's too: her score reads only the end state, so staying beats every first step of the route; Java parks in 32 / 32 games and the sim matches 1,246 / 1,246 Java decisions.
+
 Date: 2026-12-04 · Status: **concluded 2026-12-04** — not a pathfinding failure and not impassable: she reaches sight in 2–3 turns round the ridge and plans that route, but her path score reads only the end state (straight-line distance, facing, herding), so staying on (4,3) outranks every first step of the route; **Java's Princess does the same** (32 / 32 Java games parked, the sim picks Java's move on 1,246 / 1,246 Java decisions); Downtown is the same mechanism. Design committed (`54e64cf`) before any quoted number.
 Git: megamek-gym: this entry committed before any quoted measurement; sim measurements from a clean worktree at
 `f39217e` (last sim commit `48b8cbe`: the `rl-physical-api` merge, default `rl_physical: none` leaves games identical to

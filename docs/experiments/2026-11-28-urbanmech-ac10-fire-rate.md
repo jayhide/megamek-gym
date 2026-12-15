@@ -1,5 +1,9 @@
 # UrbanMech AC/10 fire rate, sim vs Java (both-scripted games)
 
+> **Bottom line** — *UrbanMech AC/10 fire rate, sim vs Java* · kind `validation` · verdict `measured`
+> **Q:** In which firing phases does Java hold the UrbanMech AC/10 shot the sim fires, and why?
+> **A:** Mostly the instrument: Java's bridge counts ammo in a destroyed torso; on intact bins the gap falls 12.7 to 3.5 points. BattleForce 2's remaining 7.2 is water (hull breach, line to prone units). Fire control agrees.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **mostly the instrument (I), and on BattleForce 2 a water residual (P).** Java's observation keeps reporting the rounds of a bin in a destroyed right torso (`ObservationBuilder.java:631` writes `getBaseShotsLeft()`, not `getUsableShotsLeft()`), so the counter's "armed" includes 11.6–12.8 % of Java phases in which the UrbanMech has no right torso, no right arm and no AC/10; the sim zeroes that bin. Counting both backends on a bin in an intact location moves the pooled gap from +12.7 to +3.5 points (72 %): Woodland −0.3, BattleForce 2 +7.2. Of BattleForce 2's +7.2, +4.4 is the plan on Java's own states: a Java AC/10 that cannot fire with its arm intact after a prone stay in water (hull-breach candidate, 3.0 % of phases) and no line of sight to or from a prone unit in depth-1 water in Java (1.3 %). Plan search and conservation agree with Java on every Woodland phase but one
 Git: entry on master; measured on a clean worktree at `bcb0f97` (`megamek_gym/` identical to sim `8d67aeb`, the [dual residual](2026-11-28-dual-residual.md) sim); megamek `ce1c938d5f` (main checkout, read-only)
 

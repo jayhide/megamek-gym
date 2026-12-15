@@ -1,5 +1,9 @@
 # Hull breach in the sim (step P1 of the paved-boards batch)
 
+> **Bottom line** — *Hull breach in the sim* · kind `sim-port` · verdict `ported`
+> **Q:** Does a port of Java's hull-breach rule close the breach difference class, match Java's breach rolls die for die and keep BattleForce 2 parity?
+> **A:** Yes: breach differences 1,287 to 6 on BattleForce 2, 79 to 0 Downtown; 1,375 Java episodes replay with 0 differences; BattleForce 2 cells stay in parity, open boards unchanged. Board released for retraining.
+
 Date: 2026-11-29 · Status: **concluded: BattleForce 2 is ready for retraining with this port** (rule and pins in
 `d7cdfd5`, with the decision rule below, before the gate was run); **review fixes 2026-11-30** in the section
 "Review fixes" at the end (two more rules of the sim corrected there; its numbers supersede the ones above where it

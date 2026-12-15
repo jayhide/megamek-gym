@@ -1,5 +1,9 @@
 # Search oracle: ceiling vs. optimization gap on desert
 
+> **Bottom line** — *Search oracle: ceiling vs optimizer* · kind `diagnostic` · verdict `measured`
+> **Q:** Is the desert plateau (about 67 % greedy) a dice and map ceiling or an optimization gap?
+> **A:** Not a ceiling: a 1-ply rollout oracle wins 87 % vs 67 % (vs Hunchback 70 vs 50). Per-decision regret is tiny and diffuse over similar hexes, so cloning the oracle was tried next.
+
 Date: 2026-09-03 · Status: concluded
 Git: megamek-gym `bd69051`, megamek `840699c457`
 

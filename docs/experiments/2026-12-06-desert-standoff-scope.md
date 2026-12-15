@@ -1,5 +1,9 @@
 # Desert standoff: what makes a trained policy go and fight (scope + prepared box experiment)
 
+> **Bottom line** — *Desert standoff: what makes a policy go and fight* · kind `experiment` · verdict `mixed`
+> **Q:** Why do the UrbanMech / Hunchback / Preta Desert policies stand until the cap, what could make them fight, and how is solved measured?
+> **A:** Standing is optimal for a reward paying 0 for waiting. A time cost of 0.2 solves UrbanMech and Hunchback (standoff ~30 to ~2 %) but not Preta, and taxes the controls (Jenner -9.1 W-L); handed to a no-contact cost.
+
 Date: 2026-12-06 · Status: **concluded 2026-12-08 — branch 2, "stall price works but taxes in-sight play"**: `time_cost
 0.2` *solves* the UrbanMech and Hunchback Desert standoff (s 29.7 → 2.1 / 27.0 → 1.3, Δ(W − L) +1.3 / −0.3: the draws
 become wins and losses about equally) and has *no effect* on the Preta's; the no-standoff controls lose W − L under it

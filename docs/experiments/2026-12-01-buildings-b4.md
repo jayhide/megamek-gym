@@ -1,5 +1,9 @@
 # Units and buildings, step B4: fire with a unit inside a building, Princess's attack on the building
 
+> **Bottom line** — *Buildings B4: fire at a unit inside a building* · kind `sim-port` · verdict `ported`
+> **Q:** Does an exact port of Java's fire with a unit inside, in a basement or on a roof, and of Princess's building attack, reproduce Java's records?
+> **A:** Ported, exact: every such fire state of the Java corpus, 7 new hold duels on Java's dice and 21 real-Princess physical choices match. Only Downtown games change; one parity-gate flag cleared.
+
 Date: 2026-12-01 · Status: **concluded: ported; exact on every compared Java record** (game-hash, gate and speed readings
 below; nothing re-recorded)
 Git: megamek-gym branch `buildings-b4` from `buildings-b3` (`c71fb9b`); Java read at megamek main `2514e5fd00` (read

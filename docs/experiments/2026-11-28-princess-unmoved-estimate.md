@@ -1,5 +1,9 @@
 # Princess's unmoved-enemy damage estimate: port, per-path pins, parking-cell re-read
 
+> **Bottom line** — *Princess's unmoved-enemy damage estimate* · kind `sim-port` · verdict `ported`
+> **Q:** Does porting Java's damage estimate against a not-yet-moved enemy make Princess's path ranks Java's, and close the parking-Jenner cells?
+> **A:** Ported exactly: expected damage and rank match Java on all 805 stored paths. The Woodland parking cell moved +15.6 toward Java (gap -21.8 to -6.2); BattleForce 2 unchanged in wins (+15.2).
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **ported exactly; Woodland parking cell moved +15.6 toward Java (gap −21.8 → −6.2), BattleForce 2 unchanged in wins (+15.2) although Princess's range there is now Java's**
 Git: megamek-gym branch `princess-unmoved` (port `fd9b680`, written on master `39454bf`; rebased onto master `6c1d052` 2026-11-28 as `b081b0d`; review fixes and the facing term `46e43af`), megamek `ce1c938d5f` (main checkout, not rebuilt; no bridge change)
 

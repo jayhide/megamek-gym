@@ -1,5 +1,9 @@
 # Princess's herding anchor: Java's friendly heat map
 
+> **Bottom line** — *Princess's herding anchor: Java's friendly heat map, ported* · kind `sim-port` · verdict `ported`
+> **Q:** Does porting Java's herding anchor exactly close the sim Princess's remaining movement overshoot and the Preta cell?
+> **A:** Partly: pinned exactly on 2,212 decisions; Preta hexes moved 4.49 to 4.14 (Java 4.06) but Jenner run share barely moves (75.7 to 74.8, Java 61.2). With a damage-estimate fix the Preta cell matches Java (18.4 vs 19.0).
+
 Date: 2026-11-26 · Status: concluded 2026-11-26 (review fixes: addendum) — **partly: ported exactly (the heat map, the BV that weighs it and the morale check that decides that BV), and it is the Preta's overshoot (hexes moved gap 0.43 → 0.08, 81 %; with the damage-estimate fix the Preta cell 14.8 → 18.4 vs Java 19.0) but not the Jenner's run share (75.7 → 74.8 vs 61.2, 6 %).** Merged to master `aca1cfc` (2026-11-27; second review: F3 withdrawn and reverted, see the merge section).
 Git: megamek-gym branch `princess-herding` `6718ce3` (port `4684f16`, Preta damage estimate `227662c`, docs `6718ce3`; review fixes `f3f4f8d`; F3 revert `7c3bb1c`; base `be8a82b`; merged `aca1cfc`, game-hash references `08f1eeb`), megamek `04ee0bed90` + `2af35b0971` (the heat-map / morale dump, main checkout)
 

@@ -1,5 +1,9 @@
 # Preta Desert: how the RL Preta loses its Snub-Nose at 3M, 6M and 6M + cost
 
+> **Bottom line** — *Preta Desert arm exposure (6M vs 3M vs cost)* · kind `diagnostic` · verdict `measured`
+> **Q:** How does the RL Preta lose its Snub-Nose PPC on Desert Mountain 2, and which exposure factor explains the 6M policy's lower loss rate?
+> **A:** Two Snub-Nose hits from Princess at range 1-3 (77-81 %). 6M is shot at as often but shows its left side more and is hit a second time less (0.40 vs 0.47): mixed factors. 6M plus cost parks adjacent and is hit more.
+
 Date: 2026-12-08 · Status: **concluded 2026-12-08 — not one factor**: the arm is Princess's Snub-Nose (77–81 % of the
 losses); 6M loses it less because fewer games take a right-arm hit at all (it presents its left side: 27–47 % of the
 volleys against 9–15 %, and is a little harder to hit) and a first hit is less often followed by the second that takes

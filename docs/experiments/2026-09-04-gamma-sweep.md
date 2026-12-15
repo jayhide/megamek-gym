@@ -1,5 +1,9 @@
 # gamma sweep: is the discount suppressing outcome-level signal?
 
+> **Bottom line** — *Gamma sweep* · kind `experiment` · verdict `rejected`
+> **Q:** Is gamma 0.9 hiding the outcome-level headroom the search oracle found?
+> **A:** No: greedy wins flat across 0.9, 0.95 and 0.99 on both setups, with a slight downward drift; longer horizons hurt the critic and add draws. Keep 0.9; compare arms on greedy eval.
+
 Date: 2026-09-04 · Status: concluded (2026-09-04)
 Git: megamek-gym `a9a81f7` (configs/docs added on top; exact launch hash in each run's `run.json`), megamek `—` (no Java changes)
 

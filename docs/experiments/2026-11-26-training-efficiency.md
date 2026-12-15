@@ -1,5 +1,9 @@
 # Training efficiency before the scoreboard retrain
 
+> **Bottom line** — *Training efficiency before the scoreboard retrain* · kind `infra` · verdict `measured`
+> **Q:** Where does a training lane's time go, are the box's lanes sized right, and which speed-ups are free?
+> **A:** Eval lanes ran a 16-thread torch pool each; capping it saved about 4 h of the retrain with identical episodes. Fast units spend 91-95 % in the sim; no exact cache worth over 1 %; lane calibration prepared.
+
 Date: 2026-11-26 · Status: concluded
 Git: megamek-gym master `c5334f2` (measurements in clean worktrees at `56d3c70`, `b4a9467` = the
 box, and `c5334f2`); no Java.

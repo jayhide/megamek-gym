@@ -1,5 +1,9 @@
 # Both-scripted residual without a skid: UrbanMech BattleForce 2 / Downtown, Preta BattleForce 2
 
+> **Bottom line** — *Both-scripted residual without a skid (UrbanMech, Preta BattleForce 2)* · kind `validation` · verdict `mixed`
+> **Q:** Do the both-scripted gaps in cells without a skid hold at 600 Java games a cell, and where do they come from?
+> **A:** UrbanMech holds (BattleForce 2 draws +8.5, Downtown +6.6), Preta BattleForce 2 dissolves; no terrain concentration. Lead: the sim fires the UrbanMech AC/10 a fifth to a third more often close in and runs dry.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **one of three holds, and not as a water / bridge / building rule.** Java 600 games a cell: UrbanMech BattleForce 2 **holds** (DRAW +8.5, z +3.7; the 450 new games alone +6.9, z +2.7), UrbanMech Downtown is a **residual** (DRAW +6.6 / stall +6.1, z +2.9), Preta BattleForce 2 **dissolves** (WIN −1.4, z −0.6). Woodland control (fresh Java 400) agrees within 1 point, so by the rule the UrbanMech gap is the board's; but the hex-type split puts no falls or damage on water, bridge or building hexes, and the visible mechanism — the sim fires its AC/10 in 0.78–0.83 of armed rounds at ≤ 6 hexes against Java's 0.64–0.66, runs dry sooner and draws more with both bins empty — is on Woodland too, where it washes out. Candidate: the UrbanMech's AC/10 fire decision (fire control or what feeds it), not a board rule
 Git: entry on master; measured on sim `8d67aeb` (clean worktree in the session scratchpad; `megamek_gym/` and `tools/` identical to master `a83f4b8`); megamek `ce1c938d5f` (main checkout, read-only)
 

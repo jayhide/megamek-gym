@@ -1,5 +1,9 @@
 # Preta vs Hunchback round-cap draws: what they are, and whether the reply blocks remove them
 
+> **Bottom line** — *Preta vs Hunchback round-cap draws* · kind `diagnostic` · verdict `measured`
+> **Q:** What are the 8 % of Preta vs Hunchback games that hit the 40-round cap, and are they the games the reply blocks remove?
+> **A:** A disarmed standoff at ~6 hexes, ~4 of 5 after the Preta lost its Snub-Nose arm. Not start-determined; the reply blocks lower draws by making the arm loss rarer (12.1 to 9.5 to 7.1 %).
+
 Date: 2026-12-03 · Status: **concluded 2026-12-03** — item 1: **range standoff, the Preta disarmed** (81 % `standoff`, fire `hits`; 76 % of them after the Preta lost its Snub-Nose PPC); item 2: draws **not start-determined**, the reply blocks lower them at the base rate, by making the Preta lose its right arm less often (12.1 → 9.5 → 7.1 % of games) and by removing the no-contact draws; not a distinct class they convert ("Conclusion"). Entry and rule committed (`d3e8b6c`) before any game.
 Git: megamek-gym: entry committed on top of `0d33ede` (tools); games played in a clean worktree at the entry commit (named under Runs; sim = last commit under `megamek_gym/`: `39f3d84`, the `pr1201` runs' own sim), megamek
 unchanged (no JVM). Eval-only, workstation; no training.

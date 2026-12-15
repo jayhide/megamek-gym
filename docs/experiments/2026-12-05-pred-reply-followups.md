@@ -1,5 +1,9 @@
 # Predicted-reply follow-ups: the UrbanMech Desert standoff exit, and the predicted-reply step cost
 
+> **Bottom line** — *Predicted-reply follow-ups: UrbanMech exit, step cost* · kind `diagnostic` · verdict `measured`
+> **Q:** Is leaving the UrbanMech Desert standoff tied to the reply block or the training seed, and where does the predicted-reply step time go?
+> **A:** The exit is seed-dependent (oracle exits on both seeds, pred on one of two) and barely moves W-L. The extra step time is 66-92 % Princess's fire-control plan per candidate; the predictor costs at most 1.2 ms.
+
 Date: 2026-12-05 · Status: **concluded 2026-12-05** — (A) rule 3, pred seed: the oracle block leaves the standoff on
 both seeds, the predicted block on one of two (pred 9401 sits inside the reach-observation group), so the UrbanMech
 Desert P = +6.3 is mostly a seed draw; the exit is "never take the stand", not "take it and leave". (B) rule 1,

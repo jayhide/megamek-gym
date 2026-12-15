@@ -1,5 +1,9 @@
 # Bridge fields for buildings and hull breach; is hull breach the cause of the BattleForce 2 fire residue?
 
+> **Bottom line** — *Bridge fields for buildings and hull breach* · kind `validation` · verdict `confirmed`
+> **Q:** Is hull breach the cause of the four breach difference classes, and what does Java's building state change on Downtown?
+> **A:** Confirmed on 460 Java games: breach flags explain 508/508 ruled-out weapons and nearly all heat, crippled and jump-MP differences. Building fields show 14 collapses in 157 Downtown games, basement collapses run twice.
+
 Date: 2026-11-29 · Status: **concluded** (design and decision rule committed in `49f9659`, before the collections)
 Git: megamek-gym branch `bridge-fields` from master `50f1031`; megamek branch `rl-building-fields`
 `4df46c5cb8` from `main` `ce1c938d5f` (not merged: every stored Java reference record is tied to

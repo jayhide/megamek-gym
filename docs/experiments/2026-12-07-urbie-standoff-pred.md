@@ -1,5 +1,9 @@
 # Desert standoff: why the reply blocks remove it for the Preta and Hunchback but not the UrbanMech
 
+> **Bottom line** — *Why reply blocks fix the Hunchback Desert stand, not UrbanMech* · kind `diagnostic` · verdict `measured`
+> **Q:** Why do the reply blocks remove the Desert standoff for the Hunchback but not for the UrbanMech?
+> **A:** The stand is the north-west pocket starts; the reply-informed Hunchback reaches the open by round 3 in 47-95 % of them, the UrbanMech almost never, despite slack. Not time, predictor accuracy or parking hex; cause open.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07** — branch B of the committed rule fired (the UrbanMech's exits look like
 the others' by the pre-registered measures, on fewer games; Princess does not park before the UrbanMech could meet her),
 but a post-hoc reading by start hex refines it: the Hunchback / UrbanMech standoff is one problem (the north-west pocket

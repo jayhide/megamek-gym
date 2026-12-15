@@ -1,5 +1,9 @@
 # Why the units stand off on Downtown: sealed starts, a stuck opponent and a farmable reward
 
+> **Bottom line** — *Downtown draw cause* · kind `experiment` · verdict `mixed`
+> **Q:** Why do trained units stand off on City (Downtown)?
+> **A:** Sealed start pockets, a parking Princess and cover reward in unseen woods. Connected deployment plus LOS-gated cover: Trebuchet 74 % with 1 % draws (confirmed); Hunchback 41 % with 36 % draws (rejected).
+
 Date: 2026-11-16 · Status: concluded
 Git: megamek-gym `e21d7d7` (diagnosis), megamek `984a23338e`
 
