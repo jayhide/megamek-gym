@@ -379,26 +379,57 @@ class MovementPhaseMixin:
 
                 # (the damage was applied above, before the continued turn:
                 # the stand-up roll's base counts the slots the fall hit)
-                # Roll stand-up PSR (the attempt builds 1 heat, pass or fail).
-                # The GET_UP step drops the unit's pending piloting triggers
-                # first (``getGame().resetPSRs(entity)``,
-                # MovePathHandler.java:2075): those the fall's damage queued.
-                unit.pending_psrs = []
-                unit.standup_attempts += 1
-                standup_passed, _, _ = self._roll_psr(unit)
-                if not standup_passed:
-                    fall_info["stood_up"] = False
-                    fall_info["recovery_dest"] = (hx, hy)
-                    fall_info["mp_spent"] = mp_spent
-                    fall_info["hexes_moved"] = hexes_moved
-                    return fall_info
+                # The continued turn's GET_UP step (MovePathHandler.java:
+                # 2062-2076, as ``_stand_up``): 2 MP, 1 heat pass or fail
+                # (``standup_attempts``), the unit's pending piloting triggers
+                # dropped first (``resetPSRs``: those the fall's damage
+                # queued), then ``checkGetUp``'s roll in place
+                # (``stand_up_target``; ``doSkillCheckInPlace``,
+                # TWGameManager.java:8719-8763). A failure is a fall in place
+                # (``doEntityFall``: new facing, damage, pilot roll) that ends
+                # the turn; Java gives a further one while the MP used,
+                # the GET_UP's included (:2083), are below the run MP
+                # (:1084-1094, the damage applied first), in which the unit
+                # tries again while the recovery's walk MP allow it.
+                stand_cost = 2
+                elev = self.board.elevation(hx, hy)
+                getup_falls: list[dict] = []
+                while True:
+                    unit.pending_psrs = []
+                    unit.standup_attempts += 1
+                    mp_spent += stand_cost
+                    target = self.stand_up_target(unit)
+                    roll = d6(2, self.rng)
+                    if roll >= target:
+                        break
+                    getup = self._apply_fall(unit, unit.x, unit.y, elev, elev, psr_target=target,
+                                             to_floor=self.in_place_fall_height(unit, moving=True))
+                    getup["psr_reason"] = "getting up"
+                    getup["psr_target"] = target
+                    getup["psr_roll"] = roll
+                    getup_falls.append(getup)
+                    # the fall's damage can queue piloting rolls (leg / gyro
+                    # criticals); the unit is already down (as ``_stand_up``)
+                    unit.pending_psrs = []
+                    go_on = False
+                    if continues_after_fall(unit, mp_spent):
+                        unit.apply_damage_marks()
+                        go_on = (_can_stand(unit) and unit.crew_active
+                                 and unit.walk_mp - mp_spent >= stand_cost)
+                    if not go_on:
+                        fall_info["standup_falls"] = getup_falls
+                        fall_info["stood_up"] = False
+                        fall_info["recovery_dest"] = (unit.x, unit.y)
+                        fall_info["mp_spent"] = mp_spent
+                        fall_info["hexes_moved"] = hexes_moved
+                        return fall_info
 
                 # Stand up successful
-                stand_cost = 2
-                remaining_mp -= stand_cost
-                mp_spent += stand_cost
+                remaining_mp = unit.walk_mp - mp_spent
                 unit.prone = False
                 fall_info["stood_up"] = True
+                if getup_falls:
+                    fall_info["standup_falls"] = getup_falls
 
                 # Greedy walk toward original destination
                 if remaining_mp > 0:

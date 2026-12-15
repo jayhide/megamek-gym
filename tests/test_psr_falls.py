@@ -1229,13 +1229,57 @@ class TestRecoveryAfterFallDamage:
             # water PSR 2 < 4: falls; facing 3; CT; breach roll 2 (holds); avoid 12;
             # stand-up 6 < 5 + 2
             # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
-            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6, 3, 3])
+            # the failed stand-up is a fall in place (doSkillCheckInPlace ->
+            # doEntityFall): facing 0, CT, breach roll 2, avoid 12; then the
+            # destroyed hip leaves walk 3, the 3 MP used none for another try
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6, 3, 3, 0, 3, 4, 1, 1, 6, 6])
             result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
             assert game.rng.remaining == 0
             assert unit.hip_hits[0] and not unit.hip_hit_this_phase[0]
             assert result["stood_up"] is False and unit.prone      # the sim stood at 5
+            assert [(f["psr_reason"], f["psr_target"], f["psr_roll"])
+                    for f in result["standup_falls"]] == [("getting up", 7, 6)]
+            assert result["mp_spent"] == 3 and unit.walk_mp == 3
         finally:
             game.board._depth[nx][ny] = orig
+
+    def test_failed_stand_up_falls_and_tries_again(self, game):
+        """A failed stand-up after the water fall is a fall in place (Java's
+        continued turn: GET_UP, ``doSkillCheckInPlace`` -> ``doEntityFall``,
+        MovePathHandler.java:2062-2076, TWGameManager.java:8719-8763), and
+        while the MP used stay below the run MP Java gives a further turn, in
+        which the unit tries again while the recovery's walk MP allow it.
+        Trebuchet, walk 5: the water fall at 1 MP, the first get-up fails at
+        3 MP (2 walk MP left), the second stands at 5."""
+        game.reset()
+        unit = game.rl_unit
+        _reset_unit(unit)
+        nx, ny = BOARD.neighbor_table[8][8][0]
+        move = {"dest_x": nx, "dest_y": ny, "facing": 0, "mp_used": 1,
+                "hexes_moved": 1, "success_probability": 0.5, "path": ((nx, ny),)}
+        orig = game.board._depth[nx][ny]
+        try:
+            game.board._depth[nx][ny] = 1
+            # water 2 < 4: falls (facing 3, CT, breach roll 2, avoid 12);
+            # get-up 2 < 5: falls (facing 0, CT, breach roll 2, avoid 12);
+            # get-up 12: up, no walk MP left
+            game.rng = ReplayRng([1, 1, 3, 3, 4, 1, 1, 6, 6,
+                                  1, 1, 0, 3, 4, 1, 1, 6, 6,
+                                  6, 6])
+            armor_before = sum(a[0] + a[1] for a in unit.armor)
+            result = game._resolve_movement_psrs(unit, move, enemy_xy=None)
+            assert game.rng.remaining == 0
+        finally:
+            game.board._depth[nx][ny] = orig
+        assert result["stood_up"] is True and not unit.prone
+        assert unit.standup_attempts == 2 and result["mp_spent"] == 5
+        assert [(f["psr_reason"], f["psr_target"], f["psr_roll"])
+                for f in result["standup_falls"]] == [("getting up", 5, 2)]
+        assert unit.facing == 3                 # the get-up fall's die 0 kept it
+        getup = result["standup_falls"][0]
+        assert getup["fall_damage"] > 0
+        assert armor_before - sum(a[0] + a[1] for a in unit.armor) == (
+            result["fall_damage"] + getup["fall_damage"])
 
     def _water_fall(self, game, crit, rolls, before=None, after=None):
         unit, nx, ny, move = self._setup(game, crit)
