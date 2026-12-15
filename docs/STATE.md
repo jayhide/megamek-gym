@@ -27,6 +27,7 @@ Last updated: 2026-12-15.
 6. The 6M training budget.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
 8. Roadmap after melee; Downtown retrain timing.
+12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
 11. Rebase of the megamek fork onto upstream (T-208): 3,593 commits behind, upstream now defaults to Core Rules, 14 changes matter under Total Warfare ([survey](experiments/2026-12-15-upstream-megamek-survey.md)). Recommend: yes, as its own project after melee, with `RULES_TW` pinned.
 9. Depth-1 water leg cover in `obs_los_rule`; Jenner `cool` heat rule; `ExpectedDamageReward` static weapon damage (D-025).
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
