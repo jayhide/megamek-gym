@@ -92,7 +92,7 @@ A *standoff* is a game that reaches the round cap with the units out of each oth
 ## Firing and melee headroom
 
 - Weapon fire is chosen by a port of Princess's fire control on both sides, equal to Java's plan in 2,675 of 2,676 phases ([fire plan](2026-11-25-fire-plan-parity.md)).
-- Under frozen movement policies, a different firing rule wins more on one unit: a cooler heat rule gives the Jenner +3.7 ± 1.2. The Preta, Locust and UrbanMech never face a heat choice, and a per-decision search over rules beats no fixed rule ([firing headroom](2026-11-25-firing-headroom.md), [heat tolerance](2026-11-28-heat-tolerance-all-units.md)).
+- Under frozen movement policies, a different firing rule wins more on one unit: a cooler heat rule gives the Jenner +3.7 ± 1.2. The Preta, Locust and UrbanMech never face a heat choice; holding the Locust's machine guns for good shots costs 8.5 (many changed plans is not headroom). A per-decision search beats no fixed rule ([headroom](2026-11-25-firing-headroom.md), [heat](2026-11-28-heat-tolerance-all-units.md), [ammo](2026-12-14-locust-hold-ammo.md)).
 - Princess's melee costs the agent 6 to 21 points of W − L on the flat boards and BattleForce 2 and almost nothing on Desert. Letting the agent kick and punch by her own rule recovers 30 to 78 % of that (+4.8 to +13.2) in the cells where melee losses dominate ([baseline arms](2026-12-04-melee-baseline-arms.md), [scope](2026-12-01-fire-and-melee-scope.md)).
 - Choosing among physical attacks per state is not where the value is: a rollout search over the options is −1.1 ± 0.5 against the rule, which is itself +3.5 ± 0.8 over never attacking. The case for a learned melee step rests on training movement together with it ([melee ceiling](2026-12-02-learned-melee-ceiling.md)).
 - The agent often has no attack when she does: on Jenner Desert it has no option in 83 % of her kicks (wrong arc after moving first, prone, elevation), which is a movement matter ([follow-ups](2026-12-04-melee-followups.md)).
@@ -143,6 +143,7 @@ Do not re-propose without new evidence. Numbers are from the simulator of the da
 | Forbidding disengagement after contact | Jenner: not the lever (−6.5 net of the push); Trebuchet inconclusive | [entry](2026-12-08-disengage-value.md) |
 | Rollout search over melee options | −1.1 ± 0.5 against Princess's rule; no cell above threshold | [entry](2026-12-02-learned-melee-ceiling.md) |
 | A firing rule for every unit (cooler, hotter, heat-neutral) | Only the Jenner gains (+3.7); heat-neutral −14.5 | [entry](2026-11-28-heat-tolerance-all-units.md) |
+| Locust machine guns held for TN ≤ 7 (`hold_ammo`) | −8.5 ± 0.9 win points, negative on all 10 checkpoints | [entry](2026-12-14-locust-hold-ammo.md) |
 | Losses as bin exposure; Locust Desert as two attractors | Exposure equals Princess's; one draw plateau left at different times | [entry](2026-12-04-exposure-readings.md) |
 | More budget to learn gun protection | The 6M Preta's side presentation is one cell's accident | [entry](2026-12-08-arm-protection-6m.md) |
 
