@@ -16,7 +16,6 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Firing control
 
-- **D-003** Ammunition rule hold_ammo on the Locust (eval-only): hold_ammo changes the Locust's plan in 32-75% of firing phases and was never played. *Next:* fire_variants.py --variants princess,hold_ammo, five Locust cells, 500 paired games, ~20 min. [2026-11-28](2026-11-28-heat-tolerance-all-units.md) [B-130](BACKLOG-archive.md#b-130)
 
 ### Reward
 
