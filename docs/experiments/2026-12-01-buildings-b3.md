@@ -354,3 +354,27 @@ state changes; the other 715 are the inside probes `test_buildings_inside.py` al
 What is left there: every success-probability difference (596) is a path through a hex that is rubble in Java, the
 sim higher (no rubble roll, T-009), and two sim-only variants of a Preta standing on rubble that Java refuses as a
 building collapse (TODO.md T-234). T-016 deleted.
+
+## Addendum 2026-12-15 (b): weak buildings in the RL search, held back (T-234)
+
+**Java's rule** (read on branch `t234-rubble-collapse`, whose addendum has the detail): `LongestPathFinder` has no
+weight rule (`MoveStep.isMovementPossible` reads no CF), so a path into a building or bridge too weak for the unit
+competes for its node like any other; `addWalkAndRunPaths` / `isBetterPath` keep one walk and one run path per end
+state (RLBotClient.java:1849-1928), and `willBuildingCollapse` (:1743, 1934-1967) drops that path, with its end state,
+afterwards. The branch makes the sim's RL-list searches do the same (no `unit_tonnage`), which removes the Preta-on-
+rubble pair and moves the stored corpus toward Java overall (sim-only variants 16,236 → 12,411), but raises the
+Java-only variants 15,914 → 16,633.
+
+**Why it is not merged.** On `sim-integ-1215b` the JVM validation suite failed five tests, all from this change
+(master and t232 alone pass them; replayed offline on the same stored probes under each tree):
+`test_val_downtown.py` Trebuchet and Jenner, `test_val_skid.py` Downtown Trebuchet and Jenner (the per-probe roof
+residual pins), `test_val_bf2.py::TestBF2FallToleranceOnTheBase::test_gyro_hit`. Two of the five are improvements
+(the BF2 gyro tie gap of 8 end states and the Jenner roof residual close). The Trebuchet ones are not: 5 probes (other
+unit at (13, 1)) to 7 (at (1, 15)) now lack a Java end state that master offers, on probes whose start hex carries
+the unit, so none of the pinned causes applies. Each is a tie at a node reached through a weak building: the run
+path the sim keeps for the variant crosses one, Java's goes around, and the collapse filter drops the sim's. E.g.
+probe (4, 6) facing 3 → (5, 8) facing 2, 8 MP, 3 hexes: Java via (5, 6), (5, 7); the sim via (4, 7), (4, 8), and
+(4, 8) is weak. The same for (6, 6) → (3, 8, 4), (4, 7) → (6, 10, 2), (5, 7) → (3, 9, 3) (all via (4, 8)) and
+(14, 4) → (12, 2, 0) (via (13, 3), (12, 3)). The exact fix is Java's tie order through weak buildings (TODO.md
+T-245), not a small change, so the merge was reverted on the integration branch and T-011 + T-232 kept; T-234 waits
+for T-245. No no-JVM test saw it: the branch re-recorded the corpus totals (T-252).

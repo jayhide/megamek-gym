@@ -29,10 +29,13 @@ That is the simultaneity rule end to end: a unit destroyed by the volley that
 resolves first, or stripped of a weapon by it, still lands everything it
 declared, and its last round is already out of the bin when the bin is hit.
 
-Not compared (and why): a unit Java reports with an ammunition explosion in the
-phase (the sim removes the unit or the location without transferring the
-blast), or with a fall or an ammunition cook-off before the next observation
-(damage outside weapon fire), is compared on ``destroyed`` only. Units that
+An ammunition explosion is replayed like any other damage: its pilot rolls,
+its critical rolls (every record Java wrote inside it, in order:
+``_next_crit_record``) and the unit's state after.
+
+Not compared (and why): a unit Java reports with a fall or an ammunition
+cook-off before the next observation (damage outside weapon fire) is compared
+on ``destroyed`` only. Units that
 moved while prone are not rebuilt in the final round (no firing report tells
 whether they stood).
 """
@@ -79,6 +82,11 @@ BARE_LEGS_CT = {"armor": {"CT": 0, "RL": 0, "LL": 0}}
 CT3 = {"armor": {"RL": 0, "LL": 0, "CT": 3}}
 # No head armor (head-blown-off fixtures, T-204)
 NO_HEAD_ARMOR = {"armor": {"HD": 0}}
+# Ammunition explosion fixtures: a Hunchback (Java weapon indices 0-3) with a
+# one-round AC/20 bin and a dry one, a Preta (0 and 2: its PPCs; the AMS kept)
+# with a full AMS bin; both with a bare left torso
+ONE_ROUND_BIN = {"armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3], "ammo": [1, 0]}
+PRETA_BARE_BIN = {"armor": {"LT": 0}, "weapons_destroyed": [0, 2]}
 
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
@@ -169,6 +177,28 @@ FIRE_EXCHANGE_FIXTURES = {
     # support hit.
     "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=57, dist=3, rounds=12,
                                       state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=85),
+    # Ammunition explosions that stop short of destroying everything inward
+    # (T-011: firing.apply_damage(.., ammo_explosion=True); seeds from a search
+    # of 12 and 24 duels, 2026-12-15). A Hunchback without weapons, left torso
+    # bare and turned to the attacker (a Hunchback without its AC/20), one round
+    # in its first AC/20 bin, the second dry: round 1, a medium laser leaves
+    # the left torso 7 of 12 structure, its critical roll (11) sets off the bin
+    # (20): 7 there, 13 into the center torso's structure (16 -> 3) past its 26
+    # points of armor, which stay (TWDamageManager.java:3342); a critical roll
+    # in each; the pilot ejects. Five of the twelve duels do not replay: the
+    # critical records name both bins alike (T-243).
+    "exchange_one_round_bin": dict(rl=HBK, opp=HBK, seed=7, dist=3, rounds=12,
+                                   state=({"weapons_destroyed": [2]}, ONE_ROUND_BIN),
+                                   facings={1: 2}, port=86),
+    # A Preta without weapons, left torso bare and turned to the attacker (a
+    # Preta), its AMS bin full (24) behind CASE: round 1, a light PPC (5)
+    # leaves the left torso 6 of 11 structure, its critical roll (9) sets off
+    # the bin: 6 there, CASE holds the other 18 (:1098-1107; the center torso
+    # untouched), the pilot takes two hits and stays (no automatic ejection);
+    # with the snub-nose PPC's 10 on the right torso the phase has 5 + 10 + the
+    # explosion's 6 = 21: Java's "20+ damage" roll (:933, 1009).
+    "exchange_preta_case": dict(rl=PRETA, opp=PRETA, seed=2, dist=3, rounds=12,
+                                state=({}, PRETA_BARE_BIN), facings={1: 2}, port=87),
 }
 
 
@@ -373,7 +403,16 @@ class _Phase:
     # (location, roll, hits, slots): rolls that stayed and ran out of slots
     crit_lost: list = field(default_factory=list)
     exploded: set = field(default_factory=set)        # entity ids with an ammo explosion
-    nested_rolls: int = 0                             # Java rolls inside an explosion's transfer
+    nested_rolls: int = 0                             # Java rolls inside an explosion's damage
+    # entity id -> Java's ammunition explosions not replayed yet: the
+    # ``crew_damage`` record ``explodeEquipment`` writes before the explosion's
+    # damage (source "explosion", applied or not; TWGameManager.java:24348-24350)
+    explosions: dict = field(default_factory=dict)
+    explosions_replayed: int = 0                      # ... matched by an explosion of the sim
+    # entity id -> seqs of the critical records whose roll is being resolved,
+    # innermost last: a roll inside an explosion takes a record written before
+    # the roll that set the explosion off (``_next_crit_record``)
+    crit_bounds: dict = field(default_factory=dict)
     cluster: deque = field(default_factory=deque)     # missiles per hitting salvo, current volley
     misses: dict = field(default_factory=dict)        # attacker id -> missed attack records
     # attacker id -> the sim's declared shots, (weapon, location, to-hit number):
@@ -384,10 +423,6 @@ class _Phase:
     crew: dict = field(default_factory=dict)
     eject_targets: list = field(default_factory=list)  # (entity id, Java's ejection target)
     crew_unapplied: dict = field(default_factory=dict)  # entity id -> Java's no-op damageCrew records
-    # entity id -> seqs of its hit-location and piloting-roll records: where a
-    # new damage event starts (``damage_event_seqs``; bounds the search for an
-    # explosion's outer critical record, ``_next_crit_record``)
-    event_seqs: dict = field(default_factory=dict)
 
 
 _LIMBS = (Location.RA, Location.LA, Location.RL, Location.LL)
@@ -497,18 +532,12 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         return loc, is_tac
 
     def check_critical(target, loc, rng=None, board=None):
-        # board: the ejection's landing hex (since the pilot-damage port)
-        rec = (None if target.entity_id in phase.exploded
-               else _next_crit_record(phase, target, loc))
-        if rec is None and target.entity_id in phase.exploded:
-            # The unit is out of the game. Java went on to transfer the blast
-            # (locations the sim still shows standing are gone there), so later
-            # hits on it are no longer comparable roll by roll.
-            dice.push2d6(2)
-            dice.cluster_roll = False
-            orig_check(target, loc, dice, board)
-            dice.cluster_roll = True
-            return
+        # board: the ejection's landing hex (since the pilot-damage port).
+        # A roll made inside an ammunition explosion (the explosion's own
+        # damage) runs inside the roll that hit the bin: the outer
+        # roll's record and its slots still to apply are kept and restored.
+        outer = (phase.crit_rec, phase.crit_names)
+        rec = _next_crit_record(phase, target, loc)
         if rec is None:
             errors.append(f"{where}: the sim rolls for a critical hit on unit "
                           f"{target.entity_id} {LOC_NAMES[loc]} where Java's next record is "
@@ -517,7 +546,10 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
             dice.cluster_roll = False
             orig_check(target, loc, dice, board)
             dice.cluster_roll = True
+            phase.crit_rec, phase.crit_names = outer
             return
+        bounds = phase.crit_bounds.setdefault(target.entity_id, [])
+        bounds.append(rec["seq"])
         phase.crit_rec = rec
         phase.crit_names = deque(rec["crits_applied"])
         if rec["location"] != LOC_NAMES[loc]:
@@ -553,7 +585,17 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
             errors.append(f"{where}: Java applied {list(phase.crit_names)} on unit "
                           f"{target.entity_id} {LOC_NAMES[loc]} (roll {rec['roll']}) "
                           f"that the sim did not")
-        phase.crit_rec = None
+        bounds.pop()
+        # Java's rolls inside the explosions this roll set off: written
+        # before this roll's record, every one made by the sim by now
+        inside = [(c["location"], c["roll"]) for c in phase.crits.get(target.entity_id, [])
+                  if c["seq"] < rec["seq"]]
+        if inside:
+            errors.append(f"{where}: Java's critical rolls {inside} on unit {target.entity_id}, "
+                          f"inside the explosion set off by roll {rec['roll']} on "
+                          f"{rec['location']}, not made by the sim")
+            del phase.crits[target.entity_id][:len(inside)]
+        phase.crit_rec, phase.crit_names = outer
 
     def apply_critical(target, loc, rng=None, board=None):
         if not phase.crit_names:
@@ -570,11 +612,32 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
         pool = firing.critical_pool(target, loc)
         matches = [e for e in pool if _sim_slot_label(e, target.template) == label]
         if label == "ammo":
+            q = phase.explosions.get(target.entity_id) or deque()
+            bound = phase.crit_rec["seq"] if phase.crit_rec is not None else None
             if len(matches) > 1:
-                java_ammo = phase.java_units[target.entity_id]["ammo"]
-                matches = [e for e in matches if java_ammo[e[1]]["destroyed"]] or matches
+                ju = phase.java_units.get(target.entity_id)
+                if ju is not None:
+                    java_ammo = ju["ammo"]
+                    matches = [e for e in matches if java_ammo[e[1]]["destroyed"]] or matches
+                else:
+                    # no Java state after the round (a game's last records):
+                    # a loaded bin when Java has an explosion before the roll's
+                    # record, a dry one otherwise
+                    boom = bool(q) and (bound is None or q[0]["seq"] < bound)
+                    matches = [e for e in matches
+                               if (target.ammo_remaining[e[1]] > 0) == boom] or matches
             if matches and target.ammo_remaining[matches[0][1]] > 0:
+                # the sim's explosion: Java's next one of the unit, written
+                # before the roll that set it off (explodeEquipment's pilot
+                # damage, then its damage and that damage's critical rolls)
                 phase.exploded.add(target.entity_id)
+                if not q or (bound is not None and q[0]["seq"] > bound):
+                    errors.append(f"{where}: the sim's ammunition explosion on unit "
+                                  f"{target.entity_id} {LOC_NAMES[loc]} has no Java explosion "
+                                  f"before the roll's record (next: {q[0] if q else None})")
+                else:
+                    q.popleft()
+                    phase.explosions_replayed += 1
         if not matches:
             errors.append(f"{where}: Java critical on unit {target.entity_id} "
                           f"{LOC_NAMES[loc]} {name!r} ({label}): no such slot in the sim's pool")
@@ -671,52 +734,59 @@ def _java_dice(phase: _Phase, dice: _Dice, errors: list[str], where: str):
 _SYSTEM_NAMES = {"Life Support", "Sensors", "Engine", "Hip", "Upper Leg", "Lower Leg",
                  "Foot", "Shoulder", "Upper Arm", "Lower Arm", "Hand"}
 
-_INWARD = {"RA": "RT", "LA": "LT", "RL": "RT", "LL": "LT", "RT": "CT", "LT": "CT"}
+def explosion_records(crew_damage: list[dict]) -> dict[int, deque]:
+    """Per entity, Java's ammunition explosions in seq order: the ``crew_damage``
+    record of the two pilot hits ``explodeEquipment`` deals before the
+    explosion's damage (``RollLog.setCrewDamageSource("explosion")``,
+    TWGameManager.java:24348-24350), written whether or not the hits land (a
+    dead, doomed or ejected crew: ``applied`` false, :18330-18405). An
+    explosion's own critical records come after it, the record of the roll
+    that hit the bin after those (``_next_crit_record``)."""
+    out: dict[int, list] = {}
+    for d in crew_damage:
+        if d.get("source") == "explosion":
+            out.setdefault(d["entity_id"], []).append(d)
+    return {i: deque(sorted(v, key=lambda d: d["seq"])) for i, v in out.items()}
 
 
-def damage_event_seqs(roll_log: dict) -> dict[int, list[int]]:
-    """Per entity, the seqs of its hit-location and piloting-roll records.
+def _own_record(log: list, explosions, bound: float) -> int | None:
+    """Index in *log* (a unit's critical records still to match, seq order) of
+    the record of the roll the sim is about to make; the records before it are
+    the rolls of the ammunition explosions that roll sets off, made inside it.
 
-    Each starts a new damage event on the unit: a hit location is written when
-    a location is rolled (``Mek.rollHitLocation`` -> ``RollLog.completeHitLocation``,
-    Mek.java:1989), before the damage it locates; a piloting roll at the end
-    of a phase, before the fall it may cause. An ammunition explosion's own
-    damage is not rolled for (``explodeEquipment`` builds ``new HitData(loc)``,
-    TWGameManager.java:24291), so an explosion's nested critical records and
-    the record of the roll that set it off lie before the unit's next such
-    record (``_next_crit_record``)."""
-    out: dict[int, list[int]] = {}
-    for k in ("hit_locations", "psrs"):
-        for r in roll_log.get(k, []):
-            out.setdefault(r["entity_id"], []).append(r["seq"])
-    return {i: sorted(v) for i, v in out.items()}
-
-
-def _crit_search_end(phase: _Phase, target, log: list) -> int:
-    """How many of *log*'s records (the target's critical records still to
-    match, the current one first) the nested-explosion search may look at:
-    those before the target's next damage event after the current record
-    (``damage_event_seqs``)."""
-    first = log[0]["seq"]
-    later = [q for q in phase.event_seqs.get(target.entity_id, ()) if q > first]
-    if not later:
-        return len(log)
-    end = min(later)
-    return sum(1 for r in log if r["seq"] < end)
+    Java writes a critical record once the roll's hits are applied
+    (``RollLog.recordCrit``, TWGameManager.java:23320). A hit on a loaded bin
+    explodes it on the spot (``explodeEquipment``): its pilot damage is
+    written (*explosions*: the explosions not replayed yet), then its damage
+    rolls criticals (TWDamageManager.java:928, 943, 1152), each written in
+    turn, a hit on another bin nesting one level deeper, and the record of
+    the roll that hit the bin comes last. Walking the records and explosions
+    in seq order, an explosion opens a level and a record with an ammunition
+    slot closes the innermost one; the roll's own record is the first at
+    which no level is open. Records past *bound* (the record of the roll this
+    one is made inside) belong to later rolls."""
+    exs = [e["seq"] for e in explosions]
+    depth, i = 0, 0
+    for k, rec in enumerate(log):
+        if rec["seq"] > bound:
+            return None
+        while i < len(exs) and exs[i] < rec["seq"]:
+            depth += 1
+            i += 1
+        if depth and any("Ammo" in n for n in rec["crits_applied"]):
+            depth -= 1
+        if depth == 0:
+            return k
+    return None
 
 
 def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
-    """Java's record for the critical roll the sim is about to make.
-
-    The roll log is written when a roll's critical hits have all been applied.
-    A critical on a loaded ammunition bin explodes it on the spot, and the
-    explosion's own damage (the bin's location, then inward) makes its critical
-    rolls before the roll that hit the bin is written: those nested records
-    come first in the log. The search for the outer record stops at the
-    target's next damage event (``_crit_search_end``): a later attack's or a
-    fall's critical rolls are not part of this roll's explosion. The sim does not resolve the transfer of an
-    explosion (the unit is removed, or with CASE the location), so the nested
-    records are dropped and the record that hit the bin is returned.
+    """Java's record for the critical roll the sim is about to make
+    (``_own_record``), taken out of the unit's queue; the records of the
+    explosions it sets off stay in front of the queue for the sim's rolls
+    inside them, which must use them all, in order, before this roll is over
+    (``_java_dice.check_critical``). None (nothing taken) when Java has no
+    such record or it is for another location.
 
     A record carries the location the hits were applied in: the location
     rolled on, or, when that one had no slot left, the one the hits moved
@@ -727,40 +797,22 @@ def _next_crit_record(phase: _Phase, target, loc) -> dict | None:
     log = phase.crits.get(target.entity_id, [])
     if not log:
         return None
-    inward = firing.critical_transfer_location(target, loc)
-    if inward != loc:
-        first = log[0]
-        if first["location"] == LOC_NAMES[loc] and (
-                first["roll"] <= 7 or any(n.endswith("_blown_off")
-                                          for n in first["crits_applied"])):
-            return log.pop(0)
-        # The hits are in ``inward``: its record, behind the nested ones if a
-        # loaded bin went off there.
-        loc = inward
-    name = LOC_NAMES[loc]
-    loaded = any(b.location == loc and target.ammo_remaining[i] > 0
-                 and not target.ammo_slot_hit[i]
-                 for i, b in enumerate(target.template.ammo))
-    if loaded:
-        # Locations an explosion here rolls on: this one, then inward
-        inside, cur = {name}, name
-        while cur in _INWARD:
-            cur = _INWARD[cur]
-            inside.add(cur)
-        outer = None
-        for k, rec in enumerate(log[:_crit_search_end(phase, target, log)]):
-            if rec["location"] not in inside:
-                break
-            if k and rec["location"] == name and any("Ammo" in n for n in rec["crits_applied"]):
-                outer = k       # a second bin going off nests one level deeper
-        if outer is not None:
-            rec = log[outer]
-            phase.nested_rolls += outer
-            del log[:outer + 1]
-            return rec
-    if log[0]["location"] != name:
+    bounds = phase.crit_bounds.get(target.entity_id)
+    k = _own_record(log, phase.explosions.get(target.entity_id, ()),
+                    bounds[-1] if bounds else float("inf"))
+    if k is None:
         return None
-    return log.pop(0)
+    rec = log[k]
+    name = LOC_NAMES[loc]
+    inward = firing.critical_transfer_location(target, loc)
+    if inward != loc and not (rec["location"] == name and (
+            rec["roll"] <= 7 or any(n.endswith("_blown_off") for n in rec["crits_applied"]))):
+        name = LOC_NAMES[inward]
+    if rec["location"] != name:
+        return None
+    del log[k]
+    phase.nested_rolls += k
+    return rec
 
 
 def _set_java_rolls(volley, phase: _Phase, errors: list[str], where: str) -> None:
@@ -935,6 +987,7 @@ class ExchangeResult:
     telemetry_checked: int = 0      # roll-log records whose to-hit number equals the telemetry's
     quiet_phases: int = 0           # phases with no hit, replayed (counted apart from ``phases``)
     nested_rolls: int = 0           # Java rolls inside an ammunition explosion's own damage
+    explosions: int = 0             # Java's ammunition explosions replayed by the sim's
     cover_leg_hits: int = 0         # hits on a leg that struck partial cover
     sides: dict = field(default_factory=dict)   # hit table -> hits located on it
     # (degrees off the target's facing, hit table) -> hits, attacks on a boundary
@@ -960,7 +1013,8 @@ class ExchangeResult:
                 f"{self.lost_weapon_hits}, mutual kills {self.mutual_kills}, AMS phases "
                 f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
                 f"{self.blown_off} ({self.blown_off_checked} outcomes compared), critical transfers {len(self.crit_transfers)}, order checked {self.order_checked}, cover leg hits "
-                f"{self.cover_leg_hits}, tables {dict(sorted(self.sides.items()))}; "
+                f"{self.cover_leg_hits}, explosions {self.explosions} ({self.nested_rolls} "
+                f"rolls inside), tables {dict(sorted(self.sides.items()))}; "
                 f"{len(self.errors)} errors")
 
 
@@ -1013,8 +1067,7 @@ def _psr_values(batch) -> list[int]:
     return sorted(out)
 
 
-def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: dict,
-                        exploded=()) -> None:
+def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: dict) -> None:
     """The firing phase's end-of-phase piloting rolls, up to the dice: the
     triggers the sim queued itself while resolving the phase on Java's dice
     (critical hits through ``_apply_critical_choice``, 20+ damage) and its base
@@ -1032,10 +1085,6 @@ def _compare_phase_psrs(res: ExchangeResult, where: str, units: dict, roll_log: 
     ``TestFall`` / ``TestPilotingBase``) and replayed on Java's dice in
     ``test_val_get_up.py``, ``test_val_leg_loss.py`` and ``test_val_pilot.py``."""
     for o, unit in units.items():
-        if unit.entity_id in exploded:
-            # an ammunition explosion in the phase: the sim's unit is compared on
-            # ``destroyed`` only (module docstring), so are its piloting rolls
-            continue
         java = sorted((p for p in roll_log.get("psrs", [])
                        if p["entity_id"] == unit.entity_id and p.get("base_modifier_count", -1) >= 0
                        and "reactor shutdown" not in p["trigger"]), key=lambda p: p["seq"])
@@ -1236,7 +1285,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             java_units=java_after,
             crew={i: deque(sorted(v, key=lambda c: c["seq"])) for i, v in crew_recs.items()},
             crew_unapplied=crew_unapplied, misses=misses,
-            event_seqs=damage_event_seqs(roll_log))
+            explosions=explosion_records(roll_log.get("crew_damage", [])))
         n_hits = sum(len(v) for v in attacks.values())
 
         # --- the sim's firing phase on those dice ---
@@ -1261,7 +1310,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         with _java_dice(phase, dice, res.errors, where):
             rl_result, opp_results = game._resolve_firing()
         results = {0: rl_result, 1: opp_results[0]}
-        _compare_phase_psrs(res, where, units, roll_log, phase.exploded)
+        _compare_phase_psrs(res, where, units, roll_log)
         _compare_declared(res, where, decl_reports, id_of, phase, roll_log)
         if not n_hits:
             # every shot missed (or none was fired): the declarations and the
@@ -1277,6 +1326,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         res.crit_transfers += [(where, *t) for t in phase.crit_transfers]
         res.crit_lost += [(where, *t) for t in phase.crit_lost]
         res.nested_rolls += phase.nested_rolls
+        res.explosions += phase.explosions_replayed
         for r in (rl_result, opp_results[0]):
             res.cover_leg_hits += sum(1 for h in r.get("hits", []) if h.get("cover"))
         for h in roll_log.get("hit_locations", []):
@@ -1299,12 +1349,17 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         for tid, q in crits.items():
             # Rolls made by a fall or after an ammunition explosion are outside
             # what the sim resolves here.
-            if q and tid not in phase.exploded and tid not in psr_units:
+            if q and tid not in psr_units:
                 res.errors.append(f"{where}: {len(q)} Java critical rolls on unit {tid} "
                                   f"not made by the sim: "
                                   f"{[(c['location'], c['roll']) for c in q]}")
         if dice.q:
             res.errors.append(f"{where}: {len(dice.q)} queued dice left over")
+        for tid, q in phase.explosions.items():
+            # a heat-phase explosion (cooked) or a fall's is not weapon fire
+            if q and tid not in psr_units and tid not in cooked:
+                res.errors.append(f"{where}: {len(q)} Java ammunition explosion(s) on unit "
+                                  f"{tid} not made by the sim")
         for tid, q in phase.crew.items():
             # pilot records the weapon fire does not make: a fall's (in psr_units)
             left = [c for c in q if tid not in psr_units]
@@ -1385,8 +1440,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             fell = unit.entity_id in psr_units or unit.entity_id in cooked
             if unit.destroyed != java_dead and not pilot and not fell:
                 res.errors.append(f"{tag}: destroyed sim={unit.destroyed} java={java_dead}")
-            if (unit.entity_id in phase.exploded or unit.entity_id in psr_units
-                    or unit.entity_id in cooked):
+            if unit.entity_id in psr_units or unit.entity_id in cooked:
                 res.units_destroyed_only += 1
                 continue
             res.units_compared += 1

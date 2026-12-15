@@ -391,7 +391,9 @@ class TestAmmoExplosionWithCase:
         from megamek_gym.sim.heat import check_overheat
         unit = self._preta()
         unit.heat = 33
-        effects = check_overheat(unit, ReplayRng([2, 2, 6, 6, 6, 6]))  # 4 < 8: explodes; 2 pilot hits, awake
+        # 4 < 8: explodes; 2 pilot hits, awake; the explosion's roll on the left
+        # torso (2: none), CASE holds the rest
+        effects = check_overheat(unit, ReplayRng([2, 2, 6, 6, 6, 6, 1, 1]))
         assert effects["ammo_explosion"] and not unit.destroyed
         assert unit.loc_destroyed[Location.LT] and unit.engine_hits == 2
 
@@ -400,7 +402,9 @@ class TestAmmoExplosionWithCase:
         from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
         unit = Unit(UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=0, owner=0)
         unit.heat = 33
-        effects = check_overheat(unit, ReplayRng([2, 2, 6, 6, 6, 6, 6, 6]))  # + pilot awake twice, ejection
+        # + pilot awake twice, ejection; the explosion's rolls on the left and the
+        # center torso (2s)
+        effects = check_overheat(unit, ReplayRng([2, 2, 6, 6, 6, 6, 6, 6, 1, 1, 1, 1]))
         assert effects["ammo_explosion"] and unit.destroyed
 
 
@@ -510,7 +514,8 @@ class TestCookOffOrderAndBin:
         unit = TestAmmoExplosionWithCase()._preta()
         unit.heat = 28
         # shutdown roll first: 3 < TN 10 -> shut down; then ammo: 4 < 8 -> explodes
-        effects = check_overheat(unit, ReplayRng([1, 2, 2, 2, 6, 6, 6, 6]))
+        # (and the explosion's left-torso roll, 2)
+        effects = check_overheat(unit, ReplayRng([1, 2, 2, 2, 6, 6, 6, 6, 1, 1]))
         assert effects == {"shutdown": True, "ammo_explosion": True, "ammo_roll": (8, 4)}
         assert unit.shutdown and not unit.destroyed and unit.loc_destroyed[Location.LT]
 
@@ -532,12 +537,12 @@ class TestCookOffOrderAndBin:
         treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
         treb.heat = 28
         treb.ammo_remaining = [5, 15]
-        check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3))          # no shutdown, explodes
+        check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3 + [1, 1] * 2))  # + 2 crit rolls          # no shutdown, explodes
         assert treb.ammo_slot_hit == [False, True]
         assert treb.loc_destroyed[treb.template.ammo[1].location]
         treb = Unit(UNIT_TEMPLATES[TBT], entity_id=0, owner=0)
         treb.heat = 28
         treb.ammo_remaining = [5, 15]
         treb.ammo_slot_hit[1] = True                           # a crit already hit that slot
-        check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3))
+        check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3 + [1, 1] * 2))  # + 2 crit rolls
         assert treb.loc_destroyed[treb.template.ammo[0].location]

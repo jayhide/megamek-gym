@@ -496,11 +496,15 @@ COVERAGE = {
 # are counted by cause in test_princess_longrange)
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
-                    "decisions with every rank exact": 117,
+                    # 117 / 20,617 / 20,526 before the success-probability cache was
+                    # filled in validation (a path the collapse rule drops seeds
+                    # nothing) and a bridge-wrapped jump onto the deck rolled for
+                    # the water (princess_paths._climb_off_landings), 2026-12-15
+                    "decisions with every rank exact": 125,
                     "end states with a hazard": 2405,
                     "end states with a hazard: rank exact": 2403,
-                    "end states without a hazard": 20617,
-                    "end states without a hazard: rank exact": 20526,   # 20492 before reconstruct_unit's leg actuator flags (2026-12-07)
+                    "end states without a hazard": 20650,
+                    "end states without a hazard: rank exact": 20586,
                     "end state listed more often in Java's list": 1,
                     "not compared: behaviour is not Java's": 13,
                     "not compared: her unit has moved": 2,
@@ -510,7 +514,7 @@ SIM_DECISIONS = {
                  "end states with a hazard": 3108,
                  "end states with a hazard: rank exact": 3008,
                  "end states without a hazard": 22116,
-                 "end states without a hazard: rank exact": 21035,
+                 "end states without a hazard: rank exact": 21046,   # 21035 before the cache fix
                  "not compared: behaviour is not Java's": 1,
                  "not compared: her unit has moved": 1},
 }

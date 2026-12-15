@@ -29,6 +29,18 @@ Four of them failed the replay before 2026-12-09, each for one cause:
   matched by the replay to a later fall's ammunition roll on the same torso
   (``fire_exchange._next_crit_record`` looked past the fall's piloting and
   hit-location records for an explosion's outer record).
+
+Ammunition explosions: the eight of the fixture (a Jenner's SRM bin,
+from kicks, punches and a fall) go through the sim's own explosion -- armor
+skipped, a critical roll per location with structure hit, the rest inward --
+and every one of Java's rolls inside them is made by the sim, in order
+(``fire_exchange._own_record``: the records of an explosion's damage come
+before the record of the roll that set it off), the unit's state after
+compared like any other. ``test_explosions_replayed`` adds the six
+``physical_stream_games`` explosions in four games' last rounds (records
+only: no Java state after them), a Hunchback's chain of two AC/20 bins among
+them. Seeded errors: no transfer inward, no critical roll of the explosion's
+own, a roll on a location at 0 structure, Java's explosion records ignored.
 """
 
 from __future__ import annotations
@@ -83,7 +95,7 @@ def test_every_game_exact(games, swap):
     failed = {}
     totals = dict(rounds=0, physical=0, physical_hits=0, crit_rolls=0, blown_off=0,
                   blown_off_checked=0, limb_mounts_compared=0, falls=0, states_compared=0,
-                  heat_compared=0)
+                  heat_compared=0, explosions=0, nested_rolls=0)
     for tag, rec in games.items():
         res = _replay(rec, swap)
         if res.errors:
@@ -94,10 +106,12 @@ def test_every_game_exact(games, swap):
     assert totals == EXPECTED_TOTALS
 
 
-# summed over the 61 games, either direction (the same phases are replayed)
+# summed over the 61 games, either direction (the same phases are replayed);
+# states_compared 864 -> 872 since the explosion damage port: the unit of each of the eight
+# explosions, compared on ``destroyed`` only before, is compared in full
 EXPECTED_TOTALS = dict(rounds=436, physical=630, physical_hits=275, crit_rolls=336, blown_off=9,
-                       blown_off_checked=8, limb_mounts_compared=296, falls=72, states_compared=864,
-                       heat_compared=822)
+                       blown_off_checked=8, limb_mounts_compared=296, falls=72, states_compared=872,
+                       heat_compared=822, explosions=8, nested_rolls=12)
 
 
 # ---------------------------------------------------------------------------
@@ -139,15 +153,77 @@ def _old_engine_pool():
         firing.critical_pool = orig
 
 
+# the games with an ammunition explosion
+EXPLODED = ("w1_g05_s115", "w1_g09_s119", "w2_g01_s121", "w2_g05_s125", "w3_g05_s135",
+            "w4_g01_s141", "w4_g09_s149", "w4_g10_s1")
+# ... of them, those whose bin's location the hit had already taken to 0
+# structure: the explosion rolls no critical there (TWDamageManager.java:903)
+EXPLODED_AT_ZERO = ("w1_g09_s119", "w2_g01_s121", "w3_g05_s135", "w4_g09_s149")
+
+
 @contextmanager
-def _unbounded_search():
-    """The nested-explosion search with no bound (the replay before 2026-12-09)."""
-    orig = fire_exchange._crit_search_end
-    fire_exchange._crit_search_end = lambda phase, target, log: len(log)
+def _no_explosion_transfer():
+    """CASE in every location: the explosion stops at the bin's location (the
+    sim before the explosion damage port, but with the location's critical roll)."""
+    orig = firing.has_case
+    firing.has_case = lambda t, loc: True
     try:
         yield
     finally:
-        fire_exchange._crit_search_end = orig
+        firing.has_case = orig
+
+
+@contextmanager
+def _no_explosion_crit():
+    """The explosion's damage rolls no critical hit (the sim before the port, but
+    with the transfer)."""
+    orig = firing.apply_damage
+
+    def apply_damage(target, loc, damage, *a, ammo_explosion=False, **kw):
+        if not ammo_explosion:
+            return orig(target, loc, damage, *a, **kw)
+        check = firing._check_critical          # the replay's, at call time
+        firing._check_critical = lambda *a, **k: None
+        try:
+            return orig(target, loc, damage, *a, ammo_explosion=True, **kw)
+        finally:
+            firing._check_critical = check
+    firing.apply_damage = apply_damage
+    try:
+        yield
+    finally:
+        firing.apply_damage = orig
+
+
+@contextmanager
+def _crit_at_zero_structure():
+    """A location the explosion finds at 0 structure (not destroyed yet) rolls
+    its critical anyway: one structure point put back for the roll."""
+    orig = firing.apply_damage
+
+    def apply_damage(target, loc, damage, *a, ammo_explosion=False, **kw):
+        if ammo_explosion and target.armor[loc][2] == 0 and not target.loc_destroyed[loc]:
+            target.armor[loc][2] = 1
+            damage += 1
+        return orig(target, loc, damage, *a, ammo_explosion=ammo_explosion, **kw)
+    firing.apply_damage = apply_damage
+    try:
+        yield
+    finally:
+        firing.apply_damage = orig
+
+
+@contextmanager
+def _explosions_ignored():
+    """The replay without Java's explosion records: every roll takes the
+    unit's first record (an explosion's own rolls given to the roll that set
+    it off)."""
+    orig = fire_exchange._own_record
+    fire_exchange._own_record = lambda log, explosions, bound: 0 if log and log[0]["seq"] < bound else None
+    try:
+        yield
+    finally:
+        fire_exchange._own_record = orig
 
 
 @pytest.mark.parametrize("control, tags, message", [
@@ -155,9 +231,13 @@ def _unbounded_search():
     (_old_leg_rule, LEG_AT_ZERO, "Java's rule blows the limb off: False, the sim: True"),
     (_no_blow_off, BLOWN_OFF, "Java's rule blows the limb off: True, the sim: False"),
     (_old_engine_pool, ENGINE_SLOTS, "'Engine' (engine): no such slot in the sim's pool"),
-    (_unbounded_search, NESTED_SEARCH, "unit 1 falls in the sim: False, Java: True"),
+    (_no_explosion_transfer, EXPLODED, "not made by the sim"),
+    (_no_explosion_crit, EXPLODED, "not made by the sim"),
+    (_crit_at_zero_structure, EXPLODED_AT_ZERO, "where Java's next record is"),
+    (_explosions_ignored, EXPLODED, "not made by the sim"),
 ], ids=["leg-at-zero", "leg-at-zero-blown-off", "no-blow-off", "engine-slots",
-     "nested-search"])
+     "explosion-no-transfer", "explosion-no-crit", "explosion-crit-at-zero",
+     "explosion-records-ignored"])
 def test_control(games, control, tags, message):
     failed = {}
     with control():
@@ -191,7 +271,38 @@ def test_blown_off_in_javas_own_record(games, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# The replay's nested-explosion search on constructed records
+# Every stored explosion of the physical fixtures
+# ---------------------------------------------------------------------------
+
+STREAM = Path(__file__).parent / "data" / "physical_stream_games.json.gz"
+
+
+def test_explosions_replayed(games):
+    """The 8 explosions of this fixture and the 6 of ``physical_stream_games``
+    (four games' last rounds: the records, no Java state after them; one
+    Hunchback's two AC/20 bins, the second set off inside the first's blast,
+    and a Hunchback whose two bins go off in two rolls), every one replayed on
+    Java's dice through ``firing.apply_damage(.., ammo_explosion=True)`` with
+    every critical record inside it made by the sim, in order."""
+    with gzip.open(STREAM, "rt") as f:
+        stream = json.load(f)["games"]
+    got = {}
+    for tag, rec in {**games, **stream}.items():
+        res = _replay(rec, False)
+        assert not res.errors, (tag, res.errors[:4])
+        if res.explosions:
+            got[tag] = (res.explosions, res.nested_rolls, res.records_only)
+    assert got == {
+        "w1_g05_s115": (1, 2, 0), "w1_g09_s119": (1, 1, 0), "w2_g01_s121": (1, 1, 0),
+        "w2_g05_s125": (1, 2, 0), "w3_g05_s135": (1, 1, 0), "w4_g01_s141": (1, 2, 0),
+        "w4_g09_s149": (1, 1, 0), "w4_g10_s1": (1, 2, 0),
+        "physical_punch_left_3": (1, 2, 1), "physical_punch_left_4": (2, 3, 1),
+        "physical_punch_right_2": (1, 2, 1), "physical_preta_hunchback_2": (2, 3, 1),
+    }
+
+
+# ---------------------------------------------------------------------------
+# The replay's record order on constructed records
 # ---------------------------------------------------------------------------
 
 def _crit(seq, loc, roll, applied=()):
@@ -199,55 +310,87 @@ def _crit(seq, loc, roll, applied=()):
             "crits_applied": list(applied), "seq": seq}
 
 
+def _boom(seq):
+    return {"entity_id": 1, "hits": 2, "total": 2, "source": "explosion", "applied": True,
+            "seq": seq}
+
+
 def _jenner():
     from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
     return Unit(template=UNIT_TEMPLATES["Jenner JR7-D"], entity_id=1, owner=0)
 
 
-def _phase(crits, roll_log):
+def _hunchback():
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    return Unit(template=UNIT_TEMPLATES["Hunchback HBK-4G"], entity_id=1, owner=0)
+
+
+def _phase(crits, explosions=()):
     return fire_exchange._Phase(attacks={}, hit_locs={}, crits={1: list(crits)},
                                 weapon_names={}, java_units={},
-                                event_seqs=fire_exchange.damage_event_seqs(roll_log))
+                                explosions=fire_exchange.explosion_records(list(explosions)))
 
 
 # w4_g10_s1 round 6: a punch's damage moves from the destroyed right leg to the
 # right torso (roll 6, seq 25); then the end-of-phase piloting roll (26), the
 # fall's location (27), and the fall's 12 on the right torso (36) exploding the
-# SRM bin, whose own rolls (34, 35) are written before it
+# SRM bin: its pilot damage (28), then its own rolls (34, 35), written before 36
 _PUNCH_THEN_FALL = [_crit(25, "RT", 6), _crit(34, "RT", 3), _crit(35, "CT", 10, ["Standard Gyro"] * 2),
                     _crit(36, "RT", 12, ["Jump Jet", "Jump Jet", "SRM 4 Ammo"])]
-_EVENTS = {"hit_locations": [{"entity_id": 1, "seq": 20}, {"entity_id": 1, "seq": 23},
-                             {"entity_id": 1, "seq": 27}, {"entity_id": 2, "seq": 30}],
-           "psrs": [{"entity_id": 1, "seq": 26}]}
 
 
-def test_damage_event_seqs():
-    assert fire_exchange.damage_event_seqs(_EVENTS) == {1: [20, 23, 26, 27], 2: [30]}
+def test_explosion_records():
+    recs = [_boom(28), dict(_boom(12), entity_id=2), dict(_boom(40), applied=False),
+            dict(_boom(30), source="head")]
+    got = fire_exchange.explosion_records(recs)
+    assert {i: [d["seq"] for d in q] for i, q in got.items()} == {1: [28, 40], 2: [12]}
 
 
-def test_search_stops_at_the_next_damage_event():
-    """The punch's roll is its own record, not the fall's explosion behind the
-    piloting roll and the fall's hit location."""
+def test_roll_before_the_explosion_takes_its_own_record():
+    """The punch's roll is its own record, not the fall's explosion behind it."""
     from megamek_gym.sim.unit import Location
-    phase = _phase(_PUNCH_THEN_FALL, _EVENTS)
+    phase = _phase(_PUNCH_THEN_FALL, [_boom(28)])
     rec = fire_exchange._next_crit_record(phase, _jenner(), Location.RT)
     assert rec["seq"] == 25 and phase.nested_rolls == 0
     assert [r["seq"] for r in phase.crits[1]] == [34, 35, 36]
 
 
-def test_search_finds_the_outer_record_inside_one_event():
-    """The fall's own roll: the explosion's nested rolls (34, 35) come first,
-    the outer record (36) is returned and the nested ones dropped."""
+def test_roll_that_sets_the_explosion_off_takes_the_record_after_its_rolls():
+    """The fall's own roll: the explosion's rolls (34, 35) come first in the
+    log and stay there for the sim's rolls inside the explosion."""
     from megamek_gym.sim.unit import Location
-    phase = _phase(_PUNCH_THEN_FALL[1:], _EVENTS)
+    phase = _phase(_PUNCH_THEN_FALL[1:], [_boom(28)])
     rec = fire_exchange._next_crit_record(phase, _jenner(), Location.RT)
-    assert rec["seq"] == 36 and phase.nested_rolls == 2 and phase.crits[1] == []
+    assert rec["seq"] == 36 and phase.nested_rolls == 2
+    assert [r["seq"] for r in phase.crits[1]] == [34, 35]
 
 
-def test_control_unbounded_search_reaches_the_fall():
-    """Seeded error: without the bound the punch's roll takes the fall's."""
+def test_chain_explosion_nests():
+    """physical_preta_hunchback_2 round 12: a 9 on the left torso hits an
+    AC/20 bin (64; its explosion 57); the explosion's roll on the left torso
+    (63) hits the other bin (its explosion 61), whose damage, the torso at 0,
+    goes on to the center torso (62). Outer roll first, then each explosion's,
+    innermost last, as the sim makes them."""
     from megamek_gym.sim.unit import Location
-    phase = _phase(_PUNCH_THEN_FALL, _EVENTS)
-    with _unbounded_search():
-        rec = fire_exchange._next_crit_record(phase, _jenner(), Location.RT)
-    assert rec["seq"] == 36
+    hbk = _hunchback()
+    phase = _phase([_crit(62, "CT", 6), _crit(63, "LT", 8, ["AC/20 Ammo"]),
+                    _crit(64, "LT", 9, ["AC/20 Ammo"])], [_boom(57), _boom(61)])
+    assert fire_exchange._next_crit_record(phase, hbk, Location.LT)["seq"] == 64
+    phase.explosions[1].popleft()           # the sim's first explosion (57)
+    assert fire_exchange._next_crit_record(phase, hbk, Location.LT)["seq"] == 63
+    phase.explosions[1].popleft()           # ... and its second (61)
+    assert fire_exchange._next_crit_record(phase, hbk, Location.CT)["seq"] == 62
+    assert phase.crits[1] == [] and phase.nested_rolls == 3
+
+
+def test_roll_inside_an_explosion_stays_inside():
+    """A roll made inside an explosion takes no record written after the roll
+    that set the explosion off (``crit_bounds``): a sim that rolls once more
+    than Java there finds nothing, not the next attack's record."""
+    from megamek_gym.sim.unit import Location
+    phase = _phase([_crit(34, "RT", 3), _crit(36, "RT", 12, ["SRM 4 Ammo"]),
+                    _crit(40, "RT", 9)])
+    phase.crit_bounds[1] = [36]
+    assert fire_exchange._next_crit_record(phase, _jenner(), Location.RT)["seq"] == 34
+    phase.crits[1].pop(0)                   # 36: the outer one, taken already
+    assert fire_exchange._next_crit_record(phase, _jenner(), Location.RT) is None

@@ -81,6 +81,35 @@ class TestCaseUnitDoesNotEject:
         assert last_obs.get("phase") == "VICTORY" and final["destroyed"]
         assert final["crit_state"]["engine_hits"] == 3
 
+    def test_case_explosion_rolls_only_in_its_torso(self, preta_case_trace,
+                                                    preta_cookoff_trace):
+        """Java's own records of the Preta's AMS-bin explosions: after the
+        explosion's pilot-damage record (TWGameManager.java:24348-24350) come
+        its critical rolls, on the left torso only -- the structure it takes
+        rolls (TWDamageManager.java:928 / 943, :1152), CASE holds the rest
+        (:1098-1107) -- and then, for a critical hit, the record of the roll
+        that hit the bin. The cook-off finds the torso standing: exactly one
+        roll there. The sim's rule: ``tests/test_ammo_explosion.py``
+        ``TestCase``."""
+        seen = {}
+        for name, trace in (("crit", preta_case_trace), ("heat", preta_cookoff_trace)):
+            for obs, u in _victim_states(trace):
+                log = obs.get("roll_log") or {}
+                for e in log.get("crew_damage", []):
+                    if e["entity_id"] != u["id"] or e.get("source") != "explosion":
+                        continue
+                    inside = []
+                    for c in sorted((c for c in log.get("crits", [])
+                                     if c["entity_id"] == u["id"] and c["seq"] > e["seq"]),
+                                    key=lambda c: c["seq"]):
+                        if any("Ammo" in n for n in c["crits_applied"]):
+                            break           # the roll that hit the bin
+                        inside.append(c["location"])
+                    seen.setdefault(name, []).append(inside)
+        assert set(seen) == {"crit", "heat"}, seen
+        assert all(set(locs) <= {"LT"} for locs in seen["crit"]), seen
+        assert seen["heat"] == [["LT"]], seen
+
     def test_cook_off_preta_survives_hunchback_does_not(self, preta_cookoff_trace,
                                                         hunchback_cookoff_trace):
         def exploded(trace):

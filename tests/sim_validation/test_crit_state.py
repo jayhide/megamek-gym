@@ -14,6 +14,9 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 
+from contextlib import contextmanager
+
+from megamek_gym.sim import firing
 from megamek_gym.sim.firing import (
     _apply_critical_choice, _destroy_location, critical_pool,
 )
@@ -30,6 +33,25 @@ class CritStateResult:
     locations_lost: int = 0
     repeat_hits: int = 0          # crits on a slot of an already-destroyed item
     mismatches: list[str] = field(default_factory=list)
+
+
+@contextmanager
+def _explosion_damage_from_java():
+    """An ammunition explosion's damage left out of ``_apply_critical_choice``
+    (``firing.apply_damage(.., ammo_explosion=True)``): its critical
+    rolls are Java's records, applied one by one by this replay (written
+    before the record of the roll that set it off), and its damage is Java's
+    armor and lost locations, read after each observation. The damage itself
+    is pinned on Java's dice in ``test_physical_replay_games.py``."""
+    orig = firing.apply_damage
+
+    def apply_damage(target, loc, damage, *a, ammo_explosion=False, **kw):
+        return 0 if ammo_explosion else orig(target, loc, damage, *a, **kw)
+    firing.apply_damage = apply_damage
+    try:
+        yield
+    finally:
+        firing.apply_damage = orig
 
 
 def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStateResult:
@@ -94,7 +116,8 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
                 if match[0] == "ammo" and unit.ammo_remaining[match[1]] > 0:
                     rng = ReplayRng(pilot_dice.pop(0) if pilot_dice else [])
                 try:
-                    _apply_critical_choice(unit, loc, *match, rng, board)
+                    with _explosion_damage_from_java():
+                        _apply_critical_choice(unit, loc, *match, rng, board)
                 except IndexError as e:
                     result.mismatches.append(f"{where}: the sim's pilot rolls for the explosion "
                                              f"on {crit['location']} need more dice than Java "
