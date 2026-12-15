@@ -44,7 +44,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Reward
 
-- **D-012** Value knockdowns in the reward (expected falls caused minus risked): damage term ignores the strategic value of a fall; kicked units fail ~28-30%; relevant to the melee roadmap step. *Next:* size from stored games: win-share change after a fall vs matched no-fall rounds; 1-2 h, no training. [B-195](BACKLOG-archive.md#b-195)
+- **D-027** Enemy falls in the reward (user decision before learned melee trains): a fall costs its side 6-18 hp of W - L beyond its damage, own falls already charged 0.5 (10 hp), enemy falls 0; kicks mostly paid by damage within 3 rounds. *Next:* user picks mirror-or-not; then learned-melee arm with / without, 2 seeds, one light cell. [2026-12-15](2026-12-15-knockdown-value.md)
 - **D-013** No-contact cost with a k=3 grace period: nc01 solves Desert standoffs but taxes Trebuchet (-3.5 W-L pooled); approach swap shows the tax is not in the approach ([2026-12-14](2026-12-14-treb-approach-swap.md)), so Treb predicted no change. *Next:* Build contact-counter feature, then nc01+k=3 on 4 Desert cells x 2 seeds; box ~25 lane-h. [B-402](BACKLOG-archive.md#b-402)
 - **D-025** ExpectedDamageReward with expected weapon damage (cluster table, range-dependent damage): the reward reads static full-rack / short-range damage on every step. *Next:* Measure how far the per-step term moves on SRM / LRM / Snub-Nose carriers; hours, no training; then a user decision.
 - **D-026** No-contact cost: charge the round-cap step by its real line of sight: the terminal step now carries it (`round_end`); ~c·γ^n per capped game (0.003 at cap 40). *Next:* Fold in as its own switch with the next no-contact arm. [2026-12-09](2026-12-09-no-contact-cost.md)
