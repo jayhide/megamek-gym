@@ -9,7 +9,19 @@ when total woods points >= 3.
 
 from __future__ import annotations
 
+import hashlib
 import math
+import os
+import shutil
+import time
+from array import array
+from collections import OrderedDict
+from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: concurrent builders each build
+    fcntl = None
 
 from megamek_gym.sim.board import Board, Terrain, _EVEN_COL_DIRS, _ODD_COL_DIRS
 from megamek_gym.sim.elevation import hex_elevation
@@ -1116,33 +1128,224 @@ def java_los(board: Board, ax: int, ay: int, a_abs: int, a_height: int,
     return los
 
 
+# -- table cache --------------------------------------------------------------
+#
+# The eager table is a pure function of the board's terrain and of this module's
+# code (with board.py and elevation.py, which it reads through). Building it
+# costs seconds (16x17: ~2-5 s, 32x17: ~25-45 s), so finished tables are kept
+# by content: in-process (``_TABLE_MEMO``: content-equal boards built by tests
+# or several envs share one build) and on disk (``MEGAMEK_LOS_CACHE_DIR``,
+# default ``$XDG_CACHE_HOME/megamek-gym/los`` or ``~/.cache/megamek-gym/los``;
+# ``off`` disables it), so a new process -- an xdist worker, a training lane's
+# env worker -- reads instead of building. The key is a digest of the source
+# fingerprint (the three files' bytes) and every per-board field except the
+# geometry tables derived from width / height and the cost tables derived
+# from the terrain fields, so neither a code change nor a terrain difference
+# can hand out a stale table. Files are written atomically (temp file +
+# ``os.replace``) under an exclusive lock that also makes concurrent builders
+# of one board wait for the first; any I/O error (a read-only or missing
+# directory) falls back to the build.
+
+_LOS_CACHE_FORMAT = b"MMLOS1\n"
+_LOS_CACHE_ENV = "MEGAMEK_LOS_CACHE_DIR"
+_TABLE_MEMO_MAX = 32
+_TABLE_MEMO: OrderedDict[bytes, tuple[list, list, list]] = OrderedDict()
+# Board fields the table does not read beyond what the key already holds:
+# derived from width / height (neighbor, distance, bearing tables) or from the
+# keyed terrain arrays (movement cost tables, the source HexData dict), and
+# the collapse counter (the terrain arrays themselves are keyed).
+_UNKEYED_BOARD_FIELDS = frozenset({
+    "neighbor_table", "_dist_table", "_bearing_table", "_wh",
+    "mp_cost_table", "elev_diff_table", "_hexes", "_terrain_generation",
+})
+_fingerprint: str | None = None
+
+
+def los_source_fingerprint() -> str:
+    """Digest of the code a table is a function of: this module, ``board.py``
+    and ``elevation.py`` (the only modules it imports or reads through)."""
+    global _fingerprint
+    if _fingerprint is None:
+        here = Path(__file__).resolve().parent
+        h = hashlib.sha256(_LOS_CACHE_FORMAT)
+        for name in ("los.py", "board.py", "elevation.py"):
+            h.update(name.encode() + b"\0" + (here / name).read_bytes() + b"\0")
+        _fingerprint = h.hexdigest()
+    return _fingerprint
+
+
+def los_table_key(board: Board) -> bytes:
+    """The cache key of ``board``'s eager table: source fingerprint plus every
+    board field outside ``_UNKEYED_BOARD_FIELDS`` (so a field added to
+    ``Board`` later is keyed without anyone remembering to)."""
+    fields = sorted((k, v) for k, v in vars(board).items()
+                    if k not in _UNKEYED_BOARD_FIELDS)
+    h = hashlib.sha256(los_source_fingerprint().encode())
+    h.update(repr(fields).encode())
+    return h.digest()
+
+
+def los_cache_dir() -> Path | None:
+    """The on-disk cache directory, or None when disabled
+    (``MEGAMEK_LOS_CACHE_DIR`` = ``off`` / ``0`` / empty)."""
+    env = os.environ.get(_LOS_CACHE_ENV)
+    if env is not None:
+        if env.strip().lower() in ("", "0", "off", "none", "false"):
+            return None
+        return Path(env)
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return Path(base) / "megamek-gym" / "los"
+
+
+def _cache_file(cache_dir: Path, key: bytes) -> Path:
+    return cache_dir / los_source_fingerprint()[:16] / (key.hex() + ".los")
+
+
+def _encode_table(key: bytes, los: list, mod: list, cover: list) -> bytes | None:
+    """File body: format tag, key, pair count, SHA-256 of the payload, payload
+    (line of sight and cover as 0 / 1 bytes, modifier as signed bytes)."""
+    if any(m < -128 or m > 127 for m in mod):
+        return None
+    payload = bytes(los) + bytes(cover) + array("b", mod).tobytes()
+    return b"".join((_LOS_CACHE_FORMAT, key, len(los).to_bytes(8, "little"),
+                     hashlib.sha256(payload).digest(), payload))
+
+
+def _decode_table(data: bytes, key: bytes, n: int) -> tuple[list, list, list] | None:
+    """The arrays of a file written by ``_encode_table`` for ``key``, or None
+    for anything else (another key or format, a truncated or altered body)."""
+    head = len(_LOS_CACHE_FORMAT) + len(key) + 8
+    off = head + 32
+    if (len(data) != off + 3 * n
+            or data[:head] != _LOS_CACHE_FORMAT + key + n.to_bytes(8, "little")
+            or hashlib.sha256(data[off:]).digest() != data[head:off]):
+        return None
+    los, cover = data[off:off + n], data[off + n:off + 2 * n]
+    if los.strip(b"\0\1") or cover.strip(b"\0\1"):
+        return None
+    mod = array("b")
+    mod.frombytes(data[off + 2 * n:])
+    return list(map(bool, los)), mod.tolist(), list(map(bool, cover))
+
+
+def _read_cached(path: Path, key: bytes, n: int) -> tuple[list, list, list] | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return _decode_table(data, key, n)
+
+
+def _write_cached(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _prune_old_fingerprints(fp_dir: Path, max_age_s: float = 7 * 86400) -> None:
+    """Drop other fingerprints' directories untouched for a week (old code)."""
+    now = time.time()
+    try:
+        for d in fp_dir.parent.iterdir():
+            if d != fp_dir and d.is_dir() and now - d.stat().st_mtime > max_age_s:
+                shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def cached_table_arrays(board: Board, build) -> tuple[list, list, list]:
+    """(los, mod, cover) flat arrays of ``board``'s eager table: from the
+    in-process memo, else the disk cache, else ``build()`` (stored in both).
+    The arrays are shared between tables: never mutate them."""
+    key = los_table_key(board)
+    hit = _TABLE_MEMO.get(key)
+    if hit is not None:
+        _TABLE_MEMO.move_to_end(key)
+        return hit
+    n = (board.width * board.height) ** 2
+    cache_dir = los_cache_dir()
+    arrays = None
+    if cache_dir is None:
+        arrays = build()
+    else:
+        path = _cache_file(cache_dir, key)
+        arrays = _read_cached(path, key, n)
+        if arrays is None:
+            arrays = _build_locked(path, key, n, build)
+    _TABLE_MEMO[key] = arrays
+    if len(_TABLE_MEMO) > _TABLE_MEMO_MAX:
+        _TABLE_MEMO.popitem(last=False)
+    return arrays
+
+
+def _build_locked(path: Path, key: bytes, n: int, build) -> tuple[list, list, list]:
+    """Build under an exclusive lock on the cache file's lock, so processes
+    starting together on one board (a lane's env workers) build it once;
+    without a usable directory, just build."""
+    try:
+        new_dir = not path.parent.exists()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(path.with_name(path.name + ".lock"), "a+b")
+    except OSError:
+        return build()
+    if new_dir:
+        _prune_old_fingerprints(path.parent)
+    with lock:
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError:
+                pass
+        arrays = _read_cached(path, key, n)   # built by another process meanwhile
+        if arrays is None:
+            arrays = build()
+            data = _encode_table(key, *arrays)
+            if data is not None:
+                _write_cached(path, data)
+    return arrays
+
+
 class LosTable:
     """Precomputed LOS + terrain modifier + partial cover lookup for all hex pairs.
 
     Built eagerly over every pair: the pristine table of a board, shared by
     every Game on it (``game._PRISTINE_LOS_CACHE``). After a terrain change
-    (a collapse) a Game uses a ``LazyLosTable`` instead.
+    (a collapse) a Game uses a ``LazyLosTable`` instead. The three arrays come
+    from the table cache (``cached_table_arrays``: in-process memo, then disk)
+    unless ``cache`` is False, which builds them here (the reference build).
     """
 
-    def __init__(self, board: Board) -> None:
+    def __init__(self, board: Board, cache: bool = True) -> None:
         self.board = board
         self._terrain_generation = board._terrain_generation
         w, h = board.width, board.height
-        size = w * h * w * h
-        # Parallel flat arrays: LOS boolean + terrain modifier int + partial cover boolean
-        self._los = [False] * size
-        self._mod = [0] * size
-        self._cover = [False] * size
         # los_effects for units off the hex surface (prone, in water, on a
         # bridge deck above it), keyed by both heights (LosTable.effects)
         self._state_cache: dict[tuple, tuple[bool, int, bool]] = {}
         self._w = w
         self._h = h
-        self._compute()
+        # Parallel flat arrays: LOS boolean + terrain modifier int + partial cover boolean
+        if cache:
+            self._los, self._mod, self._cover = cached_table_arrays(
+                board, self._compute)
+        else:
+            self._compute()
 
-    def _compute(self) -> None:
+    def _compute(self) -> tuple[list, list, list]:
+        """Fill the three arrays over every pair (the eager build); returns them."""
         w, h = self._w, self._h
         board = self.board
+        size = w * h * w * h
+        self._los = [False] * size
+        self._mod = [0] * size
+        self._cover = [False] * size
         for y1 in range(h):
             for x1 in range(w):
                 idx1 = y1 * w + x1
@@ -1157,6 +1360,7 @@ class LosTable:
                         self._cover[flat] = compute_partial_cover(
                             board, x1, y1, x2, y2
                         )
+        return self._los, self._mod, self._cover
 
     def has_los(self, x1: int, y1: int, x2: int, y2: int) -> bool:
         idx1 = y1 * self._w + x1

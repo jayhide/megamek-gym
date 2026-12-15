@@ -44,10 +44,10 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 
 **Important: `--megamek-dir ../megamek` is always available.** The sibling `../megamek` repo is checked out and ready. Pass `--megamek-dir ../megamek` to pytest and it will launch JVMs as needed for integration and validation tests. There is no barrier to running any test suite — just use the commands below.
 
-**How to run tests:** Run them directly — do NOT use `run_in_background`. The JVM suites fit the 2-minute tool timeout; the unit suite does not (~10 min, table below): give it `timeout` 600000:
+**How to run tests:** Run them directly — do NOT use `run_in_background`. The JVM suites fit the 2-minute tool timeout; the unit suite does not (~6 min, table below): give it `timeout` 600000:
 
 ```bash
-# Unit tests (default, ~10 min)
+# Unit tests (default, ~6 min)
 poetry run pytest -v
 
 # Integration tests (~25s) — requires JVM
@@ -80,7 +80,7 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 **Typical timing** (workstation: 8 cores / 16 threads):
 | Suite | Time |
 |-------|------|
-| Unit (default) | ~10 min: 3,454 tests, ~3,800 CPU-s (2026-12-15; not timed idle: 594–709 s wall under load 5–22 from other agents) |
+| Unit (default) | ~6 min: 3,557 tests, 357 s wall, ~2,150 CPU-s at `-n 8` with a cold LOS table cache (2026-12-15; 542 s, ~3,840 CPU-s before the cache) |
 | Integration (`-m integration`) | ~25s |
 | Validation (`-m validation`) | ~60s |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
