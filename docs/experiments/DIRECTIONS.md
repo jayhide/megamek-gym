@@ -34,7 +34,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Firing control
 
-- **D-009** Powered firing search: per-state plan choice vs fixed rule: 12-rollout search could not resolve +3 (SE 4-5); decides scalar heat action vs full firing action space. *Next:* 48-rollout search + re-score, Jenner / Hunchback mirrors, 200 games, ~4-6 h workstation. [2026-11-25](2026-11-25-firing-headroom.md) [B-128](BACKLOG-archive.md#b-128) (running: 2026-12-15-powered-firing-search.md)
+- **D-009** Powered firing search: per-state plan choice vs fixed rule: 12-rollout search could not resolve +3 (SE 4-5); decides scalar heat action vs full firing action space. *Next:* 48-rollout search + re-score, Jenner / Hunchback mirrors, 200 games, ~4-6 h workstation. [2026-11-25](2026-11-25-firing-headroom.md) [B-128](BACKLOG-archive.md#b-128) (paused, partial reading: [2026-12-15](2026-12-15-powered-firing-search.md); Jenner 140 games to go)
 
 ### Observation
 
