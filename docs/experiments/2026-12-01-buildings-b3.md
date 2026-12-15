@@ -420,3 +420,7 @@ never searched).
   BattleForce 2 cells only (a different RL list changes the policy's draws); 21 of 88 differ from
   `game_hashes_long.json` (hbk_downtown, jenner_bf2_jumpaction, locust_downtown). Master `45d7dae` is identical to
   the short reference.
+- Unit suite (`-n 6`, compiled): 3,541 passed, 5 failed. Four are the game-hash cases above (`jenner_downtown_sprint`,
+  `hbk_downtown_long`, both forms), not re-recorded. The fifth, `test_pred_reply.py::TestOracleHex`, pins counts of
+  random BattleForce 2 games, whose trajectories changed through the weak bridge: re-pinned (293 -> 277 decisions;
+  290 / 32 -> 274 / 31 valid / fell).
