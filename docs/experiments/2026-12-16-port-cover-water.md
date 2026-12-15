@@ -95,6 +95,15 @@ Live suites run on the merged Java beside the new files: `test_val_water_jump.py
 switched back, so not from this port (T-352). Unit suite: `test_heat_capacity.py` Preta fails on
 the merged data with or without the port (T-353).
 
+Whole-game parity gate (`outcome_parity.py gate --workers 4`, tree `c8c1a14599`, 61 cells, 25,000
+games, measured): one MOVED group, none BRANCH.
+
+- `princess__jenner_v_jenner__battleforce2__park3-13`: WIN gap +1.5 -> +10.0, LOSS -2.0 -> -7.8.
+  Cause: the parked Jenner stands on (3, 13), depth-1 water, for the whole game: Princess's fire at
+  it now takes the water +1 (and the RL jumps into that water roll one harder); the cell's Java
+  reference is the pre-merge Java, which had neither. Expected to close when T-208 re-collects the
+  reference on the merged Java (T-350); not re-recorded.
+
 ## Conclusion
 
 Both T- lines are ported and pinned live; T-210 and T-211 are deleted. What stays: the old-rule
