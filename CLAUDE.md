@@ -50,10 +50,10 @@ All tests are unified under pytest with markers. **Run after any non-trivial cod
 # Unit tests (default, ~6 min)
 poetry run pytest -v
 
-# Integration tests (~25s) — requires JVM
+# Integration tests (~1.5 min) — requires JVM
 poetry run pytest -m integration --megamek-dir ../megamek -v
 
-# Validation tests (~60s) — requires JVM
+# Validation tests (~10 min, peak ~7 GB) — requires JVM
 poetry run pytest -m validation --megamek-dir ../megamek -v
 ```
 
@@ -81,8 +81,8 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 | Suite | Time |
 |-------|------|
 | Unit (default) | ~6 min: 3,566 tests, 347 s wall, ~2,040 CPU-s at `-n auto` with a warm LOS table cache, load 6.6 at the start (2026-12-15, another agent's suite running; at `-n 8`, partly warm: 476 s, ~2,520 CPU-s; before the cache: 542 s, ~3,840 CPU-s at `-n 8`) |
-| Integration (`-m integration`) | ~25s |
-| Validation (`-m validation`) | ~60s |
+| Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-15, idle machine: 76 s) |
+| Validation (`-m validation`) | ~10 min: 274 tests at 4 JVMs, pytest process peak 7.0 GB RSS (2026-12-15, idle: 595 s; 19 min under load) |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
 
 **Markers:**
