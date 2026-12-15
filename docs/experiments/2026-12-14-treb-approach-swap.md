@@ -1,10 +1,10 @@
 # Trebuchet Desert under the no-contact cost: is the rushed approach the lever of the tax?
 
-> **Bottom line** — *Trebuchet nc01 tax: approach swap* · kind `diagnostic` · verdict `in-progress`
+> **Bottom line** — *Trebuchet nc01 tax: approach swap* · kind `diagnostic` · verdict `rejected`
 > **Q:** Does holding the frozen nc01 Trebuchet's approach to the control (sbrep) policy recover its no-contact-cost tax on Desert Mountain 2?
-> **A:** Running.
+> **A:** No: sbrep's approach on frozen nc01 restores the pace (first sight r 3.22) but W-L falls -2.0 [-3.8, -0.1] vs a tax of 5.5; the rushed approach costs sbrep the whole tax. Mismatch, not a lever: D-013 premise unsupported.
 
-Date: 2026-12-14 · Status: in-progress
+Date: 2026-12-14 · Status: concluded (rule branch C: not the lever)
 Git: megamek-gym games played at the deploy **`753d2ef`** (clean detached worktree, compiled pathfinder
 `f57cc0dd3a1bc2bc` = the box's), the tree the checkpoints trained on; the tool (`tools/analysis/approach_swap.py`, a
 `policy` hook in `loss_anatomy.run`) copied into it. megamek unused (no JVM).
@@ -84,6 +84,89 @@ under A it should be ≈ −G), per-pair values, first-contact round and opening
 
 ## Results
 
+Run 2026-12-14 19:55–20:09 PST on the workstation, worktree at `753d2ef`, compiled pathfinder `f57cc0dd3a1bc2bc`, 8
+processes, one torch thread each: 68 jobs of 1,000 games (60 swap arms, 8 base blocks env 3,001–5,000), all exit 0,
+13.5 min wall. Records, job script, `score.py` → `score.txt` / `scores.json` in `runs/analysis/treb_approach_swap_1214/`
+(gitignored). `nc01` / `sbrep` env seeds 1–3,000 carried [C] (paths above); everything else measured here.
+
+### Per arm (env seeds 1–5,000, two pairs, 10,000 games per arm)
+
+| Arm | W − L (± SE) | per pair 9401 / 9402 | first sight round / distance | rounds before contact P | expected exchange per game, HP: opening / re-contact / continuing |
+|---|---|---|---|---|---|
+| `nc01` | +52.2 ± 0.8 | +53.3 / +51.2 | 1.78 / 6.8 | 0.78 | +0.77 / +3.36 / +21.55 |
+| `sbrep` | +57.7 ± 0.8 | +59.9 / +55.6 | 3.22 / 5.1 | 2.35 | +2.78 / +5.45 / +19.58 |
+| `H1` | +49.8 ± 0.8 | +49.7 / +49.9 | 2.18 / 5.9 | 1.18 | +1.27 / +3.23 / +20.18 |
+| `H2` | +50.5 ± 0.8 | +50.5 / +50.5 | 2.57 / 5.3 | 1.57 | +2.04 / +3.13 / +19.56 |
+| **`H3`** | **+50.3 ± 0.8** | +50.6 / +50.0 | 2.83 / 5.2 | 1.83 | +2.55 / +3.19 / +19.25 |
+| `Hinf` | +51.1 ± 0.8 | +51.6 / +50.6 | 3.22 / 5.1 | 2.35 | +2.78 / +3.17 / +19.21 |
+| `R3` | +51.5 ± 0.8 | +55.3 / +47.7 | 1.79 / 6.8 | 0.79 | +0.76 / +5.75 / +18.62 |
+| `Rinf` | +51.5 ± 0.8 | +55.3 / +47.6 | 1.78 / 6.8 | 0.78 | +0.77 / +5.74 / +18.61 |
+
+Approach rounds decided by `sbrep` per game: `H1` 1.00, `H2` 1.84, `H3` 2.38, `Hinf` 3.35 (handed over in 99–100 %);
+`R3` / `Rinf` hand over after 1.75 / 1.78 `nc01` rounds (its approach is ≤ 3 rounds in almost every game, so the two
+reverse arms are nearly the same games).
+
+**Manipulation check passed:** `Hinf` reproduces `sbrep`'s approach exactly on every count read (first sight 3.22 /
+5.1, P 2.35, opening exchange +2.78), and `R3` / `Rinf` reproduce `nc01`'s (1.78 / 6.8, +0.77).
+
+### Paired Δ(W − L) (95 % CI)
+
+| Δ | value | per pair |
+|---|---|---|
+| T = `sbrep` − `nc01` | **+5.5 [+3.5, +7.5]** | +6.6 / +4.4 |
+| G_1 = `H1` − `nc01` | −2.4 [−4.1, −0.7] | −3.5 / −1.3 |
+| G_2 = `H2` − `nc01` | −1.7 [−3.6, +0.2] | −2.7 / −0.7 |
+| **G_3 = `H3` − `nc01`** | **−2.0 [−3.8, −0.1]** | −2.7 / −1.2 |
+| G_inf = `Hinf` − `nc01` | −1.1 [−3.0, +0.7] | −1.7 / −0.6 |
+| `Hinf` − `H3` | +0.8 [−0.3, +1.9] | +1.0 / +0.7 |
+| `R3` − `sbrep` | **−6.3 [−8.1, −4.5]** | −4.6 / −7.9 |
+| `R3` − `nc01` | −0.8 [−2.6, +1.1] | +2.0 / −3.5 |
+
+T on these games (+5.5) is larger than the pooled reading of the spread entry (3.5 over 5,000 games per checkpoint
+including the two eval blocks): the env 1–1,000 block in both is the one where `sbrep` read high; within that entry's
+noise.
+
+### Decision rule: which branch fired
+
+- **E** does not fire: T's CI [+3.5, +7.5] excludes 0.
+- **C — not the lever.** G_3 = −2.0, CI [−3.8, −0.1]: the lower bound is below 0 (not A / B) and the upper bound is below
+  0.5 T = 2.75. Holding the approach to the control's pace does not recover any of the tax; it costs `nc01` a further
+  ~2 points. No k recovers anything (G_1 … G_inf all ≤ −1.1), so no grace length is supported.
+
+### Beside the rule: the reverse arm
+
+Giving `sbrep` the rushed `nc01` approach (`R3`) costs it **−6.3**, the whole tax and a little more: `R3` reads like
+`nc01` (−0.8 [−2.6, +1.1]). Read with the forward arms, the approach is not a separable lever: each policy's play
+after first contact is fitted to its own approach. `sbrep`'s continuation needs its slow approach (from `nc01`'s
+first-contact states it loses 6), and `nc01`'s continuation does worse from `sbrep`'s states (re-contact exchange +3.2
+whichever approach it is handed, against `sbrep`'s +5.5; continuing +19.2 after the slow approach against +21.6 after
+its own). The tax is a property of the whole `nc01` policy, not of its first rounds: swapping the rounds the cost
+charges most leaves it where it was. Per pair the reverse is uneven (−4.6 / −7.9 against `sbrep`), the forward arms
+are negative on both pairs at every k.
+
+### Predictions scored
+
+- G_3 ≈ +2.5 (≈ 0.7 T): **wrong**, −2.0. `Hinf` ≈ `H3` within 1: right (+0.8). `R3` − `sbrep` ≈ −2.5: wrong in size
+  (−6.3), right in sign.
+- Branch A 55 % / B 20 % / **C 15 %** (fired) / D 10 % / E < 5 %.
+- `Hinf`'s first contact round within 0.1 of `sbrep`'s (90 %): right (3.22 / 3.22).
+
 ## Conclusion
 
+**Rejected: the rushed approach is not a lever that can be handed back.** With the control policy's approach
+substituted into the frozen `nc01` Trebuchet, the approach is restored exactly (first sight round 3.22, opening exchange
++2.78 HP, all as `sbrep`) and the tax is not recovered (G_3 −2.0 [−3.8, −0.1] against T +5.5); the reverse substitution
+gives the control the whole tax. The 2026-12-09 bucket reading (loss in the opening, continuation slightly better) was
+read as "the loss is the rushed approach"; it is instead a policy whose approach and continuation fit together, both
+different from the control's. For D-013 this removes the measured mechanism behind its Trebuchet prediction: a grace
+period would leave the approach uncharged, but restoring the approach alone does not restore the result. Whether a
+policy *trained* under a grace period re-learns the control's whole play on this cell is a training question the frozen
+swap cannot answer (eval-only cannot test joint retraining); by the rule D-013's Trebuchet prediction is "no change",
+so the grace period has to be justified by the standoff cells (where a grace keeps 78–80 % of the charge,
+[pre-reading](2026-12-08-no-contact-prereading.md)) or by a cheaper Trebuchet-only check, not by this cell's tax.
+
 ## Next steps
+
+1. **D-013 (grace period)**: premise edited; its Trebuchet guard is now an open prediction ("no change" by this rule),
+   not the reason for the build. If built, the Trebuchet run is the decisive arm, not a control.
+2. Nothing else proposed: the swap is the cheapest eval-only reading of the approach and it is decided.
