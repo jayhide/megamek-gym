@@ -347,7 +347,7 @@ expected-damage planes read the port of Princess's fire control, opponent-agnost
 
 ## Next steps
 
-- The user's decision whether kzero joins the default recipe (`docs/TODO.md` "Needs a user decision", T-240).
+- The user's decision whether kzero joins the default recipe (`docs/TODO.md` "Needs a user decision", T-260).
 - **D-028** Known reply on the cells not yet measured (Trebuchet Desert, Locust, Jenner / Preta Woodland, Downtown,
   BF2): rides the next full scoreboard retrain as its column if the user adopts kzero; otherwise a 2-cell file
   (Trebuchet Desert + Locust Desert, ~35 lane-h).
