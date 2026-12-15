@@ -13,6 +13,8 @@ Last updated: 2026-12-15.
 
 - `configs/queue_ent_anneal_1215.yaml` (D-015: constant / linear / late entropy anneal on Jenner Desert, Jenner Woodland, Trebuchet Desert, 2 seeds; 18 runs + 36 evals, ~81 lane-h; [entry](experiments/2026-12-15-ent-coef-anneal.md)). Dispatch as `99zc-ent-anneal.yaml` after the breadth queue drains: `git push box master`, restart the queue container. The deploy also puts the former `retrain-batch` sim on the box. User, 2026-12-14: no full scoreboard retrain; box files are focused one-area experiments.
 
+- D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume (about 1 h, 6 processes) only on the user's word: `./dispatch.sh resume.txt` in the session scratchpad's `d009/`; [entry](experiments/2026-12-15-powered-firing-search.md). The box watcher is not running either: check `box_status.py --brief` by hand.
+
 ## Held branches
 
 - None. `retrain-batch` (`fa5653f`) merged into master 2026-12-15; its open rows are TODO.md T-215 to T-226 and DIRECTIONS.md D-025 / D-026.

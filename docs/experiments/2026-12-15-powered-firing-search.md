@@ -2,9 +2,9 @@
 
 > **Bottom line** — *Powered firing search vs the best fixed rule* · kind `diagnostic` · verdict `in-progress`
 > **Q:** With enough rollouts to resolve it, does choosing the firing plan per state by search beat the best fixed firing rule, and by how much?
-> **A:** Running.
+> **A:** Paused at a partial reading (memory reap): Hunchback search − base −2.4 ± 0.9 (170 g, no gain resolved), Jenner −0.2 ± 1.8 (60 of 200 g, bound 3.4 just above +3). Picks' +0.12 margins re-score to ~0.
 
-Date: 2026-12-15 · Status: in-progress
+Date: 2026-12-15 · Status: paused 2026-12-15 at a partial reading (search jobs stopped by the session's low-memory reaper; not restarted without the director's word)
 Git: megamek-gym sim at `0cb7b99` (clean `git worktree`, compiled pathfinder built there); tool
 `tools/analysis/fire_variants.py` with the `--search-base` / `--rescore-rollouts` / `--games`
 options of this entry; no Java
@@ -100,8 +100,88 @@ firing policy co-trained with movement. A gain is a lower bound for the same rea
 
 ## Runs
 
-## Results
+No training. 2026-12-15, workstation, ≤ 6 processes, clean worktree at `0cb7b99` (master has since
+merged the sim-fixes-1215 / overshoot branches; these numbers are from `0cb7b99`). Fixed arms:
+4 × 1,000 games, complete (04:10–04:13). Search: 10-game chunks through a ≤ 6-process dispatcher
+from 04:10 PST; a pilot measured ~150 s per Jenner search game. At ~04:36 the kernel OOM-killed one
+Jenner chunk (the machine's 27 GB were full with other agents' JVMs and runs), and before 05:28 the
+session's low-memory reaper stopped the dispatcher and its children: the Jenner chunks of games
+0–59 were lost, and the Jenner 120–199 and Hunchback 170–199 chunks never started. **Done:**
+Hunchback games 1000–1169 (170 of 200), Jenner games 1060–1119 (60 of 200). Measured chunk times:
+Hunchback 93–687 s per 10 games, Jenner 969–2,112 s per 10 games (the long ones under memory
+pressure). Resume (completed chunks are skipped): `./dispatch.sh resume.txt` in the session
+scratchpad `d009/`, ~1 h at 6 processes. Per-game records in the session scratchpad (not kept).
+
+## Results (partial: Jenner 60 / 200, Hunchback 170 / 200 search games)
+
+### Fixed rules, 1,000 paired games (games 1000–1999, measured)
+
+| Cell | `princess` W / L / D | `cool` W / L / D | `cool` − `princess` Δwin | ΔW−L |
+|---|---|---|---|---|
+| Jenner mirror Woodland `sb1202` 9401 | 76.1 / 21.8 / 2.1 | 77.0 / 21.5 / 1.5 | +0.9 ± 1.9 | +1.2 ± 3.6 |
+| Hunchback mirror Woodland `sb1202` 9401 | 78.6 / 19.4 / 2.0 | 77.4 / 20.0 / 2.6 | −1.2 ± 1.8 | −1.8 ± 3.4 |
+
+The Jenner's `cool` gain is +0.9 ± 1.9 on the current mover (+3.6 ± 2.7 on the `sb1125` Woodland
+mover, +3.7 ± 1.2 pooled over five boards there): no evidence that either rule is better on these
+movers. Neither non-base rule beats its base by 2 SE, so no adjustment of Δ applies.
+
+### Search against its base (measured)
+
+| | Jenner (base `cool`), 60 games | Hunchback (base `princess`), 170 games |
+|---|---|---|
+| Search W / L / D | 76.7 / 21.7 / 1.7 | 79.4 / 20.0 / 0.6 |
+| **Re-scored search − base, win** | **−0.2 ± 1.8** | **−2.4 ± 0.9** |
+| Re-scored search − base, W − L | −0.5 ± 3.5 | −4.6 ± 1.7 |
+| Live search − base, win (paired) | +5.0 ± 8.4 | 0.0 ± 4.2 |
+| Live search − `princess` / − `cool`, win | +5.0 ± 8.0 / +5.0 ± 8.4 | 0.0 ± 4.2 / 0.0 ± 3.8 |
+| Decisions with > 1 distinct plan, per game | 6.3 (2.85 plans) | 5.0 (2.29 plans) |
+| Switches per game | 2.92 | 2.04 |
+| Stage-1 margin of a switch (W − L) | +0.123 | +0.116 |
+| Re-scored advantage of a switch (W − L) | −0.002 ± 0.014 | −0.022 ± 0.008 |
+| Per-game SD of the summed advantage (win) | 0.138 | 0.117 |
+
+Re-scored win advantage by pick (switches; total in win points per game): Jenner `princess` 92
+switches +0.000 ± 0.009 (−0.0), `alpha` 44 +0.011 ± 0.016 (+0.8), `neutral` 22 −0.033 ± 0.021
+(−1.2), `hold_ammo` 17 +0.006 ± 0.025 (+0.2); Hunchback `cool` 155 −0.013 ± 0.006 (−1.2), `neutral`
+114 −0.008 ± 0.008 (−0.5), `hold_ammo` 74 −0.016 ± 0.009 (−0.7), `alpha` 3.
+
+- **Expected against measured SE.** Re-scored estimate: expected 1.0–1.5 points at 200 games;
+  measured per-game SD 0.138 / 0.117 gives 1.0 / 0.8 at 200 (1.8 at the Jenner's 60, 0.9 at the
+  Hunchback's 170): as expected. Live paired reading: expected ≈ 4 at 200; measured 4.2 at 170
+  (Hunchback), 8.4 at 60 (Jenner): as expected, and four to five times the re-scored SE. Fixed
+  arms: expected 1.8–2.2; measured 1.9 / 1.8.
+- **Validity check passes**: live and re-scored readings agree within 2 live SE in both cells
+  (Jenner +5.0 ± 8.4 against −0.2; Hunchback 0.0 ± 4.2 against −2.4).
+- **Winner's curse, measured**: every switch looked +0.12 W − L better than the base on its 48
+  selection rollouts and re-scores to −0.00 (Jenner) / −0.02 (Hunchback) on 48 fresh ones. The
+  selection is picking rollout noise: the plans it chooses among differ by less than the 48-rollout
+  noise (per-switch SD of the re-scored win advantage 0.09 / 0.08), and on the Hunchback the noise
+  picks are slightly worse than the automatic plan, so the search loses 2.4 ± 0.9 points.
+
+### Reading against the rule (partial)
+
+- Hunchback: Δ + 2s = −2.4 + 1.8 = −0.6 < 3: **no material gain, resolved** (the search is worse
+  than the automatic plan it improves on).
+- Jenner: Δ + 2s = −0.2 + 3.6 = 3.4, just above 3: **not yet resolved** at 60 games; at 200 games
+  the SE would be ≈ 1.0 and a mean near 0 would resolve it.
+- The rule's whole-experiment branch is therefore **inconclusive until the Jenner's remaining 140
+  games**; the point estimate (−0.2) and the per-switch picture (no pick group above +0.011 ±
+  0.016 per switch) point to the "no material gain" branch.
 
 ## Conclusion
 
+Paused, not concluded. On the measured part: a per-state choice among the five scripted rules,
+searched with 48 rollouts per plan, adds nothing measurable over the best fixed rule on the
+Hunchback (−2.4 ± 0.9, worse) and nothing on the Jenner so far (−0.2 ± 1.8, 60 games). The
+plans' true one-round differences are below what 48 rollouts can separate, so the search picks
+noise; the old +7.0 ± 5.0 Jenner reading was live-outcome noise. Prediction scorecard so far:
+Jenner +0.5 to +2.5 predicted, −0.2 ± 1.8 measured (not distinguishable); Hunchback 0 to +1.5
+predicted, −2.4 ± 0.9 measured (wrong: the noise picks cost); the winner's-curse prediction (stage-1
+margin ≥ 2× re-scored advantage) right. Also measured: the Jenner's fixed `cool` gain is +0.9 ± 1.9
+on the current mover, not distinguishable from zero.
+
 ## Next steps
+
+1. **Finish the Jenner reading** (games 1000–1059 and 1120–1199, and Hunchback 1170–1199):
+   `./dispatch.sh resume.txt`, ~1 h at 6 processes on a machine with memory to spare; close out
+   against the rule.
