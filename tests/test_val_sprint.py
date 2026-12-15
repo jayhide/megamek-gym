@@ -63,8 +63,9 @@ def _collect(megamek_dir, port, cell):
 
 
 @pytest.fixture(scope="module")
-def sprint_probes(megamek_dir, base_port):
-    with ThreadPoolExecutor(len(CELLS)) as ex:
+def sprint_probes(request, megamek_dir, base_port):
+    from megamek_gym.pytest_plugin import jvm_pool_workers
+    with ThreadPoolExecutor(jvm_pool_workers(request.config, len(CELLS))) as ex:
         futures = {c: ex.submit(_collect, megamek_dir, base_port + PORT_OFFSET + 2 * k, c)
                    for k, c in enumerate(CELLS)}
         return {c: f.result() for c, f in futures.items()}

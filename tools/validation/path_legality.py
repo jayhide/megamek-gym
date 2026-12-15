@@ -53,6 +53,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO)]
 
+from megamek_gym.java_process import DEFAULT_JVM_POOL  # noqa: E402
 from megamek_gym.sim.movement import enumerate_moves  # noqa: E402
 from tests.sim_validation import corpus as C  # noqa: E402
 
@@ -670,7 +671,7 @@ def main(argv=None) -> int:
     p.add_argument("--search", default="", help="JSON list of state keys to run the exhaustive search on, or 'all'")
     p = sub.add_parser("run")
     p.add_argument("dir")
-    p.add_argument("--jobs", type=int, default=6)
+    p.add_argument("--jobs", type=int, default=DEFAULT_JVM_POOL, help="JVMs (-Xmx2g each) at once")
     p.add_argument("--megamek-dir", required=True)
     p = sub.add_parser("rubble")
     p.add_argument("dir")

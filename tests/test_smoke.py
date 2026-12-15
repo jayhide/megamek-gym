@@ -5,8 +5,8 @@ implementation); each test here runs the script's function and asserts on its
 ``(passed, detail)`` result, with the script's detail as the failure message.
 
 Each test launches a JVM via the Gymnasium env, so these are slow (~10-20s each).
-All 11 tests run concurrently via a session-scoped fixture (ThreadPoolExecutor),
-so the wall time is ~20-30s rather than ~2-3 minutes.
+The 11 tests run concurrently via a session-scoped fixture (ThreadPoolExecutor),
+``--trace-workers`` JVMs at a time (default 4).
 
 Deselected by default; run with:
 
@@ -90,7 +90,8 @@ def _all_smoke_results(request):
     t0 = time.monotonic()
 
     results = {}
-    workers = min(len(SMOKE_TASKS), 11)
+    from megamek_gym.pytest_plugin import jvm_pool_workers
+    workers = jvm_pool_workers(request.config, len(SMOKE_TASKS))   # --trace-workers
     logger.info("Running %d smoke tests with %d parallel workers", len(SMOKE_TASKS), workers)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

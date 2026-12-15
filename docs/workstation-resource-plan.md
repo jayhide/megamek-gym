@@ -78,6 +78,8 @@ There are about 45 pool construction sites and no shared helper. Nothing knows a
 
 ### Phase 0: today, hours
 
+**Done 2026-12-15** (branch `ws-phase0`): xdist off for the JVM suites (`7d25703`); every JVM pool fixture sized by `pytest_plugin.jvm_pool_workers`, which raises on an xdist worker (unit-tested in a real `-n 2` session); `--trace-workers` default 4 (`java_process.DEFAULT_JVM_POOL`), also the smoke pool, the two per-module pools and the JVM tools' `--lanes` / `--jobs` that defaulted above 4; T-129: traces spilled to disk, per-trace fixtures module-scoped (validation session peak RSS 14.8 GB → see `docs/TODO.md` history in git).
+
 1. Merge the xdist fix from `t011-ammo-explosion` by itself, ahead of that branch.
 2. Belt and braces: the session trace fixtures in `tests/conftest.py` and `tests/test_smoke.py` raise when they find themselves on an xdist worker ("JVM suites do not run under xdist"), so the next xdist change cannot bring the multiplication back silently. A unit test starts a `-m validation` collection with `-n 2` and asserts no worker exists.
 3. `--trace-workers` default 11 → 4; the smoke pool and the two per-module pools take the same option.

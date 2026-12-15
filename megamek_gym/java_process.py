@@ -12,6 +12,11 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+#: Default number of JVMs one test session or validation tool runs at once
+#: (pytest ``--trace-workers``, the tools' ``--lanes`` / ``--jobs``): about
+#: 0.3 GB each, docs/workstation-resource-plan.md. A caller wanting more says so.
+DEFAULT_JVM_POOL = 4
+
 
 def _set_pdeathsig():
     """Ask the kernel to send SIGTERM to this process when its parent dies.
