@@ -55,13 +55,12 @@ class TestSprintSearchAgainstAnEnemyInside:
         """Without the level-aware check (the roof rule, ``blocked_ok`` None)
         the sprint tier loses the end states over the enemy's roof."""
         g, b, me, you = _setup(2)
-        t = you.template.tonnage + 10
         occ = movement.stacking_occupant(me, b)
         ok = movement._search_blocked_ok(you, b, _ENEMY, occ)
         fixed = movement._sprint_outputs(you, b, you.walk_mp, you.run_mp, you.sprint_mp,
-                                         _ENEMY, t, blocked_ok=ok)
+                                         _ENEMY, blocked_ok=ok)
         roof = movement._sprint_outputs(you, b, you.walk_mp, you.run_mp, you.sprint_mp,
-                                        _ENEMY, t)
+                                        _ENEMY)
         assert ok is True
         assert set(roof) < set(fixed)
         assert any(k[:2] == _ENEMY for k in fixed) and not any(k[:2] == _ENEMY for k in roof)

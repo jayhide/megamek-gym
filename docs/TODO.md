@@ -40,7 +40,7 @@ Empty: pick from *Next*.
 
 ### Validation and tests
 
-- **T-234** Sim-only moves from a unit on rubble that Java refuses as a building collapse: Downtown Preta on rubble (1,14): 2 variants to (0,16) via (1,15), Java: building_collapse (4df46c5cb8 corpus `topup/downtown_preta_hbk_s2_3` obs 34 and 37). *Next:* Read Java's collapse check for a path starting on a collapsed hex, ~1 h. [2026-12-15](experiments/2026-12-01-buildings-b3.md#addendum-2026-12-15-javas-building-state-in-the-move-comparator-t-016) `tests/test_java_corpus_buildings.py`
+- **T-245** Tie order at nodes reached through a weak building (RL list): the sim's search gives the node a path through it where Java's has one around it, or the reverse; the collapse filter then drops a Java move (851 variants) or keeps one Java refuses (839). *Next:* Diff the Java-order queue with Java's on one state (as T-028), ~3 h. [2026-12-15](experiments/2026-12-01-buildings-b3.md#addendum-2026-12-15-paths-through-weak-buildings) `tests/test_java_corpus_buildings.py`
 
 ### Tooling and infrastructure
 

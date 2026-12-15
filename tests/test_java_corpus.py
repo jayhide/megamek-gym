@@ -114,8 +114,10 @@ PINNED: dict[str, tuple[str, int]] = {
     # search, MovePathLegalityFilter.java:79-80) -- ported (movement._deck_water_steps;
     # tests/test_rl_list_legality.py). Left: the path a move carries.
     "M-deck": ("verified (mass and deck-to-water ported; path identity known)", 7),
-    # Left on a roof: the path a move carries, as on the deck
-    "M-roof": ("known (path identity under the ported collapse filter)", 55),    # 153 before the level-aware stacking check (B2 review L2: no step onto an occupied roof)
+    # M-roof (55 on the slice until 2026-12-15; 153 before the level-aware stacking check)
+    # is gone: the path a move carries on a roof was the path the search found around the
+    # weak roofs it did not enter; with them entered (below, M-path) it is Java's. No
+    # allowance left.
     # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
     # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
     "M-roof-jump": ("unverified", 84),
@@ -167,7 +169,13 @@ PINNED: dict[str, tuple[str, int]] = {
     # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
     "M-prone-jump": ("unverified (jump onto the enemy's hex, as M-enemy-hex)", 6),
     # 1106 before the bridge rule; 1107 before the water-run / deck-to-water rules (2026-12-01)
-    "M-variant": ("known (path identity, sim-status 'Skidding')", 1033),
+    # 2026-12-15 (docs/experiments/2026-12-01-buildings-b3.md, addendum of 2026-12-15): the
+    # RL list's searches enter a building / bridge too weak for the unit, as Java's
+    # LongestPathFinder does (no weight rule: LongestPathFinder.java:87-93 filters length and
+    # legality only); such a path competes for its nodes and the collapse filter
+    # (RLBotClient.java:1743) drops it after the choice. Before: M-variant 1033, M-building
+    # 470, M-superset 608, M-java-only 22, M-prob 2256, M-path 9831, M-roof 55.
+    "M-variant": ("known (path identity, sim-status 'Skidding')", 700),
     # 510 before the prone unit's jump: +66 in three prone states whose rebuilt unit has more
     # jump MP than Java's (the unit comparator's mp_jump difference: F-breach / U-other)
     "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 576),
@@ -180,7 +188,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # path through the water beside the bridge (the M-superset cause), steps off the deck
     # ... 79 before the water-run / deck-to-water rules (2026-12-01)
     "M-bridge-entry": ("verified and ported; the rest is M-superset's cause on paths over the bridge", 65),
-    "M-building": ("unverified", 470),          # 482 before the collapse filter's mass term
+    "M-building": ("unverified", 443),          # 482 before the collapse filter's mass term; 470 before 2026-12-15
     "M-enemy-hex": ("unverified", 18),
     # LongestPathFinder.java:160-232 relaxes on MP and hexes only; run prohibition is
     # inherited along the path (MoveStep.java:677-706, 900) and makes it illegal past walk MP
@@ -191,9 +199,13 @@ PINNED: dict[str, tuple[str, int]] = {
     # first-step amnesty to a first hex step after turns (Java: the path's first step
     # only, MoveStep.java:824-840 / 2329-2338) -- the RL list's runs into water are
     # gone (movement._runs_into_water; tests/test_rl_list_legality.py)
-    "M-superset": ("verified", 608),
+    # ... 478 since 2026-12-15 (weak buildings entered, see M-variant)
+    "M-superset": ("verified", 478),
     # 24 before it: -2, moves through water Java keeps for a damaged prone unit
-    "M-java-only": ("unverified", 22),
+    # 38 since 2026-12-15 (+16): end states / variants whose node the sim gives a path
+    # through a weak building, which the collapse filter then drops, where Java's
+    # node holds a path without one (tie order through buildings, TODO.md T-028 / T-245)
+    "M-java-only": ("unverified", 38),
     # M-prone-water-roll (660 on the slice until 2026-11-29) is gone: Mek.canFall() is false
     # while prone (Mek.java:1365-1367), so checkWaterMove (Entity.java:8598-8617) adds no roll
     # to a prone unit's path; the sim's number is Java's
@@ -203,12 +215,14 @@ PINNED: dict[str, tuple[str, int]] = {
     # 2493 before the bridge rule, 2491 / 10205 before the water-run / deck-to-water rules
     # (2026-12-01: the Java-order search no longer queues the deck-to-water steps Java's
     # legality filter never queues; more of the sim's paths are Java's)
-    "M-prob": ("known (path identity, sim-status 'Skidding')", 2256),
+    # 1361 since 2026-12-15 (weak buildings entered, see M-variant)
+    "M-prob": ("known (path identity, sim-status 'Skidding')", 1361),
     # 10295 before the collapse filter's mass term; 10205 before the level-aware stacking
     # check (B2 review L2) and the water-run / deck-to-water rules; 9807 on batch-1201,
     # 10229 on buildings-b4 (10195 before B3: +34, variants of the 7 M-inside states above,
     # now shared, on another path under the board file's building state)
-    "M-path": ("known (path identity)", 9831),
+    # 8913 since 2026-12-15 (weak buildings entered, see M-variant)
+    "M-path": ("known (path identity)", 8913),
     # --- fire -----------------------------------------------------------------
     # Hull breach, verified as the cause on the records that carry Java's breach state
     # (megamek rl-building-fields: docs/experiments/2026-11-29-bridge-fields-and-breach.md) and

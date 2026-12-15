@@ -757,6 +757,10 @@ class TestOracleHex:
         # 286 with the ammunition-explosion damage port (2026-12-15: seed 64 has an
         # explosion, so it and the games after it, one policy generator, are new
         # trajectories; seeds 41-63 are unchanged)
+        # 277 with the RL list's searches entering a bridge too weak for the
+        # unit (2026-12-15: the random agent's list on BattleForce 2 changes,
+        # new trajectories)
+        # INTEG_PLACEHOLDER
         assert n_first == 286, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
@@ -787,6 +791,9 @@ class TestOracleHex:
         # the ammunition-explosion damage port (2026-12-15, new trajectories from
         # seed 64, the first game with an explosion): 285 valid, 27 with a fall,
         # 250 of the 258 without one hit
+        # the RL list's searches entering a bridge too weak for the unit
+        # (2026-12-15, new trajectories): 274 valid, 31 with a fall
+        # INTEG_PLACEHOLDER
         assert (n_valid, n_fell) == (285, 27) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
