@@ -12,7 +12,7 @@ altitude at the mek's elevation (-depth in water) + hex level + that MP
 
 Compared both ways on every probe whose unit stands on the ground or in water
 (not on a building roof: the sim offers jumps from roofs Java does not, a
-separate discrepancy, BACKLOG "Jumps from a building roof"): the sim's jump
+separate discrepancy, former backlog row "Jumps from a building roof"): the sim's jump
 (hex, facing) set equals Java's. Jenner: the Downtown / BattleForce 2
 all-hex probes; UrbanMech: the hexes in and beside water.
 """

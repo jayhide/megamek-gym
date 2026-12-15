@@ -4,7 +4,7 @@ Curated record of training experiments: what was tried, what happened, and what 
 
 New here? Read [SUMMARY.md](SUMMARY.md) first: a one-page narrative of what the entries below add up to.
 
-Proposed ideas and their status live in [BACKLOG.md](BACKLOG.md).
+Open experiment directions live in [DIRECTIONS.md](DIRECTIONS.md); engineering to-dos in [../TODO.md](../TODO.md); the current state in [../STATE.md](../STATE.md).
 
 [BASELINES.md](BASELINES.md) is the standing scoreboard: the recipe's greedy win rate for every unit × board mirror pairing, measured the same way each time so later recipes can add a column.
 

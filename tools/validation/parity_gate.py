@@ -36,7 +36,7 @@ Verdicts per group (one line each, every run):
                 executes it with)
 Exit status 1 when any group is MOVED / BRANCH / NEW / UNATTRIBUTED / CRASH /
 REFUSED, else 0. A sim-rule branch names every MOVED / BRANCH group in its
-entry with a cause or a BACKLOG row before review; it does not re-record the
+entry with a cause or a docs/TODO.md row before review; it does not re-record the
 table to make the gate pass (``--record`` is for after the review, on the
 integrated tree).
 
@@ -685,7 +685,7 @@ def cmd_gate(args) -> int:
         return 0
     failing = sorted(g for g, (v, _) in verd.items() if v in FAILING)
     if failing:
-        print(f"GATE: {len(failing)} groups need a cause in the entry (or a BACKLOG row) before review")
+        print(f"GATE: {len(failing)} groups need a cause in the entry (or a docs/TODO.md row) before review")
         return 1
     print("GATE: no group moved")
     return 0

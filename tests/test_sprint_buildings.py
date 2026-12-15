@@ -12,7 +12,7 @@
   ``inside.rl_moves``, a search to run MP. Java's RL list
   (``RLBotClient.addSprintPaths``) does offer one there (the same
   ``LongestPathFinder`` search to sprint MP from wherever the unit stands);
-  BACKLOG "Sprint from inside a building".
+  docs/TODO.md T-048, "Sprint from inside a building".
 """
 from megamek_gym.sim import movement
 from megamek_gym.sim.elevation import in_building

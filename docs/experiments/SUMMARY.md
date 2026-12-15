@@ -1,6 +1,6 @@
 # The story so far
 
-A two-minute read of what the experiment log adds up to. Each section links to the entry with the runs, tables and caveats; the [index](README.md) lists every entry and the [backlog](BACKLOG.md) tracks ideas and their status.
+A two-minute read of what the experiment log adds up to. Each section links to the entry with the runs, tables and caveats; the [index](README.md) lists every entry and [DIRECTIONS.md](DIRECTIONS.md) lists the open experiment directions.
 
 All win rates are greedy (argmax) play against MegaMek's Princess AI. Since 2026-10-22 they are measured on 2,000 seeded episodes per checkpoint and reported as mean ± SD over three training seeds.
 

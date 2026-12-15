@@ -1041,7 +1041,7 @@ def replay_move(ep: dict, board, residual: list[str] | None = None) -> list[str]
         moved, mp, dist = java
         if mv.get("first_step"):
             # a fall on a step of a walk: two known differences of the sim's
-            # mid-path fall, neither part of the breach port (BACKLOG): its MP
+            # mid-path fall, neither part of the breach port (docs/TODO.md T-047): its MP
             # leave out the turns made before the step, and its movement type
             # is always "walk" (Java: the step's)
             if unit.moved_hexes != dist:

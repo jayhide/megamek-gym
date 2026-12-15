@@ -2,7 +2,7 @@
 # board_pool = the four 16x17 survey boards (env i plays pool[i % 4]), each evaluated on all
 # five survey boards (Grasslands 32x17 held out) via --config configs/mirror_survey/<unit>_<board>.yaml,
 # 2 x 1000 deterministic episodes. 6M-step runs first (longest). Rider: Preta / Downtown second
-# training seed (BACKLOG row from the cross-board transfer entry).
+# training seed (former backlog row from the cross-board transfer entry).
 runs:
 - name: mb-treb-pool4-6m
   config: configs/multiboard/treb_pool4_6m.yaml

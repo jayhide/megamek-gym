@@ -128,7 +128,7 @@ poetry run pytest -m validation --megamek-dir ../megamek       # sim vs Java, ex
 
 ## Status and roadmap
 
-Scope today is the movement phase, 1v1, one mech per side, six supported units on five boards. The agent's weapons are fired for it by Princess's fire control, and it does not kick or punch. Next, in order: melee as the agent's own learned decision after it moves; control of firing; sprinting; self-play; several opponents, then the agent commanding a whole lance; one model that generalizes across units and boards; and finally fog of war. Charge / death-from-above attacks, jump as an explicit choice, path choice and optional equipment are deferred. The backlog with status per idea is in [docs/experiments/BACKLOG.md](docs/experiments/BACKLOG.md).
+Scope today is the movement phase, 1v1, one mech per side, six supported units on five boards. The agent's weapons are fired for it by Princess's fire control, and it does not kick or punch. Next, in order: melee as the agent's own learned decision after it moves; control of firing; sprinting; self-play; several opponents, then the agent commanding a whole lance; one model that generalizes across units and boards; and finally fog of war. Charge / death-from-above attacks, jump as an explicit choice, path choice and optional equipment are deferred. Open experiment directions are in [docs/experiments/DIRECTIONS.md](docs/experiments/DIRECTIONS.md), engineering to-dos in [docs/TODO.md](docs/TODO.md).
 
 ## How this was built
 
