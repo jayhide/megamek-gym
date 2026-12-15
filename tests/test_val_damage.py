@@ -156,12 +156,6 @@ class TestCrits:
         if result.total_steps == 0:
             pytest.skip("No non-terminal steps in trace")
 
-        all_errors = (
-            result.consistency_errors
-            + result.side_effect_errors
-            + result.mp_errors
-        )
-
         # Print diagnostics
         print(f"\nCrit validation: {result.total_steps} steps, "
               f"{result.crit_events} crit events")

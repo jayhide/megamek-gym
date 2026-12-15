@@ -58,7 +58,6 @@ import math
 import os
 import re
 import subprocess
-import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed

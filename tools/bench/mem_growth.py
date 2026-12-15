@@ -21,7 +21,6 @@ import signal
 import sys
 from pathlib import Path
 
-import numpy as np
 
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.env import MegaMekEnv

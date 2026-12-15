@@ -1,5 +1,5 @@
 """After a unit loses a leg (and both legs) in Java: how long does the game last, how does it end."""
-import json, sys, glob, statistics as st
+import json, sys, statistics as st
 from collections import Counter
 # trace row: [r, hpA, hpB, heatA, heatB, proneA, proneB, shutA, shutB, ax, ay, bx, by, ammoA, ammoB, cripA, cripB, legsA, legsB, pilotA, pilotB, range]
 def dist(ax, ay, bx, by):

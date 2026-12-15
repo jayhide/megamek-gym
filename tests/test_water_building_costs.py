@@ -11,7 +11,6 @@ These are regression tests for two bugs found via Downtown city map cross-valida
 
 from __future__ import annotations
 
-import pytest
 
 from megamek_gym.sim.board import Board, HexData, Terrain
 from megamek_gym.sim.movement import enumerate_moves

@@ -10,7 +10,6 @@ from megamek_gym.sim.movement import (
     _PSR_PROBS,
     _enumerate_jump_moves,
     enumerate_moves,
-    water_psr_modifier,
 )
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit

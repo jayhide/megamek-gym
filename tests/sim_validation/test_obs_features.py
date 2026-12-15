@@ -24,7 +24,6 @@ from megamek_gym.observation import (
     flatten_observation,
 )
 from megamek_gym.reward import cover_value, hex_distance, range_quality
-from tests.sim_validation.reconstruct import extract_unit_state
 
 
 # ---------------------------------------------------------------------------

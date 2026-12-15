@@ -211,7 +211,7 @@ class FriendlyHeatMap:
             a.remove_if(lambda w: w <= _REMOVAL_WEIGHT)
         while len(a) > _MAX_ENTRIES:
             low = min(w for _, w in a.items())
-            a.remove_if(lambda w: w == low)
+            a.remove_if(lambda w: w == low)  # noqa: B023 (called at once)
 
     # --- reads -----------------------------------------------------------
 

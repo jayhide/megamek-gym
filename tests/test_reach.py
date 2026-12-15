@@ -195,7 +195,6 @@ class TestLiveGame:
         the reach mask computed before the RL move (the set is a rules fact,
         independent of how the opponent chooses)."""
         e = MegaMekSimEnv(config=_cfg(board))
-        W = e.board_width
         rng = np.random.default_rng(0)
         n = inside = 0
         for s in range(100, 106):

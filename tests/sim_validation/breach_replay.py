@@ -793,7 +793,6 @@ def replay_episode(ep: dict, board, floors: list[int] | None = None) -> list[str
     # the unit's facing is the record's while it has not turned: a prone unit
     # before its first get-up roll, any unit right after a fall
     facing_known = [bool(start.get("prone"))]
-    pending: list[tuple] = []           # (location, slot label) hit by a critical in the episode
 
     def fall(rec, target, avoid=None, to_floor=None):
         # the direction die: exact for a fall in place; for a fall on entering

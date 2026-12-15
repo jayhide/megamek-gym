@@ -88,7 +88,7 @@ def main():
             env.close()
             sys.exit(1)
 
-        print(f"  PASS: Game truncated at round limit as expected")
+        print("  PASS: Game truncated at round limit as expected")
 
     env.close()
     print(f"\n{'='*60}")

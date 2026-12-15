@@ -61,7 +61,6 @@ import argparse
 import contextlib
 import gzip
 import json
-import math
 import re
 import statistics as st
 import sys

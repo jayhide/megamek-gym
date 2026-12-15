@@ -8,11 +8,8 @@ import random
 
 import pytest
 
-from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.game import Game
-from megamek_gym.sim.unit import Location
 from tests.sim_validation.reconstruct import (
-    compute_armor_deltas,
     compute_phase_deltas,
     extract_sim_phase_snapshot,
 )
@@ -32,7 +29,7 @@ def game():
 
 def _run_game(game: Game, n_rounds: int = 3, seed: int = 42) -> list[dict]:
     """Run a game for n_rounds and return the round_log."""
-    obs = game.reset(seed=seed)
+    game.reset(seed=seed)
     for _ in range(n_rounds * 5):  # generous iteration limit
         if game.terminated or game.truncated:
             break
@@ -182,7 +179,7 @@ class TestEarlyTermination:
                 max_rounds=30,
                 rng=random.Random(seed),
             )
-            obs = g.reset(seed=seed)
+            g.reset(seed=seed)
             for _ in range(200):
                 if g.terminated or g.truncated:
                     break

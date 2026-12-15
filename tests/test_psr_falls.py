@@ -13,8 +13,7 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import (
-    apply_damage, d6, roll_hit_location,
-    _check_critical, _apply_critical,
+    apply_damage, _check_critical, _apply_critical,
 )
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
@@ -734,7 +733,6 @@ class TestCascadingFalls:
             game.rl_unit.armor[loc][0] = 1  # minimal front armor
 
         # Run several rounds to get a heavy-damage firing phase
-        fell_from_damage = False
         for round_num in range(30):
             if game.terminated or game.truncated:
                 break

@@ -949,8 +949,6 @@ class TestRule:
         CF 0 at the end of the movement phase (``_apply_building_damage``,
         collapse damage from the phase CF), and when absorbed fire brings the
         hex down."""
-        from megamek_gym.sim.firing import apply_damage
-        from megamek_gym.sim.unit import Location
         b = _town(bldg={(3, 3): (15, 2, 1)})
         g, me, you = _two(b, (6, 6), (0, 0))
         me.place(3, 3, -1)

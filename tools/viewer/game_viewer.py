@@ -35,7 +35,7 @@ from megamek_gym.reward import CompositeReward
 
 from inspect_games import collect_saves, clear_saves
 from transcript import (
-    parse_save, get_round_reports, build_round_transcript, determine_end_condition,
+    parse_save, build_round_transcript, determine_end_condition,
 )
 from visualize_hex_map import (
     StepSnapshot, detect_walk_mp, render_all_svgs,
@@ -170,7 +170,6 @@ def play_game(env, agent, device, deterministic, max_steps, hierarchical=False, 
 
         # Save pre-step state for final snapshot reconstruction
         prev_raw = env.unwrapped._last_raw_obs
-        prev_legal = list(prev_raw.get("legal_moves", []))
         prev_units = copy.deepcopy(prev_raw.get("units", []))
 
         obs, reward, terminated, truncated, info = env.step(action)

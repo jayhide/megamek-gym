@@ -1,9 +1,7 @@
 """Unit tests for experiments.py (list/show/compare/md/note/tag/backfill)."""
 
 import json
-from pathlib import Path
 
-import pytest
 import torch
 import yaml
 

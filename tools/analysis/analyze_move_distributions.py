@@ -158,7 +158,7 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
     n = len(records)
 
     p(f"{'=' * 70}")
-    p(f"LEGAL MOVE DISTRIBUTION ANALYSIS")
+    p("LEGAL MOVE DISTRIBUTION ANALYSIS")
     p(f"  {n} movement steps across {games_played} games")
     p(f"  Board: {records[0].board_total} hexes")
     p(f"  Mobile steps (>{MOBILE_THRESHOLD} moves): {len(mobile)} "
@@ -169,7 +169,7 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
 
     # --- All steps: move count distribution ---
     counts = [r.n_legal for r in records]
-    p(f"\nALL STEPS — Legal moves per step:")
+    p("\nALL STEPS — Legal moves per step:")
     p(f"  {fmt_stats(counts)}")
 
     # --- Mobile steps only: detailed analysis ---
@@ -179,19 +179,19 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
         p(f"{'─' * 70}")
 
         mc = [r.n_legal for r in mobile]
-        p(f"\nLegal moves per step:")
+        p("\nLegal moves per step:")
         p(f"  {fmt_stats(mc)}")
 
         # Reachable hex stats
         pcts = [r.reachable_pct for r in mobile]
-        p(f"\nReachable hexes (% of board):")
+        p("\nReachable hexes (% of board):")
         p(f"  {fmt_stats(pcts, '.1f')}")
         unique_hexes = [r.unique_dest_hexes for r in mobile]
         p(f"  Hex count: {fmt_stats([float(x) for x in unique_hexes])}")
 
         # Walk+run overlap
         wr = [r.walk_and_run_hexes for r in mobile]
-        p(f"\nHexes with BOTH walk and run paths:")
+        p("\nHexes with BOTH walk and run paths:")
         p(f"  {fmt_stats([float(x) for x in wr])}")
         pct_wr = [100.0 * r.walk_and_run_hexes / r.unique_dest_hexes
                   for r in mobile if r.unique_dest_hexes > 0]
@@ -202,19 +202,19 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
         # Facing coverage
         af = [r.all_facings_walk for r in mobile]
         pf = [r.partial_facings_walk for r in mobile]
-        p(f"\nWalk hexes with all 6 facings:")
+        p("\nWalk hexes with all 6 facings:")
         p(f"  {fmt_stats([float(x) for x in af])}")
         pct_af = [100.0 * r.all_facings_walk / r.walk_total_hexes
                   for r in mobile if r.walk_total_hexes > 0]
         if pct_af:
             p(f"  As % of walk hexes: mean={np.mean(pct_af):.1f}%, "
               f"median={np.median(pct_af):.1f}%")
-        p(f"Walk hexes with <6 facings:")
+        p("Walk hexes with <6 facings:")
         p(f"  {fmt_stats([float(x) for x in pf])}")
 
         # Any-mode facing coverage
         af_any = [r.all_facings_any for r in mobile]
-        p(f"\nAll hexes with all 6 facings (any move type):")
+        p("\nAll hexes with all 6 facings (any move type):")
         p(f"  {fmt_stats([float(x) for x in af_any])}")
         pct_af_any = [100.0 * r.all_facings_any / r.unique_dest_hexes
                       for r in mobile if r.unique_dest_hexes > 0]
@@ -226,7 +226,7 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
         wo = [r.walk_only_hexes for r in mobile]
         ro = [r.run_only_hexes for r in mobile]
         jo = [r.jump_only_hexes for r in mobile]
-        p(f"\nHex category means (mobile steps):")
+        p("\nHex category means (mobile steps):")
         p(f"  Walk-only:    {np.mean(wo):.1f} hexes")
         p(f"  Run-only:     {np.mean(ro):.1f} hexes")
         p(f"  Walk+Run:     {np.mean(wr):.1f} hexes")
@@ -239,7 +239,7 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
         nw = [r.n_walk for r in mobile]
         nr = [r.n_run for r in mobile]
         nj = [r.n_jump for r in mobile]
-        p(f"\nMove type counts (mean per mobile step):")
+        p("\nMove type counts (mean per mobile step):")
         p(f"  Walk moves:   {np.mean(nw):.0f}  ({100*np.sum(nw)/np.sum(mc):.0f}%)")
         p(f"  Run moves:    {np.mean(nr):.0f}  ({100*np.sum(nr)/np.sum(mc):.0f}%)")
         if any(j > 0 for j in nj):
@@ -252,7 +252,7 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
         round_groups[r.game_round].append(r)
 
     p(f"\n{'─' * 70}")
-    p(f"PER-ROUND BREAKDOWN (all steps)")
+    p("PER-ROUND BREAKDOWN (all steps)")
     p(f"  {'Rnd':>3}  {'N':>3}  {'Mob':>3}  {'Moves':>12}  {'Reach%':>10}  "
       f"{'W+R hex':>8}  {'6-face':>7}")
     for rnd in sorted(round_groups.keys()):
@@ -271,7 +271,7 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
     # Per-round detail for mobile steps only
     if mobile:
         p(f"\n{'─' * 70}")
-        p(f"SAMPLE ROUNDS — detailed mobile step breakdown")
+        p("SAMPLE ROUNDS — detailed mobile step breakdown")
         # Show up to 5 individual mobile steps from different rounds
         shown = 0
         seen_rounds = set()
@@ -293,12 +293,12 @@ def print_text_summary(records: list[StepRecord], games_played: int) -> str:
               f"{r.walk_total_hexes} walk hexes "
               f"({100*r.all_facings_walk/r.walk_total_hexes:.0f}%)"
               if r.walk_total_hexes > 0 else
-              f"    All-6-facings (walk): 0")
+              "    All-6-facings (walk): 0")
             p(f"    All-6-facings (any):  {r.all_facings_any} / "
               f"{r.unique_dest_hexes} hexes "
               f"({100*r.all_facings_any/r.unique_dest_hexes:.0f}%)"
               if r.unique_dest_hexes > 0 else
-              f"    All-6-facings (any):  0")
+              "    All-6-facings (any):  0")
             p(f"    Move types: walk={r.n_walk}, run={r.n_run}, "
               f"jump={r.n_jump}, stand_still={r.n_stand_still}")
             mp = r.mp_values

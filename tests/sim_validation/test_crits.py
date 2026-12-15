@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from tests.sim_validation.reconstruct import (
     extract_crit_state,
     extract_unit_state,
-    compute_armor_deltas,
 )
 
 

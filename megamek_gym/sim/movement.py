@@ -13,12 +13,11 @@ Runs forward and backward passes separately (matching Java's two
 from __future__ import annotations
 
 import heapq
-import math
 import os
 import sys
 from typing import TYPE_CHECKING
 
-from megamek_gym.sim.board import Board, Terrain
+from megamek_gym.sim.board import Board
 
 
 if TYPE_CHECKING:

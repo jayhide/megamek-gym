@@ -254,7 +254,7 @@ def _sprint(rec: dict) -> bool:
 
 
 def _search_inputs(rec: dict):
-    d, b, opp = rec["d"], rec["b"], rec["opp"]
+    d, opp = rec["d"], rec["opp"]
     c = d["lr"]["calc"]
     dests = [tuple(h) for h in c["dests"]]
     enemy = _enemy_hex(dests)
@@ -264,7 +264,7 @@ def _search_inputs(rec: dict):
 
 def _compare_search(rec: dict) -> dict:
     """The stages of ``updateLongRangePaths`` for one decision."""
-    d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
+    b, opp, rl = rec["b"], rec["opp"], rec["rl"]
     c, dests, enemy, dmg = _search_inputs(rec)
     out = {"empty": not dests}
     if not dests:

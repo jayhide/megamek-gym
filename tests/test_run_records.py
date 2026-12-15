@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 from megamek_gym import run_records
 from megamek_gym.run_records import (

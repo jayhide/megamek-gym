@@ -194,7 +194,7 @@ class TestWithoutTheRule:
     above; with them, none of the weapon / crippled / jump entries is left.
     A rule that did nothing, or half of it, cannot pass both."""
 
-    @lru_cache(maxsize=1)
+    @lru_cache(maxsize=1)  # noqa: B019 (one fixture, kept for the session on purpose)
     def _stripped(self):
         return [C.summarize_state(_strip(st)) for st in _fixture()["states"]]
 

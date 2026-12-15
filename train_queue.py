@@ -1431,7 +1431,7 @@ def detach(args, argv):
     target = str(inbox) if args.inbox else str(queue_dir)
     print(f"Detached {what}: pid {proc.pid}")
     print(f"  log:    {log_path}")
-    print(f"  status: poetry run python experiments.py status")
+    print("  status: poetry run python experiments.py status")
     print(f"  wait:   poetry run python experiments.py wait {target}")
     print(f"  stop:   poetry run python experiments.py stop {target}")
     return 0

@@ -33,7 +33,6 @@ from megamek_gym.pytest_plugin import megamek_dir_for
 from megamek_gym.sim import elevation as E
 from megamek_gym.sim.board import Board, HexData, Terrain
 from megamek_gym.sim.elevation import hex_elevation, unit_elevation
-from megamek_gym.sim.firing import apply_damage
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.los import los_height
 from megamek_gym.sim.melee import _base_level, kick_elevation_ok
@@ -423,8 +422,6 @@ UNSEATED_OK = {
     ("unit.py", "deploy"): "sets x / y / facing only; every caller (Game.reset) seats "
                            "the unit with place_unit right after (the .deploy() rule below)",
     ("unit.py", "place"): "the seat itself",
-    ("melee.py", "__init__"): "melee._At: a hex as the attacker's position for "
-                              "determine_hit_side (skid-into-unit), not a unit",
     ("movement.py", "reachable_closure"): "a throwaway probe built from the template, read "
                                           "only by enumerate_moves; unit_elevation reads its "
                                           "hex while it is stale, the value a seat would give",

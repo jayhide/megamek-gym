@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from megamek_gym.config import MegaMekConfig
-from megamek_gym.sim.env import MegaMekSimEnv, _PSR_JUMP_THRESHOLD
+from megamek_gym.sim.env import MegaMekSimEnv
 
 
 @pytest.fixture
@@ -389,7 +389,7 @@ class TestFiringReport:
     def test_second_obs_has_firing_report(self):
         from megamek_gym.sim.game import Game
         game = Game(rng=__import__("random").Random(42))
-        obs = game.reset(seed=42)
+        game.reset(seed=42)
         # Take a step (stand still = action 0)
         obs2 = game.step(0)
         if obs2.get("terminated") or obs2.get("truncated"):
@@ -480,14 +480,9 @@ class TestTorsoTwistCommitment:
             f"Expected at most 2 weapons with single twist, got {weapons_fired}: "
             f"{[h['weapon'] for h in result['hits']]}"
         )
-        # RT SRM should never fire (180 degrees off forward arc)
-        rt_srm_fired = any(h["weapon"] == "SRM 6" and
-                           attacker.template.weapons[4].name == "SRM 6"
-                           for h in result["hits"]
-                           if h["weapon"] == "SRM 6")
-        # More precisely: check no weapon from RT location fired
-        # (we can't directly tell from hits, but at most 2 weapons total
-        # already constrains this)
+        # The RT SRM should never fire (180 degrees off forward arc). The hits do
+        # not name a weapon's location, so that is not asserted directly; the cap
+        # of 2 weapons above is what constrains it.
 
     def test_target_in_front_all_weapons_fire(self):
         """Target directly in front: all weapons should be fireable."""
@@ -535,7 +530,7 @@ class TestLargerBoard:
 
     def test_obs_and_action_space_scale(self, env_32x17):
         """Observation and action spaces should reflect 32x17 dimensions."""
-        from megamek_gym.observation import compute_obs_size_spatial, BOARD_CHANNELS, OBS_SIZE
+        from megamek_gym.observation import BOARD_CHANNELS, OBS_SIZE
         expected_obs = OBS_SIZE + BOARD_CHANNELS * 32 * 17
         assert env_32x17.observation_space.shape == (expected_obs,)
         # Action space: MultiDiscrete([n_hexes, 6])

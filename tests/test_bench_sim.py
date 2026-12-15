@@ -44,5 +44,5 @@ def test_hooks_installed_once_and_removed_on_error():
             with pytest.raises(RuntimeError):
                 with bench_sim.installed_hooks():
                     pass
-            1 / 0
+            1 / 0  # noqa: B018
     assert _hooked() == before

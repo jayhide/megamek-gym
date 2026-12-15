@@ -15,13 +15,10 @@ import numpy as np
 
 from megamek_gym.config import MegaMekConfig, drop_retired_keys
 from megamek_gym.observation import (
-    UNIT_FEATURES,
-    GLOBAL_FEATURES,
     MAX_OPPONENTS,
     board_channels_for_jump_mode,
     flatten_observation_spatial,
     compute_obs_size_spatial,
-    compute_spatial_masks,
     identify_rl_owner,
     write_pred_reply_block,
 )

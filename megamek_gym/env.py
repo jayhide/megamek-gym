@@ -26,7 +26,7 @@ from megamek_gym.observation import (
     flatten_observation_spatial,
     identify_rl_owner,
 )
-from megamek_gym.reward import CompositeReward, RewardFunction, build_composite_reward
+from megamek_gym.reward import RewardFunction, build_composite_reward
 
 # Minimum PSR advantage required to prefer jump over ground for the same
 # (hex, facing).  Jump replaces ground when: jump_prob - ground_prob >= threshold.
@@ -303,8 +303,6 @@ class MegaMekEnv(gymnasium.Env):
 
     def _process_first_obs(self, raw_obs):
         """Common logic for processing the first observation after any reset."""
-        cfg = self.config
-
         if raw_obs.get("terminated", False):
             raise ConnectionError(
                 f"First obs after reset is terminal (phase={raw_obs.get('phase')}), "

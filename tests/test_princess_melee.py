@@ -26,7 +26,6 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-import pytest
 
 from megamek_gym.sim import melee
 from megamek_gym.sim.board import BOARD

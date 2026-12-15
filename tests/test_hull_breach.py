@@ -534,7 +534,6 @@ class TestMovement:
         u = g.rl_unit
         u.prone = True
         u.pending_psrs = [("hip actuator hit", 0)]
-        moves = g._cached_rl_moves
         g.rng = ReplayRng([6, 6])
         g._stand_up(u, {"dest_x": u.x, "dest_y": u.y, "facing": u.facing, "mp_used": 2}, None)
         assert u.pending_psrs == []

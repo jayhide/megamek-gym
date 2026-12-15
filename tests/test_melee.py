@@ -1,6 +1,5 @@
 """Tests for physical/melee attack mechanics."""
 
-import math
 import random
 
 import pytest
@@ -365,7 +364,6 @@ class TestHitLocation:
 
     def test_roll_melee_hit_location_kick(self):
         """Deterministic roll -> expected location."""
-        rng = random.Random(42)
         # Force specific rolls by mocking
         for roll_val in range(1, 7):
             class FakeRng:
@@ -416,7 +414,6 @@ class TestPSRTriggers:
         """Successful kick adds PSR to target's pending list."""
         attacker, target = _adjacent_pair()
         # Use RNG that guarantees hit (roll 12)
-        rng = random.Random(42)
         attack = {"attack_type": "kick", "arm_or_leg_idx": 0, "expected_damage": 10}
 
         # Mock to guarantee hit
@@ -517,11 +514,11 @@ class TestPhysicalPhaseIntegration:
         from megamek_gym.sim.game import Game
 
         game = Game(rng=random.Random(42))
-        obs = game.reset(seed=42)
+        game.reset(seed=42)
         # Run a few steps
         for _ in range(5):
             action = random.Random(0).randint(0, 10)
-            obs = game.step(action)
+            game.step(action)
             if game.terminated or game.truncated:
                 break
         # Game should run without errors
@@ -550,10 +547,8 @@ class TestPerActuatorCritTracking:
 
     def test_leg_actuator_crit_sets_specific_flag(self):
         """When a leg actuator crit is rolled, a specific actuator is destroyed."""
-        from megamek_gym.sim.firing import _apply_critical
 
         u = _make_unit("Trebuchet TBT-5S")
-        rng = random.Random(42)
 
         # Directly call _apply_critical on RL to trigger a leg actuator crit
         # First, let's manually test the per-actuator tracking

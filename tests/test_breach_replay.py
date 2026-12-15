@@ -524,7 +524,6 @@ class TestRunningWithDamage:
         """Damaged units that walk: Java has no roll (16 stored moves of a
         unit with a gyro or hip hit that Java calls a walk and that end
         standing)."""
-        from megamek_gym.sim import game_movement
         from megamek_gym.sim.game_movement import MovementPhaseMixin
 
         def damaged(ep):

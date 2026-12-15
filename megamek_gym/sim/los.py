@@ -454,15 +454,15 @@ def _los_divided(board: Board, triplets: list[tuple[int, int]],
     # None (blocked) is always worse than any numeric score
     if left_split_score is None and right_split_score is None:
         # Both split paths blocked → use either (both blocked)
-        worse_light, worse_heavy, worse_blocked = left_light, left_heavy, True
+        worse_blocked = True
     elif left_split_score is None:
-        worse_light, worse_heavy, worse_blocked = left_light, left_heavy, True
+        worse_blocked = True
     elif right_split_score is None:
-        worse_light, worse_heavy, worse_blocked = right_light, right_heavy, True
+        worse_blocked = True
     elif left_split_score > right_split_score:
-        worse_light, worse_heavy, worse_blocked = left_light, left_heavy, False
+        worse_blocked = False
     else:
-        worse_light, worse_heavy, worse_blocked = right_light, right_heavy, False
+        worse_blocked = False
 
     # Combine non-split + worse split
     if left_blocked and right_blocked and worse_blocked:

@@ -7,7 +7,6 @@ pytest from treating the --megamek-dir value as a test path argument.
 
 from __future__ import annotations
 
-import pytest
 
 
 def _is_xdist_active(config):

@@ -249,7 +249,6 @@ class TestFiringDestroyedWeapons:
     def test_destroyed_weapons_unfireable(self, weapons_damaged_patrol_trace):
         """Verify destroyed weapons have can_fire=false in firing_report."""
         trace = weapons_damaged_patrol_trace
-        rl_owner = trace.rl_owner_id
 
         rounds_checked = 0
         destroyed_unfireable = 0

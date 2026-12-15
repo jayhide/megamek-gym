@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import copy
 
-import pytest
 
 from megamek_gym.sim.unit import LOC_NAMES, UNIT_TEMPLATES, Location
 from tests.sim_validation import corpus as C

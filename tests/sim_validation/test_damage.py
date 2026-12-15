@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from megamek_gym.sim.unit import LOC_NAMES, Location, TRANSFER_TABLE
+from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import (
     compute_armor_deltas,
     compute_firing_damage_from_roll_log,

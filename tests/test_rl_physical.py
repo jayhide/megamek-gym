@@ -872,7 +872,7 @@ def test_building_option_facts_are_what_resolution_does():
     piloting rolls), the result names the building hex; a punch draws two 2d6, a kick
     one (``declare_building_attack``, Java's ``preTreatPhysicalAttack``)."""
     rng = random.Random(5)
-    checked = kinds = 0
+    checked = 0
     seen = set()
     for _ in range(200):
         a_name, b_name = rng.choice(UNITS), rng.choice(UNITS)

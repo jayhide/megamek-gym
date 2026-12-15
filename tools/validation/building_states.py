@@ -39,10 +39,14 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+
+if TYPE_CHECKING:
+    from megamek_gym.sim.board import Board
 
 FIXTURE = REPO / "tests" / "data" / "building_states.json.gz"
 RAW = REPO / "runs" / "java_corpus" / "4df46c5cb8" / "raw"

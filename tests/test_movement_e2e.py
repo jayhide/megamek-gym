@@ -7,10 +7,8 @@ opponent movement (Princess AI), initiative, stacking, and PSR resolution.
 
 import random
 
-import pytest
 
 from megamek_gym.reward import hex_distance
-from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
 

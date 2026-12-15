@@ -210,7 +210,6 @@ def test_armor_diagram(page, games):
 
 def test_armor_geometry_is_megameks():
     """The page's polygons are MekMapSet.java's arrays plus its group translations (needs the sibling megamek checkout)."""
-    import json
     import re
     src = ROOT.parent / "megamek/megamek/src/megamek/client/ui/widget/mapset/MekMapSet.java"
     if not src.exists():

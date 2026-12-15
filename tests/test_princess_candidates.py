@@ -22,7 +22,6 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
@@ -562,7 +561,7 @@ class TestProne:
         opp.prone = True
         moves = pp.candidate_paths(opp, g.board, [g.rl_unit])
         i = next(k for k, m in enumerate(moves) if m.get("prone") and m["mp_used"] == 2)
-        x, y, heat_before = opp.x, opp.y, opp.heat
+        x, y = opp.x, opp.y
         g._execute_move(opp, moves, i, enemy_xy=(g.rl_unit.x, g.rl_unit.y))
         assert opp.prone and (opp.x, opp.y) == (x, y)
         assert opp.facing == moves[i]["facing"] and opp.mp_used == 2
@@ -724,7 +723,7 @@ class TestGameWiring:
                 break
             obs = g.step(0)
         assert g.rl_moves_first and not obs.get("terminated")
-        opp, rl = g.opp_unit, g.rl_unit
+        rl = g.rl_unit
         seen = []
         orig = g._opponent_moves
         g._opponent_moves = lambda o, moved=False: seen.append(

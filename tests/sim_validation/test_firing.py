@@ -144,7 +144,6 @@ def _compare_weapons_for_entity(
         weapon_name = jw["weapon_name"]
         weapon_index = jw["weapon_index"]
         location = jw["location"]
-        java_destroyed = jw["destroyed"]
         java_can_fire = jw["can_fire"]
         java_impossible = jw.get("impossible", False)
         java_tn = jw.get("to_hit_value") if java_can_fire and not java_impossible else None
@@ -232,7 +231,6 @@ def validate_firing_single_round(
     # Use the owner field (added to entity firing state) to correctly map
     # firing_report entities to the test's RL/opponent entities.
     rl_entity_state = firing_report.get("rl_entity")
-    opp_entity_state = firing_report.get("opp_entity")
     fr_rl_owner = rl_entity_state.get("owner") if rl_entity_state else None
     if fr_rl_owner is not None and fr_rl_owner != rl_owner_id:
         # Swap: firing_report's "rl" is actually the test's opponent
@@ -372,7 +370,7 @@ def validate_firing_trace(
 
 def _print_summary(summary: FiringValidationSummary) -> None:
     """Print a human-readable summary of firing validation results."""
-    print(f"\n=== FIRING VALIDATION SUMMARY ===")
+    print("\n=== FIRING VALIDATION SUMMARY ===")
     print(f"Rounds: {summary.total_rounds} total, "
           f"{summary.compared_rounds} compared, "
           f"{summary.skipped_rounds} skipped")
@@ -382,21 +380,21 @@ def _print_summary(summary: FiringValidationSummary) -> None:
             print(f"  Skip: {reason} ({count})")
 
     if summary.opp_fireable_total:
-        print(f"\nOPPONENT:")
+        print("\nOPPONENT:")
         print(f"  Fireability: {summary.opp_fireable_matches}/{summary.opp_fireable_total} "
               f"({summary.opp_fireable_match_rate:.1%})")
         print(f"  To-hit TNs:  {summary.opp_tn_matches}/{summary.opp_tn_total} "
               f"({summary.opp_tn_match_rate:.1%})")
 
     if summary.rl_fireable_total:
-        print(f"\nRL UNIT:")
+        print("\nRL UNIT:")
         print(f"  Fireability: {summary.rl_fireable_matches}/{summary.rl_fireable_total} "
               f"({summary.rl_fireable_match_rate:.1%})")
         print(f"  To-hit TNs:  {summary.rl_tn_matches}/{summary.rl_tn_total} "
               f"({summary.rl_tn_match_rate:.1%})")
 
     if summary.tn_delta_histogram:
-        print(f"\n  TN delta histogram (python - java):")
+        print("\n  TN delta histogram (python - java):")
         for delta in sorted(summary.tn_delta_histogram.keys()):
             count = summary.tn_delta_histogram[delta]
             print(f"    {delta:+d}: {count}")

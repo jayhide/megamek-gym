@@ -420,7 +420,6 @@ def breach_audit(game: dict, bins: bool = True) -> dict:
         has = "exposure" in fr["rl_entity"]
         if has and -1 in fr["rl_entity"]["exposure"]:
             n["fire states with a breach on the attacker"] += 1
-        flags = {name: b for name, b, _fires in res.get("breach", [])}
         seen = Counter()
         for wname, reason, _tn in res["sim_only"]:
             if reason != "cannot fire":
@@ -458,7 +457,6 @@ def breach_audit(game: dict, bins: bool = True) -> dict:
                            if u.get("owner") == owner and u.get("crit_state")), None)
                 d1 = next((u["crit_state"].get("heat_sinks_destroyed") for u in game["obs"][i].get("units", [])
                            if u.get("owner") == owner and u.get("crit_state")), None)
-                per = max(1, (sv - with_breach) // nb) if nb else None
                 detail += f"; sinks destroyed before the volley's round-end {d0} -> in the next observation {d1}"
                 if d0 is not None and d1 is not None and d1 > d0:
                     verdict += " (sinks destroyed after the pre-volley observation)"
@@ -537,7 +535,6 @@ def buildings_audit(game: dict) -> dict:
     c = Counter()
     ev = Counter()
     basement = Counter()
-    stays = []
     collapsed_seen: set = set()
     damaged_seen: set = set()
     for i, o in enumerate(game["obs"]):

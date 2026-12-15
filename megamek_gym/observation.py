@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import math
 
 import numpy as np
 
-from megamek_gym.reward import cover_value, hex_bearing, hex_distance, range_quality
+from megamek_gym.reward import cover_value, hex_distance, range_quality
 
 
 # ===========================================================================

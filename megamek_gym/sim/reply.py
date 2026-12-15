@@ -236,8 +236,9 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
             # paths, or her long-range list: princess_longrange.ranked_list)
             choice = ranked_list(
                 opp, board, free, (hx, hy),
-                lambda: round_paths.long_paths((hx, hy), damage_at_1, crippled),
-                lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,
+                # both called inside ranked_list, in this iteration
+                lambda: round_paths.long_paths((hx, hy), damage_at_1, crippled),  # noqa: B023
+                lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,  # noqa: B023
                                        True, anchor, set(), None),
                 damage_at_1, max_range, calc_enemy_xy=round_paths.calc_hex((hx, hy)),
                 others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint)

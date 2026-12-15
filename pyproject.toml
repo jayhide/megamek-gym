@@ -22,6 +22,7 @@ pytest = ">=7.0"
 pytest-xdist = ">=3.0"
 scikit-learn = ">=1.5,<2"
 playwright = "^1.65.2"
+ruff = "^0.14"
 
 [tool.poetry.plugins."gymnasium.envs"]
 __root__ = "megamek_gym:register_envs"
@@ -40,6 +41,33 @@ markers = [
     "validation: sim-vs-Java cross-validation requiring a live JVM",
     "stochastic: non-deterministic tests with combat RNG (run with -m stochastic)",
 ]
+
+[tool.ruff]
+# Lint only (no `ruff format`): a whole-repo reformat would touch every live branch and the
+# compiled pathfinder's source fingerprint (movement.py / board.py).
+target-version = "py310"
+line-length = 110
+extend-exclude = ["runs", "inspected_games", "build"]
+
+[tool.ruff.lint]
+# Bug-finding rules only: pyflakes (F), syntax errors (E9), bugbear (B), pylint errors (PLE).
+select = ["F", "E9", "B", "PLE"]
+ignore = [
+    "B905",  # zip() without strict=: the repo zips equal-length sequences by construction
+    "B007",  # unused loop variable: style here, not a bug
+    "B904",  # raise without `from` inside except: traceback wording only
+    "B028",  # warnings.warn without stacklevel
+]
+
+[tool.ruff.lint.per-file-ignores]
+# B023 (a closure over a loop variable): tests and tools define a helper or a patch inside a
+# loop and call it in the same iteration, every site reviewed 2026-12-14. Kept on for
+# megamek_gym/, where a late-bound closure would be a training-facing bug.
+"tests/**" = ["B023"]
+"tools/**" = ["B023"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["range"]
 
 [build-system]
 requires = ["poetry-core"]

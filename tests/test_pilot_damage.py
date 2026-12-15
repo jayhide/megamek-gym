@@ -9,9 +9,7 @@ wake up in the end phase and makes the mek immobile meanwhile. The Java
 comparison is tests/test_val_pilot.py (needs a bridge field, see the entry).
 """
 
-import copy
 
-import pytest
 
 from megamek_gym.sim import crew
 from megamek_gym.sim.firing import (

@@ -26,7 +26,6 @@ import warnings
 from functools import lru_cache
 from pathlib import Path
 
-import pytest
 
 from megamek_gym.sim import firing
 from megamek_gym.sim.los import (IN_WATER, LAND, UNDERWATER, LosTable, los_effects, los_height,

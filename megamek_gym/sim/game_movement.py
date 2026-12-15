@@ -12,8 +12,7 @@ from megamek_gym.sim.crew import fall_avoid_target
 from megamek_gym.sim.firing import apply_damage, d6, determine_hit_side, roll_hit_location
 from megamek_gym.sim.melee import _At
 from megamek_gym.sim.elevation import (
-    calc_elevation, in_building, in_building_at, place as place_unit, settle_hex,
-    unit_elevation,
+    calc_elevation, in_building, in_building_at, place as place_unit, unit_elevation,
 )
 from megamek_gym.sim.board import (
     BASEMENT_DEPTH, BASEMENT_NAMES, BASEMENT_NONE, BASEMENT_ONE_DEEP_FEET,

@@ -684,7 +684,7 @@ def validate_legal_moves_trace(trace_steps: list, rl_owner_id: int,
             continue
 
         result = validate_legal_moves(raw_obs, rl_owner_id, step.step_idx,
-                                     algorithm=algorithm, board=board)
+                                     board=board)
         if result.skipped_partial_move:
             summary.skipped_partial_moves += 1
             continue

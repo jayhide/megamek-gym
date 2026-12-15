@@ -25,7 +25,6 @@ startup is included in the timeout, not in the SPS measurement).
 """
 
 import argparse
-import dataclasses
 import json
 import os
 import re

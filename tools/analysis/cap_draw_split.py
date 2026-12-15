@@ -158,7 +158,7 @@ def main(argv=None) -> int:
             print(f"  {arm}: no cap draws")
             continue
         print(f"  {arm}: {n} cap draws; class " + ", ".join(f"{c} {v} ({100*v/n:.0f} %)" for c, v in cls.items()))
-        print(f"      RL fire " + ", ".join(f"{c} {v}" for c, v in fire.items())
+        print("      RL fire " + ", ".join(f"{c} {v}" for c, v in fire.items())
               + f"; opponent has a dry ammo weapon in {entry['opp_dry']} (median round "
               f"{entry['opp_dry_round_median']}), RL in {entry['rl_dry']}")
         print("      " + "  ".join(f"{k}={v:.2f}" for k, v in means.items() if v is not None))

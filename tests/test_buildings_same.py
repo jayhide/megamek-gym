@@ -315,7 +315,6 @@ class TestRules:
         unit three floors up next door is at medium range (+2), its damage at
         range from ``Volley.dist``, while a missed shot still damages the
         target's building (the plain hex distance, WeaponHandler.java:862-864)."""
-        from megamek_gym.sim import firing
         cells = {(3, 3): (90, 5, 4, 63), (3, 2): (90, 5, 4, 63)}
         from tests.test_rl_physical import _town
         face = _facing(_town({}), (3, 2), (3, 3))

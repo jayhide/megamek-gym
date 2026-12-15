@@ -73,7 +73,7 @@ def _chunks() -> list[list[int]]:
     order = sorted(range(len(states)), key=lambda i: (states[i]["board"], states[i]["k"] != "move", i))
     # weight: a move state costs about its number of moves, a fire state little
     weights = [50 + len(states[i]["moves"]["x"]) if states[i]["k"] == "move" else 15 for i in order]
-    total, per = sum(weights), sum(weights) / N_CHUNKS
+    per = sum(weights) / N_CHUNKS
     chunks, cur, acc = [], [], 0.0
     for i, w in zip(order, weights):
         cur.append(i)

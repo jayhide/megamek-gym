@@ -476,7 +476,7 @@ def print_comparison(runs):
     if len(configs) >= 2:
         diffs = config_diff(configs)
         if diffs:
-            print(f"\n--- Config Differences ---")
+            print("\n--- Config Differences ---")
             header = f"  {'Key':<28}" + "".join(f"{n:>{col_w}}" for n in names)
             print(header)
             for k, vals in diffs:

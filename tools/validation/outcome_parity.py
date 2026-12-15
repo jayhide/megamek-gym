@@ -663,7 +663,6 @@ class JavaLane:
         opp_st = PolicyState(seed * 2 + 2, c.get("standoff"), c.get("epsilon", EPSILON))
         log = GameLog()
         rl_owner = None
-        last_units: dict[str, dict] = {}
         rolls = Counter()
         psr_triggers = Counter()
         pending_seen: dict[int, tuple] = {}     # round -> enemy hex the RL obs showed
@@ -691,7 +690,6 @@ class JavaLane:
             opp_u = next((u for u in units if u["owner"] != rl_owner), None)
             rnd = obs.get("round", 0)
             if rl_u is not None and opp_u is not None:
-                last_units = {"rl": rl_u, "opp": opp_u}
                 if rnd not in log.rows:
                     log.snapshot(rnd, norm_java(rl_u), norm_java(opp_u))
             fr = obs.get("firing_report")

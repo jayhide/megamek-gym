@@ -9,7 +9,6 @@ import argparse
 import dataclasses
 import os
 import signal
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -78,13 +77,13 @@ def print_results(results, mode, wall_time, config):
     timeout_limit = config.connection_retries * config.connection_retry_delay
 
     print(f"\n{'='*72}")
-    print(f"  MegaMek Performance Test")
+    print("  MegaMek Performance Test")
     print(f"  Mode: {mode} | Envs: {len(results)} | Port base: {config.rl_port}")
     print(f"  Timeout limit: {timeout_limit:.0f}s ({config.connection_retries} retries x {config.connection_retry_delay}s)")
     print(f"{'='*72}")
 
     # Per-env table
-    print(f"\n--- Per-Environment Results ---")
+    print("\n--- Per-Environment Results ---")
     header = f"{'Env':>3}  {'Port':>5}  {'Java Start':>10}  {'Connect':>9}  {'First Obs':>9}  {'Total Reset':>11}  {'Avg Step':>8}  {'Status'}"
     print(header)
     print("-" * len(header))
@@ -136,7 +135,7 @@ def print_results(results, mode, wall_time, config):
         first_obs = [r["reset_timing"]["first_obs_s"] for r in ok_results]
         all_steps = [s for r in ok_results for s in r["step_times"]]
 
-        print(f"\n--- Aggregate ---")
+        print("\n--- Aggregate ---")
         print(f"  Wall time:        {wall_time:.1f}s")
         print(f"  Slowest reset:    {max(resets):.1f}s  (env {ok_results[resets.index(max(resets))]['env_index']})")
         print(f"  Fastest reset:    {min(resets):.1f}s  (env {ok_results[resets.index(min(resets))]['env_index']})")
@@ -161,16 +160,16 @@ def print_results(results, mode, wall_time, config):
     slow = [r for r in ok_results if r["reset_timing"]["total_reset_s"] > timeout_limit * 0.8]
 
     if errors or slow:
-        print(f"\n--- Diagnosis ---")
+        print("\n--- Diagnosis ---")
         for r in errors:
             print(f"  ERROR: Env {r['env_index']} (port {r['port']}): {r['error']}")
         for r in slow:
             pct = r["reset_timing"]["total_reset_s"] / timeout_limit * 100
             print(f"  WARNING: Env {r['env_index']} reset took {r['reset_timing']['total_reset_s']:.1f}s ({pct:.0f}% of {timeout_limit:.0f}s timeout)")
         if mode == "parallel" and (errors or slow):
-            print(f"  TIP: Try --mode staggered --stagger-delay 10 to reduce contention")
+            print("  TIP: Try --mode staggered --stagger-delay 10 to reduce contention")
         if any(r.get("reset_timing", {}).get("java_start_s", 0) > 30 for r in ok_results):
-            print(f"  TIP: Java start is slow. Ensure Gradle daemon is running (./gradlew --status)")
+            print("  TIP: Java start is slow. Ensure Gradle daemon is running (./gradlew --status)")
     elif ok_results:
         print(f"\n  All {len(ok_results)} envs started OK within timeout limits.")
 
@@ -239,7 +238,7 @@ def main():
                 results[idx] = f.result()
                 total = results[idx].get("reset_timing", {}).get("total_reset_s")
                 total_str = f"{total:.1f}s" if total is not None else "N/A"
-                status = "OK" if not results[idx]["error"] else f"ERROR"
+                status = "OK" if not results[idx]["error"] else "ERROR"
                 print(f"  Env {idx} done: {total_str} reset — {status}")
         wall_time = time.monotonic() - t0
 
@@ -259,7 +258,7 @@ def main():
                 results[idx] = f.result()
                 total = results[idx].get("reset_timing", {}).get("total_reset_s")
                 total_str = f"{total:.1f}s" if total is not None else "N/A"
-                status = "OK" if not results[idx]["error"] else f"ERROR"
+                status = "OK" if not results[idx]["error"] else "ERROR"
                 print(f"  Env {idx} done: {total_str} reset (delay={idx * args.stagger_delay:.0f}s) — {status}")
         wall_time = time.monotonic() - t0
 

@@ -26,7 +26,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.distributions import Categorical
 import gymnasium as gym
 from torch.utils.tensorboard import SummaryWriter
 
@@ -611,9 +610,9 @@ if __name__ == "__main__":
         print(f"  LR: {cfg.learning_rate} | Ent: {cfg.ent_coef} | Gamma: {cfg.gamma}")
         print(f"  Config: runs/{run_name}/config.yaml")
         if cfg.backend == "sim":
-            print(f"  Backend: Python sim (no JVM)")
+            print("  Backend: Python sim (no JVM)")
         else:
-            print(f"  Java logs:")
+            print("  Java logs:")
             for i in range(cfg.num_envs):
                 port = cfg.rl_port + i
                 print(f"    env {i}: {cfg.megamek_dir}/rl_java_{port}.log")
@@ -1046,7 +1045,7 @@ if __name__ == "__main__":
                     print(f"  Episodes: {n_recent} (W:{n_recent_w} L:{n_recent_l} D:{n_recent_d} C:{total_crashes} E:{total_early_terms} — {recent_wr:.1f}% win rate)")
                     print(f"  Mean return: {np.mean(recent_returns):.2f} | Mean length: {np.mean(recent_lengths):.0f} | Mean rounds: {np.mean(recent_rounds):.1f}")
                 else:
-                    print(f"  Episodes: 0")
+                    print("  Episodes: 0")
                 print(f"  Cumulative: {total_games} games (W:{total_wins} L:{total_losses} D:{total_draws} C:{total_crashes} E:{total_early_terms} — {cum_wr:.1f}%)")
                 print(f"  Explained variance:  {explained_var:.4f}")
                 print(f"  Learning rate:       {optimizer.param_groups[0]['lr']:.2e}")
@@ -1073,11 +1072,11 @@ if __name__ == "__main__":
         print(f"\n{'='*60}")
         print(f"  Run directory:  runs/{run_name}")
         print(f"  Latest checkpoint: runs/{run_name}/checkpoints/latest.pt")
-        print(f"\n  Resume training:")
+        print("\n  Resume training:")
         print(f"    poetry run python train_ppo.py --resume runs/{run_name}/checkpoints/latest.pt")
-        print(f"\n  Evaluate:")
+        print("\n  Evaluate:")
         print(f"    poetry run python eval.py --checkpoint runs/{run_name}/checkpoints/latest.pt --num-episodes 10")
-        print(f"\n  TensorBoard:")
+        print("\n  TensorBoard:")
         print(f"    poetry run tensorboard --logdir runs/{run_name} --samples_per_plugin=scalars=99999")
         print(f"{'='*60}")
 

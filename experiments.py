@@ -311,7 +311,7 @@ def cmd_show(args):
 
         sessions = record.get("sessions") or []
         if len(sessions) > 1:
-            print(f"  Sessions:")
+            print("  Sessions:")
             for i, s in enumerate(sessions):
                 print(f"    {i + 1}. {s.get('started_at')} → {s.get('ended_at') or '…'}"
                       f" (from step {s.get('start_step', 0)}, exit: {s.get('exit') or '—'})")

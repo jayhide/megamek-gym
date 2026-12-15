@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.los import LosTable
 
 

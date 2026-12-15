@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import (
-    FirePlan, apply_damage, assign_ams, best_firing_plan, compute_to_hit,
+    FirePlan, assign_ams, best_firing_plan, compute_to_hit,
     declare_fire, resolve_volley, unit_los,
 )
 from megamek_gym.sim.heat import (

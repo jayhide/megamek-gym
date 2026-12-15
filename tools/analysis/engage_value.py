@@ -286,7 +286,7 @@ def play_game(env: MegaMekSimEnv, agent, arm: Arm, seed: int, stall_rounds: int 
               avoid_buildings: bool = True) -> dict:
     obs, info = env.reset(seed=seed)
     game = env._game
-    rl, opp = game.rl_unit, game.opp_units[0]
+    rl = game.rl_unit
     starts = tuple(list(h) for h in game.deploy_hexes[:2])
     street = _street_for(env, (rl.x, rl.y), avoid_buildings)
     driver = Driver(arm, env, agent, street, stall_rounds)

@@ -18,7 +18,7 @@ from megamek_gym.agent import SpatialHierarchicalAgent, select_action_greedy
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import board_channels_for_jump_mode
 from megamek_gym.oracle import (
-    Candidate, OracleConfig, OracleWorker, derive_seed, range_band, run_oracle, summarize,
+    OracleConfig, OracleWorker, derive_seed, range_band, run_oracle, summarize,
 )
 from megamek_gym.sim.env import EncodedState, MegaMekSimEnv, decode_spatial_action
 
@@ -143,7 +143,7 @@ class TestGameClone:
         rng_a, rng_b = random.Random(3), random.Random(3)
         for _ in range(6):
             oa = _step_random(a, rng_a)
-            ob = _step_random(b, rng_b)
+            _step_random(b, rng_b)
             assert _unit_states(a) == _unit_states(b)
             if oa.get("terminated") or oa.get("truncated"):
                 break

@@ -243,7 +243,6 @@ def determine_end_condition(units: list[dict], outcome: str) -> str:
         loser_label = "opponent" if outcome == "WIN" else "mech"
 
         loser_ct_ratio = _ct_ratio(loser)
-        winner_ct_ratio = _ct_ratio(winner)
         total_dmg_loser = _total_damage(loser)
         total_dmg_winner = _total_damage(winner)
 

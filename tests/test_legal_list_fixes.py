@@ -932,7 +932,7 @@ class TestBridgeEntry:
             stand = (1 if ju["mp_run"] == 1 else 2) if ju["prone"] else 0
             walk = max(0, ju["mp_walk"] - stand)
             for row in st["over"]:
-                mp, _hm, bm, flat = row[0], row[1], row[2], row[3:]
+                _mp, _hm, bm, flat = row[0], row[1], row[2], row[3:]
                 path = tuple(zip(flat[0::2], flat[1::2]))
                 if bm:
                     continue             # backward pass: walk MP only, no run

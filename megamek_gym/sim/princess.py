@@ -25,13 +25,12 @@ damage, then ``tie_break_key`` — a stand-in for Java's ``hashCode()`` key.
 from __future__ import annotations
 
 import hashlib
-import math
 from typing import NamedTuple
 
-from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math, in_firing_arc_with_twist
+from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.firing import java_hex_direction
-from megamek_gym.sim.los import LosTable, compute_los, compute_terrain_modifier, los_in_building
+from megamek_gym.sim.los import LosTable, compute_los, los_in_building
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
@@ -414,7 +413,6 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     dest_x = move["dest_x"]
     dest_y = move["dest_y"]
     facing = move["facing"]
-    mp_used = move["mp_used"]
     success_prob = move.get("success_probability", 1.0)
 
     ex = enemy_obs.get("x", -1)
@@ -423,7 +421,6 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     if ex < 0 or ey < 0:
         return 0.0, 0.0
 
-    enemy_facing = enemy_obs.get("facing", 0)
 
     # A path of a list ranked unvalidated that is no legal move is cut to its
     # legal steps (``princess_longrange.clip_move``; "clipped_from": the end

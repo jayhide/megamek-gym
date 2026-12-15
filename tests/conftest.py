@@ -130,7 +130,6 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         collect_dual_game_trace as _collect_dual,
         collect_position_probes as _collect_probes,
         FIRING_WAYPOINTS_A, FIRING_WAYPOINTS_B,
-        DOWNTOWN_JUMP_WAYPOINTS_A, DOWNTOWN_JUMP_WAYPOINTS_B,
     )
     # Bind rng_seed so every trace call gets it without repeating the kwarg
     collect_dual_game_trace = partial(_collect_dual, rng_seed=rng_seed)

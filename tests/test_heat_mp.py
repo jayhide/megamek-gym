@@ -1,10 +1,9 @@
 """Tests for heat-based MP reduction and startup/shutdown in the Python sim."""
 
-import pytest
 
-from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit, Location
+from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 from megamek_gym.sim.board import BOARD
-from megamek_gym.sim.heat import attempt_startup, check_overheat
+from megamek_gym.sim.heat import attempt_startup
 from megamek_gym.sim.movement import enumerate_moves
 
 

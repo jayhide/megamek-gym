@@ -226,7 +226,6 @@ class TestTier2DestinationCoverage:
         legal (Tier 1).
         """
         from tests.sim_validation.test_legal_moves import diagnose_prone_extras
-        from tests.sim_validation.reconstruct import extract_unit_state
 
         trace = prone_patrol_trace
         rl_owner = trace.rl_owner_id
@@ -242,7 +241,6 @@ class TestTier2DestinationCoverage:
                 parts = []
                 if result.java_only_hexes:
                     parts.append(f"{len(result.java_only_hexes)} missing hexes")
-                java_only_facing_count = len(result.java_only_moves) - len(result.java_only_hexes) * 6
                 # More precise: count java-only facings at shared hexes
                 shared_hex_set = (
                     {(m["dest_x"], m["dest_y"]) for m in result._java_moves}

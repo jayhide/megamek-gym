@@ -11,10 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from megamek_gym.reward import hex_distance
-from megamek_gym.sim.firing import target_movement_modifier, compute_to_hit
-from megamek_gym.sim.board import BOARD
-from megamek_gym.sim.los import LosTable
-from tests.sim_validation.reconstruct import reconstruct_unit, extract_unit_state
+from megamek_gym.sim.firing import target_movement_modifier
 
 
 @dataclass

@@ -8,12 +8,9 @@ from __future__ import annotations
 
 import random
 
-import pytest
 
 from megamek_gym.reward import hex_distance
-from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.game import Game
-from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 
 
 class TestMoveOrdering:

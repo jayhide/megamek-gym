@@ -131,8 +131,6 @@ def test_cli_scan_and_render(tmp_path):
 
 
 def test_cover_is_the_sims_terrain_modifier(rec):
-    from megamek_gym.sim import los
-    from megamek_gym.sim.board import Board
     seen = set()
     for rnd in rec["rounds"]:
         assert rnd["cover"] is None or (len(rnd["cover"]) == 2 and min(rnd["cover"]) >= 0)

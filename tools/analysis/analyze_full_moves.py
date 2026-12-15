@@ -78,15 +78,15 @@ def print_summary(turns: list[dict], games: int) -> None:
     deltas = [t["delta"] for t in mobile]
     walk_hiddens = [t["walk_hidden"] for t in mobile]
 
-    print(f"\n  Current legal moves (longest-only):")
+    print("\n  Current legal moves (longest-only):")
     print(f"    min={min(currents)}, max={max(currents)}, "
           f"mean={np.mean(currents):.0f}, median={np.median(currents):.0f}")
 
-    print(f"\n  Full legal moves (all Pareto frontier paths):")
+    print("\n  Full legal moves (all Pareto frontier paths):")
     print(f"    min={min(fulls)}, max={max(fulls)}, "
           f"mean={np.mean(fulls):.0f}, median={np.median(fulls):.0f}")
 
-    print(f"\n  Delta (full - current):")
+    print("\n  Delta (full - current):")
     print(f"    min={min(deltas)}, max={max(deltas)}, "
           f"mean={np.mean(deltas):.0f}, median={np.median(deltas):.0f}")
 
@@ -96,7 +96,7 @@ def print_summary(turns: list[dict], games: int) -> None:
     total_walk_hidden = sum(walk_hiddens)
     pct_hidden = 100 * total_delta / total_current if total_current > 0 else 0
 
-    print(f"\n  Aggregate:")
+    print("\n  Aggregate:")
     print(f"    Total current moves:  {total_current}")
     print(f"    Total full moves:     {total_full}")
     print(f"    Total hidden moves:   {total_delta} ({pct_hidden:.1f}% more in full set)")
@@ -104,21 +104,21 @@ def print_summary(turns: list[dict], games: int) -> None:
           f"({100 * total_walk_hidden / total_delta:.0f}% of hidden are walk-speed)"
           if total_delta > 0 else "")
 
-    print(f"\n  Walk-speed paths hidden per turn:")
+    print("\n  Walk-speed paths hidden per turn:")
     print(f"    min={min(walk_hiddens)}, max={max(walk_hiddens)}, "
           f"mean={np.mean(walk_hiddens):.0f}, median={np.median(walk_hiddens):.0f}")
 
     # Distribution of delta as % of current
     pct_deltas = [100 * t["delta"] / t["current"] for t in mobile if t["current"] > 0]
     if pct_deltas:
-        print(f"\n  Delta as % of current (per-turn):")
+        print("\n  Delta as % of current (per-turn):")
         print(f"    min={min(pct_deltas):.0f}%, max={max(pct_deltas):.0f}%, "
               f"mean={np.mean(pct_deltas):.0f}%, median={np.median(pct_deltas):.0f}%")
 
     # Would the full set exceed 400 cap?
     exceeds_400_current = sum(1 for c in currents if c > 400)
     exceeds_400_full = sum(1 for f in fulls if f > 400)
-    print(f"\n  Exceeds 400-move cap:")
+    print("\n  Exceeds 400-move cap:")
     print(f"    Current set: {exceeds_400_current}/{len(mobile)} turns")
     print(f"    Full set:    {exceeds_400_full}/{len(mobile)} turns")
 

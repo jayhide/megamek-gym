@@ -221,7 +221,7 @@ if __name__ == "__main__":
 
     if args.random:
         agent = None
-        print(f"Random baseline (uniform over legal moves)")
+        print("Random baseline (uniform over legal moves)")
         print(f"  num_episodes={args.num_episodes}")
     else:
         agent, checkpoint, device = load_spatial_agent(
@@ -232,7 +232,7 @@ if __name__ == "__main__":
         print(f"  obs_size={obs_size}")
         print(f"  deterministic={args.deterministic}, num_episodes={args.num_episodes}")
     if args.override_facing:
-        print(f"  ** OVERRIDE: facing always toward enemy **")
+        print("  ** OVERRIDE: facing always toward enemy **")
     print()
 
     # Run evaluation episodes

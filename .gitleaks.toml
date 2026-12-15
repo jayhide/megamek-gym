@@ -1,0 +1,42 @@
+# Secret scan: gitleaks' default rules plus this repo's own rule that concrete details of the
+# rented box (address, host name) stay out of the repository (they live in docs/private/,
+# which is gitignored). Run before pushing:
+#
+#     gitleaks git .          # every commit reachable from HEAD, ~2 s
+#
+# A false positive (a four-part version number reads as an address) is silenced on its line
+# with a `gitleaks:allow` comment.
+#
+# The rules below are generic on purpose: they name no address of ours. Do not add the box's
+# real address or host name to this file to "match it exactly" -- that would commit it.
+title = "megamek-gym"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "public-ipv4"
+description = "A public IPv4 address (the box's address must not be committed)"
+regex = '''(?:^|[^\w.])((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?:[^\w.]|$)'''
+secretGroup = 1
+    [[rules.allowlists]]
+    description = "loopback, unspecified, private, link-local, documentation and broadcast ranges"
+    regexTarget = "secret"
+    regexes = [
+        '''^127\.''', '''^0\.''', '''^10\.''', '''^192\.168\.''', '''^172\.(?:1[6-9]|2\d|3[01])\.''',
+        '''^169\.254\.''', '''^192\.0\.2\.''', '''^198\.51\.100\.''', '''^203\.0\.113\.''', '''^255\.''',
+    ]
+
+[[rules]]
+id = "hosting-provider-hostname"
+description = "A provider-assigned server host name or IPv6 prefix (identifies the box)"
+regex = '''(?i)([\w.-]*your-server\.de|2a01:4f[89]:[0-9a-f:]+)'''
+secretGroup = 1
+
+[allowlist]
+description = "Lock file hashes and checked-in data fixtures are not secrets"
+paths = [
+    '''poetry\.lock$''',
+    '''tests/data/.*''',
+    '''docs/img/.*''',
+]

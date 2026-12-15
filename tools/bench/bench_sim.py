@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import sys
 import time
 import tracemalloc
@@ -490,18 +489,18 @@ def print_report(results: dict, scaling: list[dict] | None = None):
     print("=" * 70)
 
     # LOS table
-    print(f"\n--- LOS Table ---")
+    print("\n--- LOS Table ---")
     print(f"  Precomputation:  {results['los_time_ms']:.1f} ms")
     print(f"  Table size:      {results['los_size_kb']:.0f} KB")
 
     # Game lengths
     gl = results["game_lengths"]
-    print(f"\n--- Game Lengths ---")
+    print("\n--- Game Lengths ---")
     print(f"  Mean: {np.mean(gl):.1f}  Median: {np.median(gl):.0f}"
           f"  Min: {min(gl)}  Max: {max(gl)}")
 
     # Latency breakdown
-    print(f"\n--- Latency Breakdown (per step, ms) ---")
+    print("\n--- Latency Breakdown (per step, ms) ---")
     labels = {
         "step_total":      "env.step() total",
         "enumerate_rl":    "  RL move enum",
@@ -530,19 +529,19 @@ def print_report(results: dict, scaling: list[dict] | None = None):
           f"  {rs['p95']:>7.2f}  {rs['p99']:>7.2f}")
 
     # Throughput
-    print(f"\n--- Throughput ---")
+    print("\n--- Throughput ---")
     print(f"  Steps/sec:       {results['sps']:.1f}")
     print(f"  Games/min:       {results['games_per_min']:.1f}")
 
     # Memory
-    print(f"\n--- Memory (RSS, MB) ---")
+    print("\n--- Memory (RSS, MB) ---")
     print(f"  Before env:      {results['rss_before']:.1f}")
     print(f"  After LOS table: {results['rss_after_los']:.1f}")
     print(f"  After env:       {results['rss_after_env']:.1f}")
     print(f"  After {results['num_games']} games:    {results['rss_after_games']:.1f}")
 
     # Object sizes
-    print(f"\n--- Key Object Sizes (KB) ---")
+    print("\n--- Key Object Sizes (KB) ---")
     obj = results["obj_sizes"]
     for name in ("LosTable", "Board", "Unit_rl", "Unit_opp"):
         print(f"  {name:<16s} {obj[name]:>8.1f}")
@@ -552,7 +551,7 @@ def print_report(results: dict, scaling: list[dict] | None = None):
 
     # tracemalloc
     if results["tracemalloc_top"]:
-        print(f"\n--- tracemalloc Top 10 (KB) ---")
+        print("\n--- tracemalloc Top 10 (KB) ---")
         for tb, size_kb in results["tracemalloc_top"]:
             # Shorten path
             short = tb.split("/")[-1] if "/" in tb else tb
@@ -560,7 +559,7 @@ def print_report(results: dict, scaling: list[dict] | None = None):
 
     # Scaling
     if scaling:
-        print(f"\n--- Scaling (AsyncVectorEnv) ---")
+        print("\n--- Scaling (AsyncVectorEnv) ---")
         header = f"{'Envs':>4s}  {'SPS':>8s}  {'SPS/env':>8s}  {'Games':>6s}  {'Wall (s)':>8s}  {'RSS (MB)':>8s}"
         print(header)
         print("-" * len(header))

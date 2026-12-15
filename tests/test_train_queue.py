@@ -1557,7 +1557,6 @@ class TestChainedTraining:
         chained child and eval dependent are skipped."""
         import json
         import subprocess
-        import threading
         tmp = chain_queue
         runs = [make_run(tmp, "aux"), _pred_entry(),
                 {"kind": "eval", "name": "eval-aux", "after": "aux"}]

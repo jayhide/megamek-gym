@@ -351,7 +351,7 @@ class TestEnvBlock:
         """Feeding the oracle's reply hex through the predicted-reply path gives
         the oracle's distance and LOS planes (facing / movement guesses only
         touch the damage planes)."""
-        H, W = env.board_height, env.board_width
+        W = env.board_width
         for s in range(41, 60):
             obs, _ = env.reset(seed=s)
             game = env._game

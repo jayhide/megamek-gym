@@ -18,7 +18,7 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.observation import (BOARD_CHANNELS, OBS_SIZE, REPLY_CHANNELS,
                                      board_channels_for_jump_mode, reply_channel_base)
 from megamek_gym.sim.env import MegaMekSimEnv
-from megamek_gym.sim.reply import Reply, predict_replies, representative_moves
+from megamek_gym.sim.reply import predict_replies, representative_moves
 
 DESERT = "Map Set 3/16x17 Desert Mountain 2"
 BATTLEFORCE = "Map Set 6/16x17 BattleForce 2"

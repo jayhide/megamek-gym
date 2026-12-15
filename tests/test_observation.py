@@ -12,7 +12,6 @@ from megamek_gym.observation import (
     UNIT_FEATURES,
     _ENEMY1_CH_BASE,
     _ENEMY2_CH_BASE,
-    _ENEMY_CH_STRIDE,
     _ECH_LOS,
     _group_moves_by_destination,
     compute_obs_size,
@@ -540,7 +539,6 @@ class TestFeatureBounds:
 
     def test_dist_to_enemy_worst_case(self):
         """Distance feature stays <= 1.0 even for max-distance corners."""
-        from megamek_gym.reward import hex_distance
         obs = _make_obs()
         # Place units at opposite corners
         obs["units"][0]["x"] = 0
@@ -962,8 +960,8 @@ class TestMultiEnemyCNNLOS:
 
         # Move 0 and 1 both go to (6,7); move 2 goes to (7,8)
         # At dest (6,7): enemy1 has LOS (True), enemy2 doesn't (False)
-        assert board[e1_los, 7, 6] == 1.0, f"Enemy1 should have LOS at (6,7)"
-        assert board[e2_los, 7, 6] == 0.0, f"Enemy2 should NOT have LOS at (6,7)"
+        assert board[e1_los, 7, 6] == 1.0, "Enemy1 should have LOS at (6,7)"
+        assert board[e2_los, 7, 6] == 0.0, "Enemy2 should NOT have LOS at (6,7)"
 
         # At dest (7,8): both have LOS
         assert board[e1_los, 8, 7] == 1.0
