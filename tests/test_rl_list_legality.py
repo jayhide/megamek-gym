@@ -99,18 +99,11 @@ ANOTHER_PATH = "judged end state still offered but on another path"
 # offered; only the carried path (and its probability) changed: it is the 1 of
 # ANOTHER_PATH on Downtown. Re-judging that path with Java's path judge
 # (path_legality.py, megamek rl-path-judge) is left for buildings step B8.
-#
-# 2026-12-15 (docs/experiments/2026-12-01-buildings-b3.md, addendum of that date):
-# the searches enter buildings / bridges too weak for the unit, as Java's
-# LongestPathFinder does; such a path can hold an end state's node, and the
-# collapse filter drops it after the choice, as in Java. Legal 8658 / 1447 ->
-# 7691 / 695: judged sim-only moves the sim no longer offers (the end state now
-# goes the way Java's goes); ANOTHER_PATH 164 / 1 -> 176 / 63. Not re-judged.
 PINNED = {
-    ("M-superset", "BattleForce 2", "legal"): 7691,
-    ("M-superset", "City (Downtown)", "legal"): 695,
-    ("M-superset", "BattleForce 2", ANOTHER_PATH): 176,
-    ("M-superset", "City (Downtown)", ANOTHER_PATH): 63,
+    ("M-superset", "BattleForce 2", "legal"): 8658,
+    ("M-superset", "City (Downtown)", "legal"): 1447,
+    ("M-superset", "BattleForce 2", ANOTHER_PATH): 164,
+    ("M-superset", "City (Downtown)", ANOTHER_PATH): 1,
     ("M-bridge-entry", "BattleForce 2", ANOTHER_PATH): 46,
     ("M-superset", "BattleForce 2", RUN_INTO_WATER): 0,
     ("M-superset", "City (Downtown)", RUN_INTO_WATER): 0,
@@ -194,11 +187,12 @@ def test_judged_moves_against_java():
     assert not bad, bad[:5]
     assert dict(counts) == {k: n for k, n in PINNED.items() if n}
     # The judged moves the sim carries on another path skip the probability
-    # check above (176 + 63 + 46 since 2026-12-15, T-234: 164 + 1 + 46 before):
-    # pinned as one figure too, so a growth of the unchecked share shows.
+    # check above (164 + 1 + 46; 176 + 63 + 46 with the searches entering weak
+    # buildings, branch t234-rubble-collapse, TODO.md T-234): pinned as one
+    # figure too, so a growth of the unchecked share shows.
     unchecked = sum(n for (_m, _b, verdict), n in counts.items()
                     if verdict.startswith(ANOTHER_PATH))
-    assert unchecked == 285, unchecked
+    assert unchecked == 211, unchecked
 
 
 def test_illegal_moves_have_no_legal_path_to_their_end_state():

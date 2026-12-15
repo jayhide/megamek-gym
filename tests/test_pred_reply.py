@@ -757,14 +757,7 @@ class TestOracleHex:
         # 286 with the ammunition-explosion damage port (2026-12-15: seed 64 has an
         # explosion, so it and the games after it, one policy generator, are new
         # trajectories; seeds 41-63 are unchanged)
-        # 277 with the RL list's searches entering a bridge too weak for the
-        # unit (2026-12-15: the random agent's list on BattleForce 2 changes,
-        # new trajectories)
-        # 290 with both on one branch (sim-integ-1215b: the games are t011's
-        # through seed 97; seed 98 step 1 the RL list carries another path to
-        # the same hex (0, 7), through the water at (1, 9), and the unit falls
-        # there: t234's search, new trajectories from there)
-        assert n_first == 290, n_first
+        assert n_first == 286, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -794,11 +787,7 @@ class TestOracleHex:
         # the ammunition-explosion damage port (2026-12-15, new trajectories from
         # seed 64, the first game with an explosion): 285 valid, 27 with a fall,
         # 250 of the 258 without one hit
-        # the RL list's searches entering a bridge too weak for the unit
-        # (2026-12-15, new trajectories): 274 valid, 31 with a fall
-        # both on one branch (sim-integ-1215b, new trajectories from seed 98):
-        # 290 valid, 28 with a fall
-        assert (n_valid, n_fell) == (290, 28) and n_clean + n_fell == n_valid
+        assert (n_valid, n_fell) == (285, 27) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

@@ -227,6 +227,7 @@ class TestBF2FallToleranceOnTheBase:
             _facing_bfs_deque(board, me.x, me.y, me.facing, me.walk_mp, me.run_mp,
                               me.base_piloting_target(), backward=False,
                               blocked_hex=(enemy[0].x, enemy[0].y) if enemy else None,
+                              unit_tonnage=me.template.tonnage + 10,
                               java_search=java_search, accepted_out=accepted)
             searches.append(accepted)
         out, seen = [], set()

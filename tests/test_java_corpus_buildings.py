@@ -69,54 +69,50 @@ def _mechanisms(with_buildings: bool):
 # Java rolls on entering rubble, the sim does not (TODO.md T-009; every
 # success-probability difference of the fixture is on such a path,
 # test_probability_differences_are_rubble_rolls). M-rubble: units standing on
-# rubble -- the same roll. Before the searches entered buildings too weak for
-# the unit (2026-12-15, TestWeakBuildings): M-prob 752, M-path 184, M-variant
-# 11, M-building 1 (a sim-only variant), and the two Preta states on rubble
-# had 26 M-rubble each, 2 of them sim-only variants Java refuses as a
-# building collapse; variant-exact 48 of 58.
-WITH = {"M-prob": 714, "M-path": 150, "M-rubble": 76, "M-variant": 8}
+# rubble -- the same roll, and 2 sim-only variants Java refuses as a building
+# collapse (TODO.md T-234). M-building: one sim-only variant.
+WITH = {"M-prob": 752, "M-path": 184, "M-rubble": 76, "M-variant": 11, "M-building": 1}
 WITH_STATES = {
-    "move:topup/downtown_locust_locust_s0_1.json.gz:28": {"M-path": 14, "M-prob": 68},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:29": {"M-prob": 79, "M-variant": 1},
+    "move:topup/downtown_locust_locust_s0_1.json.gz:28": {"M-path": 11, "M-prob": 71, "M-variant": 1},
+    "move:topup/downtown_locust_locust_s0_1.json.gz:29": {"M-prob": 79, "M-variant": 2},
     "move:topup/downtown_locust_locust_s0_1.json.gz:30": {"M-path": 1, "M-prob": 44, "M-variant": 2},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:31": {"M-path": 34, "M-prob": 57},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:32": {"M-path": 1, "M-prob": 82, "M-variant": 2},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:34": {"M-path": 18, "M-prob": 64},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:35": {"M-path": 25, "M-prob": 84},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:31": {"M-variant": 2},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:33": {"M-path": 5, "M-prob": 22},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:34": {"M-path": 5, "M-rubble": 29},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:37": {"M-path": 5, "M-rubble": 29},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:25": {"M-rubble": 5},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:26": {"M-path": 6, "M-prob": 6},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:29": {"M-path": 11, "M-prob": 16},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:31": {"M-prob": 18},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:36": {"M-path": 2, "M-prob": 5},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:39": {"M-path": 3, "M-prob": 6, "M-variant": 1},
+    "move:topup/downtown_locust_locust_s0_1.json.gz:31": {"M-building": 1, "M-path": 38, "M-prob": 57},
+    "move:topup/downtown_locust_locust_s0_1.json.gz:32": {"M-path": 4, "M-prob": 82, "M-variant": 3},
+    "move:topup/downtown_locust_locust_s0_1.json.gz:34": {"M-path": 26, "M-prob": 59},
+    "move:topup/downtown_locust_locust_s0_1.json.gz:35": {"M-path": 23, "M-prob": 86},
+    "move:topup/downtown_preta_hbk_s2_3.json.gz:31": {"M-variant": 1},
+    "move:topup/downtown_preta_hbk_s2_3.json.gz:33": {"M-path": 3, "M-prob": 22},
+    "move:topup/downtown_preta_hbk_s2_3.json.gz:34": {"M-path": 5, "M-rubble": 26},   # T-234
+    "move:topup/downtown_preta_hbk_s2_3.json.gz:37": {"M-path": 5, "M-rubble": 26},   # T-234
+    "move:topup/downtown_preta_preta_s1_3.json.gz:25": {"M-path": 2, "M-rubble": 7},
+    "move:topup/downtown_preta_preta_s1_3.json.gz:26": {"M-path": 3, "M-prob": 8},
+    "move:topup/downtown_preta_preta_s1_3.json.gz:29": {"M-path": 7, "M-prob": 23},
+    "move:topup/downtown_preta_preta_s1_3.json.gz:31": {"M-path": 10, "M-prob": 22},
+    "move:topup/downtown_preta_preta_s1_3.json.gz:36": {"M-path": 4, "M-prob": 5},
+    "move:topup/downtown_preta_preta_s1_3.json.gz:39": {"M-path": 6, "M-prob": 11, "M-variant": 1},
     "move:topup/downtown_treb_treb_s0_2.json.gz:28": {"M-prob": 18},
     "move:topup/downtown_treb_treb_s0_2.json.gz:30": {"M-prob": 28},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:31": {"M-path": 1, "M-prob": 36},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:36": {"M-prob": 1},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:38": {"M-path": 7, "M-prob": 11},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:18": {"M-rubble": 2},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:19": {"M-prob": 37},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:21": {"M-path": 1, "M-rubble": 8},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:31": {"M-prob": 36, "M-variant": 1},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:36": {"M-path": 7, "M-prob": 7},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:38": {"M-path": 8, "M-prob": 9},
+    "move:topup/downtown_treb_treb_s1_3.json.gz:18": {"M-rubble": 3},
+    "move:topup/downtown_treb_treb_s1_3.json.gz:19": {"M-path": 1, "M-prob": 45},
+    "move:topup/downtown_treb_treb_s1_3.json.gz:21": {"M-path": 2, "M-rubble": 13},
     "move:topup/downtown_treb_treb_s1_3.json.gz:22": {"M-prob": 10},
     "move:topup/downtown_treb_treb_s1_3.json.gz:23": {"M-prob": 2},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:24": {"M-path": 3, "M-prob": 11},
-    "move:topup/downtown_treb_treb_s1_7.json.gz:17": {"M-path": 3, "M-rubble": 3},
+    "move:topup/downtown_treb_treb_s1_3.json.gz:24": {"M-path": 8, "M-prob": 14},
+    "move:topup/downtown_treb_treb_s1_7.json.gz:17": {"M-path": 3, "M-rubble": 1},
     "move:topup/downtown_treb_treb_s1_7.json.gz:18": {"M-path": 2, "M-prob": 6},
-    "move:topup/downtown_treb_treb_s1_7.json.gz:19": {"M-path": 3, "M-prob": 3},
+    "move:topup/downtown_treb_treb_s1_7.json.gz:19": {"M-path": 5, "M-prob": 8},
 }
-WITH_COUNTS = {"compared": 58, "variant-exact both ways": 53, "unit inside": 27,
+WITH_COUNTS = {"compared": 58, "variant-exact both ways": 48, "unit inside": 27,
                "unit inside, variant-exact": 27}
 # The control: the same states on the board file (the comparator before
 # T-016). Six units on rubble then read as inside a building.
-# (M-path 245, M-prob 211, M-variant 208 before 2026-12-15)
-WITHOUT = {"M-inside": 3290, "M-building": 565, "M-path": 207, "M-prob": 154, "M-variant": 179}
+WITHOUT = {"M-inside": 3290, "M-building": 565, "M-path": 245, "M-prob": 211, "M-variant": 208}
 # test_probability_differences_are_rubble_rolls: shared variants (same path)
-# whose success probability differs (596 before 2026-12-15)
-PROB_DIFFS = 576
+# whose success probability differs
+PROB_DIFFS = 596
 WITHOUT_COUNTS = {"compared": 58, "variant-exact both ways": 3, "unit inside": 33,
                   "unit inside, variant-exact": 3}
 
@@ -156,103 +152,3 @@ class TestBuildingState:
                 n["differences"] += 1
         assert n["differences"] == PROB_DIFFS
 
-
-
-# ---------------------------------------------------------------------------
-# Paths through buildings too weak for the unit (2026-12-15)
-# ---------------------------------------------------------------------------
-# Java's RL list (RLBotClient.enumerateLegalMoves) takes one path per end state
-# and tier from LongestPathFinder, whose only filters are the MP length and
-# MovePathLegalityFilter (LongestPathFinder.java:87-93; MoveStep.isMovementPossible
-# has no weight rule): a path into a building / bridge hex whose CF is below the
-# unit's weight + 10 is searched like any other and can hold its node. The
-# collapse filter (willBuildingCollapse, RLBotClient.java:1743, 1934-1967) comes
-# after the choice (addWalkAndRunPaths), so the end state goes with it. Until
-# 2026-12-15 the sim's searches refused such a step (``unit_tonnage``), so the
-# node kept a path around the building and the sim offered a variant Java
-# refuses: the Preta on rubble at (1, 14) of topup/downtown_preta_hbk_s2_3,
-# observations 34 and 37, two variants to (0, 16) via (1, 15) where Java's
-# path to the same (MP, hexes) is through the weak building (0, 15).
-
-_PRETA_ON_RUBBLE = ("move:topup/downtown_preta_hbk_s2_3.json.gz:34",
-                    "move:topup/downtown_preta_hbk_s2_3.json.gz:37")
-_REFUSED = [(0, 16, 2, False, 8, 2), (0, 16, 3, False, 7, 2)]
-# Sim-only variants Java's pre-filter list refuses as building_collapse, per
-# state. Left: the same tie between a path through a weak building and one
-# around it, the other way (TODO.md T-245).
-COLLAPSE_SIM_ONLY = {
-    "move:topup/downtown_locust_locust_s0_1.json.gz:30": [(1, 15, 2, False, 12, 4)],
-    "move:topup/downtown_preta_preta_s1_3.json.gz:39": [(12, 15, 4, False, 8, 2)],
-}
-# The control: with the weight rule back in the searches
-COLLAPSE_SIM_ONLY_SEEDED = {
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:34": _REFUSED,
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:37": _REFUSED,
-    "move:topup/downtown_preta_preta_s1_3.json.gz:39": [(12, 15, 4, False, 8, 2)],
-    "move:topup/downtown_locust_locust_s0_1.json.gz:30": [(1, 15, 2, False, 12, 4)],
-    "move:topup/downtown_treb_treb_s0_2.json.gz:31": [(0, 16, 3, False, 8, 2)],
-}
-
-
-def _weight_rule_searches(monkeypatch):
-    """The searches as before 2026-12-15: no step into a building or bridge
-    whose CF is below the unit's weight + 10 (``unit_tonnage``)."""
-    from megamek_gym.sim import movement
-    tons = {}
-    real_outputs, real_search = movement._search_outputs, movement._facing_bfs_deque
-
-    def outputs(*a, **kw):
-        kw.setdefault("unit_tonnage", tons["t"])
-        return real_outputs(*a, **kw)
-
-    def search(*a, **kw):
-        kw.setdefault("unit_tonnage", tons["t"])
-        return real_search(*a, **kw)
-    monkeypatch.setattr(movement, "_search_outputs", outputs)
-    monkeypatch.setattr(movement, "_facing_bfs_deque", search)
-
-    def enumerate_fn(me, board, enemies):
-        tons["t"] = me.template.tonnage + 10
-        return movement.enumerate_moves(me, board, enemies)
-    return enumerate_fn
-
-
-def _collapse_sim_only(enumerate_fn=None) -> dict:
-    out = {}
-    for st in _fixture()["states"]:
-        o = {"units": st["units"], "active_entity_id": st["active"], "moves": st["moves"],
-             "pre": st.get("pre"), "bld": st.get("bld")}
-        res = C.compare_moves(o, C.board_for(st["board"]), enumerate_fn)
-        refused = [v for v, lab, _path in res["sim_only"] if lab == "variant building_collapse"]
-        if refused:
-            out[C.state_id(st)] = refused
-    return out
-
-
-class TestWeakBuildings:
-    def test_java_refuses_the_two_variants(self):
-        """Java enumerated both and refused them as a collapse (its pre-filter
-        verdict); neither start, (1, 15) nor (0, 16) is a building hex there."""
-        for st in _fixture()["states"]:
-            if C.state_id(st) not in _PRETA_ON_RUBBLE:
-                continue
-            by_var, _ = C._verdicts(st["pre"])
-            assert [by_var[v] for v in _REFUSED] == ["building_collapse"] * 2
-            board = C.board_with_buildings(st, C.board_for(st["board"]))
-            assert [board.has_building(*h) for h in ((1, 14), (1, 15), (0, 16), (0, 15))] \
-                == [False, False, False, True]
-            assert board._bldg_cf[0][15] < 40 + 10       # the Preta's weight + 10
-
-    def test_sim_only_collapse_variants_are_the_two_tie_order_ones(self):
-        """The sim-only variants Java refuses as building_collapse: none of
-        the Preta-on-rubble pair, exactly the two of ``COLLAPSE_SIM_ONLY``
-        (tie order, TODO.md T-245)."""
-        got = _collapse_sim_only()
-        assert not set(got) & set(_PRETA_ON_RUBBLE)
-        assert got == COLLAPSE_SIM_ONLY
-
-    def test_weight_rule_in_the_search_is_reported(self, monkeypatch):
-        """Control: the searches' weight rule (before 2026-12-15) brings the
-        refused variants back."""
-        got = _collapse_sim_only(_weight_rule_searches(monkeypatch))
-        assert got == COLLAPSE_SIM_ONLY_SEEDED
