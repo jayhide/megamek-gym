@@ -6,12 +6,12 @@ Last updated: 2026-12-14.
 
 ## Box
 
-- Idle at master `753d2ef`. Last queue (`queue__20261209_155635`, no-contact cost) drained and closed out 2026-12-10.
-- **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. No queue is dispatched until the swap is done; `runs/BOX_ALERT.txt` stays until then.
+- Running `99zb-known-reply-breadth.yaml` (`runs/queue__20261215_023544`, 20 runs + 40 evals, ~14 h, dispatched 2026-12-15 02:35 UTC; [entry](experiments/2026-12-09-known-reply-breadth.md)) on master `ea68310`. Close-out per the entry when the inbox line `-> done/` arrives. Never deploy `retrain-batch` content under it.
+- **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
 
 ## Prepared, not dispatched
 
-- `configs/queue_known_reply_breadth_1209.yaml` → inbox name `99zb-known-reply-breadth.yaml` (20 runs + 40 evals, ~14 h; [entry](experiments/2026-12-09-known-reply-breadth.md)). Reuse checks repeated on master `fe65e50` (2026-12-14): game-hash gate IDENTICAL in both pathfinder forms, trainer bit-identical; kr1208 cells reusable. A deploy head with code past `fe65e50` needs them again. Never deploy `retrain-batch` content with it.
+- Nothing. The next box file is to be prepared while `99zb` runs.
 
 ## Held branches
 
@@ -20,7 +20,7 @@ Last updated: 2026-12-14.
 
 ## Waiting on the user
 
-1. Known reply (zero fill) as the default candidate, and dispatch of the breadth file.
+1. Known reply (zero fill) as the default candidate (after the breadth result).
 2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)).
 3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
 4. Expected-melee charge on a firing-phase kill (recommend: drop).

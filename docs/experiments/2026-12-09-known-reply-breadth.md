@@ -4,8 +4,8 @@
 > **Q:** Does the predictor-free reply block (zero fill) keep the predicted-reply profile, gains where it gained and never below reach, beyond the two Desert cells?
 > **A:** Prepared, not dispatched: 20 runs plus 40 chained evals on five more cells against a same-file reach rerun, about 103 lane-hours and 14 h wall; decision rule committed before any run.
 
-Date: 2026-12-09 · Status: **prepared, not dispatched** (box busy with `99z-no-contact-cost.yaml` until ~03:00–04:40 UTC
-2026-12-10; inbox name `99zb-known-reply-breadth.yaml`)
+Date: 2026-12-09 · Status: **running** (dispatched 2026-12-15 02:35 UTC as inbox `99zb-known-reply-breadth.yaml`,
+`runs/queue__20261215_023544`; the box runs on a degraded mirror and may be taken down for a disk swap, see Runs)
 Git: prepared on megamek-gym master (`c410f7e` + this commit): configs, queue file, a queue test and this entry; no code
 change. megamek unchanged (no Java). Deploy = master at dispatch time (not branch `retrain-batch`).
 
@@ -233,6 +233,12 @@ pathfinder) at `cdd8675`, `c410f7e` and `fe65e50`: final weights and optimizer s
 (55 games, 15 / 37 / 3); scalars identical but wall-clock ones and, against `cdd8675` only, the four `losses/*` (as
 before). `tests/test_known_reply.py`: 38 passed. **The kr1208 cells stay reusable as one training function.** Left for
 the deploy: the gate in the box image, and the reach-kb Jenner guard.
+
+**Dispatch (2026-12-15 02:35 UTC):** master `ea68310` (docs only past `fe65e50`) pushed to the box, daemon restarted;
+`game_hash.py check` inside the box image (pure-Python pathfinder, the image has no compiled one): both references
+**IDENTICAL**. Queue `runs/queue__20261215_023544`, 8 lanes. The box has run on one disk of its mirror since 2026-12-13
+(user decision: dispatch anyway); a provider disk swap will take it down mid-queue. Then: the daemon resumes the file
+left in `active/` on restart; interrupted runs restart from their beginning and are the same training function (seeded).
 
 ## Results
 
