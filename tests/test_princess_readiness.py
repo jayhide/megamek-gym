@@ -106,9 +106,11 @@ FIXTURE_CLASSES = {"readiness": 20, "range 0": 151}
 # Trebuchet 285/2; and smaller: +0.84 (a Locust's machine gun x 0.42: bridge
 # 8/19, 19/3, pond 13/8, corner 16/12, Woodland 4/9; the Preta's AMS, Woodland
 # 15/4), +2.52 (north Trebuchet 11/16). Left: bridge Jenner 14/11, success
-# probability (T-232).
+# probability (the decoration order, below).
 READINESS_RANKS = {
-    ("bridge", "Jenner", 14, 11, 0): ((None, 534, 419), (None, 534, 419)),   # T-232
+    # the decorations' HashSet<MovePath> order (identity hashes) decides which
+    # path to an end state seeds the success-probability cache: not reproducible
+    ("bridge", "Jenner", 14, 11, 0): ((None, 534, 419), (None, 534, 419)),
     ("bridge", "Jenner", 18, 18, 0): ((None, 303, 303), (None, 303, 303)),
     ("bridge", "Locust", 8, 19, 0): ((None, 424, 364), (None, 424, 424)),
     ("bridge", "Locust", 19, 3, 0): ((None, 512, 280), (None, 512, 512)),
@@ -134,50 +136,28 @@ READINESS_RANKS = {
 
 # The range-0 class (no RL weapon differs; readiness changes nothing here):
 # every decision not rank-exact, (end states compared, rank-exact). All on
-# BattleForce 2, all but two a path's success probability counted differently
-# (Java's rank = the sim's +- 500 x (1 - p), her fall shame; reproduce with
-# ``princess_range_cache.py explain``):
+# BattleForce 2 (reproduce with ``princess_range_cache.py explain``). Until
+# 2026-12-15 also 25 decisions whose success probability was counted on one
+# side only: a walk path the collapse rule drops seeded the sim's probability
+# cache (Java fills it in validatePaths), and a bridge-wrapped jump onto the
+# deck (2,6) rolls for the water in Java (princess_paths._climb_off_landings).
 RESIDUES = {
-    # T-232 (a): the sim rolls where Java does not -- walk paths around the
-    # bridge (2,6) and the pond's west bank, Java above by 42 / 80.472 (one /
-    # two rolls at 0.916) and mixtures
-    ("north", "Trebuchet", 18, 11, 0): (173, 164),
-    ("north", "Trebuchet", 18, 12, 0): (192, 189),
-    ("north", "Trebuchet", 18, 13, 0): (196, 195),
-    ("north", "Trebuchet", 18, 15, 0): (173, 172),
+    # T-250: the sim's forward search keeps four run paths entering the deck
+    # (2,6) from (1,5) that Java's list does not hold; their skid roll seeds
+    # the cache of the backward walks to the same end states (+42)
     ("north", "Locust", 17, 35, 0): (433, 429),
-    ("corner", "Trebuchet", 13, 12, 0): (176, 175),
-    ("corner", "Trebuchet", 13, 13, 0): (180, 176),
-    ("bridge", "Trebuchet", 155, 6, 0): (158, 154),
-    ("bridge", "Trebuchet", 180, 7, 0): (94, 80),
-    ("bridge", "Trebuchet", 180, 8, 0): (104, 97),
-    ("bridge", "Trebuchet", 180, 9, 0): (97, 82),
-    # T-232 (b): Java rolls where the sim does not -- her UrbanMech's jump
-    # landing on the deck (2,6), every facing, Java below by 42 (one roll at
-    # 0.916)
-    ("bridge", "UrbanMech", 6, 6, 0): (109, 103),
-    ("pond", "UrbanMech", 17, 16, 0): (111, 105),
-    ("pond", "UrbanMech", 17, 17, 0): (101, 95),
-    ("pond", "UrbanMech", 17, 18, 0): (98, 92),
-    ("pond", "UrbanMech", 17, 19, 0): (75, 69),
-    ("pond", "UrbanMech", 17, 21, 0): (85, 79),
-    ("pond", "UrbanMech", 9, 25, 0): (86, 80),
-    ("pond", "UrbanMech", 9, 26, 0): (91, 85),
-    ("corner", "UrbanMech", 3, 23, 0): (78, 72),
-    ("corner", "UrbanMech", 3, 24, 0): (102, 96),
-    ("corner", "UrbanMech", 3, 25, 0): (105, 99),
-    ("corner", "UrbanMech", 3, 26, 0): (105, 99),
-    ("corner", "UrbanMech", 3, 27, 0): (105, 99),
-    ("corner", "UrbanMech", 3, 29, 0): (111, 105),
-    # T-233: not a roll. Her UrbanMech's paths west of the deck +1.125 to
-    # +2.625 (80 end states) besides the (2,6) landing; her Locust with every
-    # weapon out (her own range 0), -1.0 on her own hex
-    ("corner", "UrbanMech", 3, 28, 0): (105, 22),
+    # Princess's precognition thread behind the game: the RL unit's potential
+    # end states (the flank-kick term of evaluateUnmovedEnemy) are those of an
+    # earlier state of it -- prone in place (UrbanMech: exact with the prone
+    # unit's reach), its hex before its last move (Locust: exact from (2,12)
+    # facing 3). A thread race, not a rule: 9 of the 11 comparable stored
+    # decisions use the fresh state (2026-11-30 entry, addendum 2026-12-15)
+    ("corner", "UrbanMech", 3, 28, 0): (105, 25),
     ("corner", "Locust", 4, 25, 0): (3, 1),
 }
 
-RANK_TOTALS = {"compared": 148, "end states": 12384, "end states exact": 12152,
-               "every rank exact": 121, "not compared: her unit has moved": 2,
+RANK_TOTALS = {"compared": 148, "end states": 12384, "end states exact": 12298,
+               "every rank exact": 145, "not compared: her unit has moved": 2,
                "not compared: stale list": 1}
 
 
