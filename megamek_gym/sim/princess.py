@@ -266,7 +266,7 @@ def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int,
     terrain (a ``LazyLosTable`` after a collapse). They differ only on pairs
     a collapse opened (old table: no line; current: a line). The observation's
     ``has_los`` has the same caveat (``RLBotClient.getLosTable``, kept across
-    resets). BACKLOG row "Java's LOS tables are not rebuilt after a collapse"."""
+    resets). docs/TODO.md T-063, "Java LOS tables not rebuilt after a collapse"."""
     if not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
         return los_table.has_los(ax, ay, tx, ty)
     cache = los_table.__dict__.get("_java_floor_los")

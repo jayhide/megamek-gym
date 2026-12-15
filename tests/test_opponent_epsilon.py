@@ -7,6 +7,7 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.sim.env import MegaMekSimEnv
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.princess import rank_moves, select_move
+from megamek_gym.sim.princess_physical import princess_view
 
 
 class TestConfig:
@@ -60,7 +61,7 @@ class TestSelection:
         game = Game(rng=random.Random(1))
         game.reset(seed=1)
         opp, moves = _opp_moves(game)
-        args = (moves, opp.to_obs_dict(), game.rl_unit.to_obs_dict(),
+        args = (moves, princess_view(opp), princess_view(game.rl_unit),
                 game.board, game.board_hexes, game.los_table)
         ranked = rank_moves(*args)
         assert sorted(ranked) == list(range(len(moves)))
@@ -70,7 +71,7 @@ class TestSelection:
         game = Game(rng=random.Random(3))
         game.reset(seed=3)
         opp, moves = _opp_moves(game)
-        expected = select_move(moves, opp.to_obs_dict(), game.rl_unit.to_obs_dict(),
+        expected = select_move(moves, princess_view(opp), princess_view(game.rl_unit),
                                game.board, game.board_hexes, game.los_table, **_ctx(game, opp))
         assert game._perturbed_opponent_move(opp, moves, True) is None
         assert game._select_opponent_move(opp, moves, rl_has_moved=True) == expected
@@ -80,7 +81,7 @@ class TestSelection:
         game = Game(rng=random.Random(5), opponent_move_epsilon=1.0, opponent_move_top_k=3)
         game.reset(seed=5)
         opp, moves = _opp_moves(game)
-        top3 = set(rank_moves(moves, opp.to_obs_dict(), game.rl_unit.to_obs_dict(),
+        top3 = set(rank_moves(moves, princess_view(opp), princess_view(game.rl_unit),
                               game.board, game.board_hexes, game.los_table,
                               **_ctx(game, opp))[:3])
         picks = set()

@@ -169,7 +169,7 @@ class CombatPhaseMixin:
                     # line (FireControl.getBestFiringPlan); the standing table
                     # does not know two units inside one building can see each
                     # other (thruBldg, scope step B4). On boards without
-                    # buildings the table gate is kept as it was (BACKLOG).
+                    # buildings the table gate is kept as it was (docs/TODO.md T-007).
                     or (self.board.has_any_building
                         and unit_los(self.rl_unit, opp, self.board, self.los_table)[0])):
                 best_dist = dist

@@ -171,9 +171,10 @@ def cmd_collect(args) -> int:
 def _ranks(d: dict, choice, opp, keys) -> tuple[int, int, list[float]]:
     """(end states compared, of them rank-exact, Java - sim per inexact rank)."""
     import tests.test_princess_hazard as th
+    from megamek_gym.sim.princess_physical import princess_view
     sim_r: dict = {}
     for m, k in zip(choice.paths, keys):
-        sim_r.setdefault(ps.sim_path_key(m, opp, opp.to_obs_dict()), []).append(k[0])
+        sim_r.setdefault(ps.sim_path_key(m, opp, princess_view(opp)), []).append(k[0])
     java_r: dict = {}
     for packed, rank, _hz, _seq, _jump, _bldg in th._java_paths(d):
         java_r.setdefault(packed, []).append(rank)
