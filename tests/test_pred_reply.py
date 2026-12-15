@@ -751,7 +751,10 @@ class TestOracleHex:
         # patched back in, 278 with the engine-heat move alone reverted)
         # 300 with the fall of a failed stand-up after a fall entering water
         # (2026-12-15: BattleForce 2 games with one are new trajectories)
-        assert n_first == 300, n_first
+        # 293 with Princess reading Java's -3 for armor a hit overflowed
+        # (2026-12-15, T-227: her facing bias and aimed shots change, so games
+        # in which her side armor was overflowed are new trajectories)
+        assert n_first == 293, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -776,7 +779,9 @@ class TestOracleHex:
         # melee-parity, new trajectories after any single punch): 276 valid, 30 with a fall
         # a failed stand-up after a fall entering water falls (2026-12-15, new
         # trajectories after one): 297 valid, 32 with a fall
-        assert (n_valid, n_fell) == (297, 32) and n_clean + n_fell == n_valid
+        # Princess reading the overflowed armor's -3 (2026-12-15, new
+        # trajectories): 290 valid, 32 with a fall, 252 of the 258 without one hit
+        assert (n_valid, n_fell) == (290, 32) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
