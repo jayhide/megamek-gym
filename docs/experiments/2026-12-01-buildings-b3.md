@@ -412,3 +412,11 @@ re-recorded. They all move toward Java except M-java-only, which rises by 16 on 
 stored-record test caught it: the corpus test recorded the two variants as M-rubble (a unit on rubble) and labelled
 them `T-234`. Nothing compared the sim's pre-filter set with Java's (`pre` holds Java's verdicts on paths the sim
 never searched).
+
+**Gates (this session, tree `5a2faef`, compiled pathfinder).**
+- Whole-game parity gate (`outcome_parity.py gate --workers 4`, 61 cells, 25,000 sim games): **no group moved**, no
+  sim errors.
+- Game hash, nothing re-recorded: 75 of 320 games differ from `tests/data/game_hashes.json`, in the Downtown and
+  BattleForce 2 cells only (a different RL list changes the policy's draws); 21 of 88 differ from
+  `game_hashes_long.json` (hbk_downtown, jenner_bf2_jumpaction, locust_downtown). Master `45d7dae` is identical to
+  the short reference.
