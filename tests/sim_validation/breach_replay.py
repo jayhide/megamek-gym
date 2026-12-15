@@ -1121,6 +1121,13 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
         lost = a["internal"] <= 0
         eq(f"{a['location']} destroyed", bool(unit.loc_destroyed[loc]), lost)
         if lost:
+            if loc in unit.blown_off_locs:
+                # Java's ARMOR_DESTROYED of a blown-off location (an arm gone
+                # with its torso too; Mek.getArmor / getInternal, Mek.java:
+                # 1771-1776, 6305-6309): nothing left in the sim either
+                eq(f"{a['location']} blown-off armor / rear / structure",
+                   [max(0, v) for v in unit.armor[loc]],
+                   [max(0, a["armor"]), max(0, a.get("rear_armor", 0)), max(0, a["internal"])])
             continue
         eq(f"{a['location']} armor", max(0, unit.armor[loc][0]), max(0, a["armor"]))
         if "rear_armor" in a:

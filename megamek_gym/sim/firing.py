@@ -2079,13 +2079,19 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     if loc in (Location.RL, Location.LL):
         target.pending_psrs.append(("leg destroyed", None))
 
-    # Side torso destruction also destroys the corresponding arm
-    # (Java: blown off, Entity.destroyLocation's dependent location)
-    if loc == Location.RT and not target.loc_destroyed[Location.RA]:
-        target.loc_destroyed[Location.RA] = True
-        target.blown_off_locs.add(Location.RA)
-        _destroy_location(target, Location.RA)
-    elif loc == Location.LT and not target.loc_destroyed[Location.LA]:
-        target.loc_destroyed[Location.LA] = True
-        target.blown_off_locs.add(Location.LA)
-        _destroy_location(target, Location.LA)
+    # Side torso destruction also destroys the corresponding arm: Java blows
+    # it off (Entity.destroyLocation's dependent location, Entity.java:12558-
+    # 12560, ``destroyLocation(arm, true)``), the same state as an arm blown
+    # off by a critical 12. Its armor and structure are gone with it:
+    # ``Mek.getArmor`` of a blown-off location is ARMOR_DESTROYED and
+    # ``Mek.getInternal`` ARMOR_DOOMED / ARMOR_DESTROYED (Mek.java:1771-1776,
+    # 6305-6309), which every reader sees (getTotalArmor / getTotalInternal
+    # skip them, Entity.java:4052-4062, 4157-4165); the sim's form of that is
+    # [0, 0, 0], as in ``_check_critical``.
+    arm = {Location.RT: Location.RA, Location.LT: Location.LA}.get(loc)
+    if arm is not None and not target.loc_destroyed[arm]:
+        target.armor[arm] = [0, 0, 0]
+        target.loc_destroyed[arm] = True
+        target.blown_off_this_phase.add(arm)    # setLocationBlownOffThisPhase
+        target.blown_off_locs.add(arm)
+        _destroy_location(target, arm)

@@ -1252,7 +1252,11 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
                 java_vals = [max(0, a["armor"]), max(0, a.get("rear_armor") or 0),
                              max(0, a["internal"])]
                 sim_vals = [max(0, v) for v in unit.armor[loc]]
-                if unit.loc_destroyed[loc]:
+                # a location destroyed by damage may keep armor the sim does not
+                # zero (Java: ARMOR_DOOMED); a blown-off one must read 0 / 0 / 0
+                # as Java's ARMOR_DESTROYED (Mek.getArmor / getInternal,
+                # Mek.java:1771-1776, 6305-6309): an arm gone with its torso too
+                if unit.loc_destroyed[loc] and loc not in unit.blown_off_locs:
                     sim_vals = [0, 0, 0]
                 if a["internal"] <= 0:
                     java_vals = [0, 0, 0]
