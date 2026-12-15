@@ -1601,8 +1601,12 @@ def _check_critical(target: Unit, loc: Location,
     else:
         # Roll of 12: head or limb blown off, 3 crits on a torso
         if loc == Location.HD:
-            target.armor[loc][2] = 0
+            # Java blows the head off (TWGameManager.criticalEntity,
+            # ``destroyLocation(HD, true)``): armor and structure gone
+            # (``_destroy_location``), the head in the blown-off list
             target.loc_destroyed[loc] = True
+            target.blown_off_this_phase.add(loc)
+            target.blown_off_locs.add(loc)
             _destroy_location(target, loc)
             target.destroyed = True
             target.kill_crew()
@@ -1613,9 +1617,9 @@ def _check_critical(target: Unit, loc: Location,
                 # the damage loop destroys it next (slots hit, not missing)
                 return
             # Java Entity.destroyLocation(loc, blownOff=true): the limb is gone
-            # with whatever armor and structure it had left; nothing transfers
-            # but what the hit itself still carries.
-            target.armor[loc] = [0, 0, 0]
+            # with whatever armor and structure it had left (zeroed in
+            # ``_destroy_location``); nothing transfers but what the hit itself
+            # still carries.
             target.loc_destroyed[loc] = True
             target.blown_off_this_phase.add(loc)
             target.blown_off_locs.add(loc)
@@ -1993,7 +1997,19 @@ def _apply_critical_choice(target: Unit, loc: Location,
 
 
 def _destroy_location(target: Unit, loc: Location) -> None:
-    """Handle effects of a location being destroyed."""
+    """Handle effects of a location being destroyed.
+
+    The location's armor, rear armor and structure are gone, whatever the hit
+    left of them: Java's ``Entity.destroyLocation`` marks a location destroyed
+    by damage ARMOR_DOOMED (armor, rear armor, structure; ARMOR_DESTROYED from
+    ``applyDamage`` on, Entity.java:12494-12500, 7418-7422) and a blown-off one
+    reads ARMOR_DESTROYED / ARMOR_DOOMED through ``Mek.getArmor`` /
+    ``getInternal`` (Mek.java:1771-1776, 6305-6309). Every reader treats those
+    sentinels as nothing left (``getTotalArmor`` / ``getTotalInternal`` count
+    only positive values, Entity.java:4052-4062, 4157-4165); the sim's form is
+    [0, 0, 0] (T-201: the front / rear armor a hit did not use stayed).
+    """
+    target.armor[loc] = [0, 0, 0]
     target.locs_lost_this_phase.add(loc)
     # Java Entity.destroyLocation marks every slot of the location *hit* (not
     # destroyed; that comes when the phase is over).  A slot that was still
@@ -2082,15 +2098,10 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     # Side torso destruction also destroys the corresponding arm: Java blows
     # it off (Entity.destroyLocation's dependent location, Entity.java:12558-
     # 12560, ``destroyLocation(arm, true)``), the same state as an arm blown
-    # off by a critical 12. Its armor and structure are gone with it:
-    # ``Mek.getArmor`` of a blown-off location is ARMOR_DESTROYED and
-    # ``Mek.getInternal`` ARMOR_DOOMED / ARMOR_DESTROYED (Mek.java:1771-1776,
-    # 6305-6309), which every reader sees (getTotalArmor / getTotalInternal
-    # skip them, Entity.java:4052-4062, 4157-4165); the sim's form of that is
-    # [0, 0, 0], as in ``_check_critical``.
+    # off by a critical 12 (its armor and structure zeroed by the recursive
+    # call, as every destroyed location's).
     arm = {Location.RT: Location.RA, Location.LT: Location.LA}.get(loc)
     if arm is not None and not target.loc_destroyed[arm]:
-        target.armor[arm] = [0, 0, 0]
         target.loc_destroyed[arm] = True
         target.blown_off_this_phase.add(arm)    # setLocationBlownOffThisPhase
         target.blown_off_locs.add(arm)
