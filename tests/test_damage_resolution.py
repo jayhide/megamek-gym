@@ -510,11 +510,15 @@ class TestDestroyedLocationReadsEmpty:
     def test_head_blown_off_by_a_twelve(self):
         """Java ``criticalEntity`` on the head: ``destroyLocation(HD, true)``
         (TWGameManager.java:23111-23117), a blown-off head: no armor left
-        (``Mek.getArmor``), in the sim's blown-off list. The sim kept the
-        head's armor and zeroed only its structure."""
+        (``Mek.getArmor``), in the sim's blown-off list. The Java-reachable
+        path: the hit takes head structure, and the critical roll that internal
+        damage earns is a 12. The sim kept the head's armor and zeroed only its
+        structure. Source reading only: no Java record has a head blown off
+        (TODO.md T-204)."""
         u = _unit(HBK)
+        u.armor[Location.HD] = [1, 0, 3]
         rng = ReplayRng([6, 6])
-        apply_damage(u, Location.HD, 1, rng=rng, is_tac=True)   # armor holds
+        apply_damage(u, Location.HD, 2, rng=rng)   # 1 armor, 1 structure
         assert rng.remaining == 0 and u.destroyed
         assert u.armor[Location.HD] == [0, 0, 0]
         assert Location.HD in u.blown_off_locs and Location.HD in u.blown_off_this_phase
