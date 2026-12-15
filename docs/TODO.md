@@ -53,6 +53,8 @@ Empty: pick from *Next*.
 
 ### Trainer and eval
 
+- **T-237** `SimEnv.reset(seed=k)` seeds dice and deployment alike: start hex and round-1 initiative read the same MT words (RL initiative wins 0.30-0.70 by start quartile). Hits every game seeded so: a stream eval's first, loss_anatomy / weapon_loss / mirror_draw_diagnosis and the other `reset(seed=)` tools, all game_hash.py cells; not outcome_parity (fixed starts). *Next:* `reset(seed)` derives streams as `seed_streams`, with a batched pin re-record. [training.md](training.md#evaluation)
+- **T-238** `reset(seed=k)` seeds `_pred_correct_rng` with k + 7919: episode k's dose stream is the dice stream of episode k + 7919 (a `predicted_reply_correct_prob` diagnostic past 7,919 episodes). *Next:* fold into T-237's fix (a derived stream), no re-record of its own.
 
 ## Later
 

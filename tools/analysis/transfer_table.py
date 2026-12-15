@@ -21,15 +21,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from survey_table import BOARDS, UNITS  # noqa: E402  (puts the repo root on sys.path)
+from survey_table import BOARDS, UNITS, ZONES_NOTE, seeding_mark  # noqa: E402  (puts the repo root on sys.path)
 from megamek_gym import run_records  # noqa: E402
 
+# the seeding half of survey_table.ZONES_NOTE
+SEEDING_NOTE = ZONES_NOTE[ZONES_NOTE.index("Seeding:"):]
 CONFIG_RE = re.compile(r"([a-z]+)_([a-z0-9]+)\.ya?ml$")
 
 
 def _summ(e: dict) -> dict:
     s = e.get("summary", e)
-    return dict(win=s["win_rate"], wins=s["wins"], losses=s["losses"], draws=s["draws"], rounds=s["avg_length"])
+    return dict(win=s["win_rate"], wins=s["wins"], losses=s["losses"], draws=s["draws"], rounds=s["avg_length"],
+                seeding=run_records.eval_seeding(e))
 
 
 def _agg(evs: list[dict]) -> dict | None:
@@ -38,7 +41,9 @@ def _agg(evs: list[dict]) -> dict | None:
     n = sum(x["wins"] + x["losses"] + x["draws"] for x in evs)
     return dict(win=sum(x["win"] for x in evs) / len(evs),
                 draw=100 * sum(x["draws"] for x in evs) / n,
-                rounds=sum(x["rounds"] for x in evs) / len(evs), n=len(evs))
+                rounds=sum(x["rounds"] for x in evs) / len(evs), n=len(evs),
+                # survey_table's seeding marker (° per-episode, ¶ mixed / coupled; T-198)
+                mark=seeding_mark({x.get("seeding", "stream") for x in evs}))
 
 
 def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
@@ -85,7 +90,7 @@ def tables(R: dict, units: list[tuple[str, str]], boards: list[tuple[str, str]])
                 if a is None:
                     cells.append("—")
                     continue
-                txt = f"{a['win']:.1f} ({a['draw']:.0f} % d, {a['rounds']:.0f} r)"
+                txt = f"{a['win']:.1f}{a.get('mark', '')} ({a['draw']:.0f} % d, {a['rounds']:.0f} r)"
                 if src == dst:
                     own.append(a["win"])
                     cells.append(f"**{txt}**")
@@ -129,6 +134,7 @@ def main(argv=None) -> int:
         print("no eval records found", file=sys.stderr)
         return 1
     print(tables(R, units, boards))
+    print(SEEDING_NOTE)
     return 0
 
 

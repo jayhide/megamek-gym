@@ -454,14 +454,27 @@ def is_princess_reply_ablation(record) -> bool:
     return bool(record.get("princess_reply_ablation"))
 
 
+# eval.py's episode-seeding schemes (T-198; docs/training.md "Evaluation"):
+# ``episode-streams`` (the default since 2026-12-15) gives episode k its own env
+# seed and derives independent dice / deployment / pred-correct streams from it
+# (``MegaMekSimEnv.seed_streams``); ``episode`` is the first per-episode scheme
+# (6f672b8, ``env.reset(seed=k)``: start hexes and round-1 initiative coupled,
+# T-237), recorded by no eval outside tests and no longer played; ``stream``.
+EVAL_SEEDING_EPISODE_STREAMS = "episode-streams"
+EVAL_SEEDING_COUPLED = "episode"
+
+
 def eval_seeding(record) -> str:
     """The episode-seeding scheme an ``eval.py`` record was played under:
-    ``episode`` (every episode reset with its own env seed, the default since
-    2026-12-15) or ``stream`` (the first reset seeded, the rest continuing its
-    stream; every record without the field). Both draw the same start / dice
-    distribution, but the games differ: two records are the same games only
-    under one scheme (T-198). ``survey_table.py`` marks cells that mix them,
-    ``experiments.py`` shows the scheme."""
+    ``episode-streams`` (every episode with its own env seed and independent
+    derived streams, the default since 2026-12-15), ``stream`` (the first reset
+    seeded, the rest continuing its stream; every record without the field) or
+    ``episode`` (the coupled 6f672b8 scheme, T-237). Starts and dice are drawn
+    independently of each other under ``episode-streams`` and in every stream
+    game after the first (training's distribution); the games differ between
+    schemes, so two records are the same games only under one scheme (T-198).
+    ``survey_table.py`` / ``transfer_table.py`` mark cells, ``experiments.py``
+    shows the scheme, ``pred_ablate.py same --run-evals`` matches on it."""
     return record.get("seeding") or (record.get("args") or {}).get("seeding") or "stream"
 
 

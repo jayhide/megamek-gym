@@ -115,7 +115,7 @@ Against the stored `sb1202` instead: `nc01` −4.0 [−6.2, −1.8], `nc02` −6
   `nc01`'s its lowest (+50.9 against +53.7). The fresh blocks split the same way the two old readings did: env
   1,001–2,000 −5.5, env 2,001–3,000 +0.2.
 - **Platform check: the workstation does not reproduce the box eval record exactly** (predicted 85 %: wrong).
-  `eval.py --deterministic --seed 1` of `nc01` 9401 on the workstation (Python 3.10, torch 2.10.0+cu128 run on CPU)
+  `eval.py --deterministic --seed 1` of `nc01` 9401 on the workstation (Python 3.10, torch 2.10.0+cu128; the policy ran on CUDA, see the correction)
   against the box image (Python 3.12, torch 2.10.0 CPU wheel), same commit and pathfinder: episodes 1–337 identical,
   episode 338 differs and every later one with it (`eval.py` continues one seeded stream, so one changed game shifts all
   that follow); W − L +53.5 against the box's +55.6, within one SE. Most likely a near-tie in the greedy argmax resolved
@@ -126,7 +126,7 @@ Against the stored `sb1202` instead: `nc01` −4.0 [−6.2, −1.8], `nc02` −6
   on; the job script did not pass `--cuda false`): replayed on CUDA it gives the workstation record exactly, on the CPU
   (one or eight torch threads, AVX2 kernels, another PYTHONHASHSEED) the box record exactly through episode 340. Two
   greedy near-ties flip on the GPU (episodes 296 and 337, CPU logit gaps 4e-4 and 2.3e-5); the second moves the stream.
-  `eval.py` now runs on the CPU by default, records its `device`, and seeds every episode (`--seeding episode`).
+  `eval.py` now runs on the CPU by default, records its `device`, and seeds every episode (`--seeding episode-streams`).
 
 ### Decision rule: which branch fired
 
