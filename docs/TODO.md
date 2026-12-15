@@ -32,6 +32,8 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Sim rules
 
+- **T-201** A torso destroyed by damage keeps its unused front / rear armor: Java reads it as destroyed; 329 cases in 235 of 320 gate games reach observation, reward, Princess target HP and punch-through. *Next:* Zero it in `_destroy_location` on `retrain-batch` after T-001's review, tighten the replay comparators; ~2 h. Branch `t001-arm-armor`
+- **T-202** `is_crippled` counts a side torso destroyed this phase at once: Java's `isLocationBad` turns true only after `applyDamage` (Entity.java:4190-4193). *Next:* Size same-phase readers in gate games, ~1 h. Branch `t001-arm-armor`
 - **T-003** Second critical roll on a limb blown off by the first: Sim's second roll still draws from the destroyed limb's pool; Java loses the hits (rare). *Next:* One guard in _check_critical + a no-JVM test, ~1 h. [2026-11-25](experiments/2026-11-25-simultaneous-fire.md) [B-92](experiments/BACKLOG-archive.md#b-92)
 - **T-004** Java's second movement turn after a failed stand-up: Java offers a further move decision the sim never offers; 27 of 367 Java sprints hit it. *Next:* Size how often a trained policy is prone after a failed first attempt, ~1 h; then user decides model vs out of scope. [2026-11-25](experiments/2026-11-25-observation-order.md) [B-105](experiments/BACKLOG-archive.md#b-105)
 - **T-005** Engine-crit heat from physical-phase hits applied a round late: apply_heat runs in _resolve_firing before physicals; Java adds engine heat in the end phase; matters more once the agent melees. *Next:* move engine-heat term to the heat phase + melee fixture with a CT engine crit; ~1 h. [B-168](experiments/BACKLOG-archive.md#b-168)
@@ -218,6 +220,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Java bridge
 
+- **T-203** Java-env reward adds negative armor sentinels: `reward._weighted_hp` sums Java's -3 / -2 for destroyed locations unclamped, so Java-backend rewards differ from the sim's. *Next:* Clamp at 0 + a unit test; ~0.5 h. Branch `t001-arm-armor`
 - **T-200** Java roll log writes `cluster_roll` -1 for every missile attack: stored records cannot pin a (rack, roll) cell (MissileWeaponHandler.java:995). *Next:* Log the roll from inside `Compute.missilesHit`, recompile, re-collect one fixture; ~2 h + JVM. `tests/test_cluster_table_java.py`
 - **T-114** Reconstructed units: per-leg heat-sink state: reconstruct_unit counts every leg sink of a rebuilt unit in water; nothing reads it wrong yet. *Next:* Bridge writes blown_off + per-slot destroyed/missing, then derive in reconstruct_unit. [B-98](experiments/BACKLOG-archive.md#b-98)
 - **T-115** sendPlayerInfo() race on the RL client's first connect: CME drops ~1 in 250-270 connects; Princess connect retries, RLBotClient does not. *Next:* Copy connectPrincess verify-and-retry to the RL client, ~1 h + recompile. [2026-11-25](experiments/2026-11-25-princess-reused-jvm.md) [B-107](experiments/BACKLOG-archive.md#b-107)
