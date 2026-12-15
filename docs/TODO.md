@@ -20,10 +20,6 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ## Now
 
-### Sim rules
-
-- **T-001** Zero the dependent arm's armor when a side torso is destroyed: Stale arm armor reaches the agent's observation, reward totals, Princess facing bias and morale. *Next:* Count occurrences in gate games, fix in _destroy_location, check readers vs Java; ~2 h. [2026-11-30](experiments/2026-11-30-princess-water-hazard.md) [B-361](experiments/BACKLOG-archive.md#b-361)
-
 ### Trainer and eval
 
 - **T-002** Sim terminal observation drops firing_report and zeroes has_los_current: ExpectedDamage / Cover rewards pay 0 on the killing volley and cap step under the active recipe: kill earns less than a near-kill. *Next:* review and merge branch terminal-obs-reward (a0435df / a43ca30); game-hash reward digest change. [B-175](experiments/BACKLOG-archive.md#b-175)
@@ -32,8 +28,6 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Sim rules
 
-- **T-201** A torso destroyed by damage keeps its unused front / rear armor: Java reads it as destroyed; 329 cases in 235 of 320 gate games reach observation, reward, Princess target HP and punch-through. *Next:* Zero it in `_destroy_location` on `retrain-batch` after T-001's review, with the head blown off by a critical 12 (keeps its armor, not in the blown-off list), and remove the replay comparators' destroyed-location mask; in progress on branch `t001-arm-armor`
-- **T-202** `is_crippled` counts a side torso destroyed this phase at once: Java's `isLocationBad` turns true only after `applyDamage` (Entity.java:4190-4193). *Next:* Size same-phase readers in gate games, ~1 h. Branch `t001-arm-armor`
 - **T-003** Second critical roll on a limb blown off by the first: Sim's second roll still draws from the destroyed limb's pool; Java loses the hits (rare). *Next:* One guard in _check_critical + a no-JVM test, ~1 h. [2026-11-25](experiments/2026-11-25-simultaneous-fire.md) [B-92](experiments/BACKLOG-archive.md#b-92)
 - **T-004** Java's second movement turn after a failed stand-up: Java offers a further move decision the sim never offers; 27 of 367 Java sprints hit it. *Next:* Size how often a trained policy is prone after a failed first attempt, ~1 h; then user decides model vs out of scope. [2026-11-25](experiments/2026-11-25-observation-order.md) [B-105](experiments/BACKLOG-archive.md#b-105)
 - **T-005** Engine-crit heat from physical-phase hits applied a round late: apply_heat runs in _resolve_firing before physicals; Java adds engine heat in the end phase; matters more once the agent melees. *Next:* move engine-heat term to the heat phase + melee fixture with a CT engine crit; ~1 h. [B-168](experiments/BACKLOG-archive.md#b-168)
@@ -71,6 +65,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Sim rules
 
+- **T-202** `is_crippled` counts a side torso destroyed this phase at once: Java's `isLocationBad` turns true only after `applyDamage` (Entity.java:4190-4193); no in-phase caller exists today (review 2026-12-14). *Next:* Recheck when a same-phase reader is added (e.g. a learned melee step), ~1 h. On `retrain-batch`
 - **T-199** Cluster table: rack sizes without their own column fall back to the next smaller one: Java has exact rows for racks 1-30 and 40; no current template fires such a rack, a new unit would be wrong silently. *Next:* Transcribe Java's rows or refuse the rack at template load, ~0.5 h, on retrain-batch. `tests/test_cluster_table_java.py`
 - **T-022** Engine slots stay hittable after the third engine hit: critical_pool drops CT engine slots at engine_hits>=3, Java keeps them; skews same-roll crit odds (ammo vs not) on a dying unit. *Next:* keep 6-engine_slot_hits regardless; fire-exchange replay of a third-engine-hit duel; ~1 h. [B-167](experiments/BACKLOG-archive.md#b-167)
 - **T-023** Divided lines: pick woods and partial cover from one side together: sim picks worse woods side and cover separately: +1 too many on 5 of 4,413 Woodland weapon pairs. *Next:* one combined side evaluation in los.py + divided fixture; ~1 h. [2026-11-28](experiments/2026-11-28-water-cover.md) [B-217](experiments/BACKLOG-archive.md#b-217)
