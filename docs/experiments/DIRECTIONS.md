@@ -8,7 +8,6 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Melee
 
-- **D-001** UrbanMech disarmed standoff: who keeps distance, would a kick end it: 59-71 % of UrbanMech open-board cap draws are in-sight with no weapon that reaches for 120 rounds. *Next:* Viewer replays of S-idle seeds in runs/analysis/cap80_1204; eval-only ~1 h. [2026-12-04](2026-12-04-scoreboard-cap80.md) [B-371](BACKLOG-archive.md#b-371)
 
 ### Reply channels
 

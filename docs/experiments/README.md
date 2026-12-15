@@ -17,6 +17,7 @@ Newest first. **Generated** from each entry's three-line Bottom line block: neve
 <!-- index:begin -->
 | Date | Entry | Kind | Verdict | Bottom line |
 |---|---|---|---|---|
+| 2026-12-15 | [UrbanMech disarmed standoff: who keeps distance, would a kick end it](2026-12-15-urbie-disarmed-standoff.md) | diagnostic | measured | Small: 1.6 % of games. Princess never keeps it (closes 79-96 % of chances); the RL unit backs off or both hold at 4-7 hexes. Scripted close+kick ends 60 % by round 40 (rule 31 %): +0.3-0.6 W-L per cell over the rule. |
 | 2026-12-15 | [Upstream MegaMek survey: 9 months, Core Rules default](2026-12-15-upstream-megamek-survey.md) | diagnostic | measured | 3,593 commits behind (9 months); upstream defaults to Core Rules, so a rebase must set TW. Under TW ~47 commits move sim scope (melee, cover, jump-water PSR, Princess ranking); ports wait on rebase T-208. |
 | 2026-12-15 | [What a knockdown is worth in win points](2026-12-15-knockdown-value.md) | diagnostic | measured | Clear: a dice-decided fall costs its side 19.9 W-L points [19.2, 20.6] (sim, 61k games), 18 hit points' worth beyond its damage; a kicked fall 10.5 (6 hp), about 0 beyond the next 3 rounds' damage. |
 | 2026-12-15 | [Entropy-coefficient anneal (D-015)](2026-12-15-ent-coef-anneal.md) | experiment | prepared | Prepared, not dispatched: 18 runs + 36 chained evals (3 cells × constant / linear / late anneal × 2 seeds), ~81 lane-h, ~12.4 h wall on 8 lanes; decision rule committed before any run. |
