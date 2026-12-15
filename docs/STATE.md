@@ -2,12 +2,12 @@
 
 The handoff note: read this first. It says where things stand **now** and is overwritten, never appended to (keep it under ~40 lines; history is in git). To-dos are in [TODO.md](TODO.md), experiment directions in [experiments/DIRECTIONS.md](experiments/DIRECTIONS.md), past user decisions in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-14 (carried over from the 2026-12-09 wind-down note; verify the box before acting on it).
+Last updated: 2026-12-14.
 
 ## Box
 
 - Idle at master `753d2ef`. Last queue (`queue__20261209_155635`, no-contact cost) drained and closed out 2026-12-10.
-- Shows "reboot required" (the user's to run).
+- **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. No queue is dispatched until the swap is done; `runs/BOX_ALERT.txt` stays until then.
 
 ## Prepared, not dispatched
 
@@ -22,7 +22,7 @@ Last updated: 2026-12-14 (carried over from the 2026-12-09 wind-down note; verif
 
 1. Known reply (zero fill) as the default candidate, and dispatch of the breadth file.
 2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)).
-3. Box reboot.
+3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
 4. Expected-melee charge on a firing-phase kill (recommend: drop).
 5. Terminal-reward fix timing (recommend: with the retrain).
 6. `target_kl` reads the last minibatch (recommend: keep).
