@@ -11,7 +11,7 @@ Last updated: 2026-12-14.
 
 ## Prepared, not dispatched
 
-- Nothing yet. User, 2026-12-14: no full scoreboard retrain; the next box file is a focused one-area experiment. D-004 (2026-12-14) removed the grace period's premise (the Trebuchet tax is not in the approach), so D-013 is not built. Candidates that need no code in the locked files: D-008 oracle column (if the breadth result is positive), 6M on cells picked by the D-006 screen (running on the workstation). Anything needing a config key waits for the learned-melee worktree to be committed.
+- Nothing yet. User, 2026-12-14: no full scoreboard retrain; the next box file is a focused one-area experiment. D-004 (2026-12-14) removed the grace period's premise (the Trebuchet tax is not in the approach), so D-013 is not built. The D-006 screen picked no cell for 6M (every cell with a draw share of 20 % or more already has a 6M run). The one candidate that needs no code in the locked files: D-008 oracle column (if the breadth result is positive). Anything needing a config key waits for the learned-melee worktree to be committed.
 
 ## Held branches
 
