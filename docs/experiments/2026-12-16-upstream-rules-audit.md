@@ -237,16 +237,9 @@ Two refactor risks were seen and are already covered by the sync's TW pin, which
 4. Wet kick rounding down (P3): Jenner and Preta kicks from depth-1 water.
 5. Inside-building hit tables and short-building cover (F2-F4): rare, but they change the table, the dice and up to +1 per shot inside Downtown buildings.
 
-**Not covered** (read neither here nor in the survey):
-- Most of the added-only MovePathHandler code, triaged by its gate (climbing, elevators, WiGE, cranes, deployment), not statement by statement.
-- The `Entity.java` (6,124-line) and `Mek.java` (1,709-line) diffs beyond the methods named above.
-- `Compute.java` hunks outside to-hit, displacement, PSR, cluster and building helpers.
-- Building damage from missed shots (`handleSpecialMiss`, `damageBuilding` from attacks).
-- Deployment (`DeploymentProcessor`, `DeploymentServerHelper`); `Entity.newRound` / `resetEntityRound`.
-- `Board.load` hex parsing; BV helpers outside the three calculators.
-- The run MP of a shut-down conscious mek (T-300's shutdown case).
-- The accidental-fall table methods (`TWRulesPhysical.fallFromAboveDamage`).
-- Whether the fork's RollLog hooks still fire in moved code (`RulesPilot.pilotHits`, `TWRulesTarget.checkAimedLocation`, `assignAMS`). The sync re-seated them; `sim_validation/test_roll_log.py` on re-collected traces is the check.
+**Not covered** (read neither here nor in the survey). The first eight items of the original list are read in the addendum below; still open:
+- Whether the fork's RollLog hooks still fire in moved code (`RulesPilot.pilotHits`, `TWRulesTarget.checkAimedLocation`, `assignAMS`). The sync re-seated them, and an independent merge review checked them; `sim_validation/test_roll_log.py` on re-collected traces is the check.
+- Within the addendum's scope, read only as far as their gates: the bodies of `Compute.isNonAerospaceOverflight` and of the report dispatcher `sendNewSpecialReportsTo`, whose results reach only unreachable branches; `Mek.getMtf`; the FrankenMek and fortify additions.
 
 ## Next steps
 
@@ -260,3 +253,113 @@ Two refactor risks were seen and are already covered by the sync's TW pin, which
    - a Jenner jump into depth-1 water whose landing fails.
 3. Re-file T-282 as a sim or fixture gap. When the T-280..T-283 lines are next touched, apply the corrections above.
 4. After the port, re-record the Java citations in the sim docstrings that moved: `crew.consciousness_number` → `RulesCharts.escalatingFailure`; CASE II → `TWRulesExplosions`; actuator PSR → `RulesPSR.hitActuator`; `firing.water_partial_cover` / `inside_hit_table`; `TWGameManager` line numbers about +400 to +700.
+
+## Addendum: MovePathHandler, Entity / Mek / Compute, deployment, boards, BV
+
+Date: 2026-12-15 · Status: concluded (read-only). Scope: the eight "Not covered" items of the main pass. Same method, tags and columns. Two read-only passes: MovePathHandler (all 130 hunks); Entity, Mek, BipedMek, MekWithArms and Compute (method bodies extracted at both revisions and compared with comments and whitespace removed). Items 3 to 8 were read directly. The `canGoDown` refinement and the shut-down get-up below were re-read directly.
+
+**Result: no new change.** One tracked row (T-300) widens, and one port detail is added to T-211. The counts in section 8 stand.
+
+| # | Change (for our scope) | Java at head (commit) | Sim today | Effect | Tracked | Validation that would see it |
+|---|---|---|---|---|---|---|
+| A1 | [read] The immobile get-up (M2) also reaches a **shut-down, conscious** mek. Nothing in `getWalkMP` checks for shutdown: walk is base − heat/5 (`BipedMek.getWalkMP` 170-188). A mek stays shut down only at heat ≥ 14, since the restart is automatic below 14. So every unit but the UrbanMech keeps the 2 MP for GET_UP at heat 14-19: Trebuchet 3, Preta 4, Hunchback 2, Locust 6, Jenner 5. The Hunchback loses it at heat 20 and the Trebuchet at 25. A mek falls when it shuts down (base roll `AUTOMATIC_FAIL`, `isShutDownThisPhase`), so the state is prone and shut down, which is the case of every heat shutdown that is not restarted. The GET_UP rolls 2d6 against `AUTOMATIC_FAIL` (`Entity.getBasePilotingRoll`, "Reactor shut down"), the roll fails, and the mek falls (`doSkillCheckInPlace` 9204-9262). This happens more often than the unconscious case. | `common/moves/MoveStep.java` 2428-2450, 2683-2689, 3111-3117; `common/units/Entity.java` `getBasePilotingRoll` (shut-down branch) | `movement.enumerate_moves`: shut down → stand-still only | legal move, die (after any heat shutdown the unit does not restart from) | T-300 (widened; T-283 folded in) | none: a fixture with a prone shut-down mek at heat 14-19 whose GET_UP is chosen |
+| A2 | [read] A mek cannot go down into the infantry-only basement (roll 9 after M3): `Entity.canGoDown` subtracts `enterableBasementDepth`, which is 0 for `ONE_DEEP_NORMAL_INFANTRY_ONLY` unless the unit is infantry. Base subtracted `getDepth()` (1) for every type, but base never produced the type (roll 9 gave NONE, and Downtown declares no basement type), so against base nothing changes. The T-211 port must keep this: `depth(true)` counts the basement (the M3 leaks), and the descent does not. | `Entity.java` 3028-3034, 3039-3126 (`814b2e357f`) | `board.BASEMENT_DEPTH[5] = 1` serves both readers | legal move, rare (Downtown, after the M3 port) | T-211 (port detail) | `test_buildings_inside.py` once roll 9 is ported |
+
+**1. MovePathHandler added-only code.** The ~1,450 statements are mostly reformatting: argument lists rewrapped, `null != x` turned round, `getFirst()`. The real additions are gated off for us.
+
+Reachable for us, no change [read]:
+- **Backward elevation-change roll.** It moved into `isBackwardLevelChange` (194-205, used at 4750). `prevHex` / `step.climbMode()` replace `lastHex` / `curClimbMode` and are set from the same values.
+- **Running-with-damage roll** (1326-1333). It now loops over `TWRulesPSR.checkRunningWithDamage`, which is the base body with `PLAYTEST_3` off (the default).
+- **`continueTurnFromFall`.** The report send changed; nothing else.
+- **Tripwires and pitfalls** (4152-4163). These loop over minefields that do not exist, so no dice are drawn.
+- **Moved-short notice** (2512). It acts only for a hidden friendly unit.
+- **Dead consequences.** The FrankenMek jump record needs an experimental-tech MTF, and the lift-off hex only feeds tainted-atmosphere fire.
+
+Unreachable, by gate:
+- elevators (`INDUSTRIAL_ELEVATOR` terrain on none of the five boards);
+- climbing, dangling and the climbing PSRs (`tacops_climbing` off);
+- the `DEPLOY` step (walk-on deployment off);
+- hidden units (no unit is ever hidden);
+- charge, DFA and ram (no such step from Princess or the bridge);
+- leaping (option off);
+- hull down (option off);
+- WiGE, aero, VTOL, sideslip, squadrons and LAM;
+- infantry, dig-in and fortify;
+- cranes, cargo, unload and disconnect (steps never sent);
+- IndustrialMek drowning;
+- swarm shake-off;
+- glider wings;
+- fire and magma heat, and exhaust or jump ignition (no fire terrain, fire options off, default atmosphere);
+- vehicle backward-level rolls;
+- bridge building and rubble clearing.
+
+**2. Entity, Mek, BipedMek, MekWithArms, Compute.** The method bodies changed in 129, 39, 3, 7 and 55 methods respectively. None has a new change in scope; A2 is a port detail.
+
+In-scope refactors, no change [read]:
+- **BipedMek.** `isImmobile`; `getWalkMP` (the TW `cumulativeLegDamage` / `getMekMPReduction` / `getMinimumMP`, and the `mp > 0` gate, which matters only with both legs gone).
+- **MekWithArms.** `addAttemptStandingPenalties` (TW `standing()` is empty); `getRunMP` through `getMekRunMP`.
+- **Entity, per round and per phase.**
+  - `newRound`: the added resets are climbing, recon / scan, ghost-target, clearing-woods and gamemaster state, all 0 / false for us. The `sensorCheck` and `ghostTarget` dice keep their order. The climb mode comes from `ClimbingHelper`, the same value for a non-WiGE unit.
+  - `newPhase`, `applyDamage`, `setPosition`, `setElevation`, `isLocationProhibited`, `getHeatCapacity`, `getRunMP` / `getSprintMP` and `getEngineCritHeat` are identical after normalisation.
+  - The phase eligibility rules are base under TW with `PLAYTEST_3` off.
+- **Entity, other.** C3i networking (`c3AllowedWithECM` false; C3i modes default On); `getExtraC3BV` needs two networked Pretas; `checkRunningWithDamage`.
+- **Mek.**
+  - `newRound`: `sinksOn` is replaced by per-sink On / Off modes. With every mode On (no player ever switches) the count is the same.
+  - The heat-sink methods; the jump MP and torso jets in water (`isOperable` adds only "missing", and a torso is never blown off); `getJumpHeat`.
+  - `addEntityBonuses`, through `getGyroModifier`: +3, or +1 for a heavy-duty gyro with 1 hit.
+  - `destroyLocation`: leg +5. `isPermanentlyImmobilized`: gyro 2 / 3.
+  - The omni `addEquipment` slot rule is base verbatim.
+  - `isCrippled(checkCrew)` adds crew hits ≥ 4 (`9874f3c4e6`), but only for callers that pass false, and every game caller passes true. T-301 stands.
+  - `getEngineCritHeat`, `getStandingHeat`, `canFall`, `getRunMP`, `getSprintMP` and `getHeatCapacityWithWater` are unchanged.
+- **Compute, outside the main pass's areas.**
+  - `findSpotter`: its LOS block moved verbatim; the attacking-spotter penalty applies without TAG at both revisions.
+  - `canSee` (double blind) uses the stored sensor roll.
+  - `computeTotalDamage`: the bomb term moved to the caller.
+  - The rest is out of scope: charge displacement; hidden-unit stacking; space and aero; Princess's damage valuation (her audit); sensors and visual range; infantry and BA; artillery and bombs; transport. `getConsciousnessNumber` is gone (now `RulesCharts.escalatingFailure`).
+
+**3. Building damage from missed shots.** No change [read]:
+- `WeaponHandler.handleSpecialMiss` (543-566) and `bldgDamagedOnMiss` (876-878) are identical. The rule: target inside a building, not infantry, attacker at most one hex away, the shot not an automatic failure.
+- The miss branch of `WeaponHandler.handle` / `MissileWeaponHandler.handle` deals `nDamPerHit × hits` to the building. Only a comment and the attack-value report changed.
+- `handleBuildingDamage` changed only the infantry damage-class argument.
+- `TWGameManager.damageBuilding` changed only for building entities (`AbstractBuildingEntity` criticals) and in report text.
+- **Fire mechanics off.** `tryIgniteHex` gains only a jungle branch in `tryClearHex`. `checkExplodeIndustrialZone` needs industrial terrain, which none of the five boards has.
+- **Sim.** `firing.miss_hits_building` / `resolve_volley` already apply the rule: the cluster roll on the miss, then the damage to the target's hex.
+
+**4. Deployment and per-round resets.** No change [read]:
+- `DeploymentProcessor.processDeployment` moved to `DeploymentServerHelper` (78-275). It does the same steps for a mek: position, facing, elevation, basement roll, collapse check, done / deployed. The WiGE elevation drop is not ours. `doSetLocationsExposure` still follows `entityUpdate`.
+- **New in deployment, not reachable for us:**
+  - the server refuses a stacked deployment, but the bot's `getFirstValidCoords` already skips stacked hexes (`isBlockedByKnownUnit`, with base's `stackingViolation` when nothing is hidden);
+  - the train-footprint test needs towing;
+  - the fitness floor of `getStartingCoordsArray` excepts a unit that cannot move;
+  - `Board.isLegalDeployment(coords, entity)` widens only outside the deployment phase or for towing.
+- **Per round.**
+  - `TWGameManager.resetEntityRound` adds magnetic-pulse and skill-modifier toasts.
+  - `resetEntityPhase` adds the trailer skip, and searchlights move to a game option that applies only in the dark.
+  - Entity, Mek and `Mounted.newRound`: see item 2. Mounted adds directional-mount and bombast resets, neither of which applies to us.
+
+**5. `Board.load` hex parsing.** No change for the five boards [read]:
+- `Board.java`, normalised: the only change on the load path is that an unnamed board takes its file name. The rest is deployment centre, tags, flamer fires and `BRIDGE_REPAIRED` removal on collapse.
+- `Hex`, `Terrain` and `Terrains`: names 0-59 keep their indices; `bridge_repaired` (60) and `industrial_elevator` (61) are added, and `elevator` is aliased.
+- `Building` / `BuildingTerrain`: the basement roll is M3; `BuildingType` gains CF bands used only by the building editor.
+- The tokens our boards use (`woods`, `foliage_elev`, `water`, `rough`, `road`, `building`, `bldg_cf`, `bldg_elev`, `bridge`, `bridge_cf`, `bridge_elev`) all parse as before. The files differ in the copyright line only (section 7).
+
+**6. BV helpers outside the three calculators.** No change for our six units [read]:
+- **Equipment BV.** The weapon classes of our nine weapon types changed rules references, tech metadata and the `F_AC` / `F_SRM` / `F_PPC_CAPACITOR_COMPATIBLE` flags, but no `bv`.
+- **Ammunition.** The creators for IS AC/10, AC/20, SRM 4 / 6, MG (full and half) and AMS, and Clan SRM 4 / 6 and AMS, keep `bv`, shots and rack size. Munition BV moved to `RulesAmmo.getAmmoBVAdjusted`, which returns the base BV for standard ammunition (no base ammo).
+- **Other helpers.** `MiscType.getBV` is unchanged, as are the CASE, heat-sink and jump-jet creators. C3i gains On / Off modes. The retractable blade gains the `F_PHYSICAL_WEAPON` flag, read only by the verifier and the UI. `WeaponType.heatAdjustmentForBvCalculation` is set only for prototype lasers.
+- **Mek and Compute.** `getGyroMultiplier` and `getArmoredComponentBV` are identical, and `Compute.getTargetMovementModifier` is the main pass's. `Entity.calculateBattleValue` gains `ignoreTAG`, which matters only with semi-guided ammunition.
+
+**7. T-300's shut-down case.** It is reachable: row A1.
+
+**8. Fall-from-above tables** (T-303's scope). No change [read]:
+- `TWRulesPhysical.getFallFromAboveTable` is the punch table, front side, as base.
+- `fallFromAboveDamage` is the identity, and `TWRulesMovement.getAccidentalFallElevation` returns the fall height.
+- `Compute.getAccidentalFallFromAboveDamageFor` = fall height × ceil(tons / 10), unchanged.
+- To-hit is 7 + target movement + terrain (tanks automatic), with one 2d6, and the damage lands in 5-point groups. This is the same as base's inline block in `doEntityFallsInto` (base 8990-9030; head `resolveAccidentalFallFromAboveHit` 9462-9520).
+- The displacement and the damage type are M6.
+
+**Corrections to the main pass:**
+- **M2 / T-300.** The shut-down case is reachable and the more frequent one: A1.
+- **T-283** is folded into T-300 and deleted.
+- **T-282** is re-filed under Validation and tests as a sim or fixture gap.
+

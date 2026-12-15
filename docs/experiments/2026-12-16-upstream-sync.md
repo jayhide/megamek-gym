@@ -127,7 +127,7 @@ The two boundary fixtures show how such a failure can look like a rules differen
 
 1. **Unconscious pilot and a fall** (`TestCrewRollRecords[legged_prone_trace]`). New Java gives an unconscious pilot an `AUTOMATIC_FAIL` seat-belt roll and resolves it without dice (`TWGameManager.java:25312-25316`, `:25325`); the old code passed the fall's own roll through. The record's target is 2147483646 where the test expects 2147483647. T-281.
 2. **Fall-avoid target 12 against the sim's 10** (`TestCrewRollRecords[melee_trace]`): a kick blows off a leg whose hip slot counts as destroyed in the same phase; Java's roll carries +2 hip and +5 leg. The modifier code moved to `TWRulesPSR.legDamageModifiers` (`TWRulesPSR.java:104-131`) with the same structure as before. Not determined whether the old Java gave 12 as well (a sim gap the old seeds never hit) or 10. T-282.
-3. **Getting up with an unconscious pilot** (`test_val_leg_loss::TestPilotingRolls::test_getting_up_target_and_replay`): Java records `IMPOSSIBLE`, the sim's `piloting_target` gives the `AUTOMATIC_FAIL` value. T-283.
+3. **Getting up with an unconscious pilot** (`test_val_leg_loss::TestPilotingRolls::test_getting_up_target_and_replay`): Java records `IMPOSSIBLE`, the sim's `piloting_target` gives the `AUTOMATIC_FAIL` value. T-283, folded into T-300 (an upstream legal get-up, [rules audit](2026-12-16-upstream-rules-audit.md)).
 4. **Aimed shot at an immobile target** (`TestAimDecisions[pilot_ko_princess_trace]`): Java's fire control does not aim, the sim's Princess aims at the left torso. `Princess.calculateAimedShotLocation` reads unchanged upstream apart from a leg / swarm gate that does not apply (`9e76f8316f`). Not determined. T-284.
 
 ### 6. Survey changes that produced no failure
