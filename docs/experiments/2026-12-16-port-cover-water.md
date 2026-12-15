@@ -104,6 +104,14 @@ games, measured): one MOVED group, none BRANCH.
   reference is the pre-merge Java, which had neither. Expected to close when T-208 re-collects the
   reference on the merged Java (T-350); not re-recorded.
 
+Game-hash gate (`game_hash.py check`, tree `a2e12cb`, measured; not re-recorded): `game_hashes.json`
+61 of 320 games differ (jenner_bf2 8, jenner_bf2_jumpaction 7, jenner_bf2_reply 8, jenner_downtown 6,
+jenner_downtown_sprint 5, urbie_bf2 7, urbie_downtown 6, urbie_downtown_rlphys 6, locust_bf2 2,
+locust_bf2_sprint 2, locust_bf2_1v2 1, preta_bf2 1, treb_bf2 1, treb_downtown 1);
+`game_hashes_long.json` 16 of 88 (jenner_bf2_jumpaction_long 8, urbie_downtown_long 4,
+urbie_downtown_rlphys_long 4). With the pre-merge switches applied (cover, jump water, basement) both
+references are IDENTICAL, so every difference is this port's.
+
 ## Conclusion
 
 Both T- lines are ported and pinned live; T-210 and T-211 are deleted. What stays: the old-rule
