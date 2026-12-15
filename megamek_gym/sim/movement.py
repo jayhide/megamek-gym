@@ -195,9 +195,12 @@ _PSR_PROBS = {t: _psr_success_prob(t) for t in range(-20, 14)}
 
 
 def water_psr_modifier(depth: int) -> int:
-    """PSR modifier for entering water of given depth.
+    """PSR modifier for walking / running into water of given depth.
 
-    Matches Java Entity.checkWaterMove(): depth 1 = -1, depth 2 = 0, depth 3+ = +1.
+    Java ``Entity.checkWaterMove(waterLevel, moveType)`` for any movement
+    type but a jump: ``TWRulesPSR.getWaterLevelModifier`` (Entity.java:
+    9680-9692): depth 1 = -1, depth 2 = 0, depth 3+ = +1. A jump landing in
+    water: ``jump_water_psr_modifier``.
     """
     if depth <= 1:
         return -1
@@ -205,6 +208,14 @@ def water_psr_modifier(depth: int) -> int:
         return 0
     else:
         return 1
+
+
+def jump_water_psr_modifier(depth: int) -> int:
+    """PSR modifier for a jump landing in water of given depth: Java
+    ``Entity.checkWaterMove`` with ``MOVE_JUMP`` (Entity.java:9672-9678,
+    upstream ``4407c2de2e``): "jumping into depth N water", a flat 0 at every
+    depth (BMM p.19; the walking table no longer applies)."""
+    return 0
 
 
 def terrain_psr_modifier(board: Board, x: int, y: int) -> int:
@@ -2014,7 +2025,8 @@ _MIRRORED = (("_step_target", _step_target), ("_is_better_output", _is_better_ou
              ("_candidate_is_worse", _candidate_is_worse),
              ("_java_node_order", _java_node_order),
              ("_java_hash_coords_facing", _java_hash_coords_facing),
-             ("water_psr_modifier", water_psr_modifier))
+             ("water_psr_modifier", water_psr_modifier),
+             ("jump_water_psr_modifier", jump_water_psr_modifier))
 _BOARD_ON_BRIDGE_DECK = Board.on_bridge_deck
 #: The constants _pathfind.c hard-codes (its step enum and MAXC), with their
 #: values at import: a module-level value changed at run time is honoured only
@@ -2609,11 +2621,12 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
             else:
                 damage_prob = 1.0
 
-            # Water landing PSR (Java MovePathHandler.java:804-858) —
-            # skipped when landing on a bridge deck (climb mode ON)
+            # Water landing PSR (Java MovePathHandler.java:1653-1665, the
+            # odds SharedUtility.java:637-641) — skipped when landing on a
+            # bridge deck (climb mode ON); the jump's flat modifier
             dest_depth = board._depth[x][y]
             if dest_depth > 0 and not board.on_bridge_deck(x, y):
-                water_target = base_piloting_target + water_psr_modifier(dest_depth)
+                water_target = base_piloting_target + jump_water_psr_modifier(dest_depth)
                 water_prob = _PSR_PROBS.get(water_target, 0.0)
             else:
                 water_prob = 1.0
@@ -2686,10 +2699,10 @@ def _compiled_jump_moves(board, sx, sy, reach, stand_cost, max_alt, effective_to
                 return None
         else:
             ex = ey = -1      # never equal to an on-board hex
-    # terrain_psr_modifier is 0 for every hex; water_psr_modifier is the same
-    # for every depth >= 3 (the C side caps there)
+    # terrain_psr_modifier is 0 for every hex; jump_water_psr_modifier is the
+    # same for every depth >= 3 (the C side caps there)
     probs = [_PSR_PROBS.get(base_piloting_target, 0.0) if has_damage else 1.0]
-    probs += [_PSR_PROBS.get(base_piloting_target + water_psr_modifier(d), 0.0)
+    probs += [_PSR_PROBS.get(base_piloting_target + jump_water_psr_modifier(d), 0.0)
               for d in (1, 2, 3)]
     for p in probs:
         if type(p) is not float:

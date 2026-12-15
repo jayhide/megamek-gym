@@ -50,6 +50,19 @@ def _fixture() -> dict:
     return json.loads(gzip.decompress(FIXTURE.read_bytes()))
 
 
+@pytest.fixture(autouse=True)
+def _pre_merge_java(monkeypatch):
+    """The decisions are the pre-merge Java's (T-208): her jumps into water
+    (the BattleForce 2 deck's climb-off landings, ``princess_paths
+    ._climb_off_landings``) rolled on the walking table there; the merged
+    Java's flat 0 (T-211) changes her success probabilities and ranks on
+    them. Replayed under the old rule (``tests/sim_validation/pre_merge.py``)
+    until re-collected; the merged rule's difference:
+    ``test_the_merged_jump_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False)
+
+
 def _ident(d: dict) -> tuple:
     return (d["scenario"], d["unit"].split()[0], d["seed"], d["round"], d["k"])
 
@@ -206,6 +219,15 @@ class TestReadiness:
 
 
 class TestRanks:
+    def test_the_merged_jump_rule_differs(self, monkeypatch):
+        """Under the merged Java's jump-into-water rule (T-211) the readiness
+        class no longer replays as recorded: the old-rule pin is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_rules
+        merged_rules(monkeypatch)
+        got = {_ident(d): (_ranks(rc.as_collected(d)), _ranks(d))
+               for d in _fixture()["decisions"] if d["cls"] == "readiness"}
+        assert got != READINESS_RANKS
+
     def test_readiness_class(self):
         """The 20 decisions of the readiness class: Java's ranks as collected
         and with Java's readiness."""

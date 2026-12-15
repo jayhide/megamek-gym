@@ -79,11 +79,34 @@ SAME_BUILDING_FIRE_FIXTURES = {
 }
 
 
+# The cover rules of the upstream merge (T-210, tests/test_val_building_cover.py,
+# live): short-building cover needs the target's top at roof level
+# (WeaponAttackAction.java:796-817) and is not added on top of the line's
+# (ComputeToHit.java:694-709). City (Downtown): the building hex (6, 11),
+# height 2, with the street hex (7, 11) beside it; the building hex (12, 4),
+# height 1, with the street hex (12, 2) two hexes north and the height-1
+# building hex (12, 3) between them.
+COVER_FIRE_FIXTURES = {
+    # one floor below the roof of a 2-storey building: cover (new)
+    "upper_floor": (TBT, _seat(6, 11, elevation=1, facing=2), HBK, _seat(7, 11, facing=5),
+                    [_bldg(6, 11, 150)], 6, (), 1),
+    # the ground floor of the same building: no cover (the old rule gave it)
+    "ground_floor_two_storey": (TBT, _seat(6, 11, facing=2), HBK, _seat(7, 11, facing=5),
+                                [_bldg(6, 11, 150)], 6, (), 1),
+    # a level-1 building's ground floor behind a level-1 building hex: the
+    # line's cover and the building's, +1 once
+    "line_and_short": (TBT, _seat(12, 4, facing=0), HBK, _seat(12, 2, facing=3),
+                       [_bldg(12, 4, 150)], 6, (), 1),
+}
+
+
 def collect_building_fire_trace(megamek_dir: str, port: int, name: str, seed: int | None = None):
-    """One duel of ``BUILDING_FIRE_FIXTURES`` (both hold and fire)."""
+    """One duel of ``BUILDING_FIRE_FIXTURES`` / ``SAME_BUILDING_FIRE_FIXTURES`` /
+    ``COVER_FIRE_FIXTURES`` (both hold and fire)."""
     from tests.sim_validation.dual_collector import collect_dual_game_trace, make_hold_action
     rl, rl_seat, opp, opp_seat, bldgs, rounds, prone, fseed = (
-        BUILDING_FIRE_FIXTURES.get(name) or SAME_BUILDING_FIRE_FIXTURES[name])
+        BUILDING_FIRE_FIXTURES.get(name) or SAME_BUILDING_FIRE_FIXTURES.get(name)
+        or COVER_FIRE_FIXTURES[name])
     ents = [dict(owner=0, **rl_seat), dict(owner=1, **opp_seat)]
     return collect_dual_game_trace(
         megamek_dir=megamek_dir, port=port, max_rounds=rounds,

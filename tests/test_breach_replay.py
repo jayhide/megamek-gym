@@ -337,6 +337,27 @@ class TestMoveReplay:
     """The unit's move through ``Game._execute_move`` (and the end of the
     movement phase through ``Game._resolve_movement_end``) on Java's dice."""
 
+    @pytest.fixture(autouse=True)
+    def _pre_merge_java(self, monkeypatch):
+        """The record is the pre-merge Java's (T-208): its jumps into water roll
+        on the walking table ("entering Depth N Water", -1 / 0 / +1), the
+        merged Java's on a flat 0 ("jumping into depth N water", T-211;
+        ``tests/sim_validation/pre_merge.py``) -- replayed under the old rule
+        until re-collected. A test's own patch stays."""
+        from tests.sim_validation.pre_merge import pre_merge_rules
+        pre_merge_rules(monkeypatch, cover=False)
+
+    def test_the_merged_rule_differs_on_the_record(self, monkeypatch):
+        """Under the merged Java's jump rule the record's jumps into depth-1
+        water differ (the sim's target one higher)."""
+        from tests.sim_validation.pre_merge import merged_rules
+        merged_rules(monkeypatch)
+        errors, _ = _replay_moves(_with_move())
+        # the record's failed jump-into-depth-1 rolls: the sim's target one higher
+        assert any("'entering Depth 1 Water': sim target" in e for e in errors), errors[:5]
+        # depth 2 is the same under both rules
+        assert not any("Depth 2 Water" in e for e in errors), errors[:5]
+
     def test_moves_in_the_record(self):
         assert dict(Counter(_move_kind(ep) for ep in _fixture()["episodes"])) == MOVES
         assert len(_with_move()) == 1485

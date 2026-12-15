@@ -73,8 +73,8 @@ def _self_at(game, m):
 def _rule(game, m, e):
     s = _self_at(game, m)
     b, t = game.board, game.los_table
-    return (bool(firing.unit_los(s, e, b, t)[0]), bool(firing.unit_los(e, s, b, t)[2]),
-            bool(firing.unit_los(s, e, b, t)[2]))
+    return (bool(firing.unit_los(s, e, b, t)[0]), bool(firing.partial_cover_plus(e, s, b, t)),
+            bool(firing.partial_cover_plus(s, e, b, t)))
 
 
 def _table(game, m, e):
@@ -265,9 +265,9 @@ class TestConstructed:
             assert _self_at(game, m).prone
             assert _fields(m) == _rule(game, m, e)
 
-    def test_water_cover_left_out(self):
-        """BattleForce 2: a standing mek in depth-1 water has its legs covered (Java's hit
-        table), which the cover field does not carry: it stays the line's +1-to-hit cover."""
+    def test_water_cover_is_the_plus_one(self):
+        """BattleForce 2: a standing mek in depth-1 water gets Java's +1 "(water)" when
+        the line gives none (upstream, T-210): the cover field, "+1 to hit", carries it."""
         env = MegaMekSimEnv(config=_cfg(board=BF2))
         env.reset(seed=5)
         game = env._game
@@ -286,8 +286,9 @@ class TestConstructed:
             line_cover = firing.unit_los(e, s, board, game.los_table)[2]
             if water_cover and not line_cover:
                 seen += 1
+                assert firing.partial_cover_plus(e, s, board, game.los_table)
         assert seen > 0
-        # and on the moves the game offers: the field is the line's cover exactly
+        # and on the moves the game offers: the field is Java's +1 exactly
         for m in game._cached_rl_moves:
             assert _fields(m) == _rule(game, m, e)
 
@@ -572,8 +573,8 @@ def _check_played(env, stats):
             stats["not_landed"] += 1
             continue
         truth[i] = (bool(firing.unit_los(u, eo, board, table)[0]),
-                    bool(firing.unit_los(eo, u, board, table)[2]),
-                    bool(firing.unit_los(u, eo, board, table)[2]), u)
+                    bool(firing.partial_cover_plus(eo, u, board, table)),
+                    bool(firing.partial_cover_plus(u, eo, board, table)), u)
     for i, m in enumerate(moves):
         if i not in truth:
             continue
@@ -587,7 +588,7 @@ def _check_played(env, stats):
                 up.prone = False
                 stats["prone_getup_value_matters"] += (
                     bool(firing.unit_los(up, e, board, table)[0]) != truth[i][0]
-                    or bool(firing.unit_los(e, up, board, table)[2]) != truth[i][1])
+                    or bool(firing.partial_cover_plus(e, up, board, table)) != truth[i][1])
         assert _fields(m) == truth[i][:3], (m, truth[i][3].prone)
     assert bool(obs["has_los_current_per_enemy"][0]) == bool(firing.unit_los(rl, e, board, table)[0])
     mask = env_mod.spatial_target_mask(env._hex_move_lookup, game, W, hw, 5)

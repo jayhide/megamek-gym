@@ -349,8 +349,10 @@ def test_replaced_mirrors_run_the_python_loop(boards, c_calls, monkeypatch):
     # rough footing: a landing-roll modifier per hex
     rough = changed(lambda m: m.setattr(mv, "terrain_psr_modifier", lambda b, x, y: (x + y) % 3))
     assert [m["success_probability"] for m in rough] != [m["success_probability"] for m in plain]
-    deep = changed(lambda m: m.setattr(mv, "water_psr_modifier", lambda depth: 4))
+    deep = changed(lambda m: m.setattr(mv, "jump_water_psr_modifier", lambda depth: 4))
     assert deep != plain
+    # the walking table: mirrored, so the loop runs, but no jump reads it
+    assert changed(lambda m: m.setattr(mv, "water_psr_modifier", lambda depth: 4)) == plain
     no_deck = changed(lambda m: m.setattr(Board, "on_bridge_deck", lambda self, x, y: False))
     assert no_deck != plain
     far = changed(lambda m: m.setattr(Board, "hex_distance",

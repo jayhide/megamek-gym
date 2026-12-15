@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from megamek_gym.reward import in_firing_arc_with_twist
 from megamek_gym.sim.board import Board
-from megamek_gym.sim.breach import breach_check, on_breached_slot_hit, on_location_destroyed
+from megamek_gym.sim.breach import WET, breach_check, on_breached_slot_hit, on_location_destroyed
 from megamek_gym.sim.crew import auto_eject, damage_crew
 from megamek_gym.sim.los import LosTable, _degree, divided_left_better, java_los, los_in_building
 from megamek_gym.sim.elevation import in_building, settle, unit_elevation
@@ -59,7 +59,8 @@ def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                    board: Board, los_table: LosTable,
                    twisted_facing: int | None = None,
-                   arms_flipped: bool = False) -> int | None:
+                   arms_flipped: bool = False,
+                   princess_guess: bool = False) -> int | None:
     """Compute the to-hit target number (2d6 >=).
 
     Returns None if the shot is impossible.
@@ -73,6 +74,10 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         arms_flipped: With ``twisted_facing``: the arms are flipped, so arm
             weapons fire into the rear arc of the torso facing instead of their
             own arc (Java Mek.getWeaponArc with getArmsFlipped()).
+        princess_guess: Princess's own estimate (``FireControl.
+            guessToHitModifierForWeapon``, FireControl.java:1035-1049): the
+            water a standing target stands in gives its +1 whatever the
+            weapon (no submerged-weapon exception, ``water_cover_plus``).
     """
     if attacker.destroyed or target.destroyed:
         return None
@@ -159,26 +164,24 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # Terrain modifier (intervening and target-hex woods)
     tn += terrain_mod
 
-    # Partial cover modifier: +1 only for the cover the line gives (an
-    # intervening hex next to a standing target as high as its top,
-    # LosEffects.java:1486-1497, losModifiers :933-947). The water a target
-    # stands in adds no modifier of its own: ComputeTerrainMods.java:167-180
-    # sets its cover bit after the modifiers were taken (ComputeToHit.java:460,
-    # appended at ComputeTerrainMods.java:127), so it changes only the hit
-    # table (target_has_partial_cover); one +1 whatever sets the cover.
-    if line_cover:
+    # Partial cover modifier: one +1 whatever gives the cover (Total Warfare,
+    # ``LosEffects.partialCoverModifier`` = 1, LosEffects.java:1176-1186):
+    # the line's (an intervening hex next to a standing target as high as its
+    # top, LosEffects.java:1486-1497), the short building the target stands
+    # in (ComputeToHit.java:694-709: appended only if the modifier rose, so
+    # not on top of the line's), or the depth-1 water it stands in
+    # (ComputeTerrainMods.java:256-260, 293-295: only when the line gave
+    # none; ``water_cover_plus``).
+    if (line_cover
+            or (board.has_any_building and short_building_cover(target, board))
+            or water_cover_plus(attacker, target, weapon, board, princess_guess)):
         tn += 1
 
-    if board.has_any_building:
-        # "target in a building hex": attacker and target inside the same
-        # building (Compute.getTargetTerrainModifier, Compute.java:3135-3138,
-        # with ComputeToHit's isInSameBuilding, ComputeToHit.java:329)
-        if in_same_building(attacker, target, board):
-            tn += 1
-        # a standing mek on the ground floor of a building: partial cover of
-        # its own, on top of the line's (ComputeToHit.java:693-707)
-        if short_building_cover(target, board):
-            tn += 1
+    # "target in a building hex": attacker and target inside the same
+    # building (Compute.getTargetTerrainModifier, Compute.java:3135-3138,
+    # with ComputeToHit's isInSameBuilding, ComputeToHit.java:329)
+    if board.has_any_building and in_same_building(attacker, target, board):
+        tn += 1
 
     # Attacker prone: leg weapons impossible, arm-destroyed blocks all
     if attacker.prone:
@@ -566,7 +569,7 @@ def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
     not added to the full plan (FireControl.getFullFiringPlan)."""
     w = attacker.template.weapons[wi]
     tn = compute_to_hit(attacker, target, w, board, los_table,
-                        twisted_facing=facing, arms_flipped=flipped)
+                        twisted_facing=facing, arms_flipped=flipped, princess_guess=True)
     if tn is None:
         return None
     prob = to_hit_probability(tn)
@@ -953,24 +956,63 @@ def effective_distance(attacker: Unit, target: Unit, board: Board) -> int:
 
 def short_building_cover(target: Unit, board: Board) -> bool:
     """Java ``WeaponAttackAction.targetInShortCoverBuilding``
-    (WeaponAttackAction.java:764-784): a building in the target's hex, the
-    target standing (``getHeight() > 0``) and its top one level above the hex
-    surface (``relHeight() == 1``: standing on the ground floor of any
-    building). ``ComputeToHit`` adds it as horizontal partial cover whatever
-    the line (ComputeToHit.java:693-707): +1 to hit, the partial-cover table,
-    the target's own building takes a leg hit."""
-    return (not target.prone and board._bldg_cf[target.x][target.y] > 0
-            and unit_elevation(target, board) == 0)
+    (WeaponAttackAction.java:796-817): a building in the target's hex, the
+    target a standing mek (``getHeight() > 0``) and its top at roof level
+    (``relHeight() == BLDG_ELEV``: elevation one below the building's height
+    -- the ground floor of a level-1 building, the top floor of a taller
+    one; TW p.171). ``ComputeToHit`` adds it as horizontal partial cover
+    whatever the line (ComputeToHit.java:694-709): +1 to hit (not on top of
+    the line's), the partial-cover table, the target's own building takes a
+    leg hit."""
+    x, y = target.x, target.y
+    return (not target.prone and board._bldg_cf[x][y] > 0
+            and unit_elevation(target, board) + 1 == board._bldg_elev[x][y])
 
 
 def water_partial_cover(target: Unit, board: Board) -> bool:
     """The water a mek stands in covers its legs (Java
-    ``ComputeTerrainMods.java:167-180``): a water hex of depth exactly 1, the
-    mek's top at the surface (``targEl = relHeight() == 0``: not on a bridge
-    deck above it) and standing (``height() > 0``)."""
+    ``PartialCover.isInPartialWater``, PartialCover.java:83-93, read at
+    ComputeTerrainMods.java:256): a water hex of depth exactly 1, the mek's
+    top at the surface (``relHeight() == 0``: not on a bridge deck above it)
+    and standing (``height() > 0``)."""
     x, y = target.x, target.y
     return (not target.prone and board.water_depth(x, y) == 1
             and unit_top(target, board)[0] == board.elevation(x, y))
+
+
+def weapon_submerged(attacker: Unit, weapon: WeaponData) -> bool:
+    """Java ``underWater`` of a weapon (ComputeToHit.java:340: its location's
+    exposure is WET; ``Unit.loc_status``)."""
+    st = getattr(attacker, "loc_status", None)
+    return bool(st) and st[int(weapon.location)] == WET
+
+
+def water_cover_plus(attacker: Unit, target: Unit, weapon: WeaponData, board: Board,
+                     princess_guess: bool = False) -> bool:
+    """The water's own +1 "target has partial cover (water)"
+    (ComputeTerrainMods.java:256-260, 268-295): the target in partial water
+    (``water_partial_cover``) and the weapon not submerged (a submerged one
+    takes the partial-cover table and no +1). The caller adds it only when
+    the line gave no cover (``addWaterPartial``). Princess's estimate has no
+    submerged-weapon branch (FireControl.java:1035-1049)."""
+    return (water_partial_cover(target, board)
+            and (princess_guess or not weapon_submerged(attacker, weapon)))
+
+
+def partial_cover_plus(attacker: Unit, target: Unit, board: Board, los_table: LosTable,
+                       weapon: WeaponData | None = None) -> bool:
+    """Whether ``compute_to_hit`` adds the +1 for partial cover (Java's
+    "target has partial cover" / "target has partial cover (water)"): the
+    line's cover, the short building the target stands in, or the depth-1
+    water it stands in (``water_cover_plus``; with no *weapon*, none
+    submerged)."""
+    if unit_los(attacker, target, board, los_table)[2]:
+        return True
+    if board.has_any_building and short_building_cover(target, board):
+        return True
+    if weapon is None:
+        return water_partial_cover(target, board)
+    return water_cover_plus(attacker, target, weapon, board)
 
 
 def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
@@ -1012,20 +1054,20 @@ def cover_building_hex(attacker: Unit, target: Unit, board: Board) -> tuple[int,
 
 def inside_hit_table(attacker: Unit, target: Unit, board: Board, thru: int) -> str:
     """The hit table of a shot between two units inside one building
-    (ComputeTerrainMods.java:283-293, "elevation differences inside
+    (ComputeTerrainMods.java:379-393, "elevation differences inside
     building"): with the line's ``thruBldg`` and ``aElev != tElev``, Java's
     hits from above (``aElev > tElev``) or below, else "normal". ``aElev`` is
-    the attacker's weapon firing height (``Entity.getWeaponFiringHeight`` =
-    ``getHeight()``: 1 standing, 0 prone), ``tElev`` the target's elevation
-    (ComputeToHit.java:497-498) -- Java compares the two as they are, so a
-    standing mek fires from above at one on the same ground floor. The
-    short-building cover is added to the line's ``LosEffects`` before this
-    reads it and drops its ``thruBldg`` (``LosEffects.add``; the cover's has
-    none, ComputeToHit.java:696-706): a standing target on a ground floor gets
-    the partial-cover table instead."""
+    the attacker's elevation (``ComputeToHit.attackerLevelForHitTables``,
+    ComputeToHit.java:483, 2102-2107: ``getElevation()``, prone or not),
+    ``tElev`` the target's (:484): the floors the two stand on, so two meks
+    on one floor get the normal table (2d6) and a shot from the floor above
+    the hits from above (1d6). The short-building cover is added to the
+    line's ``LosEffects`` before this reads it and drops its ``thruBldg``
+    (``LosEffects.add``; the cover's has none, ComputeToHit.java:699-709): a
+    target with that cover gets the partial-cover table instead."""
     if thru < 0 or short_building_cover(target, board):
         return "normal"
-    a_elev = 0 if attacker.prone else 1
+    a_elev = unit_elevation(attacker, board)
     t_elev = unit_elevation(target, board)
     if a_elev == t_elev:
         return "normal"

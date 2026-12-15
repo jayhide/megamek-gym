@@ -4,10 +4,12 @@ Eight dual-bot hold duels on BattleForce 2 and City (Downtown)
 (``WATER_FIXTURES`` in ``tests/sim_validation/fire_exchange.py``, seed 1, both
 units fire with Princess's fire control). What Java does, and the sim must:
 
-* a mek standing in depth-1 water shot from the bank: no +1 to hit, but leg
-  hits strike the water (``HIT_PARTIAL_COVER``; ``ComputeTerrainMods.java:167-205``);
+* a mek standing in depth-1 water shot from the bank: +1 to hit "target has
+  partial cover (water)" and leg hits strike the water (``HIT_PARTIAL_COVER``;
+  ``PartialCover.isInPartialWater``, ``ComputeTerrainMods.java:256-295``; the
+  +1 since upstream ``25f287ed4c``, T-210);
 * both in the same water: the water hex next to the target is as high as its
-  top, so the line gives cover: +1 and the partial-cover table
+  top, so the line gives cover: one +1 (not two) and the partial-cover table
   (``LosEffects.java:1486-1497``);
 * a mek on the bridge deck above the water: no cover of either kind;
 * a mek prone in depth-1 water, or standing in depth-2 water, and one on land:
@@ -100,12 +102,38 @@ def _tables(trace) -> dict[tuple[int, str], int]:
     return out
 
 
+# Exchange-replay differences that are Princess's fire-plan choice, not cover
+# (docs/TODO.md T-212: heat tolerance net of this round's movement heat;
+# T-339: plan valuation). Every shot's to-hit number is compared and equal
+# (``test_reports``); these are the weapons her plan picks. Exact, against the
+# upstream-merged Java (2026-12-16-port-cover-water); the "^ plans" detail
+# lines are left out. Remove with T-212 / T-339.
+PLAN_CHOICE_RESIDUE: dict[str, list[str]] = {
+    "water_from_bank": [
+        "round 1: declared to-hit of unit 1: sim-only [('SRM 4', 1, 9)], Java-only []",
+        "round 1 unit 1 (Jenner JR7-D): ammunition sim=[24] java=[25]",
+        "round 3: declared to-hit of unit 1: sim-only [], Java-only [('Medium Laser', 4, 7)]",
+        "round 4: declared to-hit of unit 1: sim-only [], Java-only [('Medium Laser', 4, 7)]",
+    ],
+    "deck_from_bank": [
+        "round 1: declared to-hit of unit 2: sim-only [('SRM 4', 1, 10)], Java-only []",
+        "round 1 unit 2 (Jenner JR7-D): ammunition sim=[24] java=[25]",
+        "round 5: declared to-hit of unit 2: sim-only [('Medium Laser', 4, 8)], "
+        "Java-only [('Medium Laser', 5, 8), ('Medium Laser', 5, 8)]",
+        "round 8: declared to-hit of unit 2: sim-only [('Medium Laser', 4, 8)], "
+        "Java-only [('Medium Laser', 5, 8), ('Medium Laser', 5, 8)]",
+    ],
+}
+
+
 class TestWaterCover:
 
     @pytest.mark.parametrize("name", WATER_REPLAYED)
     def test_exchange_replays(self, exchanges, name):
         res = exchanges[name]
-        assert not res.errors, f"{len(res.errors)} differences:\n" + "\n".join(res.errors[:12])
+        errors = [e for e in res.errors if ": ^ plans " not in e]
+        assert errors == PLAN_CHOICE_RESIDUE.get(name, []), (
+            f"{len(res.errors)} differences:\n" + "\n".join(res.errors[:12]))
 
     @pytest.mark.parametrize("name", list(WATER_FIXTURES))
     def test_reports(self, reports, name):
@@ -117,19 +145,26 @@ class TestWaterCover:
     def test_coverage(self, exchanges, reports, water_traces):
         """The duels contain what the rules are about (pinned seed)."""
         # Water from the bank: hits on the mek in the water (entity 1) on the
-        # partial-cover table, Java never adds the +1 against it
+        # partial-cover table, and Java's +1 "(water)" against it
         t = _tables(water_traces["water_from_bank"])
-        assert t.get((1, "partial_cover"), 0) >= 3 and t.get((2, "normal"), 0) >= 3, t
+        assert t.get((1, "partial_cover"), 0) >= 2 and t.get((2, "normal"), 0) >= 3, t
         assert exchanges["water_from_bank"].phases >= 3
         # T-017: every declared shot's to-hit number, hits and misses, compared
         assert sum(r.declared_checked for r in exchanges.values()) >= 82
         assert sum(r.declared_misses for r in exchanges.values()) >= 33
-        assert exchanges["water_from_bank"].cover_leg_hits >= 2
-        assert reports["water_from_bank"].counts["java_cover"] == 0
+        # leg hits that strike the water (the pond unit of deck_from_pond: water
+        # cover alone; water_from_bank has none at the merged Java's dice)
+        assert exchanges["deck_from_pond"].cover_leg_hits >= 3
+        assert reports["water_from_bank"].counts["java_water_cover"] >= 5
+        assert (reports["water_from_bank"].counts["java_cover"]
+                == reports["water_from_bank"].counts["java_water_cover"])
+        # the deck unit's shots at the one in the pond: the water's +1
+        assert reports["deck_from_pond"].counts["java_water_cover"] >= 9
         # Same pond: +1 and the partial-cover table both ways
         t = _tables(water_traces["water_same_pond"])
         assert t.get((1, "partial_cover"), 0) >= 3 and t.get((2, "partial_cover"), 0) >= 3, t
         assert reports["water_same_pond"].counts["java_cover"] >= 10
+        assert reports["water_same_pond"].counts["java_water_cover"] == 0  # the line's, once
         # Bridge deck: every hit on the deck unit (entity 1) on the normal table
         for name in ("deck_from_bank", "deck_from_pond"):
             t = _tables(water_traces[name])

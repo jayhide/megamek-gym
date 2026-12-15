@@ -6,7 +6,9 @@ the torso twists and arm flips the unit can make) is compared with
 ``firing.compute_to_hit`` / ``firing.unit_los`` on the state the report gives:
 "LOS blocked ..." exactly where the sim has no line, the to-hit number of every
 weapon both can fire exactly, and "target has partial cover" in Java's
-description exactly where the sim's line gives cover. Every weapon Java rules
+description exactly where the sim adds the +1 for partial cover
+(``firing.partial_cover_plus``: the line's, the short building's, or "(water)"
+for the depth-1 water the target stands in). Every weapon Java rules
 out (``can_fire`` false, or every twist impossible) must be ruled out by the
 sim too, or it is recorded in ``ReportResult.sim_only`` as (weapon, Java's
 reason): the caller pins that list exactly. The only expected entries are
@@ -23,6 +25,9 @@ from dataclasses import dataclass, field
 from megamek_gym.sim import firing
 from tests.sim_validation.fire_plan import _apply_fire_state, _steps_by_round, trace_unit_names
 from tests.sim_validation.reconstruct import extract_unit_state, reconstruct_unit
+
+
+_WATER_BLOCKS_SHOT = "Cannot shoot in to or out of water."
 
 
 @dataclass
@@ -54,14 +59,18 @@ def compare_reports(steps, board, los_table) -> ReportResult:
             me, en = reconstruct_unit(pm, names[owner]), reconstruct_unit(pe, names[enemy])
             _apply_fire_state(me, fr["rl_entity"])
             _apply_fire_state(en, fr["opp_entity"])
-            sim_los, _, sim_cover = firing.unit_los(me, en, board, los_table)
+            sim_los = firing.unit_los(me, en, board, los_table)[0]
             java = [w for w in fr.get("rl_weapons", []) if w["weapon_name"] != "Anti-Missile System"]
             where = (f"round {rnd} owner {owner} ({me.x},{me.y}){' prone' if me.prone else ''}"
                      f" -> ({en.x},{en.y}){' prone' if en.prone else ''}")
             for jw, wi in zip(java, me.template.weapon_fire_order):
                 w = me.template.weapons[wi]
                 desc = jw.get("to_hit_desc", "") if jw.get("can_fire") else "cannot fire"
-                if desc.startswith("LOS blocked"):
+                # the merged Java reports a land / submerged line as "Cannot
+                # shoot in to or out of water." (``isShotBlockedByWater``,
+                # ComputeToHitIsImpossible.java:171-172), the old one as
+                # "LOS blocked ..."
+                if desc.startswith("LOS blocked") or desc == _WATER_BLOCKS_SHOT:
                     res.counts["no_los"] += 1
                     if sim_los:
                         res.errors.append(f"{where}: {w.name}: Java {desc!r}, the sim has a line")
@@ -80,7 +89,9 @@ def compare_reports(steps, board, los_table) -> ReportResult:
                 res.counts["to_hit"] += 1
                 java_cover = "target has partial cover" in desc
                 res.counts["java_cover"] += java_cover
-                if tn != max(2, jw["to_hit_value"]) or java_cover != sim_cover:
-                    res.errors.append(f"{where}: {w.name}: sim {tn} cover {sim_cover}, "
+                res.counts["java_water_cover"] += "target has partial cover (water)" in desc
+                sim_plus = firing.partial_cover_plus(me, en, board, los_table, w)
+                if tn != max(2, jw["to_hit_value"]) or java_cover != sim_plus:
+                    res.errors.append(f"{where}: {w.name}: sim {tn} cover {sim_plus}, "
                                       f"Java {jw['to_hit_value']} [{desc}]")
     return res

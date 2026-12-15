@@ -291,8 +291,8 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
             s = played_self(game, i)
             memo[i] = None if s is None else (
                 bool(firing.unit_los(s, e, board, table)[0]),
-                bool(firing.unit_los(e, s, board, table)[2]),
-                bool(firing.unit_los(s, e, board, table)[2]), s)
+                bool(firing.partial_cover_plus(e, s, board, table)),
+                bool(firing.partial_cover_plus(s, e, board, table)), s)
         return memo[i]
     def table_of(x, y):
         return (table.has_los(x, y, e.x, e.y), table.has_partial_cover(e.x, e.y, x, y),
