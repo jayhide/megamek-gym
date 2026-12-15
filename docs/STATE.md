@@ -21,7 +21,7 @@ Last updated: 2026-12-14.
 ## Waiting on the user
 
 1. Known reply (zero fill) as the default candidate (after the breadth result).
-2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)).
+2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)). The Trebuchet tax at 0.1 re-reads as −3.5 W − L pooled [−5.7, −1.3], not −8.8 ([re-read](experiments/2026-12-14-treb-desert-nc-spread.md)).
 3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
 4. Expected-melee charge on a firing-phase kill (recommend: drop).
 5. Terminal-reward fix timing (recommend: with the retrain).
