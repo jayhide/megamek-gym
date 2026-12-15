@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -432,12 +433,15 @@ HOG = "b = [bytearray(10 * 1024 * 1024) for _ in range(40)]; print('survived')"
 def test_job_runs_capped_in_its_scope_and_reports_its_status(reg):
     p = _ws(reg, "run", "--mem", "300M", "--label", "t9", "--kind", "probe", "--", "sh", "-c",
             'd=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup); echo "$MEGAMEK_WS_JOB"; '
-            'cat /proc/self/cgroup "$d/memory.max" "$d/memory.swap.max" "$d/memory.oom.group"; exit 7')
+            'cat /proc/self/cgroup "$d/memory.max" "$d/memory.swap.max" "$d/memory.oom.group" '
+            '"$(dirname "$d")/memory.max" "$(dirname "$d")/memory.swap.max"; exit 7')
     out, err = p.communicate(timeout=60)
     assert p.returncode == 7, err
-    unit, cgroup, mem_max, swap_max, group = out.split()
+    unit, cgroup, mem_max, swap_max, group, slice_max, slice_swap = out.split()
     assert unit.startswith("megamek-t9-probe-") and cgroup.endswith(f"/{os.environ[ws.SLICE_ENV]}/{unit}")
     assert (int(mem_max), swap_max, group) == (300 * 1024 ** 2, "0", "1")
+    # The slice: the whole budget (RAM - 6 GB, 22 GB on the 28 GB workstation), no swap.
+    assert abs(int(slice_max) - ws.budget_bytes({})) < 4096 and slice_swap == "0"
     assert ws.live_jobs() == []                 # gone with its scope
 
 
@@ -590,7 +594,11 @@ def _hook():
     ("sleep 1; killall java", "killall"),
     ("echo hi | xargs killall", "killall"),
     ("/usr/bin/killall -9 java", "killall"),
+    ("pkill -f java", "pkill -f"),
+    ("killall java", "killall"),
     ("pkill java", None),
+    ("kill 1234", None),
+    ("pkill -P 1234", None),
     ("pkill -TERM -P 12", None),
     ("kill 123 456", None),
     ("kill -9 $(cat pidfile)", None),
@@ -614,3 +622,167 @@ def test_hook_blocks_with_exit_2_and_names_the_replacement():
     assert run(json.dumps({"tool_name": "Write", "tool_input": {"command": "killall x"}})).returncode == 0
     assert run("not json").returncode == 0
     assert run(json.dumps({"tool_name": "Bash"})).returncode == 0
+
+
+# --------------------------------------------------------------------------- added: mechanisms end to end
+
+_ADMIT_CHILD = """
+import json, sys, time
+sys.path.insert(0, %r)
+from megamek_gym import workstation as ws
+unit, cap = ws.admit(int(sys.argv[1]), label=sys.argv[2], cmd=["x"], poll=0.02, log=lambda s: None)
+print(json.dumps({"start": time.time()}), flush=True)
+time.sleep(float(sys.argv[3]))
+print(json.dumps({"end": time.time()}), flush=True)
+""" % str(ROOT)
+
+
+def test_concurrent_admission_never_exceeds_the_budget(reg, monkeypatch):
+    """Six real processes ask at the same moment for 1 GB each against a 3 GB
+    budget (admission under the registry's flock): at most three jobs run at
+    any time, three do run together, and every one is admitted in the end."""
+    ws.state_dir()
+    env = {k: v for k, v in os.environ.items() if k != ws.JOB_ENV}
+    env[ws.BUDGET_ENV] = "3"
+    procs = [subprocess.Popen([sys.executable, "-c", _ADMIT_CHILD, str(GB), f"c{i}", "0.6"],
+                              env=env, stdout=subprocess.PIPE, text=True) for i in range(6)]
+    try:
+        spans = []
+        for p in procs:
+            out, _ = p.communicate(timeout=60)
+            assert p.returncode == 0
+            a, b = (json.loads(line) for line in out.splitlines())
+            spans.append((a["start"], b["end"]))
+    finally:
+        _reap(*procs)
+    peak = max(sum(1 for s, e in spans if s <= t < e) for t, _ in spans)
+    assert peak == 3, spans
+    assert ws.live_jobs() == [] and not list((reg / "queue").iterdir())
+
+
+def _fake_java(tmp_path):
+    """An executable called ``java`` (comm "java") that only sleeps."""
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir(exist_ok=True)
+    java = bindir / "java"
+    if not java.exists():
+        os.symlink(shutil.which("sleep"), java)
+    return java
+
+
+def test_java_process_start_takes_a_jvm_slot_and_its_port_lock(reg, tmp_path, monkeypatch):
+    """Every JVM passes through `JavaProcess.start()`: with one slot, the
+    second JVM waits until the first is stopped; the slot and the port lock
+    belong to the JVM (inherited), so they free when it goes."""
+    from megamek_gym.java_process import JavaProcess
+    import threading
+    script = tmp_path / "fakebin2"
+    script.mkdir()
+    (script / "java").write_text("#!/bin/sh\nexec sleep 30\n")      # takes the JVM's arguments
+    (script / "java").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{script}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(ws.SLOTS_ENV, "1")
+    monkeypatch.setattr(JavaProcess, "_cached_classpath", "unused.jar")
+    (tmp_path / "mm" / "megamek").mkdir(parents=True)
+
+    def jp(port):
+        return JavaProcess(str(tmp_path / "mm"), "A", "B", "board", port, 1)
+    a, b = jp(31101), jp(31102)
+    done = threading.Event()
+    try:
+        a.start()
+        assert [h["port"] for _, h in ws.jvm_slot_holders()] == [31101]
+        assert [p for p, _ in ws.port_leases()[1]] == [31101]
+        # The starting thread outlives the check: the JVM's PDEATHSIG is tied to it.
+        started, done = threading.Event(), threading.Event()
+        th = threading.Thread(target=lambda: (b.start(), started.set(), done.wait(30)))
+        th.start()
+        time.sleep(0.8)
+        assert b._process is None and not started.is_set()     # waits for the slot
+        a.stop()
+        assert started.wait(20)
+        assert b.is_alive()
+        assert [h["port"] for _, h in ws.jvm_slot_holders()] == [31102]
+        assert [p for p, _ in ws.port_leases()[1]] == [31102]
+        b.stop()
+        assert ws.jvm_slot_holders() == [] and ws.port_leases()[1] == []
+    finally:
+        done.set()
+        for j in (a, b):
+            if j._process is not None and j._process.poll() is None:
+                j._process.kill()
+                j._process.wait()
+
+
+@needs_scopes
+def test_status_counts_the_jvms_of_a_job_and_the_ones_outside(reg, tmp_path):
+    java = _fake_java(tmp_path)
+    job = _ws(reg, "run", "--mem", "200M", "--label", "jv", "--", str(java), "30")
+    loose = subprocess.Popen([str(java), "30"])
+    try:
+        assert _wait_for(lambda: [j["jvms"] for j in ws.status()["jobs"]] == [1], 30)
+        st = ws.status()
+        assert loose.pid in [pid for pid, *_ in st["outside"]]
+        assert job.pid not in [pid for pid, *_ in st["outside"]]
+        text = ws.format_status(st)
+        assert "jv " in text and f"pid {loose.pid} java" in text and "OUTSIDE any job" in text
+        assert ws.stop("jv") and job.wait(timeout=30) != 0
+    finally:
+        _reap(job, loose)
+
+
+_PROBE = """
+import os, pytest
+
+def _report(request):
+    d = "/sys/fs/cgroup" + open("/proc/self/cgroup").read().split(":", 2)[2].strip()
+    cap = open(d + "/memory.max").read().strip() if os.path.exists(d + "/memory.max") else "-"
+    print("PROBE", os.environ.get("MEGAMEK_WS_JOB", ""), request.config.getoption("--port"), cap)
+
+@pytest.mark.integration
+def test_jvm(request):
+    _report(request)
+
+def test_unit(request):
+    _report(request)
+"""
+
+
+@needs_scopes
+@pytest.mark.parametrize("markexpr, kind, cap, leased", [
+    (None, "unitsuite", 2 * GB, False),
+    ("integration", "jvmsuite", 8 * GB, True),
+    ("not integration", "unitsuite", 2 * GB, False),
+])
+def test_a_pytest_session_makes_itself_a_job(reg, tmp_path, markexpr, kind, cap, leased):
+    """A real pytest session started outside any job re-executes itself in a
+    capped scope of its kind; a JVM suite leases a port block (held for the
+    session, free after it), anything else keeps 9999."""
+    (tmp_path / "test_probe.py").write_text(_PROBE)
+    env = {k: v for k, v in os.environ.items()
+           if k not in (ws.JOB_ENV, ws.MEM_ENV, "PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")}
+    env["PYTHONPATH"] = str(ROOT)
+    res = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=",
+                          "-s", "-q", *(["-m", markexpr] if markexpr else []), "test_probe.py"],
+                         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    probes = [line.split()[1:] for line in out.splitlines() if line.startswith("PROBE")]
+    assert probes, out
+    for unit, port, mem_max in probes:
+        assert unit.startswith("megamek-") and f"-{kind}-" in unit, out
+        assert abs(int(mem_max) - cap) < 4096
+        if leased:
+            assert ws.PORT_LO <= int(port) < ws.PORT_HI
+        else:
+            assert int(port) == 9999
+    assert ws.live_jobs() == [] and ws.port_leases() == ([], [])
+
+
+def test_jvm_suite_detection_reads_the_marker_expression():
+    from megamek_gym import pytest_plugin as plugin
+    for expr, jvm in [("validation", True), ("integration or validation", True),
+                      ("stochastic and not slow", True), ("integration and not validation", True),
+                      ("not integration", False), ("not validation and not integration", False),
+                      ("", False), ("exhaustive", False)]:
+        assert plugin._is_jvm_suite(_Config(markexpr=expr)) is jvm, expr

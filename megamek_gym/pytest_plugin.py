@@ -8,12 +8,13 @@ pytest from treating the --megamek-dir value as a test path argument.
 from __future__ import annotations
 
 import os
+import re
 
-# Default size of every JVM pool a test session starts (``--trace-workers``):
-# the trace fixtures, the smoke tests and the per-module pools (11 until 2026-12-15).
 import pytest
 
 from megamek_gym import workstation
+# Default size of every JVM pool a test session starts (``--trace-workers``):
+# the trace fixtures, the smoke tests and the per-module pools (11 until 2026-12-15).
 from megamek_gym.java_process import DEFAULT_JVM_POOL
 
 #: ``--port`` when none is given and no block can be leased (the default until 2026-12-15).
@@ -22,11 +23,13 @@ JVM_MARKERS = ("validation", "integration", "stochastic")
 
 
 def _is_jvm_suite(config):
+    """True when ``-m`` selects a JVM marker (``-m "not integration"`` does not)."""
     try:
         markexpr = config.getoption("markexpr", default="") or ""
     except (ValueError, AttributeError):
         markexpr = ""
-    return any(m in markexpr for m in JVM_MARKERS)
+    words = re.findall(r"\w+", markexpr)
+    return any(w in JVM_MARKERS and (i == 0 or words[i - 1] != "not") for i, w in enumerate(words))
 
 
 def _xdist_workers(config):
