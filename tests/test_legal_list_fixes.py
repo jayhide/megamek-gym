@@ -127,8 +127,9 @@ BRIDGE_RULED_OUT_LISTED = (2, 128)
 # of 2,331: 10 on another path in the sim (path identity); 8 until 2026-12-01 --
 # two Java variants of skid/bf2_locust_0.json.gz:20 the sim now carries through
 # (3, 7) instead of Java's (2, 8): ties at a node of the Java-order search
-# resolve otherwise once the deck-to-water steps are no longer queued
-PRONE_WATER_COMPARED = 2321
+# resolve otherwise once the deck-to-water steps are no longer queued; 2,321
+# until the searches entered buildings / bridges too weak for the unit (2026-12-15)
+PRONE_WATER_COMPARED = 2322
 PRONE_JUMPS_INTO_WATER = 1386
 PRONE_JUMP_JAVA_ONLY = {"topup/downtown_jenner_jenner_s1_6.json.gz:6": [[7, 7, f, 3, 1, 0.916] for f in range(6)]}
 
@@ -657,16 +658,21 @@ def _old_collapse_rule(st):
 #: a building topping level 2): Java-only -150 and sim-only +5, both in two
 #: decisions of topup/downtown_locust_locust_s1_5 (the +5: variants Java drops for
 #: building_collapse on the one path it keeps -- the path a move carries).
-STRUCTURE_LEFT = {"on-deck": (71, 17, 10), "on-roof": (288, 334, 230)}       # of 78 / 355 states
+#: On a roof (288, 334, 230) until the searches entered buildings too weak for the
+#: unit (2026-12-15): Java's LongestPathFinder has no weight rule, so a path through a
+#: weak roof competes for its nodes and the collapse filter drops it after the choice.
+STRUCTURE_LEFT = {"on-deck": (71, 17, 10), "on-roof": (344, 34, 0)}       # of 78 / 355 states
 #: test_list_filter_is_the_rule_per_move: moves judged, dropped, and lists no move of
 #: which can be dropped (returned as they are)
 #: (2603414, 961711, 305) before the deck-to-water steps and runs into water after a
 #: turn were no longer enumerated (2026-12-01; (2598829, 960208, 305) on batch-1201) and
 #: before the level-aware stacking check (B2 review L2; (2601896, 962097, 305) on
-#: buildings-b4): the moves that reach the filter changed with both
-LIST_FILTER_COUNTS = (2597311, 960594, 305)
-#: on-deck 27787 until 2026-12-01 (deck-to-water); on-roof 16526 before B2 review L2
-STRUCTURE_OLD_SIM_ONLY = {"on-deck": 26903, "on-roof": 16489}
+#: buildings-b4): the moves that reach the filter changed with both; (2597311,
+#: 960594, 305) before the searches entered weak buildings / bridges (2026-12-15)
+LIST_FILTER_COUNTS = (3023699, 1390197, 305)
+#: on-deck 27787 until 2026-12-01 (deck-to-water); on-roof 16526 before B2 review L2,
+#: 16489 before the searches entered weak buildings (2026-12-15)
+STRUCTURE_OLD_SIM_ONLY = {"on-deck": 26903, "on-roof": 15411}
 
 
 class TestStructureMass:
@@ -729,7 +735,8 @@ class TestStructureMass:
         seeded = _ground_diff(states, always)
         # (sim-only, Java-only) ground (hex, facing) on the 80 states: as the list is,
         # and with the start hex checked for every move
-        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (129, 72)
+        # ((129, 72) before the searches entered weak roofs, 2026-12-15)
+        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (0, 0)
         assert (sum(d[0] for d in seeded.values()), sum(d[1] for d in seeded.values())) == (0, 1409)
 
     def test_list_filter_is_the_rule_per_move(self):
@@ -1180,8 +1187,10 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
 #: path, end states given another path that passes the floor; run outputs in all
 #: (770, 31697, 1623, 7571, 193340) until 2026-12-01: the water-run rule on
 #: both searches (20 fewer run outputs) and the default search's path read for
-#: the end states whose best Java-order run path it rules out
-SEARCH_OUTPUT_COUNTS = (770, 31736, 1650, 7617, 193320)
+#: the end states whose best Java-order run path it rules out; (770, 31736, 1650,
+#: 7617, 193320) until the searches enter buildings / bridges too weak for the unit
+#: (2026-12-15: Java's LongestPathFinder has no weight rule)
+SEARCH_OUTPUT_COUNTS = (770, 32509, 1713, 7795, 198170)
 
 
 class TestSearchOutputs:
@@ -1202,16 +1211,15 @@ class TestSearchOutputs:
                 continue
             me, enemies = _units(st)
             blocked = (enemies[0].x, enemies[0].y) if len(enemies) == 1 else None
-            tonnage = me.template.tonnage + 10
             if me.prone:
                 stand = 1 if me.run_mp == 1 else 2
                 walk_mp, run_mp = me.walk_mp - stand, me.run_mp - stand
                 kw = dict(free_turns=False, backward=False, blocked_hex=blocked,
-                          has_just_stood=True, unit_tonnage=tonnage, prone_stand_cost=stand,
+                          has_just_stood=True, prone_stand_cost=stand,
                           search_piloting=movement._NO_WATER_ROLL)
             else:
                 walk_mp, run_mp = me.walk_mp, me.run_mp
-                kw = dict(backward=False, blocked_hex=blocked, unit_tonnage=tonnage)
+                kw = dict(backward=False, blocked_hex=blocked)
             if walk_mp <= 0 or run_mp <= walk_mp:
                 continue
             for floor in (0.0, 0.3, 0.75, 0.95, 1.0):
@@ -1236,7 +1244,7 @@ class TestSearchOutputs:
         board = C.board_for(st["board"])
         me, _enemies = _units(st)
         args = (board, me.x, me.y, me.facing, me.walk_mp, me.run_mp, me.base_piloting_target())
-        kw = dict(backward=False, blocked_hex=None, unit_tonnage=me.template.tonnage + 10)
+        kw = dict(backward=False, blocked_hex=None)
         plain = movement._search_outputs(*args, **kw)
         # (a node's accepted paths differ in hexes moved, so a changed tie rule
         # alone rarely shows; the fewest hexes instead of the most always does)

@@ -1154,8 +1154,8 @@ def _will_building_collapse(move: dict, board: Board,
     move is skipped; a move that turns in a weak building hex before leaving
     it is not caught), and **no mass of units already in the building**. Both
     differences matter only on boards with buildings (City (Downtown)) and
-    are docs/TODO.md T-055 ("collapse-mass rule"); the pathfinder does not enter
-    a weak building (unit tonnage > CF) during enumeration.
+    are docs/TODO.md T-055 ("collapse-mass rule"). The searches enter a weak
+    building like any hex (Java's ``LongestPathFinder`` has no weight rule).
     """
     if move.get("is_jump", False):
         # Jump: only check destination
@@ -1178,8 +1178,7 @@ def _will_building_collapse(move: dict, board: Board,
             return False
         return True
     # The starting hex is not checked (Java checks it for a path whose steps
-    # include a turn there: docstring). The pathfinder already blocks
-    # entering weak buildings during enumeration (unit_tonnage > bldg_cf).
+    # include a turn there: docstring).
     return False
 
 
@@ -1468,6 +1467,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     caller (``stacking_ok``: the level-aware check against a unit inside a
     building); None asks ``_building_allows_stacking`` (a unit where its hex
     puts it: the roof rule).
+    *unit_tonnage* (> 0): no step into a building or bridge hex whose CF is
+    below it. Not Java's: ``LongestPathFinder`` enters such a hex like any
+    other, and the RL list's collapse filter drops the path after the choice
+    (RLBotClient.java:1743), so no caller of the game passes it.
     """
     if blocked_ok is not None and blocked_hex is not None:
         # decided by the caller: allowed is no blocked hex at all (the step
@@ -2053,7 +2056,7 @@ def sprint_piloting(piloting: int) -> int:
 
 
 def _sprint_outputs(unit: Unit, board: Board, walk_mp: int, run_mp: int, sprint_mp: int,
-                    enemy_xy: tuple[int, int] | None, tonnage: int,
+                    enemy_xy: tuple[int, int] | None,
                     blocked_ok: bool | None = None) -> dict:
     """The sprint tier of the RL list's forward pass (TacOps sprinting,
     ``allow_sprint``): per end state the best path above run MP, up to sprint MP
@@ -2081,7 +2084,6 @@ def _sprint_outputs(unit: Unit, board: Board, walk_mp: int, run_mp: int, sprint_
         board, unit.x, unit.y, unit.facing,
         walk_mp, sprint_mp, sprint_piloting(unit.base_piloting_target()),
         backward=False, blocked_hex=enemy_xy, blocked_ok=blocked_ok,
-        unit_tonnage=tonnage,
         run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
     )
     return {key: data for key, data in best.items() if data[0] > run_mp}
@@ -2135,27 +2137,28 @@ def _enumerate_standing_moves(unit: Unit, board: Board,
     if walk_mp <= 0:
         return _stand_still_moves(unit)
 
-    tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
     run_p = run_damage_probability(unit, board)
     blocked_ok = _search_blocked_ok(unit, board, enemy_xy, occupant)
+    # No building / bridge weight rule in the searches (no unit_tonnage): Java's
+    # LongestPathFinder enters a building the unit is too heavy for like any
+    # hex, such a path competes for its nodes, and the RL list's collapse
+    # filter drops it afterwards (_rl_collapse_filter)
     fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         walk_mp, run_mp, unit.base_piloting_target(),
         backward=False, blocked_hex=enemy_xy,
-        unit_tonnage=tonnage,
         run_floor=_RL_FALL_TOLERANCE / run_p if run_p > 0 else 0.0,
         blocked_ok=blocked_ok,
     )
     bwd_w, bwd_r = _facing_bfs_deque(
         board, unit.x, unit.y, unit.facing,
         walk_mp, run_mp, unit.base_piloting_target(),
-        backward=True, blocked_hex=enemy_xy,
-        unit_tonnage=tonnage, blocked_ok=blocked_ok,
+        backward=True, blocked_hex=enemy_xy, blocked_ok=blocked_ok,
     )
     fwd_s: dict = {}
     bwd_s: dict = {}    # backward: run-prohibited, so no sprint (MoveStep.isRunProhibited)
     if sprint_mp is not None and sprint_mp > run_mp:
-        fwd_s = _sprint_outputs(unit, board, walk_mp, run_mp, sprint_mp, enemy_xy, tonnage,
+        fwd_s = _sprint_outputs(unit, board, walk_mp, run_mp, sprint_mp, enemy_xy,
                                 blocked_ok=blocked_ok)
     return _build_moves_deque(unit, fwd_w, fwd_r, bwd_w, bwd_r,
                               fwd_s=fwd_s, bwd_s=bwd_s)
@@ -2765,14 +2768,14 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
     # Java starts from ONE facing (the entity's current facing) and lets the
     # free-turn chain explore other facings organically, with proper turn
     # constraints (no opposite turn, max 3 consecutive).
-    tonnage = unit.template.tonnage + 10  # +10 safety margin matching Java willBuildingCollapse()
+    # (no unit_tonnage: _enumerate_standing_moves)
     blocked_ok = _search_blocked_ok(unit, board, enemy_xy, occupant)
     fwd_w, fwd_r = _search_outputs(
         board, unit.x, unit.y, unit.facing,
         remaining_walk, eff_run_mp, unit.base_piloting_target(),
         free_turns=False, backward=False, blocked_ok=blocked_ok,
         blocked_hex=enemy_xy, has_just_stood=True,
-        unit_tonnage=tonnage, prone_stand_cost=stand_cost,
+        prone_stand_cost=stand_cost,
         run_floor=_RL_FALL_TOLERANCE,
         # no water-entry roll in a prone start's success probability
         search_piloting=_NO_WATER_ROLL,
@@ -2782,7 +2785,6 @@ def _enumerate_prone_moves(unit: Unit, board: Board,
         remaining_walk, eff_run_mp, _NO_WATER_ROLL,
         free_turns=False, backward=True, blocked_ok=blocked_ok,
         blocked_hex=enemy_xy, has_just_stood=True,
-        unit_tonnage=tonnage,
     )
     fwd_s: dict = {}
     if sprint_mp is not None and sprint_mp > unit.run_mp:
@@ -2805,7 +2807,7 @@ def _prone_sprint_outputs(unit: Unit, board: Board, enemy_xy, sprint_mp: int,
         sprint_piloting(unit.base_piloting_target()),
         free_turns=False, backward=False, blocked_ok=blocked_ok,
         blocked_hex=enemy_xy, has_just_stood=True,
-        unit_tonnage=unit.template.tonnage + 10, prone_stand_cost=stand_cost,
+        prone_stand_cost=stand_cost,
         run_floor=_RL_FALL_TOLERANCE,
         search_piloting=_NO_WATER_ROLL,
     )
